@@ -1,0 +1,412 @@
+//go:build darwin && !ios
+
+package platform
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unsafe"
+
+	"github.com/ebitengine/purego"
+
+	"anyremote/internal/protocol"
+)
+
+//go:embed darwin/anyremote_darwin.swift
+var swiftBridgeSource []byte
+
+type darwinProvider struct {
+	lib uintptr
+
+	checkPermissions   func() int32
+	requestPermissions func()
+	isScreenLocked     func() int32
+	loginUsername      func() uintptr
+	unlockScreen       func(password string, verifyOnly int32) int32
+	setPreventSleep    func(enable int32) int32
+	lastError          func() uintptr
+	freeBuffer         func(ptr uintptr)
+	readClipboard      func(lastChange int64, outChange *int64) uintptr
+	writeClipboard     func(text string) int64
+	listWindowsJSON    func() uintptr
+	focusWindow        func(windowID uint32) int32
+	resizeWindow       func(windowID uint32, width, height float64) int32
+	injectInputJSON    func(jsonStr string) int32
+	streamStart        func(windowID uint32, maxFPS, maxWidth, quality, showCursor int32) uint64
+	streamUpdate       func(handle uint64, maxFPS, maxWidth, quality, showCursor int32)
+	streamStop         func(handle uint64)
+	streamPollFrame    func(handle uint64, afterSeq uint64, outSeq *uint64, outW *uint32, outH *uint32, outTs *uint64, outLen *int32) uintptr
+
+	lastLocalClipWrite atomic.Int64
+}
+
+var (
+	initOnce   sync.Once
+	cachedLib  uintptr
+	cachedInit error
+)
+
+func NewProvider() (Provider, error) {
+	initOnce.Do(func() {
+		var dylibPath string
+		dylibPath, cachedInit = ensureDarwinDylib()
+		if cachedInit != nil {
+			return
+		}
+		cachedLib, cachedInit = purego.Dlopen(dylibPath, purego.RTLD_NOW|purego.RTLD_LOCAL)
+	})
+	if cachedInit != nil {
+		return nil, cachedInit
+	}
+
+	p := &darwinProvider{lib: cachedLib}
+	purego.RegisterLibFunc(&p.checkPermissions, cachedLib, "ar_check_permissions")
+	purego.RegisterLibFunc(&p.requestPermissions, cachedLib, "ar_request_permissions")
+	purego.RegisterLibFunc(&p.isScreenLocked, cachedLib, "ar_is_screen_locked")
+	purego.RegisterLibFunc(&p.loginUsername, cachedLib, "ar_login_username")
+	purego.RegisterLibFunc(&p.unlockScreen, cachedLib, "ar_unlock_screen")
+	purego.RegisterLibFunc(&p.setPreventSleep, cachedLib, "ar_set_prevent_sleep")
+	purego.RegisterLibFunc(&p.lastError, cachedLib, "ar_last_error")
+	purego.RegisterLibFunc(&p.freeBuffer, cachedLib, "ar_free_buffer")
+	purego.RegisterLibFunc(&p.readClipboard, cachedLib, "ar_read_clipboard")
+	purego.RegisterLibFunc(&p.writeClipboard, cachedLib, "ar_write_clipboard")
+	purego.RegisterLibFunc(&p.listWindowsJSON, cachedLib, "ar_list_windows_json")
+	purego.RegisterLibFunc(&p.focusWindow, cachedLib, "ar_focus_window")
+	purego.RegisterLibFunc(&p.resizeWindow, cachedLib, "ar_resize_window")
+	purego.RegisterLibFunc(&p.injectInputJSON, cachedLib, "ar_inject_input_json")
+	purego.RegisterLibFunc(&p.streamStart, cachedLib, "ar_stream_start")
+	purego.RegisterLibFunc(&p.streamUpdate, cachedLib, "ar_stream_update")
+	purego.RegisterLibFunc(&p.streamStop, cachedLib, "ar_stream_stop")
+	purego.RegisterLibFunc(&p.streamPollFrame, cachedLib, "ar_stream_poll_frame")
+	return p, nil
+}
+
+func ensureDarwinDylib() (string, error) {
+	if exe, err := os.Executable(); err == nil {
+		exeDir := filepath.Dir(exe)
+		candidates := []string{
+			filepath.Join(exeDir, "libanyremote_darwin.dylib"),
+			filepath.Join(exeDir, "..", "Resources", "libanyremote_darwin.dylib"),
+			filepath.Join(exeDir, "..", "Resources", "darwin", "libanyremote_darwin.dylib"),
+		}
+		for _, c := range candidates {
+			if _, err := os.Stat(c); err == nil {
+				if h, err := purego.Dlopen(c, purego.RTLD_NOW|purego.RTLD_LOCAL); err == nil {
+					if _, symErr := purego.Dlsym(h, "ar_unlock_screen"); symErr == nil {
+						return c, nil
+					}
+				}
+			}
+		}
+	}
+
+	cacheBase, err := os.UserCacheDir()
+	if err != nil || cacheBase == "" {
+		cacheBase = os.TempDir()
+	}
+	dir := filepath.Join(cacheBase, "anyremote", "native-v4")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	srcPath := filepath.Join(dir, "anyremote_darwin.swift")
+	dylibPath := filepath.Join(dir, "libanyremote_darwin.dylib")
+
+	if existingSrc, err := os.ReadFile(srcPath); err == nil && string(existingSrc) == string(swiftBridgeSource) {
+		if _, err := os.Stat(dylibPath); err == nil {
+			return dylibPath, nil
+		}
+	}
+
+	if err := os.WriteFile(srcPath, swiftBridgeSource, 0o644); err != nil {
+		return "", err
+	}
+
+	modCache := filepath.Join(os.TempDir(), "anyremote-swift-modcache")
+	_ = os.MkdirAll(modCache, 0o755)
+	tmpDylib := dylibPath + ".tmp"
+	cmd := exec.Command(
+		"swiftc",
+		"-module-cache-path", modCache,
+		"-emit-library",
+		"-swift-version", "5",
+		"-O",
+		"-o", tmpDylib,
+		srcPath,
+		"-framework", "Foundation",
+		"-framework", "AppKit",
+		"-framework", "CoreGraphics",
+		"-framework", "ApplicationServices",
+		"-framework", "ScreenCaptureKit",
+		"-framework", "CoreMedia",
+		"-framework", "CoreImage",
+		"-framework", "ImageIO",
+		"-framework", "Metal",
+		"-framework", "IOKit",
+		"-framework", "OpenDirectory",
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("compile macOS Swift ScreenCaptureKit bridge failed: %w\n%s", err, string(out))
+	}
+	if err := os.Rename(tmpDylib, dylibPath); err != nil {
+		return "", err
+	}
+	return dylibPath, nil
+}
+
+func (p *darwinProvider) Permissions() PermissionStatus {
+	mask := p.checkPermissions()
+	return PermissionStatus{
+		HasGUI:          (mask & 1) != 0,
+		ScreenRecording: (mask & 2) != 0,
+		Accessibility:   (mask & 4) != 0,
+	}
+}
+
+func (p *darwinProvider) RequestPermissions() {
+	p.requestPermissions()
+}
+
+func (p *darwinProvider) LockStatus() ScreenLockStatus {
+	var user string
+	if ptr := p.loginUsername(); ptr != 0 {
+		user = string(cStringBytes(ptr))
+		p.freeBuffer(ptr)
+	}
+	return ScreenLockStatus{
+		CanUnlock:    true,
+		ScreenLocked: p.isScreenLocked() != 0,
+		LoginUser:    user,
+	}
+}
+
+func (p *darwinProvider) UnlockScreen(password string, verifyOnly bool) (bool, error) {
+	if password == "" {
+		return false, errors.New("Mac 登录密码不能为空")
+	}
+	var vo int32
+	if verifyOnly {
+		vo = 1
+	}
+	rc := p.unlockScreen(password, vo)
+	if rc == 0 {
+		return true, nil
+	}
+	if rc == 1 {
+		return false, nil
+	}
+	detail := fmt.Sprintf("解锁 Mac 失败 (code %d)", rc)
+	if errPtr := p.lastError(); errPtr != 0 {
+		if msg := string(cStringBytes(errPtr)); msg != "" {
+			detail = msg
+		}
+		p.freeBuffer(errPtr)
+	}
+	return false, errors.New(detail)
+}
+
+func (p *darwinProvider) SetPreventSleep(enable bool) error {
+	var flag int32
+	if enable {
+		flag = 1
+	}
+	if rc := p.setPreventSleep(flag); rc != 0 {
+		return fmt.Errorf("set prevent sleep failed (code %d)", rc)
+	}
+	return nil
+}
+
+func (p *darwinProvider) Close() error {
+	_ = p.setPreventSleep(0)
+	return nil
+}
+
+func (p *darwinProvider) ReadClipboard(lastChange int64) (string, int64, bool) {
+	var cur int64
+	ptr := p.readClipboard(lastChange, &cur)
+	if ptr == 0 {
+		return "", cur, false
+	}
+	defer p.freeBuffer(ptr)
+	// Ignore changes caused by our own WriteClipboard from the client
+	if cur == p.lastLocalClipWrite.Load() {
+		return "", cur, false
+	}
+	return string(cStringBytes(ptr)), cur, true
+}
+
+func (p *darwinProvider) WriteClipboard(text string) error {
+	chg := p.writeClipboard(text)
+	p.lastLocalClipWrite.Store(chg)
+	return nil
+}
+
+func (p *darwinProvider) ListWindows() ([]protocol.WindowInfo, error) {
+	ptr := p.listWindowsJSON()
+	if ptr == 0 {
+		return nil, nil
+	}
+	defer p.freeBuffer(ptr)
+	raw := cStringBytes(ptr)
+	var list []protocol.WindowInfo
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+func (p *darwinProvider) FocusWindow(windowID uint32) error {
+	if rc := p.focusWindow(windowID); rc != 0 {
+		return fmt.Errorf("focus window %d failed (code %d)", windowID, rc)
+	}
+	return nil
+}
+
+func (p *darwinProvider) ResizeWindow(windowID uint32, width, height float64) error {
+	if rc := p.resizeWindow(windowID, width, height); rc != 0 {
+		return fmt.Errorf("resize window %d failed (code %d; check Accessibility permission)", windowID, rc)
+	}
+	return nil
+}
+
+func (p *darwinProvider) InjectInput(ev protocol.InputEvent) error {
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		return err
+	}
+	if rc := p.injectInputJSON(string(raw)); rc != 0 {
+		return fmt.Errorf("inject input (%s) failed (code %d)", ev.Kind, rc)
+	}
+	return nil
+}
+
+type darwinStreamCtrl struct {
+	prov   *darwinProvider
+	handle uint64
+	fps    *atomic.Int32
+}
+
+func (c *darwinStreamCtrl) Update(opts StreamOptions) {
+	fps := opts.MaxFPS
+	if fps <= 0 {
+		fps = 60
+	}
+	maxW := opts.MaxWidth
+	if maxW <= 0 {
+		maxW = 2200
+	}
+	qual := opts.Quality
+	if qual <= 0 {
+		qual = 80
+	}
+	var sc int32
+	if opts.ShowCursor {
+		sc = 1
+	}
+	c.fps.Store(int32(fps))
+	c.prov.streamUpdate(c.handle, int32(fps), int32(maxW), int32(qual), sc)
+}
+
+func (p *darwinProvider) StartWindowStream(ctx context.Context, opts StreamOptions, onFrame func(CapturedFrame)) (StreamController, error) {
+	fps := opts.MaxFPS
+	if fps <= 0 {
+		fps = 60
+	}
+	maxW := opts.MaxWidth
+	if maxW <= 0 {
+		maxW = 2200
+	}
+	qual := opts.Quality
+	if qual <= 0 {
+		qual = 80
+	}
+	var sc int32
+	if opts.ShowCursor {
+		sc = 1
+	}
+
+	handle := p.streamStart(opts.WindowID, int32(fps), int32(maxW), int32(qual), sc)
+	if handle == 0 {
+		detail := "ScreenCaptureKit failed to start window stream"
+		if errPtr := p.lastError(); errPtr != 0 {
+			if msg := string(cStringBytes(errPtr)); msg != "" {
+				detail = msg
+			}
+			p.freeBuffer(errPtr)
+		}
+		return nil, errors.New(detail)
+	}
+
+	liveFPS := &atomic.Int32{}
+	liveFPS.Store(int32(fps))
+
+	go func() {
+		defer p.streamStop(handle)
+		var lastSeq uint64
+		// Poll at 4ms (~250Hz) so new 60fps SCStream frames are picked up within ~2ms of arrival!
+		ticker := time.NewTicker(4 * time.Millisecond)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				var seq, tsUs uint64
+				var w, h uint32
+				var length int32
+				bufPtr := p.streamPollFrame(handle, lastSeq, &seq, &w, &h, &tsUs, &length)
+				if bufPtr == 0 || length <= 0 {
+					continue
+				}
+				data := make([]byte, int(length))
+				src := unsafe.Slice((*byte)(unsafe.Pointer(bufPtr)), int(length))
+				copy(data, src)
+				p.freeBuffer(bufPtr)
+				lastSeq = seq
+
+				onFrame(CapturedFrame{
+					Seq:         seq,
+					WindowID:    opts.WindowID,
+					Width:       w,
+					Height:      h,
+					TimestampUs: tsUs,
+					Codec:       protocol.CodecJPEG,
+					Data:        data,
+				})
+			}
+		}
+	}()
+
+	return &darwinStreamCtrl{
+		prov:   p,
+		handle: handle,
+		fps:    liveFPS,
+	}, nil
+}
+
+func cStringBytes(ptr uintptr) []byte {
+	if ptr == 0 {
+		return nil
+	}
+	p := (*byte)(unsafe.Pointer(ptr))
+	var n int
+	for {
+		b := *(*byte)(unsafe.Add(unsafe.Pointer(p), n))
+		if b == 0 {
+			break
+		}
+		n++
+	}
+	out := make([]byte, n)
+	copy(out, unsafe.Slice(p, n))
+	return out
+}

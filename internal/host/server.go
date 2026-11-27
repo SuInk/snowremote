@@ -1,0 +1,1519 @@
+package host
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"hash/fnv"
+	"log"
+	"math"
+	"net"
+	"net/http"
+	"os"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"anyremote/internal/agenthub"
+	"anyremote/internal/auth"
+	"anyremote/internal/catalog"
+	"anyremote/internal/discovery"
+	"anyremote/internal/platform"
+	"anyremote/internal/protocol"
+	"anyremote/internal/ptymgr"
+	"anyremote/internal/securechan"
+	"anyremote/internal/transport"
+)
+
+const (
+	wsReadTimeout      = 28 * time.Second
+	wsWriteTimeout     = 20 * time.Second
+	maxWSInFlightFrame = 2
+)
+
+type Config struct {
+	ListenAddr   string
+	Port         int
+	ConfigDir    string
+	FixedPIN     string
+	ICEServers   []string
+	Advertise    bool
+	RelayURL     string
+	RelayToken   string
+	Platform     platform.Provider
+	AgentHubOpts agenthub.Options
+}
+
+// Server runs the anyremoted host service (native semantic AI sessions + per-app GUI streaming + persistent PTY).
+type Server struct {
+	cfg      Config
+	auth     *auth.Store
+	catalog  *catalog.Registry
+	pty      *ptymgr.Manager
+	plat     platform.Provider
+	agents   *agenthub.Hub
+	httpSrv  *http.Server
+	ln       net.Listener
+	upgrader websocket.Upgrader
+
+	relayMu      sync.RWMutex
+	relayCancel  context.CancelFunc
+	relayURL     string
+	relayToken   string
+	relayOnline  bool
+	relayLastErr string
+	relayPending bool // the gateway holds our key on its pending list
+
+	clientsMu sync.Mutex
+	clients   map[*clientConn]struct{}
+	unlockMu  sync.Mutex
+
+	winRestoreMu sync.Mutex
+	origWindows  map[uint32]savedWindowBounds
+}
+
+type savedWindowBounds struct {
+	WindowID uint32
+	Width    float64
+	Height   float64
+	Owner    *clientConn
+}
+
+func NewServer(cfg Config) (*Server, error) {
+	if cfg.Port == 0 {
+		cfg.Port = protocol.DefaultPort
+	}
+	if cfg.ListenAddr == "" {
+		cfg.ListenAddr = fmt.Sprintf("0.0.0.0:%d", cfg.Port)
+	}
+	store, err := auth.LoadOrCreateStore(cfg.ConfigDir, cfg.FixedPIN)
+	if err != nil {
+		return nil, err
+	}
+	plat := cfg.Platform
+	if plat == nil {
+		plat, err = platform.NewProvider()
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	cat := catalog.NewRegistry()
+	s := &Server{
+		cfg:     cfg,
+		auth:    store,
+		catalog: cat,
+		plat:    plat,
+		agents:  agenthub.NewHub(cfg.AgentHubOpts, cat, plat),
+		upgrader: websocket.Upgrader{
+			CheckOrigin:       func(r *http.Request) bool { return true },
+			EnableCompression: true,
+		},
+		clients:     make(map[*clientConn]struct{}),
+		origWindows: make(map[uint32]savedWindowBounds),
+	}
+	s.pty = ptymgr.NewManager(func(sessionID string, exitCode int) {
+		s.broadcastEnvelope(protocol.MsgTermExit, protocol.TermExitNotice{
+			SessionID: sessionID,
+			ExitCode:  exitCode,
+		})
+	})
+	return s, nil
+}
+
+func (s *Server) PIN() string {
+	return s.auth.PIN()
+}
+
+// PINExpiresAt reports when the current pairing code expires; zero for a fixed code.
+func (s *Server) PINExpiresAt() time.Time {
+	return s.auth.PINExpiresAt()
+}
+
+func (s *Server) RotatePIN() string {
+	return s.auth.RotatePIN()
+}
+
+func (s *Server) TrustedPeers() []auth.TrustedPeer {
+	return s.auth.TrustedPeers()
+}
+
+func (s *Server) RemoveTrustedPeer(deviceID string) {
+	s.auth.RemoveTrustedPeer(deviceID)
+}
+
+func (s *Server) Permissions() platform.PermissionStatus {
+	return s.plat.Permissions()
+}
+
+func (s *Server) RequestPermissions() {
+	s.plat.RequestPermissions()
+}
+
+func (s *Server) HostInfo() protocol.HostInfo {
+	perms := s.plat.Permissions()
+	lock := s.plat.LockStatus()
+	hostname, _ := os.Hostname()
+	if hostname == "" {
+		hostname = s.auth.Identity().DeviceName
+	}
+	s.winRestoreMu.Lock()
+	resizedCount := len(s.origWindows)
+	s.winRestoreMu.Unlock()
+
+	return protocol.HostInfo{
+		HostID:                 s.auth.Identity().DeviceID,
+		Hostname:               hostname,
+		OS:                     runtime.GOOS,
+		Arch:                   runtime.GOARCH,
+		Version:                protocol.ProtocolVersion,
+		HasGUI:                 perms.HasGUI,
+		ScreenRecordingGranted: perms.ScreenRecording,
+		AccessibilityGranted:   perms.Accessibility,
+		ScreenLocked:           lock.ScreenLocked,
+		CanUnlock:              lock.CanUnlock,
+		LoginUser:              lock.LoginUser,
+		UnlockPublicKey:        s.auth.UnlockPublicKeyBase64(),
+		ResizedWindows:         resizedCount,
+		Addresses:              discovery.LocalIPv4Addresses(),
+		Port:                   s.cfg.Port,
+	}
+}
+
+func (s *Server) Snapshot() protocol.StateSnapshot {
+	wins, _ := s.plat.ListWindows()
+	s.winRestoreMu.Lock()
+	for i := range wins {
+		if orig, ok := s.origWindows[wins[i].WindowID]; ok {
+			wins[i].OriginalBounds = &protocol.Rect{Width: orig.Width, Height: orig.Height}
+		}
+	}
+	s.winRestoreMu.Unlock()
+	return protocol.StateSnapshot{
+		Host:     s.HostInfo(),
+		Apps:     s.catalog.Snapshot(wins),
+		Sessions: s.pty.List(),
+	}
+}
+
+func isSelfAnyRemoteWindow(w protocol.WindowInfo) bool {
+	return w.BundleID == "dev.anyremote.app" || strings.EqualFold(w.AppName, "AnyRemote")
+}
+
+func isMobilePortraitShrunkBounds(w, h float64) bool {
+	return w >= 460 && w <= 540 && h >= 760 && h <= 880
+}
+
+func (s *Server) recordOriginalBoundsBeforeResize(windowID uint32, targetW, targetH float64, owner *clientConn) {
+	if windowID == 0 || targetW <= 0 || targetH <= 0 {
+		return
+	}
+	wins, _ := s.plat.ListWindows()
+	var curW, curH float64
+	found := false
+	for _, w := range wins {
+		if w.WindowID == windowID {
+			curW, curH = w.Bounds.Width, w.Bounds.Height
+			found = true
+			break
+		}
+	}
+
+	s.winRestoreMu.Lock()
+	defer s.winRestoreMu.Unlock()
+
+	if existing, ok := s.origWindows[windowID]; ok {
+		if math.Abs(existing.Width-targetW) <= 6 && math.Abs(existing.Height-targetH) <= 6 {
+			delete(s.origWindows, windowID)
+			return
+		}
+		existing.Owner = owner
+		s.origWindows[windowID] = existing
+		return
+	}
+
+	if !found || curW < 300 || curH < 240 || isMobilePortraitShrunkBounds(curW, curH) {
+		curW, curH = 1440, 900
+	}
+	if math.Abs(curW-targetW) <= 6 && math.Abs(curH-targetH) <= 6 {
+		return
+	}
+	s.origWindows[windowID] = savedWindowBounds{
+		WindowID: windowID,
+		Width:    curW,
+		Height:   curH,
+		Owner:    owner,
+	}
+}
+
+func (s *Server) restoreWindowsOwnedBy(owner *clientConn) int {
+	s.winRestoreMu.Lock()
+	var targets []savedWindowBounds
+	for wid, item := range s.origWindows {
+		if item.Owner == owner {
+			targets = append(targets, item)
+			delete(s.origWindows, wid)
+		}
+	}
+	s.winRestoreMu.Unlock()
+
+	for _, t := range targets {
+		_ = s.plat.ResizeWindow(t.WindowID, t.Width, t.Height)
+	}
+	if len(targets) > 0 {
+		go func() {
+			time.Sleep(100 * time.Millisecond)
+			s.broadcastEnvelope(protocol.MsgStateSnapshot, s.Snapshot())
+		}()
+	}
+	return len(targets)
+}
+
+// RestoreWindows restores a specific window (windowID > 0) or all mobile-resized windows (windowID == 0).
+func (s *Server) RestoreWindows(windowID uint32) int {
+	var targets []savedWindowBounds
+	s.winRestoreMu.Lock()
+	if windowID > 0 {
+		if item, ok := s.origWindows[windowID]; ok {
+			targets = append(targets, item)
+			delete(s.origWindows, windowID)
+		}
+	} else {
+		for wid, item := range s.origWindows {
+			targets = append(targets, item)
+			delete(s.origWindows, wid)
+		}
+	}
+	s.winRestoreMu.Unlock()
+
+	restoredSet := map[uint32]bool{}
+	for _, t := range targets {
+		restoredSet[t.WindowID] = true
+		_ = s.plat.ResizeWindow(t.WindowID, t.Width, t.Height)
+	}
+
+	// Catch any desktop window still stuck at mobile 500×820 portrait dimensions from an earlier run
+	if windowID == 0 || len(restoredSet) == 0 {
+		wins, _ := s.plat.ListWindows()
+		for _, w := range wins {
+			if isSelfAnyRemoteWindow(w) {
+				continue
+			}
+			if windowID > 0 && w.WindowID != windowID {
+				continue
+			}
+			if !restoredSet[w.WindowID] && isMobilePortraitShrunkBounds(w.Bounds.Width, w.Bounds.Height) {
+				restoredSet[w.WindowID] = true
+				_ = s.plat.ResizeWindow(w.WindowID, 1440, 900)
+			}
+		}
+	}
+
+	if len(restoredSet) > 0 {
+		go func() {
+			time.Sleep(100 * time.Millisecond)
+			s.broadcastEnvelope(protocol.MsgStateSnapshot, s.Snapshot())
+		}()
+	}
+	return len(restoredSet)
+}
+
+func (s *Server) Start(ctx context.Context) error {
+	lc := net.ListenConfig{KeepAlive: 15 * time.Second}
+	ln, err := lc.Listen(ctx, "tcp", s.cfg.ListenAddr)
+	if err != nil {
+		return err
+	}
+	s.ln = ln
+	if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok {
+		s.cfg.Port = tcpAddr.Port
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/info", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(s.HostInfo())
+	})
+	mux.HandleFunc("/ws", s.handleWebSocket)
+	s.registerMobileStandaloneRoutes(mux)
+
+	s.httpSrv = &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 15 * time.Second,
+	}
+
+	if s.cfg.Advertise {
+		if err := discovery.StartAdvertiser(ctx, s.HostInfo); err != nil {
+			log.Printf("[anyremoted] UDP LAN advertiser notice: %v", err)
+		}
+	}
+
+	if strings.TrimSpace(s.cfg.RelayURL) != "" {
+		s.SetRelay(s.cfg.RelayURL, s.cfg.RelayToken)
+	}
+
+	go func() {
+		<-ctx.Done()
+		_ = s.Shutdown()
+	}()
+
+	if s.plat.LockStatus().CanUnlock {
+		go s.watchLockStateLoop(ctx)
+	}
+	if s.plat.Permissions().HasGUI && s.plat.Permissions().Accessibility {
+		go s.RestoreWindows(0)
+	}
+
+	go func() {
+		if err := s.httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
+			log.Printf("[anyremoted] http serve stopped: %v", err)
+		}
+	}()
+
+	return nil
+}
+
+func (s *Server) Port() int {
+	return s.cfg.Port
+}
+
+func (s *Server) Shutdown() error {
+	s.stopRelay()
+	s.clientsMu.Lock()
+	conns := make([]*clientConn, 0, len(s.clients))
+	for c := range s.clients {
+		conns = append(conns, c)
+	}
+	s.clientsMu.Unlock()
+	for _, c := range conns {
+		c.close()
+	}
+	s.RestoreWindows(0)
+	s.pty.CloseAll()
+	_ = s.plat.Close()
+	if s.httpSrv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		return s.httpSrv.Shutdown(ctx)
+	}
+	return nil
+}
+
+// ActiveClient is a controller device connected and authenticated right now.
+type ActiveClient struct {
+	DeviceID    string
+	DeviceName  string
+	ConnectedAt time.Time
+	// StreamingWindowID is the window it is streaming, 0 when none.
+	StreamingWindowID uint32
+	// P2P is true when its media goes over a WebRTC peer connection.
+	P2P bool
+}
+
+// ActiveClients lists the authenticated controllers connected now, oldest first.
+func (s *Server) ActiveClients() []ActiveClient {
+	s.clientsMu.Lock()
+	conns := make([]*clientConn, 0, len(s.clients))
+	var out []ActiveClient
+	for c := range s.clients {
+		if c.authed {
+			conns = append(conns, c)
+			out = append(out, ActiveClient{DeviceID: c.deviceID, DeviceName: c.deviceName, ConnectedAt: c.connectedAt})
+		}
+	}
+	s.clientsMu.Unlock()
+	for i, c := range conns {
+		c.streamMu.Lock()
+		out[i].StreamingWindowID = c.streamWinID
+		c.streamMu.Unlock()
+		c.rtcMu.Lock()
+		out[i].P2P = c.rtc != nil && c.rtc.IsConnected()
+		c.rtcMu.Unlock()
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ConnectedAt.Before(out[j].ConnectedAt) })
+	return out
+}
+
+// DisconnectClient closes every connection of the controller with deviceID and reports how many it closed.
+func (s *Server) DisconnectClient(deviceID string) int {
+	s.clientsMu.Lock()
+	var list []*clientConn
+	for c := range s.clients {
+		if c.authed && c.deviceID == deviceID {
+			list = append(list, c)
+		}
+	}
+	s.clientsMu.Unlock()
+	for _, c := range list {
+		c.close()
+	}
+	return len(list)
+}
+
+func (s *Server) broadcastEnvelope(msgType protocol.MessageType, payload any) {
+	env, err := protocol.NewEnvelope(msgType, "", payload)
+	if err != nil {
+		return
+	}
+	s.clientsMu.Lock()
+	list := make([]*clientConn, 0, len(s.clients))
+	for c := range s.clients {
+		if c.authed {
+			list = append(list, c)
+		}
+	}
+	s.clientsMu.Unlock()
+	for _, c := range list {
+		_ = c.sendEnvelope(env)
+	}
+}
+
+func (s *Server) watchLockStateLoop(ctx context.Context) {
+	lastLocked := s.plat.LockStatus().ScreenLocked
+	tk := time.NewTicker(1200 * time.Millisecond)
+	defer tk.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tk.C:
+			s.clientsMu.Lock()
+			hasAuthed := false
+			for c := range s.clients {
+				if c.authed {
+					hasAuthed = true
+					break
+				}
+			}
+			s.clientsMu.Unlock()
+			if !hasAuthed {
+				continue
+			}
+			curLocked := s.plat.LockStatus().ScreenLocked
+			if curLocked != lastLocked {
+				lastLocked = curLocked
+				s.broadcastEnvelope(protocol.MsgStateSnapshot, s.Snapshot())
+			}
+		}
+	}
+}
+
+func (s *Server) syncSleepAssertion() {
+	s.clientsMu.Lock()
+	activeStream := false
+	for c := range s.clients {
+		c.streamMu.Lock()
+		streaming := c.streamCancel != nil
+		c.streamMu.Unlock()
+		if streaming {
+			activeStream = true
+			break
+		}
+	}
+	s.clientsMu.Unlock()
+	_ = s.plat.SetPreventSleep(activeStream)
+}
+
+func (s *Server) UnlockWithPassword(password string, verifyOnly bool) protocol.UnlockHostResult {
+	s.unlockMu.Lock()
+	defer s.unlockMu.Unlock()
+
+	verified, err := s.plat.UnlockScreen(password, verifyOnly)
+	lock := s.plat.LockStatus()
+	if err != nil {
+		return protocol.UnlockHostResult{
+			Success:      false,
+			ScreenLocked: lock.ScreenLocked,
+			Verified:     false,
+			Message:      err.Error(),
+		}
+	}
+	if verifyOnly {
+		msg := "Mac 登录密码已加密保存"
+		if verified {
+			msg = "Mac 密码校验通过，已开启自动解锁"
+		}
+		return protocol.UnlockHostResult{
+			Success:      true,
+			ScreenLocked: lock.ScreenLocked,
+			Verified:     verified,
+			Message:      msg,
+		}
+	}
+	msg := "已点亮屏幕并成功解锁 Mac"
+	if lock.ScreenLocked {
+		msg = "解锁指令已发送，Mac 仍处于锁屏状态"
+	}
+	return protocol.UnlockHostResult{
+		Success:      !lock.ScreenLocked,
+		ScreenLocked: lock.ScreenLocked,
+		Verified:     verified,
+		Message:      msg,
+	}
+}
+
+type clientConn struct {
+	srv     *Server
+	ws      *websocket.Conn
+	writeMu sync.Mutex
+	authed  bool
+	// sec seals every message after the hello challenge; set once during the handshake.
+	sec *securechan.Channel
+
+	// Who is on the other end, set once the handshake succeeds (read under srv.clientsMu).
+	deviceID    string
+	deviceName  string
+	connectedAt time.Time
+	closed      chan struct{}
+	closeOne    sync.Once
+
+	// Priority async writer: ctrlOut (JSON/PTY) always preempts frameOut (1-slot overwrite video)
+	ctrlOut       chan []byte
+	frameOut      chan protocol.VideoFrame
+	frameSeq      atomic.Uint32
+	inFlightWS    atomic.Int32
+	lastWSFrameAt atomic.Int64 // UnixMilli of last WS binary frame write
+	lastFrameHash atomic.Uint64
+	lastAckedSeq  atomic.Uint32
+
+	streamMu     sync.Mutex
+	streamCancel context.CancelFunc
+	streamCtrl   platform.StreamController
+	streamWinID  uint32
+	showCursor   bool
+	abr          *adaptiveController
+
+	termMu    sync.Mutex
+	termUnsub map[string]func()
+
+	agentWatchMu     sync.Mutex
+	agentWatchCancel context.CancelFunc
+
+	rtcMu     sync.Mutex
+	rtc       *transport.Peer
+	preferRTC atomic.Bool
+}
+
+func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
+	ws, err := s.upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	s.serveWSConn(ws)
+}
+
+func (s *Server) serveWSConn(ws *websocket.Conn) {
+	cc := &clientConn{
+		srv:       s,
+		ws:        ws,
+		closed:    make(chan struct{}),
+		ctrlOut:   make(chan []byte, 256),
+		frameOut:  make(chan protocol.VideoFrame, 1),
+		abr:       newAdaptiveController(true),
+		termUnsub: make(map[string]func()),
+	}
+	cc.preferRTC.Store(true)
+	s.clientsMu.Lock()
+	s.clients[cc] = struct{}{}
+	s.clientsMu.Unlock()
+
+	defer func() {
+		cc.close()
+		s.clientsMu.Lock()
+		delete(s.clients, cc)
+		s.clientsMu.Unlock()
+	}()
+
+	if !cc.performHandshake() {
+		return
+	}
+
+	ws.SetPongHandler(func(string) error {
+		_ = ws.SetReadDeadline(time.Now().Add(wsReadTimeout))
+		return nil
+	})
+	_ = ws.SetReadDeadline(time.Now().Add(wsReadTimeout))
+
+	go cc.asyncWriterLoop()
+
+	for {
+		mt, raw, err := cc.readMessage()
+		if err != nil {
+			return
+		}
+		_ = ws.SetReadDeadline(time.Now().Add(wsReadTimeout))
+		if mt != websocket.TextMessage {
+			continue
+		}
+		var env protocol.Envelope
+		if err := json.Unmarshal(raw, &env); err != nil {
+			continue
+		}
+		cc.dispatch(env)
+	}
+}
+
+func (c *clientConn) performHandshake() bool {
+	_ = c.ws.SetReadDeadline(time.Now().Add(20 * time.Second))
+	_, raw, err := c.ws.ReadMessage()
+	if err != nil {
+		return false
+	}
+	var env protocol.Envelope
+	if json.Unmarshal(raw, &env) != nil || env.Type != protocol.MsgHello {
+		return false
+	}
+	var hello protocol.HelloRequest
+	if json.Unmarshal(env.Payload, &hello) != nil || hello.DeviceID == "" || hello.PublicKey == "" {
+		c.sendSyncError("", "invalid_hello", "missing device_id or public_key")
+		return false
+	}
+	if hello.KexPublicKey == "" {
+		c.sendSyncError(env.RequestID, "client_outdated", "this host requires an end-to-end encrypted client; update AnyRemote")
+		return false
+	}
+
+	nonce, err := auth.NewChallengeNonce()
+	if err != nil {
+		return false
+	}
+	eph, err := securechan.NewEphemeral()
+	if err != nil {
+		return false
+	}
+	id := c.srv.auth.Identity()
+	tr := securechan.Transcript{
+		ClientDeviceID:  hello.DeviceID,
+		ClientPublicKey: hello.PublicKey,
+		ClientKex:       hello.KexPublicKey,
+		Nonce:           nonce,
+		HostPublicKey:   id.PublicKeyBase64(),
+		HostKex:         eph.PublicBase64(),
+	}
+	trusted := c.srv.auth.IsTrusted(hello.DeviceID, hello.PublicKey)
+	pairingCode := ""
+	if !trusted {
+		pairingCode = c.srv.auth.CurrentPairingCode()
+	}
+	sec, err := securechan.Derive(eph, hello.KexPublicKey, tr, pairingCode, true)
+	if err != nil {
+		c.sendSyncError(env.RequestID, "invalid_hello", err.Error())
+		return false
+	}
+	chalEnv, _ := protocol.NewEnvelope(protocol.MsgHelloChallenge, env.RequestID, protocol.HelloChallenge{
+		Nonce:       nonce,
+		RequiresPIN: !trusted,
+		// Only what the client needs before the channel is up; the full HostInfo comes sealed in the ack.
+		Host:          publicHostInfo(c.srv.HostInfo()),
+		HostPublicKey: tr.HostPublicKey,
+		KexPublicKey:  tr.HostKex,
+		HostSignature: securechan.SignTranscript(id.PrivateKey, tr),
+	})
+	if err := c.writeRawSync(websocket.TextMessage, mustJSON(chalEnv)); err != nil {
+		return false
+	}
+	// Everything from here on is sealed, in both directions. writeRawSync reads sec under writeMu.
+	c.writeMu.Lock()
+	c.sec = sec
+	c.writeMu.Unlock()
+
+	_, rawAuth, err := c.readMessage()
+	if err != nil {
+		if errors.Is(err, securechan.ErrOpen) && !trusted {
+			// A client with another pairing code derives other keys; count it like a wrong code. The
+			// refusal is sealed with this side's keys, so the client sees only that it cannot open it.
+			_ = c.srv.auth.NotePairingFailure()
+			c.sendSyncError("", "auth_failed", "invalid pairing PIN")
+		}
+		return false
+	}
+	var authEnv protocol.Envelope
+	if json.Unmarshal(rawAuth, &authEnv) != nil || authEnv.Type != protocol.MsgHelloAuth {
+		return false
+	}
+	var authMsg protocol.HelloAuth
+	if json.Unmarshal(authEnv.Payload, &authMsg) != nil {
+		return false
+	}
+
+	if err := c.srv.auth.VerifyAndAuthenticate(hello.DeviceID, hello.DeviceName, hello.PublicKey, tr.HashBase64(), authMsg.Signature, authMsg.PIN); err != nil {
+		c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
+		return false
+	}
+
+	c.srv.clientsMu.Lock()
+	c.deviceID = hello.DeviceID
+	c.deviceName = hello.DeviceName
+	c.connectedAt = time.Now()
+	c.authed = true
+	c.srv.clientsMu.Unlock()
+	ackEnv, _ := protocol.NewEnvelope(protocol.MsgHelloAck, authEnv.RequestID, protocol.HelloAck{
+		Trusted:  true,
+		Snapshot: c.srv.Snapshot(),
+	})
+	return c.writeRawSync(websocket.TextMessage, mustJSON(ackEnv)) == nil
+}
+
+// publicHostInfo keeps the fields a client needs to verify the host and ask for a pairing code; they
+// travel before the end-to-end channel is up, so a relay gateway sees them.
+func publicHostInfo(h protocol.HostInfo) protocol.HostInfo {
+	return protocol.HostInfo{HostID: h.HostID, Hostname: h.Hostname, OS: h.OS, Version: h.Version}
+}
+
+// readMessage reads the next WebSocket message and, once the channel is up, opens it. A message that
+// is not sealed, or fails to open, ends the connection.
+func (c *clientConn) readMessage() (int, []byte, error) {
+	mt, raw, err := c.ws.ReadMessage()
+	if err != nil || c.sec == nil {
+		return mt, raw, err
+	}
+	if mt != websocket.BinaryMessage {
+		return 0, nil, securechan.ErrOpen
+	}
+	return c.sec.Open(raw)
+}
+
+// asyncWriterLoop ensures control/PTY messages ALWAYS jump ahead of large video frames on slow TCP links,
+// and caps unacknowledged WebSocket video frames to maxWSInFlightFrame (zero TCP bufferbloat!).
+func (c *clientConn) asyncWriterLoop() {
+	retryTick := time.NewTicker(40 * time.Millisecond)
+	defer retryTick.Stop()
+
+	for {
+		// Priority pass: drain control messages first
+		select {
+		case <-c.closed:
+			return
+		case raw := <-c.ctrlOut:
+			if c.writeRawSync(websocket.TextMessage, raw) != nil {
+				c.close()
+				return
+			}
+			continue
+		default:
+		}
+
+		select {
+		case <-c.closed:
+			return
+		case raw := <-c.ctrlOut:
+			if c.writeRawSync(websocket.TextMessage, raw) != nil {
+				c.close()
+				return
+			}
+		case vf := <-c.frameOut:
+			if !c.canSendWSFrame() {
+				// Re-park latest frame if slot is still empty so retryTick sends it once ACK arrives
+				select {
+				case c.frameOut <- vf:
+				default:
+				}
+				continue
+			}
+			c.inFlightWS.Add(1)
+			c.lastWSFrameAt.Store(time.Now().UnixMilli())
+			if c.writeRawSync(websocket.BinaryMessage, protocol.EncodeVideoFrame(vf)) != nil {
+				c.close()
+				return
+			}
+		case <-retryTick.C:
+			// Unblock stalled inFlight counter if ACKs were lost or delayed > 1.2s on extreme loss
+			lastAt := c.lastWSFrameAt.Load()
+			if c.inFlightWS.Load() > 0 && lastAt > 0 && time.Now().UnixMilli()-lastAt > 1200 {
+				c.inFlightWS.Store(0)
+			}
+		}
+	}
+}
+
+func (c *clientConn) canSendWSFrame() bool {
+	if c.inFlightWS.Load() < maxWSInFlightFrame {
+		return true
+	}
+	// Safety valve if an ACK was dropped over > 1.2s
+	lastAt := c.lastWSFrameAt.Load()
+	if lastAt > 0 && time.Now().UnixMilli()-lastAt > 1200 {
+		c.inFlightWS.Store(0)
+		return true
+	}
+	return false
+}
+
+func (c *clientConn) dispatch(env protocol.Envelope) {
+	switch env.Type {
+	case protocol.MsgPing:
+		pong, _ := protocol.NewEnvelope(protocol.MsgPong, env.RequestID, env.Payload)
+		_ = c.sendEnvelope(pong)
+
+	case protocol.MsgFrameAck:
+		var ack protocol.FrameAckPayload
+		if json.Unmarshal(env.Payload, &ack) == nil {
+			if cur := c.inFlightWS.Add(-1); cur < 0 {
+				c.inFlightWS.Store(0)
+			}
+			if ack.FrameSeq > c.lastAckedSeq.Load() {
+				c.lastAckedSeq.Store(ack.FrameSeq)
+			}
+			if ack.SentTsUs > 0 {
+				nowUs := uint64(time.Now().UnixMicro())
+				var deliveryMs float64
+				if nowUs > ack.SentTsUs {
+					deliveryMs = float64(nowUs-ack.SentTsUs) / 1000.0
+				}
+				var rtcBuf uint64
+				c.rtcMu.Lock()
+				if c.rtc != nil {
+					rtcBuf = c.rtc.BufferedFramesBytes()
+				}
+				c.rtcMu.Unlock()
+
+				c.streamMu.Lock()
+				ctrl := c.streamCtrl
+				winID := c.streamWinID
+				showCur := c.showCursor
+				c.streamMu.Unlock()
+
+				if ctrl != nil && winID == ack.WindowID {
+					if nextOpts, changed := c.abr.ObserveAck(deliveryMs, rtcBuf, winID, showCur); changed {
+						ctrl.Update(nextOpts)
+					}
+				}
+			}
+		}
+
+	case protocol.MsgListState:
+		snap, _ := protocol.NewEnvelope(protocol.MsgStateSnapshot, env.RequestID, c.srv.Snapshot())
+		_ = c.sendEnvelope(snap)
+
+	case protocol.MsgLaunchApp:
+		var req protocol.LaunchAppRequest
+		if json.Unmarshal(env.Payload, &req) != nil {
+			return
+		}
+		if err := c.srv.catalog.LaunchGUIApp(req); err != nil {
+			c.sendError(env.RequestID, "launch_failed", err.Error())
+			return
+		}
+		go func() {
+			time.Sleep(900 * time.Millisecond)
+			snap, _ := protocol.NewEnvelope(protocol.MsgStateSnapshot, "", c.srv.Snapshot())
+			_ = c.sendEnvelope(snap)
+		}()
+
+	case protocol.MsgFocusWindow:
+		var req protocol.FocusWindowRequest
+		if json.Unmarshal(env.Payload, &req) == nil {
+			_ = c.srv.plat.FocusWindow(req.WindowID)
+		}
+
+	case protocol.MsgResizeWindow:
+		var req protocol.ResizeWindowRequest
+		if json.Unmarshal(env.Payload, &req) == nil {
+			c.srv.recordOriginalBoundsBeforeResize(req.WindowID, req.Width, req.Height, c)
+			if err := c.srv.plat.ResizeWindow(req.WindowID, req.Width, req.Height); err != nil {
+				c.sendError(env.RequestID, "resize_failed", err.Error())
+			} else {
+				go func() {
+					time.Sleep(120 * time.Millisecond)
+					snap, _ := protocol.NewEnvelope(protocol.MsgStateSnapshot, "", c.srv.Snapshot())
+					_ = c.sendEnvelope(snap)
+				}()
+			}
+		}
+
+	case protocol.MsgRestoreWindows:
+		var req protocol.RestoreWindowsRequest
+		_ = json.Unmarshal(env.Payload, &req)
+		c.srv.RestoreWindows(req.WindowID)
+
+	case protocol.MsgStartWindowStream:
+		var req protocol.StartWindowStreamRequest
+		if json.Unmarshal(env.Payload, &req) != nil {
+			return
+		}
+		c.startStream(req, env.RequestID)
+
+	case protocol.MsgUpdateWindowStream:
+		var req protocol.StartWindowStreamRequest
+		if json.Unmarshal(env.Payload, &req) != nil {
+			return
+		}
+		c.preferRTC.Store(req.PreferRTC)
+		c.abr.SetEnabled(req.AdaptiveABR)
+		c.streamMu.Lock()
+		ctrl := c.streamCtrl
+		c.showCursor = req.ShowCursor
+		c.streamMu.Unlock()
+		if ctrl != nil {
+			if req.AdaptiveABR {
+				ctrl.Update(c.abr.CurrentOptions(req.WindowID, req.ShowCursor))
+			} else {
+				ctrl.Update(platform.StreamOptions{
+					WindowID:   req.WindowID,
+					MaxFPS:     req.MaxFPS,
+					MaxWidth:   req.MaxWidth,
+					Quality:    req.Quality,
+					ShowCursor: req.ShowCursor,
+				})
+			}
+		}
+
+	case protocol.MsgStopWindowStream:
+		c.stopStream()
+		c.srv.restoreWindowsOwnedBy(c)
+
+	case protocol.MsgClipboardSync:
+		var cp protocol.ClipboardPayload
+		if json.Unmarshal(env.Payload, &cp) == nil && cp.Text != "" {
+			_ = c.srv.plat.WriteClipboard(cp.Text)
+		}
+
+	case protocol.MsgUnlockHost:
+		var req protocol.UnlockHostRequest
+		if json.Unmarshal(env.Payload, &req) != nil {
+			return
+		}
+		go c.handleUnlockHost(req, env.RequestID)
+
+	case protocol.MsgInputEvent:
+		var ev protocol.InputEvent
+		if json.Unmarshal(env.Payload, &ev) == nil {
+			_ = c.srv.plat.InjectInput(ev)
+		}
+
+	case protocol.MsgTermCreate:
+		var req protocol.TermCreateRequest
+		if json.Unmarshal(env.Payload, &req) != nil {
+			return
+		}
+		resolved := ""
+		if req.PresetID != "" {
+			resolved = c.srv.catalog.ResolveCLICommand(req.PresetID)
+		}
+		sess, err := c.srv.pty.Create(req, resolved)
+		if err != nil {
+			c.sendError(env.RequestID, "term_create_failed", err.Error())
+			return
+		}
+		snap, _ := protocol.NewEnvelope(protocol.MsgStateSnapshot, env.RequestID, c.srv.Snapshot())
+		_ = c.sendEnvelope(snap)
+		c.attachTerm(sess.Info().SessionID, req.Cols, req.Rows)
+
+	case protocol.MsgTermAttach:
+		var req protocol.TermAttachRequest
+		if json.Unmarshal(env.Payload, &req) == nil {
+			c.attachTerm(req.SessionID, req.Cols, req.Rows)
+		}
+
+	case protocol.MsgTermDetach:
+		var req protocol.TermDetachRequest
+		if json.Unmarshal(env.Payload, &req) == nil {
+			c.detachTerm(req.SessionID)
+		}
+
+	case protocol.MsgTermInput:
+		var req protocol.TermDataPayload
+		if json.Unmarshal(env.Payload, &req) == nil {
+			if sess, ok := c.srv.pty.Get(req.SessionID); ok {
+				_ = sess.WriteInput(req.Data)
+			}
+		}
+
+	case protocol.MsgTermResize:
+		var req protocol.TermResizeRequest
+		if json.Unmarshal(env.Payload, &req) == nil {
+			if sess, ok := c.srv.pty.Get(req.SessionID); ok {
+				_ = sess.Resize(req.Cols, req.Rows)
+			}
+		}
+
+	case protocol.MsgTermKill:
+		var req protocol.TermKillRequest
+		if json.Unmarshal(env.Payload, &req) == nil {
+			c.detachTerm(req.SessionID)
+			_ = c.srv.pty.Kill(req.SessionID)
+			snap, _ := protocol.NewEnvelope(protocol.MsgStateSnapshot, env.RequestID, c.srv.Snapshot())
+			_ = c.sendEnvelope(snap)
+		}
+
+	case protocol.MsgWebRTCOffer:
+		var offer protocol.WebRTCSDPPayload
+		if json.Unmarshal(env.Payload, &offer) != nil {
+			return
+		}
+		c.handleWebRTCOffer(offer, env.RequestID)
+
+	case protocol.MsgWebRTCCandidate:
+		var cand protocol.WebRTCCandidatePayload
+		if json.Unmarshal(env.Payload, &cand) == nil {
+			c.rtcMu.Lock()
+			peer := c.rtc
+			c.rtcMu.Unlock()
+			if peer != nil {
+				_ = peer.AddCandidate(cand)
+			}
+		}
+
+	case protocol.MsgListAgentThreads:
+		go func(reqID string) {
+			threads := c.srv.agents.ListThreads()
+			out, _ := protocol.NewEnvelope(protocol.MsgAgentThreadList, reqID, protocol.AgentThreadListPayload{Threads: threads})
+			_ = c.sendEnvelope(out)
+		}(env.RequestID)
+
+	case protocol.MsgWatchAgentThread:
+		var req protocol.WatchAgentThreadRequest
+		if json.Unmarshal(env.Payload, &req) == nil {
+			c.startAgentThreadWatch(req.ThreadID, env.RequestID)
+		}
+
+	case protocol.MsgSendAgentPrompt:
+		var req protocol.SendAgentPromptRequest
+		if json.Unmarshal(env.Payload, &req) != nil {
+			return
+		}
+		go func(reqID string) {
+			ack, err := c.srv.agents.SendPrompt(req)
+			if err != nil {
+				c.sendError(reqID, "agent_prompt_failed", err.Error())
+				return
+			}
+			out, _ := protocol.NewEnvelope(protocol.MsgAgentPromptAck, reqID, ack)
+			_ = c.sendEnvelope(out)
+			if req.ThreadID != "" {
+				if snap, err := c.srv.agents.ReadThread(req.ThreadID); err == nil {
+					sEnv, _ := protocol.NewEnvelope(protocol.MsgAgentThreadSnapshot, "", snap)
+					_ = c.sendEnvelope(sEnv)
+				}
+			}
+		}(env.RequestID)
+
+	case protocol.MsgGetGitDiff:
+		var req protocol.GetGitDiffRequest
+		_ = json.Unmarshal(env.Payload, &req)
+		go func(reqID, ws string) {
+			diff := c.srv.agents.InspectGitDiff(ws)
+			out, _ := protocol.NewEnvelope(protocol.MsgGitDiffSnapshot, reqID, diff)
+			_ = c.sendEnvelope(out)
+		}(env.RequestID, req.Workspace)
+
+	case protocol.MsgGitFileAction:
+		var req protocol.GitFileActionRequest
+		if json.Unmarshal(env.Payload, &req) != nil {
+			return
+		}
+		go func(reqID string, r protocol.GitFileActionRequest) {
+			diff, err := c.srv.agents.ApplyGitAction(r)
+			if err != nil {
+				c.sendError(reqID, "git_action_failed", err.Error())
+				return
+			}
+			out, _ := protocol.NewEnvelope(protocol.MsgGitDiffSnapshot, reqID, diff)
+			_ = c.sendEnvelope(out)
+		}(env.RequestID, req)
+	}
+}
+
+func (c *clientConn) stopAgentThreadWatch() {
+	c.agentWatchMu.Lock()
+	cancel := c.agentWatchCancel
+	c.agentWatchCancel = nil
+	c.agentWatchMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (c *clientConn) startAgentThreadWatch(threadID, reqID string) {
+	c.stopAgentThreadWatch()
+	if threadID == "" {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	c.agentWatchMu.Lock()
+	c.agentWatchCancel = cancel
+	c.agentWatchMu.Unlock()
+
+	go func() {
+		if snap, err := c.srv.agents.ReadThread(threadID); err == nil {
+			env, _ := protocol.NewEnvelope(protocol.MsgAgentThreadSnapshot, reqID, snap)
+			_ = c.sendEnvelope(env)
+		}
+		lastMtime, lastSize, lastOv, _ := c.srv.agents.ThreadFileState(threadID)
+		tk := time.NewTicker(750 * time.Millisecond)
+		defer tk.Stop()
+		for {
+			select {
+			case <-c.closed:
+				return
+			case <-ctx.Done():
+				return
+			case <-tk.C:
+				mt, sz, ov, ok := c.srv.agents.ThreadFileState(threadID)
+				if !ok {
+					continue
+				}
+				if mt != lastMtime || sz != lastSize || ov != lastOv {
+					lastMtime, lastSize, lastOv = mt, sz, ov
+					if snap, err := c.srv.agents.ReadThread(threadID); err == nil {
+						env, _ := protocol.NewEnvelope(protocol.MsgAgentThreadSnapshot, "", snap)
+						_ = c.sendEnvelope(env)
+					}
+				}
+			}
+		}
+	}()
+}
+
+func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID string) {
+	c.stopStream()
+
+	c.preferRTC.Store(req.PreferRTC)
+	c.abr.SetEnabled(req.AdaptiveABR)
+	c.inFlightWS.Store(0)
+	c.lastFrameHash.Store(0)
+
+	initOpts := platform.StreamOptions{
+		WindowID:   req.WindowID,
+		MaxFPS:     req.MaxFPS,
+		MaxWidth:   req.MaxWidth,
+		Quality:    req.Quality,
+		ShowCursor: req.ShowCursor,
+	}
+	if req.AdaptiveABR {
+		initOpts = c.abr.CurrentOptions(req.WindowID, req.ShowCursor)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	c.streamMu.Lock()
+	c.streamCancel = cancel
+	c.streamWinID = req.WindowID
+	c.showCursor = req.ShowCursor
+	c.streamMu.Unlock()
+
+	ctrl, err := c.srv.plat.StartWindowStream(ctx, initOpts, func(cf platform.CapturedFrame) {
+		// Skip byte-identical duplicate frames once the previous frame has been acknowledged
+		h := hashBytes64(cf.Data)
+		prevHash := c.lastFrameHash.Swap(h)
+		if h == prevHash && c.lastAckedSeq.Load() > 0 && c.inFlightWS.Load() == 0 {
+			return
+		}
+
+		seq := c.frameSeq.Add(1)
+		vf := protocol.VideoFrame{
+			Codec:       cf.Codec,
+			WindowID:    cf.WindowID,
+			Width:       cf.Width,
+			Height:      cf.Height,
+			TimestampUs: uint64(time.Now().UnixMicro()),
+			FrameSeq:    seq,
+			Data:        cf.Data,
+		}
+
+		c.rtcMu.Lock()
+		peer := c.rtc
+		c.rtcMu.Unlock()
+		if c.preferRTC.Load() && peer != nil && peer.IsConnected() {
+			if peer.SendVideoFrame(vf) == nil {
+				return
+			}
+		}
+
+		// Enqueue onto 1-slot latest-frame WebSocket queue (overwrite stale unshipped frame!)
+		select {
+		case c.frameOut <- vf:
+		default:
+			select {
+			case <-c.frameOut:
+			default:
+			}
+			select {
+			case c.frameOut <- vf:
+			default:
+			}
+		}
+	})
+	if err != nil {
+		cancel()
+		c.sendError(reqID, "stream_start_failed", err.Error())
+		return
+	}
+
+	c.streamMu.Lock()
+	c.streamCtrl = ctrl
+	c.streamMu.Unlock()
+	c.srv.syncSleepAssertion()
+
+	go c.watchAppPopupsAndClipboard(ctx, req.WindowID)
+}
+
+func (c *clientConn) handleUnlockHost(req protocol.UnlockHostRequest, reqID string) {
+	password, err := c.srv.auth.DecryptUnlockPassword(req.EphemeralPubKey, req.Nonce, req.Ciphertext)
+	if err != nil {
+		lock := c.srv.plat.LockStatus()
+		out, _ := protocol.NewEnvelope(protocol.MsgUnlockHostResult, reqID, protocol.UnlockHostResult{
+			Success:      false,
+			ScreenLocked: lock.ScreenLocked,
+			Message:      "解锁口令解密失败：" + err.Error(),
+		})
+		_ = c.sendEnvelope(out)
+		return
+	}
+
+	res := c.srv.UnlockWithPassword(password, req.VerifyOnly)
+	out, _ := protocol.NewEnvelope(protocol.MsgUnlockHostResult, reqID, res)
+	_ = c.sendEnvelope(out)
+
+	if !req.VerifyOnly {
+		time.Sleep(180 * time.Millisecond)
+		c.srv.broadcastEnvelope(protocol.MsgStateSnapshot, c.srv.Snapshot())
+	}
+}
+
+func (c *clientConn) watchAppPopupsAndClipboard(ctx context.Context, targetWinID uint32) {
+	wins, _ := c.srv.plat.ListWindows()
+	var targetPID int
+	known := map[uint32]bool{}
+	for _, w := range wins {
+		if w.WindowID == targetWinID {
+			targetPID = w.PID
+		}
+	}
+	for _, w := range wins {
+		if targetPID != 0 && w.PID == targetPID {
+			known[w.WindowID] = true
+		}
+	}
+
+	_, lastClipChange, _ := c.srv.plat.ReadClipboard(-1)
+
+	ticker := time.NewTicker(650 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.closed:
+			return
+		case <-ticker.C:
+			if txt, nextChange, changed := c.srv.plat.ReadClipboard(lastClipChange); changed {
+				lastClipChange = nextChange
+				if txt != "" {
+					cpEnv, _ := protocol.NewEnvelope(protocol.MsgClipboardSync, "", protocol.ClipboardPayload{Text: txt})
+					_ = c.sendEnvelope(cpEnv)
+				}
+			} else {
+				lastClipChange = nextChange
+			}
+
+			if targetPID == 0 {
+				continue
+			}
+			cur, err := c.srv.plat.ListWindows()
+			if err != nil {
+				continue
+			}
+			for _, w := range cur {
+				if w.PID == targetPID && !known[w.WindowID] {
+					known[w.WindowID] = true
+					notice, _ := protocol.NewEnvelope(protocol.MsgWindowPopupNotice, "", protocol.WindowPopupNotice{
+						ParentWindowID: targetWinID,
+						PopupWindow:    w,
+					})
+					_ = c.sendEnvelope(notice)
+					snap, _ := protocol.NewEnvelope(protocol.MsgStateSnapshot, "", c.srv.Snapshot())
+					_ = c.sendEnvelope(snap)
+				}
+			}
+		}
+	}
+}
+
+func (c *clientConn) stopStream() {
+	c.streamMu.Lock()
+	cancel := c.streamCancel
+	c.streamCancel = nil
+	c.streamCtrl = nil
+	c.streamWinID = 0
+	c.streamMu.Unlock()
+	if cancel != nil {
+		cancel()
+		c.srv.syncSleepAssertion()
+	}
+}
+
+func (c *clientConn) attachTerm(sessionID string, cols, rows uint16) {
+	sess, ok := c.srv.pty.Get(sessionID)
+	if !ok {
+		c.sendError("", "term_not_found", "terminal session does not exist")
+		return
+	}
+	c.detachTerm(sessionID)
+
+	backlog, ch, unsub := sess.Subscribe(cols, rows)
+	c.termMu.Lock()
+	c.termUnsub[sessionID] = unsub
+	c.termMu.Unlock()
+
+	if len(backlog) > 0 {
+		env, _ := protocol.NewEnvelope(protocol.MsgTermOutput, "", protocol.TermDataPayload{
+			SessionID: sessionID,
+			Data:      backlog,
+		})
+		_ = c.sendEnvelope(env)
+	}
+
+	go func() {
+		for {
+			select {
+			case <-c.closed:
+				return
+			case chunk, ok := <-ch:
+				if !ok {
+					return
+				}
+				env, _ := protocol.NewEnvelope(protocol.MsgTermOutput, "", protocol.TermDataPayload{
+					SessionID: sessionID,
+					Data:      chunk,
+				})
+				if c.sendEnvelope(env) != nil {
+					return
+				}
+			}
+		}
+	}()
+}
+
+func (c *clientConn) detachTerm(sessionID string) {
+	c.termMu.Lock()
+	unsub, ok := c.termUnsub[sessionID]
+	if ok {
+		delete(c.termUnsub, sessionID)
+	}
+	c.termMu.Unlock()
+	if ok && unsub != nil {
+		unsub()
+	}
+}
+
+func (c *clientConn) handleWebRTCOffer(offer protocol.WebRTCSDPPayload, reqID string) {
+	c.rtcMu.Lock()
+	old := c.rtc
+	c.rtc = nil
+	c.rtcMu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
+
+	peer, ans, err := transport.NewAnswerPeer(offer, c.srv.cfg.ICEServers, transport.PeerCallbacks{
+		OnInput: func(ev protocol.InputEvent) {
+			_ = c.srv.plat.InjectInput(ev)
+		},
+		OnCandidate: func(cand protocol.WebRTCCandidatePayload) {
+			env, _ := protocol.NewEnvelope(protocol.MsgWebRTCCandidate, "", cand)
+			_ = c.sendEnvelope(env)
+		},
+	})
+	if err != nil {
+		c.sendError(reqID, "webrtc_failed", err.Error())
+		return
+	}
+	c.rtcMu.Lock()
+	c.rtc = peer
+	c.rtcMu.Unlock()
+
+	ansEnv, _ := protocol.NewEnvelope(protocol.MsgWebRTCAnswer, reqID, ans)
+	_ = c.sendEnvelope(ansEnv)
+}
+
+func (c *clientConn) sendError(reqID, code, msg string) {
+	env, _ := protocol.NewEnvelope(protocol.MsgError, reqID, protocol.ErrorPayload{
+		Code:    code,
+		Message: msg,
+	})
+	_ = c.sendEnvelope(env)
+}
+
+func (c *clientConn) sendSyncError(reqID, code, msg string) {
+	env, _ := protocol.NewEnvelope(protocol.MsgError, reqID, protocol.ErrorPayload{
+		Code:    code,
+		Message: msg,
+	})
+	_ = c.writeRawSync(websocket.TextMessage, mustJSON(env))
+}
+
+func (c *clientConn) sendEnvelope(env protocol.Envelope) error {
+	raw, err := json.Marshal(env)
+	if err != nil {
+		return err
+	}
+	select {
+	case <-c.closed:
+		return errors.New("connection closed")
+	case c.ctrlOut <- raw:
+		return nil
+	default:
+		// Control queue full under severe network stall: block briefly before giving up
+		select {
+		case <-c.closed:
+			return errors.New("connection closed")
+		case c.ctrlOut <- raw:
+			return nil
+		case <-time.After(3 * time.Second):
+			return errors.New("control queue saturated")
+		}
+	}
+}
+
+func (c *clientConn) writeRawSync(msgType int, data []byte) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	_ = c.ws.SetWriteDeadline(time.Now().Add(wsWriteTimeout))
+	if c.sec != nil {
+		// Sealed under writeMu, so the wire order matches the channel's sequence numbers.
+		return c.ws.WriteMessage(websocket.BinaryMessage, c.sec.Seal(msgType, data))
+	}
+	return c.ws.WriteMessage(msgType, data)
+}
+
+func (c *clientConn) close() {
+	c.closeOne.Do(func() {
+		close(c.closed)
+		_ = c.ws.Close()
+		c.stopStream()
+		c.srv.restoreWindowsOwnedBy(c)
+		c.stopAgentThreadWatch()
+		c.termMu.Lock()
+		for sid, fn := range c.termUnsub {
+			delete(c.termUnsub, sid)
+			fn()
+		}
+		c.termMu.Unlock()
+		c.rtcMu.Lock()
+		peer := c.rtc
+		c.rtc = nil
+		c.rtcMu.Unlock()
+		if peer != nil {
+			go func() {
+				_ = peer.Close()
+			}()
+		}
+	})
+}
+
+func mustJSON(v any) []byte {
+	b, _ := json.Marshal(v)
+	return b
+}
+
+func hashBytes64(b []byte) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write(b)
+	return h.Sum64()
+}

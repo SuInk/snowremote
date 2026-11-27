@@ -1,0 +1,153 @@
+package uiapp
+
+import (
+	"image"
+	"image/png"
+	"os"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"anyremote/internal/catalog"
+	"anyremote/internal/clientconn"
+	"anyremote/internal/discovery"
+	"anyremote/internal/host"
+	"anyremote/internal/platform"
+	"anyremote/internal/protocol"
+)
+
+func TestVisualSnapshotPreview(t *testing.T) {
+	outLight := os.Getenv("ANYREMOTE_PREVIEW_LIGHT")
+	outDark := os.Getenv("ANYREMOTE_PREVIEW_DARK")
+	outStream := os.Getenv("ANYREMOTE_PREVIEW_STREAM")
+	outPrefs := os.Getenv("ANYREMOTE_PREVIEW_PREFS")
+	if outLight == "" && outDark == "" && outStream == "" && outPrefs == "" {
+		return
+	}
+
+	app, err := New(Options{
+		AutoStartLocalHost: false,
+		InitialEndpoint:    "127.0.0.1:7890",
+		ConfigDir:          t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() {
+		app.conn = nil
+		app.localHost = nil
+		app.cleanup()
+	}()
+
+	if srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir(), FixedPIN: "582910"}); err == nil {
+		app.localHost = srv
+		app.localHostOn = true
+	}
+
+	plat, err := platform.NewProvider()
+	if err == nil {
+		defer plat.Close()
+		wins, _ := plat.ListWindows()
+		reg := catalog.NewRegistry()
+		app.snapshot = protocol.StateSnapshot{
+			Host: protocol.HostInfo{
+				HostID:    "f73613e6",
+				Hostname:  "MacBook Pro",
+				OS:        "darwin",
+				Arch:      "arm64",
+				HasGUI:    true,
+				Addresses: []string{"192.168.8.27", "100.71.61.107"},
+			},
+			Apps: reg.Snapshot(wins),
+			Sessions: []protocol.TermSessionInfo{
+				{SessionID: "s1", Title: "zsh — anyremote"},
+			},
+		}
+	}
+	app.discovered = []discovery.DiscoveredHost{
+		{
+			Host:     protocol.HostInfo{HostID: "99a1cc02", Hostname: "Mac mini", HasGUI: true},
+			Endpoint: "100.71.61.108:7890",
+			Source:   "tailscale",
+		},
+		{
+			Host:     protocol.HostInfo{HostID: "88b2dd01", Hostname: "ubuntu-dev", HasGUI: false},
+			Endpoint: "100.71.88.12:7890",
+			Source:   "tailscale",
+		},
+	}
+	app.conn = &clientconn.Client{}
+	app.rtcConnected = true
+	app.rttMs = 3
+	app.lastFPS = 60
+	app.bitrateKBps = 420
+	app.permScreenOK = true
+	app.permAccessOK = true
+	app.settings.BrowserLayout = "grid"
+
+	save := func(path string, th *ui.Theme) {
+		if path == "" {
+			return
+		}
+		viewFn := func(c *ui.Context) {
+			c.SetTheme(th)
+			app.View(c)
+		}
+		_ = ui.Render(viewFn, 420, 868, 2.0)
+		img := ui.Render(viewFn, 420, 868, 2.0)
+		f, err := os.Create(path)
+		if err != nil {
+			t.Fatalf("create %s: %v", path, err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, img); err != nil {
+			t.Fatalf("encode %s: %v", path, err)
+		}
+	}
+
+	save(outLight, ui.LightTheme())
+	save(outDark, ui.DarkTheme())
+
+	if outPrefs != "" {
+		app.page = navPreferences
+		save(outPrefs, ui.DarkTheme())
+		app.page = navWindows
+	}
+
+	if outStream != "" {
+		mockCanvas := ui.Render(func(c *ui.Context) {
+			c.SetTheme(ui.DarkTheme())
+			th := c.Theme()
+			ui.Row(c).Fill().Background(ui.Hex("#1E1F22")).Children(func() {
+				ui.Column(c).Width(210).FillHeight().Padding(14).Gap(8).Background(ui.Hex("#25262A")).Children(func() {
+					ui.Text(c, "EXPLORER").FontSize(11).Bold().TextColor(th.TextMuted)
+					ui.Text(c, "internal/uiapp/app.go").FontSize(12.5).TextColor(ui.RGB(88, 166, 255))
+					ui.Text(c, "internal/uiapp/menus_and_prefs.go").FontSize(12.5)
+					ui.Text(c, "internal/host/abr.go").FontSize(12.5)
+					ui.Text(c, "internal/transport/webrtc.go").FontSize(12.5)
+				})
+				ui.Column(c).Grow(1).FillHeight().Padding(18, 22).Gap(8).Children(func() {
+					ui.Text(c, "package uiapp // Live Remote Window Stream (Antigravity)").FontSize(13).TextColor(th.TextMuted)
+					ui.Divider(c)
+					ui.Text(c, "func (a *App) buildDisplayMenu(m *ui.Menu, winID uint32) {").FontSize(13)
+					ui.Text(c, "    // Full Display, Control, Shortcut, and Network menus with live HUD").FontSize(13).TextColor(ui.RGB(120, 200, 140))
+					ui.Text(c, "}").FontSize(13)
+				})
+			})
+		}, 1000, 620, 2.0)
+
+		var rgbaImg image.Image = mockCanvas
+		app.mode = modeWindowStream
+		app.activeWindow = &protocol.WindowInfo{
+			WindowID: 101,
+			AppName:  "Antigravity",
+			Title:    "anyremote — internal/uiapp/menus_and_prefs.go",
+		}
+		app.streamBitmap = ui.NewBitmap(rgbaImg)
+		app.lastFrameW = 2000
+		app.lastFrameH = 1240
+		app.settings.AutoFitRemoteWin = false
+		app.settings.ShowStatsHUD = true
+		save(outStream, ui.DarkTheme())
+	}
+}

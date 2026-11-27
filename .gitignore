@@ -1,0 +1,21 @@
+# Local toolchains & build artifacts
+.toolchains/
+bin/
+dist/
+build/
+*.exe
+*.dll
+*.so
+*.dylib
+*.app
+*.ipa
+*.dmg
+
+# OS & editor files
+.DS_Store
+.idea/
+.vscode/
+
+# Runtime state & test artifacts
+.anyremote-dev/
+*.log

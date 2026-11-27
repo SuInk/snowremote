@@ -1,0 +1,63 @@
+package platform
+
+import (
+	"context"
+
+	"anyremote/internal/protocol"
+)
+
+// PermissionStatus reports OS-level capture and input injection permissions.
+type PermissionStatus struct {
+	HasGUI          bool
+	ScreenRecording bool
+	Accessibility   bool
+}
+
+// ScreenLockStatus reports whether the host OS session is currently screen-locked and supports remote unlock.
+type ScreenLockStatus struct {
+	CanUnlock    bool
+	ScreenLocked bool
+	LoginUser    string
+}
+
+// StreamOptions configures per-window real-time frame capture.
+type StreamOptions struct {
+	WindowID   uint32
+	MaxFPS     int
+	MaxWidth   int
+	Quality    int // 1..100
+	ShowCursor bool
+}
+
+// CapturedFrame holds an encoded window frame captured from an individual app window.
+type CapturedFrame struct {
+	Seq         uint64
+	WindowID    uint32
+	Width       uint32
+	Height      uint32
+	TimestampUs uint64
+	Codec       uint8 // protocol.CodecJPEG or protocol.CodecH264
+	Data        []byte
+}
+
+// StreamController allows live dynamic FPS/quality/cursor adjustments without restarting capture.
+type StreamController interface {
+	Update(opts StreamOptions)
+}
+
+// Provider abstracts OS-specific window enumeration, per-window capture, clipboard, and input injection.
+type Provider interface {
+	Permissions() PermissionStatus
+	RequestPermissions()
+	LockStatus() ScreenLockStatus
+	UnlockScreen(password string, verifyOnly bool) (verified bool, err error)
+	SetPreventSleep(enable bool) error
+	ListWindows() ([]protocol.WindowInfo, error)
+	FocusWindow(windowID uint32) error
+	ResizeWindow(windowID uint32, width, height float64) error
+	InjectInput(ev protocol.InputEvent) error
+	ReadClipboard(lastChange int64) (text string, newChange int64, changed bool)
+	WriteClipboard(text string) error
+	StartWindowStream(ctx context.Context, opts StreamOptions, onFrame func(CapturedFrame)) (StreamController, error)
+	Close() error
+}

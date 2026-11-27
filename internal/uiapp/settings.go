@@ -1,0 +1,137 @@
+package uiapp
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+
+	"anyremote/internal/auth"
+)
+
+type qualityPreset int
+
+const (
+	qualityAuto qualityPreset = iota
+	qualityTurbo60
+	qualityHD60
+	qualityRetina
+	qualityDataSaver
+	qualityCustom
+)
+
+type scaleMode string
+
+const (
+	scaleContain   scaleMode = "contain"
+	scaleFill      scaleMode = "fill"
+	scaleScaleDown scaleMode = "scaledown"
+)
+
+// PortraitConvertMode controls how a 16:9 / 16:10 desktop landscape window transforms onto a 9:19.5 portrait phone.
+type PortraitConvertMode int
+
+const (
+	ConvertPortraitReflow PortraitConvertMode = iota // 竖屏重排：将远端流式窗口重设为手机竖向比例，退出自动还原
+	ConvertColumnSlice                               // 等高分栏：高度撑满竖屏零黑边，左/中/右三栏横向切换（适合宽屏多栏 IDE）
+	ConvertHandheldSplit                             // 掌机半屏：上屏无黑边全景 + 下屏磨砂大拇指触控板与滚轮滑槽
+	ConvertRotate90                                  // 90° 满屏：免解系统方向锁，画面旋转 90° 铺满整块竖屏并逆向映射触控
+)
+
+// UserSettings persists all display, input, shortcut, and network preferences across launches.
+type UserSettings struct {
+	// Display & Encoding
+	Preset           qualityPreset       `json:"preset"`
+	PortraitMode     PortraitConvertMode `json:"portrait_mode"`
+	CustomFPS        int                 `json:"custom_fps"`
+	CustomMaxWidth   int           `json:"custom_max_width"`
+	CustomQuality    int           `json:"custom_quality"`
+	ScaleMode        scaleMode     `json:"scale_mode"`
+	AutoFitRemoteWin bool          `json:"auto_fit_remote_win"`
+	ShowStatsHUD     bool          `json:"show_stats_hud"`
+
+	// Pointer, Keyboard & Clipboard
+	ViewOnly          bool    `json:"view_only"`
+	TrackpadMode      bool    `json:"trackpad_mode"`
+	ShowRemoteCursor  bool    `json:"show_remote_cursor"`
+	InvertScroll      bool    `json:"invert_scroll"`
+	ScrollSpeed       float64 `json:"scroll_speed"`
+	SwapCtrlCmd       bool    `json:"swap_ctrl_cmd"`
+	AutoClipboardSync bool    `json:"auto_clipboard_sync"`
+
+	// Network, Relay Gateway & Workspace Layout
+	ForceTCP      bool   `json:"force_tcp"`
+	RelayURL      string `json:"relay_url,omitempty"`
+	RelayToken    string `json:"relay_token,omitempty"`
+	RelayHostID   string `json:"relay_host_id,omitempty"`
+	HostRelayOff  bool   `json:"host_relay_off,omitempty"` // this Mac does not register with the gateway
+	BrowserLayout string `json:"browser_layout"` // "grid" or "list"
+}
+
+func defaultUserSettings() UserSettings {
+	return UserSettings{
+		Preset:            qualityAuto,
+		PortraitMode:      ConvertColumnSlice,
+		CustomFPS:         60,
+		CustomMaxWidth:    1920,
+		CustomQuality:     80,
+		ScaleMode:         scaleContain,
+		AutoFitRemoteWin:  false,
+		ShowStatsHUD:      false,
+		ViewOnly:          false,
+		TrackpadMode:      false,
+		ShowRemoteCursor:  false,
+		InvertScroll:      false,
+		ScrollSpeed:       1.0,
+		SwapCtrlCmd:       false,
+		AutoClipboardSync: true,
+		ForceTCP:          false,
+		BrowserLayout:     "grid",
+	}
+}
+
+// settingsFilePath is ui_settings.json in dir, or in the default config directory when dir is "".
+func settingsFilePath(dir string) string {
+	if dir == "" {
+		dir = auth.DefaultConfigDir()
+	}
+	return filepath.Join(dir, "ui_settings.json")
+}
+
+func loadUserSettings(dir string) UserSettings {
+	cfg := defaultUserSettings()
+	raw, err := os.ReadFile(settingsFilePath(dir))
+	if err != nil {
+		return cfg
+	}
+	_ = json.Unmarshal(raw, &cfg)
+	if cfg.CustomFPS < 10 || cfg.CustomFPS > 60 {
+		cfg.CustomFPS = 60
+	}
+	if cfg.CustomMaxWidth < 640 || cfg.CustomMaxWidth > 3840 {
+		cfg.CustomMaxWidth = 1920
+	}
+	if cfg.CustomQuality < 30 || cfg.CustomQuality > 98 {
+		cfg.CustomQuality = 80
+	}
+	if cfg.ScaleMode != scaleContain && cfg.ScaleMode != scaleFill && cfg.ScaleMode != scaleScaleDown {
+		cfg.ScaleMode = scaleContain
+	}
+	if cfg.ScrollSpeed <= 0.1 || cfg.ScrollSpeed > 5.0 {
+		cfg.ScrollSpeed = 1.0
+	}
+	if cfg.BrowserLayout != "grid" && cfg.BrowserLayout != "list" {
+		cfg.BrowserLayout = "grid"
+	}
+	if cfg.PortraitMode < ConvertPortraitReflow || cfg.PortraitMode > ConvertRotate90 {
+		cfg.PortraitMode = ConvertColumnSlice
+	}
+	return cfg
+}
+
+func saveUserSettings(dir string, cfg UserSettings) {
+	p := settingsFilePath(dir)
+	_ = os.MkdirAll(filepath.Dir(p), 0o700)
+	if raw, err := json.MarshalIndent(cfg, "", "  "); err == nil {
+		_ = os.WriteFile(p, raw, 0o600)
+	}
+}

@@ -1,0 +1,403 @@
+package ptymgr
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"anyremote/internal/protocol"
+)
+
+const defaultRingCapacity = 1024 * 1024 // 1 MiB scrollback / screen state buffer per CLI session
+
+// ringBuffer stores the most recent terminal output bytes so reconnecting mobile/desktop
+// clients immediately recover recent screen output without killing the running CLI process.
+type ringBuffer struct {
+	buf  []byte
+	size int
+	head int
+	full bool
+}
+
+func newRingBuffer(capacity int) *ringBuffer {
+	return &ringBuffer{
+		buf:  make([]byte, capacity),
+		size: capacity,
+	}
+}
+
+func (r *ringBuffer) Write(p []byte) {
+	if len(p) >= r.size {
+		copy(r.buf, p[len(p)-r.size:])
+		r.head = 0
+		r.full = true
+		return
+	}
+	remain := r.size - r.head
+	if len(p) <= remain {
+		copy(r.buf[r.head:], p)
+		r.head += len(p)
+		if r.head == r.size {
+			r.head = 0
+			r.full = true
+		}
+		return
+	}
+	copy(r.buf[r.head:], p[:remain])
+	copy(r.buf[0:], p[remain:])
+	r.head = len(p) - remain
+	r.full = true
+}
+
+func (r *ringBuffer) Snapshot() []byte {
+	if !r.full {
+		out := make([]byte, r.head)
+		copy(out, r.buf[:r.head])
+		return out
+	}
+	out := make([]byte, r.size)
+	n := copy(out, r.buf[r.head:])
+	copy(out[n:], r.buf[:r.head])
+	return out
+}
+
+// Session represents a persistent pseudo-terminal session decoupled from network connections.
+type Session struct {
+	mu        sync.Mutex
+	info      protocol.TermSessionInfo
+	cmd       *exec.Cmd
+	ptmx      *os.File
+	ring      *ringBuffer
+	subs      map[uint64]chan []byte
+	nextSubID uint64
+	done      chan struct{}
+	onExit    func(sessionID string, code int)
+}
+
+func (s *Session) Info() protocol.TermSessionInfo {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cp := s.info
+	cp.Clients = len(s.subs)
+	return cp
+}
+
+func (s *Session) WriteInput(data []byte) error {
+	s.mu.Lock()
+	ptmx := s.ptmx
+	running := s.info.Running
+	s.mu.Unlock()
+	if !running || ptmx == nil {
+		return errors.New("terminal session is not running")
+	}
+	_, err := ptmx.Write(data)
+	return err
+}
+
+func (s *Session) Resize(cols, rows uint16) error {
+	if cols == 0 || rows == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.info.Cols = cols
+	s.info.Rows = rows
+	if s.ptmx == nil || !s.info.Running {
+		return nil
+	}
+	return ptySetsize(s.ptmx, cols, rows)
+}
+
+// Subscribe attaches a client, atomically returning the buffered scrollback and a live channel.
+func (s *Session) Subscribe(cols, rows uint16) (backlog []byte, ch <-chan []byte, unsubscribe func()) {
+	if cols > 0 && rows > 0 {
+		_ = s.Resize(cols, rows)
+	}
+	s.mu.Lock()
+	backlog = s.ring.Snapshot()
+	subCh := make(chan []byte, 128)
+	id := atomic.AddUint64(&s.nextSubID, 1)
+	s.subs[id] = subCh
+	s.mu.Unlock()
+
+	var once sync.Once
+	unsub := func() {
+		once.Do(func() {
+			s.mu.Lock()
+			if c, ok := s.subs[id]; ok {
+				delete(s.subs, id)
+				close(c)
+			}
+			s.mu.Unlock()
+		})
+	}
+	return backlog, subCh, unsub
+}
+
+func (s *Session) Kill() error {
+	s.mu.Lock()
+	cmd := s.cmd
+	ptmx := s.ptmx
+	s.mu.Unlock()
+	if ptmx != nil {
+		_ = ptmx.Close()
+	}
+	if cmd != nil && cmd.Process != nil {
+		return cmd.Process.Kill()
+	}
+	return nil
+}
+
+func (s *Session) readLoop() {
+	buf := make([]byte, 16*1024)
+	for {
+		n, err := s.ptmx.Read(buf)
+		if n > 0 {
+			chunk := make([]byte, n)
+			copy(chunk, buf[:n])
+
+			s.mu.Lock()
+			s.ring.Write(chunk)
+			for _, ch := range s.subs {
+				select {
+				case ch <- chunk:
+				default:
+					// Slow subscriber: drop oldest item and push latest so UI never stalls PTY.
+					select {
+					case <-ch:
+					default:
+					}
+					select {
+					case ch <- chunk:
+					default:
+					}
+				}
+			}
+			s.mu.Unlock()
+		}
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				// PTY closed on exit.
+			}
+			break
+		}
+	}
+
+	exitCode := 0
+	if err := s.cmd.Wait(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			exitCode = exitErr.ExitCode()
+		} else {
+			exitCode = -1
+		}
+	}
+
+	s.mu.Lock()
+	s.info.Running = false
+	s.info.ExitCode = exitCode
+	if s.ptmx != nil {
+		_ = s.ptmx.Close()
+		s.ptmx = nil
+	}
+	onExit := s.onExit
+	sid := s.info.SessionID
+	s.mu.Unlock()
+	close(s.done)
+
+	if onExit != nil {
+		onExit(sid, exitCode)
+	}
+}
+
+// Manager maintains all active and recently exited headless CLI sessions on the Host.
+type Manager struct {
+	mu       sync.RWMutex
+	sessions map[string]*Session
+	seq      uint64
+	onExit   func(sessionID string, exitCode int)
+}
+
+func NewManager(onExit func(sessionID string, exitCode int)) *Manager {
+	return &Manager{
+		sessions: make(map[string]*Session),
+		onExit:   onExit,
+	}
+}
+
+func (m *Manager) Create(req protocol.TermCreateRequest, resolvedCommand string) (*Session, error) {
+	if runtime.GOOS == "windows" {
+		return nil, errors.New("ConPTY adapter pending on windows; Unix PTY active")
+	}
+
+	cmdPath := resolvedCommand
+	args := req.Args
+	if cmdPath == "" {
+		cmdPath = req.Command
+	}
+	if cmdPath == "" {
+		cmdPath = defaultUserShell()
+		args = []string{"-l"}
+	}
+
+	cwd := req.Cwd
+	if cwd == "" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			cwd = home
+		} else {
+			cwd = "."
+		}
+	}
+
+	cols := req.Cols
+	rows := req.Rows
+	if cols == 0 {
+		cols = 120
+	}
+	if rows == 0 {
+		rows = 36
+	}
+
+	cmd := exec.Command(cmdPath, args...)
+	cmd.Dir = cwd
+	cmd.Env = enrichedEnv()
+
+	ptmx, err := ptyStartWithSize(cmd, cols, rows)
+	if err != nil {
+		return nil, fmt.Errorf("start pty (%s): %w", cmdPath, err)
+	}
+
+	idx := atomic.AddUint64(&m.seq, 1)
+	sid := fmt.Sprintf("pty-%d", idx)
+	title := req.Title
+	if title == "" {
+		title = fmt.Sprintf("%s (%s)", filepath.Base(cmdPath), filepath.Base(cwd))
+	}
+
+	sess := &Session{
+		info: protocol.TermSessionInfo{
+			SessionID: sid,
+			PresetID:  req.PresetID,
+			Title:     title,
+			Command:   strings.TrimSpace(cmdPath + " " + strings.Join(args, " ")),
+			Cwd:       cwd,
+			Cols:      cols,
+			Rows:      rows,
+			Running:   true,
+			CreatedAt: time.Now().Unix(),
+		},
+		cmd:    cmd,
+		ptmx:   ptmx,
+		ring:   newRingBuffer(defaultRingCapacity),
+		subs:   make(map[uint64]chan []byte),
+		done:   make(chan struct{}),
+		onExit: m.onExit,
+	}
+
+	m.mu.Lock()
+	m.sessions[sid] = sess
+	m.mu.Unlock()
+
+	go sess.readLoop()
+	return sess, nil
+}
+
+func (m *Manager) Get(sessionID string) (*Session, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	s, ok := m.sessions[sessionID]
+	return s, ok
+}
+
+func (m *Manager) Kill(sessionID string) error {
+	m.mu.Lock()
+	s, ok := m.sessions[sessionID]
+	if ok {
+		delete(m.sessions, sessionID)
+	}
+	m.mu.Unlock()
+	if !ok {
+		return errors.New("session not found")
+	}
+	return s.Kill()
+}
+
+func (m *Manager) List() []protocol.TermSessionInfo {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]protocol.TermSessionInfo, 0, len(m.sessions))
+	for _, s := range m.sessions {
+		out = append(out, s.Info())
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].CreatedAt < out[j].CreatedAt
+	})
+	return out
+}
+
+func (m *Manager) CloseAll() {
+	m.mu.Lock()
+	list := make([]*Session, 0, len(m.sessions))
+	for _, s := range m.sessions {
+		list = append(list, s)
+	}
+	m.sessions = make(map[string]*Session)
+	m.mu.Unlock()
+	for _, s := range list {
+		_ = s.Kill()
+	}
+}
+
+func defaultUserShell() string {
+	if sh := os.Getenv("SHELL"); sh != "" {
+		return sh
+	}
+	if _, err := os.Stat("/bin/zsh"); err == nil {
+		return "/bin/zsh"
+	}
+	return "/bin/bash"
+}
+
+func enrichedEnv() []string {
+	home, _ := os.UserHomeDir()
+	extraPaths := []string{
+		"/opt/homebrew/bin",
+		"/usr/local/bin",
+		filepath.Join(home, ".local", "bin"),
+		filepath.Join(home, ".npm-global", "bin"),
+		"/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin",
+		"/Applications/Codex.app/Contents/Resources/codex-cli/bin",
+		"/Applications/Antigravity.app/Contents/Resources/app/bin",
+		"/Users/plan/Documents/Codex/tools/git-2.56.0/bin",
+	}
+	curPath := os.Getenv("PATH")
+	pathParts := append(extraPaths, curPath)
+
+	envMap := map[string]string{}
+	for _, kv := range os.Environ() {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			envMap[k] = v
+		}
+	}
+	envMap["PATH"] = strings.Join(pathParts, string(os.PathListSeparator))
+	envMap["TERM"] = "xterm-256color"
+	envMap["COLORTERM"] = "truecolor"
+	if envMap["LANG"] == "" {
+		envMap["LANG"] = "en_US.UTF-8"
+	}
+
+	out := make([]string, 0, len(envMap))
+	for k, v := range envMap {
+		out = append(out, k+"="+v)
+	}
+	return out
+}

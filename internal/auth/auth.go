@@ -1,0 +1,405 @@
+package auth
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/big"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Identity represents a device's persistent Ed25519 cryptographic identity.
+type Identity struct {
+	DeviceID   string             `json:"device_id"`
+	DeviceName string             `json:"device_name"`
+	PublicKey  ed25519.PublicKey  `json:"public_key"`
+	PrivateKey ed25519.PrivateKey `json:"private_key"`
+}
+
+func (id Identity) PublicKeyBase64() string {
+	return base64.StdEncoding.EncodeToString(id.PublicKey)
+}
+
+func (id Identity) SignNonce(nonceBase64 string) (string, error) {
+	raw, err := base64.StdEncoding.DecodeString(nonceBase64)
+	if err != nil {
+		return "", err
+	}
+	sig := ed25519.Sign(id.PrivateKey, raw)
+	return base64.StdEncoding.EncodeToString(sig), nil
+}
+
+// TrustedPeer stores a paired client or host public key.
+type TrustedPeer struct {
+	DeviceID   string `json:"device_id"`
+	DeviceName string `json:"device_name"`
+	PublicKey  string `json:"public_key"`
+	PairedAt   int64  `json:"paired_at"`
+}
+
+// Store manages local device identity, the one-time pairing code, trusted peers, and encrypted remote unlock credentials.
+type Store struct {
+	mu       sync.RWMutex
+	dir      string
+	identity Identity
+	peers    map[string]TrustedPeer          // keyed by DeviceID
+	vault    map[string]savedUnlockVaultItem // keyed by HostID
+
+	// Pairing code state. A fixed code (from -pin or tests) never expires or rotates.
+	pin         string // normalized: upper case, no separators
+	pinFixed    bool
+	pinExpires  time.Time
+	pinFailures int
+	lockedUntil time.Time
+	now         func() time.Time
+}
+
+const (
+	// PairingCodeLength is the number of symbols in a generated pairing code.
+	PairingCodeLength = 8
+	// PairingCodeTTL is how long a generated pairing code stays valid.
+	PairingCodeTTL = 5 * time.Minute
+	// PairingMaxFailures is how many wrong codes are accepted before pairing locks.
+	PairingMaxFailures = 5
+	// PairingLockout is how long pairing stays locked after too many wrong codes.
+	PairingLockout = 30 * time.Second
+
+	// pairingAlphabet has no 0/O, 1/I/L, so a code read aloud or off a screen is unambiguous.
+	pairingAlphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+)
+
+// ErrPairingLocked is returned while pairing is locked after too many wrong codes.
+var ErrPairingLocked = errors.New("too many wrong pairing codes, try again shortly")
+
+// NormalizePairingCode upper-cases a code and drops spaces, dashes and other separators,
+// so "7kqx-m29f", "7KQX M29F" and "7KQXM29F" are the same code.
+func NormalizePairingCode(code string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(code) {
+		if (r >= '0' && r <= '9') || (r >= 'A' && r <= 'Z') {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// FormatPairingCode groups a code in fours for display: "7KQXM29F" → "7KQX-M29F".
+func FormatPairingCode(code string) string {
+	n := NormalizePairingCode(code)
+	if len(n) <= 4 {
+		return n
+	}
+	var parts []string
+	for len(n) > 4 {
+		parts = append(parts, n[:4])
+		n = n[4:]
+	}
+	parts = append(parts, n)
+	return strings.Join(parts, "-")
+}
+
+func DefaultConfigDir() string {
+	if cfg, err := os.UserConfigDir(); err == nil && cfg != "" {
+		return filepath.Join(cfg, "anyremote")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".anyremote")
+}
+
+func LoadOrCreateStore(dir string, fixedPIN string) (*Store, error) {
+	if dir == "" {
+		dir = DefaultConfigDir()
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+
+	idPath := filepath.Join(dir, "identity.json")
+	var id Identity
+	if data, err := os.ReadFile(idPath); err == nil {
+		if err := json.Unmarshal(data, &id); err != nil {
+			return nil, fmt.Errorf("corrupt identity.json: %w", err)
+		}
+	} else {
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			return nil, err
+		}
+		sum := sha256.Sum256(pub)
+		host, _ := os.Hostname()
+		if host == "" {
+			host = "anyremote-device"
+		}
+		id = Identity{
+			DeviceID:   hex.EncodeToString(sum[:8]),
+			DeviceName: host,
+			PublicKey:  pub,
+			PrivateKey: priv,
+		}
+		raw, err := json.MarshalIndent(id, "", "  ")
+		if err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(idPath, raw, 0o600); err != nil {
+			return nil, err
+		}
+	}
+
+	s := &Store{
+		dir:      dir,
+		identity: id,
+		peers:    make(map[string]TrustedPeer),
+		vault:    make(map[string]savedUnlockVaultItem),
+		now:      time.Now,
+	}
+	if fixed := NormalizePairingCode(fixedPIN); fixed != "" {
+		s.pin = fixed
+		s.pinFixed = true
+	} else {
+		s.rotateLocked()
+	}
+	// Codes are one-time and short-lived now; an old persisted PIN must not stay valid.
+	_ = os.Remove(filepath.Join(dir, "pairing_pin.txt"))
+	_ = s.loadPeers()
+	_ = s.loadUnlockVault()
+	return s, nil
+}
+
+func (s *Store) Identity() Identity {
+	return s.identity
+}
+
+// PIN returns the current pairing code, formatted for display ("7KQX-M29F").
+// An expired generated code is replaced first.
+func (s *Store) PIN() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refreshLocked()
+	if s.pinFixed {
+		return s.pin
+	}
+	return FormatPairingCode(s.pin)
+}
+
+// PINExpiresAt reports when the current code stops being valid; zero for a fixed code.
+func (s *Store) PINExpiresAt() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refreshLocked()
+	if s.pinFixed {
+		return time.Time{}
+	}
+	return s.pinExpires
+}
+
+// RotatePIN replaces the pairing code now (a fixed code stays) and returns it formatted.
+func (s *Store) RotatePIN() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.pinFixed {
+		s.rotateLocked()
+	}
+	s.pinFailures = 0
+	if s.pinFixed {
+		return s.pin
+	}
+	return FormatPairingCode(s.pin)
+}
+
+// CheckPairingCode reports whether code is the current pairing code, without pairing anything.
+func (s *Store) CheckPairingCode(code string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refreshLocked()
+	return s.matchLocked(code)
+}
+
+func (s *Store) refreshLocked() {
+	if !s.pinFixed && !s.now().Before(s.pinExpires) {
+		s.rotateLocked()
+	}
+}
+
+func (s *Store) rotateLocked() {
+	s.pin = generatePairingCode()
+	s.pinExpires = s.now().Add(PairingCodeTTL)
+	s.pinFailures = 0
+}
+
+func (s *Store) matchLocked(code string) bool {
+	got := NormalizePairingCode(code)
+	return got != "" && subtle.ConstantTimeCompare([]byte(got), []byte(s.pin)) == 1
+}
+
+func (s *Store) TrustedPeers() []TrustedPeer {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]TrustedPeer, 0, len(s.peers))
+	for _, p := range s.peers {
+		out = append(out, p)
+	}
+	return out
+}
+
+func (s *Store) RemoveTrustedPeer(deviceID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.peers, deviceID)
+	_ = s.savePeersLocked()
+}
+
+func (s *Store) IsTrusted(deviceID, pubKeyB64 string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	peer, ok := s.peers[deviceID]
+	if !ok {
+		return false
+	}
+	return peer.PublicKey == pubKeyB64
+}
+
+func (s *Store) VerifyAndAuthenticate(deviceID, deviceName, pubKeyB64, nonceB64, sigB64, pin string) error {
+	pubBytes, err := base64.StdEncoding.DecodeString(pubKeyB64)
+	if err != nil || len(pubBytes) != ed25519.PublicKeySize {
+		return errors.New("invalid ed25519 public key")
+	}
+	sum := sha256.Sum256(pubBytes)
+	expectedID := hex.EncodeToString(sum[:8])
+	if deviceID != expectedID {
+		return errors.New("device_id does not match public key fingerprint")
+	}
+
+	nonce, err := base64.StdEncoding.DecodeString(nonceB64)
+	if err != nil || len(nonce) < 16 {
+		return errors.New("invalid challenge nonce")
+	}
+	sig, err := base64.StdEncoding.DecodeString(sigB64)
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return errors.New("invalid signature encoding")
+	}
+	if !ed25519.Verify(ed25519.PublicKey(pubBytes), nonce, sig) {
+		return errors.New("ed25519 signature verification failed")
+	}
+
+	if s.IsTrusted(deviceID, pubKeyB64) {
+		return nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.now().Before(s.lockedUntil) {
+		return ErrPairingLocked
+	}
+	s.refreshLocked()
+	if !s.matchLocked(pin) {
+		return s.failLocked()
+	}
+	// A generated code pairs one device only.
+	if !s.pinFixed {
+		s.rotateLocked()
+	}
+	s.pinFailures = 0
+
+	s.peers[deviceID] = TrustedPeer{
+		DeviceID:   deviceID,
+		DeviceName: deviceName,
+		PublicKey:  pubKeyB64,
+		PairedAt:   time.Now().Unix(),
+	}
+	return s.savePeersLocked()
+}
+
+// failLocked counts one wrong pairing code and locks pairing after PairingMaxFailures of them.
+func (s *Store) failLocked() error {
+	s.pinFailures++
+	if s.pinFailures >= PairingMaxFailures {
+		s.lockedUntil = s.now().Add(PairingLockout)
+		if !s.pinFixed {
+			s.rotateLocked()
+		}
+		s.pinFailures = 0
+		return ErrPairingLocked
+	}
+	return errors.New("untrusted device: invalid pairing PIN")
+}
+
+// CurrentPairingCode returns the normalized pairing code a host mixes into the end-to-end channel key
+// while pairing (see securechan). It is empty while pairing is locked, so no code can match.
+func (s *Store) CurrentPairingCode() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.now().Before(s.lockedUntil) {
+		return ""
+	}
+	s.refreshLocked()
+	return s.pin
+}
+
+// NotePairingFailure counts a pairing attempt whose end-to-end channel failed to open, which means the
+// client used a different code. It locks pairing exactly like a wrong code in VerifyAndAuthenticate.
+func (s *Store) NotePairingFailure() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.now().Before(s.lockedUntil) {
+		return ErrPairingLocked
+	}
+	return s.failLocked()
+}
+
+func NewChallengeNonce() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(buf), nil
+}
+
+func (s *Store) loadPeers() error {
+	data, err := os.ReadFile(filepath.Join(s.dir, "trusted_peers.json"))
+	if err != nil {
+		return err
+	}
+	var list []TrustedPeer
+	if err := json.Unmarshal(data, &list); err != nil {
+		return err
+	}
+	for _, p := range list {
+		s.peers[p.DeviceID] = p
+	}
+	return nil
+}
+
+func (s *Store) savePeersLocked() error {
+	list := make([]TrustedPeer, 0, len(s.peers))
+	for _, p := range s.peers {
+		list = append(list, p)
+	}
+	raw, err := json.MarshalIndent(list, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(s.dir, "trusted_peers.json"), raw, 0o600)
+}
+
+func generatePairingCode() string {
+	var b strings.Builder
+	max := big.NewInt(int64(len(pairingAlphabet)))
+	for i := 0; i < PairingCodeLength; i++ {
+		n, err := rand.Int(rand.Reader, max)
+		if err != nil {
+			panic("crypto/rand unavailable: " + err.Error())
+		}
+		b.WriteByte(pairingAlphabet[n.Int64()])
+	}
+	return b.String()
+}

@@ -1,0 +1,365 @@
+package transport
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/pion/webrtc/v4"
+
+	"anyremote/internal/protocol"
+)
+
+const (
+	chunkMagic      = "ARVC"
+	chunkHeaderSize = 12 // 4 magic + 4 frameSeq + 2 chunkIdx + 2 totalChunks
+	maxChunkPayload = 32 * 1024
+)
+
+// Peer wraps a pion/webrtc PeerConnection for P2P low-latency video frames and input events.
+type Peer struct {
+	pc        *webrtc.PeerConnection
+	mu        sync.RWMutex
+	framesDC  *webrtc.DataChannel
+	inputDC   *webrtc.DataChannel
+	connected atomic.Bool
+	sendSeq   atomic.Uint32
+
+	onFrame     func(protocol.VideoFrame)
+	onInput     func(protocol.InputEvent)
+	onCandidate func(protocol.WebRTCCandidatePayload)
+	onState     func(connected bool)
+
+	asmMu   sync.Mutex
+	pending map[uint32]*frameAssembly
+}
+
+type frameAssembly struct {
+	total     uint16
+	received  uint16
+	chunks    [][]byte
+	createdAt time.Time
+}
+
+type PeerCallbacks struct {
+	OnFrame     func(protocol.VideoFrame)
+	OnInput     func(protocol.InputEvent)
+	OnCandidate func(protocol.WebRTCCandidatePayload)
+	OnState     func(connected bool)
+}
+
+func newPeerConfig(iceServers []string) webrtc.Configuration {
+	cfg := webrtc.Configuration{}
+	if len(iceServers) > 0 {
+		cfg.ICEServers = []webrtc.ICEServer{{URLs: iceServers}}
+	}
+	return cfg
+}
+
+// NewOfferPeer creates the client-side WebRTC PeerConnection, opens frames + input DataChannels, and creates an SDP offer.
+func NewOfferPeer(iceServers []string, cb PeerCallbacks) (*Peer, protocol.WebRTCSDPPayload, error) {
+	pc, err := webrtc.NewPeerConnection(newPeerConfig(iceServers))
+	if err != nil {
+		return nil, protocol.WebRTCSDPPayload{}, err
+	}
+	p := &Peer{
+		pc:          pc,
+		onFrame:     cb.OnFrame,
+		onInput:     cb.OnInput,
+		onCandidate: cb.OnCandidate,
+		onState:     cb.OnState,
+		pending:     make(map[uint32]*frameAssembly),
+	}
+	p.bindPeerEvents()
+
+	orderedFalse := false
+	// Bounded partial reliability: unordered + up to 2 fast SCTP retransmits!
+	// Survives 10-15% weak-network UDP packet loss on multi-chunk frames without head-of-line blocking!
+	maxRetransmits := uint16(2)
+	framesDC, err := pc.CreateDataChannel("frames", &webrtc.DataChannelInit{
+		Ordered:        &orderedFalse,
+		MaxRetransmits: &maxRetransmits,
+	})
+	if err != nil {
+		_ = pc.Close()
+		return nil, protocol.WebRTCSDPPayload{}, err
+	}
+	p.attachFramesDC(framesDC)
+
+	inputDC, err := pc.CreateDataChannel("input", nil)
+	if err != nil {
+		_ = pc.Close()
+		return nil, protocol.WebRTCSDPPayload{}, err
+	}
+	p.attachInputDC(inputDC)
+
+	offer, err := pc.CreateOffer(nil)
+	if err != nil {
+		_ = pc.Close()
+		return nil, protocol.WebRTCSDPPayload{}, err
+	}
+	if err := pc.SetLocalDescription(offer); err != nil {
+		_ = pc.Close()
+		return nil, protocol.WebRTCSDPPayload{}, err
+	}
+
+	return p, protocol.WebRTCSDPPayload{
+		SDP:  offer.SDP,
+		Type: offer.Type.String(),
+	}, nil
+}
+
+// NewAnswerPeer creates the host-side WebRTC PeerConnection from a client's SDP offer and returns an SDP answer.
+func NewAnswerPeer(offerSDP protocol.WebRTCSDPPayload, iceServers []string, cb PeerCallbacks) (*Peer, protocol.WebRTCSDPPayload, error) {
+	pc, err := webrtc.NewPeerConnection(newPeerConfig(iceServers))
+	if err != nil {
+		return nil, protocol.WebRTCSDPPayload{}, err
+	}
+	p := &Peer{
+		pc:          pc,
+		onFrame:     cb.OnFrame,
+		onInput:     cb.OnInput,
+		onCandidate: cb.OnCandidate,
+		onState:     cb.OnState,
+		pending:     make(map[uint32]*frameAssembly),
+	}
+	p.bindPeerEvents()
+
+	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
+		switch dc.Label() {
+		case "frames":
+			p.attachFramesDC(dc)
+		case "input":
+			p.attachInputDC(dc)
+		}
+	})
+
+	remoteDesc := webrtc.SessionDescription{
+		Type: webrtc.SDPTypeOffer,
+		SDP:  offerSDP.SDP,
+	}
+	if err := pc.SetRemoteDescription(remoteDesc); err != nil {
+		_ = pc.Close()
+		return nil, protocol.WebRTCSDPPayload{}, err
+	}
+	answer, err := pc.CreateAnswer(nil)
+	if err != nil {
+		_ = pc.Close()
+		return nil, protocol.WebRTCSDPPayload{}, err
+	}
+	if err := pc.SetLocalDescription(answer); err != nil {
+		_ = pc.Close()
+		return nil, protocol.WebRTCSDPPayload{}, err
+	}
+
+	return p, protocol.WebRTCSDPPayload{
+		SDP:  answer.SDP,
+		Type: answer.Type.String(),
+	}, nil
+}
+
+func (p *Peer) ApplyAnswer(ans protocol.WebRTCSDPPayload) error {
+	return p.pc.SetRemoteDescription(webrtc.SessionDescription{
+		Type: webrtc.SDPTypeAnswer,
+		SDP:  ans.SDP,
+	})
+}
+
+func (p *Peer) AddCandidate(cand protocol.WebRTCCandidatePayload) error {
+	if cand.Candidate == "" {
+		return nil
+	}
+	return p.pc.AddICECandidate(webrtc.ICECandidateInit{
+		Candidate:     cand.Candidate,
+		SDPMid:        cand.SDPMid,
+		SDPMLineIndex: cand.SDPMLineIndex,
+	})
+}
+
+func (p *Peer) IsConnected() bool {
+	return p.connected.Load()
+}
+
+func (p *Peer) BufferedFramesBytes() uint64 {
+	p.mu.RLock()
+	dc := p.framesDC
+	p.mu.RUnlock()
+	if dc == nil {
+		return 0
+	}
+	return dc.BufferedAmount()
+}
+
+func (p *Peer) SendVideoFrame(vf protocol.VideoFrame) error {
+	p.mu.RLock()
+	dc := p.framesDC
+	p.mu.RUnlock()
+	if dc == nil || dc.ReadyState() != webrtc.DataChannelStateOpen {
+		return errors.New("webrtc frames channel not open")
+	}
+	// Tight backpressure cap (640 KiB) so weak cellular links never accumulate multi-second latency!
+	if dc.BufferedAmount() > 640*1024 {
+		return nil
+	}
+
+	raw := protocol.EncodeVideoFrame(vf)
+	seq := p.sendSeq.Add(1)
+	total := (len(raw) + maxChunkPayload - 1) / maxChunkPayload
+	if total == 0 {
+		total = 1
+	}
+
+	for i := 0; i < total; i++ {
+		start := i * maxChunkPayload
+		end := start + maxChunkPayload
+		if end > len(raw) {
+			end = len(raw)
+		}
+		part := raw[start:end]
+		pkt := make([]byte, chunkHeaderSize+len(part))
+		copy(pkt[0:4], chunkMagic)
+		binary.BigEndian.PutUint32(pkt[4:8], seq)
+		binary.BigEndian.PutUint16(pkt[8:10], uint16(i))
+		binary.BigEndian.PutUint16(pkt[10:12], uint16(total))
+		copy(pkt[chunkHeaderSize:], part)
+		if err := dc.Send(pkt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *Peer) SendInput(ev protocol.InputEvent) error {
+	p.mu.RLock()
+	dc := p.inputDC
+	p.mu.RUnlock()
+	if dc == nil || dc.ReadyState() != webrtc.DataChannelStateOpen {
+		return errors.New("webrtc input channel not open")
+	}
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		return err
+	}
+	return dc.Send(raw)
+}
+
+func (p *Peer) Close() error {
+	p.connected.Store(false)
+	if p.pc != nil {
+		return p.pc.Close()
+	}
+	return nil
+}
+
+func (p *Peer) bindPeerEvents() {
+	p.pc.OnICECandidate(func(c *webrtc.ICECandidate) {
+		if c == nil || p.onCandidate == nil {
+			return
+		}
+		init := c.ToJSON()
+		p.onCandidate(protocol.WebRTCCandidatePayload{
+			Candidate:     init.Candidate,
+			SDPMid:        init.SDPMid,
+			SDPMLineIndex: init.SDPMLineIndex,
+		})
+	})
+
+	p.pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
+		isConn := st == webrtc.PeerConnectionStateConnected
+		prev := p.connected.Swap(isConn)
+		if prev != isConn && p.onState != nil {
+			p.onState(isConn)
+		}
+	})
+}
+
+func (p *Peer) attachFramesDC(dc *webrtc.DataChannel) {
+	dc.OnOpen(func() {
+		p.mu.Lock()
+		p.framesDC = dc
+		p.mu.Unlock()
+	})
+	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
+		if p.onFrame == nil || len(msg.Data) < chunkHeaderSize || string(msg.Data[0:4]) != chunkMagic {
+			return
+		}
+		seq := binary.BigEndian.Uint32(msg.Data[4:8])
+		idx := binary.BigEndian.Uint16(msg.Data[8:10])
+		total := binary.BigEndian.Uint16(msg.Data[10:12])
+		if total == 0 || idx >= total {
+			return
+		}
+		payload := msg.Data[chunkHeaderSize:]
+
+		if total == 1 {
+			if vf, err := protocol.DecodeVideoFrame(payload); err == nil {
+				p.onFrame(vf)
+			}
+			return
+		}
+
+		var complete []byte
+		now := time.Now()
+
+		p.asmMu.Lock()
+		// Allow up to 1.8s chunk assembly window for high-RTT / 4G / intercontinental links (bounded to 8 pending frames)
+		for k, v := range p.pending {
+			if now.Sub(v.createdAt) > 1800*time.Millisecond || (seq > k && seq-k > 8) {
+				delete(p.pending, k)
+			}
+		}
+		asm, ok := p.pending[seq]
+		if !ok {
+			asm = &frameAssembly{
+				total:     total,
+				chunks:    make([][]byte, int(total)),
+				createdAt: now,
+			}
+			p.pending[seq] = asm
+		}
+		if asm.total == total && asm.chunks[idx] == nil {
+			cp := make([]byte, len(payload))
+			copy(cp, payload)
+			asm.chunks[idx] = cp
+			asm.received++
+			if asm.received == asm.total {
+				var sz int
+				for _, c := range asm.chunks {
+					sz += len(c)
+				}
+				complete = make([]byte, 0, sz)
+				for _, c := range asm.chunks {
+					complete = append(complete, c...)
+				}
+				delete(p.pending, seq)
+			}
+		}
+		p.asmMu.Unlock()
+
+		if complete != nil {
+			if vf, err := protocol.DecodeVideoFrame(complete); err == nil {
+				p.onFrame(vf)
+			}
+		}
+	})
+}
+
+func (p *Peer) attachInputDC(dc *webrtc.DataChannel) {
+	dc.OnOpen(func() {
+		p.mu.Lock()
+		p.inputDC = dc
+		p.mu.Unlock()
+	})
+	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
+		if p.onInput == nil {
+			return
+		}
+		var ev protocol.InputEvent
+		if json.Unmarshal(msg.Data, &ev) == nil {
+			p.onInput(ev)
+		}
+	})
+}

@@ -1,0 +1,27 @@
+{
+  "name": "AnyRemote",
+  "slug": "anyremote",
+  "identifier": "dev.anyremote.app",
+  "version": "1.0.1",
+  "copyright": "Copyright © 2026 AnyRemote",
+  "license": "MIT",
+  "main": "./cmd/anyremote",
+  "icon": "resources/icon.png",
+  "out": "dist",
+  "urlSchemes": ["anyremote"],
+  "ios": {
+    "minimumSystemVersion": "17.0",
+    "distribution": "development",
+    "orientations": ["portrait", "landscape"],
+    "launchScreen": {
+      "background": "#121214"
+    },
+    "infoPlist": {
+      "NSLocalNetworkUsageDescription": "用于在局域网自动发现并安全连接你的 Mac / PC 电脑主机。",
+      "NSAppTransportSecurity": {
+        "NSAllowsArbitraryLoads": true,
+        "NSAllowsLocalNetworking": true
+      }
+    }
+  }
+}
