@@ -13,6 +13,7 @@ import (
 	"os"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -50,12 +51,18 @@ type Config struct {
 
 // Server runs the anyremoted host service (native semantic AI sessions + per-app GUI streaming + persistent PTY).
 type Server struct {
-	cfg      Config
-	auth     *auth.Store
-	catalog  *catalog.Registry
-	pty      *ptymgr.Manager
-	plat     platform.Provider
-	httpSrv  *http.Server
+	cfg     Config
+	auth    *auth.Store
+	catalog *catalog.Registry
+	pty     *ptymgr.Manager
+	plat    platform.Provider
+	httpSrv *http.Server
+
+	bonjourMu   sync.Mutex
+	bonjourStop func()
+
+	iconMu   sync.Mutex
+	icons    map[string][]byte // app icons as PNG by "path@size"; nil entries mean none
 	ln       net.Listener
 	upgrader websocket.Upgrader
 
@@ -350,6 +357,7 @@ func (s *Server) Start(ctx context.Context) error {
 		if err := discovery.StartAdvertiser(ctx, s.HostInfo); err != nil {
 			log.Printf("[anyremoted] UDP LAN advertiser notice: %v", err)
 		}
+		s.startBonjour()
 	}
 
 	if strings.TrimSpace(s.cfg.RelayURL) != "" {
@@ -381,7 +389,63 @@ func (s *Server) Port() int {
 	return s.cfg.Port
 }
 
+// startBonjour registers the host as a Bonjour service (protocol.BonjourType), which is how iPhones
+// find it: they may not send or hear the UDP broadcast without Apple's multicast entitlement. The
+// TXT record carries what the phone needs to list and reach the host without resolving it.
+func (s *Server) startBonjour() {
+	adv, ok := s.plat.(platform.ServiceAdvertiser)
+	if !ok {
+		return
+	}
+	info := s.HostInfo()
+	gui := "0"
+	if info.HasGUI {
+		gui = "1"
+	}
+	txt := map[string]string{
+		"id":    info.HostID,
+		"name":  info.Hostname,
+		"gui":   gui,
+		"port":  strconv.Itoa(s.Port()),
+		"addrs": strings.Join(reachableAddrs(discovery.LocalIPv4Addresses()), ","),
+		"v":     "1",
+	}
+	stop, err := adv.AdvertiseService(info.Hostname, protocol.BonjourType, s.Port(), txt)
+	if err != nil {
+		log.Printf("[anyremoted] Bonjour notice: %v", err)
+		return
+	}
+	s.bonjourMu.Lock()
+	s.bonjourStop = stop
+	s.bonjourMu.Unlock()
+}
+
+// reachableAddrs drops addresses another device can't reach: 198.18.0.0/15, which proxy tools
+// (Clash, Surge) give their virtual interface.
+func reachableAddrs(addrs []string) []string {
+	_, bench, _ := net.ParseCIDR("198.18.0.0/15")
+	var out []string
+	for _, a := range addrs {
+		if ip := net.ParseIP(a); ip != nil && bench.Contains(ip) {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+func (s *Server) stopBonjour() {
+	s.bonjourMu.Lock()
+	stop := s.bonjourStop
+	s.bonjourStop = nil
+	s.bonjourMu.Unlock()
+	if stop != nil {
+		stop()
+	}
+}
+
 func (s *Server) Shutdown() error {
+	s.stopBonjour()
 	s.stopRelay()
 	s.stopAccount()
 	s.clientsMu.Lock()
@@ -913,6 +977,12 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 			_ = c.sendEnvelope(snap)
 		}()
 
+	case protocol.MsgGetAppIcons:
+		var req protocol.GetAppIconsRequest
+		if json.Unmarshal(env.Payload, &req) == nil {
+			go c.sendAppIcons(req, env.RequestID)
+		}
+
 	case protocol.MsgGetThumbnails:
 		var req protocol.GetThumbnailsRequest
 		if json.Unmarshal(env.Payload, &req) == nil {
@@ -1082,6 +1152,55 @@ const (
 	minThumbnailWidth = 240
 	maxThumbnailWidth = 800
 )
+
+// sendAppIcons sends the icon of each requested app the host has one for, from a cache of PNGs by
+// app path and size.
+func (c *clientConn) sendAppIcons(req protocol.GetAppIconsRequest, reqID string) {
+	ip, ok := c.srv.plat.(platform.AppIconProvider)
+	if !ok {
+		return
+	}
+	size := min(max(req.Size, 32), 256)
+	paths := map[string]string{}
+	for _, app := range c.srv.Snapshot().Apps {
+		if app.AppPath != "" {
+			paths[app.ID] = app.AppPath
+		}
+	}
+	ids := req.AppIDs
+	if len(ids) > 200 {
+		ids = ids[:200]
+	}
+	for _, id := range ids {
+		path := paths[id]
+		if path == "" {
+			continue
+		}
+		key := fmt.Sprintf("%s@%d", path, size)
+		c.srv.iconMu.Lock()
+		data, cached := c.srv.icons[key]
+		c.srv.iconMu.Unlock()
+		if !cached {
+			var err error
+			if data, err = ip.AppIcon(path, size); err != nil {
+				data = nil
+			}
+			c.srv.iconMu.Lock()
+			if c.srv.icons == nil {
+				c.srv.icons = map[string][]byte{}
+			}
+			c.srv.icons[key] = data
+			c.srv.iconMu.Unlock()
+		}
+		if len(data) == 0 {
+			continue
+		}
+		out, _ := protocol.NewEnvelope(protocol.MsgAppIcon, reqID, protocol.AppIcon{AppID: id, PNG: data})
+		if c.sendEnvelope(out) != nil {
+			return
+		}
+	}
+}
 
 // sendThumbnails captures the requested windows one after another and sends each still as soon as it
 // is ready. Windows that cannot be captured (closed, minimized, no permission) are skipped.

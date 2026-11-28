@@ -1,0 +1,341 @@
+import SwiftUI
+import UIKit
+
+/// Shows the computer's window and turns touches into its clicks, drags and scrolls.
+///
+/// Touch, in every mode but handheld:
+///   tap — click (quick repeats double- and triple-click); long press — right click;
+///   long press then move — drag (select text, move things); one finger — scroll the window
+///   (in columns mode a sideways swipe moves across the window instead); pinch — zoom;
+///   two fingers — move around a zoomed picture.
+/// In handheld mode the picture only shows; the trackpad below drives a cursor drawn here.
+final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
+    var mode: PortraitMode = .columns { didSet { if mode != oldValue { resetView() } } }
+    var onTap: ((CGPoint) -> Void)?
+    var onRightClick: ((CGPoint) -> Void)?
+    var onDragBegin: ((CGPoint) -> Void)?
+    var onDragMove: ((CGPoint) -> Void)?
+    var onDragEnd: ((CGPoint) -> Void)?
+    var onScroll: ((CGPoint, Double, Double) -> Void)?
+    /// The window's size in points on the computer, to turn finger movement into scroll distance.
+    var windowPoints: CGSize = CGSize(width: 1440, height: 900)
+    var cursor: CGPoint? { didSet { layoutCursor() } }
+
+    private let imageLayer = CALayer()
+    private let cursorLayer = CAShapeLayer()
+    private var frameSize: CGSize = .zero
+    private var zoom: CGFloat = 1
+    private var offset: CGPoint = .zero
+    private var needsInitialOffset = true
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .black
+        clipsToBounds = true
+        imageLayer.contentsGravity = .resize
+        imageLayer.magnificationFilter = .linear
+        imageLayer.minificationFilter = .trilinear
+        layer.addSublayer(imageLayer)
+        cursorLayer.path = Self.arrowPath()
+        cursorLayer.fillColor = UIColor.white.cgColor
+        cursorLayer.strokeColor = UIColor.black.cgColor
+        cursorLayer.lineWidth = 1.2
+        cursorLayer.isHidden = true
+        layer.addSublayer(cursorLayer)
+        installGestures()
+    }
+
+    required init?(coder: NSCoder) { fatalError("unused") }
+
+    func show(_ image: CGImage) {
+        let size = CGSize(width: image.width, height: image.height)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        imageLayer.contents = image
+        if size != frameSize {
+            frameSize = size
+            layoutImage()
+        }
+        CATransaction.commit()
+    }
+
+    private func resetView() {
+        zoom = 1
+        offset = .zero
+        needsInitialOffset = true
+        layoutImage()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layoutImage()
+        CATransaction.commit()
+    }
+
+    // MARK: - Layout
+
+    private var rotated: Bool { mode == .rotate }
+
+    /// Where the picture sits before zooming: what each mode makes of the screen.
+    private func baseRect() -> CGRect {
+        guard frameSize.width > 0, frameSize.height > 0, bounds.width > 0, bounds.height > 0 else { return bounds }
+        // The picture as it shows on screen: turned, it is as wide as the window is tall.
+        let w = rotated ? frameSize.height : frameSize.width
+        let h = rotated ? frameSize.width : frameSize.height
+        var scale = min(bounds.width / w, bounds.height / h) // fit
+        if mode == .columns { scale = max(scale, bounds.height / h) } // fill the height
+        let size = CGSize(width: w * scale, height: h * scale)
+        return CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
+    }
+
+    /// Where the picture sits now, zoomed and moved, kept on screen.
+    private func shownRect() -> CGRect {
+        let base = baseRect()
+        let w = base.width * zoom, h = base.height * zoom
+        if needsInitialOffset, frameSize.width > 0, bounds.width > 0 {
+            needsInitialOffset = false
+            // Columns mode opens on the left part of the window, where an editor's code usually is.
+            offset = mode == .columns && w > bounds.width ? CGPoint(x: (0.5 - 0.3) * w, y: 0) : .zero
+        }
+        var x = base.midX - w / 2 + offset.x
+        var y = base.midY - h / 2 + offset.y
+        if w > bounds.width { x = min(bounds.minX, max(bounds.maxX - w, x)) } else { x = bounds.midX - w / 2 }
+        if h > bounds.height { y = min(bounds.minY, max(bounds.maxY - h, y)) } else { y = bounds.midY - h / 2 }
+        offset = CGPoint(x: x - (base.midX - w / 2), y: y - (base.midY - h / 2))
+        return CGRect(x: x, y: y, width: w, height: h)
+    }
+
+    private func layoutImage() {
+        let r = shownRect()
+        if rotated {
+            imageLayer.setAffineTransform(.identity)
+            imageLayer.bounds = CGRect(x: 0, y: 0, width: r.height, height: r.width)
+            imageLayer.position = CGPoint(x: r.midX, y: r.midY)
+            imageLayer.setAffineTransform(CGAffineTransform(rotationAngle: .pi / 2))
+        } else {
+            imageLayer.setAffineTransform(.identity)
+            imageLayer.frame = r
+        }
+        layoutCursor()
+    }
+
+    /// The point of the window (0–1 each way) under a point of this view, nil off the picture.
+    func windowPoint(_ p: CGPoint) -> CGPoint? {
+        let r = shownRect()
+        guard r.width > 0, r.height > 0 else { return nil }
+        var rx: CGFloat, ry: CGFloat
+        if rotated { // turned clockwise: the window's top is on the right, its left at the top
+            rx = (p.y - r.minY) / r.height
+            ry = (r.maxX - p.x) / r.width
+        } else {
+            rx = (p.x - r.minX) / r.width
+            ry = (p.y - r.minY) / r.height
+        }
+        guard (-0.01...1.01).contains(rx), (-0.01...1.01).contains(ry) else { return nil }
+        return CGPoint(x: min(1, max(0, rx)), y: min(1, max(0, ry)))
+    }
+
+    /// The point of this view showing a point of the window.
+    private func viewPoint(_ w: CGPoint) -> CGPoint {
+        let r = shownRect()
+        if rotated { return CGPoint(x: r.maxX - w.y * r.width, y: r.minY + w.x * r.height) }
+        return CGPoint(x: r.minX + w.x * r.width, y: r.minY + w.y * r.height)
+    }
+
+    /// How many of the window's points one point of finger movement is, each way of the screen.
+    private func windowPointsPerScreenPoint() -> CGFloat {
+        let r = shownRect()
+        let across = rotated ? r.height : r.width
+        return across > 0 ? windowPoints.width / across : 1
+    }
+
+    private func layoutCursor() {
+        guard let c = cursor else {
+            cursorLayer.isHidden = true
+            return
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        cursorLayer.isHidden = false
+        cursorLayer.position = viewPoint(c)
+        CATransaction.commit()
+    }
+
+    private static func arrowPath() -> CGPath {
+        let p = UIBezierPath()
+        p.move(to: .zero)
+        p.addLine(to: CGPoint(x: 0, y: 17))
+        p.addLine(to: CGPoint(x: 4.5, y: 12.5))
+        p.addLine(to: CGPoint(x: 7.5, y: 19))
+        p.addLine(to: CGPoint(x: 10, y: 18))
+        p.addLine(to: CGPoint(x: 7, y: 11.5))
+        p.addLine(to: CGPoint(x: 13, y: 11.5))
+        p.close()
+        return p.cgPath
+    }
+
+    // MARK: - Gestures
+
+    private let tap = UITapGestureRecognizer()
+    private let press = UILongPressGestureRecognizer()
+    private let pan = UIPanGestureRecognizer()
+    private let twoFingerPan = UIPanGestureRecognizer()
+    private let pinch = UIPinchGestureRecognizer()
+
+    private var interactive: Bool { mode != .handheld }
+
+    private func installGestures() {
+        tap.addTarget(self, action: #selector(handleTap(_:)))
+        press.minimumPressDuration = 0.4
+        press.allowableMovement = 10
+        press.addTarget(self, action: #selector(handlePress(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.addTarget(self, action: #selector(handlePan(_:)))
+        twoFingerPan.minimumNumberOfTouches = 2
+        twoFingerPan.addTarget(self, action: #selector(handleTwoFingerPan(_:)))
+        pinch.addTarget(self, action: #selector(handlePinch(_:)))
+        for g in [tap, press, pan, twoFingerPan, pinch] as [UIGestureRecognizer] {
+            g.delegate = self
+            addGestureRecognizer(g)
+        }
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        (g === pinch && other === twoFingerPan) || (g === twoFingerPan && other === pinch)
+    }
+
+    override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        if g === pinch || g === twoFingerPan { return true }
+        return interactive
+    }
+
+    @objc private func handleTap(_ g: UITapGestureRecognizer) {
+        if let p = windowPoint(g.location(in: self)) { onTap?(p) }
+    }
+
+    private var dragging = false
+    private var pressStart: CGPoint?
+
+    @objc private func handlePress(_ g: UILongPressGestureRecognizer) {
+        let loc = g.location(in: self)
+        switch g.state {
+        case .began:
+            pressStart = loc
+            dragging = false
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        case .changed:
+            guard let start = pressStart else { return }
+            if !dragging, hypot(loc.x - start.x, loc.y - start.y) > 8, let p = windowPoint(start) {
+                dragging = true
+                onDragBegin?(p)
+            }
+            if dragging, let p = windowPoint(loc) { onDragMove?(p) }
+        case .ended:
+            if dragging {
+                if let p = windowPoint(loc) ?? pressStart.flatMap(windowPoint) { onDragEnd?(p) }
+            } else if let p = windowPoint(loc) {
+                onRightClick?(p)
+            }
+            dragging = false
+            pressStart = nil
+        case .cancelled, .failed:
+            if dragging, let p = pressStart.flatMap(windowPoint) { onDragEnd?(p) }
+            dragging = false
+            pressStart = nil
+        default:
+            break
+        }
+    }
+
+    private enum PanAxis { case undecided, scroll, move }
+    private var panAxis = PanAxis.undecided
+    private var panAnchor: CGPoint?
+
+    @objc private func handlePan(_ g: UIPanGestureRecognizer) {
+        let t = g.translation(in: self)
+        g.setTranslation(.zero, in: self)
+        switch g.state {
+        case .began:
+            panAxis = .undecided
+            panAnchor = windowPoint(g.location(in: self))
+        case .changed:
+            if panAxis == .undecided {
+                // In columns mode a sideways swipe moves across the window; anything else scrolls it.
+                let wide = shownRect().width > bounds.width + 1
+                panAxis = mode == .columns && wide && abs(t.x) > abs(t.y) * 1.2 ? .move : .scroll
+            }
+            if panAxis == .move {
+                offset.x += t.x
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layoutImage()
+                CATransaction.commit()
+            } else if let at = panAnchor {
+                let k = Double(windowPointsPerScreenPoint())
+                // Content follows the finger, as on a phone; turned, the screen's axes swap.
+                let (dx, dy) = rotated ? (Double(t.y), Double(-t.x)) : (Double(t.x), Double(t.y))
+                onScroll?(at, dx * k, dy * k)
+            }
+        default:
+            panAxis = .undecided
+            panAnchor = nil
+        }
+    }
+
+    @objc private func handleTwoFingerPan(_ g: UIPanGestureRecognizer) {
+        let t = g.translation(in: self)
+        g.setTranslation(.zero, in: self)
+        offset.x += t.x
+        offset.y += t.y
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layoutImage()
+        CATransaction.commit()
+    }
+
+    @objc private func handlePinch(_ g: UIPinchGestureRecognizer) {
+        guard g.state == .changed || g.state == .ended else { return }
+        let before = shownRect()
+        let center = g.location(in: self)
+        let newZoom = min(5, max(1, zoom * g.scale))
+        g.scale = 1
+        // Keep the point under the fingers where it is.
+        let fx = (center.x - before.minX) / max(before.width, 1)
+        let fy = (center.y - before.minY) / max(before.height, 1)
+        zoom = newZoom
+        let base = baseRect()
+        let w = base.width * zoom, h = base.height * zoom
+        offset = CGPoint(x: center.x - fx * w - (base.midX - w / 2), y: center.y - fy * h - (base.midY - h / 2))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layoutImage()
+        CATransaction.commit()
+    }
+}
+
+/// The remote window in SwiftUI.
+struct RemoteScreen: UIViewRepresentable {
+    @ObservedObject var session: StreamSession
+
+    func makeUIView(context: Context) -> RemoteScreenUIView {
+        let v = RemoteScreenUIView()
+        let s = session
+        s.onImage = { [weak v] img in v?.show(img) }
+        v.onTap = { s.click(at: $0) }
+        v.onRightClick = { s.click(at: $0, button: 1) }
+        v.onDragBegin = { s.mouseDown(at: $0) }
+        v.onDragMove = { s.mouseDrag(to: $0) }
+        v.onDragEnd = { s.mouseUp(at: $0) }
+        v.onScroll = { s.scroll(at: $0, dx: $1, dy: $2) }
+        return v
+    }
+
+    func updateUIView(_ v: RemoteScreenUIView, context: Context) {
+        v.mode = session.mode
+        let w = session.liveWindow.bounds
+        if w.width > 0, w.height > 0 { v.windowPoints = CGSize(width: w.width, height: w.height) }
+        v.cursor = session.mode == .handheld ? session.cursor : nil
+    }
+}

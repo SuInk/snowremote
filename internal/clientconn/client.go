@@ -38,6 +38,7 @@ type Callbacks struct {
 	OnVideoFrame   func(protocol.VideoFrame)
 	OnPopup        func(protocol.WindowPopupNotice)
 	OnThumbnail    func(protocol.WindowThumbnail)
+	OnAppIcon      func(protocol.AppIcon)
 	OnClipboard    func(text string)
 	OnRTT          func(rttMs int64)
 	OnTermExit     func(protocol.TermExitNotice)
@@ -475,6 +476,12 @@ func (c *Client) GetThumbnails(windowIDs []uint32, maxWidth int) error {
 	return c.sendControl(protocol.MsgGetThumbnails, protocol.GetThumbnailsRequest{WindowIDs: windowIDs, MaxWidth: maxWidth})
 }
 
+// GetAppIcons asks for the icons of apps by ID; they arrive one by one on OnAppIcon, from hosts
+// that have them.
+func (c *Client) GetAppIcons(appIDs []string, size int) error {
+	return c.sendControl(protocol.MsgGetAppIcons, protocol.GetAppIconsRequest{AppIDs: appIDs, Size: size})
+}
+
 func (c *Client) StopWindowStream() error {
 	return c.sendControl(protocol.MsgStopWindowStream, nil)
 }
@@ -764,6 +771,11 @@ func (c *Client) readLoop() {
 			var p protocol.WindowThumbnail
 			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnThumbnail != nil {
 				c.cb.OnThumbnail(p)
+			}
+		case protocol.MsgAppIcon:
+			var p protocol.AppIcon
+			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnAppIcon != nil {
+				c.cb.OnAppIcon(p)
 			}
 		case protocol.MsgWebRTCAnswer:
 			var ans protocol.WebRTCSDPPayload

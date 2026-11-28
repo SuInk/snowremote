@@ -180,7 +180,20 @@ func LoadOrCreateStore(dir string, fixedPIN string) (*Store, error) {
 }
 
 func (s *Store) Identity() Identity {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.identity
+}
+
+// SetDeviceName names this device to the hosts it connects to, for this run (a phone's hostname
+// says little, so the app names it "iPhone").
+func (s *Store) SetDeviceName(name string) {
+	if name = strings.TrimSpace(name); name == "" {
+		return
+	}
+	s.mu.Lock()
+	s.identity.DeviceName = name
+	s.mu.Unlock()
 }
 
 // PIN returns the current pairing code, formatted for display ("7KQX-M29F").

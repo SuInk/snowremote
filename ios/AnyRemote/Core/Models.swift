@@ -1,0 +1,236 @@
+import Foundation
+
+// The Go core's JSON (mobilecore, internal/protocol, internal/relay), decoded. Fields the app
+// doesn't use yet are left out; unknown keys are ignored.
+
+struct HostInfo: Codable, Equatable {
+    var hostID: String = ""
+    var hostname: String = ""
+    var os: String = ""
+    var hasGUI: Bool = false
+    var screenRecordingGranted: Bool = false
+    var accessibilityGranted: Bool = false
+    var screenLocked: Bool = false
+    var resizedWindows: Int = 0
+
+    enum CodingKeys: String, CodingKey {
+        case hostID = "host_id", hostname, os
+        case hasGUI = "has_gui"
+        case screenRecordingGranted = "screen_recording_granted"
+        case accessibilityGranted = "accessibility_granted"
+        case screenLocked = "screen_locked"
+        case resizedWindows = "resized_windows"
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        hostID = try c.decodeIfPresent(String.self, forKey: .hostID) ?? ""
+        hostname = try c.decodeIfPresent(String.self, forKey: .hostname) ?? ""
+        os = try c.decodeIfPresent(String.self, forKey: .os) ?? ""
+        hasGUI = try c.decodeIfPresent(Bool.self, forKey: .hasGUI) ?? false
+        screenRecordingGranted = try c.decodeIfPresent(Bool.self, forKey: .screenRecordingGranted) ?? false
+        accessibilityGranted = try c.decodeIfPresent(Bool.self, forKey: .accessibilityGranted) ?? false
+        screenLocked = try c.decodeIfPresent(Bool.self, forKey: .screenLocked) ?? false
+        resizedWindows = try c.decodeIfPresent(Int.self, forKey: .resizedWindows) ?? 0
+    }
+}
+
+struct Rect: Codable, Equatable {
+    var width: Double = 0
+    var height: Double = 0
+}
+
+struct WindowInfo: Codable, Identifiable, Equatable {
+    var windowID: UInt32
+    var appName: String
+    var title: String
+    var minimized: Bool
+    var focused: Bool
+    var bounds: Rect
+    var resized: Bool // the phone changed its size; it can go back
+
+    var id: UInt32 { windowID }
+
+    enum CodingKeys: String, CodingKey {
+        case windowID = "window_id", appName = "app_name", title, minimized, focused, bounds
+        case originalBounds = "original_bounds"
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(windowID, forKey: .windowID)
+        try c.encode(title, forKey: .title)
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        windowID = try c.decode(UInt32.self, forKey: .windowID)
+        appName = try c.decodeIfPresent(String.self, forKey: .appName) ?? ""
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        minimized = try c.decodeIfPresent(Bool.self, forKey: .minimized) ?? false
+        focused = try c.decodeIfPresent(Bool.self, forKey: .focused) ?? false
+        bounds = try c.decodeIfPresent(Rect.self, forKey: .bounds) ?? Rect()
+        resized = try c.decodeIfPresent(Rect.self, forKey: .originalBounds) != nil
+    }
+}
+
+struct AppEntry: Codable, Identifiable, Equatable {
+    var id: String
+    var name: String
+    var category: String
+    var installedGUI: Bool
+    var installedCLI: Bool
+    var windows: [WindowInfo]
+
+    var isAICoding: Bool { category == "ai_coding" }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, category
+        case installedGUI = "installed_gui", installedCLI = "installed_cli"
+        case windows
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? id
+        category = try c.decodeIfPresent(String.self, forKey: .category) ?? "general"
+        installedGUI = try c.decodeIfPresent(Bool.self, forKey: .installedGUI) ?? false
+        installedCLI = try c.decodeIfPresent(Bool.self, forKey: .installedCLI) ?? false
+        windows = try c.decodeIfPresent([WindowInfo].self, forKey: .windows) ?? []
+    }
+}
+
+struct TermSession: Codable, Identifiable, Hashable {
+    var sessionID: String
+    var title: String
+    var running: Bool
+
+    var id: String { sessionID }
+
+    enum CodingKeys: String, CodingKey {
+        case sessionID = "session_id", title, running
+    }
+}
+
+struct StateSnapshot: Codable, Equatable {
+    var host: HostInfo
+    var apps: [AppEntry]
+    var sessions: [TermSession]
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        host = try c.decodeIfPresent(HostInfo.self, forKey: .host) ?? HostInfo()
+        apps = try c.decodeIfPresent([AppEntry].self, forKey: .apps) ?? []
+        sessions = try c.decodeIfPresent([TermSession].self, forKey: .sessions) ?? []
+    }
+
+    enum CodingKeys: String, CodingKey { case host, apps, sessions }
+
+    var openWindowCount: Int { apps.reduce(0) { $0 + $1.windows.count } }
+}
+
+/// The connection's state (mobilecore.StateEvent).
+struct ConnectionState: Codable, Equatable {
+    enum Phase: String, Codable { case idle, connecting, connected, failed }
+
+    var phase: Phase = .idle
+    var endpoint: String = ""
+    var host: HostInfo = HostInfo()
+    var p2p: Bool = false
+    var errorCode: String = ""
+    var errorMessage: String = ""
+
+    enum CodingKeys: String, CodingKey {
+        case phase, endpoint, host, p2p
+        case errorCode = "error_code", errorMessage = "error_message"
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        phase = try c.decodeIfPresent(Phase.self, forKey: .phase) ?? .idle
+        endpoint = try c.decodeIfPresent(String.self, forKey: .endpoint) ?? ""
+        host = try c.decodeIfPresent(HostInfo.self, forKey: .host) ?? HostInfo()
+        p2p = try c.decodeIfPresent(Bool.self, forKey: .p2p) ?? false
+        errorCode = try c.decodeIfPresent(String.self, forKey: .errorCode) ?? ""
+        errorMessage = try c.decodeIfPresent(String.self, forKey: .errorMessage) ?? ""
+    }
+
+    var isRelay: Bool { endpoint.contains("/r/") }
+}
+
+/// A computer found on the LAN or Tailscale (mobilecore.NearbyHost).
+struct NearbyHost: Codable, Identifiable, Equatable {
+    var hostID: String
+    var name: String
+    var endpoint: String
+    var source: String
+    var hasGUI: Bool
+
+    var id: String { hostID }
+
+    enum CodingKeys: String, CodingKey {
+        case hostID = "host_id", name, endpoint, source, hasGUI = "has_gui"
+    }
+}
+
+/// A device on the account (relay.AccountDeviceStatus).
+struct AccountDevice: Codable, Identifiable, Equatable {
+    var deviceID: String
+    var deviceName: String
+    var online: Bool
+    var hasGUI: Bool
+    var isSelf: Bool
+
+    var id: String { deviceID }
+
+    /// Phones and tablets are on the account too, but they aren't computers to control.
+    var isPhone: Bool {
+        deviceName.hasPrefix("iPhone") || deviceName.hasPrefix("iPad") || deviceName.hasPrefix("Android")
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case deviceID = "device_id", deviceName = "device_name", online, hasGUI = "has_gui", isSelf = "is_self"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        deviceID = try c.decode(String.self, forKey: .deviceID)
+        deviceName = try c.decodeIfPresent(String.self, forKey: .deviceName) ?? ""
+        online = try c.decodeIfPresent(Bool.self, forKey: .online) ?? false
+        hasGUI = try c.decodeIfPresent(Bool.self, forKey: .hasGUI) ?? false
+        isSelf = try c.decodeIfPresent(Bool.self, forKey: .isSelf) ?? false
+    }
+}
+
+struct AccountInfo: Codable, Equatable {
+    var username: String
+    var devices: [AccountDevice]
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        username = try c.decodeIfPresent(String.self, forKey: .username) ?? ""
+        devices = try c.decodeIfPresent([AccountDevice].self, forKey: .devices) ?? []
+    }
+
+    enum CodingKeys: String, CodingKey { case username, devices }
+}
+
+struct SignInResponse: Codable {
+    var token: String
+    var username: String
+}
+
+/// A computer this phone connected to, remembered so it can reconnect without a code.
+struct SavedComputer: Codable, Identifiable, Equatable {
+    var hostID: String
+    var name: String
+    var endpoints: String // comma-separated, raced
+    var lastConnected: Date
+
+    var id: String { hostID }
+}

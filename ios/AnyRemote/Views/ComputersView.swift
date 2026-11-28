@@ -1,0 +1,292 @@
+import SwiftUI
+
+struct ComputersView: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var scanning = false
+    @State private var addingByAddress = false
+
+    var body: some View {
+        NavigationStack {
+            let lists = model.computers
+            let current = model.connection.phase == .connected || model.connection.phase == .connecting
+                ? model.connection.host.hostID : ""
+            let mine = lists.mine.filter { $0.id != current } // the current one has its own section
+            let nearbyOnly = lists.nearbyOnly.filter { $0.id != current }
+            List {
+                if model.connection.phase == .connected || model.connection.phase == .connecting {
+                    Section("当前连接") {
+                        CurrentConnectionRow()
+                    }
+                }
+
+                if !mine.isEmpty {
+                    Section("我的电脑") {
+                        ForEach(mine) { c in
+                            ComputerRow(computer: c)
+                        }
+                    }
+                }
+
+                Section {
+                    ForEach(nearbyOnly) { c in
+                        ComputerRow(computer: c)
+                    }
+                } header: {
+                    Text("附近")
+                } footer: {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if nearbyOnly.isEmpty {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text("正在搜索同一网络里的电脑…")
+                            }
+                        }
+                        if !model.signedIn {
+                            Button("登录账号，同一账号的电脑不用配对码") { model.tab = .me }
+                                .font(.footnote)
+                        }
+                    }
+                }
+
+                if model.connection.phase == .failed, !model.connection.errorMessage.isEmpty,
+                   model.pinPrompt == nil {
+                    Section {
+                        Label(model.connection.errorMessage, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                    }
+                }
+            }
+            .navigationTitle("电脑")
+            .refreshable {
+                model.refreshAccount()
+                try? await Task.sleep(for: .milliseconds(600))
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button {
+                            scanning = true
+                        } label: {
+                            Label("扫码连接", systemImage: "qrcode.viewfinder")
+                        }
+                        Button {
+                            addingByAddress = true
+                        } label: {
+                            Label("输入地址", systemImage: "keyboard")
+                        }
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel("添加电脑")
+                }
+            }
+            .fullScreenCover(isPresented: $scanning) {
+                QRScannerView { code in
+                    if !model.connect(link: code) {
+                        model.alert = "这不是 AnyRemote 的配对二维码。请扫电脑上「本机被控」页的二维码。"
+                    }
+                }
+            }
+            .sheet(isPresented: $addingByAddress) {
+                AddByAddressView()
+            }
+        }
+    }
+}
+
+private struct CurrentConnectionRow: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        let s = model.connection
+        HStack(spacing: 14) {
+            Image(systemName: "laptopcomputer")
+                .font(.title2)
+                .foregroundStyle(.tint)
+                .frame(width: 36)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(s.host.hostname.isEmpty ? "电脑" : s.host.hostname)
+                    .font(.headline)
+                if s.phase == .connecting {
+                    Text("正在连接…").font(.subheadline).foregroundStyle(Color.secondary)
+                } else {
+                    HStack(spacing: 6) {
+                        Circle().fill(.green).frame(width: 7, height: 7)
+                        Text(statusText(s)).font(.subheadline).foregroundStyle(Color.secondary)
+                    }
+                }
+            }
+            Spacer()
+            if s.phase == .connecting {
+                ProgressView()
+            }
+        }
+        .padding(.vertical, 4)
+        .swipeActions {
+            Button("断开", role: .destructive) { model.disconnect() }
+        }
+        .contextMenu {
+            Button("刷新") { model.refreshState() }
+            Button("断开", role: .destructive) { model.disconnect() }
+        }
+        if s.phase == .connected {
+            Button("断开连接", role: .destructive) { model.disconnect() }
+        } else {
+            Button("取消", role: .cancel) { model.disconnect() }
+        }
+    }
+
+    private func statusText(_ s: ConnectionState) -> String {
+        var parts = ["已连接", s.p2p ? "P2P 直连" : (s.isRelay ? "经网关" : "局域网")]
+        if let ms = model.rttMs { parts.append("\(ms) ms") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+private struct ComputerRow: View {
+    @EnvironmentObject private var model: AppModel
+    let computer: Computer
+
+    private var isCurrent: Bool {
+        model.connection.phase != .idle && model.connection.phase != .failed && model.connection.host.hostID == computer.id
+    }
+
+    var body: some View {
+        Button {
+            model.connect(computer)
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: "laptopcomputer")
+                    .font(.title3)
+                    .foregroundStyle(computer.reach == .offline ? Color.secondary : Color.accentColor)
+                    .frame(width: 36)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(computer.name).font(.body.weight(.medium)).foregroundStyle(Color.primary)
+                    Text(subtitle).font(.subheadline).foregroundStyle(Color.secondary)
+                }
+                Spacer()
+                if isCurrent {
+                    Image(systemName: "checkmark").foregroundStyle(.tint)
+                }
+            }
+        }
+        .disabled(isCurrent)
+        .swipeActions {
+            if computer.saved != nil {
+                Button("忘记", role: .destructive) { model.forget(computer) }
+            }
+        }
+    }
+
+    private var subtitle: String {
+        var parts: [String] = []
+        switch computer.reach {
+        case .lan: parts.append("在线 · 局域网")
+        case .tailscale: parts.append("在线 · Tailscale")
+        case .gateway: parts.append("在线 · 经网关")
+        case .offline: parts.append(computer.onAccount ? "离线" : "不在附近")
+        }
+        if computer.onAccount { parts.append("同一账号") }
+        if let n = computer.nearby, !n.hasGUI { parts.append("仅终端") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Connects by typing an address, with the pairing code the first time.
+struct AddByAddressView: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var address = ""
+    @State private var code = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("192.168.1.10:7890", text: $address)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                } header: {
+                    Text("地址")
+                } footer: {
+                    Text("在电脑上打开 AnyRemote，「本机被控」页会显示地址。可以填多个，用逗号隔开。")
+                }
+                Section {
+                    TextField("XXXX-XXXX", text: $code)
+                        .font(.system(.body, design: .monospaced))
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                } header: {
+                    Text("配对码")
+                } footer: {
+                    Text("第一次连接需要。字母不区分大小写，配对成功后这台手机以后不用再输。")
+                }
+            }
+            .navigationTitle("输入地址")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("连接") {
+                        model.connect(endpoints: address, pin: code)
+                        dismiss()
+                    }
+                    .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// Asks for the pairing code a computer shows, when it doesn't know this phone yet.
+struct PINPromptView: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let prompt: PINPrompt
+    @State private var code = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("XXXX-XXXX", text: $code)
+                        .font(.system(.title3, design: .monospaced))
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                        .focused($focused)
+                        .onSubmit(submit)
+                } header: {
+                    Text("配对码")
+                } footer: {
+                    Text(prompt.message)
+                }
+            }
+            .navigationTitle(prompt.hostName.isEmpty ? "连接电脑" : "连接 \(prompt.hostName)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") {
+                        model.disconnect() // back to idle, without the refusal
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("连接", action: submit)
+                        .disabled(code.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            .onAppear { focused = true }
+        }
+        .presentationDetents([.medium])
+    }
+
+    private func submit() {
+        model.submitPIN(code, for: prompt)
+        dismiss()
+    }
+}

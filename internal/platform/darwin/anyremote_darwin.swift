@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 import Metal
 import IOKit.pwr_mgt
 import OpenDirectory
+import dnssd
 
 // MARK: - Data Models (Matches internal/protocol JSON layout)
 
@@ -1119,6 +1120,72 @@ public func ar_stream_poll_frame(
     outHeight?.pointee = item.height
     outTsUs?.pointee = item.tsUs
     outLen?.pointee = Int32(count)
+    return buf
+}
+
+// MARK: - Bonjour
+
+/// Registers a Bonjour (DNS-SD) service, which iPhones find without the multicast entitlement that
+/// UDP broadcast needs. txt is "key=value" pairs separated by newlines. Returns a handle for
+/// ar_bonjour_unregister, or 0. No run loop is needed: mDNSResponder keeps the registration until
+/// the handle is freed.
+@_cdecl("ar_bonjour_register")
+public func ar_bonjour_register(_ name: UnsafePointer<CChar>?, _ regtype: UnsafePointer<CChar>?, _ port: Int32,
+                                _ txt: UnsafePointer<CChar>?) -> Int64 {
+    guard let regtype, port > 0, port < 65536 else { return 0 }
+    var record = [UInt8]()
+    if let txt {
+        for pair in String(cString: txt).split(separator: "\n") {
+            let bytes = Array(pair.utf8.prefix(255))
+            record.append(UInt8(bytes.count))
+            record.append(contentsOf: bytes)
+        }
+    }
+    var ref: DNSServiceRef?
+    let err = record.withUnsafeBytes { buf in
+        DNSServiceRegister(&ref, 0, 0, name, regtype, nil, nil, UInt16(port).bigEndian,
+                           UInt16(buf.count), buf.baseAddress, nil, nil)
+    }
+    guard err == kDNSServiceErr_NoError, let ref else {
+        setLastError("bonjour register failed (\(err))")
+        return 0
+    }
+    return Int64(Int(bitPattern: UnsafeMutableRawPointer(ref)))
+}
+
+@_cdecl("ar_bonjour_unregister")
+public func ar_bonjour_unregister(_ handle: Int64) {
+    guard handle != 0, let p = UnsafeMutableRawPointer(bitPattern: Int(handle)) else { return }
+    DNSServiceRefDeallocate(OpaquePointer(p))
+}
+
+// MARK: - App icons
+
+/// Draws the icon of the app (or any file) at path as PNG, size pixels square. Returns a malloc'd
+/// buffer (free with ar_free_buffer) and its size, or nil.
+@_cdecl("ar_app_icon")
+public func ar_app_icon(_ path: UnsafePointer<CChar>?, _ size: Int32, _ outLen: UnsafeMutablePointer<Int32>?) -> UnsafeMutableRawPointer? {
+    guard let path, size > 0 else { return nil }
+    let p = String(cString: path)
+    guard FileManager.default.fileExists(atPath: p) else { return nil }
+    let px = Int(min(max(size, 16), 512))
+    // Drawn on the calling thread into an offscreen bitmap: the headless host has no main run loop.
+    let icon = NSWorkspace.shared.icon(forFile: p)
+    var rect = NSRect(x: 0, y: 0, width: px, height: px)
+    guard let cg = icon.cgImage(forProposedRect: &rect, context: nil, hints: nil),
+          let ctx = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0,
+                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    ctx.interpolationQuality = .high
+    ctx.draw(cg, in: CGRect(x: 0, y: 0, width: px, height: px))
+    guard let out = ctx.makeImage() else { return nil }
+    let png = NSMutableData()
+    guard let dest = CGImageDestinationCreateWithData(png as CFMutableData, "public.png" as CFString, 1, nil) else { return nil }
+    CGImageDestinationAddImage(dest, out, nil)
+    guard CGImageDestinationFinalize(dest) else { return nil }
+    let data = png as Data
+    guard !data.isEmpty, let buf = malloc(data.count) else { return nil }
+    data.copyBytes(to: buf.assumingMemoryBound(to: UInt8.self), count: data.count)
+    outLen?.pointee = Int32(data.count)
     return buf
 }
 

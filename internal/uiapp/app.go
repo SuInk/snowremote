@@ -111,6 +111,8 @@ type App struct {
 	manualOpen       bool   // the 输入地址 card on the 电脑 page
 	scanSheetOpen    bool
 	addSheetOpen     bool            // 添加电脑: 扫码连接 or 输入地址
+	pendingToast     string          // shown on the next frame, for work that ends off the UI thread
+	scanning         bool            // the native QR scanner is up
 	winRefresh       ui.RefreshState // pull to refresh on the phone windows page
 	winRefreshAt     time.Time
 	connecting       bool
@@ -705,6 +707,10 @@ drained:
 				a.renderGlassTabBar(c, bottomSafe)
 			}
 		})
+		if a.pendingToast != "" {
+			c.Toast(a.pendingToast)
+			a.pendingToast = ""
+		}
 		a.renderAddSheet(c)
 		a.renderScanSheet(c)
 	})

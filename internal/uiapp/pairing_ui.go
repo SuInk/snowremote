@@ -554,12 +554,17 @@ func (a *App) renderAddSheet(c *ui.Context) {
 			groupedCard(c, func() {
 				scan := ui.ButtonBase(c.Key("add-scan")).FillWidth().Label("扫码连接")
 				scan.Children(func() {
-					a.deviceRowBody(c, "qrcode.viewfinder", svgGrid, "扫码连接", "用 iPhone 相机扫电脑上的二维码", func() {
+					a.deviceRowBody(c, "qrcode.viewfinder", svgGrid, "扫码连接", "扫电脑「本机被控」页上的二维码", func() {
 						sf(c, "chevron.right", svgChevronRight, 13).Color(t.TextMuted)
 					})
 				})
 				if scan.Clicked() {
-					a.addSheetOpen, a.scanSheetOpen = false, true
+					a.addSheetOpen = false
+					if runtime.GOOS == "ios" {
+						a.startQRScan() // the app's own scanner
+					} else {
+						a.scanSheetOpen = true // how to scan with the system camera
+					}
 				}
 				ui.Divider(c).Margin(0, 0, 0, 52)
 				manual := ui.ButtonBase(c.Key("add-manual")).FillWidth().Label("输入地址")

@@ -619,7 +619,7 @@ func (a *App) renderMobileStreamSheet(c *ui.Context, winInfo protocol.WindowInfo
 						ui.Row(c.Key(fmt.Sprintf("ms-sc-r%d", rIdx))).FillWidth().Gap(8).Children(func() {
 							for _, sc := range row {
 								sc := sc
-								b := ui.ButtonBase(c.Key("ms-sc-" + sc.lbl)).Grow(1).Basis(0).Height(40).Radius(10).Center().
+								b := ui.ButtonBase(c.Key("ms-sc-"+sc.lbl)).Grow(1).Basis(0).Height(40).Radius(10).Center().
 									Background(t.Surface).Border(1, t.Border)
 								b.Children(func() {
 									ui.Text(c, sc.lbl).FontSize(12).Bold().SingleLine()

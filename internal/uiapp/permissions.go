@@ -17,11 +17,11 @@ import (
 
 // permState tracks live OS permission status and active guide flows without blocking UI.
 type permState struct {
-	mu           sync.Mutex
-	guidingScr   bool
-	guidingAcc   bool
-	promptedAcc  bool
-	guideCancel  context.CancelFunc
+	mu          sync.Mutex
+	guidingScr  bool
+	guidingAcc  bool
+	promptedAcc bool
+	guideCancel context.CancelFunc
 }
 
 func checkLocalMacPermissions(localHostPerms func() (scr, acc bool)) (scrOK, accOK bool) {

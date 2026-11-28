@@ -52,9 +52,11 @@ chmod -R u+w "$OUT_DIR"
 for sf in "$MOD_DIR/plugins/permissionflow/ios/"*.swift; do
   cp "$sf" "$OUT_DIR/Sources/Plugin_permissionflow_$(basename "$sf")"
 done
+cp "$ROOT_DIR/internal/uiapp/ios/QRScanPlugin.swift" "$OUT_DIR/Sources/Plugin_qrscan_QRScanPlugin.swift"
 cat > "$OUT_DIR/Sources/PluginRegistry.swift" <<'SWIFT'
 func registerPlugins() {
     PluginHost.register("permissionflow", PermissionFlowPlugin())
+    PluginHost.register("qrscan", QRScanPlugin())
 }
 SWIFT
 
@@ -180,6 +182,8 @@ cat > "$OUT_DIR/Info.plist" <<PLIST
   <string>1.0.1</string>
   <key>CFBundleVersion</key>
   <string>${BUILD_VER}</string>
+  <key>NSCameraUsageDescription</key>
+  <string>扫描电脑上的二维码来连接电脑。</string>
   <key>LSRequiresIPhoneOS</key>
   <true/>
   <key>CADisableMinimumFrameDurationOnPhone</key>

@@ -1,0 +1,774 @@
+// Package mobilecore is AnyRemote's connection core for the native iOS app, bound to Swift with
+// gomobile (scripts/build-ios-native.sh). It wraps the same packages the desktop app uses —
+// clientconn (the end-to-end encrypted session), auth (this device's identity and the hosts it
+// paired with), pairlink, discovery and the gateway's account API — behind an API of strings,
+// numbers and JSON, which is what gomobile can bind.
+//
+// Everything the core reports reaches Swift through Listener.OnEvent, on a goroutine of its own:
+// the Swift side hops to the main thread.
+package mobilecore
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"anyremote/internal/auth"
+	"anyremote/internal/clientconn"
+	"anyremote/internal/discovery"
+	"anyremote/internal/pairlink"
+	"anyremote/internal/protocol"
+	"anyremote/internal/relay"
+)
+
+// Event kinds, the first argument of Listener.OnEvent; the second is JSON.
+const (
+	EventState    = "state"     // StateEvent
+	EventSnapshot = "snapshot"  // protocol.StateSnapshot
+	EventRTT      = "rtt"       // {"ms": n}
+	EventNearby   = "nearby"    // []NearbyHost, when the list changes
+	EventAppIcon  = "app_icon"  // {"app_id", "path"}: an app's icon, saved as PNG at path
+	EventTermExit = "term_exit" // protocol.TermExitNotice: a terminal's program ended
+)
+
+// Listener hears the core's events.
+type Listener interface {
+	OnEvent(kind, payload string)
+}
+
+// Phases of the connection, StateEvent.Phase.
+const (
+	PhaseIdle       = "idle"
+	PhaseConnecting = "connecting"
+	PhaseConnected  = "connected"
+	PhaseFailed     = "failed"
+)
+
+// Error codes of a failed connection, StateEvent.ErrorCode.
+const (
+	ErrCodeSelf        = "self"         // the endpoint is this device's own host
+	ErrCodePINRequired = "pin_required" // the host doesn't know this device yet: ask for its pairing code
+	ErrCodePINWrong    = "pin_wrong"    // the code was wrong, expired, or tried too often (ErrorMessage says)
+	ErrCodeNetwork     = "network"      // anything else
+	ErrCodeLost        = "lost"         // a connection that was up dropped
+)
+
+// StateEvent is the connection's state.
+type StateEvent struct {
+	Phase        string            `json:"phase"`
+	Endpoint     string            `json:"endpoint,omitempty"`
+	Host         protocol.HostInfo `json:"host"`
+	P2P          bool              `json:"p2p"`
+	ErrorCode    string            `json:"error_code,omitempty"`
+	ErrorMessage string            `json:"error_message,omitempty"`
+}
+
+// NearbyHost is a computer found on the LAN or Tailscale.
+type NearbyHost struct {
+	HostID   string `json:"host_id"`
+	Name     string `json:"name"`
+	Endpoint string `json:"endpoint"`
+	Source   string `json:"source"` // "lan" or "tailscale"
+	HasGUI   bool   `json:"has_gui"`
+}
+
+var stunServers = []string{"stun:stun.l.google.com:19302"}
+
+// TermSink takes what the open terminal prints, on a goroutine of the core's own, and hears when
+// it closes.
+type TermSink interface {
+	OnOutput(data []byte)
+	OnClosed()
+}
+
+// FrameSink takes a window's pictures as they arrive (codec 1 is JPEG, the only one hosts send
+// today), on a goroutine of the core's own: only the newest picture waits while the sink is busy.
+type FrameSink interface {
+	OnFrame(codec, width, height int, seq int64, data []byte)
+}
+
+// Core is one device's connection to a computer, with its identity.
+type Core struct {
+	store      *auth.Store
+	iconDir    string // where app icons are saved, a folder per computer
+	listener   Listener
+	deviceName string
+
+	mu       sync.Mutex
+	cli      *clientconn.Client
+	seq      uint64 // bumped by every Connect and Disconnect; stale dials drop their result
+	state    StateEvent
+	scanner  *discovery.Scanner
+	scanStop context.CancelFunc
+
+	termMu sync.Mutex
+	term   *clientconn.RemoteTermConn // the open terminal, which follows the connection across reconnects
+
+	sinkMu sync.Mutex
+	sink   FrameSink
+	frames chan protocol.VideoFrame // holds the newest picture for the sink
+}
+
+// NewCore opens (or makes) this device's identity in configDir. deviceName is how the device is
+// named to the computers and the account it joins, such as "iPhone".
+func NewCore(configDir, deviceName string, listener Listener) (*Core, error) {
+	store, err := auth.LoadOrCreateStore(configDir, "")
+	if err != nil {
+		return nil, err
+	}
+	store.SetDeviceName(deviceName)
+	c := &Core{store: store, iconDir: filepath.Join(configDir, "icons"), listener: listener, deviceName: deviceName,
+		state: StateEvent{Phase: PhaseIdle}, frames: make(chan protocol.VideoFrame, 1)}
+	go c.pumpFrames()
+	return c, nil
+}
+
+// DeviceID is this device's ID, the fingerprint of its key.
+func (c *Core) DeviceID() string { return c.store.Identity().DeviceID }
+
+func (c *Core) emit(kind string, v any) {
+	if c.listener == nil {
+		return
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return
+	}
+	c.listener.OnEvent(kind, string(b))
+}
+
+func (c *Core) setState(s StateEvent) {
+	c.mu.Lock()
+	c.state = s
+	c.mu.Unlock()
+	c.emit(EventState, s)
+}
+
+// StateJSON is the connection's state now, a StateEvent.
+func (c *Core) StateJSON() string {
+	c.mu.Lock()
+	s := c.state
+	c.mu.Unlock()
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+// Connect connects to a computer: endpoints is one endpoint, or several separated by commas that
+// race (the first to answer wins), and pin its pairing code, "" when this device paired before.
+// It answers at once; the outcome comes as state events.
+func (c *Core) Connect(endpoints, pin string) {
+	cands := splitList(endpoints)
+	if len(cands) == 0 {
+		c.setState(StateEvent{Phase: PhaseFailed, ErrorCode: ErrCodeNetwork, ErrorMessage: "没有可用的地址"})
+		return
+	}
+	seq := c.begin()
+	c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: cands[0]})
+	go func() {
+		ep := cands[0]
+		if len(cands) > 1 {
+			ep = race(cands, "")
+		}
+		c.dial(seq, ep, pin)
+	}()
+}
+
+// ConnectLink connects with a pairing link, from a QR code: the first LAN address that answers,
+// else the gateway. It reports false when link is not a pairing link.
+func (c *Core) ConnectLink(link string) bool {
+	l, ok := pairlink.Parse(link)
+	if !ok {
+		return false
+	}
+	relayEP := ""
+	if l.Relay != "" && l.ID != "" {
+		relayEP = clientconn.FormatRelayEndpoint(l.Relay, l.ID)
+	}
+	seq := c.begin()
+	first := relayEP
+	if len(l.LAN) > 0 {
+		first = l.LAN[0]
+	}
+	c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: first, Host: protocol.HostInfo{HostID: l.ID, Hostname: l.Name}})
+	go func() {
+		ep := relayEP
+		if len(l.LAN) > 0 {
+			ep = race(l.LAN, relayEP)
+		}
+		c.dial(seq, ep, l.Code)
+	}()
+	return true
+}
+
+// IsPairingLink reports whether text is an AnyRemote pairing link.
+func IsPairingLink(text string) bool {
+	_, ok := pairlink.Parse(text)
+	return ok
+}
+
+// LinkEndpoints is a pairing link's endpoints, comma-separated: its LAN addresses, then its
+// gateway's, for remembering where a computer is. "" when link is not one.
+func LinkEndpoints(link string) string {
+	l, ok := pairlink.Parse(link)
+	if !ok {
+		return ""
+	}
+	eps := append([]string(nil), l.LAN...)
+	if l.Relay != "" && l.ID != "" {
+		eps = append(eps, clientconn.FormatRelayEndpoint(l.Relay, l.ID))
+	}
+	return strings.Join(eps, ",")
+}
+
+// RelayEndpoint is the endpoint of a computer reached through a gateway.
+func RelayEndpoint(gateway, hostID string) string {
+	return clientconn.FormatRelayEndpoint(gateway, hostID)
+}
+
+// Disconnect closes the connection, or stops one being made.
+func (c *Core) Disconnect() {
+	c.mu.Lock()
+	c.seq++
+	cli := c.cli
+	c.cli = nil
+	c.mu.Unlock()
+	if cli != nil {
+		_ = cli.Close()
+	}
+	c.setState(StateEvent{Phase: PhaseIdle})
+}
+
+// begin starts a new connection attempt, closing the one before.
+func (c *Core) begin() uint64 {
+	c.mu.Lock()
+	c.seq++
+	seq := c.seq
+	cli := c.cli
+	c.cli = nil
+	c.mu.Unlock()
+	if cli != nil {
+		_ = cli.Close()
+	}
+	return seq
+}
+
+func (c *Core) current(seq uint64) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.seq == seq
+}
+
+func (c *Core) dial(seq uint64, endpoint, pin string) {
+	var cli *clientconn.Client
+	cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
+		Endpoint:   endpoint,
+		PIN:        pin,
+		Store:      c.store,
+		ICEServers: stunServers,
+		Callbacks: clientconn.Callbacks{
+			OnSnapshot: func(s protocol.StateSnapshot) {
+				if c.current(seq) {
+					c.emit(EventSnapshot, s)
+				}
+			},
+			OnVideoFrame: func(vf protocol.VideoFrame) {
+				if c.current(seq) {
+					c.offerFrame(vf)
+				}
+			},
+			OnTermExit: func(n protocol.TermExitNotice) {
+				if c.current(seq) {
+					c.emit(EventTermExit, n)
+				}
+			},
+			OnAppIcon: func(ic protocol.AppIcon) {
+				if c.current(seq) {
+					c.saveIcon(ic)
+				}
+			},
+			OnRTT: func(ms int64) {
+				if c.current(seq) {
+					c.emit(EventRTT, map[string]int64{"ms": ms})
+				}
+			},
+			OnRTCState: func(connected bool) {
+				if !c.current(seq) {
+					return
+				}
+				c.mu.Lock()
+				s := c.state
+				c.mu.Unlock()
+				if s.Phase == PhaseConnected {
+					s.P2P = connected
+					c.setState(s)
+				}
+			},
+			OnDisconnect: func(err error) {
+				if !c.current(seq) {
+					return
+				}
+				c.mu.Lock()
+				s := c.state
+				c.cli = nil
+				c.mu.Unlock()
+				msg := "连接已断开"
+				if err != nil {
+					msg = err.Error()
+				}
+				c.setState(StateEvent{Phase: PhaseFailed, Endpoint: endpoint, Host: s.Host, ErrorCode: ErrCodeLost, ErrorMessage: msg})
+			},
+		},
+	})
+	if !c.current(seq) {
+		if cli != nil {
+			_ = cli.Close()
+		}
+		return
+	}
+	if err != nil {
+		code, msg := classify(err)
+		c.setState(StateEvent{Phase: PhaseFailed, Endpoint: endpoint, Host: snap.Host, ErrorCode: code, ErrorMessage: msg})
+		return
+	}
+	c.mu.Lock()
+	c.cli = cli
+	c.mu.Unlock()
+	c.termMu.Lock()
+	if c.term != nil {
+		_ = c.term.Rebind(cli) // the open terminal carries on over the new connection
+	}
+	c.termMu.Unlock()
+	c.setState(StateEvent{Phase: PhaseConnected, Endpoint: endpoint, Host: snap.Host, P2P: cli.IsRTCConnected()})
+	c.emit(EventSnapshot, snap)
+}
+
+// classify turns a failed dial into an error code and words for the user.
+func classify(err error) (code, message string) {
+	switch {
+	case errors.Is(err, clientconn.ErrSelfConnect):
+		return ErrCodeSelf, "这是本机自己，不能连接并控制本机"
+	case errors.Is(err, clientconn.ErrPINRequired):
+		return ErrCodePINRequired, "第一次连接这台电脑，需要输入它上面显示的配对码"
+	case errors.Is(err, clientconn.ErrHandshakeSealed):
+		return ErrCodePINWrong, "配对码不对或已过期，请看电脑上现在显示的配对码"
+	}
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "too many wrong pairing codes"):
+		return ErrCodePINWrong, "输错次数太多，配对已暂停 30 秒，电脑上换了新的配对码"
+	case strings.Contains(msg, "invalid pairing PIN"):
+		return ErrCodePINWrong, "配对码不对或已过期，请看电脑上现在显示的配对码"
+	}
+	return ErrCodeNetwork, "无法连接电脑：" + msg
+}
+
+// race dials each candidate and returns the first that answers; fallback (or the first
+// candidate) when none does.
+func race(cands []string, fallback string) string {
+	won := make(chan string, len(cands))
+	for _, ep := range cands {
+		go func(ep string) {
+			conn, err := net.DialTimeout("tcp", ep, 1500*time.Millisecond)
+			if err != nil {
+				won <- ""
+				return
+			}
+			_ = conn.Close()
+			won <- ep
+		}(ep)
+	}
+	for range cands {
+		if ep := <-won; ep != "" {
+			return ep
+		}
+	}
+	if fallback != "" {
+		return fallback
+	}
+	return cands[0]
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// RefreshState asks the computer for its windows and terminals again.
+func (c *Core) RefreshState() {
+	if cli := c.client(); cli != nil {
+		_ = cli.RefreshState()
+	}
+}
+
+// CreateTerminal starts a terminal session on the computer: presetID is "shell" or an AI CLI's app
+// ID. It shows up in the next snapshot's sessions.
+func (c *Core) CreateTerminal(presetID, title string, cols, rows int) {
+	if cli := c.client(); cli != nil {
+		_ = cli.CreateTerm(protocol.TermCreateRequest{PresetID: presetID, Title: title, Cols: uint16(cols), Rows: uint16(rows)})
+	}
+}
+
+// KillTerminal ends a terminal session on the computer.
+func (c *Core) KillTerminal(sessionID string) {
+	if cli := c.client(); cli != nil {
+		_ = cli.KillTerm(sessionID)
+	}
+}
+
+// OpenTerminal attaches to a terminal session, closing the one open before: what it prints goes to
+// sink, starting with what it printed recently.
+func (c *Core) OpenTerminal(sessionID string, cols, rows int, sink TermSink) error {
+	cli := c.client()
+	if cli == nil {
+		return errors.New("没有连接电脑")
+	}
+	c.CloseTerminal()
+	rc, err := cli.OpenTermConn(sessionID, uint16(cols), uint16(rows))
+	if err != nil {
+		return err
+	}
+	c.termMu.Lock()
+	c.term = rc
+	c.termMu.Unlock()
+	go func() {
+		buf := make([]byte, 32*1024)
+		for {
+			n, err := rc.Read(buf)
+			if n > 0 && sink != nil {
+				sink.OnOutput(append([]byte(nil), buf[:n]...))
+			}
+			if err != nil {
+				if sink != nil {
+					sink.OnClosed()
+				}
+				return
+			}
+		}
+	}()
+	return nil
+}
+
+// TerminalWrite types into the open terminal.
+func (c *Core) TerminalWrite(data []byte) {
+	c.termMu.Lock()
+	rc := c.term
+	c.termMu.Unlock()
+	if rc != nil {
+		_, _ = rc.Write(data)
+	}
+}
+
+// TerminalResize tells the open terminal its size in characters.
+func (c *Core) TerminalResize(cols, rows int) {
+	c.termMu.Lock()
+	rc := c.term
+	c.termMu.Unlock()
+	if rc != nil && cols > 0 && rows > 0 {
+		_ = rc.Resize(cols, rows)
+	}
+}
+
+// CloseTerminal detaches from the open terminal; its session keeps running on the computer.
+func (c *Core) CloseTerminal() {
+	c.termMu.Lock()
+	rc := c.term
+	c.term = nil
+	c.termMu.Unlock()
+	if rc != nil {
+		_ = rc.Close()
+	}
+}
+
+// SetFrameSink sets (or, with nil, clears) where windows' pictures go.
+func (c *Core) SetFrameSink(s FrameSink) {
+	c.sinkMu.Lock()
+	c.sink = s
+	c.sinkMu.Unlock()
+}
+
+// offerFrame keeps only the newest picture: a phone that can't keep up skips pictures rather
+// than falling behind.
+func (c *Core) offerFrame(vf protocol.VideoFrame) {
+	data := append([]byte(nil), vf.Data...) // the connection reuses its buffers
+	vf.Data = data
+	select {
+	case c.frames <- vf:
+		return
+	default:
+	}
+	select {
+	case <-c.frames:
+	default:
+	}
+	select {
+	case c.frames <- vf:
+	default:
+	}
+}
+
+func (c *Core) pumpFrames() {
+	for vf := range c.frames {
+		c.sinkMu.Lock()
+		s := c.sink
+		c.sinkMu.Unlock()
+		if s != nil {
+			s.OnFrame(int(vf.Codec), int(vf.Width), int(vf.Height), int64(vf.FrameSeq), vf.Data)
+		}
+	}
+}
+
+// StartStream starts sending a window's pictures: at most fps a second and maxWidth pixels wide,
+// JPEG quality 1–100, adapting to the network when adaptive is set.
+func (c *Core) StartStream(windowID int64, fps, maxWidth, quality int, adaptive bool) {
+	if cli := c.client(); cli != nil {
+		_ = cli.StartWindowStreamEx(uint32(windowID), fps, maxWidth, quality, false, adaptive)
+	}
+}
+
+// UpdateStream changes the running stream's settings.
+func (c *Core) UpdateStream(windowID int64, fps, maxWidth, quality int, adaptive bool) {
+	if cli := c.client(); cli != nil {
+		_ = cli.UpdateWindowStreamEx(uint32(windowID), fps, maxWidth, quality, false, adaptive)
+	}
+}
+
+// StopStream stops sending pictures.
+func (c *Core) StopStream() {
+	if cli := c.client(); cli != nil {
+		_ = cli.StopWindowStream()
+	}
+}
+
+// SendInput sends a click, scroll, key or text to the computer: a protocol.InputEvent as JSON,
+// with coordinates relative to the window (0–1).
+func (c *Core) SendInput(eventJSON string) {
+	cli := c.client()
+	if cli == nil {
+		return
+	}
+	var ev protocol.InputEvent
+	if json.Unmarshal([]byte(eventJSON), &ev) == nil {
+		_ = cli.SendInput(ev)
+	}
+}
+
+// FocusWindow brings a window to the front on the computer.
+func (c *Core) FocusWindow(windowID int64) {
+	if cli := c.client(); cli != nil {
+		_ = cli.FocusWindow(uint32(windowID))
+	}
+}
+
+// RestoreWindow puts a window the phone resized back to its size before.
+func (c *Core) RestoreWindow(windowID int64) {
+	if cli := c.client(); cli != nil {
+		_ = cli.RestoreWindows(uint32(windowID))
+	}
+}
+
+// ResizeWindow sets a window's size on the computer, in points.
+func (c *Core) ResizeWindow(windowID int64, width, height float64) {
+	if cli := c.client(); cli != nil {
+		_ = cli.ResizeWindow(uint32(windowID), width, height)
+	}
+}
+
+// IconPath is where the icon of an app on the connected computer is saved, "" when it isn't yet.
+func (c *Core) IconPath(appID string) string {
+	p := c.iconFile(appID)
+	if p == "" {
+		return ""
+	}
+	if _, err := os.Stat(p); err != nil {
+		return ""
+	}
+	return p
+}
+
+// RequestAppIcons asks the computer for the icons of apps (IDs separated by commas) it hasn't
+// sent before; each arrives as an app_icon event.
+func (c *Core) RequestAppIcons(appIDs string) {
+	cli := c.client()
+	if cli == nil {
+		return
+	}
+	var want []string
+	for _, id := range splitList(appIDs) {
+		if c.IconPath(id) == "" {
+			want = append(want, id)
+		}
+	}
+	if len(want) > 0 {
+		_ = cli.GetAppIcons(want, 120)
+	}
+}
+
+func (c *Core) iconFile(appID string) string {
+	c.mu.Lock()
+	host := c.state.Host.HostID
+	c.mu.Unlock()
+	if host == "" || appID == "" {
+		return ""
+	}
+	name := strings.Map(func(r rune) rune {
+		if r == '/' || r == '\\' || r == ':' || r < ' ' {
+			return '_'
+		}
+		return r
+	}, appID)
+	return filepath.Join(c.iconDir, host, name+".png")
+}
+
+func (c *Core) saveIcon(ic protocol.AppIcon) {
+	p := c.iconFile(ic.AppID)
+	if p == "" || len(ic.PNG) == 0 {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return
+	}
+	if err := os.WriteFile(p, ic.PNG, 0o644); err != nil {
+		return
+	}
+	c.emit(EventAppIcon, map[string]string{"app_id": ic.AppID, "path": p})
+}
+
+// LaunchApp starts an app on the computer.
+func (c *Core) LaunchApp(appID string) {
+	if cli := c.client(); cli != nil {
+		_ = cli.LaunchApp(appID, "")
+	}
+}
+
+func (c *Core) client() *clientconn.Client {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cli
+}
+
+// StartDiscovery looks for computers on the LAN and Tailscale, reporting nearby events as the
+// list changes, until StopDiscovery.
+func (c *Core) StartDiscovery() {
+	c.mu.Lock()
+	if c.scanStop != nil {
+		c.mu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	c.scanStop = cancel
+	if c.scanner == nil {
+		c.scanner = discovery.NewScanner()
+	}
+	sc := c.scanner
+	c.mu.Unlock()
+	sc.Start(ctx, protocol.DefaultPort)
+	self := c.DeviceID()
+	go func() {
+		last := ""
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for {
+			var list []NearbyHost
+			for _, h := range sc.List() {
+				if h.Host.HostID == "" || h.Host.HostID == self || time.Since(h.LastSeen) > 15*time.Second {
+					continue
+				}
+				list = append(list, NearbyHost{HostID: h.Host.HostID, Name: h.Host.Hostname, Endpoint: h.Endpoint, Source: h.Source, HasGUI: h.Host.HasGUI})
+			}
+			sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
+			if list == nil {
+				list = []NearbyHost{}
+			}
+			b, _ := json.Marshal(list)
+			if s := string(b); s != last {
+				last = s
+				if c.listener != nil {
+					c.listener.OnEvent(EventNearby, s)
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}()
+}
+
+// StopDiscovery stops looking for computers.
+func (c *Core) StopDiscovery() {
+	c.mu.Lock()
+	stop := c.scanStop
+	c.scanStop = nil
+	c.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+}
+
+// SignIn signs in to (or, with signUp, signs up for) an account on a gateway, binding this
+// device's key to it. It answers relay.SignInResponse as JSON.
+func (c *Core) SignIn(gateway, username, password string, signUp bool) (string, error) {
+	id := c.store.Identity()
+	proof := relay.SignDeviceProof(id.DeviceID, c.deviceName, id.PrivateKey, time.Now())
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	var (
+		resp relay.SignInResponse
+		err  error
+	)
+	if signUp {
+		resp, err = relay.SignUp(ctx, gateway, strings.TrimSpace(username), password, proof)
+	} else {
+		resp, err = relay.SignIn(ctx, gateway, strings.TrimSpace(username), password, proof)
+	}
+	if err != nil {
+		return "", err
+	}
+	b, _ := json.Marshal(resp)
+	return string(b), nil
+}
+
+// ErrNotSignedIn is the message of FetchAccount's error when the token no longer works.
+const ErrNotSignedIn = "not_signed_in"
+
+// FetchAccount answers the account and its devices, relay.AccountInfo as JSON.
+func (c *Core) FetchAccount(gateway, token string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	info, err := relay.FetchAccount(ctx, gateway, token)
+	if errors.Is(err, relay.ErrNotSignedIn) {
+		return "", errors.New(ErrNotSignedIn)
+	}
+	if err != nil {
+		return "", err
+	}
+	b, _ := json.Marshal(info)
+	return string(b), nil
+}
+
+// SignOut signs this device out of the account, forgetting the token on the gateway.
+func (c *Core) SignOut(gateway, token string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = relay.SignOut(ctx, gateway, token)
+}
+
+// RemoveAccountDevice takes a device off the account.
+func (c *Core) RemoveAccountDevice(gateway, token, deviceID string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return relay.RemoveAccountDevice(ctx, gateway, token, deviceID)
+}

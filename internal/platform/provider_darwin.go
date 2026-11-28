@@ -11,6 +11,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -46,6 +48,9 @@ type darwinProvider struct {
 	streamStop         func(handle uint64)
 	streamPollFrame    func(handle uint64, afterSeq uint64, outSeq *uint64, outW *uint32, outH *uint32, outTs *uint64, outLen *int32) uintptr
 	windowThumbnail    func(windowID uint32, maxWidth int32, outW *uint32, outH *uint32, outLen *int32) uintptr
+	appIcon            func(path string, size int32, outLen *int32) uintptr
+	bonjourRegister    func(name, regtype string, port int32, txt string) int64
+	bonjourUnregister  func(handle int64)
 
 	lastLocalClipWrite atomic.Int64
 }
@@ -89,6 +94,9 @@ func NewProvider() (Provider, error) {
 	purego.RegisterLibFunc(&p.streamStop, cachedLib, "ar_stream_stop")
 	purego.RegisterLibFunc(&p.streamPollFrame, cachedLib, "ar_stream_poll_frame")
 	purego.RegisterLibFunc(&p.windowThumbnail, cachedLib, "ar_window_thumbnail")
+	purego.RegisterLibFunc(&p.appIcon, cachedLib, "ar_app_icon")
+	purego.RegisterLibFunc(&p.bonjourRegister, cachedLib, "ar_bonjour_register")
+	purego.RegisterLibFunc(&p.bonjourUnregister, cachedLib, "ar_bonjour_unregister")
 	return p, nil
 }
 
@@ -249,6 +257,44 @@ func (p *darwinProvider) WriteClipboard(text string) error {
 	chg := p.writeClipboard(text)
 	p.lastLocalClipWrite.Store(chg)
 	return nil
+}
+
+// AdvertiseService registers a Bonjour service with the system's mDNSResponder.
+func (p *darwinProvider) AdvertiseService(name, regtype string, port int, txt map[string]string) (func(), error) {
+	keys := make([]string, 0, len(txt))
+	for k := range txt {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		v := strings.ReplaceAll(txt[k], "\n", " ")
+		fmt.Fprintf(&b, "%s=%s\n", k, v)
+	}
+	h := p.bonjourRegister(name, regtype, int32(port), b.String())
+	if h == 0 {
+		msg := "register failed"
+		if errPtr := p.lastError(); errPtr != 0 {
+			msg = string(cStringBytes(errPtr))
+			p.freeBuffer(errPtr)
+		}
+		return nil, fmt.Errorf("bonjour: %s", msg)
+	}
+	var once sync.Once
+	return func() { once.Do(func() { p.bonjourUnregister(h) }) }, nil
+}
+
+// AppIcon draws the icon of the app at appPath as PNG, size pixels square.
+func (p *darwinProvider) AppIcon(appPath string, size int) ([]byte, error) {
+	var n int32
+	ptr := p.appIcon(appPath, int32(size), &n)
+	if ptr == 0 || n <= 0 {
+		return nil, fmt.Errorf("%s: no icon", appPath)
+	}
+	defer p.freeBuffer(ptr)
+	data := make([]byte, n)
+	copy(data, unsafe.Slice((*byte)(unsafe.Pointer(ptr)), n))
+	return data, nil
 }
 
 func (p *darwinProvider) WindowThumbnail(windowID uint32, maxWidth int) ([]byte, int, int, error) {

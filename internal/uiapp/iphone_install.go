@@ -1,18 +1,20 @@
 package uiapp
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net"
-	"net/url"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	qrcode "github.com/skip2/go-qrcode"
 
-	"anyremote/internal/auth"
 	"anyremote/internal/clientconn"
+	"anyremote/internal/pairlink"
 	"anyremote/internal/protocol"
 )
 
@@ -25,62 +27,10 @@ import (
 // /r/<HostID> needs none, only the pairing code, which is one-time and expires.
 // The older anyremote://connect?host=…&pin=… form is still accepted.
 
-type pairingLink struct {
-	LAN   []string // host:port candidates, tried first
-	ID    string
-	Name  string
-	Code  string
-	Relay string // gateway base URL, the fallback when no LAN candidate answers
-}
+// pairingLink is the shared pairing link (package pairlink).
+type pairingLink = pairlink.Link
 
-func (l pairingLink) URL() string {
-	q := url.Values{}
-	if len(l.LAN) > 0 {
-		q.Set("host", strings.Join(l.LAN, ","))
-	}
-	if l.ID != "" {
-		q.Set("id", l.ID)
-	}
-	if l.Name != "" {
-		q.Set("name", l.Name)
-	}
-	if l.Code != "" {
-		q.Set("code", auth.NormalizePairingCode(l.Code))
-	}
-	if l.Relay != "" {
-		q.Set("relay", l.Relay)
-	}
-	return "anyremote://pair?" + q.Encode()
-}
-
-func parsePairingLink(raw string) (pairingLink, bool) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || !strings.EqualFold(u.Scheme, "anyremote") {
-		return pairingLink{}, false
-	}
-	q := u.Query()
-	var l pairingLink
-	hosts := q.Get("host")
-	if hosts == "" && u.Host != "" && !strings.EqualFold(u.Host, "connect") && !strings.EqualFold(u.Host, "pair") {
-		hosts = u.Host
-	}
-	for _, h := range strings.Split(hosts, ",") {
-		if h = strings.TrimSpace(h); h != "" {
-			l.LAN = append(l.LAN, h)
-		}
-	}
-	l.ID = strings.TrimSpace(q.Get("id"))
-	l.Name = strings.TrimSpace(q.Get("name"))
-	l.Code = strings.TrimSpace(q.Get("code"))
-	if l.Code == "" {
-		l.Code = strings.TrimSpace(q.Get("pin"))
-	}
-	l.Relay = strings.TrimSpace(q.Get("relay"))
-	if len(l.LAN) == 0 && (l.Relay == "" || l.ID == "") {
-		return pairingLink{}, false
-	}
-	return l, true
-}
+func parsePairingLink(raw string) (pairingLink, bool) { return pairlink.Parse(raw) }
 
 // HandleOpenURL handles anyremote:// deep links, as the iPhone Camera opens them from a host's QR code.
 func (a *App) HandleOpenURL(rawURL string) {
@@ -202,4 +152,36 @@ func isTailscaleEndpoint(ep string) bool {
 	}
 	ip := net.ParseIP(h).To4()
 	return ip != nil && ip[0] == 100 && ip[1]&0xC0 == 64
+}
+
+// startQRScan opens the app's own QR scanner (QRScanPlugin, on iOS) and pairs with the computer
+// whose code it reads. Without the scanner it explains how to scan with the system camera instead.
+func (a *App) startQRScan() {
+	if a.scanning {
+		return
+	}
+	a.scanning = true
+	go func() {
+		var r struct {
+			Text string `json:"text"`
+		}
+		err := mygo.Native("qrscan").Call(context.Background(), "scan", nil, &r)
+		a.runUI(func() {
+			a.scanning = false
+			var ne *mygo.NativeError
+			switch {
+			case err == nil:
+				if _, ok := parsePairingLink(r.Text); !ok {
+					a.pendingToast = "这不是 AnyRemote 的配对二维码"
+					return
+				}
+				a.HandleOpenURL(r.Text)
+			case errors.As(err, &ne) && ne.Code == "Cancelled":
+			case errors.As(err, &ne) && ne.Code == "Denied":
+				a.pendingToast = "相机权限已关闭，请到「设置 › AnyRemote」里打开"
+			default:
+				a.scanSheetOpen = true // no scanner here: the system camera works too
+			}
+		})
+	}()
 }

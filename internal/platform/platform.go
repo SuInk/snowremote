@@ -45,6 +45,17 @@ type StreamController interface {
 	Update(opts StreamOptions)
 }
 
+// ServiceAdvertiser is a Provider that can register a Bonjour service, which iPhones find without
+// the multicast entitlement UDP broadcast needs. stop takes the service away.
+type ServiceAdvertiser interface {
+	AdvertiseService(name, regtype string, port int, txt map[string]string) (stop func(), err error)
+}
+
+// AppIconProvider is a Provider that can draw an app's icon, as PNG about size pixels square.
+type AppIconProvider interface {
+	AppIcon(appPath string, size int) ([]byte, error)
+}
+
 // Provider abstracts OS-specific window enumeration, per-window capture, clipboard, and input injection.
 type Provider interface {
 	Permissions() PermissionStatus

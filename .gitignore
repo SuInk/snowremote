@@ -19,3 +19,8 @@ build/
 # Runtime state & test artifacts
 .anyremote-dev/
 *.log
+
+# Native iOS: the Go core built by scripts/build-ios-native.sh
+ios/Frameworks/
+ios/build/
+xcuserdata/

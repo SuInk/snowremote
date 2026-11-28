@@ -9,6 +9,7 @@ import (
 const (
 	ProtocolVersion = "2.0.0"
 	DefaultPort     = 7890
+	BonjourType     = "_anyremote._tcp" // the Bonjour service hosts register, for iPhones to find
 )
 
 // MessageType enumerates control and signaling messages exchanged between Client and Host.
@@ -33,6 +34,8 @@ const (
 	MsgWindowPopupNotice MessageType = "window_popup_notice"
 	MsgGetThumbnails     MessageType = "get_thumbnails"
 	MsgWindowThumbnail   MessageType = "window_thumbnail"
+	MsgGetAppIcons       MessageType = "get_app_icons"
+	MsgAppIcon           MessageType = "app_icon"
 
 	// Per-App Graphical Stream Control & Input
 	MsgStartWindowStream  MessageType = "start_window_stream"
@@ -228,6 +231,18 @@ type LaunchAppRequest struct {
 type GetThumbnailsRequest struct {
 	WindowIDs []uint32 `json:"window_ids"`
 	MaxWidth  int      `json:"max_width"`
+}
+
+// GetAppIconsRequest asks for the icons of apps in the snapshot, by app ID, about size pixels square.
+type GetAppIconsRequest struct {
+	AppIDs []string `json:"app_ids"`
+	Size   int      `json:"size"`
+}
+
+// AppIcon is one app's icon as PNG. Hosts that have no icons don't answer.
+type AppIcon struct {
+	AppID string `json:"app_id"`
+	PNG   []byte `json:"png"`
 }
 
 // WindowThumbnail is one window's still image as JPEG.
