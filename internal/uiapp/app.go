@@ -110,6 +110,9 @@ type App struct {
 	pinPromptErr     string // why the last code was refused
 	manualOpen       bool   // the 输入地址 card on the 电脑 page
 	scanSheetOpen    bool
+	addSheetOpen     bool            // 添加电脑: 扫码连接 or 输入地址
+	winRefresh       ui.RefreshState // pull to refresh on the phone windows page
+	winRefreshAt     time.Time
 	connecting       bool
 	errorBanner      string
 	conn             *clientconn.Client
@@ -673,8 +676,11 @@ drained:
 			return
 		}
 
-		a.renderMobileTopBar(c, winW, winH, leftPad, rightInset, bottomSafe)
-		ui.Divider(c)
+		// The phone's windows page has a large title of its own instead of the bar.
+		if a.mode == modeWindowStream || a.page != navWindows {
+			a.renderMobileTopBar(c, winW, winH, leftPad, rightInset, bottomSafe)
+			ui.Divider(c)
+		}
 		a.renderBanners(c)
 
 		if a.mode == modeWindowStream {
@@ -699,6 +705,7 @@ drained:
 				a.renderGlassTabBar(c, bottomSafe)
 			}
 		})
+		a.renderAddSheet(c)
 		a.renderScanSheet(c)
 	})
 }
@@ -851,7 +858,7 @@ func (a *App) renderMobileTopBar(c *ui.Context, winW, winH, leftPad, rightInset,
 
 		case navDevices:
 			if a.conn != nil && !a.desktop {
-				if toolbarBackButton(c, "返回") {
+				if toolbarBackIcon(c) {
 					a.page = navWindows
 				}
 			}
@@ -862,15 +869,15 @@ func (a *App) renderMobileTopBar(c *ui.Context, winW, winH, leftPad, rightInset,
 			}
 
 		case navHostSharing:
-			if !a.desktop && toolbarBackButton(c, "电脑") {
+			if !a.desktop && toolbarBackIcon(c) {
 				a.page = navDevices
 			}
 			ui.Text(c, "本机被控").FontSize(15).Bold()
 			ui.Spacer(c)
 
 		case navGateway:
-			if !a.desktop && toolbarBackButton(c, "电脑") {
-				a.page = navDevices
+			if !a.desktop && toolbarBackIcon(c) {
+				a.page = navPreferences
 			}
 			ui.Text(c, "Connect 网关").FontSize(15).Bold()
 			ui.Spacer(c)
@@ -881,15 +888,15 @@ func (a *App) renderMobileTopBar(c *ui.Context, winW, winH, leftPad, rightInset,
 			}
 
 		case navPreferences:
-			if !a.desktop && toolbarBackButton(c, "返回") {
+			if !a.desktop && toolbarBackIcon(c) {
 				a.page = navDevices
 			}
 			ui.Text(c, "偏好设置").FontSize(15).Bold()
 			ui.Spacer(c)
 
 		case navAccount:
-			if !a.desktop && toolbarBackButton(c, "电脑") {
-				a.page = navDevices
+			if !a.desktop && toolbarBackIcon(c) {
+				a.page = navPreferences
 			}
 			ui.Text(c, "账号").FontSize(15).Bold()
 			ui.Spacer(c)
@@ -968,9 +975,26 @@ type appWinItem struct {
 
 func (a *App) renderMobileWindowsHome(c *ui.Context) {
 	t := c.Theme()
-	a.maybeRequestThumbnails()
-	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
+	if a.desktop {
+		a.maybeRequestThumbnails()
+	}
+	list := ui.Scroll(c).Grow(1).Basis(0).FillWidth()
+	if !a.desktop && a.conn != nil {
+		if list.PullToRefresh(&a.winRefresh) {
+			_ = a.conn.RefreshState()
+			a.winRefreshAt = time.Now()
+		}
+		if a.winRefresh.Refreshing && time.Since(a.winRefreshAt) > 700*time.Millisecond {
+			a.winRefresh.Refreshing = false
+		} else if a.winRefresh.Refreshing {
+			c.AnimationFrame()
+		}
+	}
+	list.Children(func() {
 		ui.Column(c).FillWidth().Padding(14, 16, 28, 16).Gap(16).Children(func() {
+			if !a.desktop {
+				a.renderWindowsLargeTitle(c)
+			}
 
 			if a.conn == nil {
 				ui.Column(c).FillWidth().Padding(64, 16).Center().Gap(12).Children(func() {
@@ -989,8 +1013,10 @@ func (a *App) renderMobileWindowsHome(c *ui.Context) {
 				return
 			}
 
-			// Search Bar
-			ui.SearchField(c, &a.searchQuery).Placeholder("搜索电脑上的应用或窗口…").FillWidth()
+			// Search: always on desktop; on a phone only once the list is long or a search is on.
+			if a.desktop || a.totalOpenWindows() > 8 || a.searchQuery != "" {
+				ui.SearchField(c, &a.searchQuery).Placeholder("搜索电脑上的应用或窗口…").FillWidth()
+			}
 
 			// 1-Tap Restore All Resized Windows Banner (whenever any Mac window is in mobile portrait dimensions)
 			if a.hasAnyShrunkRemoteWindows() {
@@ -1066,136 +1092,173 @@ func (a *App) renderMobileWindowsHome(c *ui.Context) {
 				return
 			}
 
-			if len(featured) > 0 {
-				ui.Column(c).FillWidth().Gap(10).Children(func() {
-					ui.Text(c, "主力 AI 编程工作区").FontSize(12).Bold().TextColor(t.TextMuted).Padding(0, 4)
-					for _, it := range featured {
-						a.renderMobileWindowCard(c, it)
-					}
-				})
+			// Apps the computer doesn't have aren't worth a row on a phone.
+			var kept []appWinItem
+			for _, it := range featured {
+				if !it.idle || it.app.InstalledGUI || it.app.InstalledCLI {
+					kept = append(kept, it)
+				}
 			}
-
-			if len(others) > 0 {
-				ui.Column(c).FillWidth().Gap(10).Children(func() {
-					ui.Textf(c, "其他打开的电脑窗口 (%d)", len(others)).FontSize(12).Bold().TextColor(t.TextMuted).Padding(0, 4)
-					for _, it := range others {
-						a.renderMobileWindowCard(c, it)
-					}
-				})
+			a.renderWindowSection(c, "AI 编程", kept)
+			a.renderWindowSection(c, "其他窗口", others)
+			if len(kept) == 0 && len(others) == 0 {
+				msg := "电脑上没有打开的窗口"
+				if q != "" {
+					msg = "没有匹配的应用或窗口"
+				}
+				ui.Text(c, msg).FontSize(13).TextColor(t.TextMuted).Padding(8, 16)
 			}
 		})
 	})
 }
 
-func (a *App) renderMobileWindowCard(c *ui.Context, item appWinItem) {
+// hostDisplayName names the computer this app is connected to, for the top of the windows page.
+func (a *App) hostDisplayName() string {
+	switch {
+	case a.conn == nil:
+		return "未连接电脑"
+	case a.isControllingLocalMac():
+		return "此 Mac"
+	case a.snapshot.Host.Hostname != "":
+		return a.snapshot.Host.Hostname
+	}
+	return a.conn.Endpoint()
+}
+
+// renderWindowsLargeTitle is the phone windows page's iOS-style large title: the page name, then the
+// computer and its state, which taps through to the computers page to switch.
+func (a *App) renderWindowsLargeTitle(c *ui.Context) {
 	t := c.Theme()
-	if item.idle {
-		ui.Column(c.Key("mcard-idle-"+item.app.ID)).FillWidth().Padding(14).Gap(12).Radius(14).
-			Background(t.Surface).Border(1, t.Border).Children(func() {
-			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-				a.renderAppIcon(c, item.app, 42)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, item.app.Name).FontSize(15).Bold().SingleLine()
-					st := "当前未打开桌面窗口"
-					if !item.app.InstalledGUI && !item.app.InstalledCLI {
-						st = "电脑未安装此应用"
-					}
-					ui.Text(c, st).FontSize(12).TextColor(t.TextMuted).SingleLine()
+	ui.Column(c).FillWidth().Gap(6).Padding(4, 4, 0, 4).Children(func() {
+		ui.Text(c, "窗口").FontSize(32).Bold()
+		state, dot := "未连接", t.TextMuted
+		switch {
+		case a.conn != nil:
+			state, dot = "已连接", t.Success
+		case a.reconnecting:
+			state, dot = "重连中…", t.Warning
+		case a.connecting:
+			state, dot = "连接中…", t.Warning
+		}
+		ui.Row(c).FillWidth().Children(func() {
+			host := ui.ButtonBase(c.Key("win-host")).AlignItems(ui.Center).Shrink(1).MinWidth(0).Label("切换电脑")
+			host.Children(func() {
+				ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+					sf(c, "laptopcomputer", svgLaptop, 15).Color(t.Accent)
+					ui.Text(c, a.hostDisplayName()).FontSize(14).Bold().SingleLine().Shrink(1).MinWidth(0)
+					ui.Text(c, "·").FontSize(14).TextColor(t.TextMuted)
+					statusDot(c, dot)
+					ui.Text(c, state).FontSize(14).TextColor(t.TextMuted).SingleLine()
+					sf(c, "chevron.down", svgChevronDown, 9.5).Color(t.TextMuted)
 				})
 			})
-			if item.app.InstalledCLI || item.app.InstalledGUI {
-				ui.Row(c).FillWidth().Gap(8).Children(func() {
-					if item.app.InstalledCLI {
-						if ui.Button(c.Key("mc-cli-"+item.app.ID), "进入 CLI 终端").Grow(1).Clicked() {
-							a.createAndOpenTerm(item.app.ID, item.app.Name)
-						}
-					}
-					if item.app.InstalledGUI {
-						if ui.PrimaryButton(c.Key("mc-open-"+item.app.ID), "在电脑上启动").Grow(1).Clicked() && a.conn != nil {
-							_ = a.conn.LaunchApp(item.app.ID, "")
-						}
-					}
-				})
+			if host.Clicked() {
+				a.page = navDevices
 			}
+			ui.Spacer(c)
 		})
+	})
+}
+
+// renderWindowSection is one grouped list of window rows on the phone.
+func (a *App) renderWindowSection(c *ui.Context, title string, items []appWinItem) {
+	if len(items) == 0 {
 		return
 	}
-
-	win := *item.win
-	card := ui.Column(c.Key(fmt.Sprintf("mcard-win-%d", win.WindowID))).FillWidth().Padding(14).Gap(12).Radius(14).
-		Background(t.Surface).Border(1, t.Border)
-	card.ContextMenu(func(m *ui.Menu) {
-		a.buildWindowActionMenu(m, item.app, win)
-	})
-
-	card.Children(func() {
-		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-			a.renderAppIcon(c, item.app, 44)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				title := win.Title
-				if title == "" {
-					title = item.app.Name
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		sectionHeader(c, title, "")
+		groupedCard(c, func() {
+			for i, it := range items {
+				if i > 0 {
+					ui.Divider(c).Margin(0, 0, 0, 70)
 				}
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, title).FontSize(14.5).Bold().Shrink(1).MinWidth(0).SingleLine()
-					if win.Focused {
-						ui.Box(c).Padding(2, 6).Radius(5).Background(t.Success.Alpha(0.16)).Shrink(0).Children(func() {
-							ui.Text(c, "前台").FontSize(10).Bold().TextColor(t.Success)
-						})
-					}
-				})
-				ui.Textf(c, "%s · %.0f × %.0f", item.app.Name, win.Bounds.Width, win.Bounds.Height).
-					FontSize(12).TextColor(t.TextMuted).SingleLine()
-			})
-
-			moreBtn := toolbarIconButton(c.Key(fmt.Sprintf("mmore-%d", win.WindowID)), "ellipsis.circle", svgMore, "更多操作", false)
-			moreBtn.Menu(func(m *ui.Menu) {
-				a.buildWindowActionMenu(m, item.app, win)
-			})
-		})
-
-		a.renderWindowThumb(c, item.app, win, 10)
-
-		// Three Purpose-Built Landscape-to-Portrait Entry Buttons on Each Window Card!
-		secBg := secondaryFill(t)
-		ui.Row(c).FillWidth().Gap(8).Children(func() {
-			colBtn := ui.ButtonBase(c.Key(fmt.Sprintf("m-col-%d", win.WindowID))).Grow(1).Basis(0).Height(36).Radius(10).Center().
-				Background(secBg)
-			if colBtn.Hovered() {
-				colBtn.Background(t.SurfaceHover)
-			}
-			colBtn.Children(func() {
-				ui.Text(c, "等高分栏").FontSize(12.5).Bold().TextColor(t.Text)
-			})
-			if colBtn.Clicked() {
-				a.openWindowStreamWithMode(win, ConvertColumnSlice)
-			}
-
-			tpBtn := ui.ButtonBase(c.Key(fmt.Sprintf("m-tp-%d", win.WindowID))).Grow(1).Basis(0).Height(36).Radius(10).Center().
-				Background(secBg)
-			if tpBtn.Hovered() {
-				tpBtn.Background(t.SurfaceHover)
-			}
-			tpBtn.Children(func() {
-				ui.Text(c, "掌机触控").FontSize(12.5).Bold().TextColor(t.Text)
-			})
-			if tpBtn.Clicked() {
-				a.openWindowStreamWithMode(win, ConvertHandheldSplit)
-			}
-
-			fsBtn := ui.ButtonBase(c.Key(fmt.Sprintf("m-fs-%d", win.WindowID))).Grow(1.12).Basis(0).Height(36).Radius(10).Center().
-				Background(t.Accent)
-			if fsBtn.Hovered() {
-				fsBtn.Background(t.AccentHover)
-			}
-			fsBtn.Children(func() {
-				ui.Text(c, "竖屏重排").FontSize(12.5).Bold().TextColor(t.AccentText)
-			})
-			if fsBtn.Clicked() {
-				a.openWindowStreamWithMode(win, ConvertPortraitReflow)
+				a.renderWindowRow(c, it)
 			}
 		})
 	})
+}
+
+// renderWindowRow is one window (or a not-yet-open AI app) as a list row: the app's name, the window's
+// title beneath, and a tap opens it in the way the phone last showed a window.
+func (a *App) renderWindowRow(c *ui.Context, item appWinItem) {
+	t := c.Theme()
+	key := "wrow-idle-" + item.app.ID
+	if item.win != nil {
+		key = fmt.Sprintf("wrow-%d", item.win.WindowID)
+	}
+	row := ui.ButtonBase(c.Key(key)).FillWidth().Padding(12, 16).Gap(14).AlignItems(ui.Center)
+	if row.Hovered() {
+		row.Background(t.SurfaceHover)
+	}
+	sub := ""
+	if item.idle {
+		sub = "点按进入 CLI 终端"
+		if item.app.InstalledGUI {
+			sub = "未打开 · 点按在电脑上启动"
+		}
+		row.ContextMenu(func(m *ui.Menu) {
+			if item.app.InstalledGUI && m.Item("在电脑上启动").Chosen() && a.conn != nil {
+				_ = a.conn.LaunchApp(item.app.ID, "")
+			}
+			if item.app.InstalledCLI && m.Item("进入 CLI 终端").Chosen() {
+				a.createAndOpenTerm(item.app.ID, item.app.Name)
+			}
+		})
+	} else {
+		win := *item.win
+		sub = win.Title
+		if sub == item.app.Name {
+			sub = ""
+		}
+		if sub == "" && len(item.app.Windows) > 1 {
+			// Untitled (the host may lack Screen Recording): number them so they can be told apart.
+			for i, w := range item.app.Windows {
+				if w.WindowID == win.WindowID {
+					sub = fmt.Sprintf("窗口 %d", i+1)
+				}
+			}
+		}
+		tag := ""
+		if win.Minimized {
+			tag = "已最小化"
+		} else if win.Focused {
+			tag = "前台"
+		}
+		switch {
+		case tag == "":
+		case sub == "":
+			sub = tag
+		case win.Minimized:
+			sub = tag + " · " + sub
+		default:
+			sub += " · " + tag
+		}
+		row.ContextMenu(func(m *ui.Menu) {
+			a.buildWindowActionMenu(m, item.app, win)
+		})
+	}
+	row.Children(func() {
+		a.renderAppIcon(c, item.app, 40)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+			ui.Text(c, item.app.Name).FontSize(16).Bold().SingleLine()
+			if sub != "" {
+				ui.Text(c, sub).FontSize(13).TextColor(t.TextMuted).SingleLine()
+			}
+		})
+		sf(c, "chevron.right", svgChevronRight, 13).Color(t.TextMuted)
+	})
+	if !row.Clicked() {
+		return
+	}
+	switch {
+	case item.win != nil:
+		a.openWindowStreamWithMode(*item.win, a.settings.PortraitMode)
+	case item.app.InstalledGUI && a.conn != nil:
+		_ = a.conn.LaunchApp(item.app.ID, "")
+		c.Toast("正在电脑上启动 " + item.app.Name)
+	case item.app.InstalledCLI:
+		a.createAndOpenTerm(item.app.ID, item.app.Name)
+	}
 }
 
 func (a *App) renderAppIcon(c *ui.Context, app protocol.AppEntry, size float32) {

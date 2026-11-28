@@ -10,7 +10,6 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -310,6 +309,14 @@ func TestMobileClientControllingDesktopHostEndToEnd(t *testing.T) {
 	tt.SetInsets(50, 0, 28, 0)
 
 	// 1. Mobile Devices Page -> Connect!
+	if err := tt.Click("添加电脑"); err != nil {
+		t.Fatalf("Click 添加电脑: %v", err)
+	}
+	if !pumpMobileUntil(t, tt, 2*time.Second, func() bool { return tt.HasText("输入地址") }) {
+		t.Fatalf("add sheet did not open; texts: %v", tt.Texts())
+	}
+	pumpMobileUntil(t, tt, 600*time.Millisecond, func() bool { return false }) // let the sheet slide in
+
 	if err := tt.Click("输入地址"); err != nil {
 		t.Fatalf("Click 输入地址: %v", err)
 	}
@@ -325,26 +332,21 @@ func TestMobileClientControllingDesktopHostEndToEnd(t *testing.T) {
 		t.Fatalf("Click 窗口 tab: %v", err)
 	}
 	if !pumpMobileUntil(t, tt, 4*time.Second, func() bool {
-		return tt.HasText("等高分栏") && tt.HasText("掌机触控") && tt.HasText("竖屏重排")
+		return tt.HasText("AI 编程") && tt.HasText("anyremote — mobile_ux.go · 前台") && tt.HasText("已连接")
 	}) {
 		t.Fatalf("mobile windows home did not load; texts: %v", tt.Texts())
 	}
-	// Each window card shows a still of the window once the computer sends it.
-	if !pumpMobileUntil(t, tt, 4*time.Second, func() bool {
-		for _, s := range tt.Texts() {
-			if strings.HasSuffix(s, "窗口预览") {
-				return true
-			}
-		}
-		return false
-	}) {
-		t.Fatalf("window cards show no thumbnail; texts: %v", tt.Texts())
-	}
 	savePNGIfRequested(t, snapDir, "m_conv_1_home.png", tt.Image())
 
-	// 2. Mode A: Tap "掌机触控" -> Enters Split Handheld Trackpad Console (Zero Top Black Bars + Thumbpad + Scroll Strip!)
-	if err := tt.Click("掌机触控"); err != nil {
-		t.Fatalf("Click 掌机触控: %v", err)
+	// 2. Mode A: open the window from its row, then pick "掌机半屏" -> Split Handheld Trackpad Console
+	if err := tt.Click("anyremote — mobile_ux.go · 前台"); err != nil {
+		t.Fatalf("Click window row: %v", err)
+	}
+	if !pumpMobileUntil(t, tt, 3*time.Second, func() bool { return tt.HasText("掌机半屏") }) {
+		t.Fatalf("stream did not open from the window row; texts: %v", tt.Texts())
+	}
+	if err := tt.Click("掌机半屏"); err != nil {
+		t.Fatalf("Click 掌机半屏: %v", err)
 	}
 	if !pumpMobileUntil(t, tt, 4*time.Second, func() bool {
 		return !tt.HasText("正在接收电脑窗口画面") && tt.HasText("滚轮") && tt.HasText("按住拖拽")
@@ -462,6 +464,12 @@ func TestMobileClientControllingDesktopHostEndToEnd(t *testing.T) {
 
 	// 9. Re-enter "竖屏重排" (500×820), then simulate abrupt iPhone app swipe-away / background suspend
 	//    (OnAppSuspendOrExit) — MUST immediately restore 1600×1000!
+	if err := tt.Click("anyremote — mobile_ux.go · 前台"); err != nil {
+		t.Fatalf("Re-open window row: %v", err)
+	}
+	if !pumpMobileUntil(t, tt, 3*time.Second, func() bool { return tt.HasText("竖屏重排") }) {
+		t.Fatalf("stream did not reopen; texts: %v", tt.Texts())
+	}
 	if err := tt.Click("竖屏重排"); err != nil {
 		t.Fatalf("Re-enter 竖屏重排: %v", err)
 	}

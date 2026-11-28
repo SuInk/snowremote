@@ -134,6 +134,20 @@ func toolbarBackButton(c *ui.Context, label string) bool {
 	return b.Clicked()
 }
 
+// toolbarBackIcon is the page-level back button: just the chevron, like iOS
+// navigation bars. The label stays for accessibility and tests.
+func toolbarBackIcon(c *ui.Context) bool {
+	t := c.Theme()
+	b := ui.ButtonBase(c).Size(34, 30).Radius(6).Shrink(0).Center().Label("返回")
+	if b.Hovered() {
+		b.Background(t.SurfaceHover)
+	}
+	b.Children(func() {
+		sf(c, "chevron.left", svgBack, 17).Color(t.Text)
+	})
+	return b.Clicked()
+}
+
 // toolbarMenuButton renders a labeled Apple-style toolbar pull-down button with an SF Symbol and chevron.
 func toolbarMenuButton(c *ui.Context, symbol string, fallback *ui.SVG, label string, tinted bool, build func(m *ui.Menu)) {
 	t := c.Theme()

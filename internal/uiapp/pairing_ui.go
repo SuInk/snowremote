@@ -17,6 +17,7 @@ import (
 
 	"anyremote/internal/auth"
 	"anyremote/internal/clientconn"
+	"anyremote/internal/discovery"
 	"anyremote/internal/protocol"
 	"anyremote/internal/relay"
 )
@@ -191,7 +192,6 @@ func (a *App) renderGlassTabBar(c *ui.Context, bottomSafe float32) {
 func (a *App) renderMobileDevicesPage(c *ui.Context) {
 	t := c.Theme()
 	_, _, bottomSafe, _ := c.SafeArea()
-	localEP := fmt.Sprintf("127.0.0.1:%d", protocol.DefaultPort)
 	isDesktop := runtime.GOOS != "ios" && runtime.GOOS != "android"
 	if a.needPINPrompt || a.desktop {
 		a.manualOpen = true // a Mac has no camera flow: the address form is the way in
@@ -205,93 +205,19 @@ func (a *App) renderMobileDevicesPage(c *ui.Context) {
 				a.renderConnectedCard(c)
 			}
 
-			// Ways to add a computer (scanning is a phone's; on desktop the form below is always open)
+			// One way in on a phone: 添加电脑 opens a sheet with 扫码连接 and 输入地址. On desktop the address
+			// form below is always open instead.
 			if !a.desktop {
-				ui.Row(c).FillWidth().Gap(8).Children(func() {
-					if pillButton(c.Key("dev-scan"), "扫码连接", true, 48).Grow(1).Basis(0).Clicked() {
-						a.scanSheetOpen = true
-					}
-					if pillButton(c.Key("dev-manual"), "输入地址", false, 48).Grow(1).Basis(0).Clicked() {
-						a.manualOpen = !a.manualOpen
-					}
-				})
+				if pillButton(c.Key("dev-add"), "添加电脑", true, 48).FillWidth().Clicked() {
+					a.addSheetOpen = true
+				}
 			}
 
 			if a.manualOpen {
 				a.renderManualConnectCard(c)
 			}
 
-			// Account: the devices signed in to it connect without pairing codes
-			a.renderAccountDevicesSection(c)
-
-			// Nearby: this Mac, LAN and Tailscale
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				sectionHeader(c, "附近", "正在扫描…")
-				groupedCard(c, func() {
-					// This computer itself is never listed: a device does not control itself.
-					count := 0
-					selfID := a.authStore.Identity().DeviceID
-					for _, dh := range a.discovered {
-						if dh.Endpoint == localEP || dh.Host.HostID == selfID || (a.localHost != nil && dh.Host.HostID == a.localHost.HostInfo().HostID) {
-							continue
-						}
-						dh := dh
-						if count > 0 {
-							ui.Divider(c).Margin(0, 0, 0, 52)
-						}
-						count++
-						sym, ic := "laptopcomputer", svgLaptop
-						sub := dh.Endpoint + " · 局域网"
-						if dh.Source == "tailscale" {
-							sub = dh.Endpoint + " · Tailscale"
-						}
-						if !dh.Host.HasGUI {
-							sym, ic = "server.rack", svgServer
-							sub += " · 仅终端"
-						}
-						isConn := a.conn != nil && a.conn.Endpoint() == dh.Endpoint
-						a.deviceRow(c, "mdev-"+dh.Endpoint, sym, ic, dh.Host.Hostname, sub, func() {
-							if isConn {
-								ui.Text(c, "已连接").FontSize(13).Bold().TextColor(t.Success)
-							} else if pillButton(c.Key("mconn-"+dh.Endpoint), "连接", false, 32).Clicked() {
-								a.selectedHostID = dh.Endpoint
-								a.endpointInput = dh.Endpoint
-								a.connectToEndpoint(dh.Endpoint, a.pinInput)
-							}
-						})
-					}
-					if count == 0 {
-						ui.Row(c).FillWidth().Padding(18, 16).Center().Children(func() {
-							ui.Text(c, "附近还没有发现运行 AnyRemote 的电脑").FontSize(13).TextColor(t.TextMuted)
-						})
-					}
-				})
-			})
-
-			// Remote: Connect gateway
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				sectionHeader(c, "异地 · Connect 网关", "")
-				groupedCard(c, func() {
-					title, sub := "添加网关", "自建网关，不在同一网络也能连"
-					if a.settings.RelayURL != "" {
-						title = relayDisplayHost(a.settings.RelayURL)
-						sub = "查看网关上的电脑"
-						if n := a.gatewayOnlineCount(); n > 0 {
-							sub = fmt.Sprintf("%d 台电脑在线", n)
-						}
-					}
-					row := ui.ButtonBase(c.Key("dev-gateway")).FillWidth().Label(title)
-					row.Children(func() {
-						a.deviceRowBody(c, "globe", svgNetwork, title, sub, func() {
-							sf(c, "chevron.right", svgChevronRight, 13).Color(t.TextMuted)
-						})
-					})
-					if row.Clicked() {
-						a.page = navGateway
-						a.refreshGateway()
-					}
-				})
-			})
+			a.renderComputersSection(c)
 
 			// This Mac as a host (the sidebar has it on desktop)
 			if isDesktop && !a.desktop {
@@ -315,6 +241,98 @@ func (a *App) renderMobileDevicesPage(c *ui.Context) {
 				})
 			}
 		})
+	})
+}
+
+// renderComputersSection is the one list of computers to connect to: the account's computers first (each
+// reached over the LAN when nearby, else through the gateway), then the other computers found nearby.
+// This device itself is never listed: a device does not control itself.
+func (a *App) renderComputersSection(c *ui.Context) {
+	t := c.Theme()
+	if a.signedIn() && (a.acctFetchedAt.IsZero() || time.Since(a.acctFetchedAt) > accountRefreshAfter) {
+		a.refreshAccount()
+	}
+	var mine []relay.AccountDeviceStatus
+	if a.signedIn() {
+		for _, d := range a.acctInfo.Devices {
+			if !d.IsSelf && !isPhoneName(d.DeviceName) { // phones are on the account but are not computers
+				mine = append(mine, d)
+			}
+		}
+	}
+	localEP := fmt.Sprintf("127.0.0.1:%d", protocol.DefaultPort)
+	selfID := a.authStore.Identity().DeviceID
+	var nearby []discovery.DiscoveredHost
+	anyNearby := false
+	for _, dh := range a.discovered {
+		if dh.Endpoint == localEP || dh.Host.HostID == selfID || (a.localHost != nil && dh.Host.HostID == a.localHost.HostInfo().HostID) {
+			continue
+		}
+		anyNearby = true
+		if !a.onAccount(dh.Host.HostID) { // listed once, as the account's
+			nearby = append(nearby, dh)
+		}
+	}
+
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		if len(mine)+len(nearby) > 0 {
+			sectionHeader(c, "电脑", "")
+			groupedCard(c, func() {
+				for i, d := range mine {
+					if i > 0 {
+						ui.Divider(c).Margin(0, 0, 0, 52)
+					}
+					a.accountDeviceRow(c, d, false)
+				}
+				for i, dh := range nearby {
+					if i > 0 || len(mine) > 0 {
+						ui.Divider(c).Margin(0, 0, 0, 52)
+					}
+					a.nearbyRow(c, dh)
+				}
+			})
+		}
+		hint := func(key, text string, onTap func()) {
+			if onTap == nil {
+				ui.Text(c, text).FontSize(12.5).TextColor(t.TextMuted).Padding(0, 16)
+				return
+			}
+			b := ui.ButtonBase(c.Key(key)).Padding(2, 16).Label(text)
+			b.Children(func() { ui.Text(c, text).FontSize(12.5).TextColor(t.Accent) })
+			if b.Clicked() {
+				onTap()
+			}
+		}
+		if !anyNearby {
+			hint("dev-searching", "正在搜索附近的电脑…", nil)
+		}
+		if !a.signedIn() {
+			hint("dev-signin", "登录账号，同一账号的电脑不用配对码", a.openAccountPage)
+		}
+	})
+}
+
+// nearbyRow is a computer found on the LAN or Tailscale that is not on the account.
+func (a *App) nearbyRow(c *ui.Context, dh discovery.DiscoveredHost) {
+	t := c.Theme()
+	sym, ic := "laptopcomputer", svgLaptop
+	sub := "附近 · 局域网"
+	if dh.Source == "tailscale" {
+		sub = "附近 · Tailscale"
+	}
+	if !dh.Host.HasGUI {
+		sym, ic = "server.rack", svgServer
+		sub += " · 仅终端"
+	}
+	isConn := a.conn != nil && a.conn.Endpoint() == dh.Endpoint
+	a.deviceRow(c, "mdev-"+dh.Endpoint, sym, ic, dh.Host.Hostname, sub, func() {
+		if isConn {
+			ui.Text(c, "已连接").FontSize(13).Bold().TextColor(t.Success)
+		} else if pillButton(c.Key("mconn-"+dh.Endpoint), "连接", false, 32).Clicked() {
+			a.selectedHostID = dh.Endpoint
+			a.endpointInput = dh.Endpoint
+			a.connectToEndpoint(dh.Endpoint, a.pinInput)
+		}
 	})
 }
 
@@ -520,6 +538,41 @@ func (a *App) renderManualConnectCard(c *ui.Context) {
 			self = "这台电脑"
 		}
 		ui.Text(c, "字母不区分大小写。配对成功后，"+self+"以后连接不再需要配对码。").FontSize(12).TextColor(t.TextMuted)
+	})
+}
+
+// MARK: - 添加电脑 sheet
+
+func (a *App) renderAddSheet(c *ui.Context) {
+	if !a.addSheetOpen {
+		return
+	}
+	t := c.Theme()
+	mobile.Sheet(c.Key("add-sheet"), &a.addSheetOpen, mobile.SheetOptions{Detents: []float32{0.34}, Label: "添加电脑"}, func() {
+		ui.Column(c).FillWidth().Padding(8, 16, 26, 16).Gap(14).Children(func() {
+			ui.Text(c, "添加电脑").FontSize(22).Bold().Padding(0, 6)
+			groupedCard(c, func() {
+				scan := ui.ButtonBase(c.Key("add-scan")).FillWidth().Label("扫码连接")
+				scan.Children(func() {
+					a.deviceRowBody(c, "qrcode.viewfinder", svgGrid, "扫码连接", "用 iPhone 相机扫电脑上的二维码", func() {
+						sf(c, "chevron.right", svgChevronRight, 13).Color(t.TextMuted)
+					})
+				})
+				if scan.Clicked() {
+					a.addSheetOpen, a.scanSheetOpen = false, true
+				}
+				ui.Divider(c).Margin(0, 0, 0, 52)
+				manual := ui.ButtonBase(c.Key("add-manual")).FillWidth().Label("输入地址")
+				manual.Children(func() {
+					a.deviceRowBody(c, "keyboard", svgKeyboard, "输入地址", "填电脑的地址和配对码", func() {
+						sf(c, "chevron.right", svgChevronRight, 13).Color(t.TextMuted)
+					})
+				})
+				if manual.Clicked() {
+					a.addSheetOpen, a.manualOpen = false, true
+				}
+			})
+		})
 	})
 }
 

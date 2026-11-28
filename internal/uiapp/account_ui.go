@@ -3,6 +3,7 @@ package uiapp
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"time"
 
@@ -65,7 +66,7 @@ func (a *App) submitAccount(register bool) {
 		return
 	}
 	id := a.authStore.Identity()
-	proof := relay.SignDeviceProof(id.DeviceID, id.DeviceName, id.PrivateKey, time.Now())
+	proof := relay.SignDeviceProof(id.DeviceID, accountDeviceName(id.DeviceName), id.PrivateKey, time.Now())
 	a.acctBusy, a.acctErr = true, ""
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -198,69 +199,38 @@ func (a *App) accountDeviceEndpoint(d relay.AccountDeviceStatus) (ep, via string
 	return "", ""
 }
 
+// onAccount reports whether the device with this ID is one of the signed-in account's other devices.
+func (a *App) onAccount(deviceID string) bool {
+	if !a.signedIn() || deviceID == "" {
+		return false
+	}
+	for _, d := range a.acctInfo.Devices {
+		if d.DeviceID == deviceID && !d.IsSelf {
+			return true
+		}
+	}
+	return false
+}
+
 // connectedTo reports whether the current connection reaches the device with this ID.
 func (a *App) connectedTo(deviceID string) bool {
 	return a.conn != nil && a.snapshot.Host.HostID == deviceID
 }
 
-// renderAccountDevicesSection is the account's block on the 电脑 page: a sign-in row, or the account's
-// other devices with a connect button each.
-func (a *App) renderAccountDevicesSection(c *ui.Context) {
-	t := c.Theme()
-	if a.signedIn() && (a.acctFetchedAt.IsZero() || time.Since(a.acctFetchedAt) > accountRefreshAfter) {
-		a.refreshAccount()
+// accountDeviceName is the name this device shows under on its account. A phone's hostname says nothing
+// useful (iOS reports "localhost", and the simulator the Mac's name), so phones go by what they are.
+func accountDeviceName(hostname string) string {
+	switch runtime.GOOS {
+	case "ios":
+		return "iPhone"
+	case "android":
+		return "Android 手机"
 	}
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		note := ""
-		if a.signedIn() {
-			note = a.settings.AccountUser
-		}
-		sectionHeader(c, "我的设备 · 账号", note)
-		groupedCard(c, func() {
-			if !a.signedIn() {
-				row := ui.ButtonBase(c.Key("dev-account")).FillWidth().Label("登录账号")
-				row.Children(func() {
-					a.deviceRowBody(c, "person.crop.circle", svgUser, "登录账号", "同一账号下的设备互相信任，连接不用配对码", func() {
-						sf(c, "chevron.right", svgChevronRight, 13).Color(t.TextMuted)
-					})
-				})
-				if row.Clicked() {
-					a.openAccountPage()
-				}
-				return
-			}
-			count := 0
-			for _, d := range a.acctInfo.Devices {
-				if d.IsSelf {
-					continue
-				}
-				if count > 0 {
-					ui.Divider(c).Margin(0, 0, 0, 52)
-				}
-				count++
-				a.accountDeviceRow(c, d, false)
-			}
-			if count == 0 {
-				msg := "账号下还没有别的设备。在另一台电脑或手机上登录同一账号即可。"
-				if a.acctLoading && a.acctFetchedAt.IsZero() {
-					msg = "正在读取…"
-				}
-				ui.Row(c).FillWidth().Padding(18, 16).Children(func() {
-					ui.Text(c, msg).FontSize(13).TextColor(t.TextMuted)
-				})
-			}
-			ui.Divider(c).Margin(0, 0, 0, 52)
-			row := ui.ButtonBase(c.Key("dev-account-manage")).FillWidth().Label("管理账号")
-			row.Children(func() {
-				a.deviceRowBody(c, "person.crop.circle", svgUser, "管理账号", a.settings.AccountUser+" · "+relayDisplayHost(a.settings.AccountGateway), func() {
-					sf(c, "chevron.right", svgChevronRight, 13).Color(t.TextMuted)
-				})
-			})
-			if row.Clicked() {
-				a.openAccountPage()
-			}
-		})
-	})
+	return hostname
+}
+
+func isPhoneName(name string) bool {
+	return strings.HasPrefix(name, "iPhone") || strings.HasPrefix(name, "iPad") || strings.HasPrefix(name, "Android")
 }
 
 func (a *App) accountDeviceRow(c *ui.Context, d relay.AccountDeviceStatus, manage bool) {
@@ -270,6 +240,9 @@ func (a *App) accountDeviceRow(c *ui.Context, d relay.AccountDeviceStatus, manag
 		name = d.DeviceID
 	}
 	sym, ic := "laptopcomputer", svgLaptop
+	if isPhoneName(name) {
+		sym, ic = "iphone", svgPhone
+	}
 	ep, via := a.accountDeviceEndpoint(d)
 	var sub string
 	switch {

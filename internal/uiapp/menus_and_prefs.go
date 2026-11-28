@@ -426,6 +426,8 @@ func (a *App) renderPreferencesPage(c *ui.Context) {
 		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(16, 16, a.tabBarReserve(bottomSafe), 16).Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(560).Gap(24).Children(func() {
 
+				a.renderConnectionPrefs(c)
+
 				ui.Column(c).FillWidth().Gap(8).Children(func() {
 					sectionHeader(c, "画质", "")
 					groupedCard(c, func() {
@@ -497,6 +499,41 @@ func (a *App) renderPreferencesPage(c *ui.Context) {
 
 				ui.Text(c, "AnyRemote "+appVersion).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
 			})
+		})
+	})
+}
+
+// renderConnectionPrefs holds the account and the Connect gateway: set once, so they live in settings
+// rather than on the 电脑 page.
+func (a *App) renderConnectionPrefs(c *ui.Context) {
+	t := c.Theme()
+	chevron := func() { sf(c, "chevron.right", svgChevronRight, 13).Color(t.TextMuted) }
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		sectionHeader(c, "连接", "")
+		groupedCard(c, func() {
+			sub := "未登录 · 同一账号的电脑不用配对码"
+			if a.signedIn() {
+				sub = a.settings.AccountUser + " · " + relayDisplayHost(a.settings.AccountGateway)
+			}
+			acct := ui.ButtonBase(c.Key("pref-account")).FillWidth().Label("账号")
+			acct.Children(func() { a.deviceRowBody(c, "person.crop.circle", svgUser, "账号", sub, chevron) })
+			if acct.Clicked() {
+				a.openAccountPage()
+			}
+			ui.Divider(c).Margin(0, 0, 0, 52)
+			sub = "未添加 · 不在同一网络时经网关连接"
+			if a.settings.RelayURL != "" {
+				sub = relayDisplayHost(a.settings.RelayURL)
+				if n := a.gatewayOnlineCount(); n > 0 {
+					sub += fmt.Sprintf(" · %d 台电脑在线", n)
+				}
+			}
+			gw := ui.ButtonBase(c.Key("pref-gateway")).FillWidth().Label("Connect 网关")
+			gw.Children(func() { a.deviceRowBody(c, "globe", svgNetwork, "Connect 网关", sub, chevron) })
+			if gw.Clicked() {
+				a.page = navGateway
+				a.refreshGateway()
+			}
 		})
 	})
 }
