@@ -120,7 +120,7 @@ func TestRelaySeesOnlyCiphertext(t *testing.T) {
 		t.Fatal("empty snapshot after sealed handshake")
 	}
 	_ = cli.RefreshState()
-	_ = cli.ListAgentThreads()
+	_ = cli.RefreshState()
 	time.Sleep(300 * time.Millisecond)
 	_ = cli.Close()
 

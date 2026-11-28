@@ -43,11 +43,11 @@ type UserSettings struct {
 	Preset           qualityPreset       `json:"preset"`
 	PortraitMode     PortraitConvertMode `json:"portrait_mode"`
 	CustomFPS        int                 `json:"custom_fps"`
-	CustomMaxWidth   int           `json:"custom_max_width"`
-	CustomQuality    int           `json:"custom_quality"`
-	ScaleMode        scaleMode     `json:"scale_mode"`
-	AutoFitRemoteWin bool          `json:"auto_fit_remote_win"`
-	ShowStatsHUD     bool          `json:"show_stats_hud"`
+	CustomMaxWidth   int                 `json:"custom_max_width"`
+	CustomQuality    int                 `json:"custom_quality"`
+	ScaleMode        scaleMode           `json:"scale_mode"`
+	AutoFitRemoteWin bool                `json:"auto_fit_remote_win"`
+	ShowStatsHUD     bool                `json:"show_stats_hud"`
 
 	// Pointer, Keyboard & Clipboard
 	ViewOnly          bool    `json:"view_only"`
@@ -64,8 +64,16 @@ type UserSettings struct {
 	RelayToken    string `json:"relay_token,omitempty"`
 	RelayHostID   string `json:"relay_host_id,omitempty"`
 	HostRelayOff  bool   `json:"host_relay_off,omitempty"` // this Mac does not register with the gateway
-	BrowserLayout string `json:"browser_layout"` // "grid" or "list"
+	BrowserLayout string `json:"browser_layout"`           // "grid" or "list"
+
+	// Account on a gateway (account_ui.go): the devices on it trust each other without pairing codes.
+	AccountGateway string `json:"account_gateway,omitempty"`
+	AccountUser    string `json:"account_user,omitempty"`
+	AccountToken   string `json:"account_token,omitempty"`
 }
+
+// appVersion is shown at the foot of the settings page; keep it in step with mygo.json.
+const appVersion = "1.0.1"
 
 func defaultUserSettings() UserSettings {
 	return UserSettings{
@@ -124,6 +132,14 @@ func loadUserSettings(dir string) UserSettings {
 	}
 	if cfg.PortraitMode < ConvertPortraitReflow || cfg.PortraitMode > ConvertRotate90 {
 		cfg.PortraitMode = ConvertColumnSlice
+	}
+	// These knobs left the settings page; with no way to change them back, use the defaults.
+	d := defaultUserSettings()
+	cfg.CustomFPS, cfg.CustomMaxWidth, cfg.CustomQuality = d.CustomFPS, d.CustomMaxWidth, d.CustomQuality
+	cfg.ScaleMode, cfg.AutoFitRemoteWin, cfg.ShowStatsHUD = d.ScaleMode, d.AutoFitRemoteWin, d.ShowStatsHUD
+	cfg.InvertScroll, cfg.ScrollSpeed, cfg.ShowRemoteCursor = d.InvertScroll, d.ScrollSpeed, d.ShowRemoteCursor
+	if cfg.Preset == qualityCustom {
+		cfg.Preset = qualityAuto
 	}
 	return cfg
 }

@@ -373,7 +373,7 @@ func (a *App) renderHandheldConsole(c *ui.Context, winInfo protocol.WindowInfo, 
 				sendBtn.Background(t.AccentHover)
 			}
 			sendBtn.Children(func() {
-				ui.Text(c, "发送 ⌘⏎").FontSize(12.5).Bold().TextColor(ui.RGB(255, 255, 255)).SingleLine()
+				ui.Text(c, "发送 ⌘⏎").FontSize(12.5).Bold().TextColor(t.AccentText).SingleLine()
 			})
 			if sendBtn.Clicked() {
 				send(protocol.SubmitCmdEnter)
@@ -496,7 +496,7 @@ func (a *App) renderCompactFullScreenDock(c *ui.Context, winInfo protocol.Window
 					sendBtn.Background(t.AccentHover)
 				}
 				sendBtn.Children(func() {
-					ui.Text(c, "发送 ⌘⏎").FontSize(12.5).Bold().TextColor(ui.RGB(255, 255, 255)).SingleLine()
+					ui.Text(c, "发送 ⌘⏎").FontSize(12.5).Bold().TextColor(t.AccentText).SingleLine()
 				})
 				if sendBtn.Clicked() {
 					send(protocol.SubmitCmdEnter)
@@ -538,7 +538,7 @@ func tactileMouseBtn(c *ui.Context, label string, active bool, grow float32) boo
 	}
 	fg := t.Text
 	if active {
-		fg = ui.RGB(255, 255, 255)
+		fg = t.AccentText
 	}
 	b.Children(func() {
 		ui.Text(c, label).FontSize(12.5).Bold().TextColor(fg).SingleLine()
@@ -742,7 +742,7 @@ func (a *App) renderMobileTerminalBar(c *ui.Context, bottomSafe float32) {
 				runBtn.Background(t.AccentHover)
 			}
 			runBtn.Children(func() {
-				ui.Text(c, "执行").FontSize(12.5).Bold().TextColor(ui.RGB(255, 255, 255)).SingleLine()
+				ui.Text(c, "执行").FontSize(12.5).Bold().TextColor(t.AccentText).SingleLine()
 			})
 			if runBtn.Clicked() {
 				execCmd()

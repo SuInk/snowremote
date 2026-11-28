@@ -45,6 +45,7 @@ type darwinProvider struct {
 	streamUpdate       func(handle uint64, maxFPS, maxWidth, quality, showCursor int32)
 	streamStop         func(handle uint64)
 	streamPollFrame    func(handle uint64, afterSeq uint64, outSeq *uint64, outW *uint32, outH *uint32, outTs *uint64, outLen *int32) uintptr
+	windowThumbnail    func(windowID uint32, maxWidth int32, outW *uint32, outH *uint32, outLen *int32) uintptr
 
 	lastLocalClipWrite atomic.Int64
 }
@@ -87,6 +88,7 @@ func NewProvider() (Provider, error) {
 	purego.RegisterLibFunc(&p.streamUpdate, cachedLib, "ar_stream_update")
 	purego.RegisterLibFunc(&p.streamStop, cachedLib, "ar_stream_stop")
 	purego.RegisterLibFunc(&p.streamPollFrame, cachedLib, "ar_stream_poll_frame")
+	purego.RegisterLibFunc(&p.windowThumbnail, cachedLib, "ar_window_thumbnail")
 	return p, nil
 }
 
@@ -247,6 +249,19 @@ func (p *darwinProvider) WriteClipboard(text string) error {
 	chg := p.writeClipboard(text)
 	p.lastLocalClipWrite.Store(chg)
 	return nil
+}
+
+func (p *darwinProvider) WindowThumbnail(windowID uint32, maxWidth int) ([]byte, int, int, error) {
+	var w, h uint32
+	var n int32
+	ptr := p.windowThumbnail(windowID, int32(maxWidth), &w, &h, &n)
+	if ptr == 0 || n <= 0 {
+		return nil, 0, 0, fmt.Errorf("window %d: no thumbnail", windowID)
+	}
+	defer p.freeBuffer(ptr)
+	data := make([]byte, n)
+	copy(data, unsafe.Slice((*byte)(unsafe.Pointer(ptr)), n))
+	return data, int(w), int(h), nil
 }
 
 func (p *darwinProvider) ListWindows() ([]protocol.WindowInfo, error) {

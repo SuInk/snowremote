@@ -31,6 +31,8 @@ const (
 	MsgResizeWindow      MessageType = "resize_window"
 	MsgRestoreWindows    MessageType = "restore_windows"
 	MsgWindowPopupNotice MessageType = "window_popup_notice"
+	MsgGetThumbnails     MessageType = "get_thumbnails"
+	MsgWindowThumbnail   MessageType = "window_thumbnail"
 
 	// Per-App Graphical Stream Control & Input
 	MsgStartWindowStream  MessageType = "start_window_stream"
@@ -57,17 +59,6 @@ const (
 	MsgWebRTCOffer     MessageType = "webrtc_offer"
 	MsgWebRTCAnswer    MessageType = "webrtc_answer"
 	MsgWebRTCCandidate MessageType = "webrtc_candidate"
-
-	// Native Semantic AI Sessions & Git Diff Approval (Zero Pixel-Streaming Mode)
-	MsgListAgentThreads    MessageType = "list_agent_threads"
-	MsgAgentThreadList     MessageType = "agent_thread_list"
-	MsgWatchAgentThread    MessageType = "watch_agent_thread"
-	MsgAgentThreadSnapshot MessageType = "agent_thread_snapshot"
-	MsgSendAgentPrompt     MessageType = "send_agent_prompt"
-	MsgAgentPromptAck      MessageType = "agent_prompt_ack"
-	MsgGetGitDiff          MessageType = "get_git_diff"
-	MsgGitDiffSnapshot     MessageType = "git_diff_snapshot"
-	MsgGitFileAction       MessageType = "git_file_action"
 )
 
 // Envelope wraps JSON control messages over WebSocket or WebRTC control DataChannel.
@@ -216,6 +207,10 @@ type HelloAck struct {
 	Snapshot StateSnapshot `json:"snapshot"`
 }
 
+// ErrCodeSelfConnect is the error a host answers a client that has the host's own identity: a device
+// cannot connect to and control itself.
+const ErrCodeSelfConnect = "self_connect"
+
 type ErrorPayload struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
@@ -226,6 +221,21 @@ type LaunchAppRequest struct {
 	AppID         string   `json:"app_id"`
 	WorkspacePath string   `json:"workspace_path,omitempty"`
 	Args          []string `json:"args,omitempty"`
+}
+
+// GetThumbnailsRequest asks for a small still of each listed window; each one comes back as its own
+// MsgWindowThumbnail, in the order the host captures them.
+type GetThumbnailsRequest struct {
+	WindowIDs []uint32 `json:"window_ids"`
+	MaxWidth  int      `json:"max_width"`
+}
+
+// WindowThumbnail is one window's still image as JPEG.
+type WindowThumbnail struct {
+	WindowID uint32 `json:"window_id"`
+	Width    int    `json:"width"`
+	Height   int    `json:"height"`
+	JPEG     []byte `json:"jpeg"`
 }
 
 type FocusWindowRequest struct {

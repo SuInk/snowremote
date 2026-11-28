@@ -83,6 +83,9 @@ func (m *mockLockableMacProvider) ListWindows() ([]protocol.WindowInfo, error) {
 }
 
 func (m *mockLockableMacProvider) FocusWindow(uint32) error                   { return nil }
+func (m *mockLockableMacProvider) WindowThumbnail(uint32, int) ([]byte, int, int, error) {
+	return nil, 0, 0, errors.New("no thumbnails")
+}
 func (m *mockLockableMacProvider) ResizeWindow(uint32, float64, float64) error { return nil }
 func (m *mockLockableMacProvider) InjectInput(protocol.InputEvent) error      { return nil }
 func (m *mockLockableMacProvider) ReadClipboard(last int64) (string, int64, bool) {

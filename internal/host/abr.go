@@ -14,12 +14,18 @@ type abrTier struct {
 	Quality  int
 }
 
+// The stream is captured at the Mac's 2x pixel density, so a 1600-point window is 3200 pixels wide:
+// the top tier sends it at full Retina resolution, and lower tiers trade sharpness for bandwidth.
 var abrLadder = []abrTier{
-	{MaxFPS: 12, MaxWidth: 960, Quality: 40},  // Tier 0: Severe congestion / elevator / >320ms RTT
-	{MaxFPS: 20, MaxWidth: 1280, Quality: 55}, // Tier 1: Weak 4G / DERP relay / 150..320ms RTT
-	{MaxFPS: 30, MaxWidth: 1680, Quality: 70}, // Tier 2: Moderate WAN / Wi-Fi / 55..150ms RTT
-	{MaxFPS: 60, MaxWidth: 2300, Quality: 82}, // Tier 3: LAN / Strong 5G / <55ms RTT
+	{MaxFPS: 12, MaxWidth: 960, Quality: 40},  // Tier 0: severe congestion, >320ms
+	{MaxFPS: 20, MaxWidth: 1440, Quality: 58}, // Tier 1: weak 4G or a relay, 150..320ms
+	{MaxFPS: 30, MaxWidth: 2048, Quality: 74}, // Tier 2: moderate WAN, 70..150ms
+	{MaxFPS: 60, MaxWidth: 2880, Quality: 84}, // Tier 3: good Wi-Fi or 5G, 30..70ms
+	{MaxFPS: 60, MaxWidth: 3840, Quality: 90}, // Tier 4: LAN, full Retina, <30ms
 }
+
+// abrStartTier is where a stream begins: sharp, since congestion drops it within a second.
+const abrStartTier = 3
 
 // adaptiveController adjusts capture resolution, FPS, and JPEG quality smoothly based on
 // live end-to-end FrameAck delivery latency and SCTP queue backpressure.
@@ -35,7 +41,7 @@ type adaptiveController struct {
 func newAdaptiveController(enabled bool) *adaptiveController {
 	return &adaptiveController{
 		enabled:        enabled,
-		tier:           2, // Start conservatively at Tier 2 (30fps 1680px Q70) for fast initial paint!
+		tier:           abrStartTier,
 		lastTierChange: time.Now(),
 	}
 }
@@ -82,15 +88,15 @@ func (a *adaptiveController) ObserveAck(deliveryMs float64, sctpBufferedBytes ui
 		a.smoothedRTTMs = 0.72*a.smoothedRTTMs + 0.28*deliveryMs
 	}
 
-	desired := 3
+	desired := len(abrLadder) - 1
 	switch {
 	case a.smoothedRTTMs > 320 || sctpBufferedBytes > 512*1024:
 		desired = 0
 	case a.smoothedRTTMs > 150 || sctpBufferedBytes > 220*1024:
 		desired = 1
-	case a.smoothedRTTMs > 55 || sctpBufferedBytes > 96*1024:
+	case a.smoothedRTTMs > 70 || sctpBufferedBytes > 128*1024:
 		desired = 2
-	default:
+	case a.smoothedRTTMs > 30 || sctpBufferedBytes > 64*1024:
 		desired = 3
 	}
 

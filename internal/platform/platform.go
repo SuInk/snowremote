@@ -56,6 +56,8 @@ type Provider interface {
 	FocusWindow(windowID uint32) error
 	ResizeWindow(windowID uint32, width, height float64) error
 	InjectInput(ev protocol.InputEvent) error
+	// WindowThumbnail is one small still of a window as JPEG, at most maxWidth pixels wide.
+	WindowThumbnail(windowID uint32, maxWidth int) (jpeg []byte, width, height int, err error)
 	ReadClipboard(lastChange int64) (text string, newChange int64, changed bool)
 	WriteClipboard(text string) error
 	StartWindowStream(ctx context.Context, opts StreamOptions, onFrame func(CapturedFrame)) (StreamController, error)

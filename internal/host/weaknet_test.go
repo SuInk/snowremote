@@ -18,8 +18,8 @@ import (
 func TestAdaptiveBitrateLadderTransitions(t *testing.T) {
 	abr := newAdaptiveController(true)
 	initOpts := abr.CurrentOptions(42, false)
-	if initOpts.MaxFPS != 30 || initOpts.MaxWidth != 1680 {
-		t.Fatalf("expected conservative Tier 2 start, got %+v", initOpts)
+	if initOpts.MaxFPS != 60 || initOpts.MaxWidth != 2880 {
+		t.Fatalf("expected a sharp Tier 3 start (60fps 2880px), got %+v", initOpts)
 	}
 
 	// Simulate sudden cellular congestion (RTT spikes to 420ms) after cooldown
@@ -45,6 +45,15 @@ func TestAdaptiveBitrateLadderTransitions(t *testing.T) {
 	}
 	if !upgraded {
 		t.Fatal("expected ABR controller to step back up after sustained low RTT")
+	}
+
+	// On a LAN it keeps climbing to full Retina resolution.
+	for i := 0; i < 200 && abr.tier < len(abrLadder)-1; i++ {
+		abr.lastTierChange = time.Now().Add(-3 * time.Second)
+		abr.ObserveAck(10, 0, 42, false)
+	}
+	if top := abr.CurrentOptions(42, false); top.MaxWidth != 3840 || top.Quality != 90 {
+		t.Fatalf("expected full Retina top tier on a LAN, got %+v", top)
 	}
 }
 

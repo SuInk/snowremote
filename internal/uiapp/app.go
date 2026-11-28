@@ -8,7 +8,6 @@ import (
 	"image/jpeg"
 	"math"
 	"net"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -42,14 +41,13 @@ const (
 type navPage int
 
 const (
-	navChats navPage = iota
-	navDiffs
-	navWindows
+	navWindows navPage = iota
 	navTerminals
 	navHostSharing
 	navPreferences
 	navDevices
 	navGateway
+	navAccount
 )
 
 // App holds the pure mobile-first UI state of AnyRemote:
@@ -57,8 +55,9 @@ const (
 // - 1-Tap Portrait Full-Screen Reflow (auto-resizes remote AI/IDE windows to phone screen & restores on exit)
 // - Native iOS 4-Tab Navigation (窗口 · 终端 · 设备 · 设置)
 type App struct {
-	configDir      string // where ui_settings.json lives; "" for the default config directory
-	desktop        bool   // this frame uses the sidebar layout (see desktop_ui.go)
+	configDir string // where ui_settings.json lives; "" for the default config directory
+	desktop   bool   // this frame uses the sidebar layout (see desktop_ui.go)
+
 	win            *mygo.Window
 	pendingUI      chan func()
 	simulateMobile bool
@@ -160,18 +159,9 @@ type App struct {
 	termFallbackLog string
 	autoSpawnedTerm bool
 
-	// Native Semantic AI Sessions & Git Diff Approval State
-	agentThreads      []protocol.AgentThreadSummary
-	providerFilter    string
-	activeThreadID    string
-	activeThread      protocol.AgentThreadSnapshotPayload
-	agentDraft        string
-	promptAckBanner   string
-	expandedThinking  map[string]bool
-	gitDiff           protocol.GitDiffSnapshotPayload
-	diffWorkspace     string
-	commitDraft       string
-	expandedDiffFiles map[string]bool
+	thumbState // window thumbnails on the windows page (thumbnails_ui.go)
+
+	accountState // sign-in form and the account's devices (account_ui.go)
 
 	hostPageVisible atomic.Bool // read by the timer goroutine
 
@@ -216,12 +206,9 @@ func New(opts Options) (*App, error) {
 	scanner := discovery.NewScanner()
 	scanner.Start(scanCtx, protocol.DefaultPort)
 
-	localEP := fmt.Sprintf("127.0.0.1:%d", protocol.DefaultPort)
+	// The app never connects to its own embedded host: a device does not control itself.
 	ep := opts.InitialEndpoint
 	isRemoteOnly := opts.SimulateMobile || runtime.GOOS == "ios" || runtime.GOOS == "android"
-	if ep == "" && !isRemoteOnly {
-		ep = localEP
-	}
 
 	cfg := loadUserSettings(opts.ConfigDir)
 	if cfg.RelayHostID == "" && opts.InitialHostID != "" {
@@ -230,8 +217,9 @@ func New(opts Options) (*App, error) {
 	// Default to Handheld Trackpad Console for comfortable 1-thumb mobile control
 	cfg.TrackpadMode = true
 
-	initPage := navChats
-	if isRemoteOnly {
+	// The app opens on the computer's windows; conversations are one click away in the sidebar.
+	initPage := navWindows
+	if isRemoteOnly || ep == "" {
 		initPage = navDevices
 	}
 
@@ -248,8 +236,6 @@ func New(opts Options) (*App, error) {
 		page:              initPage,
 		iconCache:         make(map[string]*ui.Bitmap),
 		iconLoading:       make(map[string]bool),
-		expandedThinking:  make(map[string]bool),
-		expandedDiffFiles: make(map[string]bool),
 		endpointInput:     ep,
 		pinInput:          opts.InitialPIN,
 		autoOpenWinID:     opts.AutoOpenWindowID,
@@ -262,9 +248,6 @@ func New(opts Options) (*App, error) {
 
 	if opts.AutoStartLocalHost && !isRemoteOnly {
 		a.startEmbeddedHost()
-		if a.localHost != nil && a.pinInput == "" {
-			a.pinInput = a.localHost.PIN()
-		}
 	}
 
 	go a.frameDecodeWorker()
@@ -280,7 +263,7 @@ func (a *App) presetParams() (fps, maxW, qual int, adaptive bool, shortLabel, de
 	case qualityTurbo60:
 		return 60, 1680, 74, false, "流畅 60FPS", "60 FPS · 1680px · Q74（低延迟高频交互）"
 	case qualityHD60:
-		return 60, 2300, 82, false, "均衡 2K", "60 FPS · 2300px · Q82（画质与带宽平衡）"
+		return 60, 3840, 90, false, "高清", "60 FPS · Retina 原始分辨率 · Q90"
 	case qualityRetina:
 		return 60, 3200, 92, false, "Retina 原画", "60 FPS · 3200px · Q92（无损代码细节）"
 	case qualityDataSaver:
@@ -290,7 +273,7 @@ func (a *App) presetParams() (fps, maxW, qual int, adaptive bool, shortLabel, de
 			fmt.Sprintf("自定义 %dFPS", a.settings.CustomFPS),
 			fmt.Sprintf("%d FPS · %dpx · Q%d（手动指定参数）", a.settings.CustomFPS, a.settings.CustomMaxWidth, a.settings.CustomQuality)
 	default:
-		return 30, 1680, 70, true, "自动 ABR", "弱网动态自适应（12~60 FPS · 960~2300px 自动升降级）"
+		return 60, 2880, 84, true, "自动", "按网络自动调整（局域网下为 Retina 原始分辨率）"
 	}
 }
 
@@ -423,7 +406,7 @@ func (a *App) AttachWindow(win *mygo.Window) {
 	})
 	a.refreshPermissionsUI()
 
-	if a.localHostOn && a.conn == nil && !a.connecting {
+	if runtime.GOOS != "ios" && runtime.GOOS != "android" && a.endpointInput != "" && a.conn == nil && !a.connecting {
 		a.connectToEndpoint(a.endpointInput, a.pinInput)
 	} else if runtime.GOOS == "ios" && a.endpointInput != "" && a.pinInput != "" && a.conn == nil && !a.connecting {
 		a.autoConnectMobileCandidates(a.endpointInput, a.pinInput)
@@ -584,6 +567,7 @@ func (a *App) startEmbeddedHost() {
 	a.localHostCancel = cancel
 	a.localHostOn = true
 	a.localHostErr = ""
+	a.applyAccountToHost()
 }
 
 func (a *App) stopEmbeddedHost() {
@@ -683,6 +667,7 @@ drained:
 
 		desk := a.desktopLayout(winW)
 		a.desktop = desk && a.mode != modeWindowStream
+		macStyle = a.desktop
 		if a.desktop {
 			a.renderDesktopShell(c, winW, winH, rightInset, bottomSafe)
 			return
@@ -700,9 +685,8 @@ drained:
 			return
 		}
 
-		// Pages scroll under the floating glass tab bar; those with their own bottom bar
-		// (a terminal, a conversation's composer) end above it instead.
-		ownsBottom := a.page == navTerminals || (a.page == navChats && a.activeThreadID != "")
+		// Pages scroll under the floating glass tab bar; a terminal, with its own bottom bar, ends above it.
+		ownsBottom := a.page == navTerminals
 		reserve := float32(0)
 		if ownsBottom && !kbdOpen {
 			reserve = a.tabBarReserve(bottomSafe) - bottomSafe
@@ -763,10 +747,6 @@ func (a *App) renderBanners(c *ui.Context) {
 // renderPage renders the current page's content.
 func (a *App) renderPage(c *ui.Context) {
 	switch a.page {
-	case navChats:
-		a.renderNativeChatsTab(c)
-	case navDiffs:
-		a.renderNativeDiffsTab(c)
 	case navDevices:
 		a.renderMobileDevicesPage(c)
 	case navHostSharing:
@@ -777,6 +757,8 @@ func (a *App) renderPage(c *ui.Context) {
 		a.renderTerminalView(c)
 	case navPreferences:
 		a.renderPreferencesPage(c)
+	case navAccount:
+		a.renderAccountPage(c)
 	default:
 		a.renderMobileWindowsHome(c)
 	}
@@ -838,76 +820,8 @@ func (a *App) renderMobileTopBar(c *ui.Context, winW, winH, leftPad, rightInset,
 			return
 		}
 
-		// Native Conversation Detail Top Bar (< 会话 + 2-Line Title/Workspace + Diff Badge + Window Peek)
-		if a.page == navChats && a.activeThreadID != "" {
-			if !a.desktop && toolbarBackButton(c, "会话") {
-				a.closeAgentThreadToInbox()
-			}
-			sum := a.activeThread.Summary
-			title := sum.Title
-			if title == "" {
-				title = "AI 会话"
-			}
-			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Padding(0, 4).Children(func() {
-				ui.Text(c, title).FontSize(13.5).Bold().SingleLine()
-				var metaParts []string
-				if sum.Workspace != "" {
-					metaParts = append(metaParts, filepath.Base(sum.Workspace))
-				}
-				if sum.Model != "" {
-					metaParts = append(metaParts, sum.Model)
-				}
-				if len(metaParts) > 0 {
-					ui.Text(c, strings.Join(metaParts, " · ")).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
-				}
-			})
-
-			if sum.Workspace != "" {
-				diffCnt := sum.ChangedFiles
-				if a.gitDiff.Workspace == sum.Workspace && len(a.gitDiff.Files) > 0 {
-					diffCnt = len(a.gitDiff.Files)
-				}
-				diffBtn := ui.ButtonBase(c.Key("jump-diff")).Height(26).Padding(0, 9).Radius(13).Shrink(0).Center().
-					Background(t.Accent.Alpha(0.14))
-				diffBtn.Children(func() {
-					lbl := "代码变更"
-					if diffCnt > 0 {
-						lbl = fmt.Sprintf("审批变更 (%d)", diffCnt)
-					}
-					ui.Text(c, lbl).FontSize(11).Bold().TextColor(t.Accent).SingleLine()
-				})
-				if diffBtn.Clicked() {
-					a.diffWorkspace = sum.Workspace
-					if a.conn != nil {
-						_ = a.conn.GetGitDiff(sum.Workspace)
-					}
-					a.page = navDiffs
-				}
-			}
-
-			// Optional 1-tap peek at the desktop window if open
-			if win, ok := a.findMatchingOpenWindow(sum.Provider); ok {
-				if toolbarIconButton(c.Key("tb-peek-win"), "macwindow", svgWindow, "查看电脑窗口画面", false).Clicked() {
-					a.openWindowStreamWithMode(win, ConvertHandheldSplit)
-				}
-			}
-			return
-		}
-
 		// Standard Mobile Top Bar: Connected Host Pill on Left + Contextual Action on Right
 		switch a.page {
-		case navDiffs:
-			if toolbarBackButton(c, "会话") {
-				a.page = navChats
-			}
-			ui.Text(c, "代码变更").FontSize(15).Bold()
-			ui.Spacer(c)
-			if a.conn != nil {
-				if toolbarIconButton(c.Key("m-ref-diff"), "arrow.clockwise", svgRefresh, "刷新 Git 变更", false).Clicked() {
-					_ = a.conn.GetGitDiff(a.diffWorkspace)
-				}
-			}
-
 		case navTerminals:
 			ui.Text(c, "持久终端").FontSize(16).Bold()
 			ui.Spacer(c)
@@ -941,7 +855,7 @@ func (a *App) renderMobileTopBar(c *ui.Context, winW, winH, leftPad, rightInset,
 					a.page = navWindows
 				}
 			}
-			ui.Text(c, "电脑").FontSize(17).Bold()
+			ui.Text(c, "电脑").FontSize(15).Bold()
 			ui.Spacer(c)
 			if !a.desktop && toolbarIconButton(c.Key("m-prefs-dev"), "gearshape", svgGear, "偏好设置", false).Clicked() {
 				a.page = navPreferences
@@ -968,10 +882,22 @@ func (a *App) renderMobileTopBar(c *ui.Context, winW, winH, leftPad, rightInset,
 
 		case navPreferences:
 			if !a.desktop && toolbarBackButton(c, "返回") {
-				a.page = navChats
+				a.page = navDevices
 			}
 			ui.Text(c, "偏好设置").FontSize(15).Bold()
 			ui.Spacer(c)
+
+		case navAccount:
+			if !a.desktop && toolbarBackButton(c, "电脑") {
+				a.page = navDevices
+			}
+			ui.Text(c, "账号").FontSize(15).Bold()
+			ui.Spacer(c)
+			if a.signedIn() {
+				if toolbarIconButton(c.Key("acct-ref"), "arrow.clockwise", svgRefresh, "刷新", a.acctLoading).Clicked() {
+					a.refreshAccount()
+				}
+			}
 
 		default:
 			// Tappable Host Switcher Pill at top-left!
@@ -991,8 +917,17 @@ func (a *App) renderMobileTopBar(c *ui.Context, winW, winH, leftPad, rightInset,
 				hostName = "重连中…"
 			}
 
+			if a.desktop {
+				// The sidebar shows the computer; the bar names the page.
+				title := map[navPage]string{navWindows: "窗口"}[a.page] // the new conversation needs no title
+				ui.Text(c, title).FontSize(15).Bold()
+				hostName = ""
+			}
 			hostBtn := ui.ButtonBase(c.Key("top-host-pill")).Height(30).Padding(0, 10).Radius(15).
 				Background(t.Surface).Border(1, t.Border).AlignItems(ui.Center)
+			if a.desktop {
+				hostBtn.Hidden(true)
+			}
 			hostBtn.Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					statusDot(c, dotCol)
@@ -1011,11 +946,9 @@ func (a *App) renderMobileTopBar(c *ui.Context, winW, winH, leftPad, rightInset,
 					a.page = navHostSharing
 				}
 			}
-			if a.conn != nil {
+			if a.conn != nil && (!a.desktop || a.page == navWindows) {
 				if toolbarIconButton(c.Key("m-ref"), "arrow.clockwise", svgRefresh, "刷新", false).Clicked() {
 					_ = a.conn.RefreshState()
-					_ = a.conn.ListAgentThreads()
-					_ = a.conn.GetGitDiff(a.diffWorkspace)
 				}
 			}
 			if !a.desktop && toolbarIconButton(c.Key("m-prefs"), "gearshape", svgGear, "偏好设置", false).Clicked() {
@@ -1023,18 +956,6 @@ func (a *App) renderMobileTopBar(c *ui.Context, winW, winH, leftPad, rightInset,
 			}
 		}
 	})
-}
-
-func (a *App) findMatchingOpenWindow(provider string) (protocol.WindowInfo, bool) {
-	for _, app := range a.snapshot.Apps {
-		if len(app.Windows) == 0 {
-			continue
-		}
-		if app.ID == provider || strings.Contains(strings.ToLower(app.Name), provider) {
-			return app.Windows[0], true
-		}
-	}
-	return protocol.WindowInfo{}, false
 }
 
 // MARK: - Mobile Windows Home (iOS App Cards with Dual [掌机触控] + [竖屏满屏] Entry!)
@@ -1047,6 +968,7 @@ type appWinItem struct {
 
 func (a *App) renderMobileWindowsHome(c *ui.Context) {
 	t := c.Theme()
+	a.maybeRequestThumbnails()
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().Padding(14, 16, 28, 16).Gap(16).Children(func() {
 
@@ -1138,6 +1060,12 @@ func (a *App) renderMobileWindowsHome(c *ui.Context) {
 				}
 			}
 
+			if a.desktop {
+				a.renderDesktopWindowGrid(c, "AI 编程", featured)
+				a.renderDesktopWindowGrid(c, "其他窗口", others)
+				return
+			}
+
 			if len(featured) > 0 {
 				ui.Column(c).FillWidth().Gap(10).Children(func() {
 					ui.Text(c, "主力 AI 编程工作区").FontSize(12).Bold().TextColor(t.TextMuted).Padding(0, 4)
@@ -1226,6 +1154,8 @@ func (a *App) renderMobileWindowCard(c *ui.Context, item appWinItem) {
 			})
 		})
 
+		a.renderWindowThumb(c, item.app, win, 10)
+
 		// Three Purpose-Built Landscape-to-Portrait Entry Buttons on Each Window Card!
 		secBg := secondaryFill(t)
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
@@ -1259,7 +1189,7 @@ func (a *App) renderMobileWindowCard(c *ui.Context, item appWinItem) {
 				fsBtn.Background(t.AccentHover)
 			}
 			fsBtn.Children(func() {
-				ui.Text(c, "竖屏重排").FontSize(12.5).Bold().TextColor(ui.RGB(255, 255, 255))
+				ui.Text(c, "竖屏重排").FontSize(12.5).Bold().TextColor(t.AccentText)
 			})
 			if fsBtn.Clicked() {
 				a.openWindowStreamWithMode(win, ConvertPortraitReflow)
@@ -1476,7 +1406,7 @@ func (a *App) renderColumnSliceViewport(c *ui.Context, windowID uint32) {
 					cb.Children(func() {
 						fg := ui.RGB(210, 210, 218)
 						if active {
-							fg = ui.RGB(255, 255, 255)
+							fg = t.AccentText
 						}
 						ui.Text(c, col.lbl).FontSize(11).Bold().TextColor(fg).SingleLine()
 					})
@@ -1833,6 +1763,11 @@ func (a *App) renderTerminalView(c *ui.Context) {
 // MARK: - Connection & Session Actions
 
 func (a *App) connectToEndpoint(endpoint, pin string) {
+	if a.isOwnEndpoint(endpoint) {
+		a.errorBanner = "这是本机自己，不能连接并控制本机"
+		a.page = navDevices
+		return
+	}
 	a.disconnectRemote()
 	a.desiredEndpoint = endpoint
 	a.desiredPIN = pin
@@ -1842,6 +1777,34 @@ func (a *App) connectToEndpoint(endpoint, pin string) {
 	a.reconnectSeq++
 	seq := a.reconnectSeq
 	a.dialEndpointAsync(endpoint, pin, false, seq)
+}
+
+// isOwnEndpoint reports whether an endpoint is this device's own host: a loopback address, or this
+// device's ID on a gateway. The host refuses such a connection too; this skips the round trip.
+func (a *App) isOwnEndpoint(endpoint string) bool {
+	ep := strings.TrimSpace(endpoint)
+	if ep == "" {
+		return false
+	}
+	if id := clientconn.RelayHostID(ep); id != "" {
+		return id == a.authStore.Identity().DeviceID
+	}
+	hostPart := ep
+	if i := strings.Index(hostPart, "://"); i >= 0 {
+		hostPart = hostPart[i+3:]
+	}
+	hostPart = strings.SplitN(hostPart, "/", 2)[0]
+	if h, _, err := net.SplitHostPort(hostPart); err == nil {
+		hostPart = h
+	}
+	hostPart = strings.Trim(hostPart, "[]")
+	if strings.EqualFold(hostPart, "localhost") {
+		return a.localHost != nil
+	}
+	if ip := net.ParseIP(hostPart); ip != nil && ip.IsLoopback() {
+		return a.localHost != nil
+	}
+	return false
 }
 
 // autoConnectMobileCandidates races comma-separated candidate host endpoints (Wi-Fi LAN, USB-C NCM link, Tailscale)
@@ -1943,6 +1906,7 @@ func (a *App) dialEndpointAsync(endpoint, pin string, isAutoResume bool, seq uin
 						}
 					}
 				},
+				OnThumbnail: a.onThumbnail,
 				OnPopup: func(notice protocol.WindowPopupNotice) {
 					a.runUI(func() {
 						cp := notice.PopupWindow
@@ -1964,37 +1928,6 @@ func (a *App) dialEndpointAsync(endpoint, pin string, isAutoResume bool, seq uin
 				OnRTCState: func(connected bool) {
 					a.runUI(func() {
 						a.rtcConnected = connected
-					})
-				},
-				OnAgentThreads: func(threads []protocol.AgentThreadSummary) {
-					a.runUI(func() {
-						a.agentThreads = threads
-						if a.diffWorkspace == "" && len(threads) > 0 && threads[0].Workspace != "" {
-							a.diffWorkspace = threads[0].Workspace
-							if a.conn != nil {
-								_ = a.conn.GetGitDiff(a.diffWorkspace)
-							}
-						}
-					})
-				},
-				OnAgentThread: func(snap protocol.AgentThreadSnapshotPayload) {
-					a.runUI(func() {
-						if snap.Summary.ThreadID == a.activeThreadID {
-							a.activeThread = snap
-						}
-					})
-				},
-				OnAgentPromptAck: func(ack protocol.AgentPromptAckPayload) {
-					a.runUI(func() {
-						a.promptAckBanner = ack.Note
-					})
-				},
-				OnGitDiff: func(diff protocol.GitDiffSnapshotPayload) {
-					a.runUI(func() {
-						a.gitDiff = diff
-						if diff.Workspace != "" {
-							a.diffWorkspace = diff.Workspace
-						}
 					})
 				},
 				OnUnlockResult: func(res protocol.UnlockHostResult) {
@@ -2040,6 +1973,14 @@ func (a *App) dialEndpointAsync(endpoint, pin string, isAutoResume bool, seq uin
 			}
 			a.connecting = false
 			if err != nil {
+				if errors.Is(err, clientconn.ErrSelfConnect) {
+					// Not something a retry fixes: this endpoint is this device's own host.
+					a.reconnecting = false
+					a.desiredEndpoint = ""
+					a.errorBanner = "这是本机自己，不能连接并控制本机"
+					a.page = navDevices
+					return
+				}
 				if errors.Is(err, clientconn.ErrPINRequired) {
 					a.reconnecting = false
 					a.needPINPrompt = true
@@ -2075,13 +2016,8 @@ func (a *App) dialEndpointAsync(endpoint, pin string, isAutoResume bool, seq uin
 			a.refreshPermissionsUI()
 			a.maybeAutoUnlockRemoteHost(snap.Host)
 			if !isAutoResume && a.page == navDevices {
-				a.page = navChats
+				a.page = navWindows
 			}
-			_ = cli.ListAgentThreads()
-			if a.activeThreadID != "" {
-				_ = cli.WatchAgentThread(a.activeThreadID)
-			}
-			_ = cli.GetGitDiff(a.diffWorkspace)
 
 			if isAutoResume {
 				if a.mode == modeWindowStream && a.activeWindow != nil {

@@ -417,220 +417,85 @@ func (a *App) renderPermStatusRow(c *ui.Context, title, desc string, ok bool, p 
 
 // MARK: - Complete Apple System-Settings-Style "偏好设置" Page
 
+// renderPreferencesPage keeps only what people actually change. Everything else has a good default,
+// and the per-window controls (仅观看, 修饰键, 传输通道) live in the window's own menus where they apply.
 func (a *App) renderPreferencesPage(c *ui.Context) {
 	t := c.Theme()
+	_, _, bottomSafe, _ := c.SafeArea()
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(22, 26, 36, 26).Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(760).Gap(22).Children(func() {
+		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(16, 16, a.tabBarReserve(bottomSafe), 16).Children(func() {
+			ui.Column(c).FillWidth().MaxWidth(560).Gap(24).Children(func() {
 
-				// Group 1: Stream Quality & Display
-				ui.Column(c).FillWidth().Gap(6).Children(func() {
-					ui.Text(c, "显示与视频编码").FontSize(12).Bold().TextColor(t.TextMuted).Padding(0, 4)
+				ui.Column(c).FillWidth().Gap(8).Children(func() {
+					sectionHeader(c, "画质", "")
 					groupedCard(c, func() {
-						_, _, _, _, presetLbl, presetDesc := a.presetParams()
-						ui.Row(c).FillWidth().Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
-							ui.Column(c).Grow(1).Gap(2).Children(func() {
-								ui.Text(c, "默认画质档位").FontSize(13).Bold()
-								ui.Text(c, presetDesc).FontSize(11.5).TextColor(t.TextMuted)
-							})
-							ui.PopoverMenuButton(c.Key("pref-preset"), presetLbl, func(m *ui.Menu) {
-								var dummy uint32
-								if a.activeWindow != nil {
-									dummy = a.activeWindow.WindowID
-								}
-								a.buildDisplayMenu(m, dummy)
-							})
-						})
-
-						ui.Divider(c)
-
-						// Custom FPS / Width / JPEG controls always accessible (stacks cleanly on narrow mobile viewports)!
-						cw, _ := c.Size()
-						if cw < 560 {
-							ui.Column(c).FillWidth().Padding(12, 16).Gap(8).Children(func() {
-								ui.Text(c, "自定义帧率 / 分辨率上限 / JPEG 质量").FontSize(13).Bold()
-								ui.Row(c).FillWidth().Gap(8).Children(func() {
-									ui.PopoverMenuButton(c.Key("pref-fps"), fmt.Sprintf("%d FPS", a.settings.CustomFPS), func(m *ui.Menu) {
-										for _, fps := range []int{15, 24, 30, 45, 60} {
-											fps := fps
-											if m.Item(fmt.Sprintf("%d FPS", fps)).Radio(a.settings.CustomFPS == fps).Chosen() {
-												a.settings.Preset = qualityCustom
-												a.settings.CustomFPS = fps
-												a.saveSettings()
-												a.pushStreamSettings()
-											}
-										}
-									})
-									ui.PopoverMenuButton(c.Key("pref-maxw"), fmt.Sprintf("%d px", a.settings.CustomMaxWidth), func(m *ui.Menu) {
-										for _, w := range []int{960, 1280, 1680, 1920, 2560, 3200} {
-											w := w
-											if m.Item(fmt.Sprintf("%d px", w)).Radio(a.settings.CustomMaxWidth == w).Chosen() {
-												a.settings.Preset = qualityCustom
-												a.settings.CustomMaxWidth = w
-												a.saveSettings()
-												a.pushStreamSettings()
-											}
-										}
-									})
-									ui.PopoverMenuButton(c.Key("pref-qual"), fmt.Sprintf("质量 %d%%", a.settings.CustomQuality), func(m *ui.Menu) {
-										for _, q := range []int{52, 72, 84, 94} {
-											q := q
-											if m.Item(fmt.Sprintf("%d%%", q)).Radio(a.settings.CustomQuality == q).Chosen() {
-												a.settings.Preset = qualityCustom
-												a.settings.CustomQuality = q
-												a.saveSettings()
-												a.pushStreamSettings()
-											}
-										}
-									})
-								})
-							})
-						} else {
-							ui.Row(c).FillWidth().Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
-								ui.Column(c).Grow(1).Gap(2).Children(func() {
-									ui.Text(c, "自定义帧率 / 分辨率上限 / JPEG 质量").FontSize(13).Bold()
-									ui.Text(c, "手动调节任意一项将切换至「自定义编码参数」档位").FontSize(11.5).TextColor(t.TextMuted)
-								})
-								ui.PopoverMenuButton(c.Key("pref-fps"), fmt.Sprintf("%d FPS", a.settings.CustomFPS), func(m *ui.Menu) {
-									for _, fps := range []int{15, 24, 30, 45, 60} {
-										fps := fps
-										if m.Item(fmt.Sprintf("%d FPS", fps)).Radio(a.settings.CustomFPS == fps).Chosen() {
-											a.settings.Preset = qualityCustom
-											a.settings.CustomFPS = fps
-											a.saveSettings()
-											a.pushStreamSettings()
-										}
+						ui.Column(c).FillWidth().Padding(12).Gap(8).Children(func() {
+							seg := ui.Row(c.Key("pref-quality")).FillWidth().Padding(3).Gap(3).Radius(10).Background(secondaryFill(t))
+							segH, segR := float32(30), float32(8)
+							if macStyle {
+								seg.Padding(2).Gap(2).Radius(7).MaxWidth(320)
+								segH, segR = 22, 5
+							}
+							seg.Children(func() {
+								for _, q := range []struct {
+									p   qualityPreset
+									lbl string
+								}{{qualityAuto, "自动"}, {qualityDataSaver, "省流量"}, {qualityHD60, "高清"}} {
+									q := q
+									on := a.settings.Preset == q.p
+									b := ui.ButtonBase(c.Key("pq-" + q.lbl)).Grow(1).Basis(0).Height(segH).Radius(segR).Center().Label(q.lbl).Selected(on)
+									if on {
+										b.Background(t.Surface).Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.12))
 									}
-								})
-								ui.PopoverMenuButton(c.Key("pref-maxw"), fmt.Sprintf("%d px", a.settings.CustomMaxWidth), func(m *ui.Menu) {
-									for _, w := range []int{960, 1280, 1680, 1920, 2560, 3200} {
-										w := w
-										if m.Item(fmt.Sprintf("%d px", w)).Radio(a.settings.CustomMaxWidth == w).Chosen() {
-											a.settings.Preset = qualityCustom
-											a.settings.CustomMaxWidth = w
-											a.saveSettings()
-											a.pushStreamSettings()
+									b.Children(func() {
+										col := t.TextMuted
+										if on {
+											col = t.Text
 										}
-									}
-								})
-								ui.PopoverMenuButton(c.Key("pref-qual"), fmt.Sprintf("质量 %d%%", a.settings.CustomQuality), func(m *ui.Menu) {
-									for _, q := range []int{52, 72, 84, 94} {
-										q := q
-										if m.Item(fmt.Sprintf("%d%%", q)).Radio(a.settings.CustomQuality == q).Chosen() {
-											a.settings.Preset = qualityCustom
-											a.settings.CustomQuality = q
-											a.saveSettings()
-											a.pushStreamSettings()
-										}
-									}
-								})
-							})
-						}
-
-						ui.Divider(c)
-
-						scaleLabel := "等比适应"
-						if a.settings.ScaleMode == scaleFill {
-							scaleLabel = "拉伸铺满"
-						} else if a.settings.ScaleMode == scaleScaleDown {
-							scaleLabel = "1:1 原始像素"
-						}
-						ui.Row(c).FillWidth().Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
-							ui.Column(c).Grow(1).Gap(2).Children(func() {
-								ui.Text(c, "远端画面缩放方式").FontSize(13).Bold()
-								ui.Text(c, "控制远端窗口画面在本地画布内的缩放比例与鼠标坐标映射").FontSize(11.5).TextColor(t.TextMuted)
-							})
-							ui.PopoverMenuButton(c.Key("pref-scale"), scaleLabel, func(m *ui.Menu) {
-								if m.Item("等比适应窗口（推荐）").Radio(a.settings.ScaleMode == scaleContain).Chosen() {
-									a.settings.ScaleMode = scaleContain
-									a.saveSettings()
-								}
-								if m.Item("拉伸铺满视图").Radio(a.settings.ScaleMode == scaleFill).Chosen() {
-									a.settings.ScaleMode = scaleFill
-									a.saveSettings()
-								}
-								if m.Item("1:1 原始尺寸居中").Radio(a.settings.ScaleMode == scaleScaleDown).Chosen() {
-									a.settings.ScaleMode = scaleScaleDown
-									a.saveSettings()
-								}
-							})
-						})
-
-						ui.Divider(c)
-						a.prefSwitchRow(c, "pref-autofit", "自动跟随调整远端窗口尺寸", "拖拽改变本地视图大小时，同步通过 AXUIElement 调整远端应用窗口大小", &a.settings.AutoFitRemoteWin, false)
-						ui.Divider(c)
-						a.prefSwitchRow(c, "pref-hud", "常驻左上角实时性能 HUD", "在远程窗口左上角显示传输通道、分辨率、FPS、RTT 与实时码率", &a.settings.ShowStatsHUD, false)
-					})
-				})
-
-				// Group 2: Mouse, Trackpad & Keyboard
-				ui.Column(c).FillWidth().Gap(6).Children(func() {
-					ui.Text(c, "鼠标、滚轮与键盘控制").FontSize(12).Bold().TextColor(t.TextMuted).Padding(0, 4)
-					groupedCard(c, func() {
-						a.prefSwitchRow(c, "pref-viewonly", "仅观看模式（防误触锁定）", "开启后仅实时观看远端画面，不发送任何鼠标点击、滚动与键盘按键", &a.settings.ViewOnly, false)
-						ui.Divider(c)
-						a.prefSwitchRow(c, "pref-trackpad", "虚拟触控板相对拖动模式", "手指或鼠标在任意位置滑动驱动虚拟准星，适合手机与小尺寸屏幕", &a.settings.TrackpadMode, true)
-						ui.Divider(c)
-						a.prefSwitchRow(c, "pref-rcursor", "在视频流中合成远端系统光标", "默认关闭以避免桌面端双光标延迟；在仅观看或触控模式下建议开启", &a.settings.ShowRemoteCursor, true)
-						ui.Divider(c)
-						a.prefSwitchRow(c, "pref-swapmod", "交换 Control ⌃ 与 Command ⌘ 修饰键", "使用 Windows / Linux 键盘远程操作 macOS，或从 Mac 操作 Linux 时更顺手", &a.settings.SwapCtrlCmd, false)
-						ui.Divider(c)
-						a.prefSwitchRow(c, "pref-invscroll", "反转垂直滚轮滚动方向", "切换自然滚动与传统鼠标滚轮方向", &a.settings.InvertScroll, false)
-						ui.Divider(c)
-
-						ui.Row(c).FillWidth().Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
-							ui.Column(c).Grow(1).Gap(2).Children(func() {
-								ui.Text(c, "滚轮速度倍率").FontSize(13).Bold()
-								ui.Text(c, "调节双指触控板与物理滚轮向远端窗口注入的像素步进倍率").FontSize(11.5).TextColor(t.TextMuted)
-							})
-							ui.PopoverMenuButton(c.Key("pref-scrollspd"), fmt.Sprintf("%.1f×", a.settings.ScrollSpeed), func(m *ui.Menu) {
-								for _, sp := range []float64{0.5, 1.0, 1.8, 2.5} {
-									sp := sp
-									if m.Item(fmt.Sprintf("%.1f×", sp)).Radio(a.settings.ScrollSpeed == sp).Chosen() {
-										a.settings.ScrollSpeed = sp
+										ui.Text(c, q.lbl).FontSize(13).FontWeight(500).TextColor(col).SingleLine()
+									})
+									if b.Clicked() {
+										a.settings.Preset = q.p
 										a.saveSettings()
+										a.pushStreamSettings()
 									}
 								}
 							})
+							desc := map[qualityPreset]string{
+								qualityAuto:      "网络好时是 Retina 原始分辨率，网络差时自动降低清晰度保持流畅。",
+								qualityDataSaver: "用手机流量时选这个，画面糊一些，流量少很多。",
+								qualityHD60:      "始终用 Retina 原始分辨率，流量最大。",
+							}[a.settings.Preset]
+							if desc == "" {
+								desc = "当前用的是窗口菜单里选的画质。"
+							}
+							ui.Text(c, desc).FontSize(12.5).TextColor(t.TextMuted)
 						})
 					})
 				})
 
-				// Group 3: Saved Mac Auto-Unlock Vault + Network Transport & Clipboard
-				a.renderSavedUnlockVaultSection(c)
-
-				ui.Column(c).FillWidth().Gap(6).Children(func() {
-					ui.Text(c, "网络传输与剪贴板").FontSize(12).Bold().TextColor(t.TextMuted).Padding(0, 4)
+				ui.Column(c).FillWidth().Gap(8).Children(func() {
+					sectionHeader(c, "剪贴板", "")
 					groupedCard(c, func() {
-						ui.Row(c).FillWidth().Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
-							ui.Column(c).Grow(1).Gap(2).Children(func() {
-								ui.Text(c, "强制使用 WebSocket TCP 兼容模式").FontSize(13).Bold()
-								ui.Text(c, "默认优先使用 WebRTC P2P UDP；若处于严格限制 UDP 的企业防火墙网络可开启此项").FontSize(11.5).TextColor(t.TextMuted)
+						ui.Row(c.Key("pref-clip")).FillWidth().Padding(10, 12).Gap(12).AlignItems(ui.Center).Children(func() {
+							ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+								ui.Text(c, "粘贴时同步剪贴板").FontSize(13)
+								ui.Text(c, "在远程窗口里粘贴，用的是这台设备上复制的内容。").FontSize(12).TextColor(t.TextMuted)
 							})
-							ft := a.settings.ForceTCP
-							if ui.Switch(c.Key("pref-forcetcp"), &ft).Changed() {
-								a.SetForceTCP(ft)
-							}
-						})
-						ui.Divider(c)
-						a.prefSwitchRow(c, "pref-clipsync", "粘贴时自动同步双向剪贴板", "按下 ⌘V / Ctrl+V 时自动将本机剪贴板最新文本同步至远端", &a.settings.AutoClipboardSync, false)
-						ui.Divider(c)
-						ui.Row(c).FillWidth().Padding(12, 16).AlignItems(ui.Center).Children(func() {
-							ui.Column(c).Grow(1).Gap(2).Children(func() {
-								ui.Text(c, "恢复出厂默认偏好设置").FontSize(13).Bold()
-								ui.Textf(c, "配置文件路径：%s", settingsFilePath(a.configDir)).FontSize(11).TextColor(t.TextMuted).SingleLine()
-							})
-							if ui.Button(c, "恢复默认").Clicked() {
-								a.settings = defaultUserSettings()
+							v := a.settings.AutoClipboardSync
+							if ui.Switch(c.Key("pref-clip-sw"), &v).Label("粘贴时同步剪贴板").Changed() {
+								a.settings.AutoClipboardSync = v
 								a.saveSettings()
-								a.SetForceTCP(false)
-								a.pushStreamSettings()
-								c.Toast("已恢复默认设置")
 							}
 						})
 					})
 				})
 
+				if len(a.authStore.ListSavedUnlockHosts()) > 0 {
+					a.renderSavedUnlockVaultSection(c)
+				}
+
+				ui.Text(c, "AnyRemote "+appVersion).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
 			})
 		})
 	})

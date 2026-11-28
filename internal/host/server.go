@@ -20,7 +20,6 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"anyremote/internal/agenthub"
 	"anyremote/internal/auth"
 	"anyremote/internal/catalog"
 	"anyremote/internal/discovery"
@@ -38,16 +37,15 @@ const (
 )
 
 type Config struct {
-	ListenAddr   string
-	Port         int
-	ConfigDir    string
-	FixedPIN     string
-	ICEServers   []string
-	Advertise    bool
-	RelayURL     string
-	RelayToken   string
-	Platform     platform.Provider
-	AgentHubOpts agenthub.Options
+	ListenAddr string
+	Port       int
+	ConfigDir  string
+	FixedPIN   string
+	ICEServers []string
+	Advertise  bool
+	RelayURL   string
+	RelayToken string
+	Platform   platform.Provider
 }
 
 // Server runs the anyremoted host service (native semantic AI sessions + per-app GUI streaming + persistent PTY).
@@ -57,7 +55,6 @@ type Server struct {
 	catalog  *catalog.Registry
 	pty      *ptymgr.Manager
 	plat     platform.Provider
-	agents   *agenthub.Hub
 	httpSrv  *http.Server
 	ln       net.Listener
 	upgrader websocket.Upgrader
@@ -69,6 +66,8 @@ type Server struct {
 	relayOnline  bool
 	relayLastErr string
 	relayPending bool // the gateway holds our key on its pending list
+
+	account accountState // the account this host is signed in to (account_agent.go)
 
 	clientsMu sync.Mutex
 	clients   map[*clientConn]struct{}
@@ -110,7 +109,6 @@ func NewServer(cfg Config) (*Server, error) {
 		auth:    store,
 		catalog: cat,
 		plat:    plat,
-		agents:  agenthub.NewHub(cfg.AgentHubOpts, cat, plat),
 		upgrader: websocket.Upgrader{
 			CheckOrigin:       func(r *http.Request) bool { return true },
 			EnableCompression: true,
@@ -385,6 +383,7 @@ func (s *Server) Port() int {
 
 func (s *Server) Shutdown() error {
 	s.stopRelay()
+	s.stopAccount()
 	s.clientsMu.Lock()
 	conns := make([]*clientConn, 0, len(s.clients))
 	for c := range s.clients {
@@ -562,6 +561,7 @@ type clientConn struct {
 	srv     *Server
 	ws      *websocket.Conn
 	writeMu sync.Mutex
+	thumbMu sync.Mutex // one thumbnail batch at a time
 	authed  bool
 	// sec seals every message after the hello challenge; set once during the handshake.
 	sec *securechan.Channel
@@ -569,6 +569,8 @@ type clientConn struct {
 	// Who is on the other end, set once the handshake succeeds (read under srv.clientsMu).
 	deviceID    string
 	deviceName  string
+	devicePub   string
+	viaAccount  bool // let in because the device is on this host's account, not by pairing
 	connectedAt time.Time
 	closed      chan struct{}
 	closeOne    sync.Once
@@ -591,9 +593,6 @@ type clientConn struct {
 
 	termMu    sync.Mutex
 	termUnsub map[string]func()
-
-	agentWatchMu     sync.Mutex
-	agentWatchCancel context.CancelFunc
 
 	rtcMu     sync.Mutex
 	rtc       *transport.Peer
@@ -679,6 +678,12 @@ func (c *clientConn) performHandshake() bool {
 		return false
 	}
 
+	// A device does not control itself: the app's own client and its embedded host share one identity.
+	if c.srv.auth.IsSelf(hello.DeviceID, hello.PublicKey) {
+		c.sendSyncError(env.RequestID, protocol.ErrCodeSelfConnect, "不能连接并控制本机自己")
+		return false
+	}
+
 	nonce, err := auth.NewChallengeNonce()
 	if err != nil {
 		return false
@@ -750,6 +755,8 @@ func (c *clientConn) performHandshake() bool {
 	c.srv.clientsMu.Lock()
 	c.deviceID = hello.DeviceID
 	c.deviceName = hello.DeviceName
+	c.devicePub = hello.PublicKey
+	c.viaAccount = trusted && c.srv.auth.IsAccountPeer(hello.DeviceID, hello.PublicKey)
 	c.connectedAt = time.Now()
 	c.authed = true
 	c.srv.clientsMu.Unlock()
@@ -906,6 +913,12 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 			_ = c.sendEnvelope(snap)
 		}()
 
+	case protocol.MsgGetThumbnails:
+		var req protocol.GetThumbnailsRequest
+		if json.Unmarshal(env.Payload, &req) == nil {
+			go c.sendThumbnails(req, env.RequestID)
+		}
+
 	case protocol.MsgFocusWindow:
 		var req protocol.FocusWindowRequest
 		if json.Unmarshal(env.Payload, &req) == nil {
@@ -1060,115 +1073,41 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 			}
 		}
 
-	case protocol.MsgListAgentThreads:
-		go func(reqID string) {
-			threads := c.srv.agents.ListThreads()
-			out, _ := protocol.NewEnvelope(protocol.MsgAgentThreadList, reqID, protocol.AgentThreadListPayload{Threads: threads})
-			_ = c.sendEnvelope(out)
-		}(env.RequestID)
-
-	case protocol.MsgWatchAgentThread:
-		var req protocol.WatchAgentThreadRequest
-		if json.Unmarshal(env.Payload, &req) == nil {
-			c.startAgentThreadWatch(req.ThreadID, env.RequestID)
-		}
-
-	case protocol.MsgSendAgentPrompt:
-		var req protocol.SendAgentPromptRequest
-		if json.Unmarshal(env.Payload, &req) != nil {
-			return
-		}
-		go func(reqID string) {
-			ack, err := c.srv.agents.SendPrompt(req)
-			if err != nil {
-				c.sendError(reqID, "agent_prompt_failed", err.Error())
-				return
-			}
-			out, _ := protocol.NewEnvelope(protocol.MsgAgentPromptAck, reqID, ack)
-			_ = c.sendEnvelope(out)
-			if req.ThreadID != "" {
-				if snap, err := c.srv.agents.ReadThread(req.ThreadID); err == nil {
-					sEnv, _ := protocol.NewEnvelope(protocol.MsgAgentThreadSnapshot, "", snap)
-					_ = c.sendEnvelope(sEnv)
-				}
-			}
-		}(env.RequestID)
-
-	case protocol.MsgGetGitDiff:
-		var req protocol.GetGitDiffRequest
-		_ = json.Unmarshal(env.Payload, &req)
-		go func(reqID, ws string) {
-			diff := c.srv.agents.InspectGitDiff(ws)
-			out, _ := protocol.NewEnvelope(protocol.MsgGitDiffSnapshot, reqID, diff)
-			_ = c.sendEnvelope(out)
-		}(env.RequestID, req.Workspace)
-
-	case protocol.MsgGitFileAction:
-		var req protocol.GitFileActionRequest
-		if json.Unmarshal(env.Payload, &req) != nil {
-			return
-		}
-		go func(reqID string, r protocol.GitFileActionRequest) {
-			diff, err := c.srv.agents.ApplyGitAction(r)
-			if err != nil {
-				c.sendError(reqID, "git_action_failed", err.Error())
-				return
-			}
-			out, _ := protocol.NewEnvelope(protocol.MsgGitDiffSnapshot, reqID, diff)
-			_ = c.sendEnvelope(out)
-		}(env.RequestID, req)
 	}
 }
 
-func (c *clientConn) stopAgentThreadWatch() {
-	c.agentWatchMu.Lock()
-	cancel := c.agentWatchCancel
-	c.agentWatchCancel = nil
-	c.agentWatchMu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-}
+// Thumbnail limits: a request covers at most maxThumbnails windows, each 240..800 pixels wide.
+const (
+	maxThumbnails     = 40
+	minThumbnailWidth = 240
+	maxThumbnailWidth = 800
+)
 
-func (c *clientConn) startAgentThreadWatch(threadID, reqID string) {
-	c.stopAgentThreadWatch()
-	if threadID == "" {
-		return
+// sendThumbnails captures the requested windows one after another and sends each still as soon as it
+// is ready. Windows that cannot be captured (closed, minimized, no permission) are skipped.
+func (c *clientConn) sendThumbnails(req protocol.GetThumbnailsRequest, reqID string) {
+	c.thumbMu.Lock() // one batch at a time per client: a refresh waits for the previous one
+	defer c.thumbMu.Unlock()
+	w := min(max(req.MaxWidth, minThumbnailWidth), maxThumbnailWidth)
+	ids := req.WindowIDs
+	if len(ids) > maxThumbnails {
+		ids = ids[:maxThumbnails]
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	c.agentWatchMu.Lock()
-	c.agentWatchCancel = cancel
-	c.agentWatchMu.Unlock()
-
-	go func() {
-		if snap, err := c.srv.agents.ReadThread(threadID); err == nil {
-			env, _ := protocol.NewEnvelope(protocol.MsgAgentThreadSnapshot, reqID, snap)
-			_ = c.sendEnvelope(env)
+	for _, id := range ids {
+		select {
+		case <-c.closed:
+			return
+		default:
 		}
-		lastMtime, lastSize, lastOv, _ := c.srv.agents.ThreadFileState(threadID)
-		tk := time.NewTicker(750 * time.Millisecond)
-		defer tk.Stop()
-		for {
-			select {
-			case <-c.closed:
-				return
-			case <-ctx.Done():
-				return
-			case <-tk.C:
-				mt, sz, ov, ok := c.srv.agents.ThreadFileState(threadID)
-				if !ok {
-					continue
-				}
-				if mt != lastMtime || sz != lastSize || ov != lastOv {
-					lastMtime, lastSize, lastOv = mt, sz, ov
-					if snap, err := c.srv.agents.ReadThread(threadID); err == nil {
-						env, _ := protocol.NewEnvelope(protocol.MsgAgentThreadSnapshot, "", snap)
-						_ = c.sendEnvelope(env)
-					}
-				}
-			}
+		data, tw, th, err := c.srv.plat.WindowThumbnail(id, w)
+		if err != nil {
+			continue
 		}
-	}()
+		out, _ := protocol.NewEnvelope(protocol.MsgWindowThumbnail, reqID, protocol.WindowThumbnail{WindowID: id, Width: tw, Height: th, JPEG: data})
+		if c.sendEnvelope(out) != nil {
+			return
+		}
+	}
 }
 
 func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID string) {
@@ -1488,7 +1427,6 @@ func (c *clientConn) close() {
 		_ = c.ws.Close()
 		c.stopStream()
 		c.srv.restoreWindowsOwnedBy(c)
-		c.stopAgentThreadWatch()
 		c.termMu.Lock()
 		for sid, fn := range c.termUnsub {
 			delete(c.termUnsub, sid)

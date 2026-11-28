@@ -23,6 +23,9 @@ import (
 
 var ErrPINRequired = errors.New("pairing PIN required by host")
 
+// ErrSelfConnect means the endpoint is this device's own host: a device cannot connect to and control itself.
+var ErrSelfConnect = errors.New("不能连接并控制本机自己")
+
 const (
 	clientHandshakeTimeout = 15 * time.Second
 	clientReadTimeout      = 8 * time.Second
@@ -31,20 +34,17 @@ const (
 )
 
 type Callbacks struct {
-	OnSnapshot       func(protocol.StateSnapshot)
-	OnVideoFrame     func(protocol.VideoFrame)
-	OnPopup          func(protocol.WindowPopupNotice)
-	OnClipboard      func(text string)
-	OnRTT            func(rttMs int64)
-	OnTermExit       func(protocol.TermExitNotice)
-	OnAgentThreads   func([]protocol.AgentThreadSummary)
-	OnAgentThread    func(protocol.AgentThreadSnapshotPayload)
-	OnAgentPromptAck func(protocol.AgentPromptAckPayload)
-	OnGitDiff        func(protocol.GitDiffSnapshotPayload)
-	OnUnlockResult   func(protocol.UnlockHostResult)
-	OnError          func(code, message string)
-	OnRTCState       func(connected bool)
-	OnDisconnect     func(err error)
+	OnSnapshot     func(protocol.StateSnapshot)
+	OnVideoFrame   func(protocol.VideoFrame)
+	OnPopup        func(protocol.WindowPopupNotice)
+	OnThumbnail    func(protocol.WindowThumbnail)
+	OnClipboard    func(text string)
+	OnRTT          func(rttMs int64)
+	OnTermExit     func(protocol.TermExitNotice)
+	OnUnlockResult func(protocol.UnlockHostResult)
+	OnError        func(code, message string)
+	OnRTCState     func(connected bool)
+	OnDisconnect   func(err error)
 }
 
 // Client manages a weak-network-hardened session to a remote anyremoted Host:
@@ -111,6 +111,12 @@ func relayHostID(wsURL string) string {
 		return ""
 	}
 	return id
+}
+
+// RelayHostID returns the host ID an endpoint reaches through a gateway (/r/<ID>/ws), or "" for a direct one.
+func RelayHostID(endpoint string) string {
+	_, wsURL := normalizeClientWSURL(endpoint)
+	return relayHostID(wsURL)
 }
 
 // FormatRelayEndpoint constructs a client endpoint string targeting a specific HostID through a Relay Gateway.
@@ -206,6 +212,9 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 		var epErr protocol.ErrorPayload
 		_ = json.Unmarshal(chalEnv.Payload, &epErr)
 		_ = ws.Close()
+		if epErr.Code == protocol.ErrCodeSelfConnect {
+			return nil, protocol.StateSnapshot{}, ErrSelfConnect
+		}
 		return nil, protocol.StateSnapshot{}, fmt.Errorf("%s", epErr.Message)
 	}
 	if chalEnv.Type != protocol.MsgHelloChallenge {
@@ -237,6 +246,10 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 	if err := securechan.VerifyHost(tr, chal.HostSignature, chal.Host.HostID, expected); err != nil {
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, err
+	}
+	if chal.Host.HostID == id.DeviceID || chal.HostPublicKey == id.PublicKeyBase64() {
+		_ = ws.Close()
+		return nil, protocol.StateSnapshot{}, ErrSelfConnect
 	}
 
 	if chal.RequiresPIN && strings.TrimSpace(opts.PIN) == "" {
@@ -457,28 +470,13 @@ func (c *Client) UnlockHost(password string, verifyOnly bool) error {
 	})
 }
 
+// GetThumbnails asks for a small still of each window; they arrive one by one on OnThumbnail.
+func (c *Client) GetThumbnails(windowIDs []uint32, maxWidth int) error {
+	return c.sendControl(protocol.MsgGetThumbnails, protocol.GetThumbnailsRequest{WindowIDs: windowIDs, MaxWidth: maxWidth})
+}
+
 func (c *Client) StopWindowStream() error {
 	return c.sendControl(protocol.MsgStopWindowStream, nil)
-}
-
-func (c *Client) ListAgentThreads() error {
-	return c.sendControl(protocol.MsgListAgentThreads, nil)
-}
-
-func (c *Client) WatchAgentThread(threadID string) error {
-	return c.sendControl(protocol.MsgWatchAgentThread, protocol.WatchAgentThreadRequest{ThreadID: threadID})
-}
-
-func (c *Client) SendAgentPrompt(req protocol.SendAgentPromptRequest) error {
-	return c.sendControl(protocol.MsgSendAgentPrompt, req)
-}
-
-func (c *Client) GetGitDiff(workspace string) error {
-	return c.sendControl(protocol.MsgGetGitDiff, protocol.GetGitDiffRequest{Workspace: workspace})
-}
-
-func (c *Client) ApplyGitAction(req protocol.GitFileActionRequest) error {
-	return c.sendControl(protocol.MsgGitFileAction, req)
 }
 
 // SendInput enqueues input events onto the smart coalescer:
@@ -762,25 +760,10 @@ func (c *Client) readLoop() {
 					c.cb.OnTermExit(notice)
 				}
 			}
-		case protocol.MsgAgentThreadList:
-			var p protocol.AgentThreadListPayload
-			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnAgentThreads != nil {
-				c.cb.OnAgentThreads(p.Threads)
-			}
-		case protocol.MsgAgentThreadSnapshot:
-			var p protocol.AgentThreadSnapshotPayload
-			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnAgentThread != nil {
-				c.cb.OnAgentThread(p)
-			}
-		case protocol.MsgAgentPromptAck:
-			var p protocol.AgentPromptAckPayload
-			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnAgentPromptAck != nil {
-				c.cb.OnAgentPromptAck(p)
-			}
-		case protocol.MsgGitDiffSnapshot:
-			var p protocol.GitDiffSnapshotPayload
-			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnGitDiff != nil {
-				c.cb.OnGitDiff(p)
+		case protocol.MsgWindowThumbnail:
+			var p protocol.WindowThumbnail
+			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnThumbnail != nil {
+				c.cb.OnThumbnail(p)
 			}
 		case protocol.MsgWebRTCAnswer:
 			var ans protocol.WebRTCSDPPayload

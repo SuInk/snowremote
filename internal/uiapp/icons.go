@@ -14,6 +14,7 @@ func fallbackSVG(shapes string) *ui.SVG {
 // Clean minimal SVG fallbacks for non-macOS platforms (Windows / Linux) where SF Symbols aren't built-in.
 var (
 	svgSidebar      = fallbackSVG(`<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>`)
+	svgUser         = fallbackSVG(`<circle cx="12" cy="12" r="10"/><circle cx="12" cy="10" r="3"/><path d="M7 20.66V19a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1.66"/>`)
 	svgLaptop       = fallbackSVG(`<path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/>`)
 	svgServer       = fallbackSVG(`<rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/>`)
 	svgWindow       = fallbackSVG(`<rect width="18" height="14" x="3" y="5" rx="2"/><path d="M3 9h18"/>`)
@@ -42,8 +43,6 @@ var (
 	svgChevronRight = fallbackSVG(`<path d="m9 18 6-6-6-6"/>`)
 	svgPhone        = fallbackSVG(`<rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/>`)
 	svgSliders      = fallbackSVG(`<line x1="4" x2="20" y1="21" y2="21"/><line x1="4" x2="20" y1="14" y2="14"/><line x1="4" x2="20" y1="7" y2="7"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="14" r="2"/><circle cx="10" cy="21" r="2"/>`)
-	svgChat         = fallbackSVG(`<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>`)
-	svgDiff         = fallbackSVG(`<path d="M12 3v14"/><path d="M5 10h14"/><path d="M5 21h14"/>`)
 	svgLock         = fallbackSVG(`<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>`)
 	svgUnlock       = fallbackSVG(`<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>`)
 )
@@ -168,6 +167,10 @@ func statusDot(c *ui.Context, col ui.Color) {
 // groupedCard begins an iOS System-Settings-style inset grouped container.
 func groupedCard(c *ui.Context, fn func()) {
 	t := c.Theme()
+	if macStyle {
+		ui.Column(c).FillWidth().Radius(10).Clip().Background(macGroupFill(t)).Border(0.5, macHairline(t)).Children(fn)
+		return
+	}
 	ui.Column(c).FillWidth().Radius(18).Clip().
 		Background(t.Surface).Children(fn)
 }

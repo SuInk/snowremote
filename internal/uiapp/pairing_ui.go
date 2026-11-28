@@ -44,6 +44,15 @@ func (a *App) tabBarReserve(bottomSafe float32) float32 {
 // sectionHeader is the small muted label above a grouped card, with an optional trailing note.
 func sectionHeader(c *ui.Context, title, note string) {
 	t := c.Theme()
+	if macStyle {
+		ui.Row(c).FillWidth().Padding(0, 2).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, title).FontSize(13).FontWeight(600).Grow(1)
+			if note != "" {
+				ui.Text(c, note).FontSize(12).TextColor(t.TextMuted)
+			}
+		})
+		return
+	}
 	ui.Row(c).FillWidth().Padding(0, 16).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, title).FontSize(13).TextColor(t.TextMuted).Grow(1)
 		if note != "" {
@@ -54,6 +63,9 @@ func sectionHeader(c *ui.Context, title, note string) {
 
 // pillButton is the app's rounded button: primary is the solid ink capsule, otherwise a quiet fill.
 func pillButton(c *ui.Context, label string, primary bool, height float32) ui.Element {
+	if macStyle {
+		return macButton(c, label, primary)
+	}
 	t := c.Theme()
 	b := ui.ButtonBase(c).Height(height).Padding(0, 16).Radius(height / 2).Center().Shrink(0).Label(label)
 	fg := t.Text
@@ -125,9 +137,9 @@ func (a *App) renderGlassTabBar(c *ui.Context, bottomSafe float32) {
 		label string
 		badge int
 	}{
-		{navChats, "bubble.left.and.bubble.right", svgChat, "对话", len(a.agentThreads)},
+		{navWindows, "macwindow", svgWindow, "窗口", a.totalOpenWindows()},
 		{navTerminals, "terminal", svgTerminal, "终端", len(a.snapshot.Sessions)},
-		{navWindows, "macwindow", svgWindow, "桌面", a.totalOpenWindows()},
+		{navDevices, "laptopcomputer", svgLaptop, "电脑", 0},
 	}
 	if a.conn == nil {
 		for i := range tabs {
@@ -144,8 +156,7 @@ func (a *App) renderGlassTabBar(c *ui.Context, bottomSafe float32) {
 		for _, tb := range tabs {
 			tb := tb
 			selected := a.page == tb.pg ||
-				(tb.pg == navChats && a.page == navDiffs) ||
-				(tb.pg == navWindows && (a.page == navDevices || a.page == navPreferences || a.page == navHostSharing || a.page == navGateway))
+				(tb.pg == navDevices && (a.page == navPreferences || a.page == navHostSharing || a.page == navGateway || a.page == navAccount))
 			col := t.TextMuted
 			if selected {
 				col = t.Text
@@ -170,9 +181,6 @@ func (a *App) renderGlassTabBar(c *ui.Context, bottomSafe float32) {
 			})
 			if btn.Clicked() {
 				a.page = tb.pg
-				if tb.pg == navChats && a.conn != nil {
-					_ = a.conn.ListAgentThreads()
-				}
 			}
 		}
 	})
@@ -190,7 +198,7 @@ func (a *App) renderMobileDevicesPage(c *ui.Context) {
 	}
 
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().MaxWidth(560).Padding(8, 16, a.tabBarReserve(bottomSafe), 16).Gap(26).Children(func() {
+		ui.Column(c).FillWidth().MaxWidth(600).AlignSelf(ui.Center).Padding(8, 16, a.tabBarReserve(bottomSafe), 16).Gap(22).Children(func() {
 
 			// Connected computer
 			if a.conn != nil {
@@ -213,30 +221,18 @@ func (a *App) renderMobileDevicesPage(c *ui.Context) {
 				a.renderManualConnectCard(c)
 			}
 
+			// Account: the devices signed in to it connect without pairing codes
+			a.renderAccountDevicesSection(c)
+
 			// Nearby: this Mac, LAN and Tailscale
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
 				sectionHeader(c, "附近", "正在扫描…")
 				groupedCard(c, func() {
+					// This computer itself is never listed: a device does not control itself.
 					count := 0
-					if isDesktop && a.localHostOn {
-						count++
-						active := a.conn != nil && a.isControllingLocalMac()
-						a.deviceRow(c, "mdev-local", "laptopcomputer", svgLaptop, "此 Mac", localEP, func() {
-							if active {
-								ui.Text(c, "已连接").FontSize(13).Bold().TextColor(t.Success)
-							} else if pillButton(c.Key("mconn-local"), "连接", false, 32).Clicked() {
-								pin := ""
-								if a.localHost != nil {
-									pin = a.localHost.PIN()
-								}
-								a.selectedHostID = localEP
-								a.endpointInput = localEP
-								a.connectToEndpoint(localEP, pin)
-							}
-						})
-					}
+					selfID := a.authStore.Identity().DeviceID
 					for _, dh := range a.discovered {
-						if dh.Endpoint == localEP || (a.localHost != nil && dh.Host.HostID == a.localHost.HostInfo().HostID) {
+						if dh.Endpoint == localEP || dh.Host.HostID == selfID || (a.localHost != nil && dh.Host.HostID == a.localHost.HostInfo().HostID) {
 							continue
 						}
 						dh := dh
@@ -330,6 +326,21 @@ func (a *App) deviceRow(c *ui.Context, key, sym string, ic *ui.SVG, title, sub s
 
 func (a *App) deviceRowBody(c *ui.Context, sym string, ic *ui.SVG, title, sub string, trailing func()) {
 	t := c.Theme()
+	if macStyle {
+		ui.Row(c).FillWidth().MinHeight(44).Padding(7, 12).Gap(10).AlignItems(ui.Center).Children(func() {
+			sf(c, sym, ic, 17).Color(t.TextMuted)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+				ui.Text(c, title).FontSize(13).SingleLine()
+				if sub != "" {
+					ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+				}
+			})
+			if trailing != nil {
+				trailing()
+			}
+		})
+		return
+	}
 	ui.Row(c).FillWidth().MinHeight(60).Padding(10, 16).Gap(14).AlignItems(ui.Center).Children(func() {
 		sf(c, sym, ic, 21).Color(t.Text)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
@@ -363,6 +374,48 @@ func (a *App) renderConnectedCard(c *ui.Context) {
 		}
 	}
 	_, _, _, _, quality, _ := a.presetParams()
+
+	if macStyle {
+		ui.Column(c).FillWidth().Gap(8).Children(func() {
+			groupedCard(c, func() {
+				ui.Row(c).FillWidth().Padding(12).Gap(12).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Size(40, 40).Radius(9).Background(macAccent(t).Alpha(0.14)).Center().Children(func() {
+						sf(c, "laptopcomputer", svgLaptop, 20).Color(macAccent(t))
+					})
+					ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+						ui.Text(c, name).FontSize(13).FontWeight(600).SingleLine()
+						ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+							ui.Box(c).Size(7, 7).Radius(3.5).Background(t.Success)
+							ui.Textf(c, "已连接 · %s · %d ms", proto, a.rttMs).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+						})
+					})
+					if pillButton(c.Key("cc-off"), "断开", false, 24).Clicked() {
+						a.disconnectRemote()
+					}
+				})
+				macDivider(c)
+				macKV(c, "窗口", func() {
+					ui.Textf(c, "%d 个", a.totalOpenWindows()).FontSize(13).TextColor(t.TextMuted)
+					if pillButton(c.Key("cc-win"), "打开…", false, 24).Clicked() {
+						a.page = navWindows
+					}
+				})
+				macDivider(c)
+				macKV(c, "终端会话", func() {
+					ui.Textf(c, "%d 个", len(a.snapshot.Sessions)).FontSize(13).TextColor(t.TextMuted)
+					if pillButton(c.Key("cc-term"), "打开…", false, 24).Clicked() {
+						a.page = navTerminals
+					}
+				})
+				macDivider(c)
+				macKV(c, "画质", func() {
+					ui.Text(c, quality).FontSize(13).TextColor(t.TextMuted)
+				})
+				a.renderHostUnlockConfigRows(c)
+			})
+		})
+		return
+	}
 
 	ui.Column(c).FillWidth().Padding(18).Gap(18).Radius(22).Background(t.Surface).Children(func() {
 		ui.Column(c).FillWidth().Gap(3).Children(func() {
@@ -398,6 +451,38 @@ func (a *App) renderConnectedCard(c *ui.Context) {
 
 func (a *App) renderManualConnectCard(c *ui.Context) {
 	t := c.Theme()
+	if macStyle && !a.needPINPrompt {
+		ui.Column(c).FillWidth().Gap(8).Children(func() {
+			sectionHeader(c, "连接其他电脑", "")
+			groupedCard(c, func() {
+				var submitted bool
+				macKV(c, "地址", func() {
+					in := macField(c, ui.TextInput(c.Key("m-ep-in"), &a.endpointInput).
+						Autocorrect(false).Capitalize(ui.CapitalizeNone).Font("monospace").
+						Placeholder("192.168.8.27:7890").Label("电脑地址")).Width(260)
+					submitted = submitted || in.Submitted()
+				})
+				macDivider(c)
+				macKV(c, "配对码", func() {
+					in := macField(c, ui.TextInput(c.Key("m-pin-in"), &a.pinInput).
+						Placeholder("首次连接需要").Capitalize(ui.CapitalizeCharacters).Autocorrect(false).
+						Font("monospace").MaxLength(16).Label("配对码")).Width(260)
+					submitted = submitted || in.Submitted()
+				})
+				macDivider(c)
+				ui.Row(c).FillWidth().Padding(8, 12).Gap(12).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "配对码在那台电脑的「本机被控」里，配对一次以后就不用再输。").FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+					ep := strings.TrimSpace(a.endpointInput)
+					b := pillButton(c.Key("m-do-connect"), "连接", true, 24)
+					if (b.Clicked() || submitted) && ep != "" {
+						a.selectedHostID = ep
+						a.connectToEndpoint(ep, auth.NormalizePairingCode(a.pinInput))
+					}
+				})
+			})
+		})
+		return
+	}
 	ui.Column(c).FillWidth().Padding(18).Gap(12).Radius(22).Background(t.Surface).Children(func() {
 		if a.needPINPrompt {
 			target := a.pinPromptHost
@@ -486,9 +571,15 @@ func (a *App) renderHostSharingPage(c *ui.Context) {
 		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(8, 16, a.tabBarReserve(bottomSafe), 16).Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(980).Gap(22).Children(func() {
 				// Master switch
-				ui.Row(c).FillWidth().Padding(16, 18).Gap(12).Radius(18).Background(t.Surface).AlignItems(ui.Center).Children(func() {
+				master := ui.Row(c).FillWidth().Padding(16, 18).Gap(12).Radius(18).Background(t.Surface).AlignItems(ui.Center)
+				titleSize := float32(15)
+				if macStyle {
+					master.Padding(10, 12).Radius(10).Background(macGroupFill(t)).Border(0.5, macHairline(t))
+					titleSize = 13
+				}
+				master.Children(func() {
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, "允许手机远程控制此电脑").FontSize(15).Bold()
+						ui.Text(c, "允许手机远程控制此电脑").FontSize(titleSize).Bold()
 						sub := "已配对的手机可以查看和操作这台电脑上的窗口与终端"
 						if !a.localHostOn {
 							sub = "已关闭。这台电脑仍然可以去连别的电脑。"
@@ -541,9 +632,15 @@ func (a *App) renderPairNewPhoneCard(c *ui.Context) {
 	exp := a.localHost.PINExpiresAt()
 	info := a.localHost.HostInfo()
 
-	ui.Column(c).FillWidth().Padding(22).Gap(16).Radius(22).Background(t.Surface).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "连接新手机").FontSize(16).Bold().AlignSelf(ui.Start)
-		ui.Box(c).Size(220, 220).Padding(14).Radius(18).Background(ui.RGB(255, 255, 255)).Center().Children(func() {
+	card := ui.Column(c).FillWidth().Padding(22).Gap(16).Radius(22).Background(t.Surface).AlignItems(ui.Center)
+	titleSize, qr, codeSize := float32(16), float32(220), float32(30)
+	if macStyle {
+		card.Padding(16).Gap(12).Radius(10).Background(macGroupFill(t)).Border(0.5, macHairline(t))
+		titleSize, qr, codeSize = 13, 180, 24
+	}
+	card.Children(func() {
+		ui.Text(c, "连接新手机").FontSize(titleSize).Bold().AlignSelf(ui.Start)
+		ui.Box(c).Size(qr, qr).Padding(14).Radius(18).Background(ui.RGB(255, 255, 255)).Center().Children(func() {
 			if !ok {
 				ui.Text(c, "没有可用的网络地址").FontSize(12.5).TextColor(ui.RGB(90, 90, 98))
 			} else if bmp := a.pairingQRBitmap(link.URL()); bmp != nil {
@@ -551,7 +648,7 @@ func (a *App) renderPairNewPhoneCard(c *ui.Context) {
 			}
 		})
 		ui.Text(c, "用 iPhone 相机扫码，或在手机上输入配对码").FontSize(13).TextColor(t.TextMuted).TextAlign(ui.Center)
-		ui.Text(c, code).Font("monospace").FontSize(30).FontWeight(500).LetterSpacing(3).Selectable()
+		ui.Text(c, code).Font("monospace").FontSize(codeSize).FontWeight(500).LetterSpacing(3).Selectable()
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			if !exp.IsZero() {
 				ui.Textf(c, "%s 后刷新", formatCountdown(time.Until(exp))).FontSize(12.5).TextColor(t.TextMuted).FontFeatures("tnum")
@@ -994,8 +1091,11 @@ func (a *App) renderGatewayPage(c *ui.Context) {
 							opacity = 0.5
 						}
 						ui.Box(c.Key("gwh-" + h.HostID)).FillWidth().Opacity(opacity).Children(func() {
+							if h.HostID == a.authStore.Identity().DeviceID {
+								tags = append([]string{"本机"}, tags...)
+							}
 							a.deviceRowBody(c, sym, ic, name, strings.Join(tags, " · "), func() {
-								if !h.Online {
+								if !h.Online || h.HostID == a.authStore.Identity().DeviceID {
 									return
 								}
 								if isConn {
@@ -1017,4 +1117,22 @@ func (a *App) renderGatewayPage(c *ui.Context) {
 			})
 		})
 	})
+}
+
+// formatRelativeTime says how long ago a moment was: 刚刚, N分钟前, N小时前, or the date.
+func formatRelativeTime(unixSec int64) string {
+	if unixSec <= 0 {
+		return ""
+	}
+	d := time.Since(time.Unix(unixSec, 0))
+	if d < 45*time.Second {
+		return "刚刚"
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("%d分钟前", int(d.Minutes()))
+	}
+	if d < 24*time.Hour {
+		return fmt.Sprintf("%d小时前", int(d.Hours()))
+	}
+	return time.Unix(unixSec, 0).Format("01-02 15:04")
 }

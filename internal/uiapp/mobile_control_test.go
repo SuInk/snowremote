@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -138,6 +139,16 @@ func (r *recordingDesktopProvider) ListWindows() ([]protocol.WindowInfo, error) 
 			Bounds:   protocol.Rect{X: 140, Y: 100, Width: 1440, Height: 900},
 		},
 	}, nil
+}
+
+// WindowThumbnail answers a small grey still for any window.
+func (r *recordingDesktopProvider) WindowThumbnail(windowID uint32, maxWidth int) ([]byte, int, int, error) {
+	img := image.NewRGBA(image.Rect(0, 0, 64, 40))
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, nil); err != nil {
+		return nil, 0, 0, err
+	}
+	return buf.Bytes(), 64, 40, nil
 }
 
 func (r *recordingDesktopProvider) FocusWindow(windowID uint32) error {
@@ -306,17 +317,28 @@ func TestMobileClientControllingDesktopHostEndToEnd(t *testing.T) {
 		t.Fatalf("Click 连接电脑: %v", err)
 	}
 	if !pumpMobileUntil(t, tt, 4*time.Second, func() bool {
-		return tt.HasText("对话") && tt.HasText("终端") && tt.HasText("桌面") && !tt.HasText("变更")
+		return tt.HasText("窗口") && tt.HasText("终端") && tt.HasText("电脑") && !tt.HasText("变更")
 	}) {
 		t.Fatalf("mobile native shell did not load; texts: %v", tt.Texts())
 	}
-	if err := tt.Click("桌面"); err != nil {
-		t.Fatalf("Click 桌面 tab: %v", err)
+	if err := tt.Click("窗口"); err != nil {
+		t.Fatalf("Click 窗口 tab: %v", err)
 	}
 	if !pumpMobileUntil(t, tt, 4*time.Second, func() bool {
 		return tt.HasText("等高分栏") && tt.HasText("掌机触控") && tt.HasText("竖屏重排")
 	}) {
 		t.Fatalf("mobile windows home did not load; texts: %v", tt.Texts())
+	}
+	// Each window card shows a still of the window once the computer sends it.
+	if !pumpMobileUntil(t, tt, 4*time.Second, func() bool {
+		for _, s := range tt.Texts() {
+			if strings.HasSuffix(s, "窗口预览") {
+				return true
+			}
+		}
+		return false
+	}) {
+		t.Fatalf("window cards show no thumbnail; texts: %v", tt.Texts())
 	}
 	savePNGIfRequested(t, snapDir, "m_conv_1_home.png", tt.Image())
 

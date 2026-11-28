@@ -51,6 +51,10 @@ func (p *fallbackProvider) ListWindows() ([]protocol.WindowInfo, error) {
 	return nil, nil
 }
 
+func (p *fallbackProvider) WindowThumbnail(windowID uint32, maxWidth int) ([]byte, int, int, error) {
+	return nil, 0, 0, errors.New("window thumbnails are only supported on macOS hosts")
+}
+
 func (p *fallbackProvider) FocusWindow(windowID uint32) error {
 	return errors.New("window focus adapter not yet active on this OS")
 }

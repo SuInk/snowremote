@@ -55,6 +55,10 @@ type Store struct {
 	peers    map[string]TrustedPeer          // keyed by DeviceID
 	vault    map[string]savedUnlockVaultItem // keyed by HostID
 
+	// accountPeers are the other devices on this device's account (device ID -> public key), as the
+	// gateway lists them. They are trusted like paired peers but never written to trusted_peers.json.
+	accountPeers map[string]string
+
 	// Pairing code state. A fixed code (from -pin or tests) never expires or rotates.
 	pin         string // normalized: upper case, no separators
 	pinFixed    bool
@@ -261,11 +265,41 @@ func (s *Store) RemoveTrustedPeer(deviceID string) {
 func (s *Store) IsTrusted(deviceID, pubKeyB64 string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if pub, ok := s.accountPeers[deviceID]; ok && pub == pubKeyB64 {
+		return true
+	}
 	peer, ok := s.peers[deviceID]
 	if !ok {
 		return false
 	}
 	return peer.PublicKey == pubKeyB64
+}
+
+// SetAccountPeers replaces the devices trusted through this device's account (device ID -> base64
+// public key). This device itself is never among them. nil clears them.
+func (s *Store) SetAccountPeers(peers map[string]string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := make(map[string]string, len(peers))
+	for id, pub := range peers {
+		if id != "" && pub != "" && id != s.identity.DeviceID {
+			m[id] = pub
+		}
+	}
+	s.accountPeers = m
+}
+
+// IsAccountPeer reports whether a device is trusted through this device's account.
+func (s *Store) IsAccountPeer(deviceID, pubKeyB64 string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	pub, ok := s.accountPeers[deviceID]
+	return ok && pub == pubKeyB64
+}
+
+// IsSelf reports whether a device ID or public key is this device's own identity.
+func (s *Store) IsSelf(deviceID, pubKeyB64 string) bool {
+	return deviceID == s.identity.DeviceID || pubKeyB64 == s.identity.PublicKeyBase64()
 }
 
 func (s *Store) VerifyAndAuthenticate(deviceID, deviceName, pubKeyB64, nonceB64, sigB64, pin string) error {

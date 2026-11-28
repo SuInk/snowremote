@@ -386,7 +386,7 @@ func (a *App) renderSavedUnlockVaultSection(c *ui.Context) {
 	}
 
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
-		ui.Text(c, "Mac 锁屏自动解锁密码保险箱").FontSize(12).Bold().TextColor(t.TextMuted).Padding(0, 4)
+		sectionHeader(c, "已保存的解锁密码", "")
 		groupedCard(c, func() {
 			if len(savedList) == 0 {
 				ui.Row(c).FillWidth().Padding(13, 16).Gap(10).AlignItems(ui.Center).Children(func() {
