@@ -36,6 +36,7 @@ const (
 	EventNearby   = "nearby"    // []NearbyHost, when the list changes
 	EventAppIcon  = "app_icon"  // {"app_id", "path"}: an app's icon, saved as PNG at path
 	EventTermExit = "term_exit" // protocol.TermExitNotice: a terminal's program ended
+	EventUnlock   = "unlock"    // UnlockEvent: unlocking the computer's screen started, worked or failed
 )
 
 // Listener hears the core's events.
@@ -68,6 +69,23 @@ type StateEvent struct {
 	P2P          bool              `json:"p2p"`
 	ErrorCode    string            `json:"error_code,omitempty"`
 	ErrorMessage string            `json:"error_message,omitempty"`
+}
+
+// UnlockEvent reports unlocking the computer's screen.
+type UnlockEvent struct {
+	Phase     string `json:"phase"` // "working", "done" or "failed"
+	Automatic bool   `json:"auto"`  // the saved password was sent on its own
+	Message   string `json:"message,omitempty"`
+	// WrongPassword: the saved password no longer works, so auto-unlock was turned off.
+	WrongPassword bool `json:"wrong_password,omitempty"`
+}
+
+// UnlockSettings is what this phone keeps for unlocking the connected computer.
+type UnlockSettings struct {
+	CanUnlock  bool   `json:"can_unlock"` // the computer supports it (a Mac host)
+	Saved      bool   `json:"saved"`      // its login password is saved here, encrypted
+	AutoUnlock bool   `json:"auto"`       // and is sent as soon as the computer locks
+	LoginUser  string `json:"login_user,omitempty"`
 }
 
 // NearbyHost is a computer found on the LAN or Tailscale.
@@ -107,6 +125,12 @@ type Core struct {
 	state    StateEvent
 	scanner  *discovery.Scanner
 	scanStop context.CancelFunc
+
+	unlockMu         sync.Mutex
+	unlockBusy       bool      // a password was sent and its answer hasn't come
+	unlockFailedLock bool      // auto-unlock failed during this lock: don't retry until it unlocks
+	unlockLastAuto   time.Time // auto-unlock tries at most every few seconds
+	unlockAuto       bool      // the attempt in flight was automatic
 
 	termMu sync.Mutex
 	term   *clientconn.RemoteTermConn // the open terminal, which follows the connection across reconnects
@@ -275,7 +299,14 @@ func (c *Core) dial(seq uint64, endpoint, pin string) {
 		Callbacks: clientconn.Callbacks{
 			OnSnapshot: func(s protocol.StateSnapshot) {
 				if c.current(seq) {
+					c.noteHost(s.Host)
 					c.emit(EventSnapshot, s)
+					c.maybeAutoUnlock(s.Host)
+				}
+			},
+			OnUnlockResult: func(r protocol.UnlockHostResult) {
+				if c.current(seq) {
+					c.unlockResult(r)
 				}
 			},
 			OnVideoFrame: func(vf protocol.VideoFrame) {
@@ -345,8 +376,12 @@ func (c *Core) dial(seq uint64, endpoint, pin string) {
 		_ = c.term.Rebind(cli) // the open terminal carries on over the new connection
 	}
 	c.termMu.Unlock()
+	c.unlockMu.Lock()
+	c.unlockBusy, c.unlockFailedLock = false, false
+	c.unlockMu.Unlock()
 	c.setState(StateEvent{Phase: PhaseConnected, Endpoint: endpoint, Host: snap.Host, P2P: cli.IsRTCConnected()})
 	c.emit(EventSnapshot, snap)
+	c.maybeAutoUnlock(snap.Host)
 }
 
 // classify turns a failed dial into an error code and words for the user.
@@ -409,6 +444,158 @@ func splitList(s string) []string {
 func (c *Core) RefreshState() {
 	if cli := c.client(); cli != nil {
 		_ = cli.RefreshState()
+	}
+}
+
+// noteHost keeps the computer's latest description in the state (a snapshot's host changes, such
+// as locking, don't come as state events).
+func (c *Core) noteHost(h protocol.HostInfo) {
+	c.mu.Lock()
+	if c.state.Phase == PhaseConnected && h.HostID != "" {
+		c.state.Host = h
+	}
+	c.mu.Unlock()
+	if !h.ScreenLocked {
+		c.unlockMu.Lock()
+		c.unlockFailedLock = false // a new lock gets a fresh try
+		c.unlockMu.Unlock()
+	}
+}
+
+func (c *Core) host() protocol.HostInfo {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.state.Host
+}
+
+// UnlockSettingsJSON is UnlockSettings for the connected computer.
+func (c *Core) UnlockSettingsJSON() string {
+	h := c.host()
+	auto, saved := false, false
+	if h.HostID != "" {
+		auto, saved = c.store.GetUnlockMeta(h.HostID)
+	}
+	b, _ := json.Marshal(UnlockSettings{CanUnlock: h.CanUnlock, Saved: saved, AutoUnlock: auto && saved, LoginUser: h.LoginUser})
+	return string(b)
+}
+
+// Unlock sends the computer's login password, encrypted for it alone, to wake and unlock its
+// screen; with save the password is kept on this phone (encrypted), and with auto it is sent on its
+// own whenever the computer locks (autoUnlock). When the screen isn't locked, it only checks the password.
+func (c *Core) Unlock(password string, save, autoUnlock bool) error {
+	cli := c.client()
+	if cli == nil {
+		return errors.New("没有连接电脑")
+	}
+	if password == "" {
+		return errors.New("请输入电脑的登录密码")
+	}
+	h := c.host()
+	if save && h.HostID != "" {
+		if err := c.store.SaveUnlockCredential(h.HostID, h.Hostname, password, autoUnlock); err != nil {
+			return err
+		}
+	}
+	return c.sendUnlock(cli, password, !h.ScreenLocked, false)
+}
+
+// UnlockWithSaved unlocks with the password saved for the connected computer. It reports false
+// when none is saved.
+func (c *Core) UnlockWithSaved() bool {
+	cli := c.client()
+	h := c.host()
+	if cli == nil || h.HostID == "" {
+		return false
+	}
+	pwd, _, ok := c.store.GetUnlockCredential(h.HostID)
+	if !ok || pwd == "" {
+		return false
+	}
+	c.unlockMu.Lock()
+	c.unlockFailedLock = false
+	c.unlockMu.Unlock()
+	_ = c.sendUnlock(cli, pwd, false, false)
+	return true
+}
+
+// SetAutoUnlock turns sending the saved password on its own on or off.
+func (c *Core) SetAutoUnlock(on bool) {
+	if h := c.host(); h.HostID != "" {
+		_ = c.store.SetAutoUnlock(h.HostID, on)
+		if on {
+			c.maybeAutoUnlock(h)
+		}
+	}
+}
+
+// ForgetUnlock deletes the password saved for the connected computer.
+func (c *Core) ForgetUnlock() {
+	if h := c.host(); h.HostID != "" {
+		_ = c.store.DeleteUnlockCredential(h.HostID)
+	}
+}
+
+func (c *Core) sendUnlock(cli *clientconn.Client, password string, verifyOnly, automatic bool) error {
+	c.unlockMu.Lock()
+	c.unlockBusy, c.unlockAuto = true, automatic
+	c.unlockMu.Unlock()
+	msg := "正在唤醒屏幕并解锁电脑…"
+	if verifyOnly {
+		msg = "正在核对电脑的登录密码…"
+	}
+	c.emit(EventUnlock, UnlockEvent{Phase: "working", Automatic: automatic, Message: msg})
+	if err := cli.UnlockHost(password, verifyOnly); err != nil {
+		c.unlockMu.Lock()
+		c.unlockBusy = false
+		c.unlockMu.Unlock()
+		c.emit(EventUnlock, UnlockEvent{Phase: "failed", Automatic: automatic, Message: err.Error()})
+		return err
+	}
+	return nil
+}
+
+// maybeAutoUnlock sends the saved password when the computer is locked and auto-unlock is on, at
+// most every few seconds and not again during a lock it already failed on.
+func (c *Core) maybeAutoUnlock(h protocol.HostInfo) {
+	if !h.ScreenLocked || !h.CanUnlock || h.HostID == "" {
+		return
+	}
+	c.unlockMu.Lock()
+	if c.unlockBusy || c.unlockFailedLock || time.Since(c.unlockLastAuto) < 8*time.Second {
+		c.unlockMu.Unlock()
+		return
+	}
+	pwd, auto, ok := c.store.GetUnlockCredential(h.HostID)
+	if !ok || !auto || pwd == "" {
+		c.unlockMu.Unlock()
+		return
+	}
+	c.unlockLastAuto = time.Now()
+	c.unlockMu.Unlock()
+	if cli := c.client(); cli != nil {
+		_ = c.sendUnlock(cli, pwd, false, true)
+	}
+}
+
+func (c *Core) unlockResult(r protocol.UnlockHostResult) {
+	c.unlockMu.Lock()
+	automatic := c.unlockAuto
+	c.unlockBusy = false
+	c.unlockFailedLock = !r.Success // a success clears an earlier failure: the next lock gets a try
+	c.unlockMu.Unlock()
+	ev := UnlockEvent{Phase: "done", Automatic: automatic, Message: r.Message}
+	if !r.Success {
+		ev.Phase = "failed"
+		if strings.Contains(r.Message, "密码不正确") {
+			ev.WrongPassword = true
+			if h := c.host(); h.HostID != "" {
+				_ = c.store.SetAutoUnlock(h.HostID, false) // don't keep sending a wrong password
+			}
+		}
+	}
+	c.emit(EventUnlock, ev)
+	if r.Success {
+		c.RefreshState()
 	}
 }
 

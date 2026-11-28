@@ -17,9 +17,21 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     var onDragMove: ((CGPoint) -> Void)?
     var onDragEnd: ((CGPoint) -> Void)?
     var onScroll: ((CGPoint, Double, Double) -> Void)?
+    /// The space the picture has, while the keyboard is down: reflow shapes the window like it.
+    var onViewport: ((CGSize) -> Void)?
+    private var reportedViewport: CGSize = .zero
     /// The window's size in points on the computer, to turn finger movement into scroll distance.
     var windowPoints: CGSize = CGSize(width: 1440, height: 900)
     var cursor: CGPoint? { didSet { layoutCursor() } }
+    /// The phone's keyboard is up: the space left is wide and short, so the picture fills the width
+    /// and shows the part last tapped (an input box, usually) instead of shrinking to fit.
+    var keyboardUp = false {
+        didSet {
+            guard keyboardUp != oldValue else { return }
+            keyboardAnchor = keyboardUp ? lastTapFraction : nil
+            if !keyboardUp { resetView() } else { layoutImage() }
+        }
+    }
 
     private let imageLayer = CALayer()
     private let cursorLayer = CAShapeLayer()
@@ -27,6 +39,12 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     private var zoom: CGFloat = 1
     private var offset: CGPoint = .zero
     private var needsInitialOffset = true
+    /// While the keyboard is up, the point of the picture kept in view (its height fraction), until
+    /// the user moves the picture themselves.
+    private var keyboardAnchor: CGFloat?
+    /// Where the last tap was, as a fraction of the picture's height on screen (bottom by default,
+    /// where chat apps keep their input box).
+    private var lastTapFraction: CGFloat = 0.9
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -68,6 +86,10 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        if !keyboardUp, bounds.width > 0, bounds.height > 0, bounds.size != reportedViewport {
+            reportedViewport = bounds.size
+            onViewport?(bounds.size)
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layoutImage()
@@ -86,6 +108,10 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         let h = rotated ? frameSize.width : frameSize.height
         var scale = min(bounds.width / w, bounds.height / h) // fit
         if mode == .columns { scale = max(scale, bounds.height / h) } // fill the height
+        // Reflow shaped the window like this screen; an app that can't go that narrow is a little
+        // wider, so fill the screen and let a sideways swipe show the rest, rather than leave bars.
+        if mode == .reflow { scale = max(bounds.width / w, bounds.height / h) }
+        if keyboardUp { scale = max(scale, bounds.width / w) } // fill the width above the keyboard
         let size = CGSize(width: w * scale, height: h * scale)
         return CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
     }
@@ -98,6 +124,12 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
             needsInitialOffset = false
             // Columns mode opens on the left part of the window, where an editor's code usually is.
             offset = mode == .columns && w > bounds.width ? CGPoint(x: (0.5 - 0.3) * w, y: 0) : .zero
+        }
+        if let a = keyboardAnchor, h > bounds.height {
+            // Keep the last tapped point two-thirds down the space above the keyboard, as the
+            // keyboard slides up and the space shrinks.
+            let wantY = bounds.minY + bounds.height * 0.66 - a * h
+            offset.y = wantY - (base.midY - h / 2)
         }
         var x = base.midX - w / 2 + offset.x
         var y = base.midY - h / 2 + offset.y
@@ -212,7 +244,10 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func handleTap(_ g: UITapGestureRecognizer) {
-        if let p = windowPoint(g.location(in: self)) { onTap?(p) }
+        let loc = g.location(in: self)
+        let r = shownRect()
+        if r.height > 0 { lastTapFraction = min(1, max(0, (loc.y - r.minY) / r.height)) }
+        if let p = windowPoint(loc) { onTap?(p) }
     }
 
     private var dragging = false
@@ -264,9 +299,10 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
             if panAxis == .undecided {
                 // In columns mode a sideways swipe moves across the window; anything else scrolls it.
                 let wide = shownRect().width > bounds.width + 1
-                panAxis = mode == .columns && wide && abs(t.x) > abs(t.y) * 1.2 ? .move : .scroll
+                panAxis = (mode == .columns || mode == .reflow) && wide && abs(t.x) > abs(t.y) * 1.2 ? .move : .scroll
             }
             if panAxis == .move {
+                keyboardAnchor = nil
                 offset.x += t.x
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
@@ -285,6 +321,7 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func handleTwoFingerPan(_ g: UIPanGestureRecognizer) {
+        keyboardAnchor = nil // the user is placing the picture now
         let t = g.translation(in: self)
         g.setTranslation(.zero, in: self)
         offset.x += t.x
@@ -329,6 +366,7 @@ struct RemoteScreen: UIViewRepresentable {
         v.onDragMove = { s.mouseDrag(to: $0) }
         v.onDragEnd = { s.mouseUp(at: $0) }
         v.onScroll = { s.scroll(at: $0, dx: $1, dy: $2) }
+        v.onViewport = { size in DispatchQueue.main.async { s.viewport = size } }
         return v
     }
 
@@ -337,5 +375,6 @@ struct RemoteScreen: UIViewRepresentable {
         let w = session.liveWindow.bounds
         if w.width > 0, w.height > 0 { v.windowPoints = CGSize(width: w.width, height: w.height) }
         v.cursor = session.mode == .handheld ? session.cursor : nil
+        v.keyboardUp = session.keyboardUp
     }
 }

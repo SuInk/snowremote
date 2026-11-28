@@ -61,6 +61,8 @@ struct MeView: View {
                     Text("电脑")
                 }
 
+                UnlockSettingsSection()
+
                 Section {
                     Picker(selection: $portraitMode) {
                         ForEach(PortraitMode.allCases) { m in Text(m.title).tag(m.rawValue) }

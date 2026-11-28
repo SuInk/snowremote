@@ -54,6 +54,11 @@ final class AppModel: ObservableObject {
     @Published var accountError: String?
     @Published var pinPrompt: PINPrompt?
     @Published var alert: String?
+    /// Unlocking the computer's screen: the last news, what is saved, and the password sheet.
+    @Published private(set) var unlockStatus: UnlockStatus?
+    @Published private(set) var unlockSettings = UnlockSettings()
+    @Published var unlockSheet = false
+
     /// The window shown full screen, if any.
     @Published var streaming: StreamTarget?
     /// The terminals tab's navigation: the open terminal, if any.
@@ -119,6 +124,8 @@ final class AppModel: ObservableObject {
     func wentToBackground() {
         core?.stopDiscovery()
         bonjour.stop()
+        // Leaving the app: windows resized for the phone go back to their size on the computer.
+        if (snapshot?.host.resizedWindows ?? 0) > 0 { restore(nil) }
     }
 
     /// One entry per computer: Bonjour's addresses first (they work on a real iPhone), then the
@@ -169,9 +176,19 @@ final class AppModel: ObservableObject {
             }
         case MobilecoreEventSnapshot:
             if let s = try? dec.decode(StateSnapshot.self, from: data) {
+                if s.host.screenLocked, snapshot?.host.screenLocked != true, unlockStatus?.phase != .working {
+                    unlockStatus = nil // a new lock: forget how the last one went
+                }
                 snapshot = s
+                loadUnlockSettings()
                 loadIcons(for: s)
                 openPendingTerminal(in: s)
+            }
+        case MobilecoreEventUnlock:
+            if let u = try? dec.decode(UnlockStatus.self, from: data) {
+                unlockStatus = u
+                if u.wrongPassword { unlockSheet = true }
+                loadUnlockSettings()
             }
         case MobilecoreEventAppIcon:
             if let r = try? dec.decode([String: String].self, from: data), let id = r["app_id"], let path = r["path"],
@@ -234,6 +251,41 @@ final class AppModel: ObservableObject {
 
     func launchApp(_ app: AppEntry) {
         core?.launchApp(app.id)
+    }
+
+    // MARK: - Unlocking
+
+    func loadUnlockSettings() {
+        guard let json = core?.unlockSettingsJSON(),
+              let s = try? JSONDecoder().decode(UnlockSettings.self, from: Data(json.utf8)) else { return }
+        if s != unlockSettings { unlockSettings = s }
+    }
+
+    /// Unlocks with the saved password, or asks for it when none is saved.
+    func unlockNow() {
+        if core?.unlockWithSaved() != true { unlockSheet = true }
+    }
+
+    /// Sends the password typed in the sheet. Returns an error to show, or nil.
+    func unlock(password: String, save: Bool, auto: Bool) -> String? {
+        guard let core else { return "核心未启动" }
+        do {
+            try core.unlock(password, save: save, autoUnlock: auto)
+        } catch {
+            return error.localizedDescription
+        }
+        loadUnlockSettings()
+        return nil
+    }
+
+    func setAutoUnlock(_ on: Bool) {
+        core?.setAutoUnlock(on)
+        loadUnlockSettings()
+    }
+
+    func forgetUnlock() {
+        core?.forgetUnlock()
+        loadUnlockSettings()
     }
 
     // MARK: - Terminals

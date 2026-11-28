@@ -117,12 +117,24 @@ final class StreamSession: ObservableObject {
     }
     @Published private(set) var hasPicture = false
     @Published private(set) var frameSize: CGSize = .zero
+    /// The space the picture has on the phone (keyboard down), which reflow shapes the window like.
+    var viewport: CGSize = .zero {
+        didSet {
+            guard mode == .reflow, running, viewport.width > 0 else { return }
+            guard oldValue.width > 0 else { reflow(); return } // the first measure: reshape to it
+            let before = oldValue.height / oldValue.width, after = viewport.height / viewport.width
+            if abs(after - before) / before > 0.03 { reflow() } // e.g. the shortcut bar changed height
+        }
+    }
+    /// The phone's keyboard is up for typing to the computer.
+    @Published var keyboardUp = false
     /// The trackpad's cursor, relative to the window (handheld mode).
     @Published var cursor = CGPoint(x: 0.5, y: 0.5)
 
     private weak var model: AppModel?
     private let receiver = FrameReceiver()
     private var resized = false // this session resized the window (reflow): restore it on the way out
+    private(set) var running = false
     var onImage: ((CGImage) -> Void)?
 
     init(target: StreamTarget, model: AppModel) {
@@ -148,12 +160,15 @@ final class StreamSession: ObservableObject {
     }
 
     func start() {
+        running = true
         core?.setFrameSink(receiver)
-        if mode == .reflow { reflow() }
         pushSettings(restart: true)
+        // Reflow waits for the picture area's size when it isn't known yet (viewport's didSet).
+        if mode == .reflow, viewport.width > 0 { reflow() }
     }
 
     func stop() {
+        running = false
         core?.stopStream()
         core?.setFrameSink(nil)
         if resized { model?.restore(target.window) }
@@ -177,17 +192,39 @@ final class StreamSession: ObservableObject {
 
     private func applyMode(from old: PortraitMode) {
         if mode == .reflow {
-            reflow()
+            if viewport.width > 0 { reflow() }
         } else if old == .reflow, resized {
             model?.restore(target.window)
             resized = false
+            followResize()
         }
         if mode == .handheld { cursor = CGPoint(x: 0.5, y: 0.5) }
     }
 
+    /// The window's reflow size: 500 points wide (narrow enough for a phone-like column, wide
+    /// enough for most apps' minimum), as tall as the phone's picture area is in proportion.
+    private var reflowSize: (Double, Double) {
+        guard viewport.width > 0, viewport.height > 0 else { return (500, 820) }
+        let h = (500 * viewport.height / viewport.width).rounded()
+        return (500, min(1200, max(600, h)))
+    }
+
     private func reflow() {
-        model?.resize(target.window, width: 500, height: 820)
+        let (w, h) = reflowSize
+        model?.resize(target.window, width: w, height: h)
         resized = true
+        followResize()
+    }
+
+    /// The computer captures a window at the size it had when the stream began: once it has the new
+    /// size, the stream is told again so the picture follows.
+    private func followResize() {
+        for delay in [0.15, 0.6] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.running else { return }
+                self.pushSettings(restart: false)
+            }
+        }
     }
 
     // MARK: - Input

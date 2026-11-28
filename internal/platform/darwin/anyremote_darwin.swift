@@ -195,11 +195,12 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
             return false
         }
 
-        let selfActive = NSRunningApplication.current.isActive
+        // Another device is watching (the host refuses itself): bring the window forward even
+        // when AnyRemote happens to be the frontmost app here.
         unminimizeAndFocusWindow(
             windowID: self.windowID,
             pid: pid_t(target.owningApplication?.processID ?? 0),
-            activate: !selfActive
+            activate: true
         )
 
         self.lock.lock()
@@ -933,8 +934,7 @@ public func ar_list_windows_json() -> UnsafeMutablePointer<CChar>? {
 @_cdecl("ar_focus_window")
 public func ar_focus_window(_ windowID: UInt32) -> Int32 {
     guard let info = findWindowBoundsAndPID(windowID: windowID) else { return -1 }
-    let selfActive = NSRunningApplication.current.isActive
-    unminimizeAndFocusWindow(windowID: windowID, pid: info.pid, activate: !selfActive)
+    unminimizeAndFocusWindow(windowID: windowID, pid: info.pid, activate: true)
     return 0
 }
 
@@ -964,9 +964,10 @@ public func ar_inject_input_json(_ cJson: UnsafePointer<CChar>?) -> Int32 {
         return -3
     }
 
-    // If AnyRemote's own GUI window is active on this exact same Mac (local loopback testing),
-    // route keyboard events directly to target PID so AnyRemote doesn't lose keyboard focus!
-    let localSelfActive = NSRunningApplication.current.isActive
+    // Input always comes from another device: the host refuses a connection from itself. So
+    // AnyRemote being the frontmost app here (just launched, say) must not change anything: the
+    // target window is raised and the events go to the screen, or clicks would land on AnyRemote.
+    let localSelfActive = false
 
     let rx = min(1.0, max(0.0, ev.rx ?? 0.5))
     let ry = min(1.0, max(0.0, ev.ry ?? 0.5))

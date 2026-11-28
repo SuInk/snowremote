@@ -243,3 +243,117 @@ func TestTerminalRoundTrip(t *testing.T) {
 	c.KillTerminal(session)
 	c.Disconnect()
 }
+
+// lockedMac is a Mac whose screen locks, unlocking with one password.
+type lockedMac struct {
+	fakeMac
+	lmu    sync.Mutex
+	locked bool
+	pass   string
+	tries  int
+}
+
+func (m *lockedMac) LockStatus() platform.ScreenLockStatus {
+	m.lmu.Lock()
+	defer m.lmu.Unlock()
+	return platform.ScreenLockStatus{CanUnlock: true, ScreenLocked: m.locked, LoginUser: "plan"}
+}
+
+func (m *lockedMac) UnlockScreen(password string, verifyOnly bool) (bool, error) {
+	m.lmu.Lock()
+	defer m.lmu.Unlock()
+	m.tries++
+	if password != m.pass {
+		return false, fmt.Errorf("密码不正确")
+	}
+	if !verifyOnly {
+		m.locked = false
+	}
+	return true, nil
+}
+
+func (m *lockedMac) lock() {
+	m.lmu.Lock()
+	m.locked = true
+	m.lmu.Unlock()
+}
+
+func (m *lockedMac) isLocked() bool {
+	m.lmu.Lock()
+	defer m.lmu.Unlock()
+	return m.locked
+}
+
+func TestUnlockManualAndAuto(t *testing.T) {
+	mac := &lockedMac{locked: true, pass: "correct horse"}
+	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir(), FixedPIN: "97531246", Platform: mac})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := srv.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Shutdown()
+
+	r := &recorder{}
+	unlocks := make(chan UnlockEvent, 16)
+	r.onUnlock = func(e UnlockEvent) { unlocks <- e }
+	c, err := NewCore(t.TempDir(), "iPhone", r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Connect(fmt.Sprintf("127.0.0.1:%d", srv.Port()), "97531246")
+	deadline := time.Now().Add(15 * time.Second)
+	for r.last().Phase != PhaseConnected && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	var us UnlockSettings
+	_ = json.Unmarshal([]byte(c.UnlockSettingsJSON()), &us)
+	if !us.CanUnlock || us.Saved {
+		t.Fatalf("settings = %+v, want can unlock, nothing saved", us)
+	}
+
+	result := func() UnlockEvent {
+		t.Helper()
+		for {
+			select {
+			case e := <-unlocks:
+				if e.Phase != "working" {
+					return e
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("no unlock result")
+			}
+		}
+	}
+
+	// A wrong password, saved with auto-unlock: it fails and auto-unlock turns itself off.
+	if err := c.Unlock("wrong", true, true); err != nil {
+		t.Fatal(err)
+	}
+	if e := result(); e.Phase != "failed" || !e.WrongPassword {
+		t.Fatalf("wrong password: %+v", e)
+	}
+	_ = json.Unmarshal([]byte(c.UnlockSettingsJSON()), &us)
+	if !us.Saved || us.AutoUnlock {
+		t.Fatalf("after a wrong password: %+v, want saved without auto", us)
+	}
+
+	// The right one unlocks.
+	if err := c.Unlock("correct horse", true, true); err != nil {
+		t.Fatal(err)
+	}
+	if e := result(); e.Phase != "done" || mac.isLocked() {
+		t.Fatalf("right password: %+v locked=%v", e, mac.isLocked())
+	}
+
+	// Locked again: the saved password goes on its own.
+	mac.lock()
+	c.RefreshState()
+	if e := result(); e.Phase != "done" || !e.Automatic || mac.isLocked() {
+		t.Fatalf("auto unlock: %+v locked=%v", e, mac.isLocked())
+	}
+	c.Disconnect()
+}

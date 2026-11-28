@@ -256,14 +256,8 @@ private struct HostBanners: View {
     var body: some View {
         if host.screenLocked {
             Section {
-                Label {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("电脑已锁屏").fontWeight(.semibold)
-                        Text("解锁后才能看到和操作窗口。").font(.subheadline).foregroundStyle(Color.secondary)
-                    }
-                } icon: {
-                    Image(systemName: "lock.fill").foregroundStyle(.orange)
-                }
+                LockBanner()
+                    .padding(.vertical, 4)
             }
         }
         if host.hasGUI && (!host.screenRecordingGranted || !host.accessibilityGranted) {

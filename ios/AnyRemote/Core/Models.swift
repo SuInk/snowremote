@@ -11,6 +11,8 @@ struct HostInfo: Codable, Equatable {
     var screenRecordingGranted: Bool = false
     var accessibilityGranted: Bool = false
     var screenLocked: Bool = false
+    var canUnlock: Bool = false
+    var loginUser: String = ""
     var resizedWindows: Int = 0
 
     enum CodingKeys: String, CodingKey {
@@ -19,6 +21,7 @@ struct HostInfo: Codable, Equatable {
         case screenRecordingGranted = "screen_recording_granted"
         case accessibilityGranted = "accessibility_granted"
         case screenLocked = "screen_locked"
+        case canUnlock = "can_unlock", loginUser = "login_user"
         case resizedWindows = "resized_windows"
     }
 
@@ -34,6 +37,8 @@ struct HostInfo: Codable, Equatable {
         accessibilityGranted = try c.decodeIfPresent(Bool.self, forKey: .accessibilityGranted) ?? false
         screenLocked = try c.decodeIfPresent(Bool.self, forKey: .screenLocked) ?? false
         resizedWindows = try c.decodeIfPresent(Int.self, forKey: .resizedWindows) ?? 0
+        canUnlock = try c.decodeIfPresent(Bool.self, forKey: .canUnlock) ?? false
+        loginUser = try c.decodeIfPresent(String.self, forKey: .loginUser) ?? ""
     }
 }
 
@@ -233,4 +238,47 @@ struct SavedComputer: Codable, Identifiable, Equatable {
     var lastConnected: Date
 
     var id: String { hostID }
+}
+
+/// What this phone keeps for unlocking the connected computer (mobilecore.UnlockSettings).
+struct UnlockSettings: Codable, Equatable {
+    var canUnlock = false
+    var saved = false
+    var auto = false
+    var loginUser = ""
+
+    enum CodingKeys: String, CodingKey {
+        case canUnlock = "can_unlock", saved, auto, loginUser = "login_user"
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        canUnlock = try c.decodeIfPresent(Bool.self, forKey: .canUnlock) ?? false
+        saved = try c.decodeIfPresent(Bool.self, forKey: .saved) ?? false
+        auto = try c.decodeIfPresent(Bool.self, forKey: .auto) ?? false
+        loginUser = try c.decodeIfPresent(String.self, forKey: .loginUser) ?? ""
+    }
+}
+
+/// Unlocking the computer's screen, as it goes (mobilecore.UnlockEvent).
+struct UnlockStatus: Codable, Equatable {
+    enum Phase: String, Codable { case working, done, failed }
+    var phase: Phase
+    var auto: Bool
+    var message: String
+    var wrongPassword: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case phase, auto, message, wrongPassword = "wrong_password"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        phase = try c.decodeIfPresent(Phase.self, forKey: .phase) ?? .failed
+        auto = try c.decodeIfPresent(Bool.self, forKey: .auto) ?? false
+        message = try c.decodeIfPresent(String.self, forKey: .message) ?? ""
+        wrongPassword = try c.decodeIfPresent(Bool.self, forKey: .wrongPassword) ?? false
+    }
 }

@@ -4,6 +4,7 @@ import SwiftUI
 struct StreamView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var session: StreamSession
     @State private var typing = false
 
@@ -31,11 +32,24 @@ struct StreamView: View {
         }
         .background(Color.black)
         .safeAreaInset(edge: .top, spacing: 0) { topBar }
+        .sheet(isPresented: $model.unlockSheet) { UnlockSheet() }
         .preferredColorScheme(.dark)
         .onAppear { session.start() }
         .onDisappear { session.stop() }
+        .onChange(of: typing) { _, up in session.keyboardUp = up }
         .onChange(of: model.connection.phase) { old, new in
             if new == .connected, old != .connected { session.resume() }
+        }
+        .onChange(of: model.snapshot?.host.screenLocked ?? false) { wasLocked, locked in
+            if wasLocked, !locked { session.resume() } // unlocked: the picture starts again
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Leaving the app gives the computer its window back; coming back takes it again.
+            switch phase {
+            case .background: session.stop()
+            case .active: if !session.running { session.start() }
+            default: break
+            }
         }
     }
 
@@ -97,8 +111,9 @@ struct StreamView: View {
         let host = model.snapshot?.host
         VStack(spacing: 12) {
             if let host, host.screenLocked {
-                Image(systemName: "lock.fill").font(.largeTitle)
-                Text("电脑已锁屏，解锁后才有画面")
+                LockBanner(dark: true)
+                    .padding(20)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             } else if let host, !host.screenRecordingGranted {
                 Image(systemName: "exclamationmark.shield.fill").font(.largeTitle).foregroundStyle(.orange)
                 Text("电脑没有开启屏幕录制权限")

@@ -16,6 +16,7 @@ type recorder struct {
 	events     []string
 	states     []StateEvent
 	onSnapshot func(protocol.StateSnapshot)
+	onUnlock   func(UnlockEvent)
 }
 
 func (r *recorder) OnEvent(kind, payload string) {
@@ -26,8 +27,14 @@ func (r *recorder) OnEvent(kind, payload string) {
 		_ = json.Unmarshal([]byte(payload), &s)
 		r.states = append(r.states, s)
 	}
-	fn := r.onSnapshot
+	fn, un := r.onSnapshot, r.onUnlock
 	r.mu.Unlock()
+	if kind == EventUnlock && un != nil {
+		var e UnlockEvent
+		if json.Unmarshal([]byte(payload), &e) == nil {
+			un(e)
+		}
+	}
 	if kind == EventSnapshot && fn != nil {
 		var s protocol.StateSnapshot
 		if json.Unmarshal([]byte(payload), &s) == nil {

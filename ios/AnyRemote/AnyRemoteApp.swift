@@ -49,6 +49,9 @@ struct RootView: View {
             StreamView(target: target, model: model)
                 .environmentObject(model)
         }
+        .sheet(isPresented: Binding(get: { model.unlockSheet && model.streaming == nil }, set: { model.unlockSheet = $0 })) {
+            UnlockSheet()
+        }
         .sheet(item: $model.pinPrompt) { prompt in
             PINPromptView(prompt: prompt)
         }
