@@ -490,19 +490,36 @@ final class StreamSession: ObservableObject {
 
     private func reflow() {
         let (w, h) = reflowSize
+        let before = liveWindow.bounds
         model?.resize(target.window, width: w, height: h)
         resized = true
         followResize()
         reflowGeneration += 1
         let gen = reflowGeneration
         // Once the computer reports the window's new size, see whether the app agreed to it.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-            guard let self, gen == self.reflowGeneration else { return }
-            self.fitNarrowestWidth()
-        }
+        checkFit(gen: gen, before: before, tries: 6)
     }
 
     private var reflowGeneration = 0
+
+    /// Waits for the computer to report the window at a new size before judging how narrow the app
+    /// let it go. Judged on the size from before (news slow on a poor network, or not yet in after
+    /// reconnecting), it looked like the app refused, and the window was stretched back out wide.
+    private func checkFit(gen: Int, before: Rect, tries: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            guard let self, gen == self.reflowGeneration, self.mode == .reflow, self.running else { return }
+            let b = self.liveWindow.bounds
+            let unchanged = abs(b.width - before.width) < 2 && abs(b.height - before.height) < 2
+            if unchanged {
+                if tries > 1 {
+                    self.model?.refreshState()
+                    self.checkFit(gen: gen, before: before, tries: tries - 1)
+                }
+                return // still the old size: never widen the window on that
+            }
+            self.fitNarrowestWidth()
+        }
+    }
 
     /// Some apps won't go as narrow as reflow asks (Claude, for one, stops several hundred points
     /// wider). Then keep the width they allow and make the window taller in proportion, so it still
@@ -511,6 +528,9 @@ final class StreamSession: ObservableObject {
         guard mode == .reflow, running, resized, viewport.width > 0, viewport.height > 0 else { return }
         let b = liveWindow.bounds
         guard b.width > 0, b.height > 0 else { return }
+        // Only ever a narrower window: wider than reflow asked means the news is stale, not that
+        // the app refused (no app's minimum is past half the screen).
+        guard b.width <= max(reflowSize.0 * 2.2, 1100) else { return }
         let want = viewport.width / viewport.height
         guard b.width / b.height > want * 1.04 else { return }
         model?.resize(target.window, width: b.width.rounded(), height: (b.width / want).rounded())
