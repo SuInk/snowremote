@@ -1,6 +1,8 @@
 import SwiftUI
 
-/// The connected computer's windows. Opening one (the remote picture) comes in the next phase.
+/// The connected computer's windows. The top bar holds the computer (a menu to switch) and, only when
+/// something needs doing, a small status button (locked, missing permissions, resized windows), so
+/// the list itself gets the screen.
 struct WindowsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var query = ""
@@ -20,6 +22,15 @@ struct WindowsView: View {
                 }
             }
             .navigationTitle("窗口")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if let snap = model.snapshot, model.connection.phase == .connected {
+                    ToolbarItem(placement: .principal) { HostMenu(host: snap.host) }
+                    if HostStatusMenu.needed(snap.host) {
+                        ToolbarItem(placement: .topBarTrailing) { HostStatusMenu(host: snap.host) }
+                    }
+                }
+            }
         }
     }
 }
@@ -34,12 +45,6 @@ private struct WindowList: View {
         let ai = rows(snapshot.apps.filter(\.isAICoding), q, includeIdle: true)
         let others = rows(snapshot.apps.filter { !$0.isAICoding && $0.category != "terminal" }, q, includeIdle: false)
         List {
-            Section {
-                HostMenu(host: snapshot.host)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 0))
-            }
-            HostBanners(host: snapshot.host)
             if !ai.isEmpty {
                 Section("AI 编程") { ForEach(ai) { WindowRow(row: $0) } }
             }
@@ -119,6 +124,9 @@ private struct WindowRow: View {
                     }
                 }
                 Spacer(minLength: 0)
+                if let st = row.window?.aiStatus {
+                    AIStatusBadge(status: st)
+                }
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Color(uiColor: .tertiaryLabel))
@@ -232,63 +240,104 @@ private struct HostMenu: View {
                     }
                 }
             }
-            Button { model.tab = .computers } label: { Label("管理电脑", systemImage: "list.bullet") }
+            Section(model.connection.p2p ? "P2P 直连" : (model.connection.isRelay ? "经网关连接" : "局域网直连")) {
+                Button { model.tab = .computers } label: { Label("管理电脑", systemImage: "list.bullet") }
+            }
             Button(role: .destructive) { model.disconnect() } label: { Label("断开连接", systemImage: "xmark.circle") }
         } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "laptopcomputer").foregroundStyle(.tint)
-                Text(host.hostname).fontWeight(.semibold).foregroundStyle(Color.primary)
+            HStack(spacing: 6) {
                 Circle().fill(.green).frame(width: 7, height: 7)
-                Text(model.connection.p2p ? "P2P 直连" : (model.connection.isRelay ? "经网关" : "已连接"))
-                    .foregroundStyle(Color.secondary)
-                Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(Color.secondary)
+                Text(host.hostname).font(.headline).foregroundStyle(Color.primary).lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption.weight(.bold)).foregroundStyle(Color.secondary)
             }
-            .font(.subheadline)
         }
+        .accessibilityLabel("\(host.hostname)，\(model.connection.p2p ? "P2P 直连" : (model.connection.isRelay ? "经网关" : "已连接"))")
     }
 }
 
-/// What the computer needs before its windows can be used.
-private struct HostBanners: View {
+/// What the computer needs before its windows can be used, as one small button in the top bar:
+/// a lock to unlock it, a shield for missing permissions, a phone shape for resized windows.
+private struct HostStatusMenu: View {
     @EnvironmentObject private var model: AppModel
     let host: HostInfo
 
-    var body: some View {
-        if host.screenLocked {
-            Section {
-                LockBanner()
-                    .padding(.vertical, 4)
-            }
-        }
-        if host.hasGUI && (!host.screenRecordingGranted || !host.accessibilityGranted) {
-            Section {
-                Label {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("电脑缺少权限").fontWeight(.semibold)
-                        Text(missingPermissions).font(.subheadline).foregroundStyle(Color.secondary)
-                    }
-                } icon: {
-                    Image(systemName: "exclamationmark.shield.fill").foregroundStyle(.orange)
-                }
-            }
-        }
-        if host.resizedWindows > 0 {
-            Section {
-                HStack {
-                    Label("\(host.resizedWindows) 个窗口被调成了手机尺寸", systemImage: "rectangle.portrait")
-                    Spacer()
-                    Button("全部还原") { model.restore(nil) }
-                        .glassButtonStyle()
-                        .controlSize(.small)
-                }
-            }
-        }
+    static func needed(_ host: HostInfo) -> Bool {
+        host.screenLocked || missing(host) || host.resizedWindows > 0
     }
 
-    private var missingPermissions: String {
-        var parts: [String] = []
-        if !host.screenRecordingGranted { parts.append("屏幕录制（看画面要用）") }
-        if !host.accessibilityGranted { parts.append("辅助功能（点击和打字要用）") }
-        return "请在电脑的「系统设置 › 隐私与安全性」里打开：" + parts.joined(separator: "、")
+    private static func missing(_ host: HostInfo) -> Bool {
+        host.hasGUI && (!host.screenRecordingGranted || !host.accessibilityGranted)
+    }
+
+    var body: some View {
+        let working = model.unlockStatus?.phase == .working
+        Menu {
+            if host.screenLocked {
+                Section(lockText) {
+                    if host.canUnlock {
+                        Button { model.unlockNow() } label: {
+                            Label(model.unlockSettings.saved ? "解锁" : "输入密码解锁", systemImage: "lock.open")
+                        }
+                        .disabled(working)
+                        if model.unlockSettings.saved {
+                            Button { model.unlockSheet = true } label: { Label("换个密码", systemImage: "key") }
+                        }
+                    }
+                }
+            }
+            if Self.missing(host) {
+                Section("电脑的「系统设置 › 隐私与安全性」里要打开") {
+                    if !host.screenRecordingGranted { Text("屏幕录制：看画面要用") }
+                    if !host.accessibilityGranted { Text("辅助功能：点击和打字要用") }
+                }
+            }
+            if host.resizedWindows > 0 {
+                Button { model.restore(nil) } label: {
+                    Label("还原 \(host.resizedWindows) 个调成手机尺寸的窗口", systemImage: "arrow.uturn.backward")
+                }
+            }
+        } label: {
+            Image(systemName: icon)
+                .foregroundStyle(.orange)
+                .symbolEffect(.pulse, isActive: working)
+        }
+        .accessibilityLabel(host.screenLocked ? "电脑已锁屏" : "电脑状态")
+    }
+
+    private var icon: String {
+        if host.screenLocked { return "lock.fill" }
+        if Self.missing(host) { return "exclamationmark.shield.fill" }
+        return "rectangle.portrait.arrowtriangle.2.inward"
+    }
+
+    private var lockText: String {
+        if let s = model.unlockStatus, s.phase != .done, !s.message.isEmpty { return s.message }
+        return model.unlockSettings.auto ? "电脑已锁屏 · 已开启自动解锁" : "电脑已锁屏"
+    }
+}
+
+/// What an AI app is doing: working, waiting for a yes/no, or waiting for the next message.
+/// Always the same size (same-length words, a dot rather than a spinner), so a change of state
+/// only changes its colour and word, never the row's layout.
+struct AIStatusBadge: View {
+    let status: AIStatus
+    @State private var pulse = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(status.color)
+                .frame(width: 7, height: 7)
+                .opacity(status == .working && pulse ? 0.25 : 1)
+                .animation(status == .working ? .easeInOut(duration: 0.7).repeatForever(autoreverses: true) : .default, value: pulse)
+            Text(status.text)
+                .font(.caption.weight(.semibold))
+                .monospacedDigit()
+        }
+        .foregroundStyle(status.color)
+        .frame(width: 62, height: 22)
+        .background(status.color.opacity(0.12), in: Capsule())
+        .animation(.easeInOut(duration: 0.2), value: status)
+        .onAppear { pulse = true }
     }
 }

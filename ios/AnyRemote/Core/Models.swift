@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 // The Go core's JSON (mobilecore, internal/protocol, internal/relay), decoded. Fields the app
 // doesn't use yet are left out; unknown keys are ignored.
@@ -55,12 +56,14 @@ struct WindowInfo: Codable, Identifiable, Equatable {
     var focused: Bool
     var bounds: Rect
     var resized: Bool // the phone changed its size; it can go back
+    var aiStatus: AIStatus? // what an AI coding app is doing, when the computer can tell
 
     var id: UInt32 { windowID }
 
     enum CodingKeys: String, CodingKey {
         case windowID = "window_id", appName = "app_name", title, minimized, focused, bounds
         case originalBounds = "original_bounds"
+        case aiStatus = "ai_status"
     }
 
     func encode(to encoder: Encoder) throws {
@@ -78,6 +81,43 @@ struct WindowInfo: Codable, Identifiable, Equatable {
         focused = try c.decodeIfPresent(Bool.self, forKey: .focused) ?? false
         bounds = try c.decodeIfPresent(Rect.self, forKey: .bounds) ?? Rect()
         resized = try c.decodeIfPresent(Rect.self, forKey: .originalBounds) != nil
+        aiStatus = AIStatus(rawValue: try c.decodeIfPresent(String.self, forKey: .aiStatus) ?? "")
+    }
+}
+
+/// How the picture is doing: what the computer sent in the last second.
+struct StreamStats: Decodable, Equatable {
+    var fps: Double
+    var kbPerFrame: Double
+    var deliveryMs: Double
+    var width: Int
+    var height: Int
+    var direct: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case fps, width, height, direct
+        case kbPerFrame = "kb_per_frame", deliveryMs = "delivery_ms"
+    }
+}
+
+/// What an AI coding app is doing.
+enum AIStatus: String, Hashable {
+    case working, approval, idle
+
+    var text: String {
+        switch self {
+        case .working: return "工作中"
+        case .approval: return "待确认"
+        case .idle: return "待回复"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .working: return .blue
+        case .approval: return .orange
+        case .idle: return .green
+        }
     }
 }
 
@@ -112,11 +152,29 @@ struct TermSession: Codable, Identifiable, Hashable {
     var sessionID: String
     var title: String
     var running: Bool
+    var aiStatus: AIStatus? // an AI agent in the terminal: what it's doing, read from its screen
 
     var id: String { sessionID }
 
     enum CodingKeys: String, CodingKey {
         case sessionID = "session_id", title, running
+        case aiStatus = "ai_status"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sessionID = try c.decode(String.self, forKey: .sessionID)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        running = try c.decodeIfPresent(Bool.self, forKey: .running) ?? false
+        aiStatus = AIStatus(rawValue: try c.decodeIfPresent(String.self, forKey: .aiStatus) ?? "")
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(sessionID, forKey: .sessionID)
+        try c.encode(title, forKey: .title)
+        try c.encode(running, forKey: .running)
+        try c.encodeIfPresent(aiStatus?.rawValue, forKey: .aiStatus)
     }
 }
 

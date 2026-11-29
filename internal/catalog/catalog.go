@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"anyremote/internal/protocol"
 )
@@ -18,71 +20,149 @@ type PresetSpec struct {
 	Subtitle      string
 	Category      protocol.AppCategory
 	BundleIDs     []string
+	AltNames      []string // other names its windows' owner goes by (e.g. "Code" for VS Code)
 	MacAppPaths   []string
 	LinuxDesktops []string
 	CLICandidates []string
 }
 
+// cliCandidates is where a command-line tool named one of names usually lives: the desktop app
+// doesn't see the user's shell PATH, so the common install folders are tried too.
+func cliCandidates(names ...string) []string {
+	home, _ := os.UserHomeDir()
+	dirs := []string{
+		filepath.Join(home, ".local", "bin"),
+		"/opt/homebrew/bin",
+		"/usr/local/bin",
+		filepath.Join(home, ".npm-global", "bin"),
+		filepath.Join(home, ".bun", "bin"),
+		filepath.Join(home, ".cargo", "bin"),
+		filepath.Join(home, "go", "bin"),
+		filepath.Join(home, ".opencode", "bin"),
+		filepath.Join(home, ".amp", "bin"),
+		filepath.Join(home, ".factory", "bin"),
+		filepath.Join(home, ".volta", "bin"),
+	}
+	var out []string
+	for _, n := range names {
+		out = append(out, n)
+		for _, d := range dirs {
+			out = append(out, filepath.Join(d, n))
+		}
+	}
+	return out
+}
+
+// macApps is where an app named one of names is installed.
+func macApps(names ...string) []string {
+	home, _ := os.UserHomeDir()
+	var out []string
+	for _, n := range names {
+		out = append(out, "/Applications/"+n+".app", filepath.Join(home, "Applications", n+".app"))
+	}
+	return out
+}
+
 func BuiltinPresets() []PresetSpec {
 	home, _ := os.UserHomeDir()
+	ai := protocol.CategoryAICoding
 	return []PresetSpec{
 		{
-			ID:        "antigravity",
-			Name:      "Antigravity",
-			Subtitle:  "Google Antigravity Agentic IDE (GUI & agy CLI)",
-			Category:  protocol.CategoryAICoding,
-			BundleIDs: []string{"com.google.antigravity"},
-			MacAppPaths: []string{
-				"/Applications/Antigravity.app",
-				filepath.Join(home, "Applications", "Antigravity.app"),
-			},
-			CLICandidates: []string{
-				"agy",
-				"/Applications/Antigravity.app/Contents/Resources/app/bin/agy",
-				"/opt/homebrew/bin/agy",
-				"/usr/local/bin/agy",
-				filepath.Join(home, ".local", "bin", "agy"),
-			},
+			ID: "claude", Name: "Claude", Subtitle: "Claude Desktop GUI & Claude Code CLI", Category: ai,
+			BundleIDs:   []string{"com.anthropic.claudefordesktop"},
+			MacAppPaths: macApps("Claude"),
+			CLICandidates: append(cliCandidates("claude"),
+				filepath.Join(home, ".claude", "local", "claude")),
 		},
 		{
-			ID:        "claude",
-			Name:      "Claude",
-			Subtitle:  "Claude Desktop GUI & Claude Code CLI",
-			Category:  protocol.CategoryAICoding,
-			BundleIDs: []string{"com.anthropic.claudefordesktop"},
-			MacAppPaths: []string{
-				"/Applications/Claude.app",
-				filepath.Join(home, "Applications", "Claude.app"),
-			},
-			CLICandidates: []string{
-				"claude",
-				filepath.Join(home, ".local", "bin", "claude"),
-				filepath.Join(home, ".claude", "local", "claude"),
-				"/opt/homebrew/bin/claude",
-				"/usr/local/bin/claude",
-			},
-		},
-		{
-			ID:        "codex",
-			Name:      "Codex",
-			Subtitle:  "OpenAI Codex App GUI & Codex CLI",
-			Category:  protocol.CategoryAICoding,
-			BundleIDs: []string{"com.openai.codex", "com.openai.chat"},
-			MacAppPaths: []string{
-				"/Applications/Codex.app",
-				"/Applications/ChatGPT.app",
-				filepath.Join(home, "Applications", "Codex.app"),
-				filepath.Join(home, "Applications", "ChatGPT.app"),
-			},
-			CLICandidates: []string{
-				"codex",
+			ID: "codex", Name: "Codex", Subtitle: "OpenAI Codex App GUI & Codex CLI", Category: ai,
+			BundleIDs:   []string{"com.openai.codex", "com.openai.chat"},
+			AltNames:    []string{"ChatGPT"},
+			MacAppPaths: macApps("Codex", "ChatGPT"),
+			CLICandidates: append([]string{
 				"/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
 				"/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex",
-				"/opt/homebrew/bin/codex",
-				"/usr/local/bin/codex",
-				filepath.Join(home, ".local", "bin", "codex"),
-			},
+			}, cliCandidates("codex")...),
 		},
+		{
+			ID: "cursor", Name: "Cursor", Subtitle: "Cursor AI editor & cursor-agent CLI", Category: ai,
+			BundleIDs:     []string{"com.todesktop.230313mzl4w4u92"},
+			MacAppPaths:   macApps("Cursor"),
+			CLICandidates: cliCandidates("cursor-agent"),
+		},
+		{
+			ID: "antigravity", Name: "Antigravity", Subtitle: "Google Antigravity Agentic IDE (GUI & agy CLI)", Category: ai,
+			BundleIDs:   []string{"com.google.antigravity"},
+			MacAppPaths: macApps("Antigravity"),
+			CLICandidates: append([]string{"/Applications/Antigravity.app/Contents/Resources/app/bin/agy"},
+				cliCandidates("agy")...),
+		},
+		{
+			ID: "windsurf", Name: "Windsurf", Subtitle: "Windsurf / Devin agentic IDE", Category: ai,
+			BundleIDs:   []string{"com.exafunction.windsurf"},
+			AltNames:    []string{"Devin", "Windsurf - Next"},
+			MacAppPaths: macApps("Windsurf", "Devin"),
+		},
+		{
+			ID: "gemini", Name: "Gemini CLI", Subtitle: "Google Gemini CLI", Category: ai,
+			CLICandidates: cliCandidates("gemini"),
+		},
+		{
+			ID: "copilot", Name: "VS Code", Subtitle: "VS Code with GitHub Copilot agent & Copilot CLI", Category: ai,
+			BundleIDs:     []string{"com.microsoft.VSCode", "com.microsoft.VSCodeInsiders"},
+			AltNames:      []string{"Code", "Visual Studio Code", "Code - Insiders"},
+			MacAppPaths:   macApps("Visual Studio Code", "Visual Studio Code - Insiders"),
+			CLICandidates: cliCandidates("copilot"),
+		},
+		{
+			ID: "trae", Name: "Trae", Subtitle: "ByteDance Trae AI IDE", Category: ai,
+			BundleIDs:   []string{"com.trae.app", "cn.trae.app"},
+			AltNames:    []string{"Trae CN"},
+			MacAppPaths: macApps("Trae", "Trae CN"),
+		},
+		{
+			ID: "kiro", Name: "Kiro", Subtitle: "AWS Kiro agentic IDE & kiro-cli", Category: ai,
+			BundleIDs:     []string{"dev.kiro.desktop"},
+			MacAppPaths:   macApps("Kiro"),
+			CLICandidates: cliCandidates("kiro-cli"),
+		},
+		{
+			ID: "qoder", Name: "Qoder", Subtitle: "Alibaba Qoder agentic IDE", Category: ai,
+			MacAppPaths: macApps("Qoder"),
+		},
+		{
+			ID: "codebuddy", Name: "CodeBuddy", Subtitle: "Tencent CodeBuddy IDE & CLI", Category: ai,
+			AltNames:      []string{"CodeBuddy CN"},
+			MacAppPaths:   macApps("CodeBuddy", "CodeBuddy CN"),
+			CLICandidates: cliCandidates("codebuddy"),
+		},
+		{
+			ID: "zed", Name: "Zed", Subtitle: "Zed editor with agent panel", Category: ai,
+			BundleIDs:   []string{"dev.zed.Zed", "dev.zed.Zed-Preview"},
+			MacAppPaths: macApps("Zed", "Zed Preview"),
+		},
+		{
+			ID: "warp", Name: "Warp", Subtitle: "Warp agentic terminal", Category: ai,
+			BundleIDs:   []string{"dev.warp.Warp-Stable", "dev.warp.Warp-Preview"},
+			MacAppPaths: macApps("Warp", "WarpPreview"),
+		},
+		{
+			ID: "goose", Name: "Goose", Subtitle: "Block Goose agent (desktop & CLI)", Category: ai,
+			MacAppPaths:   macApps("Goose"),
+			CLICandidates: cliCandidates("goose"),
+		},
+		{
+			ID: "opencode", Name: "OpenCode", Subtitle: "OpenCode terminal agent", Category: ai,
+			MacAppPaths:   macApps("OpenCode"),
+			CLICandidates: cliCandidates("opencode"),
+		},
+		{ID: "amp", Name: "Amp", Subtitle: "Sourcegraph Amp CLI", Category: ai, CLICandidates: cliCandidates("amp")},
+		{ID: "qwen", Name: "Qwen Code", Subtitle: "Alibaba Qwen Code CLI", Category: ai, CLICandidates: cliCandidates("qwen")},
+		{ID: "kimi", Name: "Kimi CLI", Subtitle: "Moonshot Kimi CLI", Category: ai, CLICandidates: cliCandidates("kimi")},
+		{ID: "droid", Name: "Droid", Subtitle: "Factory Droid CLI", Category: ai, CLICandidates: cliCandidates("droid")},
+		{ID: "aider", Name: "Aider", Subtitle: "Aider pair programming CLI", Category: ai, CLICandidates: cliCandidates("aider")},
+		{ID: "crush", Name: "Crush", Subtitle: "Charm Crush CLI", Category: ai, CLICandidates: cliCandidates("crush")},
+		{ID: "iflow", Name: "iFlow CLI", Subtitle: "iFlow CLI", Category: ai, CLICandidates: cliCandidates("iflow")},
 		{
 			ID:       "shell",
 			Name:     "System Shell",
@@ -101,6 +181,32 @@ func BuiltinPresets() []PresetSpec {
 // Registry discovers installed presets, merges live OS windows per app, and launches apps/CLIs.
 type Registry struct {
 	presets []PresetSpec
+
+	mu       sync.Mutex
+	resolved []resolvedPreset // what's installed, looked up at most every resolveTTL
+	at       time.Time
+}
+
+type resolvedPreset struct {
+	appPath, bundleID, cliPath string
+}
+
+// resolveTTL: looking for installed apps runs a process per app, so it isn't done on every snapshot.
+const resolveTTL = 30 * time.Second
+
+func (r *Registry) installed() []resolvedPreset {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.resolved != nil && time.Since(r.at) < resolveTTL {
+		return r.resolved
+	}
+	out := make([]resolvedPreset, len(r.presets))
+	for i, p := range r.presets {
+		appPath, bundleID := resolveGUIApp(p)
+		out[i] = resolvedPreset{appPath: appPath, bundleID: bundleID, cliPath: resolveCLI(p.CLICandidates)}
+	}
+	r.resolved, r.at = out, time.Now()
+	return out
 }
 
 func NewRegistry() *Registry {
@@ -115,12 +221,16 @@ func (r *Registry) Snapshot(windows []protocol.WindowInfo) []protocol.AppEntry {
 	bundleToIdx := map[string]int{}
 	nameToIdx := map[string]int{}
 
-	for _, p := range r.presets {
-		appPath, bundleID := resolveGUIApp(p)
-		cliPath := resolveCLI(p.CLICandidates)
+	inst := r.installed()
+	for i, p := range r.presets {
+		appPath, bundleID, cliPath := inst[i].appPath, inst[i].bundleID, inst[i].cliPath
+		name := p.Name
+		if appPath != "" && p.ID == "windsurf" {
+			name = strings.TrimSuffix(filepath.Base(appPath), ".app") // Windsurf is Devin now on some Macs
+		}
 		e := protocol.AppEntry{
 			ID:           p.ID,
-			Name:         p.Name,
+			Name:         name,
 			Subtitle:     p.Subtitle,
 			Category:     p.Category,
 			BundleID:     bundleID,
@@ -131,10 +241,14 @@ func (r *Registry) Snapshot(windows []protocol.WindowInfo) []protocol.AppEntry {
 		}
 		idx := len(entries)
 		entries = append(entries, e)
-		for _, bid := range p.BundleIDs {
-			bundleToIdx[strings.ToLower(bid)] = idx
+		for _, bid := range append(p.BundleIDs, bundleID) {
+			if bid != "" {
+				bundleToIdx[strings.ToLower(bid)] = idx
+			}
 		}
-		nameToIdx[strings.ToLower(p.Name)] = idx
+		for _, n := range append(p.AltNames, p.Name, name) {
+			nameToIdx[strings.ToLower(n)] = idx
+		}
 	}
 
 	otherByKey := map[string]int{}

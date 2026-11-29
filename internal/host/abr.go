@@ -36,6 +36,21 @@ type adaptiveController struct {
 	smoothedRTTMs  float64
 	lastTierChange time.Time
 	goodStreak     int
+	maxWidthCap    int // the phone shows the picture this many pixels wide at most: no point sending more
+}
+
+// SetMaxWidthCap limits every tier's width to what the phone can show (0: no limit).
+func (a *adaptiveController) SetMaxWidthCap(w int) {
+	a.mu.Lock()
+	a.maxWidthCap = w
+	a.mu.Unlock()
+}
+
+func (a *adaptiveController) width(t abrTier) int {
+	if a.maxWidthCap > 0 && a.maxWidthCap < t.MaxWidth {
+		return a.maxWidthCap
+	}
+	return t.MaxWidth
 }
 
 func newAdaptiveController(enabled bool) *adaptiveController {
@@ -65,7 +80,7 @@ func (a *adaptiveController) CurrentOptions(windowID uint32, showCursor bool) pl
 	return platform.StreamOptions{
 		WindowID:   windowID,
 		MaxFPS:     t.MaxFPS,
-		MaxWidth:   t.MaxWidth,
+		MaxWidth:   a.width(t),
 		Quality:    t.Quality,
 		ShowCursor: showCursor,
 	}
@@ -111,7 +126,7 @@ func (a *adaptiveController) ObserveAck(deliveryMs float64, sctpBufferedBytes ui
 			return platform.StreamOptions{
 				WindowID:   windowID,
 				MaxFPS:     t.MaxFPS,
-				MaxWidth:   t.MaxWidth,
+				MaxWidth:   a.width(t),
 				Quality:    t.Quality,
 				ShowCursor: showCursor,
 			}, true
@@ -130,7 +145,7 @@ func (a *adaptiveController) ObserveAck(deliveryMs float64, sctpBufferedBytes ui
 			return platform.StreamOptions{
 				WindowID:   windowID,
 				MaxFPS:     t.MaxFPS,
-				MaxWidth:   t.MaxWidth,
+				MaxWidth:   a.width(t),
 				Quality:    t.Quality,
 				ShowCursor: showCursor,
 			}, true

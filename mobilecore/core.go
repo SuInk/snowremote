@@ -30,13 +30,15 @@ import (
 
 // Event kinds, the first argument of Listener.OnEvent; the second is JSON.
 const (
-	EventState    = "state"     // StateEvent
-	EventSnapshot = "snapshot"  // protocol.StateSnapshot
-	EventRTT      = "rtt"       // {"ms": n}
-	EventNearby   = "nearby"    // []NearbyHost, when the list changes
-	EventAppIcon  = "app_icon"  // {"app_id", "path"}: an app's icon, saved as PNG at path
-	EventTermExit = "term_exit" // protocol.TermExitNotice: a terminal's program ended
-	EventUnlock   = "unlock"    // UnlockEvent: unlocking the computer's screen started, worked or failed
+	EventState       = "state"        // StateEvent
+	EventSnapshot    = "snapshot"     // protocol.StateSnapshot
+	EventRTT         = "rtt"          // {"ms": n}
+	EventNearby      = "nearby"       // []NearbyHost, when the list changes
+	EventAppIcon     = "app_icon"     // {"app_id", "path"}: an app's icon, saved as PNG at path
+	EventTermExit    = "term_exit"    // protocol.TermExitNotice: a terminal's program ended
+	EventUnlock      = "unlock"       // UnlockEvent: unlocking the computer's screen started, worked or failed
+	EventTextFocus   = "text_focus"   // protocol.TextFocus: a click landed in a text box, or didn't
+	EventStreamStats = "stream_stats" // protocol.StreamStats: how the picture is doing, once a second
 )
 
 // Listener hears the core's events.
@@ -138,6 +140,13 @@ type Core struct {
 	sinkMu sync.Mutex
 	sink   FrameSink
 	frames chan protocol.VideoFrame // holds the newest picture for the sink
+	video  chan protocol.VideoFrame // H.264 pictures, every one in order
+
+	videoMu   sync.Mutex
+	videoSeq  uint32 // the last H.264 picture passed on
+	videoWait bool   // a picture was lost: pass nothing on until a keyframe
+	keyAsked  time.Time
+	codec     string // what window streams are asked for: "hevc444", "hevc" or "h264"
 }
 
 // NewCore opens (or makes) this device's identity in configDir. deviceName is how the device is
@@ -149,8 +158,9 @@ func NewCore(configDir, deviceName string, listener Listener) (*Core, error) {
 	}
 	store.SetDeviceName(deviceName)
 	c := &Core{store: store, iconDir: filepath.Join(configDir, "icons"), listener: listener, deviceName: deviceName,
-		state: StateEvent{Phase: PhaseIdle}, frames: make(chan protocol.VideoFrame, 1)}
-	go c.pumpFrames()
+		state: StateEvent{Phase: PhaseIdle}, frames: make(chan protocol.VideoFrame, 1), video: make(chan protocol.VideoFrame, 120)}
+	go c.pumpFrames(c.frames)
+	go c.pumpFrames(c.video)
 	return c, nil
 }
 
@@ -317,6 +327,16 @@ func (c *Core) dial(seq uint64, endpoint, pin string) {
 			OnTermExit: func(n protocol.TermExitNotice) {
 				if c.current(seq) {
 					c.emit(EventTermExit, n)
+				}
+			},
+			OnStreamStats: func(st protocol.StreamStats) {
+				if c.current(seq) {
+					c.emit(EventStreamStats, st)
+				}
+			},
+			OnTextFocus: func(t protocol.TextFocus) {
+				if c.current(seq) {
+					c.emit(EventTextFocus, t)
 				}
 			},
 			OnAppIcon: func(ic protocol.AppIcon) {
@@ -690,6 +710,10 @@ func (c *Core) SetFrameSink(s FrameSink) {
 func (c *Core) offerFrame(vf protocol.VideoFrame) {
 	data := append([]byte(nil), vf.Data...) // the connection reuses its buffers
 	vf.Data = data
+	if protocol.IsVideo(vf.Codec) {
+		c.offerVideo(vf)
+		return
+	}
 	select {
 	case c.frames <- vf:
 		return
@@ -705,8 +729,57 @@ func (c *Core) offerFrame(vf protocol.VideoFrame) {
 	}
 }
 
-func (c *Core) pumpFrames() {
-	for vf := range c.frames {
+// offerVideo passes H.264 pictures on in order. Each builds on the one before, so after a gap
+// (lost on the way, or the phone falling behind) nothing more can be decoded until a keyframe:
+// ask for one and wait for it.
+func (c *Core) offerVideo(vf protocol.VideoFrame) {
+	key := protocol.VideoIsKeyframe(vf.Codec, vf.Data)
+	c.videoMu.Lock()
+	gap := c.videoSeq != 0 && vf.FrameSeq != c.videoSeq+1
+	c.videoSeq = vf.FrameSeq
+	if gap && !key {
+		c.videoWait = true
+	}
+	if c.videoWait && !key {
+		c.videoMu.Unlock()
+		c.RequestKeyframe()
+		return
+	}
+	c.videoWait = false
+	select {
+	case c.video <- vf:
+		c.videoMu.Unlock()
+	default:
+		c.videoWait = true // the decoder is far behind: start again from a keyframe
+		c.videoMu.Unlock()
+		c.RequestKeyframe()
+	}
+}
+
+// SetStreamCodec picks the video for the next StartStream: "hevc444" (full colour detail, sharper
+// coloured text), "hevc" (the default) or "h264". Computers without it send what they have.
+func (c *Core) SetStreamCodec(codec string) {
+	c.videoMu.Lock()
+	c.codec = codec
+	c.videoMu.Unlock()
+}
+
+// RequestKeyframe asks the computer for an H.264 keyframe, after the phone failed to decode a picture.
+func (c *Core) RequestKeyframe() {
+	c.videoMu.Lock()
+	if time.Since(c.keyAsked) < 300*time.Millisecond {
+		c.videoMu.Unlock()
+		return // one is on its way
+	}
+	c.keyAsked = time.Now()
+	c.videoMu.Unlock()
+	if cli := c.client(); cli != nil {
+		_ = cli.RequestKeyframe(0)
+	}
+}
+
+func (c *Core) pumpFrames(frames chan protocol.VideoFrame) {
+	for vf := range frames {
 		c.sinkMu.Lock()
 		s := c.sink
 		c.sinkMu.Unlock()
@@ -716,10 +789,21 @@ func (c *Core) pumpFrames() {
 	}
 }
 
-// StartStream starts sending a window's pictures: at most fps a second and maxWidth pixels wide,
-// JPEG quality 1–100, adapting to the network when adaptive is set.
+// StartStream starts sending a window's pictures as H.264 video (JPEG from older computers): at
+// most fps a second and maxWidth pixels wide, quality 1–100, adapting to the network when
+// adaptive is set. FrameSink gets codec 4 (HEVC) or 2 (H.264), Annex-B, or 1 (JPEG).
 func (c *Core) StartStream(windowID int64, fps, maxWidth, quality int, adaptive bool) {
+	c.videoMu.Lock()
+	c.videoSeq, c.videoWait = 0, true // the new stream starts with a keyframe
+	c.videoMu.Unlock()
 	if cli := c.client(); cli != nil {
+		c.videoMu.Lock()
+		codec := c.codec
+		c.videoMu.Unlock()
+		if codec == "" {
+			codec = "hevc"
+		}
+		cli.SetStreamCodec(codec)
 		_ = cli.StartWindowStreamEx(uint32(windowID), fps, maxWidth, quality, false, adaptive)
 	}
 }

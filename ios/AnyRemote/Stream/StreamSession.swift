@@ -1,7 +1,11 @@
 import Foundation
 import ImageIO
+import VideoToolbox
+import CoreMedia
+import QuartzCore
 import Mobilecore
 import SwiftUI
+import UIKit
 
 /// How a landscape computer window fits a portrait phone.
 enum PortraitMode: String, CaseIterable, Identifiable {
@@ -71,15 +75,238 @@ struct StreamTarget: Identifiable, Equatable {
     var id: UInt32 { window.windowID }
 }
 
-/// Receives the Go core's pictures on its goroutine and decodes them off the main thread.
+/// Decodes the computer's H.264 or HEVC video (Annex-B, as the Go core passes it on) in hardware.
+final class H264Decoder {
+    private var session: VTDecompressionSession?
+    private var format: CMVideoFormatDescription?
+    private var vps = Data(), sps = Data(), pps = Data()
+    private var hevc = false
+
+    deinit { reset() }
+
+    func reset() {
+        if let s = session { VTDecompressionSessionInvalidate(s) }
+        session = nil
+        format = nil
+    }
+
+    /// The NAL units in data, without their start codes.
+    private static func nalUnits(_ data: Data) -> [Data] {
+        var units: [Data] = []
+        let b = [UInt8](data)
+        var i = 0, start = -1
+        while i + 2 < b.count {
+            if b[i] == 0, b[i + 1] == 0, b[i + 2] == 1 {
+                if start >= 0 {
+                    var end = i
+                    if end > start, b[end - 1] == 0 { end -= 1 } // a 4-byte start code's leading zero
+                    units.append(Data(b[start..<end]))
+                }
+                i += 3
+                start = i
+                continue
+            }
+            i += 1
+        }
+        if start >= 0, start < b.count { units.append(Data(b[start...])) }
+        return units
+    }
+
+    private func makeSession() -> Bool {
+        reset()
+        var fmt: CMVideoFormatDescription?
+        let sets = hevc ? [vps, sps, pps] : [sps, pps]
+        let ok: Bool = {
+            let datas = sets.map { [UInt8]($0) }
+            var ptrs: [UnsafePointer<UInt8>] = []
+            var keep: [UnsafeMutablePointer<UInt8>] = []
+            for d in datas {
+                let m = UnsafeMutablePointer<UInt8>.allocate(capacity: d.count)
+                m.initialize(from: d, count: d.count)
+                keep.append(m)
+                ptrs.append(UnsafePointer(m))
+            }
+            defer { keep.forEach { $0.deallocate() } }
+            let sizes = datas.map(\.count)
+            if hevc {
+                return CMVideoFormatDescriptionCreateFromHEVCParameterSets(
+                    allocator: nil, parameterSetCount: ptrs.count, parameterSetPointers: ptrs, parameterSetSizes: sizes,
+                    nalUnitHeaderLength: 4, extensions: nil, formatDescriptionOut: &fmt) == noErr
+            }
+            return CMVideoFormatDescriptionCreateFromH264ParameterSets(
+                allocator: nil, parameterSetCount: ptrs.count, parameterSetPointers: ptrs, parameterSetSizes: sizes,
+                nalUnitHeaderLength: 4, formatDescriptionOut: &fmt) == noErr
+        }()
+        guard ok, let fmt else { return false }
+        let attrs = [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+                     kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary
+        var s: VTDecompressionSession?
+        guard VTDecompressionSessionCreate(allocator: nil, formatDescription: fmt, decoderSpecification: nil,
+                                           imageBufferAttributes: attrs, outputCallback: nil,
+                                           decompressionSessionOut: &s) == noErr, let s else { return false }
+        VTSessionSetProperty(s, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
+        session = s
+        format = fmt
+        return true
+    }
+
+    enum Result { case picture(CVPixelBuffer), nothing, failed }
+
+    func decode(_ data: Data, hevc isHEVC: Bool) -> Result {
+        if isHEVC != hevc {
+            hevc = isHEVC
+            reset()
+            vps = Data(); sps = Data(); pps = Data()
+        }
+        var frame: [Data] = []
+        var newVPS: Data?, newSPS: Data?, newPPS: Data?
+        for n in Self.nalUnits(data) where !n.isEmpty {
+            let b = n[n.startIndex]
+            if hevc {
+                switch (b >> 1) & 0x3f {
+                case 32: newVPS = n
+                case 33: newSPS = n
+                case 34: newPPS = n
+                case 0...31: frame.append(n)
+                default: break
+                }
+            } else {
+                switch b & 0x1f {
+                case 7: newSPS = n
+                case 8: newPPS = n
+                case 1, 5: frame.append(n)
+                default: break
+                }
+            }
+        }
+        if let newSPS, let newPPS, (!hevc || newVPS != nil),
+           newSPS != sps || newPPS != pps || (newVPS ?? Data()) != vps || session == nil {
+            sps = newSPS
+            pps = newPPS
+            vps = newVPS ?? Data()
+            guard makeSession() else { return .failed }
+        }
+        guard let session, let format, !frame.isEmpty else { return session == nil ? .failed : .nothing }
+
+        var avcc = Data()
+        for n in frame {
+            var len = UInt32(n.count).bigEndian
+            avcc.append(Data(bytes: &len, count: 4))
+            avcc.append(n)
+        }
+        var block: CMBlockBuffer?
+        guard CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: avcc.count, blockAllocator: nil,
+                                                 customBlockSource: nil, offsetToData: 0, dataLength: avcc.count, flags: 0,
+                                                 blockBufferOut: &block) == noErr, let block else { return .failed }
+        let copied = avcc.withUnsafeBytes { CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: avcc.count) }
+        guard copied == noErr else { return .failed }
+        var sample: CMSampleBuffer?
+        var size = avcc.count
+        guard CMSampleBufferCreateReady(allocator: nil, dataBuffer: block, formatDescription: format, sampleCount: 1,
+                                        sampleTimingEntryCount: 0, sampleTimingArray: nil, sampleSizeEntryCount: 1,
+                                        sampleSizeArray: &size, sampleBufferOut: &sample) == noErr, let sample else { return .failed }
+        var image: CVPixelBuffer?
+        var failed = false
+        let st = VTDecompressionSessionDecodeFrame(session, sampleBuffer: sample, flags: [], infoFlagsOut: nil) { status, _, buffer, _, _ in
+            if status == noErr, let buffer {
+                image = buffer // shown as it is: no copy into an image
+            } else {
+                failed = true
+            }
+        }
+        if st != noErr || failed {
+            if st == kVTInvalidSessionErr { reset() } // the app was in the background
+            return .failed
+        }
+        return image.map { .picture($0) } ?? .nothing
+    }
+}
+
+/// A picture ready for the screen: a layer's contents (an image, or a decoded video frame's
+/// surface, shown without copying) and its size in pixels.
+struct Picture {
+    let contents: Any
+    let size: CGSize
+    private let keep: AnyObject? // the decoded frame, alive while its surface is on screen
+
+    init(_ image: CGImage) {
+        contents = image
+        size = CGSize(width: image.width, height: image.height)
+        keep = nil
+    }
+
+    init?(_ buffer: CVPixelBuffer) {
+        guard let surface = CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue() else { return nil }
+        contents = surface
+        size = CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
+        keep = buffer
+    }
+}
+
+/// Receives the Go core's pictures on its goroutine and decodes them off the main thread: JPEG
+/// (only the newest matters) or H.264 video (every picture, in order).
 private final class FrameReceiver: NSObject, MobilecoreFrameSinkProtocol {
     private let queue = DispatchQueue(label: "dev.suink.anyremote.decode", qos: .userInteractive)
     private var busy = false
     private let lock = NSLock()
-    var onImage: ((CGImage) -> Void)?
+    private let decoder = H264Decoder()
+    private var showing = false // a picture is on its way to the screen
+    private var pending: Picture?
+    var onImage: ((Picture) -> Void)?
+    /// A picture couldn't be decoded: the computer should send a keyframe.
+    var onNeedKeyframe: (() -> Void)?
+    /// Pictures keep failing to decode (this phone can't do what was asked): ask for plainer video.
+    var onCantDecode: (() -> Void)?
+    private var failures = 0
+    /// How long decoding a picture takes, smoothed, in milliseconds.
+    private(set) var decodeMs: Double = 0
+
+    private func noteDecode(_ t0: CFTimeInterval) {
+        let ms = (CACurrentMediaTime() - t0) * 1000
+        decodeMs = decodeMs == 0 ? ms : decodeMs * 0.8 + ms * 0.2
+    }
+
+    /// Shows img, skipping pictures the screen didn't get to.
+    private func show(_ img: Picture) {
+        lock.lock()
+        pending = img
+        let schedule = !showing
+        showing = true
+        lock.unlock()
+        guard schedule else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let img = self.pending
+            self.pending = nil
+            self.showing = false
+            self.lock.unlock()
+            if let img { self.onImage?(img) }
+        }
+    }
 
     func onFrame(_ codec: Int, width: Int, height: Int, seq: Int64, data: Data?) {
-        guard codec == 1, let data else { return }
+        guard let data else { return }
+        if codec == 2 || codec == 4 {
+            queue.async { [weak self] in
+                guard let self else { return }
+                let t0 = CACurrentMediaTime()
+                switch self.decoder.decode(data, hevc: codec == 4) {
+                case .picture(let buffer):
+                    self.failures = 0
+                    self.noteDecode(t0)
+                    if let pic = Picture(buffer) { self.show(pic) }
+                case .failed:
+                    self.failures += 1
+                    if self.failures == 4 { self.onCantDecode?() }
+                    self.onNeedKeyframe?()
+                case .nothing:
+                    break
+                }
+            }
+            return
+        }
+        guard codec == 1 else { return }
         lock.lock()
         if busy { lock.unlock(); return } // still decoding the last one: skip, a newer one follows
         busy = true
@@ -90,10 +317,12 @@ private final class FrameReceiver: NSObject, MobilecoreFrameSinkProtocol {
                 self?.busy = false
                 self?.lock.unlock()
             }
+            let t0 = CACurrentMediaTime()
             let opts = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
             guard let src = CGImageSourceCreateWithData(data as CFData, nil),
                   let img = CGImageSourceCreateImageAtIndex(src, 0, opts) else { return }
-            DispatchQueue.main.async { self?.onImage?(img) }
+            self?.noteDecode(t0)
+            self?.show(Picture(img))
         }
     }
 }
@@ -133,18 +362,27 @@ final class StreamSession: ObservableObject {
 
     private weak var model: AppModel?
     private let receiver = FrameReceiver()
+    var decodeMs: Double { receiver.decodeMs }
     private var resized = false // this session resized the window (reflow): restore it on the way out
     private(set) var running = false
-    var onImage: ((CGImage) -> Void)?
+    var onImage: ((Picture) -> Void)?
 
     init(target: StreamTarget, model: AppModel) {
         self.target = target
         self.model = model
         mode = PortraitMode(rawValue: UserDefaults.standard.string(forKey: "portraitMode") ?? "") ?? .columns
         quality = StreamQuality(rawValue: UserDefaults.standard.string(forKey: "streamQuality") ?? "") ?? .auto
+        receiver.onNeedKeyframe = { [weak model] in model?.core?.requestKeyframe() }
+        receiver.onCantDecode = { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, self.codec == "hevc444" else { return }
+                self.codec = "hevc" // this phone can't decode full colour: plain HEVC instead
+                if self.running { self.pushSettings(restart: true) }
+            }
+        }
         receiver.onImage = { [weak self] img in
             guard let self else { return }
-            let size = CGSize(width: img.width, height: img.height)
+            let size = img.size
             if size != self.frameSize { self.frameSize = size }
             if !self.hasPicture { self.hasPicture = true }
             self.onImage?(img)
@@ -169,8 +407,13 @@ final class StreamSession: ObservableObject {
 
     func stop() {
         running = false
-        core?.stopStream()
-        core?.setFrameSink(nil)
+        // Switching to another window: its session has (or will have) the stream and the frames, so
+        // leave those alone and only give this window back its size.
+        if model?.streaming.map({ $0.id == target.id }) ?? true {
+            core?.stopStream()
+            core?.setFrameSink(nil)
+            model?.streamStats = nil
+        }
         if resized { model?.restore(target.window) }
         resized = false
     }
@@ -181,8 +424,36 @@ final class StreamSession: ObservableObject {
         start()
     }
 
+    /// How wide the picture shows on the phone, in points. The computer sends no more pixels than
+    /// that needs (a little over the screen's own, at most 2.5 a point), so a window shown small
+    /// costs less to encode, send and decode; zooming in asks for more again.
+    var shownWidth: CGFloat = 0 {
+        didSet {
+            guard running, shownWidth > 0 else { return }
+            let want = widthCap(for: shownWidth)
+            guard abs(Double(want - sentWidthCap)) / Double(max(1, sentWidthCap)) > 0.15 else { return }
+            widthWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in self?.pushSettings(restart: false) }
+            widthWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work) // a pinch settles first
+        }
+    }
+    private var sentWidthCap = 0
+    private var widthWork: DispatchWorkItem?
+
+    private func widthCap(for points: CGFloat) -> Int {
+        let px = points * min(UIScreen.main.scale, 2.5)
+        return max(640, Int((px / 64).rounded(.up)) * 64)
+    }
+
+    /// The video asked for: full colour detail (sharper coloured text) when set in 我的.
+    private var codec = UserDefaults.standard.bool(forKey: "fullChroma") ? "hevc444" : "hevc"
+
     private func pushSettings(restart: Bool) {
-        let (fps, w, q, adaptive) = quality.params
+        var (fps, w, q, adaptive) = quality.params
+        core?.setStreamCodec(codec)
+        if shownWidth > 0 { w = min(w, widthCap(for: shownWidth)) }
+        sentWidthCap = w
         if restart {
             core?.startStream(windowID, fps: fps, maxWidth: w, quality: q, adaptive: adaptive)
         } else {
@@ -214,6 +485,28 @@ final class StreamSession: ObservableObject {
         model?.resize(target.window, width: w, height: h)
         resized = true
         followResize()
+        reflowGeneration += 1
+        let gen = reflowGeneration
+        // Once the computer reports the window's new size, see whether the app agreed to it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            guard let self, gen == self.reflowGeneration else { return }
+            self.fitNarrowestWidth()
+        }
+    }
+
+    private var reflowGeneration = 0
+
+    /// Some apps won't go as narrow as reflow asks (Claude, for one, stops several hundred points
+    /// wider). Then keep the width they allow and make the window taller in proportion, so it still
+    /// has the phone's shape instead of being cut off at the sides.
+    private func fitNarrowestWidth() {
+        guard mode == .reflow, running, resized, viewport.width > 0, viewport.height > 0 else { return }
+        let b = liveWindow.bounds
+        guard b.width > 0, b.height > 0 else { return }
+        let want = viewport.width / viewport.height
+        guard b.width / b.height > want * 1.04 else { return }
+        model?.resize(target.window, width: b.width.rounded(), height: (b.width / want).rounded())
+        followResize()
     }
 
     /// The computer captures a window at the size it had when the stream began: once it has the new
@@ -240,6 +533,7 @@ final class StreamSession: ObservableObject {
 
     /// A click at p (relative to the window), counting quick repeats as double and triple clicks.
     func click(at p: CGPoint, button: Int = 0) {
+        flushPending()
         var count = 1
         if button == 0, let last = lastClick, Date().timeIntervalSince(last.at) < 0.35,
            hypot(last.point.x - p.x, last.point.y - p.y) < 0.03 {
@@ -257,15 +551,51 @@ final class StreamSession: ObservableObject {
         }
     }
 
-    func mouseDown(at p: CGPoint) { send(["kind": "mouse_down", "rx": p.x, "ry": p.y, "button": 0, "click_count": 1]) }
-    func mouseDrag(to p: CGPoint) { send(["kind": "mouse_drag", "rx": p.x, "ry": p.y, "button": 0]) }
-    func mouseUp(at p: CGPoint) { send(["kind": "mouse_up", "rx": p.x, "ry": p.y, "button": 0, "click_count": 1]) }
-    func mouseMove(to p: CGPoint) { send(["kind": "mouse_move", "rx": p.x, "ry": p.y]) }
+    func mouseDown(at p: CGPoint) { flushPending(); send(["kind": "mouse_down", "rx": p.x, "ry": p.y, "button": 0, "click_count": 1]) }
+    // Moves and scrolls come faster than the computer's picture changes: send at most one of each
+    // per screen refresh (the latest position; scroll amounts added up), so a quick swipe never
+    // leaves a queue of stale steps for the computer to work through.
+    private var pendingMove: [String: Any]?
+    private var pendingScroll: (p: CGPoint, dx: Double, dy: Double)?
+    private var flushScheduled = false
+
+    private func scheduleFlush() {
+        guard !flushScheduled else { return }
+        flushScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in self?.flushPending() }
+    }
+
+    private func flushPending() {
+        flushScheduled = false
+        if let m = pendingMove { send(m) }
+        pendingMove = nil
+        if let sc = pendingScroll, sc.dx.rounded() != 0 || sc.dy.rounded() != 0 {
+            send(["kind": "mouse_scroll", "rx": sc.p.x, "ry": sc.p.y, "delta_x": sc.dx.rounded(), "delta_y": sc.dy.rounded()])
+        }
+        pendingScroll = nil
+    }
+
+    func mouseDrag(to p: CGPoint) {
+        pendingMove = ["kind": "mouse_drag", "rx": p.x, "ry": p.y, "button": 0]
+        scheduleFlush()
+    }
+
+    func mouseUp(at p: CGPoint) {
+        flushPending() // the last move lands before the button goes up
+        send(["kind": "mouse_up", "rx": p.x, "ry": p.y, "button": 0, "click_count": 1])
+    }
+
+    func mouseMove(to p: CGPoint) {
+        pendingMove = ["kind": "mouse_move", "rx": p.x, "ry": p.y]
+        scheduleFlush()
+    }
 
     /// Scrolls at p by (dx, dy) points of the computer's window; positive dy shows what's above.
     func scroll(at p: CGPoint, dx: Double, dy: Double) {
         guard dx != 0 || dy != 0 else { return }
-        send(["kind": "mouse_scroll", "rx": p.x, "ry": p.y, "delta_x": dx.rounded(), "delta_y": dy.rounded()])
+        let prev = pendingScroll
+        pendingScroll = (p, (prev?.dx ?? 0) + dx, (prev?.dy ?? 0) + dy)
+        scheduleFlush()
     }
 
     func key(_ name: String, modifiers: [String] = []) {

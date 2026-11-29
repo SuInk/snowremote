@@ -193,16 +193,34 @@ func (p *Peer) BufferedFramesBytes() uint64 {
 	return dc.BufferedAmount()
 }
 
+// ErrFrameSkipped: the channel is still busy with earlier frames, so this one wasn't sent.
+var ErrFrameSkipped = errors.New("frame skipped: channel busy")
+
 func (p *Peer) SendVideoFrame(vf protocol.VideoFrame) error {
+	err := p.TrySendVideoFrame(vf)
+	if err == ErrFrameSkipped {
+		return nil
+	}
+	return err
+}
+
+// TrySendVideoFrame sends a frame, or returns ErrFrameSkipped when the channel is still busy.
+func (p *Peer) TrySendVideoFrame(vf protocol.VideoFrame) error {
 	p.mu.RLock()
 	dc := p.framesDC
 	p.mu.RUnlock()
 	if dc == nil || dc.ReadyState() != webrtc.DataChannelStateOpen {
 		return errors.New("webrtc frames channel not open")
 	}
-	// Tight backpressure cap (640 KiB) so weak cellular links never accumulate multi-second latency!
-	if dc.BufferedAmount() > 640*1024 {
-		return nil
+	// Skip a frame while the last one is still mostly queued: a newer one follows, and a queue of
+	// old frames is what makes the picture lag behind. H.264 pictures are small except keyframes,
+	// so they may queue more before one is skipped (which costs a keyframe).
+	limit := uint64(160 * 1024)
+	if protocol.IsVideo(vf.Codec) {
+		limit = 1536 * 1024
+	}
+	if dc.BufferedAmount() > limit {
+		return ErrFrameSkipped
 	}
 
 	raw := protocol.EncodeVideoFrame(vf)

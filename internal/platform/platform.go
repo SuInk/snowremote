@@ -27,6 +27,7 @@ type StreamOptions struct {
 	MaxWidth   int
 	Quality    int // 1..100
 	ShowCursor bool
+	Codec      uint8 // protocol.CodecHEVC or CodecH264 for video; anything else is JPEG pictures
 }
 
 // CapturedFrame holds an encoded window frame captured from an individual app window.
@@ -37,12 +38,26 @@ type CapturedFrame struct {
 	Height      uint32
 	TimestampUs uint64
 	Codec       uint8 // protocol.CodecJPEG or protocol.CodecH264
+	Keyframe    bool  // H.264: decodable on its own
 	Data        []byte
 }
 
 // StreamController allows live dynamic FPS/quality/cursor adjustments without restarting capture.
 type StreamController interface {
 	Update(opts StreamOptions)
+}
+
+// KeyframeRequester is a StreamController of an H.264 stream that can send a keyframe on demand,
+// after a picture was lost.
+type KeyframeRequester interface {
+	RequestKeyframe()
+}
+
+// H264Encoder turns BGRA pictures into H.264 or HEVC (Annex-B; codec asks, the result says which),
+// for pictures that don't come from a window.
+type H264Encoder interface {
+	Encode(bgra []byte, width, height, stride, quality, fps int, forceKey bool, codec uint8) (data []byte, key bool, outCodec uint8, err error)
+	Close()
 }
 
 // ServiceAdvertiser is a Provider that can register a Bonjour service, which iPhones find without
@@ -54,6 +69,16 @@ type ServiceAdvertiser interface {
 // AppIconProvider is a Provider that can draw an app's icon, as PNG about size pixels square.
 type AppIconProvider interface {
 	AppIcon(appPath string, size int) ([]byte, error)
+}
+
+// FocusInspector is a Provider that can tell whether a point of a window (rx, ry: 0–1) is a text box.
+type FocusInspector interface {
+	TextInputAt(windowID uint32, rx, ry float64) (editable, known bool)
+}
+
+// AIStatusInspector is a Provider that can tell what an AI app's window is doing.
+type AIStatusInspector interface {
+	AIStatus(windowID uint32) protocol.AIStatus
 }
 
 // Provider abstracts OS-specific window enumeration, per-window capture, clipboard, and input injection.

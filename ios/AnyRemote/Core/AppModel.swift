@@ -61,6 +61,11 @@ final class AppModel: ObservableObject {
 
     /// The window shown full screen, if any.
     @Published var streaming: StreamTarget?
+    /// The last click on the computer landed in a text box of this window (counted, so a second
+    /// click in one brings the keyboard back too).
+    @Published var textBoxClicked: (window: UInt32, count: Int) = (0, 0)
+    /// How the picture is doing, from the computer, once a second while streaming.
+    @Published var streamStats: StreamStats?
     /// The terminals tab's navigation: the open terminal, if any.
     @Published var terminalPath: [TermSession] = []
     /// A terminal asked for, to open as soon as the computer lists it.
@@ -194,6 +199,14 @@ final class AppModel: ObservableObject {
             if let r = try? dec.decode([String: String].self, from: data), let id = r["app_id"], let path = r["path"],
                let img = UIImage(contentsOfFile: path) {
                 icons[id] = img
+            }
+        case MobilecoreEventStreamStats:
+            // A still picture sends nothing: keep showing the last second that had frames.
+            if let st = try? dec.decode(StreamStats.self, from: data), st.fps > 0 { streamStats = st }
+        case MobilecoreEventTextFocus:
+            if let t = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               t["editable"] as? Bool == true, let id = (t["window_id"] as? NSNumber)?.uint32Value {
+                textBoxClicked = (id, textBoxClicked.count + 1)
             }
         case MobilecoreEventRTT:
             if let r = try? dec.decode([String: Int].self, from: data) { rttMs = r["ms"] }

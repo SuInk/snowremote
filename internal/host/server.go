@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log"
+	"maps"
 	"math"
 	"net"
 	"net/http"
@@ -35,6 +36,7 @@ const (
 	wsReadTimeout      = 28 * time.Second
 	wsWriteTimeout     = 20 * time.Second
 	maxWSInFlightFrame = 2
+	maxWSInFlightH264  = 30 // H.264 pictures are small; more may be on their way at once
 )
 
 type Config struct {
@@ -78,7 +80,10 @@ type Server struct {
 
 	clientsMu sync.Mutex
 	clients   map[*clientConn]struct{}
-	unlockMu  sync.Mutex
+
+	aiMu     sync.Mutex
+	aiStatus map[uint32]protocol.AIStatus // what each AI app window is doing, by window ID
+	unlockMu sync.Mutex
 
 	winRestoreMu sync.Mutex
 	origWindows  map[uint32]savedWindowBounds
@@ -200,6 +205,11 @@ func (s *Server) Snapshot() protocol.StateSnapshot {
 		}
 	}
 	s.winRestoreMu.Unlock()
+	s.aiMu.Lock()
+	for i := range wins {
+		wins[i].AIStatus = s.aiStatus[wins[i].WindowID]
+	}
+	s.aiMu.Unlock()
 	return protocol.StateSnapshot{
 		Host:     s.HostInfo(),
 		Apps:     s.catalog.Snapshot(wins),
@@ -372,6 +382,7 @@ func (s *Server) Start(ctx context.Context) error {
 	if s.plat.LockStatus().CanUnlock {
 		go s.watchLockStateLoop(ctx)
 	}
+	go s.watchAIStatusLoop(ctx)
 	if s.plat.Permissions().HasGUI && s.plat.Permissions().Accessibility {
 		go s.RestoreWindows(0)
 	}
@@ -567,6 +578,86 @@ func (s *Server) watchLockStateLoop(ctx context.Context) {
 	}
 }
 
+func (s *Server) hasAuthedClient() bool {
+	s.clientsMu.Lock()
+	defer s.clientsMu.Unlock()
+	for c := range s.clients {
+		if c.authed {
+			return true
+		}
+	}
+	return false
+}
+
+// watchAIStatusLoop reads, every couple of seconds while a phone is connected, whether each AI
+// coding app's window and each agent in a terminal is working, waiting for an approval or idle,
+// and tells the phones when that changes. A desktop app reads "working" only while its stop
+// button shows, which can blink off between steps, so going back to idle needs two quiet
+// readings in a row; working and approval show at once.
+func (s *Server) watchAIStatusLoop(ctx context.Context) {
+	ai, _ := s.plat.(platform.AIStatusInspector)
+	quiet := map[uint32]int{} // readings in a row a working window has looked idle
+	var lastTerms map[string]protocol.AIStatus
+	tk := time.NewTicker(2 * time.Second)
+	defer tk.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tk.C:
+		}
+		if !s.hasAuthedClient() {
+			continue
+		}
+		changed := false
+		if ai != nil && !s.plat.LockStatus().ScreenLocked {
+			wins, _ := s.plat.ListWindows()
+			s.aiMu.Lock()
+			prev := s.aiStatus
+			s.aiMu.Unlock()
+			next := map[uint32]protocol.AIStatus{}
+			for _, app := range s.catalog.Snapshot(wins) {
+				if app.Category != protocol.CategoryAICoding {
+					continue
+				}
+				for _, w := range app.Windows {
+					if w.Minimized {
+						continue
+					}
+					st := ai.AIStatus(w.WindowID)
+					if st == "" {
+						continue
+					}
+					if prev[w.WindowID] == protocol.AIWorking && st == protocol.AIIdle {
+						quiet[w.WindowID]++
+						if quiet[w.WindowID] < 2 {
+							st = protocol.AIWorking
+						}
+					} else {
+						delete(quiet, w.WindowID)
+					}
+					next[w.WindowID] = st
+				}
+			}
+			s.aiMu.Lock()
+			changed = !maps.Equal(next, s.aiStatus)
+			s.aiStatus = next
+			s.aiMu.Unlock()
+		}
+		terms := map[string]protocol.AIStatus{}
+		for _, t := range s.pty.List() {
+			terms[t.SessionID] = t.AIStatus
+		}
+		if !maps.Equal(terms, lastTerms) {
+			changed = true
+			lastTerms = terms
+		}
+		if changed {
+			s.broadcastEnvelope(protocol.MsgStateSnapshot, s.Snapshot())
+		}
+	}
+}
+
 func (s *Server) syncSleepAssertion() {
 	s.clientsMu.Lock()
 	activeStream := false
@@ -642,11 +733,18 @@ type clientConn struct {
 	// Priority async writer: ctrlOut (JSON/PTY) always preempts frameOut (1-slot overwrite video)
 	ctrlOut       chan []byte
 	frameOut      chan protocol.VideoFrame
+	h264Out       chan protocol.VideoFrame // H.264 pictures, every one in order
+	needKey       atomic.Bool              // an H.264 picture was lost: send nothing until a keyframe
+	lastKeyReq    atomic.Int64             // when a keyframe was last asked for (unix ms)
 	frameSeq      atomic.Uint32
 	inFlightWS    atomic.Int32
 	lastWSFrameAt atomic.Int64 // UnixMilli of last WS binary frame write
 	lastFrameHash atomic.Uint64
 	lastAckedSeq  atomic.Uint32
+	// What the picture did since the last StreamStats: frames and bytes sent, and how long frames
+	// took to arrive (sum and count, in microseconds).
+	statFrames, statBytes, statDeliveryUs, statAcks, statDirect atomic.Int64
+	statW, statH                                                atomic.Uint32
 
 	streamMu     sync.Mutex
 	streamCancel context.CancelFunc
@@ -678,6 +776,7 @@ func (s *Server) serveWSConn(ws *websocket.Conn) {
 		closed:    make(chan struct{}),
 		ctrlOut:   make(chan []byte, 256),
 		frameOut:  make(chan protocol.VideoFrame, 1),
+		h264Out:   make(chan protocol.VideoFrame, 64),
 		abr:       newAdaptiveController(true),
 		termUnsub: make(map[string]func()),
 	}
@@ -878,6 +977,24 @@ func (c *clientConn) asyncWriterLoop() {
 				c.close()
 				return
 			}
+		case vf := <-c.h264Out:
+			if c.needKey.Load() && !protocol.VideoIsKeyframe(vf.Codec, vf.Data) {
+				continue
+			}
+			if c.inFlightWS.Load() >= maxWSInFlightH264 && !c.canSendWSFrame() {
+				c.loseH264()
+				continue
+			}
+			c.needKey.Store(false)
+			c.inFlightWS.Add(1)
+			c.lastWSFrameAt.Store(time.Now().UnixMilli())
+			c.statFrames.Add(1)
+			c.statBytes.Add(int64(len(vf.Data)))
+			c.statDirect.Store(0)
+			if c.writeRawSync(websocket.BinaryMessage, protocol.EncodeVideoFrame(vf)) != nil {
+				c.close()
+				return
+			}
 		case vf := <-c.frameOut:
 			if !c.canSendWSFrame() {
 				// Re-park latest frame if slot is still empty so retryTick sends it once ACK arrives
@@ -889,6 +1006,9 @@ func (c *clientConn) asyncWriterLoop() {
 			}
 			c.inFlightWS.Add(1)
 			c.lastWSFrameAt.Store(time.Now().UnixMilli())
+			c.statFrames.Add(1)
+			c.statBytes.Add(int64(len(vf.Data)))
+			c.statDirect.Store(0)
 			if c.writeRawSync(websocket.BinaryMessage, protocol.EncodeVideoFrame(vf)) != nil {
 				c.close()
 				return
@@ -922,6 +1042,10 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 		pong, _ := protocol.NewEnvelope(protocol.MsgPong, env.RequestID, env.Payload)
 		_ = c.sendEnvelope(pong)
 
+	case protocol.MsgKeyframeRequest:
+		c.lastKeyReq.Store(0) // the phone asked: answer now
+		c.requestKeyframe()
+
 	case protocol.MsgFrameAck:
 		var ack protocol.FrameAckPayload
 		if json.Unmarshal(env.Payload, &ack) == nil {
@@ -936,6 +1060,8 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 				var deliveryMs float64
 				if nowUs > ack.SentTsUs {
 					deliveryMs = float64(nowUs-ack.SentTsUs) / 1000.0
+					c.statDeliveryUs.Add(int64(nowUs - ack.SentTsUs))
+					c.statAcks.Add(1)
 				}
 				var rtcBuf uint64
 				c.rtcMu.Lock()
@@ -1029,6 +1155,7 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 		}
 		c.preferRTC.Store(req.PreferRTC)
 		c.abr.SetEnabled(req.AdaptiveABR)
+		c.abr.SetMaxWidthCap(req.MaxWidth)
 		c.streamMu.Lock()
 		ctrl := c.streamCtrl
 		c.showCursor = req.ShowCursor
@@ -1067,7 +1194,7 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 	case protocol.MsgInputEvent:
 		var ev protocol.InputEvent
 		if json.Unmarshal(env.Payload, &ev) == nil {
-			_ = c.srv.plat.InjectInput(ev)
+			c.injectInput(ev)
 		}
 
 	case protocol.MsgTermCreate:
@@ -1234,6 +1361,7 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 
 	c.preferRTC.Store(req.PreferRTC)
 	c.abr.SetEnabled(req.AdaptiveABR)
+	c.abr.SetMaxWidthCap(req.MaxWidth)
 	c.inFlightWS.Store(0)
 	c.lastFrameHash.Store(0)
 
@@ -1255,7 +1383,20 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	c.showCursor = req.ShowCursor
 	c.streamMu.Unlock()
 
+	switch req.Codec {
+	case "hevc444":
+		initOpts.Codec = protocol.CodecHEVC444
+	case "hevc":
+		initOpts.Codec = protocol.CodecHEVC
+	case "h264":
+		initOpts.Codec = protocol.CodecH264
+	}
+	c.needKey.Store(false)
 	ctrl, err := c.srv.plat.StartWindowStream(ctx, initOpts, func(cf platform.CapturedFrame) {
+		if protocol.IsVideo(cf.Codec) {
+			c.sendH264(cf)
+			return
+		}
 		// Skip byte-identical duplicate frames once the previous frame has been acknowledged
 		h := hashBytes64(cf.Data)
 		prevHash := c.lastFrameHash.Swap(h)
@@ -1277,8 +1418,13 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 		c.rtcMu.Lock()
 		peer := c.rtc
 		c.rtcMu.Unlock()
+		c.statW.Store(vf.Width)
+		c.statH.Store(vf.Height)
 		if c.preferRTC.Load() && peer != nil && peer.IsConnected() {
 			if peer.SendVideoFrame(vf) == nil {
+				c.statFrames.Add(1)
+				c.statBytes.Add(int64(len(vf.Data)))
+				c.statDirect.Store(1)
 				return
 			}
 		}
@@ -1309,6 +1455,99 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	c.srv.syncSleepAssertion()
 
 	go c.watchAppPopupsAndClipboard(ctx, req.WindowID)
+	go c.sendStreamStats(ctx)
+}
+
+// sendH264 sends one H.264 picture. None may be skipped quietly, since each builds on the last:
+// when one can't go, nothing goes until a keyframe, which is asked for at once.
+func (c *clientConn) sendH264(cf platform.CapturedFrame) {
+	if c.needKey.Load() {
+		if !cf.Keyframe {
+			c.requestKeyframe()
+			return
+		}
+	}
+	vf := protocol.VideoFrame{
+		Codec:       cf.Codec,
+		WindowID:    cf.WindowID,
+		Width:       cf.Width,
+		Height:      cf.Height,
+		TimestampUs: uint64(time.Now().UnixMicro()),
+		FrameSeq:    c.frameSeq.Add(1),
+		Data:        cf.Data,
+	}
+	c.statW.Store(vf.Width)
+	c.statH.Store(vf.Height)
+	c.rtcMu.Lock()
+	peer := c.rtc
+	c.rtcMu.Unlock()
+	if c.preferRTC.Load() && peer != nil && peer.IsConnected() {
+		switch err := peer.TrySendVideoFrame(vf); err {
+		case nil:
+			c.needKey.Store(false)
+			c.statFrames.Add(1)
+			c.statBytes.Add(int64(len(vf.Data)))
+			c.statDirect.Store(1)
+			return
+		case transport.ErrFrameSkipped:
+			c.loseH264()
+			return
+		}
+	}
+	select {
+	case c.h264Out <- vf:
+	default:
+		c.loseH264()
+	}
+}
+
+// loseH264 notes that an H.264 picture couldn't be sent: the next ones can't be decoded without it.
+func (c *clientConn) loseH264() {
+	c.needKey.Store(true)
+	c.requestKeyframe()
+}
+
+// requestKeyframe asks the encoder for a keyframe, at most a few times a second.
+func (c *clientConn) requestKeyframe() {
+	now := time.Now().UnixMilli()
+	if now-c.lastKeyReq.Load() < 250 {
+		return
+	}
+	c.lastKeyReq.Store(now)
+	c.streamMu.Lock()
+	ctrl := c.streamCtrl
+	c.streamMu.Unlock()
+	if kr, ok := ctrl.(platform.KeyframeRequester); ok {
+		kr.RequestKeyframe()
+	}
+}
+
+// sendStreamStats tells the phone once a second how the picture is doing, so slowness can be
+// placed: big frames, few frames, or a slow trip.
+func (c *clientConn) sendStreamStats(ctx context.Context) {
+	tk := time.NewTicker(time.Second)
+	defer tk.Stop()
+	last := time.Now()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-tk.C:
+			secs := now.Sub(last).Seconds()
+			last = now
+			frames, bytes := c.statFrames.Swap(0), c.statBytes.Swap(0)
+			dUs, acks := c.statDeliveryUs.Swap(0), c.statAcks.Swap(0)
+			st := protocol.StreamStats{FPS: float64(frames) / secs, Width: c.statW.Load(), Height: c.statH.Load(), Direct: c.statDirect.Load() == 1}
+			if frames > 0 {
+				st.KBPerFrame = float64(bytes) / float64(frames) / 1024
+			}
+			if acks > 0 {
+				st.DeliveryMs = float64(dUs) / float64(acks) / 1000
+			}
+			out, _ := protocol.NewEnvelope(protocol.MsgStreamStats, "", st)
+			_ = c.sendEnvelope(out)
+		}
+	}
 }
 
 func (c *clientConn) handleUnlockHost(req protocol.UnlockHostRequest, reqID string) {
@@ -1332,6 +1571,30 @@ func (c *clientConn) handleUnlockHost(req protocol.UnlockHostRequest, reqID stri
 		time.Sleep(180 * time.Millisecond)
 		c.srv.broadcastEnvelope(protocol.MsgStateSnapshot, c.srv.Snapshot())
 	}
+}
+
+// injectInput plays a click, key or text on the computer, from the control channel or the direct
+// (WebRTC) one, and after a click tells the phone whether it landed in a text box.
+func (c *clientConn) injectInput(ev protocol.InputEvent) {
+	_ = c.srv.plat.InjectInput(ev)
+	if ev.Kind == protocol.InputMouseUp && ev.Button == 0 && ev.WindowID != 0 {
+		go c.reportTextFocus(ev.WindowID, ev.RX, ev.RY)
+	}
+}
+
+// reportTextFocus tells the phone whether a click put the focus in a text box.
+func (c *clientConn) reportTextFocus(windowID uint32, rx, ry float64) {
+	fi, ok := c.srv.plat.(platform.FocusInspector)
+	if !ok {
+		return
+	}
+	time.Sleep(80 * time.Millisecond) // the window comes to the front with the click
+	editable, known := fi.TextInputAt(windowID, rx, ry)
+	if !known {
+		return
+	}
+	out, _ := protocol.NewEnvelope(protocol.MsgTextFocus, "", protocol.TextFocus{WindowID: windowID, Editable: editable})
+	_ = c.sendEnvelope(out)
 }
 
 func (c *clientConn) watchAppPopupsAndClipboard(ctx context.Context, targetWinID uint32) {
@@ -1404,6 +1667,15 @@ func (c *clientConn) stopStream() {
 		cancel()
 		c.srv.syncSleepAssertion()
 	}
+	// Pictures of the stream that ended must not reach the next one's decoder.
+	for {
+		select {
+		case <-c.h264Out:
+			continue
+		default:
+		}
+		break
+	}
 }
 
 func (c *clientConn) attachTerm(sessionID string, cols, rows uint16) {
@@ -1470,9 +1742,7 @@ func (c *clientConn) handleWebRTCOffer(offer protocol.WebRTCSDPPayload, reqID st
 	}
 
 	peer, ans, err := transport.NewAnswerPeer(offer, c.srv.cfg.ICEServers, transport.PeerCallbacks{
-		OnInput: func(ev protocol.InputEvent) {
-			_ = c.srv.plat.InjectInput(ev)
-		},
+		OnInput: c.injectInput,
 		OnCandidate: func(cand protocol.WebRTCCandidatePayload) {
 			env, _ := protocol.NewEnvelope(protocol.MsgWebRTCCandidate, "", cand)
 			_ = c.sendEnvelope(env)

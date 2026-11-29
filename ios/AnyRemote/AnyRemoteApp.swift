@@ -45,9 +45,14 @@ struct RootView: View {
                 .tabItem { Label("我的", systemImage: "person.crop.circle") }
                 .tag(AppModel.Tab.me)
         }
-        .fullScreenCover(item: $model.streaming) { target in
-            StreamView(target: target, model: model)
-                .environmentObject(model)
+        // Presented while any window is shown; switching windows swaps what's inside instead of
+        // closing and opening the cover again.
+        .fullScreenCover(isPresented: Binding(get: { model.streaming != nil }, set: { if !$0 { model.streaming = nil } })) {
+            if let target = model.streaming {
+                StreamView(target: target, model: model)
+                    .id(target.id)
+                    .environmentObject(model)
+            }
         }
         .sheet(isPresented: Binding(get: { model.unlockSheet && model.streaming == nil }, set: { model.unlockSheet = $0 })) {
             UnlockSheet()

@@ -39,6 +39,8 @@ type Callbacks struct {
 	OnPopup        func(protocol.WindowPopupNotice)
 	OnThumbnail    func(protocol.WindowThumbnail)
 	OnAppIcon      func(protocol.AppIcon)
+	OnTextFocus    func(protocol.TextFocus)
+	OnStreamStats  func(protocol.StreamStats)
 	OnClipboard    func(text string)
 	OnRTT          func(rttMs int64)
 	OnTermExit     func(protocol.TermExitNotice)
@@ -66,9 +68,10 @@ type Client struct {
 	unlockKeyMu      sync.RWMutex
 	hostUnlockKeyB64 string
 
-	rtcMu    sync.Mutex
-	rtc      *transport.Peer
-	forceTCP atomic.Bool
+	rtcMu       sync.Mutex
+	rtc         *transport.Peer
+	forceTCP    atomic.Bool
+	streamCodec atomic.Value // string: "h264" or ""
 
 	// Smart Input Coalescer State
 	inputMu       sync.Mutex
@@ -421,6 +424,7 @@ func (c *Client) StartWindowStreamEx(windowID uint32, maxFPS, maxWidth, quality 
 		ShowCursor:  showCursor,
 		AdaptiveABR: adaptiveABR,
 		PreferRTC:   !c.forceTCP.Load(),
+		Codec:       c.StreamCodec(),
 	})
 }
 
@@ -437,7 +441,22 @@ func (c *Client) UpdateWindowStreamEx(windowID uint32, maxFPS, maxWidth, quality
 		ShowCursor:  showCursor,
 		AdaptiveABR: adaptiveABR,
 		PreferRTC:   !c.forceTCP.Load(),
+		Codec:       c.StreamCodec(),
 	})
+}
+
+// SetStreamCodec picks how window streams come: "h264" for video, "" for JPEG pictures.
+func (c *Client) SetStreamCodec(codec string) { c.streamCodec.Store(codec) }
+
+// StreamCodec is the codec window streams are asked for.
+func (c *Client) StreamCodec() string {
+	s, _ := c.streamCodec.Load().(string)
+	return s
+}
+
+// RequestKeyframe asks for an H.264 keyframe after a picture was lost.
+func (c *Client) RequestKeyframe(windowID uint32) error {
+	return c.sendControl(protocol.MsgKeyframeRequest, protocol.KeyframeRequest{WindowID: windowID})
 }
 
 func (c *Client) SyncClipboard(text string) error {
@@ -771,6 +790,16 @@ func (c *Client) readLoop() {
 			var p protocol.WindowThumbnail
 			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnThumbnail != nil {
 				c.cb.OnThumbnail(p)
+			}
+		case protocol.MsgStreamStats:
+			var p protocol.StreamStats
+			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnStreamStats != nil {
+				c.cb.OnStreamStats(p)
+			}
+		case protocol.MsgTextFocus:
+			var p protocol.TextFocus
+			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnTextFocus != nil {
+				c.cb.OnTextFocus(p)
 			}
 		case protocol.MsgAppIcon:
 			var p protocol.AppIcon

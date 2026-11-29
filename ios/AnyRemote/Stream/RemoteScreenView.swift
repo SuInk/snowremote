@@ -20,6 +20,8 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     /// The space the picture has, while the keyboard is down: reflow shapes the window like it.
     var onViewport: ((CGSize) -> Void)?
     private var reportedViewport: CGSize = .zero
+    /// How wide the window's picture is on screen, in points (zoom included), as it changes.
+    var onShownWidth: ((CGFloat) -> Void)?
     /// The window's size in points on the computer, to turn finger movement into scroll distance.
     var windowPoints: CGSize = CGSize(width: 1440, height: 900)
     var cursor: CGPoint? { didSet { layoutCursor() } }
@@ -65,11 +67,14 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
 
     required init?(coder: NSCoder) { fatalError("unused") }
 
-    func show(_ image: CGImage) {
-        let size = CGSize(width: image.width, height: image.height)
+    private var shown: Picture? // keeps the decoded frame alive while it's on screen
+
+    func show(_ picture: Picture) {
+        let size = picture.size
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        imageLayer.contents = image
+        imageLayer.contents = picture.contents
+        shown = picture
         if size != frameSize {
             frameSize = size
             layoutImage()
@@ -108,9 +113,13 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         let h = rotated ? frameSize.width : frameSize.height
         var scale = min(bounds.width / w, bounds.height / h) // fit
         if mode == .columns { scale = max(scale, bounds.height / h) } // fill the height
-        // Reflow shaped the window like this screen; an app that can't go that narrow is a little
-        // wider, so fill the screen and let a sideways swipe show the rest, rather than leave bars.
-        if mode == .reflow { scale = max(bounds.width / w, bounds.height / h) }
+        // Reflow shaped the window like this screen, so fill it. If the window still came out a
+        // different shape (an app with a minimum width, a window taller than the computer's screen
+        // allows), show all of it rather than cut its sides off.
+        if mode == .reflow {
+            let fill = max(bounds.width / w, bounds.height / h)
+            if abs((w / h) / (bounds.width / bounds.height) - 1) < 0.06 { scale = fill }
+        }
         if keyboardUp { scale = max(scale, bounds.width / w) } // fill the width above the keyboard
         let size = CGSize(width: w * scale, height: h * scale)
         return CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
@@ -141,6 +150,7 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
 
     private func layoutImage() {
         let r = shownRect()
+        if frameSize.width > 0 { onShownWidth?(rotated ? r.height : r.width) }
         if rotated {
             imageLayer.setAffineTransform(.identity)
             imageLayer.bounds = CGRect(x: 0, y: 0, width: r.height, height: r.width)
@@ -367,6 +377,7 @@ struct RemoteScreen: UIViewRepresentable {
         v.onDragEnd = { s.mouseUp(at: $0) }
         v.onScroll = { s.scroll(at: $0, dx: $1, dy: $2) }
         v.onViewport = { size in DispatchQueue.main.async { s.viewport = size } }
+        v.onShownWidth = { w in s.shownWidth = w }
         return v
     }
 

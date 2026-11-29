@@ -11,6 +11,8 @@ import Metal
 import IOKit.pwr_mgt
 import OpenDirectory
 import dnssd
+import VideoToolbox
+import CoreVideo
 
 // MARK: - Data Models (Matches internal/protocol JSON layout)
 
@@ -78,6 +80,213 @@ private func isScreenCaptureVerified() -> Bool {
 
 // MARK: - High-FPS Low-Latency ScreenCaptureKit Per-Window Stream
 
+// MARK: - H.264
+
+/// One encoded picture: H.264 in Annex-B form (start codes, parameter sets ahead of keyframes).
+struct EncodedFrame {
+    var data: Data
+    var width: UInt32
+    var height: UInt32
+    var tsUs: UInt64
+    var keyframe: Bool
+    var hevc: Bool
+}
+
+/// Hardware H.264 for screen pictures: low-latency rate control, no frame reordering, so each
+/// picture comes out as soon as it goes in. Mostly-still windows cost only what changed.
+final class H264Encoder {
+    private var session: VTCompressionSession?
+    private var width = 0, height = 0
+    private var bitrate = 0, fps = 60
+    /// Use HEVC when the hardware has it: the same picture in about a third fewer bits.
+    var preferHEVC = false
+    /// Full colour detail (HEVC 4:4:4): coloured text stays sharp, at some more bits.
+    var fullChroma = false
+    private(set) var hevc = false
+    private var transfer: VTPixelTransferSession?
+    private var pool444: CVPixelBufferPool?
+    private var poolSize = (0, 0)
+
+    /// pb as 4:4:4 YUV (converted in hardware): given BGRA, the encoder would halve the colour detail.
+    private func fullChromaCopy(_ pb: CVPixelBuffer) -> CVPixelBuffer? {
+        let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
+        if transfer == nil { VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &transfer) }
+        if pool444 == nil || poolSize != (w, h) {
+            let attrs = [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_444YpCbCr8BiPlanarVideoRange,
+                         kCVPixelBufferWidthKey: w, kCVPixelBufferHeightKey: h,
+                         kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary
+            pool444 = nil
+            CVPixelBufferPoolCreate(nil, nil, attrs, &pool444)
+            poolSize = (w, h)
+        }
+        guard let transfer, let pool444 else { return nil }
+        var out: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool444, &out) == kCVReturnSuccess, let out,
+              VTPixelTransferSessionTransferImage(transfer, from: pb, to: out) == noErr else { return nil }
+        return out
+    }
+
+    deinit { invalidate() }
+
+    func invalidate() {
+        if let s = session {
+            VTCompressionSessionCompleteFrames(s, untilPresentationTimeStamp: .invalid)
+            VTCompressionSessionInvalidate(s)
+        }
+        session = nil
+    }
+
+    /// Bits per second for a picture of this size at this quality (1–100) and frame rate.
+    static func bitrate(width: Int, height: Int, quality: Int, fps: Int) -> Int {
+        let q = Double(min(100, max(20, quality)))
+        let bpp = 0.012 + (q - 20) / 80 * 0.06 // bits per pixel per frame
+        let bps = Double(width * height) * Double(min(60, max(10, fps))) * bpp
+        return Int(min(24_000_000, max(800_000, bps)))
+    }
+
+    private func makeSession(width: Int, height: Int) -> Bool {
+        invalidate()
+        // Try HEVC (with low-latency rate control, then without), then H.264 the same way.
+        var tries: [(CMVideoCodecType, Bool)] = []
+        if preferHEVC { tries += [(kCMVideoCodecType_HEVC, true), (kCMVideoCodecType_HEVC, false)] }
+        tries += [(kCMVideoCodecType_H264, true), (kCMVideoCodecType_H264, false)]
+        for (codec, lowLatency) in tries {
+            var spec: [CFString: Any] = [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true]
+            if lowLatency {
+                if #available(macOS 11.3, *) {
+                    spec[kVTVideoEncoderSpecification_EnableLowLatencyRateControl] = true
+                } else { continue }
+            }
+            var s: VTCompressionSession?
+            let st = VTCompressionSessionCreate(
+                allocator: nil, width: Int32(width), height: Int32(height), codecType: codec,
+                encoderSpecification: spec as CFDictionary, imageBufferAttributes: nil, compressedDataAllocator: nil,
+                outputCallback: nil, refcon: nil, compressionSessionOut: &s)
+            guard st == noErr, let s else { continue }
+            let isHEVC = codec == kCMVideoCodecType_HEVC
+            VTSessionSetProperty(s, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
+            var profile: CFString = isHEVC ? kVTProfileLevel_HEVC_Main_AutoLevel : kVTProfileLevel_H264_High_AutoLevel
+            if isHEVC, fullChroma { profile = "HEVC_Main444_AutoLevel" as CFString }
+            if VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ProfileLevel, value: profile) != noErr, isHEVC {
+                VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_HEVC_Main_AutoLevel)
+            }
+            VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
+            VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: 3600 as CFNumber)
+            VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: 60 as CFNumber)
+            VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: fps as CFNumber)
+            VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: rate(isHEVC) as CFNumber)
+            VTCompressionSessionPrepareToEncodeFrames(s)
+            session = s
+            hevc = isHEVC
+            self.width = width
+            self.height = height
+            return true
+        }
+        return false
+    }
+
+    /// HEVC needs about 70% of H.264's bits for the same picture; full colour about 30% more.
+    private func rate(_ isHEVC: Bool) -> Int {
+        guard isHEVC else { return bitrate }
+        return fullChroma ? bitrate * 9 / 10 : bitrate * 7 / 10
+    }
+
+    func configure(bitrate: Int, fps: Int) {
+        self.bitrate = bitrate
+        self.fps = fps
+        if let s = session {
+            VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: rate(hevc) as CFNumber)
+            VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: fps as CFNumber)
+        }
+    }
+
+    /// Encodes one picture and returns it, waiting for the encoder (a few milliseconds).
+    func encode(_ pb: CVPixelBuffer, forceKeyframe: Bool) -> EncodedFrame? {
+        let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
+        var force = forceKeyframe
+        if session == nil || w != width || h != height {
+            guard makeSession(width: w, height: h) else { return nil }
+            force = true
+        }
+        guard let s = session else { return nil }
+        var pb = pb
+        if hevc, fullChroma, let full = fullChromaCopy(pb) { pb = full }
+        let nowUs = UInt64(Date().timeIntervalSince1970 * 1_000_000.0)
+        let pts = CMTime(value: CMTimeValue(nowUs), timescale: 1_000_000)
+        var out: EncodedFrame?
+        let props: CFDictionary? = force ? [kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue] as CFDictionary : nil
+        let st = VTCompressionSessionEncodeFrame(s, imageBuffer: pb, presentationTimeStamp: pts, duration: .invalid,
+                                                 frameProperties: props, infoFlagsOut: nil) { status, _, sb in
+            guard status == noErr, let sb else { return }
+            var key = true
+            if let atts = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[CFString: Any]],
+               let first = atts.first, (first[kCMSampleAttachmentKey_NotSync] as? Bool) == true {
+                key = false
+            }
+            out = EncodedFrame(data: H264Encoder.annexB(sb, withParameterSets: key, hevc: self.hevc), width: UInt32(w), height: UInt32(h),
+                               tsUs: nowUs, keyframe: key, hevc: self.hevc)
+        }
+        guard st == noErr else { invalidate(); return nil }
+        VTCompressionSessionCompleteFrames(s, untilPresentationTimeStamp: pts)
+        return out
+    }
+
+    private static func annexB(_ sb: CMSampleBuffer, withParameterSets: Bool, hevc: Bool) -> Data {
+        let startCode: [UInt8] = [0, 0, 0, 1]
+        var out = Data()
+        if withParameterSets, let fmt = CMSampleBufferGetFormatDescription(sb) {
+            func get(_ i: Int, _ p: UnsafeMutablePointer<UnsafePointer<UInt8>?>?, _ size: UnsafeMutablePointer<Int>?,
+                     _ count: UnsafeMutablePointer<Int>?) -> OSStatus {
+                hevc
+                    ? CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(fmt, parameterSetIndex: i, parameterSetPointerOut: p,
+                                                                         parameterSetSizeOut: size, parameterSetCountOut: count, nalUnitHeaderLengthOut: nil)
+                    : CMVideoFormatDescriptionGetH264ParameterSetAtIndex(fmt, parameterSetIndex: i, parameterSetPointerOut: p,
+                                                                         parameterSetSizeOut: size, parameterSetCountOut: count, nalUnitHeaderLengthOut: nil)
+            }
+            var count = 0
+            _ = get(0, nil, nil, &count)
+            for i in 0..<count {
+                var p: UnsafePointer<UInt8>?
+                var size = 0
+                if get(i, &p, &size, nil) == noErr, let p {
+                    out.append(contentsOf: startCode)
+                    out.append(p, count: size)
+                }
+            }
+        }
+        guard let bb = CMSampleBufferGetDataBuffer(sb) else { return out }
+        let len = CMBlockBufferGetDataLength(bb)
+        var buf = [UInt8](repeating: 0, count: len)
+        guard CMBlockBufferCopyDataBytes(bb, atOffset: 0, dataLength: len, destination: &buf) == noErr else { return out }
+        var i = 0
+        while i + 4 <= len {
+            let n = Int(buf[i]) << 24 | Int(buf[i + 1]) << 16 | Int(buf[i + 2]) << 8 | Int(buf[i + 3])
+            i += 4
+            guard n > 0, i + n <= len else { break }
+            out.append(contentsOf: startCode)
+            out.append(contentsOf: buf[i..<(i + n)])
+            i += n
+        }
+        return out
+    }
+}
+
+/// A BGRA pixel buffer holding image, for encoding a still picture.
+func pixelBuffer(from image: CGImage) -> CVPixelBuffer? {
+    let w = image.width, h = image.height
+    var pb: CVPixelBuffer?
+    let attrs = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary
+    guard CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_32BGRA, attrs, &pb) == kCVReturnSuccess, let pb else { return nil }
+    CVPixelBufferLockBaseAddress(pb, [])
+    defer { CVPixelBufferUnlockBaseAddress(pb, []) }
+    guard let ctx = CGContext(data: CVPixelBufferGetBaseAddress(pb), width: w, height: h, bitsPerComponent: 8,
+                              bytesPerRow: CVPixelBufferGetBytesPerRow(pb), space: CGColorSpaceCreateDeviceRGB(),
+                              bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+    else { return nil }
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+    return pb
+}
+
 final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     let windowID: UInt32
     private let ciContext: CIContext
@@ -96,8 +305,22 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
     private var latestTimestampUs: UInt64 = 0
     private var stopped = false
 
-    init(windowID: UInt32, maxWidth: Int, quality: Int, showCursor: Bool) {
+    // H.264 mode: every picture is kept, in order, until the host takes it.
+    let h264: Bool
+    private let encoder = H264Encoder()
+    private let encodeQueue: DispatchQueue
+    private var encoded: [EncodedFrame] = []
+    private var encodedSeq: UInt64 = 0
+    private var lastPixelBuffer: CVPixelBuffer?
+    private var forceKeyframe = false
+    private var fps = 60
+
+    init(windowID: UInt32, maxWidth: Int, quality: Int, showCursor: Bool, h264: Bool = false, hevc: Bool = false, fullChroma: Bool = false) {
         self.windowID = windowID
+        self.h264 = h264 || hevc
+        encoder.preferHEVC = hevc
+        encoder.fullChroma = fullChroma
+        self.encodeQueue = DispatchQueue(label: "anyremote.sck.window.\(windowID)", qos: .userInteractive)
         self.maxWidth = max(480, maxWidth)
         self.quality = min(0.98, max(0.25, Double(quality) / 100.0))
         self.showCursor = showCursor
@@ -165,7 +388,49 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         lock.unlock()
     }
 
+    /// Encodes pb as the next H.264 picture (on encodeQueue).
+    private func encodeH264(_ pb: CVPixelBuffer) {
+        lock.lock()
+        let force = forceKeyframe
+        forceKeyframe = false
+        let q = Int(quality * 100), f = fps
+        lock.unlock()
+        encoder.configure(bitrate: H264Encoder.bitrate(width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb), quality: q, fps: f), fps: f)
+        lastPixelBuffer = pb
+        guard let frame = encoder.encode(pb, forceKeyframe: force) else { return }
+        lock.lock()
+        if encoded.count >= 90 {
+            // The host stopped taking pictures: start over from a keyframe once it does.
+            encoded.removeAll()
+            forceKeyframe = true
+        }
+        encoded.append(frame)
+        lock.unlock()
+    }
+
+    /// The next H.264 picture, oldest first.
+    func nextEncoded() -> (seq: UInt64, frame: EncodedFrame)? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !encoded.isEmpty else { return nil }
+        encodedSeq &+= 1
+        return (encodedSeq, encoded.removeFirst())
+    }
+
+    /// The next picture is a keyframe; when the window isn't changing, send one now from the last picture.
+    func requestKeyframe() {
+        guard h264 else { return }
+        encodeQueue.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            self.forceKeyframe = true
+            self.lock.unlock()
+            if let pb = self.lastPixelBuffer { self.encodeH264(pb) }
+        }
+    }
+
     func start(maxFPS: Int) -> Bool {
+        fps = min(60, max(10, maxFPS))
         // Step 1: Query SCShareableContent and return IMMEDIATELY from its callback
         // so ScreenCaptureKit's internal XPC reply queue is never blocked!
         let contentSem = DispatchSemaphore(value: 0)
@@ -214,7 +479,13 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         if #available(macOS 14.0, *) {
             SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) { [weak self] cgImg, _ in
                 if let self = self, let cgImg = cgImg {
-                    self.encodeCGImageToJPEG(cgImg)
+                    if self.h264 {
+                        if let pb = pixelBuffer(from: cgImg) {
+                            self.encodeQueue.async { if self.lastPixelBuffer == nil { self.encodeH264(pb) } }
+                        }
+                    } else {
+                        self.encodeCGImageToJPEG(cgImg)
+                    }
                 }
             }
         }
@@ -222,8 +493,7 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         // Step 2: Start continuous 60FPS SCStream outside SCShareableContent's callback queue!
         let scStream = SCStream(filter: filter, configuration: cfg, delegate: self)
         do {
-            let q = DispatchQueue(label: "anyremote.sck.window.\(self.windowID)", qos: .userInteractive)
-            try scStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: q)
+            try scStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: encodeQueue)
         } catch {
             setLastError("addStreamOutput failed: \(error.localizedDescription)")
             return false
@@ -257,6 +527,7 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         self.maxWidth = max(480, maxWidth)
         self.quality = min(0.98, max(0.25, Double(quality) / 100.0))
         self.showCursor = showCursor
+        self.fps = min(60, max(10, maxFPS))
         let s = self.stream
         // Refresh live window bounds if resized
         if let live = findWindowBoundsAndPID(windowID: self.windowID) {
@@ -279,6 +550,7 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         stream = nil
         lock.unlock()
         s?.stopCapture(completionHandler: nil)
+        encodeQueue.async { [encoder] in encoder.invalidate() }
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of outputType: SCStreamOutputType) {
@@ -296,6 +568,10 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         let w = CVPixelBufferGetWidth(imageBuffer)
         let h = CVPixelBufferGetHeight(imageBuffer)
         if w <= 0 || h <= 0 { return }
+        if h264 {
+            encodeH264(imageBuffer)
+            return
+        }
 
         lock.lock()
         let q = self.quality
@@ -383,12 +659,34 @@ private func matchAXWindow(appElem: AXUIElement, targetBounds: CGRect) -> AXUIEl
     return best
 }
 
+/// The window on top of every other ordinary (layer 0) window on screen. Read from the window
+/// server, so it is current even in the headless host, which has no main run loop to refresh
+/// NSWorkspace / NSRunningApplication state.
+private func frontmostNormalWindowID() -> UInt32? {
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+        return nil
+    }
+    for entry in list {
+        guard (entry[kCGWindowLayer as String] as? Int) == 0 else { continue }
+        if let alpha = entry[kCGWindowAlpha as String] as? Double, alpha <= 0 { continue }
+        return entry[kCGWindowNumber as String] as? UInt32
+    }
+    return nil
+}
+
 private func unminimizeAndFocusWindow(windowID: UInt32, pid: pid_t, activate: Bool) {
     guard let info = findWindowBoundsAndPID(windowID: windowID) else { return }
     let targetPID = pid > 0 ? pid : info.pid
     if targetPID <= 0 { return }
+    let wasFront = frontmostNormalWindowID() == windowID
 
     let appElem = AXUIElementCreateApplication(targetPID)
+    if activate && !wasFront {
+        // Since macOS 14 an app that isn't active can't activate another (NSRunningApplication's
+        // activate is ignored); through Accessibility it can. Without this the app stays in the
+        // background and most native apps swallow the first click as "activate this window".
+        AXUIElementSetAttributeValue(appElem, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+    }
     if let axWin = matchAXWindow(appElem: appElem, targetBounds: info.bounds) {
         AXUIElementSetAttributeValue(axWin, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
         if activate {
@@ -396,10 +694,15 @@ private func unminimizeAndFocusWindow(windowID: UInt32, pid: pid_t, activate: Bo
             AXUIElementSetAttributeValue(axWin, kAXMainAttribute as CFString, kCFBooleanTrue)
         }
     }
-    if activate, let nsApp = NSRunningApplication(processIdentifier: targetPID) {
-        if !nsApp.isActive {
-            nsApp.activate(options: [.activateIgnoringOtherApps])
-        }
+    guard activate, !wasFront else { return }
+    if let nsApp = NSRunningApplication(processIdentifier: targetPID) {
+        nsApp.activate(options: [.activateAllWindows]) // older macOS, and a second try
+    }
+    // Activation is asynchronous: wait (briefly) until the window is really on top, so the click
+    // or key that follows lands in it and not in whatever was in front.
+    for _ in 0..<24 {
+        if frontmostNormalWindowID() == windowID { break }
+        usleep(15_000)
     }
 }
 
@@ -726,18 +1029,32 @@ public func ar_unlock_screen(_ cPassword: UnsafePointer<CChar>?, _ verifyOnly: I
     // Give LockScreen / loginwindow time to wake display and focus NSSecureTextField
     usleep(380_000)
 
+    // Every keystroke goes to whatever has keyboard focus. If the Mac stops being locked part way
+    // through (someone unlocked it by hand or with Touch ID), the rest would land in the app in
+    // front — a chat box, say — and Return would send it. So check before each key and stop as
+    // soon as the lock screen is gone.
     let src = CGEventSource(stateID: .privateState)
+    func tap(_ code: CGKeyCode, _ flags: CGEventFlags) -> Bool {
+        guard isScreenLockedNow() else { return false }
+        postLockScreenTap(src: src, code: code, flags: flags)
+        return true
+    }
+    func unlockedMeanwhile() -> Int32 {
+        setLastError("")
+        return check == .valid ? 0 : 1
+    }
     // Tap Shift to ensure password prompt appears if previously dismissed via Esc
-    postLockScreenTap(src: src, code: 56, flags: [.maskShift])
+    guard tap(56, [.maskShift]) else { return unlockedMeanwhile() }
     usleep(120_000)
 
     // Clear any stale characters in the password box (Cmd+A then Backspace)
-    postLockScreenTap(src: src, code: 0, flags: [.maskCommand])
+    guard tap(0, [.maskCommand]) else { return unlockedMeanwhile() }
     usleep(30_000)
-    postLockScreenTap(src: src, code: 51, flags: [])
+    guard tap(51, []) else { return unlockedMeanwhile() }
     usleep(60_000)
 
     for ch in password {
+        guard isScreenLockedNow() else { return unlockedMeanwhile() }
         if let vk = asciiVirtualKey(for: ch) {
             let flags: CGEventFlags = vk.shift ? [.maskShift] : []
             postLockScreenTap(src: src, code: vk.code, flags: flags)
@@ -759,7 +1076,7 @@ public func ar_unlock_screen(_ cPassword: UnsafePointer<CChar>?, _ verifyOnly: I
 
     usleep(70_000)
     // Submit with Return
-    postLockScreenTap(src: src, code: 36, flags: [])
+    guard tap(36, []) else { return unlockedMeanwhile() }
 
     // Poll up to ~3.2s for loginwindow to complete PAM authentication & unlock session
     for _ in 0..<27 {
@@ -1079,6 +1396,114 @@ public func ar_stream_start(_ windowID: UInt32, _ maxFPS: Int32, _ maxWidth: Int
     return handle
 }
 
+/// Like ar_stream_start; codec 2 sends H.264, 4 HEVC when the hardware has it (else H.264), 5 HEVC
+/// with full colour detail (4:4:4). Take
+/// pictures with ar_stream_poll_h264, whose outCodec says which.
+@_cdecl("ar_stream_start2")
+public func ar_stream_start2(_ windowID: UInt32, _ maxFPS: Int32, _ maxWidth: Int32, _ quality: Int32, _ showCursor: Int32, _ codec: Int32) -> UInt64 {
+    let sess = WindowStreamSession(windowID: windowID, maxWidth: Int(maxWidth), quality: Int(quality), showCursor: showCursor != 0,
+                                   h264: codec == 2, hevc: codec == 4 || codec == 5, fullChroma: codec == 5)
+    guard sess.start(maxFPS: Int(maxFPS)) else {
+        return 0
+    }
+    sessionsLock.lock()
+    let handle = nextSessionHandle
+    nextSessionHandle &+= 1
+    sessions[handle] = sess
+    sessionsLock.unlock()
+    return handle
+}
+
+/// The next H.264 picture of an H.264 stream, oldest first; outKey is 1 for a keyframe.
+@_cdecl("ar_stream_poll_h264")
+public func ar_stream_poll_h264(
+    _ handle: UInt64,
+    _ outSeq: UnsafeMutablePointer<UInt64>?,
+    _ outWidth: UnsafeMutablePointer<UInt32>?,
+    _ outHeight: UnsafeMutablePointer<UInt32>?,
+    _ outTsUs: UnsafeMutablePointer<UInt64>?,
+    _ outKey: UnsafeMutablePointer<Int32>?,
+    _ outCodec: UnsafeMutablePointer<Int32>?,
+    _ outLen: UnsafeMutablePointer<Int32>?
+) -> UnsafeMutableRawPointer? {
+    sessionsLock.lock()
+    let sess = sessions[handle]
+    sessionsLock.unlock()
+    guard let sess, let item = sess.nextEncoded() else { return nil }
+    outCodec?.pointee = item.frame.hevc ? 4 : 2
+    let count = item.frame.data.count
+    guard count > 0, let buf = malloc(count) else { return nil }
+    item.frame.data.copyBytes(to: buf.assumingMemoryBound(to: UInt8.self), count: count)
+    outSeq?.pointee = item.seq
+    outWidth?.pointee = item.frame.width
+    outHeight?.pointee = item.frame.height
+    outTsUs?.pointee = item.frame.tsUs
+    outKey?.pointee = item.frame.keyframe ? 1 : 0
+    outLen?.pointee = Int32(count)
+    return buf
+}
+
+@_cdecl("ar_stream_keyframe")
+public func ar_stream_keyframe(_ handle: UInt64) {
+    sessionsLock.lock()
+    let sess = sessions[handle]
+    sessionsLock.unlock()
+    sess?.requestKeyframe()
+}
+
+// A standalone encoder, for pictures that don't come from a window (tests, the stream harness).
+private let encodersLock = NSLock()
+private var encoders: [UInt64: H264Encoder] = [:]
+private var nextEncoderHandle: UInt64 = 1
+
+@_cdecl("ar_h264_new")
+public func ar_h264_new() -> UInt64 {
+    encodersLock.lock()
+    defer { encodersLock.unlock() }
+    let h = nextEncoderHandle
+    nextEncoderHandle &+= 1
+    encoders[h] = H264Encoder()
+    return h
+}
+
+@_cdecl("ar_h264_free")
+public func ar_h264_free(_ handle: UInt64) {
+    encodersLock.lock()
+    let e = encoders.removeValue(forKey: handle)
+    encodersLock.unlock()
+    e?.invalidate()
+}
+
+/// Encodes a BGRA picture; returns Annex-B bytes (free with ar_free_buffer) and outKey.
+@_cdecl("ar_h264_encode")
+public func ar_h264_encode(_ handle: UInt64, _ bgra: UnsafeMutableRawPointer?, _ width: Int32, _ height: Int32, _ stride: Int32,
+                           _ quality: Int32, _ fps: Int32, _ forceKey: Int32, _ codec: Int32,
+                           _ outKey: UnsafeMutablePointer<Int32>?, _ outCodec: UnsafeMutablePointer<Int32>?,
+                           _ outLen: UnsafeMutablePointer<Int32>?) -> UnsafeMutableRawPointer? {
+    encodersLock.lock()
+    let enc = encoders[handle]
+    encodersLock.unlock()
+    guard let enc, let bgra, width > 0, height > 0 else { return nil }
+    var pb: CVPixelBuffer?
+    let attrs = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary
+    guard CVPixelBufferCreate(nil, Int(width), Int(height), kCVPixelFormatType_32BGRA, attrs, &pb) == kCVReturnSuccess, let pb else { return nil }
+    CVPixelBufferLockBaseAddress(pb, [])
+    let dst = CVPixelBufferGetBaseAddress(pb)!, dstStride = CVPixelBufferGetBytesPerRow(pb)
+    for y in 0..<Int(height) {
+        memcpy(dst + y * dstStride, bgra + y * Int(stride), Int(width) * 4)
+    }
+    CVPixelBufferUnlockBaseAddress(pb, [])
+    enc.preferHEVC = codec == 4 || codec == 5
+    enc.fullChroma = codec == 5
+    enc.configure(bitrate: H264Encoder.bitrate(width: Int(width), height: Int(height), quality: Int(quality), fps: Int(fps)), fps: Int(fps))
+    guard let f = enc.encode(pb, forceKeyframe: forceKey != 0), let buf = malloc(f.data.count) else { return nil }
+    f.data.copyBytes(to: buf.assumingMemoryBound(to: UInt8.self), count: f.data.count)
+    outKey?.pointee = f.keyframe ? 1 : 0
+    outCodec?.pointee = f.hevc ? 4 : 2
+    outLen?.pointee = Int32(f.data.count)
+    return buf
+}
+
 @_cdecl("ar_stream_update")
 public func ar_stream_update(_ handle: UInt64, _ maxFPS: Int32, _ maxWidth: Int32, _ quality: Int32, _ showCursor: Int32) {
     sessionsLock.lock()
@@ -1164,6 +1589,121 @@ public func ar_bonjour_unregister(_ handle: Int64) {
 
 /// Draws the icon of the app (or any file) at path as PNG, size pixels square. Returns a malloc'd
 /// buffer (free with ar_free_buffer) and its size, or nil.
+// Apps built on Chromium (Electron: Claude, VS Code, Slack…) build their accessibility tree only
+// when asked; ask once per process so their text boxes can be seen.
+private var axEnabledPIDs = Set<pid_t>()
+private let axEnabledLock = NSLock()
+
+private func axString(_ el: AXUIElement, _ attr: String) -> String? {
+    var v: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(el, attr as CFString, &v) == .success else { return nil }
+    return v as? String
+}
+
+private let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
+
+private func isTextBox(_ el: AXUIElement) -> Bool {
+    let role = axString(el, kAXRoleAttribute as String) ?? ""
+    if textRoles.contains(role) { return true }
+    // Inside a contenteditable box in a web page (Chromium marks what's inside one).
+    var anc: CFTypeRef?
+    if AXUIElementCopyAttributeValue(el, "AXEditableAncestor" as CFString, &anc) == .success, anc != nil { return true }
+    return false
+}
+
+private func axFrame(_ el: AXUIElement) -> CGRect? {
+    var pv: CFTypeRef?, sv: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(el, kAXPositionAttribute as CFString, &pv) == .success,
+          AXUIElementCopyAttributeValue(el, kAXSizeAttribute as CFString, &sv) == .success,
+          let pv, let sv else { return nil }
+    var pt = CGPoint.zero, sz = CGSize.zero
+    guard AXValueGetValue(pv as! AXValue, .cgPoint, &pt), AXValueGetValue(sv as! AXValue, .cgSize, &sz) else { return nil }
+    return CGRect(origin: pt, size: sz)
+}
+
+/// Whether the phone's click at (rx, ry) of windowID went into a text box: 1 yes, 0 no, -1 can't
+/// tell. The focused element must be a text box and the click inside it: many apps keep their
+/// input box focused while you click elsewhere.
+@_cdecl("ar_focused_text_input")
+public func ar_focused_text_input(_ windowID: UInt32, _ rx: Double, _ ry: Double) -> Int32 {
+    guard AXIsProcessTrusted(), let info = findWindowBoundsAndPID(windowID: windowID), info.pid > 0 else { return -1 }
+    let app = AXUIElementCreateApplication(info.pid)
+    AXUIElementSetMessagingTimeout(app, 0.3)
+    enableAppAX(info.pid, app)
+    var focused: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+          let f = focused, CFGetTypeID(f) == AXUIElementGetTypeID() else { return 0 }
+    var el = f as! AXUIElement
+    // A contenteditable box can report focus on a line inside it: walk up to the box itself.
+    var box: AXUIElement?
+    for _ in 0..<4 {
+        let role = axString(el, kAXRoleAttribute as String) ?? ""
+        if textRoles.contains(role) { box = el; break }
+        if box == nil, isTextBox(el) { box = el }
+        var parent: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, kAXParentAttribute as CFString, &parent) == .success,
+              let p = parent, CFGetTypeID(p) == AXUIElementGetTypeID() else { break }
+        el = p as! AXUIElement
+    }
+    guard let box, let frame = axFrame(box) else { return 0 }
+    let pt = CGPoint(x: info.bounds.minX + info.bounds.width * rx, y: info.bounds.minY + info.bounds.height * ry)
+    return frame.insetBy(dx: -6, dy: -6).contains(pt) ? 1 : 0
+}
+
+private func enableAppAX(_ pid: pid_t, _ app: AXUIElement) {
+    axEnabledLock.lock()
+    let first = axEnabledPIDs.insert(pid).inserted
+    axEnabledLock.unlock()
+    if first {
+        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        usleep(120_000)
+    }
+}
+
+// What an AI app shows while it works, or while it waits for a yes/no. Labels are compared after
+// dropping a shortcut hint such as "Stop (⌘⌫)" or "Cancel (Esc)".
+private let aiWorkingLabels: Set<String> = ["stop", "stop generating", "stop response", "stop streaming", "stop agent",
+                                            "stop run", "cancel generation", "cancel request", "cancel run", "interrupt",
+                                            "停止", "停止生成", "停止响应", "停止回答", "中断", "终止"]
+private let aiApprovalLabels: Set<String> = ["allow", "allow once", "always allow", "allow for this chat", "deny", "approve",
+                                             "reject", "允许", "允许一次", "始终允许", "拒绝", "批准"]
+
+private func normalizedLabel(_ s: String) -> String {
+    var t = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if t.hasSuffix(")"), let open = t.lastIndex(of: "(") { t = String(t[..<open]) }
+    if t.hasSuffix("）"), let open = t.lastIndex(of: "（") { t = String(t[..<open]) }
+    return t.trimmingCharacters(in: .whitespaces)
+}
+
+/// What the AI app in windowID is doing, read from its buttons: 2 working, 3 waiting for the user's
+/// approval, 1 idle (waiting for a message), -1 can't tell.
+@_cdecl("ar_ai_status")
+public func ar_ai_status(_ windowID: UInt32) -> Int32 {
+    guard AXIsProcessTrusted(), let info = findWindowBoundsAndPID(windowID: windowID), info.pid > 0 else { return -1 }
+    let app = AXUIElementCreateApplication(info.pid)
+    AXUIElementSetMessagingTimeout(app, 0.4)
+    enableAppAX(info.pid, app)
+    guard let win = matchAXWindow(appElem: app, targetBounds: info.bounds) else { return -1 }
+    var stack = [win], seen = 0, approval = false
+    while let e = stack.popLast(), seen < 6000 {
+        seen += 1
+        if axString(e, kAXRoleAttribute as String) == "AXButton" {
+            for attr in [kAXTitleAttribute as String, kAXDescriptionAttribute as String] {
+                guard let raw = axString(e, attr) else { continue }
+                let t = normalizedLabel(raw)
+                if t.isEmpty { continue }
+                if aiWorkingLabels.contains(t) { return 2 }
+                if aiApprovalLabels.contains(t) { approval = true }
+            }
+        }
+        var v: CFTypeRef?
+        if AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &v) == .success, let kids = v as? [AXUIElement] {
+            stack.append(contentsOf: kids)
+        }
+    }
+    return approval ? 3 : 1
+}
+
 @_cdecl("ar_app_icon")
 public func ar_app_icon(_ path: UnsafePointer<CChar>?, _ size: Int32, _ outLen: UnsafeMutablePointer<Int32>?) -> UnsafeMutableRawPointer? {
     guard let path, size > 0 else { return nil }

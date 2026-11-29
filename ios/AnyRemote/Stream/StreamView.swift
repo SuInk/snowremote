@@ -14,6 +14,16 @@ struct StreamView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Top: back, which window (tap to switch), and how it shows.
+            HStack(spacing: 10) {
+                backButton
+                Spacer(minLength: 0)
+                WindowSwitcher(current: session.target, status: connectionText)
+                Spacer(minLength: 0)
+                modeMenu
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
             ZStack {
                 RemoteScreen(session: session)
                 if !session.hasPicture {
@@ -24,19 +34,22 @@ struct StreamView: View {
                 TrackpadPanel(session: session)
                     .frame(maxHeight: 330)
             }
-            if typing {
-                KeyboardBar(session: session, typing: $typing)
-            } else {
-                ShortcutBar(session: session, typing: $typing)
-            }
+            // Bottom: typing and the keys a phone keyboard lacks. While typing, the bar rides on the
+            // keyboard and every key goes straight to the computer.
+            ShortcutBar(session: session, typing: $typing)
+            .background { DirectTyping(session: session, active: $typing).frame(width: 1, height: 1).opacity(0.01) }
         }
         .background(Color.black)
-        .safeAreaInset(edge: .top, spacing: 0) { topBar }
+        .statusBarHidden(true)
         .sheet(isPresented: $model.unlockSheet) { UnlockSheet() }
         .preferredColorScheme(.dark)
         .onAppear { session.start() }
         .onDisappear { session.stop() }
         .onChange(of: typing) { _, up in session.keyboardUp = up }
+        .onChange(of: model.textBoxClicked.count) { _, _ in
+            // Tapped into a text box on the computer: bring up the keyboard to type into it.
+            if model.textBoxClicked.window == session.target.window.windowID { typing = true }
+        }
         .onChange(of: model.connection.phase) { old, new in
             if new == .connected, old != .connected { session.resume() }
         }
@@ -53,53 +66,54 @@ struct StreamView: View {
         }
     }
 
-    private var topBar: some View {
-        HStack(spacing: 10) {
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold)).frame(width: 40, height: 40)
-            }
-            .glassButtonStyle()
-            .buttonBorderShape(.circle)
-            .accessibilityLabel(session.mode == .reflow ? "返回并还原窗口" : "返回")
+    private var backButton: some View {
+        Button {
+            dismiss()
+        } label: {
+            Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold)).frame(width: 36, height: 36)
+        }
+        .glassButtonStyle()
+        .buttonBorderShape(.circle)
+        .accessibilityLabel(session.mode == .reflow ? "返回并还原窗口" : "返回")
+    }
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(session.target.app.name).font(.headline).lineLimit(1)
-                Text(connectionText).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
-            }
-            Spacer(minLength: 4)
-
-            Menu {
+    /// How the window shows and its quality; the window and connection head the menu.
+    private var modeMenu: some View {
+        Menu {
+            Section("显示方式") {
                 Picker("显示方式", selection: $session.mode) {
                     ForEach(PortraitMode.allCases) { m in
                         Label { Text(m.title); Text(m.detail) } icon: { Image(systemName: m.symbol) }.tag(m)
                     }
                 }
-                Picker("画质", selection: $session.quality) {
-                    ForEach(StreamQuality.allCases) { q in Text(q.title).tag(q) }
-                }
-                .pickerStyle(.menu)
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: session.mode.symbol)
-                    Text(session.mode.title).font(.subheadline.weight(.semibold))
-                }
-                .padding(.horizontal, 12)
-                .frame(height: 40)
             }
-            .glassButtonStyle()
-            .buttonBorderShape(.capsule)
+            Picker("画质", selection: $session.quality) {
+                ForEach(StreamQuality.allCases) { q in Text(q.title).tag(q) }
+            }
+            .pickerStyle(.menu)
+        } label: {
+            Image(systemName: session.mode.symbol)
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 36, height: 36)
         }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 6)
+        .glassButtonStyle()
+        .buttonBorderShape(.circle)
+        .accessibilityLabel("显示方式：\(session.mode.title)")
     }
 
     private var connectionText: String {
         switch model.connection.phase {
         case .connected:
-            var parts = [model.connection.p2p ? "P2P 直连" : (model.connection.isRelay ? "经网关" : "局域网")]
-            if let ms = model.rttMs { parts.append("\(ms) ms") }
+            var parts = [model.connection.p2p ? "P2P" : (model.connection.isRelay ? "经网关" : "局域网")]
+            if let st = model.streamStats, st.fps > 0 {
+                // The picture: how long a frame takes to arrive (and decode here), how many come,
+                // and how big each is — enough to tell what makes it lag.
+                parts.append("画面 \(Int(st.deliveryMs + session.decodeMs)) ms")
+                parts.append("\(Int(st.fps.rounded())) fps")
+                parts.append(st.kbPerFrame < 10 ? String(format: "%.1f KB", st.kbPerFrame) : "\(Int(st.kbPerFrame)) KB")
+            } else if let ms = model.rttMs {
+                parts.append("\(ms) ms")
+            }
             return parts.joined(separator: " · ")
         case .connecting: return "正在重新连接…"
         default: return "连接已断开"
@@ -129,7 +143,7 @@ struct StreamView: View {
     }
 }
 
-/// Keys a phone keyboard lacks, and the way to start typing.
+/// The way to start typing, and the keys a phone keyboard lacks.
 private struct ShortcutBar: View {
     @ObservedObject var session: StreamSession
     @Binding var typing: Bool
@@ -143,13 +157,6 @@ private struct ShortcutBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Button {
-                typing = true
-            } label: {
-                Image(systemName: "keyboard").frame(width: 40, height: 36)
-            }
-            .glassProminentButtonStyle()
-            .accessibilityLabel("打字")
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(keys.indices, id: \.self) { i in
@@ -165,59 +172,160 @@ private struct ShortcutBar: View {
                     }
                 }
             }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-    }
-}
-
-/// Types on the computer with the phone's own keyboard: Chinese input, dictation and all.
-private struct KeyboardBar: View {
-    @ObservedObject var session: StreamSession
-    @Binding var typing: Bool
-    @State private var text = ""
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        HStack(spacing: 8) {
-            TextField("输入文字，回车发送到电脑", text: $text, axis: .vertical)
-                .lineLimit(1...4)
-                .focused($focused)
-                .submitLabel(.send)
-                .onSubmit(sendAndEnter)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             Button {
-                session.type(text, submit: false)
-                text = ""
+                typing.toggle()
             } label: {
-                Image(systemName: "text.insert").frame(width: 36, height: 36)
+                Image(systemName: typing ? "keyboard.chevron.compact.down" : "keyboard").frame(width: 36, height: 36)
             }
             .glassButtonStyle()
-            .disabled(text.isEmpty)
-            .accessibilityLabel("只输入不回车")
-            Button(action: sendAndEnter) {
+            .accessibilityLabel(typing ? "收起键盘" : "打字")
+            Button {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                session.key("enter")
+            } label: {
                 Image(systemName: "arrow.up").font(.body.weight(.bold)).frame(width: 36, height: 36)
             }
             .glassProminentButtonStyle()
-            .accessibilityLabel("发送并回车")
-            Button {
-                typing = false
-            } label: {
-                Image(systemName: "keyboard.chevron.compact.down").frame(width: 36, height: 36)
-            }
-            .glassButtonStyle()
-            .accessibilityLabel("收起键盘")
+            .buttonBorderShape(.circle)
+            .accessibilityLabel("发送（回车）")
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .onAppear { focused = true }
+        .padding(.vertical, 6)
+    }
+}
+
+/// The other open windows on the computer, to switch to without going back to the list.
+private struct WindowSwitcher: View {
+    @EnvironmentObject private var model: AppModel
+    let current: StreamTarget
+    let status: String
+
+    var body: some View {
+        Menu {
+            ForEach(model.snapshot?.apps.filter { !$0.windows.isEmpty } ?? []) { app in
+                Section(app.name) {
+                    ForEach(Array(app.windows.enumerated()), id: \.element.windowID) { i, w in
+                        Button {
+                            guard w.windowID != current.window.windowID else { return }
+                            model.streaming = StreamTarget(app: app, window: w)
+                        } label: {
+                            if w.windowID == current.window.windowID {
+                                Label(title(app, w, i), systemImage: "checkmark")
+                            } else if let img = model.icons[app.id] {
+                                Label { Text(title(app, w, i)) } icon: { Image(uiImage: img) }
+                            } else {
+                                Text(title(app, w, i))
+                            }
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                if let img = model.icons[current.app.id] {
+                    Image(uiImage: img).resizable().interpolation(.high).frame(width: 22, height: 22)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(current.app.name).font(.subheadline.weight(.semibold))
+                    Text(status).font(.caption2).foregroundStyle(Color.secondary)
+                }
+                .lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption.weight(.bold)).foregroundStyle(Color.secondary)
+            }
+            .padding(.horizontal, 6)
+            .frame(height: 36)
+        }
+        .glassButtonStyle()
+        .buttonBorderShape(.capsule)
+        .accessibilityLabel("切换窗口")
     }
 
-    private func sendAndEnter() {
-        session.type(text, submit: true)
+    private func title(_ app: AppEntry, _ w: WindowInfo, _ i: Int) -> String {
+        var t = !w.title.isEmpty && w.title != app.name ? w.title : (app.windows.count > 1 ? "窗口 \(i + 1)" : app.name)
+        if let st = w.aiStatus { t += " · " + st.text }
+        return t
+    }
+}
+
+/// The phone's own keyboard, typing straight into the computer's window: no text box of its own.
+/// Letters go as they're typed; Chinese and other input methods go once a word is chosen; delete
+/// and return are the computer's.
+private struct DirectTyping: UIViewRepresentable {
+    let session: StreamSession
+    @Binding var active: Bool
+
+    func makeUIView(context: Context) -> KeyCatcher {
+        let v = KeyCatcher()
+        v.onText = { [weak session] t in session?.type(t, submit: false) }
+        v.onKey = { [weak session] k in session?.key(k) }
+        v.onResign = { context.coordinator.active.wrappedValue = false }
+        return v
+    }
+
+    func updateUIView(_ v: KeyCatcher, context: Context) {
+        context.coordinator.active = $active
+        if active, !v.isFirstResponder {
+            DispatchQueue.main.async { v.becomeFirstResponder() }
+        } else if !active, v.isFirstResponder {
+            DispatchQueue.main.async { v.resignFirstResponder() }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(active: $active) }
+
+    final class Coordinator {
+        var active: Binding<Bool>
+        init(active: Binding<Bool>) { self.active = active }
+    }
+}
+
+/// A text field nobody sees: it hands each finished piece of text on and stays empty.
+final class KeyCatcher: UITextField, UITextFieldDelegate {
+    var onText: ((String) -> Void)?
+    var onKey: ((String) -> Void)?
+    var onResign: (() -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        delegate = self
+        autocorrectionType = .no
+        autocapitalizationType = .none
+        spellCheckingType = .no
+        smartQuotesType = .no
+        smartDashesType = .no
+        smartInsertDeleteType = .no
+        keyboardAppearance = .dark
+        returnKeyType = .default
+        tintColor = .clear
+        textColor = .clear
+        addTarget(self, action: #selector(changed), for: .editingChanged)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func changed() {
+        // An input method still choosing (pinyin, say) has marked text: wait for the choice.
+        guard markedTextRange == nil, let t = text, !t.isEmpty else { return }
         text = ""
-        focused = true
+        onText?(t)
+    }
+
+    override func deleteBackward() {
+        if markedTextRange != nil || !(text ?? "").isEmpty {
+            super.deleteBackward()
+        } else {
+            onKey?("backspace")
+        }
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        if markedTextRange == nil { onKey?("enter") }
+        return false
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let r = super.resignFirstResponder()
+        if r { onResign?() }
+        return r
     }
 }

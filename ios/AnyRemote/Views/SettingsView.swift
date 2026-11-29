@@ -5,6 +5,7 @@ struct MeView: View {
     @EnvironmentObject private var model: AppModel
     @AppStorage("portraitMode") private var portraitMode = PortraitMode.columns.rawValue
     @AppStorage("streamQuality") private var streamQuality = StreamQuality.auto.rawValue
+    @AppStorage("fullChroma") private var fullChroma = false
 
     var body: some View {
         NavigationStack {
@@ -74,10 +75,13 @@ struct MeView: View {
                     } label: {
                         Label("画质", systemImage: "sparkles.tv")
                     }
+                    Toggle(isOn: $fullChroma) {
+                        Label("彩色文字更清晰", systemImage: "textformat")
+                    }
                 } header: {
                     Text("远程画面")
                 } footer: {
-                    Text((PortraitMode(rawValue: portraitMode) ?? .columns).detail + "。打开窗口后也可以在右上角随时切换。")
+                    Text((PortraitMode(rawValue: portraitMode) ?? .columns).detail + "。打开窗口后也可以在右上角随时切换。「彩色文字更清晰」保留完整的颜色细节，代码高亮等彩色小字不发虚，多用一些流量；手机解不了时会自动换回普通画面。")
                 }
 
                 Section {

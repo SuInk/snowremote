@@ -51,6 +51,10 @@ struct TerminalsView: View {
                                 Text(s.title.isEmpty ? "终端" : s.title).foregroundStyle(Color.primary)
                                 Text(s.running ? "运行中" : "已结束").font(.subheadline).foregroundStyle(Color.secondary)
                             }
+                            Spacer(minLength: 0)
+                            if let st = s.aiStatus {
+                                AIStatusBadge(status: st)
+                            }
                         }
                     }
                     .swipeActions {

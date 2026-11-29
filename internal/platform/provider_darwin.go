@@ -47,8 +47,16 @@ type darwinProvider struct {
 	streamUpdate       func(handle uint64, maxFPS, maxWidth, quality, showCursor int32)
 	streamStop         func(handle uint64)
 	streamPollFrame    func(handle uint64, afterSeq uint64, outSeq *uint64, outW *uint32, outH *uint32, outTs *uint64, outLen *int32) uintptr
+	streamStart2       func(windowID uint32, maxFPS, maxWidth, quality, showCursor, codec int32) uint64
+	streamPollH264     func(handle uint64, outSeq *uint64, outW *uint32, outH *uint32, outTs *uint64, outKey *int32, outCodec *int32, outLen *int32) uintptr
+	streamKeyframe     func(handle uint64)
+	h264New            func() uint64
+	h264Free           func(handle uint64)
+	h264Encode         func(handle uint64, bgra unsafe.Pointer, w, h, stride, quality, fps, forceKey, codec int32, outKey *int32, outCodec *int32, outLen *int32) uintptr
 	windowThumbnail    func(windowID uint32, maxWidth int32, outW *uint32, outH *uint32, outLen *int32) uintptr
 	appIcon            func(path string, size int32, outLen *int32) uintptr
+	focusedTextInput   func(windowID uint32, rx, ry float64) int32
+	aiStatus           func(windowID uint32) int32
 	bonjourRegister    func(name, regtype string, port int32, txt string) int64
 	bonjourUnregister  func(handle int64)
 
@@ -93,8 +101,16 @@ func NewProvider() (Provider, error) {
 	purego.RegisterLibFunc(&p.streamUpdate, cachedLib, "ar_stream_update")
 	purego.RegisterLibFunc(&p.streamStop, cachedLib, "ar_stream_stop")
 	purego.RegisterLibFunc(&p.streamPollFrame, cachedLib, "ar_stream_poll_frame")
+	purego.RegisterLibFunc(&p.streamStart2, cachedLib, "ar_stream_start2")
+	purego.RegisterLibFunc(&p.streamPollH264, cachedLib, "ar_stream_poll_h264")
+	purego.RegisterLibFunc(&p.streamKeyframe, cachedLib, "ar_stream_keyframe")
+	purego.RegisterLibFunc(&p.h264New, cachedLib, "ar_h264_new")
+	purego.RegisterLibFunc(&p.h264Free, cachedLib, "ar_h264_free")
+	purego.RegisterLibFunc(&p.h264Encode, cachedLib, "ar_h264_encode")
 	purego.RegisterLibFunc(&p.windowThumbnail, cachedLib, "ar_window_thumbnail")
 	purego.RegisterLibFunc(&p.appIcon, cachedLib, "ar_app_icon")
+	purego.RegisterLibFunc(&p.focusedTextInput, cachedLib, "ar_focused_text_input")
+	purego.RegisterLibFunc(&p.aiStatus, cachedLib, "ar_ai_status")
 	purego.RegisterLibFunc(&p.bonjourRegister, cachedLib, "ar_bonjour_register")
 	purego.RegisterLibFunc(&p.bonjourUnregister, cachedLib, "ar_bonjour_unregister")
 	return p, nil
@@ -297,6 +313,30 @@ func (p *darwinProvider) AppIcon(appPath string, size int) ([]byte, error) {
 	return data, nil
 }
 
+// TextInputAt says whether the point (rx, ry) of windowID is a text box.
+func (p *darwinProvider) TextInputAt(windowID uint32, rx, ry float64) (editable, known bool) {
+	switch p.focusedTextInput(windowID, rx, ry) {
+	case 1:
+		return true, true
+	case 0:
+		return false, true
+	}
+	return false, false
+}
+
+// AIStatus reads what the AI app in windowID is doing from its buttons.
+func (p *darwinProvider) AIStatus(windowID uint32) protocol.AIStatus {
+	switch p.aiStatus(windowID) {
+	case 1:
+		return protocol.AIIdle
+	case 2:
+		return protocol.AIWorking
+	case 3:
+		return protocol.AIApproval
+	}
+	return ""
+}
+
 func (p *darwinProvider) WindowThumbnail(windowID uint32, maxWidth int) ([]byte, int, int, error) {
 	var w, h uint32
 	var n int32
@@ -355,6 +395,10 @@ type darwinStreamCtrl struct {
 	fps    *atomic.Int32
 }
 
+func (c *darwinStreamCtrl) RequestKeyframe() {
+	c.prov.streamKeyframe(c.handle)
+}
+
 func (c *darwinStreamCtrl) Update(opts StreamOptions) {
 	fps := opts.MaxFPS
 	if fps <= 0 {
@@ -394,7 +438,13 @@ func (p *darwinProvider) StartWindowStream(ctx context.Context, opts StreamOptio
 		sc = 1
 	}
 
-	handle := p.streamStart(opts.WindowID, int32(fps), int32(maxW), int32(qual), sc)
+	h264 := protocol.IsVideo(opts.Codec) || opts.Codec == protocol.CodecHEVC444
+	var handle uint64
+	if h264 {
+		handle = p.streamStart2(opts.WindowID, int32(fps), int32(maxW), int32(qual), sc, int32(opts.Codec))
+	} else {
+		handle = p.streamStart(opts.WindowID, int32(fps), int32(maxW), int32(qual), sc)
+	}
 	if handle == 0 {
 		detail := "ScreenCaptureKit failed to start window stream"
 		if errPtr := p.lastError(); errPtr != 0 {
@@ -421,6 +471,24 @@ func (p *darwinProvider) StartWindowStream(ctx context.Context, opts StreamOptio
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				if h264 {
+					// Every H.264 picture matters (each builds on the last): take them all, in order.
+					for {
+						var seq, tsUs uint64
+						var w, h uint32
+						var key, codec, length int32
+						bufPtr := p.streamPollH264(handle, &seq, &w, &h, &tsUs, &key, &codec, &length)
+						if bufPtr == 0 || length <= 0 {
+							break
+						}
+						data := make([]byte, int(length))
+						copy(data, unsafe.Slice((*byte)(unsafe.Pointer(bufPtr)), int(length)))
+						p.freeBuffer(bufPtr)
+						onFrame(CapturedFrame{Seq: seq, WindowID: opts.WindowID, Width: w, Height: h, TimestampUs: tsUs,
+							Codec: uint8(codec), Keyframe: key == 1, Data: data})
+					}
+					continue
+				}
 				var seq, tsUs uint64
 				var w, h uint32
 				var length int32
@@ -471,3 +539,30 @@ func cStringBytes(ptr uintptr) []byte {
 	copy(out, unsafe.Slice(p, n))
 	return out
 }
+
+type darwinH264Encoder struct {
+	p      *darwinProvider
+	handle uint64
+}
+
+// NewH264Encoder makes a hardware H.264 encoder for pictures that don't come from a window.
+func (p *darwinProvider) NewH264Encoder() H264Encoder {
+	return &darwinH264Encoder{p: p, handle: p.h264New()}
+}
+
+func (e *darwinH264Encoder) Encode(bgra []byte, width, height, stride, quality, fps int, forceKey bool, codec uint8) ([]byte, bool, uint8, error) {
+	var fk, key, outCodec, n int32
+	if forceKey {
+		fk = 1
+	}
+	ptr := e.p.h264Encode(e.handle, unsafe.Pointer(&bgra[0]), int32(width), int32(height), int32(stride), int32(quality), int32(fps), fk, int32(codec), &key, &outCodec, &n)
+	if ptr == 0 || n <= 0 {
+		return nil, false, 0, errors.New("video encode failed")
+	}
+	defer e.p.freeBuffer(ptr)
+	data := make([]byte, n)
+	copy(data, unsafe.Slice((*byte)(unsafe.Pointer(ptr)), n))
+	return data, key == 1, uint8(outCodec), nil
+}
+
+func (e *darwinH264Encoder) Close() { e.p.h264Free(e.handle) }

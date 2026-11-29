@@ -58,6 +58,26 @@ func (r *ringBuffer) Write(p []byte) {
 	r.full = true
 }
 
+// Tail is the last n bytes written (fewer if there aren't as many).
+func (r *ringBuffer) Tail(n int) []byte {
+	all := r.head
+	if r.full {
+		all = r.size
+	}
+	if n > all {
+		n = all
+	}
+	out := make([]byte, n)
+	start := r.head - n
+	if start >= 0 {
+		copy(out, r.buf[start:r.head])
+		return out
+	}
+	k := copy(out, r.buf[r.size+start:])
+	copy(out[k:], r.buf[:r.head])
+	return out
+}
+
 func (r *ringBuffer) Snapshot() []byte {
 	if !r.full {
 		out := make([]byte, r.head)
@@ -85,9 +105,18 @@ type Session struct {
 
 func (s *Session) Info() protocol.TermSessionInfo {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	cp := s.info
 	cp.Clients = len(s.subs)
+	tail := s.ring.Tail(8 * 1024)
+	s.mu.Unlock()
+	if cp.Running {
+		// An AI agent's session says what it's doing; a plain shell only when an agent runs in it.
+		st, known := ClassifyAgentScreen(tail)
+		agent := cp.PresetID != "" && cp.PresetID != "shell"
+		if known || agent {
+			cp.AIStatus = st
+		}
+	}
 	return cp
 }
 

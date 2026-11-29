@@ -44,6 +44,8 @@ const (
 	MsgFrameAck           MessageType = "frame_ack"
 	MsgStreamStats        MessageType = "stream_stats"
 	MsgInputEvent         MessageType = "input_event"
+	MsgTextFocus          MessageType = "text_focus"
+	MsgKeyframeRequest    MessageType = "keyframe_request"
 	MsgClipboardSync      MessageType = "clipboard_sync"
 	MsgUnlockHost         MessageType = "unlock_host"
 	MsgUnlockHostResult   MessageType = "unlock_host_result"
@@ -128,7 +130,18 @@ type WindowInfo struct {
 	Focused        bool   `json:"focused"`
 	IsPopup        bool   `json:"is_popup"`
 	Layer          int    `json:"layer"`
+	// AIStatus is what an AI coding app's window is doing, when the host can tell.
+	AIStatus AIStatus `json:"ai_status,omitempty"`
 }
+
+// AIStatus is what an AI coding app is doing.
+type AIStatus string
+
+const (
+	AIWorking  AIStatus = "working"  // generating or running tools
+	AIApproval AIStatus = "approval" // waiting for the user to allow or deny something
+	AIIdle     AIStatus = "idle"     // done, waiting for the next message
+)
 
 // AppCategory distinguishes first-class AI coding presets from generic desktop apps.
 type AppCategory string
@@ -167,6 +180,8 @@ type TermSessionInfo struct {
 	ExitCode  int    `json:"exit_code"`
 	CreatedAt int64  `json:"created_at"`
 	Clients   int    `json:"clients"`
+	// AIStatus is what an AI agent running in the terminal is doing, read from its screen.
+	AIStatus AIStatus `json:"ai_status,omitempty"`
 }
 
 // StateSnapshot returns the full inventory of GUI apps/windows and CLI sessions.
@@ -240,6 +255,23 @@ type GetAppIconsRequest struct {
 }
 
 // AppIcon is one app's icon as PNG. Hosts that have no icons don't answer.
+// StreamStats is how the picture is doing, sent about once a second while streaming.
+type StreamStats struct {
+	FPS        float64 `json:"fps"`          // frames sent per second
+	KBPerFrame float64 `json:"kb_per_frame"` // average JPEG size
+	DeliveryMs float64 `json:"delivery_ms"`  // from sending a frame to the phone saying it arrived
+	Width      uint32  `json:"width"`        // pixels
+	Height     uint32  `json:"height"`
+	Direct     bool    `json:"direct"` // sent over the direct (WebRTC) channel
+}
+
+// TextFocus tells the phone, after a click, whether it landed in a text box, so the phone can
+// bring up its keyboard.
+type TextFocus struct {
+	WindowID uint32 `json:"window_id"`
+	Editable bool   `json:"editable"`
+}
+
 type AppIcon struct {
 	AppID string `json:"app_id"`
 	PNG   []byte `json:"png"`
@@ -307,6 +339,29 @@ type StartWindowStreamRequest struct {
 	ShowCursor  bool   `json:"show_cursor"`
 	AdaptiveABR bool   `json:"adaptive_abr"`
 	PreferRTC   bool   `json:"prefer_rtc"`
+	Codec       string `json:"codec,omitempty"` // "hevc444", "hevc" or "h264" for video; empty: JPEG pictures
+}
+
+// KeyframeRequest asks for an H.264 keyframe: the phone lost a picture and can't decode the next
+// until one comes.
+type KeyframeRequest struct {
+	WindowID uint32 `json:"window_id"`
+}
+
+// H264IsKeyframe says whether Annex-B data holds an IDR picture (NAL type 5).
+func H264IsKeyframe(b []byte) bool {
+	for i := 0; i+3 < len(b); i++ {
+		if b[i] == 0 && b[i+1] == 0 && b[i+2] == 1 {
+			switch b[i+3] & 0x1f {
+			case 5:
+				return true
+			case 1:
+				return false
+			}
+			i += 2
+		}
+	}
+	return false
 }
 
 // FrameAckPayload acknowledges receipt of a video frame so the Host can pace
@@ -431,7 +486,33 @@ const (
 	CodecJPEG    uint8 = 1
 	CodecH264    uint8 = 2
 	CodecRawBGRA uint8 = 3
+	CodecHEVC    uint8 = 4
+	// CodecHEVC444 is only asked for (HEVC with full colour detail); frames come as CodecHEVC.
+	CodecHEVC444 uint8 = 5
 )
+
+// IsVideo says whether codec is a video codec (each picture builds on the last), not still pictures.
+func IsVideo(codec uint8) bool { return codec == CodecH264 || codec == CodecHEVC }
+
+// VideoIsKeyframe says whether Annex-B data of codec holds a picture decodable on its own.
+func VideoIsKeyframe(codec uint8, b []byte) bool {
+	if codec == CodecHEVC {
+		for i := 0; i+3 < len(b); i++ {
+			if b[i] == 0 && b[i+1] == 0 && b[i+2] == 1 {
+				t := (b[i+3] >> 1) & 0x3f
+				if t >= 16 && t <= 21 { // IRAP: BLA, IDR, CRA
+					return true
+				}
+				if t < 16 {
+					return false
+				}
+				i += 2
+			}
+		}
+		return false
+	}
+	return H264IsKeyframe(b)
+}
 
 type VideoFrame struct {
 	Codec       uint8

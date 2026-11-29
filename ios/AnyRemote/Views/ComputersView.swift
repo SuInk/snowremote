@@ -248,6 +248,7 @@ struct PINPromptView: View {
     @Environment(\.dismiss) private var dismiss
     let prompt: PINPrompt
     @State private var code = ""
+    @State private var scanning = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -264,6 +265,24 @@ struct PINPromptView: View {
                     Text("配对码")
                 } footer: {
                     Text(prompt.message)
+                }
+
+                Section {
+                    Button {
+                        scanning = true
+                    } label: {
+                        Label("扫电脑上的二维码", systemImage: "qrcode.viewfinder")
+                    }
+                } footer: {
+                    Text("第一次连接一台电脑，即使在同一个局域网里，也要输入它显示的配对码或扫它的二维码。")
+                }
+            }
+            .fullScreenCover(isPresented: $scanning) {
+                QRScannerView { link in
+                    dismiss()
+                    if !model.connect(link: link) {
+                        model.alert = "这不是 AnyRemote 的配对二维码。请扫电脑上「本机被控」页的二维码。"
+                    }
                 }
             }
             .navigationTitle(prompt.hostName.isEmpty ? "连接电脑" : "连接 \(prompt.hostName)")
