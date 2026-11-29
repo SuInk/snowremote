@@ -104,7 +104,7 @@ struct StreamView: View {
     private var connectionText: String {
         switch model.connection.phase {
         case .connected:
-            var parts = [model.connection.p2p ? "P2P" : (model.connection.isRelay ? "经网关" : "局域网")]
+            var parts = [model.route(short: true)]
             if let st = model.streamStats, st.fps > 0 {
                 // The picture: how long a frame takes to arrive (and decode here), how many come,
                 // and how big each is — enough to tell what makes it lag.
@@ -242,7 +242,7 @@ private struct WindowSwitcher: View {
 
     private func title(_ app: AppEntry, _ w: WindowInfo, _ i: Int) -> String {
         var t = !w.title.isEmpty && w.title != app.name ? w.title : (app.windows.count > 1 ? "窗口 \(i + 1)" : app.name)
-        if let st = w.aiStatus { t += " · " + st.text }
+        if let st = model.status(of: w) { t += " · " + st.text }
         return t
     }
 }

@@ -1650,7 +1650,17 @@ public func ar_focused_text_input(_ windowID: UInt32, _ rx: Double, _ ry: Double
     return frame.insetBy(dx: -6, dy: -6).contains(pt) ? 1 : 0
 }
 
+/// Editors built on VS Code take an accessibility client for a screen reader: they offer (or switch
+/// to) "Screen Reader Optimized" mode, which changes how the editor behaves. Leave them alone.
+private func isVSCodeFamily(_ pid: pid_t) -> Bool {
+    guard let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier?.lowercased() else { return false }
+    let family = ["com.microsoft.vscode", "com.exafunction.windsurf", "com.todesktop.230313mzl4w4u92", "com.google.antigravity",
+                  "com.trae.", "cn.trae.", "dev.kiro.", "qoder", "codebuddy", "com.vscodium"]
+    return family.contains { id.hasPrefix($0) || id.contains($0) }
+}
+
 private func enableAppAX(_ pid: pid_t, _ app: AXUIElement) {
+    if isVSCodeFamily(pid) { return }
     axEnabledLock.lock()
     let first = axEnabledPIDs.insert(pid).inserted
     axEnabledLock.unlock()

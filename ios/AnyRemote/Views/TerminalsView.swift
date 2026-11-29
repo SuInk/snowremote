@@ -49,10 +49,11 @@ struct TerminalsView: View {
                                 .frame(width: 32)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(s.title.isEmpty ? "终端" : s.title).foregroundStyle(Color.primary)
-                                Text(s.running ? "运行中" : "已结束").font(.subheadline).foregroundStyle(Color.secondary)
+                                Text(s.running ? (s.clients > 1 ? "运行中 · \(s.clients) 台设备在用" : "运行中") : "已结束")
+                                    .font(.subheadline).foregroundStyle(Color.secondary)
                             }
                             Spacer(minLength: 0)
-                            if let st = s.aiStatus {
+                            if let st = model.status(of: s) {
                                 AIStatusBadge(status: st)
                             }
                         }

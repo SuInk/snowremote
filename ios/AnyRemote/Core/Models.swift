@@ -103,12 +103,16 @@ struct StreamStats: Decodable, Equatable {
 /// What an AI coding app is doing.
 enum AIStatus: String, Hashable {
     case working, approval, idle
+    /// Not from the computer: the phone's own note that this one finished while you weren't
+    /// looking (idle, but unseen), until you open it.
+    case waiting
 
     var text: String {
         switch self {
         case .working: return "工作中"
         case .approval: return "待确认"
-        case .idle: return "待回复"
+        case .waiting: return "待回复"
+        case .idle: return "空闲"
         }
     }
 
@@ -116,9 +120,13 @@ enum AIStatus: String, Hashable {
         switch self {
         case .working: return .blue
         case .approval: return .orange
-        case .idle: return .green
+        case .waiting: return .green
+        case .idle: return Color(uiColor: .systemGray)
         }
     }
+
+    /// Wants you: a yes/no, or a finished task you haven't seen.
+    var needsYou: Bool { self == .approval || self == .waiting }
 }
 
 struct AppEntry: Codable, Identifiable, Equatable {
@@ -153,11 +161,16 @@ struct TermSession: Codable, Identifiable, Hashable {
     var title: String
     var running: Bool
     var aiStatus: AIStatus? // an AI agent in the terminal: what it's doing, read from its screen
+    var clients = 0 // devices attached to it right now (phones, iPads, the computer)
 
     var id: String { sessionID }
 
+    // One terminal is one session, whatever its status says this second (it's a navigation value).
+    static func == (a: TermSession, b: TermSession) -> Bool { a.sessionID == b.sessionID }
+    func hash(into h: inout Hasher) { h.combine(sessionID) }
+
     enum CodingKeys: String, CodingKey {
-        case sessionID = "session_id", title, running
+        case sessionID = "session_id", title, running, clients
         case aiStatus = "ai_status"
     }
 
@@ -167,6 +180,7 @@ struct TermSession: Codable, Identifiable, Hashable {
         title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
         running = try c.decodeIfPresent(Bool.self, forKey: .running) ?? false
         aiStatus = AIStatus(rawValue: try c.decodeIfPresent(String.self, forKey: .aiStatus) ?? "")
+        clients = try c.decodeIfPresent(Int.self, forKey: .clients) ?? 0
     }
 
     func encode(to encoder: Encoder) throws {
@@ -224,6 +238,8 @@ struct ConnectionState: Codable, Equatable {
     }
 
     var isRelay: Bool { endpoint.contains("/r/") }
+    /// Passed on by another AnyRemote computer (ws://<that computer>/f/<this one>/ws).
+    var isForwarded: Bool { endpoint.contains("/f/") }
 }
 
 /// A computer found on the LAN or Tailscale (mobilecore.NearbyHost).
@@ -231,13 +247,14 @@ struct NearbyHost: Codable, Identifiable, Equatable {
     var hostID: String
     var name: String
     var endpoint: String
-    var source: String
+    var source: String // "lan", "tailscale", or "relay"
     var hasGUI: Bool
+    var via: String? // for "relay": the computer that passes the connection on
 
     var id: String { hostID }
 
     enum CodingKeys: String, CodingKey {
-        case hostID = "host_id", name, endpoint, source, hasGUI = "has_gui"
+        case hostID = "host_id", name, endpoint, source, hasGUI = "has_gui", via
     }
 }
 

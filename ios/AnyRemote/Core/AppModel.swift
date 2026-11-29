@@ -17,7 +17,7 @@ private final class CoreListener: NSObject, MobilecoreListenerProtocol {
 /// A computer the user can connect to: one they connected to before, one on their account, or one
 /// found nearby, merged by host ID.
 struct Computer: Identifiable, Equatable {
-    enum Reach: Equatable { case lan, tailscale, gateway, offline }
+    enum Reach: Equatable { case lan, tailscale, relay, gateway, offline }
 
     var id: String // host ID
     var name: String
@@ -60,14 +60,23 @@ final class AppModel: ObservableObject {
     @Published var unlockSheet = false
 
     /// The window shown full screen, if any.
-    @Published var streaming: StreamTarget?
+    @Published var streaming: StreamTarget? {
+        didSet { if let w = streaming?.window { markSeen(window: w.windowID) } }
+    }
     /// The last click on the computer landed in a text box of this window (counted, so a second
     /// click in one brings the keyboard back too).
     @Published var textBoxClicked: (window: UInt32, count: Int) = (0, 0)
+    /// AI apps and agents that finished while you weren't looking ("w:<window>" / "t:<session>"):
+    /// they show 待回复 until opened, and count in the tab badges.
+    @Published private(set) var unseen: Set<String> = []
+    private var lastAIStatus: [String: AIStatus] = [:]
+
     /// How the picture is doing, from the computer, once a second while streaming.
     @Published var streamStats: StreamStats?
     /// The terminals tab's navigation: the open terminal, if any.
-    @Published var terminalPath: [TermSession] = []
+    @Published var terminalPath: [TermSession] = [] {
+        didSet { for t in terminalPath { markSeen(session: t.sessionID) } }
+    }
     /// A terminal asked for, to open as soon as the computer lists it.
     private var pendingTerminal: (title: String, after: Set<String>)?
     /// Icons of the connected computer's apps, by app ID.
@@ -184,6 +193,7 @@ final class AppModel: ObservableObject {
                 if s.host.screenLocked, snapshot?.host.screenLocked != true, unlockStatus?.phase != .working {
                     unlockStatus = nil // a new lock: forget how the last one went
                 }
+                noteAIStatus(s)
                 snapshot = s
                 loadUnlockSettings()
                 loadIcons(for: s)
@@ -218,6 +228,61 @@ final class AppModel: ObservableObject {
         default:
             break
         }
+    }
+
+    /// How the connection gets there: "P2P 直连", "局域网", "经网关", "经 <computer> 转接".
+    func route(short: Bool = false) -> String {
+        let c = connection
+        if c.p2p { return short ? "P2P" : "P2P 直连" }
+        if c.isRelay { return "经网关" }
+        if c.isForwarded {
+            let via = nearby.first { $0.hostID == c.host.hostID && $0.source == "relay" }?.via
+            return via.map { short ? "经 \($0)" : "经 \($0) 转接" } ?? "经其他电脑转接"
+        }
+        return short ? "局域网" : "局域网直连"
+    }
+
+    // MARK: - AI status
+
+    /// Something that was working and now isn't finished while you weren't looking: remember it
+    /// until you open it.
+    private func noteAIStatus(_ s: StateSnapshot) {
+        var now: [String: AIStatus] = [:]
+        for w in s.apps.flatMap(\.windows) { if let st = w.aiStatus { now["w:\(w.windowID)"] = st } }
+        for t in s.sessions { if let st = t.aiStatus { now["t:\(t.sessionID)"] = st } }
+        let open = streaming.map { "w:\($0.window.windowID)" }
+        for (key, st) in now {
+            if st == .working || st == .approval {
+                unseen.remove(key)
+            } else if lastAIStatus[key] == .working, key != open, !terminalPath.contains(where: { "t:\($0.sessionID)" == key }) {
+                unseen.insert(key)
+            }
+        }
+        unseen = unseen.filter { now[$0] != nil } // gone: forget it
+        lastAIStatus = now
+    }
+
+    func status(of w: WindowInfo) -> AIStatus? {
+        guard let st = w.aiStatus else { return nil }
+        return st == .idle && unseen.contains("w:\(w.windowID)") ? .waiting : st
+    }
+
+    func status(of t: TermSession) -> AIStatus? {
+        guard let st = t.aiStatus else { return nil }
+        return st == .idle && unseen.contains("t:\(t.sessionID)") ? .waiting : st
+    }
+
+    func markSeen(window id: UInt32) { unseen.remove("w:\(id)") }
+    func markSeen(session id: String) { unseen.remove("t:\(id)") }
+
+    /// Windows that want you (a yes/no, or finished and unseen): the 窗口 tab's badge.
+    var windowsNeedingYou: Int {
+        (snapshot?.apps.flatMap(\.windows) ?? []).filter { status(of: $0)?.needsYou == true }.count
+    }
+
+    /// Terminals whose agent wants you: the 终端 tab's badge.
+    var terminalsNeedingYou: Int {
+        (snapshot?.sessions ?? []).filter { status(of: $0)?.needsYou == true }.count
     }
 
     // MARK: - Connecting
@@ -412,7 +477,7 @@ final class AppModel: ObservableObject {
         }
         var nearbyOnly: [Computer] = []
         for n in nearby {
-            let reach: Computer.Reach = n.source == "tailscale" ? .tailscale : .lan
+            let reach: Computer.Reach = n.source == "tailscale" ? .tailscale : (n.source == "relay" ? .relay : .lan)
             if var c = byID[n.hostID] {
                 c.nearby = n
                 c.reach = reach

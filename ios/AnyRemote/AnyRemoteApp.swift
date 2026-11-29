@@ -3,12 +3,14 @@ import SwiftUI
 @main
 struct AnyRemoteApp: App {
     @StateObject private var model = AppModel()
+    @StateObject private var uu = UURemoteService()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(model)
+                .environmentObject(uu)
                 .onOpenURL { url in
                     if !model.connect(link: url.absoluteString) {
                         model.alert = "这不是 AnyRemote 的配对链接"
@@ -27,16 +29,17 @@ struct AnyRemoteApp: App {
 
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var uu: UURemoteService
 
     var body: some View {
         TabView(selection: $model.tab) {
             WindowsView()
                 .tabItem { Label("窗口", systemImage: "macwindow") }
-                .badge(model.snapshot?.openWindowCount ?? 0)
+                .badge(model.windowsNeedingYou) // only what wants you: a yes/no, or a finished task
                 .tag(AppModel.Tab.windows)
             TerminalsView()
                 .tabItem { Label("终端", systemImage: "apple.terminal") }
-                .badge(model.snapshot?.sessions.count ?? 0)
+                .badge(model.terminalsNeedingYou)
                 .tag(AppModel.Tab.terminals)
             ComputersView()
                 .tabItem { Label("电脑", systemImage: "laptopcomputer") }
@@ -56,6 +59,9 @@ struct RootView: View {
         }
         .sheet(isPresented: Binding(get: { model.unlockSheet && model.streaming == nil }, set: { model.unlockSheet = $0 })) {
             UnlockSheet()
+        }
+        .fullScreenCover(item: $uu.desktop) { target in
+            UUDesktopView(target: target, connections: uu.connections)
         }
         .sheet(item: $model.pinPrompt) { prompt in
             PINPromptView(prompt: prompt)

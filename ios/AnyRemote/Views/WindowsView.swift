@@ -44,14 +44,20 @@ private struct WindowList: View {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         let ai = rows(snapshot.apps.filter(\.isAICoding), q, includeIdle: true)
         let others = rows(snapshot.apps.filter { !$0.isAICoding && $0.category != "terminal" }, q, includeIdle: false)
+        let agents = snapshot.sessions.filter {
+            $0.running && $0.aiStatus != nil && (q.isEmpty || $0.title.lowercased().contains(q))
+        }
         List {
             if !ai.isEmpty {
                 Section("AI 编程") { ForEach(ai) { WindowRow(row: $0) } }
             }
+            if !agents.isEmpty {
+                Section("终端里的 AI") { ForEach(agents) { TerminalAgentRow(session: $0) } }
+            }
             if !others.isEmpty {
                 Section("其他窗口") { ForEach(others) { WindowRow(row: $0) } }
             }
-            if ai.isEmpty && others.isEmpty {
+            if ai.isEmpty && others.isEmpty && agents.isEmpty {
                 ContentUnavailableView(q.isEmpty ? "电脑上没有打开的窗口" : "没有匹配的应用或窗口", systemImage: "macwindow")
                     .listRowBackground(Color.clear)
             }
@@ -124,7 +130,7 @@ private struct WindowRow: View {
                     }
                 }
                 Spacer(minLength: 0)
-                if let st = row.window?.aiStatus {
+                if let w = row.window, let st = model.status(of: w) {
                     AIStatusBadge(status: st)
                 }
                 Image(systemName: "chevron.right")
@@ -240,7 +246,7 @@ private struct HostMenu: View {
                     }
                 }
             }
-            Section(model.connection.p2p ? "P2P 直连" : (model.connection.isRelay ? "经网关连接" : "局域网直连")) {
+            Section(model.route()) {
                 Button { model.tab = .computers } label: { Label("管理电脑", systemImage: "list.bullet") }
             }
             Button(role: .destructive) { model.disconnect() } label: { Label("断开连接", systemImage: "xmark.circle") }
@@ -251,7 +257,7 @@ private struct HostMenu: View {
                 Image(systemName: "chevron.down").font(.caption.weight(.bold)).foregroundStyle(Color.secondary)
             }
         }
-        .accessibilityLabel("\(host.hostname)，\(model.connection.p2p ? "P2P 直连" : (model.connection.isRelay ? "经网关" : "已连接"))")
+        .accessibilityLabel("\(host.hostname)，\(model.route())")
     }
 }
 
@@ -313,6 +319,39 @@ private struct HostStatusMenu: View {
     private var lockText: String {
         if let s = model.unlockStatus, s.phase != .done, !s.message.isEmpty { return s.message }
         return model.unlockSettings.auto ? "电脑已锁屏 · 已开启自动解锁" : "电脑已锁屏"
+    }
+}
+
+/// An AI agent running in one of the computer's terminals (Claude Code, Codex…), and what it's
+/// doing; tapping opens the terminal.
+private struct TerminalAgentRow: View {
+    @EnvironmentObject private var model: AppModel
+    let session: TermSession
+
+    var body: some View {
+        Button {
+            model.terminalPath = [session]
+            model.tab = .terminals
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: "apple.terminal.fill")
+                    .font(.title3)
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(Color.black.gradient, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(session.title.isEmpty ? "终端" : session.title)
+                        .font(.body.weight(.semibold)).foregroundStyle(Color.primary).lineLimit(1)
+                    Text(session.clients > 1 ? "终端 · \(session.clients) 台设备在用" : "终端")
+                        .font(.subheadline).foregroundStyle(Color.secondary)
+                }
+                Spacer(minLength: 0)
+                if let st = model.status(of: session) { AIStatusBadge(status: st) }
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color(uiColor: .tertiaryLabel))
+            }
+        }
     }
 }
 

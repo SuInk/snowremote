@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -95,8 +96,9 @@ type NearbyHost struct {
 	HostID   string `json:"host_id"`
 	Name     string `json:"name"`
 	Endpoint string `json:"endpoint"`
-	Source   string `json:"source"` // "lan" or "tailscale"
+	Source   string `json:"source"` // "lan", "tailscale", or "relay" (passed on by another computer)
 	HasGUI   bool   `json:"has_gui"`
+	Via      string `json:"via,omitempty"` // for "relay": the computer that passes the connection on
 }
 
 var stunServers = []string{"stun:stun.l.google.com:19302"}
@@ -430,7 +432,27 @@ func race(cands []string, fallback string) string {
 	won := make(chan string, len(cands))
 	for _, ep := range cands {
 		go func(ep string) {
-			conn, err := net.DialTimeout("tcp", ep, 1500*time.Millisecond)
+			addr := ep
+			if via := clientconn.ForwardVia(ep); via != "" {
+				// Through another computer: only when nothing direct answers first.
+				time.Sleep(700 * time.Millisecond)
+				addr = via
+			} else if strings.Contains(ep, "://") {
+				// A gateway: the farthest way round, so last.
+				time.Sleep(1200 * time.Millisecond)
+				addr = ""
+				if u, err := url.Parse(ep); err == nil && u.Host != "" {
+					addr = u.Host
+					if u.Port() == "" {
+						addr = net.JoinHostPort(u.Hostname(), map[bool]string{true: "443", false: "80"}[u.Scheme == "wss" || u.Scheme == "https"])
+					}
+				}
+			}
+			if addr == "" {
+				won <- ""
+				return
+			}
+			conn, err := net.DialTimeout("tcp", addr, 1500*time.Millisecond)
 			if err != nil {
 				won <- ""
 				return
@@ -946,6 +968,8 @@ func (c *Core) StartDiscovery() {
 	c.mu.Unlock()
 	sc.Start(ctx, protocol.DefaultPort)
 	self := c.DeviceID()
+	relays := &relayBook{seen: map[string]relayEntry{}}
+	go c.askForRelays(ctx, sc, relays)
 	go func() {
 		last := ""
 		t := time.NewTicker(time.Second)
@@ -957,6 +981,17 @@ func (c *Core) StartDiscovery() {
 					continue
 				}
 				list = append(list, NearbyHost{HostID: h.Host.HostID, Name: h.Host.Hostname, Endpoint: h.Endpoint, Source: h.Source, HasGUI: h.Host.HasGUI})
+			}
+			// Computers this phone doesn't reach itself, but one it does reach passes it on to.
+			direct := map[string]bool{}
+			for _, h := range list {
+				direct[h.HostID] = true
+			}
+			for _, h := range relays.list() {
+				if !direct[h.HostID] && h.HostID != self {
+					direct[h.HostID] = true
+					list = append(list, h)
+				}
 			}
 			sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
 			if list == nil {
@@ -1042,4 +1077,84 @@ func (c *Core) RemoveAccountDevice(gateway, token, deviceID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return relay.RemoveAccountDevice(ctx, gateway, token, deviceID)
+}
+
+// Relays: every AnyRemote computer can pass a trusted device on to the computers it reaches. The
+// phone asks the ones it reaches directly which those are.
+
+type relayEntry struct {
+	host NearbyHost
+	seen time.Time
+}
+
+type relayBook struct {
+	mu   sync.Mutex
+	seen map[string]relayEntry // by host ID
+}
+
+func (b *relayBook) put(h NearbyHost) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if old, ok := b.seen[h.HostID]; ok && old.host.Source == "relay" && time.Since(old.seen) < 20*time.Second && old.host.Via < h.Via {
+		return // keep one steady route rather than flip between computers
+	}
+	b.seen[h.HostID] = relayEntry{host: h, seen: time.Now()}
+}
+
+func (b *relayBook) list() []NearbyHost {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []NearbyHost
+	for id, e := range b.seen {
+		if time.Since(e.seen) > 30*time.Second {
+			delete(b.seen, id)
+			continue
+		}
+		out = append(out, e.host)
+	}
+	return out
+}
+
+// askForRelays asks, every few seconds, each computer the phone reaches directly (found nearby, or
+// the one it's connected to) which other computers it can pass the phone on to.
+func (c *Core) askForRelays(ctx context.Context, sc *discovery.Scanner, book *relayBook) {
+	id := c.store.Identity()
+	t := time.NewTicker(6 * time.Second)
+	defer t.Stop()
+	for {
+		sources := map[string]string{} // endpoint -> name
+		for _, h := range sc.List() {
+			if h.Host.HostID != id.DeviceID && time.Since(h.LastSeen) < 15*time.Second && !strings.HasPrefix(h.Endpoint, "127.") {
+				sources[h.Endpoint] = h.Host.Hostname
+			}
+		}
+		c.mu.Lock()
+		st := c.state
+		c.mu.Unlock()
+		if st.Phase == PhaseConnected && !strings.Contains(st.Endpoint, "://") && st.Endpoint != "" {
+			sources[st.Endpoint] = st.Host.Hostname
+		}
+		for ep, name := range sources {
+			go func(ep, name string) {
+				cctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+				defer cancel()
+				peers, err := clientconn.FetchPeers(cctx, ep, id)
+				if err != nil {
+					return
+				}
+				for _, p := range peers {
+					if p.HostID == id.DeviceID {
+						continue
+					}
+					book.put(NearbyHost{HostID: p.HostID, Name: p.Hostname, HasGUI: p.HasGUI, Source: "relay", Via: name,
+						Endpoint: clientconn.FormatForwardEndpoint(ep, p.HostID)})
+				}
+			}(ep, name)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }

@@ -2,6 +2,7 @@ import Foundation
 import ImageIO
 import VideoToolbox
 import CoreMedia
+import IOSurface
 import QuartzCore
 import Mobilecore
 import SwiftUI
@@ -233,6 +234,13 @@ struct Picture {
         contents = image
         size = CGSize(width: image.width, height: image.height)
         keep = nil
+    }
+
+    /// A picture already on a surface (a UU Remote desktop's frame); keep holds it while it shows.
+    init(surface: IOSurface, keep: AnyObject) {
+        contents = surface
+        size = CGSize(width: surface.width, height: surface.height)
+        self.keep = keep
     }
 
     init?(_ buffer: CVPixelBuffer) {

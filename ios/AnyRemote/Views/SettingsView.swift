@@ -3,6 +3,7 @@ import SwiftUI
 /// 我的: who is signed in, the computers this phone knows, how windows show, and about.
 struct MeView: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var uu: UURemoteService
     @AppStorage("portraitMode") private var portraitMode = PortraitMode.columns.rawValue
     @AppStorage("streamQuality") private var streamQuality = StreamQuality.auto.rawValue
     @AppStorage("fullChroma") private var fullChroma = false
@@ -62,6 +63,8 @@ struct MeView: View {
                     Text("电脑")
                 }
 
+                UUAccountSection(account: uu.account)
+
                 UnlockSettingsSection()
 
                 Section {
@@ -76,7 +79,7 @@ struct MeView: View {
                         Label("画质", systemImage: "sparkles.tv")
                     }
                     Toggle(isOn: $fullChroma) {
-                        Label("彩色文字更清晰", systemImage: "textformat")
+                        Label("彩色文字更清晰", systemImage: "paintpalette")
                     }
                 } header: {
                     Text("远程画面")

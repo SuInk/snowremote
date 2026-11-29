@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -141,6 +142,68 @@ func FormatRelayEndpoint(relayBase, hostID string) string {
 	return fmt.Sprintf("%s/r/%s/ws", rb, url.PathEscape(hid))
 }
 
+// ErrForwardRefused: the computer asked to pass this device on doesn't trust it.
+var ErrForwardRefused = errors.New("the computer in between doesn't know this device")
+
+// FormatForwardEndpoint is the endpoint reaching hostID through another AnyRemote computer at via
+// (host:port), which passes the connection on.
+func FormatForwardEndpoint(via, hostID string) string {
+	return fmt.Sprintf("ws://%s/f/%s/ws", strings.TrimSpace(via), url.PathEscape(strings.TrimSpace(hostID)))
+}
+
+// ForwardVia is the computer (host:port) an endpoint goes through, or "" for any other endpoint.
+func ForwardVia(endpoint string) string {
+	_, wsURL := normalizeClientWSURL(endpoint)
+	if forwardTarget(wsURL) == "" {
+		return ""
+	}
+	if u, err := url.Parse(wsURL); err == nil {
+		return u.Host
+	}
+	return ""
+}
+
+func forwardTarget(wsURL string) string {
+	u, err := url.Parse(wsURL)
+	if err != nil {
+		return ""
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) == 3 && parts[0] == "f" && parts[2] == "ws" {
+		id, _ := url.PathUnescape(parts[1])
+		return id
+	}
+	return ""
+}
+
+// Peer is an AnyRemote computer another one can pass this device on to.
+type Peer struct {
+	HostID   string `json:"host_id"`
+	Hostname string `json:"hostname"`
+	HasGUI   bool   `json:"has_gui"`
+	Source   string `json:"source"`
+}
+
+// FetchPeers asks the computer at endpoint (host:port) which computers it can pass this device on
+// to. It answers only devices it trusts.
+func FetchPeers(ctx context.Context, endpoint string, id auth.Identity) ([]Peer, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+strings.TrimSpace(endpoint)+"/api/v1/peers", nil)
+	if err != nil {
+		return nil, err
+	}
+	id.SignRequest(req.Header, "peers")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("peers: %s", resp.Status)
+	}
+	var out []Peer
+	return out, json.NewDecoder(resp.Body).Decode(&out)
+}
+
 func normalizeClientWSURL(raw string) (canonicalEP, wsURL string) {
 	s := strings.TrimSpace(raw)
 	if strings.HasPrefix(s, "http://") {
@@ -154,7 +217,7 @@ func normalizeClientWSURL(raw string) (canonicalEP, wsURL string) {
 	if err != nil || u.Host == "" {
 		return raw, s
 	}
-	isRelayPath := strings.HasPrefix(u.Path, "/r/")
+	isRelayPath := strings.HasPrefix(u.Path, "/r/") || strings.HasPrefix(u.Path, "/f/")
 	if !strings.Contains(u.Host, ":") && u.Scheme == "ws" && !isRelayPath {
 		u.Host = fmt.Sprintf("%s:%d", u.Host, protocol.DefaultPort)
 	}
@@ -178,12 +241,21 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 		HandshakeTimeout:  clientHandshakeTimeout,
 		EnableCompression: true,
 	}
-	ws, _, err := dialer.Dial(wsURL, nil)
+	id := opts.Store.Identity()
+	var header http.Header
+	if target := forwardTarget(wsURL); target != "" {
+		// Passed on by another computer: it only does that for a device it trusts.
+		header = http.Header{}
+		id.SignRequest(header, "forward:"+target)
+	}
+	ws, resp, err := dialer.Dial(wsURL, header)
 	if err != nil {
+		if resp != nil && resp.StatusCode == http.StatusForbidden {
+			return nil, protocol.StateSnapshot{}, ErrForwardRefused
+		}
 		return nil, protocol.StateSnapshot{}, err
 	}
 
-	id := opts.Store.Identity()
 	eph, err := securechan.NewEphemeral()
 	if err != nil {
 		_ = ws.Close()

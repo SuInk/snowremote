@@ -2,16 +2,22 @@ import SwiftUI
 
 struct ComputersView: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var uu: UURemoteService
     @State private var scanning = false
     @State private var addingByAddress = false
+    @State private var showOffline = false
 
     var body: some View {
         NavigationStack {
             let lists = model.computers
             let current = model.connection.phase == .connected || model.connection.phase == .connecting
                 ? model.connection.host.hostID : ""
-            let mine = lists.mine.filter { $0.id != current } // the current one has its own section
-            let nearbyOnly = lists.nearbyOnly.filter { $0.id != current }
+            let all = (lists.mine + lists.nearbyOnly).filter { $0.id != current } // the current one has its own section
+            let online = all.filter { $0.reach != .offline }
+            let offline = all.filter { $0.reach == .offline }
+                .sorted { ($0.saved?.lastConnected ?? .distantPast) > ($1.saved?.lastConnected ?? .distantPast) }
+            // Names shown more than once get a short ID, to tell the computers apart.
+            let names = Dictionary(grouping: all + [], by: \.name).filter { $0.value.count > 1 }.keys
             List {
                 if model.connection.phase == .connected || model.connection.phase == .connecting {
                     Section("当前连接") {
@@ -19,34 +25,40 @@ struct ComputersView: View {
                     }
                 }
 
-                if !mine.isEmpty {
-                    Section("我的电脑") {
-                        ForEach(mine) { c in
-                            ComputerRow(computer: c)
+                Section {
+                    ForEach(online) { c in
+                        ComputerRow(computer: c, showID: names.contains(c.name))
+                    }
+                    if online.isEmpty {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("正在找同一网络、Tailscale 和账号里的电脑…").foregroundStyle(Color.secondary)
                         }
+                    }
+                } header: {
+                    Text("在线")
+                } footer: {
+                    if !model.signedIn {
+                        Button("登录账号，同一账号的电脑不用配对码，异地也能连") { model.tab = .me }
+                            .font(.footnote)
                     }
                 }
 
-                Section {
-                    ForEach(nearbyOnly) { c in
-                        ComputerRow(computer: c)
-                    }
-                } header: {
-                    Text("附近")
-                } footer: {
-                    VStack(alignment: .leading, spacing: 10) {
-                        if nearbyOnly.isEmpty {
-                            HStack(spacing: 8) {
-                                ProgressView().controlSize(.small)
-                                Text("正在搜索同一网络里的电脑…")
+                if !offline.isEmpty {
+                    Section {
+                        DisclosureGroup(isExpanded: $showOffline) {
+                            ForEach(offline) { c in
+                                ComputerRow(computer: c, showID: names.contains(c.name))
                             }
+                        } label: {
+                            Text("离线的电脑（\(offline.count) 台）").foregroundStyle(Color.secondary)
                         }
-                        if !model.signedIn {
-                            Button("登录账号，同一账号的电脑不用配对码") { model.tab = .me }
-                                .font(.footnote)
-                        }
+                    } footer: {
+                        if showOffline { Text("左滑可以忘记不再用的电脑。") }
                     }
                 }
+
+                UURemoteSection(account: uu.account)
 
                 if model.connection.phase == .failed, !model.connection.errorMessage.isEmpty,
                    model.pinPrompt == nil {
@@ -137,7 +149,7 @@ private struct CurrentConnectionRow: View {
     }
 
     private func statusText(_ s: ConnectionState) -> String {
-        var parts = ["已连接", s.p2p ? "P2P 直连" : (s.isRelay ? "经网关" : "局域网")]
+        var parts = ["已连接", model.route()]
         if let ms = model.rttMs { parts.append("\(ms) ms") }
         return parts.joined(separator: " · ")
     }
@@ -146,6 +158,7 @@ private struct CurrentConnectionRow: View {
 private struct ComputerRow: View {
     @EnvironmentObject private var model: AppModel
     let computer: Computer
+    var showID = false
 
     private var isCurrent: Bool {
         model.connection.phase != .idle && model.connection.phase != .failed && model.connection.host.hostID == computer.id
@@ -156,15 +169,31 @@ private struct ComputerRow: View {
             model.connect(computer)
         } label: {
             HStack(spacing: 14) {
-                Image(systemName: "laptopcomputer")
-                    .font(.title3)
-                    .foregroundStyle(computer.reach == .offline ? Color.secondary : Color.accentColor)
-                    .frame(width: 36)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(computer.name).font(.body.weight(.medium)).foregroundStyle(Color.primary)
-                    Text(subtitle).font(.subheadline).foregroundStyle(Color.secondary)
+                ZStack(alignment: .bottomTrailing) {
+                    Image(systemName: computer.nearby.map { !$0.hasGUI } == true ? "server.rack" : "laptopcomputer")
+                        .font(.title3)
+                        .foregroundStyle(computer.reach == .offline ? Color.secondary : Color.accentColor)
+                        .frame(width: 36, height: 28)
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 9, height: 9)
+                        .overlay(Circle().stroke(Color(uiColor: .secondarySystemGroupedBackground), lineWidth: 2))
+                        .offset(x: 2, y: 2)
                 }
-                Spacer()
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(computer.name).font(.body.weight(.medium)).foregroundStyle(Color.primary).lineLimit(1)
+                        if showID {
+                            Text(String(computer.id.prefix(4)).uppercased())
+                                .font(.caption2.monospaced().weight(.semibold))
+                                .foregroundStyle(Color.secondary)
+                                .padding(.horizontal, 5).padding(.vertical, 1)
+                                .background(Color.secondary.opacity(0.15), in: Capsule())
+                        }
+                    }
+                    Text(subtitle).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
                 if isCurrent {
                     Image(systemName: "checkmark").foregroundStyle(.tint)
                 }
@@ -178,15 +207,35 @@ private struct ComputerRow: View {
         }
     }
 
+    private var dotColor: Color {
+        switch computer.reach {
+        case .lan: return .green
+        case .tailscale: return .teal
+        case .relay: return .purple
+        case .gateway: return .blue
+        case .offline: return Color(uiColor: .systemGray3)
+        }
+    }
+
     private var subtitle: String {
         var parts: [String] = []
         switch computer.reach {
-        case .lan: parts.append("在线 · 局域网")
-        case .tailscale: parts.append("在线 · Tailscale")
-        case .gateway: parts.append("在线 · 经网关")
-        case .offline: parts.append(computer.onAccount ? "离线" : "不在附近")
+        case .lan: parts.append("局域网")
+        case .tailscale: parts.append("Tailscale")
+        case .relay: parts.append("经 \(computer.nearby?.via ?? "其他电脑") 转接")
+        case .gateway: parts.append("经网关")
+        case .offline:
+            if let s = computer.saved {
+                parts.append("上次连接 " + s.lastConnected.formatted(.relative(presentation: .named)))
+            } else {
+                parts.append("离线")
+            }
         }
-        if computer.onAccount { parts.append("同一账号") }
+        if computer.saved == nil, !computer.onAccount, computer.reach != .offline {
+            parts.append("新电脑 · 点按配对")
+        } else if computer.onAccount {
+            parts.append("同一账号")
+        }
         if let n = computer.nearby, !n.hasGUI { parts.append("仅终端") }
         return parts.joined(separator: " · ")
     }

@@ -68,6 +68,10 @@ type Server struct {
 	ln       net.Listener
 	upgrader websocket.Upgrader
 
+	peersMu  sync.Mutex
+	peers    *discovery.Scanner // other AnyRemote computers this one can pass devices on to
+	forwards atomic.Int32       // connections being passed on right now
+
 	relayMu      sync.RWMutex
 	relayCancel  context.CancelFunc
 	relayURL     string
@@ -356,6 +360,8 @@ func (s *Server) Start(ctx context.Context) error {
 		_ = json.NewEncoder(w).Encode(s.HostInfo())
 	})
 	mux.HandleFunc("/ws", s.handleWebSocket)
+	mux.HandleFunc("/api/v1/peers", s.handlePeers)
+	mux.HandleFunc("/f/", s.handleForward)
 	s.registerMobileStandaloneRoutes(mux)
 
 	s.httpSrv = &http.Server{
@@ -368,6 +374,7 @@ func (s *Server) Start(ctx context.Context) error {
 			log.Printf("[anyremoted] UDP LAN advertiser notice: %v", err)
 		}
 		s.startBonjour()
+		s.startPeerDiscovery(ctx)
 	}
 
 	if strings.TrimSpace(s.cfg.RelayURL) != "" {
@@ -616,6 +623,7 @@ func (s *Server) watchAIStatusLoop(ctx context.Context) {
 			prev := s.aiStatus
 			s.aiMu.Unlock()
 			next := map[uint32]protocol.AIStatus{}
+			codex := protocol.AIStatus("")
 			for _, app := range s.catalog.Snapshot(wins) {
 				if app.Category != protocol.CategoryAICoding {
 					continue
@@ -624,7 +632,21 @@ func (s *Server) watchAIStatusLoop(ctx context.Context) {
 					if w.Minimized {
 						continue
 					}
-					st := ai.AIStatus(w.WindowID)
+					var st protocol.AIStatus
+					if app.ID == "codex" {
+						// Codex's window doesn't answer accessibility queries; its task logs say.
+						if codex == "" {
+							codex = codexDesktopStatus(time.Now())
+						}
+						st = codex
+					} else {
+						st = ai.AIStatus(w.WindowID)
+						// "Waiting for your reply" only makes sense for a chat app; an editor with
+						// nothing running just shows no badge.
+						if st == protocol.AIIdle && app.ID != "claude" {
+							st = ""
+						}
+					}
 					if st == "" {
 						continue
 					}
@@ -755,6 +777,7 @@ type clientConn struct {
 
 	termMu    sync.Mutex
 	termUnsub map[string]func()
+	termSize  map[string]func(cols, rows uint16) // this device's size, for each attached terminal
 
 	rtcMu     sync.Mutex
 	rtc       *transport.Peer
@@ -779,6 +802,7 @@ func (s *Server) serveWSConn(ws *websocket.Conn) {
 		h264Out:   make(chan protocol.VideoFrame, 64),
 		abr:       newAdaptiveController(true),
 		termUnsub: make(map[string]func()),
+		termSize:  make(map[string]func(cols, rows uint16)),
 	}
 	cc.preferRTC.Store(true)
 	s.clientsMu.Lock()
@@ -1238,7 +1262,12 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 	case protocol.MsgTermResize:
 		var req protocol.TermResizeRequest
 		if json.Unmarshal(env.Payload, &req) == nil {
-			if sess, ok := c.srv.pty.Get(req.SessionID); ok {
+			c.termMu.Lock()
+			resize := c.termSize[req.SessionID]
+			c.termMu.Unlock()
+			if resize != nil {
+				resize(req.Cols, req.Rows) // the terminal fits the smallest device watching it
+			} else if sess, ok := c.srv.pty.Get(req.SessionID); ok {
 				_ = sess.Resize(req.Cols, req.Rows)
 			}
 		}
@@ -1686,9 +1715,10 @@ func (c *clientConn) attachTerm(sessionID string, cols, rows uint16) {
 	}
 	c.detachTerm(sessionID)
 
-	backlog, ch, unsub := sess.Subscribe(cols, rows)
+	backlog, ch, resize, unsub := sess.Subscribe(cols, rows)
 	c.termMu.Lock()
 	c.termUnsub[sessionID] = unsub
+	c.termSize[sessionID] = resize
 	c.termMu.Unlock()
 
 	if len(backlog) > 0 {
@@ -1726,6 +1756,7 @@ func (c *clientConn) detachTerm(sessionID string) {
 	if ok {
 		delete(c.termUnsub, sessionID)
 	}
+	delete(c.termSize, sessionID)
 	c.termMu.Unlock()
 	if ok && unsub != nil {
 		unsub()

@@ -38,7 +38,7 @@ case "$MODE" in
   device)
     DEVICE="${2:-${DEVICE:-}}"
     if [[ -z "$DEVICE" ]]; then
-      DEVICE="$(xcrun devicectl list devices 2>/dev/null | awk '(/connected/ || /available/) && /physical/ {for (i=1;i<=NF;i++) if ($i ~ /^[0-9A-F]{8}-[0-9A-F]{16}$/) {print $i; exit}}')"
+      DEVICE="$(xcrun devicectl list devices 2>/dev/null | awk '!/unavailable/ && (/connected/ || /available/) && /physical/ {for (i=1;i<=NF;i++) if ($i ~ /^[0-9A-F]{8}-[0-9A-F]{16}$/) {print $i; exit}}')"
     fi
     [[ -n "$DEVICE" ]] || { echo "没找到已连接的 iPhone"; exit 1; }
     echo "== 编译真机版 ($DEVICE)…"

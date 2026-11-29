@@ -98,6 +98,7 @@ type Session struct {
 	ptmx      *os.File
 	ring      *ringBuffer
 	subs      map[uint64]chan []byte
+	sizes     map[uint64][2]uint16 // each attached device's screen, cols × rows
 	nextSubID uint64
 	done      chan struct{}
 	onExit    func(sessionID string, code int)
@@ -147,17 +148,34 @@ func (s *Session) Resize(cols, rows uint16) error {
 }
 
 // Subscribe attaches a client, atomically returning the buffered scrollback and a live channel.
-func (s *Session) Subscribe(cols, rows uint16) (backlog []byte, ch <-chan []byte, unsubscribe func()) {
-	if cols > 0 && rows > 0 {
-		_ = s.Resize(cols, rows)
-	}
+// Several devices can be attached at once: the terminal takes the smallest of their sizes (as
+// tmux does), so its lines fit every screen; resize tells it this device's size changed.
+func (s *Session) Subscribe(cols, rows uint16) (backlog []byte, ch <-chan []byte, resize func(cols, rows uint16), unsubscribe func()) {
 	s.mu.Lock()
 	backlog = s.ring.Snapshot()
-	subCh := make(chan []byte, 128)
+	subCh := make(chan []byte, 512)
 	id := atomic.AddUint64(&s.nextSubID, 1)
 	s.subs[id] = subCh
+	if s.sizes == nil {
+		s.sizes = map[uint64][2]uint16{}
+	}
+	if cols > 0 && rows > 0 {
+		s.sizes[id] = [2]uint16{cols, rows}
+	}
 	s.mu.Unlock()
+	s.fitToDevices()
 
+	resize = func(cols, rows uint16) {
+		if cols == 0 || rows == 0 {
+			return
+		}
+		s.mu.Lock()
+		if _, ok := s.subs[id]; ok {
+			s.sizes[id] = [2]uint16{cols, rows}
+		}
+		s.mu.Unlock()
+		s.fitToDevices()
+	}
 	var once sync.Once
 	unsub := func() {
 		once.Do(func() {
@@ -166,10 +184,31 @@ func (s *Session) Subscribe(cols, rows uint16) (backlog []byte, ch <-chan []byte
 				delete(s.subs, id)
 				close(c)
 			}
+			delete(s.sizes, id)
 			s.mu.Unlock()
+			s.fitToDevices() // a smaller device left: the others get their room back
 		})
 	}
-	return backlog, subCh, unsub
+	return backlog, subCh, resize, unsub
+}
+
+// fitToDevices sizes the terminal to the smallest attached device.
+func (s *Session) fitToDevices() {
+	s.mu.Lock()
+	var cols, rows uint16
+	for _, sz := range s.sizes {
+		if cols == 0 || sz[0] < cols {
+			cols = sz[0]
+		}
+		if rows == 0 || sz[1] < rows {
+			rows = sz[1]
+		}
+	}
+	same := cols == s.info.Cols && rows == s.info.Rows
+	s.mu.Unlock()
+	if cols > 0 && rows > 0 && !same {
+		_ = s.Resize(cols, rows)
+	}
 }
 
 func (s *Session) Kill() error {

@@ -33,6 +33,8 @@
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>AnyRemote 不使用麦克风。连接 UU 远程电脑用到的通话组件会询问它，拒绝不影响使用。</string>
 	<key>NSCameraUsageDescription</key>
 	<string>扫描电脑上的二维码来连接电脑。</string>
 	<key>NSBonjourServices</key>
@@ -54,7 +56,12 @@
 		<false/>
 	</dict>
 	<key>UILaunchScreen</key>
-	<dict/>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+		<key>UIImageName</key>
+		<string>LaunchLogo</string>
+	</dict>
 	<key>UIRequiredDeviceCapabilities</key>
 	<array>
 		<string>arm64</string>
