@@ -91,6 +91,13 @@ final class AppModel: ObservableObject {
     /// The endpoints of the computer being connected to, remembered with it once connected.
     private var pendingEndpoints = ""
     private var accountFetchedAt: Date?
+    /// The app is in front (reconnecting only happens then).
+    private var active = false
+    /// Reconnecting by itself after a connection that was up dropped: to which computer, how many
+    /// tries so far, and the next one waiting.
+    private var reconnectHostID = ""
+    private var reconnectTries = 0
+    private var reconnectTask: Task<Void, Never>?
 
     var signedIn: Bool { !accountToken.isEmpty && !accountGateway.isEmpty }
 
@@ -120,22 +127,30 @@ final class AppModel: ObservableObject {
     /// Starts looking for computers and reconnects to the last one, at launch and on returning to
     /// the foreground.
     func becameActive() {
+        active = true
         core?.startDiscovery()
         bonjour.start()
         refreshAccountIfStale()
         switch connection.phase {
         case .connected, .connecting:
             return
-        case .failed where connection.errorCode != MobilecoreErrCodeLost:
+        case .failed where connection.errorCode != MobilecoreErrCodeLost && reconnectTries == 0:
             return // a refusal, which a retry won't fix
         default:
-            if let last = saved.max(by: { $0.lastConnected < $1.lastConnected }) {
+            if reconnectTries > 0, !reconnectHostID.isEmpty {
+                reconnectTask?.cancel()
+                reconnectTask = nil
+                redial(reconnectHostID)
+            } else if let last = saved.max(by: { $0.lastConnected < $1.lastConnected }) {
                 connect(endpoints: last.endpoints, pin: "", name: last.name, hostID: last.hostID)
             }
         }
     }
 
     func wentToBackground() {
+        active = false
+        reconnectTask?.cancel() // tried again on coming back
+        reconnectTask = nil
         core?.stopDiscovery()
         bonjour.stop()
         // Leaving the app: windows resized for the phone go back to their size on the computer.
@@ -174,8 +189,19 @@ final class AppModel: ObservableObject {
             switch s.phase {
             case .connected:
                 remember(s)
-                if was != .connected { tab = .windows }
+                let reconnected = reconnectTries > 0 && s.host.hostID == reconnectHostID
+                stopReconnecting()
+                // Back after a drop: stay where you were (the window open, the same tab).
+                if was != .connected, !reconnected { tab = .windows }
             case .failed:
+                if s.errorCode == MobilecoreErrCodeLost {
+                    reconnectHostID = s.host.hostID
+                    scheduleReconnect()
+                } else if reconnectTries > 0, s.errorCode == MobilecoreErrCodeNetwork {
+                    scheduleReconnect() // not back yet: try again in a while
+                } else {
+                    stopReconnecting()
+                }
                 icons = [:]
                 if s.errorCode == MobilecoreErrCodePINRequired || s.errorCode == MobilecoreErrCodePINWrong {
                     pinPrompt = PINPrompt(endpoint: s.endpoint, hostName: s.host.hostname, message: s.errorMessage)
@@ -288,11 +314,18 @@ final class AppModel: ObservableObject {
     // MARK: - Connecting
 
     func connect(endpoints: String, pin: String, name: String = "", hostID: String = "") {
+        stopReconnecting()
         pendingEndpoints = endpoints
         core?.connect(endpoints, pin: pin)
     }
 
     func connect(_ c: Computer) {
+        connect(endpoints: endpoints(for: c), pin: "", name: c.name, hostID: c.id)
+    }
+
+    /// Everywhere a computer might answer: nearby addresses first, then the saved ones, then the
+    /// account's gateway.
+    private func endpoints(for c: Computer) -> String {
         var eps: [String] = []
         if let n = c.nearby { eps.append(contentsOf: n.endpoint.split(separator: ",").map(String.init)) }
         if let s = c.saved {
@@ -302,7 +335,7 @@ final class AppModel: ObservableObject {
             let relay = MobilecoreRelayEndpoint(accountGateway, c.id)
             if !eps.contains(relay) { eps.append(relay) }
         }
-        connect(endpoints: eps.joined(separator: ","), pin: "", name: c.name, hostID: c.id)
+        return eps.joined(separator: ",")
     }
 
     /// Connects with a pairing link (a QR code or a deep link). False when text isn't one.
@@ -320,7 +353,45 @@ final class AppModel: ObservableObject {
     }
 
     func disconnect() {
+        stopReconnecting()
         core?.disconnect()
+    }
+
+    // MARK: - Reconnecting
+
+    /// Tries the dropped computer again, soon at first and then every 10 seconds, while the app is
+    /// in front: a Wi-Fi blip or the computer restarting needs no tap to get back.
+    private func scheduleReconnect() {
+        guard active, !reconnectHostID.isEmpty, reconnectTask == nil else { return }
+        let delays: [Double] = [0.5, 1, 2, 3, 5, 8]
+        let wait = reconnectTries < delays.count ? delays[reconnectTries] : 10
+        reconnectTries += 1
+        let hostID = reconnectHostID
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard let self, !Task.isCancelled else { return }
+            self.reconnectTask = nil
+            guard self.active, self.connection.phase == .failed, self.reconnectHostID == hostID else { return }
+            self.redial(hostID)
+        }
+    }
+
+    private func redial(_ hostID: String) {
+        let all = computers.mine + computers.nearbyOnly
+        if let c = all.first(where: { $0.id == hostID }) {
+            pendingEndpoints = endpoints(for: c)
+        } else if let s = saved.first(where: { $0.hostID == hostID }) {
+            pendingEndpoints = s.endpoints
+        }
+        guard !pendingEndpoints.isEmpty else { return }
+        core?.connect(pendingEndpoints, pin: "")
+    }
+
+    private func stopReconnecting() {
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        reconnectTries = 0
+        reconnectHostID = ""
     }
 
     func refreshState() {
