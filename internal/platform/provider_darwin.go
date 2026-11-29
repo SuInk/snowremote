@@ -42,6 +42,7 @@ type darwinProvider struct {
 	listWindowsJSON    func() uintptr
 	focusWindow        func(windowID uint32) int32
 	resizeWindow       func(windowID uint32, width, height float64) int32
+	moveWindow         func(windowID uint32, x, y float64) int32
 	injectInputJSON    func(jsonStr string) int32
 	streamStart        func(windowID uint32, maxFPS, maxWidth, quality, showCursor int32) uint64
 	streamUpdate       func(handle uint64, maxFPS, maxWidth, quality, showCursor int32)
@@ -96,6 +97,7 @@ func NewProvider() (Provider, error) {
 	purego.RegisterLibFunc(&p.listWindowsJSON, cachedLib, "ar_list_windows_json")
 	purego.RegisterLibFunc(&p.focusWindow, cachedLib, "ar_focus_window")
 	purego.RegisterLibFunc(&p.resizeWindow, cachedLib, "ar_resize_window")
+	purego.RegisterLibFunc(&p.moveWindow, cachedLib, "ar_move_window")
 	purego.RegisterLibFunc(&p.injectInputJSON, cachedLib, "ar_inject_input_json")
 	purego.RegisterLibFunc(&p.streamStart, cachedLib, "ar_stream_start")
 	purego.RegisterLibFunc(&p.streamUpdate, cachedLib, "ar_stream_update")
@@ -374,6 +376,14 @@ func (p *darwinProvider) FocusWindow(windowID uint32) error {
 func (p *darwinProvider) ResizeWindow(windowID uint32, width, height float64) error {
 	if rc := p.resizeWindow(windowID, width, height); rc != 0 {
 		return fmt.Errorf("resize window %d failed (code %d; check Accessibility permission)", windowID, rc)
+	}
+	return nil
+}
+
+// MoveWindow puts a window's top-left corner at (x, y), in global screen points.
+func (p *darwinProvider) MoveWindow(windowID uint32, x, y float64) error {
+	if rc := p.moveWindow(windowID, x, y); rc != 0 {
+		return fmt.Errorf("move window %d failed (code %d)", windowID, rc)
 	}
 	return nil
 }

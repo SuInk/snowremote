@@ -95,9 +95,25 @@ type Server struct {
 
 type savedWindowBounds struct {
 	WindowID uint32
+	X, Y     float64
+	HasPos   bool // X, Y are where the window was: a resize may move it up to fit the new height
 	Width    float64
 	Height   float64
 	Owner    *clientConn
+}
+
+// windowMover is a platform that can also move windows (macOS), so a restore puts them back
+// where they were as well as at their size.
+type windowMover interface {
+	MoveWindow(windowID uint32, x, y float64) error
+}
+
+// restoreWindow gives a window back the size, and position, it had before the phone resized it.
+func (s *Server) restoreWindow(t savedWindowBounds) {
+	_ = s.plat.ResizeWindow(t.WindowID, t.Width, t.Height)
+	if m, ok := s.plat.(windowMover); ok && t.HasPos {
+		_ = m.MoveWindow(t.WindowID, t.X, t.Y)
+	}
 }
 
 func NewServer(cfg Config) (*Server, error) {
@@ -234,11 +250,11 @@ func (s *Server) recordOriginalBoundsBeforeResize(windowID uint32, targetW, targ
 		return
 	}
 	wins, _ := s.plat.ListWindows()
-	var curW, curH float64
+	var curX, curY, curW, curH float64
 	found := false
 	for _, w := range wins {
 		if w.WindowID == windowID {
-			curW, curH = w.Bounds.Width, w.Bounds.Height
+			curX, curY, curW, curH = w.Bounds.X, w.Bounds.Y, w.Bounds.Width, w.Bounds.Height
 			found = true
 			break
 		}
@@ -265,6 +281,9 @@ func (s *Server) recordOriginalBoundsBeforeResize(windowID uint32, targetW, targ
 	}
 	s.origWindows[windowID] = savedWindowBounds{
 		WindowID: windowID,
+		X:        curX,
+		Y:        curY,
+		HasPos:   found,
 		Width:    curW,
 		Height:   curH,
 		Owner:    owner,
@@ -283,7 +302,7 @@ func (s *Server) restoreWindowsOwnedBy(owner *clientConn) int {
 	s.winRestoreMu.Unlock()
 
 	for _, t := range targets {
-		_ = s.plat.ResizeWindow(t.WindowID, t.Width, t.Height)
+		s.restoreWindow(t)
 	}
 	if len(targets) > 0 {
 		go func() {
@@ -314,7 +333,7 @@ func (s *Server) RestoreWindows(windowID uint32) int {
 	restoredSet := map[uint32]bool{}
 	for _, t := range targets {
 		restoredSet[t.WindowID] = true
-		_ = s.plat.ResizeWindow(t.WindowID, t.Width, t.Height)
+		s.restoreWindow(t)
 	}
 
 	// Catch any desktop window still stuck at mobile 500×820 portrait dimensions from an earlier run

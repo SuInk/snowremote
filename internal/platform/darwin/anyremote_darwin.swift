@@ -1261,11 +1261,47 @@ public func ar_resize_window(_ windowID: UInt32, _ width: Double, _ height: Doub
     let appElem = AXUIElementCreateApplication(info.pid)
     guard let axWin = matchAXWindow(appElem: appElem, targetBounds: info.bounds) else { return -2 }
     var newSize = CGSize(width: max(320.0, width), height: max(240.0, height))
-    if let axVal = AXValueCreate(.cgSize, &newSize) {
-        let res = AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, axVal)
-        return res == .success ? 0 : -3
+    guard let axVal = AXValueCreate(.cgSize, &newSize) else { return -4 }
+    guard AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, axVal) == .success else { return -3 }
+    // macOS won't grow a window past the bottom of its screen: one sitting low only gets narrower
+    // instead of tall (the phone's portrait reflow came out square). Move it up as far as the new
+    // height needs, then ask for the size again.
+    if let disp = displayBounds(containing: info.bounds), info.bounds.minY + newSize.height > disp.maxY {
+        var pos = CGPoint(x: info.bounds.minX, y: max(disp.minY, disp.maxY - newSize.height))
+        if let p = AXValueCreate(.cgPoint, &pos) {
+            AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, p)
+        }
+        AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, axVal)
     }
-    return -4
+    return 0
+}
+
+/// Moves a window's top-left corner (global, top-left-origin coordinates) back where it was.
+@_cdecl("ar_move_window")
+public func ar_move_window(_ windowID: UInt32, _ x: Double, _ y: Double) -> Int32 {
+    guard let info = findWindowBoundsAndPID(windowID: windowID), info.pid > 0 else { return -1 }
+    let appElem = AXUIElementCreateApplication(info.pid)
+    guard let axWin = matchAXWindow(appElem: appElem, targetBounds: info.bounds) else { return -2 }
+    var pos = CGPoint(x: x, y: y)
+    guard let p = AXValueCreate(.cgPoint, &pos) else { return -4 }
+    return AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, p) == .success ? 0 : -3
+}
+
+/// The bounds of the display holding most of rect, in the same coordinates as CGWindow bounds.
+private func displayBounds(containing rect: CGRect) -> CGRect? {
+    var count: UInt32 = 0
+    guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return nil }
+    var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+    guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return nil }
+    var best: CGRect?
+    var bestArea: CGFloat = -1
+    for id in ids.prefix(Int(count)) {
+        let b = CGDisplayBounds(id)
+        let i = b.intersection(rect)
+        let area = i.isNull ? 0 : i.width * i.height
+        if area > bestArea { bestArea = area; best = b }
+    }
+    return best
 }
 
 @_cdecl("ar_inject_input_json")
