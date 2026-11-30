@@ -304,6 +304,7 @@ private struct ShortcutBar<Leading: View>: View {
                                 .frame(minWidth: 34, minHeight: 36)
                         }
                         .glassButtonStyle()
+                        .buttonBorderShape(.capsule)
                     }
                 }
             }
@@ -313,6 +314,7 @@ private struct ShortcutBar<Leading: View>: View {
                 Image(systemName: typing ? "keyboard.chevron.compact.down" : "keyboard").frame(width: 36, height: 36)
             }
             .glassButtonStyle()
+            .buttonBorderShape(.circle)
             .accessibilityLabel(typing ? "收起键盘" : "打字")
             Button {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()

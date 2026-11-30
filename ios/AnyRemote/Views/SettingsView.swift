@@ -150,6 +150,7 @@ struct AccountView: View {
             }
         }
         .navigationTitle("账号")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -258,13 +259,16 @@ private struct SignInForm: View {
                 Button {
                     submit()
                 } label: {
-                    HStack {
-                        Spacer()
-                        if busy { ProgressView() } else { Text(signUp ? "注册并登录" : "登录").bold() }
-                        Spacer()
+                    Group {
+                        if busy { ProgressView().tint(.white) } else { Text(signUp ? "注册并登录" : "登录").font(.headline) }
                     }
+                    .frame(maxWidth: .infinity, minHeight: 36)
                 }
+                .glassProminentButtonStyle()
+                .buttonBorderShape(.capsule)
                 .disabled(busy || gateway.isEmpty || username.isEmpty || password.isEmpty)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
             }
         }
         .onAppear {
