@@ -46,6 +46,8 @@ const (
 	MsgInputEvent         MessageType = "input_event"
 	MsgTextFocus          MessageType = "text_focus"
 	MsgKeyframeRequest    MessageType = "keyframe_request"
+	MsgFileChunk          MessageType = "file_chunk"
+	MsgFileResult         MessageType = "file_result"
 	MsgClipboardSync      MessageType = "clipboard_sync"
 	MsgUnlockHost         MessageType = "unlock_host"
 	MsgUnlockHostResult   MessageType = "unlock_host_result"
@@ -103,6 +105,7 @@ type HostInfo struct {
 	CanUnlock              bool     `json:"can_unlock"`
 	LoginUser              string   `json:"login_user,omitempty"`
 	UnlockPublicKey        string   `json:"unlock_public_key,omitempty"`
+	UnlockEscrow           bool     `json:"unlock_escrow,omitempty"` // keeps unlock passwords itself (Keep / EscrowKey)
 	ResizedWindows         int      `json:"resized_windows,omitempty"`
 	Addresses              []string `json:"addresses,omitempty"`
 	Port                   int      `json:"port"`
@@ -189,6 +192,23 @@ type StateSnapshot struct {
 	Host     HostInfo          `json:"host"`
 	Apps     []AppEntry        `json:"apps"`
 	Sessions []TermSessionInfo `json:"sessions"`
+	// Displays are the computer's screens, each streamable whole: start a window stream (and send
+	// input) with DisplayID as the window ID.
+	Displays []DisplayInfo `json:"displays,omitempty"`
+}
+
+// DisplayStreamFlag marks a window ID that stands for a whole display (DisplayInfo.DisplayID).
+const DisplayStreamFlag uint32 = 0x80000000
+
+// IsDisplayStream reports whether a window ID is a whole display.
+func IsDisplayStream(windowID uint32) bool { return windowID&DisplayStreamFlag != 0 }
+
+// DisplayInfo is one of the computer's screens.
+type DisplayInfo struct {
+	DisplayID uint32 `json:"display_id"` // the ID to stream and send input to, DisplayStreamFlag set
+	Name      string `json:"name"`
+	Main      bool   `json:"main"`
+	Bounds    Rect   `json:"bounds"` // global points
 }
 
 // Authentication Handshake Payloads
@@ -199,6 +219,9 @@ type HelloRequest struct {
 	Version    string `json:"version"`
 	// KexPublicKey is the client's ephemeral X25519 key for the end-to-end channel (securechan).
 	KexPublicKey string `json:"kex_public_key"`
+	// PQKexPublicKey is the client's ML-KEM-768 encapsulation key; the channel is post-quantum when
+	// the host answers with PQCiphertext.
+	PQKexPublicKey string `json:"pq_kex_public_key,omitempty"`
 }
 
 type HelloChallenge struct {
@@ -209,6 +232,8 @@ type HelloChallenge struct {
 	HostPublicKey string `json:"host_public_key"`
 	// KexPublicKey is the host's ephemeral X25519 key for the end-to-end channel.
 	KexPublicKey string `json:"kex_public_key"`
+	// PQCiphertext is ML-KEM-768 encapsulated to the client's PQKexPublicKey.
+	PQCiphertext string `json:"pq_ciphertext,omitempty"`
 	// HostSignature is the host's Ed25519 signature over the securechan transcript hash.
 	HostSignature string `json:"host_signature"`
 }
@@ -320,6 +345,11 @@ type UnlockHostRequest struct {
 	Nonce           string `json:"nonce,omitempty"`
 	Ciphertext      string `json:"ciphertext,omitempty"`
 	VerifyOnly      bool   `json:"verify_only,omitempty"`
+	// Keep asks the computer to keep the password (sealed) for this device and answer with the key
+	// that opens it (UnlockHostResult.EscrowKey); see auth/unlock_escrow.go.
+	Keep bool `json:"keep,omitempty"`
+	// EscrowKey unlocks with the password the computer keeps for this device, instead of sending it.
+	EscrowKey string `json:"escrow_key,omitempty"`
 }
 
 // UnlockHostResult reports the outcome of a remote Mac wake/unlock or password verification request.
@@ -328,6 +358,11 @@ type UnlockHostResult struct {
 	ScreenLocked bool   `json:"screen_locked"`
 	Verified     bool   `json:"verified"`
 	Message      string `json:"message,omitempty"`
+	// EscrowKey opens the password the computer now keeps for this device (after Keep).
+	EscrowKey string `json:"escrow_key,omitempty"`
+	// EscrowGone means the computer no longer keeps a password for this device (or the one it kept
+	// is wrong now): the device forgets its key and asks for the password again.
+	EscrowGone bool `json:"escrow_gone,omitempty"`
 }
 
 // Stream Control Payloads
@@ -340,6 +375,37 @@ type StartWindowStreamRequest struct {
 	AdaptiveABR bool   `json:"adaptive_abr"`
 	PreferRTC   bool   `json:"prefer_rtc"`
 	Codec       string `json:"codec,omitempty"` // "hevc444", "hevc" or "h264" for video; empty: JPEG pictures
+	// Add keeps the device's other window streams going (split screen); otherwise this one
+	// replaces them.
+	Add bool `json:"add,omitempty"`
+}
+
+// StopWindowStreamRequest stops one window's stream (a pane closed); no window ID stops all.
+type StopWindowStreamRequest struct {
+	WindowID uint32 `json:"window_id,omitempty"`
+}
+
+// FileChunk is part of a file the phone sends the computer, in order. The computer saves it in
+// ~/Downloads/AnyRemote; with Paste set, it then puts it on the clipboard and pastes it into
+// WindowID (an image lands in a chat box as a picture).
+type FileChunk struct {
+	UploadID string `json:"upload_id"`
+	Name     string `json:"name"`
+	Size     int64  `json:"size"`
+	Offset   int64  `json:"offset"`
+	Data     []byte `json:"data"`
+	Final    bool   `json:"final"`
+	Paste    bool   `json:"paste,omitempty"`
+	WindowID uint32 `json:"window_id,omitempty"`
+}
+
+// FileResult answers a file's last chunk: where it was saved, and whether it was pasted.
+type FileResult struct {
+	UploadID string `json:"upload_id"`
+	OK       bool   `json:"ok"`
+	Path     string `json:"path,omitempty"`
+	Pasted   bool   `json:"pasted,omitempty"`
+	Error    string `json:"error,omitempty"`
 }
 
 // KeyframeRequest asks for an H.264 keyframe: the phone lost a picture and can't decode the next

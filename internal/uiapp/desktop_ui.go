@@ -3,6 +3,7 @@ package uiapp
 import (
 	"fmt"
 	"runtime"
+	"strings"
 
 	"anyremote/internal/protocol"
 
@@ -179,6 +180,8 @@ func (a *App) renderSidebarWindows(c *ui.Context) {
 					ui.Text(c, title).FontSize(13).Grow(1).MinWidth(0).SingleLine()
 					if !s.Running {
 						ui.Text(c, "已退出").FontSize(11).TextColor(t.TextMuted)
+					} else {
+						aiBadge(c, a.termShown(s))
 					}
 				})
 			})
@@ -216,7 +219,9 @@ func (a *App) sidebarWindowRow(c *ui.Context, it appWinItem) {
 					ui.Text(c, it.app.Name).FontSize(11).TextColor(t.TextMuted).SingleLine()
 				}
 			})
-			if it.win.Focused {
+			if st := a.windowShown(*it.win); st != aiNone {
+				aiBadge(c, st)
+			} else if it.win.Focused {
 				statusDot(c, t.Success)
 			}
 		})
@@ -305,6 +310,11 @@ func (a *App) renderSidebarConnection(c *ui.Context) {
 		proto := "TCP"
 		if a.rtcConnected && !a.settings.ForceTCP {
 			proto = "P2P"
+		}
+		if via := a.relayVia(); via != "" {
+			proto = "经 " + via
+		} else if strings.Contains(a.conn.Endpoint(), "/r/") {
+			proto = "经网关"
 		}
 		sub = fmt.Sprintf("已连接 · %s", proto)
 	case a.reconnecting:
@@ -395,8 +405,12 @@ func (a *App) renderDesktopWindowTile(c *ui.Context, it appWinItem) {
 					}
 					ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).SingleLine()
 				})
-				if it.win != nil && it.win.Focused {
-					statusDot(c, t.Success)
+				if it.win != nil {
+					if st := a.windowShown(*it.win); st != aiNone {
+						aiBadge(c, st)
+					} else if it.win.Focused {
+						statusDot(c, t.Success)
+					}
 				}
 			})
 		})
@@ -412,4 +426,38 @@ func (a *App) renderDesktopWindowTile(c *ui.Context, it appWinItem) {
 			a.createAndOpenTerm(it.app.ID, it.app.Name)
 		}
 	}
+}
+
+// renderDesktopIdleApps lists installed AI apps with no window open: a click starts one.
+func (a *App) renderDesktopIdleApps(c *ui.Context, items []appWinItem) {
+	if len(items) == 0 {
+		return
+	}
+	t := c.Theme()
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		ui.Text(c, "没打开的 AI 应用").FontSize(12.5).TextColor(t.TextMuted).Padding(4, 2, 0, 2)
+		ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
+			for _, it := range items {
+				it := it
+				chip := ui.ButtonBase(c.Key("idle-"+it.app.ID)).Padding(6, 12, 6, 8).Radius(16).Gap(8).
+					AlignItems(ui.Center).Background(t.Surface).Label(it.app.Name).Tooltip("点击在电脑上启动 " + it.app.Name)
+				if chip.Hovered() {
+					chip.Background(t.SurfaceHover)
+				}
+				chip.Children(func() {
+					a.renderAppIcon(c, it.app, 20)
+					ui.Text(c, it.app.Name).FontSize(13)
+				})
+				if chip.Clicked() {
+					switch {
+					case it.app.InstalledGUI && a.conn != nil:
+						_ = a.conn.LaunchApp(it.app.ID, "")
+						c.Toast("正在电脑上启动 " + it.app.Name)
+					case it.app.InstalledCLI:
+						a.createAndOpenTerm(it.app.ID, it.app.Name)
+					}
+				}
+			}
+		})
+	})
 }

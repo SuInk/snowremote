@@ -435,12 +435,18 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         // so ScreenCaptureKit's internal XPC reply queue is never blocked!
         let contentSem = DispatchSemaphore(value: 0)
         var targetWindow: SCWindow?
+        var targetDisplay: SCDisplay?
         var contentError: Error?
+        let displayID = displayIDOfStream(self.windowID)
 
         SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { [weak self] content, err in
             contentError = err
             if let self = self, let content = content {
-                targetWindow = content.windows.first(where: { $0.windowID == self.windowID })
+                if let displayID {
+                    targetDisplay = content.displays.first(where: { $0.displayID == displayID })
+                } else {
+                    targetWindow = content.windows.first(where: { $0.windowID == self.windowID })
+                }
             }
             contentSem.signal()
         }
@@ -455,25 +461,36 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
             return false
         }
         markScreenCaptureVerified()
-        guard let target = targetWindow else {
-            setLastError("Window #\(self.windowID) not found in SCShareableContent")
-            return false
+        let filter: SCContentFilter
+        let frame: CGRect
+        if let displayID {
+            // The whole display: every window, the menu bar and the Dock.
+            guard let display = targetDisplay else {
+                setLastError("Display #\(displayID) not found in SCShareableContent")
+                return false
+            }
+            filter = SCContentFilter(display: display, excludingWindows: [])
+            frame = CGDisplayBounds(displayID)
+        } else {
+            guard let target = targetWindow else {
+                setLastError("Window #\(self.windowID) not found in SCShareableContent")
+                return false
+            }
+            // Another device is watching (the host refuses itself): bring the window forward even
+            // when AnyRemote happens to be the frontmost app here.
+            unminimizeAndFocusWindow(
+                windowID: self.windowID,
+                pid: pid_t(target.owningApplication?.processID ?? 0),
+                activate: true
+            )
+            filter = SCContentFilter(desktopIndependentWindow: target)
+            frame = target.frame
         }
 
-        // Another device is watching (the host refuses itself): bring the window forward even
-        // when AnyRemote happens to be the frontmost app here.
-        unminimizeAndFocusWindow(
-            windowID: self.windowID,
-            pid: pid_t(target.owningApplication?.processID ?? 0),
-            activate: true
-        )
-
         self.lock.lock()
-        self.targetWindowFrame = target.frame
-        let cfg = self.buildConfig(frame: target.frame, fps: maxFPS, maxW: self.maxWidth, cursor: self.showCursor)
+        self.targetWindowFrame = frame
+        let cfg = self.buildConfig(frame: frame, fps: maxFPS, maxW: self.maxWidth, cursor: self.showCursor)
         self.lock.unlock()
-
-        let filter = SCContentFilter(desktopIndependentWindow: target)
 
         // Seed instant Frame #1 via SCScreenshotManager so even a 100% static background window appears in <15ms!
         if #available(macOS 14.0, *) {
@@ -611,7 +628,21 @@ private var nextSessionHandle: UInt64 = 1
 
 // MARK: - Window Lookup, Focus & Full Virtual Key Mapping
 
+/// A stream "window" ID with the top bit set is a whole display: its CGDirectDisplayID in the low
+/// bits. Window numbers never get that high, so the two can't collide.
+let displayStreamFlag: UInt32 = 0x8000_0000
+
+func displayIDOfStream(_ id: UInt32) -> CGDirectDisplayID? {
+    id & displayStreamFlag != 0 ? CGDirectDisplayID(id & ~displayStreamFlag) : nil
+}
+
 private func findWindowBoundsAndPID(windowID: UInt32) -> (bounds: CGRect, pid: pid_t)? {
+    if let did = displayIDOfStream(windowID) {
+        // A whole display: its bounds in global points, and whatever app is in front on it.
+        let b = CGDisplayBounds(did)
+        guard b.width > 0 else { return nil }
+        return (b, NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)
+    }
     guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
         return nil
     }
@@ -675,6 +706,7 @@ private func frontmostNormalWindowID() -> UInt32? {
 }
 
 private func unminimizeAndFocusWindow(windowID: UInt32, pid: pid_t, activate: Bool) {
+    if displayIDOfStream(windowID) != nil { return } // a whole display: nothing to bring forward
     guard let info = findWindowBoundsAndPID(windowID: windowID) else { return }
     let targetPID = pid > 0 ? pid : info.pid
     if targetPID <= 0 { return }
@@ -1154,6 +1186,62 @@ public func ar_write_clipboard(_ cText: UnsafePointer<CChar>?) -> Int64 {
     pb.clearContents()
     pb.setString(str, forType: .string)
     return Int64(pb.changeCount)
+}
+
+/// Puts files on the clipboard (paths separated by newlines), as Finder does when copying them:
+/// each a file URL, an image also as image data, so apps that take a pasted picture (chat boxes)
+/// get the picture. Returns the pasteboard's change count.
+@_cdecl("ar_write_clipboard_files")
+public func ar_write_clipboard_files(_ cPaths: UnsafePointer<CChar>?) -> Int64 {
+    guard let cPaths else { return 0 }
+    let paths = String(cString: cPaths).split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+    guard !paths.isEmpty else { return 0 }
+    var items: [NSPasteboardItem] = []
+    for path in paths {
+        let url = URL(fileURLWithPath: path)
+        let item = NSPasteboardItem()
+        item.setString(url.absoluteString, forType: .fileURL)
+        if paths.count == 1, let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image),
+           let image = NSImage(contentsOf: url), let tiff = image.tiffRepresentation {
+            if let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) {
+                item.setData(png, forType: .png)
+            }
+            item.setData(tiff, forType: .tiff)
+        }
+        items.append(item)
+    }
+    let pb = NSPasteboard.general
+    pb.clearContents()
+    pb.writeObjects(items)
+    return Int64(pb.changeCount)
+}
+
+/// The displays, as JSON: [{"display_id": <stream ID>, "name", "main", "bounds": {x,y,width,height}}].
+/// display_id is what ar_stream_start and ar_inject_input_json take for the whole display.
+@_cdecl("ar_list_displays_json")
+public func ar_list_displays_json() -> UnsafeMutablePointer<CChar>? {
+    var count: UInt32 = 0
+    guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return allocCString("[]") }
+    var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+    guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return allocCString("[]") }
+    var names: [CGDirectDisplayID: String] = [:]
+    for screen in NSScreen.screens {
+        if let n = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
+            names[n.uint32Value] = screen.localizedName
+        }
+    }
+    let main = CGMainDisplayID()
+    let out: [[String: Any]] = ids.prefix(Int(count)).map { id in
+        let b = CGDisplayBounds(id)
+        return [
+            "display_id": Int(id | displayStreamFlag),
+            "name": names[id] ?? (CGDisplayIsBuiltin(id) != 0 ? "内建显示器" : "显示器"),
+            "main": id == main,
+            "bounds": ["x": b.minX, "y": b.minY, "width": b.width, "height": b.height],
+        ]
+    }
+    let data = (try? JSONSerialization.data(withJSONObject: out)) ?? Data("[]".utf8)
+    return allocCString(String(decoding: data, as: UTF8.self))
 }
 
 @_cdecl("ar_list_windows_json")

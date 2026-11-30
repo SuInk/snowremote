@@ -42,6 +42,7 @@ type Callbacks struct {
 	OnAppIcon      func(protocol.AppIcon)
 	OnTextFocus    func(protocol.TextFocus)
 	OnStreamStats  func(protocol.StreamStats)
+	OnFileProgress func(uploadID string, sent, total int64)
 	OnClipboard    func(text string)
 	OnRTT          func(rttMs int64)
 	OnTermExit     func(protocol.TermExitNotice)
@@ -68,9 +69,16 @@ type Client struct {
 
 	unlockKeyMu      sync.RWMutex
 	hostUnlockKeyB64 string
+	// Unlock escrow (auth/unlock_escrow.go): the computer keeps the password, this device the key.
+	store       *auth.Store
+	host        protocol.HostInfo // ID, name and whether it keeps passwords (UnlockEscrow)
+	keepPending *keepRequest      // a password sent with Keep, until its result comes back
 
-	rtcMu       sync.Mutex
-	rtc         *transport.Peer
+	rtcMu    sync.Mutex
+	rtc      *transport.Peer
+	fileMu   sync.Mutex
+	fileWait map[string]chan protocol.FileResult // uploads waiting for the computer's answer
+
 	forceTCP    atomic.Bool
 	streamCodec atomic.Value // string: "h264" or ""
 
@@ -99,6 +107,10 @@ type ConnectOptions struct {
 
 // ErrHandshakeSealed means the host's sealed reply could not be opened: the pairing code was wrong,
 // or something between the two ends altered the handshake.
+// ErrPQDowngrade means a computer that used post-quantum encryption with this device before answered
+// without it: something between the two ends may have stripped it.
+var ErrPQDowngrade = errors.New("这台电脑以前用后量子加密，这次没有，可能有人在中间篡改连接")
+
 var ErrHandshakeSealed = errors.New("pairing code is wrong, or the connection was tampered with")
 
 // relayHostID returns the host ID in a relay endpoint path /r/<ID>/ws, or "".
@@ -262,11 +274,12 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 		return nil, protocol.StateSnapshot{}, err
 	}
 	helloEnv, _ := protocol.NewEnvelope(protocol.MsgHello, "init-1", protocol.HelloRequest{
-		DeviceID:     id.DeviceID,
-		DeviceName:   id.DeviceName,
-		PublicKey:    id.PublicKeyBase64(),
-		Version:      protocol.ProtocolVersion,
-		KexPublicKey: eph.PublicBase64(),
+		DeviceID:       id.DeviceID,
+		DeviceName:     id.DeviceName,
+		PublicKey:      id.PublicKeyBase64(),
+		Version:        protocol.ProtocolVersion,
+		KexPublicKey:   eph.PublicBase64(),
+		PQKexPublicKey: eph.PQPublicBase64(),
 	})
 	if err := writeJSONEnvelope(ws, nil, helloEnv); err != nil {
 		_ = ws.Close()
@@ -315,6 +328,14 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 		HostPublicKey:   chal.HostPublicKey,
 		HostKex:         chal.KexPublicKey,
 	}
+	var pqSecret []byte
+	if chal.PQCiphertext != "" {
+		tr.ClientPQKex, tr.HostPQCipher = eph.PQPublicBase64(), chal.PQCiphertext
+		if pqSecret, err = eph.Decapsulate(chal.PQCiphertext); err != nil {
+			_ = ws.Close()
+			return nil, protocol.StateSnapshot{}, err
+		}
+	}
 	expected := strings.TrimSpace(opts.ExpectedHostID)
 	if expected == "" {
 		expected = relayHostID(wsURL)
@@ -322,6 +343,12 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 	if err := securechan.VerifyHost(tr, chal.HostSignature, chal.Host.HostID, expected); err != nil {
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, err
+	}
+	// A computer that has used post-quantum encryption with this device before must keep doing so: a
+	// classical answer from it means something in between took ML-KEM out.
+	if !tr.PQ() && opts.Store != nil && opts.Store.PQPinned(chal.Host.HostID) {
+		_ = ws.Close()
+		return nil, protocol.StateSnapshot{}, ErrPQDowngrade
 	}
 	if chal.Host.HostID == id.DeviceID || chal.HostPublicKey == id.PublicKeyBase64() {
 		_ = ws.Close()
@@ -337,7 +364,7 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 	if chal.RequiresPIN {
 		pairingCode = auth.NormalizePairingCode(opts.PIN)
 	}
-	sec, err := securechan.Derive(eph, chal.KexPublicKey, tr, pairingCode, false)
+	sec, err := securechan.Derive(eph, chal.KexPublicKey, pqSecret, tr, pairingCode, false)
 	if err != nil {
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, err
@@ -385,6 +412,9 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, err
 	}
+	if tr.PQ() && opts.Store != nil {
+		opts.Store.PinPQ(chal.Host.HostID)
+	}
 
 	ws.SetPongHandler(func(string) error {
 		_ = ws.SetReadDeadline(time.Now().Add(clientReadTimeout))
@@ -400,6 +430,8 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 		cb:               opts.Callbacks,
 		iceServers:       opts.ICEServers,
 		hostUnlockKeyB64: ack.Snapshot.Host.UnlockPublicKey,
+		store:            opts.Store,
+		host:             ack.Snapshot.Host,
 		inputWake:        make(chan struct{}, 1),
 		termSinks:        make(map[string]func([]byte)),
 	}
@@ -487,6 +519,25 @@ func (c *Client) StartWindowStream(windowID uint32, maxFPS, maxWidth, quality in
 	return c.StartWindowStreamEx(windowID, maxFPS, maxWidth, quality, showCursor, false)
 }
 
+// StartWindowStreamAlongside starts a window's stream without stopping the others (split screen).
+func (c *Client) StartWindowStreamAlongside(windowID uint32, maxFPS, maxWidth, quality int, adaptiveABR bool) error {
+	return c.sendControl(protocol.MsgStartWindowStream, protocol.StartWindowStreamRequest{
+		WindowID:    windowID,
+		MaxFPS:      maxFPS,
+		MaxWidth:    maxWidth,
+		Quality:     quality,
+		AdaptiveABR: adaptiveABR,
+		PreferRTC:   !c.forceTCP.Load(),
+		Codec:       c.StreamCodec(),
+		Add:         true,
+	})
+}
+
+// StopOneWindowStream stops one window's stream, leaving the others.
+func (c *Client) StopOneWindowStream(windowID uint32) error {
+	return c.sendControl(protocol.MsgStopWindowStream, protocol.StopWindowStreamRequest{WindowID: windowID})
+}
+
 func (c *Client) StartWindowStreamEx(windowID uint32, maxFPS, maxWidth, quality int, showCursor, adaptiveABR bool) error {
 	return c.sendControl(protocol.MsgStartWindowStream, protocol.StartWindowStreamRequest{
 		WindowID:    windowID,
@@ -526,7 +577,61 @@ func (c *Client) StreamCodec() string {
 	return s
 }
 
-// RequestKeyframe asks for an H.264 keyframe after a picture was lost.
+const fileChunkSize = 256 * 1024
+
+// SendFile sends a file to the computer, which saves it in ~/Downloads/AnyRemote and, with paste,
+// pastes it into windowID. It returns once the computer has it.
+func (c *Client) SendFile(uploadID, name string, r io.Reader, size int64, windowID uint32, paste bool) (protocol.FileResult, error) {
+	wait := make(chan protocol.FileResult, 1)
+	c.fileMu.Lock()
+	if c.fileWait == nil {
+		c.fileWait = map[string]chan protocol.FileResult{}
+	}
+	c.fileWait[uploadID] = wait
+	c.fileMu.Unlock()
+	defer func() {
+		c.fileMu.Lock()
+		delete(c.fileWait, uploadID)
+		c.fileMu.Unlock()
+	}()
+
+	buf := make([]byte, fileChunkSize)
+	var off int64
+	for {
+		n, err := io.ReadFull(r, buf)
+		if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
+			return protocol.FileResult{}, err
+		}
+		final := off+int64(n) >= size || n < len(buf)
+		chunk := protocol.FileChunk{UploadID: uploadID, Name: name, Size: size, Offset: off, Data: buf[:n], Final: final}
+		if final {
+			chunk.Paste, chunk.WindowID = paste, windowID
+		}
+		if err := c.sendControl(protocol.MsgFileChunk, chunk); err != nil {
+			return protocol.FileResult{}, err
+		}
+		off += int64(n)
+		if c.cb.OnFileProgress != nil {
+			c.cb.OnFileProgress(uploadID, off, size)
+		}
+		if final {
+			break
+		}
+	}
+	select {
+	case res := <-wait:
+		if !res.OK {
+			return res, errors.New(res.Error)
+		}
+		return res, nil
+	case <-c.closed:
+		return protocol.FileResult{}, errors.New("连接断开了，文件没发完")
+	case <-time.After(60 * time.Second):
+		return protocol.FileResult{}, errors.New("电脑没有回应")
+	}
+}
+
+// RequestKeyframe asks for a keyframe of windowID (0: every window) after a picture was lost.
 func (c *Client) RequestKeyframe(windowID uint32) error {
 	return c.sendControl(protocol.MsgKeyframeRequest, protocol.KeyframeRequest{WindowID: windowID})
 }
@@ -538,17 +643,29 @@ func (c *Client) SyncClipboard(text string) error {
 	return c.sendControl(protocol.MsgClipboardSync, protocol.ClipboardPayload{Text: text})
 }
 
-// UnlockHost encrypts the macOS account password with the remote host's X25519 public key
-// and asks the host to wake the screen and unlock (or verify the saved password if verifyOnly is true).
-func (c *Client) UnlockHost(password string, verifyOnly bool) error {
+// UnlockHost sends the computer's login password, encrypted for it alone, to wake and unlock its
+// screen (or only check the password, verifyOnly). With keep, the password is saved for unlocking
+// later: the computer keeps it sealed and this device only the key that opens it (auto: send it on
+// its own when the computer locks); a computer too old for that gets the password kept here.
+func (c *Client) UnlockHost(password string, verifyOnly, keep, auto bool) error {
 	if c == nil || c.ws == nil {
 		return errors.New("not connected")
 	}
-	c.unlockKeyMu.RLock()
+	c.unlockKeyMu.Lock()
 	pubKey := c.hostUnlockKeyB64
-	c.unlockKeyMu.RUnlock()
+	h := c.host
+	escrow := keep && h.UnlockEscrow
+	if escrow {
+		c.keepPending = &keepRequest{auto: auto}
+	}
+	c.unlockKeyMu.Unlock()
 	if pubKey == "" {
 		return errors.New("远端主机版本暂不支持加密自动解锁")
+	}
+	if keep && !escrow && c.store != nil && h.HostID != "" {
+		if err := c.store.SaveUnlockCredential(h.HostID, h.Hostname, password, auto); err != nil {
+			return err
+		}
 	}
 	ephemPub, nonce, cipherText, err := auth.EncryptUnlockPassword(pubKey, password)
 	if err != nil {
@@ -559,7 +676,55 @@ func (c *Client) UnlockHost(password string, verifyOnly bool) error {
 		Nonce:           nonce,
 		Ciphertext:      cipherText,
 		VerifyOnly:      verifyOnly,
+		Keep:            escrow,
 	})
+}
+
+// UnlockSaved unlocks with what's saved for the connected computer: the key to the password it keeps,
+// or a password an older version kept here (handed over to the computer to keep, when it can). It
+// reports false when nothing is saved.
+func (c *Client) UnlockSaved(verifyOnly bool) (bool, error) {
+	if c == nil || c.store == nil {
+		return false, nil
+	}
+	c.unlockKeyMu.RLock()
+	h := c.host
+	c.unlockKeyMu.RUnlock()
+	secret, isKey, auto, ok := c.store.GetUnlockSecret(h.HostID)
+	if !ok || secret == "" {
+		return false, nil
+	}
+	if !isKey {
+		return true, c.UnlockHost(secret, verifyOnly, h.UnlockEscrow, auto)
+	}
+	return true, c.sendControl(protocol.MsgUnlockHost, protocol.UnlockHostRequest{EscrowKey: secret, VerifyOnly: verifyOnly})
+}
+
+type keepRequest struct{ auto bool }
+
+// noteUnlockResult keeps the key the computer answers a Keep with, and forgets a key it no longer
+// honours. The key never reaches the callbacks.
+func (c *Client) noteUnlockResult(res *protocol.UnlockHostResult) {
+	c.unlockKeyMu.Lock()
+	h := c.host
+	pending := c.keepPending
+	c.keepPending = nil
+	c.unlockKeyMu.Unlock()
+	if c.store == nil || h.HostID == "" {
+		res.EscrowKey = ""
+		return
+	}
+	switch {
+	case res.EscrowKey != "":
+		auto := pending != nil && pending.auto
+		if pending == nil {
+			_, _, auto, _ = c.store.GetUnlockSecret(h.HostID)
+		}
+		_ = c.store.SaveUnlockKey(h.HostID, h.Hostname, res.EscrowKey, auto)
+	case res.EscrowGone:
+		_ = c.store.DeleteUnlockCredential(h.HostID)
+	}
+	res.EscrowKey = ""
 }
 
 // GetThumbnails asks for a small still of each window; they arrive one by one on OnThumbnail.
@@ -824,6 +989,7 @@ func (c *Client) readLoop() {
 			if json.Unmarshal(env.Payload, &snap) == nil {
 				if snap.Host.UnlockPublicKey != "" {
 					c.unlockKeyMu.Lock()
+					c.host = snap.Host
 					c.hostUnlockKeyB64 = snap.Host.UnlockPublicKey
 					c.unlockKeyMu.Unlock()
 				}
@@ -833,8 +999,11 @@ func (c *Client) readLoop() {
 			}
 		case protocol.MsgUnlockHostResult:
 			var res protocol.UnlockHostResult
-			if json.Unmarshal(env.Payload, &res) == nil && c.cb.OnUnlockResult != nil {
-				c.cb.OnUnlockResult(res)
+			if json.Unmarshal(env.Payload, &res) == nil {
+				c.noteUnlockResult(&res)
+				if c.cb.OnUnlockResult != nil {
+					c.cb.OnUnlockResult(res)
+				}
 			}
 		case protocol.MsgWindowPopupNotice:
 			var notice protocol.WindowPopupNotice
@@ -862,6 +1031,17 @@ func (c *Client) readLoop() {
 			var p protocol.WindowThumbnail
 			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnThumbnail != nil {
 				c.cb.OnThumbnail(p)
+			}
+		case protocol.MsgFileResult:
+			var p protocol.FileResult
+			if json.Unmarshal(env.Payload, &p) == nil {
+				c.fileMu.Lock()
+				ch := c.fileWait[p.UploadID]
+				delete(c.fileWait, p.UploadID)
+				c.fileMu.Unlock()
+				if ch != nil {
+					ch <- p
+				}
 			}
 		case protocol.MsgStreamStats:
 			var p protocol.StreamStats

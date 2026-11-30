@@ -31,15 +31,16 @@ import (
 
 // Event kinds, the first argument of Listener.OnEvent; the second is JSON.
 const (
-	EventState       = "state"        // StateEvent
-	EventSnapshot    = "snapshot"     // protocol.StateSnapshot
-	EventRTT         = "rtt"          // {"ms": n}
-	EventNearby      = "nearby"       // []NearbyHost, when the list changes
-	EventAppIcon     = "app_icon"     // {"app_id", "path"}: an app's icon, saved as PNG at path
-	EventTermExit    = "term_exit"    // protocol.TermExitNotice: a terminal's program ended
-	EventUnlock      = "unlock"       // UnlockEvent: unlocking the computer's screen started, worked or failed
-	EventTextFocus   = "text_focus"   // protocol.TextFocus: a click landed in a text box, or didn't
-	EventStreamStats = "stream_stats" // protocol.StreamStats: how the picture is doing, once a second
+	EventState        = "state"         // StateEvent
+	EventSnapshot     = "snapshot"      // protocol.StateSnapshot
+	EventRTT          = "rtt"           // {"ms": n}
+	EventNearby       = "nearby"        // []NearbyHost, when the list changes
+	EventAppIcon      = "app_icon"      // {"app_id", "path"}: an app's icon, saved as PNG at path
+	EventTermExit     = "term_exit"     // protocol.TermExitNotice: a terminal's program ended
+	EventUnlock       = "unlock"        // UnlockEvent: unlocking the computer's screen started, worked or failed
+	EventTextFocus    = "text_focus"    // protocol.TextFocus: a click landed in a text box, or didn't
+	EventStreamStats  = "stream_stats"  // protocol.StreamStats: how the picture is doing, once a second
+	EventFileProgress = "file_progress" // {"upload_id","sent","total"}: a file on its way to the computer
 )
 
 // Listener hears the core's events.
@@ -110,10 +111,10 @@ type TermSink interface {
 	OnClosed()
 }
 
-// FrameSink takes a window's pictures as they arrive (codec 1 is JPEG, the only one hosts send
-// today), on a goroutine of the core's own: only the newest picture waits while the sink is busy.
+// FrameSink takes a window's pictures as they arrive, on a goroutine of the core's own: codec 4
+// (HEVC) or 2 (H.264) every picture in order, Annex-B; codec 1 (JPEG) only the newest.
 type FrameSink interface {
-	OnFrame(codec, width, height int, seq int64, data []byte)
+	OnFrame(windowID int64, codec, width, height int, seq int64, data []byte)
 }
 
 // Core is one device's connection to a computer, with its identity.
@@ -140,15 +141,14 @@ type Core struct {
 	term   *clientconn.RemoteTermConn // the open terminal, which follows the connection across reconnects
 
 	sinkMu sync.Mutex
-	sink   FrameSink
+	sink   FrameSink                // pictures of a window without a sink of its own
+	sinks  map[uint32]FrameSink     // each window's own, when several show at once
 	frames chan protocol.VideoFrame // holds the newest picture for the sink
 	video  chan protocol.VideoFrame // H.264 pictures, every one in order
 
-	videoMu   sync.Mutex
-	videoSeq  uint32 // the last H.264 picture passed on
-	videoWait bool   // a picture was lost: pass nothing on until a keyframe
-	keyAsked  time.Time
-	codec     string // what window streams are asked for: "hevc444", "hevc" or "h264"
+	videoMu  sync.Mutex
+	videoWin map[uint32]*videoState // each window's video, for spotting a lost picture
+	codec    string                 // what window streams are asked for: "hevc444", "hevc" or "h264"
 }
 
 // NewCore opens (or makes) this device's identity in configDir. deviceName is how the device is
@@ -331,6 +331,11 @@ func (c *Core) dial(seq uint64, endpoint, pin string) {
 					c.emit(EventTermExit, n)
 				}
 			},
+			OnFileProgress: func(id string, sent, total int64) {
+				if c.current(seq) {
+					c.emit(EventFileProgress, map[string]any{"upload_id": id, "sent": sent, "total": total})
+				}
+			},
 			OnStreamStats: func(st protocol.StreamStats) {
 				if c.current(seq) {
 					c.emit(EventStreamStats, st)
@@ -433,7 +438,11 @@ func race(cands []string, fallback string) string {
 	for _, ep := range cands {
 		go func(ep string) {
 			addr := ep
-			if via := clientconn.ForwardVia(ep); via != "" {
+			if strings.HasPrefix(ep, "127.0.0.1:") {
+				// A UU Remote tunnel on this device: it answers at once, so it waits its turn,
+				// after direct ways and other computers, before a gateway.
+				time.Sleep(1000 * time.Millisecond)
+			} else if via := clientconn.ForwardVia(ep); via != "" {
 				// Through another computer: only when nothing direct answers first.
 				time.Sleep(700 * time.Millisecond)
 				addr = via
@@ -522,8 +531,9 @@ func (c *Core) UnlockSettingsJSON() string {
 }
 
 // Unlock sends the computer's login password, encrypted for it alone, to wake and unlock its
-// screen; with save the password is kept on this phone (encrypted), and with auto it is sent on its
-// own whenever the computer locks (autoUnlock). When the screen isn't locked, it only checks the password.
+// screen; with save the computer keeps the password sealed and this phone only the key to it, and
+// with auto that key is sent on its own whenever the computer locks (autoUnlock). When the screen
+// isn't locked, it only checks the password.
 func (c *Core) Unlock(password string, save, autoUnlock bool) error {
 	cli := c.client()
 	if cli == nil {
@@ -533,12 +543,7 @@ func (c *Core) Unlock(password string, save, autoUnlock bool) error {
 		return errors.New("请输入电脑的登录密码")
 	}
 	h := c.host()
-	if save && h.HostID != "" {
-		if err := c.store.SaveUnlockCredential(h.HostID, h.Hostname, password, autoUnlock); err != nil {
-			return err
-		}
-	}
-	return c.sendUnlock(cli, password, !h.ScreenLocked, false)
+	return c.sendUnlock(func() error { return cli.UnlockHost(password, !h.ScreenLocked, save && h.HostID != "", autoUnlock) }, !h.ScreenLocked, false)
 }
 
 // UnlockWithSaved unlocks with the password saved for the connected computer. It reports false
@@ -549,14 +554,13 @@ func (c *Core) UnlockWithSaved() bool {
 	if cli == nil || h.HostID == "" {
 		return false
 	}
-	pwd, _, ok := c.store.GetUnlockCredential(h.HostID)
-	if !ok || pwd == "" {
+	if _, saved := c.store.GetUnlockMeta(h.HostID); !saved {
 		return false
 	}
 	c.unlockMu.Lock()
 	c.unlockFailedLock = false
 	c.unlockMu.Unlock()
-	_ = c.sendUnlock(cli, pwd, false, false)
+	_ = c.sendUnlock(func() error { _, err := cli.UnlockSaved(false); return err }, false, false)
 	return true
 }
 
@@ -577,7 +581,7 @@ func (c *Core) ForgetUnlock() {
 	}
 }
 
-func (c *Core) sendUnlock(cli *clientconn.Client, password string, verifyOnly, automatic bool) error {
+func (c *Core) sendUnlock(send func() error, verifyOnly, automatic bool) error {
 	c.unlockMu.Lock()
 	c.unlockBusy, c.unlockAuto = true, automatic
 	c.unlockMu.Unlock()
@@ -586,7 +590,7 @@ func (c *Core) sendUnlock(cli *clientconn.Client, password string, verifyOnly, a
 		msg = "正在核对电脑的登录密码…"
 	}
 	c.emit(EventUnlock, UnlockEvent{Phase: "working", Automatic: automatic, Message: msg})
-	if err := cli.UnlockHost(password, verifyOnly); err != nil {
+	if err := send(); err != nil {
 		c.unlockMu.Lock()
 		c.unlockBusy = false
 		c.unlockMu.Unlock()
@@ -607,15 +611,15 @@ func (c *Core) maybeAutoUnlock(h protocol.HostInfo) {
 		c.unlockMu.Unlock()
 		return
 	}
-	pwd, auto, ok := c.store.GetUnlockCredential(h.HostID)
-	if !ok || !auto || pwd == "" {
+	auto, saved := c.store.GetUnlockMeta(h.HostID)
+	if !saved || !auto {
 		c.unlockMu.Unlock()
 		return
 	}
 	c.unlockLastAuto = time.Now()
 	c.unlockMu.Unlock()
 	if cli := c.client(); cli != nil {
-		_ = c.sendUnlock(cli, pwd, false, true)
+		_ = c.sendUnlock(func() error { _, err := cli.UnlockSaved(false); return err }, false, true)
 	}
 }
 
@@ -727,6 +731,40 @@ func (c *Core) SetFrameSink(s FrameSink) {
 	c.sinkMu.Unlock()
 }
 
+// SetWindowSink sets (or, with nil, clears) where one window's pictures go, for showing several
+// windows at once.
+func (c *Core) SetWindowSink(windowID int64, s FrameSink) {
+	c.sinkMu.Lock()
+	if c.sinks == nil {
+		c.sinks = map[uint32]FrameSink{}
+	}
+	if s == nil {
+		delete(c.sinks, uint32(windowID))
+	} else {
+		c.sinks[uint32(windowID)] = s
+	}
+	c.sinkMu.Unlock()
+}
+
+type videoState struct {
+	seq      uint32 // the last picture passed on
+	wait     bool   // a picture was lost: pass nothing on until a keyframe
+	keyAsked time.Time
+}
+
+// videoOf is the window's video state (videoMu held).
+func (c *Core) videoOf(windowID uint32) *videoState {
+	if c.videoWin == nil {
+		c.videoWin = map[uint32]*videoState{}
+	}
+	v := c.videoWin[windowID]
+	if v == nil {
+		v = &videoState{wait: true}
+		c.videoWin[windowID] = v
+	}
+	return v
+}
+
 // offerFrame keeps only the newest picture: a phone that can't keep up skips pictures rather
 // than falling behind.
 func (c *Core) offerFrame(vf protocol.VideoFrame) {
@@ -757,24 +795,25 @@ func (c *Core) offerFrame(vf protocol.VideoFrame) {
 func (c *Core) offerVideo(vf protocol.VideoFrame) {
 	key := protocol.VideoIsKeyframe(vf.Codec, vf.Data)
 	c.videoMu.Lock()
-	gap := c.videoSeq != 0 && vf.FrameSeq != c.videoSeq+1
-	c.videoSeq = vf.FrameSeq
+	v := c.videoOf(vf.WindowID)
+	gap := v.seq != 0 && vf.FrameSeq != v.seq+1
+	v.seq = vf.FrameSeq
 	if gap && !key {
-		c.videoWait = true
+		v.wait = true
 	}
-	if c.videoWait && !key {
+	if v.wait && !key {
 		c.videoMu.Unlock()
-		c.RequestKeyframe()
+		c.RequestWindowKeyframe(int64(vf.WindowID))
 		return
 	}
-	c.videoWait = false
+	v.wait = false
 	select {
 	case c.video <- vf:
 		c.videoMu.Unlock()
 	default:
-		c.videoWait = true // the decoder is far behind: start again from a keyframe
+		v.wait = true // the decoder is far behind: start again from a keyframe
 		c.videoMu.Unlock()
-		c.RequestKeyframe()
+		c.RequestWindowKeyframe(int64(vf.WindowID))
 	}
 }
 
@@ -786,27 +825,35 @@ func (c *Core) SetStreamCodec(codec string) {
 	c.videoMu.Unlock()
 }
 
-// RequestKeyframe asks the computer for an H.264 keyframe, after the phone failed to decode a picture.
-func (c *Core) RequestKeyframe() {
+// RequestKeyframe asks the computer for a keyframe of every window shown, after the phone failed
+// to decode a picture.
+func (c *Core) RequestKeyframe() { c.RequestWindowKeyframe(0) }
+
+// RequestWindowKeyframe asks for a keyframe of one window (0: all), at most a few times a second.
+func (c *Core) RequestWindowKeyframe(windowID int64) {
 	c.videoMu.Lock()
-	if time.Since(c.keyAsked) < 300*time.Millisecond {
+	v := c.videoOf(uint32(windowID))
+	if time.Since(v.keyAsked) < 300*time.Millisecond {
 		c.videoMu.Unlock()
 		return // one is on its way
 	}
-	c.keyAsked = time.Now()
+	v.keyAsked = time.Now()
 	c.videoMu.Unlock()
 	if cli := c.client(); cli != nil {
-		_ = cli.RequestKeyframe(0)
+		_ = cli.RequestKeyframe(uint32(windowID))
 	}
 }
 
 func (c *Core) pumpFrames(frames chan protocol.VideoFrame) {
 	for vf := range frames {
 		c.sinkMu.Lock()
-		s := c.sink
+		s := c.sinks[vf.WindowID]
+		if s == nil {
+			s = c.sink
+		}
 		c.sinkMu.Unlock()
 		if s != nil {
-			s.OnFrame(int(vf.Codec), int(vf.Width), int(vf.Height), int64(vf.FrameSeq), vf.Data)
+			s.OnFrame(int64(vf.WindowID), int(vf.Codec), int(vf.Width), int(vf.Height), int64(vf.FrameSeq), vf.Data)
 		}
 	}
 }
@@ -815,18 +862,41 @@ func (c *Core) pumpFrames(frames chan protocol.VideoFrame) {
 // most fps a second and maxWidth pixels wide, quality 1–100, adapting to the network when
 // adaptive is set. FrameSink gets codec 4 (HEVC) or 2 (H.264), Annex-B, or 1 (JPEG).
 func (c *Core) StartStream(windowID int64, fps, maxWidth, quality int, adaptive bool) {
+	c.startStream(windowID, fps, maxWidth, quality, adaptive, false)
+}
+
+// StartStreamAlongside starts a window's stream and keeps the others going: several windows shown
+// at once (split screen). Give each its own sink with SetWindowSink.
+func (c *Core) StartStreamAlongside(windowID int64, fps, maxWidth, quality int, adaptive bool) {
+	c.startStream(windowID, fps, maxWidth, quality, adaptive, true)
+}
+
+func (c *Core) startStream(windowID int64, fps, maxWidth, quality int, adaptive, alongside bool) {
 	c.videoMu.Lock()
-	c.videoSeq, c.videoWait = 0, true // the new stream starts with a keyframe
+	if !alongside {
+		c.videoWin = nil
+	}
+	v := c.videoOf(uint32(windowID))
+	v.seq, v.wait = 0, true // the new stream starts with a keyframe
+	codec := c.codec
 	c.videoMu.Unlock()
 	if cli := c.client(); cli != nil {
-		c.videoMu.Lock()
-		codec := c.codec
-		c.videoMu.Unlock()
 		if codec == "" {
 			codec = "hevc"
 		}
 		cli.SetStreamCodec(codec)
-		_ = cli.StartWindowStreamEx(uint32(windowID), fps, maxWidth, quality, false, adaptive)
+		if alongside {
+			_ = cli.StartWindowStreamAlongside(uint32(windowID), fps, maxWidth, quality, adaptive)
+		} else {
+			_ = cli.StartWindowStreamEx(uint32(windowID), fps, maxWidth, quality, false, adaptive)
+		}
+	}
+}
+
+// StopWindowStream stops one window's stream, leaving the others.
+func (c *Core) StopWindowStream(windowID int64) {
+	if cli := c.client(); cli != nil {
+		_ = cli.StopOneWindowStream(uint32(windowID))
 	}
 }
 
@@ -1157,4 +1227,33 @@ func (c *Core) askForRelays(ctx context.Context, sc *discovery.Scanner, book *re
 		case <-t.C:
 		}
 	}
+}
+
+// SendFile sends the file at path to the computer under name (its own name when empty), which
+// saves it in ~/Downloads/AnyRemote and, with paste, pastes it into windowID (a picture lands in a
+// chat box). It blocks until the computer has it and returns protocol.FileResult as JSON; progress
+// comes as EventFileProgress for uploadID.
+func (c *Core) SendFile(uploadID, path, name string, windowID int64, paste bool) (string, error) {
+	cli := c.client()
+	if cli == nil {
+		return "", errors.New("还没有连接电脑")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if name == "" {
+		name = filepath.Base(path)
+	}
+	res, err := cli.SendFile(uploadID, name, f, st.Size(), uint32(windowID), paste)
+	if err != nil {
+		return "", err
+	}
+	b, _ := json.Marshal(res)
+	return string(b), nil
 }

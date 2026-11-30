@@ -83,6 +83,37 @@ struct WindowInfo: Codable, Identifiable, Equatable {
         resized = try c.decodeIfPresent(Rect.self, forKey: .originalBounds) != nil
         aiStatus = AIStatus(rawValue: try c.decodeIfPresent(String.self, forKey: .aiStatus) ?? "")
     }
+
+    init(windowID: UInt32, appName: String, title: String, bounds: Rect) {
+        self.windowID = windowID
+        self.appName = appName
+        self.title = title
+        minimized = false
+        focused = false
+        self.bounds = bounds
+        resized = false
+        aiStatus = nil
+    }
+}
+
+/// One of the computer's screens, streamed whole: its displayID goes where a window ID would.
+struct DisplayInfo: Codable, Identifiable, Equatable {
+    var displayID: UInt32
+    var name: String
+    var main: Bool
+    var bounds: Rect
+
+    var id: UInt32 { displayID }
+
+    enum CodingKeys: String, CodingKey { case displayID = "display_id", name, main, bounds }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        displayID = try c.decode(UInt32.self, forKey: .displayID)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "显示器"
+        main = try c.decodeIfPresent(Bool.self, forKey: .main) ?? false
+        bounds = try c.decodeIfPresent(Rect.self, forKey: .bounds) ?? Rect()
+    }
 }
 
 /// How the picture is doing: what the computer sent in the last second.
@@ -154,6 +185,15 @@ struct AppEntry: Codable, Identifiable, Equatable {
         installedCLI = try c.decodeIfPresent(Bool.self, forKey: .installedCLI) ?? false
         windows = try c.decodeIfPresent([WindowInfo].self, forKey: .windows) ?? []
     }
+
+    init(id: String, name: String, windows: [WindowInfo] = []) {
+        self.id = id
+        self.name = name
+        category = "general"
+        installedGUI = true
+        installedCLI = false
+        self.windows = windows
+    }
 }
 
 struct TermSession: Codable, Identifiable, Hashable {
@@ -196,15 +236,17 @@ struct StateSnapshot: Codable, Equatable {
     var host: HostInfo
     var apps: [AppEntry]
     var sessions: [TermSession]
+    var displays: [DisplayInfo]
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         host = try c.decodeIfPresent(HostInfo.self, forKey: .host) ?? HostInfo()
         apps = try c.decodeIfPresent([AppEntry].self, forKey: .apps) ?? []
         sessions = try c.decodeIfPresent([TermSession].self, forKey: .sessions) ?? []
+        displays = try c.decodeIfPresent([DisplayInfo].self, forKey: .displays) ?? []
     }
 
-    enum CodingKeys: String, CodingKey { case host, apps, sessions }
+    enum CodingKeys: String, CodingKey { case host, apps, sessions, displays }
 
     var openWindowCount: Int { apps.reduce(0) { $0 + $1.windows.count } }
 }
@@ -240,6 +282,8 @@ struct ConnectionState: Codable, Equatable {
     var isRelay: Bool { endpoint.contains("/r/") }
     /// Passed on by another AnyRemote computer (ws://<that computer>/f/<this one>/ws).
     var isForwarded: Bool { endpoint.contains("/f/") }
+    /// Through UU Remote: a tunnel on this phone (UUTunnel).
+    var isUU: Bool { endpoint.hasPrefix("127.0.0.1:") || endpoint.hasPrefix("ws://127.0.0.1:") }
 }
 
 /// A computer found on the LAN or Tailscale (mobilecore.NearbyHost).
@@ -247,7 +291,7 @@ struct NearbyHost: Codable, Identifiable, Equatable {
     var hostID: String
     var name: String
     var endpoint: String
-    var source: String // "lan", "tailscale", or "relay"
+    var source: String // "lan", "tailscale", "relay", or "uu"
     var hasGUI: Bool
     var via: String? // for "relay": the computer that passes the connection on
 

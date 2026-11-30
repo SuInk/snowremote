@@ -55,6 +55,11 @@ const (
 // - 1-Tap Portrait Full-Screen Reflow (auto-resizes remote AI/IDE windows to phone screen & restores on exit)
 // - Native iOS 4-Tab Navigation (窗口 · 终端 · 设备 · 设置)
 type App struct {
+	aiLast               map[string]protocol.AIStatus // what each AI window/terminal was doing at the last snapshot
+	aiUnseen             map[string]bool              // finished while not open here: shown as 待回复
+	relayed              []relayedHost                // computers reached through another one
+	showOfflineComputers bool
+
 	configDir string // where ui_settings.json lives; "" for the default config directory
 	desktop   bool   // this frame uses the sidebar layout (see desktop_ui.go)
 
@@ -99,6 +104,7 @@ type App struct {
 	// Remote Connection & Seamless Auto-Reconnect State
 	discovered       []discovery.DiscoveredHost
 	endpointInput    string
+	uu               uuUI // UU Remote account and its ways to AnyRemote computers (uu_ui.go)
 	pinInput         string
 	desiredEndpoint  string
 	desiredPIN       string
@@ -416,6 +422,9 @@ func (a *App) AttachWindow(win *mygo.Window) {
 	} else if runtime.GOOS == "ios" && a.endpointInput != "" && a.pinInput != "" && a.conn == nil && !a.connecting {
 		a.autoConnectMobileCandidates(a.endpointInput, a.pinInput)
 	}
+
+	go a.watchRelays(a.scanCtx)
+	go a.watchUU(a.scanCtx)
 
 	go func() {
 		discTick := time.NewTicker(2 * time.Second)
@@ -1092,18 +1101,28 @@ func (a *App) renderMobileWindowsHome(c *ui.Context) {
 				}
 			}
 
-			if a.desktop {
-				a.renderDesktopWindowGrid(c, "AI 编程", featured)
-				a.renderDesktopWindowGrid(c, "其他窗口", others)
-				return
-			}
-
-			// Apps the computer doesn't have aren't worth a row on a phone.
+			// Apps the computer doesn't have aren't worth a row.
 			var kept []appWinItem
 			for _, it := range featured {
 				if !it.idle || it.app.InstalledGUI || it.app.InstalledCLI {
 					kept = append(kept, it)
 				}
+			}
+
+			if a.desktop {
+				// Open AI windows as tiles; installed AI apps without a window as a compact row to start them.
+				var open, idle []appWinItem
+				for _, it := range kept {
+					if it.idle {
+						idle = append(idle, it)
+					} else {
+						open = append(open, it)
+					}
+				}
+				a.renderDesktopWindowGrid(c, "AI 编程", open)
+				a.renderDesktopIdleApps(c, idle)
+				a.renderDesktopWindowGrid(c, "其他窗口", others)
+				return
 			}
 			a.renderWindowSection(c, "AI 编程", kept)
 			a.renderWindowSection(c, "其他窗口", others)
@@ -1332,6 +1351,10 @@ func (a *App) renderStreamStudio(c *ui.Context, winW, winH, bottomSafe float32) 
 		}
 
 		stage := ui.Box(c).FillWidth().Clip().Background(ui.Hex("#111113"))
+		// Files dropped on the picture go to the computer and are pasted into this window.
+		if files := stage.DroppedFiles(); len(files) > 0 && a.activeWindow != nil {
+			a.sendFilesToWindow(c, files, a.activeWindow.WindowID)
+		}
 		kbdOpen := bottomSafe > 100
 		if useHandheldSplit && !kbdOpen && a.streamBitmap != nil {
 			// Exact edge-to-edge aspect height for desktop window: ZERO ugly top/bottom black bars!
@@ -1942,6 +1965,7 @@ func (a *App) dialEndpointAsync(endpoint, pin string, isAutoResume bool, seq uin
 				OnSnapshot: func(s protocol.StateSnapshot) {
 					a.runUI(func() {
 						wasLocked := a.snapshot.Host.ScreenLocked
+						a.noteAIStatus(s)
 						a.snapshot = s
 						if !wasLocked && s.Host.ScreenLocked {
 							a.unlockFailedThisLock = false
@@ -2236,6 +2260,7 @@ func (a *App) openWindowStreamWithMode(win protocol.WindowInfo, mode PortraitCon
 	if a.conn == nil {
 		return
 	}
+	delete(a.aiUnseen, windowKey(win.WindowID))
 	a.disablePortraitReflowAndRestore()
 	a.refreshPermissionsUI()
 	cp := win
@@ -2322,6 +2347,7 @@ func (a *App) attachRemoteTerm(sessionID, title string) {
 	if a.conn == nil {
 		return
 	}
+	delete(a.aiUnseen, termKey(sessionID))
 	a.closeActiveTermWidget()
 
 	rc, err := a.conn.OpenTermConn(sessionID, 80, 32)

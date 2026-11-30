@@ -59,6 +59,8 @@ type Store struct {
 	// gateway lists them. They are trusted like paired peers but never written to trusted_peers.json.
 	accountPeers map[string]string
 
+	pqPins map[string]bool // see pq_pins.go; loaded on first use
+
 	// Pairing code state. A fixed code (from -pin or tests) never expires or rotates.
 	pin         string // normalized: upper case, no separators
 	pinFixed    bool
@@ -273,6 +275,13 @@ func (s *Store) RemoveTrustedPeer(deviceID string) {
 	defer s.mu.Unlock()
 	delete(s.peers, deviceID)
 	_ = s.savePeersLocked()
+	// A phone that's no longer trusted no longer gets the password kept for it.
+	if m := s.loadEscrowLocked(); len(m) > 0 {
+		if _, ok := m[deviceID]; ok {
+			delete(m, deviceID)
+			_ = s.saveEscrowLocked(m)
+		}
+	}
 }
 
 func (s *Store) IsTrusted(deviceID, pubKeyB64 string) bool {

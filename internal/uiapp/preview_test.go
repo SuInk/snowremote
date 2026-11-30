@@ -21,7 +21,8 @@ func TestVisualSnapshotPreview(t *testing.T) {
 	outDark := os.Getenv("ANYREMOTE_PREVIEW_DARK")
 	outStream := os.Getenv("ANYREMOTE_PREVIEW_STREAM")
 	outPrefs := os.Getenv("ANYREMOTE_PREVIEW_PREFS")
-	if outLight == "" && outDark == "" && outStream == "" && outPrefs == "" {
+	outDesktop := os.Getenv("ANYREMOTE_PREVIEW_DESKTOP") // a prefix: <prefix>-<page>.png at desktop width
+	if outLight == "" && outDark == "" && outStream == "" && outPrefs == "" && outDesktop == "" {
 		return
 	}
 
@@ -76,6 +77,32 @@ func TestVisualSnapshotPreview(t *testing.T) {
 			Source:   "tailscale",
 		},
 	}
+	// Sample AI statuses: the first AI window working, the second finished while away, the
+	// terminal asking for a yes/no.
+	n := 0
+	for i := range app.snapshot.Apps {
+		if app.snapshot.Apps[i].Category != protocol.CategoryAICoding {
+			continue
+		}
+		for j := range app.snapshot.Apps[i].Windows {
+			w := &app.snapshot.Apps[i].Windows[j]
+			switch n {
+			case 0:
+				w.AIStatus = protocol.AIWorking
+			case 1:
+				w.AIStatus = protocol.AIIdle
+				app.aiUnseen = map[string]bool{windowKey(w.WindowID): true}
+			default:
+				w.AIStatus = protocol.AIIdle
+			}
+			n++
+		}
+	}
+	if len(app.snapshot.Sessions) > 0 {
+		app.snapshot.Sessions[0].Running = true
+		app.snapshot.Sessions[0].AIStatus = protocol.AIApproval
+	}
+	app.relayed = []relayedHost{{HostID: "77c3aa10", Name: "Studio iMac", Via: "Mac mini", HasGUI: true, Endpoint: "ws://100.71.61.108:7890/f/77c3aa10/ws"}}
 	app.conn = &clientconn.Client{}
 	app.rtcConnected = true
 	app.rttMs = 3
@@ -107,6 +134,31 @@ func TestVisualSnapshotPreview(t *testing.T) {
 
 	save(outLight, ui.LightTheme())
 	save(outDark, ui.DarkTheme())
+
+	if outDesktop != "" {
+		saveAt := func(path string, th *ui.Theme, w, h int) {
+			viewFn := func(c *ui.Context) {
+				c.SetTheme(th)
+				app.View(c)
+			}
+			_ = ui.Render(viewFn, w, h, 2.0)
+			img := ui.Render(viewFn, w, h, 2.0)
+			f, err := os.Create(path)
+			if err != nil {
+				t.Fatalf("create %s: %v", path, err)
+			}
+			defer f.Close()
+			_ = png.Encode(f, img)
+		}
+		for _, pg := range []struct {
+			name string
+			page navPage
+		}{{"windows", navWindows}, {"devices", navDevices}, {"sharing", navHostSharing}, {"prefs", navPreferences}} {
+			app.page = pg.page
+			saveAt(outDesktop+"-"+pg.name+".png", ui.LightTheme(), 1200, 780)
+		}
+		app.page = navWindows
+	}
 
 	if outPrefs != "" {
 		app.page = navPreferences

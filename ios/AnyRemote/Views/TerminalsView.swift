@@ -12,6 +12,7 @@ struct TerminalsView: View {
             Group {
                 if let snap = model.snapshot, model.connection.phase == .connected {
                     sessions(snap)
+                        .safeAreaInset(edge: .top, spacing: 0) { ComputerStrip() }
                 } else {
                     NotConnectedView()
                 }
@@ -22,6 +23,7 @@ struct TerminalsView: View {
             }
             .toolbar {
                 if model.connection.phase == .connected {
+                    ToolbarItem(placement: .principal) { HostMenu(host: model.connection.host) }
                     ToolbarItem(placement: .topBarTrailing) { NewTerminalMenu() }
                 }
             }
@@ -120,6 +122,20 @@ struct TerminalScreen: View {
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar(.hidden, for: .tabBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    // A photo or file onto the computer, its path typed here (for an agent to read).
+                    AttachMenu(symbol: "paperclip") { urls in
+                        model.send(files: urls, pasteInto: nil) { paths in
+                            let text = paths.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
+                            if !text.isEmpty { model.core?.terminalWrite(Data((text + " ").utf8)) }
+                        }
+                    }
+                }
+            }
+            .overlay(alignment: .top) {
+                if let up = model.upload { UploadCapsule(upload: up).padding(.top, 8) }
+            }
             .overlay(alignment: .bottom) {
                 if ended {
                     Label("这个终端已经结束", systemImage: "info.circle")

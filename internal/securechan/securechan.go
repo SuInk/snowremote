@@ -13,6 +13,14 @@
 //  4. From then on every WebSocket message, the client's auth (its signature over the same transcript
 //     hash, and the pairing code) included, travels as one sealed binary message.
 //
+// Post-quantum: the client also sends an ML-KEM-768 encapsulation key with its hello, and a host that
+// speaks it answers with a ciphertext encapsulated to that key. Both are part of the transcript, so the
+// host's signature covers them, and the ML-KEM shared secret is mixed into the key derivation next to
+// the X25519 one (a hybrid, as TLS's X25519MLKEM768): the channel holds as long as either one does,
+// and traffic recorded today can't be opened later by a quantum computer. Either side that has once
+// seen the other use ML-KEM refuses a handshake without it from then on (see auth.Store.PQPinned), so
+// stripping it off is noticed.
+//
 // Messages carry no explicit nonce: WebSocket delivery is ordered and reliable, so both sides count
 // messages per direction and use the count as the GCM nonce. A dropped, replayed or reordered message
 // fails to open and the connection closes.
@@ -24,6 +32,7 @@ import (
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/hkdf"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -48,9 +57,10 @@ var (
 	ErrOpen             = errors.New("secure channel: message failed authentication")
 )
 
-// Ephemeral is one side's per-connection X25519 key.
+// Ephemeral is one side's per-connection X25519 key, and the client's ML-KEM-768 decapsulation key.
 type Ephemeral struct {
 	priv *ecdh.PrivateKey
+	pq   *mlkem.DecapsulationKey768
 }
 
 func NewEphemeral() (*Ephemeral, error) {
@@ -58,7 +68,40 @@ func NewEphemeral() (*Ephemeral, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Ephemeral{priv: priv}, nil
+	pq, err := mlkem.GenerateKey768()
+	if err != nil {
+		return nil, err
+	}
+	return &Ephemeral{priv: priv, pq: pq}, nil
+}
+
+// PQPublicBase64 is the client's ML-KEM-768 encapsulation key, for its hello.
+func (e *Ephemeral) PQPublicBase64() string {
+	return base64.StdEncoding.EncodeToString(e.pq.EncapsulationKey().Bytes())
+}
+
+// Encapsulate is the host's side of ML-KEM: a shared secret and the ciphertext that carries it to
+// the client that sent encapsulationKeyB64.
+func Encapsulate(encapsulationKeyB64 string) (secret []byte, ciphertextB64 string, err error) {
+	raw, err := base64.StdEncoding.DecodeString(encapsulationKeyB64)
+	if err != nil {
+		return nil, "", errors.New("invalid ml-kem key")
+	}
+	ek, err := mlkem.NewEncapsulationKey768(raw)
+	if err != nil {
+		return nil, "", errors.New("invalid ml-kem key")
+	}
+	secret, ct := ek.Encapsulate()
+	return secret, base64.StdEncoding.EncodeToString(ct), nil
+}
+
+// Decapsulate is the client's side: the shared secret in the host's ciphertext.
+func (e *Ephemeral) Decapsulate(ciphertextB64 string) ([]byte, error) {
+	ct, err := base64.StdEncoding.DecodeString(ciphertextB64)
+	if err != nil {
+		return nil, errors.New("invalid ml-kem ciphertext")
+	}
+	return e.pq.Decapsulate(ct)
 }
 
 func (e *Ephemeral) PublicBase64() string {
@@ -74,12 +117,23 @@ type Transcript struct {
 	Nonce           string // base64 host challenge
 	HostPublicKey   string // base64 Ed25519
 	HostKex         string // base64 X25519
+	// The ML-KEM-768 exchange, when both sides speak it; empty in a classical handshake, which then
+	// hashes exactly as before.
+	ClientPQKex  string // base64 encapsulation key
+	HostPQCipher string // base64 ciphertext
 }
+
+// PQ reports whether the handshake used ML-KEM.
+func (t Transcript) PQ() bool { return t.ClientPQKex != "" && t.HostPQCipher != "" }
 
 func (t Transcript) Hash() []byte {
 	h := sha256.New()
 	h.Write([]byte(label))
-	for _, f := range []string{t.ClientDeviceID, t.ClientPublicKey, t.ClientKex, t.Nonce, t.HostPublicKey, t.HostKex} {
+	fields := []string{t.ClientDeviceID, t.ClientPublicKey, t.ClientKex, t.Nonce, t.HostPublicKey, t.HostKex}
+	if t.ClientPQKex != "" || t.HostPQCipher != "" {
+		fields = append(fields, "mlkem768", t.ClientPQKex, t.HostPQCipher)
+	}
+	for _, f := range fields {
 		var n [4]byte
 		binary.BigEndian.PutUint32(n[:], uint32(len(f)))
 		h.Write(n[:])
@@ -141,9 +195,13 @@ type Channel struct {
 	recvSeq uint64
 }
 
-// Derive builds the channel from this side's ephemeral key and the peer's public one. pairingCode is
-// the normalized one-time code while pairing, empty otherwise; both sides must pass the same value.
-func Derive(own *Ephemeral, peerKexB64 string, t Transcript, pairingCode string, isHost bool) (*Channel, error) {
+// Derive builds the channel from this side's ephemeral key and the peer's public one, and the ML-KEM
+// shared secret when the handshake has one (nil otherwise). pairingCode is the normalized one-time
+// code while pairing, empty otherwise; both sides must pass the same values.
+func Derive(own *Ephemeral, peerKexB64 string, pqSecret []byte, t Transcript, pairingCode string, isHost bool) (*Channel, error) {
+	if t.PQ() != (len(pqSecret) > 0) {
+		return nil, errors.New("ml-kem secret and transcript disagree")
+	}
 	peerRaw, err := base64.StdEncoding.DecodeString(peerKexB64)
 	if err != nil {
 		return nil, errors.New("invalid peer x25519 key")
@@ -156,7 +214,7 @@ func Derive(own *Ephemeral, peerKexB64 string, t Transcript, pairingCode string,
 	if err != nil {
 		return nil, err
 	}
-	ikm := append(secret, []byte(pairingCode)...)
+	ikm := append(append(secret, pqSecret...), []byte(pairingCode)...)
 	salt := t.Hash()
 	c2s, err := hkdf.Key(sha256.New, ikm, salt, label+" client->host", 32)
 	if err != nil {

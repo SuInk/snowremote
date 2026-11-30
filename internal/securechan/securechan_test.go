@@ -39,11 +39,20 @@ func handshake(t *testing.T, clientCode, hostCode string) (*Channel, *Channel, T
 		ClientDeviceID: cli.id, ClientPublicKey: cli.b64, ClientKex: ce.PublicBase64(),
 		Nonce: "bm9uY2Utbm9uY2Utbm9uY2Utbm9uY2U=", HostPublicKey: host.b64, HostKex: he.PublicBase64(),
 	}
-	cc, err := Derive(ce, he.PublicBase64(), tr, clientCode, false)
+	hostPQ, ct, err := Encapsulate(ce.PQPublicBase64())
 	if err != nil {
 		t.Fatal(err)
 	}
-	hc, err := Derive(he, ce.PublicBase64(), tr, hostCode, true)
+	tr.ClientPQKex, tr.HostPQCipher = ce.PQPublicBase64(), ct
+	clientPQ, err := ce.Decapsulate(ct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc, err := Derive(ce, he.PublicBase64(), clientPQ, tr, clientCode, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hc, err := Derive(he, ce.PublicBase64(), hostPQ, tr, hostCode, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,5 +145,52 @@ func TestVerifyHost(t *testing.T) {
 	forged.HostPublicKey = mitm.b64
 	if err := VerifyHost(forged, SignTranscript(mitm.priv, forged), mitm.id, host.id); !errors.Is(err, ErrHostIDMismatch) {
 		t.Fatalf("impostor host accepted: %v", err)
+	}
+}
+
+// A host that doesn't speak ML-KEM still gets the classical channel, hashed exactly as before.
+func TestClassicalHandshakeStillWorks(t *testing.T) {
+	cli, host := newSide(t), newSide(t)
+	ce, _ := NewEphemeral()
+	he, _ := NewEphemeral()
+	tr := Transcript{ClientDeviceID: cli.id, ClientPublicKey: cli.b64, ClientKex: ce.PublicBase64(),
+		Nonce: "bm9uY2U=", HostPublicKey: host.b64, HostKex: he.PublicBase64()}
+	cc, err := Derive(ce, he.PublicBase64(), nil, tr, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hc, err := Derive(he, ce.PublicBase64(), nil, tr, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, got, err := hc.Open(cc.Seal(KindText, []byte("hi"))); err != nil || string(got) != "hi" {
+		t.Fatalf("classical channel: %q %v", got, err)
+	}
+	withPQ := tr
+	withPQ.ClientPQKex, withPQ.HostPQCipher = "a", "b"
+	if bytes.Equal(tr.Hash(), withPQ.Hash()) {
+		t.Fatal("ML-KEM fields must change the transcript hash")
+	}
+}
+
+// Different ML-KEM secrets on the two sides (a tampered ciphertext) give keys that don't match.
+func TestPQSecretMismatchFails(t *testing.T) {
+	cli, host := newSide(t), newSide(t)
+	ce, _ := NewEphemeral()
+	he, _ := NewEphemeral()
+	tr := Transcript{ClientDeviceID: cli.id, ClientPublicKey: cli.b64, ClientKex: ce.PublicBase64(),
+		Nonce: "bm9uY2U=", HostPublicKey: host.b64, HostKex: he.PublicBase64()}
+	hostPQ, ct, _ := Encapsulate(ce.PQPublicBase64())
+	tr.ClientPQKex, tr.HostPQCipher = ce.PQPublicBase64(), ct
+	other, _ := NewEphemeral()
+	_, ct2, _ := Encapsulate(other.PQPublicBase64())
+	clientPQ, _ := ce.Decapsulate(ct2) // ML-KEM rejects implicitly: a different secret, no error
+	cc, _ := Derive(ce, he.PublicBase64(), clientPQ, tr, "", false)
+	hc, _ := Derive(he, ce.PublicBase64(), hostPQ, tr, "", true)
+	if _, _, err := hc.Open(cc.Seal(KindText, []byte("x"))); !errors.Is(err, ErrOpen) {
+		t.Fatal("mismatched ML-KEM secrets must not open")
+	}
+	if _, err := Derive(ce, he.PublicBase64(), nil, tr, "", false); err == nil {
+		t.Fatal("a PQ transcript without a PQ secret must be refused")
 	}
 }

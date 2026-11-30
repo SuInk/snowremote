@@ -17,7 +17,7 @@ private final class CoreListener: NSObject, MobilecoreListenerProtocol {
 /// A computer the user can connect to: one they connected to before, one on their account, or one
 /// found nearby, merged by host ID.
 struct Computer: Identifiable, Equatable {
-    enum Reach: Equatable { case lan, tailscale, relay, gateway, offline }
+    enum Reach: Equatable { case lan, tailscale, relay, uu, gateway, offline }
 
     var id: String // host ID
     var name: String
@@ -47,6 +47,8 @@ final class AppModel: ObservableObject {
     /// Found by the Go core (UDP broadcast, Tailscale) and by Bonjour, merged into nearby.
     private var coreNearby: [NearbyHost] = []
     private var bonjourNearby: [NearbyHost] = []
+    /// AnyRemote computers reached through UU Remote's port mapping (UURemoteService).
+    var uuNearby: [NearbyHost] = [] { didSet { if uuNearby != oldValue { mergeNearby() } } }
     private let bonjour = BonjourBrowser()
     @Published private(set) var saved: [SavedComputer] = []
     @Published private(set) var account: AccountInfo?
@@ -61,8 +63,19 @@ final class AppModel: ObservableObject {
 
     /// The window shown full screen, if any.
     @Published var streaming: StreamTarget? {
-        didSet { if let w = streaming?.window { markSeen(window: w.windowID) } }
+        didSet {
+            if let t = streaming, !t.isDesktop {
+                markSeen(window: t.window.windowID)
+                noteRecent(t)
+            }
+            saveLastOpen()
+        }
     }
+    /// An app asked for from a quick action, link or Shortcut, to open once its computer is
+    /// connected and lists a window of it; when it was asked for, and whether it was launched.
+    private var pendingApp: (link: RemoteAppLink, since: Date, launched: Bool, dialed: Bool)?
+    /// Apps opened lately, newest first (quick actions, Shortcuts).
+    @Published private(set) var recentApps: [RemoteAppLink] = RecentApps.load()
     /// The last click on the computer landed in a text box of this window (counted, so a second
     /// click in one brings the keyboard back too).
     @Published var textBoxClicked: (window: UInt32, count: Int) = (0, 0)
@@ -70,6 +83,11 @@ final class AppModel: ObservableObject {
     /// they show 待回复 until opened, and count in the tab badges.
     @Published private(set) var unseen: Set<String> = []
     private var lastAIStatus: [String: AIStatus] = [:]
+
+    /// A file on its way to the computer (the progress capsule), and files shared in from other apps.
+    @Published var upload: Upload?
+    var currentUploadID = ""
+    @Published var incomingFiles: [URL]?
 
     /// How the picture is doing, from the computer, once a second while streaming.
     @Published var streamStats: StreamStats?
@@ -98,6 +116,8 @@ final class AppModel: ObservableObject {
     private var reconnectHostID = ""
     private var reconnectTries = 0
     private var reconnectTask: Task<Void, Never>?
+    /// The window last shown, put back after the app was closed in the background (once).
+    private var restoreLastOpen = true
 
     var signedIn: Bool { !accountToken.isEmpty && !accountGateway.isEmpty }
 
@@ -131,6 +151,7 @@ final class AppModel: ObservableObject {
         core?.startDiscovery()
         bonjour.start()
         refreshAccountIfStale()
+        reopenLastWindow()
         switch connection.phase {
         case .connected, .connecting:
             return
@@ -173,6 +194,17 @@ final class AppModel: ObservableObject {
                 byID[h.hostID] = h
             }
         }
+        // Through UU: a last way to a computer found some other way, or the only one.
+        for h in uuNearby {
+            if var known = byID[h.hostID] {
+                if !known.endpoint.split(separator: ",").contains(Substring(h.endpoint)) {
+                    known.endpoint += "," + h.endpoint
+                }
+                byID[h.hostID] = known
+            } else {
+                byID[h.hostID] = h
+            }
+        }
         let me = deviceID
         nearby = byID.values.filter { $0.hostID != me }.sorted { $0.name < $1.name }
     }
@@ -192,7 +224,8 @@ final class AppModel: ObservableObject {
                 let reconnected = reconnectTries > 0 && s.host.hostID == reconnectHostID
                 stopReconnecting()
                 // Back after a drop: stay where you were (the window open, the same tab).
-                if was != .connected, !reconnected { tab = .windows }
+                // From the 电脑 tab, on to the computer's windows; switching from 窗口 or 终端 stays put.
+                if was != .connected, !reconnected, tab != .windows, tab != .terminals { tab = .windows }
             case .failed:
                 if s.errorCode == MobilecoreErrCodeLost {
                     reconnectHostID = s.host.hostID
@@ -208,6 +241,10 @@ final class AppModel: ObservableObject {
                 }
                 snapshot = nil
                 rttMs = nil
+                if let p = pendingApp, s.errorCode != MobilecoreErrCodePINRequired, s.errorCode != MobilecoreErrCodePINWrong {
+                    pendingApp = nil
+                    alert = "连不上\(p.link.hostName.isEmpty ? "电脑" : p.link.hostName)，没能打开 \(p.link.appName)"
+                }
             case .idle:
                 snapshot = nil
                 rttMs = nil
@@ -224,6 +261,7 @@ final class AppModel: ObservableObject {
                 loadUnlockSettings()
                 loadIcons(for: s)
                 openPendingTerminal(in: s)
+                openPendingApp(in: s)
             }
         case MobilecoreEventUnlock:
             if let u = try? dec.decode(UnlockStatus.self, from: data) {
@@ -236,6 +274,8 @@ final class AppModel: ObservableObject {
                let img = UIImage(contentsOfFile: path) {
                 icons[id] = img
             }
+        case MobilecoreEventFileProgress:
+            noteUploadProgress(data)
         case MobilecoreEventStreamStats:
             // A still picture sends nothing: keep showing the last second that had frames.
             if let st = try? dec.decode(StreamStats.self, from: data), st.fps > 0 { streamStats = st }
@@ -261,6 +301,7 @@ final class AppModel: ObservableObject {
         let c = connection
         if c.p2p { return short ? "P2P" : "P2P 直连" }
         if c.isRelay { return "经网关" }
+        if c.isUU { return short ? "UU" : "经 UU 远程" }
         if c.isForwarded {
             let via = nearby.first { $0.hostID == c.host.hostID && $0.source == "relay" }?.via
             return via.map { short ? "经 \($0)" : "经 \($0) 转接" } ?? "经其他电脑转接"
@@ -317,6 +358,15 @@ final class AppModel: ObservableObject {
         stopReconnecting()
         pendingEndpoints = endpoints
         core?.connect(endpoints, pin: pin)
+    }
+
+    /// Switching from one computer to another from the 窗口 or 终端 tab (or a remote window): you
+    /// stay on the tab you're on.
+    func switchTo(_ c: Computer) {
+        guard c.id != connection.host.hostID else { return }
+        streaming = nil
+        terminalPath = []
+        connect(c)
     }
 
     func connect(_ c: Computer) {
@@ -394,6 +444,38 @@ final class AppModel: ObservableObject {
         reconnectHostID = ""
     }
 
+    // MARK: - The window last open
+
+    private func saveLastOpen() {
+        guard let t = streaming, !t.isDesktop else {
+            UserDefaults.standard.removeObject(forKey: "lastOpen")
+            return
+        }
+        let host = connection.host
+        let link = RemoteAppLink(hostID: host.hostID, hostName: host.hostname.isEmpty ? "电脑" : host.hostname,
+                                 appID: t.app.id, appName: t.app.name)
+        if let data = try? JSONEncoder().encode(link) {
+            UserDefaults.standard.set(data, forKey: "lastOpen")
+            UserDefaults.standard.set(Date(), forKey: "lastOpenAt")
+        }
+    }
+
+    /// At launch: the window that was open when the app was last put away (and closed by the
+    /// system since), if that was in the last half hour.
+    private func reopenLastWindow() {
+        guard restoreLastOpen else { return }
+        restoreLastOpen = false
+        guard streaming == nil, pendingApp == nil,
+              let data = UserDefaults.standard.data(forKey: "lastOpen"),
+              let link = try? JSONDecoder().decode(RemoteAppLink.self, from: data),
+              let at = UserDefaults.standard.object(forKey: "lastOpenAt") as? Date,
+              Date().timeIntervalSince(at) < 30 * 60 else { return }
+        if let last = saved.max(by: { $0.lastConnected < $1.lastConnected }), last.hostID != link.hostID {
+            return // another computer was used since
+        }
+        open(app: link)
+    }
+
     func refreshState() {
         core?.refreshState()
     }
@@ -452,6 +534,73 @@ final class AppModel: ObservableObject {
         core?.killTerminal(s.sessionID)
         terminalPath.removeAll { $0.sessionID == s.sessionID }
         refreshSoon()
+    }
+
+    // MARK: - Apps on their own
+
+    /// Opens one app of a computer full screen: connects to that computer if it isn't the one
+    /// connected, launches the app if it has no window, then shows its window.
+    func open(app link: RemoteAppLink) {
+        pendingApp = (link, Date(), false, false)
+        let here = connection.phase == .connected && (link.hostID.isEmpty || connection.host.hostID == link.hostID)
+        if here {
+            if let s = snapshot { openPendingApp(in: s) }
+            return
+        }
+        // Already connecting (just opened, reconnecting to the last computer): see who answers.
+        if connection.phase == .connecting { return }
+        streaming = nil
+        let all = computers.mine + computers.nearbyOnly
+        if let c = all.first(where: { $0.id == link.hostID }) {
+            pendingApp?.dialed = true
+            connect(c)
+        } else {
+            pendingApp = nil
+            alert = "没找到\(link.hostName.isEmpty ? "这台电脑" : link.hostName)，先在「电脑」里连上它"
+        }
+    }
+
+    private func openPendingApp(in s: StateSnapshot) {
+        guard let p = pendingApp else { return }
+        if !p.link.hostID.isEmpty, s.host.hostID != p.link.hostID {
+            if p.dialed { return } // the old computer's last news; the app's one is on its way
+            pendingApp = nil
+            open(app: p.link) // connected to another computer: go to the app's one
+            return
+        }
+        guard let app = s.apps.first(where: { $0.id == p.link.appID }) else {
+            pendingApp = nil
+            alert = "电脑上没有 \(p.link.appName)"
+            return
+        }
+        let wins = app.windows.sorted { ($0.focused ? 0 : $0.minimized ? 2 : 1) < ($1.focused ? 0 : $1.minimized ? 2 : 1) }
+        if let w = wins.first {
+            pendingApp = nil
+            tab = .windows
+            streaming = StreamTarget(app: app, window: w)
+            return
+        }
+        if !p.launched {
+            pendingApp?.launched = true
+            launchApp(app)
+            refreshSoon()
+        } else if Date().timeIntervalSince(p.since) > 25 {
+            pendingApp = nil
+            alert = "\(p.link.appName) 没有打开窗口"
+        } else {
+            refreshSoon()
+        }
+    }
+
+    private func noteRecent(_ t: StreamTarget) {
+        let host = connection.host
+        let link = RemoteAppLink(hostID: host.hostID, hostName: host.hostname.isEmpty ? "电脑" : host.hostname,
+                                 appID: t.app.id, appName: t.app.name)
+        var list = recentApps.filter { $0.id != link.id }
+        list.insert(link, at: 0)
+        recentApps = Array(list.prefix(RecentApps.limit))
+        RecentApps.save(recentApps)
+        RecentApps.publishQuickActions(recentApps)
     }
 
     private func openPendingTerminal(in s: StateSnapshot) {
@@ -513,6 +662,7 @@ final class AppModel: ObservableObject {
         guard !s.host.hostID.isEmpty else { return }
         var eps = pendingEndpoints.split(separator: ",").map(String.init)
         if !s.endpoint.isEmpty, !eps.contains(s.endpoint) { eps.insert(s.endpoint, at: 0) }
+        eps.removeAll { $0.hasPrefix("127.0.0.1:") } // a UU tunnel's port lasts only as long as the app
         let entry = SavedComputer(hostID: s.host.hostID, name: s.host.hostname.isEmpty ? "电脑" : s.host.hostname,
                                   endpoints: eps.joined(separator: ","), lastConnected: Date())
         saved.removeAll { $0.hostID == entry.hostID }
@@ -548,7 +698,7 @@ final class AppModel: ObservableObject {
         }
         var nearbyOnly: [Computer] = []
         for n in nearby {
-            let reach: Computer.Reach = n.source == "tailscale" ? .tailscale : (n.source == "relay" ? .relay : .lan)
+            let reach: Computer.Reach = n.source == "tailscale" ? .tailscale : n.source == "relay" ? .relay : n.source == "uu" ? .uu : .lan
             if var c = byID[n.hostID] {
                 c.nearby = n
                 c.reach = reach

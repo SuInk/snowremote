@@ -71,7 +71,7 @@ type frameRecorder struct {
 	slow   time.Duration
 }
 
-func (f *frameRecorder) OnFrame(codec, width, height int, seq int64, data []byte) {
+func (f *frameRecorder) OnFrame(windowID int64, codec, width, height int, seq int64, data []byte) {
 	time.Sleep(f.slow)
 	f.mu.Lock()
 	f.frames = append(f.frames, fmt.Sprintf("%d %dx%d %s", codec, width, height, data))
@@ -329,7 +329,7 @@ func TestUnlockManualAndAuto(t *testing.T) {
 		}
 	}
 
-	// A wrong password, saved with auto-unlock: it fails and auto-unlock turns itself off.
+	// A wrong password, to be saved with auto-unlock: it fails, and nothing is kept.
 	if err := c.Unlock("wrong", true, true); err != nil {
 		t.Fatal(err)
 	}
@@ -337,8 +337,8 @@ func TestUnlockManualAndAuto(t *testing.T) {
 		t.Fatalf("wrong password: %+v", e)
 	}
 	_ = json.Unmarshal([]byte(c.UnlockSettingsJSON()), &us)
-	if !us.Saved || us.AutoUnlock {
-		t.Fatalf("after a wrong password: %+v, want saved without auto", us)
+	if us.Saved {
+		t.Fatalf("after a wrong password: %+v, want nothing saved", us)
 	}
 
 	// The right one unlocks.
@@ -347,6 +347,11 @@ func TestUnlockManualAndAuto(t *testing.T) {
 	}
 	if e := result(); e.Phase != "done" || mac.isLocked() {
 		t.Fatalf("right password: %+v locked=%v", e, mac.isLocked())
+	}
+	// The computer keeps the password; the phone keeps only the key to it.
+	h := c.host()
+	if secret, isKey, auto, ok := c.store.GetUnlockSecret(h.HostID); !ok || !isKey || !auto || secret == "correct horse" {
+		t.Fatalf("phone keeps %q key=%v auto=%v ok=%v, want only an escrow key", secret, isKey, auto, ok)
 	}
 
 	// Locked again: the saved password goes on its own.

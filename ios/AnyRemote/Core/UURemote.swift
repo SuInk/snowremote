@@ -11,6 +11,10 @@ final class UURemoteService: ObservableObject {
     let connections: UURemoteConnections
     /// The UU computer whose desktop is open full screen.
     @Published var desktop: UUDesktopTarget?
+    /// The account's UU computers that also run AnyRemote, each reached through its own tunnel
+    /// (source "uu"). The computers list puts them with AnyRemote's own.
+    @Published private(set) var anyRemoteHosts: [NearbyHost] = []
+    let finder: UUAnyRemoteFinder
 
     init() {
         // UU connections are WebRTC; nothing here plays or records sound, so keep WebRTC's audio
@@ -23,6 +27,12 @@ final class UURemoteService: ObservableObject {
             clientName: "AnyRemote"
         )
         connections = UURemoteConnections(account: account)
+        finder = UUAnyRemoteFinder(account: account, connections: connections)
+        finder.onChange = { [weak self] hosts in
+            self?.anyRemoteHosts = hosts.map {
+                NearbyHost(hostID: $0.hostID, name: $0.name, endpoint: $0.endpoint, source: "uu", hasGUI: $0.hasGUI, via: $0.via)
+            }
+        }
     }
 
     func open(_ device: UUDeviceInfo) {

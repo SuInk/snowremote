@@ -34,11 +34,11 @@ struct UnlockSheet: View {
                 }
 
                 Section {
-                    Toggle("保存在这台手机上", isOn: $save)
+                    Toggle("记住密码", isOn: $save)
                     Toggle("电脑锁屏时自动解锁", isOn: $auto)
                         .disabled(!save)
                 } footer: {
-                    Text("保存的密码加密存在这台手机里。开启自动解锁后，连上电脑时如果它锁着屏，手机会自动帮它解锁。")
+                    Text("密码加密后存在电脑上，这台手机只留一把能打开它的钥匙，以后解锁只发钥匙，密码不再经过网络。开启自动解锁后，连上电脑时如果它锁着屏，手机会自动帮它解锁。")
                 }
             }
             .navigationTitle("解锁电脑")
@@ -139,7 +139,7 @@ struct UnlockSettingsSection: View {
             } header: {
                 Text("解锁 \(model.connection.host.hostname)")
             } footer: {
-                Text("电脑锁屏时，手机可以用保存的登录密码帮它解锁。密码加密存在这台手机里，只为这台电脑加密后发送。")
+                Text("电脑锁屏时，手机可以帮它解锁。密码加密存在电脑上，这台手机只留打开它的钥匙；在电脑上改了登录密码后，需要重新输入一次。")
             }
             .confirmationDialog("删除后不能自动解锁这台电脑了。", isPresented: $confirmForget, titleVisibility: .visible) {
                 Button("删除保存的密码", role: .destructive) { model.forgetUnlock() }

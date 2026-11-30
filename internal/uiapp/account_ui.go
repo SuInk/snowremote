@@ -193,6 +193,9 @@ func (a *App) accountDeviceEndpoint(d relay.AccountDeviceStatus) (ep, via string
 			return dh.Endpoint, "局域网"
 		}
 	}
+	if h, ok := a.uuHostFor(d.DeviceID); ok {
+		return h.Endpoint, "经 UU 远程"
+	}
 	if d.Online {
 		return clientconn.FormatRelayEndpoint(a.settings.AccountGateway, d.DeviceID), "经网关"
 	}
@@ -312,6 +315,7 @@ func (a *App) renderAccountPage(c *ui.Context) {
 
 			if !a.signedIn() {
 				a.renderAccountForm(c)
+				a.renderUUSection(c)
 				return
 			}
 
@@ -355,6 +359,7 @@ func (a *App) renderAccountPage(c *ui.Context) {
 				})
 				ui.Text(c, "移除后，那台设备会被退出登录，本机也不再免码信任它。").FontSize(12.5).TextColor(t.TextMuted).Padding(0, 4)
 			})
+			a.renderUUSection(c)
 		})
 	})
 }

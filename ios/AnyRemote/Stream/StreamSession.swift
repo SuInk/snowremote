@@ -14,6 +14,7 @@ enum PortraitMode: String, CaseIterable, Identifiable {
     case columns    // full height, swipe sideways across the window
     case handheld   // the picture on top, a trackpad below
     case rotate     // turned 90°, filling the screen
+    case fitWidth   // upright, as wide as the screen: all of it at once, pinch to look closer
 
     var id: String { rawValue }
 
@@ -23,6 +24,7 @@ enum PortraitMode: String, CaseIterable, Identifiable {
         case .columns: return "等高分栏"
         case .handheld: return "掌机半屏"
         case .rotate: return "90° 满屏"
+        case .fitWidth: return "宽度占满"
         }
     }
 
@@ -32,6 +34,7 @@ enum PortraitMode: String, CaseIterable, Identifiable {
         case .columns: return "rectangle.split.3x1"
         case .handheld: return "rectangle.bottomhalf.inset.filled"
         case .rotate: return "rotate.right"
+        case .fitWidth: return "arrow.left.and.right"
         }
     }
 
@@ -41,6 +44,7 @@ enum PortraitMode: String, CaseIterable, Identifiable {
         case .columns: return "铺满高度，左右滑动看窗口的不同部分"
         case .handheld: return "上面看画面，下面当触控板用"
         case .rotate: return "横过来铺满屏幕"
+        case .fitWidth: return "竖着看全貌，双指放大看细节"
         }
     }
 }
@@ -74,6 +78,14 @@ struct StreamTarget: Identifiable, Equatable {
     var window: WindowInfo
 
     var id: UInt32 { window.windowID }
+
+    /// A whole screen rather than one window (protocol.DisplayStreamFlag).
+    var isDesktop: Bool { window.windowID & 0x8000_0000 != 0 }
+
+    static func desktop(_ d: DisplayInfo) -> StreamTarget {
+        StreamTarget(app: AppEntry(id: "desktop", name: "整个桌面"),
+                     window: WindowInfo(windowID: d.displayID, appName: "整个桌面", title: d.name, bounds: d.bounds))
+    }
 }
 
 /// Decodes the computer's H.264 or HEVC video (Annex-B, as the Go core passes it on) in hardware.
@@ -293,7 +305,7 @@ private final class FrameReceiver: NSObject, MobilecoreFrameSinkProtocol {
         }
     }
 
-    func onFrame(_ codec: Int, width: Int, height: Int, seq: Int64, data: Data?) {
+    func onFrame(_ windowID: Int64, codec: Int, width: Int, height: Int, seq: Int64, data: Data?) {
         guard let data else { return }
         if codec == 2 || codec == 4 {
             queue.async { [weak self] in
@@ -342,7 +354,7 @@ final class StreamSession: ObservableObject {
     @Published var mode: PortraitMode {
         didSet {
             guard mode != oldValue else { return }
-            UserDefaults.standard.set(mode.rawValue, forKey: "portraitMode")
+            UserDefaults.standard.set(mode.rawValue, forKey: target.isDesktop ? "desktopMode" : "portraitMode")
             applyMode(from: oldValue)
         }
     }
@@ -375,12 +387,23 @@ final class StreamSession: ObservableObject {
     private(set) var running = false
     var onImage: ((Picture) -> Void)?
 
-    init(target: StreamTarget, model: AppModel) {
+    /// Shown beside another window (split screen): its stream runs alongside the first one's.
+    let alongside: Bool
+
+    init(target: StreamTarget, model: AppModel, alongside: Bool = false) {
         self.target = target
         self.model = model
-        mode = PortraitMode(rawValue: UserDefaults.standard.string(forKey: "portraitMode") ?? "") ?? .columns
+        self.alongside = alongside
+        if target.isDesktop {
+            // A whole screen can't be reflowed: by default all of it, as wide as the phone.
+            let saved = PortraitMode(rawValue: UserDefaults.standard.string(forKey: "desktopMode") ?? "") ?? .fitWidth
+            mode = saved == .reflow ? .fitWidth : saved
+        } else {
+            mode = PortraitMode(rawValue: UserDefaults.standard.string(forKey: "portraitMode") ?? "") ?? .columns
+        }
         quality = StreamQuality(rawValue: UserDefaults.standard.string(forKey: "streamQuality") ?? "") ?? .auto
-        receiver.onNeedKeyframe = { [weak model] in model?.core?.requestKeyframe() }
+        let wid = Int64(target.window.windowID)
+        receiver.onNeedKeyframe = { [weak model] in model?.core?.requestWindowKeyframe(wid) }
         receiver.onCantDecode = { [weak self] in
             DispatchQueue.main.async {
                 guard let self, self.codec == "hevc444" else { return }
@@ -402,12 +425,17 @@ final class StreamSession: ObservableObject {
 
     /// The window as the computer last described it, for its size in points.
     var liveWindow: WindowInfo {
-        model?.snapshot?.apps.lazy.flatMap(\.windows).first { $0.windowID == target.window.windowID } ?? target.window
+        if target.isDesktop {
+            var w = target.window
+            if let d = model?.snapshot?.displays.first(where: { $0.displayID == w.windowID }) { w.bounds = d.bounds }
+            return w
+        }
+        return model?.snapshot?.apps.lazy.flatMap(\.windows).first { $0.windowID == target.window.windowID } ?? target.window
     }
 
     func start() {
         running = true
-        core?.setFrameSink(receiver)
+        core?.setWindowSink(windowID, s: receiver)
         pushSettings(restart: true)
         // Reflow waits for the picture area's size when it isn't known yet (viewport's didSet).
         if mode == .reflow, viewport.width > 0 { reflow() }
@@ -415,11 +443,13 @@ final class StreamSession: ObservableObject {
 
     func stop() {
         running = false
-        // Switching to another window: its session has (or will have) the stream and the frames, so
-        // leave those alone and only give this window back its size.
-        if model?.streaming.map({ $0.id == target.id }) ?? true {
+        core?.setWindowSink(windowID, s: nil)
+        if alongside {
+            core?.stopWindowStream(windowID) // only this pane: the other keeps going
+        } else if model?.streaming.map({ $0.id == target.id }) ?? true {
+            // Switching to another window: its session has (or will have) the stream, so leave it
+            // alone and only give this window back its size.
             core?.stopStream()
-            core?.setFrameSink(nil)
             model?.streamStats = nil
         }
         if resized { model?.restore(target.window) }
@@ -463,7 +493,11 @@ final class StreamSession: ObservableObject {
         if shownWidth > 0 { w = min(w, widthCap(for: shownWidth)) }
         sentWidthCap = w
         if restart {
-            core?.startStream(windowID, fps: fps, maxWidth: w, quality: q, adaptive: adaptive)
+            if alongside {
+                core?.startStream(alongside: windowID, fps: fps, maxWidth: w, quality: q, adaptive: adaptive)
+            } else {
+                core?.startStream(windowID, fps: fps, maxWidth: w, quality: q, adaptive: adaptive)
+            }
         } else {
             core?.updateStream(windowID, fps: fps, maxWidth: w, quality: q, adaptive: adaptive)
         }

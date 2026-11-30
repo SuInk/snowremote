@@ -4,6 +4,8 @@ import SwiftUI
 struct AnyRemoteApp: App {
     @StateObject private var model = AppModel()
     @StateObject private var uu = UURemoteService()
+    @StateObject private var inbox = AppLinkInbox.shared
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
@@ -12,10 +14,24 @@ struct AnyRemoteApp: App {
                 .environmentObject(model)
                 .environmentObject(uu)
                 .onOpenURL { url in
+                    if url.isFileURL { // shared from another app: send it to the computer
+                        model.incomingFiles = [url]
+                        return
+                    }
+                    if let app = RemoteAppLink(url: url) { // one app of a computer, on its own
+                        model.open(app: app)
+                        return
+                    }
                     if !model.connect(link: url.absoluteString) {
                         model.alert = "这不是 AnyRemote 的配对链接"
                     }
                 }
+                .onReceive(inbox.$link.compactMap { $0 }) { link in
+                    inbox.link = nil
+                    model.open(app: link)
+                }
+                .onAppear { RecentApps.publishQuickActions(model.recentApps) }
+                .onReceive(uu.$anyRemoteHosts) { model.uuNearby = $0 }
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {
                     case .active: model.becameActive()
@@ -63,6 +79,15 @@ struct RootView: View {
         .fullScreenCover(item: $uu.desktop) { target in
             UUDesktopView(target: target, connections: uu.connections)
         }
+        .sheet(isPresented: Binding(get: { model.incomingFiles != nil }, set: { if !$0 { model.incomingFiles = nil } })) {
+            IncomingFilesView(files: model.incomingFiles ?? [])
+        }
+        .overlay(alignment: .top) {
+            if let up = model.upload, model.streaming == nil {
+                UploadCapsule(upload: up).padding(.top, 8)
+            }
+        }
+        .animation(.spring(response: 0.35), value: model.upload)
         .sheet(item: $model.pinPrompt) { prompt in
             PINPromptView(prompt: prompt)
         }

@@ -20,6 +20,9 @@ type savedUnlockVaultItem struct {
 	HostID     string `json:"host_id"`
 	Hostname   string `json:"hostname,omitempty"`
 	AutoUnlock bool   `json:"auto_unlock"`
+	// Kind is "key" for an escrow key (the computer keeps the password, see unlock_escrow.go), ""
+	// for a password kept here by an older version.
+	Kind       string `json:"kind,omitempty"`
 	Nonce      string `json:"nonce"`
 	Ciphertext string `json:"ciphertext"`
 	UpdatedAt  int64  `json:"updated_at"`
@@ -161,7 +164,17 @@ func deriveUnlockTransportKey(shared, ephemPub, hostPub []byte) [32]byte {
 }
 
 // SaveUnlockCredential encrypts and persists the macOS account password for a remote host on the client.
+// Only for a computer too old to keep the password itself; otherwise SaveUnlockKey.
 func (s *Store) SaveUnlockCredential(hostID, hostname, password string, autoUnlock bool) error {
+	return s.saveUnlockSecret(hostID, hostname, password, "", autoUnlock)
+}
+
+// SaveUnlockKey keeps the key that opens the password the computer keeps for this device.
+func (s *Store) SaveUnlockKey(hostID, hostname, key string, autoUnlock bool) error {
+	return s.saveUnlockSecret(hostID, hostname, key, "key", autoUnlock)
+}
+
+func (s *Store) saveUnlockSecret(hostID, hostname, password, kind string, autoUnlock bool) error {
 	if hostID == "" {
 		return errors.New("missing host_id")
 	}
@@ -195,6 +208,7 @@ func (s *Store) SaveUnlockCredential(hostID, hostname, password string, autoUnlo
 		HostID:     hostID,
 		Hostname:   hostname,
 		AutoUnlock: autoUnlock,
+		Kind:       kind,
 		Nonce:      base64.StdEncoding.EncodeToString(nonce),
 		Ciphertext: base64.StdEncoding.EncodeToString(sealed),
 		UpdatedAt:  time.Now().Unix(),
@@ -204,35 +218,44 @@ func (s *Store) SaveUnlockCredential(hostID, hostname, password string, autoUnlo
 
 // GetUnlockCredential decrypts the saved password for hostID on the client.
 func (s *Store) GetUnlockCredential(hostID string) (password string, autoUnlock bool, ok bool) {
-	if hostID == "" {
+	secret, isKey, auto, ok := s.GetUnlockSecret(hostID)
+	if !ok || isKey {
 		return "", false, false
+	}
+	return secret, auto, true
+}
+
+// GetUnlockSecret is what's saved for unlocking hostID: an escrow key (isKey), or an old-style password.
+func (s *Store) GetUnlockSecret(hostID string) (secret string, isKey, autoUnlock, ok bool) {
+	if hostID == "" {
+		return "", false, false, false
 	}
 	s.mu.RLock()
 	item, exists := s.vault[hostID]
 	s.mu.RUnlock()
 	if !exists {
-		return "", false, false
+		return "", false, false, false
 	}
 
 	nonce, err1 := base64.StdEncoding.DecodeString(item.Nonce)
 	sealed, err2 := base64.StdEncoding.DecodeString(item.Ciphertext)
 	if err1 != nil || err2 != nil {
-		return "", false, false
+		return "", false, false, false
 	}
 	key := s.localVaultKey()
 	block, err := aes.NewCipher(key[:])
 	if err != nil {
-		return "", false, false
+		return "", false, false, false
 	}
 	gcm, err := cipher.NewGCM(block)
 	if err != nil || len(nonce) != gcm.NonceSize() {
-		return "", false, false
+		return "", false, false, false
 	}
 	plain, err := gcm.Open(nil, nonce, sealed, []byte("anyremote-vault-host:"+hostID))
 	if err != nil {
-		return "", false, false
+		return "", false, false, false
 	}
-	return string(plain), item.AutoUnlock, true
+	return string(plain), item.Kind == "key", item.AutoUnlock, true
 }
 
 // GetUnlockMeta checks whether a password is saved for hostID without decrypting it.

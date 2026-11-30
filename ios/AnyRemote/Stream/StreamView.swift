@@ -7,6 +7,19 @@ struct StreamView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var session: StreamSession
     @State private var typing = false
+    /// A second window shown below the first (split screen), and whether it's the one being
+    /// operated (keys, typing, files go to the active pane).
+    @State private var split: StreamSession?
+    @State private var splitActive = false
+    @State private var homeScreenHelp = false
+
+    /// This window's app on its own: a link that opens straight into it.
+    private var appLink: RemoteAppLink {
+        let h = model.connection.host
+        return RemoteAppLink(hostID: h.hostID, hostName: h.hostname, appID: session.target.app.id, appName: session.target.app.name)
+    }
+
+    private var active: StreamSession { splitActive ? (split ?? session) : session }
 
     init(target: StreamTarget, model: AppModel) {
         _session = StateObject(wrappedValue: StreamSession(target: target, model: model))
@@ -20,50 +33,164 @@ struct StreamView: View {
                 Spacer(minLength: 0)
                 WindowSwitcher(current: session.target, status: connectionText)
                 Spacer(minLength: 0)
+                splitMenu
                 modeMenu
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 4)
-            ZStack {
-                RemoteScreen(session: session)
-                if !session.hasPicture {
-                    waiting
-                }
+            pane(session, isActive: !splitActive)
+            if let split {
+                pane(split, isActive: splitActive)
             }
-            if session.mode == .handheld {
+            if active.mode == .handheld, split == nil {
                 TrackpadPanel(session: session)
                     .frame(maxHeight: 330)
             }
-            // Bottom: typing and the keys a phone keyboard lacks. While typing, the bar rides on the
-            // keyboard and every key goes straight to the computer.
-            ShortcutBar(session: session, typing: $typing)
-            .background { DirectTyping(session: session, active: $typing).frame(width: 1, height: 1).opacity(0.01) }
+            // Bottom: typing and the keys a phone keyboard lacks, for the active pane. While typing,
+            // the bar rides on the keyboard and every key goes straight to the computer.
+            ShortcutBar(session: active, typing: $typing) {
+                AttachMenu { model.send(files: $0, pasteInto: active.target.window.windowID) }
+            }
+            .background { DirectTyping(session: active, active: $typing).frame(width: 1, height: 1).opacity(0.01) }
         }
+        .overlay(alignment: .top) {
+            if let up = model.upload { UploadCapsule(upload: up).padding(.top, 52) }
+        }
+        .animation(.spring(response: 0.35), value: model.upload)
         .background(Color.black)
         .statusBarHidden(true)
         .sheet(isPresented: $model.unlockSheet) { UnlockSheet() }
+        .sheet(isPresented: $homeScreenHelp) {
+            HomeScreenHelp(link: appLink, icon: model.icons[session.target.app.id])
+                .presentationDetents([.medium, .large])
+        }
         .preferredColorScheme(.dark)
         .onAppear { session.start() }
-        .onDisappear { session.stop() }
-        .onChange(of: typing) { _, up in session.keyboardUp = up }
+        .onDisappear {
+            split?.stop()
+            session.stop()
+        }
+        .onChange(of: typing) { _, up in active.keyboardUp = up }
+        .onChange(of: splitActive) { _, _ in typing = false }
         .onChange(of: model.textBoxClicked.count) { _, _ in
             // Tapped into a text box on the computer: bring up the keyboard to type into it.
-            if model.textBoxClicked.window == session.target.window.windowID { typing = true }
+            let w = model.textBoxClicked.window
+            if w == session.target.window.windowID {
+                splitActive = false
+                typing = true
+            } else if w == split?.target.window.windowID {
+                splitActive = true
+                typing = true
+            }
         }
         .onChange(of: model.connection.phase) { old, new in
-            if new == .connected, old != .connected { session.resume() }
+            if new == .connected, old != .connected { resumeAll() }
         }
         .onChange(of: model.snapshot?.host.screenLocked ?? false) { wasLocked, locked in
-            if wasLocked, !locked { session.resume() } // unlocked: the picture starts again
+            if wasLocked, !locked { resumeAll() } // unlocked: the picture starts again
         }
         .onChange(of: scenePhase) { _, phase in
             // Leaving the app gives the computer its window back; coming back takes it again.
             switch phase {
-            case .background: session.stop()
-            case .active: if !session.running { session.start() }
+            case .background:
+                split?.stop()
+                session.stop()
+            case .active:
+                if !session.running {
+                    session.start()
+                    split?.start() // after the first: it runs alongside
+                }
             default: break
             }
         }
+    }
+
+    /// The first window resumes, then the second alongside it (the first one's start replaces all).
+    private func resumeAll() {
+        session.resume()
+        split?.resume()
+    }
+
+    /// One window of the page: its picture, and in split screen a border on the active one and a
+    /// button to close the second.
+    @ViewBuilder
+    private func pane(_ s: StreamSession, isActive: Bool) -> some View {
+        ZStack(alignment: .topTrailing) {
+            RemoteScreen(session: s)
+            if !s.hasPicture {
+                waiting.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            if split != nil {
+                RoundedRectangle(cornerRadius: 4)
+                    .stroke(isActive ? Color.accentColor : Color.clear, lineWidth: 2)
+                    .allowsHitTesting(false)
+                if s === split {
+                    Button {
+                        closeSplit()
+                    } label: {
+                        Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).frame(width: 26, height: 26)
+                    }
+                    .glassButtonStyle()
+                    .buttonBorderShape(.circle)
+                    .padding(6)
+                    .accessibilityLabel("关闭下半屏")
+                } else {
+                    Text(s.target.app.name)
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(6)
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+        .simultaneousGesture(TapGesture().onEnded {
+            // Touching a pane makes it the one keys and typing go to.
+            if split != nil { splitActive = (s === split) }
+        })
+    }
+
+    /// Split screen: another window of the computer below this one, both live.
+    private var splitMenu: some View {
+        Menu {
+            if split != nil {
+                Button(role: .destructive) { closeSplit() } label: { Label("关闭分屏", systemImage: "rectangle") }
+            }
+            Section(split == nil ? "分屏：下半屏显示" : "下半屏换成") {
+                ForEach(model.snapshot?.apps.filter { !$0.windows.isEmpty } ?? []) { app in
+                    ForEach(app.windows.filter { $0.windowID != session.target.window.windowID }, id: \.windowID) { w in
+                        Button {
+                            openSplit(StreamTarget(app: app, window: w))
+                        } label: {
+                            Text(w.title.isEmpty || w.title == app.name ? app.name : "\(app.name) · \(w.title)")
+                        }
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: split == nil ? "rectangle.split.1x2" : "rectangle.split.1x2.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 36, height: 36)
+        }
+        .glassButtonStyle()
+        .buttonBorderShape(.circle)
+        .accessibilityLabel("分屏")
+    }
+
+    private func openSplit(_ target: StreamTarget) {
+        split?.stop()
+        let s = StreamSession(target: target, model: model, alongside: true)
+        if s.mode == .handheld || s.mode == .rotate { s.mode = .columns } // half a screen: no trackpad, not turned
+        split = s
+        splitActive = true
+        s.start()
+        model.markSeen(window: target.window.windowID)
+    }
+
+    private func closeSplit() {
+        split?.stop()
+        split = nil
+        splitActive = false
     }
 
     private var backButton: some View {
@@ -82,7 +209,7 @@ struct StreamView: View {
         Menu {
             Section("显示方式") {
                 Picker("显示方式", selection: $session.mode) {
-                    ForEach(PortraitMode.allCases) { m in
+                    ForEach(PortraitMode.allCases.filter { !session.target.isDesktop || $0 != .reflow }) { m in
                         Label { Text(m.title); Text(m.detail) } icon: { Image(systemName: m.symbol) }.tag(m)
                     }
                 }
@@ -91,6 +218,12 @@ struct StreamView: View {
                 ForEach(StreamQuality.allCases) { q in Text(q.title).tag(q) }
             }
             .pickerStyle(.menu)
+            if !session.target.isDesktop {
+                Section("单独打开 \(session.target.app.name)") {
+                    Button { homeScreenHelp = true } label: { Label("放到主屏幕", systemImage: "apps.iphone.badge.plus") }
+                    ShareLink(item: appLink.url) { Label("分享直达链接", systemImage: "link") }
+                }
+            }
         } label: {
             Image(systemName: session.mode.symbol)
                 .font(.system(size: 16, weight: .semibold))
@@ -144,9 +277,10 @@ struct StreamView: View {
 }
 
 /// The way to start typing, and the keys a phone keyboard lacks.
-private struct ShortcutBar: View {
+private struct ShortcutBar<Leading: View>: View {
     @ObservedObject var session: StreamSession
     @Binding var typing: Bool
+    @ViewBuilder var leading: Leading
 
     private let keys: [(String, String, [String])] = [
         ("esc", "escape", []), ("tab", "tab", []), ("⌫", "backspace", []), ("↩\u{FE0E}", "enter", []),
@@ -157,6 +291,7 @@ private struct ShortcutBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
+            leading
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(keys.indices, id: \.self) { i in
@@ -202,6 +337,19 @@ private struct WindowSwitcher: View {
 
     var body: some View {
         Menu {
+            if let displays = model.snapshot?.displays, !displays.isEmpty {
+                Section("桌面") {
+                    ForEach(displays) { d in
+                        Button {
+                            guard d.displayID != current.window.windowID else { return }
+                            model.streaming = .desktop(d)
+                        } label: {
+                            Label(displays.count > 1 ? "整个桌面 · \(d.name)" : "整个桌面",
+                                  systemImage: d.displayID == current.window.windowID ? "checkmark" : "desktopcomputer")
+                        }
+                    }
+                }
+            }
             ForEach(model.snapshot?.apps.filter { !$0.windows.isEmpty } ?? []) { app in
                 Section(app.name) {
                     ForEach(Array(app.windows.enumerated()), id: \.element.windowID) { i, w in
@@ -217,6 +365,14 @@ private struct WindowSwitcher: View {
                                 Text(title(app, w, i))
                             }
                         }
+                    }
+                }
+            }
+            let others = model.otherComputers.filter { $0.reach != .offline }
+            if !others.isEmpty {
+                Section("切换电脑") {
+                    ForEach(others) { c in
+                        Button { model.switchTo(c) } label: { Label(c.name, systemImage: "laptopcomputer") }
                     }
                 }
             }
@@ -327,5 +483,60 @@ final class KeyCatcher: UITextField, UITextFieldDelegate {
         let r = super.resignFirstResponder()
         if r { onResign?() }
         return r
+    }
+}
+
+/// How to give one app of the computer its own icon on the phone's home screen: a Shortcuts
+/// action that opens it, added to the home screen. Long-pressing AnyRemote's icon lists recent
+/// apps too.
+struct HomeScreenHelp: View {
+    let link: RemoteAppLink
+    let icon: UIImage?
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack(spacing: 14) {
+                        Group {
+                            if let icon { Image(uiImage: icon).resizable() } else { Image(systemName: "macwindow").font(.title) }
+                        }
+                        .frame(width: 52, height: 52)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(link.appName).font(.headline)
+                            Text(link.hostName.isEmpty ? "电脑" : link.hostName).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                Section("变成主屏幕上的一个图标") {
+                    step(1, "打开「快捷指令」，点右上角 +")
+                    step(2, "搜索 AnyRemote，选「打开电脑上的应用」，应用选 \(link.appName)")
+                    step(3, "点底部的分享按钮 →「添加到主屏幕」，可以改名字和图标")
+                    Button {
+                        openURL(URL(string: "shortcuts://create-shortcut")!)
+                    } label: {
+                        Label("打开快捷指令", systemImage: "square.2.layers.3d")
+                    }
+                }
+                Section {
+                    ShareLink(item: link.url) { Label("分享直达链接", systemImage: "link") }
+                } footer: {
+                    Text("长按 AnyRemote 的图标，也能直接打开最近用过的应用。")
+                }
+            }
+            .navigationTitle("放到主屏幕")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        }
+    }
+
+    private func step(_ n: Int, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text("\(n)").font(.subheadline.weight(.bold)).foregroundStyle(.tint).frame(width: 18)
+            Text(text)
+        }
     }
 }

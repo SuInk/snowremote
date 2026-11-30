@@ -212,6 +212,7 @@ private struct ComputerRow: View {
         case .lan: return .green
         case .tailscale: return .teal
         case .relay: return .purple
+        case .uu: return .orange
         case .gateway: return .blue
         case .offline: return Color(uiColor: .systemGray3)
         }
@@ -223,6 +224,7 @@ private struct ComputerRow: View {
         case .lan: parts.append("局域网")
         case .tailscale: parts.append("Tailscale")
         case .relay: parts.append("经 \(computer.nearby?.via ?? "其他电脑") 转接")
+        case .uu: parts.append("经 UU 远程")
         case .gateway: parts.append("经网关")
         case .offline:
             if let s = computer.saved {

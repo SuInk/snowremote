@@ -113,6 +113,7 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         let h = rotated ? frameSize.width : frameSize.height
         var scale = min(bounds.width / w, bounds.height / h) // fit
         if mode == .columns { scale = max(scale, bounds.height / h) } // fill the height
+        if mode == .fitWidth { scale = bounds.width / w } // as wide as the screen
         // Reflow shaped the window like this screen, so fill it. If the window still came out a
         // different shape (an app with a minimum width, a window taller than the computer's screen
         // allows), show all of it rather than cut its sides off.

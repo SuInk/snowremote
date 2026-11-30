@@ -12,6 +12,7 @@ struct WindowsView: View {
             Group {
                 if let snap = model.snapshot, model.connection.phase == .connected {
                     WindowList(snapshot: snap, query: query)
+                        .safeAreaInset(edge: .top, spacing: 0) { ComputerStrip() }
                         .searchable(text: $query, prompt: "搜索应用或窗口")
                         .refreshable {
                             model.refreshState()
@@ -48,6 +49,11 @@ private struct WindowList: View {
             $0.running && $0.aiStatus != nil && (q.isEmpty || $0.title.lowercased().contains(q))
         }
         List {
+            if q.isEmpty, !snapshot.displays.isEmpty {
+                Section("桌面") {
+                    ForEach(snapshot.displays) { d in DesktopRow(display: d, count: snapshot.displays.count) }
+                }
+            }
             if !ai.isEmpty {
                 Section("AI 编程") { ForEach(ai) { WindowRow(row: $0) } }
             }
@@ -232,35 +238,6 @@ struct AppIconView: View {
 }
 
 /// The connected computer, as a menu to switch to another or disconnect.
-private struct HostMenu: View {
-    @EnvironmentObject private var model: AppModel
-    let host: HostInfo
-
-    var body: some View {
-        Menu {
-            let others = model.otherComputers
-            if !others.isEmpty {
-                Section("切换到") {
-                    ForEach(others) { c in
-                        Button { model.connect(c) } label: { Label(c.name, systemImage: "laptopcomputer") }
-                    }
-                }
-            }
-            Section(model.route()) {
-                Button { model.tab = .computers } label: { Label("管理电脑", systemImage: "list.bullet") }
-            }
-            Button(role: .destructive) { model.disconnect() } label: { Label("断开连接", systemImage: "xmark.circle") }
-        } label: {
-            HStack(spacing: 6) {
-                Circle().fill(.green).frame(width: 7, height: 7)
-                Text(host.hostname).font(.headline).foregroundStyle(Color.primary).lineLimit(1)
-                Image(systemName: "chevron.down").font(.caption.weight(.bold)).foregroundStyle(Color.secondary)
-            }
-        }
-        .accessibilityLabel("\(host.hostname)，\(model.route())")
-    }
-}
-
 /// What the computer needs before its windows can be used, as one small button in the top bar:
 /// a lock to unlock it, a shield for missing permissions, a phone shape for resized windows.
 private struct HostStatusMenu: View {
@@ -378,5 +355,33 @@ struct AIStatusBadge: View {
         .background(status.color.opacity(0.12), in: Capsule())
         .animation(.easeInOut(duration: 0.2), value: status)
         .onAppear { pulse = true }
+    }
+}
+
+/// A whole screen: everything on it, the menu bar and the Dock included.
+private struct DesktopRow: View {
+    @EnvironmentObject private var model: AppModel
+    let display: DisplayInfo
+    let count: Int
+
+    var body: some View {
+        Button { model.streaming = .desktop(display) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: count > 1 ? "display.2" : "desktopcomputer")
+                    .font(.title2)
+                    .foregroundStyle(.tint)
+                    .frame(width: 40, height: 40)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(count > 1 ? "整个桌面 · \(display.name)" : "整个桌面").foregroundStyle(.primary)
+                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+        }
+    }
+
+    private var subtitle: String {
+        let size = "\(Int(display.bounds.width))×\(Int(display.bounds.height))"
+        return count > 1 && display.main ? "主显示器 · \(size)" : "菜单栏、程序坞和所有窗口 · \(size)"
     }
 }

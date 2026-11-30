@@ -179,7 +179,7 @@ func TestEncryptedUnlockVaultAndEndToEndAutoUnlock(t *testing.T) {
 	}
 
 	// Wrong password must fail cleanly and leave screen locked
-	if err := cli.UnlockHost("wrong-password", false); err != nil {
+	if err := cli.UnlockHost("wrong-password", false, false, false); err != nil {
 		t.Fatalf("UnlockHost wrong-password send: %v", err)
 	}
 	select {
@@ -192,7 +192,7 @@ func TestEncryptedUnlockVaultAndEndToEndAutoUnlock(t *testing.T) {
 	}
 
 	// Saved valid password must E2EE-decrypt, unlock host, and broadcast unlocked snapshot with restored windows
-	if err := cli.UnlockHost(gotPwd, false); err != nil {
+	if err := cli.UnlockHost(gotPwd, false, false, false); err != nil {
 		t.Fatalf("UnlockHost valid-password send: %v", err)
 	}
 	select {
@@ -223,5 +223,89 @@ func TestEncryptedUnlockVaultAndEndToEndAutoUnlock(t *testing.T) {
 		case <-deadline:
 			t.Fatal("timed out waiting for unlocked StateSnapshot broadcast")
 		}
+	}
+}
+
+// The computer keeps the password sealed, the device only the key: the password crosses the network
+// once, unlocking later sends the key, and a changed login password makes both sides forget.
+func TestUnlockEscrow(t *testing.T) {
+	hostDir, clientDir := t.TempDir(), t.TempDir()
+	cStore, err := auth.LoadOrCreateStore(clientDir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mac := &mockLockableMacProvider{locked: true, wantPass: "first-pass"}
+	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: hostDir, FixedPIN: "135790", Platform: mac})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := srv.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Shutdown()
+	results := make(chan protocol.UnlockHostResult, 4)
+	cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
+		Endpoint: fmt.Sprintf("127.0.0.1:%d", srv.Port()), PIN: "135790", Store: cStore, ForceTCP: true,
+		Callbacks: clientconn.Callbacks{OnUnlockResult: func(r protocol.UnlockHostResult) { results <- r }},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close()
+	if !snap.Host.UnlockEscrow {
+		t.Fatal("host should offer unlock escrow")
+	}
+	next := func() protocol.UnlockHostResult {
+		t.Helper()
+		select {
+		case r := <-results:
+			return r
+		case <-time.After(3 * time.Second):
+			t.Fatal("no unlock result")
+		}
+		return protocol.UnlockHostResult{}
+	}
+
+	if err := cli.UnlockHost("first-pass", false, true, true); err != nil {
+		t.Fatal(err)
+	}
+	if r := next(); !r.Success || r.EscrowKey != "" {
+		t.Fatalf("keep: %+v (the key must not reach callbacks)", r)
+	}
+	key, isKey, auto, ok := cStore.GetUnlockSecret(snap.Host.HostID)
+	if !ok || !isKey || !auto || key == "first-pass" {
+		t.Fatalf("device keeps %q key=%v auto=%v ok=%v", key, isKey, auto, ok)
+	}
+	raw, _ := os.ReadFile(filepath.Join(hostDir, "unlock_escrow.json"))
+	if len(raw) == 0 || strings.Contains(string(raw), "first-pass") {
+		t.Fatalf("host escrow file: %q", raw)
+	}
+
+	// Locked again: unlocking sends only the key.
+	mac.mu.Lock()
+	mac.locked = true
+	mac.mu.Unlock()
+	if sent, err := cli.UnlockSaved(false); !sent || err != nil {
+		t.Fatalf("UnlockSaved: %v %v", sent, err)
+	}
+	if r := next(); !r.Success {
+		t.Fatalf("unlock with key: %+v", r)
+	}
+
+	// The login password changes: the kept one fails, and both sides forget it.
+	mac.mu.Lock()
+	mac.locked, mac.wantPass = true, "second-pass"
+	mac.mu.Unlock()
+	_, _ = cli.UnlockSaved(false)
+	if r := next(); r.Success || !r.EscrowGone {
+		t.Fatalf("stale escrow: %+v", r)
+	}
+	if _, saved := cStore.GetUnlockMeta(snap.Host.HostID); saved {
+		t.Fatal("the device should forget a key the computer no longer honours")
+	}
+	if raw, _ := os.ReadFile(filepath.Join(hostDir, "unlock_escrow.json")); strings.Contains(string(raw), "nonce") {
+		t.Fatalf("host should drop the stale password: %q", raw)
 	}
 }

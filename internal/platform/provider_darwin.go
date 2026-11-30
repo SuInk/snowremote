@@ -29,37 +29,39 @@ var swiftBridgeSource []byte
 type darwinProvider struct {
 	lib uintptr
 
-	checkPermissions   func() int32
-	requestPermissions func()
-	isScreenLocked     func() int32
-	loginUsername      func() uintptr
-	unlockScreen       func(password string, verifyOnly int32) int32
-	setPreventSleep    func(enable int32) int32
-	lastError          func() uintptr
-	freeBuffer         func(ptr uintptr)
-	readClipboard      func(lastChange int64, outChange *int64) uintptr
-	writeClipboard     func(text string) int64
-	listWindowsJSON    func() uintptr
-	focusWindow        func(windowID uint32) int32
-	resizeWindow       func(windowID uint32, width, height float64) int32
-	moveWindow         func(windowID uint32, x, y float64) int32
-	injectInputJSON    func(jsonStr string) int32
-	streamStart        func(windowID uint32, maxFPS, maxWidth, quality, showCursor int32) uint64
-	streamUpdate       func(handle uint64, maxFPS, maxWidth, quality, showCursor int32)
-	streamStop         func(handle uint64)
-	streamPollFrame    func(handle uint64, afterSeq uint64, outSeq *uint64, outW *uint32, outH *uint32, outTs *uint64, outLen *int32) uintptr
-	streamStart2       func(windowID uint32, maxFPS, maxWidth, quality, showCursor, codec int32) uint64
-	streamPollH264     func(handle uint64, outSeq *uint64, outW *uint32, outH *uint32, outTs *uint64, outKey *int32, outCodec *int32, outLen *int32) uintptr
-	streamKeyframe     func(handle uint64)
-	h264New            func() uint64
-	h264Free           func(handle uint64)
-	h264Encode         func(handle uint64, bgra unsafe.Pointer, w, h, stride, quality, fps, forceKey, codec int32, outKey *int32, outCodec *int32, outLen *int32) uintptr
-	windowThumbnail    func(windowID uint32, maxWidth int32, outW *uint32, outH *uint32, outLen *int32) uintptr
-	appIcon            func(path string, size int32, outLen *int32) uintptr
-	focusedTextInput   func(windowID uint32, rx, ry float64) int32
-	aiStatus           func(windowID uint32) int32
-	bonjourRegister    func(name, regtype string, port int32, txt string) int64
-	bonjourUnregister  func(handle int64)
+	checkPermissions    func() int32
+	requestPermissions  func()
+	isScreenLocked      func() int32
+	loginUsername       func() uintptr
+	unlockScreen        func(password string, verifyOnly int32) int32
+	setPreventSleep     func(enable int32) int32
+	lastError           func() uintptr
+	freeBuffer          func(ptr uintptr)
+	readClipboard       func(lastChange int64, outChange *int64) uintptr
+	writeClipboard      func(text string) int64
+	writeClipboardFiles func(paths string) int64
+	listWindowsJSON     func() uintptr
+	listDisplaysJSON    func() uintptr
+	focusWindow         func(windowID uint32) int32
+	resizeWindow        func(windowID uint32, width, height float64) int32
+	moveWindow          func(windowID uint32, x, y float64) int32
+	injectInputJSON     func(jsonStr string) int32
+	streamStart         func(windowID uint32, maxFPS, maxWidth, quality, showCursor int32) uint64
+	streamUpdate        func(handle uint64, maxFPS, maxWidth, quality, showCursor int32)
+	streamStop          func(handle uint64)
+	streamPollFrame     func(handle uint64, afterSeq uint64, outSeq *uint64, outW *uint32, outH *uint32, outTs *uint64, outLen *int32) uintptr
+	streamStart2        func(windowID uint32, maxFPS, maxWidth, quality, showCursor, codec int32) uint64
+	streamPollH264      func(handle uint64, outSeq *uint64, outW *uint32, outH *uint32, outTs *uint64, outKey *int32, outCodec *int32, outLen *int32) uintptr
+	streamKeyframe      func(handle uint64)
+	h264New             func() uint64
+	h264Free            func(handle uint64)
+	h264Encode          func(handle uint64, bgra unsafe.Pointer, w, h, stride, quality, fps, forceKey, codec int32, outKey *int32, outCodec *int32, outLen *int32) uintptr
+	windowThumbnail     func(windowID uint32, maxWidth int32, outW *uint32, outH *uint32, outLen *int32) uintptr
+	appIcon             func(path string, size int32, outLen *int32) uintptr
+	focusedTextInput    func(windowID uint32, rx, ry float64) int32
+	aiStatus            func(windowID uint32) int32
+	bonjourRegister     func(name, regtype string, port int32, txt string) int64
+	bonjourUnregister   func(handle int64)
 
 	lastLocalClipWrite atomic.Int64
 }
@@ -95,6 +97,7 @@ func NewProvider() (Provider, error) {
 	purego.RegisterLibFunc(&p.readClipboard, cachedLib, "ar_read_clipboard")
 	purego.RegisterLibFunc(&p.writeClipboard, cachedLib, "ar_write_clipboard")
 	purego.RegisterLibFunc(&p.listWindowsJSON, cachedLib, "ar_list_windows_json")
+	purego.RegisterLibFunc(&p.listDisplaysJSON, cachedLib, "ar_list_displays_json")
 	purego.RegisterLibFunc(&p.focusWindow, cachedLib, "ar_focus_window")
 	purego.RegisterLibFunc(&p.resizeWindow, cachedLib, "ar_resize_window")
 	purego.RegisterLibFunc(&p.moveWindow, cachedLib, "ar_move_window")
@@ -104,6 +107,7 @@ func NewProvider() (Provider, error) {
 	purego.RegisterLibFunc(&p.streamStop, cachedLib, "ar_stream_stop")
 	purego.RegisterLibFunc(&p.streamPollFrame, cachedLib, "ar_stream_poll_frame")
 	purego.RegisterLibFunc(&p.streamStart2, cachedLib, "ar_stream_start2")
+	purego.RegisterLibFunc(&p.writeClipboardFiles, cachedLib, "ar_write_clipboard_files")
 	purego.RegisterLibFunc(&p.streamPollH264, cachedLib, "ar_stream_poll_h264")
 	purego.RegisterLibFunc(&p.streamKeyframe, cachedLib, "ar_stream_keyframe")
 	purego.RegisterLibFunc(&p.h264New, cachedLib, "ar_h264_new")
@@ -271,6 +275,16 @@ func (p *darwinProvider) ReadClipboard(lastChange int64) (string, int64, bool) {
 	return string(cStringBytes(ptr)), cur, true
 }
 
+// WriteClipboardFiles puts files on the clipboard as Finder's copy does (an image also as a picture).
+func (p *darwinProvider) WriteClipboardFiles(paths []string) error {
+	chg := p.writeClipboardFiles(strings.Join(paths, "\n"))
+	if chg == 0 {
+		return errors.New("could not put the files on the clipboard")
+	}
+	p.lastLocalClipWrite.Store(chg)
+	return nil
+}
+
 func (p *darwinProvider) WriteClipboard(text string) error {
 	chg := p.writeClipboard(text)
 	p.lastLocalClipWrite.Store(chg)
@@ -361,6 +375,19 @@ func (p *darwinProvider) ListWindows() ([]protocol.WindowInfo, error) {
 	raw := cStringBytes(ptr)
 	var list []protocol.WindowInfo
 	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+func (p *darwinProvider) ListDisplays() ([]protocol.DisplayInfo, error) {
+	ptr := p.listDisplaysJSON()
+	if ptr == 0 {
+		return nil, nil
+	}
+	defer p.freeBuffer(ptr)
+	var list []protocol.DisplayInfo
+	if err := json.Unmarshal(cStringBytes(ptr), &list); err != nil {
 		return nil, err
 	}
 	return list, nil

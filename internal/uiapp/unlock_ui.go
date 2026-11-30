@@ -17,9 +17,7 @@ func (a *App) SubmitUnlockWithDraft(verifyIfUnlocked bool) {
 		return
 	}
 	h := a.snapshot.Host
-	if a.unlockSaveChecked && h.HostID != "" {
-		_ = a.authStore.SaveUnlockCredential(h.HostID, h.Hostname, pwd, true)
-	}
+	keep := a.unlockSaveChecked && h.HostID != ""
 	verifyOnly := verifyIfUnlocked && !h.ScreenLocked
 	a.unlockPasswordDraft = ""
 	a.unlockInProgress = true
@@ -30,7 +28,7 @@ func (a *App) SubmitUnlockWithDraft(verifyIfUnlocked bool) {
 	} else {
 		a.unlockBannerMsg = "正在唤醒屏幕并解锁远端 Mac…"
 	}
-	if err := a.conn.UnlockHost(pwd, verifyOnly); err != nil {
+	if err := a.conn.UnlockHost(pwd, verifyOnly, keep, true); err != nil {
 		a.unlockInProgress = false
 		a.unlockBannerIsErr = true
 		a.unlockBannerMsg = err.Error()
@@ -43,8 +41,7 @@ func (a *App) TriggerSavedUnlockNow() {
 		return
 	}
 	h := a.snapshot.Host
-	pwd, _, ok := a.authStore.GetUnlockCredential(h.HostID)
-	if !ok || pwd == "" {
+	if _, saved := a.authStore.GetUnlockMeta(h.HostID); !saved {
 		a.unlockEditorOpen = true
 		if a.mode == modeWindowStream {
 			a.mobileSheetOpen = false
@@ -55,7 +52,7 @@ func (a *App) TriggerSavedUnlockNow() {
 	a.unlockFailedThisLock = false
 	a.unlockBannerIsErr = false
 	a.unlockBannerMsg = "正在点亮屏幕并自动输入密码解锁 Mac…"
-	if err := a.conn.UnlockHost(pwd, false); err != nil {
+	if _, err := a.conn.UnlockSaved(false); err != nil {
 		a.unlockInProgress = false
 		a.unlockBannerIsErr = true
 		a.unlockBannerMsg = err.Error()
@@ -73,15 +70,15 @@ func (a *App) maybeAutoUnlockRemoteHost(host protocol.HostInfo) {
 	if time.Since(a.unlockLastAutoAttempt) < 8*time.Second {
 		return
 	}
-	pwd, autoUnlock, ok := a.authStore.GetUnlockCredential(host.HostID)
-	if !ok || !autoUnlock || pwd == "" {
+	autoUnlock, saved := a.authStore.GetUnlockMeta(host.HostID)
+	if !saved || !autoUnlock {
 		return
 	}
 	a.unlockLastAutoAttempt = time.Now()
 	a.unlockInProgress = true
 	a.unlockBannerIsErr = false
 	a.unlockBannerMsg = "检测到远端 Mac 已锁屏，正在自动唤醒并解锁…"
-	if err := a.conn.UnlockHost(pwd, false); err != nil {
+	if _, err := a.conn.UnlockSaved(false); err != nil {
 		a.unlockInProgress = false
 		a.unlockBannerIsErr = true
 		a.unlockBannerMsg = err.Error()

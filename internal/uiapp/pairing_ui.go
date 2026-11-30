@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -264,7 +265,7 @@ func (a *App) renderComputersSection(c *ui.Context) {
 	selfID := a.authStore.Identity().DeviceID
 	var nearby []discovery.DiscoveredHost
 	anyNearby := false
-	for _, dh := range a.discovered {
+	for _, dh := range a.allDiscovered() {
 		if dh.Endpoint == localEP || dh.Host.HostID == selfID || (a.localHost != nil && dh.Host.HostID == a.localHost.HostInfo().HostID) {
 			continue
 		}
@@ -274,23 +275,81 @@ func (a *App) renderComputersSection(c *ui.Context) {
 		}
 	}
 
+	// Reached through another computer, when not reached any other way.
+	direct := map[string]bool{}
+	for _, d := range mine {
+		if ep, _ := a.accountDeviceEndpoint(d); ep != "" {
+			direct[d.DeviceID] = true
+		}
+	}
+	for _, dh := range a.allDiscovered() {
+		direct[dh.Host.HostID] = true
+	}
+	var relayed []relayedHost
+	for _, r := range a.relayed {
+		if !direct[r.HostID] && r.HostID != selfID {
+			relayed = append(relayed, r)
+		}
+	}
+	var online, offline []relay.AccountDeviceStatus
+	for _, d := range mine {
+		if ep, _ := a.accountDeviceEndpoint(d); ep != "" {
+			online = append(online, d)
+		} else {
+			offline = append(offline, d)
+		}
+	}
+	sort.Slice(offline, func(i, j int) bool { return offline[i].LastSeen > offline[j].LastSeen })
+
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		if len(mine)+len(nearby) > 0 {
-			sectionHeader(c, "电脑", "")
+		if len(online)+len(nearby)+len(relayed) > 0 {
+			sectionHeader(c, "在线", "")
 			groupedCard(c, func() {
-				for i, d := range mine {
-					if i > 0 {
+				n := 0
+				sep := func() {
+					if n > 0 {
 						ui.Divider(c).Margin(0, 0, 0, 52)
 					}
+					n++
+				}
+				for _, d := range online {
+					sep()
 					a.accountDeviceRow(c, d, false)
 				}
-				for i, dh := range nearby {
-					if i > 0 || len(mine) > 0 {
-						ui.Divider(c).Margin(0, 0, 0, 52)
-					}
+				for _, dh := range nearby {
+					sep()
 					a.nearbyRow(c, dh)
 				}
+				for _, r := range relayed {
+					sep()
+					a.relayedRow(c, r)
+				}
 			})
+		}
+		if len(offline) > 0 {
+			label := fmt.Sprintf("离线的电脑（%d 台）", len(offline))
+			b := ui.ButtonBase(c.Key("dev-offline")).Padding(4, 4).Gap(6).AlignItems(ui.Center).Label(label)
+			b.Children(func() {
+				sym, ic := "chevron.right", svgChevronRight
+				if a.showOfflineComputers {
+					sym, ic = "chevron.down", svgChevronDown
+				}
+				sf(c, sym, ic, 11).Color(t.TextMuted)
+				ui.Text(c, label).FontSize(12.5).TextColor(t.TextMuted)
+			})
+			if b.Clicked() {
+				a.showOfflineComputers = !a.showOfflineComputers
+			}
+			if a.showOfflineComputers {
+				groupedCard(c, func() {
+					for i, d := range offline {
+						if i > 0 {
+							ui.Divider(c).Margin(0, 0, 0, 52)
+						}
+						a.accountDeviceRow(c, d, false)
+					}
+				})
+			}
 		}
 		hint := func(key, text string, onTap func()) {
 			if onTap == nil {
@@ -319,6 +378,11 @@ func (a *App) nearbyRow(c *ui.Context, dh discovery.DiscoveredHost) {
 	sub := "附近 · 局域网"
 	if dh.Source == "tailscale" {
 		sub = "附近 · Tailscale"
+	} else if dh.Source == "uu" {
+		sub = "经 UU 远程"
+		if h, ok := a.uuHostFor(dh.Host.HostID); ok && h.Via != "" && h.Via != dh.Host.Hostname {
+			sub += " · " + h.Via
+		}
 	}
 	if !dh.Host.HasGUI {
 		sym, ic = "server.rack", svgServer
@@ -332,6 +396,27 @@ func (a *App) nearbyRow(c *ui.Context, dh discovery.DiscoveredHost) {
 			a.selectedHostID = dh.Endpoint
 			a.endpointInput = dh.Endpoint
 			a.connectToEndpoint(dh.Endpoint, a.pinInput)
+		}
+	})
+}
+
+// relayedRow is a computer reached through another AnyRemote computer.
+func (a *App) relayedRow(c *ui.Context, r relayedHost) {
+	t := c.Theme()
+	sym, ic := "laptopcomputer", svgLaptop
+	sub := "经 " + r.Via + " 转接"
+	if !r.HasGUI {
+		sym, ic = "server.rack", svgServer
+		sub += " · 仅终端"
+	}
+	isConn := a.conn != nil && a.conn.Endpoint() == r.Endpoint
+	a.deviceRow(c, "relay-"+r.HostID, sym, ic, r.Name, sub, func() {
+		if isConn {
+			ui.Text(c, "已连接").FontSize(13).Bold().TextColor(t.Success)
+		} else if pillButton(c.Key("rconn-"+r.HostID), "连接", false, 32).Clicked() {
+			a.selectedHostID = r.Endpoint
+			a.endpointInput = r.Endpoint
+			a.connectToEndpoint(r.Endpoint, a.pinInput)
 		}
 	})
 }
@@ -385,7 +470,9 @@ func (a *App) renderConnectedCard(c *ui.Context) {
 	if a.rtcConnected && !a.settings.ForceTCP {
 		proto = "P2P 直连"
 	}
-	if strings.Contains(a.conn.Endpoint(), "/r/") {
+	if via := a.relayVia(); via != "" {
+		proto = "经 " + via + " 转接"
+	} else if strings.Contains(a.conn.Endpoint(), "/r/") {
 		proto = "经网关"
 		if a.rtcConnected && !a.settings.ForceTCP {
 			proto = "经网关 · P2P"

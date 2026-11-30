@@ -47,6 +47,11 @@ type StreamController interface {
 	Update(opts StreamOptions)
 }
 
+// FileClipboard is a Provider that can put files on the clipboard, for pasting into a window.
+type FileClipboard interface {
+	WriteClipboardFiles(paths []string) error
+}
+
 // KeyframeRequester is a StreamController of an H.264 stream that can send a keyframe on demand,
 // after a picture was lost.
 type KeyframeRequester interface {
@@ -69,6 +74,11 @@ type ServiceAdvertiser interface {
 // AppIconProvider is a Provider that can draw an app's icon, as PNG about size pixels square.
 type AppIconProvider interface {
 	AppIcon(appPath string, size int) ([]byte, error)
+}
+
+// DisplayLister is a Provider that can stream whole displays (protocol.DisplayInfo).
+type DisplayLister interface {
+	ListDisplays() ([]protocol.DisplayInfo, error)
 }
 
 // FocusInspector is a Provider that can tell whether a point of a window (rx, ry: 0–1) is a text box.

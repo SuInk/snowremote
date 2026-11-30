@@ -210,6 +210,7 @@ func (s *Server) HostInfo() protocol.HostInfo {
 		CanUnlock:              lock.CanUnlock,
 		LoginUser:              lock.LoginUser,
 		UnlockPublicKey:        s.auth.UnlockPublicKeyBase64(),
+		UnlockEscrow:           true,
 		ResizedWindows:         resizedCount,
 		Addresses:              discovery.LocalIPv4Addresses(),
 		Port:                   s.cfg.Port,
@@ -230,11 +231,15 @@ func (s *Server) Snapshot() protocol.StateSnapshot {
 		wins[i].AIStatus = s.aiStatus[wins[i].WindowID]
 	}
 	s.aiMu.Unlock()
-	return protocol.StateSnapshot{
+	snap := protocol.StateSnapshot{
 		Host:     s.HostInfo(),
 		Apps:     s.catalog.Snapshot(wins),
 		Sessions: s.pty.List(),
 	}
+	if dl, ok := s.plat.(platform.DisplayLister); ok {
+		snap.Displays, _ = dl.ListDisplays()
+	}
+	return snap
 }
 
 func isSelfAnyRemoteWindow(w protocol.WindowInfo) bool {
@@ -530,7 +535,7 @@ func (s *Server) ActiveClients() []ActiveClient {
 	s.clientsMu.Unlock()
 	for i, c := range conns {
 		c.streamMu.Lock()
-		out[i].StreamingWindowID = c.streamWinID
+		out[i].StreamingWindowID = c.primary
 		c.streamMu.Unlock()
 		c.rtcMu.Lock()
 		out[i].P2P = c.rtc != nil && c.rtc.IsConnected()
@@ -703,10 +708,7 @@ func (s *Server) syncSleepAssertion() {
 	s.clientsMu.Lock()
 	activeStream := false
 	for c := range s.clients {
-		c.streamMu.Lock()
-		streaming := c.streamCancel != nil
-		c.streamMu.Unlock()
-		if streaming {
+		if c.streaming() {
 			activeStream = true
 			break
 		}
@@ -775,27 +777,23 @@ type clientConn struct {
 	ctrlOut       chan []byte
 	frameOut      chan protocol.VideoFrame
 	h264Out       chan protocol.VideoFrame // H.264 pictures, every one in order
-	needKey       atomic.Bool              // an H.264 picture was lost: send nothing until a keyframe
-	lastKeyReq    atomic.Int64             // when a keyframe was last asked for (unix ms)
 	frameSeq      atomic.Uint32
 	inFlightWS    atomic.Int32
 	lastWSFrameAt atomic.Int64 // UnixMilli of last WS binary frame write
-	lastFrameHash atomic.Uint64
 	lastAckedSeq  atomic.Uint32
 	// What the picture did since the last StreamStats: frames and bytes sent, and how long frames
 	// took to arrive (sum and count, in microseconds).
 	statFrames, statBytes, statDeliveryUs, statAcks, statDirect atomic.Int64
 	statW, statH                                                atomic.Uint32
 
-	streamMu     sync.Mutex
-	streamCancel context.CancelFunc
-	streamCtrl   platform.StreamController
-	streamWinID  uint32
-	showCursor   bool
-	abr          *adaptiveController
+	streamMu sync.Mutex
+	streams  map[uint32]*winStream // the windows being watched, by window ID
+	primary  uint32                // the one opened first or alone
+	abr      *adaptiveController
 
 	termMu    sync.Mutex
 	termUnsub map[string]func()
+	uploads   uploads                            // files being received
 	termSize  map[string]func(cols, rows uint16) // this device's size, for each attached terminal
 
 	rtcMu     sync.Mutex
@@ -907,12 +905,25 @@ func (c *clientConn) performHandshake() bool {
 		HostPublicKey:   id.PublicKeyBase64(),
 		HostKex:         eph.PublicBase64(),
 	}
+	// Post-quantum when the client offers ML-KEM; a device that has used it before must keep using it.
+	var pqSecret []byte
+	if hello.PQKexPublicKey != "" {
+		pqSecret, tr.HostPQCipher, err = securechan.Encapsulate(hello.PQKexPublicKey)
+		if err != nil {
+			c.sendSyncError(env.RequestID, "invalid_hello", err.Error())
+			return false
+		}
+		tr.ClientPQKex = hello.PQKexPublicKey
+	} else if c.srv.auth.PQPinned(hello.DeviceID) {
+		c.sendSyncError(env.RequestID, "pq_required", "这台设备以前用后量子加密连接，这次没有，可能有人在中间篡改连接")
+		return false
+	}
 	trusted := c.srv.auth.IsTrusted(hello.DeviceID, hello.PublicKey)
 	pairingCode := ""
 	if !trusted {
 		pairingCode = c.srv.auth.CurrentPairingCode()
 	}
-	sec, err := securechan.Derive(eph, hello.KexPublicKey, tr, pairingCode, true)
+	sec, err := securechan.Derive(eph, hello.KexPublicKey, pqSecret, tr, pairingCode, true)
 	if err != nil {
 		c.sendSyncError(env.RequestID, "invalid_hello", err.Error())
 		return false
@@ -924,6 +935,7 @@ func (c *clientConn) performHandshake() bool {
 		Host:          publicHostInfo(c.srv.HostInfo()),
 		HostPublicKey: tr.HostPublicKey,
 		KexPublicKey:  tr.HostKex,
+		PQCiphertext:  tr.HostPQCipher,
 		HostSignature: securechan.SignTranscript(id.PrivateKey, tr),
 	})
 	if err := c.writeRawSync(websocket.TextMessage, mustJSON(chalEnv)); err != nil {
@@ -956,6 +968,9 @@ func (c *clientConn) performHandshake() bool {
 	if err := c.srv.auth.VerifyAndAuthenticate(hello.DeviceID, hello.DeviceName, hello.PublicKey, tr.HashBase64(), authMsg.Signature, authMsg.PIN); err != nil {
 		c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
 		return false
+	}
+	if tr.PQ() {
+		c.srv.auth.PinPQ(hello.DeviceID)
 	}
 
 	c.srv.clientsMu.Lock()
@@ -1021,14 +1036,15 @@ func (c *clientConn) asyncWriterLoop() {
 				return
 			}
 		case vf := <-c.h264Out:
-			if c.needKey.Load() && !protocol.VideoIsKeyframe(vf.Codec, vf.Data) {
+			ws := c.stream(vf.WindowID)
+			if ws == nil || (ws.needKey.Load() && !protocol.VideoIsKeyframe(vf.Codec, vf.Data)) {
 				continue
 			}
 			if c.inFlightWS.Load() >= maxWSInFlightH264 && !c.canSendWSFrame() {
-				c.loseH264()
+				c.loseH264(ws)
 				continue
 			}
-			c.needKey.Store(false)
+			ws.needKey.Store(false)
 			c.inFlightWS.Add(1)
 			c.lastWSFrameAt.Store(time.Now().UnixMilli())
 			c.statFrames.Add(1)
@@ -1085,9 +1101,27 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 		pong, _ := protocol.NewEnvelope(protocol.MsgPong, env.RequestID, env.Payload)
 		_ = c.sendEnvelope(pong)
 
+	case protocol.MsgFileChunk:
+		var ch protocol.FileChunk
+		if json.Unmarshal(env.Payload, &ch) == nil {
+			c.handleFileChunk(ch)
+		}
+
 	case protocol.MsgKeyframeRequest:
-		c.lastKeyReq.Store(0) // the phone asked: answer now
-		c.requestKeyframe()
+		var req protocol.KeyframeRequest
+		_ = json.Unmarshal(env.Payload, &req)
+		c.streamMu.Lock()
+		var list []*winStream
+		for id, ws := range c.streams {
+			if req.WindowID == 0 || id == req.WindowID {
+				list = append(list, ws)
+			}
+		}
+		c.streamMu.Unlock()
+		for _, ws := range list {
+			ws.lastKeyReq.Store(0) // the phone asked: answer now
+			c.requestKeyframe(ws)
+		}
 
 	case protocol.MsgFrameAck:
 		var ack protocol.FrameAckPayload
@@ -1113,15 +1147,9 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 				}
 				c.rtcMu.Unlock()
 
-				c.streamMu.Lock()
-				ctrl := c.streamCtrl
-				winID := c.streamWinID
-				showCur := c.showCursor
-				c.streamMu.Unlock()
-
-				if ctrl != nil && winID == ack.WindowID {
-					if nextOpts, changed := c.abr.ObserveAck(deliveryMs, rtcBuf, winID, showCur); changed {
-						ctrl.Update(nextOpts)
+				if ws := c.primaryStream(); ws != nil && ws.ctrl != nil && ws.winID == ack.WindowID {
+					if nextOpts, changed := c.abr.ObserveAck(deliveryMs, rtcBuf, ws.winID, ws.showCursor); changed {
+						ws.ctrl.Update(nextOpts)
 					}
 				}
 			}
@@ -1160,13 +1188,13 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 
 	case protocol.MsgFocusWindow:
 		var req protocol.FocusWindowRequest
-		if json.Unmarshal(env.Payload, &req) == nil {
+		if json.Unmarshal(env.Payload, &req) == nil && !protocol.IsDisplayStream(req.WindowID) {
 			_ = c.srv.plat.FocusWindow(req.WindowID)
 		}
 
 	case protocol.MsgResizeWindow:
 		var req protocol.ResizeWindowRequest
-		if json.Unmarshal(env.Payload, &req) == nil {
+		if json.Unmarshal(env.Payload, &req) == nil && !protocol.IsDisplayStream(req.WindowID) { // a display has no size to change
 			c.srv.recordOriginalBoundsBeforeResize(req.WindowID, req.Width, req.Height, c)
 			if err := c.srv.plat.ResizeWindow(req.WindowID, req.Width, req.Height); err != nil {
 				c.sendError(env.RequestID, "resize_failed", err.Error())
@@ -1199,10 +1227,15 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 		c.preferRTC.Store(req.PreferRTC)
 		c.abr.SetEnabled(req.AdaptiveABR)
 		c.abr.SetMaxWidthCap(req.MaxWidth)
-		c.streamMu.Lock()
-		ctrl := c.streamCtrl
-		c.showCursor = req.ShowCursor
-		c.streamMu.Unlock()
+		ws := c.stream(req.WindowID)
+		if ws == nil {
+			ws = c.primaryStream()
+		}
+		var ctrl platform.StreamController
+		if ws != nil {
+			ctrl = ws.ctrl
+			ws.showCursor = req.ShowCursor
+		}
 		if ctrl != nil {
 			if req.AdaptiveABR {
 				ctrl.Update(c.abr.CurrentOptions(req.WindowID, req.ShowCursor))
@@ -1218,8 +1251,14 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 		}
 
 	case protocol.MsgStopWindowStream:
-		c.stopStream()
-		c.srv.restoreWindowsOwnedBy(c)
+		var req protocol.StopWindowStreamRequest
+		_ = json.Unmarshal(env.Payload, &req)
+		if req.WindowID != 0 {
+			c.stopWindowStream(req.WindowID) // one pane of a split screen closed
+		} else {
+			c.stopStream()
+			c.srv.restoreWindowsOwnedBy(c)
+		}
 
 	case protocol.MsgClipboardSync:
 		var cp protocol.ClipboardPayload
@@ -1405,13 +1444,18 @@ func (c *clientConn) sendThumbnails(req protocol.GetThumbnailsRequest, reqID str
 }
 
 func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID string) {
-	c.stopStream()
+	if req.Add {
+		c.stopWindowStream(req.WindowID) // the same window again: start it afresh
+	} else {
+		c.stopStream()
+	}
 
 	c.preferRTC.Store(req.PreferRTC)
 	c.abr.SetEnabled(req.AdaptiveABR)
 	c.abr.SetMaxWidthCap(req.MaxWidth)
-	c.inFlightWS.Store(0)
-	c.lastFrameHash.Store(0)
+	if !req.Add {
+		c.inFlightWS.Store(0)
+	}
 
 	initOpts := platform.StreamOptions{
 		WindowID:   req.WindowID,
@@ -1425,10 +1469,16 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	ws := &winStream{winID: req.WindowID, cancel: cancel, showCursor: req.ShowCursor}
 	c.streamMu.Lock()
-	c.streamCancel = cancel
-	c.streamWinID = req.WindowID
-	c.showCursor = req.ShowCursor
+	if c.streams == nil {
+		c.streams = map[uint32]*winStream{}
+	}
+	c.streams[req.WindowID] = ws
+	first := c.primary == 0 || !req.Add
+	if first {
+		c.primary = req.WindowID
+	}
 	c.streamMu.Unlock()
 
 	switch req.Codec {
@@ -1439,27 +1489,25 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	case "h264":
 		initOpts.Codec = protocol.CodecH264
 	}
-	c.needKey.Store(false)
 	ctrl, err := c.srv.plat.StartWindowStream(ctx, initOpts, func(cf platform.CapturedFrame) {
 		if protocol.IsVideo(cf.Codec) {
-			c.sendH264(cf)
+			c.sendH264(ws, cf)
 			return
 		}
 		// Skip byte-identical duplicate frames once the previous frame has been acknowledged
 		h := hashBytes64(cf.Data)
-		prevHash := c.lastFrameHash.Swap(h)
+		prevHash := ws.lastHash.Swap(h)
 		if h == prevHash && c.lastAckedSeq.Load() > 0 && c.inFlightWS.Load() == 0 {
 			return
 		}
 
-		seq := c.frameSeq.Add(1)
 		vf := protocol.VideoFrame{
 			Codec:       cf.Codec,
 			WindowID:    cf.WindowID,
 			Width:       cf.Width,
 			Height:      cf.Height,
 			TimestampUs: uint64(time.Now().UnixMicro()),
-			FrameSeq:    seq,
+			FrameSeq:    ws.seq.Add(1),
 			Data:        cf.Data,
 		}
 
@@ -1493,27 +1541,32 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	})
 	if err != nil {
 		cancel()
+		c.streamMu.Lock()
+		if c.streams[req.WindowID] == ws {
+			delete(c.streams, req.WindowID)
+		}
+		c.streamMu.Unlock()
 		c.sendError(reqID, "stream_start_failed", err.Error())
 		return
 	}
 
 	c.streamMu.Lock()
-	c.streamCtrl = ctrl
+	ws.ctrl = ctrl
 	c.streamMu.Unlock()
 	c.srv.syncSleepAssertion()
 
 	go c.watchAppPopupsAndClipboard(ctx, req.WindowID)
-	go c.sendStreamStats(ctx)
+	if first {
+		go c.sendStreamStats(ctx)
+	}
 }
 
-// sendH264 sends one H.264 picture. None may be skipped quietly, since each builds on the last:
+// sendH264 sends one video picture. None may be skipped quietly, since each builds on the last:
 // when one can't go, nothing goes until a keyframe, which is asked for at once.
-func (c *clientConn) sendH264(cf platform.CapturedFrame) {
-	if c.needKey.Load() {
-		if !cf.Keyframe {
-			c.requestKeyframe()
-			return
-		}
+func (c *clientConn) sendH264(ws *winStream, cf platform.CapturedFrame) {
+	if ws.needKey.Load() && !cf.Keyframe {
+		c.requestKeyframe(ws)
+		return
 	}
 	vf := protocol.VideoFrame{
 		Codec:       cf.Codec,
@@ -1521,7 +1574,7 @@ func (c *clientConn) sendH264(cf platform.CapturedFrame) {
 		Width:       cf.Width,
 		Height:      cf.Height,
 		TimestampUs: uint64(time.Now().UnixMicro()),
-		FrameSeq:    c.frameSeq.Add(1),
+		FrameSeq:    ws.seq.Add(1),
 		Data:        cf.Data,
 	}
 	c.statW.Store(vf.Width)
@@ -1532,40 +1585,37 @@ func (c *clientConn) sendH264(cf platform.CapturedFrame) {
 	if c.preferRTC.Load() && peer != nil && peer.IsConnected() {
 		switch err := peer.TrySendVideoFrame(vf); err {
 		case nil:
-			c.needKey.Store(false)
+			ws.needKey.Store(false)
 			c.statFrames.Add(1)
 			c.statBytes.Add(int64(len(vf.Data)))
 			c.statDirect.Store(1)
 			return
 		case transport.ErrFrameSkipped:
-			c.loseH264()
+			c.loseH264(ws)
 			return
 		}
 	}
 	select {
 	case c.h264Out <- vf:
 	default:
-		c.loseH264()
+		c.loseH264(ws)
 	}
 }
 
-// loseH264 notes that an H.264 picture couldn't be sent: the next ones can't be decoded without it.
-func (c *clientConn) loseH264() {
-	c.needKey.Store(true)
-	c.requestKeyframe()
+// loseH264 notes that a picture couldn't be sent: the next ones can't be decoded without it.
+func (c *clientConn) loseH264(ws *winStream) {
+	ws.needKey.Store(true)
+	c.requestKeyframe(ws)
 }
 
-// requestKeyframe asks the encoder for a keyframe, at most a few times a second.
-func (c *clientConn) requestKeyframe() {
+// requestKeyframe asks the window's encoder for a keyframe, at most a few times a second.
+func (c *clientConn) requestKeyframe(ws *winStream) {
 	now := time.Now().UnixMilli()
-	if now-c.lastKeyReq.Load() < 250 {
+	if now-ws.lastKeyReq.Load() < 250 {
 		return
 	}
-	c.lastKeyReq.Store(now)
-	c.streamMu.Lock()
-	ctrl := c.streamCtrl
-	c.streamMu.Unlock()
-	if kr, ok := ctrl.(platform.KeyframeRequester); ok {
+	ws.lastKeyReq.Store(now)
+	if kr, ok := ws.ctrl.(platform.KeyframeRequester); ok {
 		kr.RequestKeyframe()
 	}
 }
@@ -1599,6 +1649,37 @@ func (c *clientConn) sendStreamStats(ctx context.Context) {
 }
 
 func (c *clientConn) handleUnlockHost(req protocol.UnlockHostRequest, reqID string) {
+	c.srv.clientsMu.Lock()
+	deviceID := c.deviceID
+	c.srv.clientsMu.Unlock()
+	if req.EscrowKey != "" {
+		// The password this computer keeps for the device, opened with the key the device holds.
+		password, err := c.srv.auth.OpenEscrowedPassword(deviceID, req.EscrowKey)
+		if err != nil {
+			lock := c.srv.plat.LockStatus()
+			out, _ := protocol.NewEnvelope(protocol.MsgUnlockHostResult, reqID, protocol.UnlockHostResult{
+				ScreenLocked: lock.ScreenLocked,
+				EscrowGone:   true,
+				Message:      "这台电脑上没有保存这部手机的密码了，请重新输入一次",
+			})
+			_ = c.sendEnvelope(out)
+			return
+		}
+		res := c.srv.UnlockWithPassword(password, req.VerifyOnly)
+		if strings.Contains(res.Message, "密码不正确") {
+			// The login password changed since: the kept one is no use.
+			c.srv.auth.DropEscrowedPassword(deviceID)
+			res.EscrowGone = true
+		}
+		out, _ := protocol.NewEnvelope(protocol.MsgUnlockHostResult, reqID, res)
+		_ = c.sendEnvelope(out)
+		if !req.VerifyOnly {
+			time.Sleep(180 * time.Millisecond)
+			c.srv.broadcastEnvelope(protocol.MsgStateSnapshot, c.srv.Snapshot())
+		}
+		return
+	}
+
 	password, err := c.srv.auth.DecryptUnlockPassword(req.EphemeralPubKey, req.Nonce, req.Ciphertext)
 	if err != nil {
 		lock := c.srv.plat.LockStatus()
@@ -1612,6 +1693,11 @@ func (c *clientConn) handleUnlockHost(req protocol.UnlockHostRequest, reqID stri
 	}
 
 	res := c.srv.UnlockWithPassword(password, req.VerifyOnly)
+	if req.Keep && deviceID != "" && (res.Success || res.Verified) {
+		if key, err := c.srv.auth.EscrowUnlockPassword(deviceID, password); err == nil {
+			res.EscrowKey = key
+		}
+	}
 	out, _ := protocol.NewEnvelope(protocol.MsgUnlockHostResult, reqID, res)
 	_ = c.sendEnvelope(out)
 
@@ -1705,17 +1791,8 @@ func (c *clientConn) watchAppPopupsAndClipboard(ctx context.Context, targetWinID
 }
 
 func (c *clientConn) stopStream() {
-	c.streamMu.Lock()
-	cancel := c.streamCancel
-	c.streamCancel = nil
-	c.streamCtrl = nil
-	c.streamWinID = 0
-	c.streamMu.Unlock()
-	if cancel != nil {
-		cancel()
-		c.srv.syncSleepAssertion()
-	}
-	// Pictures of the stream that ended must not reach the next one's decoder.
+	c.stopWindowStream(0)
+	// Pictures of the streams that ended must not reach the next one's decoder.
 	for {
 		select {
 		case <-c.h264Out:
@@ -1865,6 +1942,7 @@ func (c *clientConn) close() {
 		close(c.closed)
 		_ = c.ws.Close()
 		c.stopStream()
+		c.closeUploads()
 		c.srv.restoreWindowsOwnedBy(c)
 		c.termMu.Lock()
 		for sid, fn := range c.termUnsub {
