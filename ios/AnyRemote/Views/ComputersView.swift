@@ -1,5 +1,7 @@
 import SwiftUI
 
+/// The 电脑 panel: the connected computer, the ones that answer, new ones nearby to pair, the
+/// remembered ones that are offline, and ways to add one. Opened from the capsule atop 窗口 and 终端.
 struct ComputersView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var uu: UURemoteService
@@ -10,26 +12,25 @@ struct ComputersView: View {
     var body: some View {
         NavigationStack {
             let lists = model.computers
-            let current = model.connection.phase == .connected || model.connection.phase == .connecting
-                ? model.connection.host.hostID : ""
-            let all = (lists.mine + lists.nearbyOnly).filter { $0.id != current } // the current one has its own section
-            let online = all.filter { $0.reach != .offline }
+            let active = model.connection.phase == .connected || model.connection.phase == .connecting
+            let current = active ? model.connection.host.hostID : ""
+            let all = (lists.mine + lists.nearbyOnly).filter { $0.id != current } // the current one has its own row
+            let isNew = { (c: Computer) in c.saved == nil && !c.onAccount }
+            let online = all.filter { $0.reach != .offline && !isNew($0) }
+            let newOnes = all.filter { $0.reach != .offline && isNew($0) }
             let offline = all.filter { $0.reach == .offline }
                 .sorted { ($0.saved?.lastConnected ?? .distantPast) > ($1.saved?.lastConnected ?? .distantPast) }
             // Names shown more than once get a short ID, to tell the computers apart.
-            let names = Dictionary(grouping: all + [], by: \.name).filter { $0.value.count > 1 }.keys
+            let names = Dictionary(grouping: all, by: \.name).filter { $0.value.count > 1 }.keys
             List {
-                if model.connection.phase == .connected || model.connection.phase == .connecting {
-                    Section("当前连接") {
+                Section {
+                    if active {
                         CurrentConnectionRow()
                     }
-                }
-
-                Section {
                     ForEach(online) { c in
                         ComputerRow(computer: c, showID: names.contains(c.name))
                     }
-                    if online.isEmpty {
+                    if online.isEmpty, !active {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
                             Text("正在找同一网络、Tailscale 和账号里的电脑…").foregroundStyle(Color.secondary)
@@ -39,10 +40,23 @@ struct ComputersView: View {
                     Text("在线")
                 } footer: {
                     if !model.signedIn {
-                        Button("登录账号，同一账号的电脑不用配对码，异地也能连") { model.tab = .me }
-                            .font(.footnote)
+                        Button("登录账号，同一账号的电脑不用配对码，异地也能连") {
+                            model.showComputers = false
+                            model.tab = .me
+                        }
+                        .font(.footnote)
                     }
                 }
+
+                if !newOnes.isEmpty {
+                    Section("附近的新电脑") {
+                        ForEach(newOnes) { c in
+                            ComputerRow(computer: c, showID: true)
+                        }
+                    }
+                }
+
+                UURemoteSection(account: uu.account)
 
                 if !offline.isEmpty {
                     Section {
@@ -58,8 +72,6 @@ struct ComputersView: View {
                     }
                 }
 
-                UURemoteSection(account: uu.account)
-
                 if model.connection.phase == .failed, !model.connection.errorMessage.isEmpty,
                    model.pinPrompt == nil {
                     Section {
@@ -69,23 +81,35 @@ struct ComputersView: View {
                 }
             }
             .navigationTitle("电脑")
+            .navigationBarTitleDisplayMode(.inline)
             .refreshable {
                 model.refreshAccount()
                 try? await Task.sleep(for: .milliseconds(600))
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                HStack(spacing: 10) {
+                    Button { scanning = true } label: {
+                        Label("扫码连接", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity, minHeight: 34)
+                    }
+                    Button { addingByAddress = true } label: {
+                        Label("通过地址", systemImage: "globe").frame(maxWidth: .infinity, minHeight: 34)
+                    }
+                }
+                .font(.body.weight(.semibold))
+                .glassButtonStyle()
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 4)
+            }
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { model.showComputers = false } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel("关闭")
+                }
+                ToolbarItem(placement: .confirmationAction) {
                     Menu {
-                        Button {
-                            scanning = true
-                        } label: {
-                            Label("扫码连接", systemImage: "qrcode.viewfinder")
-                        }
-                        Button {
-                            addingByAddress = true
-                        } label: {
-                            Label("输入地址", systemImage: "keyboard")
-                        }
+                        Button { scanning = true } label: { Label("扫码连接", systemImage: "qrcode.viewfinder") }
+                        Button { addingByAddress = true } label: { Label("输入地址", systemImage: "keyboard") }
                     } label: {
                         Image(systemName: "plus")
                     }
@@ -103,9 +127,13 @@ struct ComputersView: View {
                 AddByAddressView()
             }
         }
+        .presentationDetents([.fraction(0.75), .large])
+        .presentationDragIndicator(.visible)
+        .modelPrompts(when: true)
     }
 }
 
+/// The connected computer, marked; while connecting, a way to stop.
 private struct CurrentConnectionRow: View {
     @EnvironmentObject private var model: AppModel
 
@@ -113,12 +141,12 @@ private struct CurrentConnectionRow: View {
         let s = model.connection
         HStack(spacing: 14) {
             Image(systemName: "laptopcomputer")
-                .font(.title2)
+                .font(.title3)
                 .foregroundStyle(.tint)
-                .frame(width: 36)
+                .frame(width: 36, height: 28)
             VStack(alignment: .leading, spacing: 3) {
                 Text(s.host.hostname.isEmpty ? "电脑" : s.host.hostname)
-                    .font(.headline)
+                    .font(.body.weight(.semibold))
                 if s.phase == .connecting {
                     Text("正在连接…").font(.subheadline).foregroundStyle(Color.secondary)
                 } else {
@@ -131,6 +159,12 @@ private struct CurrentConnectionRow: View {
             Spacer()
             if s.phase == .connecting {
                 ProgressView()
+                Button("取消") { model.disconnect() }
+                    .buttonStyle(.borderless)
+            } else {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(.tint)
             }
         }
         .padding(.vertical, 4)
@@ -140,11 +174,6 @@ private struct CurrentConnectionRow: View {
         .contextMenu {
             Button("刷新") { model.refreshState() }
             Button("断开", role: .destructive) { model.disconnect() }
-        }
-        if s.phase == .connected {
-            Button("断开连接", role: .destructive) { model.disconnect() }
-        } else {
-            Button("取消", role: .cancel) { model.disconnect() }
         }
     }
 
@@ -166,7 +195,7 @@ private struct ComputerRow: View {
 
     var body: some View {
         Button {
-            model.connect(computer)
+            model.switchTo(computer)
         } label: {
             HStack(spacing: 14) {
                 ZStack(alignment: .bottomTrailing) {
@@ -196,6 +225,13 @@ private struct ComputerRow: View {
                 Spacer(minLength: 0)
                 if isCurrent {
                     Image(systemName: "checkmark").foregroundStyle(.tint)
+                } else if isNew {
+                    Text("配对")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .frame(height: 30)
+                        .background(Color.accentColor, in: Capsule())
                 }
             }
         }
@@ -205,6 +241,10 @@ private struct ComputerRow: View {
                 Button("忘记", role: .destructive) { model.forget(computer) }
             }
         }
+    }
+
+    private var isNew: Bool {
+        computer.saved == nil && !computer.onAccount && computer.reach != .offline
     }
 
     private var dotColor: Color {
@@ -234,7 +274,7 @@ private struct ComputerRow: View {
             }
         }
         if computer.saved == nil, !computer.onAccount, computer.reach != .offline {
-            parts.append("新电脑 · 点按配对")
+            parts.append("还没配对")
         } else if computer.onAccount {
             parts.append("同一账号")
         }

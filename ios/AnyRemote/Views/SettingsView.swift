@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 我的: who is signed in, the computers this phone knows, how windows show, and about.
+/// 设置: who is signed in, the computers this phone knows, how windows show, and about.
 struct MeView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var uu: UURemoteService
@@ -100,7 +100,7 @@ struct MeView: View {
                     Text("手机和电脑之间全程端到端加密，经网关连接时网关也看不到内容。")
                 }
             }
-            .navigationTitle("我的")
+            .navigationTitle("设置")
         }
     }
 }

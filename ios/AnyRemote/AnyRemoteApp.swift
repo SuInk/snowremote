@@ -57,12 +57,13 @@ struct RootView: View {
                 .tabItem { Label("终端", systemImage: "apple.terminal") }
                 .badge(model.terminalsNeedingYou)
                 .tag(AppModel.Tab.terminals)
-            ComputersView()
-                .tabItem { Label("电脑", systemImage: "laptopcomputer") }
-                .tag(AppModel.Tab.computers)
             MeView()
-                .tabItem { Label("我的", systemImage: "person.crop.circle") }
+                .tabItem { Label("设置", systemImage: "gearshape") }
                 .tag(AppModel.Tab.me)
+        }
+        // The computers: a panel over whichever tab, from the capsule atop 窗口 and 终端.
+        .sheet(isPresented: $model.showComputers) {
+            ComputersView()
         }
         // Presented while any window is shown; switching windows swaps what's inside instead of
         // closing and opening the cover again.
@@ -88,13 +89,31 @@ struct RootView: View {
             }
         }
         .animation(.spring(response: 0.35), value: model.upload)
-        .sheet(item: $model.pinPrompt) { prompt in
-            PINPromptView(prompt: prompt)
-        }
-        .alert("提示", isPresented: Binding(get: { model.alert != nil }, set: { if !$0 { model.alert = nil } })) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(model.alert ?? "")
-        }
+        .modelPrompts(when: !model.showComputers)
+    }
+}
+
+extension View {
+    /// The pairing-code sheet and the alert, from whichever view is on top: the 电脑 panel while it is
+    /// up (a view under a sheet can't present), the tabs otherwise.
+    func modelPrompts(when active: Bool) -> some View {
+        modifier(ModelPrompts(active: active))
+    }
+}
+
+private struct ModelPrompts: ViewModifier {
+    @EnvironmentObject private var model: AppModel
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: Binding(get: { active ? model.pinPrompt : nil }, set: { model.pinPrompt = $0 })) { prompt in
+                PINPromptView(prompt: prompt)
+            }
+            .alert("提示", isPresented: Binding(get: { active && model.alert != nil }, set: { if !$0 { model.alert = nil } })) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(model.alert ?? "")
+            }
     }
 }

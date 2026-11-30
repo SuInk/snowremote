@@ -12,7 +12,7 @@ struct TerminalsView: View {
             Group {
                 if let snap = model.snapshot, model.connection.phase == .connected {
                     sessions(snap)
-                        .safeAreaInset(edge: .top, spacing: 0) { ComputerStrip() }
+                        .safeAreaInset(edge: .top, spacing: 0) { ComputerCapsule(host: model.connection.host) }
                 } else {
                     NotConnectedView()
                 }
@@ -23,7 +23,6 @@ struct TerminalsView: View {
             }
             .toolbar {
                 if model.connection.phase == .connected {
-                    ToolbarItem(placement: .principal) { HostMenu(host: model.connection.host) }
                     ToolbarItem(placement: .topBarTrailing) { NewTerminalMenu() }
                 }
             }

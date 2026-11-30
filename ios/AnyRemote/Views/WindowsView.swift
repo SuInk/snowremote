@@ -12,7 +12,7 @@ struct WindowsView: View {
             Group {
                 if let snap = model.snapshot, model.connection.phase == .connected {
                     WindowList(snapshot: snap, query: query)
-                        .safeAreaInset(edge: .top, spacing: 0) { ComputerStrip() }
+                        .safeAreaInset(edge: .top, spacing: 0) { ComputerCapsule(host: snap.host) }
                         .searchable(text: $query, prompt: "搜索应用或窗口")
                         .refreshable {
                             model.refreshState()
@@ -23,10 +23,8 @@ struct WindowsView: View {
                 }
             }
             .navigationTitle("窗口")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if let snap = model.snapshot, model.connection.phase == .connected {
-                    ToolbarItem(placement: .principal) { HostMenu(host: snap.host) }
                     if HostStatusMenu.needed(snap.host) {
                         ToolbarItem(placement: .topBarTrailing) { HostStatusMenu(host: snap.host) }
                     }
@@ -211,9 +209,9 @@ struct NotConnectedView: View {
         ContentUnavailableView {
             Label(model.connection.phase == .connecting ? "正在连接…" : "还没连接电脑", systemImage: "laptopcomputer")
         } description: {
-            Text("在「电脑」里选一台电脑，或者扫电脑上的二维码。")
+            Text("选一台电脑，或者扫电脑上的二维码。")
         } actions: {
-            Button("选择电脑") { model.tab = .computers }
+            Button("选择电脑") { model.showComputers = true }
                 .glassProminentButtonStyle()
         }
     }

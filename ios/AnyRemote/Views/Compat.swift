@@ -19,4 +19,14 @@ extension View {
             self.buttonStyle(.borderedProminent)
         }
     }
+
+    /// A capsule of Liquid Glass on iOS 26 and later, a material elsewhere.
+    @ViewBuilder
+    func glassCapsule() -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular.interactive(), in: .capsule)
+        } else {
+            self.background(.regularMaterial, in: Capsule())
+        }
+    }
 }

@@ -1,90 +1,44 @@
 import SwiftUI
 
-// Switching between computers from wherever you are: a strip of computers atop the 窗口 and 终端
-// lists, the computer's name in the top bar as a menu, and the window menu inside a remote window.
+// Switching between computers from wherever you are: the connected computer as a glass capsule atop
+// the 窗口 and 终端 lists, which opens the 电脑 panel, and the window menu inside a remote window.
 
-/// The computers to switch to, one tap each: the connected one first and marked, then the ones that
-/// answer, then the remembered ones. Hidden when there's only the one.
-struct ComputerStrip: View {
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        let others = model.otherComputers.sorted { a, b in
-            (a.reach == .offline ? 1 : 0, a.name) < (b.reach == .offline ? 1 : 0, b.name)
-        }
-        if !others.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    chip(name: model.connection.host.hostname, dot: .green, current: true) {}
-                    ForEach(others) { c in
-                        chip(name: c.name, dot: c.reach == .offline ? Color(uiColor: .systemGray3) : c.reach.color, current: false) {
-                            model.switchTo(c)
-                        }
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 6)
-            }
-            .background(.bar)
-        }
-    }
-
-    private func chip(name: String, dot: Color, current: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Circle().fill(dot).frame(width: 7, height: 7)
-                Text(name).font(.subheadline.weight(current ? .semibold : .regular)).lineLimit(1)
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 32)
-            .background(current ? Color.accentColor.opacity(0.15) : Color(uiColor: .secondarySystemFill), in: Capsule())
-            .foregroundStyle(current ? Color.accentColor : Color.primary)
-        }
-        .buttonStyle(.plain)
-        .disabled(current)
-        .accessibilityLabel(current ? "\(name)，已连接" : "切换到 \(name)")
-    }
-}
-
-extension Computer.Reach {
-    var color: Color {
-        switch self {
-        case .lan: return .green
-        case .tailscale: return .teal
-        case .relay: return .purple
-        case .uu: return .orange
-        case .gateway: return .blue
-        case .offline: return Color(uiColor: .systemGray3)
-        }
-    }
-}
-
-struct HostMenu: View {
+/// The connected computer, how it is reached, and a dot when a new computer nearby wants pairing.
+/// Tapping it opens the 电脑 panel; holding it offers to disconnect.
+struct ComputerCapsule: View {
     @EnvironmentObject private var model: AppModel
     let host: HostInfo
 
     var body: some View {
-        Menu {
-            let others = model.otherComputers
-            if !others.isEmpty {
-                Section("切换到") {
-                    ForEach(others) { c in
-                        Button { model.switchTo(c) } label: { Label(c.name, systemImage: "laptopcomputer") }
+        let newNearby = model.otherComputers.contains { $0.saved == nil && !$0.onAccount && $0.reach != .offline }
+        HStack {
+            Button { model.showComputers = true } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "laptopcomputer").foregroundStyle(.tint)
+                    Text(host.hostname).fontWeight(.semibold).foregroundStyle(Color.primary).lineLimit(1)
+                    Text("·").foregroundStyle(.tertiary)
+                    Circle().fill(.green).frame(width: 7, height: 7)
+                    Text(model.route()).foregroundStyle(Color.secondary).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(Color.secondary)
+                }
+                .font(.subheadline)
+                .padding(.horizontal, 12)
+                .frame(height: 34)
+                .overlay(alignment: .topTrailing) {
+                    if newNearby {
+                        Circle().fill(.blue).frame(width: 9, height: 9).offset(x: 2, y: -1)
                     }
                 }
             }
-            Section(model.route()) {
-                Button { model.tab = .computers } label: { Label("管理电脑", systemImage: "list.bullet") }
+            .buttonStyle(.plain)
+            .glassCapsule()
+            .contextMenu {
+                Button(role: .destructive) { model.disconnect() } label: { Label("断开连接", systemImage: "xmark.circle") }
             }
-            Button(role: .destructive) { model.disconnect() } label: { Label("断开连接", systemImage: "xmark.circle") }
-        } label: {
-            HStack(spacing: 6) {
-                Circle().fill(.green).frame(width: 7, height: 7)
-                Text(host.hostname).font(.headline).foregroundStyle(Color.primary).lineLimit(1)
-                Image(systemName: "chevron.down").font(.caption.weight(.bold)).foregroundStyle(Color.secondary)
-            }
+            .accessibilityLabel("\(host.hostname)，\(model.route())，换电脑")
+            Spacer(minLength: 0)
         }
-        .accessibilityLabel("\(host.hostname)，\(model.route())")
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
     }
 }
-
