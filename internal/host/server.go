@@ -210,6 +210,7 @@ func (s *Server) HostInfo() protocol.HostInfo {
 		CanUnlock:              lock.CanUnlock,
 		LoginUser:              lock.LoginUser,
 		UnlockPublicKey:        s.auth.UnlockPublicKeyBase64(),
+		UnlockPQPublicKey:      s.auth.UnlockPQPublicKeyBase64(),
 		UnlockEscrow:           true,
 		ResizedWindows:         resizedCount,
 		Addresses:              discovery.LocalIPv4Addresses(),
@@ -1680,7 +1681,12 @@ func (c *clientConn) handleUnlockHost(req protocol.UnlockHostRequest, reqID stri
 		return
 	}
 
-	password, err := c.srv.auth.DecryptUnlockPassword(req.EphemeralPubKey, req.Nonce, req.Ciphertext)
+	password, err := c.srv.auth.DecryptUnlockPassword(auth.UnlockEnvelope{
+		EphemeralPub: req.EphemeralPubKey,
+		PQCiphertext: req.PQCiphertext,
+		Nonce:        req.Nonce,
+		Ciphertext:   req.Ciphertext,
+	})
 	if err != nil {
 		lock := c.srv.plat.LockStatus()
 		out, _ := protocol.NewEnvelope(protocol.MsgUnlockHostResult, reqID, protocol.UnlockHostResult{

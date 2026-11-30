@@ -174,8 +174,8 @@ func TestEncryptedUnlockVaultAndEndToEndAutoUnlock(t *testing.T) {
 	}
 	defer cli.Close()
 
-	if !snap.Host.ScreenLocked || !snap.Host.CanUnlock || snap.Host.UnlockPublicKey == "" {
-		t.Fatalf("expected locked Mac host with E2EE UnlockPublicKey, got %+v", snap.Host)
+	if !snap.Host.ScreenLocked || !snap.Host.CanUnlock || snap.Host.UnlockPublicKey == "" || snap.Host.UnlockPQPublicKey == "" {
+		t.Fatalf("expected locked Mac host with E2EE UnlockPublicKey and UnlockPQPublicKey, got %+v", snap.Host)
 	}
 
 	// Wrong password must fail cleanly and leave screen locked

@@ -667,14 +667,15 @@ func (c *Client) UnlockHost(password string, verifyOnly, keep, auto bool) error 
 			return err
 		}
 	}
-	ephemPub, nonce, cipherText, err := auth.EncryptUnlockPassword(pubKey, password)
+	env, err := auth.EncryptUnlockPassword(pubKey, h.UnlockPQPublicKey, password)
 	if err != nil {
 		return err
 	}
 	return c.sendControl(protocol.MsgUnlockHost, protocol.UnlockHostRequest{
-		EphemeralPubKey: ephemPub,
-		Nonce:           nonce,
-		Ciphertext:      cipherText,
+		EphemeralPubKey: env.EphemeralPub,
+		PQCiphertext:    env.PQCiphertext,
+		Nonce:           env.Nonce,
+		Ciphertext:      env.Ciphertext,
 		VerifyOnly:      verifyOnly,
 		Keep:            escrow,
 	})

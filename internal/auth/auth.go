@@ -2,6 +2,7 @@ package auth
 
 import (
 	"crypto/ed25519"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -60,6 +61,11 @@ type Store struct {
 	accountPeers map[string]string
 
 	pqPins map[string]bool // see pq_pins.go; loaded on first use
+
+	// The ML-KEM-768 half of the unlock password key (unlock_vault.go), made on first use.
+	unlockPQOnce sync.Once
+	unlockPQ     *mlkem.DecapsulationKey768
+	unlockPQErr  error
 
 	// Pairing code state. A fixed code (from -pin or tests) never expires or rotates.
 	pin         string // normalized: upper case, no separators
