@@ -92,6 +92,20 @@ func (c *Client) GoogleSignIn(ctx context.Context, idToken, nonce string, proof 
 	return out, err
 }
 
+// GitHubSignIn signs in with the code from GitHub's authorize page and the PKCE verifier.
+func (c *Client) GitHubSignIn(ctx context.Context, code, verifier string, proof DeviceProof) (SignInResult, error) {
+	var out SignInResult
+	err := c.call(ctx, http.MethodPost, "/v1/auth/github", "", map[string]any{"code": code, "code_verifier": verifier, "device": proof}, &out)
+	return out, err
+}
+
+// Providers lists the ways to sign in.
+func (c *Client) Providers(ctx context.Context) (Providers, error) {
+	var out Providers
+	err := c.call(ctx, http.MethodGet, "/v1/auth/providers", "", nil, &out)
+	return out, err
+}
+
 func (c *Client) Refresh(ctx context.Context, refreshToken string) (RefreshResult, error) {
 	var out RefreshResult
 	err := c.call(ctx, http.MethodPost, "/v1/token/refresh", "", map[string]string{"refresh_token": refreshToken}, &out)
@@ -144,6 +158,10 @@ func (c *Client) LinkApple(ctx context.Context, access, identityToken, nonce, au
 
 func (c *Client) LinkGoogle(ctx context.Context, access, idToken, nonce string) error {
 	return c.call(ctx, http.MethodPost, "/v1/identities/google", access, map[string]string{"id_token": idToken, "nonce": nonce}, nil)
+}
+
+func (c *Client) LinkGitHub(ctx context.Context, access, code, verifier string) error {
+	return c.call(ctx, http.MethodPost, "/v1/identities/github", access, map[string]string{"code": code, "code_verifier": verifier}, nil)
 }
 
 func (c *Client) DeleteAccount(ctx context.Context, access string) error {
