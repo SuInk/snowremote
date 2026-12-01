@@ -80,7 +80,8 @@ type Server struct {
 	relayLastErr string
 	relayPending bool // the gateway holds our key on its pending list
 
-	account accountState // the account this host is signed in to (account_agent.go)
+	account    accountState // the account this host is signed in to (account_agent.go)
+	chainAgent chainAgent   // keeps the account chain fresh from the account service (chain_agent.go)
 
 	clientsMu sync.Mutex
 	clients   map[*clientConn]struct{}
@@ -491,6 +492,7 @@ func (s *Server) Shutdown() error {
 	s.stopBonjour()
 	s.stopRelay()
 	s.stopAccount()
+	s.SetAccountSession(nil)
 	s.clientsMu.Lock()
 	conns := make([]*clientConn, 0, len(s.clients))
 	for c := range s.clients {

@@ -138,6 +138,20 @@ func (s *Server) SetAccountChain(accountID string, recs []devicechain.Record) er
 	return nil
 }
 
+// IsAccountDevice reports whether a device is active on the account chain this computer holds.
+func (s *Server) IsAccountDevice(deviceID string) bool {
+	acct, recs := s.auth.AccountChain()
+	if acct == "" {
+		return false
+	}
+	st, err := devicechain.Verify(acct, recs)
+	if err != nil {
+		return false
+	}
+	_, ok := st.Active[deviceID]
+	return ok
+}
+
 // ClearAccountChain forgets the account chain (signed out) and drops the devices let in through it.
 func (s *Server) ClearAccountChain() {
 	s.auth.ClearAccountChain()
