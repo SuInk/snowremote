@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"anyremote/internal/devicechain"
 )
 
 // Identity represents a device's persistent Ed25519 cryptographic identity.
@@ -61,6 +63,11 @@ type Store struct {
 	accountPeers map[string]string
 
 	pqPins map[string]bool // see pq_pins.go; loaded on first use
+
+	// The account's device chain (account_chain.go), loaded on first use.
+	chainLoaded bool
+	chain       *devicechain.State
+	chainRecs   []devicechain.Record
 
 	// The ML-KEM-768 half of the unlock password key (unlock_vault.go), made on first use.
 	unlockPQOnce sync.Once
@@ -291,8 +298,11 @@ func (s *Store) RemoveTrustedPeer(deviceID string) {
 }
 
 func (s *Store) IsTrusted(deviceID, pubKeyB64 string) bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.isChainPeerLocked(deviceID, pubKeyB64) {
+		return true
+	}
 	if pub, ok := s.accountPeers[deviceID]; ok && pub == pubKeyB64 {
 		return true
 	}
@@ -317,10 +327,14 @@ func (s *Store) SetAccountPeers(peers map[string]string) {
 	s.accountPeers = m
 }
 
-// IsAccountPeer reports whether a device is trusted through this device's account.
+// IsAccountPeer reports whether a device is trusted through this device's account: on its device chain,
+// or (the old gateway accounts) on the gateway's list.
 func (s *Store) IsAccountPeer(deviceID, pubKeyB64 string) bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.isChainPeerLocked(deviceID, pubKeyB64) {
+		return true
+	}
 	pub, ok := s.accountPeers[deviceID]
 	return ok && pub == pubKeyB64
 }

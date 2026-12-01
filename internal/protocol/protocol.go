@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+
+	"anyremote/internal/devicechain"
 )
 
 const (
@@ -225,7 +227,19 @@ type HelloRequest struct {
 	// PQKexPublicKey is the client's ML-KEM-768 encapsulation key; the channel is post-quantum when
 	// the host answers with PQCiphertext.
 	PQKexPublicKey string `json:"pq_kex_public_key,omitempty"`
+
+	// The client's account device chain, if it holds one: the seq and hash of its last record. A
+	// computer on the same account lets the client in without a pairing code when the client is active
+	// on the chain the computer holds (auth/account_chain.go).
+	ChainSeq  uint64 `json:"chain_seq,omitempty"`
+	ChainHead string `json:"chain_head,omitempty"`
+	// ChainTail is the records after the computer's last one, sent on a second try when the computer
+	// asked for them (HelloChallenge.ChainWanted) and wanted a code. At most MaxChainTail.
+	ChainTail []devicechain.Record `json:"chain_tail,omitempty"`
 }
+
+// MaxChainTail is the most chain records a hello may bring.
+const MaxChainTail = 64
 
 type HelloChallenge struct {
 	Nonce       string   `json:"nonce"` // base64 random challenge
@@ -239,6 +253,11 @@ type HelloChallenge struct {
 	PQCiphertext string `json:"pq_ciphertext,omitempty"`
 	// HostSignature is the host's Ed25519 signature over the securechan transcript hash.
 	HostSignature string `json:"host_signature"`
+	// ChainWanted means the client's chain is further along than the computer's: the client sends the
+	// records after ChainSeq, in HelloAuth when no code is asked for, else by connecting again with them
+	// in HelloRequest.ChainTail (the computer may be asking for a code only because it is behind).
+	ChainWanted bool   `json:"chain_wanted,omitempty"`
+	ChainSeq    uint64 `json:"chain_seq,omitempty"`
 }
 
 // Every message after HelloChallenge, HelloAuth included, travels sealed by securechan.
@@ -246,6 +265,8 @@ type HelloChallenge struct {
 type HelloAuth struct {
 	Signature string `json:"signature"` // base64 Ed25519 signature over the securechan transcript hash
 	PIN       string `json:"pin,omitempty"`
+	// ChainTail answers HelloChallenge.ChainWanted when no code was asked for. At most MaxChainTail.
+	ChainTail []devicechain.Record `json:"chain_tail,omitempty"`
 }
 
 type HelloAck struct {

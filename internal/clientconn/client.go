@@ -20,6 +20,8 @@ import (
 	"anyremote/internal/protocol"
 	"anyremote/internal/securechan"
 	"anyremote/internal/transport"
+
+	"anyremote/internal/devicechain"
 )
 
 var ErrPINRequired = errors.New("pairing PIN required by host")
@@ -241,7 +243,34 @@ func normalizeClientWSURL(raw string) (canonicalEP, wsURL string) {
 	return strings.TrimSpace(raw), u.String()
 }
 
+// chainWanted is connect's answer when the computer asked for a code but holds an older account chain
+// than this device: connecting again with the records it lacks may let this device in without one.
+type chainWanted struct {
+	seq  uint64
+	host protocol.HostInfo
+}
+
+func (e *chainWanted) Error() string { return ErrPINRequired.Error() }
+
 func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
+	cli, snap, err := connect(opts, nil)
+	var cw *chainWanted
+	if !errors.As(err, &cw) {
+		return cli, snap, err
+	}
+	tail := opts.Store.AccountChainTail(cw.seq)
+	if len(tail) == 0 || len(tail) > protocol.MaxChainTail {
+		return nil, protocol.StateSnapshot{Host: cw.host}, ErrPINRequired
+	}
+	cli, snap, err = connect(opts, tail)
+	if errors.As(err, &cw) {
+		err = ErrPINRequired
+	}
+	return cli, snap, err
+}
+
+// connect makes one connection; tail is the account chain records the computer asked for, if any.
+func connect(opts ConnectOptions, tail []devicechain.Record) (*Client, protocol.StateSnapshot, error) {
 	ep, wsURL := normalizeClientWSURL(opts.Endpoint)
 
 	netDialer := &net.Dialer{
@@ -273,6 +302,7 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, err
 	}
+	chainSeq, chainHead := opts.Store.AccountChainHead()
 	helloEnv, _ := protocol.NewEnvelope(protocol.MsgHello, "init-1", protocol.HelloRequest{
 		DeviceID:       id.DeviceID,
 		DeviceName:     id.DeviceName,
@@ -280,6 +310,9 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 		Version:        protocol.ProtocolVersion,
 		KexPublicKey:   eph.PublicBase64(),
 		PQKexPublicKey: eph.PQPublicBase64(),
+		ChainSeq:       chainSeq,
+		ChainHead:      chainHead,
+		ChainTail:      tail,
 	})
 	if err := writeJSONEnvelope(ws, nil, helloEnv); err != nil {
 		_ = ws.Close()
@@ -357,6 +390,9 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 
 	if chal.RequiresPIN && strings.TrimSpace(opts.PIN) == "" {
 		_ = ws.Close()
+		if chal.ChainWanted && tail == nil {
+			return nil, protocol.StateSnapshot{Host: chal.Host}, &chainWanted{seq: chal.ChainSeq, host: chal.Host}
+		}
 		return nil, protocol.StateSnapshot{Host: chal.Host}, ErrPINRequired
 	}
 
@@ -375,9 +411,16 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, err
 	}
+	var authTail []devicechain.Record
+	if chal.ChainWanted && !chal.RequiresPIN {
+		if t := opts.Store.AccountChainTail(chal.ChainSeq); len(t) <= protocol.MaxChainTail {
+			authTail = t
+		}
+	}
 	authEnv, _ := protocol.NewEnvelope(protocol.MsgHelloAuth, "init-2", protocol.HelloAuth{
 		Signature: sig,
 		PIN:       strings.TrimSpace(opts.PIN),
+		ChainTail: authTail,
 	})
 	if err := writeJSONEnvelope(ws, sec, authEnv); err != nil {
 		_ = ws.Close()

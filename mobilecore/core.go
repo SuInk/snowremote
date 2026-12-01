@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"os"
@@ -23,6 +24,7 @@ import (
 
 	"anyremote/internal/auth"
 	"anyremote/internal/clientconn"
+	"anyremote/internal/devicechain"
 	"anyremote/internal/discovery"
 	"anyremote/internal/pairlink"
 	"anyremote/internal/protocol"
@@ -1256,4 +1258,74 @@ func (c *Core) SendFile(uploadID, path, name string, windowID int64, paste bool)
 	}
 	b, _ := json.Marshal(res)
 	return string(b), nil
+}
+
+// ---- Account device chain: connecting without a pairing code ----
+//
+// Devices on the same account connect to each other without a pairing code. Each keeps its account's
+// device chain (the signed list of the account's devices, devicechain) and checks it itself:
+//
+//  1. Once the account service lets this phone in (its device_status is "active"), fetch the chain
+//     (GET /v1/chain answers {"records": [...]}) and hand it to SetAccountChain. Do it again whenever
+//     the chain may have changed (a device was added or removed), e.g. after approving a device.
+//  2. Connect as usual. A computer on the same account that has this phone on its chain lets it in
+//     with no code. If the computer's chain is older, the core sends it the missing records on its own.
+//  3. On signing out, call ClearAccountChain.
+//
+// A computer that doesn't know the phone (another account, or none) still asks for a pairing code
+// (ErrorCode "pin_required"), exactly as before.
+
+// AccountChainInfo is what AccountChainJSON reports.
+type AccountChainInfo struct {
+	AccountID string               `json:"account_id"`
+	Seq       uint64               `json:"seq"`
+	Devices   []AccountChainDevice `json:"devices"`
+}
+
+// AccountChainDevice is a device on the account's chain.
+type AccountChainDevice struct {
+	DeviceID   string `json:"device_id"`
+	DeviceName string `json:"device_name"`
+	Platform   string `json:"platform"`
+	IsSelf     bool   `json:"is_self"`
+}
+
+// SetAccountChain keeps the account's device chain. chainJSON is the account service's GET /v1/chain
+// answer ({"records": [...]}) or the bare records array. It fails when the chain doesn't check out,
+// doesn't have this phone on it (not let in yet), or is behind or forked from the chain kept before.
+func (c *Core) SetAccountChain(accountID, chainJSON string) error {
+	var recs []devicechain.Record
+	if err := json.Unmarshal([]byte(chainJSON), &recs); err != nil {
+		var wrapped struct {
+			Records []devicechain.Record `json:"records"`
+		}
+		if err2 := json.Unmarshal([]byte(chainJSON), &wrapped); err2 != nil {
+			return fmt.Errorf("account chain: %w", err)
+		}
+		recs = wrapped.Records
+	}
+	return c.store.SetAccountChain(accountID, recs)
+}
+
+// ClearAccountChain forgets the account chain (signed out).
+func (c *Core) ClearAccountChain() { c.store.ClearAccountChain() }
+
+// AccountChainJSON is the chain kept now as AccountChainInfo, "" when none.
+func (c *Core) AccountChainJSON() string {
+	acct, recs := c.store.AccountChain()
+	if acct == "" {
+		return ""
+	}
+	st, err := devicechain.Verify(acct, recs)
+	if err != nil {
+		return ""
+	}
+	info := AccountChainInfo{AccountID: acct, Seq: st.Seq, Devices: []AccountChainDevice{}}
+	self := c.store.Identity().DeviceID
+	for _, d := range st.Active {
+		info.Devices = append(info.Devices, AccountChainDevice{DeviceID: d.ID, DeviceName: d.Name, Platform: d.Platform, IsSelf: d.ID == self})
+	}
+	sort.Slice(info.Devices, func(i, j int) bool { return info.Devices[i].DeviceID < info.Devices[j].DeviceID })
+	raw, _ := json.Marshal(info)
+	return string(raw)
 }

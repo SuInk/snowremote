@@ -416,3 +416,14 @@ func (st *State) Next(signer *Signer, r Record, unix int64) (Record, error) {
 	}
 	return r, nil
 }
+
+// Clone is an independent copy, to try records on without touching the original.
+func (st *State) Clone() *State {
+	c := *st
+	c.Active = make(map[string]Device, len(st.Active))
+	for k, v := range st.Active {
+		c.Active[k] = v
+	}
+	c.hashes = append([]string(nil), st.hashes...)
+	return &c
+}
