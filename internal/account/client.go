@@ -85,13 +85,10 @@ func (c *Client) AppleSignIn(ctx context.Context, identityToken, nonce, authCode
 	return out, err
 }
 
-func (c *Client) StartEmail(ctx context.Context, email string) error {
-	return c.call(ctx, http.MethodPost, "/v1/auth/email/start", "", map[string]string{"email": email}, nil)
-}
-
-func (c *Client) EmailSignIn(ctx context.Context, email, code string, proof DeviceProof) (SignInResult, error) {
+// GoogleSignIn signs in with a Google ID token.
+func (c *Client) GoogleSignIn(ctx context.Context, idToken, nonce string, proof DeviceProof) (SignInResult, error) {
 	var out SignInResult
-	err := c.call(ctx, http.MethodPost, "/v1/auth/email/verify", "", map[string]any{"email": email, "code": code, "device": proof}, &out)
+	err := c.call(ctx, http.MethodPost, "/v1/auth/google", "", map[string]any{"id_token": idToken, "nonce": nonce, "device": proof}, &out)
 	return out, err
 }
 
@@ -145,8 +142,8 @@ func (c *Client) LinkApple(ctx context.Context, access, identityToken, nonce, au
 	}, nil)
 }
 
-func (c *Client) LinkEmail(ctx context.Context, access, email, code string) error {
-	return c.call(ctx, http.MethodPost, "/v1/identities/email", access, map[string]string{"email": email, "code": code}, nil)
+func (c *Client) LinkGoogle(ctx context.Context, access, idToken, nonce string) error {
+	return c.call(ctx, http.MethodPost, "/v1/identities/google", access, map[string]string{"id_token": idToken, "nonce": nonce}, nil)
 }
 
 func (c *Client) DeleteAccount(ctx context.Context, access string) error {
