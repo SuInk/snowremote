@@ -92,6 +92,35 @@ func (c *Client) GoogleSignIn(ctx context.Context, idToken, nonce string, proof 
 	return out, err
 }
 
+// PasswordRegister makes an account with a username and password and signs this device in to it.
+func (c *Client) PasswordRegister(ctx context.Context, username, password string, proof DeviceProof) (SignInResult, error) {
+	var out SignInResult
+	err := c.call(ctx, http.MethodPost, "/v1/auth/password/register", "", map[string]any{"username": username, "password": password, "device": proof}, &out)
+	return out, err
+}
+
+// PasswordSignIn signs in with a username and password.
+func (c *Client) PasswordSignIn(ctx context.Context, username, password string, proof DeviceProof) (SignInResult, error) {
+	var out SignInResult
+	err := c.call(ctx, http.MethodPost, "/v1/auth/password", "", map[string]any{"username": username, "password": password, "device": proof}, &out)
+	return out, err
+}
+
+// ResetPassword sets a new password with a reset signed by the recovery code (SignPasswordReset).
+func (c *Client) ResetPassword(ctx context.Context, r PasswordReset) error {
+	return c.call(ctx, http.MethodPost, "/v1/auth/password/reset", "", r, nil)
+}
+
+// ChangePassword changes the account's password from a device on it.
+func (c *Client) ChangePassword(ctx context.Context, access, oldPassword, newPassword string) error {
+	return c.call(ctx, http.MethodPost, "/v1/account/password", access, map[string]string{"old_password": oldPassword, "new_password": newPassword}, nil)
+}
+
+// LinkPassword gives the account a username and password.
+func (c *Client) LinkPassword(ctx context.Context, access, username, password string) error {
+	return c.call(ctx, http.MethodPost, "/v1/identities/password", access, map[string]string{"username": username, "password": password}, nil)
+}
+
 // GitHubSignIn signs in with the code from GitHub's authorize page and the PKCE verifier.
 func (c *Client) GitHubSignIn(ctx context.Context, code, verifier string, proof DeviceProof) (SignInResult, error) {
 	var out SignInResult
