@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"anyremote/internal/accountsession"
 	"anyremote/internal/auth"
 	"anyremote/internal/clientconn"
 	"anyremote/internal/devicechain"
@@ -148,8 +149,8 @@ type Core struct {
 	frames chan protocol.VideoFrame // holds the newest picture for the sink
 	video  chan protocol.VideoFrame // H.264 pictures, every one in order
 
-	acctMu sync.Mutex      // one account call at a time (account.go)
-	acct   *AccountSession // nil: not signed in
+	acctOnce sync.Once
+	acctSess *accountsession.Session // account.go
 
 	videoMu  sync.Mutex
 	videoWin map[uint32]*videoState // each window's video, for spotting a lost picture

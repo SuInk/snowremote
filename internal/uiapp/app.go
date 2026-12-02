@@ -257,6 +257,8 @@ func New(opts Options) (*App, error) {
 		unlockSaveChecked: true,
 	}
 
+	a.setupAccount()
+
 	if opts.AutoStartLocalHost && !isRemoteOnly {
 		a.startEmbeddedHost()
 	}
@@ -561,6 +563,7 @@ func (a *App) startEmbeddedHost() {
 	}
 	srv, err := host.NewServer(host.Config{
 		Port:       protocol.DefaultPort,
+		ConfigDir:  a.configDir, // the app's own identity: client and host are one device on the account
 		ICEServers: []string{"stun:stun.l.google.com:19302"},
 		Advertise:  true,
 		RelayURL:   a.hostRelayURL(),
@@ -581,7 +584,7 @@ func (a *App) startEmbeddedHost() {
 	a.localHostCancel = cancel
 	a.localHostOn = true
 	a.localHostErr = ""
-	a.applyAccountToHost()
+	a.pushChainToHost()
 }
 
 func (a *App) stopEmbeddedHost() {

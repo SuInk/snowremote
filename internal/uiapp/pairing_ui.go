@@ -253,12 +253,10 @@ func (a *App) renderComputersSection(c *ui.Context) {
 	if a.signedIn() && (a.acctFetchedAt.IsZero() || time.Since(a.acctFetchedAt) > accountRefreshAfter) {
 		a.refreshAccount()
 	}
-	var mine []relay.AccountDeviceStatus
-	if a.signedIn() {
-		for _, d := range a.acctInfo.Devices {
-			if !d.IsSelf && !isPhoneName(d.DeviceName) { // phones are on the account but are not computers
-				mine = append(mine, d)
-			}
+	var mine []acctDevice
+	for _, d := range a.accountDevices() {
+		if !d.IsSelf && d.isComputer() { // phones are on the account but are not computers
+			mine = append(mine, d)
 		}
 	}
 	localEP := fmt.Sprintf("127.0.0.1:%d", protocol.DefaultPort)
@@ -291,7 +289,7 @@ func (a *App) renderComputersSection(c *ui.Context) {
 			relayed = append(relayed, r)
 		}
 	}
-	var online, offline []relay.AccountDeviceStatus
+	var online, offline []acctDevice
 	for _, d := range mine {
 		if ep, _ := a.accountDeviceEndpoint(d); ep != "" {
 			online = append(online, d)
