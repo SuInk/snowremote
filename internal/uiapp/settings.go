@@ -66,10 +66,10 @@ type UserSettings struct {
 	HostRelayOff  bool   `json:"host_relay_off,omitempty"` // this Mac does not register with the gateway
 	BrowserLayout string `json:"browser_layout"`           // "grid" or "list"
 
-	// Account on a gateway (account_ui.go): the devices on it trust each other without pairing codes.
-	AccountGateway string `json:"account_gateway,omitempty"`
-	AccountUser    string `json:"account_user,omitempty"`
-	AccountToken   string `json:"account_token,omitempty"`
+	// The AnyRemote account (account_ui.go): the devices on it trust each other without pairing codes.
+	// The sign-in itself is in the Keychain, not here.
+	AccountService string `json:"account_service,omitempty"` // "" is defaultAccountService
+	AccountUser    string `json:"account_user,omitempty"`    // shown while signed out, to sign in again
 }
 
 // appVersion is shown at the foot of the settings page; keep it in step with mygo.json.

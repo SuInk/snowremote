@@ -1,0 +1,494 @@
+// Package accountsession is a device's sign-in to the AnyRemote account service, shared by the phone
+// core (mobilecore) and the desktop app (uiapp). Everything that signs with the device's key is here:
+// registering, signing in, starting the account's device chain, approving devices, joining with the
+// recovery code, removing devices, passwords. The device chain the account holds is kept in the device's
+// auth.Store, so devices on the account connect to each other without a pairing code.
+//
+// The sign-in (Saved) is the app's to keep somewhere safe (Keychain / Keystore): OnSaved is called
+// whenever it changes, and Restore takes it back on the next launch. Its refresh token works once, so
+// the newest must always be kept. Calls are serialized: two refreshes racing would sign the device out.
+package accountsession
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"anyremote/internal/account"
+	"anyremote/internal/auth"
+	"anyremote/internal/devicechain"
+)
+
+// Saved is the sign-in kept between launches.
+type Saved struct {
+	ServiceURL      string `json:"service_url"`
+	AccountID       string `json:"account_id"`
+	DeviceID        string `json:"device_id"`
+	Username        string `json:"username,omitempty"`
+	RefreshToken    string `json:"refresh_token"`
+	AccessToken     string `json:"access_token,omitempty"`
+	AccessExpiresAt int64  `json:"access_expires_at,omitempty"`
+}
+
+// Status is the account as this device sees it.
+type Status struct {
+	AccountID    string                  `json:"account_id"`
+	DeviceID     string                  `json:"device_id"`
+	DeviceStatus string                  `json:"device_status"`           // account.StatusActive or StatusPending
+	ApprovalCode string                  `json:"approval_code,omitempty"` // pending: the two digits both screens show
+	RecoveryCode string                  `json:"recovery_code,omitempty"` // only when this call made it: show it once
+	Usernames    []string                `json:"usernames"`
+	Devices      []account.AccountDevice `json:"devices"`
+}
+
+// ErrNotSignedIn means there is no sign-in to use.
+var ErrNotSignedIn = errors.New("还没有登录账号")
+
+// Session is a device's sign-in. Set the fields before the first call.
+type Session struct {
+	Store      *auth.Store // the device's identity; keeps the account chain
+	DeviceName string
+	Platform   string // "ios", "android", "mac", …
+	// OnSaved gets the sign-in each time it changes (nil: signed out). Called with the session's lock
+	// held: keep it, don't call back into the session.
+	OnSaved func(*Saved)
+	// OnChain is told when the chain kept in Store changed (nil records: cleared), e.g. to hand it to
+	// this device's own host. Same rules as OnSaved.
+	OnChain func(accountID string, recs []devicechain.Record)
+	// Timeout for each call; default 30 seconds.
+	Timeout time.Duration
+
+	mu  sync.Mutex
+	cur *Saved
+}
+
+func (s *Session) ctx() (context.Context, context.CancelFunc) {
+	d := s.Timeout
+	if d == 0 {
+		d = 30 * time.Second
+	}
+	return context.WithTimeout(context.Background(), d)
+}
+
+func (s *Session) signer() (*devicechain.Signer, error) {
+	return devicechain.DeviceSigner(s.Store.Identity().PrivateKey)
+}
+
+// Current is the sign-in held now, nil when signed out.
+func (s *Session) Current() *Saved {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cur == nil {
+		return nil
+	}
+	cp := *s.cur
+	return &cp
+}
+
+// SignedIn reports whether there is a sign-in.
+func (s *Session) SignedIn() bool { return s.Current() != nil }
+
+func (s *Session) set(sv *Saved) {
+	s.cur = sv
+	if s.OnSaved == nil {
+		return
+	}
+	if sv == nil {
+		s.OnSaved(nil)
+		return
+	}
+	cp := *sv
+	s.OnSaved(&cp)
+}
+
+func (s *Session) clearChain() {
+	s.Store.ClearAccountChain()
+	if s.OnChain != nil {
+		s.OnChain("", nil)
+	}
+}
+
+// signedOut drops the sign-in and the chain (the service no longer knows this device's sign-in).
+func (s *Session) signedOut() {
+	s.clearChain()
+	s.set(nil)
+}
+
+// access is a working access token, refreshed when about to run out. Under mu.
+func (s *Session) access(ctx context.Context) (*account.Client, string, error) {
+	sv := s.cur
+	if sv == nil {
+		return nil, "", ErrNotSignedIn
+	}
+	cl := &account.Client{BaseURL: sv.ServiceURL}
+	if sv.AccessToken != "" && time.Until(time.Unix(sv.AccessExpiresAt, 0)) > time.Minute {
+		return cl, sv.AccessToken, nil
+	}
+	res, err := cl.Refresh(ctx, sv.RefreshToken)
+	if err != nil {
+		if account.IsUnauthorized(err) {
+			s.signedOut()
+		}
+		return nil, "", err
+	}
+	next := *sv
+	next.RefreshToken, next.AccessToken, next.AccessExpiresAt = res.RefreshToken, res.AccessToken, res.AccessExpiresAt
+	s.set(&next)
+	return cl, next.AccessToken, nil
+}
+
+// Register makes an account with a username and password, signs this device in and starts the
+// account's device chain with it. The Status carries the new recovery code: show it once.
+func (s *Session) Register(serviceURL, username, password string) (Status, error) {
+	return s.passwordSignIn(serviceURL, username, password, true)
+}
+
+// SignIn signs this device in with a username and password: active when it is already on the account,
+// else pending until a device on it approves (or AccountJoinWithRecoveryCode).
+func (s *Session) SignIn(serviceURL, username, password string) (Status, error) {
+	return s.passwordSignIn(serviceURL, username, password, false)
+}
+
+func (s *Session) passwordSignIn(serviceURL, username, password string, register bool) (Status, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx, cancel := s.ctx()
+	defer cancel()
+	me, err := s.signer()
+	if err != nil {
+		return Status{}, err
+	}
+	proof, err := account.SignDeviceProof(me, s.DeviceName, s.Platform, time.Now())
+	if err != nil {
+		return Status{}, err
+	}
+	cl := &account.Client{BaseURL: serviceURL}
+	var res account.SignInResult
+	if register {
+		res, err = cl.PasswordRegister(ctx, username, password, proof)
+	} else {
+		res, err = cl.PasswordSignIn(ctx, username, password, proof)
+	}
+	if err != nil {
+		return Status{}, err
+	}
+	u, _ := account.NormalizeUsername(username)
+	s.clearChain() // whatever account this device was on before
+	s.set(&Saved{ServiceURL: serviceURL, AccountID: res.AccountID, DeviceID: res.DeviceID, Username: u,
+		RefreshToken: res.RefreshToken, AccessToken: res.AccessToken, AccessExpiresAt: res.AccessExpiresAt})
+
+	recovery := ""
+	if res.NeedsGenesis {
+		if recovery, err = s.genesis(ctx, cl, res.AccessToken, res.AccountID); err != nil {
+			return Status{}, err
+		}
+	}
+	st, err := s.status(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	st.RecoveryCode = recovery
+	return st, nil
+}
+
+// genesis starts the account's device chain with this device and a new recovery code.
+func (s *Session) genesis(ctx context.Context, cl *account.Client, access, acct string) (string, error) {
+	me, err := s.signer()
+	if err != nil {
+		return "", err
+	}
+	code := devicechain.NewRecoveryCode()
+	rs, err := devicechain.RecoverySigner(code)
+	if err != nil {
+		return "", err
+	}
+	k, rk := me.Keys(), rs.Keys()
+	rec, err := devicechain.NewState(acct).Next(me, devicechain.Record{Op: devicechain.OpGenesis, DeviceID: me.ID,
+		DeviceName: s.DeviceName, Platform: s.Platform, DeviceKeys: &k, Recovery: &rk}, time.Now().Unix())
+	if err != nil {
+		return "", err
+	}
+	if err := cl.AppendRecord(ctx, access, rec); err != nil {
+		if errors.Is(err, account.ErrChainConflict) {
+			return "", nil // another device started it first: this one asks to join
+		}
+		return "", err
+	}
+	return code, nil
+}
+
+// status reads the account and keeps its chain when this device is on it. Under mu.
+func (s *Session) status(ctx context.Context) (Status, error) {
+	cl, access, err := s.access(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	me, err := cl.Me(ctx, access)
+	if err != nil {
+		if account.IsUnauthorized(err) {
+			s.signedOut()
+		}
+		return Status{}, err
+	}
+	out := Status{AccountID: me.AccountID, DeviceID: me.DeviceID, DeviceStatus: me.DeviceStatus, ApprovalCode: me.ApprovalCode,
+		Usernames: []string{}, Devices: me.Devices}
+	for _, i := range me.Identities {
+		if i.Username != "" {
+			out.Usernames = append(out.Usernames, i.Username)
+		}
+	}
+	if me.DeviceStatus == account.StatusActive {
+		if err := s.syncChain(ctx, cl, access); err != nil {
+			return Status{}, err
+		}
+	}
+	return out, nil
+}
+
+func (s *Session) syncChain(ctx context.Context, cl *account.Client, access string) error {
+	recs, err := cl.Chain(ctx, access)
+	if err != nil {
+		return err
+	}
+	if err := s.Store.SetAccountChain(s.cur.AccountID, recs); err != nil {
+		return err
+	}
+	if s.OnChain != nil {
+		acct, kept := s.Store.AccountChain()
+		s.OnChain(acct, kept)
+	}
+	return nil
+}
+
+// Restore takes back a sign-in kept from before (OnSaved's).
+func (s *Session) Restore(sv Saved) error {
+	if sv.ServiceURL == "" || sv.RefreshToken == "" {
+		return errors.New("保存的登录信息不完整")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cur = &sv
+	return nil
+}
+
+// Status re-reads the account: whether this device was let in, the account's devices. Keeps the device
+// chain fresh too.
+func (s *Session) Status() (Status, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx, cancel := s.ctx()
+	defer cancel()
+	return s.status(ctx)
+}
+
+// Approvals lists the devices asking to join.
+func (s *Session) Approvals() ([]account.PendingApproval, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx, cancel := s.ctx()
+	defer cancel()
+	cl, access, err := s.access(ctx)
+	if err != nil {
+		return nil, err
+	}
+	aps, err := cl.Approvals(ctx, access)
+	if aps == nil {
+		aps = []account.PendingApproval{}
+	}
+	return aps, err
+}
+
+// appendRecord signs r as the chain's next record with signer and sends it, trying once more if another
+// device changed the chain meanwhile; then keeps the new chain. Under mu.
+func (s *Session) appendRecord(ctx context.Context, signer *devicechain.Signer, r devicechain.Record) error {
+	cl, access, err := s.access(ctx)
+	if err != nil {
+		return err
+	}
+	acct := s.cur.AccountID
+	for try := 0; ; try++ {
+		recs, err := cl.Chain(ctx, access)
+		if err != nil {
+			return err
+		}
+		st := devicechain.NewState(acct)
+		if len(recs) > 0 {
+			if st, err = devicechain.Verify(acct, recs); err != nil {
+				return err
+			}
+		}
+		rec, err := st.Next(signer, r, time.Now().Unix())
+		if err != nil {
+			return err
+		}
+		err = cl.AppendRecord(ctx, access, rec)
+		if errors.Is(err, account.ErrChainConflict) && try == 0 {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if r.Op == devicechain.OpRemove && r.DeviceID == s.Store.Identity().DeviceID {
+			return nil // left the account: the chain no longer has this device to keep it by
+		}
+		return s.syncChain(ctx, cl, access)
+	}
+}
+
+// Approve lets in a device that asked to join. Check first that both screens show the same code.
+func (s *Session) Approve(approvalID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx, cancel := s.ctx()
+	defer cancel()
+	cl, access, err := s.access(ctx)
+	if err != nil {
+		return err
+	}
+	aps, err := cl.Approvals(ctx, access)
+	if err != nil {
+		return err
+	}
+	for _, ap := range aps {
+		if ap.ID == approvalID {
+			me, err := s.signer()
+			if err != nil {
+				return err
+			}
+			k := ap.Keys
+			return s.appendRecord(ctx, me, devicechain.Record{Op: devicechain.OpAdd, DeviceID: ap.DeviceID, DeviceName: ap.Name, Platform: ap.Platform, DeviceKeys: &k})
+		}
+	}
+	return account.ErrNoApproval
+}
+
+// Deny turns down a device's request to join.
+func (s *Session) Deny(approvalID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx, cancel := s.ctx()
+	defer cancel()
+	cl, access, err := s.access(ctx)
+	if err != nil {
+		return err
+	}
+	return cl.DenyApproval(ctx, access, approvalID)
+}
+
+// JoinWithRecoveryCode lets this (pending) device in with the account's recovery code.
+func (s *Session) JoinWithRecoveryCode(code string) error {
+	rs, err := devicechain.RecoverySigner(code)
+	if err != nil {
+		return err
+	}
+	me, err := s.signer()
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx, cancel := s.ctx()
+	defer cancel()
+	k := me.Keys()
+	err = s.appendRecord(ctx, rs, devicechain.Record{Op: devicechain.OpAdd, DeviceID: me.ID, DeviceName: s.DeviceName, Platform: s.Platform, DeviceKeys: &k})
+	var e *account.Error
+	if errors.As(err, &e) && e.Status == 400 {
+		return errors.New("恢复码不对")
+	}
+	return err
+}
+
+// RemoveDevice takes a device off the account: it stops connecting without a code and is signed out.
+func (s *Session) RemoveDevice(deviceID string) error {
+	me, err := s.signer()
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx, cancel := s.ctx()
+	defer cancel()
+	return s.appendRecord(ctx, me, devicechain.Record{Op: devicechain.OpRemove, DeviceID: deviceID})
+}
+
+// NewRecoveryCode replaces the account's recovery code (the old one stops working) and returns the new
+// one, to show once.
+func (s *Session) NewRecoveryCode() (string, error) {
+	me, err := s.signer()
+	if err != nil {
+		return "", err
+	}
+	code := devicechain.NewRecoveryCode()
+	rs, err := devicechain.RecoverySigner(code)
+	if err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx, cancel := s.ctx()
+	defer cancel()
+	rk := rs.Keys()
+	if err := s.appendRecord(ctx, me, devicechain.Record{Op: devicechain.OpRecovery, Recovery: &rk}); err != nil {
+		return "", err
+	}
+	return code, nil
+}
+
+// ChangePassword changes the account's password from this device.
+func (s *Session) ChangePassword(oldPassword, newPassword string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx, cancel := s.ctx()
+	defer cancel()
+	cl, access, err := s.access(ctx)
+	if err != nil {
+		return err
+	}
+	return cl.ChangePassword(ctx, access, oldPassword, newPassword)
+}
+
+// ResetPassword sets a new password with the account's recovery code (no sign-in needed).
+func ResetPassword(serviceURL, username, recoveryCode, newPassword string) error {
+	rs, err := devicechain.RecoverySigner(recoveryCode)
+	if err != nil {
+		return err
+	}
+	r, err := account.SignPasswordReset(rs, username, newPassword, time.Now())
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return (&account.Client{BaseURL: serviceURL}).ResetPassword(ctx, r)
+}
+
+// SignOut signs this device out: it leaves the account's device chain (unless it is the last device on
+// it, which would lock the account), its sign-in is revoked and the chain forgotten. Signed out here
+// even when the service can't be reached.
+func (s *Session) SignOut() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cur == nil {
+		s.clearChain()
+		return nil
+	}
+	ctx, cancel := s.ctx()
+	defer cancel()
+	var err error
+	if cl, access, aerr := s.access(ctx); aerr == nil {
+		if me, merr := cl.Me(ctx, access); merr == nil && me.DeviceStatus == account.StatusActive && len(me.Devices) > 1 {
+			if sg, serr := s.signer(); serr == nil {
+				err = s.appendRecord(ctx, sg, devicechain.Record{Op: devicechain.OpRemove, DeviceID: sg.ID})
+			}
+		}
+		if e := cl.SignOut(ctx, access); err == nil && !account.IsUnauthorized(e) {
+			err = e
+		}
+	}
+	s.signedOut()
+	if errors.Is(err, account.ErrUnreachable) {
+		return nil
+	}
+	return err
+}
