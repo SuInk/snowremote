@@ -80,7 +80,8 @@ type Server struct {
 	relayLastErr string
 	relayPending bool // the gateway holds our key on its pending list
 
-	account accountState // the account this host is signed in to (account_agent.go)
+	account    accountState // the account this host is signed in to (account_agent.go)
+	chainAgent chainAgent   // keeps the account chain fresh from the account service (chain_agent.go)
 
 	clientsMu sync.Mutex
 	clients   map[*clientConn]struct{}
@@ -210,6 +211,7 @@ func (s *Server) HostInfo() protocol.HostInfo {
 		CanUnlock:              lock.CanUnlock,
 		LoginUser:              lock.LoginUser,
 		UnlockPublicKey:        s.auth.UnlockPublicKeyBase64(),
+		UnlockPQPublicKey:      s.auth.UnlockPQPublicKeyBase64(),
 		UnlockEscrow:           true,
 		ResizedWindows:         resizedCount,
 		Addresses:              discovery.LocalIPv4Addresses(),
@@ -490,6 +492,7 @@ func (s *Server) Shutdown() error {
 	s.stopBonjour()
 	s.stopRelay()
 	s.stopAccount()
+	s.SetAccountSession(nil)
 	s.clientsMu.Lock()
 	conns := make([]*clientConn, 0, len(s.clients))
 	for c := range s.clients {
@@ -918,7 +921,23 @@ func (c *clientConn) performHandshake() bool {
 		c.sendSyncError(env.RequestID, "pq_required", "这台设备以前用后量子加密连接，这次没有，可能有人在中间篡改连接")
 		return false
 	}
+	// Records another device on the account brought along: taken only if they extend our chain.
+	if n := len(hello.ChainTail); n > 0 && n <= protocol.MaxChainTail {
+		if grew, err := c.srv.auth.ExtendAccountChain(hello.ChainTail); grew {
+			go c.srv.dropUntrustedAccountClients() // a device may have been removed
+		} else if err != nil {
+			log.Printf("account chain from %s not taken: %v", hello.DeviceID, err)
+		}
+	}
 	trusted := c.srv.auth.IsTrusted(hello.DeviceID, hello.PublicKey)
+	// A client further along tells us what we missed: sealed in its auth when it's let in anyway,
+	// else by connecting again with the records (we may be asking for a code only because we're behind).
+	var chainWanted bool
+	var chainSeq uint64
+	if len(hello.ChainTail) == 0 && c.srv.auth.ChainWants(hello.ChainSeq, hello.ChainHead) {
+		chainWanted = true
+		chainSeq, _ = c.srv.auth.AccountChainHead()
+	}
 	pairingCode := ""
 	if !trusted {
 		pairingCode = c.srv.auth.CurrentPairingCode()
@@ -937,6 +956,8 @@ func (c *clientConn) performHandshake() bool {
 		KexPublicKey:  tr.HostKex,
 		PQCiphertext:  tr.HostPQCipher,
 		HostSignature: securechan.SignTranscript(id.PrivateKey, tr),
+		ChainWanted:   chainWanted,
+		ChainSeq:      chainSeq,
 	})
 	if err := c.writeRawSync(websocket.TextMessage, mustJSON(chalEnv)); err != nil {
 		return false
@@ -965,6 +986,18 @@ func (c *clientConn) performHandshake() bool {
 		return false
 	}
 
+	if n := len(authMsg.ChainTail); n > 0 && n <= protocol.MaxChainTail && trusted {
+		if grew, err := c.srv.auth.ExtendAccountChain(authMsg.ChainTail); grew {
+			go c.srv.dropUntrustedAccountClients()
+		} else if err != nil {
+			log.Printf("account chain from %s not taken: %v", hello.DeviceID, err)
+		}
+		// What it brought may take the client itself (or this computer) off the account.
+		if !c.srv.auth.IsTrusted(hello.DeviceID, hello.PublicKey) {
+			c.sendSyncError(authEnv.RequestID, "auth_failed", "这台设备已不在账号里")
+			return false
+		}
+	}
 	if err := c.srv.auth.VerifyAndAuthenticate(hello.DeviceID, hello.DeviceName, hello.PublicKey, tr.HashBase64(), authMsg.Signature, authMsg.PIN); err != nil {
 		c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
 		return false
@@ -1680,7 +1713,12 @@ func (c *clientConn) handleUnlockHost(req protocol.UnlockHostRequest, reqID stri
 		return
 	}
 
-	password, err := c.srv.auth.DecryptUnlockPassword(req.EphemeralPubKey, req.Nonce, req.Ciphertext)
+	password, err := c.srv.auth.DecryptUnlockPassword(auth.UnlockEnvelope{
+		EphemeralPub: req.EphemeralPubKey,
+		PQCiphertext: req.PQCiphertext,
+		Nonce:        req.Nonce,
+		Ciphertext:   req.Ciphertext,
+	})
 	if err != nil {
 		lock := c.srv.plat.LockStatus()
 		out, _ := protocol.NewEnvelope(protocol.MsgUnlockHostResult, reqID, protocol.UnlockHostResult{

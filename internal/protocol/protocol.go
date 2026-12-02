@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+
+	"anyremote/internal/devicechain"
 )
 
 const (
@@ -93,22 +95,25 @@ func NewEnvelope(msgType MessageType, reqID string, payload any) (Envelope, erro
 
 // HostInfo describes the remote machine's capabilities and OS permission state.
 type HostInfo struct {
-	HostID                 string   `json:"host_id"`
-	Hostname               string   `json:"hostname"`
-	OS                     string   `json:"os"`
-	Arch                   string   `json:"arch"`
-	Version                string   `json:"version"`
-	HasGUI                 bool     `json:"has_gui"`
-	ScreenRecordingGranted bool     `json:"screen_recording_granted"`
-	AccessibilityGranted   bool     `json:"accessibility_granted"`
-	ScreenLocked           bool     `json:"screen_locked"`
-	CanUnlock              bool     `json:"can_unlock"`
-	LoginUser              string   `json:"login_user,omitempty"`
-	UnlockPublicKey        string   `json:"unlock_public_key,omitempty"`
-	UnlockEscrow           bool     `json:"unlock_escrow,omitempty"` // keeps unlock passwords itself (Keep / EscrowKey)
-	ResizedWindows         int      `json:"resized_windows,omitempty"`
-	Addresses              []string `json:"addresses,omitempty"`
-	Port                   int      `json:"port"`
+	HostID                 string `json:"host_id"`
+	Hostname               string `json:"hostname"`
+	OS                     string `json:"os"`
+	Arch                   string `json:"arch"`
+	Version                string `json:"version"`
+	HasGUI                 bool   `json:"has_gui"`
+	ScreenRecordingGranted bool   `json:"screen_recording_granted"`
+	AccessibilityGranted   bool   `json:"accessibility_granted"`
+	ScreenLocked           bool   `json:"screen_locked"`
+	CanUnlock              bool   `json:"can_unlock"`
+	LoginUser              string `json:"login_user,omitempty"`
+	UnlockPublicKey        string `json:"unlock_public_key,omitempty"`
+	// UnlockPQPublicKey is the computer's ML-KEM-768 key, mixed in next to UnlockPublicKey when a client
+	// seals an unlock password (auth.EncryptUnlockPassword). Absent from older computers.
+	UnlockPQPublicKey string   `json:"unlock_pq_public_key,omitempty"`
+	UnlockEscrow      bool     `json:"unlock_escrow,omitempty"` // keeps unlock passwords itself (Keep / EscrowKey)
+	ResizedWindows    int      `json:"resized_windows,omitempty"`
+	Addresses         []string `json:"addresses,omitempty"`
+	Port              int      `json:"port"`
 }
 
 type Rect struct {
@@ -222,7 +227,19 @@ type HelloRequest struct {
 	// PQKexPublicKey is the client's ML-KEM-768 encapsulation key; the channel is post-quantum when
 	// the host answers with PQCiphertext.
 	PQKexPublicKey string `json:"pq_kex_public_key,omitempty"`
+
+	// The client's account device chain, if it holds one: the seq and hash of its last record. A
+	// computer on the same account lets the client in without a pairing code when the client is active
+	// on the chain the computer holds (auth/account_chain.go).
+	ChainSeq  uint64 `json:"chain_seq,omitempty"`
+	ChainHead string `json:"chain_head,omitempty"`
+	// ChainTail is the records after the computer's last one, sent on a second try when the computer
+	// asked for them (HelloChallenge.ChainWanted) and wanted a code. At most MaxChainTail.
+	ChainTail []devicechain.Record `json:"chain_tail,omitempty"`
 }
+
+// MaxChainTail is the most chain records a hello may bring.
+const MaxChainTail = 64
 
 type HelloChallenge struct {
 	Nonce       string   `json:"nonce"` // base64 random challenge
@@ -236,6 +253,11 @@ type HelloChallenge struct {
 	PQCiphertext string `json:"pq_ciphertext,omitempty"`
 	// HostSignature is the host's Ed25519 signature over the securechan transcript hash.
 	HostSignature string `json:"host_signature"`
+	// ChainWanted means the client's chain is further along than the computer's: the client sends the
+	// records after ChainSeq, in HelloAuth when no code is asked for, else by connecting again with them
+	// in HelloRequest.ChainTail (the computer may be asking for a code only because it is behind).
+	ChainWanted bool   `json:"chain_wanted,omitempty"`
+	ChainSeq    uint64 `json:"chain_seq,omitempty"`
 }
 
 // Every message after HelloChallenge, HelloAuth included, travels sealed by securechan.
@@ -243,6 +265,8 @@ type HelloChallenge struct {
 type HelloAuth struct {
 	Signature string `json:"signature"` // base64 Ed25519 signature over the securechan transcript hash
 	PIN       string `json:"pin,omitempty"`
+	// ChainTail answers HelloChallenge.ChainWanted when no code was asked for. At most MaxChainTail.
+	ChainTail []devicechain.Record `json:"chain_tail,omitempty"`
 }
 
 type HelloAck struct {
@@ -338,13 +362,16 @@ type ClipboardPayload struct {
 	Text string `json:"text"`
 }
 
-// UnlockHostRequest carries an X25519+AES-256-GCM end-to-end encrypted macOS account password
-// from the controlling client to wake and unlock the remote Mac lock screen.
+// UnlockHostRequest carries a macOS account password sealed end to end for the computer (X25519, plus
+// ML-KEM-768 when the computer offers it, then AES-256-GCM) from the controlling client to wake and
+// unlock the remote Mac lock screen.
 type UnlockHostRequest struct {
 	EphemeralPubKey string `json:"ephemeral_pub_key,omitempty"`
-	Nonce           string `json:"nonce,omitempty"`
-	Ciphertext      string `json:"ciphertext,omitempty"`
-	VerifyOnly      bool   `json:"verify_only,omitempty"`
+	// PQCiphertext is the ML-KEM-768 ciphertext when the password was sealed with the hybrid; empty for X25519 alone.
+	PQCiphertext string `json:"pq_ciphertext,omitempty"`
+	Nonce        string `json:"nonce,omitempty"`
+	Ciphertext   string `json:"ciphertext,omitempty"`
+	VerifyOnly   bool   `json:"verify_only,omitempty"`
 	// Keep asks the computer to keep the password (sealed) for this device and answer with the key
 	// that opens it (UnlockHostResult.EscrowKey); see auth/unlock_escrow.go.
 	Keep bool `json:"keep,omitempty"`
