@@ -88,6 +88,9 @@ struct RootView: View {
             }
         }
         .animation(.spring(response: 0.35), value: model.upload)
+        .sheet(isPresented: Binding(get: { model.portForwardSheet && model.streaming == nil }, set: { model.portForwardSheet = $0 })) {
+            PortForwardView()
+        }
         .sheet(item: $model.pinPrompt) { prompt in
             PINPromptView(prompt: prompt)
         }

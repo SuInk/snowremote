@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"strings"
 )
 
 const (
@@ -66,6 +67,13 @@ const (
 	MsgWebRTCOffer     MessageType = "webrtc_offer"
 	MsgWebRTCAnswer    MessageType = "webrtc_answer"
 	MsgWebRTCCandidate MessageType = "webrtc_candidate"
+
+	// Port forwarding: a TCP connection on the phone carried to a port on the computer's loopback.
+	MsgPortOpen   MessageType = "port_open"   // PortOpen, client to host
+	MsgPortOpened MessageType = "port_opened" // PortOpened, host to client
+	MsgPortData   MessageType = "port_data"   // PortData, both ways
+	MsgPortAck    MessageType = "port_ack"    // PortAck, both ways: bytes the other side may send again
+	MsgPortClose  MessageType = "port_close"  // PortClose, both ways
 )
 
 // Envelope wraps JSON control messages over WebSocket or WebRTC control DataChannel.
@@ -248,6 +256,91 @@ type HelloAuth struct {
 type HelloAck struct {
 	Trusted  bool          `json:"trusted"`
 	Snapshot StateSnapshot `json:"snapshot"`
+	// ICEServers are STUN/TURN servers the host's gateway lent it, credentials included, for this
+	// client's WebRTC offer. They travel sealed, so only the two ends see the credentials.
+	ICEServers []ICEServer `json:"ice_servers,omitempty"`
+}
+
+// ICEServer is one STUN or TURN server for WebRTC, as RTCIceServer.
+type ICEServer struct {
+	URLs       []string `json:"urls"`
+	Username   string   `json:"username,omitempty"`
+	Credential string   `json:"credential,omitempty"`
+}
+
+// SafeICEServers keeps what a client may take from the computer it connects to: stun:, turn: and
+// turns: URLs only (no other schemes), a few servers with a few URLs each, nothing oversized.
+// A computer is trusted with the session, but its list still shouldn't make the phone send
+// requests to arbitrary places or carry unbounded data.
+func SafeICEServers(in []ICEServer) []ICEServer {
+	const maxServers, maxURLs, maxLen = 4, 4, 256
+	var out []ICEServer
+	for _, s := range in {
+		if len(out) == maxServers {
+			break
+		}
+		if len(s.Username) > maxLen || len(s.Credential) > maxLen {
+			continue
+		}
+		var urls []string
+		for _, u := range s.URLs {
+			low := strings.ToLower(u)
+			if len(u) <= maxLen && len(urls) < maxURLs &&
+				(strings.HasPrefix(low, "stun:") || strings.HasPrefix(low, "turn:") || strings.HasPrefix(low, "turns:")) {
+				urls = append(urls, u)
+			}
+		}
+		if len(urls) > 0 {
+			out = append(out, ICEServer{URLs: urls, Username: s.Username, Credential: s.Credential})
+		}
+	}
+	return out
+}
+
+// ICEServersFromURLs makes credential-less servers (STUN, or TURN with credentials in the URL's
+// place) from plain URLs, skipping blanks.
+func ICEServersFromURLs(urls []string) []ICEServer {
+	var keep []string
+	for _, u := range urls {
+		if u = strings.TrimSpace(u); u != "" {
+			keep = append(keep, u)
+		}
+	}
+	if len(keep) == 0 {
+		return nil
+	}
+	return []ICEServer{{URLs: keep}}
+}
+
+// PortOpen asks the host to connect to a TCP port on its own loopback for the client.
+type PortOpen struct {
+	StreamID string `json:"stream_id"`
+	Port     int    `json:"port"`
+}
+
+// PortOpened answers PortOpen: Error is empty when the connection is up.
+type PortOpened struct {
+	StreamID string `json:"stream_id"`
+	Error    string `json:"error,omitempty"`
+}
+
+// PortData is bytes of a forwarded connection.
+type PortData struct {
+	StreamID string `json:"stream_id"`
+	Data     []byte `json:"data"`
+}
+
+// PortAck tells the sender that Bytes of its data reached the other end's socket, so it may send
+// that much more (flow control: a busy port can't fill the connection the picture shares).
+type PortAck struct {
+	StreamID string `json:"stream_id"`
+	Bytes    int    `json:"bytes"`
+}
+
+// PortClose ends a forwarded connection; Error says why, when it wasn't a plain close.
+type PortClose struct {
+	StreamID string `json:"stream_id"`
+	Error    string `json:"error,omitempty"`
 }
 
 // ErrCodeSelfConnect is the error a host answers a client that has the host's own identity: a device
@@ -526,6 +619,10 @@ type TermExitNotice struct {
 type WebRTCSDPPayload struct {
 	SDP  string `json:"sdp"`
 	Type string `json:"type"`
+	// Sealed: data channel messages are also sealed with the end-to-end channel's keys (post-quantum
+	// when the handshake was), not only DTLS. The offer asks, the answer agrees; both travel inside
+	// the end-to-end channel, so nothing in between can take it out.
+	Sealed bool `json:"sealed,omitempty"`
 }
 
 type WebRTCCandidatePayload struct {

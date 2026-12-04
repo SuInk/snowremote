@@ -26,6 +26,7 @@ import (
 	"anyremote/internal/catalog"
 	"anyremote/internal/discovery"
 	"anyremote/internal/platform"
+	"anyremote/internal/portfwd"
 	"anyremote/internal/protocol"
 	"anyremote/internal/ptymgr"
 	"anyremote/internal/securechan"
@@ -79,6 +80,8 @@ type Server struct {
 	relayOnline  bool
 	relayLastErr string
 	relayPending bool // the gateway holds our key on its pending list
+	// relayICE are the STUN/TURN servers and credentials the gateway lent us, for WebRTC.
+	relayICE []protocol.ICEServer
 
 	account accountState // the account this host is signed in to (account_agent.go)
 
@@ -795,6 +798,7 @@ type clientConn struct {
 	termUnsub map[string]func()
 	uploads   uploads                            // files being received
 	termSize  map[string]func(cols, rows uint16) // this device's size, for each attached terminal
+	ports     *portfwd.Mux                       // TCP connections the device forwards to this computer's loopback
 
 	rtcMu     sync.Mutex
 	rtc       *transport.Peer
@@ -822,6 +826,13 @@ func (s *Server) serveWSConn(ws *websocket.Conn) {
 		termSize:  make(map[string]func(cols, rows uint16)),
 	}
 	cc.preferRTC.Store(true)
+	cc.ports = portfwd.New(func(t protocol.MessageType, payload any) error {
+		env, err := protocol.NewEnvelope(t, "", payload)
+		if err != nil {
+			return err
+		}
+		return cc.sendEnvelope(env)
+	}, portfwd.DialLoopback)
 	s.clientsMu.Lock()
 	s.clients[cc] = struct{}{}
 	s.clientsMu.Unlock()
@@ -982,8 +993,9 @@ func (c *clientConn) performHandshake() bool {
 	c.authed = true
 	c.srv.clientsMu.Unlock()
 	ackEnv, _ := protocol.NewEnvelope(protocol.MsgHelloAck, authEnv.RequestID, protocol.HelloAck{
-		Trusted:  true,
-		Snapshot: c.srv.Snapshot(),
+		Trusted:    true,
+		Snapshot:   c.srv.Snapshot(),
+		ICEServers: c.srv.gatewayICE(),
 	})
 	return c.writeRawSync(websocket.TextMessage, mustJSON(ackEnv)) == nil
 }
@@ -1337,6 +1349,27 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 			_ = c.srv.pty.Kill(req.SessionID)
 			snap, _ := protocol.NewEnvelope(protocol.MsgStateSnapshot, env.RequestID, c.srv.Snapshot())
 			_ = c.sendEnvelope(snap)
+		}
+
+	case protocol.MsgPortOpen:
+		var p protocol.PortOpen
+		if json.Unmarshal(env.Payload, &p) == nil {
+			c.ports.HandleOpen(p)
+		}
+	case protocol.MsgPortData:
+		var p protocol.PortData
+		if json.Unmarshal(env.Payload, &p) == nil {
+			c.ports.HandleData(p)
+		}
+	case protocol.MsgPortAck:
+		var p protocol.PortAck
+		if json.Unmarshal(env.Payload, &p) == nil {
+			c.ports.HandleAck(p)
+		}
+	case protocol.MsgPortClose:
+		var p protocol.PortClose
+		if json.Unmarshal(env.Payload, &p) == nil {
+			c.ports.HandleClose(p)
 		}
 
 	case protocol.MsgWebRTCOffer:
@@ -1868,7 +1901,7 @@ func (c *clientConn) handleWebRTCOffer(offer protocol.WebRTCSDPPayload, reqID st
 		_ = old.Close()
 	}
 
-	peer, ans, err := transport.NewAnswerPeer(offer, c.srv.cfg.ICEServers, transport.PeerCallbacks{
+	peer, ans, err := transport.NewAnswerPeer(offer, c.srv.iceServers(), transport.PeerCallbacks{
 		OnInput: c.injectInput,
 		OnCandidate: func(cand protocol.WebRTCCandidatePayload) {
 			env, _ := protocol.NewEnvelope(protocol.MsgWebRTCCandidate, "", cand)
@@ -1878,6 +1911,11 @@ func (c *clientConn) handleWebRTCOffer(offer protocol.WebRTCSDPPayload, reqID st
 	if err != nil {
 		c.sendError(reqID, "webrtc_failed", err.Error())
 		return
+	}
+	if offer.Sealed && c.sec != nil {
+		// The channels open only after the answer, so sealing from here covers every message.
+		peer.SetSealer(c.sec)
+		ans.Sealed = true
 	}
 	c.rtcMu.Lock()
 	c.rtc = peer
@@ -1943,6 +1981,7 @@ func (c *clientConn) close() {
 		_ = c.ws.Close()
 		c.stopStream()
 		c.closeUploads()
+		c.ports.Close()
 		c.srv.restoreWindowsOwnedBy(c)
 		c.termMu.Lock()
 		for sid, fn := range c.termUnsub {

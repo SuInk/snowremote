@@ -104,3 +104,20 @@ func TestConnectFailsAndDisconnectGoesIdle(t *testing.T) {
 		t.Fatalf("state after Disconnect = %+v, want idle", s)
 	}
 }
+
+func TestForwardPortNeedsAConnection(t *testing.T) {
+	c, err := NewCore(t.TempDir(), "iPhone", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r ForwardResult
+	if err := json.Unmarshal([]byte(c.ForwardPort(3000)), &r); err != nil || r.Error == "" || r.LocalPort != 0 {
+		t.Fatalf("forward while disconnected: %+v %v", r, err)
+	}
+	if err := json.Unmarshal([]byte(c.ForwardPort(70000)), &r); err != nil || r.Error == "" {
+		t.Fatalf("bad port: %+v %v", r, err)
+	}
+	if got := c.ForwardsJSON(); got != "[]" {
+		t.Fatalf("forwards: %s", got)
+	}
+}

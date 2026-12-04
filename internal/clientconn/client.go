@@ -17,6 +17,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"anyremote/internal/auth"
+	"anyremote/internal/portfwd"
 	"anyremote/internal/protocol"
 	"anyremote/internal/securechan"
 	"anyremote/internal/transport"
@@ -64,7 +65,7 @@ type Client struct {
 	closed     chan struct{}
 	closeOnce  sync.Once
 	cb         Callbacks
-	iceServers []string
+	iceServers []protocol.ICEServer // the host's gateway's first (with TURN credentials), then ours
 	rttMs      atomic.Int64
 
 	unlockKeyMu      sync.RWMutex
@@ -76,6 +77,11 @@ type Client struct {
 
 	rtcMu    sync.Mutex
 	rtc      *transport.Peer
+	rtcAt    time.Time     // when the current peer was offered
+	rtcUp    bool          // it has connected at some point
+	rtcRetry time.Duration // how long a peer that hasn't connected gets before the next try
+	rtcKick  chan struct{} // wakes the supervisor: the direct path just dropped
+	ports    *portfwd.Mux  // TCP connections carried to ports on the computer
 	fileMu   sync.Mutex
 	fileWait map[string]chan protocol.FileResult // uploads waiting for the computer's answer
 
@@ -428,7 +434,8 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 		sec:              sec,
 		closed:           make(chan struct{}),
 		cb:               opts.Callbacks,
-		iceServers:       opts.ICEServers,
+		iceServers:       append(protocol.SafeICEServers(ack.ICEServers), protocol.ICEServersFromURLs(opts.ICEServers)...),
+		rtcKick:          make(chan struct{}, 1),
 		hostUnlockKeyB64: ack.Snapshot.Host.UnlockPublicKey,
 		store:            opts.Store,
 		host:             ack.Snapshot.Host,
@@ -440,12 +447,11 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 	}
 
 	c.forceTCP.Store(opts.ForceTCP)
+	c.ports = portfwd.New(c.sendControl, nil)
 
 	go c.readLoop()
 	go c.inputCoalesceWorker()
-	if !opts.ForceTCP {
-		go c.startWebRTCUpgrade()
-	}
+	go c.rtcSupervisor()
 	go c.pingLoop()
 
 	return c, ack.Snapshot, nil
@@ -471,8 +477,37 @@ func (c *Client) SetForceTCP(force bool) {
 			c.cb.OnRTCState(false)
 		}
 	} else {
-		go c.startWebRTCUpgrade()
+		c.rtcMu.Lock()
+		c.rtcRetry = 0
+		c.rtcMu.Unlock()
+		c.kickRTC()
 	}
+}
+
+// OpenPort carries conn to a TCP port on the computer's loopback (port forwarding). It returns once
+// the computer has connected to the port, or why it couldn't (conn is then closed); the channel
+// closes when the forwarded connection ends.
+func (c *Client) OpenPort(conn net.Conn, port int) (<-chan struct{}, error) {
+	return c.ports.Open(conn, port)
+}
+
+// ICEServers are the STUN/TURN servers this connection's WebRTC uses: the computer's gateway's
+// (from the handshake) first, then this device's own.
+func (c *Client) ICEServers() []protocol.ICEServer {
+	return append([]protocol.ICEServer(nil), c.iceServers...)
+}
+
+// IsRTCSealed reports whether the direct path's messages are sealed with the end-to-end keys too.
+func (c *Client) IsRTCSealed() bool {
+	c.rtcMu.Lock()
+	peer := c.rtc
+	c.rtcMu.Unlock()
+	return peer != nil && peer.Sealed()
+}
+
+// ForwardedConnections is how many forwarded connections are open.
+func (c *Client) ForwardedConnections() int {
+	return c.ports.Count()
 }
 
 func (c *Client) Endpoint() string {
@@ -882,6 +917,9 @@ func (c *Client) Close() error {
 		if c.ws != nil {
 			_ = c.ws.Close()
 		}
+		if c.ports != nil {
+			c.ports.Close()
+		}
 		c.rtcMu.Lock()
 		peer := c.rtc
 		c.rtc = nil
@@ -909,8 +947,70 @@ func (c *Client) acknowledgeAndDeliverFrame(vf protocol.VideoFrame) {
 	}
 }
 
+// The direct (WebRTC) path is tried again and again while the connection lasts, as tailcat's
+// magicsock keeps trying to leave the relay: a first try can fail on a network that later lets it
+// through (the phone moves from cellular to Wi-Fi, a NAT mapping settles), and a direct path that
+// drops is set up anew instead of leaving the picture on the WebSocket for the rest of the session.
+const (
+	rtcFirstRetry = 12 * time.Second // a peer that hasn't connected by then is replaced
+	rtcMaxRetry   = 2 * time.Minute
+	rtcDropGrace  = 6 * time.Second // ICE may recover a dropped path by itself first
+	rtcTick       = 2 * time.Second
+)
+
+// rtcSupervisor offers WebRTC at once, then again whenever the direct path is down for long enough.
+func (c *Client) rtcSupervisor() {
+	tk := time.NewTicker(rtcTick)
+	defer tk.Stop()
+	for {
+		if !c.forceTCP.Load() && c.rtcDue(time.Now()) {
+			c.startWebRTCUpgrade()
+		}
+		select {
+		case <-c.closed:
+			return
+		case <-tk.C:
+		case <-c.rtcKick:
+		}
+	}
+}
+
+// rtcDue reports whether it's time for a new offer, and backs off the next one.
+func (c *Client) rtcDue(now time.Time) bool {
+	c.rtcMu.Lock()
+	defer c.rtcMu.Unlock()
+	if c.rtc != nil && c.rtc.IsConnected() {
+		c.rtcRetry = 0
+		return false
+	}
+	if c.rtc != nil || c.rtcRetry > 0 {
+		wait := c.rtcRetry
+		if c.rtcUp {
+			wait = rtcDropGrace // it was up: try again soon after it drops
+		}
+		if now.Sub(c.rtcAt) < wait {
+			return false
+		}
+	}
+	switch {
+	case c.rtcRetry == 0:
+		c.rtcRetry = rtcFirstRetry
+	case !c.rtcUp:
+		c.rtcRetry = min(c.rtcRetry*2, rtcMaxRetry)
+	}
+	return true
+}
+
+func (c *Client) kickRTC() {
+	select {
+	case c.rtcKick <- struct{}{}:
+	default:
+	}
+}
+
 func (c *Client) startWebRTCUpgrade() {
-	peer, offer, err := transport.NewOfferPeer(c.iceServers, transport.PeerCallbacks{
+	var peer *transport.Peer // set under rtcMu once made; the callbacks read it under rtcMu
+	made, offer, err := transport.NewOfferPeer(c.iceServers, transport.PeerCallbacks{
 		OnFrame: func(vf protocol.VideoFrame) {
 			c.acknowledgeAndDeliverFrame(vf)
 		},
@@ -918,17 +1018,45 @@ func (c *Client) startWebRTCUpgrade() {
 			_ = c.sendControl(protocol.MsgWebRTCCandidate, cand)
 		},
 		OnState: func(connected bool) {
+			c.rtcMu.Lock()
+			current := c.rtc == peer && peer != nil
+			if current && connected {
+				c.rtcUp = true
+			}
+			if current && !connected {
+				c.rtcAt = time.Now() // the grace counts from the drop
+			}
+			c.rtcMu.Unlock()
+			if !current {
+				return // a replaced peer going down is not news
+			}
+			if !connected {
+				c.kickRTC()
+			}
 			if c.cb.OnRTCState != nil {
 				c.cb.OnRTCState(connected)
 			}
 		},
 	})
+	c.rtcMu.Lock()
 	if err != nil {
+		c.rtcAt = time.Now()
+		c.rtcMu.Unlock()
 		return
 	}
-	c.rtcMu.Lock()
-	c.rtc = peer
+	peer = made
+	old := c.rtc
+	c.rtc, c.rtcAt, c.rtcUp = peer, time.Now(), false
 	c.rtcMu.Unlock()
+	if old != nil {
+		go func() { _ = old.Close() }()
+	}
+	select {
+	case <-c.closed:
+		return
+	default:
+	}
+	offer.Sealed = c.sec != nil // ask for sealed data channels (see protocol.WebRTCSDPPayload)
 	_ = c.sendControl(protocol.MsgWebRTCOffer, offer)
 }
 
@@ -1058,6 +1186,26 @@ func (c *Client) readLoop() {
 			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnAppIcon != nil {
 				c.cb.OnAppIcon(p)
 			}
+		case protocol.MsgPortOpened:
+			var p protocol.PortOpened
+			if json.Unmarshal(env.Payload, &p) == nil {
+				c.ports.HandleOpened(p)
+			}
+		case protocol.MsgPortData:
+			var p protocol.PortData
+			if json.Unmarshal(env.Payload, &p) == nil {
+				c.ports.HandleData(p)
+			}
+		case protocol.MsgPortAck:
+			var p protocol.PortAck
+			if json.Unmarshal(env.Payload, &p) == nil {
+				c.ports.HandleAck(p)
+			}
+		case protocol.MsgPortClose:
+			var p protocol.PortClose
+			if json.Unmarshal(env.Payload, &p) == nil {
+				c.ports.HandleClose(p)
+			}
 		case protocol.MsgWebRTCAnswer:
 			var ans protocol.WebRTCSDPPayload
 			if json.Unmarshal(env.Payload, &ans) == nil {
@@ -1065,6 +1213,9 @@ func (c *Client) readLoop() {
 				peer := c.rtc
 				c.rtcMu.Unlock()
 				if peer != nil {
+					if ans.Sealed && c.sec != nil {
+						peer.SetSealer(c.sec) // before the channels open
+					}
 					_ = peer.ApplyAnswer(ans)
 				}
 			}

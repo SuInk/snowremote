@@ -27,6 +27,7 @@ type Peer struct {
 	inputDC   *webrtc.DataChannel
 	connected atomic.Bool
 	sendSeq   atomic.Uint32
+	sealer    Sealer // nil: DTLS only (a peer that doesn't seal)
 
 	onFrame     func(protocol.VideoFrame)
 	onInput     func(protocol.InputEvent)
@@ -51,16 +52,67 @@ type PeerCallbacks struct {
 	OnState     func(connected bool)
 }
 
-func newPeerConfig(iceServers []string) webrtc.Configuration {
+// Sealer seals data channel messages inside DTLS (securechan.Channel).
+type Sealer interface {
+	SealDatagram(data []byte) []byte
+	OpenDatagram(sealed []byte) ([]byte, error)
+}
+
+// SetSealer makes the peer seal every message it sends and accept only sealed ones. Set it before
+// the data channels open: on the offering side when the answer agrees, on the answering side at once.
+func (p *Peer) SetSealer(s Sealer) {
+	p.mu.Lock()
+	p.sealer = s
+	p.mu.Unlock()
+}
+
+// Sealed reports whether SetSealer was called.
+func (p *Peer) Sealed() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.sealer != nil
+}
+
+func (p *Peer) seal(msg []byte) []byte {
+	p.mu.RLock()
+	s := p.sealer
+	p.mu.RUnlock()
+	if s == nil {
+		return msg
+	}
+	return s.SealDatagram(msg)
+}
+
+// open undoes seal; ok is false for a message that must be dropped.
+func (p *Peer) open(msg []byte) ([]byte, bool) {
+	p.mu.RLock()
+	s := p.sealer
+	p.mu.RUnlock()
+	if s == nil {
+		return msg, true
+	}
+	plain, err := s.OpenDatagram(msg)
+	return plain, err == nil
+}
+
+func newPeerConfig(iceServers []protocol.ICEServer) webrtc.Configuration {
 	cfg := webrtc.Configuration{}
-	if len(iceServers) > 0 {
-		cfg.ICEServers = []webrtc.ICEServer{{URLs: iceServers}}
+	for _, s := range iceServers {
+		if len(s.URLs) == 0 {
+			continue
+		}
+		srv := webrtc.ICEServer{URLs: s.URLs}
+		if s.Username != "" || s.Credential != "" {
+			srv.Username = s.Username
+			srv.Credential = s.Credential
+		}
+		cfg.ICEServers = append(cfg.ICEServers, srv)
 	}
 	return cfg
 }
 
 // NewOfferPeer creates the client-side WebRTC PeerConnection, opens frames + input DataChannels, and creates an SDP offer.
-func NewOfferPeer(iceServers []string, cb PeerCallbacks) (*Peer, protocol.WebRTCSDPPayload, error) {
+func NewOfferPeer(iceServers []protocol.ICEServer, cb PeerCallbacks) (*Peer, protocol.WebRTCSDPPayload, error) {
 	pc, err := webrtc.NewPeerConnection(newPeerConfig(iceServers))
 	if err != nil {
 		return nil, protocol.WebRTCSDPPayload{}, err
@@ -113,7 +165,7 @@ func NewOfferPeer(iceServers []string, cb PeerCallbacks) (*Peer, protocol.WebRTC
 }
 
 // NewAnswerPeer creates the host-side WebRTC PeerConnection from a client's SDP offer and returns an SDP answer.
-func NewAnswerPeer(offerSDP protocol.WebRTCSDPPayload, iceServers []string, cb PeerCallbacks) (*Peer, protocol.WebRTCSDPPayload, error) {
+func NewAnswerPeer(offerSDP protocol.WebRTCSDPPayload, iceServers []protocol.ICEServer, cb PeerCallbacks) (*Peer, protocol.WebRTCSDPPayload, error) {
 	pc, err := webrtc.NewPeerConnection(newPeerConfig(iceServers))
 	if err != nil {
 		return nil, protocol.WebRTCSDPPayload{}, err
@@ -243,7 +295,7 @@ func (p *Peer) TrySendVideoFrame(vf protocol.VideoFrame) error {
 		binary.BigEndian.PutUint16(pkt[8:10], uint16(i))
 		binary.BigEndian.PutUint16(pkt[10:12], uint16(total))
 		copy(pkt[chunkHeaderSize:], part)
-		if err := dc.Send(pkt); err != nil {
+		if err := dc.Send(p.seal(pkt)); err != nil {
 			return err
 		}
 	}
@@ -261,7 +313,7 @@ func (p *Peer) SendInput(ev protocol.InputEvent) error {
 	if err != nil {
 		return err
 	}
-	return dc.Send(raw)
+	return dc.Send(p.seal(raw))
 }
 
 func (p *Peer) Close() error {
@@ -301,6 +353,11 @@ func (p *Peer) attachFramesDC(dc *webrtc.DataChannel) {
 		p.mu.Unlock()
 	})
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
+		data, ok := p.open(msg.Data)
+		if !ok {
+			return
+		}
+		msg.Data = data
 		if p.onFrame == nil || len(msg.Data) < chunkHeaderSize || string(msg.Data[0:4]) != chunkMagic {
 			return
 		}
@@ -375,8 +432,12 @@ func (p *Peer) attachInputDC(dc *webrtc.DataChannel) {
 		if p.onInput == nil {
 			return
 		}
+		data, ok := p.open(msg.Data)
+		if !ok {
+			return
+		}
 		var ev protocol.InputEvent
-		if json.Unmarshal(msg.Data, &ev) == nil {
+		if json.Unmarshal(data, &ev) == nil {
 			p.onInput(ev)
 		}
 	})

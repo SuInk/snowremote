@@ -74,6 +74,7 @@ struct HostMenu: View {
                 }
             }
             Section(model.route()) {
+                Button { model.portForwardSheet = true } label: { Label("端口转发", systemImage: "arrow.left.arrow.right") }
                 Button { model.tab = .computers } label: { Label("管理电脑", systemImage: "list.bullet") }
             }
             Button(role: .destructive) { model.disconnect() } label: { Label("断开连接", systemImage: "xmark.circle") }

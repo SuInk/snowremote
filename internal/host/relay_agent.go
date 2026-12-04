@@ -15,6 +15,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"anyremote/internal/protocol"
 	"anyremote/internal/relay"
 )
 
@@ -22,8 +23,21 @@ import (
 var errRelayPending = errors.New("waiting for the gateway admin to approve this computer")
 
 type relayCtrlNotice struct {
-	Type      string `json:"type"`
-	SessionID string `json:"session_id"`
+	Type       string               `json:"type"`
+	SessionID  string               `json:"session_id"`
+	ICEServers []protocol.ICEServer `json:"ice_servers"`
+}
+
+// gatewayICE are the STUN/TURN servers, with credentials, that the gateway lent this computer.
+func (s *Server) gatewayICE() []protocol.ICEServer {
+	s.relayMu.RLock()
+	defer s.relayMu.RUnlock()
+	return append([]protocol.ICEServer(nil), s.relayICE...)
+}
+
+// iceServers are the servers this computer's WebRTC uses: the gateway's first, then its own.
+func (s *Server) iceServers() []protocol.ICEServer {
+	return append(s.gatewayICE(), protocol.ICEServersFromURLs(s.cfg.ICEServers)...)
 }
 
 func normalizeRelayBaseWS(raw string) (string, error) {
@@ -59,6 +73,7 @@ func (s *Server) SetRelay(relayURL, relayToken string) {
 	s.relayURL = strings.TrimSpace(relayURL)
 	s.relayToken = strings.TrimSpace(relayToken)
 	s.relayLastErr = ""
+	s.relayICE = nil
 	if s.relayURL == "" {
 		s.relayMu.Unlock()
 		return
@@ -204,8 +219,15 @@ func (s *Server) runSingleRelaySession(ctx context.Context, baseWS, token string
 		if json.Unmarshal(raw, &msg) != nil {
 			continue
 		}
-		if msg.Type == "open_pipe" && msg.SessionID != "" {
+		switch {
+		case msg.Type == "open_pipe" && msg.SessionID != "":
 			go s.openRelayDataPipe(ctx, baseWS, token, info.HostID, msg.SessionID)
+		case msg.Type == "ice":
+			// Kept after the control connection drops: the credentials last hours, and clients
+			// connecting over the LAN meanwhile can still use the gateway's TURN.
+			s.relayMu.Lock()
+			s.relayICE = msg.ICEServers
+			s.relayMu.Unlock()
 		}
 	}
 }
