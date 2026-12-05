@@ -11,8 +11,7 @@ struct ComputerCapsule: View {
 
     var body: some View {
         let newNearby = model.otherComputers.contains { $0.saved == nil && !$0.onAccount && $0.reach != .offline }
-        HStack {
-            Button { model.showComputers = true } label: {
+        Button { model.showComputers = true } label: {
                 HStack(spacing: 7) {
                     Image(systemName: "laptopcomputer").foregroundStyle(.tint)
                     Text(host.hostname).fontWeight(.semibold).foregroundStyle(Color.primary).lineLimit(1)
@@ -30,15 +29,10 @@ struct ComputerCapsule: View {
                     }
                 }
             }
-            .buttonStyle(.plain)
-            .glassCapsule()
-            .contextMenu {
-                Button(role: .destructive) { model.disconnect() } label: { Label("断开连接", systemImage: "xmark.circle") }
-            }
-            .accessibilityLabel("\(host.hostname)，\(model.route())，换电脑")
-            Spacer(minLength: 0)
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button(role: .destructive) { model.disconnect() } label: { Label("断开连接", systemImage: "xmark.circle") }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 6)
+        .accessibilityLabel("\(host.hostname)，\(model.route())，换电脑")
     }
 }

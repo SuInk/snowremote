@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +31,7 @@ import (
 	"anyremote/internal/pairlink"
 	"anyremote/internal/protocol"
 	"anyremote/internal/relay"
+	"anyremote/internal/sshconn"
 )
 
 // Event kinds, the first argument of Listener.OnEvent; the second is JSON.
@@ -39,6 +41,7 @@ const (
 	EventRTT          = "rtt"           // {"ms": n}
 	EventNearby       = "nearby"        // []NearbyHost, when the list changes
 	EventAppIcon      = "app_icon"      // {"app_id", "path"}: an app's icon, saved as PNG at path
+	EventThumbnail    = "thumbnail"     // {"window_id", "path"}: a window's still, saved as JPEG at path
 	EventTermExit     = "term_exit"     // protocol.TermExitNotice: a terminal's program ended
 	EventUnlock       = "unlock"        // UnlockEvent: unlocking the computer's screen started, worked or failed
 	EventTextFocus    = "text_focus"    // protocol.TextFocus: a click landed in a text box, or didn't
@@ -151,10 +154,17 @@ type Core struct {
 
 	acctOnce sync.Once
 	acctSess *accountsession.Session // account.go
+	oauth    oauthPending            // oauth.go
 
 	videoMu  sync.Mutex
 	videoWin map[uint32]*videoState // each window's video, for spotting a lost picture
 	codec    string                 // what window streams are asked for: "hevc444", "hevc" or "h264"
+
+	sshDir string // ssh.go
+	sshMu  sync.Mutex
+	sshSt  *sshconn.Store
+	sshS   *sshconn.Session
+	sshGen uint64 // bumped by OpenSSH and CloseSSH: a dial that comes back after either is dropped
 }
 
 // NewCore opens (or makes) this device's identity in configDir. deviceName is how the device is
@@ -166,7 +176,8 @@ func NewCore(configDir, deviceName string, listener Listener) (*Core, error) {
 	}
 	store.SetDeviceName(deviceName)
 	c := &Core{store: store, iconDir: filepath.Join(configDir, "icons"), listener: listener, deviceName: deviceName,
-		state: StateEvent{Phase: PhaseIdle}, frames: make(chan protocol.VideoFrame, 1), video: make(chan protocol.VideoFrame, 120)}
+		sshDir: filepath.Join(configDir, "ssh"),
+		state:  StateEvent{Phase: PhaseIdle}, frames: make(chan protocol.VideoFrame, 1), video: make(chan protocol.VideoFrame, 120)}
 	go c.pumpFrames(c.frames)
 	go c.pumpFrames(c.video)
 	return c, nil
@@ -357,6 +368,11 @@ func (c *Core) dial(seq uint64, endpoint, pin string) {
 					c.saveIcon(ic)
 				}
 			},
+			OnThumbnail: func(th protocol.WindowThumbnail) {
+				if c.current(seq) {
+					c.saveThumbnail(th)
+				}
+			},
 			OnRTT: func(ms int64) {
 				if c.current(seq) {
 					c.emit(EventRTT, map[string]int64{"ms": ms})
@@ -433,6 +449,9 @@ func classify(err error) (code, message string) {
 		return ErrCodePINWrong, "输错次数太多，配对已暂停 30 秒，电脑上换了新的配对码"
 	case strings.Contains(msg, "invalid pairing PIN"):
 		return ErrCodePINWrong, "配对码不对或已过期，请看电脑上现在显示的配对码"
+	}
+	if plain := clientconn.DescribeDialError(err); plain != "" {
+		return ErrCodeNetwork, plain
 	}
 	return ErrCodeNetwork, "无法连接电脑：" + msg
 }
@@ -1012,6 +1031,66 @@ func (c *Core) saveIcon(ic protocol.AppIcon) {
 		return
 	}
 	c.emit(EventAppIcon, map[string]string{"app_id": ic.AppID, "path": p})
+}
+
+// RequestThumbnails asks the computer for a still of each window (IDs separated by commas), about
+// maxWidth pixels wide; each arrives as a thumbnail event as soon as it's captured.
+func (c *Core) RequestThumbnails(windowIDs string, maxWidth int) {
+	cli := c.client()
+	if cli == nil {
+		return
+	}
+	var ids []uint32
+	for _, s := range splitList(windowIDs) {
+		if n, err := strconv.ParseUint(s, 10, 32); err == nil {
+			ids = append(ids, uint32(n))
+		}
+	}
+	if len(ids) > 0 {
+		_ = cli.GetThumbnails(ids, maxWidth)
+	}
+}
+
+// ThumbnailPath is where the last still of a window of the connected computer is kept, or "" when
+// there is none yet: shown until a fresh one comes.
+func (c *Core) ThumbnailPath(windowID int64) string {
+	p := c.thumbFile(uint32(windowID))
+	if p == "" {
+		return ""
+	}
+	if _, err := os.Stat(p); err != nil {
+		return ""
+	}
+	return p
+}
+
+func (c *Core) thumbFile(windowID uint32) string {
+	c.mu.Lock()
+	host := c.state.Host.HostID
+	c.mu.Unlock()
+	if host == "" || windowID == 0 {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(c.iconDir), "thumbs", host, strconv.FormatUint(uint64(windowID), 10)+".jpg")
+}
+
+func (c *Core) saveThumbnail(th protocol.WindowThumbnail) {
+	p := c.thumbFile(th.WindowID)
+	if p == "" || len(th.JPEG) == 0 {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return
+	}
+	// Written aside and moved in, so a reader never sees half a picture.
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, th.JPEG, 0o644); err != nil {
+		return
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		return
+	}
+	c.emit(EventThumbnail, map[string]any{"window_id": th.WindowID, "path": p})
 }
 
 // LaunchApp starts an app on the computer.

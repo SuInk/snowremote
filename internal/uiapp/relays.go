@@ -96,7 +96,7 @@ func (a *App) relayVia() string {
 			return r.Via
 		}
 	}
-	return "其他电脑"
+	return tr("其他电脑")
 }
 
 // sendFilesToWindow sends dropped files to the computer, which saves them in its
@@ -106,7 +106,7 @@ func (a *App) sendFilesToWindow(c *ui.Context, files []string, windowID uint32) 
 	if conn == nil {
 		return
 	}
-	c.Toast(fmt.Sprintf("正在发送 %d 个文件到电脑…", len(files)))
+	c.Toast(fmt.Sprintf(tr("正在发送 %d 个文件到电脑…"), len(files)))
 	go func() {
 		sent, pasted := 0, false
 		var lastErr error
@@ -133,11 +133,11 @@ func (a *App) sendFilesToWindow(c *ui.Context, files []string, windowID uint32) 
 		a.runUI(func() {
 			switch {
 			case lastErr != nil && sent == 0:
-				a.pendingToast = "文件没发出去：" + lastErr.Error()
+				a.pendingToast = tr("文件没发出去：") + lastErr.Error()
 			case pasted:
-				a.pendingToast = fmt.Sprintf("已发到电脑并粘贴（%d 个）", sent)
+				a.pendingToast = fmt.Sprintf(tr("已发到电脑并粘贴（%d 个）"), sent)
 			default:
-				a.pendingToast = fmt.Sprintf("已存到电脑的 下载/AnyRemote（%d 个）", sent)
+				a.pendingToast = fmt.Sprintf(tr("已存到电脑的 下载/AnyRemote（%d 个）"), sent)
 			}
 		})
 	}()

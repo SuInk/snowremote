@@ -82,7 +82,7 @@ func (a *App) renderWindowThumb(c *ui.Context, app protocol.AppEntry, win protoc
 	t := c.Theme()
 	if bmp := a.thumbs[win.WindowID]; bmp != nil {
 		ui.Image(c, bmp).FillWidth().AspectRatio(thumbAspect).Fit(ui.Cover).ObjectPosition(0.5, 0).
-			Radius(radius).Clip().Label(app.Name + " 窗口预览")
+			Radius(radius).Clip().Label(app.Name + tr(" 窗口预览"))
 		return
 	}
 	ui.Box(c).FillWidth().AspectRatio(thumbAspect).Radius(radius).Background(secondaryFill(t)).Center().Children(func() {

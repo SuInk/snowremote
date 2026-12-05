@@ -151,6 +151,41 @@ func (s *Session) SignIn(serviceURL, username, password string) (Status, error) 
 }
 
 func (s *Session) passwordSignIn(serviceURL, username, password string, register bool) (Status, error) {
+	u, _ := account.NormalizeUsername(username)
+	return s.signIn(serviceURL, u, func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
+		if register {
+			return cl.PasswordRegister(ctx, username, password, proof)
+		}
+		return cl.PasswordSignIn(ctx, username, password, proof)
+	})
+}
+
+// GitHubSignIn signs this device in with the code GitHub's page gave and the PKCE verifier it was
+// opened with (internal/oauth). A first sign-in makes the account; the Status then carries its
+// recovery code.
+func (s *Session) GitHubSignIn(serviceURL, code, verifier string) (Status, error) {
+	return s.signIn(serviceURL, "", func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
+		return cl.GitHubSignIn(ctx, code, verifier, proof)
+	})
+}
+
+// GoogleSignIn signs this device in with a Google ID token and the raw nonce whose hash it carries.
+func (s *Session) GoogleSignIn(serviceURL, idToken, rawNonce string) (Status, error) {
+	return s.signIn(serviceURL, "", func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
+		return cl.GoogleSignIn(ctx, idToken, rawNonce, proof)
+	})
+}
+
+// Providers lists how the service at serviceURL can be signed in to.
+func Providers(serviceURL string) (account.Providers, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return (&account.Client{BaseURL: serviceURL}).Providers(ctx)
+}
+
+// signIn signs this device in with call, keeps the sign-in, and starts the account's chain when it has
+// none yet. username is what the device was signed in as ("": the account's first, if any).
+func (s *Session) signIn(serviceURL, username string, call func(context.Context, *account.Client, account.DeviceProof) (account.SignInResult, error)) (Status, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ctx, cancel := s.ctx()
@@ -164,18 +199,12 @@ func (s *Session) passwordSignIn(serviceURL, username, password string, register
 		return Status{}, err
 	}
 	cl := &account.Client{BaseURL: serviceURL}
-	var res account.SignInResult
-	if register {
-		res, err = cl.PasswordRegister(ctx, username, password, proof)
-	} else {
-		res, err = cl.PasswordSignIn(ctx, username, password, proof)
-	}
+	res, err := call(ctx, cl, proof)
 	if err != nil {
 		return Status{}, err
 	}
-	u, _ := account.NormalizeUsername(username)
 	s.clearChain() // whatever account this device was on before
-	s.set(&Saved{ServiceURL: serviceURL, AccountID: res.AccountID, DeviceID: res.DeviceID, Username: u,
+	s.set(&Saved{ServiceURL: serviceURL, AccountID: res.AccountID, DeviceID: res.DeviceID, Username: username,
 		RefreshToken: res.RefreshToken, AccessToken: res.AccessToken, AccessExpiresAt: res.AccessExpiresAt})
 
 	recovery := ""
@@ -187,6 +216,11 @@ func (s *Session) passwordSignIn(serviceURL, username, password string, register
 	st, err := s.status(ctx)
 	if err != nil {
 		return Status{}, err
+	}
+	if username == "" && len(st.Usernames) > 0 && s.cur != nil {
+		next := *s.cur
+		next.Username = st.Usernames[0]
+		s.set(&next)
 	}
 	st.RecoveryCode = recovery
 	return st, nil

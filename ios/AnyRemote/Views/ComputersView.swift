@@ -3,14 +3,31 @@ import SwiftUI
 /// The 电脑 panel: the connected computer, the ones that answer, new ones nearby to pair, the
 /// remembered ones that are offline, and ways to add one. Opened from the capsule atop 窗口 and 终端.
 struct ComputersView: View {
+    var body: some View {
+        NavigationStack {
+            ComputerList(embedded: false)
+        }
+        .presentationDetents([.fraction(0.75), .large])
+        .presentationDragIndicator(.visible)
+        .modelPrompts(when: true)
+    }
+}
+
+/// The computers to pick from: in the 电脑 panel, and on 窗口 while no computer is picked.
+struct ComputerList: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var uu: UURemoteService
     @State private var scanning = false
     @State private var addingByAddress = false
     @State private var showOffline = false
+    @State private var addingSSH = false
+    /// Shown in a tab's page rather than the panel: no close button, the tab's title.
+    var embedded: Bool
+    /// The tab's title when embedded.
+    var title = "窗口"
 
     var body: some View {
-        NavigationStack {
+        Group {
             let lists = model.computers
             let active = model.connection.phase == .connected || model.connection.phase == .connecting
             let current = active ? model.connection.host.hostID : ""
@@ -58,6 +75,8 @@ struct ComputersView: View {
 
                 UURemoteSection(account: uu.account)
 
+                SSHServersSection(adding: $addingSSH)
+
                 if !offline.isEmpty {
                     Section {
                         DisclosureGroup(isExpanded: $showOffline) {
@@ -72,18 +91,19 @@ struct ComputersView: View {
                     }
                 }
 
+                // A failure no row owns (an address typed in, a QR code).
                 if model.connection.phase == .failed, !model.connection.errorMessage.isEmpty,
-                   model.pinPrompt == nil {
+                   model.pinPrompt == nil, !(lists.mine + lists.nearbyOnly).contains(where: { model.failure($0) != nil }) {
                     Section {
                         Label(model.connection.errorMessage, systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
                     }
                 }
             }
-            .navigationTitle("电脑")
+            .navigationTitle(embedded ? title : "电脑")
             .navigationBarTitleDisplayMode(.inline)
             .refreshable {
-                model.refreshAccount()
+                await model.refreshAccount()
                 try? await Task.sleep(for: .milliseconds(600))
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -102,14 +122,17 @@ struct ComputersView: View {
                 .padding(.bottom, 4)
             }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button { model.showComputers = false } label: { Image(systemName: "xmark") }
-                        .accessibilityLabel("关闭")
+                if !embedded {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button { model.showComputers = false } label: { Image(systemName: "xmark") }
+                            .accessibilityLabel("关闭")
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Menu {
                         Button { scanning = true } label: { Label("扫码连接", systemImage: "qrcode.viewfinder") }
                         Button { addingByAddress = true } label: { Label("输入地址", systemImage: "keyboard") }
+                        Button { addingSSH = true } label: { Label("添加 SSH 服务器", systemImage: "terminal") }
                     } label: {
                         Image(systemName: "plus")
                     }
@@ -127,9 +150,6 @@ struct ComputersView: View {
                 AddByAddressView()
             }
         }
-        .presentationDetents([.fraction(0.75), .large])
-        .presentationDragIndicator(.visible)
-        .modelPrompts(when: true)
     }
 }
 
@@ -220,7 +240,11 @@ private struct ComputerRow: View {
                                 .background(Color.secondary.opacity(0.15), in: Capsule())
                         }
                     }
-                    Text(subtitle).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
+                    if let failed = model.failure(computer) {
+                        Text(failed).font(.subheadline).foregroundStyle(.red).lineLimit(2)
+                    } else {
+                        Text(subtitle).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 0)
                 if isCurrent {
@@ -333,41 +357,88 @@ struct AddByAddressView: View {
     }
 }
 
-/// Asks for the pairing code a computer shows, when it doesn't know this phone yet.
+/// Asks for the pairing code a computer shows, when it doesn't know this phone yet: eight boxes in
+/// two groups, as the computer shows it. Typing or pasting fills them (separators dropped, letters
+/// upper-cased), and the eighth character connects.
 struct PINPromptView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     let prompt: PINPrompt
     @State private var code = ""
     @State private var scanning = false
+    @State private var shake = 0
     @FocusState private var focused: Bool
+
+    static let length = 8
+
+    private var clean: String { Self.normalize(code) }
+
+    private var name: String { prompt.hostName.isEmpty ? "这台电脑" : prompt.hostName }
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    TextField("XXXX-XXXX", text: $code)
-                        .font(.system(.title3, design: .monospaced))
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                        .focused($focused)
-                        .onSubmit(submit)
-                } header: {
-                    Text("配对码")
-                } footer: {
-                    Text(prompt.message)
+            VStack(spacing: 22) {
+                VStack(spacing: 8) {
+                    Image(systemName: "laptopcomputer")
+                        .font(.system(size: 34, weight: .regular))
+                        .foregroundStyle(.tint)
+                        .padding(.bottom, 2)
+                    Text("输入 \(name) 上的配对码")
+                        .font(.title3.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                    Text("在电脑上打开 AnyRemote，「本机被控」页会显示配对码。")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.secondary)
+                        .multilineTextAlignment(.center)
                 }
 
-                Section {
-                    Button {
-                        scanning = true
-                    } label: {
-                        Label("扫电脑上的二维码", systemImage: "qrcode.viewfinder")
+                boxes
+                    .modifier(Shake(times: CGFloat(shake)))
+                    .contentShape(Rectangle())
+                    .onTapGesture { focused = true }
+                    .background {
+                        // The real field: invisible, it takes the keyboard and paste.
+                        TextField("", text: $code)
+                            .keyboardType(.asciiCapable)
+                            .textInputAutocapitalization(.characters)
+                            .autocorrectionDisabled()
+                            .textContentType(.oneTimeCode)
+                            .focused($focused)
+                            .foregroundStyle(.clear)
+                            .tint(.clear)
+                            // The field keeps what was typed (rewriting it mid-edit drops keys); the
+                            // boxes and the computer get it cleaned.
+                            .onChange(of: code) { _, new in
+                                if Self.normalize(new).count >= Self.length { submit() }
+                            }
                     }
-                } footer: {
-                    Text("第一次连接一台电脑，即使在同一个局域网里，也要输入它显示的配对码或扫它的二维码。")
+
+                Group {
+                    if prompt.wrong && clean.isEmpty {
+                        Label("配对码不对，再看一下电脑上显示的", systemImage: "exclamationmark.circle.fill")
+                            .foregroundStyle(.red)
+                    } else {
+                        Text("第一次连接一台电脑需要配对，以后这台手机直接就能连。")
+                            .foregroundStyle(Color.secondary)
+                    }
                 }
+                .font(.footnote)
+                .multilineTextAlignment(.center)
+
+                Spacer(minLength: 0)
+
+                Button {
+                    scanning = true
+                } label: {
+                    Label("扫电脑上的二维码", systemImage: "qrcode.viewfinder")
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                }
+                .glassButtonStyle()
+                .buttonBorderShape(.capsule)
             }
+            .padding(.horizontal, 24)
+            .padding(.top, 8)
+            .padding(.bottom, 12)
             .fullScreenCover(isPresented: $scanning) {
                 QRScannerView { link in
                     dismiss()
@@ -376,27 +447,75 @@ struct PINPromptView: View {
                     }
                 }
             }
-            .navigationTitle(prompt.hostName.isEmpty ? "连接电脑" : "连接 \(prompt.hostName)")
+            .navigationTitle("配对")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") {
+                    Button {
                         model.disconnect() // back to idle, without the refusal
                         dismiss()
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("连接", action: submit)
-                        .disabled(code.trimmingCharacters(in: .whitespaces).isEmpty)
+                    } label: { Image(systemName: "xmark") }
+                    .accessibilityLabel("取消")
                 }
             }
-            .onAppear { focused = true }
+            .onAppear {
+                focused = true
+                if prompt.wrong {
+                    UINotificationFeedbackGenerator().notificationOccurred(.error)
+                    withAnimation(.linear(duration: 0.4)) { shake += 1 }
+                }
+            }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.large])
+    }
+
+    /// Eight boxes, four and four, the next one to fill marked.
+    private var boxes: some View {
+        let chars = Array(clean)
+        return HStack(spacing: 6) {
+            ForEach(0..<Self.length, id: \.self) { i in
+                if i == Self.length / 2 {
+                    Text("–").font(.title2.weight(.semibold)).foregroundStyle(Color.secondary)
+                        .padding(.horizontal, 2)
+                }
+                let filled = i < chars.count
+                let next = i == chars.count && focused
+                Text(filled ? String(chars[i]) : " ")
+                    .font(.system(size: 24, weight: .semibold, design: .monospaced))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .background(Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(prompt.wrong && clean.isEmpty ? Color.red : (next ? Color.accentColor : .clear), lineWidth: 2)
+                    }
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("配对码，已输入 \(chars.count) 位，共 \(Self.length) 位")
+    }
+
+    /// Letters and digits only, upper-cased, at most eight: what the computer checks.
+    static func normalize(_ s: String) -> String {
+        String(s.uppercased().filter { ("A"..."Z").contains($0) || ("0"..."9").contains($0) }.prefix(length))
     }
 
     private func submit() {
-        model.submitPIN(code, for: prompt)
+        focused = false
+        model.submitPIN(clean, for: prompt)
         dismiss()
+    }
+}
+
+/// A sideways shake, for a wrong code.
+private struct Shake: GeometryEffect {
+    var times: CGFloat
+    var animatableData: CGFloat {
+        get { times }
+        set { times = newValue }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(translationX: 8 * sin(times * .pi * 6), y: 0))
     }
 }

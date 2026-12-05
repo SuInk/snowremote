@@ -302,51 +302,109 @@ struct NearbyHost: Codable, Identifiable, Equatable {
     }
 }
 
-/// A device on the account (relay.AccountDeviceStatus).
+/// A device on the account (the account service's /v1/me).
 struct AccountDevice: Codable, Identifiable, Equatable {
     var deviceID: String
     var deviceName: String
-    var online: Bool
-    var hasGUI: Bool
+    var platform: String
+    var lastSeen: Int64
     var isSelf: Bool
 
     var id: String { deviceID }
 
     /// Phones and tablets are on the account too, but they aren't computers to control.
-    var isPhone: Bool {
-        deviceName.hasPrefix("iPhone") || deviceName.hasPrefix("iPad") || deviceName.hasPrefix("Android")
+    var isPhone: Bool { platform == "ios" || platform == "android" }
+
+    var symbol: String {
+        switch platform {
+        case "ios": return "iphone"
+        case "android": return "smartphone"
+        default: return "laptopcomputer"
+        }
     }
 
     enum CodingKeys: String, CodingKey {
-        case deviceID = "device_id", deviceName = "device_name", online, hasGUI = "has_gui", isSelf = "is_self"
+        case deviceID = "device_id", deviceName = "device_name", platform, lastSeen = "last_seen", isSelf = "is_self"
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         deviceID = try c.decode(String.self, forKey: .deviceID)
         deviceName = try c.decodeIfPresent(String.self, forKey: .deviceName) ?? ""
-        online = try c.decodeIfPresent(Bool.self, forKey: .online) ?? false
-        hasGUI = try c.decodeIfPresent(Bool.self, forKey: .hasGUI) ?? false
+        platform = try c.decodeIfPresent(String.self, forKey: .platform) ?? ""
+        lastSeen = try c.decodeIfPresent(Int64.self, forKey: .lastSeen) ?? 0
         isSelf = try c.decodeIfPresent(Bool.self, forKey: .isSelf) ?? false
     }
 }
 
-struct AccountInfo: Codable, Equatable {
-    var username: String
+/// What the account calls answer (mobilecore.AccountStatus).
+struct AccountStatus: Codable, Equatable {
+    var deviceStatus: String
+    var approvalCode: String
+    var recoveryCode: String
+    var usernames: [String]
     var devices: [AccountDevice]
+
+    var active: Bool { deviceStatus == "active" }
+
+    enum CodingKeys: String, CodingKey {
+        case deviceStatus = "device_status", approvalCode = "approval_code", recoveryCode = "recovery_code", usernames, devices
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        username = try c.decodeIfPresent(String.self, forKey: .username) ?? ""
+        deviceStatus = try c.decodeIfPresent(String.self, forKey: .deviceStatus) ?? ""
+        approvalCode = try c.decodeIfPresent(String.self, forKey: .approvalCode) ?? ""
+        recoveryCode = try c.decodeIfPresent(String.self, forKey: .recoveryCode) ?? ""
+        usernames = try c.decodeIfPresent([String].self, forKey: .usernames) ?? []
         devices = try c.decodeIfPresent([AccountDevice].self, forKey: .devices) ?? []
     }
-
-    enum CodingKeys: String, CodingKey { case username, devices }
 }
 
-struct SignInResponse: Codable {
-    var token: String
-    var username: String
+/// The ways the account service takes a sign-in (account.Providers); only what the app uses.
+struct AccountProviders: Decodable, Equatable {
+    var github: Bool
+    var google: Bool
+
+    private struct GitHub: Decodable { var client_id: String? }
+    private struct GoogleClients: Decodable { var ios_client_id: String? }
+    enum CodingKeys: String, CodingKey { case github, google, googleClients = "google_clients" }
+
+    init(github: Bool = false, google: Bool = false) {
+        self.github = github
+        self.google = google
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let gh = try c.decodeIfPresent(GitHub.self, forKey: .github)
+        github = !(gh?.client_id ?? "").isEmpty
+        let gc = try c.decodeIfPresent(GoogleClients.self, forKey: .googleClients)
+        google = (try c.decodeIfPresent(Bool.self, forKey: .google) ?? false) && !(gc?.ios_client_id ?? "").isEmpty
+    }
+}
+
+/// A web sign-in, through the system's web-auth sheet.
+enum OAuthProvider: String, Sendable {
+    case github, google
+}
+
+/// A device asking to join the account; both screens show `code`.
+struct PendingApproval: Codable, Identifiable, Equatable {
+    var id: String
+    var deviceName: String
+    var platform: String
+    var code: String
+
+    enum CodingKeys: String, CodingKey { case id, deviceName = "device_name", platform, code }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        deviceName = try c.decodeIfPresent(String.self, forKey: .deviceName) ?? ""
+        platform = try c.decodeIfPresent(String.self, forKey: .platform) ?? ""
+        code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
+    }
 }
 
 /// A computer this phone connected to, remembered so it can reconnect without a code.
@@ -399,5 +457,55 @@ struct UnlockStatus: Codable, Equatable {
         auto = try c.decodeIfPresent(Bool.self, forKey: .auto) ?? false
         message = try c.decodeIfPresent(String.self, forKey: .message) ?? ""
         wrongPassword = try c.decodeIfPresent(Bool.self, forKey: .wrongPassword) ?? false
+    }
+}
+
+/// A server reached over SSH (mobilecore/ssh.go): it doesn't run AnyRemote, the phone opens a shell on it.
+struct SSHHost: Codable, Identifiable, Hashable {
+    var id: String = ""
+    var name: String = ""
+    var addr: String = ""
+    var port: Int = 22
+    var user: String = ""
+    var auth: String = "key" // "key" (this phone's key) or "password" (asked when connecting)
+    var label: String = ""   // the name, or user@addr
+    var target: String = ""  // user@addr[:port]
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        addr = try c.decodeIfPresent(String.self, forKey: .addr) ?? ""
+        port = try c.decodeIfPresent(Int.self, forKey: .port) ?? 22
+        user = try c.decodeIfPresent(String.self, forKey: .user) ?? ""
+        auth = try c.decodeIfPresent(String.self, forKey: .auth) ?? "key"
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        target = try c.decodeIfPresent(String.self, forKey: .target) ?? ""
+    }
+}
+
+/// What OpenSSH answers: ok, or a code with its message (need-password, auth, unknown-host,
+/// host-changed, error).
+struct SSHResult: Decodable {
+    var ok: Bool = false
+    var code: String = ""
+    var fingerprint: String = ""
+    var message: String = ""
+
+    enum CodingKeys: String, CodingKey { case ok, code, fingerprint, message }
+
+    init(code: String, message: String) {
+        self.code = code
+        self.message = message
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
+        fingerprint = try c.decodeIfPresent(String.self, forKey: .fingerprint) ?? ""
+        message = try c.decodeIfPresent(String.self, forKey: .message) ?? ""
     }
 }

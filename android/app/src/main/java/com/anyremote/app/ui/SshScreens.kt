@@ -1,0 +1,452 @@
+package com.anyremote.app.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.anyremote.app.core.AppModel
+import com.anyremote.app.core.SshHost
+import com.anyremote.app.core.SshSession
+import com.anyremote.app.term.TerminalKeyBar
+import com.anyremote.app.term.TerminalView
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+// region The 服务器 list on 设备
+
+/// Servers reached over SSH, under the computers: tap for a terminal, hold to edit or delete.
+@Composable
+internal fun ServersSection(model: AppModel) {
+    var editing by remember { mutableStateOf<SshHost?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<SshHost?>(null) }
+    val hosts = model.ssh.hosts
+
+    Text("服务器", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, top = 20.dp, bottom = 6.dp))
+    if (hosts.isNotEmpty()) {
+        Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f), modifier = Modifier.padding(bottom = 12.dp)) {
+            Column {
+                hosts.forEachIndexed { i, h ->
+                    if (i > 0) HorizontalDivider(Modifier.padding(start = 60.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    ServerRow(h, onOpen = { model.ssh.open(h) }, onEdit = { editing = h }, onDelete = { deleting = h })
+                }
+            }
+        }
+    } else {
+        Text(
+            "没装 AnyRemote 的 Linux 服务器、树莓派、NAS，用 SSH 打开它们的终端。",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 10.dp),
+        )
+    }
+    FilledTonalButton(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+        Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("添加 SSH 服务器")
+    }
+
+    if (adding) SshHostSheet(model, null) { adding = false }
+    editing?.let { h -> SshHostSheet(model, h) { editing = null } }
+    deleting?.let { h ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("删除「${h.label}」？") },
+            text = { Text("只是从这台手机上删掉，服务器本身不受影响。") },
+            confirmButton = {
+                TextButton(onClick = { model.ssh.remove(h); deleting = null }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ServerRow(h: SshHost, onOpen: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .combinedClickable(onClick = onOpen, onLongClick = { menu = true })
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            Icon(Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(h.label.ifEmpty { h.target }, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    h.target + if (h.usesKey) " · 本机密钥" else " · 密码",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text("编辑") }, onClick = { menu = false; onEdit() })
+            DropdownMenuItem(text = { Text("删除", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; onDelete() })
+        }
+    }
+}
+
+// endregion
+
+// region Adding and editing a server
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SshHostSheet(model: AppModel, editing: SshHost?, close: () -> Unit) {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf(editing?.name.orEmpty()) }
+    var addr by remember { mutableStateOf(editing?.addr.orEmpty()) }
+    var port by remember { mutableStateOf((editing?.port?.takeIf { it > 0 } ?: 22).toString()) }
+    var user by remember { mutableStateOf(editing?.user.orEmpty()) }
+    var useKey by remember { mutableStateOf(editing?.usesKey ?: true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    fun submit() {
+        if (busy) return
+        val p = port.trim().ifEmpty { "22" }.toIntOrNull()
+        if (p == null || p !in 1..65535) { error = "端口是 1 到 65535 之间的数字"; return }
+        busy = true
+        error = null
+        scope.launch {
+            val err = model.ssh.save(
+                SshHost(id = editing?.id.orEmpty(), name = name.trim(), addr = addr.trim(), port = p, user = user.trim(), auth = if (useKey) "key" else "password"),
+            )
+            busy = false
+            if (err == null) close() else error = err
+        }
+    }
+
+    ModalBottomSheet(onDismissRequest = close, sheetState = state) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp)
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(bottom = 16.dp),
+        ) {
+            Text(if (editing == null) "添加 SSH 服务器" else "编辑服务器", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            Text("不用在服务器上装 AnyRemote，开着 SSH 就行。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(16.dp))
+            OutlinedTextField(
+                name, { name = it }, label = { Text("名称（可不填）") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    addr, { addr = it }, label = { Text("地址") }, singleLine = true, modifier = Modifier.weight(1f),
+                    placeholder = { Text("192.168.1.20 或 example.com") },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+                )
+                Spacer(Modifier.width(8.dp))
+                OutlinedTextField(
+                    port, { port = it.filter(Char::isDigit).take(5) }, label = { Text("端口") }, singleLine = true, modifier = Modifier.width(96.dp),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                user, { user = it }, label = { Text("用户名") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+            )
+            Spacer(Modifier.height(16.dp))
+            Text("登录方式", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(6.dp))
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                SegmentedButton(selected = useKey, onClick = { useKey = true }, shape = SegmentedButtonDefaults.itemShape(0, 2)) { Text("本机密钥") }
+                SegmentedButton(selected = !useKey, onClick = { useKey = false }, shape = SegmentedButtonDefaults.itemShape(1, 2)) { Text("密码") }
+            }
+            Spacer(Modifier.height(12.dp))
+            if (useKey) {
+                PublicKeyBlock(model)
+            } else {
+                Text("密码不会保存在手机上，每次连接时再输入。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            error?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+            }
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = { submit() }, enabled = !busy && addr.isNotBlank() && user.isNotBlank(), modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                else Text(if (editing == null) "添加" else "保存")
+            }
+            TextButton(onClick = close, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("取消") }
+        }
+    }
+}
+
+/// This phone's public key, to put in the server's authorized_keys, with a copy button.
+@Composable
+internal fun PublicKeyBlock(model: AppModel) {
+    val context = LocalContext.current
+    var key by remember { mutableStateOf<String?>(null) }
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { key = model.ssh.publicKey() }
+    LaunchedEffect(copied) { if (copied) { delay(2000); copied = false } }
+
+    Text("把这一行加到服务器的 ~/.ssh/authorized_keys 里", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Spacer(Modifier.height(6.dp))
+    Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.fillMaxWidth()) {
+        Box(Modifier.padding(12.dp)) {
+            val k = key
+            when {
+                k == null -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                k.isEmpty() -> Text("没能生成本机密钥", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                else -> SelectionContainer {
+                    Text(k, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(6.dp))
+    OutlinedButton(
+        onClick = {
+            val k = key ?: return@OutlinedButton
+            if (k.isEmpty()) return@OutlinedButton
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("SSH 公钥", k))
+            copied = true
+        },
+        enabled = !key.isNullOrEmpty(),
+    ) { Text(if (copied) "已复制" else "复制") }
+}
+
+// endregion
+
+// region The SSH terminal
+
+/// A server's terminal, full screen on black. Leaving it ends the SSH connection.
+@Composable
+fun SshTerminalScreen(model: AppModel, s: SshSession) {
+    BackHandler { model.ssh.close() }
+    var showKey by remember { mutableStateOf(false) }
+    val h = s.host
+
+    LaunchedEffect(s.phase) {
+        if (s.phase == SshSession.Phase.CONNECTED) s.terminal.showKeyboard()
+    }
+
+    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 2.dp, bottom = 2.dp)) {
+            IconButton(onClick = { model.ssh.close() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+            Column(Modifier.weight(1f)) {
+                Text(h.label.ifEmpty { h.target }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val sub = when (s.phase) {
+                    SshSession.Phase.WAITING, SshSession.Phase.CONNECTING -> "正在连接…"
+                    SshSession.Phase.CONNECTED -> h.target
+                    SshSession.Phase.CLOSED -> "连接已断开"
+                    SshSession.Phase.FAILED -> "没有连上"
+                }
+                Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (s.phase == SshSession.Phase.CONNECTED) {
+                Box(Modifier.size(7.dp).background(Color(0xFF30D158), RoundedCornerShape(50)))
+            }
+        }
+
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            TerminalView(s.terminal, Modifier.fillMaxSize()) { c, r -> s.sized(c, r) }
+            when (s.phase) {
+                SshSession.Phase.WAITING, SshSession.Phase.CONNECTING -> if (s.ask == null) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.align(Alignment.Center)) {
+                        CircularProgressIndicator()
+                        Spacer(Modifier.height(12.dp))
+                        Text("正在连接…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                SshSession.Phase.CLOSED -> Notice(
+                    Modifier.align(Alignment.BottomCenter), "连接已断开", null,
+                ) { Button(onClick = { s.connect() }) { Text("重新连接") } }
+                SshSession.Phase.FAILED -> Notice(
+                    Modifier.align(Alignment.Center), "没有连上 ${h.target}", s.failure,
+                ) {
+                    Button(onClick = { s.connect() }) { Text("重试") }
+                    if (h.usesKey) {
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedButton(onClick = { showKey = true }) { Text("查看本机公钥") }
+                    }
+                }
+                SshSession.Phase.CONNECTED -> Unit
+            }
+        }
+        if (s.phase == SshSession.Phase.CONNECTED) TerminalKeyBar(s.terminal)
+    }
+
+    when (val a = s.ask) {
+        is SshSession.Ask.Password -> PasswordDialog(a.message, onCancel = { model.ssh.close() }) { s.withPassword(it) }
+        is SshSession.Ask.UnknownHost -> AlertDialog(
+            onDismissRequest = {},
+            title = { Text("核对服务器指纹") },
+            text = {
+                Column {
+                    Text(a.message)
+                    Spacer(Modifier.height(12.dp))
+                    Fingerprint(a.fingerprint)
+                    Spacer(Modifier.height(8.dp))
+                    Text("可以在服务器上运行 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub 对照。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            confirmButton = { TextButton(onClick = { s.trust(a.fingerprint) }) { Text("信任并连接") } },
+            dismissButton = { TextButton(onClick = { model.ssh.close() }) { Text("取消") } },
+        )
+        is SshSession.Ask.HostChanged -> AlertDialog(
+            onDismissRequest = {},
+            icon = { Icon(Icons.Outlined.WarningAmber, null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("服务器指纹变了") },
+            text = {
+                Column {
+                    Text(a.message)
+                    Spacer(Modifier.height(12.dp))
+                    Text("现在的指纹", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(4.dp))
+                    Fingerprint(a.fingerprint)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { s.forgetKeyAndRetry() }) { Text("忘记旧指纹并重新连接", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { model.ssh.close() }) { Text("取消") } },
+        )
+        null -> Unit
+    }
+
+    if (showKey) {
+        AlertDialog(
+            onDismissRequest = { showKey = false },
+            title = { Text("本机公钥") },
+            text = { Column { PublicKeyBlock(model) } },
+            confirmButton = { TextButton(onClick = { showKey = false }) { Text("好") } },
+        )
+    }
+}
+
+@Composable
+private fun Notice(modifier: Modifier, title: String, message: String?, actions: @Composable () -> Unit) {
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = modifier.padding(20.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(20.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            if (!message.isNullOrEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) { actions() }
+        }
+    }
+}
+
+@Composable
+private fun Fingerprint(fp: String) {
+    Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.fillMaxWidth()) {
+        SelectionContainer {
+            Text(fp, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun PasswordDialog(message: String, onCancel: () -> Unit, onSubmit: (String) -> Unit) {
+    var pw by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text("输入密码") },
+        text = {
+            Column {
+                Text(message)
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    pw, { pw = it }, label = { Text("密码") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = { if (pw.isNotEmpty()) onSubmit(pw) }),
+                )
+                Spacer(Modifier.height(6.dp))
+                Text("密码只用这一次，不会保存。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSubmit(pw) }, enabled = pw.isNotEmpty()) { Text("连接") } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("取消") } },
+    )
+}
+
+// endregion

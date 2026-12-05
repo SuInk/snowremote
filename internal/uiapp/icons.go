@@ -39,6 +39,7 @@ var (
 	svgMore         = fallbackSVG(`<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>`)
 	svgShare        = fallbackSVG(`<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" x2="15.42" y1="13.51" y2="17.49"/><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"/>`)
 	svgChevronDown  = fallbackSVG(`<path d="m6 9 6 6 6-6"/>`)
+	svgCheck        = fallbackSVG(`<path d="M20 6 9 17l-5-5"/>`)
 	svgChevronUp    = fallbackSVG(`<path d="m18 15-6-6-6 6"/>`)
 	svgChevronRight = fallbackSVG(`<path d="m9 18 6-6-6-6"/>`)
 	svgPhone        = fallbackSVG(`<rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/>`)
@@ -138,7 +139,7 @@ func toolbarBackButton(c *ui.Context, label string) bool {
 // navigation bars. The label stays for accessibility and tests.
 func toolbarBackIcon(c *ui.Context) bool {
 	t := c.Theme()
-	b := ui.ButtonBase(c).Size(34, 30).Radius(6).Shrink(0).Center().Label("返回")
+	b := ui.ButtonBase(c).Size(34, 30).Radius(6).Shrink(0).Center().Label(tr("返回"))
 	if b.Hovered() {
 		b.Background(t.SurfaceHover)
 	}
@@ -182,7 +183,7 @@ func statusDot(c *ui.Context, col ui.Color) {
 func groupedCard(c *ui.Context, fn func()) {
 	t := c.Theme()
 	if macStyle {
-		ui.Column(c).FillWidth().Radius(10).Clip().Background(macGroupFill(t)).Border(0.5, macHairline(t)).Children(fn)
+		ui.Column(c).FillWidth().Radius(12).Clip().Background(macGroupFill(t)).Children(fn)
 		return
 	}
 	ui.Column(c).FillWidth().Radius(18).Clip().

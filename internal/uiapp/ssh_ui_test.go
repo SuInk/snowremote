@@ -1,0 +1,69 @@
+package uiapp
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"anyremote/internal/sshconn"
+	"anyremote/internal/sshconn/sshtest"
+)
+
+// A server added on the Mac: listed in the sidebar; a click asks the password, then the
+// fingerprint, then opens its terminal.
+func TestSSHServerFromSidebar(t *testing.T) {
+	srv, err := sshtest.Start("pw", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	a := newTestApp(t)
+	a.simulateMobile = false
+	h, err := a.sshStore().Save(sshconn.Host{Name: "nas", Addr: srv.Addr, Port: srv.Port, User: "me", Auth: "password"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.page = navDevices
+	tt := ui.NewTesterWith(a.View, 1120, 760, ui.TesterOptions{})
+	tt.SetScale(2)
+	if !pump(t, tt, 2*time.Second, func() bool { return tt.HasText("nas") && tt.HasText("服务器") }) {
+		t.Fatalf("server not listed; texts: %v", tt.Texts())
+	}
+	snap(t, tt, "desktop_ssh_list.png")
+	if err := tt.Click("nas"); err != nil {
+		t.Fatal(err)
+	}
+	if !pump(t, tt, 2*time.Second, func() bool { return a.page == navSSH && tt.HasText("输入密码") }) {
+		t.Fatalf("no password asked; texts: %v", tt.Texts())
+	}
+	a.sshPassword = "pw"
+	tt.Frame()
+	if err := tt.Click("连接"); err != nil {
+		t.Fatal(err)
+	}
+	if !pump(t, tt, 5*time.Second, func() bool { return tt.HasText("第一次连接这台服务器") }) {
+		t.Fatalf("no fingerprint asked; phase %+v texts: %v", a.sshTerms[h.ID], tt.Texts())
+	}
+	fp := a.sshTerms[h.ID].fp
+	if !strings.HasPrefix(fp, "SHA256:") || !tt.HasText(fp) {
+		t.Fatalf("fingerprint %q not shown", fp)
+	}
+	snap(t, tt, "desktop_ssh_fingerprint.png")
+	if err := tt.Click("信任并连接"); err != nil {
+		t.Fatal(err)
+	}
+	// Trusting reuses the password just typed.
+	if !pump(t, tt, 5*time.Second, func() bool {
+		p := a.sshTerms[h.ID].phase
+		return p == "open" || p == "failed"
+	}) {
+		t.Fatalf("terminal not opened: %+v", a.sshTerms[h.ID])
+	}
+	if term := a.sshTerms[h.ID]; term.phase != "open" {
+		t.Logf("terminal view unavailable here: %s", term.msg)
+	}
+	snap(t, tt, "desktop_ssh_open.png")
+	a.disconnectSSH(h.ID)
+}

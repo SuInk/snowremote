@@ -24,9 +24,9 @@ func (a *App) SubmitUnlockWithDraft(verifyIfUnlocked bool) {
 	a.unlockFailedThisLock = false
 	a.unlockBannerIsErr = false
 	if verifyOnly {
-		a.unlockBannerMsg = "正在校验并加密保存 Mac 登录密码…"
+		a.unlockBannerMsg = tr("正在校验并加密保存 Mac 登录密码…")
 	} else {
-		a.unlockBannerMsg = "正在唤醒屏幕并解锁远端 Mac…"
+		a.unlockBannerMsg = tr("正在唤醒屏幕并解锁远端 Mac…")
 	}
 	if err := a.conn.UnlockHost(pwd, verifyOnly, keep, true); err != nil {
 		a.unlockInProgress = false
@@ -51,7 +51,7 @@ func (a *App) TriggerSavedUnlockNow() {
 	a.unlockInProgress = true
 	a.unlockFailedThisLock = false
 	a.unlockBannerIsErr = false
-	a.unlockBannerMsg = "正在点亮屏幕并自动输入密码解锁 Mac…"
+	a.unlockBannerMsg = tr("正在点亮屏幕并自动输入密码解锁 Mac…")
 	if _, err := a.conn.UnlockSaved(false); err != nil {
 		a.unlockInProgress = false
 		a.unlockBannerIsErr = true
@@ -77,7 +77,7 @@ func (a *App) maybeAutoUnlockRemoteHost(host protocol.HostInfo) {
 	a.unlockLastAutoAttempt = time.Now()
 	a.unlockInProgress = true
 	a.unlockBannerIsErr = false
-	a.unlockBannerMsg = "检测到远端 Mac 已锁屏，正在自动唤醒并解锁…"
+	a.unlockBannerMsg = tr("检测到远端 Mac 已锁屏，正在自动唤醒并解锁…")
 	if _, err := a.conn.UnlockSaved(false); err != nil {
 		a.unlockInProgress = false
 		a.unlockBannerIsErr = true
@@ -121,19 +121,19 @@ func (a *App) renderTopUnlockBanners(c *ui.Context) {
 		ui.Row(c.Key("top-lock-strip")).FillWidth().Padding(8, 14).Gap(8).AlignItems(ui.Center).
 			Background(t.Warning.Alpha(0.12)).Children(func() {
 			sf(c, "lock.fill", svgLock, 14).Color(t.Warning)
-			msg := "远端 Mac 已锁屏（解锁后可操控桌面窗口）"
+			msg := tr("远端 Mac 已锁屏（解锁后可操控桌面窗口）")
 			if a.unlockInProgress {
-				msg = "正在唤醒并解锁远端 Mac…"
+				msg = tr("正在唤醒并解锁远端 Mac…")
 			}
 			ui.Text(c, msg).FontSize(12).Bold().TextColor(t.Warning).Grow(1).SingleLine()
 			if a.unlockInProgress {
 				ui.Spinner(c)
 			} else if saved {
-				if ui.PrimaryButton(c.Key("top-ulk-now"), "立即解锁").Clicked() {
+				if ui.PrimaryButton(c.Key("top-ulk-now"), tr("立即解锁")).Clicked() {
 					a.TriggerSavedUnlockNow()
 				}
 			} else {
-				if ui.Button(c.Key("top-ulk-cfg"), "输入密码解锁").Clicked() {
+				if ui.Button(c.Key("top-ulk-cfg"), tr("输入密码解锁")).Clicked() {
 					a.unlockEditorOpen = true
 					a.page = navWindows
 				}
@@ -157,7 +157,7 @@ func (a *App) renderTopUnlockBanners(c *ui.Context) {
 			}
 			sf(c, sym, ic, 13.5).Color(col)
 			ui.Text(c, a.unlockBannerMsg).FontSize(12).TextColor(col).Grow(1)
-			if toolbarIconButton(c.Key("close-ulk-msg"), "xmark", svgClose, "关闭提示", false).Clicked() {
+			if toolbarIconButton(c.Key("close-ulk-msg"), "xmark", svgClose, tr("关闭提示"), false).Clicked() {
 				a.unlockBannerMsg = ""
 			}
 		})
@@ -182,14 +182,14 @@ func (a *App) renderRemoteLockCard(c *ui.Context, keyPrefix string) {
 				sf(c, "lock.laptopcomputer", svgLock, 18).Color(t.Warning)
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				title := "远端 Mac 当前已锁屏"
+				title := tr("远端 Mac 当前已锁屏")
 				if h.Hostname != "" {
-					title = fmt.Sprintf("「%s」当前已锁屏", h.Hostname)
+					title = fmt.Sprintf(tr("「%s」当前已锁屏"), h.Hostname)
 				}
 				ui.Text(c, title).FontSize(14.5).Bold().SingleLine()
-				sub := "输入 Mac 系统登录密码即可远程点亮屏幕并进入桌面"
+				sub := tr("输入 Mac 系统登录密码即可远程点亮屏幕并进入桌面")
 				if h.LoginUser != "" {
-					sub = fmt.Sprintf("登录账户：%s · 点亮屏幕并输入密码后即可操控窗口", h.LoginUser)
+					sub = fmt.Sprintf(tr("登录账户：%s · 点亮屏幕并输入密码后即可操控窗口"), h.LoginUser)
 				}
 				ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted)
 			})
@@ -202,22 +202,22 @@ func (a *App) renderRemoteLockCard(c *ui.Context, keyPrefix string) {
 		if a.unlockInProgress {
 			ui.Row(c).FillWidth().Padding(8, 4).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Spinner(c)
-				ui.Text(c, "正在点亮屏幕并自动输入密码解锁 Mac…").FontSize(12.5).TextColor(t.TextMuted)
+				ui.Text(c, tr("正在点亮屏幕并自动输入密码解锁 Mac…")).FontSize(12.5).TextColor(t.TextMuted)
 			})
 			return
 		}
 
 		if saved && !a.unlockEditorOpen {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				if ui.PrimaryButton(c.Key(keyPrefix+"-oneclick"), "一键唤醒并解锁 Mac").Grow(1).Clicked() {
+				if ui.PrimaryButton(c.Key(keyPrefix+"-oneclick"), tr("一键唤醒并解锁 Mac")).Grow(1).Clicked() {
 					a.TriggerSavedUnlockNow()
 				}
-				if ui.Button(c.Key(keyPrefix+"-chg"), "修改密码").Clicked() {
+				if ui.Button(c.Key(keyPrefix+"-chg"), tr("修改密码")).Clicked() {
 					a.unlockEditorOpen = true
 				}
 			})
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "检测到锁屏时自动唤醒并解锁").FontSize(12).TextColor(t.TextMuted).Grow(1)
+				ui.Text(c, tr("检测到锁屏时自动唤醒并解锁")).FontSize(12).TextColor(t.TextMuted).Grow(1)
 				au := autoUnlock
 				if ui.Switch(c.Key(keyPrefix+"-autosw"), &au).Changed() {
 					_ = a.authStore.SetAutoUnlock(h.HostID, au)
@@ -232,23 +232,23 @@ func (a *App) renderRemoteLockCard(c *ui.Context, keyPrefix string) {
 
 		in := ui.TextInput(c.Key(keyPrefix+"-pwd"), &a.unlockPasswordDraft).
 			Password().
-			Placeholder("输入 Mac 开机/锁屏登录密码…").
+			Placeholder(tr("输入 Mac 开机/锁屏登录密码…")).
 			ReturnKey(ui.ReturnDone).
 			FillWidth()
 		if in.Submitted() && a.unlockPasswordDraft != "" {
 			a.SubmitUnlockWithDraft(false)
 		}
 
-		ui.Checkbox(c.Key(keyPrefix+"-save"), &a.unlockSaveChecked, "加密保存密码，下次锁屏时自动唤醒解锁")
+		ui.Checkbox(c.Key(keyPrefix+"-save"), &a.unlockSaveChecked, tr("加密保存密码，下次锁屏时自动唤醒解锁"))
 
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
 			if saved && a.unlockEditorOpen {
-				if ui.Button(c.Key(keyPrefix+"-cancel"), "取消").Clicked() {
+				if ui.Button(c.Key(keyPrefix+"-cancel"), tr("取消")).Clicked() {
 					a.unlockEditorOpen = false
 					a.unlockPasswordDraft = ""
 				}
 			}
-			if ui.PrimaryButton(c.Key(keyPrefix+"-submit"), "唤醒并解锁 Mac").Grow(1).
+			if ui.PrimaryButton(c.Key(keyPrefix+"-submit"), tr("唤醒并解锁 Mac")).Grow(1).
 				Disabled(a.unlockPasswordDraft == "").Clicked() {
 				a.SubmitUnlockWithDraft(false)
 			}
@@ -279,19 +279,19 @@ func (a *App) renderHostUnlockConfigRows(c *ui.Context) {
 			sf(c, sym, ic, 16).Color(col)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "Mac 锁屏自动解锁").FontSize(13.5).Bold().SingleLine()
+					ui.Text(c, tr("Mac 锁屏自动解锁")).FontSize(13.5).Bold().SingleLine()
 					if h.ScreenLocked {
 						ui.Box(c).Padding(1, 6).Radius(4).Background(t.Warning.Alpha(0.16)).Children(func() {
-							ui.Text(c, "已锁屏").FontSize(10.5).Bold().TextColor(t.Warning)
+							ui.Text(c, tr("已锁屏")).FontSize(10.5).Bold().TextColor(t.Warning)
 						})
 					}
 				})
-				desc := "未保存登录密码（配置后支持手机端连接自动点亮解锁 Mac）"
+				desc := tr("未保存登录密码（配置后支持手机端连接自动点亮解锁 Mac）")
 				if saved {
 					if autoUnlock {
-						desc = "已加密保存密码 · 连接或锁屏时自动唤醒解锁"
+						desc = tr("已加密保存密码 · 连接或锁屏时自动唤醒解锁")
 					} else {
-						desc = "已加密保存密码 · 仅手动点击时解锁"
+						desc = tr("已加密保存密码 · 仅手动点击时解锁")
 					}
 				}
 				ui.Text(c, desc).FontSize(11.5).TextColor(t.TextMuted)
@@ -301,21 +301,21 @@ func (a *App) renderHostUnlockConfigRows(c *ui.Context) {
 				ui.Spinner(c)
 			} else if saved && !a.unlockEditorOpen {
 				if h.ScreenLocked {
-					if ui.PrimaryButton(c.Key("dev-ulk-now"), "立即解锁").Clicked() {
+					if ui.PrimaryButton(c.Key("dev-ulk-now"), tr("立即解锁")).Clicked() {
 						a.TriggerSavedUnlockNow()
 					}
 				}
-				if ui.Button(c.Key("dev-ulk-edit"), "修改").Clicked() {
+				if ui.Button(c.Key("dev-ulk-edit"), tr("修改")).Clicked() {
 					a.unlockEditorOpen = true
 				}
-				if ui.Button(c.Key("dev-ulk-del"), "清除").Clicked() {
+				if ui.Button(c.Key("dev-ulk-del"), tr("清除")).Clicked() {
 					_ = a.authStore.DeleteUnlockCredential(h.HostID)
-					c.Toast("已清除保存的 Mac 解锁密码")
+					c.Toast(tr("已清除保存的 Mac 解锁密码"))
 				}
 			} else if !a.unlockEditorOpen {
-				lbl := "设置密码"
+				lbl := tr("设置密码")
 				if h.ScreenLocked {
-					lbl = "解锁 Mac"
+					lbl = tr("解锁 Mac")
 				}
 				if ui.PrimaryButton(c.Key("dev-ulk-open"), lbl).Clicked() {
 					a.unlockEditorOpen = true
@@ -326,7 +326,7 @@ func (a *App) renderHostUnlockConfigRows(c *ui.Context) {
 
 		if saved && !a.unlockEditorOpen {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "检测到远端 Mac 锁屏时自动唤醒并输入密码").FontSize(12).TextColor(t.TextMuted).Grow(1)
+				ui.Text(c, tr("检测到远端 Mac 锁屏时自动唤醒并输入密码")).FontSize(12).TextColor(t.TextMuted).Grow(1)
 				au := autoUnlock
 				if ui.Switch(c.Key("dev-ulk-autosw"), &au).Changed() {
 					_ = a.authStore.SetAutoUnlock(h.HostID, au)
@@ -339,30 +339,30 @@ func (a *App) renderHostUnlockConfigRows(c *ui.Context) {
 		}
 
 		if a.unlockEditorOpen {
-			acctHint := "输入远端 Mac 登录密码（X25519 端到端加密传输）"
+			acctHint := tr("输入远端 Mac 登录密码（X25519 端到端加密传输）")
 			if h.LoginUser != "" {
-				acctHint = fmt.Sprintf("输入 Mac 账户「%s」登录密码（本地 AES-256 加密保存）", h.LoginUser)
+				acctHint = fmt.Sprintf(tr("输入 Mac 账户「%s」登录密码（本地 AES-256 加密保存）"), h.LoginUser)
 			}
 			ui.Text(c, acctHint).FontSize(11.5).TextColor(t.TextMuted)
 			in := ui.TextInput(c.Key("dev-ulk-pwd-in"), &a.unlockPasswordDraft).
 				Password().
-				Placeholder("Mac 系统登录密码").
+				Placeholder(tr("Mac 系统登录密码")).
 				ReturnKey(ui.ReturnDone).
 				FillWidth()
 			if in.Submitted() && a.unlockPasswordDraft != "" {
 				a.SubmitUnlockWithDraft(true)
 			}
-			ui.Checkbox(c.Key("dev-ulk-save-chk"), &a.unlockSaveChecked, "保存密码并在远端锁屏时自动唤醒解锁")
+			ui.Checkbox(c.Key("dev-ulk-save-chk"), &a.unlockSaveChecked, tr("保存密码并在远端锁屏时自动唤醒解锁"))
 			ui.Row(c).FillWidth().Gap(8).Children(func() {
-				if ui.Button(c.Key("dev-ulk-cancel"), "取消").Clicked() {
+				if ui.Button(c.Key("dev-ulk-cancel"), tr("取消")).Clicked() {
 					a.unlockEditorOpen = false
 					a.unlockPasswordDraft = ""
 				}
-				btnLbl := "验证并保存密码"
+				btnLbl := tr("验证并保存密码")
 				if h.ScreenLocked {
-					btnLbl = "立即解锁并保存"
+					btnLbl = tr("立即解锁并保存")
 				} else if !a.unlockSaveChecked {
-					btnLbl = "仅验证密码"
+					btnLbl = tr("仅验证密码")
 				}
 				if ui.PrimaryButton(c.Key("dev-ulk-save-btn"), btnLbl).Grow(1).
 					Disabled(a.unlockPasswordDraft == "").Clicked() {
@@ -383,16 +383,16 @@ func (a *App) renderSavedUnlockVaultSection(c *ui.Context) {
 	}
 
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
-		sectionHeader(c, "已保存的解锁密码", "")
+		sectionHeader(c, tr("已保存的解锁密码"), "")
 		groupedCard(c, func() {
 			if len(savedList) == 0 {
 				ui.Row(c).FillWidth().Padding(13, 16).Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Column(c).Grow(1).Gap(2).Children(func() {
-						ui.Text(c, "尚未保存任何 Mac 锁屏解锁密码").FontSize(13).Bold()
-						ui.Text(c, "密码采用本机密钥派生的 AES-256-GCM 加密存储，传输时采用一次性 X25519 端到端加密").FontSize(11.5).TextColor(t.TextMuted)
+						ui.Text(c, tr("尚未保存任何 Mac 锁屏解锁密码")).FontSize(13).Bold()
+						ui.Text(c, tr("密码采用本机密钥派生的 AES-256-GCM 加密存储，传输时采用一次性 X25519 端到端加密")).FontSize(11.5).TextColor(t.TextMuted)
 					})
 					if canCfgCurrent {
-						if ui.PrimaryButton(c.Key("pref-go-ulk"), "去配置").Clicked() {
+						if ui.PrimaryButton(c.Key("pref-go-ulk"), tr("去配置")).Clicked() {
 							a.unlockEditorOpen = true
 							a.page = navDevices
 						}
@@ -411,19 +411,19 @@ func (a *App) renderSavedUnlockVaultSection(c *ui.Context) {
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 						name := item.Hostname
 						if name == "" {
-							name = "Mac 主机"
+							name = tr("Mac 主机")
 						}
 						ui.Text(c, name).FontSize(13).Bold().SingleLine()
-						ui.Textf(c, "设备指纹 %s · AES-256-GCM 已加密保存", item.HostID).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+						ui.Textf(c, tr("设备指纹 %s · AES-256-GCM 已加密保存"), item.HostID).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 					})
-					ui.Text(c, "自动解锁").FontSize(11.5).TextColor(t.TextMuted)
+					ui.Text(c, tr("自动解锁")).FontSize(11.5).TextColor(t.TextMuted)
 					au := item.AutoUnlock
 					if ui.Switch(c.Key("vault-sw-"+item.HostID), &au).Changed() {
 						_ = a.authStore.SetAutoUnlock(item.HostID, au)
 					}
-					if ui.Button(c.Key("vault-del-"+item.HostID), "清除密码").Clicked() {
+					if ui.Button(c.Key("vault-del-"+item.HostID), tr("清除密码")).Clicked() {
 						_ = a.authStore.DeleteUnlockCredential(item.HostID)
-						c.Toast("已清除保存的解锁密码")
+						c.Toast(tr("已清除保存的解锁密码"))
 					}
 				})
 			}

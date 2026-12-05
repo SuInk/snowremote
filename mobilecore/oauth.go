@@ -1,0 +1,154 @@
+package mobilecore
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"anyremote/internal/accountsession"
+	"anyremote/internal/oauth"
+)
+
+// ---- Signing in with GitHub or Google ----
+//
+// AccountProvidersJSON says which ways the service takes (account.Providers: "github" set, "google"
+// true with "google_clients"). Then:
+//
+//   - GitHub (iPhone and Android): AccountGitHubBegin answers the page to open, in a web-auth session
+//     (ASWebAuthenticationSession / Custom Tabs) waiting for the "anyremote" scheme. Hand the
+//     anyremote://auth/github?… URL it ends on to AccountGitHubFinish.
+//   - Google on an iPhone: AccountGoogleBegin answers {"url", "callback_scheme"}: open the url in a
+//     web-auth session for that scheme, and hand the URL it ends on to AccountGoogleFinish.
+//   - Google on Android: Credential Manager's GetGoogleIdOption, with google_clients.web_client_id as
+//     the server client ID and AccountGoogleNonce() as the nonce; hand the ID token it gives to
+//     AccountGoogleSignIn.
+//
+// Each answers AccountStatus JSON like AccountSignIn; a first sign-in makes the account, and the status
+// then carries its recovery_code. AccountOAuthCancel forgets a sign-in given up on. Errors are worded for
+// the person; oauth.ErrCanceled's ("已取消登录") needs no alert.
+
+type oauthPending struct {
+	mu     sync.Mutex
+	github *oauth.Flow
+	google *oauth.Flow
+	nonce  oauth.Nonce // Android's Google sign-in
+}
+
+var errNoProvider = errors.New("账号服务没有开启这种登录方式")
+
+// AccountProvidersJSON answers how the service at serviceURL can be signed in to (account.Providers).
+func (c *Core) AccountProvidersJSON(serviceURL string) (string, error) {
+	p, err := accountsession.Providers(serviceURL)
+	if err != nil {
+		return "", err
+	}
+	return marshal(p)
+}
+
+// AccountGitHubBegin answers GitHub's page to open for a sign-in.
+func (c *Core) AccountGitHubBegin(serviceURL string) (string, error) {
+	p, err := accountsession.Providers(serviceURL)
+	if err != nil {
+		return "", err
+	}
+	if p.GitHub == nil || p.GitHub.ClientID == "" {
+		return "", errNoProvider
+	}
+	f := oauth.BeginGitHub(p.GitHub.ClientID, p.GitHub.RedirectURI)
+	c.oauth.mu.Lock()
+	c.oauth.github = f
+	c.oauth.mu.Unlock()
+	return f.URL, nil
+}
+
+// AccountGitHubFinish signs in with the anyremote://auth/github URL GitHub's page ended on.
+func (c *Core) AccountGitHubFinish(serviceURL, callbackURL string) (string, error) {
+	c.oauth.mu.Lock()
+	f := c.oauth.github
+	c.oauth.github = nil
+	c.oauth.mu.Unlock()
+	if f == nil {
+		return "", oauth.ErrMismatch
+	}
+	code, err := f.CodeFromURL(callbackURL)
+	if err != nil {
+		return "", err
+	}
+	return statusJSON(c.account().GitHubSignIn(serviceURL, code, f.Verifier))
+}
+
+// GoogleStart is AccountGoogleBegin's answer.
+type GoogleStart struct {
+	URL            string `json:"url"`
+	CallbackScheme string `json:"callback_scheme"`
+}
+
+// AccountGoogleBegin answers Google's page for an iPhone sign-in, and the scheme it answers to
+// (GoogleStart JSON).
+func (c *Core) AccountGoogleBegin(serviceURL string) (string, error) {
+	p, err := accountsession.Providers(serviceURL)
+	if err != nil {
+		return "", err
+	}
+	if !p.Google || p.GoogleClients == nil || p.GoogleClients.IOSClientID == "" {
+		return "", errNoProvider
+	}
+	redirect := oauth.GoogleIOSRedirect(p.GoogleClients.IOSClientID)
+	f := oauth.BeginGoogle(p.GoogleClients.IOSClientID, "", redirect)
+	c.oauth.mu.Lock()
+	c.oauth.google = f
+	c.oauth.mu.Unlock()
+	scheme := redirect[:len(redirect)-len(":/oauth2redirect")]
+	return marshal(GoogleStart{URL: f.URL, CallbackScheme: scheme})
+}
+
+// AccountGoogleFinish signs in with the URL Google's page ended on (AccountGoogleBegin).
+func (c *Core) AccountGoogleFinish(serviceURL, callbackURL string) (string, error) {
+	c.oauth.mu.Lock()
+	f := c.oauth.google
+	c.oauth.google = nil
+	c.oauth.mu.Unlock()
+	if f == nil {
+		return "", oauth.ErrMismatch
+	}
+	code, err := f.CodeFromURL(callbackURL)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	tok, err := f.GoogleIDToken(ctx, code)
+	if err != nil {
+		return "", err
+	}
+	return statusJSON(c.account().GoogleSignIn(serviceURL, tok, f.Nonce.Raw))
+}
+
+// AccountGoogleNonce answers the nonce to give Android's Credential Manager for a Google sign-in.
+func (c *Core) AccountGoogleNonce() string {
+	n := oauth.NewNonce()
+	c.oauth.mu.Lock()
+	c.oauth.nonce = n
+	c.oauth.mu.Unlock()
+	return n.Hashed
+}
+
+// AccountGoogleSignIn signs in with the ID token Credential Manager gave for AccountGoogleNonce.
+func (c *Core) AccountGoogleSignIn(serviceURL, idToken string) (string, error) {
+	c.oauth.mu.Lock()
+	n := c.oauth.nonce
+	c.oauth.nonce = oauth.Nonce{}
+	c.oauth.mu.Unlock()
+	if n.Raw == "" {
+		return "", oauth.ErrMismatch
+	}
+	return statusJSON(c.account().GoogleSignIn(serviceURL, idToken, n.Raw))
+}
+
+// AccountOAuthCancel forgets a GitHub or Google sign-in that was given up on.
+func (c *Core) AccountOAuthCancel() {
+	c.oauth.mu.Lock()
+	c.oauth.github, c.oauth.google, c.oauth.nonce = nil, nil, oauth.Nonce{}
+	c.oauth.mu.Unlock()
+}

@@ -34,6 +34,10 @@ func parsePairingLink(raw string) (pairingLink, bool) { return pairlink.Parse(ra
 
 // HandleOpenURL handles anyremote:// deep links, as the iPhone Camera opens them from a host's QR code.
 func (a *App) HandleOpenURL(rawURL string) {
+	if isGitHubCallback(rawURL) {
+		a.runUI(func() { a.finishGitHub(rawURL) })
+		return
+	}
 	l, ok := parsePairingLink(rawURL)
 	if !ok {
 		return
@@ -172,13 +176,13 @@ func (a *App) startQRScan() {
 			switch {
 			case err == nil:
 				if _, ok := parsePairingLink(r.Text); !ok {
-					a.pendingToast = "这不是 AnyRemote 的配对二维码"
+					a.pendingToast = tr("这不是 AnyRemote 的配对二维码")
 					return
 				}
 				a.HandleOpenURL(r.Text)
 			case errors.As(err, &ne) && ne.Code == "Cancelled":
 			case errors.As(err, &ne) && ne.Code == "Denied":
-				a.pendingToast = "相机权限已关闭，请到「设置 › AnyRemote」里打开"
+				a.pendingToast = tr("相机权限已关闭，请到「设置 › AnyRemote」里打开")
 			default:
 				a.scanSheetOpen = true // no scanner here: the system camera works too
 			}

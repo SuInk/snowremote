@@ -38,6 +38,11 @@ struct StreamView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 4)
+            if let host = model.snapshot?.host, PermissionBanner.needed(host) {
+                PermissionBanner(host: host, compact: true)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
+            }
             pane(session, isActive: !splitActive)
             if let split {
                 pane(split, isActive: splitActive)

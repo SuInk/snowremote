@@ -24,6 +24,8 @@ func main() {
 		autoWin     = flag.Uint("auto-window", 0, "Optional window ID to auto-open on connect after permission restart")
 	)
 	flag.Parse()
+	uiapp.UseAppLanguage()
+	uiapp.UseUpdater()
 
 	state, err := uiapp.New(uiapp.Options{
 		AutoStartLocalHost: !*noLocalHost,
@@ -50,14 +52,18 @@ func main() {
 		state.InstallAppMenuBar()
 		// A desktop window with a sidebar; narrowed below 720 points it turns into the phone layout.
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:           "AnyRemote",
-			Width:           1120,
-			Height:          760,
-			MinWidth:        360,
-			MinHeight:       360,
-			TitleBarStyle:   mygo.TitleBarHiddenInset,
-			TitleBarHeight:  uiapp.TitleBarHeight,
-			BackgroundColor: "light-dark(#f2f2f7, #121214)",
+			Title:          "AnyRemote",
+			Width:          1120,
+			Height:         760,
+			MinWidth:       360,
+			MinHeight:      360,
+			TitleBarStyle:  mygo.TitleBarHidden,
+			TitleBarHeight: uiapp.TitleBarHeight,
+			// Inset from the corner, within the sidebar, as macOS 26's apps with a sidebar place them.
+			TrafficLightPosition: &mygo.Point{X: 20, Y: 20},
+			// The sidebar shows the desktop through the system's frosted material.
+			Vibrancy:        mygo.VibrancySidebar,
+			BackgroundColor: "light-dark(#ffffff, #141416)",
 			Content:         ui.View(state.View),
 		})
 		state.AttachWindow(win)

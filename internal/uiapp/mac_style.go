@@ -1,6 +1,8 @@
 package uiapp
 
 import (
+	"time"
+
 	"github.com/egoist/mygo/ui"
 )
 
@@ -21,27 +23,42 @@ func macAccent(t *ui.Theme) ui.Color {
 // macButton is a macOS push button: the default (primary) one is blue, the others are a light bezel.
 func macButton(c *ui.Context, label string, primary bool) ui.Element {
 	t := c.Theme()
-	b := ui.ButtonBase(c).Height(24).Padding(0, 12).Radius(6).Center().Shrink(0).Label(label)
+	// A soft capsule, as in Apple's newer apps: a fill that deepens under the pointer and gives a
+	// little as it is pressed, rather than a bordered white box.
+	b := ui.ButtonBase(c).Height(28).Padding(0, 14).Radius(999).Center().Shrink(0).Label(label).FocusRing(false)
+	// Neutral, like the rest of the window: the default button is solid ink (white on dark, black on
+	// light), the others an outline that fills in under the pointer. No saturated color to clash.
 	fg := t.Text
+	var bg ui.Color
+	weight := 400
 	if primary {
-		fg = ui.RGB(255, 255, 255)
-		bg := macAccent(t)
-		if b.Pressed() {
-			bg = bg.Mix(ui.RGB(0, 0, 0), 0.12)
-		}
-		b.Background(bg).Shadow(0, 0.5, 1, 0, ui.RGBA(0, 0, 0, 0.18))
-	} else {
-		bg := ui.RGB(255, 255, 255)
+		weight = 500
 		if t.Dark {
-			bg = ui.RGBA(255, 255, 255, 0.14)
+			bg, fg = ui.RGB(242, 242, 244), ui.RGB(29, 29, 31)
+			if b.Hovered() {
+				bg = ui.RGB(255, 255, 255)
+			}
+		} else {
+			bg, fg = ui.RGB(29, 29, 31), ui.RGB(255, 255, 255)
+			if b.Hovered() {
+				bg = ui.RGB(58, 58, 62)
+			}
 		}
-		if b.Pressed() {
-			bg = t.SurfacePressed
+	} else {
+		bg = t.Text.Alpha(0)
+		if b.Hovered() {
+			bg = t.Text.Alpha(0.07)
 		}
-		b.Background(bg).Border(0.5, macHairline(t)).Shadow(0, 0.5, 1, 0, ui.RGBA(0, 0, 0, 0.10))
+		b.Border(0.5, t.Text.Alpha(0.18))
 	}
+	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
+	pose := ui.Pose{}
+	if b.Pressed() {
+		pose.Scale = 0.96
+	}
+	b.AnimatePose(pose, ui.Snappy)
 	b.Children(func() {
-		ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(fg).SingleLine()
+		ui.Text(c, label).FontSize(13).FontWeight(weight).TextColor(fg).SingleLine()
 	})
 	return b
 }

@@ -47,7 +47,7 @@ func screenRecordingTitle() string {
 			return t
 		}
 	}
-	return "屏幕录制"
+	return tr("屏幕录制")
 }
 
 func accessibilityTitle() string {
@@ -56,7 +56,7 @@ func accessibilityTitle() string {
 			return t
 		}
 	}
-	return "辅助功能控制"
+	return tr("辅助功能控制")
 }
 
 // triggerPermissionGuide launches the native macOS request/System Settings guide + floating drag card.

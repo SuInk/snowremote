@@ -146,19 +146,19 @@ func (a *App) renderUUSection(c *ui.Context) {
 	t := c.Theme()
 	s := a.uu.status
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		sectionHeader(c, "UU 远程", "")
-		ui.Column(c).FillWidth().Padding(16).Gap(12).Radius(22).Background(t.Surface).Children(func() {
+		sectionHeader(c, tr("UU 远程"), "")
+		card(c, func() {
 			if s.SignedIn {
 				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 					sf(c, "person.crop.circle", svgUser, 26).Color(t.Text)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 						ui.Text(c, s.Nickname).FontSize(16).Bold().SingleLine()
-						ui.Text(c, "网易 UU 远程账号").FontSize(12.5).TextColor(t.TextMuted).SingleLine()
+						ui.Text(c, tr("网易 UU 远程账号")).FontSize(12.5).TextColor(t.TextMuted).SingleLine()
 					})
-					if pillButton(c.Key("uu-refresh"), "重新查找", false, 32).Clicked() {
+					if pillButton(c.Key("uu-refresh"), tr("重新查找"), false, 32).Clicked() {
 						uuRefresh()
 					}
-					if pillButton(c.Key("uu-out"), "退出", false, 32).Clicked() {
+					if pillButton(c.Key("uu-out"), tr("退出"), false, 32).Clicked() {
 						uuLogout()
 					}
 				})
@@ -167,40 +167,59 @@ func (a *App) renderUUSection(c *ui.Context) {
 				}
 				return
 			}
-			ui.Text(c, "登录 UU 远程").FontSize(17).Bold()
+			if macStyle && !a.uu.qrMode {
+				a.renderMacUUSignIn(c)
+				return
+			}
+			ui.Text(c, tr("登录 UU 远程")).FontSize(macOr(13, 17)).Bold()
 			if a.uu.qrMode {
 				ui.Box(c).Size(200, 200).Padding(12).Radius(16).Background(ui.RGB(255, 255, 255)).AlignSelf(ui.Center).Center().Children(func() {
 					if bmp := a.uuQRBitmap(); bmp != nil {
-						ui.Image(c, bmp).Fit(ui.Contain).Fill().Label("UU 远程登录二维码")
+						ui.Image(c, bmp).Fit(ui.Contain).Fill().Label(tr("UU 远程登录二维码"))
 					} else {
-						ui.Text(c, "正在生成二维码…").FontSize(12.5).TextColor(ui.RGB(90, 90, 98))
+						ui.Text(c, tr("正在生成二维码…")).FontSize(12.5).TextColor(ui.RGB(90, 90, 98))
 					}
 				})
 				hint := s.QRHint
 				if hint == "" {
-					hint = "用已登录 UU 远程的手机，在 UU 远程 App 里扫码确认"
+					hint = tr("用已登录 UU 远程的手机，在 UU 远程 App 里扫码确认")
 				}
 				ui.Text(c, hint).FontSize(13).TextColor(t.TextMuted).AlignSelf(ui.Center)
-				if pillButton(c.Key("uu-qr-again"), "刷新二维码", false, 36).FillWidth().Clicked() {
+				if macStyle {
+					ui.Row(c).AlignSelf(ui.Center).Gap(6).Children(func() {
+						if macLink(c, "uu-qr-again", tr("刷新二维码")) {
+							uuStartQR()
+						}
+						ui.Text(c, "·").FontSize(12.5).TextColor(t.TextMuted)
+						if macLink(c, "uu-mode", tr("改用短信验证码")) {
+							a.uu.qrMode = false
+						}
+					})
+					if s.Error != "" {
+						ui.Text(c, s.Error).FontSize(12.5).TextColor(t.Danger)
+					}
+					return
+				}
+				if pillButton(c.Key("uu-qr-again"), tr("刷新二维码"), false, 36).FillWidth().Clicked() {
 					uuStartQR()
 				}
 			} else {
-				ui.Text(c, "手机号（+86）").FontSize(13).TextColor(t.TextMuted)
-				ui.TextInput(c.Key("uu-mobile"), &a.uu.mobile).Keyboard(ui.KeyboardNumber).
-					Height(46).Radius(14).Background(t.Background).Placeholder("UU 远程账号绑定的手机号").Label("手机号")
-				label := "发送验证码"
+				ui.Text(c, tr("手机号（+86）")).FontSize(13).TextColor(t.TextMuted)
+				styledField(c, ui.TextInput(c.Key("uu-mobile"), &a.uu.mobile).Keyboard(ui.KeyboardNumber).
+					Placeholder(tr("UU 远程账号绑定的手机号")).Label(tr("手机号")))
+				label := tr("发送验证码")
 				if s.CodeSent {
-					label = "重新发送"
+					label = tr("重新发送")
 				}
 				if pillButton(c.Key("uu-send"), label, false, 36).FillWidth().Clicked() && !s.Busy {
 					uuSendCode(a.uu.mobile)
 				}
-				ui.Text(c, "验证码").FontSize(13).TextColor(t.TextMuted)
-				in := ui.TextInput(c.Key("uu-code"), &a.uu.code).Keyboard(ui.KeyboardNumber).ReturnKey(ui.ReturnDone).
-					Height(46).Radius(14).Background(t.Background).Placeholder("短信里的验证码").Label("验证码")
-				submit := "登录"
+				ui.Text(c, tr("验证码")).FontSize(13).TextColor(t.TextMuted)
+				in := styledField(c, ui.TextInput(c.Key("uu-code"), &a.uu.code).Keyboard(ui.KeyboardNumber).ReturnKey(ui.ReturnDone).
+					Placeholder(tr("短信里的验证码")).Label(tr("验证码")))
+				submit := tr("登录")
 				if s.Busy {
-					submit = "请稍候…"
+					submit = tr("请稍候…")
 				}
 				if (pillButton(c.Key("uu-login"), submit, true, 48).FillWidth().Clicked() || in.Submitted()) && !s.Busy {
 					uuLoginSMS(a.uu.mobile, a.uu.code)
@@ -209,9 +228,9 @@ func (a *App) renderUUSection(c *ui.Context) {
 			if s.Error != "" {
 				ui.Text(c, s.Error).FontSize(12.5).Bold().TextColor(t.Danger)
 			}
-			switchLabel := "改用扫码登录"
+			switchLabel := tr("改用扫码登录")
 			if a.uu.qrMode {
-				switchLabel = "改用短信验证码"
+				switchLabel = tr("改用短信验证码")
 			}
 			if pillButton(c.Key("uu-mode"), switchLabel, false, 36).FillWidth().Clicked() {
 				a.uu.qrMode = !a.uu.qrMode
@@ -224,7 +243,7 @@ func (a *App) renderUUSection(c *ui.Context) {
 			groupedCard(c, func() {
 				if len(s.Devices) == 0 {
 					ui.Row(c).FillWidth().Padding(18, 16).Children(func() {
-						ui.Text(c, "这个 UU 账号下还没有电脑").FontSize(13).TextColor(t.TextMuted)
+						ui.Text(c, tr("这个 UU 账号下还没有电脑")).FontSize(13).TextColor(t.TextMuted)
 					})
 					return
 				}
@@ -234,13 +253,13 @@ func (a *App) renderUUSection(c *ui.Context) {
 					}
 					sub := d.Platform
 					if d.Online {
-						sub += " · 在线"
+						sub += tr(" · 在线")
 					} else {
-						sub += " · 离线"
+						sub += tr(" · 离线")
 					}
 					for _, h := range s.Hosts {
 						if h.DeviceID == d.ID {
-							sub += " · 装了 AnyRemote"
+							sub += tr(" · 装了 AnyRemote")
 						}
 					}
 					opacity := float32(1)
@@ -253,7 +272,57 @@ func (a *App) renderUUSection(c *ui.Context) {
 				}
 			})
 		}
-		ui.Text(c, "装了 AnyRemote 和网易 UU 远程的电脑，登录同一个 UU 账号后，不在同一网络时也能经 UU 远程的线路连上。AnyRemote 的连接是端到端加密的，UU 只转发读不懂的数据。").
+		ui.Text(c, tr("装了 AnyRemote 和网易 UU 远程的电脑，登录同一个 UU 账号后，不在同一网络时也能经 UU 远程的线路连上。AnyRemote 的连接是端到端加密的，UU 只转发读不懂的数据。")).
 			FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).Padding(0, 4)
+	})
+}
+
+// renderMacUUSignIn is the SMS sign-in as two settings rows: label, field, and the action beside it.
+func (a *App) renderMacUUSignIn(c *ui.Context) {
+	t := c.Theme()
+	s := a.uu.status
+	row := func(label string, field func() ui.Element, button func()) (submitted bool) {
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, label).FontSize(13).Width(52)
+			ui.Box(c).Grow(1).MinWidth(0).Children(func() { submitted = field().Submitted() })
+			button()
+		})
+		return submitted
+	}
+	row(tr("手机号"), func() ui.Element {
+		return macField(c, ui.TextInput(c.Key("uu-mobile"), &a.uu.mobile).Keyboard(ui.KeyboardNumber).
+			Placeholder(tr("+86 手机号")).Label(tr("手机号"))).Height(28).FillWidth()
+	}, func() {
+		label := tr("发送验证码")
+		if s.CodeSent {
+			label = tr("重新发送")
+		}
+		if macButton(c.Key("uu-send"), label, false).Width(104).Clicked() && !s.Busy {
+			uuSendCode(a.uu.mobile)
+		}
+	})
+	done := row(tr("验证码"), func() ui.Element {
+		return macField(c, ui.TextInput(c.Key("uu-code"), &a.uu.code).Keyboard(ui.KeyboardNumber).ReturnKey(ui.ReturnDone).
+			Placeholder(tr("短信里的验证码")).Label(tr("验证码"))).Height(28).FillWidth()
+	}, func() {
+		submit := tr("登录")
+		if s.Busy {
+			submit = tr("请稍候…")
+		}
+		if macButton(c.Key("uu-login"), submit, true).Width(104).Clicked() && !s.Busy {
+			uuLoginSMS(a.uu.mobile, a.uu.code)
+		}
+	})
+	if done && !s.Busy {
+		uuLoginSMS(a.uu.mobile, a.uu.code)
+	}
+	if s.Error != "" {
+		ui.Text(c, s.Error).FontSize(12.5).TextColor(t.Danger)
+	}
+	ui.Row(c).Children(func() {
+		if macLink(c, "uu-mode", tr("改用扫码登录")) {
+			a.uu.qrMode = true
+			uuStartQR()
+		}
 	})
 }

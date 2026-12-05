@@ -8,11 +8,20 @@
   "main": "./cmd/anyremote",
   "icon": "resources/icon.png",
   "out": "dist",
-  "urlSchemes": ["anyremote"],
+  "urlSchemes": [
+    "anyremote"
+  ],
+  "updates": {
+    "publicKey": "RFghrtI+NVRNrOXbcRCOow8mzWS4jFroeu74wdBCjbc=",
+    "github": "SuInk/anyremote-releases"
+  },
   "ios": {
     "minimumSystemVersion": "17.0",
     "distribution": "development",
-    "orientations": ["portrait", "landscape"],
+    "orientations": [
+      "portrait",
+      "landscape"
+    ],
     "launchScreen": {
       "background": "#121214"
     },

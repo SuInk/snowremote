@@ -32,7 +32,7 @@ struct MeView: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(model.signedIn ? model.accountUser : "登录账号")
                                     .font(.title3.weight(.semibold))
-                                Text(model.signedIn ? (URL(string: model.accountGateway)?.host() ?? model.accountGateway) : "同一账号的电脑不用配对码，异地也能连")
+                                Text(!model.signedIn ? "同一账号的电脑和手机互连不用配对码" : model.accountPending ? "等另一台设备批准这台手机" : "AnyRemote 账号")
                                     .font(.subheadline)
                                     .foregroundStyle(Color.secondary)
                                     .lineLimit(2)
@@ -143,10 +143,12 @@ struct AccountView: View {
 
     var body: some View {
         Group {
-            if model.signedIn {
-                SignedInView()
-            } else {
+            if !model.signedIn {
                 SignInForm()
+            } else if model.accountPending {
+                PendingApprovalView()
+            } else {
+                SignedInView()
             }
         }
         .navigationTitle("账号")
@@ -154,88 +156,249 @@ struct AccountView: View {
     }
 }
 
+/// Signed in, waiting for a device already on the account to let this phone in.
+private struct PendingApprovalView: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var recoverySheet = false
+
+    var body: some View {
+        Form {
+            Section {
+                VStack(spacing: 12) {
+                    Text("等另一台设备批准")
+                        .font(.headline)
+                    Text("已登录 \(model.accountUser)。在账号下的任意一台电脑或手机上批准这台手机，并核对两边显示的数字一致。")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Text(model.account?.approvalCode.isEmpty == false ? model.account!.approvalCode : "··")
+                        .font(.system(size: 52, weight: .bold, design: .monospaced))
+                        .tracking(8)
+                        .padding(.vertical, 4)
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("等待中…").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+            }
+            Section {
+                Button("手边没有别的设备？用恢复码加入") { recoverySheet = true }
+            } footer: {
+                if let err = model.accountError { Text(err).foregroundStyle(.red) }
+            }
+            Section {
+                Button("退出登录", role: .destructive) { Task { await model.signOut() } }
+            }
+        }
+        .sheet(isPresented: $recoverySheet) { RecoveryJoinSheet() }
+    }
+}
+
+private struct RecoveryJoinSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var code = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("恢复码", text: $code)
+                        .font(.system(.body, design: .monospaced))
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                } footer: {
+                    if let err = model.accountError {
+                        Text(err).foregroundStyle(.red)
+                    } else {
+                        Text("恢复码是注册时给你的那串字符。用它可以不经别的设备批准，直接让这台手机加入。")
+                    }
+                }
+            }
+            .navigationTitle("用恢复码加入")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { model.accountError = nil; dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    if model.accountBusy {
+                        ProgressView()
+                    } else {
+                        Button("加入") { Task { if await model.joinWithRecoveryCode(code) { dismiss() } } }
+                            .disabled(code.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+}
+
 private struct SignedInView: View {
     @EnvironmentObject private var model: AppModel
     @State private var confirmSignOut = false
+    @State private var removing: AccountDevice?
+    @State private var changePassword = false
 
     var body: some View {
         Form {
             Section {
                 LabeledContent("用户名", value: model.accountUser)
-                LabeledContent("网关", value: URL(string: model.accountGateway)?.host() ?? model.accountGateway)
             } footer: {
-                Text("登录同一账号的电脑，这台手机直接就能连，不用配对码；不在同一网络时自动经网关连接。")
+                Text("同一账号下的电脑和手机互相认识，连接时不用配对码。")
+            }
+
+            if !model.approvals.isEmpty {
+                Section("请求加入") {
+                    ForEach(model.approvals) { a in
+                        ApprovalRow(approval: a)
+                    }
+                }
             }
 
             Section {
                 if let devices = model.account?.devices {
-                    ForEach(devices) { d in
+                    ForEach(devices.sorted { ($0.isSelf ? 0 : 1, $0.deviceName) < ($1.isSelf ? 0 : 1, $1.deviceName) }) { d in
                         HStack(spacing: 12) {
-                            Image(systemName: d.isPhone ? "iphone" : "laptopcomputer")
-                                .foregroundStyle(d.online || d.isSelf ? Color.accentColor : Color.secondary)
+                            Image(systemName: d.symbol)
+                                .foregroundStyle(d.isSelf ? Color.accentColor : Color.secondary)
                                 .frame(width: 28)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(d.deviceName.isEmpty ? "设备" : d.deviceName)
-                                Text(d.isSelf ? "本机" : (d.online ? "在线" : "离线"))
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
+                            Text(d.deviceName.isEmpty ? "设备" : d.deviceName)
+                            Spacer()
+                            if d.isSelf {
+                                Text("本机").font(.subheadline).foregroundStyle(.secondary)
                             }
                         }
                         .swipeActions {
                             if !d.isSelf {
-                                Button("移除", role: .destructive) { model.removeFromAccount(d) }
+                                Button("移除", role: .destructive) { removing = d }
                             }
                         }
                     }
-                } else if model.accountLoading {
+                } else {
                     ProgressView()
                 }
             } header: {
-                Text("设备")
+                Text("账号下的设备")
             } footer: {
-                if let err = model.accountError { Text(err).foregroundStyle(.red) }
+                if let err = model.accountError {
+                    Text(err).foregroundStyle(.red)
+                } else {
+                    Text("左滑可以移除一台设备。移除后它会被退出登录，之后连接要重新输配对码。")
+                }
+            }
+
+            Section {
+                Button("生成新的恢复码") { Task { await model.newRecoveryCode() } }
+                Button("修改密码") { changePassword = true }
+            } footer: {
+                Text("所有设备都丢了、或者忘了密码时，只能靠恢复码找回账号。生成新的后，旧的就不能用了。")
             }
 
             Section {
                 Button("退出登录", role: .destructive) { confirmSignOut = true }
             }
         }
-        .refreshable { model.refreshAccount() }
-        .onAppear { model.refreshAccount() }
-        .confirmationDialog("退出登录后，同一账号的电脑需要重新用配对码连接。", isPresented: $confirmSignOut, titleVisibility: .visible) {
-            Button("退出登录", role: .destructive) { model.signOut() }
+        .refreshable { await model.refreshAccount(showError: true) }
+        .task { await model.refreshAccount(showError: true) }
+        .confirmationDialog("退出后，这台手机会离开账号，连电脑时又要输配对码。", isPresented: $confirmSignOut, titleVisibility: .visible) {
+            Button("退出登录", role: .destructive) { Task { await model.signOut() } }
+        }
+        .confirmationDialog("移除「\(removing?.deviceName ?? "")」？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
+            Button("移除", role: .destructive) {
+                if let d = removing { Task { await model.removeFromAccount(d) } }
+            }
+        } message: {
+            Text("它会被退出登录，之后连接要重新输配对码。")
+        }
+        .sheet(isPresented: $changePassword) { ChangePasswordSheet() }
+    }
+}
+
+/// A device asking to join, with the digits both screens show.
+private struct ApprovalRow: View {
+    @EnvironmentObject private var model: AppModel
+    let approval: PendingApproval
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(approval.deviceName.isEmpty ? "新设备" : approval.deviceName)
+                Text("核对那台设备上的数字").font(.footnote).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(approval.code)
+                .font(.system(.title2, design: .monospaced).weight(.bold))
+        }
+        .swipeActions(edge: .trailing) {
+            Button("拒绝", role: .destructive) { Task { await model.deny(approval) } }
+            Button("批准") { Task { await model.approve(approval) } }.tint(.green)
         }
     }
 }
 
-private struct SignInForm: View {
+private struct ChangePasswordSheet: View {
     @EnvironmentObject private var model: AppModel
-    @State private var gateway = ""
+    @Environment(\.dismiss) private var dismiss
+    @State private var old = ""
+    @State private var new = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    SecureField("现在的密码", text: $old).textContentType(.password)
+                    SecureField("新密码（至少 8 位）", text: $new).textContentType(.newPassword)
+                } footer: {
+                    if let err = model.accountError { Text(err).foregroundStyle(.red) }
+                }
+            }
+            .navigationTitle("修改密码")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { model.accountError = nil; dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    if model.accountBusy {
+                        ProgressView()
+                    } else {
+                        Button("修改") { Task { if await model.changePassword(old: old, new: new) { dismiss() } } }
+                            .disabled(old.isEmpty || new.count < 8)
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+}
+
+private struct SignInForm: View {
+    enum Mode: Hashable { case signIn, register, reset }
+    @EnvironmentObject private var model: AppModel
+    @State private var mode = Mode.signIn
     @State private var username = ""
     @State private var password = ""
-    @State private var signUp = false
-    @State private var busy = false
-    @State private var error: String?
+    @State private var password2 = ""
+    @State private var recovery = ""
+    @State private var note: String?
+
+    private var ready: Bool {
+        !username.trimmingCharacters(in: .whitespaces).isEmpty && password.count >= 8 &&
+            (mode == .signIn || password == password2) && (mode != .reset || !recovery.isEmpty)
+    }
 
     var body: some View {
         Form {
-            Section {
-                Picker("", selection: $signUp) {
-                    Text("登录").tag(false)
-                    Text("注册").tag(true)
+            if mode != .reset {
+                Section {
+                    Picker("", selection: $mode) {
+                        Text("登录").tag(Mode.signIn)
+                        Text("注册").tag(Mode.register)
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
                 }
-                .pickerStyle(.segmented)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
-            }
-
-            Section {
-                TextField("wss://relay.example.dev", text: $gateway)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-            } header: {
-                Text("网关地址")
             }
 
             Section {
@@ -243,15 +406,33 @@ private struct SignInForm: View {
                     .textContentType(.username)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                SecureField(signUp ? "密码（至少 8 位）" : "密码", text: $password)
-                    .textContentType(signUp ? .newPassword : .password)
+                if mode == .reset {
+                    TextField("恢复码", text: $recovery)
+                        .font(.system(.body, design: .monospaced))
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                }
+                SecureField(mode == .signIn ? "密码" : mode == .reset ? "新密码（至少 8 位）" : "密码（至少 8 位）", text: $password)
+                    .textContentType(mode == .signIn ? .password : .newPassword)
+                if mode != .signIn {
+                    SecureField("再输一次", text: $password2)
+                        .textContentType(.newPassword)
+                }
+            } header: {
+                if mode == .reset { Text("用恢复码重设密码") }
             } footer: {
-                if let error {
-                    Text(error).foregroundStyle(.red)
-                } else if let err = model.accountError {
+                if let err = model.accountError {
                     Text(err).foregroundStyle(.red)
+                } else if mode != .signIn, !password2.isEmpty, password != password2 {
+                    Text("两次输入的密码不一样").foregroundStyle(.red)
+                } else if let note {
+                    Text(note).foregroundStyle(.green)
                 } else {
-                    Text("同一账号的电脑和手机互相信任，连接时不用配对码。")
+                    switch mode {
+                    case .signIn: Text("同一账号下的电脑和手机互相认识，连接时不用配对码。")
+                    case .register: Text("注册后会给你一个恢复码，请抄下来：忘了密码或设备都丢了时靠它找回。")
+                    case .reset: Text("恢复码是注册时给你的那串字符。")
+                    }
                 }
             }
 
@@ -260,30 +441,159 @@ private struct SignInForm: View {
                     submit()
                 } label: {
                     Group {
-                        if busy { ProgressView().tint(.white) } else { Text(signUp ? "注册并登录" : "登录").font(.headline) }
+                        if model.accountBusy && model.oauthBusy == nil {
+                            ProgressView().tint(.white)
+                        } else {
+                            Text(mode == .signIn ? "登录" : mode == .register ? "注册并登录" : "重设密码").font(.headline)
+                        }
                     }
                     .frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .glassProminentButtonStyle()
                 .buttonBorderShape(.capsule)
-                .disabled(busy || gateway.isEmpty || username.isEmpty || password.isEmpty)
+                .disabled(model.accountBusy || model.oauthBusy != nil || !ready)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
             }
+
+            if mode != .reset, model.accountProviders.github || model.accountProviders.google {
+                Section {
+                    HStack(spacing: 10) {
+                        VStack { Divider() }
+                        Text("或").font(.footnote).foregroundStyle(.secondary)
+                        VStack { Divider() }
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+                    if model.accountProviders.github {
+                        oauthButton(.github, title: "使用 GitHub 登录")
+                    }
+                    if model.accountProviders.google {
+                        oauthButton(.google, title: "使用 Google 登录")
+                    }
+                }
+                .listSectionSpacing(.compact)
+            }
+
+            Section {
+                Button(mode == .reset ? "返回登录" : "忘记密码？") {
+                    mode = mode == .reset ? .signIn : .reset
+                    model.accountError = nil
+                    note = nil
+                }
+                .font(.footnote)
+                .frame(maxWidth: .infinity)
+                .listRowBackground(Color.clear)
+            }
         }
-        .onAppear {
-            if gateway.isEmpty { gateway = model.accountGateway }
-            if username.isEmpty { username = model.accountUser }
+        .onChange(of: mode) { _, _ in model.accountError = nil }
+        .onAppear { if username.isEmpty { username = model.accountUser } }
+        .task { await model.fetchAccountProviders() }
+    }
+
+    private func oauthButton(_ provider: OAuthProvider, title: String) -> some View {
+        Button {
+            note = nil
+            Task { await model.signIn(with: provider) }
+        } label: {
+            Group {
+                if model.oauthBusy == provider {
+                    ProgressView()
+                } else {
+                    Text(title).font(.headline)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 36)
         }
+        .glassButtonStyle()
+        .buttonBorderShape(.capsule)
+        .disabled(model.accountBusy || model.oauthBusy != nil)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
     }
 
     private func submit() {
-        busy = true
-        error = nil
+        note = nil
         Task {
-            error = await model.signIn(gateway: gateway, username: username, password: password, signUp: signUp)
-            busy = false
-            if error == nil { password = "" }
+            switch mode {
+            case .reset:
+                if await model.resetPassword(username: username, recoveryCode: recovery, new: password) {
+                    mode = .signIn
+                    password = ""
+                    password2 = ""
+                    note = "密码已重设，用新密码登录"
+                }
+            case .signIn, .register:
+                if await model.signIn(username: username, password: password, register: mode == .register) {
+                    password = ""
+                    password2 = ""
+                }
+            }
+        }
+    }
+}
+
+/// Shown once after making an account or a new code: the only way back in if every device is lost.
+struct RecoveryCodeSheet: View {
+    @EnvironmentObject private var model: AppModel
+    let code: String
+    @State private var copied = false
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "key.horizontal.fill")
+                .font(.system(size: 36))
+                .foregroundStyle(Color.accentColor)
+            Text("抄下你的恢复码").font(.title2.weight(.semibold))
+            Text("所有设备都丢了、或者忘了密码时，只能靠它找回账号。它只显示这一次。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Text(code)
+                .font(.system(.title3, design: .monospaced).weight(.semibold))
+                .textSelection(.enabled)
+                .padding()
+                .frame(maxWidth: .infinity)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+            Button(copied ? "已复制" : "复制") {
+                UIPasteboard.general.string = code
+                copied = true
+            }
+            Button {
+                model.recoveryToShow = nil
+            } label: {
+                Text("我已抄好").font(.headline).frame(maxWidth: .infinity, minHeight: 36)
+            }
+            .glassProminentButtonStyle()
+            .buttonBorderShape(.capsule)
+        }
+        .padding(24)
+        .interactiveDismissDisabled()
+        .presentationDetents([.medium])
+    }
+}
+
+/// Another device asks to join the account; asked over whatever is on screen.
+struct ApprovalAlert: ViewModifier {
+    @EnvironmentObject private var model: AppModel
+    @State private var dismissed: Set<String> = []
+
+    private var current: PendingApproval? { model.approvals.first { !dismissed.contains($0.id) } }
+
+    func body(content: Content) -> some View {
+        content.alert(
+            "「\(current?.deviceName.isEmpty == false ? current!.deviceName : "新设备")」想加入你的账号",
+            isPresented: Binding(get: { current != nil && model.recoveryToShow == nil }, set: { if !$0, let c = current { dismissed.insert(c.id) } })
+        ) {
+            if let a = current {
+                Button("批准") { Task { await model.approve(a) } }
+                Button("拒绝", role: .destructive) { Task { await model.deny(a) } }
+                Button("稍后", role: .cancel) { dismissed.insert(a.id) }
+            }
+        } message: {
+            Text("先确认那台设备上显示的也是 \(current?.code ?? "")。批准后，它连你账号下的电脑不用配对码。")
         }
     }
 }

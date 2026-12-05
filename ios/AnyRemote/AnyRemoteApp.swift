@@ -59,6 +59,7 @@ struct RootView: View {
                 .tag(AppModel.Tab.terminals)
             MeView()
                 .tabItem { Label("设置", systemImage: "gearshape") }
+                .badge(model.approvals.count)
                 .tag(AppModel.Tab.me)
         }
         // The computers: a panel over whichever tab, from the capsule atop 窗口 and 终端.
@@ -90,7 +91,16 @@ struct RootView: View {
         }
         .animation(.spring(response: 0.35), value: model.upload)
         .modelPrompts(when: !model.showComputers)
+        .sheet(item: Binding(get: { model.recoveryToShow.map { RecoveryCode(code: $0) } }, set: { if $0 == nil { model.recoveryToShow = nil } })) { r in
+            RecoveryCodeSheet(code: r.code)
+        }
+        .modifier(ApprovalAlert())
     }
+}
+
+private struct RecoveryCode: Identifiable {
+    let code: String
+    var id: String { code }
 }
 
 extension View {
