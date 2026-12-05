@@ -229,12 +229,14 @@ private struct SignInForm: View {
             }
 
             Section {
-                TextField("wss://relay.example.dev", text: $gateway)
+                TextField("relay.example.dev", text: $gateway)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             } header: {
                 Text("网关地址")
+            } footer: {
+                Text("填域名就行，端口和协议会自动找。")
             }
 
             Section {

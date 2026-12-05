@@ -736,7 +736,7 @@ final class AppModel: ObservableObject {
         }.value
         switch result {
         case .success(let r):
-            accountGateway = gw
+            accountGateway = r.gateway ?? gw
             accountUser = r.username
             accountToken = r.token
             Keychain.set("accountToken", r.token)

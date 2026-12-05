@@ -71,13 +71,11 @@ func (a *App) submitAccount(register bool) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		var (
-			resp relay.SignInResponse
-			err  error
-		)
-		if register {
+		var resp relay.SignInResponse
+		gw, err := relay.ResolveGateway(ctx, gw) // a bare host becomes the gateway's full address
+		if err == nil && register {
 			resp, err = relay.SignUp(ctx, gw, user, pass, proof)
-		} else {
+		} else if err == nil {
 			resp, err = relay.SignIn(ctx, gw, user, pass, proof)
 		}
 		a.runUI(func() {
@@ -381,11 +379,11 @@ func (a *App) renderAccountForm(c *ui.Context) {
 	}
 	ui.Column(c).FillWidth().Padding(16).Gap(12).Radius(22).Background(t.Surface).Children(func() {
 		ui.Text(c, title).FontSize(17).Bold()
-		ui.Text(c, "网关地址").FontSize(13).TextColor(t.TextMuted)
+		ui.Text(c, "网关地址（填域名就行，端口和协议会自动找）").FontSize(13).TextColor(t.TextMuted)
 		ui.TextInput(c.Key("acct-gw"), &a.acctGatewayDraft).
 			Keyboard(ui.KeyboardURL).Autocorrect(false).Capitalize(ui.CapitalizeNone).ReturnKey(ui.ReturnNext).
 			Font("monospace").Height(46).Radius(14).Background(t.Background).
-			Placeholder("wss://relay.example.dev").Label("网关地址")
+			Placeholder("relay.example.dev").Label("网关地址")
 		ui.Text(c, "用户名").FontSize(13).TextColor(t.TextMuted)
 		ui.TextInput(c.Key("acct-user"), &a.acctUserDraft).
 			Autocorrect(false).Capitalize(ui.CapitalizeNone).ReturnKey(ui.ReturnNext).

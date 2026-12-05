@@ -268,6 +268,13 @@ type ICEServer struct {
 	Credential string   `json:"credential,omitempty"`
 }
 
+// DefaultSTUN lists the public STUN servers both ends try after their gateway's own, so WebRTC can
+// find each side's public address and connect directly. Several, because none is reachable
+// everywhere: Google's is often blocked in mainland China, where Xiaomi's answers quickly.
+func DefaultSTUN() []string {
+	return []string{"stun:stun.miwifi.com:3478", "stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"}
+}
+
 // SafeICEServers keeps what a client may take from the computer it connects to: stun:, turn: and
 // turns: URLs only (no other schemes), a few servers with a few URLs each, nothing oversized.
 // A computer is trusted with the session, but its list still shouldn't make the phone send

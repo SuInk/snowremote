@@ -973,18 +973,37 @@ func (a *App) renderHostGatewaySection(c *ui.Context) {
 			ui.TextInput(c.Key("host-relay-in"), &a.settings.RelayURL).
 				Keyboard(ui.KeyboardURL).Autocorrect(false).Capitalize(ui.CapitalizeNone).
 				Font("monospace").Height(40).Radius(10).Background(t.Background).
-				Placeholder("wss://relay.example.dev").Label("网关地址")
+				Placeholder("relay.example.dev（端口和协议会自动找）").Label("网关地址")
 			ui.TextInput(c.Key("host-relay-tok"), &a.settings.RelayToken).Password().
 				Autocorrect(false).Capitalize(ui.CapitalizeNone).
 				Height(40).Radius(10).Background(t.Background).
 				Placeholder("令牌（可选，有令牌就不用等批准）").Label("网关令牌")
 			if pillButton(c.Key("host-relay-apply"), "保存", true, 36).AlignSelf(ui.End).Clicked() {
 				a.gatewayEditing = false
-				if strings.TrimSpace(a.settings.RelayURL) != "" {
+				typed := strings.TrimSpace(a.settings.RelayURL)
+				if typed != "" {
 					a.settings.HostRelayOff = false
 				}
 				a.applyHostRelay()
 				c.Toast("已保存网关设置")
+				if typed != "" {
+					// A bare host is resolved to the gateway's full address in the background; what was
+					// typed stays in use if nothing answers, so the error shows where it always did.
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+						defer cancel()
+						gw, err := relay.ResolveGateway(ctx, typed)
+						if err != nil || gw == typed {
+							return
+						}
+						a.runUI(func() {
+							if strings.TrimSpace(a.settings.RelayURL) == typed {
+								a.settings.RelayURL = gw
+								a.applyHostRelay()
+							}
+						})
+					}()
+				}
 			}
 		})
 	})

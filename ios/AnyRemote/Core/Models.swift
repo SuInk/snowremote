@@ -347,6 +347,7 @@ struct AccountInfo: Codable, Equatable {
 struct SignInResponse: Codable {
     var token: String
     var username: String
+    var gateway: String? // the full address the core found for what was typed (gw.example.com → wss://…)
 }
 
 /// A computer this phone connected to, remembered so it can reconnect without a code.
