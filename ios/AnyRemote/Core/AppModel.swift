@@ -73,6 +73,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var unlockStatus: UnlockStatus?
     @Published private(set) var unlockSettings = UnlockSettings()
     @Published var unlockSheet = false
+    /// The port forwarding sheet is up.
+    @Published var portForwardSheet = false
 
     /// The window shown full screen, if any.
     @Published var streaming: StreamTarget? {
@@ -201,6 +203,9 @@ final class AppModel: ObservableObject {
         reconnectTask = nil
         core?.stopDiscovery()
         bonjour.stop()
+        // Forwarded ports listen on this phone's loopback, where other apps could reach them: they
+        // live only while the app is in front.
+        core?.stopAllForwards()
         // Leaving the app: windows resized for the phone go back to their size on the computer.
         if (snapshot?.host.resizedWindows ?? 0) > 0 { restore(nil) }
     }

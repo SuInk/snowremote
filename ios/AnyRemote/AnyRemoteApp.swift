@@ -90,6 +90,9 @@ struct RootView: View {
             }
         }
         .animation(.spring(response: 0.35), value: model.upload)
+        .sheet(isPresented: Binding(get: { model.portForwardSheet && model.streaming == nil && !model.showComputers }, set: { model.portForwardSheet = $0 })) {
+            PortForwardView()
+        }
         .modelPrompts(when: !model.showComputers)
         .sheet(item: Binding(get: { model.recoveryToShow.map { RecoveryCode(code: $0) } }, set: { if $0 == nil { model.recoveryToShow = nil } })) { r in
             RecoveryCodeSheet(code: r.code)

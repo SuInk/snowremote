@@ -193,6 +193,15 @@ type Channel struct {
 	sendSeq uint64
 	recv    cipher.AEAD
 	recvSeq uint64
+
+	// Datagrams: WebRTC data channel messages, which may arrive out of order, get lost, or come
+	// over a TURN relay someone else runs. They have keys of their own and carry their number.
+	dgSend   cipher.AEAD
+	dgSendMu sync.Mutex
+	dgSeq    uint64
+	dgRecv   cipher.AEAD
+	dgMu     sync.Mutex
+	dgReplay replayWindow
 }
 
 // Derive builds the channel from this side's ephemeral key and the peer's public one, and the ML-KEM
@@ -224,19 +233,98 @@ func Derive(own *Ephemeral, peerKexB64 string, pqSecret []byte, t Transcript, pa
 	if err != nil {
 		return nil, err
 	}
+	dc2s, err := hkdf.Key(sha256.New, ikm, salt, label+" datagram client->host", 32)
+	if err != nil {
+		return nil, err
+	}
+	ds2c, err := hkdf.Key(sha256.New, ikm, salt, label+" datagram host->client", 32)
+	if err != nil {
+		return nil, err
+	}
 	sendKey, recvKey := c2s, s2c
+	dgSendKey, dgRecvKey := dc2s, ds2c
 	if isHost {
 		sendKey, recvKey = s2c, c2s
+		dgSendKey, dgRecvKey = ds2c, dc2s
 	}
-	send, err := newGCM(sendKey)
+	ch := &Channel{}
+	for _, k := range []struct {
+		dst *cipher.AEAD
+		key []byte
+	}{{&ch.send, sendKey}, {&ch.recv, recvKey}, {&ch.dgSend, dgSendKey}, {&ch.dgRecv, dgRecvKey}} {
+		if *k.dst, err = newGCM(k.key); err != nil {
+			return nil, err
+		}
+	}
+	return ch, nil
+}
+
+// DatagramOverhead is how many bytes SealDatagram adds.
+const DatagramOverhead = 8 + 16
+
+// SealDatagram encrypts one data channel message under the same handshake as the WebSocket (so it
+// is as post-quantum as the handshake was; DTLS under it is not). The message carries its number,
+// which is never reused: it keeps counting across WebRTC reconnects within the connection.
+func (c *Channel) SealDatagram(data []byte) []byte {
+	c.dgSendMu.Lock()
+	seq := c.dgSeq
+	c.dgSeq++
+	c.dgSendMu.Unlock()
+	out := make([]byte, 8, DatagramOverhead+len(data))
+	binary.BigEndian.PutUint64(out, seq)
+	return c.dgSend.Seal(out, seqNonce(seq), data, out[:8])
+}
+
+// OpenDatagram decrypts a message from SealDatagram. Messages may come in any order; one seen
+// before, or one too far behind the newest to tell, fails (a replayed click is not clicked twice).
+func (c *Channel) OpenDatagram(sealed []byte) ([]byte, error) {
+	if len(sealed) < DatagramOverhead {
+		return nil, ErrOpen
+	}
+	seq := binary.BigEndian.Uint64(sealed[:8])
+	c.dgMu.Lock()
+	defer c.dgMu.Unlock()
+	if !c.dgReplay.fresh(seq) {
+		return nil, ErrOpen
+	}
+	plain, err := c.dgRecv.Open(nil, seqNonce(seq), sealed[8:], sealed[:8])
 	if err != nil {
-		return nil, err
+		return nil, ErrOpen
 	}
-	recv, err := newGCM(recvKey)
-	if err != nil {
-		return nil, err
+	c.dgReplay.mark(seq)
+	return plain, nil
+}
+
+// replayWindow remembers which of the last replayWindowSize message numbers arrived.
+const replayWindowSize = 4096
+
+type replayWindow struct {
+	top  uint64 // highest number seen, plus one (0: none yet)
+	bits [replayWindowSize / 64]uint64
+}
+
+func (w *replayWindow) fresh(seq uint64) bool {
+	if seq+1 > w.top {
+		return true
 	}
-	return &Channel{send: send, recv: recv}, nil
+	if w.top-1-seq >= replayWindowSize {
+		return false // too old to tell
+	}
+	return w.bits[(seq/64)%uint64(len(w.bits))]&(1<<(seq%64)) == 0
+}
+
+func (w *replayWindow) mark(seq uint64) {
+	if seq+1 > w.top {
+		// Forget the numbers that fall out of the window as it moves up.
+		for s := w.top; s < seq+1 && s < w.top+replayWindowSize; s++ {
+			w.bits[(s/64)%uint64(len(w.bits))] &^= 1 << (s % 64)
+		}
+		if seq+1-w.top >= replayWindowSize {
+			w.bits = [replayWindowSize / 64]uint64{}
+		}
+		w.top = seq + 1
+	}
+	w.bits[(seq/64)%uint64(len(w.bits))] |= 1 << (seq % 64)
 }
 
 func newGCM(key []byte) (cipher.AEAD, error) {

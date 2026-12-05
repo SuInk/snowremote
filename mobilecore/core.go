@@ -160,6 +160,7 @@ type Core struct {
 	acctOnce sync.Once
 	acctSess *accountsession.Session // account.go
 	oauth    oauthPending            // oauth.go
+	fwd      forwards                // ports on this phone carried to ports on a computer (portforward.go)
 
 	videoMu  sync.Mutex
 	videoWin map[uint32]*videoState // each window's video, for spotting a lost picture

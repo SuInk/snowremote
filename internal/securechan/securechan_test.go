@@ -194,3 +194,69 @@ func TestPQSecretMismatchFails(t *testing.T) {
 		t.Fatal("a PQ transcript without a PQ secret must be refused")
 	}
 }
+
+func TestDatagramsOpenInAnyOrderButOnce(t *testing.T) {
+	cc, hc, _, _ := handshake(t, "", "")
+	var sealed [][]byte
+	for i := 0; i < 5; i++ {
+		sealed = append(sealed, cc.SealDatagram([]byte{byte(i)}))
+	}
+	for _, i := range []int{3, 0, 4, 1, 2} { // out of order, as an unordered data channel delivers
+		got, err := hc.OpenDatagram(sealed[i])
+		if err != nil || !bytes.Equal(got, []byte{byte(i)}) {
+			t.Fatalf("datagram %d: %v %v", i, got, err)
+		}
+	}
+	if _, err := hc.OpenDatagram(sealed[2]); err == nil {
+		t.Fatal("a replayed datagram opened")
+	}
+	tampered := append([]byte(nil), cc.SealDatagram([]byte("click"))...)
+	tampered[len(tampered)-1] ^= 1
+	if _, err := hc.OpenDatagram(tampered); err == nil {
+		t.Fatal("a tampered datagram opened")
+	}
+	renumbered := cc.SealDatagram([]byte("click"))
+	renumbered[7] ^= 0x40 // the number is authenticated too
+	if _, err := hc.OpenDatagram(renumbered); err == nil {
+		t.Fatal("a renumbered datagram opened")
+	}
+	if _, err := cc.OpenDatagram(cc.SealDatagram([]byte("x"))); err == nil {
+		t.Fatal("a datagram opened in the direction it was sent")
+	}
+	// The stream and datagram keys differ: a WebSocket message is no datagram.
+	if _, err := hc.OpenDatagram(cc.Seal(KindText, []byte("0123456789abcdefghijklmnop"))); err == nil {
+		t.Fatal("a stream message opened as a datagram")
+	}
+}
+
+func TestDatagramsTooOldAreRefused(t *testing.T) {
+	cc, hc, _, _ := handshake(t, "", "")
+	old := cc.SealDatagram([]byte("old"))
+	for i := 0; i < replayWindowSize+10; i++ {
+		_ = cc.SealDatagram(nil)
+	}
+	if _, err := hc.OpenDatagram(cc.SealDatagram([]byte("new"))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hc.OpenDatagram(old); err == nil {
+		t.Fatal("a datagram older than the window opened")
+	}
+}
+
+func TestReplayWindowSlides(t *testing.T) {
+	var w replayWindow
+	for _, s := range []uint64{0, 1, 5000, 4999, 9000} {
+		if !w.fresh(s) {
+			t.Fatalf("%d not fresh", s)
+		}
+		w.mark(s)
+	}
+	for _, s := range []uint64{5000, 4999, 9000, 1} {
+		if w.fresh(s) {
+			t.Fatalf("%d fresh again", s)
+		}
+	}
+	if !w.fresh(8000) || !w.fresh(9001) {
+		t.Fatal("unseen numbers in the window refused")
+	}
+}

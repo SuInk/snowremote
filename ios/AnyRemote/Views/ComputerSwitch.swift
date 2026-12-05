@@ -31,6 +31,7 @@ struct ComputerCapsule: View {
             }
         .buttonStyle(.plain)
         .contextMenu {
+            Button { model.portForwardSheet = true } label: { Label("端口转发", systemImage: "arrow.left.arrow.right") }
             Button(role: .destructive) { model.disconnect() } label: { Label("断开连接", systemImage: "xmark.circle") }
         }
         .accessibilityLabel("\(host.hostname)，\(model.route())，换电脑")
