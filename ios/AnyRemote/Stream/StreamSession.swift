@@ -7,6 +7,7 @@ import QuartzCore
 import Mobilecore
 import SwiftUI
 import UIKit
+import Network
 
 /// How a landscape computer window fits a portrait phone.
 enum PortraitMode: String, CaseIterable, Identifiable {
@@ -50,15 +51,25 @@ enum PortraitMode: String, CaseIterable, Identifiable {
 }
 
 enum StreamQuality: String, CaseIterable, Identifiable {
-    case auto, saver, hd
+    case auto, hd, smooth, saver // "hd" is 最清晰: the raw value it had as 高清, so saved choices carry over
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .auto: return "自动"
+        case .hd: return "最清晰"
+        case .smooth: return "流畅"
         case .saver: return "省流量"
-        case .hd: return "高清"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .auto: return "Wi‑Fi 下最清晰，用流量时省着用"
+        case .hd: return "彩色小字也不发虚，流量最多"
+        case .smooth: return "优先保证不卡"
+        case .saver: return "画面粗一些，流量最少"
         }
     }
 
@@ -66,9 +77,47 @@ enum StreamQuality: String, CaseIterable, Identifiable {
     var params: (Int, Int, Int, Bool) {
         switch self {
         case .auto: return (60, 2880, 84, true)
-        case .saver: return (15, 1280, 52, false)
         case .hd: return (60, 3840, 90, false)
+        case .smooth: return (60, 1920, 72, true)
+        case .saver: return (15, 1280, 52, false)
         }
+    }
+
+    /// Whether to ask for full colour detail (HEVC 4:4:4, sharp coloured text): always at 最清晰;
+    /// on 自动 when the phone isn't on a metered network and the computer is reached directly.
+    func fullColour(direct: Bool) -> Bool {
+        switch self {
+        case .hd: return true
+        case .auto: return direct && !NetworkWatch.shared.metered
+        case .smooth, .saver: return false
+        }
+    }
+
+    /// The old 彩色文字更清晰 switch, folded into 画质: if it was on, 最清晰.
+    static func migrateFullChroma() {
+        let d = UserDefaults.standard
+        guard d.object(forKey: "fullChroma") != nil else { return }
+        if d.bool(forKey: "fullChroma"), (d.string(forKey: "streamQuality") ?? "auto") == "auto" {
+            d.set(StreamQuality.hd.rawValue, forKey: "streamQuality")
+        }
+        d.removeObject(forKey: "fullChroma")
+    }
+}
+
+/// Whether the phone is on a metered network (cellular, a personal hotspot).
+final class NetworkWatch {
+    static let shared = NetworkWatch()
+    private let monitor = NWPathMonitor()
+    private let lock = NSLock()
+    private var _metered = false
+    var metered: Bool { lock.lock(); defer { lock.unlock() }; return _metered }
+
+    private init() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard let self else { return }
+            self.lock.lock(); self._metered = path.isExpensive || path.isConstrained; self.lock.unlock()
+        }
+        monitor.start(queue: DispatchQueue(label: "anyremote.network-watch"))
     }
 }
 
@@ -406,8 +455,8 @@ final class StreamSession: ObservableObject {
         receiver.onNeedKeyframe = { [weak model] in model?.core?.requestWindowKeyframe(wid) }
         receiver.onCantDecode = { [weak self] in
             DispatchQueue.main.async {
-                guard let self, self.codec == "hevc444" else { return }
-                self.codec = "hevc" // this phone can't decode full colour: plain HEVC instead
+                guard let self, self.sentCodec == "hevc444", !self.cantFullColour else { return }
+                self.cantFullColour = true // this phone can't decode full colour: plain HEVC instead
                 if self.running { self.pushSettings(restart: true) }
             }
         }
@@ -484,12 +533,26 @@ final class StreamSession: ObservableObject {
         return max(640, Int((px / 64).rounded(.up)) * 64)
     }
 
-    /// The video asked for: full colour detail (sharper coloured text) when set in 我的.
-    private var codec = UserDefaults.standard.bool(forKey: "fullChroma") ? "hevc444" : "hevc"
+    /// This phone failed to decode full colour once: plain HEVC from then on.
+    private var cantFullColour = false
+    /// The video last asked for.
+    private var sentCodec = ""
+
+    /// The video to ask for: full colour detail (sharper coloured text) when 画质 calls for it.
+    private var codec: String {
+        guard !cantFullColour, let c = model?.connection else { return "hevc" }
+        return quality.fullColour(direct: !c.isRelay && !c.isUU && !c.isForwarded) ? "hevc444" : "hevc"
+    }
 
     private func pushSettings(restart: Bool) {
+        var restart = restart
         var (fps, w, q, adaptive) = quality.params
-        core?.setStreamCodec(codec)
+        let codec = self.codec
+        if codec != sentCodec {
+            core?.setStreamCodec(codec)
+            if running, !sentCodec.isEmpty { restart = true } // a different video only comes with a new stream
+            sentCodec = codec
+        }
         if shownWidth > 0 { w = min(w, widthCap(for: shownWidth)) }
         sentWidthCap = w
         if restart {

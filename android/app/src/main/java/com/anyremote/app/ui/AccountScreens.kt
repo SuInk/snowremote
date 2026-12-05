@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anyremote.app.core.AccountDevice
+import com.anyremote.app.core.AccountIdentity
 import com.anyremote.app.core.AccountModel
 import com.anyremote.app.core.PendingApproval
 
@@ -125,6 +126,7 @@ fun AccountGroup(acct: AccountModel) {
     }
 
     if (acct.signedIn && !acct.pending) {
+        SignInMethodsGroup(acct)
         Group("账号下的设备") {
             val devices = st?.devices.orEmpty().sortedWith(compareByDescending<AccountDevice> { it.isSelf }.thenBy { it.name })
             if (devices.isEmpty()) {
@@ -138,8 +140,10 @@ fun AccountGroup(acct: AccountModel) {
         Group("安全") {
             Row2("生成新的恢复码", "") { acct.newRecoveryCode() }
             Divider()
-            Row2("修改密码", "") { changePassword = true }
-            Divider()
+            if (st?.identity("password") != null) {
+                Row2("修改密码", "") { changePassword = true }
+                Divider()
+            }
             Row2("退出登录", "", color = MaterialTheme.colorScheme.error) { confirmSignOut = true }
         }
     }
@@ -168,6 +172,95 @@ fun AccountGroup(acct: AccountModel) {
             dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } },
         )
     }
+}
+
+/// The account's ways to sign in: each bound one can be unbound (not the last), each missing one bound.
+@Composable
+private fun SignInMethodsGroup(acct: AccountModel) {
+    val context = LocalContext.current
+    val st = acct.status
+    val only = (st?.identities?.size ?: 0) <= 1
+    var unlinking by remember { mutableStateOf<AccountIdentity?>(null) }
+    var settingPassword by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { acct.loadProviders() }
+
+    @Composable
+    fun method(provider: String, title: String, available: Boolean, bind: () -> Unit) {
+        val bound = st?.identity(provider)
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(title)
+                Text(bound?.detail ?: "未绑定", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+            when {
+                bound == null && acct.oauthInFlight == provider -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                bound == null && available -> OutlinedButton(onClick = bind, enabled = !acct.working) { Text("绑定") }
+                bound != null && only -> Text("唯一方式", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                bound != null -> TextButton(onClick = { unlinking = bound }, enabled = !acct.working) { Text("解绑", color = MaterialTheme.colorScheme.error) }
+            }
+        }
+    }
+
+    Group("登录方式") {
+        method("password", "用户名和密码", true) { settingPassword = true }
+        val p = acct.providers
+        if (p?.gitHubOn == true || st?.identity("github") != null) {
+            Divider()
+            method("github", "GitHub", p?.gitHubOn == true) { acct.signInWithGitHub(context, link = true) }
+        }
+        if (p?.googleWebClientId != null || st?.identity("google") != null) {
+            Divider()
+            method("google", "Google", p?.googleWebClientId != null) { acct.signInWithGoogle(context, link = true) }
+        }
+        if (st?.identity("apple") != null) {
+            Divider()
+            method("apple", "Apple", false) {}
+        }
+    }
+    Text(
+        "用其中任何一种都能登录这个账号，至少要留一种。",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+    )
+
+    unlinking?.let { i ->
+        AlertDialog(
+            onDismissRequest = { unlinking = null },
+            title = { Text("解绑这个登录方式？") },
+            text = { Text("解绑后不能再用它登录这个账号，以后可以重新绑定。") },
+            confirmButton = { TextButton(onClick = { unlinking = null; acct.unlink(i) }) { Text("解绑", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { unlinking = null }) { Text("取消") } },
+        )
+    }
+    if (settingPassword) LinkPasswordDialog(acct) { settingPassword = false }
+}
+
+@Composable
+private fun LinkPasswordDialog(acct: AccountModel, close: () -> Unit) {
+    var user by remember { mutableStateOf("") }
+    var pass by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = { acct.error = null; close() },
+        title = { Text("设置用户名和密码") },
+        text = {
+            Column {
+                Text("设置后，也可以用用户名和密码登录这个账号。", style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(user, { user = it }, label = { Text("用户名") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    pass, { pass = it }, label = { Text("密码（至少 8 位）") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                )
+                acct.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = user.isNotBlank() && pass.length >= 8 && !acct.busy, onClick = { acct.linkPassword(user, pass) { close() } }) { Text("保存") }
+        },
+        dismissButton = { TextButton(onClick = { acct.error = null; close() }) { Text("取消") } },
+    )
 }
 
 @Composable

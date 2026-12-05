@@ -15,6 +15,11 @@ struct SSHServersSection: View {
     @State private var opened: SSHHost?
 
     var body: some View {
+        // Only once a server is added: adding one is in the + menu.
+        if !model.sshHosts.isEmpty { section }
+    }
+
+    private var section: some View {
         Section {
             ForEach(model.sshHosts) { h in
                 Button {
@@ -32,20 +37,8 @@ struct SSHServersSection: View {
                     Button(role: .destructive) { deleting = h } label: { Label("删除", systemImage: "trash") }
                 }
             }
-            Button {
-                adding = true
-            } label: {
-                Label("添加 SSH 服务器", systemImage: "plus")
-            }
         } header: {
             Text("服务器")
-        } footer: {
-            if model.sshHosts.isEmpty {
-                Text("没装 AnyRemote 的服务器，也能用 SSH 打开它的终端。")
-            }
-        }
-        .sheet(isPresented: $adding) {
-            SSHHostEditor(host: SSHHost())
         }
         .sheet(item: $editing) { h in
             SSHHostEditor(host: h)

@@ -422,7 +422,7 @@ fun NotConnected(model: AppModel) {
         modifier = Modifier.fillMaxSize().padding(top = 140.dp, start = 32.dp, end = 32.dp),
     ) {
         when (c.phase) {
-            ConnectionState.PHASE_CONNECTING -> {
+            ConnectionState.PHASE_CONNECTING, ConnectionState.PHASE_APPROVAL -> {
                 CircularProgressIndicator(Modifier.size(36.dp))
                 Spacer(Modifier.height(16.dp))
                 Text(if (c.host.hostname.isNotEmpty()) "正在连接 ${c.host.hostname}…" else "正在连接…", style = MaterialTheme.typography.titleMedium)

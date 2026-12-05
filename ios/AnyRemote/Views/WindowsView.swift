@@ -248,7 +248,7 @@ struct NotConnectedView: View {
 
     var body: some View {
         ContentUnavailableView {
-            Label(model.connection.phase == .connecting ? "正在连接…" : "还没连接电脑", systemImage: "laptopcomputer")
+            Label(model.connection.isConnecting ? "正在连接…" : "还没连接电脑", systemImage: "laptopcomputer")
         } description: {
             Text("选一台电脑，或者扫电脑上的二维码。")
         } actions: {

@@ -29,12 +29,12 @@ struct ComputerList: View {
     var body: some View {
         Group {
             let lists = model.computers
-            let active = model.connection.phase == .connected || model.connection.phase == .connecting
+            let active = model.connection.phase == .connected || model.connection.isConnecting
             let current = active ? model.connection.host.hostID : ""
             let all = (lists.mine + lists.nearbyOnly).filter { $0.id != current } // the current one has its own row
             let isNew = { (c: Computer) in c.saved == nil && !c.onAccount }
-            let online = all.filter { $0.reach != .offline && !isNew($0) }
-            let newOnes = all.filter { $0.reach != .offline && isNew($0) }
+            // One list: the ones this phone knows first, then new ones nearby (their row says 配对).
+            let online = all.filter { $0.reach != .offline && !isNew($0) } + all.filter { $0.reach != .offline && isNew($0) }
             let offline = all.filter { $0.reach == .offline }
                 .sorted { ($0.saved?.lastConnected ?? .distantPast) > ($1.saved?.lastConnected ?? .distantPast) }
             // Names shown more than once get a short ID, to tell the computers apart.
@@ -45,31 +45,23 @@ struct ComputerList: View {
                         CurrentConnectionRow()
                     }
                     ForEach(online) { c in
-                        ComputerRow(computer: c, showID: names.contains(c.name))
+                        ComputerRow(computer: c, showID: names.contains(c.name) || isNew(c))
                     }
                     if online.isEmpty, !active {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
-                            Text("正在找同一网络、Tailscale 和账号里的电脑…").foregroundStyle(Color.secondary)
+                            Text("正在查找电脑…").foregroundStyle(Color.secondary)
                         }
                     }
                 } header: {
-                    Text("在线")
+                    Text("电脑")
                 } footer: {
                     if !model.signedIn {
-                        Button("登录账号，同一账号的电脑不用配对码，异地也能连") {
+                        Button("登录账号，异地也能连，免配对码") {
                             model.showComputers = false
                             model.tab = .me
                         }
                         .font(.footnote)
-                    }
-                }
-
-                if !newOnes.isEmpty {
-                    Section("附近的新电脑") {
-                        ForEach(newOnes) { c in
-                            ComputerRow(computer: c, showID: true)
-                        }
                     }
                 }
 
@@ -106,21 +98,6 @@ struct ComputerList: View {
                 await model.refreshAccount()
                 try? await Task.sleep(for: .milliseconds(600))
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                HStack(spacing: 10) {
-                    Button { scanning = true } label: {
-                        Label("扫码连接", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity, minHeight: 34)
-                    }
-                    Button { addingByAddress = true } label: {
-                        Label("通过地址", systemImage: "globe").frame(maxWidth: .infinity, minHeight: 34)
-                    }
-                }
-                .font(.body.weight(.semibold))
-                .glassButtonStyle()
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 4)
-            }
             .toolbar {
                 if !embedded {
                     ToolbarItem(placement: .cancellationAction) {
@@ -149,6 +126,9 @@ struct ComputerList: View {
             .sheet(isPresented: $addingByAddress) {
                 AddByAddressView()
             }
+            .sheet(isPresented: $addingSSH) {
+                SSHHostEditor(host: SSHHost())
+            }
         }
     }
 }
@@ -167,7 +147,9 @@ private struct CurrentConnectionRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(s.host.hostname.isEmpty ? "电脑" : s.host.hostname)
                     .font(.body.weight(.semibold))
-                if s.phase == .connecting {
+                if s.phase == .approval {
+                    Text("等电脑上点「允许」").font(.subheadline).foregroundStyle(Color.secondary)
+                } else if s.phase == .connecting {
                     Text("正在连接…").font(.subheadline).foregroundStyle(Color.secondary)
                 } else {
                     HStack(spacing: 6) {
@@ -177,7 +159,7 @@ private struct CurrentConnectionRow: View {
                 }
             }
             Spacer()
-            if s.phase == .connecting {
+            if s.isConnecting {
                 ProgressView()
                 Button("取消") { model.disconnect() }
                     .buttonStyle(.borderless)
@@ -307,7 +289,7 @@ private struct ComputerRow: View {
     }
 }
 
-/// Connects by typing an address, with the pairing code the first time.
+/// Connects by typing an address; the pairing code only when nobody at the computer can click 允许.
 struct AddByAddressView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -333,9 +315,9 @@ struct AddByAddressView: View {
                         .textInputAutocapitalization(.characters)
                         .autocorrectionDisabled()
                 } header: {
-                    Text("配对码")
+                    Text("配对码（可不填）")
                 } footer: {
-                    Text("第一次连接需要。字母不区分大小写，配对成功后这台手机以后不用再输。")
+                    Text("不填时，电脑上会弹出确认，点「允许」就行。电脑前没人时再填它上面显示的配对码。")
                 }
             }
             .navigationTitle("输入地址")

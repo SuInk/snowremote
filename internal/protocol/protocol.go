@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"anyremote/internal/devicechain"
 )
@@ -236,6 +237,9 @@ type HelloRequest struct {
 	// ChainTail is the records after the computer's last one, sent on a second try when the computer
 	// asked for them (HelloChallenge.ChainWanted) and wanted a code. At most MaxChainTail.
 	ChainTail []devicechain.Record `json:"chain_tail,omitempty"`
+	// AskApproval asks a computer that doesn't trust this device yet to ask the person at it instead of
+	// wanting a pairing code. HelloChallenge.Approval says whether it will.
+	AskApproval bool `json:"ask_approval,omitempty"`
 }
 
 // MaxChainTail is the most chain records a hello may bring.
@@ -258,7 +262,18 @@ type HelloChallenge struct {
 	// in HelloRequest.ChainTail (the computer may be asking for a code only because it is behind).
 	ChainWanted bool   `json:"chain_wanted,omitempty"`
 	ChainSeq    uint64 `json:"chain_seq,omitempty"`
+	// Approval answers HelloRequest.AskApproval: the computer will ask the person at it (who sees the
+	// same auth.ApprovalCode the device shows) after HelloAuth, so no code goes into the channel key.
+	// The HelloAck can take as long as that person does, up to PairingApprovalTimeout.
+	Approval bool `json:"approval,omitempty"`
 }
+
+// PairingApprovalTimeout is how long a computer waits for its person to allow a device.
+const PairingApprovalTimeout = 2 * time.Minute
+
+// ErrCodePairingDenied is the error a computer answers when its person refused the device (or didn't
+// answer in time).
+const ErrCodePairingDenied = "pairing_denied"
 
 // Every message after HelloChallenge, HelloAuth included, travels sealed by securechan.
 

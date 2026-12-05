@@ -193,6 +193,11 @@ func (c *Client) LinkGitHub(ctx context.Context, access, code, verifier string) 
 	return c.call(ctx, http.MethodPost, "/v1/identities/github", access, map[string]string{"code": code, "code_verifier": verifier}, nil)
 }
 
+// UnlinkIdentity removes a way to sign in (IdentitySummary.ID) from the account.
+func (c *Client) UnlinkIdentity(ctx context.Context, access, id string) error {
+	return c.call(ctx, "POST", "/v1/identities/remove", access, map[string]string{"id": id}, nil)
+}
+
 func (c *Client) DeleteAccount(ctx context.Context, access string) error {
 	return c.call(ctx, http.MethodPost, "/v1/account/delete", access, map[string]string{"confirm": "delete"}, nil)
 }

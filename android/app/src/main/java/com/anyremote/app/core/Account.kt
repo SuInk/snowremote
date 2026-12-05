@@ -62,9 +62,25 @@ data class AccountStatus(
     @SerialName("approval_code") val approvalCode: String = "",
     @SerialName("recovery_code") val recoveryCode: String = "",
     val usernames: List<String> = emptyList(),
+    val identities: List<AccountIdentity> = emptyList(),
     val devices: List<AccountDevice> = emptyList(),
 ) {
     val active: Boolean get() = deviceStatus == "active"
+
+    /// The account's sign-in with provider ("password", "github", "google", "apple"), if any.
+    fun identity(provider: String): AccountIdentity? = identities.firstOrNull { it.provider == provider }
+}
+
+/// A way to sign in to the account (account.IdentitySummary).
+@Serializable
+data class AccountIdentity(
+    val id: String = "",
+    val provider: String = "",
+    val email: String? = null,
+    val username: String? = null,
+) {
+    /// What to show under the provider's name.
+    val detail: String get() = username?.takeIf { it.isNotEmpty() } ?: email?.takeIf { it.isNotEmpty() } ?: "已绑定"
 }
 
 /// How the account service can be signed in to (account.Providers), as far as the app uses it.
@@ -121,6 +137,8 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
     val working: Boolean get() = busy || oauthInFlight != null
     /// GitHub's page is open in a Custom Tab, waiting for the anyremote://auth/github link back.
     private var gitHubWaiting = false
+    /// The GitHub page out is to add GitHub to the signed-in account, not to sign in.
+    private var linking = false
     private var leftForBrowser = false
 
     /// Signed in, but no device on the account has let this phone in yet.
@@ -189,7 +207,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         io { c.accountStatusJSON() }.onSuccess { s ->
             val st = json.decodeFromString(AccountStatus.serializer(), s)
             status = st
-            st.usernames.firstOrNull()?.let { username = it }
+            (st.usernames.firstOrNull() ?: st.identities.firstNotNullOfOrNull { it.email?.takeIf { e -> e.isNotEmpty() } })?.let { username = it }
             approvals = if (st.active) {
                 io { c.accountApprovalsJSON() }.map { json.decodeFromString(ListSerializer(PendingApproval.serializer()), it) }.getOrDefault(approvals)
             } else {
@@ -227,9 +245,10 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
     }
 
     /// Opens GitHub's page in a Custom Tab; GitHub's answer comes back as an anyremote://auth/github link.
-    fun signInWithGitHub(context: Context) {
+    fun signInWithGitHub(context: Context, link: Boolean = false) {
         val c = core ?: return
         if (working) return
+        linking = link
         oauthInFlight = "github"
         error = null
         scope.launch {
@@ -258,8 +277,10 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         oauthInFlight = "github"
         error = null
         scope.launch {
-            io { c.accountGitHubFinish(ACCOUNT_SERVICE, link) }
-                .onSuccess { signedInWith(it) }
+            val linkIt = linking
+            linking = false
+            io { if (linkIt) c.accountGitHubLink(link) else c.accountGitHubFinish(ACCOUNT_SERVICE, link) }
+                .onSuccess { if (linkIt) linked(it) else signedInWith(it) }
                 .onFailure { e -> e.message.takeIf { it != CANCELED }?.let { error = it } }
             oauthInFlight = null
         }
@@ -277,7 +298,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
     }
 
     /// Google's account picker (Credential Manager), then the ID token to the account service.
-    fun signInWithGoogle(context: Context) {
+    fun signInWithGoogle(context: Context, link: Boolean = false) {
         val c = core ?: return
         val clientId = providers?.googleWebClientId ?: return
         if (working) return
@@ -311,14 +332,37 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
                 giveUpOAuth()
                 return@launch
             }
-            io { c.accountGoogleSignIn(ACCOUNT_SERVICE, idToken) }
-                .onSuccess { signedInWith(it) }
+            io { if (link) c.accountGoogleLink(idToken) else c.accountGoogleSignIn(ACCOUNT_SERVICE, idToken) }
+                .onSuccess { if (link) linked(it) else signedInWith(it) }
                 .onFailure { e -> e.message.takeIf { it != CANCELED }?.let { error = it } }
             oauthInFlight = null
         }
     }
 
+    /// A Link call answered the account as it is now.
+    private fun linked(s: String) {
+        status = json.decodeFromString(AccountStatus.serializer(), s)
+    }
+
+    /// Removes a way to sign in (the last one can't go).
+    fun unlink(i: AccountIdentity) {
+        val c = core ?: return
+        call({ c.accountUnlink(i.id) }) { linked(it) }
+    }
+
+    /// Gives an account made with GitHub or Google a username and password too.
+    fun linkPassword(user: String, password: String, done: () -> Unit) {
+        val c = core ?: return
+        call({ c.accountLinkPassword(user.trim(), password) }) {
+            linked(it)
+            username = user.trim()
+            prefs.edit().putString(KEY_USER, username).apply()
+            done()
+        }
+    }
+
     private fun giveUpOAuth() {
+        linking = false
         gitHubWaiting = false
         leftForBrowser = false
         oauthInFlight = null

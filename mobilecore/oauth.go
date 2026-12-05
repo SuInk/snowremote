@@ -146,6 +146,74 @@ func (c *Core) AccountGoogleSignIn(serviceURL, idToken string) (string, error) {
 	return statusJSON(c.account().GoogleSignIn(serviceURL, idToken, n.Raw))
 }
 
+// ---- Linking GitHub or Google to the signed-in account ----
+//
+// The same pages as signing in (AccountGitHubBegin, AccountGoogleBegin, AccountGoogleNonce), finished
+// with the Link calls below instead: the GitHub or Google account becomes another way to sign in to the
+// account this device is on. AccountUnlink removes one (an id from AccountStatus.identities); the last
+// way to sign in can't be removed. Each answers AccountStatus JSON.
+
+// AccountGitHubLink links the GitHub account the anyremote://auth/github URL stands for.
+func (c *Core) AccountGitHubLink(callbackURL string) (string, error) {
+	c.oauth.mu.Lock()
+	f := c.oauth.github
+	c.oauth.github = nil
+	c.oauth.mu.Unlock()
+	if f == nil {
+		return "", oauth.ErrMismatch
+	}
+	code, err := f.CodeFromURL(callbackURL)
+	if err != nil {
+		return "", err
+	}
+	return statusJSON(c.account().LinkGitHub(code, f.Verifier))
+}
+
+// AccountGoogleLinkFinish links the Google account Google's page ended on (iPhone, AccountGoogleBegin).
+func (c *Core) AccountGoogleLinkFinish(callbackURL string) (string, error) {
+	c.oauth.mu.Lock()
+	f := c.oauth.google
+	c.oauth.google = nil
+	c.oauth.mu.Unlock()
+	if f == nil {
+		return "", oauth.ErrMismatch
+	}
+	code, err := f.CodeFromURL(callbackURL)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	tok, err := f.GoogleIDToken(ctx, code)
+	if err != nil {
+		return "", err
+	}
+	return statusJSON(c.account().LinkGoogle(tok, f.Nonce.Raw))
+}
+
+// AccountGoogleLink links the Google account of the ID token Credential Manager gave (Android,
+// AccountGoogleNonce).
+func (c *Core) AccountGoogleLink(idToken string) (string, error) {
+	c.oauth.mu.Lock()
+	n := c.oauth.nonce
+	c.oauth.nonce = oauth.Nonce{}
+	c.oauth.mu.Unlock()
+	if n.Raw == "" {
+		return "", oauth.ErrMismatch
+	}
+	return statusJSON(c.account().LinkGoogle(idToken, n.Raw))
+}
+
+// AccountLinkPassword gives the account (made with GitHub or Google) a username and password too.
+func (c *Core) AccountLinkPassword(username, password string) (string, error) {
+	return statusJSON(c.account().LinkPassword(username, password))
+}
+
+// AccountUnlink removes a way to sign in from the account.
+func (c *Core) AccountUnlink(id string) (string, error) {
+	return statusJSON(c.account().Unlink(id))
+}
+
 // AccountOAuthCancel forgets a GitHub or Google sign-in that was given up on.
 func (c *Core) AccountOAuthCancel() {
 	c.oauth.mu.Lock()

@@ -43,13 +43,15 @@ type AccountSession struct {
 
 // AccountStatus is what the account calls answer.
 type AccountStatus struct {
-	AccountID    string                  `json:"account_id"`
-	DeviceID     string                  `json:"device_id"`
-	DeviceStatus string                  `json:"device_status"`           // "active" or "pending"
-	ApprovalCode string                  `json:"approval_code,omitempty"` // pending: the two digits both screens show
-	RecoveryCode string                  `json:"recovery_code,omitempty"` // only when this call made it: show it once
-	Usernames    []string                `json:"usernames"`
-	Devices      []account.AccountDevice `json:"devices"`
+	AccountID    string   `json:"account_id"`
+	DeviceID     string   `json:"device_id"`
+	DeviceStatus string   `json:"device_status"`           // "active" or "pending"
+	ApprovalCode string   `json:"approval_code,omitempty"` // pending: the two digits both screens show
+	RecoveryCode string   `json:"recovery_code,omitempty"` // only when this call made it: show it once
+	Usernames    []string `json:"usernames"`
+	// Identities are the ways to sign in to the account: [{"id", "provider", "email", "username"}].
+	Identities []account.IdentitySummary `json:"identities"`
+	Devices    []account.AccountDevice   `json:"devices"`
 }
 
 func accountPlatform() string {

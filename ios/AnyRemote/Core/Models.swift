@@ -253,7 +253,8 @@ struct StateSnapshot: Codable, Equatable {
 
 /// The connection's state (mobilecore.StateEvent).
 struct ConnectionState: Codable, Equatable {
-    enum Phase: String, Codable { case idle, connecting, connected, failed }
+    /// approval: the computer's person is asked to allow this phone (approvalCode on both screens).
+    enum Phase: String, Codable { case idle, connecting, approval, connected, failed }
 
     var phase: Phase = .idle
     var endpoint: String = ""
@@ -261,10 +262,14 @@ struct ConnectionState: Codable, Equatable {
     var p2p: Bool = false
     var errorCode: String = ""
     var errorMessage: String = ""
+    var approvalCode: String = ""
+
+    /// Connecting, or waiting at the computer for 允许.
+    var isConnecting: Bool { phase == .connecting || phase == .approval }
 
     enum CodingKeys: String, CodingKey {
         case phase, endpoint, host, p2p
-        case errorCode = "error_code", errorMessage = "error_message"
+        case errorCode = "error_code", errorMessage = "error_message", approvalCode = "approval_code"
     }
 
     init() {}
@@ -277,6 +282,7 @@ struct ConnectionState: Codable, Equatable {
         p2p = try c.decodeIfPresent(Bool.self, forKey: .p2p) ?? false
         errorCode = try c.decodeIfPresent(String.self, forKey: .errorCode) ?? ""
         errorMessage = try c.decodeIfPresent(String.self, forKey: .errorMessage) ?? ""
+        approvalCode = try c.decodeIfPresent(String.self, forKey: .approvalCode) ?? ""
     }
 
     var isRelay: Bool { endpoint.contains("/r/") }
@@ -337,18 +343,37 @@ struct AccountDevice: Codable, Identifiable, Equatable {
     }
 }
 
+/// A way to sign in to the account (account.IdentitySummary).
+struct AccountIdentity: Codable, Equatable, Identifiable {
+    var id: String
+    var provider: String
+    var email: String?
+    var username: String?
+
+    /// What to show under the provider's name.
+    var detail: String {
+        if let u = username, !u.isEmpty { return u }
+        if let e = email, !e.isEmpty { return e }
+        return "已绑定"
+    }
+}
+
 /// What the account calls answer (mobilecore.AccountStatus).
 struct AccountStatus: Codable, Equatable {
     var deviceStatus: String
     var approvalCode: String
     var recoveryCode: String
     var usernames: [String]
+    var identities: [AccountIdentity]
     var devices: [AccountDevice]
 
     var active: Bool { deviceStatus == "active" }
 
+    /// The account's sign-in with provider ("password", "github", "google", "apple"), if any.
+    func identity(_ provider: String) -> AccountIdentity? { identities.first { $0.provider == provider } }
+
     enum CodingKeys: String, CodingKey {
-        case deviceStatus = "device_status", approvalCode = "approval_code", recoveryCode = "recovery_code", usernames, devices
+        case deviceStatus = "device_status", approvalCode = "approval_code", recoveryCode = "recovery_code", usernames, identities, devices
     }
 
     init(from decoder: Decoder) throws {
@@ -357,6 +382,7 @@ struct AccountStatus: Codable, Equatable {
         approvalCode = try c.decodeIfPresent(String.self, forKey: .approvalCode) ?? ""
         recoveryCode = try c.decodeIfPresent(String.self, forKey: .recoveryCode) ?? ""
         usernames = try c.decodeIfPresent([String].self, forKey: .usernames) ?? []
+        identities = try c.decodeIfPresent([AccountIdentity].self, forKey: .identities) ?? []
         devices = try c.decodeIfPresent([AccountDevice].self, forKey: .devices) ?? []
     }
 }

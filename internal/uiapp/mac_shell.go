@@ -143,6 +143,14 @@ func macSheet(c *ui.Context, open *bool, w float32, body func()) {
 
 // renderMacDialogs shows 添加电脑, and the pairing code when a computer asks for one.
 func (a *App) renderMacDialogs(c *ui.Context) {
+	if a.pairAsk != nil {
+		a.renderPairAskDialog(c)
+		return
+	}
+	if a.pairWaitCode != "" {
+		a.renderPairWaitDialog(c)
+		return
+	}
 	if a.needPINPrompt {
 		a.addOpen = false
 		a.renderMacPairingDialog(c)

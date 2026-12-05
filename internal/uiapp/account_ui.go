@@ -46,8 +46,10 @@ type accountState struct {
 	acctNewPassDraft  string
 	acctOldPassDraft  string
 	acctSignupMode    bool
-	acctResetMode     bool // the signed-out form resets the password with the recovery code
-	acctShowPassword  bool // the change-password form is open
+	acctResetMode     bool   // the signed-out form resets the password with the recovery code
+	acctShowPassword  bool   // the change-password form is open
+	acctLinkPassword  bool   // the set-a-password form (for an account made with GitHub/Google) is open
+	acctConfirmUnlink string // the sign-in whose 解绑 was clicked once: the next click removes it
 
 	acctBusy      bool
 	acctErr       string
@@ -58,6 +60,9 @@ type accountState struct {
 	acctFetchedAt time.Time
 	acctNewCode   string // a recovery code just made: shown until the person says it's written down
 	acctHostErr   string // the embedded host refused the chain
+
+	pairAsk      *pairAsk // a device asking this Mac to let it in, on screen until answered
+	pairWaitCode string   // connecting to a computer whose person is asked to allow this Mac: the digits
 }
 
 func (a *App) accountService() string {
@@ -574,10 +579,7 @@ func (a *App) renderAccountPage(c *ui.Context) {
 
 func (a *App) renderSignedIn(c *ui.Context) {
 	t := c.Theme()
-	user := a.settings.AccountUser
-	if sv := a.acct.Current(); sv != nil && sv.Username != "" {
-		user = sv.Username
-	}
+	user := a.accountDisplayName()
 
 	if a.acctNewCode != "" {
 		card(c, func() {
@@ -663,6 +665,8 @@ func (a *App) renderSignedIn(c *ui.Context) {
 		ui.Text(c, tr("移除后，那台设备会退出账号，本机也不再免码信任它。")).FontSize(12.5).TextColor(t.TextMuted).Padding(0, 4)
 	})
 
+	a.renderSignInMethods(c)
+
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		sectionHeader(c, tr("安全"), "")
 		card(c, func() {
@@ -686,7 +690,7 @@ func (a *App) renderSignedIn(c *ui.Context) {
 				return
 			}
 			ui.Row(c).FillWidth().Gap(8).Children(func() {
-				if pillButton(c.Key("acct-pw"), tr("修改密码"), false, 40).Grow(1).Clicked() {
+				if _, ok := a.identityFor(account.ProviderPassword); ok && pillButton(c.Key("acct-pw"), tr("修改密码"), false, 40).Grow(1).Clicked() {
 					a.acctShowPassword = true
 				}
 				if pillButton(c.Key("acct-newcode"), tr("换新的恢复码"), false, 40).Grow(1).Clicked() {

@@ -105,7 +105,18 @@ type ConnectOptions struct {
 	// ExpectedHostID, when set, is the host this connection must reach; the handshake fails if the
 	// other end proves a different identity. A relay endpoint (/r/<ID>/ws) sets it from its path.
 	ExpectedHostID string
+	// AskApproval (with no PIN) asks a computer that doesn't trust this device yet to have its person
+	// allow it instead of wanting a code. A computer that can't answers ErrPINRequired as before.
+	AskApproval bool
+	// OnApproval is told the four digits to show while the computer's person decides (the computer
+	// shows the same ones), and which computer it is. Called from the connecting goroutine.
+	OnApproval func(code string, host protocol.HostInfo)
 }
+
+// ErrPairingDenied means the person at the computer refused this device, or didn't answer in time.
+type ErrPairingDenied struct{ Reason string }
+
+func (e *ErrPairingDenied) Error() string { return e.Reason }
 
 // ErrHandshakeSealed means the host's sealed reply could not be opened: the pairing code was wrong,
 // or something between the two ends altered the handshake.
@@ -313,6 +324,7 @@ func connect(opts ConnectOptions, tail []devicechain.Record) (*Client, protocol.
 		ChainSeq:       chainSeq,
 		ChainHead:      chainHead,
 		ChainTail:      tail,
+		AskApproval:    opts.AskApproval && strings.TrimSpace(opts.PIN) == "",
 	})
 	if err := writeJSONEnvelope(ws, nil, helloEnv); err != nil {
 		_ = ws.Close()
@@ -427,6 +439,12 @@ func connect(opts ConnectOptions, tail []devicechain.Record) (*Client, protocol.
 		return nil, protocol.StateSnapshot{}, err
 	}
 
+	if chal.Approval {
+		if opts.OnApproval != nil {
+			opts.OnApproval(auth.ApprovalCode(tr.Hash()), chal.Host)
+		}
+		_ = ws.SetReadDeadline(time.Now().Add(protocol.PairingApprovalTimeout + clientHandshakeTimeout))
+	}
 	rawAck, err := readSealed(ws, sec)
 	if err != nil {
 		_ = ws.Close()
@@ -444,6 +462,9 @@ func connect(opts ConnectOptions, tail []devicechain.Record) (*Client, protocol.
 		var epErr protocol.ErrorPayload
 		_ = json.Unmarshal(ackEnv.Payload, &epErr)
 		_ = ws.Close()
+		if epErr.Code == protocol.ErrCodePairingDenied {
+			return nil, protocol.StateSnapshot{Host: chal.Host}, &ErrPairingDenied{Reason: epErr.Message}
+		}
 		return nil, protocol.StateSnapshot{}, fmt.Errorf("%s", epErr.Message)
 	}
 	if ackEnv.Type != protocol.MsgHelloAck {

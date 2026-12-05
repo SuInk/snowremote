@@ -87,12 +87,13 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun ServersSection(model: AppModel) {
     var editing by remember { mutableStateOf<SshHost?>(null) }
-    var adding by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<SshHost?>(null) }
     val hosts = model.ssh.hosts
 
+    // Only once a server is added: adding one is in the + menu.
+    if (hosts.isEmpty()) return
     Text("服务器", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, top = 20.dp, bottom = 6.dp))
-    if (hosts.isNotEmpty()) {
+    run {
         Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f), modifier = Modifier.padding(bottom = 12.dp)) {
             Column {
                 hosts.forEachIndexed { i, h ->
@@ -101,20 +102,8 @@ internal fun ServersSection(model: AppModel) {
                 }
             }
         }
-    } else {
-        Text(
-            "没装 AnyRemote 的 Linux 服务器、树莓派、NAS，用 SSH 打开它们的终端。",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 10.dp),
-        )
-    }
-    FilledTonalButton(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().height(48.dp)) {
-        Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text("添加 SSH 服务器")
     }
 
-    if (adding) SshHostSheet(model, null) { adding = false }
     editing?.let { h -> SshHostSheet(model, h) { editing = null } }
     deleting?.let { h ->
         AlertDialog(
@@ -165,7 +154,7 @@ private fun ServerRow(h: SshHost, onOpen: () -> Unit, onEdit: () -> Unit, onDele
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SshHostSheet(model: AppModel, editing: SshHost?, close: () -> Unit) {
+internal fun SshHostSheet(model: AppModel, editing: SshHost?, close: () -> Unit) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(editing?.name.orEmpty()) }

@@ -65,17 +65,28 @@ import com.anyremote.app.core.ConnectionState
 @Composable
 fun DevicesScreen(model: AppModel) {
     var address by remember { mutableStateOf(false) }
+    var addingSsh by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
                 title = { Text("设备") },
-                actions = { IconButton(onClick = { address = true }) { Icon(Icons.Filled.Add, "通过地址连接") } },
+                actions = {
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.Add, "添加") }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("通过地址连接") }, onClick = { menu = false; address = true })
+                            DropdownMenuItem(text = { Text("添加 SSH 服务器") }, onClick = { menu = false; addingSsh = true })
+                        }
+                    }
+                },
             )
         },
     ) { inner ->
         ComputerList(model, Modifier.padding(top = inner.calculateTopPadding()), servers = true) { address = true }
     }
     if (address) AddressDialog(model) { address = false }
+    if (addingSsh) SshHostSheet(model, null) { addingSsh = false }
 }
 
 /// The computers to pick from: the 设备 tab, and 窗口 while no computer is picked.
@@ -96,8 +107,10 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
             val current = if (currentId.isNotEmpty() && online.none { it.id == currentId }) {
                 listOf(Computer(currentId, c.host.hostname, Computer.Reach.LAN))
             } else emptyList()
-            Section("在线", current + online) { ComputerRow(model, it, currentId) }
-            Section("附近的新电脑", nearbyOnly) { NewComputerRow(model, it) }
+            // One list: the ones this phone knows, then new ones nearby (their row says 配对).
+            Section("电脑", current + online + nearbyOnly) {
+                if (it in nearbyOnly) NewComputerRow(model, it) else ComputerRow(model, it, currentId)
+            }
             Section("离线", offline) { ComputerRow(model, it, currentId) }
             if (mine.isEmpty() && nearbyOnly.isEmpty() && current.isEmpty()) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(top = 96.dp)) {
@@ -109,13 +122,13 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
                         "确认电脑上开着 AnyRemote、和手机在同一个 Wi-Fi，或者直接输入电脑的地址。",
                         color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                     )
+                    Spacer(Modifier.height(16.dp))
+                    FilledTonalButton(onClick = byAddress, modifier = Modifier.height(44.dp)) {
+                        Icon(Icons.Outlined.Language, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("通过地址连接")
+                    }
                 }
-            }
-            Spacer(Modifier.height(8.dp))
-            FilledTonalButton(onClick = byAddress, modifier = Modifier.fillMaxWidth().height(48.dp)) {
-                Icon(Icons.Outlined.Language, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("通过地址连接")
             }
             // A failure no row owns (an address typed in): under the way it was tried.
             val orphan = c.phase == ConnectionState.PHASE_FAILED && c.errorMessage.isNotEmpty() && c.errorCode != "pin_required" &&
@@ -167,7 +180,8 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String) {
                 val failed = model.failure(c)
                 val sub = when {
                     failed != null -> failed
-                    isCurrent && conn.phase == ConnectionState.PHASE_CONNECTING -> "正在连接…"
+                    isCurrent && conn.phase == ConnectionState.PHASE_APPROVAL -> "等电脑上点「允许」"
+                    isCurrent && conn.connecting -> "正在连接…"
                     isCurrent -> "已连接 · " + model.route()
                     c.onAccount -> c.reachText + " · 同一账号"
                     else -> c.reachText
@@ -181,7 +195,7 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String) {
                 }
             }
             when {
-                isCurrent && conn.phase == ConnectionState.PHASE_CONNECTING -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                isCurrent && conn.connecting -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 isCurrent -> Icon(Icons.Filled.Check, "已连接", tint = MaterialTheme.colorScheme.primary)
             }
         }

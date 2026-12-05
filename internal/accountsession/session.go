@@ -33,13 +33,15 @@ type Saved struct {
 
 // Status is the account as this device sees it.
 type Status struct {
-	AccountID    string                  `json:"account_id"`
-	DeviceID     string                  `json:"device_id"`
-	DeviceStatus string                  `json:"device_status"`           // account.StatusActive or StatusPending
-	ApprovalCode string                  `json:"approval_code,omitempty"` // pending: the two digits both screens show
-	RecoveryCode string                  `json:"recovery_code,omitempty"` // only when this call made it: show it once
-	Usernames    []string                `json:"usernames"`
-	Devices      []account.AccountDevice `json:"devices"`
+	AccountID    string   `json:"account_id"`
+	DeviceID     string   `json:"device_id"`
+	DeviceStatus string   `json:"device_status"`           // account.StatusActive or StatusPending
+	ApprovalCode string   `json:"approval_code,omitempty"` // pending: the two digits both screens show
+	RecoveryCode string   `json:"recovery_code,omitempty"` // only when this call made it: show it once
+	Usernames    []string `json:"usernames"`
+	// Identities are the ways to sign in to the account (password, GitHub, Google, Apple).
+	Identities []account.IdentitySummary `json:"identities"`
+	Devices    []account.AccountDevice   `json:"devices"`
 }
 
 // ErrNotSignedIn means there is no sign-in to use.
@@ -266,7 +268,7 @@ func (s *Session) status(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	out := Status{AccountID: me.AccountID, DeviceID: me.DeviceID, DeviceStatus: me.DeviceStatus, ApprovalCode: me.ApprovalCode,
-		Usernames: []string{}, Devices: me.Devices}
+		Usernames: []string{}, Identities: me.Identities, Devices: me.Devices}
 	for _, i := range me.Identities {
 		if i.Username != "" {
 			out.Usernames = append(out.Usernames, i.Username)
@@ -467,6 +469,52 @@ func (s *Session) NewRecoveryCode() (string, error) {
 		return "", err
 	}
 	return code, nil
+}
+
+// LinkGitHub adds a GitHub account (the code its page gave and the PKCE verifier) to the signed-in
+// account, and answers the account as it is now.
+func (s *Session) LinkGitHub(code, verifier string) (Status, error) {
+	return s.withAccount(func(ctx context.Context, cl *account.Client, access string) error {
+		return cl.LinkGitHub(ctx, access, code, verifier)
+	})
+}
+
+// LinkGoogle adds a Google account (an ID token and the raw nonce whose hash it carries) to the
+// signed-in account.
+func (s *Session) LinkGoogle(idToken, rawNonce string) (Status, error) {
+	return s.withAccount(func(ctx context.Context, cl *account.Client, access string) error {
+		return cl.LinkGoogle(ctx, access, idToken, rawNonce)
+	})
+}
+
+// LinkPassword gives the account a username and password to sign in with.
+func (s *Session) LinkPassword(username, password string) (Status, error) {
+	return s.withAccount(func(ctx context.Context, cl *account.Client, access string) error {
+		return cl.LinkPassword(ctx, access, username, password)
+	})
+}
+
+// Unlink removes a way to sign in (an IdentitySummary.ID from Status.Identities) from the account.
+func (s *Session) Unlink(id string) (Status, error) {
+	return s.withAccount(func(ctx context.Context, cl *account.Client, access string) error {
+		return cl.UnlinkIdentity(ctx, access, id)
+	})
+}
+
+// withAccount makes one call as the signed-in device, then re-reads the account.
+func (s *Session) withAccount(call func(context.Context, *account.Client, string) error) (Status, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx, cancel := s.ctx()
+	defer cancel()
+	cl, access, err := s.access(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	if err := call(ctx, cl, access); err != nil {
+		return Status{}, err
+	}
+	return s.status(ctx)
 }
 
 // ChangePassword changes the account's password from this device.

@@ -25,6 +25,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Laptop
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -171,3 +173,38 @@ private fun CodeBox(ch: Char?, active: Boolean, wrong: Boolean) {
 
 @Suppress("unused")
 private fun Float.px() = roundToInt()
+
+/// Waiting for the computer's person to click 允许, with the digits both screens show.
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ApprovalSheet(model: AppModel) {
+    val c = model.connection
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = { model.disconnect() }, sheetState = state) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 16.dp),
+        ) {
+            Icon(Icons.Outlined.Laptop, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(44.dp))
+            Spacer(Modifier.height(14.dp))
+            Text(
+                "请在${c.host.hostname.ifEmpty { "电脑" }}上点「允许」",
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(14.dp))
+            Text(c.approvalCode, fontSize = 40.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, letterSpacing = 6.sp)
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "电脑上会显示同样的数字。一样就说明连接没有被人从中间截获。",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(16.dp))
+            CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
+            Spacer(Modifier.height(20.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = { model.disconnect() }, modifier = Modifier.weight(1f)) { Text("取消") }
+                OutlinedButton(onClick = { model.usePairingCode() }, modifier = Modifier.weight(1f)) { Text("改用配对码") }
+            }
+        }
+    }
+}

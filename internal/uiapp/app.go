@@ -605,6 +605,7 @@ func (a *App) startEmbeddedHost() {
 		a.localHostErr = fmt.Sprintf(tr("端口 %d 已被占用"), protocol.DefaultPort)
 		return
 	}
+	srv.SetPairingApprover(a.approvePairing)
 	a.localHost = srv
 	a.localHostCtx = ctx
 	a.localHostCancel = cancel
@@ -2020,8 +2021,16 @@ func (a *App) dialEndpointAsync(endpoint, pin string, isAutoResume bool, seq uin
 	forceTCP := a.settings.ForceTCP
 	go func() {
 		cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
-			Endpoint:   endpoint,
-			PIN:        pin,
+			Endpoint:    endpoint,
+			PIN:         pin,
+			AskApproval: pin == "" && !isAutoResume,
+			OnApproval: func(code string, host protocol.HostInfo) {
+				a.runUI(func() {
+					if seq == a.reconnectSeq {
+						a.pairWaitCode, a.pinPromptHost = code, host.Hostname
+					}
+				})
+			},
 			Store:      a.authStore,
 			ICEServers: []string{"stun:stun.l.google.com:19302"},
 			ForceTCP:   forceTCP,
@@ -2129,7 +2138,18 @@ func (a *App) dialEndpointAsync(endpoint, pin string, isAutoResume bool, seq uin
 				return
 			}
 			a.connecting = false
+			a.pairWaitCode = ""
 			if err != nil {
+				var denied *clientconn.ErrPairingDenied
+				if errors.As(err, &denied) {
+					// Refused at the computer, or nobody answered: the code still works.
+					a.reconnecting = false
+					a.needPINPrompt = true
+					a.pinPromptHost = snap.Host.Hostname
+					a.pinPromptErr = denied.Reason + tr("。也可以输入那台电脑上的配对码")
+					a.page = navDevices
+					return
+				}
 				if errors.Is(err, clientconn.ErrSelfConnect) {
 					// Not something a retry fixes: this endpoint is this device's own host.
 					a.reconnecting = false

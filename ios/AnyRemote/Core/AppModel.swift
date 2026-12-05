@@ -148,6 +148,8 @@ final class AppModel: ObservableObject {
         core = MobilecoreNewCore(dir.path, UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone", listener, &err)
         listener.model = self
         Keychain.set("accountToken", nil) // the old gateway sign-in
+        StreamQuality.migrateFullChroma()
+        _ = NetworkWatch.shared // start watching, so 画质「自动」knows the network by the first stream
         if let raw = Keychain.get("accountSession"), let core, (try? core.accountRestore(raw)) != nil {
             signedIn = true
         }
@@ -157,7 +159,8 @@ final class AppModel: ObservableObject {
         }
         if let data = UserDefaults.standard.data(forKey: "savedComputers"),
            let list = try? JSONDecoder().decode([SavedComputer].self, from: data) {
-            saved = list
+            saved = Self.collapseReplaced(list)
+            if saved.count != list.count { persistSaved() }
         }
         loadSSHHosts()
         if core == nil {
@@ -176,7 +179,7 @@ final class AppModel: ObservableObject {
         startAccountPolling()
         reopenLastWindow()
         switch connection.phase {
-        case .connected, .connecting:
+        case .connected, .connecting, .approval:
             return
         case .failed where connection.errorCode != MobilecoreErrCodeLost && reconnectTries == 0:
             return // a refusal, which a retry won't fix
@@ -270,17 +273,22 @@ final class AppModel: ObservableObject {
                 if s.errorCode == MobilecoreErrCodePINRequired || s.errorCode == MobilecoreErrCodePINWrong {
                     pinPrompt = PINPrompt(endpoint: s.endpoint, hostName: s.host.hostname, message: s.errorMessage,
                                           wrong: s.errorCode == MobilecoreErrCodePINWrong)
+                } else if s.errorCode == MobilecoreErrCodeDenied {
+                    // Refused at the computer, or nobody answered: the code still works.
+                    pinPrompt = PINPrompt(endpoint: s.endpoint, hostName: s.host.hostname,
+                                          message: s.errorMessage + "。也可以输入电脑上的配对码。", wrong: true)
                 }
                 snapshot = nil
                 rttMs = nil
-                if let p = pendingApp, s.errorCode != MobilecoreErrCodePINRequired, s.errorCode != MobilecoreErrCodePINWrong {
+                if let p = pendingApp, s.errorCode != MobilecoreErrCodePINRequired, s.errorCode != MobilecoreErrCodePINWrong,
+                   s.errorCode != MobilecoreErrCodeDenied {
                     pendingApp = nil
                     alert = "连不上\(p.link.hostName.isEmpty ? "电脑" : p.link.hostName)，没能打开 \(p.link.appName)"
                 }
             case .idle:
                 snapshot = nil
                 rttMs = nil
-            case .connecting:
+            case .connecting, .approval:
                 break
             }
         case MobilecoreEventSnapshot:
@@ -404,7 +412,7 @@ final class AppModel: ObservableObject {
     func switchTo(_ c: Computer) {
         // Only skip the one already connected (or connecting): after a failure or a disconnect the
         // last computer is still in `connection.host`, and tapping it again must try again.
-        let live = connection.phase == .connected || connection.phase == .connecting
+        let live = connection.phase == .connected || connection.isConnecting
         guard !(live && c.id == connection.host.hostID) else { return }
         streaming = nil
         terminalPath = []
@@ -418,7 +426,7 @@ final class AppModel: ObservableObject {
     /// Why the last try failed, when it was this computer it tried.
     func failure(_ c: Computer) -> String? {
         let s = connection
-        guard s.phase == .failed, !s.errorMessage.isEmpty, s.errorCode != "pin_required" else { return nil }
+        guard s.phase == .failed, !s.errorMessage.isEmpty, s.errorCode != "pin_required", s.errorCode != "denied" else { return nil }
         let tried = (!s.host.hostID.isEmpty && s.host.hostID == c.id) ||
             (!s.endpoint.isEmpty && endpoints(for: c).split(separator: ",").contains(Substring(s.endpoint)))
         return tried ? s.errorMessage : nil
@@ -452,6 +460,14 @@ final class AppModel: ObservableObject {
     func disconnect() {
         stopReconnecting()
         core?.disconnect()
+    }
+
+    /// Stops waiting for 允许 at the computer and asks for its pairing code instead.
+    func usePairingCode() {
+        let s = connection
+        let eps = pendingEndpoints.isEmpty ? s.endpoint : pendingEndpoints
+        disconnect()
+        pinPrompt = PINPrompt(endpoint: eps, hostName: s.host.hostname, message: "输入电脑上「本机被控」页显示的配对码。")
     }
 
     // MARK: - Reconnecting
@@ -625,7 +641,7 @@ final class AppModel: ObservableObject {
             return
         }
         // Already connecting (just opened, reconnecting to the last computer): see who answers.
-        if connection.phase == .connecting { return }
+        if connection.isConnecting { return }
         streaming = nil
         let all = computers.mine + computers.nearbyOnly
         if let c = all.first(where: { $0.id == link.hostID }) {
@@ -773,7 +789,28 @@ final class AppModel: ObservableObject {
                                   endpoints: eps.joined(separator: ","), lastConnected: Date())
         saved.removeAll { $0.hostID == entry.hostID }
         saved.append(entry)
+        saved = Self.collapseReplaced(saved)
         persistSaved()
+    }
+
+    /// Drops remembered computers that a newer entry replaced: the same computer name at the same
+    /// address under a new ID means the computer's identity was reset (or a test copy ran), and the
+    /// old ID will never answer again. An old entry with no usable address left (only a UU tunnel's
+    /// loopback port) goes the same way. Two different computers that share a name keep their own
+    /// addresses, so both stay.
+    static func collapseReplaced(_ list: [SavedComputer]) -> [SavedComputer] {
+        func addresses(_ s: SavedComputer) -> Set<String> {
+            Set(s.endpoints.split(separator: ",").map(String.init).filter { !$0.hasPrefix("127.0.0.1:") && !$0.isEmpty })
+        }
+        var kept: [SavedComputer] = []
+        for s in list.sorted(by: { $0.lastConnected > $1.lastConnected }) {
+            let mine = addresses(s)
+            let replaced = kept.contains { newer in
+                newer.name == s.name && (mine.isEmpty || !mine.isDisjoint(with: addresses(newer)))
+            }
+            if !replaced { kept.append(s) }
+        }
+        return kept
     }
 
     func forget(_ c: Computer) {
@@ -899,8 +936,9 @@ final class AppModel: ObservableObject {
 
     /// Signs in with GitHub or Google: the page in the web-auth sheet, then the core finishes it. Closing
     /// the sheet is no error.
+    /// With link, the GitHub or Google account is added to the signed-in account instead.
     @discardableResult
-    func signIn(with provider: OAuthProvider) async -> Bool {
+    func signIn(with provider: OAuthProvider, link: Bool = false) async -> Bool {
         guard !accountBusy, oauthBusy == nil else { return false }
         let service = Self.accountService
         oauthBusy = provider
@@ -949,12 +987,18 @@ final class AppModel: ObservableObject {
         let cb = callback.absoluteString
         return await accountAction({ core in
             var err: NSError?
-            let s = provider == .github ? core.accountGitHubFinish(service, callbackURL: cb, error: &err)
-                : core.accountGoogleFinish(service, callbackURL: cb, error: &err)
+            let s: String
+            switch (provider, link) {
+            case (.github, false): s = core.accountGitHubFinish(service, callbackURL: cb, error: &err)
+            case (.google, false): s = core.accountGoogleFinish(service, callbackURL: cb, error: &err)
+            case (.github, true): s = core.accountGitHubLink(cb, error: &err)
+            case (.google, true): s = core.accountGoogleLinkFinish(cb, error: &err)
+            }
             if let err { throw err }
             return try Self.json(s, as: AccountStatus.self)
         }) { st in
             account = st
+            if link { return }
             signedIn = true
             if !st.recoveryCode.isEmpty { recoveryToShow = st.recoveryCode }
             startAccountPolling()
@@ -985,7 +1029,11 @@ final class AppModel: ObservableObject {
         switch r {
         case .success(let st):
             account = st
-            if let u = st.usernames.first { accountUser = u }
+            if let u = st.usernames.first {
+                accountUser = u
+            } else if let e = st.identities.compactMap({ $0.email }).first(where: { !$0.isEmpty }) {
+                accountUser = e // signed up with GitHub or Google: no username
+            }
             if st.active {
                 let a = await accountCall { core in
                     var err: NSError?
@@ -1031,6 +1079,30 @@ final class AppModel: ObservableObject {
             if let err { throw err }
             return s
         }) { recoveryToShow = $0 }
+    }
+
+    /// Removes a way to sign in (the last one can't go).
+    func unlink(_ identity: AccountIdentity) async {
+        await accountAction({ core in
+            var err: NSError?
+            let s = core.accountUnlink(identity.id, error: &err)
+            if let err { throw err }
+            return try Self.json(s, as: AccountStatus.self)
+        }) { account = $0 }
+    }
+
+    /// Gives an account made with GitHub or Google a username and password too.
+    func linkPassword(username: String, password: String) async -> Bool {
+        let u = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        return await accountAction({ core in
+            var err: NSError?
+            let s = core.accountLinkPassword(u, password: password, error: &err)
+            if let err { throw err }
+            return try Self.json(s, as: AccountStatus.self)
+        }) { st in
+            account = st
+            accountUser = u
+        }
     }
 
     func changePassword(old: String, new: String) async -> Bool {

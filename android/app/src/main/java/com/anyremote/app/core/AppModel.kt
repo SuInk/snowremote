@@ -84,7 +84,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         account = AccountModel(core, prefs, viewModelScope)
         ssh = SshModel(core, viewModelScope)
         prefs.getString("savedComputers", null)?.let {
-            saved = runCatching { json.decodeFromString(ListSerializer(SavedComputer.serializer()), it) }.getOrDefault(emptyList())
+            val list = runCatching { json.decodeFromString(ListSerializer(SavedComputer.serializer()), it) }.getOrDefault(emptyList())
+            saved = collapseReplaced(list)
+            if (saved.size != list.size) persistSaved()
         }
     }
 
@@ -104,7 +106,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         account.becameActive()
         startDiscovery()
         when (connection.phase) {
-            ConnectionState.PHASE_CONNECTED, ConnectionState.PHASE_CONNECTING -> return
+            ConnectionState.PHASE_CONNECTED, ConnectionState.PHASE_CONNECTING, ConnectionState.PHASE_APPROVAL -> return
             ConnectionState.PHASE_FAILED -> if (connection.errorCode != Mobilecore.ErrCodeLost && reconnectTries == 0) return
         }
         if (reconnectTries > 0 && reconnectHostId.isNotEmpty()) {
@@ -171,6 +173,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                             pinPrompt = PinPrompt(
                                 endpoint = s.endpoint, hostName = s.host.hostname, message = s.errorMessage,
                                 wrong = s.errorCode == Mobilecore.ErrCodePINWrong,
+                            )
+                        } else if (s.errorCode == Mobilecore.ErrCodeDenied) {
+                            // Refused at the computer, or nobody answered: the code still works.
+                            pinPrompt = PinPrompt(
+                                endpoint = s.endpoint, hostName = s.host.hostname,
+                                message = s.errorMessage + "。也可以输入电脑上的配对码。", wrong = true,
                             )
                         }
                         snapshot = null
@@ -284,7 +292,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// Why the last try failed, when it was this computer it tried.
     fun failure(c: Computer): String? {
         val s = connection
-        if (s.phase != ConnectionState.PHASE_FAILED || s.errorMessage.isEmpty() || s.errorCode == "pin_required") return null
+        if (s.phase != ConnectionState.PHASE_FAILED || s.errorMessage.isEmpty() || s.errorCode == "pin_required" || s.errorCode == "denied") return null
         val tried = (s.host.hostId.isNotEmpty() && s.host.hostId == c.id) ||
             (s.endpoint.isNotEmpty() && s.endpoint in endpoints(c).split(","))
         return if (tried) s.errorMessage else null
@@ -323,6 +331,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun disconnect() {
         stopReconnecting()
         core?.disconnect()
+    }
+
+    /// Stops waiting for 允许 at the computer and asks for its pairing code instead.
+    fun usePairingCode() {
+        val s = connection
+        val eps = pendingEndpoints.ifEmpty { s.endpoint }
+        disconnect()
+        pinPrompt = PinPrompt(endpoint = eps, hostName = s.host.hostname, message = "输入电脑上「本机被控」页显示的配对码。", wrong = false)
     }
 
     private fun scheduleReconnect() {
@@ -491,7 +507,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (s.endpoint.isNotEmpty() && s.endpoint !in eps) eps.add(0, s.endpoint)
         eps.removeAll { it.startsWith("127.0.0.1:") }
         val entry = SavedComputer(s.host.hostId, s.host.hostname.ifEmpty { "电脑" }, eps.joinToString(","), System.currentTimeMillis())
-        saved = saved.filter { it.hostId != entry.hostId } + entry
+        saved = collapseReplaced(saved.filter { it.hostId != entry.hostId } + entry)
         persistSaved()
     }
 

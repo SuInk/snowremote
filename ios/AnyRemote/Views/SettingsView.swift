@@ -6,7 +6,6 @@ struct MeView: View {
     @EnvironmentObject private var uu: UURemoteService
     @AppStorage("portraitMode") private var portraitMode = PortraitMode.columns.rawValue
     @AppStorage("streamQuality") private var streamQuality = StreamQuality.auto.rawValue
-    @AppStorage("fullChroma") private var fullChroma = false
 
     var body: some View {
         NavigationStack {
@@ -32,7 +31,7 @@ struct MeView: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(model.signedIn ? model.accountUser : "登录账号")
                                     .font(.title3.weight(.semibold))
-                                Text(!model.signedIn ? "同一账号的电脑和手机互连不用配对码" : model.accountPending ? "等另一台设备批准这台手机" : "AnyRemote 账号")
+                                Text(!model.signedIn ? "同账号设备互连免配对码" : model.accountPending ? "等另一台设备批准这台手机" : "AnyRemote 账号")
                                     .font(.subheadline)
                                     .foregroundStyle(Color.secondary)
                                     .lineLimit(2)
@@ -42,26 +41,6 @@ struct MeView: View {
                     }
                 }
 
-                Section {
-                    NavigationLink {
-                        SavedComputersView()
-                    } label: {
-                        LabeledContent {
-                            Text("\(model.saved.count) 台")
-                        } label: {
-                            Label("连过的电脑", systemImage: "laptopcomputer")
-                        }
-                    }
-                    if model.signedIn, let devices = model.account?.devices {
-                        LabeledContent {
-                            Text("\(devices.filter { !$0.isSelf }.count) 台")
-                        } label: {
-                            Label("账号里的设备", systemImage: "person.2")
-                        }
-                    }
-                } header: {
-                    Text("电脑")
-                }
 
                 UUAccountSection(account: uu.account)
 
@@ -78,13 +57,10 @@ struct MeView: View {
                     } label: {
                         Label("画质", systemImage: "sparkles.tv")
                     }
-                    Toggle(isOn: $fullChroma) {
-                        Label("彩色文字更清晰", systemImage: "paintpalette")
-                    }
                 } header: {
                     Text("远程画面")
                 } footer: {
-                    Text((PortraitMode(rawValue: portraitMode) ?? .columns).detail + "。打开窗口后也可以在右上角随时切换。「彩色文字更清晰」保留完整的颜色细节，代码高亮等彩色小字不发虚，多用一些流量；手机解不了时会自动换回普通画面。")
+                    Text((PortraitMode(rawValue: portraitMode) ?? .columns).detail + "，窗口里可在右上角切换。\n画质「\((StreamQuality(rawValue: streamQuality) ?? .auto).title)」：\((StreamQuality(rawValue: streamQuality) ?? .auto).detail)。")
                 }
 
                 Section {
@@ -102,39 +78,6 @@ struct MeView: View {
             }
             .navigationTitle("设置")
         }
-    }
-}
-
-/// The computers this phone connected to, which it reconnects to without a pairing code.
-private struct SavedComputersView: View {
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        List {
-            Section {
-                ForEach(model.saved.sorted { $0.lastConnected > $1.lastConnected }) { s in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(s.name)
-                        Text("上次连接 " + s.lastConnected.formatted(.relative(presentation: .named)))
-                            .font(.subheadline)
-                            .foregroundStyle(Color.secondary)
-                    }
-                    .swipeActions {
-                        Button("忘记", role: .destructive) {
-                            model.forget(Computer(id: s.hostID, name: s.name, reach: .offline, onAccount: false, saved: s))
-                        }
-                    }
-                }
-            } footer: {
-                Text("左滑可以忘记一台电脑。忘记后再连接它要重新输入配对码。")
-            }
-        }
-        .overlay {
-            if model.saved.isEmpty {
-                ContentUnavailableView("还没有连过电脑", systemImage: "laptopcomputer")
-            }
-        }
-        .navigationTitle("连过的电脑")
     }
 }
 
@@ -243,11 +186,7 @@ private struct SignedInView: View {
 
     var body: some View {
         Form {
-            Section {
-                LabeledContent("用户名", value: model.accountUser)
-            } footer: {
-                Text("同一账号下的电脑和手机互相认识，连接时不用配对码。")
-            }
+            SignInMethodsSection()
 
             if !model.approvals.isEmpty {
                 Section("请求加入") {
@@ -291,7 +230,9 @@ private struct SignedInView: View {
 
             Section {
                 Button("生成新的恢复码") { Task { await model.newRecoveryCode() } }
-                Button("修改密码") { changePassword = true }
+                if model.account?.identity("password") != nil {
+                    Button("修改密码") { changePassword = true }
+                }
             } footer: {
                 Text("所有设备都丢了、或者忘了密码时，只能靠恢复码找回账号。生成新的后，旧的就不能用了。")
             }
@@ -313,6 +254,134 @@ private struct SignedInView: View {
             Text("它会被退出登录，之后连接要重新输配对码。")
         }
         .sheet(isPresented: $changePassword) { ChangePasswordSheet() }
+    }
+}
+
+/// The account's ways to sign in: each bound one can be unbound (not the last), each missing one bound.
+private struct SignInMethodsSection: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var unlinking: AccountIdentity?
+    @State private var settingPassword = false
+
+    var body: some View {
+        let ids = model.account?.identities ?? []
+        Section {
+            row(provider: "password", title: "用户名和密码", symbol: "key.fill", available: true) { settingPassword = true }
+            if model.accountProviders.github || model.account?.identity("github") != nil {
+                row(provider: "github", title: "GitHub", symbol: "chevron.left.forwardslash.chevron.right", available: model.accountProviders.github) {
+                    Task { await model.signIn(with: .github, link: true) }
+                }
+            }
+            if model.accountProviders.google || model.account?.identity("google") != nil {
+                row(provider: "google", title: "Google", symbol: "g.circle.fill", available: model.accountProviders.google) {
+                    Task { await model.signIn(with: .google, link: true) }
+                }
+            }
+            if model.account?.identity("apple") != nil {
+                row(provider: "apple", title: "Apple", symbol: "apple.logo", available: false) {}
+            }
+        } header: {
+            Text("登录方式")
+        } footer: {
+            Text(ids.count <= 1 ? "绑定后，用其中任何一种都能登录这个账号。" : "用其中任何一种都能登录这个账号。左滑可以解绑，至少要留一种。")
+        }
+        .task { await model.fetchAccountProviders() }
+        .confirmationDialog("解绑\(name(unlinking?.provider ?? ""))？", isPresented: Binding(get: { unlinking != nil }, set: { if !$0 { unlinking = nil } }), titleVisibility: .visible) {
+            Button("解绑", role: .destructive) {
+                if let i = unlinking { Task { await model.unlink(i) } }
+            }
+        } message: {
+            Text("解绑后不能再用它登录这个账号，以后可以重新绑定。")
+        }
+        .sheet(isPresented: $settingPassword) { LinkPasswordSheet() }
+    }
+
+    private func name(_ provider: String) -> String {
+        switch provider {
+        case "password": return "用户名和密码"
+        case "github": return "GitHub"
+        case "google": return "Google"
+        case "apple": return "Apple"
+        default: return provider
+        }
+    }
+
+    @ViewBuilder
+    private func row(provider: String, title: String, symbol: String, available: Bool, bind: @escaping () -> Void) -> some View {
+        let bound = model.account?.identity(provider)
+        let only = (model.account?.identities.count ?? 0) <= 1
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(bound?.detail ?? "未绑定")
+                    .font(.subheadline)
+                    .foregroundStyle(Color.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer()
+            if bound == nil {
+                if model.oauthBusy?.rawValue == provider {
+                    ProgressView()
+                } else if available {
+                    Button("绑定", action: bind)
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .disabled(model.accountBusy || model.oauthBusy != nil)
+                }
+            } else if only {
+                Text("唯一方式").font(.footnote).foregroundStyle(Color.secondary)
+            }
+        }
+        .swipeActions {
+            if let bound, !only {
+                Button("解绑", role: .destructive) { unlinking = bound }
+            }
+        }
+    }
+}
+
+/// Gives an account made with GitHub or Google a username and password.
+private struct LinkPasswordSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var username = ""
+    @State private var password = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("用户名", text: $username)
+                        .textContentType(.username)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    SecureField("密码（至少 8 位）", text: $password)
+                        .textContentType(.newPassword)
+                } footer: {
+                    if let err = model.accountError {
+                        Text(err).foregroundStyle(.red)
+                    } else {
+                        Text("设置后，也可以用用户名和密码登录这个账号。")
+                    }
+                }
+            }
+            .navigationTitle("设置用户名和密码")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        Task { if await model.linkPassword(username: username, password: password) { dismiss() } }
+                    }
+                    .disabled(username.isEmpty || password.count < 8 || model.accountBusy)
+                }
+            }
+        }
+        .onAppear { model.accountError = nil }
     }
 }
 

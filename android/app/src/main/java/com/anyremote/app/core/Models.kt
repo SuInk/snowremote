@@ -94,15 +94,20 @@ data class ConnectionState(
     val p2p: Boolean = false,
     @SerialName("error_code") val errorCode: String = "",
     @SerialName("error_message") val errorMessage: String = "",
+    @SerialName("approval_code") val approvalCode: String = "",
 ) {
     val isRelay: Boolean get() = endpoint.contains("/r/")
     val isForwarded: Boolean get() = endpoint.contains("/f/")
     val connected: Boolean get() = phase == PHASE_CONNECTED
-    val live: Boolean get() = phase == PHASE_CONNECTED || phase == PHASE_CONNECTING
+    /// Connecting, or waiting at the computer for 允许.
+    val connecting: Boolean get() = phase == PHASE_CONNECTING || phase == PHASE_APPROVAL
+    val live: Boolean get() = phase == PHASE_CONNECTED || connecting
 
     companion object {
         const val PHASE_IDLE = "idle"
         const val PHASE_CONNECTING = "connecting"
+        /// The computer's person is asked to allow this phone; approvalCode shows on both screens.
+        const val PHASE_APPROVAL = "approval"
         const val PHASE_CONNECTED = "connected"
         const val PHASE_FAILED = "failed"
     }
@@ -126,6 +131,20 @@ data class SavedComputer(
     val endpoints: String, // comma-separated, raced
     val lastConnected: Long,
 )
+
+/// Drops remembered computers that a newer entry replaced: the same computer name at the same
+/// address under a new ID means the computer's identity was reset (or a test copy ran), and the old
+/// ID will never answer again. An old entry with no usable address left (only a UU tunnel's loopback
+/// port) goes the same way. Two different computers that share a name keep their own addresses.
+fun collapseReplaced(list: List<SavedComputer>): List<SavedComputer> {
+    fun addresses(s: SavedComputer) = s.endpoints.split(",").filter { it.isNotBlank() && !it.startsWith("127.0.0.1:") }.toSet()
+    val kept = mutableListOf<SavedComputer>()
+    for (s in list.sortedByDescending { it.lastConnected }) {
+        val mine = addresses(s)
+        if (kept.none { it.name == s.name && (mine.isEmpty() || mine.intersect(addresses(it)).isNotEmpty()) }) kept += s
+    }
+    return kept
+}
 
 /// A computer to list: remembered, found nearby, or both, merged by host ID.
 data class Computer(

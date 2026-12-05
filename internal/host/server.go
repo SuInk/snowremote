@@ -92,6 +92,87 @@ type Server struct {
 
 	winRestoreMu sync.Mutex
 	origWindows  map[uint32]savedWindowBounds
+
+	pairMu     sync.Mutex
+	approver   PairingApprover
+	pairAsking bool                 // one request on screen at a time
+	pairDenied map[string]time.Time // devices refused lately, which aren't asked about again for a while
+}
+
+// PairingRequest is a device asking the person at this computer to let it in (no pairing code).
+type PairingRequest struct {
+	DeviceID   string
+	DeviceName string
+	// Code is the four digits the device shows too: the same on both screens means nobody in between.
+	Code string
+}
+
+// PairingApprover asks the person at this computer whether to let a device in, and answers when they
+// do. It gives up (false) when ctx ends.
+type PairingApprover func(ctx context.Context, req PairingRequest) bool
+
+// pairingDeniedCooldown keeps a refused device from asking again right away.
+const pairingDeniedCooldown = 30 * time.Second
+
+// SetPairingApprover lets devices ask to be let in without a code; nil (the default, e.g. a computer
+// with nobody at a screen) wants the code.
+func (s *Server) SetPairingApprover(fn PairingApprover) {
+	s.pairMu.Lock()
+	s.approver = fn
+	s.pairMu.Unlock()
+}
+
+// canAskPairing reports whether a device's request may go to the person at this computer.
+func (s *Server) canAskPairing(deviceID string) bool {
+	s.pairMu.Lock()
+	defer s.pairMu.Unlock()
+	if s.approver == nil || s.auth.PairingLocked() {
+		return false
+	}
+	return time.Since(s.pairDenied[deviceID]) > pairingDeniedCooldown
+}
+
+// askPairing shows one request at a time and waits for the answer.
+func (s *Server) askPairing(req PairingRequest) (bool, string) {
+	s.pairMu.Lock()
+	fn := s.approver
+	if fn == nil {
+		s.pairMu.Unlock()
+		return false, "这台电脑现在不能确认，请改用配对码"
+	}
+	if s.pairAsking {
+		s.pairMu.Unlock()
+		return false, "电脑上正在确认另一台设备，请稍后再试"
+	}
+	s.pairAsking = true
+	s.pairMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), protocol.PairingApprovalTimeout)
+	ok := fn(ctx, req)
+	timedOut := ctx.Err() != nil
+	cancel()
+
+	s.pairMu.Lock()
+	s.pairAsking = false
+	if !ok {
+		if s.pairDenied == nil {
+			s.pairDenied = map[string]time.Time{}
+		}
+		for id, at := range s.pairDenied {
+			if time.Since(at) > pairingDeniedCooldown {
+				delete(s.pairDenied, id)
+			}
+		}
+		s.pairDenied[req.DeviceID] = time.Now()
+	}
+	s.pairMu.Unlock()
+	if ok {
+		return true, ""
+	}
+	if timedOut {
+		return false, "电脑上没有人点允许，已超时"
+	}
+	return false, "电脑上拒绝了这台设备"
 }
 
 type savedWindowBounds struct {
@@ -938,8 +1019,10 @@ func (c *clientConn) performHandshake() bool {
 		chainWanted = true
 		chainSeq, _ = c.srv.auth.AccountChainHead()
 	}
+	// A device asking to be allowed (no code) gets a channel without one when someone can answer here.
+	approval := !trusted && hello.AskApproval && c.srv.canAskPairing(hello.DeviceID)
 	pairingCode := ""
-	if !trusted {
+	if !trusted && !approval {
 		pairingCode = c.srv.auth.CurrentPairingCode()
 	}
 	sec, err := securechan.Derive(eph, hello.KexPublicKey, pqSecret, tr, pairingCode, true)
@@ -949,7 +1032,8 @@ func (c *clientConn) performHandshake() bool {
 	}
 	chalEnv, _ := protocol.NewEnvelope(protocol.MsgHelloChallenge, env.RequestID, protocol.HelloChallenge{
 		Nonce:       nonce,
-		RequiresPIN: !trusted,
+		RequiresPIN: !trusted && !approval,
+		Approval:    approval,
 		// Only what the client needs before the channel is up; the full HostInfo comes sealed in the ack.
 		Host:          publicHostInfo(c.srv.HostInfo()),
 		HostPublicKey: tr.HostPublicKey,
@@ -969,7 +1053,7 @@ func (c *clientConn) performHandshake() bool {
 
 	_, rawAuth, err := c.readMessage()
 	if err != nil {
-		if errors.Is(err, securechan.ErrOpen) && !trusted {
+		if errors.Is(err, securechan.ErrOpen) && !trusted && !approval {
 			// A client with another pairing code derives other keys; count it like a wrong code. The
 			// refusal is sealed with this side's keys, so the client sees only that it cannot open it.
 			_ = c.srv.auth.NotePairingFailure()
@@ -998,7 +1082,21 @@ func (c *clientConn) performHandshake() bool {
 			return false
 		}
 	}
-	if err := c.srv.auth.VerifyAndAuthenticate(hello.DeviceID, hello.DeviceName, hello.PublicKey, tr.HashBase64(), authMsg.Signature, authMsg.PIN); err != nil {
+	if approval {
+		if err := auth.VerifyDeviceSignature(hello.DeviceID, hello.PublicKey, tr.HashBase64(), authMsg.Signature); err != nil {
+			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
+			return false
+		}
+		ok, why := c.srv.askPairing(PairingRequest{DeviceID: hello.DeviceID, DeviceName: hello.DeviceName, Code: auth.ApprovalCode(tr.Hash())})
+		if !ok {
+			c.sendSyncError(authEnv.RequestID, protocol.ErrCodePairingDenied, why)
+			return false
+		}
+		if err := c.srv.auth.TrustApproved(hello.DeviceID, hello.DeviceName, hello.PublicKey); err != nil {
+			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
+			return false
+		}
+	} else if err := c.srv.auth.VerifyAndAuthenticate(hello.DeviceID, hello.DeviceName, hello.PublicKey, tr.HashBase64(), authMsg.Signature, authMsg.PIN); err != nil {
 		c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
 		return false
 	}

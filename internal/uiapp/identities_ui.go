@@ -1,0 +1,208 @@
+package uiapp
+
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"anyremote/internal/account"
+	"anyremote/internal/accountsession"
+)
+
+// MARK: - Ways to sign in (binding GitHub, Google and a password to the account)
+
+// identityFor is the account's sign-in with provider, if it has one.
+func (a *App) identityFor(provider string) (account.IdentitySummary, bool) {
+	for _, i := range a.acctStatus.Identities {
+		if i.Provider == provider {
+			return i, true
+		}
+	}
+	return account.IdentitySummary{}, false
+}
+
+// accountDisplayName is who is signed in: the username, else the first address a sign-in carries.
+func (a *App) accountDisplayName() string {
+	if sv := a.acct.Current(); sv != nil && sv.Username != "" {
+		return sv.Username
+	}
+	for _, i := range a.acctStatus.Identities {
+		if i.Username != "" {
+			return i.Username
+		}
+	}
+	for _, i := range a.acctStatus.Identities {
+		if i.Email != "" {
+			return i.Email
+		}
+	}
+	if a.settings.AccountUser != "" {
+		return a.settings.AccountUser
+	}
+	return tr("AnyRemote 账号")
+}
+
+// unlinkIdentity removes a way to sign in, after a second click on the same row.
+func (a *App) unlinkIdentity(id string) {
+	if a.acctConfirmUnlink != id {
+		a.acctConfirmUnlink = id
+		return
+	}
+	a.acctConfirmUnlink = ""
+	var st accountsession.Status
+	a.accountCall(func() (err error) { st, err = a.acct.Unlink(id); return err }, func(err error) {
+		if err == nil {
+			a.acctStatus = st
+			a.acctNote = tr("已解绑")
+		}
+	})
+}
+
+// linkPassword gives an account made with GitHub or Google a username and password too.
+func (a *App) linkPassword() {
+	user, pass := strings.TrimSpace(a.acctUserDraft), a.acctNewPassDraft
+	if user == "" || pass == "" {
+		a.acctErr = tr("请填写用户名和密码")
+		return
+	}
+	var st accountsession.Status
+	a.accountCall(func() (err error) { st, err = a.acct.LinkPassword(user, pass); return err }, func(err error) {
+		if err == nil {
+			a.acctStatus = st
+			a.acctLinkPassword, a.acctNewPassDraft = false, ""
+			a.settings.AccountUser = user
+			a.saveSettings()
+			a.acctNote = tr("已设置用户名和密码")
+		}
+	})
+}
+
+// renderSignInMethods lists the account's ways to sign in: each can be bound or unbound here, and the
+// last one stays so the account can always be signed in to.
+func (a *App) renderSignInMethods(c *ui.Context) {
+	a.loadProviders()
+	if u := a.oauth.open; u != "" {
+		a.oauth.open = ""
+		c.OpenURL(u)
+	}
+	t := c.Theme()
+	only := len(a.acctStatus.Identities) <= 1
+
+	row := func(key string, icon func(), title, sub string, trailing func()) {
+		ui.Row(c.Key(key)).FillWidth().MinHeight(macOr(44, 60)).Padding(macOr(7, 10), macOr(12, 16)).Gap(macOr(10, 14)).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Size(macOr(18, 22), macOr(18, 22)).Center().Children(icon)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+				ui.Text(c, title).FontSize(macOr(13, 16)).SingleLine()
+				if sub != "" {
+					ui.Text(c, sub).FontSize(macOr(11.5, 12.5)).TextColor(t.TextMuted).SingleLine().TruncateMiddle()
+				}
+			})
+			trailing()
+		})
+	}
+	brand := func(svg *ui.SVG) func() {
+		return func() { ui.Icon(c, svg).Size(macOr(16, 20), macOr(16, 20)).TextColor(t.Text) }
+	}
+	// action is the trailing button: 绑定 when unbound, 解绑 (then 确认解绑) when bound.
+	action := func(key string, id account.IdentitySummary, bound bool, bind func()) func() {
+		return func() {
+			if busy := a.oauth.busy; busy != "" && a.oauth.link && strings.HasPrefix(key, busy) {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Spinner(c).Size(13, 13)
+					if macLink(c, key+"-cancel", tr("取消")) {
+						a.cancelOAuth()
+					}
+				})
+				return
+			}
+			if !bound {
+				if pillButton(c.Key(key+"-bind"), tr("绑定"), false, 30).Clicked() && !a.acctBusy {
+					a.acctConfirmUnlink = ""
+					bind()
+				}
+				return
+			}
+			if only {
+				ui.Text(c, tr("唯一的登录方式")).FontSize(macOr(11.5, 12.5)).TextColor(t.TextMuted)
+				return
+			}
+			label := tr("解绑")
+			if a.acctConfirmUnlink == id.ID {
+				label = tr("确认解绑")
+			}
+			if pillButton(c.Key(key+"-unbind"), label, false, 30).Clicked() && !a.acctBusy {
+				a.unlinkIdentity(id.ID)
+			}
+		}
+	}
+
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		sectionHeader(c, tr("登录方式"), "")
+		groupedCard(c, func() {
+			first := true
+			divider := func() {
+				if !first {
+					ui.Divider(c).Margin(0, 0, 0, macOr(40, 52))
+				}
+				first = false
+			}
+
+			pw, hasPw := a.identityFor(account.ProviderPassword)
+			divider()
+			sub := tr("未设置")
+			if hasPw {
+				sub = pw.Username
+			}
+			row("id-password", func() { sf(c, "key", svgLock, macOr(15, 19)).Color(t.Text) }, tr("用户名和密码"), sub,
+				action("password", pw, hasPw, func() {
+					a.acctLinkPassword, a.acctErr, a.acctNote = true, "", ""
+				}))
+			if a.acctLinkPassword && !hasPw {
+				ui.Column(c).FillWidth().Gap(8).Padding(0, macOr(12, 16), macOr(10, 14), macOr(12, 16)).Children(func() {
+					a.accountInput(c, "id-pw-user", tr("用户名"), &a.acctUserDraft, tr("字母、数字"), false)
+					a.accountInput(c, "id-pw-pass", tr("密码"), &a.acctNewPassDraft, tr("至少 8 位"), true)
+					ui.Row(c).FillWidth().Gap(8).Children(func() {
+						if pillButton(c.Key("id-pw-cancel"), tr("取消"), false, 36).Grow(1).Clicked() {
+							a.acctLinkPassword, a.acctNewPassDraft = false, ""
+						}
+						if pillButton(c.Key("id-pw-save"), tr("保存"), true, 36).Grow(1).Clicked() {
+							a.linkPassword()
+						}
+					})
+				})
+			}
+
+			if gh, ok := a.identityFor(account.ProviderGitHub); ok || a.githubOn() {
+				divider()
+				sub := tr("未绑定")
+				if ok {
+					sub = gh.Email
+					if sub == "" {
+						sub = tr("已绑定")
+					}
+				}
+				row("id-github", brand(svgGitHubMark), "GitHub", sub, action("github", gh, ok, func() { a.signInWithGitHub(c, true) }))
+			}
+			if g, ok := a.identityFor(account.ProviderGoogle); ok || a.googleOn() {
+				divider()
+				sub := tr("未绑定")
+				if ok {
+					sub = g.Email
+					if sub == "" {
+						sub = tr("已绑定")
+					}
+				}
+				row("id-google", brand(svgGoogleG), "Google", sub, action("google", g, ok, func() { a.signInWithGoogle(true) }))
+			}
+			if ap, ok := a.identityFor(account.ProviderApple); ok {
+				divider()
+				sub := ap.Email
+				if sub == "" {
+					sub = tr("已绑定")
+				}
+				row("id-apple", func() { sf(c, "apple.logo", svgUser, macOr(15, 19)).Color(t.Text) }, "Apple", sub, action("apple", ap, true, func() {}))
+			}
+		})
+		ui.Text(c, tr("绑定后，用其中任何一种都能登录这个账号。至少要留一种。")).FontSize(12.5).TextColor(t.TextMuted).Padding(0, 4)
+	})
+}

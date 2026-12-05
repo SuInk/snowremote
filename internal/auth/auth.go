@@ -345,6 +345,65 @@ func (s *Store) IsSelf(deviceID, pubKeyB64 string) bool {
 }
 
 func (s *Store) VerifyAndAuthenticate(deviceID, deviceName, pubKeyB64, nonceB64, sigB64, pin string) error {
+	if err := VerifyDeviceSignature(deviceID, pubKeyB64, nonceB64, sigB64); err != nil {
+		return err
+	}
+	if s.IsTrusted(deviceID, pubKeyB64) {
+		return nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.now().Before(s.lockedUntil) {
+		return ErrPairingLocked
+	}
+	s.refreshLocked()
+	if !s.matchLocked(pin) {
+		return s.failLocked()
+	}
+	// A generated code pairs one device only.
+	if !s.pinFixed {
+		s.rotateLocked()
+	}
+	s.pinFailures = 0
+	return s.trustLocked(deviceID, deviceName, pubKeyB64)
+}
+
+// TrustApproved trusts a device the person at this computer allowed (after VerifyDeviceSignature).
+func (s *Store) TrustApproved(deviceID, deviceName, pubKeyB64 string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.trustLocked(deviceID, deviceName, pubKeyB64)
+}
+
+func (s *Store) trustLocked(deviceID, deviceName, pubKeyB64 string) error {
+	s.peers[deviceID] = TrustedPeer{
+		DeviceID:   deviceID,
+		DeviceName: deviceName,
+		PublicKey:  pubKeyB64,
+		PairedAt:   time.Now().Unix(),
+	}
+	return s.savePeersLocked()
+}
+
+// PairingLocked reports whether too many wrong codes locked pairing for now.
+func (s *Store) PairingLocked() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.now().Before(s.lockedUntil)
+}
+
+// ApprovalCode is the four digits a device and a computer both show while the person allows the
+// device (HelloChallenge.Approval). They come from the handshake transcript hash, so a connection
+// someone in between altered shows different digits on the two screens.
+func ApprovalCode(transcriptHash []byte) string {
+	h := sha256.Sum256(append([]byte("anyremote pairing approval v1\x00"), transcriptHash...))
+	n := (uint32(h[0])<<24 | uint32(h[1])<<16 | uint32(h[2])<<8 | uint32(h[3])) % 10000
+	return fmt.Sprintf("%04d", n)
+}
+
+// VerifyDeviceSignature checks that pubKeyB64 is deviceID's key and signed the nonce.
+func VerifyDeviceSignature(deviceID, pubKeyB64, nonceB64, sigB64 string) error {
 	pubBytes, err := base64.StdEncoding.DecodeString(pubKeyB64)
 	if err != nil || len(pubBytes) != ed25519.PublicKeySize {
 		return errors.New("invalid ed25519 public key")
@@ -366,33 +425,7 @@ func (s *Store) VerifyAndAuthenticate(deviceID, deviceName, pubKeyB64, nonceB64,
 	if !ed25519.Verify(ed25519.PublicKey(pubBytes), nonce, sig) {
 		return errors.New("ed25519 signature verification failed")
 	}
-
-	if s.IsTrusted(deviceID, pubKeyB64) {
-		return nil
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.now().Before(s.lockedUntil) {
-		return ErrPairingLocked
-	}
-	s.refreshLocked()
-	if !s.matchLocked(pin) {
-		return s.failLocked()
-	}
-	// A generated code pairs one device only.
-	if !s.pinFixed {
-		s.rotateLocked()
-	}
-	s.pinFailures = 0
-
-	s.peers[deviceID] = TrustedPeer{
-		DeviceID:   deviceID,
-		DeviceName: deviceName,
-		PublicKey:  pubKeyB64,
-		PairedAt:   time.Now().Unix(),
-	}
-	return s.savePeersLocked()
+	return nil
 }
 
 // failLocked counts one wrong pairing code and locks pairing after PairingMaxFailures of them.

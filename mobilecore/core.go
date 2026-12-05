@@ -58,8 +58,11 @@ type Listener interface {
 const (
 	PhaseIdle       = "idle"
 	PhaseConnecting = "connecting"
-	PhaseConnected  = "connected"
-	PhaseFailed     = "failed"
+	// PhaseApproval: the computer's person is being asked to allow this device; StateEvent.ApprovalCode
+	// is the four digits to show (the computer shows the same). Connected or failed follows.
+	PhaseApproval  = "approval"
+	PhaseConnected = "connected"
+	PhaseFailed    = "failed"
 )
 
 // Error codes of a failed connection, StateEvent.ErrorCode.
@@ -67,6 +70,7 @@ const (
 	ErrCodeSelf        = "self"         // the endpoint is this device's own host
 	ErrCodePINRequired = "pin_required" // the host doesn't know this device yet: ask for its pairing code
 	ErrCodePINWrong    = "pin_wrong"    // the code was wrong, expired, or tried too often (ErrorMessage says)
+	ErrCodeDenied      = "denied"       // the computer's person refused, or didn't answer: offer the code
 	ErrCodeNetwork     = "network"      // anything else
 	ErrCodeLost        = "lost"         // a connection that was up dropped
 )
@@ -79,6 +83,7 @@ type StateEvent struct {
 	P2P          bool              `json:"p2p"`
 	ErrorCode    string            `json:"error_code,omitempty"`
 	ErrorMessage string            `json:"error_message,omitempty"`
+	ApprovalCode string            `json:"approval_code,omitempty"` // PhaseApproval
 }
 
 // UnlockEvent reports unlocking the computer's screen.
@@ -321,8 +326,15 @@ func (c *Core) current(seq uint64) bool {
 func (c *Core) dial(seq uint64, endpoint, pin string) {
 	var cli *clientconn.Client
 	cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
-		Endpoint:   endpoint,
-		PIN:        pin,
+		Endpoint: endpoint,
+		PIN:      pin,
+		// A computer that doesn't know this device yet asks its person instead of wanting the code.
+		AskApproval: pin == "",
+		OnApproval: func(code string, host protocol.HostInfo) {
+			if c.current(seq) {
+				c.setState(StateEvent{Phase: PhaseApproval, Endpoint: endpoint, Host: host, ApprovalCode: code})
+			}
+		},
 		Store:      c.store,
 		ICEServers: stunServers,
 		Callbacks: clientconn.Callbacks{
@@ -435,7 +447,10 @@ func (c *Core) dial(seq uint64, endpoint, pin string) {
 
 // classify turns a failed dial into an error code and words for the user.
 func classify(err error) (code, message string) {
+	var denied *clientconn.ErrPairingDenied
 	switch {
+	case errors.As(err, &denied):
+		return ErrCodeDenied, denied.Reason
 	case errors.Is(err, clientconn.ErrSelfConnect):
 		return ErrCodeSelf, "这是本机自己，不能连接并控制本机"
 	case errors.Is(err, clientconn.ErrPINRequired):
