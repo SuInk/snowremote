@@ -85,11 +85,21 @@ func (a *App) renderDesktopShell(c *ui.Context, winW, winH, rightInset, bottomSa
 		}
 		mt := desktopMainTheme(t)
 		ui.Themed(c, mt).Grow(1).Basis(0).MinWidth(0).FillHeight().Background(mt.Background).Children(func() {
-			a.renderMacTopBar(c, rightInset)
-			a.renderBanners(c)
-			ui.Column(c).Grow(1).Basis(0).FillWidth().Children(func() {
-				a.renderPage(c)
-			})
+			if a.mode == modeWindowStream && (a.conn == nil && !a.reconnecting || a.activeWindow == nil) {
+				a.leaveStreamToBrowser()
+			}
+			if a.mode == modeWindowStream {
+				// A window open: its picture fills the main area, beside the sidebar.
+				a.renderDesktopStreamBar(c, rightInset)
+				a.renderBanners(c)
+				a.renderDesktopStream(c)
+			} else {
+				a.renderMacTopBar(c, rightInset)
+				a.renderBanners(c)
+				ui.Column(c).Grow(1).Basis(0).FillWidth().Children(func() {
+					a.renderPage(c)
+				})
+			}
 			a.renderMacDialogs(c)
 		})
 	})
@@ -385,127 +395,6 @@ func (a *App) renderSidebarWindows(c *ui.Context) {
 	if len(items) == 0 && len(a.snapshot.Sessions) == 0 {
 		ui.Text(c, tr("没有打开的窗口")).FontSize(12.5).TextColor(t.TextMuted).Padding(6, 10, 6, 30)
 	}
-}
-
-// renderDesktopWindowGrid shows windows as tiles; a click opens the window. The phone's viewing
-// modes (分栏, 掌机, 竖屏重排) are not offered here: on a desktop the window is shown as it is.
-func (a *App) renderDesktopWindowGrid(c *ui.Context, title string, items []appWinItem) {
-	if len(items) == 0 {
-		return
-	}
-	t := c.Theme()
-	cols := int((a.mainWidth(c) - 48) / 240)
-	cols = max(1, min(cols, 4))
-	ui.Column(c).FillWidth().Gap(10).Children(func() {
-		ui.Text(c, title).FontSize(12.5).TextColor(t.TextMuted).Padding(4, 2, 0, 2)
-		for i := 0; i < len(items); i += cols {
-			ui.Row(c).FillWidth().Gap(12).Children(func() {
-				for j := 0; j < cols; j++ {
-					if i+j >= len(items) {
-						ui.Box(c).Grow(1).Basis(0)
-						continue
-					}
-					a.renderDesktopWindowTile(c, items[i+j])
-				}
-			})
-		}
-	})
-}
-
-func (a *App) renderDesktopWindowTile(c *ui.Context, it appWinItem) {
-	t := c.Theme()
-	key := "dtile-" + it.app.ID
-	label := it.app.Name
-	if it.win != nil {
-		key = fmt.Sprintf("dtile-%d", it.win.WindowID)
-		if it.win.Title != "" {
-			label = it.win.Title
-		}
-	}
-	tile := ui.ButtonBase(c.Key(key)).Grow(1).Basis(0).MinWidth(0).Padding(10).Radius(14).
-		Background(t.Surface).AlignItems(ui.Stretch).Label(label)
-	if tile.Hovered() {
-		tile.Background(t.SurfaceHover)
-	}
-	if it.win != nil {
-		win, app := *it.win, it.app
-		tile.ContextMenu(func(m *ui.Menu) { a.buildWindowActionMenu(m, app, win) })
-	}
-	tile.Children(func() {
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
-			if it.win != nil {
-				a.renderWindowThumb(c, it.app, *it.win, 8)
-			}
-			ui.Row(c).FillWidth().Gap(10).Padding(0, 4, 4, 4).AlignItems(ui.Center).Children(func() {
-				a.renderAppIcon(c, it.app, 28)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-					ui.Text(c, label).FontSize(13.5).Bold().SingleLine()
-					sub := it.app.Name
-					switch {
-					case it.idle && !it.app.InstalledGUI && !it.app.InstalledCLI:
-						sub = tr("未安装")
-					case it.idle:
-						sub = tr("没有打开的窗口 · 点击启动")
-					case it.win != nil:
-						sub = fmt.Sprintf("%s · %.0f×%.0f", it.app.Name, it.win.Bounds.Width, it.win.Bounds.Height)
-					}
-					ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).SingleLine()
-				})
-				if it.win != nil {
-					if st := a.windowShown(*it.win); st != aiNone {
-						aiBadge(c, st)
-					} else if it.win.Focused {
-						statusDot(c, t.Success)
-					}
-				}
-			})
-		})
-	})
-	if tile.Clicked() {
-		switch {
-		case it.win != nil:
-			a.openWindowStreamWithMode(*it.win, ConvertColumnSlice)
-		case it.idle && it.app.InstalledGUI && a.conn != nil:
-			_ = a.conn.LaunchApp(it.app.ID, "")
-			c.Toast(tr("正在电脑上启动 ") + it.app.Name)
-		case it.idle && it.app.InstalledCLI:
-			a.createAndOpenTerm(it.app.ID, it.app.Name)
-		}
-	}
-}
-
-// renderDesktopIdleApps lists installed AI apps with no window open: a click starts one.
-func (a *App) renderDesktopIdleApps(c *ui.Context, items []appWinItem) {
-	if len(items) == 0 {
-		return
-	}
-	t := c.Theme()
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		ui.Text(c, tr("没打开的 AI 应用")).FontSize(12.5).TextColor(t.TextMuted).Padding(4, 2, 0, 2)
-		ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
-			for _, it := range items {
-				it := it
-				chip := ui.ButtonBase(c.Key("idle-"+it.app.ID)).Padding(6, 12, 6, 8).Radius(16).Gap(8).
-					AlignItems(ui.Center).Background(t.Surface).Label(it.app.Name).Tooltip(tr("点击在电脑上启动 ") + it.app.Name)
-				if chip.Hovered() {
-					chip.Background(t.SurfaceHover)
-				}
-				chip.Children(func() {
-					a.renderAppIcon(c, it.app, 20)
-					ui.Text(c, it.app.Name).FontSize(13)
-				})
-				if chip.Clicked() {
-					switch {
-					case it.app.InstalledGUI && a.conn != nil:
-						_ = a.conn.LaunchApp(it.app.ID, "")
-						c.Toast(tr("正在电脑上启动 ") + it.app.Name)
-					case it.app.InstalledCLI:
-						a.createAndOpenTerm(it.app.ID, it.app.Name)
-					}
-				}
-			}
-		})
-	})
 }
 
 // sideFill colors a sidebar button: a soft fill while chosen, fainter under the pointer, easing

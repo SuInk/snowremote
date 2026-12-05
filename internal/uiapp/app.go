@@ -191,6 +191,9 @@ type App struct {
 
 	thumbState // window thumbnails on the windows page (thumbnails_ui.go)
 
+	peekState          // the other computers' windows on the desktop 窗口 page (remote_apps.go)
+	desktopStreamState // a window open on the desktop, taking the mouse and keys (desktop_stream.go)
+
 	accountState // sign-in form and the account's devices (account_ui.go)
 
 	hostPageVisible atomic.Bool // read by the timer goroutine
@@ -488,6 +491,7 @@ func (a *App) AttachWindow(win *mygo.Window) {
 func (a *App) cleanup() {
 	a.OnAppSuspendOrExit()
 	a.scanStop()
+	a.stopAllPeeks()
 	a.disconnectRemote()
 	a.stopEmbeddedHost()
 	for _, t := range a.sshTerms {
@@ -680,25 +684,31 @@ drained:
 		a.hasSvc = true
 	}
 
-	c.OnShortcut(ui.Cmd, ui.KeyK, func() {
-		a.OpenConnectModal()
-	})
+	// While a window is open on the desktop its keys go to it (desktop_stream.go): ⌘K and the like
+	// mean something there, so only ⌘, stays the app's.
+	if !(a.desktop && a.mode == modeWindowStream) {
+		c.OnShortcut(ui.Cmd, ui.KeyK, func() {
+			a.OpenConnectModal()
+		})
+		c.OnShortcut(ui.Cmd, ui.KeyBackslash, func() {
+			a.sideHidden = !a.sideHidden
+		})
+		c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyM, func() {
+			a.CycleMobilePreview()
+		})
+	}
 	c.OnShortcut(ui.Cmd, ui.KeyComma, func() {
 		a.OpenPreferences()
 	})
-	c.OnShortcut(ui.Cmd, ui.KeyBackslash, func() {
-		a.sideHidden = !a.sideHidden
-	})
-	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyM, func() {
-		a.CycleMobilePreview()
-	})
+
+	a.reapPeeks()
 
 	winW, winH := c.Size()
 	_, rightSafe, bottomSafe, leftSafe := c.SafeArea()
 	kbdOpen := bottomSafe > 100
 	bar := c.TitleBar()
 	// On a desktop window with the sidebar material, the sidebar is left clear for it to show.
-	clear := c.Vibrancy() && a.desktopLayout(winW) && a.mode != modeWindowStream
+	clear := c.Vibrancy() && a.desktopLayout(winW)
 	if clear {
 		c.Root().Background(ui.Transparent)
 	} else {
@@ -723,7 +733,7 @@ drained:
 		}
 
 		desk := a.desktopLayout(winW)
-		a.desktop = desk && a.mode != modeWindowStream
+		a.desktop = desk // a window open shows beside the sidebar too (desktop_stream.go)
 		macStyle = a.desktop
 		if a.desktop {
 			a.renderDesktopShell(c, winW, winH, rightInset, bottomSafe)
@@ -1166,18 +1176,8 @@ func (a *App) renderMobileWindowsHome(c *ui.Context) {
 			}
 
 			if a.desktop {
-				// Open AI windows as tiles; installed AI apps without a window as a compact row to start them.
-				var open, idle []appWinItem
-				for _, it := range kept {
-					if it.idle {
-						idle = append(idle, it)
-					} else {
-						open = append(open, it)
-					}
-				}
-				a.renderDesktopWindowGrid(c, tr("AI 编程"), open)
-				a.renderDesktopIdleApps(c, idle)
-				a.renderDesktopWindowGrid(c, tr("其他窗口"), others)
+				// A section per computer, with the apps on the page; the rest under 其他窗口.
+				a.renderDesktopWindowsHome(c, q)
 				return
 			}
 			a.renderWindowSection(c, tr("AI 编程"), kept)
@@ -2223,7 +2223,7 @@ func (a *App) dialEndpointAsync(endpoint, pin string, isAutoResume bool, seq uin
 				for _, app := range snap.Apps {
 					for _, w := range app.Windows {
 						if w.WindowID == targetID {
-							a.openWindowStream(w, false)
+							a.openWindowForLayout(w)
 							return
 						}
 					}
@@ -2324,6 +2324,7 @@ func (a *App) disconnectRemote() {
 	a.reconnecting = false
 	a.reconnectSeq++
 	a.closeActiveTermWidget()
+	a.releaseDesktopInput()
 	if a.conn != nil {
 		_ = a.conn.StopWindowStream()
 		c := a.conn
@@ -2361,6 +2362,7 @@ func (a *App) openWindowStreamWithMode(win protocol.WindowInfo, mode PortraitCon
 	a.lastAutoFitW, a.lastAutoFitH = 0, 0
 	a.colPan = 0.35 // Start centered on main editor column in ColumnSlice mode
 	a.zoomState.Reset()
+	a.openedDesktopStream()
 	a.mode = modeWindowStream
 
 	a.settings.PortraitMode = mode
@@ -2392,6 +2394,7 @@ func (a *App) pushStreamSettings() {
 
 func (a *App) leaveStreamToBrowser() {
 	if a.mode == modeWindowStream {
+		a.releaseDesktopInput()
 		if a.conn != nil {
 			if a.dragLocked && a.activeWindow != nil {
 				_ = a.conn.SendInput(protocol.InputEvent{
