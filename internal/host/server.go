@@ -82,6 +82,9 @@ type Server struct {
 	relayPending bool // the gateway holds our key on its pending list
 	// relayICE are the STUN/TURN servers and credentials the gateway lent us, for WebRTC.
 	relayICE []protocol.ICEServer
+	// relayAccess gives an access token from the account service, sent with each registration so a
+	// gateway that takes account sign-ins lets us in (nil: none).
+	relayAccess func(context.Context) (string, error)
 
 	account    accountState // the account this host is signed in to (account_agent.go)
 	chainAgent chainAgent   // keeps the account chain fresh from the account service (chain_agent.go)
@@ -96,11 +99,11 @@ type Server struct {
 	winRestoreMu sync.Mutex
 	origWindows  map[uint32]savedWindowBounds
 
-	pairMu     sync.Mutex
-	approver   PairingApprover
+	pairMu   sync.Mutex
+	approver PairingApprover
 	// Who may come in (SetAccess); the zero values let everyone ask, as a computer always did.
-	accountOff bool // devices on the account are not trusted for being on it
-	pairingOff bool // no pairing code and no asking: only devices already trusted
+	accountOff bool                 // devices on the account are not trusted for being on it
+	pairingOff bool                 // no pairing code and no asking: only devices already trusted
 	pairAsking bool                 // one request on screen at a time
 	pairDenied map[string]time.Time // devices refused lately, which aren't asked about again for a while
 }

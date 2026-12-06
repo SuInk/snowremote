@@ -146,6 +146,15 @@ func (s *Session) access(ctx context.Context) (*account.Client, string, error) {
 	return cl, next.AccessToken, nil
 }
 
+// AccessToken is a working access token, for a gateway that takes account sign-ins; refreshed when
+// about to run out. ctx bounds the refresh.
+func (s *Session) AccessToken(ctx context.Context) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, tok, err := s.access(ctx)
+	return tok, err
+}
+
 // Register makes an account with a username and password, signs this device in and starts the
 // account's device chain with it. The Status carries the new recovery code: show it once.
 func (s *Session) Register(serviceURL, username, password string) (Status, error) {

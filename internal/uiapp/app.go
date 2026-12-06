@@ -627,6 +627,7 @@ func (a *App) startEmbeddedHost() {
 		return
 	}
 	srv.SetPairingApprover(a.approvePairing)
+	srv.SetRelayAccess(a.relayAccessToken)
 	srv.SetAccess(!a.settings.AccountControlOff, a.settings.PairingOn)
 	a.localHost = srv
 	a.localHostCtx = ctx

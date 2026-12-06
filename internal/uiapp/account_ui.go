@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -124,6 +125,15 @@ func (a *App) keepAccountFresh() {
 			a.runUI(a.refreshAccount)
 		}
 	}
+}
+
+// relayAccessToken is an access token for a gateway that takes account sign-ins, while this device is
+// signed in and approved on its account. Safe off the UI thread.
+func (a *App) relayAccessToken(ctx context.Context) (string, error) {
+	if a.acct == nil || !a.acct.SignedIn() {
+		return "", accountsession.ErrNotSignedIn
+	}
+	return a.acct.AccessToken(ctx)
 }
 
 func (a *App) signedIn() bool { return a.acct != nil && a.acct.SignedIn() }
