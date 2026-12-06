@@ -841,5 +841,8 @@
   "已添加 Passkey，以后也可以用它登录": "Passkey added. You can sign in with it from now on.",
   "已添加": "Added",
   "添加": "Add",
-  "用指纹、面容或设备密码登录，不用记密码": "Sign in with Touch ID, Face ID or your device passcode — no password to remember"
+  "用指纹、面容或设备密码登录，不用记密码": "Sign in with Touch ID, Face ID or your device passcode — no password to remember",
+  "无法登录？": "Can't sign in?",
+  "服务条款": "Terms of Service",
+  "隐私政策": "Privacy Policy"
 }

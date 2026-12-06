@@ -69,6 +69,7 @@ type App struct {
 	menuFollowsLanguage  bool
 	addOpen              bool                // the Mac 添加电脑 dialog
 	signInOpen           bool                // the Mac 登录 dialog
+	signInMore           bool                // the dialog is past its home page, on the password form
 	oauth                oauthState          // a sign-in with GitHub or Google
 	prefsTab             int                 // the Mac settings tab: 0 通用, 1 账号, 2 网络
 	sshSt                *sshconn.Store      // ssh_ui.go

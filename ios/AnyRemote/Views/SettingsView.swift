@@ -506,6 +506,23 @@ private struct SignInForm: View {
     /// "verify" or "reset": the link went to sentTo.
     @State private var sent: String?
     @State private var sentTo = ""
+    /// Past the home page (the big buttons), on the password form.
+    @State private var more = false
+
+    /// The ways other than a password the service takes, in the order the home page shows them.
+    private var ways: [(OAuthProvider, String)] {
+        let p = model.accountProviders
+        var w: [(OAuthProvider, String)] = []
+        if p.passkey { w.append((.passkey, "Passkey")) }
+        if p.github { w.append((.github, "GitHub")) }
+        if p.google { w.append((.google, "Google")) }
+        if p.discord { w.append((.discord, "Discord")) }
+        if p.x { w.append((.x, "X")) }
+        if p.vercel { w.append((.vercel, "Vercel")) }
+        return w
+    }
+
+    private var home: Bool { !more && sent == nil && !ways.isEmpty }
 
     /// 邮箱 when the service takes emails and this phone never signed in with a username.
     private var currentWay: Way {
@@ -532,11 +549,33 @@ private struct SignInForm: View {
     }
 
     var body: some View {
-        Form {
-            if let sent {
-                sentSections(sent)
+        Group {
+            if home {
+                SignInHome(ways: ways, open: openForm)
             } else {
-                formSections
+                Form {
+                    if let sent {
+                        sentSections(sent)
+                    } else {
+                        formSections
+                    }
+                }
+            }
+        }
+        .navigationBarBackButtonHidden(!home && !ways.isEmpty)
+        .toolbar {
+            if !home, !ways.isEmpty {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        more = false
+                        sent = nil
+                        mode = .signIn
+                        model.accountError = nil
+                        note = nil
+                    } label: {
+                        Label("返回", systemImage: "chevron.left")
+                    }
+                }
             }
         }
         .onChange(of: mode) { _, _ in model.accountError = nil }
@@ -553,6 +592,7 @@ private struct SignInForm: View {
     private func takeEmailLink() {
         guard model.emailLinkPending else { return }
         model.emailLinkPending = false
+        more = true
         way = .email
         mode = .signIn
         if !sentTo.isEmpty { email = sentTo }
@@ -652,7 +692,7 @@ private struct SignInForm: View {
         }
 
         let p = model.accountProviders
-        if mode != .reset, p.anyWeb || p.passkey {
+        if mode != .reset, ways.isEmpty, p.anyWeb || p.passkey {
             Section {
                 HStack(spacing: 10) {
                     VStack { Divider() }
@@ -803,6 +843,14 @@ private struct SignInForm: View {
         .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
     }
 
+    /// 无法登录？ (signup false) or 注册 from the home page.
+    private func openForm(signup: Bool) {
+        more = true
+        mode = signup ? .register : .signIn
+        model.accountError = nil
+        note = nil
+    }
+
     private func resend() {
         note = nil
         let to = sentTo.isEmpty ? email : sentTo
@@ -859,6 +907,126 @@ private struct SignInForm: View {
                     password2 = ""
                 }
             }
+        }
+    }
+}
+
+/// The sign-in's first page: no fields, the app's icon, up to three large buttons, the other ways as a
+/// row of small icon buttons, then 无法登录？ and 注册, and the service's terms at the foot.
+private struct SignInHome: View {
+    @EnvironmentObject private var model: AppModel
+    let ways: [(OAuthProvider, String)]
+    let open: (_ signup: Bool) -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                Text("登录")
+                    .font(.largeTitle.weight(.bold))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 8)
+                ZStack {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(Color(red: 0.07, green: 0.07, blue: 0.08))
+                    Image("LaunchLogo").resizable().scaledToFit()
+                }
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
+                .frame(width: 92, height: 92)
+                .accessibilityHidden(true)
+                .padding(.top, 36)
+                Text("同一账号下的电脑和手机互相认识，连接时不用配对码。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 16)
+                    .padding(.bottom, 32)
+
+                VStack(spacing: 12) {
+                    ForEach(ways.prefix(3), id: \.0) { way in
+                        Button { go(way.0) } label: {
+                            HStack(spacing: 10) {
+                                if model.oauthBusy == way.0 {
+                                    ProgressView()
+                                } else {
+                                    icon(way.0)
+                                    Text("使用 \(way.1) 登录").font(.headline)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                        }
+                        .glassButtonStyle()
+                        .buttonBorderShape(.capsule)
+                    }
+                    if ways.count > 3 {
+                        HStack(spacing: 12) {
+                            ForEach(ways.dropFirst(3), id: \.0) { way in
+                                Button { go(way.0) } label: {
+                                    Group {
+                                        if model.oauthBusy == way.0 { ProgressView() } else { icon(way.0) }
+                                    }
+                                    .frame(maxWidth: .infinity, minHeight: 40)
+                                }
+                                .glassButtonStyle()
+                                .buttonBorderShape(.capsule)
+                                .accessibilityLabel("使用 \(way.1) 登录")
+                            }
+                        }
+                    }
+                }
+                .disabled(model.accountBusy || model.oauthBusy != nil)
+
+                if let err = model.accountError {
+                    Text(err)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 12)
+                }
+
+                HStack {
+                    Button("无法登录？") { open(false) }
+                    Spacer()
+                    Button("注册") { open(true) }
+                }
+                .font(.subheadline.weight(.medium))
+                .tint(.secondary)
+                .padding(.horizontal, 4)
+                .padding(.top, 20)
+
+                HStack(spacing: 6) {
+                    if let terms = URL(string: AppModel.accountService + "/terms") {
+                        Link("服务条款", destination: terms)
+                    }
+                    Text("·")
+                    if let privacy = URL(string: AppModel.accountService + "/privacy") {
+                        Link("隐私政策", destination: privacy)
+                    }
+                }
+                .font(.caption)
+                .tint(Color(.tertiaryLabel))
+                .foregroundStyle(Color(.tertiaryLabel))
+                .padding(.top, 48)
+                .padding(.bottom, 16)
+            }
+            .padding(.horizontal, 24)
+            .frame(maxWidth: 480)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Color(.systemGroupedBackground))
+    }
+
+    private func go(_ provider: OAuthProvider) {
+        Task { await model.signIn(with: provider) }
+    }
+
+    @ViewBuilder private func icon(_ provider: OAuthProvider) -> some View {
+        switch provider {
+        case .passkey: Image(systemName: "person.badge.key.fill").font(.system(size: 17))
+        case .github: Image("BrandGitHub").resizable().scaledToFit().frame(width: 18, height: 18)
+        case .google: Image("BrandGoogle").resizable().scaledToFit().frame(width: 18, height: 18)
+        case .discord: Image("BrandDiscord").resizable().scaledToFit().frame(width: 20, height: 20)
+        case .x: Image("BrandX").resizable().scaledToFit().frame(width: 16, height: 16)
+        case .vercel: Image("BrandVercel").resizable().scaledToFit().frame(width: 17, height: 17)
         }
     }
 }
