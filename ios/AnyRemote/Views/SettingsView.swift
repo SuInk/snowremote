@@ -526,7 +526,9 @@ private struct SignInForm: View {
         return w
     }
 
-    private var home: Bool { !more && sent == nil && !ways.isEmpty }
+    /// The home page, also while the service's ways are on their way or couldn't be fetched: the
+    /// password form shows only when the service, asked, takes no other way (or for the email link).
+    private var home: Bool { !more && sent == nil && (model.accountProvidersState != .loaded || !ways.isEmpty) }
 
     /// 邮箱 when the service takes emails and this phone never signed in with a username.
     private var currentWay: Way {
@@ -993,6 +995,31 @@ private struct SignInHome: View {
                 .padding(.top, 36)
                 .padding(.bottom, 48)
 
+                if ways.isEmpty, model.accountProvidersState == .failed {
+                    VStack(spacing: 14) {
+                        Text("连不上账号服务")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Button {
+                            Task { await model.retryAccountProviders() }
+                        } label: {
+                            Text("重试").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .glassButtonStyle()
+                        .buttonBorderShape(.roundedRectangle(radius: 14))
+                    }
+                } else if ways.isEmpty {
+                    // The buttons' places while the service is asked which ways it takes.
+                    VStack(spacing: 10) {
+                        ForEach(0..<3, id: \.self) { _ in
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Color(.tertiarySystemFill))
+                                .frame(height: 44)
+                        }
+                    }
+                    .overlay { ProgressView() }
+                    .accessibilityLabel("正在加载登录方式")
+                }
                 VStack(spacing: 10) {
                     ForEach(ways.prefix(3), id: \.0) { way in
                         Button { go(way.0) } label: {

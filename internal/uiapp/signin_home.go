@@ -15,8 +15,9 @@ import (
 // icon buttons, and 服务条款 and 隐私政策 at the very bottom. No email or password: those ways are off
 // in the apps (the service keeps them; anyremote://auth/email still opens their form).
 //
-// The password and email forms show only when the service takes no other way (a private or test one),
-// or for anyremote://auth/email (signInMore).
+// While the service is asked which ways it takes, the page holds the buttons' places with a spinner;
+// if it can't be asked, a line and 重试. The password and email forms show only when the service,
+// asked, takes no other way (a private or test one), or for anyremote://auth/email (signInMore).
 
 //go:embed app_icon.png
 var appIconPNG []byte
@@ -73,7 +74,7 @@ func (a *App) signInWays(c *ui.Context) []signInWay {
 // signInHome reports whether the sheet shows the home page rather than a form.
 func (a *App) signInHome(c *ui.Context) bool {
 	a.loadProviders()
-	return !a.signInMore && !a.acctResetMode && a.emailSent == "" && len(a.signInWays(c)) > 0
+	return !a.signInMore && !a.acctResetMode && a.emailSent == "" && (a.oauth.providers == nil || len(a.signInWays(c)) > 0)
 }
 
 // renderSignInHome is the page with the big buttons.
@@ -95,7 +96,31 @@ func (a *App) renderSignInHome(c *ui.Context) {
 	}
 	ui.Box(c).Height(26)
 
-	if b := a.oauth.busy; b != "" && !a.oauth.link {
+	if len(ways) == 0 && a.oauth.providersFailed {
+		ui.Column(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, tr("连不上账号服务")).FontSize(13).TextColor(t.TextMuted)
+			b := ui.ButtonBase(c.Key("providers-retry")).FillWidth().Height(38).Radius(10).Center().Label(tr("重试")).FocusRing(false)
+			bg := t.Text.Alpha(0.04)
+			if b.Hovered() {
+				bg = t.Text.Alpha(0.09)
+			}
+			b.Background(bg).Border(0.5, t.Text.Alpha(0.16))
+			b.Children(func() { ui.Text(c, tr("重试")).FontSize(13).FontWeight(500) })
+			if b.Clicked() {
+				a.retryProviders()
+			}
+		})
+	} else if len(ways) == 0 {
+		// The buttons' places, with a spinner, while the service is asked which ways it takes.
+		ui.Box(c).FillWidth().Children(func() {
+			ui.Column(c).FillWidth().Gap(10).Children(func() {
+				for i := 0; i < 3; i++ {
+					ui.Box(c).FillWidth().Height(38).Radius(10).Background(t.Text.Alpha(0.04))
+				}
+			})
+			ui.Box(c).Absolute().Fill().Center().Children(func() { ui.Spinner(c).Size(16, 16) })
+		})
+	} else if b := a.oauth.busy; b != "" && !a.oauth.link {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Padding(4, 2).Children(func() {
 			ui.Spinner(c).Size(14, 14)
 			ui.Text(c, fmt.Sprintf(tr("在浏览器里登录 %s，完成后会回到这里。"), providerName(b))).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0)

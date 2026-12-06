@@ -67,6 +67,10 @@ final class AppModel: ObservableObject {
     @Published var accountError: String?
     /// The web sign-ins the account service has on (fetched when the sign-in screen shows).
     @Published private(set) var accountProviders = AccountProviders()
+    /// Whether accountProviders came from the service yet: the sign-in page waits for it rather than
+    /// falling back to the password form.
+    enum ProvidersState { case loading, loaded, failed }
+    @Published private(set) var accountProvidersState = ProvidersState.loading
     /// The web sign-in out in the browser now, if any.
     @Published private(set) var oauthBusy: OAuthProvider?
     private let webAuth = WebAuth()
@@ -941,7 +945,20 @@ final class AppModel: ObservableObject {
             if let err { throw err }
             return try Self.json(s, as: AccountProviders.self)
         }
-        accountProviders = (try? r.get()) ?? AccountProviders()
+        switch r {
+        case .success(let p):
+            accountProviders = p
+            accountProvidersState = .loaded
+        case .failure:
+            // What was fetched before still holds; with nothing yet, the page offers 重试.
+            if accountProvidersState != .loaded { accountProvidersState = .failed }
+        }
+    }
+
+    /// 重试 on the sign-in page after the service couldn't be asked.
+    func retryAccountProviders() async {
+        if accountProvidersState == .failed { accountProvidersState = .loading }
+        await fetchAccountProviders()
     }
 
     /// Signs in with GitHub or Google: the page in the web-auth sheet, then the core finishes it. Closing

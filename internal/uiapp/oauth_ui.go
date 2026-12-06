@@ -26,6 +26,9 @@ type oauthState struct {
 	providers   *account.Providers
 	providersAt time.Time
 	loading     bool
+	// providersFailed: the service couldn't be asked and nothing was fetched before; the sign-in
+	// page offers 重试 rather than asking again on every frame.
+	providersFailed bool
 
 	busy   string      // "github", "discord" or "google" while the browser is out
 	link   bool        // the page out is to add the provider to the signed-in account, not to sign in
@@ -39,7 +42,7 @@ const providersFresh = 5 * time.Minute
 // loadProviders asks the service how it can be signed in to, when it wasn't asked lately.
 func (a *App) loadProviders() {
 	o := &a.oauth
-	if o.loading || (o.providers != nil && time.Since(o.providersAt) < providersFresh) {
+	if o.loading || o.providersFailed || (o.providers != nil && time.Since(o.providersAt) < providersFresh) {
 		return
 	}
 	o.loading = true
@@ -52,8 +55,16 @@ func (a *App) loadProviders() {
 			if err == nil {
 				o.providers = &p
 			}
+			// What was fetched before still holds; with nothing yet, wait for 重试.
+			o.providersFailed = err != nil && o.providers == nil
 		})
 	}()
+}
+
+// retryProviders is the sign-in page's 重试.
+func (a *App) retryProviders() {
+	a.oauth.providersFailed = false
+	a.loadProviders()
 }
 
 func (a *App) githubOn() bool {

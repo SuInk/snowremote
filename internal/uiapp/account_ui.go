@@ -451,6 +451,7 @@ func (a *App) openSignIn() {
 		return
 	}
 	a.addOpen = false
+	a.oauth.providersFailed = false // opening it again asks the service again
 	a.acctErr, a.acctNote = "", ""
 	a.signInOpen, a.signInMore = true, false
 }
