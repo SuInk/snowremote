@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -50,7 +49,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -181,7 +179,6 @@ private fun SignInMethodsGroup(acct: AccountModel) {
     val st = acct.status
     val only = (st?.identities?.size ?: 0) <= 1
     var unlinking by remember { mutableStateOf<AccountIdentity?>(null) }
-    var settingPassword by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { acct.loadProviders() }
 
     @Composable
@@ -202,18 +199,20 @@ private fun SignInMethodsGroup(acct: AccountModel) {
     }
 
     Group("登录方式") {
-        method("password", "用户名和密码", true) { settingPassword = true }
         val p = acct.providers
-        if (p?.gitHubOn == true || st?.identity("github") != null) {
+        if (st?.identity("password") != null) {
+            method("password", "用户名和密码", false) {}
             Divider()
+        }
+        if (p?.gitHubOn == true || st?.identity("github") != null) {
             method("github", "GitHub", p?.gitHubOn == true) { acct.signInWithGitHub(context, link = true) }
         }
         if (p?.googleWebClientId != null || st?.identity("google") != null) {
-            Divider()
+            if (p?.gitHubOn == true || st?.identity("github") != null) Divider()
             method("google", "Google", p?.googleWebClientId != null) { acct.signInWithGoogle(context, link = true) }
         }
         if (st?.identity("apple") != null) {
-            Divider()
+            if (p?.gitHubOn == true || st.identity("github") != null || p?.googleWebClientId != null || st.identity("google") != null) Divider()
             method("apple", "Apple", false) {}
         }
     }
@@ -232,35 +231,6 @@ private fun SignInMethodsGroup(acct: AccountModel) {
             dismissButton = { TextButton(onClick = { unlinking = null }) { Text("取消") } },
         )
     }
-    if (settingPassword) LinkPasswordDialog(acct) { settingPassword = false }
-}
-
-@Composable
-private fun LinkPasswordDialog(acct: AccountModel, close: () -> Unit) {
-    var user by remember { mutableStateOf("") }
-    var pass by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = { acct.error = null; close() },
-        title = { Text("设置用户名和密码") },
-        text = {
-            Column {
-                Text("设置后，也可以用用户名和密码登录这个账号。", style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(user, { user = it }, label = { Text("用户名") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    pass, { pass = it }, label = { Text("密码（至少 8 位）") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                )
-                acct.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = user.isNotBlank() && pass.length >= 8 && !acct.busy, onClick = { acct.linkPassword(user, pass) { close() } }) { Text("保存") }
-        },
-        dismissButton = { TextButton(onClick = { acct.error = null; close() }) { Text("取消") } },
-    )
 }
 
 @Composable
@@ -282,111 +252,46 @@ private fun DeviceRow(d: AccountDevice, onRemove: () -> Unit) {
     }
 }
 
-/// Sign in, make an account, or set a new password with the recovery code.
+/// Sign in: GitHub, then Google; no username or password form.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SignInSheet(acct: AccountModel, close: () -> Unit) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var mode by remember { mutableStateOf(0) } // 0 登录, 1 注册, 2 重设密码
-    var user by remember { mutableStateOf(acct.username) }
-    var pass by remember { mutableStateOf("") }
-    var pass2 by remember { mutableStateOf("") }
-    var recovery by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf<String?>(null) }
-    val title = listOf("登录账号", "注册账号", "用恢复码重设密码")[mode]
-    val mismatch = mode != 0 && pass2.isNotEmpty() && pass != pass2
-    val ready = user.isNotBlank() && pass.length >= 8 && (mode == 0 || pass == pass2) && (mode != 2 || recovery.isNotBlank())
     val context = LocalContext.current
     LaunchedEffect(Unit) { acct.loadProviders() }
-    // GitHub's answer comes back through the deep link, after the sheet handed off: close once on the account.
+    // The answer comes back through the deep link, after the sheet handed off: close once on the account.
     LaunchedEffect(acct.signedIn) { if (acct.signedIn) close() }
 
-    fun submit() {
-        if (!ready || acct.working) return
-        when (mode) {
-            2 -> acct.resetPassword(user, recovery, pass) {
-                mode = 0
-                pass = ""
-                pass2 = ""
-                note = "密码已重设，用新密码登录"
-            }
-            else -> acct.signIn(user, pass, register = mode == 1) { close() }
-        }
-    }
-
     ModalBottomSheet(onDismissRequest = { acct.error = null; close() }, sheetState = state) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).imePadding().navigationBarsPadding().padding(bottom = 16.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 16.dp)) {
+            Text("登录 AnyRemote", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(4.dp))
-            Text(
-                when (mode) {
-                    1 -> "账号只用来让你的设备互相认识。注册后会给你一个恢复码，请抄下来。"
-                    2 -> "恢复码是注册时给你的那串字符。"
-                    else -> "同一账号下的电脑和手机连接时不用配对码。"
-                },
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(16.dp))
-            OutlinedTextField(
-                user, { user = it }, label = { Text("用户名") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next),
-            )
-            if (mode == 2) {
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    recovery, { recovery = it }, label = { Text("恢复码") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false, imeAction = ImeAction.Next),
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                pass, { pass = it }, label = { Text(if (mode == 2) "新密码" else "密码") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                visualTransformation = PasswordVisualTransformation(),
-                supportingText = if (mode != 0) ({ Text("至少 8 位") }) else null,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = if (mode == 0) ImeAction.Done else ImeAction.Next),
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { submit() }),
-            )
-            if (mode != 0) {
-                Spacer(Modifier.height(4.dp))
-                OutlinedTextField(
-                    pass2, { pass2 = it }, label = { Text("再输一次") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    visualTransformation = PasswordVisualTransformation(), isError = mismatch,
-                    supportingText = if (mismatch) ({ Text("两次输入不一样") }) else null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { submit() }),
-                )
-            }
-            (acct.error ?: note)?.let {
-                Spacer(Modifier.height(8.dp))
-                Text(it, color = if (acct.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium)
-            }
-            Spacer(Modifier.height(16.dp))
-            Button(onClick = { submit() }, enabled = ready && !acct.working, modifier = Modifier.fillMaxWidth().height(50.dp)) {
-                if (acct.busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                else Text(listOf("登录", "注册并登录", "重设密码")[mode])
-            }
+            Text("同一账号下的电脑和手机连接时不用配对码。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(20.dp))
             val p = acct.providers
-            if (mode != 2 && p != null && (p.gitHubOn || p.googleWebClientId != null)) {
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
-                    Text("或", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp))
-                    HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
+            when {
+                p != null -> {
+                    if (p.gitHubOn) {
+                        ProviderButton("使用 GitHub 登录", spinning = acct.oauthInFlight == "github", enabled = !acct.working) { acct.signInWithGitHub(context) }
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    if (p.googleWebClientId != null) {
+                        ProviderButton("使用 Google 登录", spinning = acct.oauthInFlight == "google", enabled = !acct.working) { acct.signInWithGoogle(context) }
+                    }
                 }
-                if (p.gitHubOn) {
-                    Spacer(Modifier.height(12.dp))
-                    ProviderButton("使用 GitHub 登录", spinning = acct.oauthInFlight == "github", enabled = !acct.working) { acct.signInWithGitHub(context) }
+                acct.providersFailed -> {
+                    Text("连不上账号服务", fontWeight = FontWeight.SemiBold)
+                    Text("检查一下网络，再试一次。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(onClick = { acct.loadProviders() }, modifier = Modifier.fillMaxWidth().height(50.dp)) { Text("重试") }
                 }
-                if (p.googleWebClientId != null) {
-                    Spacer(Modifier.height(8.dp))
-                    ProviderButton("使用 Google 登录", spinning = acct.oauthInFlight == "google", enabled = !acct.working) { acct.signInWithGoogle(context) }
+                else -> Row(Modifier.fillMaxWidth().height(110.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                 }
             }
-            Spacer(Modifier.height(4.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = { mode = if (mode == 1) 0 else 1; acct.error = null; note = null }) { Text(if (mode == 1) "已有账号？登录" else "没有账号？注册") }
-                if (mode != 2) TextButton(onClick = { mode = 2; acct.error = null; note = null }) { Text("忘记密码") }
+            acct.error?.let {
+                Spacer(Modifier.height(10.dp))
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
         }
     }

@@ -32,7 +32,7 @@ import java.io.File
 class AppModel(app: Application) : AndroidViewModel(app) {
     enum class Tab { WINDOWS, TERMINALS, DEVICES, SETTINGS }
 
-    var tab by mutableStateOf(Tab.WINDOWS)
+    var tab by mutableStateOf(Tab.DEVICES)
     var connection by mutableStateOf(ConnectionState())
         private set
     var snapshot by mutableStateOf<StateSnapshot?>(null)

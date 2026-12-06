@@ -70,12 +70,12 @@ fun DevicesScreen(model: AppModel) {
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
-                title = { Text("设备") },
+                title = { Text("电脑") },
                 actions = {
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Filled.Add, "添加") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("通过地址连接") }, onClick = { menu = false; address = true })
+                            DropdownMenuItem(text = { Text("帮别人远程协助（输入地址）") }, onClick = { menu = false; address = true })
                             DropdownMenuItem(text = { Text("添加 SSH 服务器") }, onClick = { menu = false; addingSsh = true })
                         }
                     }
@@ -108,7 +108,7 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
                 listOf(Computer(currentId, c.host.hostname, Computer.Reach.LAN))
             } else emptyList()
             // One list: the ones this phone knows, then new ones nearby (their row says 配对).
-            Section("电脑", current + online + nearbyOnly) {
+            Section("我的设备", current + online + nearbyOnly) {
                 if (it in nearbyOnly) NewComputerRow(model, it) else ComputerRow(model, it, currentId)
             }
             Section("离线", offline) { ComputerRow(model, it, currentId) }

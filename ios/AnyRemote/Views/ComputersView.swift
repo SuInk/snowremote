@@ -54,7 +54,7 @@ struct ComputerList: View {
                         }
                     }
                 } header: {
-                    Text("电脑")
+                    Text("我的设备")
                 } footer: {
                     if !model.signedIn {
                         Button("登录账号，异地也能连，免配对码") {
@@ -108,7 +108,7 @@ struct ComputerList: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Menu {
                         Button { scanning = true } label: { Label("扫码连接", systemImage: "qrcode.viewfinder") }
-                        Button { addingByAddress = true } label: { Label("输入地址", systemImage: "keyboard") }
+                        Button { addingByAddress = true } label: { Label("帮别人远程协助（输入地址）", systemImage: "keyboard") }
                         Button { addingSSH = true } label: { Label("添加 SSH 服务器", systemImage: "terminal") }
                     } label: {
                         Image(systemName: "plus")

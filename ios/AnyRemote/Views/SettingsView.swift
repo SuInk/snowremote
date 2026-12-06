@@ -1,7 +1,8 @@
 import PhotosUI
 import SwiftUI
 
-/// 设置: who is signed in, the computers this phone knows, how windows show, and about.
+/// 设置, as simple as UU 远程: the account, 通用 (how windows show, the version), and 高级 folded
+/// away (UU 远程, this phone's ID).
 struct MeView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var uu: UURemoteService
@@ -31,8 +32,6 @@ struct MeView: View {
                 }
 
 
-                UUAccountSection(account: uu.account)
-
                 UnlockSettingsSection()
 
                 Section {
@@ -46,28 +45,51 @@ struct MeView: View {
                     } label: {
                         Label("画质", systemImage: "sparkles.tv")
                     }
+                    LabeledContent("版本", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
                 } header: {
-                    Text("远程画面")
+                    Text("通用")
                 } footer: {
-                    Text((PortraitMode(rawValue: portraitMode) ?? .columns).detail + "，窗口里可在右上角切换。\n画质「\((StreamQuality(rawValue: streamQuality) ?? .auto).title)」：\((StreamQuality(rawValue: streamQuality) ?? .auto).detail)。")
+                    Text("连上电脑后，也能在窗口右上角切换。")
                 }
 
                 Section {
-                    LabeledContent("版本", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
-                    LabeledContent("本机 ID") {
-                        Text(String(model.deviceID.prefix(16)))
-                            .font(.system(.body, design: .monospaced))
-                            .textSelection(.enabled)
+                    NavigationLink {
+                        AdvancedSettingsView()
+                    } label: {
+                        Label("高级", systemImage: "slider.horizontal.3")
                     }
-                } header: {
-                    Text("关于")
                 } footer: {
-                    Text("手机和电脑之间全程端到端加密，经网关连接时网关也看不到内容。")
+                    Text("UU 远程账号、本机 ID。")
                 }
             }
             .navigationTitle("设置")
             .navigationDestination(isPresented: $model.showAccount) { AccountView() }
         }
+    }
+}
+
+/// 设置 › 高级: what most people never need.
+struct AdvancedSettingsView: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var uu: UURemoteService
+
+    var body: some View {
+        List {
+            UUAccountSection(account: uu.account)
+            Section {
+                LabeledContent("本机 ID") {
+                    Text(String(model.deviceID.prefix(16)))
+                        .font(.system(.body, design: .monospaced))
+                        .textSelection(.enabled)
+                }
+            } header: {
+                Text("关于")
+            } footer: {
+                Text("手机和电脑之间全程端到端加密，经网关连接时网关也看不到内容。")
+            }
+        }
+        .navigationTitle("高级")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

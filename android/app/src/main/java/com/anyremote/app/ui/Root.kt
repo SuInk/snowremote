@@ -61,9 +61,9 @@ fun Root(model: AppModel) {
         Scaffold(
             bottomBar = {
                 NavigationBar {
+                    TabItem(model, AppModel.Tab.DEVICES, "电脑", Icons.Outlined.Laptop, if (model.newNearby) -1 else 0)
                     TabItem(model, AppModel.Tab.WINDOWS, "窗口", Icons.Outlined.WebAsset, model.windowsNeedingYou)
                     TabItem(model, AppModel.Tab.TERMINALS, "终端", Icons.Outlined.Terminal, model.terminalsNeedingYou)
-                    TabItem(model, AppModel.Tab.DEVICES, "设备", Icons.Outlined.Devices, if (model.newNearby) -1 else 0)
                     TabItem(model, AppModel.Tab.SETTINGS, "设置", Icons.Outlined.Settings, if (model.account.approvals.isNotEmpty()) -1 else 0)
                 }
             },

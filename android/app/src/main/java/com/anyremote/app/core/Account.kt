@@ -129,6 +129,8 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
     var recoveryToShow by mutableStateOf<String?>(null)
     /// The ways the service takes besides a password (null: not known, so no buttons).
     var providers by mutableStateOf<SignInProviders?>(null)
+    /// The service couldn't be asked which ways it takes: the sign-in sheet offers 重试.
+    var providersFailed by mutableStateOf(false)
         private set
     /// "github" or "google" while that sign-in is under way (its page or picker open, or the call out).
     var oauthInFlight by mutableStateOf<String?>(null)
@@ -237,10 +239,12 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
 
     fun loadProviders() {
         val c = core ?: return
+        providersFailed = false
         scope.launch {
             io { c.accountProvidersJSON(ACCOUNT_SERVICE) }
                 .mapCatching { json.decodeFromString(SignInProviders.serializer(), it) }
                 .onSuccess { providers = it }
+                .onFailure { if (providers == null) providersFailed = true }
         }
     }
 

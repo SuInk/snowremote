@@ -18,6 +18,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -32,24 +36,18 @@ fun SettingsScreen(model: AppModel) {
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = inner.calculateTopPadding() + 8.dp, bottom = 24.dp)) {
             item { AccountGroup(model.account) }
             item {
-                val c = model.connection
-                Group("电脑") {
-                    if (c.connected) {
-                        Row2("已连接", c.host.hostname)
-                        Divider()
-                        Row2("连接方式", model.route() + (model.rttMs?.let { " · ${it} ms" } ?: ""))
-                        Divider()
-                        Row2("断开连接", "", color = MaterialTheme.colorScheme.error) { model.disconnect() }
-                    } else {
-                        Row2("没有连接电脑", "选择", color = MaterialTheme.colorScheme.onSurface) { model.tab = AppModel.Tab.DEVICES }
-                    }
+                Group("通用") {
+                    Row2("版本", "0.1（安卓预览版）")
                 }
             }
             item {
-                Group("这台手机") {
-                    Row2("设备 ID", model.deviceId.take(12))
-                    Divider()
-                    Row2("版本", "0.1（安卓预览版）")
+                var advanced by remember { mutableStateOf(false) }
+                Group("高级") {
+                    Row2(if (advanced) "收起" else "展开", "", color = MaterialTheme.colorScheme.primary) { advanced = !advanced }
+                    if (advanced) {
+                        Divider()
+                        Row2("本机 ID", model.deviceId.take(12))
+                    }
                 }
             }
         }
