@@ -42,6 +42,12 @@ type Status struct {
 	// Identities are the ways to sign in to the account (password, GitHub, Google, Apple).
 	Identities []account.IdentitySummary `json:"identities"`
 	Devices    []account.AccountDevice   `json:"devices"`
+	// Name is the account's nickname (or a name its sign-ins give); NameSet when it is not a fallback.
+	Name    string `json:"name,omitempty"`
+	NameSet bool   `json:"name_set,omitempty"`
+	// AvatarURL is the account's picture: /v1/me/avatar?v=… on the service, or a provider's https URL.
+	// Fetch it with Avatar.
+	AvatarURL string `json:"avatar_url,omitempty"`
 }
 
 // ErrNotSignedIn means there is no sign-in to use.
@@ -268,7 +274,7 @@ func (s *Session) status(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	out := Status{AccountID: me.AccountID, DeviceID: me.DeviceID, DeviceStatus: me.DeviceStatus, ApprovalCode: me.ApprovalCode,
-		Usernames: []string{}, Identities: me.Identities, Devices: me.Devices}
+		Usernames: []string{}, Identities: me.Identities, Devices: me.Devices, Name: me.Name, NameSet: me.NameSet, AvatarURL: me.AvatarURL}
 	for _, i := range me.Identities {
 		if i.Username != "" {
 			out.Usernames = append(out.Usernames, i.Username)
@@ -499,6 +505,45 @@ func (s *Session) Unlink(id string) (Status, error) {
 	return s.withAccount(func(ctx context.Context, cl *account.Client, access string) error {
 		return cl.UnlinkIdentity(ctx, access, id)
 	})
+}
+
+// SetName changes the account's nickname ("" clears it).
+func (s *Session) SetName(name string) (Status, error) {
+	return s.withAccount(func(ctx context.Context, cl *account.Client, access string) error {
+		return cl.UpdateProfile(ctx, access, account.ProfileUpdate{Name: &name})
+	})
+}
+
+// SetAvatar uploads a picture (PNG, JPEG or GIF, any size: it is cropped square and shrunk first);
+// nil removes it.
+func (s *Session) SetAvatar(img []byte) (Status, error) {
+	u := account.ProfileUpdate{RemoveAvatar: img == nil}
+	if img != nil {
+		small, err := ShrinkAvatar(img)
+		if err != nil {
+			return Status{}, err
+		}
+		u.Avatar = small
+	}
+	return s.withAccount(func(ctx context.Context, cl *account.Client, access string) error {
+		return cl.UpdateProfile(ctx, access, u)
+	})
+}
+
+// Avatar downloads the picture a Status's AvatarURL names.
+func (s *Session) Avatar(avatarURL string) ([]byte, error) {
+	if avatarURL == "" {
+		return nil, errors.New("账号没有头像")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx, cancel := s.ctx()
+	defer cancel()
+	cl, access, err := s.access(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return cl.FetchAvatar(ctx, access, avatarURL)
 }
 
 // withAccount makes one call as the signed-in device, then re-reads the account.

@@ -188,17 +188,11 @@ func TestDesktopAppsByComputer(t *testing.T) {
 	if !tt.HasText("Studio") || !tt.HasText("已连接") {
 		t.Fatalf("expected a section per computer: %v", tt.Texts())
 	}
-	if tt.HasText("plan.pdf") {
-		t.Fatalf("a non-AI app shows before it is added: %v", tt.Texts())
-	}
 	saveSnap(t, tt, "desk_1_home.png")
 
-	// 其他窗口 holds the rest; adding Preview puts it on the page.
-	if err := tt.Click("其他窗口"); err != nil {
-		t.Fatal(err)
-	}
-	if !pump(time.Second, func() bool { return tt.HasText("plan.pdf") }) {
-		t.Fatalf("其他窗口 did not open: %v", tt.Texts())
+	// 其他窗口 holds the rest, shown under the AI apps; adding Preview puts it on the page.
+	if !tt.HasText("其他窗口") || !tt.HasText("plan.pdf") {
+		t.Fatalf("其他窗口 should list Preview: %v", tt.Texts())
 	}
 	var preview protocol.AppEntry
 	for _, a := range app.snapshot.Apps {
@@ -209,6 +203,7 @@ func TestDesktopAppsByComputer(t *testing.T) {
 	if preview.ID == "" || app.onHome(preview) {
 		t.Fatalf("Preview should be off the page: %+v", preview)
 	}
+	tt.Scroll(700, 500, 0, 600)
 	if err := tt.RightClick("plan.pdf"); err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +223,7 @@ func TestDesktopAppsByComputer(t *testing.T) {
 	if !pump(4*time.Second, func() bool { return app.mode == modeWindowStream && app.streamBitmap != nil }) {
 		t.Fatalf("window did not open: %v", tt.Texts())
 	}
-	if !tt.HasText("我的电脑") || !tt.HasText("Antigravity") {
+	if !tt.HasText("聊天") || !tt.HasText("Antigravity") {
 		t.Fatalf("expected the sidebar and the window's bar: %v", tt.Texts())
 	}
 	saveSnap(t, tt, "desk_3_stream.png")

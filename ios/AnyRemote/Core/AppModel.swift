@@ -56,7 +56,10 @@ final class AppModel: ObservableObject {
     private let bonjour = BonjourBrowser()
     @Published private(set) var saved: [SavedComputer] = []
     /// The AnyRemote account: this phone's standing on it, the devices on it, devices asking to join.
-    @Published private(set) var account: AccountStatus?
+    @Published private(set) var account: AccountStatus? { didSet { syncAvatar() } }
+    /// The account's picture, fetched for avatarFor.
+    @Published private(set) var avatar: UIImage?
+    private var avatarFor = ""
     @Published private(set) var approvals: [PendingApproval] = []
     @Published private(set) var accountBusy = false
     @Published var accountError: String?
@@ -1084,6 +1087,49 @@ final class AppModel: ObservableObject {
             if let err { throw err }
             return s
         }) { recoveryToShow = $0 }
+    }
+
+    /// The name to show for the account: its nickname, else the username or address it signed in with.
+    var accountName: String {
+        if let n = account?.name.trimmingCharacters(in: .whitespaces), !n.isEmpty { return n }
+        return accountUser
+    }
+
+    /// Fetches the account's picture when its URL changed.
+    private func syncAvatar() {
+        let url = signedIn ? (account?.avatarURL ?? "") : ""
+        guard url != avatarFor else { return }
+        avatarFor = url
+        avatar = nil
+        guard !url.isEmpty else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            let r = await self.accountCall { core in try core.accountAvatar(url) }
+            if case .success(let data) = r, self.avatarFor == url, let img = UIImage(data: data) {
+                self.avatar = img
+            }
+        }
+    }
+
+    /// Changes the account's nickname ("" clears it).
+    func setAccountName(_ name: String) async -> Bool {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return await accountAction({ core in
+            var err: NSError?
+            let s = core.accountSetName(n, error: &err)
+            if let err { throw err }
+            return try Self.json(s, as: AccountStatus.self)
+        }) { account = $0 }
+    }
+
+    /// Uploads a picture for the account (the core crops and shrinks it); nil removes it.
+    func setAccountAvatar(_ data: Data?) async -> Bool {
+        await accountAction({ core in
+            var err: NSError?
+            let s = data.map { core.accountSetAvatar($0, error: &err) } ?? core.accountRemoveAvatar(&err)
+            if let err { throw err }
+            return try Self.json(s, as: AccountStatus.self)
+        }) { account = $0 }
     }
 
     /// Removes a way to sign in (the last one can't go).

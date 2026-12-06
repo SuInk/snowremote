@@ -52,6 +52,11 @@ type AccountStatus struct {
 	// Identities are the ways to sign in to the account: [{"id", "provider", "email", "username"}].
 	Identities []account.IdentitySummary `json:"identities"`
 	Devices    []account.AccountDevice   `json:"devices"`
+	// Name is the account's nickname, or a name its sign-ins give; name_set when it isn't a fallback.
+	Name    string `json:"name,omitempty"`
+	NameSet bool   `json:"name_set,omitempty"`
+	// AvatarURL names the account's picture; AccountAvatar downloads it.
+	AvatarURL string `json:"avatar_url,omitempty"`
 }
 
 func accountPlatform() string {
@@ -148,6 +153,30 @@ func (c *Core) AccountChangePassword(oldPassword, newPassword string) error {
 // AccountResetPassword sets a new password with the account's recovery code (no sign-in needed).
 func (c *Core) AccountResetPassword(serviceURL, username, recoveryCode, newPassword string) error {
 	return accountsession.ResetPassword(serviceURL, username, recoveryCode, newPassword)
+}
+
+// AccountSetName changes the account's nickname ("" clears it). Answers AccountStatus JSON.
+func (c *Core) AccountSetName(name string) (string, error) {
+	return statusJSON(c.account().SetName(name))
+}
+
+// AccountSetAvatar uploads a picture for the account (PNG, JPEG or GIF of any size: it is cropped
+// square and shrunk). Answers AccountStatus JSON.
+func (c *Core) AccountSetAvatar(image []byte) (string, error) {
+	if len(image) == 0 {
+		return "", errors.New("没有图片")
+	}
+	return statusJSON(c.account().SetAvatar(image))
+}
+
+// AccountRemoveAvatar removes the account's picture. Answers AccountStatus JSON.
+func (c *Core) AccountRemoveAvatar() (string, error) {
+	return statusJSON(c.account().SetAvatar(nil))
+}
+
+// AccountAvatar downloads the picture an AccountStatus's avatar_url names.
+func (c *Core) AccountAvatar(avatarURL string) ([]byte, error) {
+	return c.account().Avatar(avatarURL)
 }
 
 // AccountSignOut signs this device out: it leaves the account's device list (unless it is the last

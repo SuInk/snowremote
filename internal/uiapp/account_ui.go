@@ -579,7 +579,6 @@ func (a *App) renderAccountPage(c *ui.Context) {
 
 func (a *App) renderSignedIn(c *ui.Context) {
 	t := c.Theme()
-	user := a.accountDisplayName()
 
 	if a.acctNewCode != "" {
 		card(c, func() {
@@ -595,16 +594,7 @@ func (a *App) renderSignedIn(c *ui.Context) {
 
 	// Who is signed in
 	card(c, func() {
-		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-			sf(c, "person.crop.circle", svgUser, 26).Color(t.Text)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, user).FontSize(16).Bold().SingleLine()
-				ui.Text(c, relayDisplayHost(a.accountService())).Font("monospace").FontSize(12.5).TextColor(t.TextMuted).SingleLine().TruncateMiddle()
-			})
-			if pillButton(c.Key("acct-out"), tr("退出登录"), false, 32).Clicked() {
-				a.signOutAccount()
-			}
-		})
+		a.renderProfileCard(c)
 		a.accountMessages(c)
 		if a.acctHostErr != "" && a.accountActive() {
 			ui.Text(c, tr("本机被控还没用上账号设备列表：")+a.acctHostErr).FontSize(12.5).TextColor(t.Warning)

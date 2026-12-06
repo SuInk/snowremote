@@ -49,7 +49,9 @@ const (
 	navDevices
 	navGateway
 	navAccount
-	navSSH // a server's SSH terminal (ssh_ui.go)
+	navSSH   // a server's SSH terminal (ssh_ui.go)
+	navChat  // texts, pictures, files and clipboards to and from the computer (mac_chat.go)
+	navPorts // the computer's ports carried to this one (mac_ports.go)
 )
 
 // App holds the pure mobile-first UI state of AnyRemote:
@@ -116,6 +118,8 @@ type App struct {
 	permAccessOK        bool
 	awaitingScreenGrant bool
 	autoOpenWinID       uint32
+	termAwait           map[string]bool // the sessions there were when a new terminal was asked for
+	termAwaitAt         time.Time
 
 	// Remote Connection & Seamless Auto-Reconnect State
 	discovered       []discovery.DiscoveredHost
@@ -193,6 +197,9 @@ type App struct {
 
 	peekState          // the other computers' windows on the desktop 窗口 page (remote_apps.go)
 	desktopStreamState // a window open on the desktop, taking the mouse and keys (desktop_stream.go)
+	macChatState       // 聊天 (mac_chat.go)
+	macPortsState      // 端口转发 (mac_ports.go)
+	profileState       // 昵称和头像 (account_profile.go)
 
 	accountState // sign-in form and the account's devices (account_ui.go)
 
@@ -492,6 +499,7 @@ func (a *App) cleanup() {
 	a.OnAppSuspendOrExit()
 	a.scanStop()
 	a.stopAllPeeks()
+	a.stopAllForwards()
 	a.disconnectRemote()
 	a.stopEmbeddedHost()
 	for _, t := range a.sshTerms {
@@ -828,12 +836,18 @@ func (a *App) renderPage(c *ui.Context) {
 		case a.page == navSSH:
 			a.renderSSHPage(c)
 			return
-		case (a.page == navWindows || a.page == navTerminals) && a.conn == nil && !a.reconnecting && a.connecting:
+		case a.onComputerPage() && a.conn == nil && !a.reconnecting && a.connecting:
 			a.renderMacConnecting(c)
 			return
 		case a.page == navDevices,
-			(a.page == navWindows || a.page == navTerminals) && a.conn == nil && !a.reconnecting:
+			a.onComputerPage() && a.conn == nil && !a.reconnecting:
 			a.renderMacAllDevices(c)
+			return
+		case a.page == navChat:
+			a.renderMacChat(c)
+			return
+		case a.page == navPorts:
+			a.renderMacPorts(c)
 			return
 		}
 	}
@@ -1095,12 +1109,15 @@ func (a *App) renderMobileWindowsHome(c *ui.Context) {
 			}
 
 			// Search: always on desktop; on a phone only once the list is long or a search is on.
-			if a.desktop || a.totalOpenWindows() > 8 || a.searchQuery != "" {
+			// (On desktop it sits in the toolbar.)
+			if !a.desktop && (a.totalOpenWindows() > 8 || a.searchQuery != "") {
 				ui.SearchField(c, &a.searchQuery).Placeholder(tr("搜索电脑上的应用或窗口…")).FillWidth()
 			}
 
 			// 1-Tap Restore All Resized Windows Banner (whenever any Mac window is in mobile portrait dimensions)
-			if a.hasAnyShrunkRemoteWindows() {
+			if a.desktop && a.hasAnyShrunkRemoteWindows() {
+				a.renderMacRestoreBanner(c)
+			} else if a.hasAnyShrunkRemoteWindows() {
 				ui.Row(c.Key("winhome-restore-all")).FillWidth().Padding(11, 14).Gap(10).Radius(12).AlignItems(ui.Center).
 					Background(t.Accent.Alpha(0.12)).Border(1, t.Accent.Alpha(0.38)).Children(func() {
 					sf(c, "arrow.up.left.and.arrow.down.right", svgFit, 16).Color(t.Accent)
@@ -1822,6 +1839,20 @@ func (a *App) ensureDefaultTerminal() {
 	if a.conn == nil || a.termWidget != nil || a.termConn != nil {
 		return
 	}
+	if a.termAwait != nil {
+		// A terminal was just asked for: open it once the computer lists it, not an older one.
+		for _, s := range a.snapshot.Sessions {
+			if !a.termAwait[s.SessionID] {
+				a.termAwait = nil
+				a.attachRemoteTerm(s.SessionID, s.Title)
+				return
+			}
+		}
+		if time.Since(a.termAwaitAt) < 5*time.Second {
+			return
+		}
+		a.termAwait = nil
+	}
 	if len(a.snapshot.Sessions) > 0 {
 		s := a.snapshot.Sessions[len(a.snapshot.Sessions)-1]
 		a.attachRemoteTerm(s.SessionID, s.Title)
@@ -2081,6 +2112,7 @@ func (a *App) dialEndpointAsync(endpoint, pin string, isAutoResume bool, seq uin
 				},
 				OnClipboard: func(text string) {
 					a.runUI(func() {
+						a.noteRemoteClipboard(text) // 聊天 shows it (mac_chat.go)
 						if a.settings.AutoClipboardSync && a.hasSvc && text != "" {
 							a.services.WriteClipboard(text)
 						}
@@ -2427,6 +2459,11 @@ func (a *App) createAndOpenTerm(presetID, name string) {
 	a.closeActiveTermWidget()
 	a.page = navTerminals
 	a.mode = modeBrowser
+	a.termAwait = map[string]bool{}
+	for _, s := range a.snapshot.Sessions {
+		a.termAwait[s.SessionID] = true
+	}
+	a.termAwaitAt = time.Now()
 	_ = a.conn.CreateTerm(protocol.TermCreateRequest{
 		PresetID: presetID,
 		Title:    name,
@@ -2447,9 +2484,13 @@ func (a *App) attachRemoteTerm(sessionID, title string) {
 		a.errorBanner = err.Error()
 		return
 	}
+	th := terminal.DarkTheme()
+	if a.desktop {
+		th.Background = termCardBg // the screen sits flush on the page's dark card (mac_terminal.go)
+	}
 	tWidget, err := terminal.New(terminal.Options{
 		Conn:        rc,
-		DarkTheme:   terminal.DarkTheme(),
+		DarkTheme:   th,
 		OptionAsAlt: true,
 	})
 	a.activeTermID = sessionID

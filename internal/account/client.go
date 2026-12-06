@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -200,4 +201,40 @@ func (c *Client) UnlinkIdentity(ctx context.Context, access, id string) error {
 
 func (c *Client) DeleteAccount(ctx context.Context, access string) error {
 	return c.call(ctx, http.MethodPost, "/v1/account/delete", access, map[string]string{"confirm": "delete"}, nil)
+}
+
+// UpdateProfile changes the account's nickname or picture.
+func (c *Client) UpdateProfile(ctx context.Context, access string, u ProfileUpdate) error {
+	return c.call(ctx, http.MethodPost, "/v1/me/profile", access, u, nil)
+}
+
+// FetchAvatar downloads the picture Me.AvatarURL names: an uploaded one from the service (with the
+// access token), or a provider's over https.
+func (c *Client) FetchAvatar(ctx context.Context, access, avatarURL string) ([]byte, error) {
+	target := avatarURL
+	if strings.HasPrefix(avatarURL, "/") {
+		target = strings.TrimRight(c.BaseURL, "/") + avatarURL
+	} else if !strings.HasPrefix(avatarURL, "https://") {
+		return nil, errors.New("头像地址不对")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, err
+	}
+	if strings.HasPrefix(avatarURL, "/") && access != "" {
+		req.Header.Set("Authorization", "Bearer "+access)
+	}
+	hc := c.HTTP
+	if hc == nil {
+		hc = &http.Client{Timeout: 20 * time.Second}
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, ErrUnreachable
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, &Error{Status: resp.StatusCode, Msg: fmt.Sprintf("取头像失败（HTTP %d）", resp.StatusCode)}
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 }

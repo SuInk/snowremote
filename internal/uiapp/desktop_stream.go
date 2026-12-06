@@ -50,6 +50,11 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 				a.leaveStreamToBrowser()
 				return
 			}
+			if a.sideHidden {
+				// The sidebar's switcher is out of sight: the same menu, from the bar.
+				a.computerCapsule(c)
+				ui.Box(c).Width(0.5).Height(18).Shrink(0).Background(t.Text.Alpha(0.12))
+			}
 			if app, ok := a.appOf(win); ok {
 				a.renderAppIcon(c, app, 20)
 			}
@@ -64,14 +69,20 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 				})
 			}
 			ui.Spacer(c)
-			host := a.hostDisplayName()
-			proto := "TCP"
-			if a.rtcConnected && !a.settings.ForceTCP {
-				proto = "P2P"
+			label := a.connectedRoute()
+			if !a.sideHidden {
+				label = a.hostDisplayName() + " · " + label
 			}
-			ui.Text(c, fmt.Sprintf("%s · %s · %d ms", host, proto, a.rttMs)).FontSize(11.5).TextColor(t.TextMuted).
+			ui.Text(c, label).FontSize(11.5).TextColor(t.TextMuted).
 				FontFeatures("tnum").SingleLine().Shrink(1).MinWidth(0)
 			ui.PopoverMenuButton(c.Key("ds-switch"), tr("切换窗口"), func(m *ui.Menu) { a.buildDesktopSwitchMenu(m, win) })
+			if toolbarIconButton(c.Key("ds-clip"), "doc.on.clipboard", svgClipboard, tr("把本机剪贴板发到电脑"), false).Clicked() {
+				a.PushClipboardToRemote()
+				c.Toast(tr("已把本机剪贴板发到电脑"))
+			}
+			if toolbarIconButton(c.Key("ds-send"), "square.and.arrow.up", svgUpload, tr("发送文件到电脑"), false).Clicked() {
+				a.pickAndSendFiles()
+			}
 			toolbarMenuButton(c, "keyboard", svgKeyboard, tr("快捷键"), false, func(m *ui.Menu) {
 				a.buildShortcutsMenu(m, win)
 			})

@@ -5,7 +5,6 @@ import (
 	"runtime"
 	"sort"
 	"sync"
-	"time"
 
 	"anyremote/internal/protocol"
 
@@ -21,7 +20,8 @@ import (
 
 const (
 	desktopMinWidth = 720
-	sidebarWidth    = 240
+	sidebarWidth    = 256 // the floating sidebar card and the margin around it
+	sideMargin      = 8   // the gap between the window's edges and the sidebar card
 )
 
 // desktopLayout reports whether a window this wide gets the sidebar layout.
@@ -46,7 +46,7 @@ func (a *App) mainWidth(c *ui.Context) float32 {
 func desktopMainTheme(t *ui.Theme) *ui.Theme {
 	m := *t
 	if t.Dark {
-		m.Background = ui.Hex("#141416")
+		m.Background = ui.Hex("#1E1E20")
 		m.Surface = ui.RGBA(255, 255, 255, 0.045)
 		m.SurfaceHover = ui.RGBA(255, 255, 255, 0.06)
 		m.SurfacePressed = ui.RGBA(255, 255, 255, 0.1)
@@ -65,25 +65,23 @@ func desktopMainTheme(t *ui.Theme) *ui.Theme {
 	return &m
 }
 
-// sidebarBg is the sidebar's tint: a step darker than the main area, as in agent apps.
+// sidebarBg is the floating sidebar card's fill: a raised gray over the main area.
 func sidebarBg(t *ui.Theme) ui.Color {
 	if t.Dark {
-		return ui.Hex("#141417")
+		return ui.Hex("#2C2C30")
 	}
-	return ui.Hex("#F3F3F5")
+	return ui.Hex("#F1F1F3")
 }
 
 func (a *App) renderDesktopShell(c *ui.Context, winW, winH, rightInset, bottomSafe float32) {
 	t := c.Theme()
-	side := sidebarBg(t)
-	if c.Vibrancy() {
-		side = ui.Transparent // the window's frosted material shows through
-	}
-	ui.Row(c).Grow(1).Basis(0).FillWidth().Background(side).Children(func() {
+	mt := desktopMainTheme(t)
+	a.registerComputerShortcuts(c) // ⌃1–⌃9, with the sidebar shown or not (mac_sidebar.go)
+	// The sidebar floats as a rounded card inset from the window's edges, over the main area's canvas.
+	ui.Row(c).Grow(1).Basis(0).FillWidth().Background(mt.Background).Children(func() {
 		if !a.sideHidden {
 			a.renderDesktopSidebar(c)
 		}
-		mt := desktopMainTheme(t)
 		ui.Themed(c, mt).Grow(1).Basis(0).MinWidth(0).FillHeight().Background(mt.Background).Children(func() {
 			if a.mode == modeWindowStream && (a.conn == nil && !a.reconnecting || a.activeWindow == nil) {
 				a.leaveStreamToBrowser()
@@ -93,6 +91,10 @@ func (a *App) renderDesktopShell(c *ui.Context, winW, winH, rightInset, bottomSa
 				a.renderDesktopStreamBar(c, rightInset)
 				a.renderBanners(c)
 				a.renderDesktopStream(c)
+			} else if a.page == navTerminals && a.conn != nil {
+				// 终端 has its own headers over its two columns (mac_terminal.go).
+				a.renderBanners(c)
+				a.renderMacTerminals(c, rightInset)
 			} else {
 				a.renderMacTopBar(c, rightInset)
 				a.renderBanners(c)
@@ -408,5 +410,5 @@ func sideFill(c *ui.Context, b ui.Element, selected bool) {
 	case b.Hovered():
 		bg = t.Text.Alpha(0.045)
 	}
-	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
+	b.Background(bg) // set outright: an animated fill could stay on a row after the page changed
 }

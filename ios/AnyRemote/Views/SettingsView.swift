@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 /// 设置: who is signed in, the computers this phone knows, how windows show, and about.
@@ -15,21 +16,9 @@ struct MeView: View {
                         AccountView()
                     } label: {
                         HStack(spacing: 14) {
-                            ZStack {
-                                Circle().fill(Color.accentColor.gradient)
-                                if model.signedIn, let first = model.accountUser.first {
-                                    Text(String(first).uppercased())
-                                        .font(.title2.weight(.semibold))
-                                        .foregroundStyle(.white)
-                                } else {
-                                    Image(systemName: "person.fill")
-                                        .font(.title2)
-                                        .foregroundStyle(.white)
-                                }
-                            }
-                            .frame(width: 56, height: 56)
+                            AccountAvatar(size: 56)
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(model.signedIn ? model.accountUser : "登录账号")
+                                Text(model.signedIn ? model.accountName : "登录账号")
                                     .font(.title3.weight(.semibold))
                                 Text(!model.signedIn ? "同账号设备互连免配对码" : model.accountPending ? "等另一台设备批准这台手机" : "AnyRemote 账号")
                                     .font(.subheadline)
@@ -186,6 +175,8 @@ private struct SignedInView: View {
 
     var body: some View {
         Form {
+            ProfileSection()
+
             SignInMethodsSection()
 
             if !model.approvals.isEmpty {
@@ -663,6 +654,102 @@ struct ApprovalAlert: ViewModifier {
             }
         } message: {
             Text("先确认那台设备上显示的也是 \(current?.code ?? "")。批准后，它连你账号下的电脑不用配对码。")
+        }
+    }
+}
+
+/// The account's picture in a circle, else the first letter of its name, else a person.
+struct AccountAvatar: View {
+    @EnvironmentObject private var model: AppModel
+    var size: CGFloat
+
+    var body: some View {
+        ZStack {
+            if model.signedIn, let img = model.avatar {
+                Image(uiImage: img).resizable().scaledToFill()
+            } else {
+                Circle().fill(Color.accentColor.gradient)
+                if model.signedIn, let first = model.accountName.first {
+                    Text(String(first).uppercased())
+                        .font(.system(size: size * 0.42, weight: .semibold))
+                        .foregroundStyle(.white)
+                } else {
+                    Image(systemName: "person.fill")
+                        .font(.system(size: size * 0.4))
+                        .foregroundStyle(.white)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .accessibilityLabel("头像")
+    }
+}
+
+/// 个人资料: the picture (pick one from Photos, or remove it) and the nickname.
+private struct ProfileSection: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var photo: PhotosPickerItem?
+    @State private var name = ""
+    @State private var editing = false
+
+    var body: some View {
+        Section {
+            HStack(spacing: 16) {
+                AccountAvatar(size: 64)
+                VStack(alignment: .leading, spacing: 8) {
+                    PhotosPicker(selection: $photo, matching: .images) {
+                        Text("更换头像")
+                    }
+                    if model.account?.avatarURL.isEmpty == false {
+                        Button("移除头像", role: .destructive) { Task { await model.setAccountAvatar(nil) } }
+                    }
+                }
+                .buttonStyle(.borderless)
+                Spacer()
+                if model.accountBusy { ProgressView() }
+            }
+            .padding(.vertical, 4)
+            HStack {
+                TextField("昵称", text: $name, onEditingChanged: { if $0 { editing = true } })
+                    .submitLabel(.done)
+                    .onSubmit { save() }
+                if editing {
+                    Button("保存") { save() }
+                        .buttonStyle(.borderless)
+                        .disabled(model.accountBusy)
+                }
+            }
+        } header: {
+            Text("个人资料")
+        } footer: {
+            Text("昵称和头像只在你自己的设备上显示，最多 32 个字。")
+        }
+        .disabled(model.account?.active != true)
+        .onAppear(perform: load)
+        .onChange(of: model.account?.name) { _, _ in if !editing { load() } }
+        .onChange(of: photo) { _, item in
+            guard let item else { return }
+            Task {
+                // Photos are often HEIC, which the core can't read: hand it a JPEG.
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.9) {
+                    await model.setAccountAvatar(jpeg)
+                }
+                photo = nil
+            }
+        }
+    }
+
+    private func load() {
+        name = model.account?.nameSet == true ? (model.account?.name ?? "") : ""
+    }
+
+    private func save() {
+        Task {
+            if await model.setAccountName(name) {
+                editing = false
+            }
         }
     }
 }

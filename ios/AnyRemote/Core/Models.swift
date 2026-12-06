@@ -366,6 +366,11 @@ struct AccountStatus: Codable, Equatable {
     var usernames: [String]
     var identities: [AccountIdentity]
     var devices: [AccountDevice]
+    /// The account's nickname, or a name its sign-ins give; nameSet when it isn't such a fallback.
+    var name: String
+    var nameSet: Bool
+    /// The account's picture: AppModel.avatar holds it once fetched.
+    var avatarURL: String
 
     var active: Bool { deviceStatus == "active" }
 
@@ -374,6 +379,7 @@ struct AccountStatus: Codable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case deviceStatus = "device_status", approvalCode = "approval_code", recoveryCode = "recovery_code", usernames, identities, devices
+        case name, nameSet = "name_set", avatarURL = "avatar_url"
     }
 
     init(from decoder: Decoder) throws {
@@ -384,6 +390,9 @@ struct AccountStatus: Codable, Equatable {
         usernames = try c.decodeIfPresent([String].self, forKey: .usernames) ?? []
         identities = try c.decodeIfPresent([AccountIdentity].self, forKey: .identities) ?? []
         devices = try c.decodeIfPresent([AccountDevice].self, forKey: .devices) ?? []
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        nameSet = try c.decodeIfPresent(Bool.self, forKey: .nameSet) ?? false
+        avatarURL = try c.decodeIfPresent(String.self, forKey: .avatarURL) ?? ""
     }
 }
 
