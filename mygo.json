@@ -13,12 +13,7 @@
   ],
   "updates": {
     "publicKey": "RFghrtI+NVRNrOXbcRCOow8mzWS4jFroeu74wdBCjbc=",
-    "url": "https://dl.0oq.net/anyremote",
-    "s3": {
-      "bucket": "anyremote-dl",
-      "prefix": "anyremote",
-      "endpoint": "https://ACCOUNT_ID.r2.cloudflarestorage.com"
-    }
+    "github": "SuInk/anyremote"
   },
   "ios": {
     "minimumSystemVersion": "17.0",

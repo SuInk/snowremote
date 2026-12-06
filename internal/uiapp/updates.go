@@ -21,8 +21,8 @@ import (
 )
 
 // updatesOn is whether the updater plugin is used: only the desktop apps
-// update themselves, from the signed builds of the update feed (updates in
-// mygo.json: https://dl.0oq.net/anyremote, published by make release-mac).
+// update themselves, from the signed builds of the latest GitHub release of
+// SuInk/anyremote (updates in mygo.json, published by make release-mac).
 var updatesOn atomic.Bool
 
 // UseUpdater turns on updates for the desktop apps. Call it before the app
@@ -39,7 +39,7 @@ func UseUpdater() {
 	}
 }
 
-// feedDir is a feed directory other than updates.url, an http(s) URL or a
+// feedDir is a feed directory other than the configured one, an http(s) URL or a
 // folder, from ANYREMOTE_UPDATE_FEED: a release built by make release-mac
 // can be tried on this Mac before it is published. Files are found by the
 // base name of the manifest's URLs. The updater still checks them against
