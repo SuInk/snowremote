@@ -11,7 +11,10 @@ package accountsession
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -69,6 +72,9 @@ type Session struct {
 
 	mu  sync.Mutex
 	cur *Saved
+	// renewedAt is when AccessToken last swapped a token that wasn't active, so a device left waiting
+	// asks the service at most every so often.
+	renewedAt time.Time
 }
 
 func (s *Session) ctx() (context.Context, context.CancelFunc) {
@@ -148,11 +154,47 @@ func (s *Session) access(ctx context.Context) (*account.Client, string, error) {
 
 // AccessToken is a working access token, for a gateway that takes account sign-ins; refreshed when
 // about to run out. ctx bounds the refresh.
+//
+// A gateway lets in only active devices: a token from while this device waited to be let in (or
+// before its account's chain started) says pending for up to an hour, so it is swapped for a new one.
 func (s *Session) AccessToken(ctx context.Context) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, tok, err := s.access(ctx)
-	return tok, err
+	if err != nil || tokenStatus(tok) == account.StatusActive || time.Since(s.renewedAt) < 30*time.Second {
+		return tok, err
+	}
+	s.renewedAt = time.Now()
+	sv := s.cur
+	res, err := (&account.Client{BaseURL: sv.ServiceURL}).Refresh(ctx, sv.RefreshToken)
+	if err != nil {
+		if account.IsUnauthorized(err) {
+			s.signedOut()
+		}
+		return "", err
+	}
+	next := *sv
+	next.RefreshToken, next.AccessToken, next.AccessExpiresAt = res.RefreshToken, res.AccessToken, res.AccessExpiresAt
+	s.set(&next)
+	return next.AccessToken, nil
+}
+
+// tokenStatus reads the device status an access token was issued with, without checking it: only to
+// tell whether to ask for a fresh one.
+func tokenStatus(tok string) string {
+	parts := strings.Split(tok, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return ""
+	}
+	var c account.Claims
+	if json.Unmarshal(raw, &c) != nil {
+		return ""
+	}
+	return c.Status
 }
 
 // Register makes an account with a username and password, signs this device in and starts the

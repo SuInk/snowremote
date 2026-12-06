@@ -163,10 +163,8 @@ func (a *App) renderMacAdvanced(c *ui.Context) {
 		if !a.foldHeaderClosed(c, "prefs-advanced", tr("高级")) {
 			return
 		}
-		a.renderMacNetworkPrefs(c)
-		if a.localHost != nil {
-			a.renderMacHostGateway(c)
-		}
+		a.renderMacAdvancedGateway(c)
+		a.renderUUSection(c)
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			sectionHeader(c, tr("SSH 服务器"), "")
 			groupedCard(c, func() {
@@ -257,5 +255,92 @@ func (a *App) renderMacAssistPage(c *ui.Context) {
 				}
 			})
 		})
+	})
+}
+
+// usingDefaultRelay: no gateway of one's own is set, so the built-in one is used, with the account.
+func (a *App) usingDefaultRelay() bool {
+	u := strings.TrimSpace(a.settings.RelayURL)
+	return DefaultRelayURL != "" && (u == "" || u == DefaultRelayURL)
+}
+
+// relayLabel names the gateway in use: 内置网关, or the host of one's own.
+func (a *App) relayLabel() string {
+	if a.usingDefaultRelay() {
+		return tr("内置网关")
+	}
+	return relayDisplayHost(a.settings.RelayURL)
+}
+
+// renderMacAdvancedGateway is 网关 in 设置 › 高级: on by default through the built-in gateway, which
+// takes the account's sign-in, so there is nothing to fill in; one's own gateway is optional.
+func (a *App) renderMacAdvancedGateway(c *ui.Context) {
+	t := c.Theme()
+	on := a.hostRelayURL() != ""
+	note, col := "", t.TextMuted
+	if a.localHost != nil && on {
+		online, _, relayErr := a.localHost.RelayStatus()
+		switch {
+		case online:
+			note, col = tr("已连上"), t.Success
+		case a.localHost.RelayAwaitingApproval():
+			note, col = tr("等待网关管理员批准"), t.Warning
+		case a.usingDefaultRelay() && !a.signedIn():
+			note, col = tr("登录账号后可用"), t.Warning
+		case relayErr != "":
+			note, col = gatewayErrorMessage(relayErr), t.Danger
+		default:
+			note, col = tr("正在连接…"), t.Warning
+		}
+	}
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		sectionHeader(c, tr("网关"), "")
+		groupedCard(c, func() {
+			macSettingRow(c, tr("不在同一网络也能连"), tr("经网关转发，内容端到端加密。"), func() {
+				sw := on
+				if ui.Switch(c.Key("host-relay-sw"), &sw).Label(tr("不在同一网络也能连")).Changed() {
+					if sw && strings.TrimSpace(a.settings.RelayURL) == "" {
+						if DefaultRelayURL == "" {
+							a.page = navGateway
+							return
+						}
+						a.settings.RelayURL = DefaultRelayURL
+					}
+					a.settings.HostRelayOff = !sw
+					a.applyHostRelay()
+				}
+			})
+			macRowDivider(c)
+			b := ui.ButtonBase(c.Key("pref-gateway")).FillWidth().Label(tr("网关"))
+			b.Children(func() {
+				sub := a.relayLabel()
+				if a.usingDefaultRelay() {
+					sub = tr("内置网关 · 登录账号即可，不用填令牌")
+				}
+				a.deviceRowBody(c, "globe", svgNetwork, tr("网关"), sub, func() {
+					if note != "" {
+						statusDot(c, col)
+						ui.Text(c, note).FontSize(11.5).TextColor(col).SingleLine().Shrink(1).MinWidth(0).MaxWidth(220)
+					}
+					sf(c, "chevron.right", svgChevronRight, 13).Color(t.TextMuted)
+				})
+			})
+			if b.Clicked() {
+				a.page = navGateway
+				a.refreshGateway()
+			}
+			if a.localHost != nil && on && a.localHost.RelayAwaitingApproval() {
+				macRowDivider(c)
+				ui.Column(c).FillWidth().Padding(8, 12, 10, 12).Gap(4).Children(func() {
+					ui.Text(c, tr("请管理员在网关控制台的「待批准」里核对这台电脑的设备 ID：")).FontSize(11.5).TextColor(t.TextMuted)
+					ui.Text(c, a.localHost.HostInfo().HostID).Font("monospace").FontSize(12).Selectable()
+				})
+			}
+			if a.localHost != nil {
+				macRowDivider(c)
+				a.renderMacAddrRow(c)
+			}
+		})
+		ui.Text(c, tr("默认用内置网关：同一账号的设备在哪都能连上，不用填地址和令牌。自建网关可在「网关」里改。")).FontSize(11.5).TextColor(t.TextMuted).Padding(0, 4)
 	})
 }

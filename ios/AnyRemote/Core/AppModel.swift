@@ -57,6 +57,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var saved: [SavedComputer] = []
     /// The AnyRemote account: this phone's standing on it, the devices on it, devices asking to join.
     @Published private(set) var account: AccountStatus? { didSet { syncAvatar() } }
+    /// The account's computers on the built-in gateway (MobilecoreDefaultGateway), by host ID: online
+    /// or not. Computers on the account are reached through it from any network.
+    @Published private(set) var gatewayHosts: [String: GatewayHost] = [:]
     /// The account's picture, fetched for avatarFor.
     @Published private(set) var avatar: UIImage?
     private var avatarFor = ""
@@ -453,6 +456,10 @@ final class AppModel: ObservableObject {
         if let n = c.nearby { eps.append(contentsOf: n.endpoint.split(separator: ",").map(String.init)) }
         if let s = c.saved {
             for e in s.endpoints.split(separator: ",").map(String.init) where !eps.contains(e) { eps.append(e) }
+        }
+        if c.onAccount || gatewayHosts[c.id] != nil {
+            let gw = MobilecoreRelayEndpoint(MobilecoreDefaultGateway, c.id)
+            if !eps.contains(gw) { eps.append(gw) }
         }
         return eps.joined(separator: ",")
     }
@@ -852,6 +859,14 @@ final class AppModel: ObservableObject {
                 byID[d.deviceID] = c
             }
         }
+        if signedIn {
+            for (id, h) in gatewayHosts {
+                var c = byID[id] ?? Computer(id: id, name: h.hostname.isEmpty ? id : h.hostname, reach: .offline, onAccount: true)
+                c.onAccount = true
+                if h.online, c.reach == .offline { c.reach = .gateway }
+                byID[id] = c
+            }
+        }
         var nearbyOnly: [Computer] = []
         for n in nearby {
             let reach: Computer.Reach = n.source == "tailscale" ? .tailscale : n.source == "relay" ? .relay : n.source == "uu" ? .uu : .lan
@@ -884,6 +899,7 @@ final class AppModel: ObservableObject {
             signedIn = false
             account = nil
             approvals = []
+            gatewayHosts = [:]
             return
         }
         Keychain.set("accountSession", String(decoding: data, as: UTF8.self))
@@ -1193,12 +1209,26 @@ final class AppModel: ObservableObject {
                     return try Self.json(s, as: [SignInRecord].self)
                 }
                 if case .success(let list) = h { signIns = list }
+                await refreshGatewayHosts()
             } else {
                 approvals = []
                 signIns = []
             }
         case .failure(let e):
             if showError { accountError = e.localizedDescription }
+        }
+    }
+
+    /// Asks the built-in gateway which of the account's computers it has, and which are online.
+    func refreshGatewayHosts() async {
+        let r = await accountCall { core in
+            var err: NSError?
+            let s = core.accountGatewayHostsJSON("", error: &err)
+            if let err { throw err }
+            return try Self.json(s, as: [GatewayHost].self)
+        }
+        if case .success(let list) = r {
+            gatewayHosts = Dictionary(list.map { ($0.hostID, $0) }, uniquingKeysWith: { a, _ in a })
         }
     }
 
@@ -1316,6 +1346,7 @@ final class AppModel: ObservableObject {
         signedIn = false
         account = nil
         approvals = []
+        gatewayHosts = [:]
     }
 
     var deviceID: String { core?.deviceID() ?? "" }

@@ -964,7 +964,10 @@ func (a *App) hostRelayURL() string {
 	if a.settings.HostRelayOff {
 		return ""
 	}
-	return strings.TrimSpace(a.settings.RelayURL)
+	if u := strings.TrimSpace(a.settings.RelayURL); u != "" {
+		return u
+	}
+	return DefaultRelayURL // the built-in gateway, which takes the account's sign-in
 }
 
 func (a *App) applyHostRelay() {
@@ -1082,7 +1085,7 @@ func (a *App) renderHostGatewaySection(c *ui.Context) {
 func gatewayErrorMessage(e string) string {
 	switch {
 	case strings.Contains(e, "bad handshake"), strings.Contains(e, "401"):
-		return tr("网关拒绝了注册：令牌不对，或者这个网关不接受申请")
+		return tr("网关不让这台电脑进来：请登录账号后再试")
 	case strings.Contains(e, "no such host"), strings.Contains(e, "connection refused"), strings.Contains(e, "timeout"), strings.Contains(e, "i/o timeout"):
 		return tr("连不上网关，检查地址和网络")
 	}
@@ -1215,9 +1218,9 @@ func (a *App) refreshGateway() {
 						errMsg = tr("网关返回的内容看不懂，版本可能太旧")
 					}
 				case http.StatusUnauthorized:
-					errMsg = tr("令牌不对")
-					if token == "" {
-						errMsg = tr("登录账号后才能经网关连接")
+					errMsg = tr("登录账号后才能经网关连接")
+					if token != "" {
+						errMsg = tr("自建网关不接受保存的令牌")
 					}
 				case http.StatusNotFound:
 					errMsg = tr("这个地址不是 AnyRemote Connect 网关，或者网关版本太旧")
@@ -1243,29 +1246,36 @@ func (a *App) refreshGateway() {
 func (a *App) renderGatewayPage(c *ui.Context) {
 	t := c.Theme()
 	_, _, bottomSafe, _ := c.SafeArea()
+	if strings.TrimSpace(a.settings.RelayURL) == "" && DefaultRelayURL != "" && !a.gatewayEditing {
+		a.settings.RelayURL = DefaultRelayURL
+	}
 	configured := a.settings.RelayURL != ""
 	if !configured {
 		a.gatewayEditing = true
 	}
+	builtIn := a.usingDefaultRelay()
 
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().MaxWidth(560).Padding(8, 16, a.tabBarReserve(bottomSafe), 16).Gap(24).Children(func() {
-			ui.Text(c, tr("不在同一网络时，经自建网关连到电脑。能直连就自动走 P2P，连不通才由网关中转；配对和画面都是端到端加密的。")).
-				FontSize(14).LineHeight(1.5).TextColor(t.TextMuted).Padding(0, 4)
+			intro := tr("不在同一网络时经网关连到电脑。默认用内置网关，登录账号就能用，不用填地址和令牌。能直连就走 P2P，连不通才由网关中转；画面全程端到端加密。")
+			if !builtIn {
+				intro = tr("不在同一网络时经自建网关连到电脑。能直连就走 P2P，连不通才由网关中转；画面全程端到端加密。")
+			}
+			ui.Text(c, intro).FontSize(14).LineHeight(1.5).TextColor(t.TextMuted).Padding(0, 4)
 
 			// Gateway card
 			ui.Column(c).FillWidth().Padding(16).Gap(12).Radius(22).Background(t.Surface).Children(func() {
 				if a.gatewayEditing {
-					ui.Text(c, tr("网关地址")).FontSize(13).TextColor(t.TextMuted)
+					ui.Text(c, tr("自建网关地址")).FontSize(13).TextColor(t.TextMuted)
 					ui.TextInput(c.Key("gw-url"), &a.settings.RelayURL).
 						Keyboard(ui.KeyboardURL).Autocorrect(false).Capitalize(ui.CapitalizeNone).ReturnKey(ui.ReturnNext).
 						Font("monospace").Height(46).Radius(14).Background(t.Background).
 						Placeholder("wss://relay.example.dev").Label(tr("网关地址"))
-					ui.Text(c, tr("令牌")).FontSize(13).TextColor(t.TextMuted)
+					ui.Text(c, tr("令牌（可选）")).FontSize(13).TextColor(t.TextMuted)
 					tok := ui.TextInput(c.Key("gw-tok"), &a.settings.RelayToken).Password().
 						Autocorrect(false).Capitalize(ui.CapitalizeNone).ReturnKey(ui.ReturnDone).
 						Height(46).Radius(14).Background(t.Background).
-						Placeholder(tr("启动网关时设置的令牌")).Label(tr("网关令牌"))
+						Placeholder(tr("自建网关的管理令牌，没有就留空")).Label(tr("网关令牌"))
 					if pillButton(c.Key("gw-save"), tr("保存"), true, 48).FillWidth().Clicked() || tok.Submitted() {
 						if strings.TrimSpace(a.settings.RelayURL) != "" {
 							a.saveSettings()
@@ -1275,12 +1285,24 @@ func (a *App) renderGatewayPage(c *ui.Context) {
 							a.applyHostRelay() // this computer is reached through it too
 						}
 					}
+					if DefaultRelayURL != "" && macLink(c, "gw-default", tr("改回内置网关")) {
+						a.settings.RelayURL, a.settings.RelayToken = DefaultRelayURL, ""
+						a.saveSettings()
+						a.gatewayEditing = false
+						a.gatewayHosts = nil
+						a.refreshGateway()
+						a.applyHostRelay()
+					}
 					return
 				}
 				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 					sf(c, "globe", svgNetwork, 24).Color(t.Text)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, relayDisplayHost(a.settings.RelayURL)).Font("monospace").FontSize(15).SingleLine().TruncateMiddle()
+						if builtIn {
+							ui.Text(c, tr("内置网关")).FontSize(15).Bold()
+						} else {
+							ui.Text(c, relayDisplayHost(a.settings.RelayURL)).Font("monospace").FontSize(15).SingleLine().TruncateMiddle()
+						}
 						switch {
 						case a.gatewayLoading:
 							ui.Text(c, tr("正在读取…")).FontSize(12.5).TextColor(t.TextMuted)
@@ -1290,7 +1312,7 @@ func (a *App) renderGatewayPage(c *ui.Context) {
 							ui.Textf(c, tr("%d 台电脑在线"), a.gatewayOnlineCount()).FontSize(12.5).Bold().TextColor(t.Success)
 						}
 					})
-					if pillButton(c.Key("gw-edit"), tr("修改"), false, 32).Clicked() {
+					if pillButton(c.Key("gw-edit"), tr("用自建网关…"), false, 32).Clicked() {
 						a.gatewayEditing = true
 					}
 				})
@@ -1302,10 +1324,17 @@ func (a *App) renderGatewayPage(c *ui.Context) {
 
 			// Hosts on the gateway
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				sectionHeader(c, tr("网关上的电脑"), "")
+				hostsTitle := tr("网关上的电脑")
+				if builtIn {
+					hostsTitle = tr("账号下的电脑")
+				}
+				sectionHeader(c, hostsTitle, "")
 				groupedCard(c, func() {
 					if len(a.gatewayHosts) == 0 {
-						msg := tr("网关上还没有电脑。在电脑的「本机被控 › Connect 网关」里填入这个网关。")
+						msg := tr("网关上还没有电脑。在电脑的「设置 › 高级 › 网关」里填入这个网关。")
+						if builtIn {
+							msg = tr("同一账号下打开着 AnyRemote 的电脑会出现在这里。")
+						}
 						if a.gatewayLoading {
 							msg = tr("正在读取…")
 						}

@@ -880,5 +880,22 @@
   "没装 AnyRemote 的服务器，用 SSH 打开它的终端。": "Servers without AnyRemote: open their terminal over SSH.",
   "添加…": "Add…",
   "请对方打开 AnyRemote 的「设置 › 安全 › 允许他人用配对码协助」，把地址和配对码告诉你。": "Ask them to turn on Settings › Security › Allow others to help with a pairing code in AnyRemote, and tell you the address and code.",
-  "对方的地址": "Their address"
+  "对方的地址": "Their address",
+  "网关不让这台电脑进来：请登录账号后再试": "The gateway turned this computer away: sign in and try again",
+  "自建网关不接受保存的令牌": "Your gateway doesn't accept the saved token",
+  "不在同一网络时经网关连到电脑。默认用内置网关，登录账号就能用，不用填地址和令牌。能直连就走 P2P，连不通才由网关中转；画面全程端到端加密。": "Off the local network, connect through a gateway. The built-in one is used by default: just sign in, no address or token to fill in. Direct P2P is used when possible, the gateway relays only when it isn't; everything is end-to-end encrypted.",
+  "不在同一网络时经自建网关连到电脑。能直连就走 P2P，连不通才由网关中转；画面全程端到端加密。": "Off the local network, connect through your own gateway. Direct P2P is used when possible, the gateway relays only when it isn't; everything is end-to-end encrypted.",
+  "自建网关地址": "Your gateway's address",
+  "令牌（可选）": "Token (optional)",
+  "自建网关的管理令牌，没有就留空": "Your gateway's admin token; leave empty if none",
+  "改回内置网关": "Use the built-in gateway",
+  "内置网关": "Built-in gateway",
+  "用自建网关…": "Use your own gateway…",
+  "网关上还没有电脑。在电脑的「设置 › 高级 › 网关」里填入这个网关。": "No computers on the gateway yet. Enter this gateway in Settings › Advanced › Gateway on a computer.",
+  "同一账号下打开着 AnyRemote 的电脑会出现在这里。": "Computers on your account with AnyRemote open show up here.",
+  "登录账号后可用": "Available once signed in",
+  "经网关转发，内容端到端加密。": "Relayed through a gateway, end-to-end encrypted.",
+  "内置网关 · 登录账号即可，不用填令牌": "Built-in gateway · just sign in, no token needed",
+  "默认用内置网关：同一账号的设备在哪都能连上，不用填地址和令牌。自建网关可在「网关」里改。": "The built-in gateway is used by default: your account's devices connect from anywhere, with no address or token to fill in. Switch to your own under Gateway.",
+  "账号下的电脑": "Computers on your account"
 }

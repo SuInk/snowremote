@@ -309,6 +309,24 @@ struct NearbyHost: Codable, Identifiable, Equatable {
 }
 
 /// A device on the account (the account service's /v1/me).
+/// A computer of the account's on the built-in gateway (relay.HostStatus).
+struct GatewayHost: Codable, Equatable {
+    var hostID: String
+    var hostname: String
+    var online: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case hostID = "host_id", hostname, online
+    }
+
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        hostID = try c.decode(String.self, forKey: .hostID)
+        hostname = try c.decodeIfPresent(String.self, forKey: .hostname) ?? ""
+        online = try c.decodeIfPresent(Bool.self, forKey: .online) ?? false
+    }
+}
+
 struct AccountDevice: Codable, Identifiable, Equatable {
     var deviceID: String
     var deviceName: String
