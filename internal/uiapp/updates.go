@@ -22,8 +22,8 @@ import (
 
 // updatesOn is whether the updater plugin is used: only the desktop apps
 // update themselves, from the signed builds of the latest GitHub release of
-// SuInk/anyremote (updates in mygo.json, published by make release-mac),
-// through the mirror on dl.0oq.net first (update_mirror.go).
+// SuInk/anyremote-releases (updates in mygo.json, published by make
+// release-mac), through the mirror on dl.0oq.net first (update_mirror.go).
 var updatesOn atomic.Bool
 
 // UseUpdater turns on updates for the desktop apps. Call it before the app

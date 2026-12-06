@@ -13,16 +13,18 @@ import (
 	"time"
 )
 
-// Updates come from the GitHub releases of SuInk/anyremote (updates in
-// mygo.json), which are slow or time out from some networks, mainland China
-// among them. dl.0oq.net is a mirror of them on Cloudflare
+// Updates come from the GitHub releases of SuInk/anyremote-releases (updates
+// in mygo.json): a public repository that holds only the signed builds, as
+// magpie's magpie-releases does, so the source can stay private and
+// publishing stays apart from it. GitHub's downloads are slow or time out
+// from some networks, mainland China among them. dl.0oq.net is a mirror of them on Cloudflare
 // (deploy/update-mirror): the app tries it first and goes to GitHub when it
 // fails. The mirror only passes the files on, and the updater checks them
 // against the key built into the app, so a mirror can't make the app install
 // anything that wasn't signed for it.
 const (
 	updateMirror  = "https://dl.0oq.net/anyremote"
-	updateRelease = "https://github.com/SuInk/anyremote/releases/"
+	updateRelease = "https://github.com/SuInk/anyremote-releases/releases/"
 )
 
 // mirrorSource is an UpdateSource that reads from the mirror first, then
@@ -51,7 +53,7 @@ func (s *mirrorSource) Manifest(ctx context.Context, _ bool) (io.ReadCloser, err
 	return s.first(ctx, s.mirror+"/latest/"+name, s.release+"latest/download/"+name)
 }
 
-// Open reads a file the manifest names: https://github.com/SuInk/anyremote/releases/download/<tag>/<name>,
+// Open reads a file the manifest names: https://github.com/SuInk/anyremote-releases/releases/download/<tag>/<name>,
 // which the mirror serves as <mirror>/download/<tag>/<name>.
 func (s *mirrorSource) Open(ctx context.Context, rawURL string) (io.ReadCloser, error) {
 	if rest, ok := strings.CutPrefix(rawURL, s.release+"download/"); ok && strings.Count(rest, "/") == 1 {

@@ -39,9 +39,9 @@ func TestMirrorSource(t *testing.T) {
 		hits = append(hits, "github "+r.URL.Path)
 		mu.Unlock()
 		switch r.URL.Path {
-		case "/SuInk/anyremote/releases/latest/download/" + manifest:
+		case "/SuInk/anyremote-releases/releases/latest/download/" + manifest:
 			io.WriteString(w, "github manifest")
-		case "/SuInk/anyremote/releases/download/v1.0.2/app.tar.gz", "/SuInk/anyremote/releases/download/v1.0.2/only-on-github.delta":
+		case "/SuInk/anyremote-releases/releases/download/v1.0.2/app.tar.gz", "/SuInk/anyremote-releases/releases/download/v1.0.2/only-on-github.delta":
 			io.WriteString(w, "github "+r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:])
 		default:
 			http.NotFound(w, r)
@@ -51,7 +51,7 @@ func TestMirrorSource(t *testing.T) {
 
 	s := newMirrorSource()
 	s.mirror = mirror.URL + "/anyremote"
-	s.release = github.URL + "/SuInk/anyremote/releases/"
+	s.release = github.URL + "/SuInk/anyremote-releases/releases/"
 	ctx := context.Background()
 	read := func(r io.ReadCloser, err error) string {
 		t.Helper()
@@ -88,7 +88,7 @@ func TestMirrorSource(t *testing.T) {
 		t.Error("a missing file opened")
 	}
 	// URLs that aren't the release's are read as they are.
-	if got := read(s.Open(ctx, github.URL+"/SuInk/anyremote/releases/download/v1.0.2/app.tar.gz")); got != "github app.tar.gz" {
+	if got := read(s.Open(ctx, github.URL+"/SuInk/anyremote-releases/releases/download/v1.0.2/app.tar.gz")); got != "github app.tar.gz" {
 		t.Errorf("plain URL = %q", got)
 	}
 }
