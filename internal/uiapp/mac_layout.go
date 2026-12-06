@@ -240,10 +240,7 @@ func (a *App) renderMacAllDevices(c *ui.Context) {
 		if !a.signedIn() {
 			ui.Row(c).FillWidth().Padding(12, 14).Gap(12).Radius(10).AlignItems(ui.Center).Background(macAccent(t).Alpha(0.1)).Children(func() {
 				sf(c, "info.circle.fill", svgShield, 16).Color(macAccent(t))
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, tr("登录账号，自动看到你的其他电脑")).FontSize(13).FontWeight(600)
-					ui.Text(c, tr("同一账号的电脑会自动出现在这里，连接时不用配对码。")).FontSize(12).TextColor(t.TextMuted)
-				})
+				ui.Text(c, tr("登录后，你的其他电脑会出现在这里")).FontSize(13).FontWeight(500).Grow(1).MinWidth(0)
 				if macButton(c.Key("all-signin"), tr("登录…"), false).Clicked() {
 					a.openSignIn()
 				}

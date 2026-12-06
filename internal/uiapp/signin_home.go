@@ -30,6 +30,10 @@ func appIcon() *ui.Bitmap {
 	return appIconBitmap
 }
 
+// bigLabelWidth is the icon-and-name block in each large button: wide enough for the longest name
+// ("Sign in with Passkey").
+const bigLabelWidth = 160
+
 type signInWay struct {
 	key, name string
 	icon      func(c *ui.Context, size float32)
@@ -89,10 +93,7 @@ func (a *App) renderSignInHome(c *ui.Context) {
 	if bmp := appIcon(); bmp != nil {
 		ui.Image(c, bmp).Size(76, 76).AlignSelf(ui.Center).Shrink(0).Label("AnyRemote")
 	}
-	ui.Box(c).Height(4)
-	ui.Text(c, tr("同一账号里的电脑和手机连接时不用配对码。")).FontSize(12.5).LineHeight(1.45).
-		TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
-	ui.Box(c).Height(14)
+	ui.Box(c).Height(26)
 
 	if b := a.oauth.busy; b != "" && !a.oauth.link {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Padding(4, 2).Children(func() {
@@ -112,10 +113,14 @@ func (a *App) renderSignInHome(c *ui.Context) {
 		}
 		for _, w := range big {
 			label := fmt.Sprintf(tr("使用 %s 登录"), w.name)
-			b := outline(ui.ButtonBase(c.Key(w.key)).FillWidth().Height(38).Radius(999).Gap(8).Center().Label(label))
+			b := outline(ui.ButtonBase(c.Key(w.key)).FillWidth().Height(38).Radius(999).Center().Label(label))
+			// Icon and name as one block of a fixed width, centered: the icons line up down the
+			// buttons, and so do the names' left edges.
 			b.Children(func() {
-				w.icon(c, 16)
-				ui.Text(c, label).FontSize(13).FontWeight(500).SingleLine()
+				ui.Row(c).Width(bigLabelWidth).Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Size(18, 18).Shrink(0).Center().Children(func() { w.icon(c, 16) })
+					ui.Text(c, label).FontSize(13).FontWeight(500).SingleLine().Grow(1).MinWidth(0)
+				})
 			})
 			if b.Clicked() && !a.acctBusy {
 				w.start()

@@ -851,5 +851,6 @@
   "%d年%d月%d日": "%d/%d/%d",
   "登录记录": "Sign-in history",
   "不认识的登录：移除那台设备，再修改密码。": "Don't recognize a sign-in? Remove that device, then change your password.",
-  "显示全部 %d 条": "Show all %d"
+  "显示全部 %d 条": "Show all %d",
+  "登录后，你的其他电脑会出现在这里": "Sign in to see your other computers here"
 }

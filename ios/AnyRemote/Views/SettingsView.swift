@@ -991,22 +991,22 @@ private struct SignInHome: View {
                 .frame(width: 92, height: 92)
                 .accessibilityHidden(true)
                 .padding(.top, 36)
-                Text("同一账号下的电脑和手机互相认识，连接时不用配对码。")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 16)
-                    .padding(.bottom, 32)
+                .padding(.bottom, 48)
 
                 VStack(spacing: 12) {
                     ForEach(ways.prefix(3), id: \.0) { way in
                         Button { go(way.0) } label: {
-                            HStack(spacing: 10) {
+                            // Icon and name as one block of a fixed width, centered: the icons line up
+                            // down the buttons, and so do the names' left edges.
+                            Group {
                                 if model.oauthBusy == way.0 {
                                     ProgressView()
                                 } else {
-                                    icon(way.0)
-                                    Text("使用 \(way.1) 登录").font(.headline)
+                                    HStack(spacing: 12) {
+                                        icon(way.0).frame(width: 22)
+                                        Text("使用 \(way.1) 登录").font(.headline).lineLimit(1).minimumScaleFactor(0.8)
+                                    }
+                                    .frame(width: 196, alignment: .leading)
                                 }
                             }
                             .frame(maxWidth: .infinity, minHeight: 40)
