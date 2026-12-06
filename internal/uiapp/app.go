@@ -602,7 +602,7 @@ func (a *App) startEmbeddedHost() {
 	srv, err := host.NewServer(host.Config{
 		Port:       protocol.DefaultPort,
 		ConfigDir:  a.configDir, // the app's own identity: client and host are one device on the account
-		ICEServers: []string{"stun:stun.l.google.com:19302"},
+		ICEServers: protocol.DefaultSTUN(),
 		Advertise:  true,
 		RelayURL:   a.hostRelayURL(),
 		RelayToken: a.settings.RelayToken,
@@ -2063,7 +2063,7 @@ func (a *App) dialEndpointAsync(endpoint, pin string, isAutoResume bool, seq uin
 				})
 			},
 			Store:      a.authStore,
-			ICEServers: []string{"stun:stun.l.google.com:19302"},
+			ICEServers: protocol.DefaultSTUN(),
 			ForceTCP:   forceTCP,
 			Callbacks: clientconn.Callbacks{
 				OnSnapshot: func(s protocol.StateSnapshot) {

@@ -113,7 +113,7 @@ type NearbyHost struct {
 	Via      string `json:"via,omitempty"` // for "relay": the computer that passes the connection on
 }
 
-var stunServers = []string{"stun:stun.l.google.com:19302"}
+var stunServers = protocol.DefaultSTUN()
 
 // TermSink takes what the open terminal prints, on a goroutine of the core's own, and hears when
 // it closes.
@@ -1196,16 +1196,18 @@ func (c *Core) StopDiscovery() {
 }
 
 // SignIn signs in to (or, with signUp, signs up for) an account on a gateway, binding this
-// device's key to it. It answers relay.SignInResponse as JSON.
+// device's key to it. A bare host (gw.example.com) is resolved to the gateway's full address first. It
+// answers relay.SignInResponse as JSON, with "gateway" set to the address to keep using.
 func (c *Core) SignIn(gateway, username, password string, signUp bool) (string, error) {
 	id := c.store.Identity()
 	proof := relay.SignDeviceProof(id.DeviceID, c.deviceName, id.PrivateKey, time.Now())
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	var (
-		resp relay.SignInResponse
-		err  error
-	)
+	gateway, err := relay.ResolveGateway(ctx, gateway)
+	if err != nil {
+		return "", err
+	}
+	var resp relay.SignInResponse
 	if signUp {
 		resp, err = relay.SignUp(ctx, gateway, strings.TrimSpace(username), password, proof)
 	} else {
@@ -1214,7 +1216,10 @@ func (c *Core) SignIn(gateway, username, password string, signUp bool) (string, 
 	if err != nil {
 		return "", err
 	}
-	b, _ := json.Marshal(resp)
+	b, _ := json.Marshal(struct {
+		relay.SignInResponse
+		Gateway string `json:"gateway"`
+	}{resp, gateway})
 	return string(b), nil
 }
 

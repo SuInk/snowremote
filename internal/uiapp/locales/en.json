@@ -803,5 +803,6 @@
   "使用": "Use",
   "图片": "Images",
   "图片太大": "The image is too large",
-  "头像已更新": "Profile picture updated"
+  "头像已更新": "Profile picture updated",
+  "relay.example.dev（端口和协议会自动找）": "relay.example.dev (port and protocol are found for you)"
 }
