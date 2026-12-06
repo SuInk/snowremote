@@ -550,7 +550,7 @@ func (a *App) renderConnectionPrefs(c *ui.Context) {
 		groupedCard(c, func() {
 			sub := tr("未登录 · 同一账号的电脑不用配对码")
 			if a.signedIn() {
-				sub = a.settings.AccountUser + " · " + relayDisplayHost(a.accountService())
+				sub = a.accountName()
 			}
 			acct := ui.ButtonBase(c.Key("pref-account")).FillWidth().Label(tr("账号"))
 			acct.Children(func() { a.deviceRowBody(c, "person.crop.circle", svgUser, tr("账号"), sub, chevron) })

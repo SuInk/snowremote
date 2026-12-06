@@ -84,7 +84,7 @@ func (a *App) accountAvatar(c *ui.Context, size float32) {
 }
 
 // renderProfileCard is the top of the account page: the picture (click to change it), the nickname
-// (编辑 opens a field) and the service, with 退出登录.
+// (编辑 opens a field), with 退出登录.
 func (a *App) renderProfileCard(c *ui.Context) {
 	t := c.Theme()
 	active := a.accountActive()
