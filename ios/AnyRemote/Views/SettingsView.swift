@@ -274,6 +274,29 @@ private struct SignInMethodsSection: View {
                     Task { await model.signIn(with: .discord, link: true) }
                 }
             }
+            ForEach([("x", "X", "xmark", model.accountProviders.x, OAuthProvider.x),
+                     ("vercel", "Vercel", "triangle.fill", model.accountProviders.vercel, OAuthProvider.vercel)], id: \.0) { item in
+                if item.3 || model.account?.identity(item.0) != nil {
+                    row(provider: item.0, title: item.1, symbol: item.2, available: item.3) {
+                        Task { await model.signIn(with: item.4, link: true) }
+                    }
+                }
+            }
+            ForEach(Array(ids.filter { $0.provider == "passkey" }.enumerated()), id: \.element.id) { n, ident in
+                passkeyRow(ident, number: n + 1, removable: ids.count > 1)
+            }
+            if model.accountProviders.passkey {
+                Button {
+                    Task { await model.addPasskey() }
+                } label: {
+                    HStack {
+                        Label(ids.contains { $0.provider == "passkey" } ? "再添加一个 Passkey" : "添加 Passkey", systemImage: "person.badge.key.fill")
+                        Spacer()
+                        if model.oauthBusy == .passkey { ProgressView() }
+                    }
+                }
+                .disabled(model.accountBusy || model.oauthBusy != nil)
+            }
             if model.account?.identity("email") != nil {
                 row(provider: "email", title: "邮箱", symbol: "envelope.fill", available: false) {}
             }
@@ -302,9 +325,34 @@ private struct SignInMethodsSection: View {
         case "github": return "GitHub"
         case "google": return "Google"
         case "discord": return "Discord"
+        case "x": return "X"
+        case "vercel": return "Vercel"
+        case "passkey": return "Passkey"
         case "email": return "邮箱"
         case "apple": return "Apple"
         default: return provider
+        }
+    }
+
+    @ViewBuilder
+    private func passkeyRow(_ ident: AccountIdentity, number: Int, removable: Bool) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "person.badge.key.fill")
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Passkey \(number)")
+                Text("已添加").font(.subheadline).foregroundStyle(Color.secondary)
+            }
+            Spacer()
+            if !removable {
+                Text("唯一方式").font(.footnote).foregroundStyle(Color.secondary)
+            }
+        }
+        .swipeActions {
+            if removable {
+                Button("解绑", role: .destructive) { unlinking = ident }
+            }
         }
     }
 
@@ -604,7 +652,7 @@ private struct SignInForm: View {
         }
 
         let p = model.accountProviders
-        if mode != .reset, p.github || p.google || p.discord {
+        if mode != .reset, p.anyWeb || p.passkey {
             Section {
                 HStack(spacing: 10) {
                     VStack { Divider() }
@@ -614,6 +662,9 @@ private struct SignInForm: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+                if p.passkey {
+                    oauthButton(.passkey, title: "使用 Passkey 登录")
+                }
                 if p.github {
                     oauthButton(.github, title: "使用 GitHub 登录")
                 }
@@ -622,6 +673,12 @@ private struct SignInForm: View {
                 }
                 if p.discord {
                     oauthButton(.discord, title: "使用 Discord 登录")
+                }
+                if p.x {
+                    oauthButton(.x, title: "使用 X 登录")
+                }
+                if p.vercel {
+                    oauthButton(.vercel, title: "使用 Vercel 登录")
                 }
             }
             .listSectionSpacing(.compact)

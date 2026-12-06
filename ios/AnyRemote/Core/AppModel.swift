@@ -965,6 +965,12 @@ final class AppModel: ObservableObject {
                 let url = core.accountDiscordBegin(service, error: &err)
                 if let err { throw err }
                 return (url, "anyremote")
+            case .x, .vercel:
+                let url = core.accountCodeBegin(service, provider: provider.rawValue, error: &err)
+                if let err { throw err }
+                return (url, "anyremote")
+            case .passkey:
+                return (core.accountPasskeyBegin(service, signup: false), "anyremote")
             case .google:
                 let s = core.accountGoogleBegin(service, error: &err)
                 if let err { throw err }
@@ -1006,6 +1012,8 @@ final class AppModel: ObservableObject {
             case (.github, true): s = core.accountGitHubLink(cb, error: &err)
             case (.discord, false): s = core.accountDiscordFinish(service, callbackURL: cb, error: &err)
             case (.discord, true): s = core.accountDiscordLink(cb, error: &err)
+            case (.x, false), (.vercel, false), (.passkey, false): s = core.accountCodeFinish(service, callbackURL: cb, error: &err)
+            case (.x, true), (.vercel, true), (.passkey, true): s = core.accountCodeLink(cb, error: &err)
             case (.google, true): s = core.accountGoogleLinkFinish(cb, error: &err)
             }
             if let err { throw err }
@@ -1017,6 +1025,35 @@ final class AppModel: ObservableObject {
             if !st.recoveryCode.isEmpty { recoveryToShow = st.recoveryCode }
             startAccountPolling()
         }
+    }
+
+    /// Adds a passkey to the signed-in account: the account service's page in the web-auth sheet, which
+    /// ends on anyremote://auth/passkey?linked=1. True when one was added.
+    @discardableResult
+    func addPasskey() async -> Bool {
+        guard !accountBusy, oauthBusy == nil else { return false }
+        oauthBusy = .passkey
+        accountError = nil
+        defer { oauthBusy = nil }
+        let r = await accountCall { core -> String in
+            var err: NSError?
+            let u = core.accountPasskeyAddURL(&err)
+            if let err { throw err }
+            return u
+        }
+        guard case .success(let u) = r, let page = URL(string: u) else {
+            if case .failure(let e) = r { accountError = e.localizedDescription }
+            return false
+        }
+        do {
+            let cb = try await webAuth.start(page, callbackScheme: "anyremote")
+            guard cb.absoluteString.contains("linked=1") else { return false }
+        } catch {
+            if !(error is WebAuth.Canceled) { accountError = error.localizedDescription }
+            return false
+        }
+        await refreshAccount(showError: true)
+        return true
     }
 
     // MARK: Email sign-up
