@@ -128,6 +128,46 @@ func (c *Client) GitHubSignIn(ctx context.Context, code, verifier string, proof 
 	return out, err
 }
 
+// DiscordSignIn signs in with the code from Discord's authorize page and the PKCE verifier.
+func (c *Client) DiscordSignIn(ctx context.Context, code, verifier string, proof DeviceProof) (SignInResult, error) {
+	var out SignInResult
+	err := c.call(ctx, http.MethodPost, "/v1/auth/discord", "", map[string]any{"code": code, "code_verifier": verifier, "device": proof}, &out)
+	return out, err
+}
+
+// LinkDiscord adds a Discord account to the account.
+func (c *Client) LinkDiscord(ctx context.Context, access, code, verifier string) error {
+	return c.call(ctx, http.MethodPost, "/v1/identities/discord", access, map[string]string{"code": code, "code_verifier": verifier}, nil)
+}
+
+// EmailRegister signs up with an email and password; the service mails a verification link, and
+// EmailSignIn works once it is opened.
+func (c *Client) EmailRegister(ctx context.Context, email, password string) (EmailSignUpResult, error) {
+	var out EmailSignUpResult
+	err := c.call(ctx, http.MethodPost, "/v1/auth/email/register", "", map[string]string{"email": email, "password": password}, &out)
+	return out, err
+}
+
+// EmailResend mails the verification link again.
+func (c *Client) EmailResend(ctx context.Context, email string) (EmailSignUpResult, error) {
+	var out EmailSignUpResult
+	err := c.call(ctx, http.MethodPost, "/v1/auth/email/resend", "", map[string]string{"email": email}, &out)
+	return out, err
+}
+
+// EmailSignIn signs in with an email and password. Before the verification link is opened it fails
+// with ErrEmailUnverified (errors.Is): offer EmailResend then.
+func (c *Client) EmailSignIn(ctx context.Context, email, password string, proof DeviceProof) (SignInResult, error) {
+	var out SignInResult
+	err := c.call(ctx, http.MethodPost, "/v1/auth/email", "", map[string]any{"email": email, "password": password, "device": proof}, &out)
+	return out, err
+}
+
+// EmailForgot mails a link to choose a new password.
+func (c *Client) EmailForgot(ctx context.Context, email string) error {
+	return c.call(ctx, http.MethodPost, "/v1/auth/email/forgot", "", map[string]string{"email": email}, nil)
+}
+
 // Providers lists the ways to sign in.
 func (c *Client) Providers(ctx context.Context) (Providers, error) {
 	var out Providers
