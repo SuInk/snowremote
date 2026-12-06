@@ -12,11 +12,11 @@ import (
 //
 // The Mac's sign-in sheet opens on a page with no fields: the app's icon, up to three large buttons
 // (Passkey, GitHub, Google, in that order, as the service takes them), the other ways as a row of small
-// icon buttons, and at the foot, out of the way, 「用邮箱继续」: the password form (email or username,
-// signing up, resetting the password, mailing the link again). 服务条款 and 隐私政策 sit at the very bottom.
+// icon buttons, and 服务条款 and 隐私政策 at the very bottom. No email or password: those ways are off
+// in the apps (the service keeps them; anyremote://auth/email still opens their form).
 //
-// The password and email forms are the page behind it (signInMore); so is everything when the service
-// takes no other way.
+// The password and email forms show only when the service takes no other way (a private or test one),
+// or for anyremote://auth/email (signInMore).
 
 //go:embed app_icon.png
 var appIconPNG []byte
@@ -139,37 +139,8 @@ func (a *App) renderSignInHome(c *ui.Context) {
 		ui.Text(c, a.acctErr).FontSize(12).LineHeight(1.4).TextColor(t.Danger).Padding(0, 2)
 	}
 
-	// Email (and username) sign-in and sign-up: kept, but out of the way, a small link at the foot.
-	ui.Box(c).Height(14)
-	label := tr("用邮箱继续")
-	if !a.emailOn() {
-		label = tr("用用户名和密码继续")
-	}
-	ui.Row(c).AlignSelf(ui.Center).Children(func() {
-		if macLink(c, "signin-email", label) {
-			a.openSignInForm(false)
-		}
-	})
-	ui.Box(c).Height(2)
+	ui.Box(c).Height(16)
 	a.renderLegalLinks(c)
-}
-
-// openSignInForm goes from the home page to the password form: signing in, or signing up.
-func (a *App) openSignInForm(signup bool) {
-	a.signInMore = true
-	a.acctErr, a.acctNote, a.acctResetMode = "", "", false
-	if a.emailOn() {
-		a.acctSignupMode = false
-		if signup {
-			a.setEmailMode("register")
-		} else if a.emailMode == "" && !a.emailUsernameChosen {
-			a.setEmailMode("signin")
-		} else if a.emailMode == "register" {
-			a.setEmailMode("signin")
-		}
-		return
-	}
-	a.acctSignupMode = signup
 }
 
 // renderLegalLinks is 服务条款 · 隐私政策, faint, at the foot of the sign-in.

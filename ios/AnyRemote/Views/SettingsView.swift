@@ -555,7 +555,7 @@ private struct SignInForm: View {
     var body: some View {
         Group {
             if home {
-                SignInHome(ways: ways, open: openForm)
+                SignInHome(ways: ways)
             } else {
                 Form {
                     if let sent {
@@ -847,14 +847,6 @@ private struct SignInForm: View {
         .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
     }
 
-    /// 无法登录？ (signup false) or 注册 from the home page.
-    private func openForm(signup: Bool) {
-        more = true
-        mode = signup ? .register : .signIn
-        model.accountError = nil
-        note = nil
-    }
-
     private func resend() {
         note = nil
         let to = sentTo.isEmpty ? email : sentTo
@@ -977,11 +969,11 @@ private struct SignInHistorySection: View {
 }
 
 /// The sign-in's first page: no fields, the app's icon, up to three large buttons, the other ways as a
-/// row of small icon buttons, a small 用邮箱继续 out of the way, and the service's terms at the foot.
+/// row of small icon buttons, and the service's terms at the foot. No email or password: those ways are
+/// off in the app (the form behind still shows when the service takes no other way).
 private struct SignInHome: View {
     @EnvironmentObject private var model: AppModel
     let ways: [(OAuthProvider, String)]
-    let open: (_ signup: Bool) -> Void
 
     var body: some View {
         ScrollView {
@@ -1048,12 +1040,6 @@ private struct SignInHome: View {
                         .padding(.top, 12)
                 }
 
-                // Email (and username) sign-in and sign-up: kept, but out of the way.
-                Button(model.accountProviders.email ? "用邮箱继续" : "用用户名和密码继续") { open(false) }
-                    .font(.footnote.weight(.medium))
-                    .tint(.secondary)
-                    .padding(.top, 28)
-
                 HStack(spacing: 6) {
                     if let terms = URL(string: AppModel.accountService + "/terms") {
                         Link("服务条款", destination: terms)
@@ -1066,7 +1052,7 @@ private struct SignInHome: View {
                 .font(.caption)
                 .tint(Color(.tertiaryLabel))
                 .foregroundStyle(Color(.tertiaryLabel))
-                .padding(.top, 36)
+                .padding(.top, 48)
                 .padding(.bottom, 16)
             }
             .padding(.horizontal, 24)
