@@ -4,7 +4,7 @@
   "identifier": "dev.anyremote.app",
   "version": "1.0.1",
   "copyright": "Copyright © 2026 AnyRemote",
-  "license": "MIT",
+  "license": "LicenseRef-SuInk-Limited-Redistribution",
   "main": "./cmd/anyremote",
   "icon": "resources/icon.png",
   "out": "dist",
