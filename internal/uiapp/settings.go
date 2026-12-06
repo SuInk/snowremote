@@ -85,7 +85,7 @@ type UserSettings struct {
 }
 
 // appVersion is shown at the foot of the settings page; keep it in step with mygo.json.
-const appVersion = "0.1.2"
+const appVersion = "0.1.3"
 
 func defaultUserSettings() UserSettings {
 	return UserSettings{
