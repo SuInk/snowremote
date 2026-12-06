@@ -98,9 +98,23 @@ func InstallUpdateNow(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// The relaunched app gets -updated-from, not -install-update again.
-	mygo.App.Relaunch("-updated-from=" + shownVersion())
+	mygo.App.Relaunch(relaunchArgs(os.Args[1:], shownVersion())...)
 	return nil
+}
+
+// relaunchArgs are the arguments of the app relaunched into an update: those
+// it started with but -install-update, which would install again, and any
+// earlier -updated-from, with -updated-from=from.
+func relaunchArgs(args []string, from string) []string {
+	out := make([]string, 0, len(args)+1)
+	for _, a := range args {
+		name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if strings.HasPrefix(a, "-") && (name == "install-update" || name == "updated-from") {
+			continue
+		}
+		out = append(out, a)
+	}
+	return append(out, "-updated-from="+from)
 }
 
 // updateMenuItem is the menu's "检查更新…", hidden without updates.

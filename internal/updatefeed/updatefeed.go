@@ -190,7 +190,9 @@ func get(ctx context.Context, client *http.Client, u string) (io.ReadCloser, err
 
 // Compare compares versions such as 1.2.3 and 1.3.0-beta.1 exactly as mygo's
 // updater does (semantic versioning): numbers numerically, a prerelease before its
-// release. It returns -1, 0 or 1.
+// release. It returns -1, 0 or 1. Adapted from mygo's internal/update
+// (MIT License, Copyright (c) 2026 MyGo contributors), so that the release
+// script and the app agree on what is newer.
 func Compare(a, b string) int {
 	a, b = strings.TrimPrefix(a, "v"), strings.TrimPrefix(b, "v")
 	a, _, _ = strings.Cut(a, "+")
