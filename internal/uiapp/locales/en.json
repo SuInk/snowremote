@@ -833,5 +833,13 @@
   "去授权…": "Allow…",
   "已打开，重新启动": "Turned on, restart",
   "打开屏幕录制后，要重新启动 AnyRemote 才生效": "After turning on Screen Recording, restart AnyRemote for it to take effect",
-  "需要授权": "Needs permission"
+  "需要授权": "Needs permission",
+  "Passkey %d": "Passkey %d",
+  "使用 %s 登录": "Sign in with %s",
+  "使用 Passkey 登录": "Sign in with a Passkey",
+  "再添加一个": "Add Another",
+  "已添加 Passkey，以后也可以用它登录": "Passkey added. You can sign in with it from now on.",
+  "已添加": "Added",
+  "添加": "Add",
+  "用指纹、面容或设备密码登录，不用记密码": "Sign in with Touch ID, Face ID or your device passcode — no password to remember"
 }

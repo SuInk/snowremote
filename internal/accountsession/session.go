@@ -184,6 +184,21 @@ func (s *Session) DiscordSignIn(serviceURL, code, verifier string) (Status, erro
 	})
 }
 
+// CodeSignIn is GitHubSignIn for the service's other OAuth providers ("x", "vercel").
+func (s *Session) CodeSignIn(serviceURL, provider, code, verifier string) (Status, error) {
+	return s.signIn(serviceURL, "", func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
+		return cl.CodeSignIn(ctx, provider, code, verifier, proof)
+	})
+}
+
+// PasskeySignIn signs this device in with the code the passkey page sent (anyremote://auth/passkey)
+// and the verifier the page was opened with (oauth.BeginPasskey). A sign-up makes the account.
+func (s *Session) PasskeySignIn(serviceURL, code, verifier string) (Status, error) {
+	return s.signIn(serviceURL, "", func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
+		return cl.PasskeySignIn(ctx, code, verifier, proof)
+	})
+}
+
 // EmailSignIn signs this device in with an email whose link was opened and its password. Before the
 // link is opened it fails with account.ErrEmailUnverified: offer EmailResend then.
 func (s *Session) EmailSignIn(serviceURL, email, password string) (Status, error) {
@@ -520,6 +535,24 @@ func (s *Session) LinkGitHub(code, verifier string) (Status, error) {
 	return s.withAccount(func(ctx context.Context, cl *account.Client, access string) error {
 		return cl.LinkGitHub(ctx, access, code, verifier)
 	})
+}
+
+// LinkCode is LinkGitHub for the service's other OAuth providers ("x", "vercel").
+func (s *Session) LinkCode(provider, code, verifier string) (Status, error) {
+	return s.withAccount(func(ctx context.Context, cl *account.Client, access string) error {
+		return cl.LinkCode(ctx, access, provider, code, verifier)
+	})
+}
+
+// PasskeyAddURL answers the page to open in a browser to add a passkey to the signed-in account; it
+// ends on anyremote://auth/passkey?linked=1.
+func (s *Session) PasskeyAddURL() (string, error) {
+	var u string
+	_, err := s.withAccount(func(ctx context.Context, cl *account.Client, access string) (err error) {
+		u, err = cl.PasskeyTicket(ctx, access)
+		return err
+	})
+	return u, err
 }
 
 // LinkDiscord is LinkGitHub for Discord.

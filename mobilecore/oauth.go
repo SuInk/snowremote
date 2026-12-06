@@ -32,6 +32,7 @@ type oauthPending struct {
 	mu      sync.Mutex
 	github  *oauth.Flow
 	discord *oauth.Flow
+	code    *oauth.Flow // X, Vercel or a passkey
 	google  *oauth.Flow
 	nonce   oauth.Nonce // Android's Google sign-in
 }
@@ -124,6 +125,82 @@ func (c *Core) AccountDiscordLink(callbackURL string) (string, error) {
 		return "", err
 	}
 	return statusJSON(c.account().LinkDiscord(code, verifier))
+}
+
+// AccountCodeBegin answers the page to open for a sign-in with "x" or "vercel" (AccountProvidersJSON
+// says which are on); it ends on anyremote://auth/<provider>?…, handed to AccountCodeFinish (or
+// AccountCodeLink).
+func (c *Core) AccountCodeBegin(serviceURL, provider string) (string, error) {
+	p, err := accountsession.Providers(serviceURL)
+	if err != nil {
+		return "", err
+	}
+	var f *oauth.Flow
+	switch {
+	case provider == "x" && p.X != nil && p.X.ClientID != "":
+		f = oauth.BeginX(p.X.ClientID, p.X.RedirectURI)
+	case provider == "vercel" && p.Vercel != nil && p.Vercel.ClientID != "":
+		f = oauth.BeginVercel(p.Vercel.ClientID, p.Vercel.RedirectURI)
+	default:
+		return "", errNoProvider
+	}
+	c.oauth.mu.Lock()
+	c.oauth.code = f
+	c.oauth.mu.Unlock()
+	return f.URL, nil
+}
+
+// AccountPasskeyBegin answers the account service's passkey page to open for a sign-in (signup: for
+// making a new account with a passkey). It ends on anyremote://auth/passkey?…, handed to
+// AccountCodeFinish.
+func (c *Core) AccountPasskeyBegin(serviceURL string, signup bool) string {
+	f := oauth.BeginPasskey(serviceURL, signup)
+	c.oauth.mu.Lock()
+	c.oauth.code = f
+	c.oauth.mu.Unlock()
+	return f.URL
+}
+
+func (c *Core) takeCode(callbackURL string) (*oauth.Flow, string, error) {
+	c.oauth.mu.Lock()
+	f := c.oauth.code
+	c.oauth.code = nil
+	c.oauth.mu.Unlock()
+	if f == nil {
+		return nil, "", oauth.ErrMismatch
+	}
+	code, err := f.CodeFromURL(callbackURL)
+	return f, code, err
+}
+
+// AccountCodeFinish signs in with the URL an X, Vercel or passkey page ended on.
+func (c *Core) AccountCodeFinish(serviceURL, callbackURL string) (string, error) {
+	f, code, err := c.takeCode(callbackURL)
+	if err != nil {
+		return "", err
+	}
+	if f.Provider == "passkey" {
+		return statusJSON(c.account().PasskeySignIn(serviceURL, code, f.Verifier))
+	}
+	return statusJSON(c.account().CodeSignIn(serviceURL, f.Provider, code, f.Verifier))
+}
+
+// AccountCodeLink links the X or Vercel account the URL its page ended on stands for.
+func (c *Core) AccountCodeLink(callbackURL string) (string, error) {
+	f, code, err := c.takeCode(callbackURL)
+	if err != nil {
+		return "", err
+	}
+	if f.Provider == "passkey" {
+		return "", oauth.ErrMismatch
+	}
+	return statusJSON(c.account().LinkCode(f.Provider, code, f.Verifier))
+}
+
+// AccountPasskeyAddURL answers the page that adds a passkey to the signed-in account. It ends on
+// anyremote://auth/passkey?linked=1: read AccountStatusJSON again then.
+func (c *Core) AccountPasskeyAddURL() (string, error) {
+	return c.account().PasskeyAddURL()
 }
 
 // GoogleStart is AccountGoogleBegin's answer.
@@ -265,6 +342,6 @@ func (c *Core) AccountUnlink(id string) (string, error) {
 // AccountOAuthCancel forgets a GitHub, Discord or Google sign-in that was given up on.
 func (c *Core) AccountOAuthCancel() {
 	c.oauth.mu.Lock()
-	c.oauth.github, c.oauth.discord, c.oauth.google, c.oauth.nonce = nil, nil, nil, oauth.Nonce{}
+	c.oauth.github, c.oauth.discord, c.oauth.code, c.oauth.google, c.oauth.nonce = nil, nil, nil, nil, oauth.Nonce{}
 	c.oauth.mu.Unlock()
 }

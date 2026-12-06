@@ -37,6 +37,8 @@ var (
 var (
 	GitHubAuthorizeURL  = "https://github.com/login/oauth/authorize"
 	DiscordAuthorizeURL = "https://discord.com/oauth2/authorize"
+	XAuthorizeURL       = "https://x.com/i/oauth2/authorize"
+	VercelAuthorizeURL  = "https://vercel.com/oauth/authorize"
 	GoogleAuthorizeURL  = "https://accounts.google.com/o/oauth2/v2/auth"
 	GoogleTokenURL      = "https://oauth2.googleapis.com/token"
 )
@@ -64,7 +66,7 @@ func NewNonce() Nonce {
 
 // Flow is one sign-in on its way: what the page was opened with, to check the answer against.
 type Flow struct {
-	Provider    string // "github", "discord" or "google"
+	Provider    string // "github", "discord", "x", "vercel", "passkey" or "google"
 	URL         string // the page to open
 	RedirectURI string
 	State       string
@@ -100,6 +102,39 @@ func BeginDiscord(clientID, redirectURI string) *Flow {
 		"scope": {"identify email"}, "code_challenge": {challenge(f.Verifier)}, "code_challenge_method": {"S256"},
 	}
 	f.URL = DiscordAuthorizeURL + "?" + q.Encode()
+	return f
+}
+
+// BeginX starts a Sign in with X, answered like GitHub's (anyremote://auth/x).
+func BeginX(clientID, redirectURI string) *Flow {
+	return beginCode("x", XAuthorizeURL, clientID, redirectURI, "users.read tweet.read")
+}
+
+// BeginVercel starts a Sign in with Vercel, answered like GitHub's (anyremote://auth/vercel).
+func BeginVercel(clientID, redirectURI string) *Flow {
+	return beginCode("vercel", VercelAuthorizeURL, clientID, redirectURI, "openid email profile")
+}
+
+func beginCode(provider, authorize, clientID, redirectURI, scope string) *Flow {
+	f := &Flow{Provider: provider, RedirectURI: redirectURI, State: random(24), Verifier: random(48), clientID: clientID}
+	q := url.Values{
+		"response_type": {"code"}, "client_id": {clientID}, "redirect_uri": {redirectURI}, "state": {f.State},
+		"scope": {scope}, "code_challenge": {challenge(f.Verifier)}, "code_challenge_method": {"S256"},
+	}
+	f.URL = authorize + "?" + q.Encode()
+	return f
+}
+
+// BeginPasskey starts a passkey sign-in on the account service's page at serviceURL (signup: the page
+// opens on making a new account). It answers to anyremote://auth/passkey like GitHub's.
+func BeginPasskey(serviceURL string, signup bool) *Flow {
+	f := &Flow{Provider: "passkey", State: random(24), Verifier: random(48)}
+	mode := "signin"
+	if signup {
+		mode = "signup"
+	}
+	q := url.Values{"mode": {mode}, "state": {f.State}, "code_challenge": {challenge(f.Verifier)}}
+	f.URL = strings.TrimRight(serviceURL, "/") + "/v1/passkey?" + q.Encode()
 	return f
 }
 

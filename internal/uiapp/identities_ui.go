@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -204,6 +205,58 @@ func (a *App) renderSignInMethods(c *ui.Context) {
 					}
 				}
 				row("id-discord", brand(svgDiscord), "Discord", sub, action("discord", d, ok, func() { a.signInWithDiscord(c, true) }))
+			}
+			for _, pv := range []struct {
+				id, name string
+				svg      *ui.SVG
+				on       bool
+			}{{account.ProviderX, "X", svgXMark, a.xOn()}, {account.ProviderVercel, "Vercel", svgVercel, a.vercelOn()}} {
+				pv := pv
+				if ident, ok := a.identityFor(pv.id); ok || pv.on {
+					divider()
+					sub := tr("未绑定")
+					if ok {
+						sub = ident.Email
+						if sub == "" {
+							sub = tr("已绑定")
+						}
+					}
+					row("id-"+pv.id, brand(pv.svg), pv.name, sub, action(pv.id, ident, ok, func() { a.signInWithCode(c, pv.id, true) }))
+				}
+			}
+			// Passkeys: each can be removed, and more added.
+			n := 0
+			for _, ident := range a.acctStatus.Identities {
+				if ident.Provider != account.ProviderPasskey {
+					continue
+				}
+				n++
+				ident := ident
+				divider()
+				row("id-passkey-"+ident.ID, func() { sf(c, "person.badge.key.fill", svgKey, macOr(15, 19)).Color(t.Text) },
+					fmt.Sprintf(tr("Passkey %d"), n), tr("已添加"), action("pk-"+ident.ID, ident, true, func() {}))
+			}
+			if a.passkeyOn() {
+				divider()
+				sub := tr("用指纹、面容或设备密码登录，不用记密码")
+				row("id-passkey-add", func() { sf(c, "person.badge.key.fill", svgKey, macOr(15, 19)).Color(t.Text) }, "Passkey", sub, func() {
+					if a.oauth.busy == "passkey" && a.oauth.link {
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+							ui.Spinner(c).Size(13, 13)
+							if macLink(c, "passkey-add-cancel", tr("取消")) {
+								a.cancelOAuth()
+							}
+						})
+						return
+					}
+					label := tr("添加")
+					if n > 0 {
+						label = tr("再添加一个")
+					}
+					if pillButton(c.Key("passkey-add"), label, false, 30).Clicked() && !a.acctBusy {
+						a.addPasskey()
+					}
+				})
 			}
 			if em, ok := a.identityFor(account.ProviderEmail); ok {
 				divider()
