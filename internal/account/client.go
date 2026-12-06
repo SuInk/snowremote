@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -134,6 +135,35 @@ func (c *Client) DiscordSignIn(ctx context.Context, code, verifier string, proof
 	var out SignInResult
 	err := c.call(ctx, http.MethodPost, "/v1/auth/discord", "", map[string]any{"code": code, "code_verifier": verifier, "device": proof}, &out)
 	return out, err
+}
+
+// CodeSignIn signs in with a CodeProvider (X, Vercel): the code its page gave and the PKCE verifier.
+func (c *Client) CodeSignIn(ctx context.Context, provider, code, verifier string, proof DeviceProof) (SignInResult, error) {
+	var out SignInResult
+	err := c.call(ctx, http.MethodPost, "/v1/auth/"+url.PathEscape(provider), "", map[string]any{"code": code, "code_verifier": verifier, "device": proof}, &out)
+	return out, err
+}
+
+// LinkCode adds an account of a CodeProvider (X, Vercel) to the signed-in account.
+func (c *Client) LinkCode(ctx context.Context, access, provider, code, verifier string) error {
+	return c.call(ctx, http.MethodPost, "/v1/identities/"+url.PathEscape(provider), access, map[string]string{"code": code, "code_verifier": verifier}, nil)
+}
+
+// PasskeySignIn signs in with the code the passkey page sent the app (anyremote://auth/passkey) and
+// the PKCE verifier the page was opened with.
+func (c *Client) PasskeySignIn(ctx context.Context, code, verifier string, proof DeviceProof) (SignInResult, error) {
+	var out SignInResult
+	err := c.call(ctx, http.MethodPost, "/v1/auth/passkey", "", map[string]any{"code": code, "code_verifier": verifier, "device": proof}, &out)
+	return out, err
+}
+
+// PasskeyTicket answers the page to open (in a browser) to add a passkey to the signed-in account.
+func (c *Client) PasskeyTicket(ctx context.Context, access string) (string, error) {
+	var out struct {
+		URL string `json:"url"`
+	}
+	err := c.call(ctx, http.MethodPost, "/v1/passkey/ticket", access, map[string]string{}, &out)
+	return out.URL, err
 }
 
 // LinkDiscord adds a Discord account to the account.
