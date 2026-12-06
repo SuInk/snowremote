@@ -11,7 +11,7 @@ import (
 // MARK: - 登录首页
 //
 // The Mac's sign-in sheet opens on a page with no fields: the app's icon, up to three large buttons
-// (Passkey, GitHub, Google, in that order, as the service takes them), the other ways as a row of small
+// (GitHub, Google, then Apple or Passkey, as the service takes them), the other ways as a row of small
 // icon buttons, and 服务条款 and 隐私政策 at the very bottom. No email or password: those ways are off
 // in the apps (the service keeps them; anyremote://auth/email still opens their form).
 //
@@ -47,17 +47,19 @@ func (a *App) signInWays(c *ui.Context) []signInWay {
 	svg := func(s *ui.SVG) func(*ui.Context, float32) {
 		return func(c *ui.Context, size float32) { ui.Icon(c, s).Size(size, size).TextColor(t.Text) }
 	}
+	// GitHub, Google, then Apple (once the apps sign in with it), then the rest; the first three are
+	// the large buttons, so Passkey moves into the small row when Apple comes.
 	var ways []signInWay
-	if a.passkeyOn() {
-		ways = append(ways, signInWay{"oauth-passkey", "Passkey", func(c *ui.Context, size float32) {
-			sf(c, "person.badge.key.fill", svgKey, size).Color(t.Text)
-		}, func() { a.signInWithPasskey(c) }})
-	}
 	if a.githubOn() {
 		ways = append(ways, signInWay{"oauth-github", "GitHub", svg(svgGitHubMark), func() { a.signInWithGitHub(c, false) }})
 	}
 	if a.googleOn() {
 		ways = append(ways, signInWay{"oauth-google", "Google", svg(svgGoogleG), func() { a.signInWithGoogle(false) }})
+	}
+	if a.passkeyOn() {
+		ways = append(ways, signInWay{"oauth-passkey", "Passkey", func(c *ui.Context, size float32) {
+			sf(c, "person.badge.key.fill", svgKey, size).Color(t.Text)
+		}, func() { a.signInWithPasskey(c) }})
 	}
 	if a.discordOn() {
 		ways = append(ways, signInWay{"oauth-discord", "Discord", svg(svgDiscord), func() { a.signInWithDiscord(c, false) }})

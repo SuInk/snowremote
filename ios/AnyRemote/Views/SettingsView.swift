@@ -517,9 +517,11 @@ private struct SignInForm: View {
     private var ways: [(OAuthProvider, String)] {
         let p = model.accountProviders
         var w: [(OAuthProvider, String)] = []
-        if p.passkey { w.append((.passkey, "Passkey")) }
+        // GitHub, Google, then Apple (once the app signs in with it), then the rest; the first three
+        // are the large buttons.
         if p.github { w.append((.github, "GitHub")) }
         if p.google { w.append((.google, "Google")) }
+        if p.passkey { w.append((.passkey, "Passkey")) }
         if p.discord { w.append((.discord, "Discord")) }
         if p.x { w.append((.x, "X")) }
         if p.vercel { w.append((.vercel, "Vercel")) }
