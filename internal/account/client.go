@@ -222,6 +222,15 @@ func (c *Client) Me(ctx context.Context, access string) (Me, error) {
 	return out, err
 }
 
+// SignIns lists the account's latest sign-ins, newest first.
+func (c *Client) SignIns(ctx context.Context, access string) ([]SignIn, error) {
+	var out struct {
+		SignIns []SignIn `json:"signins"`
+	}
+	err := c.call(ctx, http.MethodGet, "/v1/me/signins", access, nil, &out)
+	return out.SignIns, err
+}
+
 func (c *Client) Chain(ctx context.Context, access string) ([]devicechain.Record, error) {
 	var out struct {
 		Records []devicechain.Record `json:"records"`
