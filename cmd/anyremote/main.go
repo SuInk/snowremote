@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"log"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -22,6 +24,8 @@ func main() {
 		endpoint    = flag.String("connect", defaultMobileEndpoint, "Optional remote host:port to prefill")
 		pin         = flag.String("pin", defaultMobilePIN, "Optional 6-digit pairing PIN")
 		autoWin     = flag.Uint("auto-window", 0, "Optional window ID to auto-open on connect after permission restart")
+		installUp   = flag.Bool("install-update", false, "Install a newer version, if there is one, and relaunch into it")
+		updatedFrom = flag.String("updated-from", "", "The version an update relaunched from (set by the updater)")
 	)
 	flag.Parse()
 	uiapp.UseAppLanguage()
@@ -48,7 +52,20 @@ func main() {
 		state.OnAppSuspendOrExit()
 	})
 
+	if *updatedFrom != "" {
+		log.Printf("updates: updated from %s", *updatedFrom)
+	}
+
 	mygo.App.WhenReady(func() {
+		if *installUp {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+				defer cancel()
+				if err := uiapp.InstallUpdateNow(ctx); err != nil {
+					log.Printf("updates: %v", err)
+				}
+			}()
+		}
 		state.InstallAppMenuBar()
 		// A desktop window with a sidebar; narrowed below 720 points it turns into the phone layout.
 		win := mygo.NewWindow(mygo.WindowOptions{
