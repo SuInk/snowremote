@@ -2,12 +2,14 @@ import PhotosUI
 import SwiftUI
 
 /// 设置, as simple as UU 远程: the account, 通用 (how windows show, the version), and 高级 folded
-/// away (UU 远程, this phone's ID).
+/// away (UU 远程), and 关于 last.
 struct MeView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var uu: UURemoteService
     @AppStorage("portraitMode") private var portraitMode = PortraitMode.columns.rawValue
     @AppStorage("streamQuality") private var streamQuality = StreamQuality.auto.rawValue
+
+    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
     var body: some View {
         NavigationStack {
@@ -45,7 +47,6 @@ struct MeView: View {
                     } label: {
                         Label("画质", systemImage: "sparkles.tv")
                     }
-                    LabeledContent("版本", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
                 } header: {
                     Text("通用")
                 } footer: {
@@ -59,7 +60,16 @@ struct MeView: View {
                         Label("高级", systemImage: "slider.horizontal.3")
                     }
                 } footer: {
-                    Text("UU 远程账号、本机 ID。")
+                    Text("UU 远程账号。")
+                }
+
+                Section {
+                    NavigationLink {
+                        AboutView()
+                    } label: {
+                        Label("关于 AnyRemote", systemImage: "info.circle")
+                    }
+                    LabeledContent("版本", value: Self.version)
                 }
             }
             .navigationTitle("设置")
@@ -76,19 +86,48 @@ struct AdvancedSettingsView: View {
     var body: some View {
         List {
             UUAccountSection(account: uu.account)
+        }
+        .navigationTitle("高级")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// 设置 › 关于: the version, this phone's ID, and how the connection is kept private.
+struct AboutView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        List {
+            Section {
+                VStack(spacing: 8) {
+                    Image(systemName: "laptopcomputer.and.iphone")
+                        .font(.system(size: 44))
+                        .foregroundStyle(Color.accentColor)
+                    Text("AnyRemote").font(.title2.weight(.semibold))
+                    Text("版本 \(MeView.version)").font(.subheadline).foregroundStyle(Color.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+            }
             Section {
                 LabeledContent("本机 ID") {
                     Text(String(model.deviceID.prefix(16)))
                         .font(.system(.body, design: .monospaced))
                         .textSelection(.enabled)
                 }
-            } header: {
-                Text("关于")
             } footer: {
                 Text("手机和电脑之间全程端到端加密，经网关连接时网关也看不到内容。")
             }
+            Section {
+                if let terms = URL(string: AppModel.accountService + "/terms") {
+                    Link("服务条款", destination: terms)
+                }
+                if let privacy = URL(string: AppModel.accountService + "/privacy") {
+                    Link("隐私政策", destination: privacy)
+                }
+            }
         }
-        .navigationTitle("高级")
+        .navigationTitle("关于")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

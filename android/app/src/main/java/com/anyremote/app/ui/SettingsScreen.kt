@@ -18,15 +18,13 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.anyremote.app.core.ACCOUNT_SERVICE
 import com.anyremote.app.core.AppModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -36,19 +34,21 @@ fun SettingsScreen(model: AppModel) {
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = inner.calculateTopPadding() + 8.dp, bottom = 24.dp)) {
             item { AccountGroup(model.account) }
             item {
-                Group("通用") {
+                val uri = LocalUriHandler.current
+                Group("关于") {
                     Row2("版本", "0.1（安卓预览版）")
+                    Divider()
+                    Row2("本机 ID", model.deviceId.take(12))
+                    Divider()
+                    Row2("服务条款", "", color = MaterialTheme.colorScheme.primary) { uri.openUri("$ACCOUNT_SERVICE/terms") }
+                    Divider()
+                    Row2("隐私政策", "", color = MaterialTheme.colorScheme.primary) { uri.openUri("$ACCOUNT_SERVICE/privacy") }
                 }
-            }
-            item {
-                var advanced by remember { mutableStateOf(false) }
-                Group("高级") {
-                    Row2(if (advanced) "收起" else "展开", "", color = MaterialTheme.colorScheme.primary) { advanced = !advanced }
-                    if (advanced) {
-                        Divider()
-                        Row2("本机 ID", model.deviceId.take(12))
-                    }
-                }
+                Text(
+                    "手机和电脑之间全程端到端加密，经网关连接时网关也看不到内容。",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp),
+                )
             }
         }
     }
