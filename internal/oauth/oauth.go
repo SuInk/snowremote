@@ -88,6 +88,8 @@ func BeginGitHub(clientID, redirectURI string) *Flow {
 		"client_id": {clientID}, "redirect_uri": {redirectURI}, "state": {f.State},
 		"scope": {"read:user user:email"}, "allow_signup": {"true"},
 		"code_challenge": {challenge(f.Verifier)}, "code_challenge_method": {"S256"},
+		// The account picker every time, as Google's: the browser's GitHub account may not be the one meant.
+		"prompt": {"select_account"},
 	}
 	f.URL = GitHubAuthorizeURL + "?" + q.Encode()
 	return f

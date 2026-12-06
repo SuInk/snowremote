@@ -103,3 +103,14 @@ func TestGoogleLoopbackCanceled(t *testing.T) {
 		t.Fatalf("want canceled, got %v", err)
 	}
 }
+
+func TestGitHubAsksForTheAccount(t *testing.T) {
+	f := BeginGitHub("gh-client", "https://acct.example/v1/auth/github/callback")
+	u, err := url.Parse(f.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := u.Query().Get("prompt"); got != "select_account" {
+		t.Fatalf("prompt = %q, want select_account", got)
+	}
+}
