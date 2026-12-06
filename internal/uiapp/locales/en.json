@@ -823,5 +823,15 @@
   "邮箱还没验证：打开验证邮件里的链接后再登录。": "Your email isn't verified yet. Open the link in the verification email, then sign in.",
   "重新发送验证邮件": "Resend Verification Email",
   "重设密码的链接已发到 %s，去邮箱打开链接设置新密码。": "A link to reset your password was sent to %s. Open it to choose a new password.",
-  "验证邮件已发到 %s，点邮件里的链接后再登录。": "A verification email was sent to %s. Click the link in it, then sign in."
+  "验证邮件已发到 %s，点邮件里的链接后再登录。": "A verification email was sent to %s. Click the link in it, then sign in.",
+  "「%s」": "“%s”",
+  "和": " and ",
+  "还没授权 %s": "Not allowed yet: %s",
+  "别的设备连上这台 Mac 也看不到画面": "Devices that connect to this Mac can't see its windows",
+  "别的设备连上这台 Mac 也点不了、打不了字": "Devices that connect to this Mac can't click or type",
+  "。在「系统设置 › 隐私与安全性」里打开 AnyRemote 的开关。": ". Turn on AnyRemote in System Settings › Privacy & Security.",
+  "去授权…": "Allow…",
+  "已打开，重新启动": "Turned on, restart",
+  "打开屏幕录制后，要重新启动 AnyRemote 才生效": "After turning on Screen Recording, restart AnyRemote for it to take effect",
+  "需要授权": "Needs permission"
 }

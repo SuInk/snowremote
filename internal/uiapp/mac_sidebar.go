@@ -385,6 +385,11 @@ func (a *App) renderSidebarLocal(c *ui.Context) {
 	ui.Box(c).FillWidth().Padding(4, sideInset, 6, sideInset).Shrink(0).Children(func() {
 		sel := a.page == navHostSharing && a.mode != modeWindowStream
 		if a.sidePlace(c, "side-share", "iphone", svgPhone, shareThisLabel(), sel, func() {
+			if len(a.hostPermsMissing()) > 0 {
+				sf(c, "exclamationmark.triangle.fill", svgShield, 11).Color(t.Danger)
+				ui.Text(c, tr("需要授权")).FontSize(11).FontWeight(600).TextColor(t.Danger).SingleLine()
+				return
+			}
 			ui.Text(c, state).FontSize(11).TextColor(t.TextMuted).SingleLine()
 		}) {
 			a.page = navHostSharing

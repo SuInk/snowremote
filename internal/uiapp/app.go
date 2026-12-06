@@ -790,6 +790,7 @@ drained:
 // renderBanners shows the unlock, error and new-popup strips under the top bar.
 func (a *App) renderBanners(c *ui.Context) {
 	t := c.Theme()
+	a.renderHostPermAlert(c)
 	a.renderTopUnlockBanners(c)
 
 	if a.errorBanner != "" {
