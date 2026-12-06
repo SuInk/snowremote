@@ -777,7 +777,7 @@ func (a *App) renderHostSharingPage(c *ui.Context) {
 	_, _, bottomSafe, _ := c.SafeArea()
 	wide := a.mainWidth(c) >= 720
 	if macStyle {
-		a.renderMacHostPage(c)
+		a.renderMacAssistPage(c)
 		return
 	}
 

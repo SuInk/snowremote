@@ -11,8 +11,8 @@ import (
 	"anyremote/internal/sshconn/sshtest"
 )
 
-// A server added on the Mac: listed in the sidebar; a click asks the password, then the
-// fingerprint, then opens its terminal.
+// A server added on the Mac: listed in 设置 › 高级 (and the computer switcher), not on 我的设备;
+// 打开 asks the password, then the fingerprint, then opens its terminal.
 func TestSSHServerFromSidebar(t *testing.T) {
 	srv, err := sshtest.Start("pw", nil)
 	if err != nil {
@@ -28,11 +28,20 @@ func TestSSHServerFromSidebar(t *testing.T) {
 	a.page = navDevices
 	tt := ui.NewTesterWith(a.View, 1120, 760, ui.TesterOptions{})
 	tt.SetScale(2)
-	if !pump(t, tt, 2*time.Second, func() bool { return tt.HasText("nas") && tt.HasText("服务器") }) {
+	tt.Frame()
+	if tt.HasText("nas") {
+		t.Fatalf("server on 我的设备; texts: %v", tt.Texts())
+	}
+	a.page = navPreferences
+	tt.Frame()
+	if err := tt.Click("高级"); err != nil {
+		t.Fatal(err)
+	}
+	if !pump(t, tt, 2*time.Second, func() bool { return tt.HasText("nas") && tt.HasText("SSH 服务器") }) {
 		t.Fatalf("server not listed; texts: %v", tt.Texts())
 	}
 	snap(t, tt, "desktop_ssh_list.png")
-	if err := tt.Click("nas"); err != nil {
+	if err := tt.Click("打开"); err != nil {
 		t.Fatal(err)
 	}
 	if !pump(t, tt, 2*time.Second, func() bool { return a.page == navSSH && tt.HasText("输入密码") }) {

@@ -71,6 +71,13 @@ type UserSettings struct {
 	HomePinned []string `json:"home_pinned,omitempty"`
 	HomeHidden []string `json:"home_hidden,omitempty"`
 
+	// 安全 (security_ui.go): who may control this computer. The zero values are the defaults: devices
+	// on the account come in without a code; nobody else, not even with the pairing code.
+	AccountControlOff bool `json:"account_control_off,omitempty"`
+	PairingOn         bool `json:"pairing_on,omitempty"`
+	// 通用: keep this computer from sleeping on its own while plugged in, so it stays reachable.
+	KeepAwakeOff bool `json:"keep_awake_off,omitempty"`
+
 	// The AnyRemote account (account_ui.go): the devices on it trust each other without pairing codes.
 	// The sign-in itself is in the Keychain, not here.
 	AccountService string `json:"account_service,omitempty"` // "" is defaultAccountService

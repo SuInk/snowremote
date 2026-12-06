@@ -8,6 +8,7 @@ import (
 	"image/jpeg"
 	"math"
 	"net"
+	"os/exec"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -114,6 +115,9 @@ type App struct {
 	localHostCancel     context.CancelFunc
 	localHostOn         bool
 	localHostErr        string
+	hostKeep            bool      // start the host again when it isn't running (security_ui.go)
+	awakeCmd            *exec.Cmd // caffeinate, while 保持唤醒
+	loginItem           *bool     // 开机时打开, once asked
 	perms               permState
 	permScreenOK        bool
 	permAccessOK        bool
@@ -292,6 +296,8 @@ func New(opts Options) (*App, error) {
 
 	if opts.AutoStartLocalHost && !isRemoteOnly {
 		a.startEmbeddedHost()
+		a.keepHostUp()
+		a.applyKeepAwake()
 	}
 
 	go a.frameDecodeWorker()
@@ -498,6 +504,7 @@ func (a *App) AttachWindow(win *mygo.Window) {
 }
 
 func (a *App) cleanup() {
+	a.hostKeep = false
 	a.OnAppSuspendOrExit()
 	a.scanStop()
 	a.stopAllPeeks()
@@ -620,6 +627,7 @@ func (a *App) startEmbeddedHost() {
 		return
 	}
 	srv.SetPairingApprover(a.approvePairing)
+	srv.SetAccess(!a.settings.AccountControlOff, a.settings.PairingOn)
 	a.localHost = srv
 	a.localHostCtx = ctx
 	a.localHostCancel = cancel

@@ -182,6 +182,10 @@ func (a *App) buildDesktopStreamMenu(m *ui.Menu, win protocol.WindowInfo) {
 		}
 	})
 	m.Separator()
+	if m.Item(tr("粘贴时同步剪贴板")).Checked(a.settings.AutoClipboardSync).Chosen() {
+		a.settings.AutoClipboardSync = !a.settings.AutoClipboardSync
+		a.saveSettings()
+	}
 	if m.Item(tr("把电脑剪贴板换成本机的")).Disabled(a.conn == nil).Chosen() {
 		a.PushClipboardToRemote()
 	}

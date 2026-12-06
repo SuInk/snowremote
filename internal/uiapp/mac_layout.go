@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -115,13 +116,13 @@ func (a *App) renderMacTopBar(c *ui.Context, rightInset float32) {
 			case onComputer && a.connecting:
 				title(tr("正在连接…"), "")
 			case a.page == navHostSharing:
-				title(shareThisLabel(), "")
+				title(tr("帮别人远程协助"), "")
 			case a.page == navPreferences || a.page == navAccount:
 				title(tr("设置"), "")
 			case a.page == navGateway:
 				title(tr("网关"), "")
 			default:
-				title(tr("全部设备"), "")
+				title(tr("我的设备"), "")
 			}
 			ui.Spacer(c)
 			switch {
@@ -226,8 +227,9 @@ func (a *App) foldHeader(c *ui.Context, key, title string, n int, trailing func(
 	return !folded
 }
 
-// renderMacAllDevices is 全部设备: this computer and the others under 电脑, the paired phones
-// under 手机. A click on a computer connects to it.
+// renderMacAllDevices is 我的设备: this computer, the others on the account or nearby, and the phones,
+// in one list, as UU 远程 has it. A click on a computer connects to it. 帮别人远程协助 is the way to
+// someone else's computer.
 func (a *App) renderMacAllDevices(c *ui.Context) {
 	t := c.Theme()
 	online, offline := a.sidebarComputers()
@@ -248,15 +250,18 @@ func (a *App) renderMacAllDevices(c *ui.Context) {
 		}
 
 		ui.Column(c).FillWidth().Gap(10).Children(func() {
-			open := a.foldHeader(c, "all-pc", tr("电脑"), len(online)+len(offline)+1, func() {
-				if macLink(c, "all-add", tr("添加电脑…")) {
-					a.addOpen = true
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Spacer(c)
+				if macButton(c.Key("all-assist"), tr("帮别人远程协助"), false).Clicked() {
+					a.page = navHostSharing
 				}
 			})
-			if !open {
-				return
-			}
 			card := func(key string, body func(hovered bool), click func()) {
+				if click == nil {
+					ui.Row(c.Key(key)).FillWidth().MinHeight(52).Padding(8, 14).Gap(12).Radius(10).
+						AlignItems(ui.Center).Background(macGroupFill(t)).Children(func() { body(false) })
+					return
+				}
 				b := ui.ButtonBase(c.Key(key)).FillWidth().MinHeight(52).Padding(8, 14).Gap(12).Radius(10).
 					AlignItems(ui.Center).FocusRing(false)
 				bg := macGroupFill(t)
@@ -269,32 +274,32 @@ func (a *App) renderMacAllDevices(c *ui.Context) {
 					click()
 				}
 			}
-			// This computer, which phones connect to.
-			card("all-self", func(bool) {
-				computerBadge(c, false, true, 30)
+			text := func(name, sub string, col ui.Color, self bool) {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, hostDisplayName()).FontSize(13.5).FontWeight(500).SingleLine().Shrink(1).MinWidth(0)
-						ui.Box(c).Padding(1, 5).Radius(4).Background(macAccent(t).Alpha(0.14)).Children(func() {
-							ui.Text(c, tr("本机")).FontSize(10.5).FontWeight(600).TextColor(macAccent(t))
-						})
+						ui.Text(c, name).FontSize(13.5).FontWeight(500).SingleLine().Shrink(1).MinWidth(0)
+						if self {
+							ui.Box(c).Padding(1, 5).Radius(4).Background(macAccent(t).Alpha(0.14)).Children(func() {
+								ui.Text(c, tr("本机")).FontSize(10.5).FontWeight(600).TextColor(macAccent(t))
+							})
+						}
 					})
-					sub := tr("手机连接：已关闭")
-					if a.localHostOn {
-						sub = tr("手机连接：已打开")
-					}
-					ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+					ui.Text(c, sub).FontSize(11.5).TextColor(col).SingleLine()
 				})
-				sf(c, "chevron.right", svgChevronRight, 11).Color(t.TextMuted)
-			}, func() { a.page = navHostSharing })
+			}
+
+			// This computer: whether the account's devices can come in.
+			card("all-self", func(bool) {
+				computerBadge(c, false, a.localHost != nil, 30)
+				sub, col := a.selfStatus(c)
+				text(hostDisplayName(), sub, col, true)
+			}, nil)
+
 			row := func(sc sideComputer, reachable bool) {
 				card("all-pc-"+sc.id+sc.ep, func(hovered bool) {
 					computerBadge(c, sc.server, reachable, 30)
 					status, col := a.computerStatus(c, sc, reachable)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, sc.name).FontSize(13.5).FontWeight(500).SingleLine()
-						ui.Text(c, status).FontSize(11.5).TextColor(col).SingleLine()
-					})
+					text(sc.name, status, col, false)
 					switch {
 					case a.connecting && a.desiredEndpoint == sc.ep:
 						ui.Spinner(c).Size(14, 14)
@@ -314,32 +319,98 @@ func (a *App) renderMacAllDevices(c *ui.Context) {
 			for _, sc := range offline {
 				row(sc, false)
 			}
-		})
 
-		a.renderAllDevicesSSH(c)
-
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
-			n := 0
-			if a.localHost != nil {
-				n = len(a.localHost.TrustedPeers())
-			}
-			if !a.foldHeader(c, "all-phone", tr("手机"), n, nil) {
-				return
-			}
-			if a.localHost == nil {
-				groupedCard(c, func() {
-					ui.Row(c).FillWidth().Padding(14, 14).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, tr("手机连接已关闭。在「开始协助」里打开后，这里会列出连过的手机。")).FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
-						if macLink(c, "all-host", tr("开始协助")) {
-							a.page = navHostSharing
-						}
+			for _, p := range a.myPhones() {
+				p := p
+				card("all-ph-"+p.id, func(bool) {
+					ui.Box(c).Size(30, 30).Shrink(0).Center().Children(func() {
+						sf(c, "iphone", svgPhone, 20).Color(t.Text.Alpha(0.75))
 					})
-				})
-				return
+					text(p.name, p.status, p.col(t), false)
+				}, nil)
 			}
-			a.renderMacPhones(c)
 		})
 	})
+}
+
+// selfStatus is this computer's line in 我的设备.
+func (a *App) selfStatus(c *ui.Context) (string, ui.Color) {
+	t := c.Theme()
+	switch {
+	case a.localHost == nil && a.localHostErr != "":
+		return a.localHostErr, t.Danger
+	case a.localHost == nil:
+		return tr("正在启动…"), t.TextMuted
+	case len(a.hostPermsMissing()) > 0:
+		return tr("需要授权，其他设备才能看到和操作这台电脑"), t.Danger
+	case a.settings.AccountControlOff && !a.settings.PairingOn:
+		return tr("不接受连接（设置 › 安全）"), t.TextMuted
+	case !a.signedIn() && !a.settings.PairingOn:
+		return tr("登录后，同账号的设备可以控制这台电脑"), t.TextMuted
+	}
+	if n := len(a.localHost.ActiveClients()); n > 0 {
+		return fmt.Sprintf(tr("%d 台设备正在连接"), n), t.Success
+	}
+	return tr("其他设备可以连接"), t.Success
+}
+
+// myPhone is a phone in 我的设备: on the account, connected here, or paired with the code.
+type myPhone struct {
+	id, name, status string
+	on               bool
+}
+
+func (p myPhone) col(t *ui.Theme) ui.Color {
+	if p.on {
+		return t.Success
+	}
+	return t.TextMuted
+}
+
+// myPhones are the account's phones, then the others connected or paired here; connected first.
+func (a *App) myPhones() []myPhone {
+	active := map[string]bool{}
+	if a.localHost != nil {
+		for _, cl := range a.localHost.ActiveClients() {
+			active[cl.DeviceID] = true
+		}
+	}
+	seen := map[string]bool{}
+	var out []myPhone
+	add := func(id, name, idle string) {
+		if seen[id] {
+			return
+		}
+		seen[id] = true
+		if name == "" {
+			name = tr("未命名设备")
+		}
+		p := myPhone{id: id, name: name, status: idle}
+		if active[id] {
+			p.status, p.on = tr("正在控制这台电脑"), true
+		}
+		out = append(out, p)
+	}
+	for _, d := range a.accountDevices() {
+		if d.IsSelf || d.isComputer() {
+			continue
+		}
+		idle := tr("同一账号")
+		if d.LastSeen > 0 {
+			idle = tr("同一账号") + " · " + formatRelativeTime(d.LastSeen)
+		}
+		add(d.DeviceID, d.DeviceName, idle)
+	}
+	if a.localHost != nil {
+		for _, cl := range a.localHost.ActiveClients() {
+			add(cl.DeviceID, cl.DeviceName, "")
+		}
+		for _, p := range a.localHost.TrustedPeers() {
+			add(p.DeviceID, p.DeviceName, tr("配对于 ")+time.Unix(p.PairedAt, 0).Format("2006-01-02"))
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].on && !out[j].on })
+	return out
 }
 
 // hostDisplayName is this computer's name as others see it.
@@ -363,73 +434,6 @@ func (a *App) renderMacConnecting(c *ui.Context) {
 		if macButton(c.Key("conn-cancel"), tr("取消"), false).Clicked() {
 			a.disconnectRemote()
 			a.page = navDevices
-		}
-	})
-}
-
-// renderMacHostPage is 开始协助: a card for this computer (whether phones may connect, its QR
-// code and pairing code) and one for connecting to another computer by its address.
-func (a *App) renderMacHostPage(c *ui.Context) {
-	t := c.Theme()
-	macPage(c, func() {
-		groupedCard(c, func() {
-			ui.Row(c).FillWidth().Padding(14, 16, 12, 16).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, tr("本机")).FontSize(15).FontWeight(600)
-					ui.Text(c, tr("让手机连到这台电脑，查看和操作它的窗口")).FontSize(12).TextColor(t.TextMuted).SingleLine()
-				})
-				ui.Text(c, tr("允许手机连接")).FontSize(12.5).TextColor(t.TextMuted).Shrink(0)
-				on := a.localHostOn
-				if ui.Switch(c.Key("host-sw"), &on).Label(tr("允许手机连接")).Changed() {
-					if on {
-						a.startEmbeddedHost()
-					} else {
-						a.stopEmbeddedHost()
-					}
-				}
-			})
-			ui.Divider(c).Margin(0, 16, 0, 16)
-			if a.localHost == nil {
-				ui.Column(c).FillWidth().Padding(18, 16, 20, 16).Gap(6).Children(func() {
-					if a.localHostErr != "" {
-						ui.Text(c, a.localHostErr).FontSize(12.5).TextColor(t.Danger)
-					}
-					ui.Text(c, tr("已关闭。打开右边的开关，手机才能连到这台电脑；这台电脑仍然可以去连别的电脑。")).FontSize(12.5).TextColor(t.TextMuted)
-				})
-				return
-			}
-			a.renderMacPairBody(c)
-		})
-
-		groupedCard(c, func() {
-			ui.Column(c).FillWidth().Padding(14, 16, 16, 16).Gap(12).Children(func() {
-				ui.Column(c).FillWidth().Gap(2).Children(func() {
-					ui.Text(c, tr("连接其他电脑")).FontSize(15).FontWeight(600)
-					ui.Text(c, tr("输入那台电脑的地址，它要开着 AnyRemote。")).FontSize(12).TextColor(t.TextMuted)
-				})
-				ui.Column(c).FillWidth().Gap(6).Children(func() {
-					ui.Text(c, tr("电脑地址")).FontSize(12).TextColor(t.TextMuted)
-					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						in := macField(c, ui.TextInput(c.Key("assist-ep"), &a.endpointInput).
-							Autocorrect(false).Capitalize(ui.CapitalizeNone).Font("monospace").
-							Placeholder("192.168.1.20").Label(tr("电脑地址"))).Height(30).Width(260)
-						ep := strings.TrimSpace(a.endpointInput)
-						if (macButton(c.Key("assist-go"), tr("连接"), ep != "").Clicked() || in.Submitted()) && ep != "" {
-							a.selectedHostID = ep
-							a.pinInput = ""
-							a.connectToEndpoint(ep, "")
-							a.page = navWindows
-						}
-					})
-				})
-				if macLink(c, "assist-nearby", tr("从附近的电脑里选…")) {
-					a.addOpen = true
-				}
-			})
-		})
-
-		if a.localHost != nil {
-			a.renderMacHostGateway(c)
 		}
 	})
 }

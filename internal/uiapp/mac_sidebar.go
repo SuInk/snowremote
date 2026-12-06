@@ -2,7 +2,6 @@ package uiapp
 
 import (
 	"fmt"
-	"runtime"
 
 	"github.com/egoist/mygo/ui"
 
@@ -99,7 +98,6 @@ func (a *App) renderSidebarCard(c *ui.Context, barH float32) {
 				a.renderSidebarAI(c)
 			})
 		})
-		a.renderSidebarLocal(c)
 		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Margin(0, sideInset+4).Background(t.Text.Alpha(0.07))
 		a.renderSidebarFoot(c)
 	}
@@ -281,7 +279,7 @@ func (a *App) renderSidebarPlaces(c *ui.Context) {
 	onPage := func(pg navPage) bool { return a.page == pg && a.mode != modeWindowStream }
 	ui.Column(c).FillWidth().Gap(1).Children(func() {
 		if a.conn == nil && !a.reconnecting {
-			if a.sidePlace(c, "side-all", "square.grid.2x2", svgGrid, tr("全部设备"), a.onAllDevices() && a.mode != modeWindowStream, nil) {
+			if a.sidePlace(c, "side-all", "square.grid.2x2", svgGrid, tr("我的设备"), a.onAllDevices() && a.mode != modeWindowStream, nil) {
 				a.page = navDevices
 			}
 			return
@@ -375,36 +373,6 @@ func countAppWindows(items []appWinItem, appID string) int {
 	return n
 }
 
-// renderSidebarLocal is this computer's own row: phones connecting to it.
-func (a *App) renderSidebarLocal(c *ui.Context) {
-	t := c.Theme()
-	state := tr("已关闭")
-	if a.localHostOn {
-		state = tr("已打开")
-	}
-	ui.Box(c).FillWidth().Padding(4, sideInset, 6, sideInset).Shrink(0).Children(func() {
-		sel := a.page == navHostSharing && a.mode != modeWindowStream
-		if a.sidePlace(c, "side-share", "iphone", svgPhone, shareThisLabel(), sel, func() {
-			if len(a.hostPermsMissing()) > 0 {
-				sf(c, "exclamationmark.triangle.fill", svgShield, 11).Color(t.Danger)
-				ui.Text(c, tr("需要授权")).FontSize(11).FontWeight(600).TextColor(t.Danger).SingleLine()
-				return
-			}
-			ui.Text(c, state).FontSize(11).TextColor(t.TextMuted).SingleLine()
-		}) {
-			a.page = navHostSharing
-		}
-	})
-}
-
-// shareThisLabel names the row that lets phones in.
-func shareThisLabel() string {
-	if runtime.GOOS == "darwin" {
-		return tr("共享这台 Mac")
-	}
-	return tr("共享这台电脑")
-}
-
 // renderSidebarFoot is the account, with its menu, and 设置.
 func (a *App) renderSidebarFoot(c *ui.Context) {
 	t := c.Theme()
@@ -434,12 +402,6 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 			ic := sideMenuIcons()
 			if m.Item(tr("账号与设备")).Icon(ic.user).Chosen() {
 				a.page, a.prefsTab = navPreferences, 1
-			}
-			if m.Item(tr("网关")).Chosen() {
-				a.page = navGateway
-				if a.settings.RelayURL != "" && len(a.gatewayHosts) == 0 {
-					a.refreshGateway()
-				}
 			}
 			if m.Item(tr("设置")).Icon(ic.gear).Shortcut(ui.Cmd, ui.KeyComma).Chosen() {
 				a.page = navPreferences

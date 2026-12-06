@@ -98,6 +98,9 @@ type Server struct {
 
 	pairMu     sync.Mutex
 	approver   PairingApprover
+	// Who may come in (SetAccess); the zero values let everyone ask, as a computer always did.
+	accountOff bool // devices on the account are not trusted for being on it
+	pairingOff bool // no pairing code and no asking: only devices already trusted
 	pairAsking bool                 // one request on screen at a time
 	pairDenied map[string]time.Time // devices refused lately, which aren't asked about again for a while
 }
@@ -125,11 +128,50 @@ func (s *Server) SetPairingApprover(fn PairingApprover) {
 	s.pairMu.Unlock()
 }
 
+// SetAccess says who may connect: devices on this computer's account (account), and other devices with
+// the pairing code or by asking the person here (pairing). Devices paired before stay trusted either
+// way. Connections no longer allowed are dropped.
+func (s *Server) SetAccess(account, pairing bool) {
+	s.pairMu.Lock()
+	s.accountOff, s.pairingOff = !account, !pairing
+	s.pairMu.Unlock()
+	s.clientsMu.Lock()
+	var drop []*clientConn
+	for c := range s.clients {
+		if c.authed && !s.mayStay(c.deviceID, c.devicePub) {
+			drop = append(drop, c)
+		}
+	}
+	s.clientsMu.Unlock()
+	for _, c := range drop {
+		c.close()
+	}
+}
+
+func (s *Server) access() (account, pairing bool) {
+	s.pairMu.Lock()
+	defer s.pairMu.Unlock()
+	return !s.accountOff, !s.pairingOff
+}
+
+// trustedNow is IsTrusted as SetAccess has it: with the account off, only devices paired themselves.
+func (s *Server) trustedNow(deviceID, pub string) bool {
+	if account, _ := s.access(); !account {
+		return s.auth.IsPairedPeer(deviceID, pub)
+	}
+	return s.auth.IsTrusted(deviceID, pub)
+}
+
+// mayStay reports whether a connected device is still let in.
+func (s *Server) mayStay(deviceID, pub string) bool {
+	return s.trustedNow(deviceID, pub)
+}
+
 // canAskPairing reports whether a device's request may go to the person at this computer.
 func (s *Server) canAskPairing(deviceID string) bool {
 	s.pairMu.Lock()
 	defer s.pairMu.Unlock()
-	if s.approver == nil || s.auth.PairingLocked() {
+	if s.approver == nil || s.pairingOff || s.auth.PairingLocked() {
 		return false
 	}
 	return time.Since(s.pairDenied[deviceID]) > pairingDeniedCooldown
@@ -1021,7 +1063,11 @@ func (c *clientConn) performHandshake() bool {
 			log.Printf("account chain from %s not taken: %v", hello.DeviceID, err)
 		}
 	}
-	trusted := c.srv.auth.IsTrusted(hello.DeviceID, hello.PublicKey)
+	trusted := c.srv.trustedNow(hello.DeviceID, hello.PublicKey)
+	if _, pairing := c.srv.access(); !trusted && !pairing {
+		c.sendSyncError(env.RequestID, "auth_failed", "这台电脑没有打开配对码协助，只有同一账号的设备能连接")
+		return false
+	}
 	// A client further along tells us what we missed: sealed in its auth when it's let in anyway,
 	// else by connecting again with the records (we may be asking for a code only because we're behind).
 	var chainWanted bool
@@ -1088,7 +1134,7 @@ func (c *clientConn) performHandshake() bool {
 			log.Printf("account chain from %s not taken: %v", hello.DeviceID, err)
 		}
 		// What it brought may take the client itself (or this computer) off the account.
-		if !c.srv.auth.IsTrusted(hello.DeviceID, hello.PublicKey) {
+		if !c.srv.trustedNow(hello.DeviceID, hello.PublicKey) {
 			c.sendSyncError(authEnv.RequestID, "auth_failed", "这台设备已不在账号里")
 			return false
 		}

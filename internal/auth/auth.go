@@ -313,6 +313,15 @@ func (s *Store) IsTrusted(deviceID, pubKeyB64 string) bool {
 	return peer.PublicKey == pubKeyB64
 }
 
+// IsPairedPeer reports whether a device was paired with this one itself (a code, or allowed at the
+// screen), apart from the account.
+func (s *Store) IsPairedPeer(deviceID, pubKeyB64 string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	peer, ok := s.peers[deviceID]
+	return ok && peer.PublicKey == pubKeyB64
+}
+
 // SetAccountPeers replaces the devices trusted through this device's account (device ID -> base64
 // public key). This device itself is never among them. nil clears them.
 func (s *Store) SetAccountPeers(peers map[string]string) {

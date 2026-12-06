@@ -53,6 +53,11 @@ struct RootView: View {
 
     var body: some View {
         TabView(selection: $model.tab) {
+            NavigationStack {
+                ComputerList(embedded: true, title: "电脑")
+            }
+                .tabItem { Label("电脑", systemImage: "laptopcomputer") }
+                .tag(AppModel.Tab.computers)
             WindowsView()
                 .tabItem { Label("窗口", systemImage: "macwindow") }
                 .badge(model.windowsNeedingYou) // only what wants you: a yes/no, or a finished task

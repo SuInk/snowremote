@@ -39,9 +39,9 @@ struct PINPrompt: Identifiable, Equatable {
 
 @MainActor
 final class AppModel: ObservableObject {
-    enum Tab: Hashable { case windows, terminals, me }
+    enum Tab: Hashable { case computers, windows, terminals, me }
 
-    @Published var tab: Tab = .windows
+    @Published var tab: Tab = .computers
     /// The 电脑 panel, opened from the computer capsule atop 窗口 and 终端.
     @Published var showComputers = false
     @Published private(set) var connection = ConnectionState()
@@ -267,11 +267,11 @@ final class AppModel: ObservableObject {
                 let reconnected = reconnectTries > 0 && s.host.hostID == reconnectHostID
                 stopReconnecting()
                 // Back after a drop: stay where you were (the window open, the same tab).
-                // Picked in the 电脑 panel: close it and show the computer's windows (from 设置, on
-                // to 窗口; switching from 窗口 or 终端 stays put).
+                // Picked in the 电脑 panel or tab: close it and show the computer's windows (from
+                // 电脑 or 设置, on to 窗口; switching from 窗口 or 终端 stays put).
                 if was != .connected, !reconnected {
                     showComputers = false
-                    if tab == .me { tab = .windows }
+                    if tab == .me || tab == .computers { tab = .windows }
                 }
             case .failed:
                 if s.errorCode == MobilecoreErrCodeLost {

@@ -431,12 +431,14 @@ func (a *App) renderPreferencesPage(c *ui.Context) {
 	t := c.Theme()
 	ui.Row(c).Grow(1).Basis(0).FillWidth().Children(func() {
 		ui.Column(c).Width(184).Shrink(0).FillHeight().Padding(6, 10, 10, 10).Gap(2).Children(func() {
-			for i, it := range []struct {
+			// prefsTab: 0 通用, 2 安全, 1 账号 (1 stays 账号, which other pages open).
+			for _, it := range []struct {
+				tab   int
 				sym   string
 				svg   *ui.SVG
 				label string
-			}{{"gearshape", svgGear, tr("通用")}, {"person.crop.circle", svgUser, tr("账号")}, {"globe", svgNetwork, tr("网络")}} {
-				i, it := i, it
+			}{{0, "gearshape", svgGear, tr("通用")}, {2, "lock.shield", svgShield, tr("安全")}, {1, "person.crop.circle", svgUser, tr("账号")}} {
+				i, it := it.tab, it
 				b := ui.ButtonBase(c.Key("prefs-nav-"+it.label)).FillWidth().Height(32).Padding(0, 10).Radius(8).Gap(9).
 					AlignItems(ui.Center).Justify(ui.Start).Label(it.label).FocusRing(false)
 				sideFill(c, b, i == a.prefsTab)
@@ -468,15 +470,17 @@ func (a *App) renderPreferencesBody(c *ui.Context) {
 		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(16, 16, a.tabBarReserve(bottomSafe), 16).Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(560).Gap(24).Children(func() {
 				if macStyle && !general {
-					a.renderMacNetworkPrefs(c)
-					ui.Text(c, "AnyRemote "+appVersion).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
+					a.renderMacSecurityPrefs(c)
 					return
 				}
-				if !macStyle {
-					a.renderConnectionPrefs(c)
-				} else {
+				if macStyle {
+					// 清晰度 and the clipboard are in a remote window's ⋯ menu.
+					a.renderMacGeneralSwitches(c)
 					a.renderMacGeneralPrefs(c)
+					a.renderMacAdvanced(c)
+					return
 				}
+				a.renderConnectionPrefs(c)
 
 				ui.Column(c).FillWidth().Gap(8).Children(func() {
 					sectionHeader(c, tr("画质"), "")
@@ -530,9 +534,6 @@ func (a *App) renderPreferencesBody(c *ui.Context) {
 
 				if len(a.authStore.ListSavedUnlockHosts()) > 0 {
 					a.renderSavedUnlockVaultSection(c)
-				}
-				if macStyle {
-					return
 				}
 				ui.Text(c, "AnyRemote "+appVersion).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
 			})
@@ -619,7 +620,7 @@ func (a *App) InstallAppMenuBar() {
 					},
 				},
 				{
-					Label: tr("本机被控与配对码…"),
+					Label: tr("帮别人远程协助…"),
 					Click: func(*mygo.MenuItem, *mygo.Window) {
 						a.runUI(func() { a.OpenHostSharing() })
 					},
