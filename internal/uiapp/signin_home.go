@@ -113,7 +113,7 @@ func (a *App) renderSignInHome(c *ui.Context) {
 		}
 		for _, w := range big {
 			label := fmt.Sprintf(tr("使用 %s 登录"), w.name)
-			b := outline(ui.ButtonBase(c.Key(w.key)).FillWidth().Height(38).Radius(999).Center().Label(label))
+			b := outline(ui.ButtonBase(c.Key(w.key)).FillWidth().Height(38).Radius(10).Center().Label(label))
 			// Icon and name as one block of a fixed width, centered: the icons line up down the
 			// buttons, and so do the names' left edges.
 			b.Children(func() {
@@ -128,10 +128,10 @@ func (a *App) renderSignInHome(c *ui.Context) {
 		}
 		if len(small) > 0 {
 			ui.Box(c).Height(2)
-			ui.Row(c).FillWidth().Gap(10).Children(func() {
+			ui.Row(c).FillWidth().Gap(8).Children(func() {
 				for _, w := range small {
 					label := fmt.Sprintf(tr("使用 %s 登录"), w.name)
-					b := outline(ui.ButtonBase(c.Key(w.key)).Grow(1).Basis(0).Height(38).Radius(999).Center().Label(label).Tooltip(label))
+					b := outline(ui.ButtonBase(c.Key(w.key)).Grow(1).Basis(0).Height(38).Radius(10).Center().Label(label).Tooltip(label))
 					b.Children(func() { w.icon(c, 16) })
 					if b.Clicked() && !a.acctBusy {
 						w.start()

@@ -993,7 +993,7 @@ private struct SignInHome: View {
                 .padding(.top, 36)
                 .padding(.bottom, 48)
 
-                VStack(spacing: 12) {
+                VStack(spacing: 10) {
                     ForEach(ways.prefix(3), id: \.0) { way in
                         Button { go(way.0) } label: {
                             // Icon and name as one block of a fixed width, centered: the icons line up
@@ -1009,22 +1009,22 @@ private struct SignInHome: View {
                                     .frame(width: 196, alignment: .leading)
                                 }
                             }
-                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .frame(maxWidth: .infinity, minHeight: 44)
                         }
                         .glassButtonStyle()
-                        .buttonBorderShape(.capsule)
+                        .buttonBorderShape(.roundedRectangle(radius: 14))
                     }
                     if ways.count > 3 {
-                        HStack(spacing: 12) {
+                        HStack(spacing: 10) {
                             ForEach(ways.dropFirst(3), id: \.0) { way in
                                 Button { go(way.0) } label: {
                                     Group {
                                         if model.oauthBusy == way.0 { ProgressView() } else { icon(way.0) }
                                     }
-                                    .frame(maxWidth: .infinity, minHeight: 40)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
                                 }
                                 .glassButtonStyle()
-                                .buttonBorderShape(.capsule)
+                                .buttonBorderShape(.roundedRectangle(radius: 14))
                                 .accessibilityLabel("使用 \(way.1) 登录")
                             }
                         }
