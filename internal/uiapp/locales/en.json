@@ -81,6 +81,7 @@
   "从附近的电脑里选…": "Choose a nearby computer…",
   "令牌": "Token",
   "令牌不对": "Incorrect token",
+  "登录账号后才能经网关连接": "Sign in to connect through the gateway",
   "令牌（可选，有令牌就不用等批准）": "Token (optional; with a token you don't need to wait for approval)",
   "以「仅观看模式」打开（防误触）": "Open in view-only mode (prevents accidental touches)",
   "以「掌机触控台」模式打开": "Open in handheld console mode",

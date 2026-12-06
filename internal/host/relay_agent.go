@@ -87,6 +87,14 @@ func (s *Server) SetRelay(relayURL, relayToken string) {
 	go s.maintainRelayTunnel(ctx, targetURL, token)
 }
 
+// SetRelayAccess sets where registrations get an access token from the account service; nil: none.
+// It applies from the next registration (the tunnel re-registers whenever it reconnects).
+func (s *Server) SetRelayAccess(access func(context.Context) (string, error)) {
+	s.relayMu.Lock()
+	s.relayAccess = access
+	s.relayMu.Unlock()
+}
+
 func (s *Server) RelayStatus() (online bool, relayURL string, lastErr string) {
 	s.relayMu.RLock()
 	defer s.relayMu.RUnlock()
@@ -146,7 +154,7 @@ func (s *Server) maintainRelayTunnel(ctx context.Context, rawRelayURL, token str
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(backoff):
+		case <-time.After(relayRetryAfter(err, backoff)):
 			if backoff < 6*time.Second {
 				backoff *= 2
 			}
@@ -169,6 +177,16 @@ func (s *Server) runSingleRelaySession(ctx context.Context, baseWS, token string
 	if token != "" {
 		hdr.Set("X-Relay-Token", token)
 	}
+	s.relayMu.RLock()
+	access := s.relayAccess
+	s.relayMu.RUnlock()
+	if access != nil {
+		actx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		if tok, err := access(actx); err == nil && tok != "" {
+			hdr.Set(relay.AccessTokenHeader, tok)
+		}
+		cancel()
+	}
 
 	dialer := websocket.Dialer{
 		HandshakeTimeout:  12 * time.Second,
@@ -176,6 +194,12 @@ func (s *Server) runSingleRelaySession(ctx context.Context, baseWS, token string
 	}
 	ctrlWS, resp, err := dialer.DialContext(ctx, regURL, hdr)
 	if err != nil {
+		if resp != nil && resp.StatusCode == http.StatusTooManyRequests {
+			// Over the account's quota on this gateway: say why, in the gateway's words.
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
+			_ = resp.Body.Close()
+			return relayQuotaError(strings.TrimSpace(string(body)))
+		}
 		if resp != nil && resp.StatusCode == http.StatusForbidden {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
 			_ = resp.Body.Close()
@@ -247,6 +271,26 @@ func (s *Server) openRelayDataPipe(ctx context.Context, baseWS, token, hostID, s
 		return
 	}
 	s.serveWSConn(pipeWS)
+}
+
+// relayRetryAfter is how long to wait before registering again after err.
+func relayRetryAfter(err error, backoff time.Duration) time.Duration {
+	var quota relayQuotaError
+	if errors.As(err, &quota) {
+		// Quotas free up when a session ends or the day turns: no point asking every few seconds.
+		return time.Minute
+	}
+	return backoff
+}
+
+// relayQuotaError is the gateway turning us away for the account's quota, in its words.
+type relayQuotaError string
+
+func (e relayQuotaError) Error() string {
+	if e == "" {
+		return "网关上这个账号的额度用完了"
+	}
+	return string(e)
 }
 
 func boolParam(b bool) string {

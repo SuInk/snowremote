@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"anyremote/internal/auth"
 )
@@ -152,6 +153,10 @@ func loadUserSettings(dir string) UserSettings {
 	cfg.InvertScroll, cfg.ScrollSpeed, cfg.ShowRemoteCursor = d.InvertScroll, d.ScrollSpeed, d.ShowRemoteCursor
 	if cfg.Preset == qualityCustom {
 		cfg.Preset = qualityAuto
+	}
+	// The built-in gateway unless another is set: signed in, a Mac is reachable from anywhere.
+	if strings.TrimSpace(cfg.RelayURL) == "" {
+		cfg.RelayURL = DefaultRelayURL
 	}
 	return cfg
 }

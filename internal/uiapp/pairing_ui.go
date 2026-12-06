@@ -1179,16 +1179,27 @@ func (a *App) refreshGateway() {
 	if base == "" || a.gatewayLoading {
 		return
 	}
-	token := a.settings.RelayToken
+	token := strings.TrimSpace(a.settings.RelayToken)
 	a.gatewayLoading = true
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		var hosts []relay.HostStatus
 		errMsg := ""
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/hosts", nil)
+		// With the gateway's token, every host on it; without, the hosts of this account (a gateway that
+		// takes account sign-ins, such as the default one).
+		path, access := "/api/v1/hosts", ""
+		if token == "" {
+			path = "/api/v1/me/hosts"
+			access, _ = a.relayAccessToken(ctx)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
 		if err == nil {
-			req.Header.Set("X-Relay-Token", token)
+			if token != "" {
+				req.Header.Set("X-Relay-Token", token)
+			} else {
+				req.Header.Set(relay.AccessTokenHeader, access)
+			}
 			var resp *http.Response
 			resp, err = http.DefaultClient.Do(req)
 			if err == nil {
@@ -1205,6 +1216,9 @@ func (a *App) refreshGateway() {
 					}
 				case http.StatusUnauthorized:
 					errMsg = tr("令牌不对")
+					if token == "" {
+						errMsg = tr("登录账号后才能经网关连接")
+					}
 				case http.StatusNotFound:
 					errMsg = tr("这个地址不是 AnyRemote Connect 网关，或者网关版本太旧")
 				default:
