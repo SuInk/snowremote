@@ -1,8 +1,16 @@
 package uiapp
 
 import (
+	"context"
 	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -13,8 +21,9 @@ import (
 )
 
 // updatesOn is whether the updater plugin is used: only the desktop apps
-// update themselves, from the signed builds of the releases repository
-// (updates in mygo.json).
+// update themselves, from the signed builds of the latest GitHub release of
+// SuInk/anyremote-releases (updates in mygo.json, published by make
+// release-mac), through the mirror on dl.0oq.net first (update_mirror.go).
 var updatesOn atomic.Bool
 
 // UseUpdater turns on updates for the desktop apps. Call it before the app
@@ -25,6 +34,90 @@ func UseUpdater() {
 	}
 	mygo.Use(native.Plugin)
 	updatesOn.Store(true)
+	if feed := os.Getenv("ANYREMOTE_UPDATE_FEED"); feed != "" {
+		log.Printf("updates: reading the feed %s instead of updates.url", feed)
+		mygo.Updater.SetSource(feedDir(feed))
+		return
+	}
+	mygo.Updater.SetSource(newMirrorSource())
+}
+
+// feedDir is a feed directory other than the configured one, an http(s) URL or a
+// folder, from ANYREMOTE_UPDATE_FEED: a release built by make release-mac
+// can be tried on this Mac before it is published. Files are found by the
+// base name of the manifest's URLs. The updater still checks them against
+// the key built into the app, so it installs only updates signed with it.
+type feedDir string
+
+func (d feedDir) Manifest(ctx context.Context, _ bool) (io.ReadCloser, error) {
+	return d.Open(ctx, "update-"+runtime.GOOS+"-"+runtime.GOARCH+".json")
+}
+
+func (d feedDir) Open(ctx context.Context, rawURL string) (io.ReadCloser, error) {
+	name := path.Base(rawURL)
+	base := string(d)
+	if !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
+		return os.Open(filepath.Join(base, name))
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(base, "/")+"/"+name, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, fmt.Errorf("GET %s: %s", req.URL, resp.Status)
+	}
+	return resp.Body, nil
+}
+
+// InstallUpdateNow installs a newer version without the update window and
+// relaunches into it: AnyRemote -install-update, e.g. through
+// `open -a AnyRemote --args -install-update` over SSH on a Mac that is only
+// reached remotely. It does nothing when the app is up to date.
+func InstallUpdateNow(ctx context.Context) error {
+	if !updatesOn.Load() || !mygo.Updater.Enabled() {
+		return mygo.ErrUpdatesDisabled
+	}
+	up, err := mygo.Updater.Check(ctx)
+	if err != nil {
+		return err
+	}
+	if up == nil {
+		log.Printf("updates: %s is the newest version", shownVersion())
+		return nil
+	}
+	log.Printf("updates: installing %s over %s", up.Version, shownVersion())
+	last := time.Now()
+	err = up.Install(ctx, func(done, total int64) {
+		if time.Since(last) > 2*time.Second || done == total {
+			last = time.Now()
+			log.Printf("updates: downloaded %d of %d bytes", done, total)
+		}
+	})
+	if err != nil {
+		return err
+	}
+	mygo.App.Relaunch(relaunchArgs(os.Args[1:], shownVersion())...)
+	return nil
+}
+
+// relaunchArgs are the arguments of the app relaunched into an update: those
+// it started with but -install-update, which would install again, and any
+// earlier -updated-from, with -updated-from=from.
+func relaunchArgs(args []string, from string) []string {
+	out := make([]string, 0, len(args)+1)
+	for _, a := range args {
+		name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if strings.HasPrefix(a, "-") && (name == "install-update" || name == "updated-from") {
+			continue
+		}
+		out = append(out, a)
+	}
+	return append(out, "-updated-from="+from)
 }
 
 // updateMenuItem is the menu's "检查更新…", hidden without updates.
