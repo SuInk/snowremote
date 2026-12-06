@@ -28,7 +28,7 @@ import (
 // sign the device out). It is kept in the Keychain (account_vault.go). The host gets only the chain.
 
 // defaultAccountService is the account service the app signs in to.
-const defaultAccountService = "https://account.earlyso.com"
+const defaultAccountService = "https://anyremote.0oq.net"
 
 const (
 	accountRefreshAfter = 20 * time.Second // how stale the account may get while it is on screen
@@ -51,15 +51,17 @@ type accountState struct {
 	acctLinkPassword  bool   // the set-a-password form (for an account made with GitHub/Google) is open
 	acctConfirmUnlink string // the sign-in whose 解绑 was clicked once: the next click removes it
 
-	acctBusy      bool
-	acctErr       string
-	acctNote      string // a passing confirmation ("密码已修改")
-	acctLoading   bool
-	acctStatus    accountsession.Status
-	acctApprovals []account.PendingApproval
-	acctFetchedAt time.Time
-	acctNewCode   string // a recovery code just made: shown until the person says it's written down
-	acctHostErr   string // the embedded host refused the chain
+	acctBusy       bool
+	acctErr        string
+	acctNote       string // a passing confirmation ("密码已修改")
+	acctLoading    bool
+	acctStatus     accountsession.Status
+	acctApprovals  []account.PendingApproval
+	acctSignIns    []account.SignIn // the account's latest sign-ins, newest first
+	acctSignInsAll bool             // 登录记录 shows them all, not the first few
+	acctFetchedAt  time.Time
+	acctNewCode    string // a recovery code just made: shown until the person says it's written down
+	acctHostErr    string // the embedded host refused the chain
 
 	pairAsk      *pairAsk // a device asking this Mac to let it in, on screen until answered
 	pairWaitCode string   // connecting to a computer whose person is asked to allow this Mac: the digits
@@ -234,8 +236,10 @@ func (a *App) refreshAccount() {
 	go func() {
 		st, err := a.acct.Status()
 		var aps []account.PendingApproval
+		var ins []account.SignIn
 		if err == nil && st.DeviceStatus == account.StatusActive {
 			aps, _ = a.acct.Approvals()
+			ins, _ = a.acct.SignIns() // an older service has no history: none shows
 		}
 		a.runUI(func() {
 			a.acctLoading = false
@@ -245,9 +249,9 @@ func (a *App) refreshAccount() {
 				if a.acctErr != "" && !a.acctBusy {
 					a.acctErr = ""
 				}
-				a.acctStatus, a.acctApprovals = st, aps
+				a.acctStatus, a.acctApprovals, a.acctSignIns = st, aps, ins
 			case !a.signedIn():
-				a.acctStatus, a.acctApprovals = accountsession.Status{}, nil
+				a.acctStatus, a.acctApprovals, a.acctSignIns = accountsession.Status{}, nil, nil
 				a.acctErr = tr("登录已失效（可能在别的设备上移除了本机），请重新登录")
 			case errors.Is(err, account.ErrUnreachable):
 				// Offline: the chain kept still lets the account's devices in.
@@ -262,7 +266,7 @@ func (a *App) refreshAccount() {
 func (a *App) signOutAccount() {
 	a.acctUserDraft = a.settings.AccountUser
 	a.accountCall(a.acct.SignOut, func(error) {
-		a.acctStatus, a.acctApprovals, a.acctNewCode = accountsession.Status{}, nil, ""
+		a.acctStatus, a.acctApprovals, a.acctSignIns, a.acctNewCode = accountsession.Status{}, nil, nil, ""
 		a.pushChainToHost()
 	})
 }
@@ -653,6 +657,7 @@ func (a *App) renderSignedIn(c *ui.Context) {
 	})
 
 	a.renderSignInMethods(c)
+	a.renderSignInHistory(c)
 
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		sectionHeader(c, tr("安全"), "")

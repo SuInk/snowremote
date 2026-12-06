@@ -61,6 +61,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var avatar: UIImage?
     private var avatarFor = ""
     @Published private(set) var approvals: [PendingApproval] = []
+    /// The account's latest sign-ins, newest first (empty from a service without the history).
+    @Published private(set) var signIns: [SignInRecord] = []
     @Published private(set) var accountBusy = false
     @Published var accountError: String?
     /// The web sign-ins the account service has on (fetched when the sign-in screen shows).
@@ -869,7 +871,7 @@ final class AppModel: ObservableObject {
     // Username and password on the AnyRemote account service. The Go core signs with this phone's key and
     // keeps the account's device list, so computers on the same account let this phone in without a code.
 
-    static let accountService = "https://account.earlyso.com"
+    static let accountService = "https://anyremote.0oq.net"
 
     /// The core hands over the sign-in whenever it changes (a refresh token works once): keep the newest.
     fileprivate func accountSessionChanged(_ data: Data) {
@@ -1167,8 +1169,16 @@ final class AppModel: ObservableObject {
                     return try Self.json(s, as: [PendingApproval].self)
                 }
                 if case .success(let list) = a { approvals = list }
+                let h = await accountCall { core in
+                    var err: NSError?
+                    let s = core.accountSignInsJSON(&err)
+                    if let err { throw err }
+                    return try Self.json(s, as: [SignInRecord].self)
+                }
+                if case .success(let list) = h { signIns = list }
             } else {
                 approvals = []
+                signIns = []
             }
         case .failure(let e):
             if showError { accountError = e.localizedDescription }

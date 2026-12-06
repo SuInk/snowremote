@@ -453,6 +453,62 @@ enum AccountErrorKind: String {
 }
 
 /// A device asking to join the account; both screens show `code`.
+/// One of the account's sign-ins, from its history (mobilecore AccountSignInsJSON), newest first.
+struct SignInRecord: Decodable, Identifiable, Equatable {
+    var at: Date
+    var deviceID: String
+    var deviceName: String
+    var platform: String
+    var provider: String
+    var ip: String
+    var location: String
+    var thisDevice: Bool
+    var id: String { "\(deviceID)-\(at.timeIntervalSince1970)" }
+
+    enum CodingKeys: String, CodingKey {
+        case at, deviceID = "device_id", deviceName = "device_name", platform, provider, ip, location, thisDevice = "this_device"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let raw = try c.decode(String.self, forKey: .at)
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        at = f.date(from: raw) ?? ISO8601DateFormatter().date(from: raw) ?? .distantPast
+        deviceID = try c.decodeIfPresent(String.self, forKey: .deviceID) ?? ""
+        deviceName = try c.decodeIfPresent(String.self, forKey: .deviceName) ?? ""
+        platform = try c.decodeIfPresent(String.self, forKey: .platform) ?? ""
+        provider = try c.decodeIfPresent(String.self, forKey: .provider) ?? ""
+        ip = try c.decodeIfPresent(String.self, forKey: .ip) ?? ""
+        location = try c.decodeIfPresent(String.self, forKey: .location) ?? ""
+        thisDevice = try c.decodeIfPresent(Bool.self, forKey: .thisDevice) ?? false
+    }
+
+    var symbol: String {
+        switch platform {
+        case "ios", "android": return "iphone"
+        case "": return deviceName.localizedCaseInsensitiveContains("phone") ? "iphone" : "laptopcomputer"
+        default: return "laptopcomputer"
+        }
+    }
+
+    /// How it signed in, as a person reads it.
+    var way: String {
+        switch provider {
+        case "password": return "用户名密码"
+        case "email": return "邮箱"
+        case "github": return "GitHub"
+        case "google": return "Google"
+        case "apple": return "Apple"
+        case "discord": return "Discord"
+        case "x": return "X"
+        case "vercel": return "Vercel"
+        case "passkey": return "Passkey"
+        default: return provider
+        }
+    }
+}
+
 struct PendingApproval: Codable, Identifiable, Equatable {
     var id: String
     var deviceName: String

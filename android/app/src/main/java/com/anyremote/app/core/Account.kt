@@ -41,7 +41,7 @@ import javax.crypto.spec.GCMParameterSpec
 // The AnyRemote account (username and password). The Go core does the signing and keeps the account's
 // device list, so phones and computers on one account connect to each other without a pairing code.
 
-const val ACCOUNT_SERVICE = "https://account.earlyso.com"
+const val ACCOUNT_SERVICE = "https://anyremote.0oq.net"
 
 @Serializable
 data class AccountDevice(

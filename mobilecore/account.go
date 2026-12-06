@@ -124,6 +124,16 @@ func (c *Core) AccountApprovalsJSON() (string, error) {
 	return marshal(aps)
 }
 
+// AccountSignInsJSON lists the account's latest sign-ins, newest first:
+// [{"at","device_id","device_name","platform","provider","ip","location","this_device"}].
+func (c *Core) AccountSignInsJSON() (string, error) {
+	ins, err := c.account().SignIns()
+	if err != nil {
+		return "", err
+	}
+	return marshal(ins)
+}
+
 // AccountApprove lets a device that asked to join in (its id from AccountApprovalsJSON). Check first
 // that both screens show the same code.
 func (c *Core) AccountApprove(approvalID string) error { return c.account().Approve(approvalID) }

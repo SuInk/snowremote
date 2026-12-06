@@ -393,6 +393,23 @@ func (s *Session) Approvals() ([]account.PendingApproval, error) {
 	return aps, err
 }
 
+// SignIns lists the account's latest sign-ins, newest first: device, how, address and place.
+func (s *Session) SignIns() ([]account.SignIn, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx, cancel := s.ctx()
+	defer cancel()
+	cl, access, err := s.access(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := cl.SignIns(ctx, access)
+	if out == nil {
+		out = []account.SignIn{}
+	}
+	return out, err
+}
+
 // appendRecord signs r as the chain's next record with signer and sends it, trying once more if another
 // device changed the chain meanwhile; then keeps the new chain. Under mu.
 func (s *Session) appendRecord(ctx context.Context, signer *devicechain.Signer, r devicechain.Record) error {

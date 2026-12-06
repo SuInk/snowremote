@@ -20,7 +20,7 @@ const chainRefreshEvery = 5 * time.Minute
 
 // AccountSession is this computer's sign-in to the account service.
 type AccountSession struct {
-	ServiceURL   string // e.g. https://account.earlyso.com
+	ServiceURL   string // e.g. https://anyremote.0oq.net
 	AccountID    string
 	RefreshToken string
 	// SaveRefreshToken keeps the rotated refresh token (in the Keychain); called on every refresh.

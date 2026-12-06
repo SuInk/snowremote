@@ -220,6 +220,10 @@ private struct SignedInView: View {
                 }
             }
 
+            if !model.signIns.isEmpty {
+                SignInHistorySection()
+            }
+
             Section {
                 Button("生成新的恢复码") { Task { await model.newRecoveryCode() } }
                 if model.account?.identity("password") != nil {
@@ -911,8 +915,69 @@ private struct SignInForm: View {
     }
 }
 
+/// 登录记录: the account's latest sign-ins, with the device, time, way, address and place.
+private struct SignInHistorySection: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var all = false
+    private let shown = 6
+
+    var body: some View {
+        let list = all ? model.signIns : Array(model.signIns.prefix(shown))
+        Section {
+            ForEach(list) { s in
+                HStack(spacing: 12) {
+                    Image(systemName: s.symbol)
+                        .foregroundStyle(s.thisDevice ? Color.accentColor : Color.secondary)
+                        .frame(width: 28)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(s.deviceName.isEmpty ? "未命名设备" : s.deviceName).lineLimit(1)
+                            if s.thisDevice {
+                                Text("本机")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(Color.accentColor)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1)
+                                    .background(Color.accentColor.opacity(0.12), in: Capsule())
+                            }
+                        }
+                        Text(detail(s))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                }
+            }
+            if model.signIns.count > shown {
+                Button(all ? "收起" : "显示全部 \(model.signIns.count) 条") { all.toggle() }
+                    .font(.subheadline)
+            }
+        } header: {
+            Text("登录记录")
+        } footer: {
+            Text("不认识的登录：移除那台设备，再修改密码。")
+        }
+    }
+
+    private func detail(_ s: SignInRecord) -> String {
+        var parts = [when(s.at)]
+        for p in [s.way, s.ip, s.location] where !p.isEmpty { parts.append(p) }
+        return parts.joined(separator: " · ")
+    }
+
+    private func when(_ d: Date) -> String {
+        let cal = Calendar.current
+        let time = d.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+        if cal.isDateInToday(d) { return "今天 \(time)" }
+        if cal.isDateInYesterday(d) { return "昨天 \(time)" }
+        let y = cal.component(.year, from: d), m = cal.component(.month, from: d), day = cal.component(.day, from: d)
+        if y == cal.component(.year, from: Date()) { return "\(m)月\(day)日 \(time)" }
+        return "\(y)年\(m)月\(day)日 \(time)"
+    }
+}
+
 /// The sign-in's first page: no fields, the app's icon, up to three large buttons, the other ways as a
-/// row of small icon buttons, then 无法登录？ and 注册, and the service's terms at the foot.
+/// row of small icon buttons, a small 用邮箱继续 out of the way, and the service's terms at the foot.
 private struct SignInHome: View {
     @EnvironmentObject private var model: AppModel
     let ways: [(OAuthProvider, String)]
@@ -983,15 +1048,11 @@ private struct SignInHome: View {
                         .padding(.top, 12)
                 }
 
-                HStack {
-                    Button("无法登录？") { open(false) }
-                    Spacer()
-                    Button("注册") { open(true) }
-                }
-                .font(.subheadline.weight(.medium))
-                .tint(.secondary)
-                .padding(.horizontal, 4)
-                .padding(.top, 20)
+                // Email (and username) sign-in and sign-up: kept, but out of the way.
+                Button(model.accountProviders.email ? "用邮箱继续" : "用用户名和密码继续") { open(false) }
+                    .font(.footnote.weight(.medium))
+                    .tint(.secondary)
+                    .padding(.top, 28)
 
                 HStack(spacing: 6) {
                     if let terms = URL(string: AppModel.accountService + "/terms") {
@@ -1005,7 +1066,7 @@ private struct SignInHome: View {
                 .font(.caption)
                 .tint(Color(.tertiaryLabel))
                 .foregroundStyle(Color(.tertiaryLabel))
-                .padding(.top, 48)
+                .padding(.top, 36)
                 .padding(.bottom, 16)
             }
             .padding(.horizontal, 24)

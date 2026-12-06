@@ -1,0 +1,42 @@
+package uiapp
+
+import (
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// 账号 lists the account's sign-ins: this Mac's, marked 本机, with how it signed in.
+func TestMacSignInHistory(t *testing.T) {
+	a := newTestApp(t)
+	a.simulateMobile = false
+	a.settings.AccountService = testAccountService(t)
+	if _, err := a.acct.Register(a.settings.AccountService, "alice", "password123"); err != nil {
+		t.Fatal(err)
+	}
+	a.page = navAccount
+	tt := ui.NewTesterWith(a.View, 1120, 900, ui.TesterOptions{})
+	tt.SetScale(2)
+	if !pump(t, tt, 5*time.Second, func() bool { return tt.HasText("登录记录") }) {
+		t.Fatalf("no sign-in history; texts: %v", tt.Texts())
+	}
+	if len(a.acctSignIns) != 1 || !a.acctSignIns[0].ThisDevice || !tt.HasText("用户名密码") {
+		t.Fatalf("sign-ins %+v; texts: %v", a.acctSignIns, tt.Texts())
+	}
+	snap(t, tt, "desktop_account_signins.png")
+}
+
+func TestSignInWhen(t *testing.T) {
+	now := time.Date(2026, 12, 6, 22, 0, 0, 0, time.Local)
+	for at, want := range map[time.Time]string{
+		time.Date(2026, 12, 6, 9, 5, 0, 0, time.Local):  "今天 09:05",
+		time.Date(2026, 12, 5, 23, 0, 0, 0, time.Local): "昨天 23:00",
+		time.Date(2026, 3, 1, 8, 0, 0, 0, time.Local):   "3月1日 08:00",
+		time.Date(2025, 3, 1, 8, 0, 0, 0, time.Local):   "2025年3月1日 08:00",
+	} {
+		if got := signInWhen(at, now); got != want {
+			t.Errorf("signInWhen(%v) = %q, want %q", at, got, want)
+		}
+	}
+}

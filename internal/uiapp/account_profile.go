@@ -86,7 +86,6 @@ func (a *App) accountAvatar(c *ui.Context, size float32) {
 // renderProfileCard is the top of the account page: the picture (click to change it), the nickname
 // (编辑 opens a field), with 退出登录.
 func (a *App) renderProfileCard(c *ui.Context) {
-	t := c.Theme()
 	active := a.accountActive()
 	ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Center).Children(func() {
 		pic := ui.ButtonBase(c.Key("acct-avatar")).Size(56, 56).Radius(28).Shrink(0).Label(tr("更换头像")).Tooltip(tr("更换头像")).FocusRing(false)
@@ -131,7 +130,6 @@ func (a *App) renderProfileCard(c *ui.Context) {
 					a.acctNameEdit = true
 				}
 			})
-			ui.Text(c, relayDisplayHost(a.accountService())).Font("monospace").FontSize(12.5).TextColor(t.TextMuted).SingleLine().TruncateMiddle()
 		})
 		if pillButton(c.Key("acct-out"), tr("退出登录"), false, 32).Clicked() {
 			a.signOutAccount()
