@@ -200,6 +200,7 @@ type App struct {
 	macChatState       // 聊天 (mac_chat.go)
 	macPortsState      // 端口转发 (mac_ports.go)
 	profileState       // 昵称和头像 (account_profile.go)
+	emailState         // 邮箱注册和登录 (email_ui.go)
 
 	accountState // sign-in form and the account's devices (account_ui.go)
 

@@ -961,6 +961,10 @@ final class AppModel: ObservableObject {
                 let url = core.accountGitHubBegin(service, error: &err)
                 if let err { throw err }
                 return (url, "anyremote")
+            case .discord:
+                let url = core.accountDiscordBegin(service, error: &err)
+                if let err { throw err }
+                return (url, "anyremote")
             case .google:
                 let s = core.accountGoogleBegin(service, error: &err)
                 if let err { throw err }
@@ -1000,6 +1004,8 @@ final class AppModel: ObservableObject {
             case (.github, false): s = core.accountGitHubFinish(service, callbackURL: cb, error: &err)
             case (.google, false): s = core.accountGoogleFinish(service, callbackURL: cb, error: &err)
             case (.github, true): s = core.accountGitHubLink(cb, error: &err)
+            case (.discord, false): s = core.accountDiscordFinish(service, callbackURL: cb, error: &err)
+            case (.discord, true): s = core.accountDiscordLink(cb, error: &err)
             case (.google, true): s = core.accountGoogleLinkFinish(cb, error: &err)
             }
             if let err { throw err }
@@ -1008,6 +1014,80 @@ final class AppModel: ObservableObject {
             account = st
             if link { return }
             signedIn = true
+            if !st.recoveryCode.isEmpty { recoveryToShow = st.recoveryCode }
+            startAccountPolling()
+        }
+    }
+
+    // MARK: Email sign-up
+
+    /// The kind of the last account error, when the screen does something about it.
+    @Published private(set) var accountErrorKind: AccountErrorKind?
+    /// Set when anyremote://auth/email opens the app (the verification or new-password page's button):
+    /// 我的 › 账号 opens, and its form switches to the email sign-in and clears this.
+    @Published var emailLinkPending = false
+    /// 我的 › 账号 is open by the app's doing (the email link), not a tap.
+    @Published var showAccount = false
+
+    func openedEmailLink() {
+        guard !signedIn else { return }
+        accountError = nil
+        accountErrorKind = nil
+        emailLinkPending = true
+        tab = .me
+        showAccount = true
+    }
+
+    private func noteErrorKind() {
+        accountErrorKind = accountError.flatMap { AccountErrorKind(rawValue: MobilecoreAccountErrorKind($0)) }
+    }
+
+    /// Makes an account with an email and password and mails its verification link. True when it went.
+    func emailRegister(email: String, password: String) async -> Bool {
+        let service = Self.accountService
+        let e = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        defer { noteErrorKind() }
+        return await accountAction { core in
+            var err: NSError?
+            _ = core.accountEmailRegister(service, email: e, password: password, error: &err)
+            if let err { throw err }
+        }
+    }
+
+    /// Mails the verification link again.
+    func emailResend(email: String) async -> Bool {
+        let service = Self.accountService
+        let e = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        defer { noteErrorKind() }
+        return await accountAction { core in
+            var err: NSError?
+            _ = core.accountEmailResend(service, email: e, error: &err)
+            if let err { throw err }
+        }
+    }
+
+    /// Mails a link to the page where a new password is chosen.
+    func emailForgot(email: String) async -> Bool {
+        let service = Self.accountService
+        let e = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        defer { noteErrorKind() }
+        return await accountAction { core in try core.accountEmailForgot(service, email: e) }
+    }
+
+    /// Signs in with a verified email and its password; accountErrorKind says why it didn't.
+    func emailSignIn(email: String, password: String) async -> Bool {
+        let service = Self.accountService
+        let e = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        defer { noteErrorKind() }
+        return await accountAction({ core in
+            var err: NSError?
+            let s = core.accountEmailSign(in: service, email: e, password: password, error: &err)
+            if let err { throw err }
+            return try Self.json(s, as: AccountStatus.self)
+        }) { st in
+            account = st
+            signedIn = true
+            accountUser = e
             if !st.recoveryCode.isEmpty { recoveryToShow = st.recoveryCode }
             startAccountPolling()
         }

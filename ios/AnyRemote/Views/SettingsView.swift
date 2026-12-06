@@ -66,6 +66,7 @@ struct MeView: View {
                 }
             }
             .navigationTitle("设置")
+            .navigationDestination(isPresented: $model.showAccount) { AccountView() }
         }
     }
 }
@@ -268,6 +269,14 @@ private struct SignInMethodsSection: View {
                     Task { await model.signIn(with: .google, link: true) }
                 }
             }
+            if model.accountProviders.discord || model.account?.identity("discord") != nil {
+                row(provider: "discord", title: "Discord", symbol: "bubble.left.and.bubble.right.fill", available: model.accountProviders.discord) {
+                    Task { await model.signIn(with: .discord, link: true) }
+                }
+            }
+            if model.account?.identity("email") != nil {
+                row(provider: "email", title: "邮箱", symbol: "envelope.fill", available: false) {}
+            }
             if model.account?.identity("apple") != nil {
                 row(provider: "apple", title: "Apple", symbol: "apple.logo", available: false) {}
             }
@@ -292,6 +301,8 @@ private struct SignInMethodsSection: View {
         case "password": return "用户名和密码"
         case "github": return "GitHub"
         case "google": return "Google"
+        case "discord": return "Discord"
+        case "email": return "邮箱"
         case "apple": return "Apple"
         default: return provider
         }
@@ -434,34 +445,113 @@ private struct ChangePasswordSheet: View {
 
 private struct SignInForm: View {
     enum Mode: Hashable { case signIn, register, reset }
+    enum Way: Hashable { case email, username }
     @EnvironmentObject private var model: AppModel
+    @State private var way: Way?
     @State private var mode = Mode.signIn
     @State private var username = ""
+    @State private var email = ""
     @State private var password = ""
     @State private var password2 = ""
     @State private var recovery = ""
     @State private var note: String?
+    /// "verify" or "reset": the link went to sentTo.
+    @State private var sent: String?
+    @State private var sentTo = ""
+
+    /// 邮箱 when the service takes emails and this phone never signed in with a username.
+    private var currentWay: Way {
+        guard model.accountProviders.email else { return .username }
+        return way ?? (model.accountUser.isEmpty || model.accountUser.contains("@") ? .email : .username)
+    }
+
+    private var emailOK: Bool {
+        let e = email.trimmingCharacters(in: .whitespaces)
+        guard let at = e.firstIndex(of: "@") else { return false }
+        return at != e.startIndex && e[at...].contains(".") && !e.hasSuffix(".")
+    }
 
     private var ready: Bool {
-        !username.trimmingCharacters(in: .whitespaces).isEmpty && password.count >= 8 &&
+        if currentWay == .email {
+            switch mode {
+            case .reset: return emailOK
+            case .signIn: return emailOK && !password.isEmpty
+            case .register: return emailOK && password.count >= 8 && password == password2
+            }
+        }
+        return !username.trimmingCharacters(in: .whitespaces).isEmpty && password.count >= 8 &&
             (mode == .signIn || password == password2) && (mode != .reset || !recovery.isEmpty)
     }
 
     var body: some View {
         Form {
-            if mode != .reset {
-                Section {
-                    Picker("", selection: $mode) {
-                        Text("登录").tag(Mode.signIn)
-                        Text("注册").tag(Mode.register)
-                    }
-                    .pickerStyle(.segmented)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-                }
+            if let sent {
+                sentSections(sent)
+            } else {
+                formSections
             }
+        }
+        .onChange(of: mode) { _, _ in model.accountError = nil }
+        .onAppear {
+            if username.isEmpty, !model.accountUser.contains("@") { username = model.accountUser }
+            if email.isEmpty, model.accountUser.contains("@") { email = model.accountUser }
+            takeEmailLink()
+        }
+        .onChange(of: model.emailLinkPending) { _, _ in takeEmailLink() }
+        .task { await model.fetchAccountProviders() }
+    }
 
+    /// anyremote://auth/email: the email was verified or the password set; sign in now.
+    private func takeEmailLink() {
+        guard model.emailLinkPending else { return }
+        model.emailLinkPending = false
+        way = .email
+        mode = .signIn
+        if !sentTo.isEmpty { email = sentTo }
+        sent = nil
+        password = ""
+        note = "邮箱已确认，输入密码登录吧"
+    }
+
+    @ViewBuilder private var formSections: some View {
+        if model.accountProviders.email, mode != .reset {
             Section {
+                Picker("", selection: Binding(get: { currentWay }, set: { way = $0; model.accountError = nil; note = nil })) {
+                    Text("邮箱").tag(Way.email)
+                    Text("用户名").tag(Way.username)
+                }
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+            }
+        }
+        if mode != .reset {
+            Section {
+                Picker("", selection: $mode) {
+                    Text("登录").tag(Mode.signIn)
+                    Text("注册").tag(Mode.register)
+                }
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+            }
+        }
+
+        Section {
+            if currentWay == .email {
+                TextField("邮箱", text: $email)
+                    .textContentType(.emailAddress)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                if mode != .reset {
+                    SecureField(mode == .signIn ? "密码" : "密码（至少 8 位）", text: $password)
+                        .textContentType(mode == .signIn ? .password : .newPassword)
+                }
+                if mode == .register {
+                    SecureField("再输一次", text: $password2).textContentType(.newPassword)
+                }
+            } else {
                 TextField("用户名", text: $username)
                     .textContentType(.username)
                     .textInputAutocapitalization(.never)
@@ -478,78 +568,160 @@ private struct SignInForm: View {
                     SecureField("再输一次", text: $password2)
                         .textContentType(.newPassword)
                 }
-            } header: {
-                if mode == .reset { Text("用恢复码重设密码") }
-            } footer: {
-                if let err = model.accountError {
-                    Text(err).foregroundStyle(.red)
-                } else if mode != .signIn, !password2.isEmpty, password != password2 {
-                    Text("两次输入的密码不一样").foregroundStyle(.red)
-                } else if let note {
-                    Text(note).foregroundStyle(.green)
-                } else {
-                    switch mode {
-                    case .signIn: Text("同一账号下的电脑和手机互相认识，连接时不用配对码。")
-                    case .register: Text("注册后会给你一个恢复码，请抄下来：忘了密码或设备都丢了时靠它找回。")
-                    case .reset: Text("恢复码是注册时给你的那串字符。")
-                    }
-                }
             }
+        } header: {
+            if mode == .reset { Text(currentWay == .email ? "重设密码" : "用恢复码重设密码") }
+        } footer: {
+            footer
+        }
 
+        if currentWay == .email, model.accountErrorKind == .unverified, mode == .signIn {
             Section {
-                Button {
-                    submit()
-                } label: {
-                    Group {
-                        if model.accountBusy && model.oauthBusy == nil {
-                            ProgressView().tint(.white)
-                        } else {
-                            Text(mode == .signIn ? "登录" : mode == .register ? "注册并登录" : "重设密码").font(.headline)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 36)
-                }
-                .glassProminentButtonStyle()
-                .buttonBorderShape(.capsule)
-                .disabled(model.accountBusy || model.oauthBusy != nil || !ready)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
-            }
-
-            if mode != .reset, model.accountProviders.github || model.accountProviders.google {
-                Section {
-                    HStack(spacing: 10) {
-                        VStack { Divider() }
-                        Text("或").font(.footnote).foregroundStyle(.secondary)
-                        VStack { Divider() }
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
-                    if model.accountProviders.github {
-                        oauthButton(.github, title: "使用 GitHub 登录")
-                    }
-                    if model.accountProviders.google {
-                        oauthButton(.google, title: "使用 Google 登录")
-                    }
-                }
-                .listSectionSpacing(.compact)
-            }
-
-            Section {
-                Button(mode == .reset ? "返回登录" : "忘记密码？") {
-                    mode = mode == .reset ? .signIn : .reset
-                    model.accountError = nil
-                    note = nil
-                }
-                .font(.footnote)
-                .frame(maxWidth: .infinity)
-                .listRowBackground(Color.clear)
+                Button("重新发送验证邮件") { resend() }
+                    .disabled(model.accountBusy)
+                    .frame(maxWidth: .infinity)
             }
         }
-        .onChange(of: mode) { _, _ in model.accountError = nil }
-        .onAppear { if username.isEmpty { username = model.accountUser } }
-        .task { await model.fetchAccountProviders() }
+
+        Section {
+            Button {
+                submit()
+            } label: {
+                Group {
+                    if model.accountBusy && model.oauthBusy == nil {
+                        ProgressView().tint(.white)
+                    } else {
+                        Text(actionTitle).font(.headline)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 36)
+            }
+            .glassProminentButtonStyle()
+            .buttonBorderShape(.capsule)
+            .disabled(model.accountBusy || model.oauthBusy != nil || !ready)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
+        }
+
+        let p = model.accountProviders
+        if mode != .reset, p.github || p.google || p.discord {
+            Section {
+                HStack(spacing: 10) {
+                    VStack { Divider() }
+                    Text("或").font(.footnote).foregroundStyle(.secondary)
+                    VStack { Divider() }
+                }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+                if p.github {
+                    oauthButton(.github, title: "使用 GitHub 登录")
+                }
+                if p.google {
+                    oauthButton(.google, title: "使用 Google 登录")
+                }
+                if p.discord {
+                    oauthButton(.discord, title: "使用 Discord 登录")
+                }
+            }
+            .listSectionSpacing(.compact)
+        }
+
+        Section {
+            Button(mode == .reset ? "返回登录" : currentWay == .email ? "忘记密码？" : "忘记密码？用恢复码重设") {
+                mode = mode == .reset ? .signIn : .reset
+                model.accountError = nil
+                note = nil
+            }
+            .font(.footnote)
+            .frame(maxWidth: .infinity)
+            .listRowBackground(Color.clear)
+        }
+    }
+
+    @ViewBuilder private var footer: some View {
+        if let err = model.accountError {
+            Text(model.accountErrorKind == .unverified ? "邮箱还没验证：打开验证邮件里的链接后再登录。" : err).foregroundStyle(.red)
+        } else if mode != .signIn, !password2.isEmpty, password != password2 {
+            Text("两次输入的密码不一样").foregroundStyle(.red)
+        } else if let note {
+            Text(note).foregroundStyle(.green)
+        } else if currentWay == .email {
+            switch mode {
+            case .signIn: Text("同一账号下的电脑和手机互相认识，连接时不用配对码。")
+            case .register: Text("注册后去邮箱点验证链接，验证过才能登录。")
+            case .reset: Text("填写注册时的邮箱，我们会发一个设置新密码的链接。")
+            }
+        } else {
+            switch mode {
+            case .signIn: Text("同一账号下的电脑和手机互相认识，连接时不用配对码。")
+            case .register: Text("注册后会给你一个恢复码，请抄下来：忘了密码或设备都丢了时靠它找回。")
+            case .reset: Text("恢复码是注册时给你的那串字符。")
+            }
+        }
+    }
+
+    private var actionTitle: String {
+        switch (currentWay, mode) {
+        case (.email, .signIn), (.username, .signIn): return "登录"
+        case (.email, .register): return "注册"
+        case (.username, .register): return "注册并登录"
+        case (.email, .reset): return "发送重设链接"
+        case (.username, .reset): return "重设密码"
+        }
+    }
+
+    /// The link went out: where to, and a way to send it again.
+    @ViewBuilder private func sentSections(_ kind: String) -> some View {
+        Section {
+            VStack(spacing: 12) {
+                Image(systemName: "envelope.badge")
+                    .font(.system(size: 40))
+                    .foregroundStyle(.tint)
+                Text(kind == "verify" ? "查收验证邮件" : "查收邮件").font(.title3.weight(.semibold))
+                Text(kind == "verify" ? "验证邮件已发到 \(sentTo)，点邮件里的链接后再登录。"
+                    : "重设密码的链接已发到 \(sentTo)，去邮箱打开链接设置新密码。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .listRowBackground(Color.clear)
+        } footer: {
+            if let err = model.accountError {
+                Text(err).foregroundStyle(.red)
+            } else if let note {
+                Text(note).foregroundStyle(.green)
+            }
+        }
+        Section {
+            if kind == "verify" {
+                Button {
+                    resend()
+                } label: {
+                    Text("重新发送").font(.headline).frame(maxWidth: .infinity, minHeight: 36)
+                }
+                .glassButtonStyle()
+                .buttonBorderShape(.capsule)
+                .disabled(model.accountBusy)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 8, trailing: 0))
+            }
+            Button {
+                email = sentTo
+                sent = nil
+                mode = .signIn
+                note = nil
+                model.accountError = nil
+            } label: {
+                Text("去登录").font(.headline).frame(maxWidth: .infinity, minHeight: 36)
+            }
+            .glassProminentButtonStyle()
+            .buttonBorderShape(.capsule)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
+        }
     }
 
     private func oauthButton(_ provider: OAuthProvider, title: String) -> some View {
@@ -574,9 +746,48 @@ private struct SignInForm: View {
         .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
     }
 
+    private func resend() {
+        note = nil
+        let to = sentTo.isEmpty ? email : sentTo
+        Task {
+            if await model.emailResend(email: to) {
+                sentTo = to.trimmingCharacters(in: .whitespaces).lowercased()
+                sent = "verify"
+                note = "已重新发送"
+            }
+        }
+    }
+
     private func submit() {
         note = nil
         Task {
+            if currentWay == .email {
+                let e = email.trimmingCharacters(in: .whitespaces).lowercased()
+                switch mode {
+                case .reset:
+                    if await model.emailForgot(email: e) {
+                        sentTo = e
+                        sent = "reset"
+                        mode = .signIn
+                    }
+                case .register:
+                    if await model.emailRegister(email: e, password: password) {
+                        sentTo = e
+                        sent = "verify"
+                        password2 = ""
+                        mode = .signIn
+                    } else if model.accountErrorKind == .taken {
+                        mode = .signIn // the message says to sign in; the form is ready for it
+                    }
+                case .signIn:
+                    if await model.emailSignIn(email: e, password: password) {
+                        password = ""
+                    } else if model.accountErrorKind == .unverified {
+                        sentTo = e
+                    }
+                }
+                return
+            }
             switch mode {
             case .reset:
                 if await model.resetPassword(username: username, recoveryCode: recovery, new: password) {

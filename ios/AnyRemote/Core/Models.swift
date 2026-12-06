@@ -400,20 +400,28 @@ struct AccountStatus: Codable, Equatable {
 struct AccountProviders: Decodable, Equatable {
     var github: Bool
     var google: Bool
+    var discord: Bool
+    /// Sign-up with an email and password, verified by a mailed link.
+    var email: Bool
 
-    private struct GitHub: Decodable { var client_id: String? }
+    private struct ClientID: Decodable { var client_id: String? }
     private struct GoogleClients: Decodable { var ios_client_id: String? }
-    enum CodingKeys: String, CodingKey { case github, google, googleClients = "google_clients" }
+    enum CodingKeys: String, CodingKey { case github, google, discord, email, googleClients = "google_clients" }
 
-    init(github: Bool = false, google: Bool = false) {
+    init(github: Bool = false, google: Bool = false, discord: Bool = false, email: Bool = false) {
         self.github = github
         self.google = google
+        self.discord = discord
+        self.email = email
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        let gh = try c.decodeIfPresent(GitHub.self, forKey: .github)
+        let gh = try c.decodeIfPresent(ClientID.self, forKey: .github)
         github = !(gh?.client_id ?? "").isEmpty
+        let dc = try c.decodeIfPresent(ClientID.self, forKey: .discord)
+        discord = !(dc?.client_id ?? "").isEmpty
+        email = try c.decodeIfPresent(Bool.self, forKey: .email) ?? false
         let gc = try c.decodeIfPresent(GoogleClients.self, forKey: .googleClients)
         google = (try c.decodeIfPresent(Bool.self, forKey: .google) ?? false) && !(gc?.ios_client_id ?? "").isEmpty
     }
@@ -421,7 +429,13 @@ struct AccountProviders: Decodable, Equatable {
 
 /// A web sign-in, through the system's web-auth sheet.
 enum OAuthProvider: String, Sendable {
-    case github, google
+    case github, google, discord
+}
+
+/// How an email sign-in or sign-up failed, when the screen does something about it
+/// (mobilecore.AccountErrorKind).
+enum AccountErrorKind: String {
+    case unverified, taken, otherProvider = "other_provider", wrongPassword = "wrong_password", locked
 }
 
 /// A device asking to join the account; both screens show `code`.

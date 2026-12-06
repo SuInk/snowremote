@@ -35,9 +35,10 @@ var (
 
 // Endpoints of the providers; tests point them elsewhere.
 var (
-	GitHubAuthorizeURL = "https://github.com/login/oauth/authorize"
-	GoogleAuthorizeURL = "https://accounts.google.com/o/oauth2/v2/auth"
-	GoogleTokenURL     = "https://oauth2.googleapis.com/token"
+	GitHubAuthorizeURL  = "https://github.com/login/oauth/authorize"
+	DiscordAuthorizeURL = "https://discord.com/oauth2/authorize"
+	GoogleAuthorizeURL  = "https://accounts.google.com/o/oauth2/v2/auth"
+	GoogleTokenURL      = "https://oauth2.googleapis.com/token"
 )
 
 func random(n int) string {
@@ -63,7 +64,7 @@ func NewNonce() Nonce {
 
 // Flow is one sign-in on its way: what the page was opened with, to check the answer against.
 type Flow struct {
-	Provider    string // "github" or "google"
+	Provider    string // "github", "discord" or "google"
 	URL         string // the page to open
 	RedirectURI string
 	State       string
@@ -87,6 +88,18 @@ func BeginGitHub(clientID, redirectURI string) *Flow {
 		"code_challenge": {challenge(f.Verifier)}, "code_challenge_method": {"S256"},
 	}
 	f.URL = GitHubAuthorizeURL + "?" + q.Encode()
+	return f
+}
+
+// BeginDiscord starts a Discord sign-in with the application the service gave (/v1/auth/providers).
+// Like GitHub, Discord answers the service's callback, which bounces to anyremote://auth/discord.
+func BeginDiscord(clientID, redirectURI string) *Flow {
+	f := &Flow{Provider: "discord", RedirectURI: redirectURI, State: random(24), Verifier: random(48), clientID: clientID}
+	q := url.Values{
+		"response_type": {"code"}, "client_id": {clientID}, "redirect_uri": {redirectURI}, "state": {f.State},
+		"scope": {"identify email"}, "code_challenge": {challenge(f.Verifier)}, "code_challenge_method": {"S256"},
+	}
+	f.URL = DiscordAuthorizeURL + "?" + q.Encode()
 	return f
 }
 

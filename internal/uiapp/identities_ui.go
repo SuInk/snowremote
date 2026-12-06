@@ -194,6 +194,21 @@ func (a *App) renderSignInMethods(c *ui.Context) {
 				}
 				row("id-google", brand(svgGoogleG), "Google", sub, action("google", g, ok, func() { a.signInWithGoogle(true) }))
 			}
+			if d, ok := a.identityFor(account.ProviderDiscord); ok || a.discordOn() {
+				divider()
+				sub := tr("未绑定")
+				if ok {
+					sub = d.Email
+					if sub == "" {
+						sub = tr("已绑定")
+					}
+				}
+				row("id-discord", brand(svgDiscord), "Discord", sub, action("discord", d, ok, func() { a.signInWithDiscord(c, true) }))
+			}
+			if em, ok := a.identityFor(account.ProviderEmail); ok {
+				divider()
+				row("id-email", func() { sf(c, "envelope", svgUser, macOr(15, 19)).Color(t.Text) }, tr("邮箱"), em.Email, action("email", em, true, func() {}))
+			}
 			if ap, ok := a.identityFor(account.ProviderApple); ok {
 				divider()
 				sub := ap.Email

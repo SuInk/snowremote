@@ -197,6 +197,7 @@ func (a *App) submitAccount(register bool) {
 func (a *App) afterSignIn(st accountsession.Status) {
 	a.cancelOAuth()
 	a.acctPassDraft, a.acctSignupMode = "", false
+	a.emailSent, a.emailUnverified = "", false
 	if sv := a.acct.Current(); sv != nil && sv.Username != "" {
 		a.settings.AccountUser = sv.Username
 	}
@@ -733,8 +734,20 @@ func (a *App) renderAccountForm(c *ui.Context) {
 	if a.acctSignupMode {
 		title, action, switchLabel = tr("注册账号"), tr("注册并登录"), tr("已有账号？去登录")
 	}
+	a.loadProviders()
+	if a.emailForm() {
+		title, note := a.emailTitle()
+		card(c, func() {
+			ui.Text(c, title).FontSize(17).Bold()
+			ui.Text(c, note).FontSize(13).TextColor(c.Theme().TextMuted)
+			a.renderSignInWay(c)
+			a.renderEmailForm(c)
+		})
+		return
+	}
 	card(c, func() {
 		ui.Text(c, title).FontSize(17).Bold()
+		a.renderSignInWay(c)
 		a.accountInput(c, "acct-user", tr("用户名"), &a.acctUserDraft, tr("3–32 位小写字母、数字或 . _ -"), false)
 		pass := a.accountInput(c, "acct-pass", tr("密码"), &a.acctPassDraft, tr("至少 8 位"), true)
 		a.accountMessages(c)
@@ -781,23 +794,36 @@ func (a *App) renderPasswordResetForm(c *ui.Context) {
 // narrow form; switching between them is a link, not a button of its own.
 func (a *App) renderMacSignIn(c *ui.Context) {
 	t := c.Theme()
+	a.loadProviders()
 	if a.acctUserDraft == "" {
 		a.acctUserDraft = a.settings.AccountUser
 	}
 	title, action, note := tr("登录 AnyRemote"), tr("登录"), tr("同一账号里的电脑和手机连接时不用配对码。")
+	email := a.emailForm()
 	switch {
+	case email:
+		title, note = a.emailTitle()
 	case a.acctResetMode:
 		title, action, note = tr("重设密码"), tr("重设密码"), tr("账号没有邮箱，忘记密码要用注册时抄下的恢复码。")
 	case a.acctSignupMode:
 		title, action, note = tr("注册 AnyRemote 账号"), tr("注册并登录"), tr("注册后会给你一个恢复码，忘记密码时要用它。")
 	}
 	ui.Box(c).Size(52, 52).Radius(26).AlignSelf(ui.Center).Center().Background(t.Text.Alpha(0.07)).Children(func() {
-		sf(c, "person.crop.circle", svgUser, 28).Color(t.Text.Alpha(0.75))
+		if email && a.emailSent != "" {
+			sf(c, "envelope.badge", svgUser, 24).Color(t.Text.Alpha(0.75))
+		} else {
+			sf(c, "person.crop.circle", svgUser, 28).Color(t.Text.Alpha(0.75))
+		}
 	})
 	ui.Box(c).Height(4)
 	ui.Text(c, title).FontSize(19).FontWeight(700).AlignSelf(ui.Center)
 	ui.Text(c, note).FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
 	ui.Box(c).Height(10)
+	a.renderSignInWay(c)
+	if email {
+		a.renderEmailForm(c)
+		return
+	}
 
 	field := func(key, placeholder string, v *string, password bool) ui.Element {
 		in := macField(c, ui.TextInput(c.Key(key), v).Autocorrect(false).Capitalize(ui.CapitalizeNone).

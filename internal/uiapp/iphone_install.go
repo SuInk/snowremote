@@ -34,8 +34,12 @@ func parsePairingLink(raw string) (pairingLink, bool) { return pairlink.Parse(ra
 
 // HandleOpenURL handles anyremote:// deep links, as the iPhone Camera opens them from a host's QR code.
 func (a *App) HandleOpenURL(rawURL string) {
-	if isGitHubCallback(rawURL) {
-		a.runUI(func() { a.finishGitHub(rawURL) })
+	if p := oauthCallback(rawURL); p != "" {
+		a.runUI(func() { a.finishCodeFlow(p, rawURL) })
+		return
+	}
+	if isEmailLink(rawURL) {
+		a.runUI(a.openEmailSignIn)
 		return
 	}
 	l, ok := parsePairingLink(rawURL)

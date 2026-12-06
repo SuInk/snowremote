@@ -29,10 +29,11 @@ import (
 // the person; oauth.ErrCanceled's ("已取消登录") needs no alert.
 
 type oauthPending struct {
-	mu     sync.Mutex
-	github *oauth.Flow
-	google *oauth.Flow
-	nonce  oauth.Nonce // Android's Google sign-in
+	mu      sync.Mutex
+	github  *oauth.Flow
+	discord *oauth.Flow
+	google  *oauth.Flow
+	nonce   oauth.Nonce // Android's Google sign-in
 }
 
 var errNoProvider = errors.New("账号服务没有开启这种登录方式")
@@ -76,6 +77,53 @@ func (c *Core) AccountGitHubFinish(serviceURL, callbackURL string) (string, erro
 		return "", err
 	}
 	return statusJSON(c.account().GitHubSignIn(serviceURL, code, f.Verifier))
+}
+
+// AccountDiscordBegin answers Discord's page to open for a sign-in; it ends on
+// anyremote://auth/discord?…, handed to AccountDiscordFinish (or AccountDiscordLink).
+func (c *Core) AccountDiscordBegin(serviceURL string) (string, error) {
+	p, err := accountsession.Providers(serviceURL)
+	if err != nil {
+		return "", err
+	}
+	if p.Discord == nil || p.Discord.ClientID == "" {
+		return "", errNoProvider
+	}
+	f := oauth.BeginDiscord(p.Discord.ClientID, p.Discord.RedirectURI)
+	c.oauth.mu.Lock()
+	c.oauth.discord = f
+	c.oauth.mu.Unlock()
+	return f.URL, nil
+}
+
+func (c *Core) takeDiscord(callbackURL string) (code, verifier string, err error) {
+	c.oauth.mu.Lock()
+	f := c.oauth.discord
+	c.oauth.discord = nil
+	c.oauth.mu.Unlock()
+	if f == nil {
+		return "", "", oauth.ErrMismatch
+	}
+	code, err = f.CodeFromURL(callbackURL)
+	return code, f.Verifier, err
+}
+
+// AccountDiscordFinish signs in with the anyremote://auth/discord URL Discord's page ended on.
+func (c *Core) AccountDiscordFinish(serviceURL, callbackURL string) (string, error) {
+	code, verifier, err := c.takeDiscord(callbackURL)
+	if err != nil {
+		return "", err
+	}
+	return statusJSON(c.account().DiscordSignIn(serviceURL, code, verifier))
+}
+
+// AccountDiscordLink links the Discord account the anyremote://auth/discord URL stands for.
+func (c *Core) AccountDiscordLink(callbackURL string) (string, error) {
+	code, verifier, err := c.takeDiscord(callbackURL)
+	if err != nil {
+		return "", err
+	}
+	return statusJSON(c.account().LinkDiscord(code, verifier))
 }
 
 // GoogleStart is AccountGoogleBegin's answer.
@@ -214,9 +262,9 @@ func (c *Core) AccountUnlink(id string) (string, error) {
 	return statusJSON(c.account().Unlink(id))
 }
 
-// AccountOAuthCancel forgets a GitHub or Google sign-in that was given up on.
+// AccountOAuthCancel forgets a GitHub, Discord or Google sign-in that was given up on.
 func (c *Core) AccountOAuthCancel() {
 	c.oauth.mu.Lock()
-	c.oauth.github, c.oauth.google, c.oauth.nonce = nil, nil, oauth.Nonce{}
+	c.oauth.github, c.oauth.discord, c.oauth.google, c.oauth.nonce = nil, nil, nil, oauth.Nonce{}
 	c.oauth.mu.Unlock()
 }

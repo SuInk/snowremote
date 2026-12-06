@@ -177,6 +177,43 @@ func (s *Session) GitHubSignIn(serviceURL, code, verifier string) (Status, error
 	})
 }
 
+// DiscordSignIn is GitHubSignIn for Discord.
+func (s *Session) DiscordSignIn(serviceURL, code, verifier string) (Status, error) {
+	return s.signIn(serviceURL, "", func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
+		return cl.DiscordSignIn(ctx, code, verifier, proof)
+	})
+}
+
+// EmailSignIn signs this device in with an email whose link was opened and its password. Before the
+// link is opened it fails with account.ErrEmailUnverified: offer EmailResend then.
+func (s *Session) EmailSignIn(serviceURL, email, password string) (Status, error) {
+	return s.signIn(serviceURL, "", func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
+		return cl.EmailSignIn(ctx, email, password, proof)
+	})
+}
+
+// EmailRegister makes an account with an email and password and mails the link that verifies it; no
+// device is signed in until the link is opened and EmailSignIn is called.
+func EmailRegister(serviceURL, email, password string) (account.EmailSignUpResult, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return (&account.Client{BaseURL: serviceURL}).EmailRegister(ctx, email, password)
+}
+
+// EmailResend mails the verification link again.
+func EmailResend(serviceURL, email string) (account.EmailSignUpResult, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return (&account.Client{BaseURL: serviceURL}).EmailResend(ctx, email)
+}
+
+// EmailForgot mails a link to a page where a new password is chosen.
+func EmailForgot(serviceURL, email string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return (&account.Client{BaseURL: serviceURL}).EmailForgot(ctx, email)
+}
+
 // GoogleSignIn signs this device in with a Google ID token and the raw nonce whose hash it carries.
 func (s *Session) GoogleSignIn(serviceURL, idToken, rawNonce string) (Status, error) {
 	return s.signIn(serviceURL, "", func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
@@ -482,6 +519,13 @@ func (s *Session) NewRecoveryCode() (string, error) {
 func (s *Session) LinkGitHub(code, verifier string) (Status, error) {
 	return s.withAccount(func(ctx context.Context, cl *account.Client, access string) error {
 		return cl.LinkGitHub(ctx, access, code, verifier)
+	})
+}
+
+// LinkDiscord is LinkGitHub for Discord.
+func (s *Session) LinkDiscord(code, verifier string) (Status, error) {
+	return s.withAccount(func(ctx context.Context, cl *account.Client, access string) error {
+		return cl.LinkDiscord(ctx, access, code, verifier)
 	})
 }
 
