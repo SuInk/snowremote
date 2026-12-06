@@ -62,6 +62,7 @@ func (a *App) openEmailSignIn() {
 	a.emailMode, a.emailSent, a.emailUnverified = "signin", "", false
 	a.acctSignupMode, a.acctResetMode = false, false
 	a.openSignIn()
+	a.signInMore = true
 	a.acctErr, a.acctNote = "", tr("邮箱已确认，输入密码登录吧")
 }
 
@@ -277,7 +278,7 @@ func (a *App) renderEmailForm(c *ui.Context) {
 	if button("acct-email-submit", action, true) || (last.Submitted() && !a.acctBusy) {
 		a.submitEmail()
 	}
-	if a.emailMode != "forgot" {
+	if a.emailMode != "forgot" && !(macStyle && len(a.signInWays(c)) > 0) { // a Mac has them on the home page
 		a.renderOAuthButtons(c)
 	}
 	ui.Box(c).Height(6)

@@ -448,7 +448,7 @@ func (a *App) openSignIn() {
 	}
 	a.addOpen = false
 	a.acctErr, a.acctNote = "", ""
-	a.signInOpen = true
+	a.signInOpen, a.signInMore = true, false
 }
 
 // renderMacSignInDialog is the sign-in sheet; it closes once signed in.
@@ -465,15 +465,11 @@ func (a *App) renderMacSignInDialog(c *ui.Context) {
 		return
 	}
 	macSheet(c, &a.signInOpen, 340, func() {
-		ui.Column(c).FillWidth().Gap(10).Padding(8, 4, 0, 4).Children(func() {
-			a.renderMacSignIn(c)
-		})
-		ui.Row(c).FillWidth().Children(func() {
-			ui.Spacer(c)
-			if macButton(c.Key("signin-close"), tr("取消"), false).Clicked() {
+		ui.Column(c).FillWidth().Gap(10).Padding(2, 4, 0, 4).Children(func() {
+			a.renderMacSignIn(c, func() {
 				a.cancelOAuth()
 				a.signInOpen, a.acctPassDraft, a.acctErr = false, "", ""
-			}
+			})
 		})
 	})
 }
@@ -551,7 +547,7 @@ func (a *App) renderAccountPage(c *ui.Context) {
 		// A Mac's sign-in, as macOS shows one: a narrow form in the middle, links under the button.
 		ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
 			ui.Column(c).Width(320).AlignSelf(ui.Center).Padding(72, 0, 32, 0).Gap(10).Children(func() {
-				a.renderMacSignIn(c)
+				a.renderMacSignIn(c, nil)
 			})
 		})
 		return
@@ -790,17 +786,21 @@ func (a *App) renderPasswordResetForm(c *ui.Context) {
 	})
 }
 
-// renderMacSignIn is the signed-out account on a Mac: sign in, sign up or reset the password, in one
-// narrow form; switching between them is a link, not a button of its own.
-func (a *App) renderMacSignIn(c *ui.Context) {
+// renderMacSignIn is the signed-out account on a Mac: the home page with the big buttons, or behind
+// it sign in, sign up or reset the password, in one narrow form; switching between them is a link, not
+// a button of its own. close, if set, is the header's ✕.
+func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 	t := c.Theme()
 	a.loadProviders()
 	if a.acctUserDraft == "" {
 		a.acctUserDraft = a.settings.AccountUser
 	}
+	home := a.signInHome(c)
 	title, action, note := tr("登录 AnyRemote"), tr("登录"), tr("同一账号里的电脑和手机连接时不用配对码。")
 	email := a.emailForm()
 	switch {
+	case home:
+		title = tr("登录")
 	case email:
 		title, note = a.emailTitle()
 	case a.acctResetMode:
@@ -808,17 +808,39 @@ func (a *App) renderMacSignIn(c *ui.Context) {
 	case a.acctSignupMode:
 		title, action, note = tr("注册 AnyRemote 账号"), tr("注册并登录"), tr("注册后会给你一个恢复码，忘记密码时要用它。")
 	}
-	ui.Box(c).Size(52, 52).Radius(26).AlignSelf(ui.Center).Center().Background(t.Text.Alpha(0.07)).Children(func() {
-		if email && a.emailSent != "" {
-			sf(c, "envelope.badge", svgUser, 24).Color(t.Text.Alpha(0.75))
-		} else {
-			sf(c, "person.crop.circle", svgUser, 28).Color(t.Text.Alpha(0.75))
+	// Behind the home page, the way back to it; the email pages that went somewhere have their own.
+	back := !home && a.signInMore && len(a.signInWays(c)) > 0
+	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+		if back {
+			b := ui.ButtonBase(c.Key("signin-back")).Size(26, 26).Radius(13).Center().Label(tr("返回")).Tooltip(tr("返回")).FocusRing(false).Margin(0, 0, 0, -6)
+			if b.Hovered() {
+				b.Background(t.Text.Alpha(0.08))
+			}
+			b.Children(func() { sf(c, "chevron.left", svgChevronLeft, 13).Color(t.Text.Alpha(0.7)) })
+			if b.Clicked() {
+				a.signInMore, a.acctResetMode, a.acctErr, a.acctNote = false, false, "", ""
+				a.emailSent, a.emailUnverified = "", false
+			}
+		}
+		ui.Text(c, title).FontSize(20).FontWeight(700).Grow(1).MinWidth(0)
+		if close != nil {
+			b := ui.ButtonBase(c.Key("signin-close")).Size(26, 26).Radius(13).Center().Label(tr("取消")).Tooltip(tr("关闭")).FocusRing(false).
+				Background(t.Text.Alpha(0.07))
+			if b.Hovered() {
+				b.Background(t.Text.Alpha(0.13))
+			}
+			b.Children(func() { sf(c, "xmark", svgClose, 10).Color(t.Text.Alpha(0.7)) })
+			if b.Clicked() {
+				close()
+			}
 		}
 	})
-	ui.Box(c).Height(4)
-	ui.Text(c, title).FontSize(19).FontWeight(700).AlignSelf(ui.Center)
-	ui.Text(c, note).FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
-	ui.Box(c).Height(10)
+	if home {
+		a.renderSignInHome(c)
+		return
+	}
+	ui.Text(c, note).FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).FillWidth()
+	ui.Box(c).Height(6)
 	a.renderSignInWay(c)
 	if email {
 		a.renderEmailForm(c)
@@ -867,7 +889,7 @@ func (a *App) renderMacSignIn(c *ui.Context) {
 			a.submitAccount(a.acctSignupMode)
 		}
 	}
-	if !a.acctResetMode {
+	if !a.acctResetMode && len(a.signInWays(c)) == 0 {
 		a.renderOAuthButtons(c)
 	}
 	ui.Box(c).Height(6)
