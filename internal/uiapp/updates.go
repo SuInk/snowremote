@@ -22,7 +22,8 @@ import (
 
 // updatesOn is whether the updater plugin is used: only the desktop apps
 // update themselves, from the signed builds of the latest GitHub release of
-// SuInk/anyremote (updates in mygo.json, published by make release-mac).
+// SuInk/anyremote (updates in mygo.json, published by make release-mac),
+// through the mirror on dl.0oq.net first (update_mirror.go).
 var updatesOn atomic.Bool
 
 // UseUpdater turns on updates for the desktop apps. Call it before the app
@@ -36,7 +37,9 @@ func UseUpdater() {
 	if feed := os.Getenv("ANYREMOTE_UPDATE_FEED"); feed != "" {
 		log.Printf("updates: reading the feed %s instead of updates.url", feed)
 		mygo.Updater.SetSource(feedDir(feed))
+		return
 	}
+	mygo.Updater.SetSource(newMirrorSource())
 }
 
 // feedDir is a feed directory other than the configured one, an http(s) URL or a
