@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The app is signed with the machine's own certificate, which has no Team ID; under the hardened
+	     runtime, library validation would then refuse the app's own libraries in Resources
+	     (libanyremote_darwin.dylib and the rest), and with them the screen, input and the host. -->
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>

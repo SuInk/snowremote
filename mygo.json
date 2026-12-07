@@ -2,7 +2,7 @@
   "name": "AnyRemote",
   "slug": "anyremote",
   "identifier": "dev.anyremote.app",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "copyright": "Copyright © 2026 AnyRemote",
   "license": "LicenseRef-SuInk-Limited-Redistribution",
   "main": "./cmd/anyremote",
@@ -32,5 +32,8 @@
         "NSAllowsLocalNetworking": true
       }
     }
+  },
+  "macos": {
+    "entitlements": "resources/macos.entitlements"
   }
 }
