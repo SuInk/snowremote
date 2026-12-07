@@ -6,6 +6,7 @@ import (
 	"sort"
 	"sync"
 
+	"anyremote/internal/discovery"
 	"anyremote/internal/protocol"
 
 	"github.com/egoist/mygo"
@@ -267,7 +268,7 @@ func (a *App) sidebarComputers() (online, offline []sideComputer) {
 			}
 		}
 	}
-	for _, dh := range a.allDiscovered() {
+	for _, dh := range bestRoutes(a.allDiscovered()) {
 		if dh.Endpoint == localEP || seen[dh.Host.HostID] {
 			continue
 		}
@@ -411,4 +412,39 @@ func sideFill(c *ui.Context, b ui.Element, selected bool) {
 		bg = t.Text.Alpha(0.045)
 	}
 	b.Background(bg) // set outright: an animated fill could stay on a row after the page changed
+}
+
+// bestRoutes keeps one entry per computer: the one on the same network over Tailscale over UU, in the
+// order found. Found both ways, a computer used to take whichever its scan listed first, so its row
+// flipped between 附近 and Tailscale, and its address with it, at every scan.
+func bestRoutes(found []discovery.DiscoveredHost) []discovery.DiscoveredHost {
+	rank := func(src string) int {
+		switch src {
+		case "lan":
+			return 0
+		case "tailscale":
+			return 1
+		case "uu":
+			return 3
+		}
+		return 2
+	}
+	best := map[string]int{}
+	var out []discovery.DiscoveredHost
+	for _, dh := range found {
+		id := dh.Host.HostID
+		if id == "" {
+			out = append(out, dh)
+			continue
+		}
+		if i, ok := best[id]; ok {
+			if rank(dh.Source) < rank(out[i].Source) {
+				out[i] = dh
+			}
+			continue
+		}
+		best[id] = len(out)
+		out = append(out, dh)
+	}
+	return out
 }

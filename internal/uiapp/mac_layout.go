@@ -298,7 +298,13 @@ func (a *App) renderMacAllDevices(c *ui.Context) {
 			}, nil)
 
 			row := func(sc sideComputer, reachable bool) {
-				card("all-pc-"+sc.id+sc.ep, func(hovered bool) {
+				// Keyed by the computer, not its address: a row whose key changed between the press
+				// and the release lost the click.
+				key := sc.id
+				if key == "" {
+					key = sc.ep
+				}
+				card("all-pc-"+key, func(hovered bool) {
 					computerBadge(c, sc.server, reachable, 30)
 					status, col := a.computerStatus(c, sc, reachable)
 					text(sc.name, status, col, false)
@@ -385,13 +391,24 @@ func (a *App) myPhones() []myPhone {
 			active[cl.DeviceID] = true
 		}
 	}
-	seen := map[string]bool{}
+	// One row a device: the computers listed above aren't again here (a Mac that paired with this
+	// one as a client), and one name is one row (a phone paired again after a reinstall has a new ID).
+	norm := func(n string) string { return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(n), ".local")) }
+	seen, seenName := map[string]bool{}, map[string]bool{norm(hostDisplayName()): true}
+	online, offline := a.sidebarComputers()
+	for _, sc := range append(online, offline...) {
+		seen[sc.id] = true
+		seenName[norm(sc.name)] = true
+	}
 	var out []myPhone
 	add := func(id, name, idle string) {
-		if seen[id] {
+		if seen[id] || (name != "" && seenName[norm(name)]) {
 			return
 		}
 		seen[id] = true
+		if name != "" {
+			seenName[norm(name)] = true
+		}
 		if name == "" {
 			name = tr("未命名设备")
 		}
@@ -415,7 +432,9 @@ func (a *App) myPhones() []myPhone {
 		for _, cl := range a.localHost.ActiveClients() {
 			add(cl.DeviceID, cl.DeviceName, "")
 		}
-		for _, p := range a.localHost.TrustedPeers() {
+		peers := a.localHost.TrustedPeers()
+		sort.SliceStable(peers, func(i, j int) bool { return peers[i].PairedAt > peers[j].PairedAt }) // the latest pairing speaks for the name
+		for _, p := range peers {
 			add(p.DeviceID, p.DeviceName, tr("配对于 ")+time.Unix(p.PairedAt, 0).Format("2006-01-02"))
 		}
 	}
@@ -457,15 +476,16 @@ func (a *App) connectingName() string {
 	return relayDisplayHost(ep)
 }
 
-// renderMacConnecting is the main area while a computer is being connected to: empty for a moment,
-// then the computer's name and a spinner.
+// renderMacConnecting is the main area while a computer is being connected to: the device list for a
+// moment, then the computer's name and a spinner.
 func (a *App) renderMacConnecting(c *ui.Context) {
 	t := c.Theme()
-	quiet := time.Since(a.connectingSince) < connectQuiet
+	if time.Since(a.connectingSince) < connectQuiet {
+		// The list stays a moment, its row spinning: a quick connection goes straight to the computer.
+		a.renderMacAllDevices(c)
+		return
+	}
 	ui.Column(c).Grow(1).Basis(0).FillWidth().AlignItems(ui.Center).Justify(ui.Center).Padding(0, 40, 64, 40).Gap(10).Children(func() {
-		if quiet {
-			return
-		}
 		ui.Spinner(c).Size(18, 18)
 		ui.Box(c).Height(2)
 		ui.Text(c, fmt.Sprintf(tr("正在连接 %s"), a.connectingName())).FontSize(14).FontWeight(500).SingleLine()
