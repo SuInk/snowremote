@@ -964,10 +964,27 @@ func (a *App) hostRelayURL() string {
 	if a.settings.HostRelayOff {
 		return ""
 	}
-	if u := strings.TrimSpace(a.settings.RelayURL); u != "" {
-		return u
+	u := strings.TrimSpace(a.settings.RelayURL)
+	if u == "" {
+		u = DefaultRelayURL
 	}
-	return DefaultRelayURL // the built-in gateway, which takes the account's sign-in
+	// The built-in gateway lets in only the devices signed in to the account: until this one is, it
+	// would sit on the gateway's pending list, asking every few seconds.
+	if u == DefaultRelayURL && strings.TrimSpace(a.settings.RelayToken) == "" && !a.accountActive() {
+		return ""
+	}
+	return u
+}
+
+// syncHostRelay registers this computer with the gateway, or stops, as hostRelayURL says now (it
+// changes with the sign-in).
+func (a *App) syncHostRelay() {
+	if a.localHost == nil {
+		return
+	}
+	if _, cur, _ := a.localHost.RelayStatus(); cur != a.hostRelayURL() {
+		a.localHost.SetRelay(a.hostRelayURL(), a.settings.RelayToken)
+	}
 }
 
 func (a *App) applyHostRelay() {
