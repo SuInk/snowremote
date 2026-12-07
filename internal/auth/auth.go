@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -260,13 +261,21 @@ func (s *Store) matchLocked(code string) bool {
 	return got != "" && subtle.ConstantTimeCompare([]byte(got), []byte(s.pin)) == 1
 }
 
+// TrustedPeers lists the paired devices, latest pairing first (then by device ID), so a list drawn
+// from it keeps its order from one call to the next: the peers live in a map, which has none.
 func (s *Store) TrustedPeers() []TrustedPeer {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
 	out := make([]TrustedPeer, 0, len(s.peers))
 	for _, p := range s.peers {
 		out = append(out, p)
 	}
+	s.mu.RUnlock()
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].PairedAt != out[j].PairedAt {
+			return out[i].PairedAt > out[j].PairedAt
+		}
+		return out[i].DeviceID < out[j].DeviceID
+	})
 	return out
 }
 

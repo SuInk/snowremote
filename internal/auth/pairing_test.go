@@ -119,3 +119,25 @@ func TestFixedPairingCodeStays(t *testing.T) {
 		t.Fatal("fixed code rotated after pairing")
 	}
 }
+
+// The paired devices live in a map; a list drawn from them every frame must not reshuffle.
+func TestTrustedPeersKeepOrder(t *testing.T) {
+	s, _ := LoadOrCreateStore(t.TempDir(), "")
+	s.peers = map[string]TrustedPeer{
+		"c": {DeviceID: "c", PairedAt: 100},
+		"a": {DeviceID: "a", PairedAt: 300},
+		"e": {DeviceID: "e", PairedAt: 200},
+		"b": {DeviceID: "b", PairedAt: 200},
+		"d": {DeviceID: "d", PairedAt: 300},
+	}
+	want := "a d b e c" // latest pairing first, then by device ID
+	for range 50 {
+		var ids []string
+		for _, p := range s.TrustedPeers() {
+			ids = append(ids, p.DeviceID)
+		}
+		if got := strings.Join(ids, " "); got != want {
+			t.Fatalf("order %q, want %q", got, want)
+		}
+	}
+}

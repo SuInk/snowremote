@@ -524,7 +524,7 @@ type ActiveClient struct {
 	P2P bool
 }
 
-// ActiveClients lists the authenticated controllers connected now, oldest first.
+// ActiveClients lists the authenticated controllers connected now, oldest first (then by device ID).
 func (s *Server) ActiveClients() []ActiveClient {
 	s.clientsMu.Lock()
 	conns := make([]*clientConn, 0, len(s.clients))
@@ -544,7 +544,12 @@ func (s *Server) ActiveClients() []ActiveClient {
 		out[i].P2P = c.rtc != nil && c.rtc.IsConnected()
 		c.rtcMu.Unlock()
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ConnectedAt.Before(out[j].ConnectedAt) })
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].ConnectedAt.Equal(out[j].ConnectedAt) {
+			return out[i].ConnectedAt.Before(out[j].ConnectedAt)
+		}
+		return out[i].DeviceID < out[j].DeviceID
+	})
 	return out
 }
 
