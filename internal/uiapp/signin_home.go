@@ -56,6 +56,9 @@ func (a *App) signInWays(c *ui.Context) []signInWay {
 	if a.googleOn() {
 		ways = append(ways, signInWay{"oauth-google", "Google", svg(svgGoogleG), func() { a.signInWithGoogle(false) }})
 	}
+	if a.appleOn() {
+		ways = append(ways, signInWay{"oauth-apple", "Apple", svg(svgAppleLogo), func() { a.signInWithApple(c, false) }})
+	}
 	if a.passkeyOn() {
 		ways = append(ways, signInWay{"oauth-passkey", "Passkey", func(c *ui.Context, size float32) {
 			sf(c, "person.badge.key.fill", svgKey, size).Color(t.Text)

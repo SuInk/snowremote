@@ -45,13 +45,17 @@ class MainActivity : ComponentActivity() {
         if (!isChangingConfigurations) model.wentToBackground()
     }
 
-    /// anyremote:// links: GitHub's sign-in answer (anyremote://auth/github?…), or pairing links from a QR
+    /// anyremote:// links: GitHub's or Apple's sign-in answer (anyremote://auth/github?…, anyremote://auth/apple?…), or pairing links from a QR
     /// code scanned by the camera app or a message.
     private fun handleLink(intent: Intent?) {
         val link = intent?.dataString ?: return
         val uri = intent.data
         if (uri?.scheme == "anyremote" && uri.host == "auth" && uri.path.orEmpty().startsWith("/github")) {
             model.account.finishGitHub(link)
+            return
+        }
+        if (uri?.scheme == "anyremote" && uri.host == "auth" && uri.path.orEmpty().startsWith("/apple")) {
+            model.account.finishApple(link)
             return
         }
         if (!model.connectLink(link)) model.alert = "这不是 AnyRemote 的配对链接"

@@ -211,9 +211,9 @@ private fun SignInMethodsGroup(acct: AccountModel) {
             if (p?.gitHubOn == true || st?.identity("github") != null) Divider()
             method("google", "Google", p?.googleWebClientId != null) { acct.signInWithGoogle(context, link = true) }
         }
-        if (st?.identity("apple") != null) {
-            if (p?.gitHubOn == true || st.identity("github") != null || p?.googleWebClientId != null || st.identity("google") != null) Divider()
-            method("apple", "Apple", false) {}
+        if (p?.appleOn == true || st?.identity("apple") != null) {
+            if (p?.gitHubOn == true || st?.identity("github") != null || p?.googleWebClientId != null || st?.identity("google") != null) Divider()
+            method("apple", "Apple", p?.appleOn == true) { acct.signInWithApple(context, link = true) }
         }
     }
     Text(
@@ -277,6 +277,10 @@ private fun SignInSheet(acct: AccountModel, close: () -> Unit) {
                     }
                     if (p.googleWebClientId != null) {
                         ProviderButton("使用 Google 登录", spinning = acct.oauthInFlight == "google", enabled = !acct.working) { acct.signInWithGoogle(context) }
+                    }
+                    if (p.appleOn) {
+                        if (p.gitHubOn || p.googleWebClientId != null) Spacer(Modifier.height(10.dp))
+                        ProviderButton("使用 Apple 登录", spinning = acct.oauthInFlight == "apple", enabled = !acct.working) { acct.signInWithApple(context) }
                     }
                 }
                 acct.providersFailed -> {

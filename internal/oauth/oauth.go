@@ -41,6 +41,7 @@ var (
 	VercelAuthorizeURL  = "https://vercel.com/oauth/authorize"
 	GoogleAuthorizeURL  = "https://accounts.google.com/o/oauth2/v2/auth"
 	GoogleTokenURL      = "https://oauth2.googleapis.com/token"
+	AppleAuthorizeURL   = "https://appleid.apple.com/auth/authorize"
 )
 
 func random(n int) string {
@@ -152,6 +153,41 @@ func BeginGoogle(clientID, secret, redirectURI string) *Flow {
 	}
 	f.URL = GoogleAuthorizeURL + "?" + q.Encode()
 	return f
+}
+
+// BeginApple starts a Sign in with Apple on Apple's web page, for the apps that can't show the system
+// sheet (the Mac app, Android), with the Services ID the service gave (/v1/auth/providers, apple_web).
+// Apple posts its answer to the service's callback, which bounces it to anyremote://auth/apple with
+// the identity token: AppleFromURL reads it.
+func BeginApple(servicesID, redirectURI string) *Flow {
+	f := &Flow{Provider: "apple", RedirectURI: redirectURI, State: random(24), Nonce: NewNonce(), clientID: servicesID}
+	q := url.Values{
+		"client_id": {servicesID}, "redirect_uri": {redirectURI}, "response_type": {"code id_token"},
+		// Asking for the email makes Apple post the answer (form_post) rather than put it in the URL.
+		"response_mode": {"form_post"}, "scope": {"name email"}, "state": {f.State}, "nonce": {f.Nonce.Hashed},
+	}
+	f.URL = AppleAuthorizeURL + "?" + q.Encode()
+	return f
+}
+
+// AppleFromURL reads the identity token and code from the anyremote://auth/apple URL Apple's answer
+// came back to, checking it is this sign-in's.
+func (f *Flow) AppleFromURL(raw string) (idToken, code string, err error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", "", ErrMismatch
+	}
+	q := u.Query()
+	if e := q.Get("error"); e != "" {
+		if e == "user_cancelled_authorize" || e == "access_denied" {
+			return "", "", ErrCanceled
+		}
+		return "", "", fmt.Errorf("登录没有完成：%s", e)
+	}
+	if q.Get("state") != f.State || q.Get("id_token") == "" {
+		return "", "", ErrMismatch
+	}
+	return q.Get("id_token"), q.Get("code"), nil
 }
 
 // GoogleIOSRedirect is where Google answers an iOS client: its reversed ID as a URL scheme.

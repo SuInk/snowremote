@@ -287,6 +287,14 @@ func (s *Session) GoogleSignIn(serviceURL, idToken, rawNonce string) (Status, er
 	})
 }
 
+// AppleSignIn signs this device in with an Apple identity token issued for the SHA-256 of rawNonce;
+// authCode (may be "") lets the service revoke the Apple sign-in if the account is deleted.
+func (s *Session) AppleSignIn(serviceURL, idToken, rawNonce, authCode string) (Status, error) {
+	return s.signIn(serviceURL, "", func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
+		return cl.AppleSignIn(ctx, idToken, rawNonce, authCode, proof)
+	})
+}
+
 // Providers lists how the service at serviceURL can be signed in to.
 func Providers(serviceURL string) (account.Providers, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -635,6 +643,13 @@ func (s *Session) LinkDiscord(code, verifier string) (Status, error) {
 func (s *Session) LinkGoogle(idToken, rawNonce string) (Status, error) {
 	return s.withAccount(func(ctx context.Context, cl *account.Client, access string) error {
 		return cl.LinkGoogle(ctx, access, idToken, rawNonce)
+	})
+}
+
+// LinkApple adds an Apple ID to the account, as AppleSignIn's token.
+func (s *Session) LinkApple(idToken, rawNonce, authCode string) (Status, error) {
+	return s.withAccount(func(ctx context.Context, cl *account.Client, access string) error {
+		return cl.LinkApple(ctx, access, idToken, rawNonce, authCode)
 	})
 }
 

@@ -418,6 +418,8 @@ struct AccountStatus: Codable, Equatable {
 struct AccountProviders: Decodable, Equatable {
     var github: Bool
     var google: Bool
+    /// Sign in with Apple through the system sheet (the service takes this app's bundle ID).
+    var apple: Bool
     var discord: Bool
     var x: Bool
     var vercel: Bool
@@ -428,12 +430,13 @@ struct AccountProviders: Decodable, Equatable {
 
     private struct ClientID: Decodable { var client_id: String? }
     private struct GoogleClients: Decodable { var ios_client_id: String? }
-    enum CodingKeys: String, CodingKey { case github, google, discord, x, vercel, passkey, email, googleClients = "google_clients" }
+    enum CodingKeys: String, CodingKey { case github, google, apple, discord, x, vercel, passkey, email, googleClients = "google_clients" }
 
-    init(github: Bool = false, google: Bool = false, discord: Bool = false, x: Bool = false, vercel: Bool = false,
+    init(github: Bool = false, google: Bool = false, apple: Bool = false, discord: Bool = false, x: Bool = false, vercel: Bool = false,
          passkey: Bool = false, email: Bool = false) {
         self.github = github
         self.google = google
+        self.apple = apple
         self.discord = discord
         self.x = x
         self.vercel = vercel
@@ -453,6 +456,7 @@ struct AccountProviders: Decodable, Equatable {
         x = !((try c.decodeIfPresent(ClientID.self, forKey: .x))?.client_id ?? "").isEmpty
         vercel = !((try c.decodeIfPresent(ClientID.self, forKey: .vercel))?.client_id ?? "").isEmpty
         passkey = try c.decodeIfPresent(Bool.self, forKey: .passkey) ?? false
+        apple = try c.decodeIfPresent(Bool.self, forKey: .apple) ?? false
         email = try c.decodeIfPresent(Bool.self, forKey: .email) ?? false
         let gc = try c.decodeIfPresent(GoogleClients.self, forKey: .googleClients)
         google = (try c.decodeIfPresent(Bool.self, forKey: .google) ?? false) && !(gc?.ios_client_id ?? "").isEmpty
@@ -461,7 +465,7 @@ struct AccountProviders: Decodable, Equatable {
 
 /// A web sign-in, through the system's web-auth sheet.
 enum OAuthProvider: String, Sendable {
-    case github, google, discord, x, vercel, passkey
+    case github, google, apple, discord, x, vercel, passkey
 }
 
 /// How an email sign-in or sign-up failed, when the screen does something about it

@@ -323,7 +323,10 @@ private struct SignInMethodsSection: View {
     var body: some View {
         let ids = model.account?.identities ?? []
         Section {
-            row(provider: "password", title: "用户名和密码", symbol: "key.fill", available: true) { settingPassword = true }
+            // Signing in with a password is no longer offered: the row stays only for an account that has one.
+            if model.account?.identity("password") != nil {
+                row(provider: "password", title: "用户名和密码", symbol: "key.fill", available: true) { settingPassword = true }
+            }
             if model.accountProviders.github || model.account?.identity("github") != nil {
                 row(provider: "github", title: "GitHub", symbol: "chevron.left.forwardslash.chevron.right", available: model.accountProviders.github) {
                     Task { await model.signIn(with: .github, link: true) }
@@ -332,6 +335,11 @@ private struct SignInMethodsSection: View {
             if model.accountProviders.google || model.account?.identity("google") != nil {
                 row(provider: "google", title: "Google", symbol: "g.circle.fill", available: model.accountProviders.google) {
                     Task { await model.signIn(with: .google, link: true) }
+                }
+            }
+            if model.accountProviders.apple || model.account?.identity("apple") != nil {
+                row(provider: "apple", title: "Apple", symbol: "apple.logo", available: model.accountProviders.apple) {
+                    Task { await model.signIn(with: .apple, link: true) }
                 }
             }
             if model.accountProviders.discord || model.account?.identity("discord") != nil {
@@ -582,6 +590,7 @@ private struct SignInForm: View {
         // are the large buttons.
         if p.github { w.append((.github, "GitHub")) }
         if p.google { w.append((.google, "Google")) }
+        if p.apple { w.append((.apple, "Apple")) }
         if p.passkey { w.append((.passkey, "Passkey")) }
         if p.discord { w.append((.discord, "Discord")) }
         if p.x { w.append((.x, "X")) }
@@ -1161,6 +1170,7 @@ private struct SignInHome: View {
         case .passkey: Image(systemName: "person.badge.key.fill").font(.system(size: 17))
         case .github: Image("BrandGitHub").resizable().scaledToFit().frame(width: 18, height: 18)
         case .google: Image("BrandGoogle").resizable().scaledToFit().frame(width: 18, height: 18)
+        case .apple: Image(systemName: "apple.logo").font(.system(size: 19))
         case .discord: Image("BrandDiscord").resizable().scaledToFit().frame(width: 20, height: 20)
         case .x: Image("BrandX").resizable().scaledToFit().frame(width: 16, height: 16)
         case .vercel: Image("BrandVercel").resizable().scaledToFit().frame(width: 17, height: 17)

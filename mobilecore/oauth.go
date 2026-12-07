@@ -35,6 +35,8 @@ type oauthPending struct {
 	code    *oauth.Flow // X, Vercel or a passkey
 	google  *oauth.Flow
 	nonce   oauth.Nonce // Android's Google sign-in
+	apple   *oauth.Flow // Apple's web page (Android)
+	appleN  oauth.Nonce // the iPhone's system sheet
 }
 
 var errNoProvider = errors.New("账号服务没有开启这种登录方式")
@@ -343,5 +345,6 @@ func (c *Core) AccountUnlink(id string) (string, error) {
 func (c *Core) AccountOAuthCancel() {
 	c.oauth.mu.Lock()
 	c.oauth.github, c.oauth.discord, c.oauth.code, c.oauth.google, c.oauth.nonce = nil, nil, nil, nil, oauth.Nonce{}
+	c.oauth.apple, c.oauth.appleN = nil, oauth.Nonce{}
 	c.oauth.mu.Unlock()
 }

@@ -262,13 +262,16 @@ func (a *App) renderSignInMethods(c *ui.Context) {
 				divider()
 				row("id-email", func() { sf(c, "envelope", svgUser, macOr(15, 19)).Color(t.Text) }, tr("邮箱"), em.Email, action("email", em, true, func() {}))
 			}
-			if ap, ok := a.identityFor(account.ProviderApple); ok {
+			if ap, ok := a.identityFor(account.ProviderApple); ok || a.appleOn() {
 				divider()
-				sub := ap.Email
-				if sub == "" {
-					sub = tr("已绑定")
+				sub := tr("未绑定")
+				if ok {
+					sub = ap.Email
+					if sub == "" {
+						sub = tr("已绑定")
+					}
 				}
-				row("id-apple", func() { sf(c, "apple.logo", svgUser, macOr(15, 19)).Color(t.Text) }, "Apple", sub, action("apple", ap, true, func() {}))
+				row("id-apple", brand(svgAppleLogo), "Apple", sub, action("apple", ap, ok, func() { a.signInWithApple(c, true) }))
 			}
 		})
 		ui.Text(c, tr("绑定后，用其中任何一种都能登录这个账号。至少要留一种。")).FontSize(12.5).TextColor(t.TextMuted).Padding(0, 4)

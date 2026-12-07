@@ -77,6 +77,7 @@ final class AppModel: ObservableObject {
     /// The web sign-in out in the browser now, if any.
     @Published private(set) var oauthBusy: OAuthProvider?
     private let webAuth = WebAuth()
+    private let appleAuth = AppleAuth()
     /// A recovery code to show once (a new account, or a new code made).
     @Published var recoveryToShow: String?
     @Published var pinPrompt: PINPrompt?
@@ -983,6 +984,7 @@ final class AppModel: ObservableObject {
     @discardableResult
     func signIn(with provider: OAuthProvider, link: Bool = false) async -> Bool {
         guard !accountBusy, oauthBusy == nil else { return false }
+        if provider == .apple { return await signInWithApple(link: link) }
         let service = Self.accountService
         oauthBusy = provider
         accountError = nil
@@ -1006,6 +1008,8 @@ final class AppModel: ObservableObject {
                 return (url, "anyremote")
             case .passkey:
                 return (core.accountPasskeyBegin(service, signup: false), "anyremote")
+            case .apple:
+                throw NSError(domain: "AnyRemote", code: 0, userInfo: [NSLocalizedDescriptionKey: "Apple 登录走系统面板"])
             case .google:
                 let s = core.accountGoogleBegin(service, error: &err)
                 if let err { throw err }
@@ -1050,7 +1054,38 @@ final class AppModel: ObservableObject {
             case (.x, false), (.vercel, false), (.passkey, false): s = core.accountCodeFinish(service, callbackURL: cb, error: &err)
             case (.x, true), (.vercel, true), (.passkey, true): s = core.accountCodeLink(cb, error: &err)
             case (.google, true): s = core.accountGoogleLinkFinish(cb, error: &err)
+            case (.apple, _): s = ""
             }
+            if let err { throw err }
+            return try Self.json(s, as: AccountStatus.self)
+        }) { st in
+            account = st
+            if link { return }
+            signedIn = true
+            if !st.recoveryCode.isEmpty { recoveryToShow = st.recoveryCode }
+            startAccountPolling()
+        }
+    }
+
+    /// Signs in with Apple through the system sheet (or, with link, adds the Apple ID to the account).
+    private func signInWithApple(link: Bool) async -> Bool {
+        guard let core else { return false }
+        let service = Self.accountService
+        oauthBusy = .apple
+        accountError = nil
+        defer { oauthBusy = nil }
+        let got: (token: String, code: String)
+        do {
+            got = try await appleAuth.start(nonce: core.accountAppleNonce())
+        } catch {
+            core.accountOAuthCancel()
+            if !(error is WebAuth.Canceled) { accountError = error.localizedDescription }
+            return false
+        }
+        return await accountAction({ core in
+            var err: NSError?
+            let s = link ? core.accountAppleLink(got.token, authCode: got.code, error: &err)
+                : core.accountAppleSign(in: service, identityToken: got.token, authCode: got.code, error: &err)
             if let err { throw err }
             return try Self.json(s, as: AccountStatus.self)
         }) { st in

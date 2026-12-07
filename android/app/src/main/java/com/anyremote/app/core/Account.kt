@@ -87,6 +87,7 @@ data class AccountIdentity(
 @Serializable
 data class SignInProviders(
     val github: GitHubProvider? = null,
+    @SerialName("apple_web") val appleWeb: GitHubProvider? = null,
     val google: Boolean = false,
     @SerialName("google_clients") val googleClients: GoogleClients? = null,
 ) {
@@ -97,6 +98,8 @@ data class SignInProviders(
     data class GoogleClients(@SerialName("web_client_id") val webClientId: String = "")
 
     val gitHubOn: Boolean get() = !github?.clientId.isNullOrEmpty()
+    /// Sign in with Apple through Apple's web page (the account service's Services ID).
+    val appleOn: Boolean get() = !appleWeb?.clientId.isNullOrEmpty()
     /// Credential Manager needs the "Web application" client's ID; without it Google is off here.
     val googleWebClientId: String? get() = googleClients?.webClientId?.takeIf { google && it.isNotEmpty() }
 }
@@ -140,7 +143,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         private set
     /// Something is under way: the sign-in buttons wait.
     val working: Boolean get() = busy || oauthInFlight != null
-    /// GitHub's page is open in a Custom Tab, waiting for the anyremote://auth/github link back.
+    /// GitHub's or Apple's page is open in a Custom Tab, waiting for the anyremote://auth/… link back.
     private var gitHubWaiting = false
     /// The GitHub page out is to add GitHub to the signed-in account, not to sign in.
     private var linking = false
@@ -260,12 +263,23 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
     /// Opens GitHub's page in a Custom Tab; GitHub's answer comes back as an anyremote://auth/github link.
     fun signInWithGitHub(context: Context, link: Boolean = false) {
         val c = core ?: return
+        openWebSignIn(context, "github", link) { c.accountGitHubBegin(ACCOUNT_SERVICE) }
+    }
+
+    /// Opens Apple's page in a Custom Tab; the account service passes Apple's answer back as an
+    /// anyremote://auth/apple link.
+    fun signInWithApple(context: Context, link: Boolean = false) {
+        val c = core ?: return
+        openWebSignIn(context, "apple", link) { c.accountAppleBegin(ACCOUNT_SERVICE) }
+    }
+
+    private fun openWebSignIn(context: Context, provider: String, link: Boolean, begin: () -> String) {
         if (working) return
         linking = link
-        oauthInFlight = "github"
+        oauthInFlight = provider
         error = null
         scope.launch {
-            io { c.accountGitHubBegin(ACCOUNT_SERVICE) }
+            io { begin() }
                 .onSuccess { url ->
                     try {
                         CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(context, Uri.parse(url))
@@ -286,13 +300,27 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
     /// The anyremote://auth/github link GitHub's page ended on.
     fun finishGitHub(link: String) {
         val c = core ?: return
+        finishWebSignIn("github") { linkIt ->
+            if (linkIt) c.accountGitHubLink(link) else c.accountGitHubFinish(ACCOUNT_SERVICE, link)
+        }
+    }
+
+    /// The anyremote://auth/apple link the account service sent Apple's answer back on.
+    fun finishApple(link: String) {
+        val c = core ?: return
+        finishWebSignIn("apple") { linkIt ->
+            if (linkIt) c.accountAppleLinkFinish(link) else c.accountAppleFinish(ACCOUNT_SERVICE, link)
+        }
+    }
+
+    private fun finishWebSignIn(provider: String, finish: (Boolean) -> String) {
         gitHubWaiting = false
-        oauthInFlight = "github"
+        oauthInFlight = provider
         error = null
         scope.launch {
             val linkIt = linking
             linking = false
-            io { if (linkIt) c.accountGitHubLink(link) else c.accountGitHubFinish(ACCOUNT_SERVICE, link) }
+            io { finish(linkIt) }
                 .onSuccess { if (linkIt) linked(it) else signedInWith(it) }
                 .onFailure { e -> e.message.takeIf { it != CANCELED }?.let { error = it } }
             oauthInFlight = null
