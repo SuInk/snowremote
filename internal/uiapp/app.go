@@ -620,6 +620,8 @@ func (a *App) startEmbeddedHost() {
 		a.localHostErr = err.Error()
 		return
 	}
+	// Before Start, which dials the gateway: its first registration should carry the sign-in.
+	srv.SetRelayAccess(a.relayAccessToken)
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := srv.Start(ctx); err != nil {
 		cancel()
@@ -627,7 +629,6 @@ func (a *App) startEmbeddedHost() {
 		return
 	}
 	srv.SetPairingApprover(a.approvePairing)
-	srv.SetRelayAccess(a.relayAccessToken)
 	srv.SetAccess(!a.settings.AccountControlOff, a.settings.PairingOn)
 	a.localHost = srv
 	a.localHostCtx = ctx

@@ -147,6 +147,7 @@ func (a *App) pushChainToHost() {
 	if a.localHost == nil {
 		return
 	}
+	a.syncHostRelay()
 	acct, recs := a.authStore.AccountChain()
 	if acct == "" {
 		a.localHost.ClearAccountChain()
