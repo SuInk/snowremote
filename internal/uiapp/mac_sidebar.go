@@ -115,10 +115,7 @@ func (a *App) renderComputerHeader(c *ui.Context) {
 	case a.conn != nil:
 		name, sub, dot = a.hostDisplayName(), a.connectedRoute(), t.Success
 	case a.connecting:
-		name, sub, dot = a.desiredEndpoint, tr("正在连接…"), t.Warning
-		if n := a.pinPromptHost; n != "" {
-			name = n
-		}
+		name, sub, dot = a.connectingName(), tr("正在连接…"), t.Warning
 	}
 	b := ui.ButtonBase(c.Key("side-computer")).FillWidth().Height(50).Padding(0, 10, 0, 8).Radius(10).Gap(10).
 		AlignItems(ui.Center).Label(tr("切换电脑，当前 ") + name).Tooltip(tr("切换电脑")).FocusRing(false)

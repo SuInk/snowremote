@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"anyremote/internal/account"
 	"anyremote/internal/auth"
 )
 
@@ -60,12 +61,16 @@ type UserSettings struct {
 	AutoClipboardSync bool    `json:"auto_clipboard_sync"`
 
 	// Network, Relay Gateway & Workspace Layout
-	ForceTCP      bool   `json:"force_tcp"`
-	RelayURL      string `json:"relay_url,omitempty"`
-	RelayToken    string `json:"relay_token,omitempty"`
-	RelayHostID   string `json:"relay_host_id,omitempty"`
-	HostRelayOff  bool   `json:"host_relay_off,omitempty"` // this Mac does not register with the gateway
-	BrowserLayout string `json:"browser_layout"`           // "grid" or "list"
+	ForceTCP     bool   `json:"force_tcp"`
+	RelayURL     string `json:"relay_url,omitempty"`
+	RelayToken   string `json:"relay_token,omitempty"`
+	RelayHostID  string `json:"relay_host_id,omitempty"`
+	HostRelayOff bool   `json:"host_relay_off,omitempty"` // this Mac does not register with the gateway
+
+	// SignInProviders is the account service's ways to sign in as last fetched: the sign-in shows
+	// their buttons at once, and the fresh answer replaces them (usually with the same).
+	SignInProviders *account.Providers `json:"sign_in_providers,omitempty"`
+	BrowserLayout   string             `json:"browser_layout"` // "grid" or "list"
 
 	// Which apps' windows the 窗口 page shows (remote_apps.go), by app ID: AI apps unless hidden,
 	// any other app once pinned. The same rule as the phones' home page.

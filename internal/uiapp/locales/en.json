@@ -897,5 +897,10 @@
   "经网关转发，内容端到端加密。": "Relayed through a gateway, end-to-end encrypted.",
   "内置网关 · 登录账号即可，不用填令牌": "Built-in gateway · just sign in, no token needed",
   "默认用内置网关：同一账号的设备在哪都能连上，不用填地址和令牌。自建网关可在「网关」里改。": "The built-in gateway is used by default: your account's devices connect from anywhere, with no address or token to fill in. Switch to your own under Gateway.",
-  "账号下的电脑": "Computers on your account"
+  "账号下的电脑": "Computers on your account",
+  "在浏览器里完成 %s 登录": "Finish signing in with %s in your browser",
+  "重新打开": "Reopen",
+  "正在连接 %s": "Connecting to %s",
+  "第一次连接可能要几秒": "The first connection can take a few seconds",
+  "正在读取账号下的电脑…": "Loading your account's computers…"
 }

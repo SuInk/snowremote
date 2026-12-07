@@ -147,6 +147,7 @@ type App struct {
 	winRefresh       ui.RefreshState // pull to refresh on the phone windows page
 	winRefreshAt     time.Time
 	connecting       bool
+	connectingSince  time.Time // when connecting began: the full-page wait shows only past a moment
 	errorBanner      string
 	failedEP         string // the address the last try failed at, so its computer's row says why
 	failedMsg        string
@@ -1972,6 +1973,10 @@ func (a *App) connectToEndpoint(endpoint, pin string) {
 	a.desiredEndpoint = endpoint
 	a.desiredPIN = pin
 	a.connecting = true
+	a.connectingSince = time.Now()
+	if a.win != nil {
+		time.AfterFunc(connectQuiet, func() { a.runUI(func() {}) }) // a frame to show the wait
+	}
 	a.errorBanner = ""
 	a.failedEP, a.failedMsg = "", ""
 	a.autoSpawnedTerm = false

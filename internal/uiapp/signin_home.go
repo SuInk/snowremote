@@ -85,10 +85,7 @@ func (a *App) signInHome(c *ui.Context) bool {
 // renderSignInHome is the page with the big buttons.
 func (a *App) renderSignInHome(c *ui.Context) {
 	t := c.Theme()
-	if u := a.oauth.open; u != "" {
-		a.oauth.open = ""
-		c.OpenURL(u)
-	}
+	a.openPendingOAuthPage(c)
 	ways := a.signInWays(c)
 	big, small := ways, []signInWay(nil)
 	if len(ways) > 3 {
@@ -125,15 +122,25 @@ func (a *App) renderSignInHome(c *ui.Context) {
 			})
 			ui.Box(c).Absolute().Fill().Center().Children(func() { ui.Spinner(c).Size(16, 16) })
 		})
-	} else if b := a.oauth.busy; b != "" && !a.oauth.link {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Padding(4, 2).Children(func() {
-			ui.Spinner(c).Size(14, 14)
-			ui.Text(c, fmt.Sprintf(tr("在浏览器里登录 %s，完成后会回到这里。"), providerName(b))).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0)
-			if macLink(c, "oauth-cancel", tr("取消")) {
-				a.cancelOAuth()
-			}
-		})
 	} else {
+		// While a browser page is out, the buttons stay where they are: the one used turns its icon
+		// into a spinner, the others dim, and the foot says what to do (waitingFoot).
+		waiting := a.oauth.busy != "" && !a.oauth.link
+		icon := func(w signInWay, size float32) {
+			if waiting && w.key == "oauth-"+a.oauth.busy {
+				ui.Spinner(c).Size(size-2, size-2)
+				return
+			}
+			w.icon(c, size)
+		}
+		dim := func(b ui.Element, w signInWay) {
+			if waiting {
+				b.Disabled(true)
+				if w.key != "oauth-"+a.oauth.busy {
+					b.Opacity(0.45)
+				}
+			}
+		}
 		outline := func(b ui.Element) ui.Element {
 			bg := t.Text.Alpha(0.04)
 			if b.Hovered() {
@@ -144,15 +151,16 @@ func (a *App) renderSignInHome(c *ui.Context) {
 		for _, w := range big {
 			label := fmt.Sprintf(tr("使用 %s 登录"), w.name)
 			b := outline(ui.ButtonBase(c.Key(w.key)).FillWidth().Height(38).Radius(10).Center().Label(label))
+			dim(b, w)
 			// Icon and name as one block of a fixed width, centered: the icons line up down the
 			// buttons, and so do the names' left edges.
 			b.Children(func() {
 				ui.Row(c).Width(bigLabelWidth).Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(18, 18).Shrink(0).Center().Children(func() { w.icon(c, 16) })
+					ui.Box(c).Size(18, 18).Shrink(0).Center().Children(func() { icon(w, 16) })
 					ui.Text(c, label).FontSize(13).FontWeight(500).SingleLine().Grow(1).MinWidth(0)
 				})
 			})
-			if b.Clicked() && !a.acctBusy {
+			if b.Clicked() && !a.acctBusy && !waiting {
 				w.start()
 			}
 		}
@@ -162,8 +170,9 @@ func (a *App) renderSignInHome(c *ui.Context) {
 				for _, w := range small {
 					label := fmt.Sprintf(tr("使用 %s 登录"), w.name)
 					b := outline(ui.ButtonBase(c.Key(w.key)).Grow(1).Basis(0).Height(38).Radius(10).Center().Label(label).Tooltip(label))
-					b.Children(func() { w.icon(c, 16) })
-					if b.Clicked() && !a.acctBusy {
+					dim(b, w)
+					b.Children(func() { icon(w, 16) })
+					if b.Clicked() && !a.acctBusy && !waiting {
 						w.start()
 					}
 				}
@@ -175,7 +184,39 @@ func (a *App) renderSignInHome(c *ui.Context) {
 	}
 
 	ui.Box(c).Height(16)
-	a.renderLegalLinks(c)
+	if a.oauth.busy != "" && !a.oauth.link {
+		a.renderWaitingFoot(c)
+	} else {
+		a.renderLegalLinks(c)
+	}
+}
+
+// renderWaitingFoot takes the legal links' place, at their height, while a browser page is out:
+// where to finish, and 重新打开 / 取消 for a page that didn't show or was closed.
+func (a *App) renderWaitingFoot(c *ui.Context) {
+	t := c.Theme()
+	link := func(key, text string) bool {
+		b := ui.ButtonBase(c.Key(key)).Padding(2, 4).Label(text).FocusRing(false)
+		col := macAccent(t)
+		if b.Hovered() {
+			col = col.Alpha(0.75)
+		}
+		b.Children(func() { ui.Text(c, text).FontSize(11).FontWeight(500).TextColor(col) })
+		return b.Clicked()
+	}
+	ui.Row(c).AlignSelf(ui.Center).Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, fmt.Sprintf(tr("在浏览器里完成 %s 登录"), providerName(a.oauth.busy))).FontSize(11).TextColor(t.TextMuted).Padding(2, 0)
+		ui.Text(c, "·").FontSize(11).TextColor(t.Text.Alpha(0.3))
+		if a.oauth.opened != "" {
+			if link("oauth-reopen", tr("重新打开")) {
+				c.OpenURL(a.oauth.opened)
+			}
+			ui.Text(c, "·").FontSize(11).TextColor(t.Text.Alpha(0.3))
+		}
+		if link("oauth-cancel", tr("取消")) {
+			a.cancelOAuth()
+		}
+	})
 }
 
 // renderLegalLinks is 服务条款 · 隐私政策, faint, at the foot of the sign-in.

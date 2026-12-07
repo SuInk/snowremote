@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"runtime"
 	"sort"
@@ -114,7 +115,7 @@ func (a *App) renderMacTopBar(c *ui.Context, rightInset float32) {
 			case a.page == navSSH:
 				a.renderSSHTopBar(c)
 			case onComputer && a.connecting:
-				title(tr("正在连接…"), "")
+				title(a.connectingName(), tr("正在连接…"))
 			case a.page == navHostSharing:
 				title(tr("帮别人远程协助"), "")
 			case a.page == navPreferences || a.page == navAccount:
@@ -240,6 +241,7 @@ func (a *App) renderMacAllDevices(c *ui.Context) {
 			})
 		}
 		if !a.signedIn() {
+			a.loadProviders() // so the sign-in opens with its buttons
 			ui.Row(c).FillWidth().Padding(12, 14).Gap(12).Radius(10).AlignItems(ui.Center).Background(macAccent(t).Alpha(0.1)).Children(func() {
 				sf(c, "info.circle.fill", svgShield, 16).Color(macAccent(t))
 				ui.Text(c, tr("登录后，你的其他电脑会出现在这里")).FontSize(13).FontWeight(500).Grow(1).MinWidth(0)
@@ -312,6 +314,14 @@ func (a *App) renderMacAllDevices(c *ui.Context) {
 						sf(c, "arrow.right", svgChevronRight, 11).Color(macAccent(t))
 					}
 				}, func() { a.openComputer(sc, reachable) })
+			}
+			// Signed in, the account's computers are on their way: one quiet row holds their place
+			// rather than the list growing from nothing.
+			if a.signedIn() && a.acctFetchedAt.IsZero() && len(online)+len(offline) == 0 {
+				card("all-loading", func(bool) {
+					ui.Box(c).Size(30, 30).Shrink(0).Center().Children(func() { ui.Spinner(c).Size(14, 14) })
+					ui.Text(c, tr("正在读取账号下的电脑…")).FontSize(12.5).TextColor(t.TextMuted)
+				}, nil)
 			}
 			for _, sc := range online {
 				row(sc, true)
@@ -424,13 +434,43 @@ func hostDisplayName() string {
 	return tr("这台电脑")
 }
 
-// renderMacConnecting is the main area while a computer is being connected to.
+// connectQuiet is how long a connection may take before the page says it is connecting: most are
+// quicker, and a wait page flashed for a moment reads as flicker.
+const connectQuiet = 400 * time.Millisecond
+
+// connectingName names the computer being connected to: its name where the app knows it, else the
+// address's host (never a whole relay URL).
+func (a *App) connectingName() string {
+	if n := a.pinPromptHost; n != "" {
+		return n
+	}
+	ep := a.desiredEndpoint
+	online, offline := a.sidebarComputers()
+	for _, sc := range append(online, offline...) {
+		if sc.ep != "" && sc.ep == ep {
+			return sc.name
+		}
+	}
+	if u, err := url.Parse(ep); err == nil && u.Host != "" {
+		return u.Hostname()
+	}
+	return relayDisplayHost(ep)
+}
+
+// renderMacConnecting is the main area while a computer is being connected to: empty for a moment,
+// then the computer's name and a spinner.
 func (a *App) renderMacConnecting(c *ui.Context) {
 	t := c.Theme()
-	ui.Column(c).Grow(1).Basis(0).FillWidth().AlignItems(ui.Center).Justify(ui.Center).Padding(0, 40, 64, 40).Gap(12).Children(func() {
-		ui.Spinner(c).Size(20, 20)
-		ui.Text(c, tr("正在连接…")).FontSize(14).FontWeight(500)
-		ui.Text(c, a.desiredEndpoint).FontSize(12).Font("monospace").TextColor(t.TextMuted)
+	quiet := time.Since(a.connectingSince) < connectQuiet
+	ui.Column(c).Grow(1).Basis(0).FillWidth().AlignItems(ui.Center).Justify(ui.Center).Padding(0, 40, 64, 40).Gap(10).Children(func() {
+		if quiet {
+			return
+		}
+		ui.Spinner(c).Size(18, 18)
+		ui.Box(c).Height(2)
+		ui.Text(c, fmt.Sprintf(tr("正在连接 %s"), a.connectingName())).FontSize(14).FontWeight(500).SingleLine()
+		ui.Text(c, tr("第一次连接可能要几秒")).FontSize(12).TextColor(t.TextMuted)
+		ui.Box(c).Height(4)
 		if macButton(c.Key("conn-cancel"), tr("取消"), false).Clicked() {
 			a.disconnectRemote()
 			a.page = navDevices

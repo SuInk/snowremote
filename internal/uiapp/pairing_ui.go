@@ -1320,8 +1320,10 @@ func (a *App) renderGatewayPage(c *ui.Context) {
 						} else {
 							ui.Text(c, relayDisplayHost(a.settings.RelayURL)).Font("monospace").FontSize(15).SingleLine().TruncateMiddle()
 						}
+						// A refresh keeps the last answer up (the toolbar's button spins); only the first
+						// read says it is reading.
 						switch {
-						case a.gatewayLoading:
+						case a.gatewayLoading && a.gatewayFetchedAt.IsZero():
 							ui.Text(c, tr("正在读取…")).FontSize(12.5).TextColor(t.TextMuted)
 						case a.gatewayErr != "":
 							ui.Text(c, a.gatewayErr).FontSize(12.5).Bold().TextColor(t.Danger)
@@ -1352,10 +1354,11 @@ func (a *App) renderGatewayPage(c *ui.Context) {
 						if builtIn {
 							msg = tr("同一账号下打开着 AnyRemote 的电脑会出现在这里。")
 						}
-						if a.gatewayLoading {
-							msg = tr("正在读取…")
-						}
-						ui.Row(c).FillWidth().Padding(18, 16).Children(func() {
+						ui.Row(c).FillWidth().Padding(18, 16).Gap(8).AlignItems(ui.Center).Children(func() {
+							if a.gatewayLoading && a.gatewayFetchedAt.IsZero() {
+								ui.Spinner(c).Size(12, 12)
+								msg = tr("正在读取…")
+							}
 							ui.Text(c, msg).FontSize(13).TextColor(t.TextMuted)
 						})
 						return

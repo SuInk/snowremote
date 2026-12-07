@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
@@ -35,6 +36,7 @@ type oauthState struct {
 	flow   *oauth.Flow // the GitHub or Discord page opened, to check the deep link against
 	cancel context.CancelFunc
 	open   string // a page to open on the next frame (from a goroutine, which has no Context)
+	opened string // the page last opened, for 重新打开
 }
 
 const providersFresh = 5 * time.Minute
@@ -42,6 +44,9 @@ const providersFresh = 5 * time.Minute
 // loadProviders asks the service how it can be signed in to, when it wasn't asked lately.
 func (a *App) loadProviders() {
 	o := &a.oauth
+	if o.providers == nil && a.settings.SignInProviders != nil {
+		o.providers = a.settings.SignInProviders // the buttons now; the fresh answer follows
+	}
 	if o.loading || o.providersFailed || (o.providers != nil && time.Since(o.providersAt) < providersFresh) {
 		return
 	}
@@ -54,6 +59,10 @@ func (a *App) loadProviders() {
 			o.providersAt = time.Now()
 			if err == nil {
 				o.providers = &p
+				if !reflect.DeepEqual(a.settings.SignInProviders, &p) {
+					a.settings.SignInProviders = &p
+					a.saveSettings()
+				}
 			}
 			// What was fetched before still holds; with nothing yet, wait for 重试.
 			o.providersFailed = err != nil && o.providers == nil
@@ -193,6 +202,7 @@ func (a *App) openCodeFlow(c *ui.Context, f *oauth.Flow, link bool) {
 	a.cancelOAuth()
 	a.oauth.flow, a.oauth.busy, a.oauth.link = f, f.Provider, link
 	a.acctErr, a.acctNote = "", ""
+	a.oauth.opened = f.URL
 	c.OpenURL(f.URL)
 }
 
@@ -370,7 +380,7 @@ func (a *App) cancelOAuth() {
 	if a.oauth.cancel != nil {
 		a.oauth.cancel()
 	}
-	a.oauth.cancel, a.oauth.flow, a.oauth.busy, a.oauth.link = nil, nil, "", false
+	a.oauth.cancel, a.oauth.flow, a.oauth.busy, a.oauth.link, a.oauth.opened = nil, nil, "", false, ""
 }
 
 // afterLink shows the account with the GitHub or Google account just added.
@@ -385,10 +395,7 @@ func (a *App) afterLink(st accountsession.Status, err error, name string) {
 // renderOAuthButtons is 使用 GitHub/Google 登录 under the password form, for the ways the service takes.
 func (a *App) renderOAuthButtons(c *ui.Context) {
 	a.loadProviders()
-	if u := a.oauth.open; u != "" {
-		a.oauth.open = ""
-		c.OpenURL(u)
-	}
+	a.openPendingOAuthPage(c)
 	type way struct {
 		key, name string
 		icon      *ui.SVG
@@ -482,3 +489,12 @@ var (
 	svgKey        = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.8-9.8M17 6l3 3M14.5 8.5l2 2"/></svg>`))
 	svgGoogleG    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>`))
 )
+
+// openPendingOAuthPage opens the page a goroutine asked for (Google's), remembering it for 重新打开.
+func (a *App) openPendingOAuthPage(c *ui.Context) {
+	if u := a.oauth.open; u != "" {
+		a.oauth.open = ""
+		a.oauth.opened = u
+		c.OpenURL(u)
+	}
+}
