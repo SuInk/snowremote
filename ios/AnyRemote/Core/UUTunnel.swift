@@ -14,7 +14,7 @@ final class UUTunnel: @unchecked Sendable {
     private(set) var localPort: UInt16 = 0
     private var listenFD: Int32 = -1
     private let open: @Sendable () async throws -> Int32
-    private let queue = DispatchQueue(label: "dev.suink.anyremote.uu-tunnel")
+    private let queue = DispatchQueue(label: "net.0oq.anyremote.uu-tunnel")
     private var source: DispatchSourceRead?
 
     /// `open` makes a stream to AnyRemote on the computer and returns its descriptor.

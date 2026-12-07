@@ -47,7 +47,7 @@ case "$MODE" in
       CURRENT_PROJECT_VERSION="$(date +%Y%m%d%H%M)" build | tail -n 3
     APP="$DERIVED/Build/Products/Release-iphoneos/AnyRemote.app"
     xcrun devicectl device install app --device "$DEVICE" "$APP"
-    xcrun devicectl device process launch --device "$DEVICE" --terminate-existing dev.suink.anyremote || \
+    xcrun devicectl device process launch --device "$DEVICE" --terminate-existing net.0oq.anyremote || \
       echo "已安装（手机锁屏时，解锁后点桌面上的 AnyRemote 打开）。"
     ;;
   *)

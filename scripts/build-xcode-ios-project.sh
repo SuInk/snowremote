@@ -209,7 +209,7 @@ cat > "$OUT_DIR/Info.plist" <<PLIST
   <array>
     <dict>
       <key>CFBundleURLName</key>
-      <string>dev.suink.anyremote</string>
+      <string>net.0oq.anyremote</string>
       <key>CFBundleURLSchemes</key>
       <array><string>anyremote</string></array>
     </dict>
@@ -393,7 +393,7 @@ pbx = f"""// !$*UTF8*$!
 					"-framework", "Network",
 					"-framework", "AVFoundation"
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.suink.anyremote;
+				PRODUCT_BUNDLE_IDENTIFIER = net.0oq.anyremote;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SWIFT_OBJC_BRIDGING_HEADER = MyGo.h;
@@ -428,7 +428,7 @@ pbx = f"""// !$*UTF8*$!
 					"-framework", "Network",
 					"-framework", "AVFoundation"
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.suink.anyremote;
+				PRODUCT_BUNDLE_IDENTIFIER = net.0oq.anyremote;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SWIFT_OBJC_BRIDGING_HEADER = MyGo.h;

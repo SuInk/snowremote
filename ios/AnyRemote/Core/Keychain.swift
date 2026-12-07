@@ -3,7 +3,7 @@ import Security
 
 /// Keeps small secrets, such as the account token, in the Keychain.
 enum Keychain {
-    private static let service = "dev.suink.anyremote.native"
+    private static let service = "net.0oq.anyremote.native"
 
     static func get(_ key: String) -> String? {
         let q: [String: Any] = [

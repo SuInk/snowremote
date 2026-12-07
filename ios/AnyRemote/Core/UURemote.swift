@@ -23,7 +23,7 @@ final class UURemoteService: ObservableObject {
         audio.useManualAudio = true
         audio.isAudioEnabled = false
         account = UURemoteAccount(
-            storage: UUKeychainCredentialStorage(service: "dev.suink.anyremote.uu"),
+            storage: UUKeychainCredentialStorage(service: "net.0oq.anyremote.uu"),
             clientName: "AnyRemote"
         )
         connections = UURemoteConnections(account: account)

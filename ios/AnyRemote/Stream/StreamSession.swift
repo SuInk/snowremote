@@ -315,7 +315,7 @@ struct Picture {
 /// Receives the Go core's pictures on its goroutine and decodes them off the main thread: JPEG
 /// (only the newest matters) or H.264 video (every picture, in order).
 private final class FrameReceiver: NSObject, MobilecoreFrameSinkProtocol {
-    private let queue = DispatchQueue(label: "dev.suink.anyremote.decode", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "net.0oq.anyremote.decode", qos: .userInteractive)
     private var busy = false
     private let lock = NSLock()
     private let decoder = H264Decoder()

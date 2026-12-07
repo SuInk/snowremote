@@ -6,7 +6,7 @@ import Network
 /// entitlement. Each computer's TXT record says its ID, name, port and addresses.
 final class BonjourBrowser {
     private var browser: NWBrowser?
-    private let queue = DispatchQueue(label: "dev.suink.anyremote.bonjour")
+    private let queue = DispatchQueue(label: "net.0oq.anyremote.bonjour")
     var onChange: (([NearbyHost]) -> Void)?
 
     func start() {
