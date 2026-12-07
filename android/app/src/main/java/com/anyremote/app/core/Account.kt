@@ -119,6 +119,9 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
     var username by mutableStateOf("")
         private set
     var status by mutableStateOf<AccountStatus?>(null)
+    /// The account's computers on the built-in gateway (Mobilecore.DefaultGateway), by host ID: reached
+    /// through it from any network.
+    var gatewayHosts by mutableStateOf<Map<String, GatewayHost>>(emptyMap())
         private set
     var approvals by mutableStateOf<List<PendingApproval>>(emptyList())
         private set
@@ -164,6 +167,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
             prefs.edit().remove(KEY_USER).apply()
             signedIn = false
             status = null
+            gatewayHosts = emptyMap()
             approvals = emptyList()
             return
         }
@@ -214,6 +218,11 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
                 io { c.accountApprovalsJSON() }.map { json.decodeFromString(ListSerializer(PendingApproval.serializer()), it) }.getOrDefault(approvals)
             } else {
                 emptyList()
+            }
+            if (st.active) {
+                io { c.accountGatewayHostsJSON("") }
+                    .mapCatching { json.decodeFromString(ListSerializer(GatewayHost.serializer()), it) }
+                    .onSuccess { list -> gatewayHosts = list.associateBy { it.hostId } }
             }
         }.onFailure { if (!quiet) error = it.message }
     }
@@ -420,6 +429,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         call({ c.accountSignOut() }, always = {
             signedIn = false
             status = null
+            gatewayHosts = emptyMap()
             approvals = emptyList()
         }) {}
     }

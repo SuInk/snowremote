@@ -302,6 +302,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val eps = mutableListOf<String>()
         c.nearby?.endpoint?.split(",")?.filter { it.isNotBlank() }?.let { eps.addAll(it) }
         c.saved?.endpoints?.split(",")?.forEach { if (it.isNotBlank() && it !in eps) eps.add(it) }
+        // The account's computers, last: through the built-in gateway, from any network.
+        if (c.onAccount || account.gatewayHosts.containsKey(c.id)) {
+            val gw = Mobilecore.relayEndpoint(Mobilecore.DefaultGateway, c.id)
+            if (gw !in eps) eps.add(gw)
+        }
         return eps.joinToString(",")
     }
 
@@ -482,6 +487,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             account.status?.takeIf { it.active }?.devices?.filter { !it.isSelf && !it.isPhone }?.forEach { d ->
                 val c = byId[d.deviceId] ?: Computer(d.deviceId, d.name, Computer.Reach.OFFLINE)
                 byId[d.deviceId] = c.copy(name = d.name.ifEmpty { c.name }, onAccount = true)
+            }
+            if (account.signedIn) {
+                for ((id, h) in account.gatewayHosts) {
+                    val c = byId[id] ?: Computer(id, h.hostname.ifEmpty { id }, Computer.Reach.OFFLINE)
+                    byId[id] = c.copy(
+                        onAccount = true,
+                        reach = if (h.online && c.reach == Computer.Reach.OFFLINE) Computer.Reach.GATEWAY else c.reach,
+                    )
+                }
             }
             val nearbyOnly = mutableListOf<Computer>()
             for (n in nearby) {

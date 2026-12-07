@@ -147,6 +147,14 @@ fun collapseReplaced(list: List<SavedComputer>): List<SavedComputer> {
 }
 
 /// A computer to list: remembered, found nearby, or both, merged by host ID.
+/// A computer of the account's on the built-in gateway (relay.HostStatus).
+@Serializable
+data class GatewayHost(
+    @SerialName("host_id") val hostId: String,
+    val hostname: String = "",
+    val online: Boolean = false,
+)
+
 data class Computer(
     val id: String,
     val name: String,
@@ -155,13 +163,14 @@ data class Computer(
     val nearby: NearbyHost? = null,
     val onAccount: Boolean = false,
 ) {
-    enum class Reach { LAN, TAILSCALE, RELAY, OFFLINE }
+    enum class Reach { LAN, TAILSCALE, RELAY, GATEWAY, OFFLINE }
 
     val reachText: String
         get() = when (reach) {
             Reach.LAN -> "局域网"
             Reach.TAILSCALE -> "Tailscale"
             Reach.RELAY -> nearby?.via?.let { "经 $it 转接" } ?: "经其他电脑转接"
+            Reach.GATEWAY -> "经网关"
             Reach.OFFLINE -> "不在线"
         }
 }
