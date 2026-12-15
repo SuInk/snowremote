@@ -66,7 +66,9 @@ func TestDisplayFitGoesWithTheStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Connect(fmt.Sprintf("127.0.0.1:%d", srv.Port()), "13572468")
+	ep := fmt.Sprintf("127.0.0.1:%d", srv.Port())
+	trustOn(t, c, ep, "13572468")
+	c.Connect(ep)
 	for deadline := time.Now().Add(10 * time.Second); r.last().Phase != PhaseConnected && time.Now().Before(deadline); {
 		time.Sleep(20 * time.Millisecond)
 	}
