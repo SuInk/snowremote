@@ -45,8 +45,8 @@ class MainActivity : ComponentActivity() {
         if (!isChangingConfigurations) model.wentToBackground()
     }
 
-    /// anyremote:// links: GitHub's or Apple's sign-in answer (anyremote://auth/github?…, anyremote://auth/apple?…), or pairing links from a QR
-    /// code scanned by the camera app or a message.
+    /// anyremote:// links: GitHub's or Apple's sign-in answer (anyremote://auth/github?…, anyremote://auth/apple?…).
+    /// Links to a computer by its address (the old pairing links) are ignored: only the account's computers connect.
     private fun handleLink(intent: Intent?) {
         val link = intent?.dataString ?: return
         val uri = intent.data
@@ -58,6 +58,5 @@ class MainActivity : ComponentActivity() {
             model.account.finishApple(link)
             return
         }
-        if (!model.connectLink(link)) model.alert = "这不是 AnyRemote 的配对链接"
     }
 }

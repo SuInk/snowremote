@@ -25,7 +25,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- anyremote:// links: pairing links, and anyremote://auth/github, where GitHub's sign-in page
+            <!-- anyremote:// links: anyremote://auth/github and /apple, where the sign-in page
                  sends its answer back from the Custom Tab (singleTask brings this same activity back). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

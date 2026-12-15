@@ -3,11 +3,9 @@ package uiapp
 import (
 	"fmt"
 	"runtime"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 
-	"anyremote/internal/auth"
 	"anyremote/internal/protocol"
 )
 
@@ -141,21 +139,8 @@ func macSheet(c *ui.Context, open *bool, w float32, body func()) {
 	})
 }
 
-// renderMacDialogs shows 添加电脑, and the pairing code when a computer asks for one.
+// renderMacDialogs shows 添加电脑 and the other sheets.
 func (a *App) renderMacDialogs(c *ui.Context) {
-	if a.pairAsk != nil {
-		a.renderPairAskDialog(c)
-		return
-	}
-	if a.pairWaitCode != "" {
-		a.renderPairWaitDialog(c)
-		return
-	}
-	if a.needPINPrompt {
-		a.addOpen = false
-		a.renderMacPairingDialog(c)
-		return
-	}
 	if a.addOpen {
 		a.renderMacAddDialog(c)
 	}
@@ -201,7 +186,7 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 					} else if macButton(c.Key("add-go-"+dh.Endpoint), tr("连接"), n == 1).Clicked() {
 						a.addOpen = false
 						a.selectedHostID = dh.Endpoint
-						a.connectToEndpoint(dh.Endpoint, "")
+						a.connectToEndpoint(dh.Endpoint)
 						a.page = navWindows
 					}
 				})
@@ -215,24 +200,6 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 				ui.Text(c, msg).FontSize(12).TextColor(t.TextMuted)
 			})
 		})
-		ui.Box(c).FillWidth().Height(0.5).Background(t.Text.Alpha(0.12))
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			ui.Text(c, tr("不在列表里？输入它的地址")).FontSize(12.5).TextColor(t.TextMuted)
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				in := macField(c, ui.TextInput(c.Key("add-ep"), &a.endpointInput).
-					Autocorrect(false).Capitalize(ui.CapitalizeNone).Font("monospace").
-					Placeholder("192.168.1.20").Label(tr("电脑地址"))).Height(28).Grow(1).MinWidth(0)
-				ep := strings.TrimSpace(a.endpointInput)
-				if (macButton(c.Key("add-ep-go"), tr("连接"), false).Clicked() || in.Submitted()) && ep != "" {
-					a.addOpen = false
-					a.selectedHostID = ep
-					a.pinInput = ""
-					a.connectToEndpoint(ep, "")
-					a.page = navWindows
-				}
-			})
-			ui.Text(c, tr("地址在那台电脑的「")+thisMacLabel()+tr(" › 本机地址」里。")).FontSize(11.5).TextColor(t.TextMuted)
-		})
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			sf(c, "terminal", svgTerminal, 13).Color(t.TextMuted)
 			ui.Text(c, tr("没装 AnyRemote 的服务器？")).FontSize(12.5).TextColor(t.TextMuted).Margin(0, 0, 0, 6)
@@ -241,7 +208,7 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 			}
 		})
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			if !a.signedIn() && macLink(c, "add-signin", tr("登录账号，以后不用配对")) {
+			if !a.signedIn() && macLink(c, "add-signin", tr("登录账号，连接你的其他电脑")) {
 				a.openSignIn()
 			}
 			ui.Spacer(c)
@@ -250,46 +217,4 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 			}
 		})
 	})
-}
-
-func (a *App) renderMacPairingDialog(c *ui.Context) {
-	t := c.Theme()
-	target := a.pinPromptHost
-	if target == "" {
-		target = tr("那台电脑")
-	}
-	open := true
-	macDialog(c, &open, tr("第一次连接「")+target+"」", tr("在那台电脑上打开 AnyRemote › ")+thisMacLabel()+tr("，输入它显示的 8 位配对码。"), func() {
-		in := ui.TextInput(c.Key("pair-code"), &a.pinInput).
-			Placeholder("XXXX-XXXX").Capitalize(ui.CapitalizeCharacters).Autocorrect(false).
-			Font("monospace").FontSize(22).MaxLength(16).Label(tr("配对码")).
-			Height(48).Radius(10).Padding(0, 14).FillWidth().
-			Background(t.Text.Alpha(0.06)).Border(1, t.Text.Alpha(0.16))
-		in.Focus()
-		if a.pinPromptErr != "" {
-			ui.Text(c, a.pinPromptErr).FontSize(12.5).TextColor(t.Danger)
-		}
-		ui.Text(c, tr("不分大小写，可以直接粘贴。配对一次，以后连它不用再输。")).FontSize(11.5).TextColor(t.TextMuted)
-		ui.Row(c).FillWidth().Gap(8).Children(func() {
-			ui.Spacer(c)
-			if macButton(c.Key("pair-back"), tr("返回"), false).Clicked() {
-				a.needPINPrompt, a.pinPromptErr, a.pinInput = false, "", ""
-				a.addOpen = true
-			}
-			ep := a.desiredEndpoint
-			if ep == "" {
-				ep = strings.TrimSpace(a.endpointInput)
-			}
-			go_ := macButton(c.Key("pair-go"), tr("连接"), true).Clicked() || in.Submitted()
-			if go_ && ep != "" && strings.TrimSpace(a.pinInput) != "" {
-				a.needPINPrompt = false
-				a.selectedHostID = ep
-				a.connectToEndpoint(ep, auth.NormalizePairingCode(a.pinInput))
-				a.page = navWindows
-			}
-		})
-	})
-	if !open { // Escape or a click outside
-		a.needPINPrompt, a.pinPromptErr, a.pinInput = false, "", ""
-	}
 }

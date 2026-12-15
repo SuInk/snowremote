@@ -325,7 +325,7 @@ func (a *App) buildNetworkMenu(m *ui.Menu) {
 	}
 
 	if m.Item(tr("立即重新握手连接")).Chosen() && a.desiredEndpoint != "" {
-		a.connectToEndpoint(a.desiredEndpoint, a.desiredPIN)
+		a.connectToEndpoint(a.desiredEndpoint)
 	}
 }
 
@@ -549,7 +549,7 @@ func (a *App) renderConnectionPrefs(c *ui.Context) {
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		sectionHeader(c, tr("连接"), "")
 		groupedCard(c, func() {
-			sub := tr("未登录 · 同一账号的电脑不用配对码")
+			sub := tr("未登录 · 登录后能连接同一账号的电脑")
 			if a.signedIn() {
 				sub = a.accountName()
 			}
@@ -617,12 +617,6 @@ func (a *App) InstallAppMenuBar() {
 					Accelerator: "CmdOrCtrl+,",
 					Click: func(*mygo.MenuItem, *mygo.Window) {
 						a.runUI(func() { a.OpenPreferences() })
-					},
-				},
-				{
-					Label: tr("帮别人远程协助…"),
-					Click: func(*mygo.MenuItem, *mygo.Window) {
-						a.runUI(func() { a.OpenHostSharing() })
 					},
 				},
 				{Type: mygo.MenuItemSeparator},

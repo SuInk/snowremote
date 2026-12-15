@@ -73,7 +73,7 @@ func (a *App) openComputer(sc sideComputer, reachable bool) {
 	case reachable && !(a.connecting && a.desiredEndpoint == sc.ep):
 		a.selectedHostID = sc.ep
 		a.endpointInput = sc.ep
-		a.connectToEndpoint(sc.ep, "")
+		a.connectToEndpoint(sc.ep)
 		if a.page != navTerminals {
 			a.page = navWindows
 		}
@@ -116,8 +116,6 @@ func (a *App) renderMacTopBar(c *ui.Context, rightInset float32) {
 				a.renderSSHTopBar(c)
 			case onComputer && a.connecting:
 				title(a.connectingName(), tr("正在连接…"))
-			case a.page == navHostSharing:
-				title(tr("帮别人远程协助"), "")
 			case a.page == navPreferences || a.page == navAccount:
 				title(tr("设置"), "")
 			case a.page == navGateway:
@@ -229,8 +227,8 @@ func (a *App) foldHeader(c *ui.Context, key, title string, n int, trailing func(
 }
 
 // renderMacAllDevices is 我的设备: this computer, the others on the account or nearby, and the phones,
-// in one list, as UU 远程 has it. A click on a computer connects to it. 帮别人远程协助 is the way to
-// someone else's computer.
+// in one list, as UU 远程 has it. A click on a computer connects to it. Only the account's computers
+// are connected to.
 func (a *App) renderMacAllDevices(c *ui.Context) {
 	t := c.Theme()
 	online, offline := a.sidebarComputers()
@@ -252,12 +250,6 @@ func (a *App) renderMacAllDevices(c *ui.Context) {
 		}
 
 		ui.Column(c).FillWidth().Gap(10).Children(func() {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Spacer(c)
-				if macButton(c.Key("all-assist"), tr("帮别人远程协助"), false).Clicked() {
-					a.page = navHostSharing
-				}
-			})
 			card := func(key string, body func(hovered bool), click func()) {
 				if click == nil {
 					ui.Row(c.Key(key)).FillWidth().MinHeight(52).Padding(8, 14).Gap(12).Radius(10).
@@ -359,9 +351,9 @@ func (a *App) selfStatus(c *ui.Context) (string, ui.Color) {
 		return tr("正在启动…"), t.TextMuted
 	case len(a.hostPermsMissing()) > 0:
 		return tr("需要授权，其他设备才能看到和操作这台电脑"), t.Danger
-	case a.settings.AccountControlOff && !a.settings.PairingOn:
+	case a.settings.AccountControlOff:
 		return tr("不接受连接（设置 › 安全）"), t.TextMuted
-	case !a.signedIn() && !a.settings.PairingOn:
+	case !a.signedIn():
 		return tr("登录后，同账号的设备可以控制这台电脑"), t.TextMuted
 	}
 	if n := len(a.localHost.ActiveClients()); n > 0 {
@@ -370,7 +362,7 @@ func (a *App) selfStatus(c *ui.Context) (string, ui.Color) {
 	return tr("其他设备可以连接"), t.Success
 }
 
-// myPhone is a phone in 我的设备: on the account, connected here, or paired with the code.
+// myPhone is a phone in 我的设备: on the account, or connected here.
 type myPhone struct {
 	id, name, status string
 	on               bool
@@ -383,7 +375,7 @@ func (p myPhone) col(t *ui.Theme) ui.Color {
 	return t.TextMuted
 }
 
-// myPhones are the account's phones, then the others connected or paired here; connected first.
+// myPhones are the account's phones, then the others connected here; connected first.
 func (a *App) myPhones() []myPhone {
 	active := map[string]bool{}
 	if a.localHost != nil {
@@ -391,8 +383,8 @@ func (a *App) myPhones() []myPhone {
 			active[cl.DeviceID] = true
 		}
 	}
-	// One row a device: the computers listed above aren't again here (a Mac that paired with this
-	// one as a client), and one name is one row (a phone paired again after a reinstall has a new ID).
+	// One row a device: the computers listed above aren't again here (a Mac connected to this one as
+	// a client), and one name is one row (a phone set up again after a reinstall has a new ID).
 	norm := func(n string) string { return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(n), ".local")) }
 	seen, seenName := map[string]bool{}, map[string]bool{norm(hostDisplayName()): true}
 	online, offline := a.sidebarComputers()
@@ -432,11 +424,6 @@ func (a *App) myPhones() []myPhone {
 		for _, cl := range a.localHost.ActiveClients() {
 			add(cl.DeviceID, cl.DeviceName, "")
 		}
-		peers := a.localHost.TrustedPeers()
-		sort.SliceStable(peers, func(i, j int) bool { return peers[i].PairedAt > peers[j].PairedAt }) // the latest pairing speaks for the name
-		for _, p := range peers {
-			add(p.DeviceID, p.DeviceName, tr("配对于 ")+time.Unix(p.PairedAt, 0).Format("2006-01-02"))
-		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].on && !out[j].on })
 	return out
@@ -460,9 +447,6 @@ const connectQuiet = 400 * time.Millisecond
 // connectingName names the computer being connected to: its name where the app knows it, else the
 // address's host (never a whole relay URL).
 func (a *App) connectingName() string {
-	if n := a.pinPromptHost; n != "" {
-		return n
-	}
 	ep := a.desiredEndpoint
 	online, offline := a.sidebarComputers()
 	for _, sc := range append(online, offline...) {
@@ -495,54 +479,6 @@ func (a *App) renderMacConnecting(c *ui.Context) {
 			a.disconnectRemote()
 			a.page = navDevices
 		}
-	})
-}
-
-// renderMacPairBody is the 本机 card's body: the QR code, and the pairing code to type instead.
-func (a *App) renderMacPairBody(c *ui.Context) {
-	t := c.Theme()
-	link, ok := a.localPairingLink()
-	code := a.localHost.PIN()
-	exp := a.localHost.PINExpiresAt()
-	ui.Row(c).FillWidth().Padding(16, 16, 16, 16).Gap(20).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(116, 116).Shrink(0).Padding(8).Radius(10).Background(ui.RGB(255, 255, 255)).Center().Children(func() {
-			if !ok {
-				ui.Text(c, tr("没有可用的网络地址")).FontSize(11.5).TextColor(ui.RGB(90, 90, 98))
-			} else if bmp := a.pairingQRBitmap(link.URL()); bmp != nil {
-				ui.Image(c, bmp).Fit(ui.Contain).Fill().Label(tr("配对二维码"))
-			}
-		})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(12).Children(func() {
-			ui.Row(c).FillWidth().Gap(24).Children(func() {
-				ui.Column(c).Gap(4).Shrink(0).Children(func() {
-					ui.Text(c, tr("配对码")).FontSize(12).TextColor(t.TextMuted)
-					ui.Text(c, code).Font("monospace").FontSize(24).FontWeight(600).LetterSpacing(1.5).Selectable()
-					if !exp.IsZero() {
-						ui.Textf(c, tr("%s 后自动换新"), formatCountdown(time.Until(exp))).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum")
-					} else {
-						ui.Text(c, tr("固定配对码")).FontSize(11).TextColor(t.TextMuted)
-					}
-				})
-				ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
-					ui.Text(c, tr("本机地址")).FontSize(12).TextColor(t.TextMuted)
-					addr := tr("无")
-					if len(link.LAN) > 0 {
-						addr = link.LAN[0]
-					}
-					ui.Text(c, addr).Font("monospace").FontSize(14).SingleLine().TruncateMiddle().Selectable()
-				})
-			})
-			ui.Text(c, tr("在手机上打开 AnyRemote，点「添加电脑」扫左边的二维码，或输入配对码。")).FontSize(12).TextColor(t.TextMuted)
-			ui.Row(c).Gap(8).Children(func() {
-				if macButton(c.Key("host-cp"), tr("复制配对码"), true).Clicked() {
-					c.WriteClipboard(code)
-					c.Toast(tr("已复制配对码"))
-				}
-				if macButton(c.Key("host-rot"), tr("换一个"), false).Clicked() {
-					a.localHost.RotatePIN()
-				}
-			})
-		})
 	})
 }
 

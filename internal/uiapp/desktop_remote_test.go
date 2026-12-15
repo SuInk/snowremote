@@ -175,12 +175,14 @@ func TestDesktopAppsByComputer(t *testing.T) {
 	}
 
 	// B trusts this Mac once paired; then connect to A.
-	app.connectToEndpoint(epB, "886644")
+	trustOn(t, app, epA, "886644")
+	trustOn(t, app, epB, "886644")
+	app.connectToEndpoint(epB)
 	if !pump(5*time.Second, func() bool { return app.conn != nil && app.snapshot.Host.HostID == bID }) {
 		t.Fatalf("pairing with B failed: %v", tt.Texts())
 	}
 	app.disconnectRemote()
-	app.connectToEndpoint(epA, "886644")
+	app.connectToEndpoint(epA)
 	app.page = navWindows
 	if !pump(5*time.Second, func() bool { return tt.HasText("anyremote — app.go") && tt.HasText("Claude — Notes") }) {
 		t.Fatalf("windows of both computers not listed: %v", tt.Texts())

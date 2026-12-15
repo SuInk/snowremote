@@ -3,7 +3,6 @@ package uiapp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"runtime"
@@ -14,9 +13,7 @@ import (
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/plugins/permissionflow"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/mobile"
 
-	"anyremote/internal/auth"
 	"anyremote/internal/clientconn"
 	"anyremote/internal/discovery"
 	"anyremote/internal/protocol"
@@ -89,35 +86,6 @@ func pillButton(c *ui.Context, label string, primary bool, height float32) ui.El
 		ui.Text(c, label).FontSize(min(15, height*0.34)).Bold().TextColor(fg).SingleLine()
 	})
 	return b
-}
-
-// pairingCodeField is the input for a host's pairing code ("7KQX-M29F"); letters are upper-cased as typed.
-func (a *App) pairingCodeField(c *ui.Context, key string) ui.Element {
-	t := c.Theme()
-	return ui.TextInput(c.Key(key), &a.pinInput).
-		Placeholder("XXXX-XXXX").
-		Capitalize(ui.CapitalizeCharacters).Autocorrect(false).Keyboard(ui.KeyboardDefault).ReturnKey(ui.ReturnGo).
-		Font("monospace").FontSize(20).LetterSpacing(2).MaxLength(16).
-		Height(52).Radius(14).Background(t.Background).Label(tr("配对码"))
-}
-
-// pairingErrorMessage turns a host's refusal of a pairing code into words for the user; "" when err is not one.
-func pairingErrorMessage(err error) string {
-	if err == nil {
-		return ""
-	}
-	if errors.Is(err, clientconn.ErrHandshakeSealed) {
-		// The host's reply cannot be opened: with end-to-end encryption a wrong code derives other keys.
-		return tr("配对码不对或已过期，请看电脑上现在显示的配对码")
-	}
-	msg := err.Error()
-	switch {
-	case strings.Contains(msg, "too many wrong pairing codes"):
-		return tr("输错次数太多，配对已暂停 30 秒，电脑上换了新的配对码")
-	case strings.Contains(msg, "invalid pairing PIN"):
-		return tr("配对码不对或已过期，请看电脑上现在显示的配对码")
-	}
-	return ""
 }
 
 func formatCountdown(d time.Duration) string {
@@ -194,10 +162,6 @@ func (a *App) renderMobileDevicesPage(c *ui.Context) {
 	t := c.Theme()
 	_, _, bottomSafe, _ := c.SafeArea()
 	isDesktop := runtime.GOOS != "ios" && runtime.GOOS != "android"
-	if a.needPINPrompt {
-		a.manualOpen = true
-	}
-
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().MaxWidth(600).AlignSelf(ui.Center).Padding(8, 16, a.tabBarReserve(bottomSafe), 16).Gap(22).Children(func() {
 
@@ -206,34 +170,7 @@ func (a *App) renderMobileDevicesPage(c *ui.Context) {
 				a.renderConnectedCard(c)
 			}
 
-			// One way in on a phone: 添加电脑 opens a sheet with 扫码连接 and 输入地址. On desktop the address
-			// form below is always open instead.
-			if !a.desktop {
-				if pillButton(c.Key("dev-add"), tr("添加电脑"), true, 48).FillWidth().Clicked() {
-					a.addSheetOpen = true
-				}
-			}
-
-			if macStyle {
-				// The computers first; typing an address is the fallback, and a pairing code is
-				// asked for only when the computer wants one.
-				if a.needPINPrompt {
-					a.renderMacPINPrompt(c)
-				}
-				a.renderComputersSection(c)
-				if !a.needPINPrompt {
-					if a.manualOpen {
-						a.renderManualConnectCard(c)
-					} else if macLink(c, "dev-by-addr", tr("通过地址连接…")) {
-						a.manualOpen = true
-					}
-				}
-			} else {
-				if a.manualOpen {
-					a.renderManualConnectCard(c)
-				}
-				a.renderComputersSection(c)
-			}
+			a.renderComputersSection(c)
 
 			// This Mac as a host (the sidebar has it on desktop)
 			if isDesktop && !a.desktop {
@@ -242,7 +179,7 @@ func (a *App) renderMobileDevicesPage(c *ui.Context) {
 					groupedCard(c, func() {
 						sub := tr("已关闭，其他设备连不到这台电脑")
 						if a.localHostOn {
-							sub = tr("手机可以扫码或输入配对码连到这台电脑")
+							sub = tr("同一账号的手机可以连到这台电脑")
 						}
 						row := ui.ButtonBase(c.Key("dev-host")).FillWidth().Label(tr("本机被控"))
 						row.Children(func() {
@@ -404,7 +341,7 @@ func (a *App) renderComputersSection(c *ui.Context) {
 			hint("dev-searching", tr("正在搜索附近的电脑…"), nil)
 		}
 		if !a.signedIn() {
-			hint("dev-signin", tr("登录账号，同一账号的电脑不用配对码"), a.openSignIn)
+			hint("dev-signin", tr("登录账号，连接同一账号的电脑"), a.openSignIn)
 		}
 	})
 }
@@ -437,7 +374,7 @@ func (a *App) nearbyRow(c *ui.Context, dh discovery.DiscoveredHost) {
 		} else if pillButton(c.Key("mconn-"+dh.Endpoint), tr("连接"), false, 32).Clicked() {
 			a.selectedHostID = dh.Endpoint
 			a.endpointInput = dh.Endpoint
-			a.connectToEndpoint(dh.Endpoint, a.pinInput)
+			a.connectToEndpoint(dh.Endpoint)
 		}
 	})
 }
@@ -462,7 +399,7 @@ func (a *App) relayedRow(c *ui.Context, r relayedHost) {
 		} else if pillButton(c.Key("rconn-"+r.HostID), tr("连接"), false, 32).Clicked() {
 			a.selectedHostID = r.Endpoint
 			a.endpointInput = r.Endpoint
-			a.connectToEndpoint(r.Endpoint, a.pinInput)
+			a.connectToEndpoint(r.Endpoint)
 		}
 	})
 }
@@ -627,157 +564,17 @@ func (a *App) renderConnectedCard(c *ui.Context) {
 	})
 }
 
-func (a *App) renderManualConnectCard(c *ui.Context) {
-	t := c.Theme()
-	if macStyle && !a.needPINPrompt {
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			sectionHeader(c, tr("通过地址连接"), "")
-			groupedCard(c, func() {
-				ui.Row(c).FillWidth().Padding(10, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-					in := macField(c, ui.TextInput(c.Key("m-ep-in"), &a.endpointInput).
-						Autocorrect(false).Capitalize(ui.CapitalizeNone).Font("monospace").
-						Placeholder("192.168.8.27:7890").Label(tr("电脑地址"))).Height(28).Grow(1).MinWidth(0)
-					ep := strings.TrimSpace(a.endpointInput)
-					if macButton(c.Key("m-cancel"), tr("取消"), false).Clicked() {
-						a.manualOpen = false
-					}
-					if (macButton(c.Key("m-do-connect"), tr("连接"), true).Clicked() || in.Submitted()) && ep != "" {
-						a.selectedHostID = ep
-						a.pinInput = ""
-						a.connectToEndpoint(ep, "")
-					}
-				})
-			})
-			ui.Text(c, tr("地址在那台电脑的「让手机连到这台电脑 › 本机地址」里。第一次连会再问配对码。")).
-				FontSize(11.5).TextColor(t.TextMuted).Padding(0, 4)
-		})
-		return
-	}
-	ui.Column(c).FillWidth().Padding(18).Gap(12).Radius(22).Background(t.Surface).Children(func() {
-		if a.needPINPrompt {
-			target := a.pinPromptHost
-			if target == "" {
-				target = tr("那台电脑")
-			}
-			ui.Textf(c, tr("输入 %s 上的配对码"), target).FontSize(17).Bold()
-			ui.Text(c, tr("在那台电脑的 AnyRemote「电脑 › 本机被控」里能看到。")).FontSize(13).TextColor(t.TextMuted)
-			if a.pinPromptErr != "" {
-				ui.Text(c, a.pinPromptErr).FontSize(13).Bold().TextColor(t.Danger)
-			}
-		} else {
-			ui.Text(c, tr("地址")).FontSize(13).TextColor(t.TextMuted)
-			ui.TextInput(c.Key("m-ep-in"), &a.endpointInput).
-				Keyboard(ui.KeyboardURL).Autocorrect(false).Capitalize(ui.CapitalizeNone).ReturnKey(ui.ReturnNext).
-				Font("monospace").Height(46).Radius(14).Background(t.Background).
-				Placeholder(tr("192.168.8.27:7890 或 100.71.x.x:7890")).Label(tr("电脑地址"))
-			ui.Text(c, tr("配对码（首次连接需要）")).FontSize(13).TextColor(t.TextMuted)
-		}
-		codeIn := a.pairingCodeField(c, "m-pin-in")
-		connect := pillButton(c.Key("m-do-connect"), tr("连接电脑"), true, 50).FillWidth().Clicked() || codeIn.Submitted()
-		if connect {
-			ep := strings.TrimSpace(a.endpointInput)
-			if a.needPINPrompt && a.desiredEndpoint != "" {
-				ep = a.desiredEndpoint
-			}
-			if ep != "" {
-				a.needPINPrompt = false
-				a.selectedHostID = ep
-				a.connectToEndpoint(ep, auth.NormalizePairingCode(a.pinInput))
-			}
-		}
-		self := tr("这台手机")
-		if a.desktop {
-			self = tr("这台电脑")
-		}
-		ui.Text(c, tr("字母不区分大小写。配对成功后，")+self+tr("以后连接不再需要配对码。")).FontSize(12).TextColor(t.TextMuted)
-	})
-}
-
 // MARK: - 添加电脑 sheet
 
-func (a *App) renderAddSheet(c *ui.Context) {
-	if !a.addSheetOpen {
-		return
-	}
-	t := c.Theme()
-	mobile.Sheet(c.Key("add-sheet"), &a.addSheetOpen, mobile.SheetOptions{Detents: []float32{0.34}, Label: tr("添加电脑")}, func() {
-		ui.Column(c).FillWidth().Padding(8, 16, 26, 16).Gap(14).Children(func() {
-			ui.Text(c, tr("添加电脑")).FontSize(22).Bold().Padding(0, 6)
-			groupedCard(c, func() {
-				scan := ui.ButtonBase(c.Key("add-scan")).FillWidth().Label(tr("扫码连接"))
-				scan.Children(func() {
-					a.deviceRowBody(c, "qrcode.viewfinder", svgGrid, tr("扫码连接"), tr("扫电脑「本机被控」页上的二维码"), func() {
-						sf(c, "chevron.right", svgChevronRight, 13).Color(t.TextMuted)
-					})
-				})
-				if scan.Clicked() {
-					a.addSheetOpen = false
-					if runtime.GOOS == "ios" {
-						a.startQRScan() // the app's own scanner
-					} else {
-						a.scanSheetOpen = true // how to scan with the system camera
-					}
-				}
-				ui.Divider(c).Margin(0, 0, 0, 52)
-				manual := ui.ButtonBase(c.Key("add-manual")).FillWidth().Label(tr("输入地址"))
-				manual.Children(func() {
-					a.deviceRowBody(c, "keyboard", svgKeyboard, tr("输入地址"), tr("填电脑的地址和配对码"), func() {
-						sf(c, "chevron.right", svgChevronRight, 13).Color(t.TextMuted)
-					})
-				})
-				if manual.Clicked() {
-					a.addSheetOpen, a.manualOpen = false, true
-				}
-			})
-		})
-	})
-}
-
 // MARK: - 扫码 sheet
-
-func (a *App) renderScanSheet(c *ui.Context) {
-	if !a.scanSheetOpen {
-		return
-	}
-	t := c.Theme()
-	mobile.Sheet(c.Key("scan-sheet"), &a.scanSheetOpen, mobile.SheetOptions{Detents: []float32{0.56}, Label: tr("扫码连接")}, func() {
-		ui.Column(c).FillWidth().Padding(8, 22, 26, 22).Gap(18).Children(func() {
-			ui.Text(c, tr("扫码连接")).FontSize(22).Bold()
-			steps := []string{
-				tr("在电脑上打开 AnyRemote，进入「电脑 › 本机被控」，屏幕上会显示一个二维码。"),
-				tr("打开 iPhone 的「相机」，对准这个二维码。"),
-				tr("点相机里出现的 AnyRemote 链接，就会回到这里自动配对并连接。"),
-			}
-			for i, s := range steps {
-				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Start).Children(func() {
-					ui.Box(c).Size(26, 26).Radius(13).Shrink(0).Center().Background(secondaryFill(t)).Children(func() {
-						ui.Textf(c, "%d", i+1).FontSize(13).Bold()
-					})
-					ui.Text(c, s).FontSize(15).LineHeight(1.45).Grow(1).MinWidth(0)
-				})
-			}
-			ui.Text(c, tr("用的是系统相机，AnyRemote 不需要相机权限。二维码里的配对码只能用一次，5 分钟后失效。")).FontSize(12.5).TextColor(t.TextMuted)
-			ui.Row(c).FillWidth().Gap(8).Children(func() {
-				if pillButton(c.Key("scan-manual"), tr("改为输入配对码"), false, 48).Grow(1).Basis(0).Clicked() {
-					a.scanSheetOpen = false
-					a.manualOpen = true
-				}
-				if pillButton(c.Key("scan-done"), tr("好的"), true, 48).Grow(1).Basis(0).Clicked() {
-					a.scanSheetOpen = false
-				}
-			})
-		})
-	})
-}
 
 // MARK: - 本机被控 (this Mac as a host)
 
 func (a *App) renderHostSharingPage(c *ui.Context) {
 	t := c.Theme()
 	_, _, bottomSafe, _ := c.SafeArea()
-	wide := a.mainWidth(c) >= 720
 	if macStyle {
-		a.renderMacAssistPage(c)
+		a.page = navDevices // the Mac has no page of its own for this: its devices are the account's
 		return
 	}
 
@@ -816,102 +613,11 @@ func (a *App) renderHostSharingPage(c *ui.Context) {
 					return
 				}
 
-				left := func() { a.renderPairNewPhoneCard(c) }
-				right := func() {
-					ui.Column(c).FillWidth().Gap(22).Children(func() {
-						a.renderActiveClientsSection(c)
-						a.renderHostGatewaySection(c)
-						a.renderHostPermissionsSection(c)
-						a.renderTrustedPeersSection(c)
-					})
-				}
-				if wide {
-					ui.Row(c).FillWidth().Gap(20).AlignItems(ui.Start).Children(func() {
-						ui.Column(c).Width(340).Shrink(0).Children(left)
-						ui.Column(c).Grow(1).MinWidth(0).Children(right)
-					})
-				} else {
-					left()
-					right()
-				}
+				a.renderActiveClientsSection(c)
+				a.renderHostGatewaySection(c)
+				a.renderHostPermissionsSection(c)
 			})
 		})
-	})
-}
-
-func (a *App) renderPairNewPhoneCard(c *ui.Context) {
-	t := c.Theme()
-	link, ok := a.localPairingLink()
-	code := a.localHost.PIN()
-	exp := a.localHost.PINExpiresAt()
-	info := a.localHost.HostInfo()
-
-	card := ui.Column(c).FillWidth().Padding(22).Gap(16).Radius(22).Background(t.Surface).AlignItems(ui.Center)
-	titleSize, qr, codeSize := float32(16), float32(220), float32(30)
-	if macStyle {
-		card.Padding(16).Gap(12).Radius(10).Background(macGroupFill(t)).Border(0.5, macHairline(t))
-		titleSize, qr, codeSize = 13, 180, 24
-	}
-	card.Children(func() {
-		ui.Text(c, tr("连接新手机")).FontSize(titleSize).Bold().AlignSelf(ui.Start)
-		ui.Box(c).Size(qr, qr).Padding(14).Radius(18).Background(ui.RGB(255, 255, 255)).Center().Children(func() {
-			if !ok {
-				ui.Text(c, tr("没有可用的网络地址")).FontSize(12.5).TextColor(ui.RGB(90, 90, 98))
-			} else if bmp := a.pairingQRBitmap(link.URL()); bmp != nil {
-				ui.Image(c, bmp).Fit(ui.Contain).Fill().Label(tr("配对二维码"))
-			}
-		})
-		ui.Text(c, tr("用 iPhone 相机扫码，或在手机上输入配对码")).FontSize(13).TextColor(t.TextMuted).TextAlign(ui.Center)
-		ui.Text(c, code).Font("monospace").FontSize(codeSize).FontWeight(500).LetterSpacing(3).Selectable()
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			if !exp.IsZero() {
-				ui.Textf(c, tr("%s 后刷新"), formatCountdown(time.Until(exp))).FontSize(12.5).TextColor(t.TextMuted).FontFeatures("tnum")
-			} else {
-				ui.Text(c, tr("固定配对码")).FontSize(12.5).TextColor(t.TextMuted)
-			}
-			if pillButton(c.Key("host-rot"), tr("换一个"), false, 28).Clicked() {
-				a.localHost.RotatePIN()
-			}
-			if pillButton(c.Key("host-cp"), tr("复制"), false, 28).Clicked() {
-				c.WriteClipboard(code)
-				c.Toast(tr("已复制配对码"))
-			}
-		})
-		ui.Divider(c)
-		kv := func(k, v string, mono bool) {
-			ui.Row(c).FillWidth().Gap(12).Children(func() {
-				ui.Text(c, k).FontSize(12.5).TextColor(t.TextMuted).Shrink(0)
-				ui.Spacer(c)
-				el := ui.Text(c, v).FontSize(12.5).SingleLine().TruncateMiddle().Selectable()
-				if mono {
-					el.Font("monospace")
-				}
-			})
-		}
-		kv(tr("设备 ID"), info.HostID, true)
-		if len(link.LAN) == 0 {
-			kv(tr("局域网"), tr("无"), false)
-		}
-		for _, ep := range link.LAN {
-			if isTailscaleEndpoint(ep) {
-				kv("Tailscale", ep, true)
-			} else {
-				kv(tr("局域网"), ep, true)
-			}
-		}
-		online, relayURL, relayErr := a.localHost.RelayStatus()
-		switch {
-		case online:
-			kv(tr("网关"), relayDisplayHost(relayURL), true)
-		case relayURL != "" && a.localHost.RelayAwaitingApproval():
-			kv(tr("网关"), tr("等待批准"), false)
-		case relayURL != "" && relayErr != "":
-			kv(tr("网关"), tr("连不上"), false)
-		case relayURL != "":
-			kv(tr("网关"), tr("正在连接…"), false)
-		default:
-			kv(tr("网关"), tr("未开启"), false)
-		}
 	})
 }
 
@@ -1119,40 +825,6 @@ func (a *App) renderHostPermissionsSection(c *ui.Context) {
 			a.renderPermStatusRow(c, screenRecordingTitle(), tr("只采集手机选中的那个窗口"), a.permScreenOK, permissionflow.ScreenRecording, true)
 			ui.Divider(c)
 			a.renderPermStatusRow(c, accessibilityTitle(), tr("把手机上的点按、滚动和键盘输入送到窗口"), a.permAccessOK, permissionflow.Accessibility, false)
-		})
-	})
-}
-
-func (a *App) renderTrustedPeersSection(c *ui.Context) {
-	t := c.Theme()
-	peers := a.localHost.TrustedPeers()
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		sectionHeader(c, tr("已配对设备"), fmt.Sprintf("%d", len(peers)))
-		groupedCard(c, func() {
-			if len(peers) == 0 {
-				ui.Row(c).FillWidth().Padding(18, 16).Children(func() {
-					ui.Text(c, tr("还没有配对过的设备")).FontSize(13).TextColor(t.TextMuted)
-				})
-				return
-			}
-			for i, p := range peers {
-				p := p
-				if i > 0 {
-					ui.Divider(c).Margin(0, 0, 0, 52)
-				}
-				name := p.DeviceName
-				if name == "" {
-					name = tr("未命名设备")
-				}
-				sub := tr("配对于 ") + time.Unix(p.PairedAt, 0).Format("2006-01-02")
-				a.deviceRow(c, "peer-"+p.DeviceID, "iphone", svgPhone, name, sub, func() {
-					if pillButton(c.Key("rev-"+p.DeviceID), tr("移除"), false, 32).Clicked() {
-						a.localHost.RemoveTrustedPeer(p.DeviceID)
-						a.localHost.DisconnectClient(p.DeviceID)
-						c.Toast(tr("已移除，") + name + tr(" 下次连接需要重新配对"))
-					}
-				})
-			}
 		})
 	})
 }
@@ -1405,7 +1077,7 @@ func (a *App) renderGatewayPage(c *ui.Context) {
 									a.saveSettings()
 									a.selectedHostID = ep
 									a.endpointInput = ep
-									a.connectToEndpoint(ep, "")
+									a.connectToEndpoint(ep)
 								}
 							})
 						})
@@ -1432,43 +1104,4 @@ func formatRelativeTime(unixSec int64) string {
 		return fmt.Sprintf(tr("%d小时前"), int(d.Hours()))
 	}
 	return time.Unix(unixSec, 0).Format("01-02 15:04")
-}
-
-// renderMacPINPrompt asks for the pairing code, only once a computer has said it wants one.
-func (a *App) renderMacPINPrompt(c *ui.Context) {
-	t := c.Theme()
-	target := a.pinPromptHost
-	if target == "" {
-		target = tr("那台电脑")
-	}
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		sectionHeader(c, tr("第一次连接 ")+target, "")
-		groupedCard(c, func() {
-			ui.Column(c).FillWidth().Padding(12).Gap(10).Children(func() {
-				ui.Text(c, tr("输入 ")+target+tr(" 上「让手机连到这台电脑」页显示的配对码。配对一次以后就不用再输。")).
-					FontSize(12.5).TextColor(t.TextMuted)
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					in := macField(c, ui.TextInput(c.Key("m-pin-in"), &a.pinInput).
-						Placeholder(tr("配对码")).Capitalize(ui.CapitalizeCharacters).Autocorrect(false).
-						Font("monospace").MaxLength(16).Label(tr("配对码"))).Height(28).Grow(1).MinWidth(0)
-					if macButton(c.Key("m-pin-cancel"), tr("取消"), false).Clicked() {
-						a.needPINPrompt, a.pinPromptErr, a.pinInput = false, "", ""
-						a.manualOpen = false
-					}
-					ep := a.desiredEndpoint
-					if ep == "" {
-						ep = strings.TrimSpace(a.endpointInput)
-					}
-					if (macButton(c.Key("m-do-connect"), tr("连接"), true).Clicked() || in.Submitted()) && ep != "" && strings.TrimSpace(a.pinInput) != "" {
-						a.needPINPrompt = false
-						a.selectedHostID = ep
-						a.connectToEndpoint(ep, auth.NormalizePairingCode(a.pinInput))
-					}
-				})
-				if a.pinPromptErr != "" {
-					ui.Text(c, a.pinPromptErr).FontSize(12.5).TextColor(t.Danger)
-				}
-			})
-		})
-	})
 }

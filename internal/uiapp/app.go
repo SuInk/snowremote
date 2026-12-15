@@ -130,20 +130,11 @@ type App struct {
 	discovered       []discovery.DiscoveredHost
 	endpointInput    string
 	uu               uuUI // UU Remote account and its ways to AnyRemote computers (uu_ui.go)
-	pinInput         string
 	desiredEndpoint  string
-	desiredPIN       string
 	reconnecting     bool
 	reconnectAttempt int
 	reconnectSeq     uint64
-	needPINPrompt    bool
-	pinPromptHost    string // hostname of the computer asking for a pairing code
-	pinPromptErr     string // why the last code was refused
-	manualOpen       bool   // the 输入地址 card on the 电脑 page
-	scanSheetOpen    bool
-	addSheetOpen     bool            // 添加电脑: 扫码连接 or 输入地址
 	pendingToast     string          // shown on the next frame, for work that ends off the UI thread
-	scanning         bool            // the native QR scanner is up
 	winRefresh       ui.RefreshState // pull to refresh on the phone windows page
 	winRefreshAt     time.Time
 	connecting       bool
@@ -212,10 +203,6 @@ type App struct {
 
 	hostPageVisible atomic.Bool // read by the timer goroutine
 
-	// Pairing QR code of this Mac, made once per pairing link
-	qrBitmap    *ui.Bitmap
-	qrBitmapURL string
-
 	// Connect gateway, as the phone sees it
 	gatewayHosts     []relay.HostStatus
 	gatewayErr       string
@@ -239,7 +226,6 @@ type Options struct {
 	SimulateMobile     bool
 	ConfigDir          string
 	InitialEndpoint    string
-	InitialPIN         string
 	InitialHostID      string
 	AutoOpenWindowID   uint32
 }
@@ -284,7 +270,6 @@ func New(opts Options) (*App, error) {
 		iconCache:         make(map[string]*ui.Bitmap),
 		iconLoading:       make(map[string]bool),
 		endpointInput:     ep,
-		pinInput:          opts.InitialPIN,
 		autoOpenWinID:     opts.AutoOpenWindowID,
 		frameSlot:         make(chan protocol.VideoFrame, 1),
 		cursorRX:          0.5,
@@ -348,13 +333,6 @@ func (a *App) OpenPreferences() {
 		a.leaveStreamToBrowser()
 	}
 	a.page = navPreferences
-}
-
-func (a *App) OpenHostSharing() {
-	if a.mode == modeWindowStream {
-		a.leaveStreamToBrowser()
-	}
-	a.page = navDevices
 }
 
 func (a *App) OpenConnectModal() {
@@ -462,9 +440,7 @@ func (a *App) AttachWindow(win *mygo.Window) {
 	a.refreshPermissionsUI()
 
 	if runtime.GOOS != "ios" && runtime.GOOS != "android" && a.endpointInput != "" && a.conn == nil && !a.connecting {
-		a.connectToEndpoint(a.endpointInput, a.pinInput)
-	} else if runtime.GOOS == "ios" && a.endpointInput != "" && a.pinInput != "" && a.conn == nil && !a.connecting {
-		a.autoConnectMobileCandidates(a.endpointInput, a.pinInput)
+		a.connectToEndpoint(a.endpointInput)
 	}
 
 	go a.watchRelays(a.scanCtx)
@@ -629,8 +605,8 @@ func (a *App) startEmbeddedHost() {
 		a.localHostErr = fmt.Sprintf(tr("端口 %d 已被占用"), protocol.DefaultPort)
 		return
 	}
-	srv.SetPairingApprover(a.approvePairing)
-	srv.SetAccess(!a.settings.AccountControlOff, a.settings.PairingOn)
+	srv.SetAccess(!a.settings.AccountControlOff, false)
+	srv.SetAccountOnly(true) // only this account's devices: no pairing code, no asking here
 	a.localHost = srv
 	a.localHostCtx = ctx
 	a.localHostCancel = cancel
@@ -794,8 +770,6 @@ drained:
 			c.Toast(a.pendingToast)
 			a.pendingToast = ""
 		}
-		a.renderAddSheet(c)
-		a.renderScanSheet(c)
 	})
 }
 
@@ -809,12 +783,6 @@ func (a *App) renderBanners(c *ui.Context) {
 		ui.Row(c).FillWidth().Padding(8, 14).Gap(8).AlignItems(ui.Center).
 			Background(t.Surface).Children(func() {
 			ui.Text(c, a.errorBanner).FontSize(12).TextColor(t.Danger).Grow(1)
-			if a.needPINPrompt {
-				if ui.Button(c, tr("去配对")).Clicked() {
-					a.page = navDevices
-					a.errorBanner = ""
-				}
-			}
 			if toolbarIconButton(c.Key("close-err"), "xmark", svgClose, tr("关闭"), false).Clicked() {
 				a.errorBanner = ""
 			}
@@ -1963,7 +1931,7 @@ func (a *App) renderTerminalView(c *ui.Context) {
 
 // MARK: - Connection & Session Actions
 
-func (a *App) connectToEndpoint(endpoint, pin string) {
+func (a *App) connectToEndpoint(endpoint string) {
 	if a.isOwnEndpoint(endpoint) {
 		a.errorBanner = tr("这是本机自己，不能连接并控制本机")
 		a.page = navDevices
@@ -1971,7 +1939,6 @@ func (a *App) connectToEndpoint(endpoint, pin string) {
 	}
 	a.disconnectRemote()
 	a.desiredEndpoint = endpoint
-	a.desiredPIN = pin
 	a.connecting = true
 	a.connectingSince = time.Now()
 	if a.win != nil {
@@ -1982,7 +1949,7 @@ func (a *App) connectToEndpoint(endpoint, pin string) {
 	a.autoSpawnedTerm = false
 	a.reconnectSeq++
 	seq := a.reconnectSeq
-	a.dialEndpointAsync(endpoint, pin, false, seq)
+	a.dialEndpointAsync(endpoint, false, seq)
 }
 
 // isOwnEndpoint reports whether an endpoint is this device's own host: a loopback address, or this
@@ -2013,73 +1980,11 @@ func (a *App) isOwnEndpoint(endpoint string) bool {
 	return false
 }
 
-// autoConnectMobileCandidates races comma-separated candidate host endpoints (Wi-Fi LAN, USB-C NCM link, Tailscale)
-// so an iPhone connects immediately over whichever network route reaches the Mac first.
-func (a *App) autoConnectMobileCandidates(rawEndpoints, pin string) {
-	parts := strings.Split(rawEndpoints, ",")
-	var cands []string
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p != "" {
-			cands = append(cands, p)
-		}
-	}
-	if len(cands) == 0 {
-		return
-	}
-	a.endpointInput = cands[0]
-	if len(cands) == 1 {
-		a.connectToEndpoint(cands[0], pin)
-		return
-	}
-	a.connecting = true
-	go func() {
-		winnerCh := make(chan string, len(cands))
-		for _, ep := range cands {
-			ep := ep
-			go func() {
-				conn, err := net.DialTimeout("tcp", ep, 1500*time.Millisecond)
-				if err == nil {
-					_ = conn.Close()
-					winnerCh <- ep
-				} else {
-					winnerCh <- ""
-				}
-			}()
-		}
-		chosen := ""
-		for range cands {
-			res := <-winnerCh
-			if res != "" && chosen == "" {
-				chosen = res
-				break
-			}
-		}
-		if chosen == "" {
-			chosen = cands[0]
-		}
-		a.runUI(func() {
-			a.endpointInput = chosen
-			a.selectedHostID = chosen
-			a.connectToEndpoint(chosen, pin)
-		})
-	}()
-}
-
-func (a *App) dialEndpointAsync(endpoint, pin string, isAutoResume bool, seq uint64) {
+func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) {
 	forceTCP := a.settings.ForceTCP
 	go func() {
 		cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
-			Endpoint:    endpoint,
-			PIN:         pin,
-			AskApproval: pin == "" && !isAutoResume,
-			OnApproval: func(code string, host protocol.HostInfo) {
-				a.runUI(func() {
-					if seq == a.reconnectSeq {
-						a.pairWaitCode, a.pinPromptHost = code, host.Hostname
-					}
-				})
-			},
+			Endpoint:   endpoint,
 			Store:      a.authStore,
 			ICEServers: protocol.DefaultSTUN(),
 			ForceTCP:   forceTCP,
@@ -2188,18 +2093,7 @@ func (a *App) dialEndpointAsync(endpoint, pin string, isAutoResume bool, seq uin
 				return
 			}
 			a.connecting = false
-			a.pairWaitCode = ""
 			if err != nil {
-				var denied *clientconn.ErrPairingDenied
-				if errors.As(err, &denied) {
-					// Refused at the computer, or nobody answered: the code still works.
-					a.reconnecting = false
-					a.needPINPrompt = true
-					a.pinPromptHost = snap.Host.Hostname
-					a.pinPromptErr = denied.Reason + tr("。也可以输入那台电脑上的配对码")
-					a.page = navDevices
-					return
-				}
 				if errors.Is(err, clientconn.ErrSelfConnect) {
 					// Not something a retry fixes: this endpoint is this device's own host.
 					a.reconnecting = false
@@ -2208,18 +2102,13 @@ func (a *App) dialEndpointAsync(endpoint, pin string, isAutoResume bool, seq uin
 					a.page = navDevices
 					return
 				}
-				if errors.Is(err, clientconn.ErrPINRequired) {
+				var denied *clientconn.ErrPairingDenied
+				if errors.Is(err, clientconn.ErrPINRequired) || errors.As(err, &denied) {
+					// The computer doesn't take this device as one of its account's: only those connect.
 					a.reconnecting = false
-					a.needPINPrompt = true
-					a.pinPromptHost = snap.Host.Hostname
-					a.pinPromptErr = ""
-					a.page = navDevices
-					return
-				}
-				if msg := pairingErrorMessage(err); msg != "" {
-					a.reconnecting = false
-					a.needPINPrompt = true
-					a.pinPromptErr = msg
+					a.desiredEndpoint = ""
+					a.failedEP = endpoint
+					a.failedMsg = tr("这台电脑不在你的账号里，只能连接自己账号里的设备")
 					a.page = navDevices
 					return
 				}
@@ -2241,7 +2130,6 @@ func (a *App) dialEndpointAsync(endpoint, pin string, isAutoResume bool, seq uin
 			a.snapshot = snap
 			a.reconnecting = false
 			a.reconnectAttempt = 0
-			a.needPINPrompt = false
 			a.unlockInProgress = false
 			a.unlockFailedThisLock = false
 			a.errorBanner = ""
@@ -2290,7 +2178,6 @@ func (a *App) scheduleAutoReconnect(seq uint64) {
 		delay = 4 * time.Second
 	}
 	ep := a.desiredEndpoint
-	pin := a.desiredPIN
 	go func() {
 		select {
 		case <-a.scanCtx.Done():
@@ -2300,7 +2187,7 @@ func (a *App) scheduleAutoReconnect(seq uint64) {
 				if !a.reconnecting || seq != a.reconnectSeq || ep == "" {
 					return
 				}
-				a.dialEndpointAsync(ep, pin, true, seq)
+				a.dialEndpointAsync(ep, true, seq)
 			})
 		}
 	}()
@@ -2370,7 +2257,6 @@ func (a *App) frameDecodeWorker() {
 func (a *App) disconnectRemote() {
 	a.disablePortraitReflowAndRestore()
 	a.desiredEndpoint = ""
-	a.desiredPIN = ""
 	a.reconnecting = false
 	a.reconnectSeq++
 	a.closeActiveTermWidget()

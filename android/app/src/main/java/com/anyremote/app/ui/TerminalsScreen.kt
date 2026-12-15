@@ -48,7 +48,6 @@ import com.anyremote.app.core.TermSession
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TerminalsScreen(model: AppModel) {
-    var address by remember { mutableStateOf(false) }
     val snap = model.snapshot
     val connected = snap != null && model.connection.connected
     Scaffold(
@@ -62,7 +61,7 @@ fun TerminalsScreen(model: AppModel) {
         Box(Modifier.padding(top = inner.calculateTopPadding()).fillMaxSize()) {
             if (!connected) {
                 // No computer picked: the computers, one tap from their terminals.
-                ComputerList(model) { address = true }
+                ComputerList(model)
             } else if (snap!!.sessions.isEmpty()) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -92,7 +91,6 @@ fun TerminalsScreen(model: AppModel) {
             }
         }
     }
-    if (address) AddressDialog(model) { address = false }
 }
 
 @OptIn(ExperimentalFoundationApi::class)

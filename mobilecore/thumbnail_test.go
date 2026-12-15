@@ -41,7 +41,9 @@ func TestThumbnails(t *testing.T) {
 	if p := c.ThumbnailPath(42); p != "" {
 		t.Fatalf("a still before connecting: %q", p)
 	}
-	c.Connect(fmt.Sprintf("127.0.0.1:%d", srv.Port()), "13572468")
+	ep := fmt.Sprintf("127.0.0.1:%d", srv.Port())
+	trustOn(t, c, ep, "13572468")
+	c.Connect(ep)
 	deadline := time.Now().Add(10 * time.Second)
 	for r.last().Phase != PhaseConnected && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)

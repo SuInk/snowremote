@@ -26,9 +26,6 @@ struct AnyRemoteApp: App {
                         model.open(app: app)
                         return
                     }
-                    if !model.connect(link: url.absoluteString) {
-                        model.alert = "这不是 AnyRemote 的配对链接"
-                    }
                 }
                 .onReceive(inbox.$link.compactMap { $0 }) { link in
                     inbox.link = nil
@@ -116,8 +113,8 @@ private struct RecoveryCode: Identifiable {
 }
 
 extension View {
-    /// The pairing-code sheet and the alert, from whichever view is on top: the 电脑 panel while it is
-    /// up (a view under a sheet can't present), the tabs otherwise.
+    /// The alert, from whichever view is on top: the 电脑 panel while it is up (a view under a sheet
+    /// can't present), the tabs otherwise.
     func modelPrompts(when active: Bool) -> some View {
         modifier(ModelPrompts(active: active))
     }
@@ -129,56 +126,10 @@ private struct ModelPrompts: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .sheet(item: Binding(get: { active ? model.pinPrompt : nil }, set: { model.pinPrompt = $0 })) { prompt in
-                PINPromptView(prompt: prompt)
-            }
-            .sheet(isPresented: Binding(get: { active && model.connection.phase == .approval && model.pinPrompt == nil },
-                                        set: { if !$0, model.connection.phase == .approval { model.disconnect() } })) {
-                ApprovalWaitView()
-            }
             .alert("提示", isPresented: Binding(get: { active && model.alert != nil }, set: { if !$0 { model.alert = nil } })) {
                 Button("好", role: .cancel) {}
             } message: {
                 Text(model.alert ?? "")
             }
-    }
-}
-
-/// Waiting for the computer's person to click 允许, with the digits both screens show.
-private struct ApprovalWaitView: View {
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        let s = model.connection
-        VStack(spacing: 18) {
-            Image(systemName: "laptopcomputer.and.iphone")
-                .font(.system(size: 44))
-                .foregroundStyle(.tint)
-                .padding(.top, 28)
-            Text("请在\(s.host.hostname.isEmpty ? "电脑" : s.host.hostname)上点「允许」")
-                .font(.title3.weight(.semibold))
-                .multilineTextAlignment(.center)
-            Text(s.approvalCode)
-                .font(.system(size: 40, weight: .bold, design: .monospaced))
-                .tracking(6)
-            Text("电脑上会显示同样的数字。一样就说明连接没有被人从中间截获。")
-                .font(.subheadline)
-                .foregroundStyle(Color.secondary)
-                .multilineTextAlignment(.center)
-            ProgressView()
-            Spacer()
-            HStack(spacing: 12) {
-                Button("取消") { model.disconnect() }
-                    .frame(maxWidth: .infinity)
-                Button("改用配对码") { model.usePairingCode() }
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-        }
-        .padding(.horizontal, 24)
-        .padding(.bottom, 12)
-        .presentationDetents([.medium])
-        .interactiveDismissDisabled(false)
     }
 }

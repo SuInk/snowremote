@@ -63,9 +63,6 @@ type accountState struct {
 	acctFetchedAt  time.Time
 	acctNewCode    string // a recovery code just made: shown until the person says it's written down
 	acctHostErr    string // the embedded host refused the chain
-
-	pairAsk      *pairAsk // a device asking this Mac to let it in, on screen until answered
-	pairWaitCode string   // connecting to a computer whose person is asked to allow this Mac: the digits
 }
 
 func (a *App) accountService() string {
@@ -441,7 +438,7 @@ func (a *App) accountDeviceRow(c *ui.Context, d acctDevice, manage bool) {
 					if pillButton(c.Key("acct-conn-"+d.DeviceID), tr("连接"), false, 32).Clicked() {
 						a.selectedHostID = ep
 						a.endpointInput = ep
-						a.connectToEndpoint(ep, "")
+						a.connectToEndpoint(ep)
 					}
 				}
 				if manage && !d.IsSelf {
