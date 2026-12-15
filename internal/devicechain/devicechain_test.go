@@ -73,9 +73,9 @@ func TestChainLifecycle(t *testing.T) {
 	if err := c.append(mac, addRec(phone, "iPhone")); err != nil {
 		t.Fatalf("add phone: %v", err)
 	}
-	// A device not on the account can't add itself.
-	if err := c.append(thief, addRec(thief, "x")); err == nil {
-		t.Fatal("a stranger added itself")
+	// A device not on the account can't add another device.
+	if err := c.append(thief, addRec(newDevice(t), "x")); err == nil {
+		t.Fatal("a stranger added another device")
 	}
 	// The recovery code, typed differently, still signs.
 	rec2, err := RecoverySigner(strings.ToLower(strings.ReplaceAll(code, "-", " ")))
@@ -214,5 +214,24 @@ func TestSignInMessageAndApprovalCode(t *testing.T) {
 	}
 	if _, err := RecoverySigner("not-a-code"); err == nil {
 		t.Fatal("bad recovery code accepted")
+	}
+}
+
+// A device that signed in may add itself, signed with its own keys; then it signs like any other.
+func TestSelfJoin(t *testing.T) {
+	mac, laptop := newDevice(t), newDevice(t)
+	rec, _ := RecoverySigner(NewRecoveryCode())
+	c := newChain(t, mac, rec)
+	if err := c.append(laptop, addRec(laptop, "MacBook")); err != nil {
+		t.Fatalf("self-join: %v", err)
+	}
+	if err := c.append(laptop, addRec(laptop, "MacBook")); err == nil {
+		t.Fatal("joined twice")
+	}
+	if err := c.append(laptop, Record{Op: OpRemove, DeviceID: mac.ID}); err != nil {
+		t.Fatalf("a self-joined device signs: %v", err)
+	}
+	if _, err := Verify(c.acct, c.recs); err != nil {
+		t.Fatal(err)
 	}
 }

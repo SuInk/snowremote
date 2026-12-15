@@ -284,6 +284,9 @@ func (st *State) Apply(r Record) error {
 	if r.TS <= 0 {
 		return fail("no time")
 	}
+	if st.Seq == 0 && r.Op != OpGenesis {
+		return fail("the chain must start with genesis")
+	}
 
 	// The keys the signer must hold.
 	var signer Keys
@@ -291,6 +294,13 @@ func (st *State) Apply(r Record) error {
 	case r.Op == OpGenesis:
 		if r.DeviceKeys == nil || r.Signer != r.DeviceID {
 			return fail("genesis must be signed by its own device")
+		}
+		signer = *r.DeviceKeys
+	case r.Op == OpAdd && r.Signer == r.DeviceID:
+		// A device joining on its own say: whoever signed in to the account may join it (the service
+		// lets only a signed-in device send this). Its own keys sign it, so it is still that device.
+		if r.DeviceKeys == nil {
+			return fail("no device keys")
 		}
 		signer = *r.DeviceKeys
 	case r.Signer == SignerRecovery:

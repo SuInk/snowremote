@@ -391,6 +391,9 @@ func (s *Session) status(ctx context.Context) (Status, error) {
 			out.Usernames = append(out.Usernames, i.Username)
 		}
 	}
+	if me.DeviceStatus == account.StatusPending && s.join(ctx) {
+		return s.status(ctx) // joined: read the account as a device on it
+	}
 	if me.DeviceStatus == account.StatusActive {
 		if err := s.syncChain(ctx, cl, access); err != nil {
 			return Status{}, err
@@ -412,6 +415,37 @@ func (s *Session) syncChain(ctx context.Context, cl *account.Client, access stri
 		s.OnChain(acct, kept)
 	}
 	return nil
+}
+
+// join adds this signed-in device to the account's chain on its own say, signed with its own keys: a
+// device that signed in needs no other device's approval. False when it couldn't (the account has no
+// chain yet, the service is older, offline): the device stays waiting and the next status tries again.
+// Under mu.
+func (s *Session) join(ctx context.Context) bool {
+	me, err := s.signer()
+	if err != nil {
+		return false
+	}
+	cl, access, err := s.access(ctx)
+	if err != nil {
+		return false
+	}
+	if recs, err := cl.Chain(ctx, access); err != nil || len(recs) == 0 {
+		return false
+	}
+	k := me.Keys()
+	if err := s.appendRecord(ctx, me, devicechain.Record{Op: devicechain.OpAdd, DeviceID: me.ID, DeviceName: s.DeviceName, Platform: s.Platform, DeviceKeys: &k}); err != nil {
+		return false
+	}
+	// The access token still says waiting: swap it for one that says active (a gateway reads it).
+	if sv := s.cur; sv != nil {
+		if res, err := cl.Refresh(ctx, sv.RefreshToken); err == nil {
+			next := *sv
+			next.RefreshToken, next.AccessToken, next.AccessExpiresAt = res.RefreshToken, res.AccessToken, res.AccessExpiresAt
+			s.set(&next)
+		}
+	}
+	return true
 }
 
 // Restore takes back a sign-in kept from before (OnSaved's).

@@ -1267,13 +1267,6 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func joinWithRecoveryCode(_ code: String) async -> Bool {
-        let c = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        let ok = await accountAction { core in try core.accountJoin(withRecoveryCode: c) }
-        if ok { await refreshAccount() }
-        return ok
-    }
-
     func approve(_ a: PendingApproval) async {
         if await accountAction({ core in try core.accountApprove(a.id) }) {
             approvals.removeAll { $0.id == a.id }

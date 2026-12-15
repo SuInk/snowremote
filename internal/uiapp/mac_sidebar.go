@@ -376,7 +376,7 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 	name, note := tr("未登录"), ""
 	switch {
 	case a.signedIn() && a.acctStatus.DeviceStatus == account.StatusPending:
-		name, note = a.accountName(), tr("等待批准")
+		name, note = a.accountName(), tr("正在加入…")
 	case a.signedIn():
 		name = a.accountName()
 	}

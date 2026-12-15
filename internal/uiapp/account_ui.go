@@ -570,7 +570,7 @@ func (a *App) renderAccountPage(c *ui.Context) {
 	}
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().MaxWidth(560).AlignSelf(ui.Center).Padding(8, 16, a.tabBarReserve(bottomSafe), 16).Gap(24).Children(func() {
-			ui.Text(c, tr("同一个 AnyRemote 账号里的电脑和手机互相信任，连接时不用配对码。新设备登录后，要在账号里已有的设备上批准，或者输入恢复码。")).
+			ui.Text(c, tr("同一个 AnyRemote 账号里的电脑和手机互相信任，连接时不用配对码。新设备登录同一个账号就会自动加入。")).
 				FontSize(14).LineHeight(1.5).TextColor(t.TextMuted).Padding(0, 4)
 
 			switch {
@@ -711,30 +711,23 @@ func (a *App) renderSignedIn(c *ui.Context) {
 	})
 }
 
-// renderPendingDevice is this Mac signed in but not let in yet.
+// renderPendingDevice is this Mac signed in but not on the account's chain yet. It joins on its own as
+// the account is read (accountsession.Session.Status), so this shows only for a moment, or while the
+// service can't be reached.
 func (a *App) renderPendingDevice(c *ui.Context) {
 	t := c.Theme()
 	card(c, func() {
-		ui.Text(c, tr("等待批准")).FontSize(17).Bold()
-		ui.Text(c, tr("在账号里另一台已登录的设备上打开「账号」，允许这台电脑加入。核对两边显示的数字一致：")).
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Spinner(c).Size(18, 18)
+			ui.Text(c, tr("正在加入账号…")).FontSize(15).Bold()
+		})
+		ui.Text(c, tr("这台电脑会自动加入账号，不用在别的设备上批准。")).
 			FontSize(13).LineHeight(1.5).TextColor(t.TextMuted)
-		ui.Text(c, a.acctStatus.ApprovalCode).Font("monospace").FontSize(34).Bold().AlignSelf(ui.Center)
-	})
-	card(c, func() {
-		ui.Text(c, tr("手边没有其他设备？")).FontSize(15).Bold()
-		in := a.accountInput(c, "acct-rc", tr("恢复码"), &a.acctRecoveryDraft, "XXXX-XXXX-XXXX-XXXX-XXXX-XXXX", false)
-		label := tr("用恢复码加入")
-		if a.acctBusy {
-			label = tr("请稍候…")
-		}
-		if pillButton(c.Key("acct-rc-join"), label, true, 44).FillWidth().Clicked() || in.Submitted() {
-			code := a.acctRecoveryDraft
-			a.accountCall(func() error { return a.acct.JoinWithRecoveryCode(code) }, func(err error) {
-				if err == nil {
-					a.acctRecoveryDraft = ""
-					a.refreshAccount()
-				}
-			})
+		if a.acctErr != "" && !a.acctBusy {
+			if pillButton(c.Key("acct-join-retry"), tr("重试"), false, 36).Clicked() {
+				a.acctErr = ""
+				a.refreshAccount()
+			}
 		}
 	})
 }

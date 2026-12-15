@@ -23,7 +23,7 @@ struct MeView: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(model.signedIn ? model.accountName : "登录账号")
                                     .font(.title3.weight(.semibold))
-                                Text(!model.signedIn ? "同账号设备互连免配对码" : model.accountPending ? "等另一台设备批准这台手机" : "AnyRemote 账号")
+                                Text(!model.signedIn ? "同账号设备互连免配对码" : model.accountPending ? "正在加入账号…" : "AnyRemote 账号")
                                     .font(.subheadline)
                                     .foregroundStyle(Color.secondary)
                                     .lineLimit(2)
@@ -150,82 +150,33 @@ struct AccountView: View {
     }
 }
 
-/// Signed in, waiting for a device already on the account to let this phone in.
+/// Signed in, not on the account's chain yet: the phone joins on its own as the account is read
+/// (every few seconds while this shows), so this is on screen only for a moment, or while offline.
 private struct PendingApprovalView: View {
     @EnvironmentObject private var model: AppModel
-    @State private var recoverySheet = false
 
     var body: some View {
         Form {
             Section {
                 VStack(spacing: 12) {
-                    Text("等另一台设备批准")
+                    ProgressView()
+                    Text("正在加入账号…")
                         .font(.headline)
-                    Text("已登录 \(model.accountUser)。在账号下的任意一台电脑或手机上批准这台手机，并核对两边显示的数字一致。")
+                    Text("已登录 \(model.accountUser)。这台手机会自动加入账号，不用在别的设备上批准。")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                    Text(model.account?.approvalCode.isEmpty == false ? model.account!.approvalCode : "··")
-                        .font(.system(size: 52, weight: .bold, design: .monospaced))
-                        .tracking(8)
-                        .padding(.vertical, 4)
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("等待中…").font(.footnote).foregroundStyle(.secondary)
-                    }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
-            }
-            Section {
-                Button("手边没有别的设备？用恢复码加入") { recoverySheet = true }
             } footer: {
                 if let err = model.accountError { Text(err).foregroundStyle(.red) }
             }
             Section {
+                Button("重试") { Task { await model.refreshAccount(showError: true) } }
                 Button("退出登录", role: .destructive) { Task { await model.signOut() } }
             }
         }
-        .sheet(isPresented: $recoverySheet) { RecoveryJoinSheet() }
-    }
-}
-
-private struct RecoveryJoinSheet: View {
-    @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
-    @State private var code = ""
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("恢复码", text: $code)
-                        .font(.system(.body, design: .monospaced))
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                } footer: {
-                    if let err = model.accountError {
-                        Text(err).foregroundStyle(.red)
-                    } else {
-                        Text("恢复码是注册时给你的那串字符。用它可以不经别的设备批准，直接让这台手机加入。")
-                    }
-                }
-            }
-            .navigationTitle("用恢复码加入")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { model.accountError = nil; dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    if model.accountBusy {
-                        ProgressView()
-                    } else {
-                        Button("加入") { Task { if await model.joinWithRecoveryCode(code) { dismiss() } } }
-                            .disabled(code.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
-                }
-            }
-        }
-        .presentationDetents([.medium])
     }
 }
 
