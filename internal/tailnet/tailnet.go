@@ -430,6 +430,7 @@ var notHostname = regexp.MustCompile(`[^a-z0-9-]+`)
 // Hostname turns a device's name into one fit for the tailnet: "Lei's iPhone" →
 // "anyremote-leis-iphone".
 func Hostname(name string) string {
+	name = strings.TrimSuffix(strings.TrimSuffix(name, "."), ".local")
 	h := strings.Trim(notHostname.ReplaceAllString(strings.ToLower(strings.ReplaceAll(name, "'", "")), "-"), "-")
 	if h == "" {
 		h = "device"
