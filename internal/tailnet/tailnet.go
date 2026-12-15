@@ -1,0 +1,441 @@
+// Package tailnet runs a Tailscale node inside this process (tailscale.com/tsnet), so a device can
+// reach its computers over the person's own tailnet without the Tailscale app or a VPN permission.
+//
+// There is one node per process. The computer side serves its HTTP handler on it (Serve); the
+// connecting side dials through it (Dial), which picks the node only for tailnet addresses
+// (100.64.0.0/10, fd7a:115c:a1e0::/48, *.ts.net) and otherwise dials as usual.
+package tailnet
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"tailscale.com/envknob"
+	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/tsnet"
+)
+
+// Config says how to run the node.
+type Config struct {
+	// Dir keeps the node's keys and login between runs.
+	Dir string
+	// Hostname is the name the node gets in the tailnet.
+	Hostname string
+	// ControlURL is a self-hosted control server (Headscale); "" is Tailscale's own.
+	ControlURL string
+}
+
+// State is where the node stands.
+type State string
+
+const (
+	StateOff        State = "off"         // not running
+	StateStarting   State = "starting"    // running, not yet in touch with the control server
+	StateNeedsLogin State = "needs_login" // waiting for the person to sign in at AuthURL
+	StateRunning    State = "running"     // signed in and on the tailnet
+	StateError      State = "error"
+)
+
+// Peer is another node on the tailnet.
+type Peer struct {
+	Name    string   `json:"name"`
+	DNSName string   `json:"dnsName,omitempty"`
+	OS      string   `json:"os,omitempty"`
+	IPs     []string `json:"ips"`
+	Online  bool     `json:"online"`
+	// Path is how traffic to it goes right now: "direct" (straight to the other device), "derp"
+	// (through a Tailscale relay server), or "" when nothing has gone to it yet.
+	Path     string `json:"path,omitempty"`
+	PathAddr string `json:"pathAddr,omitempty"` // the address (direct) or relay region (derp)
+}
+
+// Status is a snapshot of the node.
+type Status struct {
+	State      State    `json:"state"`
+	ControlURL string   `json:"controlURL,omitempty"`
+	AuthURL    string   `json:"authURL,omitempty"`
+	Name       string   `json:"name,omitempty"`
+	DNSName    string   `json:"dnsName,omitempty"`
+	IPs        []string `json:"ips,omitempty"`
+	Tailnet    string   `json:"tailnet,omitempty"`
+	Peers      []Peer   `json:"peers,omitempty"`
+	Error      string   `json:"error,omitempty"`
+}
+
+type node struct {
+	mu       sync.Mutex
+	cfg      Config
+	srv      *tsnet.Server
+	cancel   context.CancelFunc
+	status   Status
+	serves   map[int]*serving
+	watchers map[int]func(Status)
+	nextID   int
+}
+
+type serving struct {
+	h   http.Handler
+	srv *http.Server
+	ln  net.Listener
+}
+
+var n = &node{status: Status{State: StateOff}, serves: map[int]*serving{}, watchers: map[int]func(Status){}}
+
+// Start runs the node with cfg, or restarts it when cfg differs from the running one.
+func Start(cfg Config) error {
+	cfg.ControlURL = strings.TrimRight(strings.TrimSpace(cfg.ControlURL), "/")
+	if cfg.Dir == "" {
+		return errors.New("tailnet: no state directory")
+	}
+	n.mu.Lock()
+	if n.srv != nil && n.cfg == cfg {
+		n.mu.Unlock()
+		return nil
+	}
+	n.mu.Unlock()
+	Stop()
+
+	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
+		return err
+	}
+	// The node's own logs stay here: nothing goes to Tailscale's log servers.
+	envknob.SetNoLogsNoSupport()
+	srv := &tsnet.Server{
+		Dir:        cfg.Dir,
+		Hostname:   cfg.Hostname,
+		ControlURL: cfg.ControlURL,
+		Logf:       func(string, ...any) {},
+		UserLogf:   func(format string, a ...any) { log.Printf("[tailnet] "+format, a...) },
+	}
+	if err := srv.Start(); err != nil {
+		n.set(Status{State: StateError, ControlURL: cfg.ControlURL, Error: err.Error()})
+		return err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	n.mu.Lock()
+	n.cfg, n.srv, n.cancel = cfg, srv, cancel
+	for port, sv := range n.serves {
+		n.listenLocked(port, sv)
+	}
+	n.mu.Unlock()
+	n.set(Status{State: StateStarting, ControlURL: cfg.ControlURL})
+	go n.watch(ctx, srv)
+	return nil
+}
+
+// Stop shuts the node down; it keeps its login for the next Start.
+func Stop() {
+	n.mu.Lock()
+	srv, cancel := n.srv, n.cancel
+	n.srv, n.cancel = nil, nil
+	for _, sv := range n.serves {
+		if sv.srv != nil {
+			_ = sv.srv.Close()
+		}
+		sv.srv, sv.ln = nil, nil
+	}
+	n.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if srv != nil {
+		_ = srv.Close()
+	}
+	n.set(Status{State: StateOff})
+}
+
+// Logout signs the node out of the tailnet, stops it and forgets its keys.
+func Logout() error {
+	n.mu.Lock()
+	srv, dir := n.srv, n.cfg.Dir
+	n.mu.Unlock()
+	var err error
+	if srv != nil {
+		if lc, e := srv.LocalClient(); e == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			err = lc.Logout(ctx)
+			cancel()
+		}
+	}
+	Stop()
+	if dir != "" {
+		_ = os.RemoveAll(dir)
+	}
+	return err
+}
+
+// Current is the node's latest status.
+func Current() Status {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.status
+}
+
+// Running reports whether the node is signed in and on the tailnet.
+func Running() bool { return Current().State == StateRunning }
+
+// Watch calls f with every change of status (and once now); the returned func stops it.
+func Watch(f func(Status)) func() {
+	n.mu.Lock()
+	id := n.nextID
+	n.nextID++
+	n.watchers[id] = f
+	st := n.status
+	n.mu.Unlock()
+	f(st)
+	return func() {
+		n.mu.Lock()
+		delete(n.watchers, id)
+		n.mu.Unlock()
+	}
+}
+
+func (n *node) set(st Status) {
+	n.mu.Lock()
+	same := statusEqual(n.status, st)
+	n.status = st
+	ws := make([]func(Status), 0, len(n.watchers))
+	for _, f := range n.watchers {
+		ws = append(ws, f)
+	}
+	n.mu.Unlock()
+	if same {
+		return
+	}
+	for _, f := range ws {
+		f(st)
+	}
+}
+
+func statusEqual(a, b Status) bool {
+	return fmt.Sprintf("%+v", a) == fmt.Sprintf("%+v", b)
+}
+
+// watch keeps the status current: often while signing in, now and then once on the tailnet.
+func (n *node) watch(ctx context.Context, srv *tsnet.Server) {
+	lc, err := srv.LocalClient()
+	if err != nil {
+		n.set(Status{State: StateError, Error: err.Error()})
+		return
+	}
+	for {
+		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		st, err := lc.Status(cctx)
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		wait := time.Second
+		if err == nil {
+			s := convert(st)
+			n.mu.Lock()
+			s.ControlURL = n.cfg.ControlURL
+			n.mu.Unlock()
+			n.set(s)
+			if s.State == StateRunning {
+				wait = 10 * time.Second
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
+}
+
+func convert(st *ipnstate.Status) Status {
+	s := Status{AuthURL: st.AuthURL}
+	switch st.BackendState {
+	case "Running":
+		s.State = StateRunning
+	case "NeedsLogin", "NeedsMachineAuth":
+		s.State = StateNeedsLogin
+	default:
+		s.State = StateStarting
+	}
+	if s.State != StateNeedsLogin {
+		s.AuthURL = ""
+	}
+	for _, ip := range st.TailscaleIPs {
+		s.IPs = append(s.IPs, ip.String())
+	}
+	if st.Self != nil {
+		s.Name = st.Self.HostName
+		s.DNSName = strings.TrimSuffix(st.Self.DNSName, ".")
+	}
+	if st.CurrentTailnet != nil {
+		s.Tailnet = st.CurrentTailnet.Name
+	}
+	for _, p := range st.Peer {
+		pe := Peer{Name: p.HostName, DNSName: strings.TrimSuffix(p.DNSName, "."), OS: p.OS, Online: p.Online}
+		for _, ip := range p.TailscaleIPs {
+			pe.IPs = append(pe.IPs, ip.String())
+		}
+		switch {
+		case p.CurAddr != "":
+			pe.Path, pe.PathAddr = "direct", p.CurAddr
+		case p.Relay != "" && p.Active:
+			pe.Path, pe.PathAddr = "derp", p.Relay
+		}
+		s.Peers = append(s.Peers, pe)
+	}
+	sort.Slice(s.Peers, func(i, j int) bool { return s.Peers[i].Name < s.Peers[j].Name })
+	if len(st.Health) > 0 && s.State != StateRunning {
+		s.Error = strings.Join(st.Health, "; ")
+	}
+	return s
+}
+
+// PeerPath says how traffic to the tailnet address ip goes right now ("direct", "derp" or "").
+func PeerPath(ip string) (path, addr string) {
+	for _, p := range Current().Peers {
+		for _, a := range p.IPs {
+			if a == ip {
+				return p.Path, p.PathAddr
+			}
+		}
+	}
+	return "", ""
+}
+
+// OnlinePeerIPs lists one IPv4 tailnet address of each online peer.
+func OnlinePeerIPs() []string {
+	st := Current()
+	if st.State != StateRunning {
+		return nil
+	}
+	var out []string
+	for _, p := range st.Peers {
+		if !p.Online {
+			continue
+		}
+		for _, ip := range p.IPs {
+			if strings.Contains(ip, ".") {
+				out = append(out, ip)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// Serve serves h on the node at port whenever it runs; the returned func stops that.
+func Serve(port int, h http.Handler) func() {
+	sv := &serving{h: h}
+	n.mu.Lock()
+	if old := n.serves[port]; old != nil && old.srv != nil {
+		_ = old.srv.Close()
+	}
+	n.serves[port] = sv
+	if n.srv != nil {
+		n.listenLocked(port, sv)
+	}
+	n.mu.Unlock()
+	return func() {
+		n.mu.Lock()
+		if n.serves[port] == sv {
+			delete(n.serves, port)
+		}
+		if sv.srv != nil {
+			_ = sv.srv.Close()
+		}
+		n.mu.Unlock()
+	}
+}
+
+func (n *node) listenLocked(port int, sv *serving) {
+	ln, err := n.srv.Listen("tcp", fmt.Sprintf(":%d", port))
+	if err != nil {
+		log.Printf("[tailnet] listen :%d: %v", port, err)
+		return
+	}
+	hs := &http.Server{Handler: sv.h, ReadHeaderTimeout: 15 * time.Second}
+	sv.srv, sv.ln = hs, ln
+	go func() { _ = hs.Serve(ln) }()
+}
+
+var (
+	cgnat  = netip.MustParsePrefix("100.64.0.0/10")
+	ula6   = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
+	dialer = &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 15 * time.Second}
+)
+
+// IsTailnetHost reports whether host (no port) is a tailnet address or MagicDNS name.
+func IsTailnetHost(host string) bool {
+	host = strings.Trim(host, "[]")
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return cgnat.Contains(ip) || ula6.Contains(ip)
+	}
+	return strings.HasSuffix(strings.TrimSuffix(host, "."), ".ts.net")
+}
+
+// Usable reports whether Dial would send addr (host:port) through the node.
+func Usable(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	return IsTailnetHost(host) && Running()
+}
+
+// Dial connects to addr: through the node when it runs and addr is on the tailnet (falling back to
+// the system's own network, which may have the Tailscale app), otherwise as usual. viaNode reports
+// which way the connection went.
+func Dial(ctx context.Context, network, addr string) (conn net.Conn, viaNode bool, err error) {
+	if Usable(addr) {
+		n.mu.Lock()
+		srv := n.srv
+		n.mu.Unlock()
+		if srv != nil {
+			cctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+			c, err := srv.Dial(cctx, network, addr)
+			cancel()
+			if err == nil {
+				return c, true, nil
+			}
+			log.Printf("[tailnet] dial %s through the node: %v; trying the system network", addr, err)
+		}
+	}
+	c, err := dialer.DialContext(ctx, network, addr)
+	return c, false, err
+}
+
+// DialContext is Dial without saying which way it went, for http.Transport and the like.
+func DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	c, _, err := Dial(ctx, network, addr)
+	return c, err
+}
+
+// HTTPClient makes plain HTTP requests that reach tailnet addresses through the node when it runs.
+var HTTPClient = &http.Client{Transport: &http.Transport{
+	DialContext:         DialContext,
+	MaxIdleConnsPerHost: 2,
+	IdleConnTimeout:     30 * time.Second,
+}}
+
+var notHostname = regexp.MustCompile(`[^a-z0-9-]+`)
+
+// Hostname turns a device's name into one fit for the tailnet: "Lei's iPhone" →
+// "anyremote-leis-iphone".
+func Hostname(name string) string {
+	h := strings.Trim(notHostname.ReplaceAllString(strings.ToLower(strings.ReplaceAll(name, "'", "")), "-"), "-")
+	if h == "" {
+		h = "device"
+	}
+	if len(h) > 40 {
+		h = h[:40]
+	}
+	return "anyremote-" + h
+}

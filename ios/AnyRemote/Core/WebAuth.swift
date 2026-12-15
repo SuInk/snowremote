@@ -31,6 +31,12 @@ final class WebAuth: NSObject, ASWebAuthenticationPresentationContextProviding {
         }
     }
 
+    /// Closes the sheet, if open (its start throws Canceled).
+    func cancel() {
+        session?.cancel()
+        session = nil
+    }
+
     nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         MainActor.assumeIsolated {
             let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }

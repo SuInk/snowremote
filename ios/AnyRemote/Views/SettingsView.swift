@@ -60,7 +60,7 @@ struct MeView: View {
                         Label("高级", systemImage: "slider.horizontal.3")
                     }
                 } footer: {
-                    Text("UU 远程账号。")
+                    Text("内置 Tailscale、UU 远程账号。")
                 }
 
                 Section {
@@ -85,6 +85,7 @@ struct AdvancedSettingsView: View {
 
     var body: some View {
         List {
+            TailnetSection()
             UUAccountSection(account: uu.account)
         }
         .navigationTitle("高级")

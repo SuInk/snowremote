@@ -845,5 +845,17 @@
   "下面的“允许同账号设备控制这台 Mac”已关闭": "“Allow devices on my account to control this Mac” is off below",
   "还没登录账号": "Not signed in",
   "去开启…": "Turn On…",
-  "开了还是不行？": "Still not working?"
+  "开了还是不行？": "Still not working?",
+  "%s · %d 台设备在线": "%s · %d devices online",
+  "Tailscale 官方": "Tailscale (official)",
+  "Tailscale 直连": "Tailscale direct",
+  "不用另装 Tailscale：同一 Tailscale 账号的设备直接点对点连这台 Mac。": "No Tailscale app needed: devices on the same Tailscale account connect straight to this Mac.",
+  "内置 Tailscale": "Built-in Tailscale",
+  "出错了": "Something went wrong",
+  "控制服务器": "Control server",
+  "留空用官方，或填 https://headscale.example.com": "Leave empty for Tailscale, or e.g. https://headscale.example.com",
+  "登录你的 Tailscale 账号，个人免费套餐就够。": "Sign in to your Tailscale account. The free Personal plan is enough.",
+  "经 Tailscale 中继": "Via Tailscale relay",
+  "请在浏览器里完成登录…": "Finish signing in in your browser…",
+  "连接时先试局域网，再试 Tailscale，最后才经网关。走 Tailscale 时，连接信息里会写「Tailscale 直连」或「经 Tailscale 中继」。": "Connections try the local network first, then Tailscale, and the gateway last. Over Tailscale, the connection info says \"Tailscale direct\" or \"Via Tailscale relay\"."
 }

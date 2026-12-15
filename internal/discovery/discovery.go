@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"anyremote/internal/protocol"
+	"anyremote/internal/tailnet"
 )
 
 const (
@@ -232,7 +233,7 @@ func (s *Scanner) pollTailscaleAndLoopback(ctx context.Context, defaultPort int)
 				Source:   "lan",
 			})
 		}
-		for _, ip := range tailscalePeerIPs() {
+		for _, ip := range tailnetPeerIPs() {
 			ep := fmt.Sprintf("%s:%d", ip, defaultPort)
 			if info, err := ProbeHTTPInfo(ctx, ep); err == nil {
 				s.Upsert(DiscoveredHost{
@@ -268,7 +269,7 @@ func ProbeHTTPInfo(ctx context.Context, endpoint string) (protocol.HostInfo, err
 	if err != nil {
 		return protocol.HostInfo{}, err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := tailnet.HTTPClient.Do(req)
 	if err != nil {
 		return protocol.HostInfo{}, err
 	}
@@ -281,6 +282,20 @@ func ProbeHTTPInfo(ctx context.Context, endpoint string) (protocol.HostInfo, err
 		return protocol.HostInfo{}, err
 	}
 	return info, nil
+}
+
+// tailnetPeerIPs lists the peers of the in-process Tailscale node (internal/tailnet) and of the
+// Tailscale app, each address once.
+func tailnetPeerIPs() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, ip := range append(tailnet.OnlinePeerIPs(), tailscalePeerIPs()...) {
+		if !seen[ip] {
+			seen[ip] = true
+			out = append(out, ip)
+		}
+	}
+	return out
 }
 
 func tailscalePeerIPs() []string {

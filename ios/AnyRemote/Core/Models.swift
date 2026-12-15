@@ -261,12 +261,18 @@ struct ConnectionState: Codable, Equatable {
     var p2p: Bool = false
     var errorCode: String = ""
     var errorMessage: String = ""
+    /// "tailnet": through this app's own Tailscale node; then tailnetPath is "direct" or "derp" (a
+    /// Tailscale relay, region tailnetAddr), "" until known.
+    var route: String = ""
+    var tailnetPath: String = ""
+    var tailnetAddr: String = ""
 
     var isConnecting: Bool { phase == .connecting }
 
     enum CodingKeys: String, CodingKey {
         case phase, endpoint, host, p2p
         case errorCode = "error_code", errorMessage = "error_message"
+        case route, tailnetPath = "tailnet_path", tailnetAddr = "tailnet_addr"
     }
 
     init() {}
@@ -279,6 +285,9 @@ struct ConnectionState: Codable, Equatable {
         p2p = try c.decodeIfPresent(Bool.self, forKey: .p2p) ?? false
         errorCode = try c.decodeIfPresent(String.self, forKey: .errorCode) ?? ""
         errorMessage = try c.decodeIfPresent(String.self, forKey: .errorMessage) ?? ""
+        route = try c.decodeIfPresent(String.self, forKey: .route) ?? ""
+        tailnetPath = try c.decodeIfPresent(String.self, forKey: .tailnetPath) ?? ""
+        tailnetAddr = try c.decodeIfPresent(String.self, forKey: .tailnetAddr) ?? ""
     }
 
     var isRelay: Bool { endpoint.contains("/r/") }

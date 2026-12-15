@@ -20,6 +20,7 @@ import (
 	"anyremote/internal/portfwd"
 	"anyremote/internal/protocol"
 	"anyremote/internal/securechan"
+	"anyremote/internal/tailnet"
 	"anyremote/internal/transport"
 
 	"anyremote/internal/devicechain"
@@ -87,7 +88,10 @@ type Client struct {
 	fileMu   sync.Mutex
 	fileWait map[string]chan protocol.FileResult // uploads waiting for the computer's answer
 
-	forceTCP    atomic.Bool
+	forceTCP atomic.Bool
+	// viaTailnet: the connection went through the in-process Tailscale node. WireGuard already makes
+	// that path direct and sealed, so it stays on it (no WebRTC upgrade) and says so in Route.
+	viaTailnet  bool
 	streamCodec atomic.Value  // string: "h264" or ""
 	displayFit  atomic.Uint64 // the screen whole displays are shaped to: width<<32 | height, points
 
@@ -224,7 +228,7 @@ func FetchPeers(ctx context.Context, endpoint string, id auth.Identity) ([]Peer,
 		return nil, err
 	}
 	id.SignRequest(req.Header, "peers")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := tailnet.HTTPClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -291,12 +295,16 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 func connect(opts ConnectOptions, tail []devicechain.Record) (*Client, protocol.StateSnapshot, error) {
 	ep, wsURL := normalizeClientWSURL(opts.Endpoint)
 
-	netDialer := &net.Dialer{
-		Timeout:   clientHandshakeTimeout,
-		KeepAlive: 15 * time.Second,
-	}
+	// A tailnet address goes through the in-process Tailscale node when it runs (internal/tailnet).
+	var viaTailnet atomic.Bool
 	dialer := websocket.Dialer{
-		NetDialContext:    netDialer.DialContext,
+		NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			ctx, cancel := context.WithTimeout(ctx, clientHandshakeTimeout)
+			defer cancel()
+			conn, viaNode, err := tailnet.Dial(ctx, network, addr)
+			viaTailnet.Store(viaNode)
+			return conn, err
+		},
 		HandshakeTimeout:  clientHandshakeTimeout,
 		EnableCompression: true,
 	}
@@ -512,6 +520,7 @@ func connect(opts ConnectOptions, tail []devicechain.Record) (*Client, protocol.
 	}
 
 	c.forceTCP.Store(opts.ForceTCP)
+	c.viaTailnet = viaTailnet.Load()
 	c.ports = portfwd.New(c.sendControl, nil)
 
 	go c.readLoop()
@@ -577,6 +586,14 @@ func (c *Client) ForwardedConnections() int {
 
 func (c *Client) Endpoint() string {
 	return c.endpoint
+}
+
+// Route is the way this connection goes: "tailnet" through the in-process Tailscale node, else "".
+func (c *Client) Route() string {
+	if c != nil && c.viaTailnet {
+		return "tailnet"
+	}
+	return ""
 }
 
 func (c *Client) IsRTCConnected() bool {
@@ -1046,7 +1063,7 @@ func (c *Client) rtcSupervisor() {
 	tk := time.NewTicker(rtcTick)
 	defer tk.Stop()
 	for {
-		if !c.forceTCP.Load() && c.rtcDue(time.Now()) {
+		if !c.forceTCP.Load() && !c.viaTailnet && c.rtcDue(time.Now()) {
 			c.startWebRTCUpgrade()
 		}
 		select {

@@ -67,6 +67,11 @@ type UserSettings struct {
 	RelayHostID  string `json:"relay_host_id,omitempty"`
 	HostRelayOff bool   `json:"host_relay_off,omitempty"` // this Mac does not register with the gateway
 
+	// The app's own Tailscale node (tailnet_ui.go): on, and a self-hosted control server (Headscale),
+	// "" for Tailscale's own.
+	TailnetOn         bool   `json:"tailnet_on,omitempty"`
+	TailnetControlURL string `json:"tailnet_control_url,omitempty"`
+
 	// SignInProviders is the account service's ways to sign in as last fetched: the sign-in shows
 	// their buttons at once, and the fresh answer replaces them (usually with the same).
 	SignInProviders *account.Providers `json:"sign_in_providers,omitempty"`

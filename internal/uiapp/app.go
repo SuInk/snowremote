@@ -60,6 +60,7 @@ const (
 // - 1-Tap Portrait Full-Screen Reflow (auto-resizes remote AI/IDE windows to phone screen & restores on exit)
 // - Native iOS 4-Tab Navigation (窗口 · 终端 · 设备 · 设置)
 type App struct {
+	tn tailnetUI // tailnet_ui.go: the app's own Tailscale node
 	aiLast               map[string]protocol.AIStatus // what each AI window/terminal was doing at the last snapshot
 	aiUnseen             map[string]bool              // finished while not open here: shown as 待回复
 	relayed              []relayedHost                // computers reached through another one
@@ -279,6 +280,9 @@ func New(opts Options) (*App, error) {
 	}
 
 	a.setupAccount()
+	if a.settings.TailnetOn {
+		a.startTailnet()
+	}
 
 	if opts.AutoStartLocalHost && !isRemoteOnly {
 		a.startEmbeddedHost()
@@ -898,6 +902,9 @@ func (a *App) renderMobileTopBar(c *ui.Context, winW, winH, leftPad, rightInset,
 			protoTag := "TCP"
 			if a.rtcConnected && !a.settings.ForceTCP {
 				protoTag = "P2P"
+			}
+			if a.conn != nil && a.conn.Route() == "tailnet" {
+				protoTag = "Tailscale"
 			}
 			toolbarMenuButton(c.Key("tb-mnet"), "wifi", svgNetwork, fmt.Sprintf("%s %dms", protoTag, a.rttMs), false, func(m *ui.Menu) {
 				a.buildNetworkMenu(m)

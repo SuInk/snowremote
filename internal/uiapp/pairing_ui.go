@@ -480,7 +480,9 @@ func (a *App) renderConnectedCard(c *ui.Context) {
 	if a.rtcConnected && !a.settings.ForceTCP {
 		proto = tr("P2P 直连")
 	}
-	if via := a.relayVia(); via != "" {
+	if ts := a.tailnetRouteLabel(); ts != "" {
+		proto = ts
+	} else if via := a.relayVia(); via != "" {
 		proto = tr("经 ") + via + tr(" 转接")
 	} else if strings.Contains(a.conn.Endpoint(), "/r/") {
 		proto = tr("经网关")
@@ -648,7 +650,9 @@ func (a *App) renderActiveClientsSection(c *ui.Context) {
 				} else {
 					parts = append(parts, tr("已连接"))
 				}
-				if cl.P2P {
+				if cl.Tailnet {
+					parts = append(parts, "Tailscale")
+				} else if cl.P2P {
 					parts = append(parts, "P2P")
 				} else {
 					parts = append(parts, "TCP")

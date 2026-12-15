@@ -30,6 +30,7 @@ import (
 	"anyremote/internal/protocol"
 	"anyremote/internal/ptymgr"
 	"anyremote/internal/securechan"
+	"anyremote/internal/tailnet"
 	"anyremote/internal/transport"
 )
 
@@ -60,6 +61,8 @@ type Server struct {
 	pty     *ptymgr.Manager
 	plat    platform.Provider
 	httpSrv *http.Server
+	// stopTailnet stops serving on the in-process Tailscale node (internal/tailnet), if any.
+	stopTailnet func()
 
 	bonjourMu   sync.Mutex
 	bonjourStop func()
@@ -549,6 +552,18 @@ func (s *Server) Start(ctx context.Context) error {
 		ReadHeaderTimeout: 15 * time.Second,
 	}
 
+	// The same routes on the in-process Tailscale node, whenever it runs. Its network is its own, so
+	// the usual port is free there even when this one isn't: devices on the tailnet look there.
+	stops := []func(){tailnet.Serve(protocol.DefaultPort, mux)}
+	if s.cfg.Port != protocol.DefaultPort {
+		stops = append(stops, tailnet.Serve(s.cfg.Port, mux))
+	}
+	s.stopTailnet = func() {
+		for _, stop := range stops {
+			stop()
+		}
+	}
+
 	if s.cfg.Advertise {
 		if err := discovery.StartAdvertiser(ctx, s.HostInfo); err != nil {
 			log.Printf("[anyremoted] UDP LAN advertiser notice: %v", err)
@@ -643,6 +658,9 @@ func (s *Server) stopBonjour() {
 }
 
 func (s *Server) Shutdown() error {
+	if s.stopTailnet != nil {
+		s.stopTailnet()
+	}
 	s.stopBonjour()
 	s.stopRelay()
 	s.stopAccount()
@@ -676,6 +694,8 @@ type ActiveClient struct {
 	StreamingWindowID uint32
 	// P2P is true when its media goes over a WebRTC peer connection.
 	P2P bool
+	// Tailnet is true when it came in over Tailscale (from a 100.x / fd7a: address).
+	Tailnet bool
 }
 
 // ActiveClients lists the authenticated controllers connected now, oldest first.
@@ -691,6 +711,11 @@ func (s *Server) ActiveClients() []ActiveClient {
 	}
 	s.clientsMu.Unlock()
 	for i, c := range conns {
+		if c.ws != nil {
+			if host, _, err := net.SplitHostPort(c.ws.RemoteAddr().String()); err == nil {
+				out[i].Tailnet = tailnet.IsTailnetHost(host)
+			}
+		}
 		c.streamMu.Lock()
 		out[i].StreamingWindowID = c.primary
 		c.streamMu.Unlock()

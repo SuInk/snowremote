@@ -31,6 +31,7 @@ import (
 	"anyremote/internal/protocol"
 	"anyremote/internal/relay"
 	"anyremote/internal/sshconn"
+	"anyremote/internal/tailnet"
 )
 
 // Event kinds, the first argument of Listener.OnEvent; the second is JSON.
@@ -77,6 +78,12 @@ type StateEvent struct {
 	P2P          bool              `json:"p2p"`
 	ErrorCode    string            `json:"error_code,omitempty"`
 	ErrorMessage string            `json:"error_message,omitempty"`
+	// Route is "tailnet" when the connection goes through this app's own Tailscale node; then
+	// TailnetPath says how WireGuard carries it: "direct" (device to device, at TailnetAddr) or
+	// "derp" (through Tailscale's relay in region TailnetAddr), "" until it knows.
+	Route       string `json:"route,omitempty"`
+	TailnetPath string `json:"tailnet_path,omitempty"`
+	TailnetAddr string `json:"tailnet_addr,omitempty"`
 }
 
 // UnlockEvent reports unlocking the computer's screen.
@@ -161,11 +168,13 @@ type Core struct {
 	fitW     int                    // the screen whole displays are shaped like (SetDisplayFit), points
 	fitH     int
 
-	sshDir string // ssh.go
-	sshMu  sync.Mutex
-	sshSt  *sshconn.Store
-	sshS   *sshconn.Session
-	sshGen uint64 // bumped by OpenSSH and CloseSSH: a dial that comes back after either is dropped
+	tailnetDir     string // tailnet.go
+	tailnetUnwatch func()
+	sshDir         string // ssh.go
+	sshMu          sync.Mutex
+	sshSt          *sshconn.Store
+	sshS           *sshconn.Session
+	sshGen         uint64 // bumped by OpenSSH and CloseSSH: a dial that comes back after either is dropped
 }
 
 // NewCore opens (or makes) this device's identity in configDir. deviceName is how the device is
@@ -177,8 +186,8 @@ func NewCore(configDir, deviceName string, listener Listener) (*Core, error) {
 	}
 	store.SetDeviceName(deviceName)
 	c := &Core{store: store, iconDir: filepath.Join(configDir, "icons"), listener: listener, deviceName: deviceName,
-		sshDir: filepath.Join(configDir, "ssh"),
-		state:  StateEvent{Phase: PhaseIdle}, frames: make(chan protocol.VideoFrame, 1), video: make(chan protocol.VideoFrame, 120)}
+		sshDir: filepath.Join(configDir, "ssh"), tailnetDir: filepath.Join(configDir, "tailnet"),
+		state: StateEvent{Phase: PhaseIdle}, frames: make(chan protocol.VideoFrame, 1), video: make(chan protocol.VideoFrame, 120)}
 	go c.pumpFrames(c.frames)
 	go c.pumpFrames(c.video)
 	return c, nil
@@ -329,6 +338,7 @@ func (c *Core) dial(seq uint64, endpoint string) {
 			OnRTT: func(ms int64) {
 				if c.current(seq) {
 					c.emit(EventRTT, map[string]int64{"ms": ms})
+					c.refreshRoute()
 				}
 			},
 			OnRTCState: func(connected bool) {
@@ -381,7 +391,9 @@ func (c *Core) dial(seq uint64, endpoint string) {
 	c.unlockMu.Lock()
 	c.unlockBusy, c.unlockFailedLock = false, false
 	c.unlockMu.Unlock()
-	c.setState(StateEvent{Phase: PhaseConnected, Endpoint: endpoint, Host: snap.Host, P2P: cli.IsRTCConnected()})
+	st := StateEvent{Phase: PhaseConnected, Endpoint: endpoint, Host: snap.Host, P2P: cli.IsRTCConnected()}
+	withRoute(&st, cli)
+	c.setState(st)
 	c.emit(EventSnapshot, snap)
 	c.maybeAutoUnlock(snap.Host)
 }
@@ -410,7 +422,10 @@ func race(cands []string, fallback string) string {
 	for _, ep := range cands {
 		go func(ep string) {
 			addr := ep
-			if strings.HasPrefix(ep, "127.0.0.1:") {
+			if tailnet.Usable(ep) {
+				// Through this app's Tailscale node: right after the local network has had its chance.
+				time.Sleep(400 * time.Millisecond)
+			} else if strings.HasPrefix(ep, "127.0.0.1:") {
 				// A UU Remote tunnel on this device: it answers at once, so it waits its turn,
 				// after direct ways and other computers, before a gateway.
 				time.Sleep(1000 * time.Millisecond)
@@ -433,7 +448,13 @@ func race(cands []string, fallback string) string {
 				won <- ""
 				return
 			}
-			conn, err := net.DialTimeout("tcp", addr, 1500*time.Millisecond)
+			ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+			if tailnet.Usable(addr) {
+				// Finding the other device over the tailnet can take a moment the first time.
+				ctx, cancel = context.WithTimeout(context.Background(), 4*time.Second)
+			}
+			conn, _, err := tailnet.Dial(ctx, "tcp", addr)
+			cancel()
 			if err != nil {
 				won <- ""
 				return

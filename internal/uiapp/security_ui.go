@@ -181,6 +181,7 @@ func (a *App) renderMacAdvanced(c *ui.Context) {
 			return
 		}
 		a.renderMacAdvancedGateway(c)
+		a.renderTailnetSection(c)
 		a.renderUUSection(c)
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			sectionHeader(c, tr("SSH 服务器"), "")

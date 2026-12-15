@@ -128,6 +128,11 @@ final class AppModel: ObservableObject {
 
     let core: MobilecoreCore?
     private let listener = CoreListener()
+    /// This app's own Tailscale node (Tailnet.swift).
+    @Published var tailnet = TailnetStatus()
+    var tailnetWantLogin = false
+    var tailnetOpened = ""
+    let tailnetWebAuth = WebAuth()
     /// The endpoints of the computer being connected to, remembered with it once connected.
     private var pendingEndpoints = ""
     private var accountPoll: Task<Void, Never>?
@@ -167,6 +172,7 @@ final class AppModel: ObservableObject {
             if saved.count != list.count { persistSaved() }
         }
         loadSSHHosts()
+        startTailnetIfOn()
         if core == nil {
             alert = "启动失败：" + (err?.localizedDescription ?? "无法创建本机身份")
         }
@@ -250,6 +256,8 @@ final class AppModel: ObservableObject {
         switch kind {
         case MobilecoreEventAccountSession:
             accountSessionChanged(data)
+        case MobilecoreEventTailnet:
+            tailnetChanged(data)
         case MobilecoreEventState:
             guard let s = try? dec.decode(ConnectionState.self, from: data) else { return }
             let was = connection.phase
@@ -344,6 +352,13 @@ final class AppModel: ObservableObject {
     /// How the connection gets there: "P2P 直连", "局域网", "经网关", "经 <computer> 转接".
     func route(short: Bool = false) -> String {
         let c = connection
+        if c.route == "tailnet" {
+            switch c.tailnetPath {
+            case "direct": return short ? "Tailscale" : "Tailscale 直连"
+            case "derp": return short ? "Tailscale 中继" : "经 Tailscale 中继（\(c.tailnetAddr)）"
+            default: return "Tailscale"
+            }
+        }
         if c.p2p { return short ? "P2P" : "P2P 直连" }
         if c.isRelay { return "经网关" }
         if c.isUU { return short ? "UU" : "经 UU 远程" }

@@ -1,0 +1,203 @@
+import Foundation
+import SwiftUI
+
+/// The app's own Tailscale node (mobilecore TailnetStart, Go's tsnet): no Tailscale app and no VPN
+/// permission. Computers on the same tailnet are found and reached through it.
+struct TailnetStatus: Codable, Equatable {
+    struct Peer: Codable, Equatable, Identifiable {
+        var name: String = ""
+        var dnsName: String?
+        var os: String?
+        var ips: [String] = []
+        var online: Bool = false
+        /// "direct", "derp" (through a Tailscale relay) or nil before anything went to it.
+        var path: String?
+        var pathAddr: String?
+        var id: String { ips.first ?? name }
+    }
+
+    /// off, starting, needs_login, running, error
+    var state: String = "off"
+    var controlURL: String?
+    var authURL: String?
+    var name: String?
+    var dnsName: String?
+    var ips: [String]?
+    var tailnet: String?
+    var peers: [Peer]?
+    var error: String?
+
+    var running: Bool { state == "running" }
+    var onlinePeers: [Peer] { (peers ?? []).filter(\.online) }
+}
+
+extension AppModel {
+    static let tailnetOnKey = "tailnetOn"
+    static let tailnetControlKey = "tailnetControlURL"
+
+    var tailnetOn: Bool { UserDefaults.standard.bool(forKey: Self.tailnetOnKey) }
+    var tailnetControlURL: String { UserDefaults.standard.string(forKey: Self.tailnetControlKey) ?? "" }
+
+    func startTailnetIfOn() {
+        guard tailnetOn, let core else { return }
+        let url = tailnetControlURL
+        Task.detached { try? core.tailnetStart(url) }
+    }
+
+    func setTailnet(on: Bool) {
+        UserDefaults.standard.set(on, forKey: Self.tailnetOnKey)
+        if on {
+            startTailnetIfOn()
+        } else {
+            tailnetWantLogin = false
+            tailnetWebAuth.cancel()
+            let core = core
+            Task.detached { core?.tailnetStop() }
+        }
+    }
+
+    /// Opens Tailscale's (or Headscale's) sign-in page, now or as soon as the node hands one out.
+    func tailnetLogin() {
+        tailnetWantLogin = true
+        tailnetOpened = ""
+        openTailnetLoginIfReady()
+    }
+
+    func tailnetLogout() {
+        guard let core else { return }
+        tailnetWantLogin = false
+        Task.detached {
+            try? core.tailnetLogout()
+            await MainActor.run { self.startTailnetIfOn() } // back to 未登录, ready to sign in again
+        }
+    }
+
+    /// Another control server is another tailnet: sign in there afresh.
+    func setTailnetControl(_ raw: String) {
+        var v = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while v.hasSuffix("/") { v.removeLast() }
+        if !v.isEmpty && !v.contains("://") { v = "https://" + v }
+        guard v != tailnetControlURL else { return }
+        UserDefaults.standard.set(v, forKey: Self.tailnetControlKey)
+        guard let core, tailnetOn else { return }
+        Task.detached {
+            try? core.tailnetLogout()
+            await MainActor.run { self.startTailnetIfOn() }
+        }
+    }
+
+    func tailnetChanged(_ data: Data) {
+        guard let st = try? JSONDecoder().decode(TailnetStatus.self, from: data) else { return }
+        tailnet = st
+        if st.running {
+            if tailnetWantLogin { tailnetWebAuth.cancel() }
+            tailnetWantLogin = false
+            core?.startDiscovery() // look for computers on the tailnet now
+        }
+        openTailnetLoginIfReady()
+    }
+
+    private func openTailnetLoginIfReady() {
+        guard tailnetWantLogin, let s = tailnet.authURL, !s.isEmpty, s != tailnetOpened, let url = URL(string: s) else { return }
+        tailnetOpened = s
+        Task {
+            // The page doesn't come back to the app: the sheet closes once the node is on the tailnet.
+            _ = try? await tailnetWebAuth.start(url, callbackScheme: "anyremote")
+        }
+    }
+}
+
+/// 设置 › 高级 › Tailscale.
+struct TailnetSection: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var on = false
+    @State private var editingControl = false
+    @State private var controlDraft = ""
+
+    var body: some View {
+        let st = model.tailnet
+        Section {
+            Toggle(isOn: $on) {
+                Label("内置 Tailscale", systemImage: "point.3.connected.trianglepath.dotted")
+            }
+            .onChange(of: on) { _, v in
+                if v != model.tailnetOn { model.setTailnet(on: v) }
+            }
+            if on {
+                statusRow(st)
+                if st.running {
+                    ForEach(st.onlinePeers) { p in
+                        LabeledContent {
+                            Text(pathText(p)).font(.footnote).foregroundStyle(.secondary)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(p.name)
+                                Text(p.ips.first ?? "").font(.caption.monospaced()).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                Button {
+                    controlDraft = model.tailnetControlURL
+                    editingControl = true
+                } label: {
+                    LabeledContent("控制服务器", value: model.tailnetControlURL.isEmpty ? "Tailscale 官方" : model.tailnetControlURL)
+                }
+                .tint(.primary)
+            }
+        } header: {
+            Text("Tailscale")
+        } footer: {
+            Text("不用另装 Tailscale，也不用 VPN 权限：登录你的 Tailscale 账号（个人免费套餐就够），同一账号里的电脑直接点对点连。连接时先试局域网，再试 Tailscale，最后才经网关。")
+        }
+        .onAppear { on = model.tailnetOn }
+        .alert("控制服务器", isPresented: $editingControl) {
+            TextField("https://headscale.example.com", text: $controlDraft)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+            Button("取消", role: .cancel) {}
+            Button("保存") { model.setTailnetControl(controlDraft) }
+        } message: {
+            Text("自建 Headscale 时填它的地址；留空用 Tailscale 官方。换服务器需要重新登录。")
+        }
+    }
+
+    @ViewBuilder private func statusRow(_ st: TailnetStatus) -> some View {
+        switch st.state {
+        case "running":
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("已连上 · \(st.ips?.first ?? "")", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                    Text("\(st.tailnet ?? st.dnsName ?? "") · \(st.onlinePeers.count) 台设备在线")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("退出登录", role: .destructive) { model.tailnetLogout() }
+                    .buttonStyle(.borderless)
+            }
+        case "needs_login":
+            Button {
+                model.tailnetLogin()
+            } label: {
+                Label("登录 Tailscale 账号…", systemImage: "person.crop.circle.badge.plus")
+            }
+        case "error":
+            Text(st.error ?? "出错了").foregroundStyle(.red).font(.footnote)
+        default:
+            HStack(spacing: 8) {
+                ProgressView()
+                Text("正在启动…").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func pathText(_ p: TailnetStatus.Peer) -> String {
+        switch p.path {
+        case "direct": return "直连"
+        case "derp": return "经中继 \(p.pathAddr ?? "")"
+        default: return "在线"
+        }
+    }
+}
