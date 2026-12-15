@@ -39,6 +39,13 @@ enum PortraitMode: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The name in the menu: for a whole screen, reflow makes the screen itself phone-shaped.
+    func title(desktop: Bool) -> String { desktop && self == .reflow ? "手机比例" : title }
+
+    func detail(desktop: Bool) -> String {
+        desktop && self == .reflow ? "电脑屏幕临时变成手机的形状，看得更大，退出时自动还原" : detail
+    }
+
     var detail: String {
         switch self {
         case .reflow: return "把电脑上的窗口调成手机比例，退出时自动还原"
@@ -419,6 +426,14 @@ final class StreamSession: ObservableObject {
     var viewport: CGSize = .zero {
         didSet {
             guard mode == .reflow, running, viewport.width > 0 else { return }
+            if target.isDesktop {
+                // The computer's phone-shaped screen follows: made on the first measure, turned
+                // with the phone.
+                guard oldValue.width > 0 else { pushSettings(restart: true); return }
+                let before = oldValue.height / oldValue.width, after = viewport.height / viewport.width
+                if abs(after - before) / before > 0.03 { pushSettings(restart: false) }
+                return
+            }
             guard oldValue.width > 0 else { reflow(); return } // the first measure: reshape to it
             let before = oldValue.height / oldValue.width, after = viewport.height / viewport.width
             if abs(after - before) / before > 0.03 { reflow() } // e.g. the shortcut bar changed height
@@ -444,9 +459,9 @@ final class StreamSession: ObservableObject {
         self.model = model
         self.alongside = alongside
         if target.isDesktop {
-            // A whole screen can't be reflowed: by default all of it, as wide as the phone.
-            let saved = PortraitMode(rawValue: UserDefaults.standard.string(forKey: "desktopMode") ?? "") ?? .fitWidth
-            mode = saved == .reflow ? .fitWidth : saved
+            // By default all of the screen, as wide as the phone; reflow makes the screen itself
+            // phone-shaped (手机比例).
+            mode = PortraitMode(rawValue: UserDefaults.standard.string(forKey: "desktopMode") ?? "") ?? .fitWidth
         } else {
             mode = PortraitMode(rawValue: UserDefaults.standard.string(forKey: "portraitMode") ?? "") ?? .columns
         }
@@ -487,7 +502,7 @@ final class StreamSession: ObservableObject {
         core?.setWindowSink(windowID, s: receiver)
         pushSettings(restart: true)
         // Reflow waits for the picture area's size when it isn't known yet (viewport's didSet).
-        if mode == .reflow, viewport.width > 0 { reflow() }
+        if mode == .reflow, viewport.width > 0, !target.isDesktop { reflow() }
     }
 
     func stop() {
@@ -544,9 +559,17 @@ final class StreamSession: ObservableObject {
         return quality.fullColour(direct: !c.isRelay && !c.isUU && !c.isForwarded) ? "hevc444" : "hevc"
     }
 
+    /// The picture area a whole screen is shaped like (手机比例), in points; zero: the screen as it is.
+    private var displayFit: (Int, Int) {
+        guard target.isDesktop, mode == .reflow, viewport.width > 0, viewport.height > 0 else { return (0, 0) }
+        return (Int(viewport.width.rounded()), Int(viewport.height.rounded()))
+    }
+
     private func pushSettings(restart: Bool) {
         var restart = restart
         var (fps, w, q, adaptive) = quality.params
+        let (fitW, fitH) = displayFit
+        core?.setDisplayFit(fitW, height: fitH)
         let codec = self.codec
         if codec != sentCodec {
             core?.setStreamCodec(codec)
@@ -567,6 +590,12 @@ final class StreamSession: ObservableObject {
     }
 
     private func applyMode(from old: PortraitMode) {
+        if target.isDesktop {
+            // 手机比例 on or off: the computer makes or drops its phone-shaped screen with a new stream.
+            if (mode == .reflow) != (old == .reflow), running { pushSettings(restart: true) }
+            if mode == .handheld { cursor = CGPoint(x: 0.5, y: 0.5) }
+            return
+        }
         if mode == .reflow {
             if viewport.width > 0 { reflow() }
         } else if old == .reflow, resized {

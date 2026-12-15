@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,6 +52,9 @@ type darwinProvider struct {
 	streamStop          func(handle uint64)
 	streamPollFrame     func(handle uint64, afterSeq uint64, outSeq *uint64, outW *uint32, outH *uint32, outTs *uint64, outLen *int32) uintptr
 	streamStart2        func(windowID uint32, maxFPS, maxWidth, quality, showCursor, codec int32) uint64
+	streamStart3        func(windowID uint32, maxFPS, maxWidth, quality, showCursor, codec, fitW, fitH int32) uint64
+	streamPhoneScreen   func(handle uint64) int32
+	streamFit           func(handle uint64, w, h int32) int32
 	streamPollH264      func(handle uint64, outSeq *uint64, outW *uint32, outH *uint32, outTs *uint64, outKey *int32, outCodec *int32, outLen *int32) uintptr
 	streamKeyframe      func(handle uint64)
 	h264New             func() uint64
@@ -107,6 +111,9 @@ func NewProvider() (Provider, error) {
 	purego.RegisterLibFunc(&p.streamStop, cachedLib, "ar_stream_stop")
 	purego.RegisterLibFunc(&p.streamPollFrame, cachedLib, "ar_stream_poll_frame")
 	purego.RegisterLibFunc(&p.streamStart2, cachedLib, "ar_stream_start2")
+	purego.RegisterLibFunc(&p.streamStart3, cachedLib, "ar_stream_start3")
+	purego.RegisterLibFunc(&p.streamPhoneScreen, cachedLib, "ar_stream_phone_screen")
+	purego.RegisterLibFunc(&p.streamFit, cachedLib, "ar_stream_fit")
 	purego.RegisterLibFunc(&p.writeClipboardFiles, cachedLib, "ar_write_clipboard_files")
 	purego.RegisterLibFunc(&p.streamPollH264, cachedLib, "ar_stream_poll_h264")
 	purego.RegisterLibFunc(&p.streamKeyframe, cachedLib, "ar_stream_keyframe")
@@ -430,6 +437,26 @@ type darwinStreamCtrl struct {
 	prov   *darwinProvider
 	handle uint64
 	fps    *atomic.Int32
+
+	fitMu sync.Mutex // one reshape at a time: each takes the Mac a moment
+	phone bool       // the display shows through a phone-shaped screen
+}
+
+// SetDisplayFit gives the phone-shaped screen the shape of a device screen of width × height points
+// (the phone turned). A stream that shows its display as it is stays so.
+func (c *darwinStreamCtrl) SetDisplayFit(width, height int) {
+	if !c.phone {
+		return
+	}
+	w, h := PhoneScreenSize(width, height)
+	if w == 0 {
+		return
+	}
+	c.fitMu.Lock()
+	defer c.fitMu.Unlock()
+	if c.prov.streamFit(c.handle, int32(w), int32(h)) != 1 {
+		log.Printf("phone screen: could not turn to %d×%d: %s", w, h, c.prov.takeLastError())
+	}
 }
 
 func (c *darwinStreamCtrl) RequestKeyframe() {
@@ -477,10 +504,31 @@ func (p *darwinProvider) StartWindowStream(ctx context.Context, opts StreamOptio
 
 	h264 := protocol.IsVideo(opts.Codec) || opts.Codec == protocol.CodecHEVC444
 	var handle uint64
-	if h264 {
+	fitW, fitH := 0, 0
+	if protocol.IsDisplayStream(opts.WindowID) {
+		fitW, fitH = PhoneScreenSize(opts.FitWidth, opts.FitHeight)
+	}
+	switch {
+	case fitW > 0:
+		// The display through a phone-shaped screen; the display as it is when there can't be one.
+		codec := int32(opts.Codec)
+		if !h264 {
+			codec = 0
+		}
+		handle = p.streamStart3(opts.WindowID, int32(fps), int32(maxW), int32(qual), sc, codec, int32(fitW), int32(fitH))
+	case h264:
 		handle = p.streamStart2(opts.WindowID, int32(fps), int32(maxW), int32(qual), sc, int32(opts.Codec))
-	} else {
+	default:
 		handle = p.streamStart(opts.WindowID, int32(fps), int32(maxW), int32(qual), sc)
+	}
+	phone := false
+	if handle != 0 && fitW > 0 {
+		phone = p.streamPhoneScreen(handle) == 1
+		if phone {
+			log.Printf("phone screen: display %x shown at %d×%d points", opts.WindowID, fitW, fitH)
+		} else {
+			log.Printf("phone screen: none for display %x, showing it as it is: %s", opts.WindowID, p.takeLastError())
+		}
 	}
 	if handle == 0 {
 		detail := "ScreenCaptureKit failed to start window stream"
@@ -556,8 +604,44 @@ func (p *darwinProvider) StartWindowStream(ctx context.Context, opts StreamOptio
 		prov:   p,
 		handle: handle,
 		fps:    liveFPS,
+		phone:  phone,
 	}, nil
 }
+
+// takeLastError is the native side's last error message, "" if none.
+func (p *darwinProvider) takeLastError() string {
+	ptr := p.lastError()
+	if ptr == 0 {
+		return ""
+	}
+	defer p.freeBuffer(ptr)
+	return string(cStringBytes(ptr))
+}
+
+// RunHelper does what the app was started again to do, and quits, when its arguments ask for a
+// helper: switching a phone-shaped screen to its Retina mode, which the process that made the
+// screen can't do (internal/platform/darwin, PhoneScreen). Otherwise it returns at once. Mains
+// call it first thing.
+func RunHelper(args []string) {
+	if len(args) != 5 || args[1] != displayModeHelperFlag {
+		return
+	}
+	var id uint32
+	var w, pw int32
+	if _, err := fmt.Sscan(args[2]+" "+args[3]+" "+args[4], &id, &w, &pw); err != nil {
+		os.Exit(3)
+	}
+	if _, err := NewProvider(); err != nil {
+		os.Exit(4)
+	}
+	var helper func(id uint32, w, pw int32) int32
+	purego.RegisterLibFunc(&helper, cachedLib, "ar_display_mode_helper")
+	os.Exit(int(helper(id, w, pw)))
+}
+
+// displayModeHelperFlag starts the app as RunHelper's display mode switcher (the Swift side's
+// displayModeHelperFlag).
+const displayModeHelperFlag = "--anyremote-display-mode"
 
 func cStringBytes(ptr uintptr) []byte {
 	if ptr == 0 {

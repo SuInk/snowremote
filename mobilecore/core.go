@@ -165,6 +165,8 @@ type Core struct {
 	videoMu  sync.Mutex
 	videoWin map[uint32]*videoState // each window's video, for spotting a lost picture
 	codec    string                 // what window streams are asked for: "hevc444", "hevc" or "h264"
+	fitW     int                    // the screen whole displays are shaped like (SetDisplayFit), points
+	fitH     int
 
 	sshDir string // ssh.go
 	sshMu  sync.Mutex
@@ -866,6 +868,26 @@ func (c *Core) SetStreamCodec(codec string) {
 	c.videoMu.Unlock()
 }
 
+// SetDisplayFit asks for whole displays shaped like a screen of width × height points (the
+// phone's picture area): the computer shows the display through a virtual screen of that shape.
+// Zero shows displays as they are. It goes with the next StartStream or UpdateStream.
+func (c *Core) SetDisplayFit(width, height int) {
+	if width <= 0 || height <= 0 {
+		width, height = 0, 0
+	}
+	c.videoMu.Lock()
+	c.fitW, c.fitH = width, height
+	c.videoMu.Unlock()
+}
+
+// displayFit hands the shape asked for to the connection, before a stream request.
+func (c *Core) displayFit(cli *clientconn.Client) {
+	c.videoMu.Lock()
+	w, h := c.fitW, c.fitH
+	c.videoMu.Unlock()
+	cli.SetDisplayFit(w, h)
+}
+
 // RequestKeyframe asks the computer for a keyframe of every window shown, after the phone failed
 // to decode a picture.
 func (c *Core) RequestKeyframe() { c.RequestWindowKeyframe(0) }
@@ -926,6 +948,7 @@ func (c *Core) startStream(windowID int64, fps, maxWidth, quality int, adaptive,
 			codec = "hevc"
 		}
 		cli.SetStreamCodec(codec)
+		c.displayFit(cli)
 		if alongside {
 			_ = cli.StartWindowStreamAlongside(uint32(windowID), fps, maxWidth, quality, adaptive)
 		} else {
@@ -944,6 +967,7 @@ func (c *Core) StopWindowStream(windowID int64) {
 // UpdateStream changes the running stream's settings.
 func (c *Core) UpdateStream(windowID int64, fps, maxWidth, quality int, adaptive bool) {
 	if cli := c.client(); cli != nil {
+		c.displayFit(cli)
 		_ = cli.UpdateWindowStreamEx(uint32(windowID), fps, maxWidth, quality, false, adaptive)
 	}
 }

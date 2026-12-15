@@ -15,6 +15,9 @@ type fallbackProvider struct {
 	hasGUI bool
 }
 
+// RunHelper returns at once: there are no helpers here.
+func RunHelper(args []string) {}
+
 func NewProvider() (Provider, error) {
 	hasGUI := false
 	if runtime.GOOS == "windows" {

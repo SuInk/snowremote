@@ -4,11 +4,13 @@ import (
 	"context"
 	"flag"
 	"log"
+	"os"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"anyremote/internal/platform"
 	"anyremote/internal/uiapp"
 )
 
@@ -19,6 +21,8 @@ var (
 )
 
 func main() {
+	// Started again by itself for a small job (switching a phone-shaped screen to its Retina mode)?
+	platform.RunHelper(os.Args)
 	var (
 		noLocalHost = flag.Bool("no-local-host", false, "Do not auto-start the embedded local Host daemon")
 		endpoint    = flag.String("connect", defaultMobileEndpoint, "Optional remote host:port to prefill")

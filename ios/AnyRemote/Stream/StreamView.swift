@@ -206,7 +206,7 @@ struct StreamView: View {
         }
         .glassButtonStyle()
         .buttonBorderShape(.circle)
-        .accessibilityLabel(session.mode == .reflow ? "返回并还原窗口" : "返回")
+        .accessibilityLabel(session.mode == .reflow ? (session.target.isDesktop ? "返回并还原屏幕" : "返回并还原窗口") : "返回")
     }
 
     /// How the window shows and its quality; the window and connection head the menu.
@@ -214,8 +214,9 @@ struct StreamView: View {
         Menu {
             Section("显示方式") {
                 Picker("显示方式", selection: $session.mode) {
-                    ForEach(PortraitMode.allCases.filter { !session.target.isDesktop || $0 != .reflow }) { m in
-                        Label { Text(m.title); Text(m.detail) } icon: { Image(systemName: m.symbol) }.tag(m)
+                    ForEach(PortraitMode.allCases) { m in
+                        let desktop = session.target.isDesktop
+                        Label { Text(m.title(desktop: desktop)); Text(m.detail(desktop: desktop)) } icon: { Image(systemName: m.symbol) }.tag(m)
                     }
                 }
             }
@@ -236,7 +237,7 @@ struct StreamView: View {
         }
         .glassButtonStyle()
         .buttonBorderShape(.circle)
-        .accessibilityLabel("显示方式：\(session.mode.title)")
+        .accessibilityLabel("显示方式：\(session.mode.title(desktop: session.target.isDesktop))")
     }
 
     private var connectionText: String {

@@ -520,6 +520,23 @@ type StartWindowStreamRequest struct {
 	// Add keeps the device's other window streams going (split screen); otherwise this one
 	// replaces them.
 	Add bool `json:"add,omitempty"`
+	// FitWidth and FitHeight, for a whole display (IsDisplayStream), are the device's screen in
+	// points: the computer shows the display through a virtual screen of that shape, as sharp as
+	// a Retina one, for as long as the stream runs. Zero keeps the display as it is. A computer
+	// that can't make one streams the display as it is.
+	FitWidth  int `json:"fit_width,omitempty"`
+	FitHeight int `json:"fit_height,omitempty"`
+}
+
+// WithFit is the request with FitWidth and FitHeight set when it is for a whole display; a
+// window's stream has none.
+func (r StartWindowStreamRequest) WithFit(width, height int) StartWindowStreamRequest {
+	if IsDisplayStream(r.WindowID) && width > 0 && height > 0 {
+		r.FitWidth, r.FitHeight = width, height
+	} else {
+		r.FitWidth, r.FitHeight = 0, 0
+	}
+	return r
 }
 
 // StopWindowStreamRequest stops one window's stream (a pane closed); no window ID stops all.

@@ -314,6 +314,9 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
     private var lastPixelBuffer: CVPixelBuffer?
     private var forceKeyframe = false
     private var fps = 60
+    /// A whole display shown through the phone-shaped screen (PhoneScreen): the screen captured
+    /// instead of the display itself, which mirrors it meanwhile.
+    var captureDisplay: CGDirectDisplayID?
 
     init(windowID: UInt32, maxWidth: Int, quality: Int, showCursor: Bool, h264: Bool = false, hevc: Bool = false, fullChroma: Bool = false) {
         self.windowID = windowID
@@ -437,24 +440,30 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         var targetWindow: SCWindow?
         var targetDisplay: SCDisplay?
         var contentError: Error?
-        let displayID = displayIDOfStream(self.windowID)
+        let displayID = captureDisplay ?? displayIDOfStream(self.windowID)
 
-        SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { [weak self] content, err in
-            contentError = err
-            if let self = self, let content = content {
-                if let displayID {
-                    targetDisplay = content.displays.first(where: { $0.displayID == displayID })
-                } else {
-                    targetWindow = content.windows.first(where: { $0.windowID == self.windowID })
+        // A display that just stopped mirroring the phone-shaped screen (or the screen just made)
+        // takes ScreenCaptureKit a moment to list: ask again for a little while.
+        for attempt in 0..<(displayID != nil ? 12 : 1) {
+            if attempt > 0 { Thread.sleep(forTimeInterval: 0.25) }
+            SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { [weak self] content, err in
+                contentError = err
+                if let self = self, let content = content {
+                    if let displayID {
+                        targetDisplay = content.displays.first(where: { $0.displayID == displayID })
+                    } else {
+                        targetWindow = content.windows.first(where: { $0.windowID == self.windowID })
+                    }
                 }
+                contentSem.signal()
             }
-            contentSem.signal()
-        }
 
-        // Allow up to 15s in case macOS displays the native ScreenCaptureKit "Allow" prompt for the user to click!
-        if contentSem.wait(timeout: .now() + 15.0) == .timedOut {
-            setLastError("SCShareableContent timed out")
-            return false
+            // Allow up to 15s in case macOS displays the native ScreenCaptureKit "Allow" prompt for the user to click!
+            if contentSem.wait(timeout: .now() + 15.0) == .timedOut {
+                setLastError("SCShareableContent timed out")
+                return false
+            }
+            if contentError != nil || displayID == nil || targetDisplay != nil { break }
         }
         if let err = contentError {
             setLastError("SCShareableContent error: \(err.localizedDescription)")
@@ -547,13 +556,23 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         self.fps = min(60, max(10, maxFPS))
         let s = self.stream
         // Refresh live window bounds if resized
-        if let live = findWindowBoundsAndPID(windowID: self.windowID) {
+        if let shown = captureDisplay, CGDisplayBounds(shown).width > 0 {
+            self.targetWindowFrame = CGDisplayBounds(shown)
+        } else if let live = findWindowBoundsAndPID(windowID: self.windowID) {
             self.targetWindowFrame = live.bounds
         }
         let cfg = buildConfig(frame: self.targetWindowFrame, fps: maxFPS, maxW: self.maxWidth, cursor: self.showCursor)
         lock.unlock()
 
         s?.updateConfiguration(cfg, completionHandler: nil)
+    }
+
+    /// The phone-shaped screen took a new shape: capture it at its new size.
+    func refit() {
+        lock.lock()
+        let f = fps, w = maxWidth, q = Int(quality * 100), c = showCursor
+        lock.unlock()
+        update(maxFPS: f, maxWidth: w, quality: q, showCursor: c)
     }
 
     func stop() {
@@ -565,8 +584,10 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         stopped = true
         let s = stream
         stream = nil
+        let phone = captureDisplay != nil
         lock.unlock()
         s?.stopCapture(completionHandler: nil)
+        if phone { PhoneScreen.shared.release() }
         encodeQueue.async { [encoder] in encoder.invalidate() }
     }
 
@@ -625,6 +646,315 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
 private let sessionsLock = NSLock()
 private var sessions: [UInt64: WindowStreamSession] = [:]
 private var nextSessionHandle: UInt64 = 1
+
+// MARK: - Phone-shaped screen
+
+/// A virtual screen shaped like the phone watching (CGVirtualDisplay, private in CoreGraphics), at
+/// twice its points in pixels like a Retina screen, that the watched display mirrors while the
+/// stream runs: the whole desktop then has the phone's shape instead of showing as a thin strip.
+///
+/// It goes away by itself with this process (WindowServer removes a process's virtual screens, and
+/// the mirroring is set up for this app only), so neither a crash nor a quit leaves the Mac's
+/// screens changed. A stream that stops lets it go a moment later, so a stream started again
+/// straight after (a reconnect, a new setting) keeps it rather than rearranging the screen twice.
+///
+/// The process that makes a virtual screen can't see its display modes (CGDisplayCopyAllDisplayModes
+/// is empty there), and the screen starts at one pixel a point: the app starts a copy of itself
+/// (ar_display_mode_helper) to switch it to the two-pixels-a-point mode.
+final class PhoneScreen: @unchecked Sendable {
+    static let shared = PhoneScreen()
+
+    private let lock = NSLock()
+    private let queue = DispatchQueue(label: "anyremote.phone-screen")
+    private var display: NSObject?            // the CGVirtualDisplay
+    private(set) var virtualID: CGDirectDisplayID = 0
+    private var physicalID: CGDirectDisplayID = 0
+    private var size = (w: 0, h: 0)           // points
+    private var users = 0
+    private var generation = 0                // bumped by every acquire, to call off a pending release
+    private var savedFrames: [UInt32: CGRect] = [:] // the display's windows before: macOS doesn't put back all of them
+
+    /// Pixels the screen can have on either side, so both of a phone's shapes fit, upright and turned.
+    private static let maxPixels = 3200
+
+    /// The phone-shaped screen for the display physical, w × h points, made if need be; its ID, or
+    /// nil when it can't be had (the stream then shows the display as it is).
+    func acquire(physical: CGDirectDisplayID, w: Int, h: Int) -> CGDirectDisplayID? {
+        lock.lock()
+        defer { lock.unlock() }
+        generation += 1
+        if display != nil {
+            if physicalID == physical {
+                users += 1
+                if size != (w, h) && !reshapeLocked(w: w, h: h) {
+                    users -= 1
+                    return nil
+                }
+                return virtualID
+            }
+            guard users == 0 else { return nil } // another display has it
+            teardownLocked()
+        }
+        guard makeLocked(physical: physical, w: w, h: h) else {
+            teardownLocked()
+            return nil
+        }
+        users = 1
+        return virtualID
+    }
+
+    /// Gives the screen its new shape (the phone turned).
+    func reshape(w: Int, h: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard display != nil else { return false }
+        return size == (w, h) || reshapeLocked(w: w, h: h)
+    }
+
+    /// One stream is done with the screen: it goes once none uses it, after a moment.
+    func release() {
+        lock.lock()
+        users = max(0, users - 1)
+        let gen = generation
+        let idle = users == 0
+        lock.unlock()
+        guard idle else { return }
+        queue.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            if self.users == 0 && self.generation == gen { self.teardownLocked() }
+            self.lock.unlock()
+        }
+    }
+
+    /// The display physical is about to be streamed as it is: a screen left over from a stream
+    /// that just ended goes now, so the display isn't mirrored into it any more.
+    func dropIdle(for physical: CGDirectDisplayID) {
+        lock.lock()
+        defer { lock.unlock() }
+        if display != nil && users == 0 && (physicalID == physical || virtualID == physical) { teardownLocked() }
+    }
+
+    func isVirtual(_ id: CGDirectDisplayID) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return display != nil && id == virtualID
+    }
+
+    // MARK: Making and unmaking
+
+    private func makeLocked(physical: CGDirectDisplayID, w: Int, h: Int) -> Bool {
+        guard let descClass = NSClassFromString("CGVirtualDisplayDescriptor") as? NSObject.Type,
+              let displayClass = NSClassFromString("CGVirtualDisplay") else {
+            setLastError("CGVirtualDisplay not available")
+            return false
+        }
+        let desc = descClass.init()
+        desc.setValue(queue, forKey: "queue")
+        desc.setValue("AnyRemote 手机屏", forKey: "name")
+        desc.setValue(NSNumber(value: UInt32(Self.maxPixels)), forKey: "maxPixelsWide")
+        desc.setValue(NSNumber(value: UInt32(Self.maxPixels)), forKey: "maxPixelsHigh")
+        // About a phone's density, 460 pixels an inch: what the Mac takes the screen's size for.
+        let mm = Double(Self.maxPixels) / 460.0 * 25.4
+        desc.setValue(NSValue(size: NSSize(width: mm, height: mm)), forKey: "sizeInMillimeters")
+        desc.setValue(NSNumber(value: UInt32(0xA7E0)), forKey: "vendorID")
+        desc.setValue(NSNumber(value: UInt32(0x0001)), forKey: "productID")
+        desc.setValue(NSNumber(value: UInt32(0x0001)), forKey: "serialNum")
+
+        // [[CGVirtualDisplay alloc] initWithDescriptor:desc]
+        typealias InitFn = @convention(c) (UnsafeMutableRawPointer, Selector, AnyObject) -> UnsafeMutableRawPointer?
+        let initSel = NSSelectorFromString("initWithDescriptor:")
+        guard let allocated = (displayClass as AnyObject).perform(NSSelectorFromString("alloc")),
+              let initIMP = class_getMethodImplementation(displayClass, initSel) else { return false }
+        let raw = allocated.toOpaque() // owned (+1): init takes it over
+        guard let made = unsafeBitCast(initIMP, to: InitFn.self)(raw, initSel, desc) else {
+            setLastError("CGVirtualDisplay could not be made")
+            return false
+        }
+        let vd = Unmanaged<NSObject>.fromOpaque(made).takeRetainedValue()
+        guard let id = (vd.value(forKey: "displayID") as? NSNumber)?.uint32Value, id != 0 else {
+            setLastError("CGVirtualDisplay has no display ID")
+            return false
+        }
+        display = vd
+        virtualID = id
+        physicalID = physical
+        savedFrames = Self.windowFrames(on: CGDisplayBounds(physical))
+        guard reshapeLocked(w: w, h: h) else { return false }
+
+        // The display shows what the phone-shaped screen shows. For this app only: undone when it quits.
+        var cfg: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&cfg) == .success else { return false }
+        if CGConfigureDisplayMirrorOfDisplay(cfg, physical, id) != .success {
+            CGCancelDisplayConfiguration(cfg)
+            setLastError("could not mirror display \(physical)")
+            return false
+        }
+        guard CGCompleteDisplayConfiguration(cfg, .forAppOnly) == .success else {
+            setLastError("could not mirror display \(physical)")
+            return false
+        }
+        return waitForBounds(w: w, h: h)
+    }
+
+    /// Offers the modes of a w × h point screen and switches to the Retina one.
+    private func reshapeLocked(w: Int, h: Int) -> Bool {
+        let modes = [Self.mode(w * 2, h * 2), Self.mode(w, h)].compactMap { $0 }
+        guard let vd = display, modes.count == 2,
+              let settingsClass = NSClassFromString("CGVirtualDisplaySettings") as? NSObject.Type else { return false }
+        let settings = settingsClass.init()
+        settings.setValue(modes, forKey: "modes")
+        settings.setValue(NSNumber(value: UInt32(1)), forKey: "hiDPI")
+        typealias ApplyFn = @convention(c) (AnyObject, Selector, AnyObject) -> Bool
+        let applySel = NSSelectorFromString("applySettings:")
+        guard let imp = class_getMethodImplementation(type(of: vd), applySel),
+              unsafeBitCast(imp, to: ApplyFn.self)(vd, applySel, settings) else {
+            setLastError("CGVirtualDisplay refused its modes")
+            return false
+        }
+        guard switchToRetina(w: w) else { return false }
+        size = (w, h)
+        return waitForBounds(w: w, h: h)
+    }
+
+    /// A CGVirtualDisplayMode of w × h at 60 Hz.
+    private static func mode(_ w: Int, _ h: Int) -> NSObject? {
+        guard let cls = NSClassFromString("CGVirtualDisplayMode") else { return nil }
+        typealias InitFn = @convention(c) (UnsafeMutableRawPointer, Selector, UInt, UInt, Double) -> UnsafeMutableRawPointer?
+        let sel = NSSelectorFromString("initWithWidth:height:refreshRate:")
+        guard let allocated = (cls as AnyObject).perform(NSSelectorFromString("alloc")),
+              let imp = class_getMethodImplementation(cls, sel),
+              let made = unsafeBitCast(imp, to: InitFn.self)(allocated.toOpaque(), sel, UInt(w), UInt(h), 60) else { return nil }
+        return Unmanaged<NSObject>.fromOpaque(made).takeRetainedValue()
+    }
+
+    /// Has a copy of the app switch the screen to w points at two pixels each.
+    private func switchToRetina(w: Int) -> Bool {
+        guard let exe = Bundle.main.executablePath ?? CommandLine.arguments.first else { return false }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: exe)
+        p.arguments = [displayModeHelperFlag, "\(virtualID)", "\(w)", "\(w * 2)"]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch {
+            setLastError("display mode helper: \(error.localizedDescription)")
+            return false
+        }
+        let done = DispatchSemaphore(value: 0)
+        p.terminationHandler = { _ in done.signal() }
+        if p.isRunning && done.wait(timeout: .now() + 8) == .timedOut {
+            p.terminate()
+            setLastError("display mode helper timed out")
+            return false
+        }
+        guard p.terminationStatus == 0 else {
+            setLastError("display mode helper failed (\(p.terminationStatus))")
+            return false
+        }
+        return true
+    }
+
+    /// Waits for the screen to take its new size, which a moment after the switch is what the
+    /// stream will capture.
+    private func waitForBounds(w: Int, h: Int) -> Bool {
+        for _ in 0..<40 {
+            let b = CGDisplayBounds(virtualID)
+            if Int(b.width) == w && Int(b.height) == h { return true }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        setLastError("phone screen did not take \(w)×\(h)")
+        return false
+    }
+
+    private func teardownLocked() {
+        guard display != nil else { return }
+        if physicalID != 0 {
+            var cfg: CGDisplayConfigRef?
+            if CGBeginDisplayConfiguration(&cfg) == .success {
+                if CGConfigureDisplayMirrorOfDisplay(cfg, physicalID, kCGNullDirectDisplay) == .success {
+                    CGCompleteDisplayConfiguration(cfg, .forAppOnly)
+                } else {
+                    CGCancelDisplayConfiguration(cfg)
+                }
+            }
+        }
+        display = nil // WindowServer takes the screen away
+        // Wait for the display to be its own again, so a stream of it can start straight after.
+        for _ in 0..<40 where physicalID != 0 && CGDisplayMirrorsDisplay(physicalID) != kCGNullDirectDisplay {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        virtualID = 0
+        physicalID = 0
+        size = (0, 0)
+        users = 0
+        // macOS puts most windows back where they were; one it squeezed onto the phone's screen
+        // sometimes stays squeezed. Give those their place back, once the screen has settled.
+        let frames = savedFrames
+        savedFrames = [:]
+        if !frames.isEmpty {
+            Thread.sleep(forTimeInterval: 0.6)
+            Self.restore(frames)
+        }
+    }
+
+    /// The ordinary windows showing on the display with bounds display, by window number.
+    private static func windowFrames(on display: CGRect) -> [UInt32: CGRect] {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        var out: [UInt32: CGRect] = [:]
+        for w in list where (w[kCGWindowLayer as String] as? Int) == 0 {
+            guard let num = w[kCGWindowNumber as String] as? UInt32,
+                  let dict = w[kCGWindowBounds as String] as? NSDictionary,
+                  let b = CGRect(dictionaryRepresentation: dict as CFDictionary),
+                  b.intersects(display) else { continue }
+            out[num] = b
+        }
+        return out
+    }
+
+    /// Moves and sizes each window that isn't where frames has it back there.
+    private static func restore(_ frames: [UInt32: CGRect]) {
+        for (id, want) in frames {
+            guard let now = findWindowBoundsAndPID(windowID: id), now.pid > 0 else { continue } // closed meanwhile
+            let b = now.bounds
+            if abs(b.minX - want.minX) < 2 && abs(b.minY - want.minY) < 2 && abs(b.width - want.width) < 2 && abs(b.height - want.height) < 2 { continue }
+            guard let axWin = matchAXWindow(appElem: AXUIElementCreateApplication(now.pid), targetBounds: b) else { continue }
+            var pos = want.origin, size = want.size
+            guard let p = AXValueCreate(.cgPoint, &pos), let sz = AXValueCreate(.cgSize, &size) else { continue }
+            // Position first so the size fits on the screen, then once more in case the size moved it.
+            AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, p)
+            AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, sz)
+            AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, p)
+        }
+    }
+}
+
+/// The argument that starts the app as the helper switching a virtual screen's mode.
+let displayModeHelperFlag = "--anyremote-display-mode"
+
+/// Switches the display to the mode w points wide at pw pixels, from a process other than the one
+/// that made the display (which can't see its modes): the app started again with
+/// displayModeHelperFlag. 0 when switched; 1 when the mode never showed up; 2 when the switch failed.
+@_cdecl("ar_display_mode_helper")
+public func ar_display_mode_helper(_ displayID: UInt32, _ w: Int32, _ pw: Int32) -> Int32 {
+    var mode: CGDisplayMode?
+    for _ in 0..<60 { // the screen's modes show up a moment after it is made
+        let opts = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue] as CFDictionary
+        let all = (CGDisplayCopyAllDisplayModes(displayID, opts) as? [CGDisplayMode]) ?? []
+        mode = all.first { $0.width == Int(w) && $0.pixelWidth == Int(pw) }
+        if mode != nil { break }
+        Thread.sleep(forTimeInterval: 0.1)
+    }
+    guard let mode else { return 1 }
+    var cfg: CGDisplayConfigRef?
+    guard CGBeginDisplayConfiguration(&cfg) == .success else { return 2 }
+    guard CGConfigureDisplayWithDisplayMode(cfg, displayID, mode, nil) == .success else {
+        CGCancelDisplayConfiguration(cfg)
+        return 2
+    }
+    // For the session, not this helper only, which quits straight away. It belongs to the virtual
+    // screen alone, so it goes with it.
+    return CGCompleteDisplayConfiguration(cfg, .forSession) == .success ? 0 : 2
+}
 
 // MARK: - Window Lookup, Focus & Full Virtual Key Mapping
 
@@ -1231,7 +1561,8 @@ public func ar_list_displays_json() -> UnsafeMutablePointer<CChar>? {
         }
     }
     let main = CGMainDisplayID()
-    let out: [[String: Any]] = ids.prefix(Int(count)).map { id in
+    // The phone-shaped screen is how a display is shown, not a display of its own.
+    let out: [[String: Any]] = ids.prefix(Int(count)).filter { !PhoneScreen.shared.isVirtual($0) }.map { id in
         let b = CGDisplayBounds(id)
         return [
             "display_id": Int(id | displayStreamFlag),
@@ -1508,6 +1839,7 @@ public func ar_inject_input_json(_ cJson: UnsafePointer<CChar>?) -> Int32 {
 
 @_cdecl("ar_stream_start")
 public func ar_stream_start(_ windowID: UInt32, _ maxFPS: Int32, _ maxWidth: Int32, _ quality: Int32, _ showCursor: Int32) -> UInt64 {
+    if let d = displayIDOfStream(windowID) { PhoneScreen.shared.dropIdle(for: d) }
     let sess = WindowStreamSession(windowID: windowID, maxWidth: Int(maxWidth), quality: Int(quality), showCursor: showCursor != 0)
     guard sess.start(maxFPS: Int(maxFPS)) else {
         return 0
@@ -1525,9 +1857,28 @@ public func ar_stream_start(_ windowID: UInt32, _ maxFPS: Int32, _ maxWidth: Int
 /// pictures with ar_stream_poll_h264, whose outCodec says which.
 @_cdecl("ar_stream_start2")
 public func ar_stream_start2(_ windowID: UInt32, _ maxFPS: Int32, _ maxWidth: Int32, _ quality: Int32, _ showCursor: Int32, _ codec: Int32) -> UInt64 {
+    ar_stream_start3(windowID, maxFPS, maxWidth, quality, showCursor, codec, 0, 0)
+}
+
+/// Like ar_stream_start2, and a whole display with fitW × fitH (points, both over 0) is shown
+/// through a phone-shaped screen of that size (PhoneScreen); when there can't be one, the display
+/// as it is. ar_stream_phone_screen tells which.
+@_cdecl("ar_stream_start3")
+public func ar_stream_start3(_ windowID: UInt32, _ maxFPS: Int32, _ maxWidth: Int32, _ quality: Int32, _ showCursor: Int32, _ codec: Int32,
+                             _ fitW: Int32, _ fitH: Int32) -> UInt64 {
+    var shown: CGDirectDisplayID?
+    if let d = displayIDOfStream(windowID) {
+        if fitW > 0 && fitH > 0 {
+            shown = PhoneScreen.shared.acquire(physical: d, w: Int(fitW), h: Int(fitH))
+        } else {
+            PhoneScreen.shared.dropIdle(for: d)
+        }
+    }
     let sess = WindowStreamSession(windowID: windowID, maxWidth: Int(maxWidth), quality: Int(quality), showCursor: showCursor != 0,
                                    h264: codec == 2, hevc: codec == 4 || codec == 5, fullChroma: codec == 5)
+    sess.captureDisplay = shown
     guard sess.start(maxFPS: Int(maxFPS)) else {
+        if shown != nil { PhoneScreen.shared.release() }
         return 0
     }
     sessionsLock.lock()
@@ -1634,6 +1985,28 @@ public func ar_stream_update(_ handle: UInt64, _ maxFPS: Int32, _ maxWidth: Int3
     let sess = sessions[handle]
     sessionsLock.unlock()
     sess?.update(maxFPS: Int(maxFPS), maxWidth: Int(maxWidth), quality: Int(quality), showCursor: showCursor != 0)
+}
+
+/// Whether the stream shows its display through the phone-shaped screen: 1 when it does.
+@_cdecl("ar_stream_phone_screen")
+public func ar_stream_phone_screen(_ handle: UInt64) -> Int32 {
+    sessionsLock.lock()
+    let sess = sessions[handle]
+    sessionsLock.unlock()
+    return sess?.captureDisplay != nil ? 1 : 0
+}
+
+/// Gives the stream's phone-shaped screen a new size, w × h points (the phone turned): 1 when it
+/// took it, 0 when the stream has none or the screen refused.
+@_cdecl("ar_stream_fit")
+public func ar_stream_fit(_ handle: UInt64, _ w: Int32, _ h: Int32) -> Int32 {
+    sessionsLock.lock()
+    let sess = sessions[handle]
+    sessionsLock.unlock()
+    guard let sess, sess.captureDisplay != nil, w > 0, h > 0 else { return 0 }
+    guard PhoneScreen.shared.reshape(w: Int(w), h: Int(h)) else { return 0 }
+    sess.refit()
+    return 1
 }
 
 @_cdecl("ar_stream_stop")

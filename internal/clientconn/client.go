@@ -88,7 +88,8 @@ type Client struct {
 	fileWait map[string]chan protocol.FileResult // uploads waiting for the computer's answer
 
 	forceTCP    atomic.Bool
-	streamCodec atomic.Value // string: "h264" or ""
+	streamCodec atomic.Value  // string: "h264" or ""
+	displayFit  atomic.Uint64 // the screen whole displays are shaped to: width<<32 | height, points
 
 	// Smart Input Coalescer State
 	inputMu       sync.Mutex
@@ -629,7 +630,7 @@ func (c *Client) StartWindowStreamAlongside(windowID uint32, maxFPS, maxWidth, q
 		PreferRTC:   !c.forceTCP.Load(),
 		Codec:       c.StreamCodec(),
 		Add:         true,
-	})
+	}.WithFit(c.DisplayFit()))
 }
 
 // StopOneWindowStream stops one window's stream, leaving the others.
@@ -647,7 +648,7 @@ func (c *Client) StartWindowStreamEx(windowID uint32, maxFPS, maxWidth, quality 
 		AdaptiveABR: adaptiveABR,
 		PreferRTC:   !c.forceTCP.Load(),
 		Codec:       c.StreamCodec(),
-	})
+	}.WithFit(c.DisplayFit()))
 }
 
 func (c *Client) UpdateWindowStream(windowID uint32, maxFPS, maxWidth, quality int, showCursor bool) error {
@@ -664,11 +665,28 @@ func (c *Client) UpdateWindowStreamEx(windowID uint32, maxFPS, maxWidth, quality
 		AdaptiveABR: adaptiveABR,
 		PreferRTC:   !c.forceTCP.Load(),
 		Codec:       c.StreamCodec(),
-	})
+	}.WithFit(c.DisplayFit()))
 }
 
 // SetStreamCodec picks how window streams come: "h264" for video, "" for JPEG pictures.
 func (c *Client) SetStreamCodec(codec string) { c.streamCodec.Store(codec) }
+
+// SetDisplayFit asks for whole displays shaped like a screen of width × height points (the
+// device's), through a virtual screen on the computer; zero shows them as they are. It goes with
+// the next start or update of a display's stream.
+func (c *Client) SetDisplayFit(width, height int) {
+	if width <= 0 || height <= 0 {
+		c.displayFit.Store(0)
+		return
+	}
+	c.displayFit.Store(uint64(uint32(width))<<32 | uint64(uint32(height)))
+}
+
+// DisplayFit is the screen whole displays are asked to be shaped like (SetDisplayFit).
+func (c *Client) DisplayFit() (width, height int) {
+	v := c.displayFit.Load()
+	return int(v >> 32), int(uint32(v))
+}
 
 // StreamCodec is the codec window streams are asked for.
 func (c *Client) StreamCodec() string {

@@ -1428,6 +1428,11 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 			ctrl = ws.ctrl
 			ws.showCursor = req.ShowCursor
 		}
+		if f, ok := ctrl.(platform.DisplayFitter); ok && protocol.IsDisplayStream(ws.winID) && req.FitWidth > 0 && req.FitHeight > 0 {
+			// The device turned: the virtual screen takes its new shape. That takes the computer a
+			// moment, which the other messages don't wait for.
+			go f.SetDisplayFit(req.FitWidth, req.FitHeight)
+		}
 		if ctrl != nil {
 			if req.AdaptiveABR {
 				ctrl.Update(c.abr.CurrentOptions(req.WindowID, req.ShowCursor))
@@ -1679,6 +1684,9 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	}
 	if req.AdaptiveABR {
 		initOpts = c.abr.CurrentOptions(req.WindowID, req.ShowCursor)
+	}
+	if protocol.IsDisplayStream(req.WindowID) {
+		initOpts.FitWidth, initOpts.FitHeight = req.FitWidth, req.FitHeight
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
