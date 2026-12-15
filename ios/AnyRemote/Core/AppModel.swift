@@ -27,16 +27,6 @@ struct Computer: Identifiable, Equatable {
     var nearby: NearbyHost?
 }
 
-/// Asks for a computer's pairing code, when the computer doesn't know this phone yet.
-struct PINPrompt: Identifiable, Equatable {
-    var id = UUID()
-    var endpoint: String
-    var hostName: String
-    var message: String
-    /// The code just typed was wrong (not a first ask).
-    var wrong = false
-}
-
 @MainActor
 final class AppModel: ObservableObject {
     enum Tab: Hashable { case computers, windows, terminals, me }
@@ -80,7 +70,6 @@ final class AppModel: ObservableObject {
     private let appleAuth = AppleAuth()
     /// A recovery code to show once (a new account, or a new code made).
     @Published var recoveryToShow: String?
-    @Published var pinPrompt: PINPrompt?
     @Published var alert: String?
     /// Unlocking the computer's screen: the last news, what is saved, and the password sheet.
     @Published private(set) var unlockStatus: UnlockStatus?
@@ -194,7 +183,7 @@ final class AppModel: ObservableObject {
         startAccountPolling()
         reopenLastWindow()
         switch connection.phase {
-        case .connected, .connecting, .approval:
+        case .connected, .connecting:
             return
         case .failed where connection.errorCode != MobilecoreErrCodeLost && reconnectTries == 0:
             return // a refusal, which a retry won't fix
@@ -204,7 +193,7 @@ final class AppModel: ObservableObject {
                 reconnectTask = nil
                 redial(reconnectHostID)
             } else if let last = saved.max(by: { $0.lastConnected < $1.lastConnected }) {
-                connect(endpoints: last.endpoints, pin: "", name: last.name, hostID: last.hostID)
+                connect(endpoints: last.endpoints, name: last.name, hostID: last.hostID)
             }
         }
     }
@@ -288,25 +277,16 @@ final class AppModel: ObservableObject {
                 }
                 icons = [:]
                 thumbnails = [:]
-                if s.errorCode == MobilecoreErrCodePINRequired || s.errorCode == MobilecoreErrCodePINWrong {
-                    pinPrompt = PINPrompt(endpoint: s.endpoint, hostName: s.host.hostname, message: s.errorMessage,
-                                          wrong: s.errorCode == MobilecoreErrCodePINWrong)
-                } else if s.errorCode == MobilecoreErrCodeDenied {
-                    // Refused at the computer, or nobody answered: the code still works.
-                    pinPrompt = PINPrompt(endpoint: s.endpoint, hostName: s.host.hostname,
-                                          message: s.errorMessage + "。也可以输入电脑上的配对码。", wrong: true)
-                }
                 snapshot = nil
                 rttMs = nil
-                if let p = pendingApp, s.errorCode != MobilecoreErrCodePINRequired, s.errorCode != MobilecoreErrCodePINWrong,
-                   s.errorCode != MobilecoreErrCodeDenied {
+                if let p = pendingApp {
                     pendingApp = nil
                     alert = "连不上\(p.link.hostName.isEmpty ? "电脑" : p.link.hostName)，没能打开 \(p.link.appName)"
                 }
             case .idle:
                 snapshot = nil
                 rttMs = nil
-            case .connecting, .approval:
+            case .connecting:
                 break
             }
         case MobilecoreEventSnapshot:
@@ -419,10 +399,10 @@ final class AppModel: ObservableObject {
 
     // MARK: - Connecting
 
-    func connect(endpoints: String, pin: String, name: String = "", hostID: String = "") {
+    func connect(endpoints: String, name: String = "", hostID: String = "") {
         stopReconnecting()
         pendingEndpoints = endpoints
-        core?.connect(endpoints, pin: pin)
+        core?.connect(endpoints)
     }
 
     /// Switching from one computer to another from the 窗口 or 终端 tab (or a remote window): you
@@ -438,13 +418,13 @@ final class AppModel: ObservableObject {
     }
 
     func connect(_ c: Computer) {
-        connect(endpoints: endpoints(for: c), pin: "", name: c.name, hostID: c.id)
+        connect(endpoints: endpoints(for: c), name: c.name, hostID: c.id)
     }
 
     /// Why the last try failed, when it was this computer it tried.
     func failure(_ c: Computer) -> String? {
         let s = connection
-        guard s.phase == .failed, !s.errorMessage.isEmpty, s.errorCode != "pin_required", s.errorCode != "denied" else { return nil }
+        guard s.phase == .failed, !s.errorMessage.isEmpty else { return nil }
         let tried = (!s.host.hostID.isEmpty && s.host.hostID == c.id) ||
             (!s.endpoint.isEmpty && endpoints(for: c).split(separator: ",").contains(Substring(s.endpoint)))
         return tried ? s.errorMessage : nil
@@ -465,31 +445,9 @@ final class AppModel: ObservableObject {
         return eps.joined(separator: ",")
     }
 
-    /// Connects with a pairing link (a QR code or a deep link). False when text isn't one.
-    @discardableResult
-    func connect(link: String) -> Bool {
-        guard MobilecoreIsPairingLink(link), let core else { return false }
-        pendingEndpoints = MobilecoreLinkEndpoints(link)
-        return core.connectLink(link)
-    }
-
-    func submitPIN(_ pin: String, for prompt: PINPrompt) {
-        pinPrompt = nil
-        let eps = pendingEndpoints.isEmpty ? prompt.endpoint : pendingEndpoints
-        connect(endpoints: eps, pin: pin)
-    }
-
     func disconnect() {
         stopReconnecting()
         core?.disconnect()
-    }
-
-    /// Stops waiting for 允许 at the computer and asks for its pairing code instead.
-    func usePairingCode() {
-        let s = connection
-        let eps = pendingEndpoints.isEmpty ? s.endpoint : pendingEndpoints
-        disconnect()
-        pinPrompt = PINPrompt(endpoint: eps, hostName: s.host.hostname, message: "输入电脑上「本机被控」页显示的配对码。")
     }
 
     // MARK: - Reconnecting
@@ -519,7 +477,7 @@ final class AppModel: ObservableObject {
             pendingEndpoints = s.endpoints
         }
         guard !pendingEndpoints.isEmpty else { return }
-        core?.connect(pendingEndpoints, pin: "")
+        core?.connect(pendingEndpoints)
     }
 
     private func stopReconnecting() {

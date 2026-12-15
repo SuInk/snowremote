@@ -10,10 +10,6 @@ SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
 CLANG_PATH="$(xcrun --sdk iphoneos --find clang)"
 TARGET="arm64-apple-ios17.0"
 
-PIN=""
-if [[ -f "$HOME/Library/Application Support/anyremote/pairing_pin.txt" ]]; then
-  PIN="$(tr -d ' \n\r' < "$HOME/Library/Application Support/anyremote/pairing_pin.txt")"
-fi
 HOST_ID="$(python3 -c 'import json,os; p=os.path.expanduser("~/Library/Application Support/anyremote/identity.json"); print(json.load(open(p))["device_id"])' 2>/dev/null || echo "")"
 CAND_IPS="$(ifconfig | awk '/inet / && $2 != "127.0.0.1" && $2 !~ /^198\.18\./ {print $2}' | paste -sd ',' -)"
 DEFAULT_EP=""
@@ -30,9 +26,6 @@ echo "1/4 正在编译 Go 核心与 MyGo 120Hz 原生 UI 为 iPhone arm64 静态
 LDFLAGS="-s -w -X github.com/egoist/mygo.production=1"
 if [[ -n "$DEFAULT_EP" ]]; then
   LDFLAGS="$LDFLAGS -X main.defaultMobileEndpoint=${DEFAULT_EP}"
-fi
-if [[ -n "$PIN" ]]; then
-  LDFLAGS="$LDFLAGS -X main.defaultMobilePIN=${PIN}"
 fi
 if [[ -n "$HOST_ID" ]]; then
   LDFLAGS="$LDFLAGS -X main.defaultMobileHostID=${HOST_ID}"

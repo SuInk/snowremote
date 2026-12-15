@@ -78,9 +78,8 @@ type UserSettings struct {
 	HomeHidden []string `json:"home_hidden,omitempty"`
 
 	// 安全 (security_ui.go): who may control this computer. The zero values are the defaults: devices
-	// on the account come in without a code; nobody else, not even with the pairing code.
+	// on the account come in; nobody else.
 	AccountControlOff bool `json:"account_control_off,omitempty"`
-	PairingOn         bool `json:"pairing_on,omitempty"`
 	// 通用: keep this computer from sleeping on its own while plugged in, so it stays reachable.
 	KeepAwakeOff bool `json:"keep_awake_off,omitempty"`
 

@@ -83,7 +83,6 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WindowsScreen(model: AppModel) {
-    var address by remember { mutableStateOf(false) }
     val snap = model.snapshot
     val connected = snap != null && model.connection.connected
     Scaffold(
@@ -113,11 +112,10 @@ fun WindowsScreen(model: AppModel) {
                 }
             } else {
                 // No computer picked: the computers, one tap from their windows.
-                ComputerList(model) { address = true }
+                ComputerList(model)
             }
         }
     }
-    if (address) AddressDialog(model) { address = false }
 }
 
 private data class WindowCardModel(val app: AppEntry, val window: WindowInfo, val index: Int) {
@@ -422,7 +420,7 @@ fun NotConnected(model: AppModel) {
         modifier = Modifier.fillMaxSize().padding(top = 140.dp, start = 32.dp, end = 32.dp),
     ) {
         when (c.phase) {
-            ConnectionState.PHASE_CONNECTING, ConnectionState.PHASE_APPROVAL -> {
+            ConnectionState.PHASE_CONNECTING -> {
                 CircularProgressIndicator(Modifier.size(36.dp))
                 Spacer(Modifier.height(16.dp))
                 Text(if (c.host.hostname.isNotEmpty()) "正在连接 ${c.host.hostname}…" else "正在连接…", style = MaterialTheme.typography.titleMedium)
@@ -436,8 +434,7 @@ fun NotConnected(model: AppModel) {
                 Spacer(Modifier.height(16.dp))
                 Text("没有连接电脑", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(6.dp))
-                val failed = c.phase == ConnectionState.PHASE_FAILED && c.errorMessage.isNotEmpty() &&
-                    c.errorCode != "pin_required"
+                val failed = c.phase == ConnectionState.PHASE_FAILED && c.errorMessage.isNotEmpty()
                 Text(
                     if (failed) c.errorMessage else "在电脑上装好 AnyRemote，同一个 Wi-Fi 下会自动出现。",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -23,7 +23,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Laptop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -50,8 +49,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,12 +56,11 @@ import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.Computer
 import com.anyremote.app.core.ConnectionState
 
-/// Every computer: the one connected, new ones nearby to pair, and the rest remembered. Its own
+/// Every computer: the one connected, the account's, others found nearby, and the rest remembered. Its own
 /// tab, so switching computers is one tap from anywhere.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DevicesScreen(model: AppModel) {
-    var address by remember { mutableStateOf(false) }
     var addingSsh by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     Scaffold(
@@ -75,7 +71,6 @@ fun DevicesScreen(model: AppModel) {
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Filled.Add, "添加") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("帮别人远程协助（输入地址）") }, onClick = { menu = false; address = true })
                             DropdownMenuItem(text = { Text("添加 SSH 服务器") }, onClick = { menu = false; addingSsh = true })
                         }
                     }
@@ -83,15 +78,14 @@ fun DevicesScreen(model: AppModel) {
             )
         },
     ) { inner ->
-        ComputerList(model, Modifier.padding(top = inner.calculateTopPadding()), servers = true) { address = true }
+        ComputerList(model, Modifier.padding(top = inner.calculateTopPadding()), servers = true)
     }
-    if (address) AddressDialog(model) { address = false }
     if (addingSsh) SshHostSheet(model, null) { addingSsh = false }
 }
 
 /// The computers to pick from: the 设备 tab, and 窗口 while no computer is picked.
 @Composable
-fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolean = false, byAddress: () -> Unit) {
+fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolean = false) {
     val (mine, nearbyOnly) = model.computers
     val c = model.connection
     val currentId = if (c.live) c.host.hostId else ""
@@ -107,7 +101,7 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
             val current = if (currentId.isNotEmpty() && online.none { it.id == currentId }) {
                 listOf(Computer(currentId, c.host.hostname, Computer.Reach.LAN))
             } else emptyList()
-            // One list: the ones this phone knows, then new ones nearby (their row says 配对).
+            // One list: the ones this phone knows, then others found nearby.
             Section("我的设备", current + online + nearbyOnly) {
                 if (it in nearbyOnly) NewComputerRow(model, it) else ComputerRow(model, it, currentId)
             }
@@ -119,19 +113,13 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
                     Text("附近还没找到电脑", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "确认电脑上开着 AnyRemote、和手机在同一个 Wi-Fi，或者直接输入电脑的地址。",
+                        "确认电脑上开着 AnyRemote、登录了同一个账号。",
                         color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                     )
-                    Spacer(Modifier.height(16.dp))
-                    FilledTonalButton(onClick = byAddress, modifier = Modifier.height(44.dp)) {
-                        Icon(Icons.Outlined.Language, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("通过地址连接")
-                    }
                 }
             }
-            // A failure no row owns (an address typed in): under the way it was tried.
-            val orphan = c.phase == ConnectionState.PHASE_FAILED && c.errorMessage.isNotEmpty() && c.errorCode != "pin_required" &&
+            // A failure no row owns.
+            val orphan = c.phase == ConnectionState.PHASE_FAILED && c.errorMessage.isNotEmpty() &&
                 (mine + nearbyOnly).none { model.failure(it) != null }
             if (orphan) {
                 Text(c.errorMessage, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp, top = 8.dp))
@@ -180,7 +168,6 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String) {
                 val failed = model.failure(c)
                 val sub = when {
                     failed != null -> failed
-                    isCurrent && conn.phase == ConnectionState.PHASE_APPROVAL -> "等电脑上点「允许」"
                     isCurrent && conn.connecting -> "正在连接…"
                     isCurrent -> "已连接 · " + model.route()
                     c.onAccount -> c.reachText + " · 同一账号"
@@ -223,33 +210,6 @@ private fun NewComputerRow(model: AppModel, c: Computer) {
             val failed = model.failure(c)
             Text(failed ?: c.reachText, style = MaterialTheme.typography.bodySmall, color = if (failed != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        FilledTonalButton(onClick = { model.switchTo(c) }) { Text("配对") }
+        FilledTonalButton(onClick = { model.switchTo(c) }) { Text("连接") }
     }
-}
-
-@Composable
-internal fun AddressDialog(model: AppModel, onDone: () -> Unit) {
-    var text by remember { mutableStateOf("") }
-    val go = {
-        if (model.connectAddress(text)) onDone()
-    }
-    AlertDialog(
-        onDismissRequest = onDone,
-        title = { Text("通过地址连接") },
-        text = {
-            Column {
-                Text("电脑的 IP 地址，或者电脑上「本机被控」页的配对链接。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = text, onValueChange = { text = it }, singleLine = true,
-                    placeholder = { Text("192.168.1.5") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { go() }),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = { TextButton(onClick = { go() }, enabled = text.isNotBlank()) { Text("连接") } },
-        dismissButton = { TextButton(onClick = onDone) { Text("取消") } },
-    )
 }

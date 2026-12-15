@@ -102,10 +102,13 @@ type Server struct {
 	pairMu   sync.Mutex
 	approver PairingApprover
 	// Who may come in (SetAccess); the zero values let everyone ask, as a computer always did.
-	accountOff bool                 // devices on the account are not trusted for being on it
-	pairingOff bool                 // no pairing code and no asking: only devices already trusted
-	pairAsking bool                 // one request on screen at a time
-	pairDenied map[string]time.Time // devices refused lately, which aren't asked about again for a while
+	accountOff bool // devices on the account are not trusted for being on it
+	pairingOff bool // no pairing code and no asking: only devices already trusted
+	// accountOnly lets in only devices on this computer's account: no pairing code, no asking, and
+	// devices paired by code before are not let in either (SetAccountOnly).
+	accountOnly bool
+	pairAsking  bool                 // one request on screen at a time
+	pairDenied  map[string]time.Time // devices refused lately, which aren't asked about again for a while
 }
 
 // PairingRequest is a device asking the person at this computer to let it in (no pairing code).
@@ -151,15 +154,37 @@ func (s *Server) SetAccess(account, pairing bool) {
 	}
 }
 
+// SetAccountOnly lets in only the devices on this computer's account, as the app's computer does:
+// nobody gets in with a pairing code or by asking here, and devices paired that way before are
+// dropped. Connections no longer allowed are closed.
+func (s *Server) SetAccountOnly(on bool) {
+	s.pairMu.Lock()
+	s.accountOnly = on
+	account, pairing := !s.accountOff, !s.pairingOff
+	s.pairMu.Unlock()
+	s.SetAccess(account, pairing)
+}
+
 func (s *Server) access() (account, pairing bool) {
 	s.pairMu.Lock()
 	defer s.pairMu.Unlock()
-	return !s.accountOff, !s.pairingOff
+	return !s.accountOff, !s.pairingOff && !s.accountOnly
 }
 
-// trustedNow is IsTrusted as SetAccess has it: with the account off, only devices paired themselves.
+func (s *Server) isAccountOnly() bool {
+	s.pairMu.Lock()
+	defer s.pairMu.Unlock()
+	return s.accountOnly
+}
+
+// trustedNow is IsTrusted as SetAccess and SetAccountOnly have it: with the account off, only devices
+// paired themselves; account-only, only the account's devices.
 func (s *Server) trustedNow(deviceID, pub string) bool {
-	if account, _ := s.access(); !account {
+	account, _ := s.access()
+	if s.isAccountOnly() {
+		return account && s.auth.IsAccountPeer(deviceID, pub)
+	}
+	if !account {
 		return s.auth.IsPairedPeer(deviceID, pub)
 	}
 	return s.auth.IsTrusted(deviceID, pub)
@@ -174,7 +199,7 @@ func (s *Server) mayStay(deviceID, pub string) bool {
 func (s *Server) canAskPairing(deviceID string) bool {
 	s.pairMu.Lock()
 	defer s.pairMu.Unlock()
-	if s.approver == nil || s.pairingOff || s.auth.PairingLocked() {
+	if s.approver == nil || s.pairingOff || s.accountOnly || s.auth.PairingLocked() {
 		return false
 	}
 	return time.Since(s.pairDenied[deviceID]) > pairingDeniedCooldown
@@ -1068,7 +1093,7 @@ func (c *clientConn) performHandshake() bool {
 	}
 	trusted := c.srv.trustedNow(hello.DeviceID, hello.PublicKey)
 	if _, pairing := c.srv.access(); !trusted && !pairing {
-		c.sendSyncError(env.RequestID, "auth_failed", "这台电脑没有打开配对码协助，只有同一账号的设备能连接")
+		c.sendSyncError(env.RequestID, "auth_failed", "这台电脑只让同一账号的设备连接")
 		return false
 	}
 	// A client further along tells us what we missed: sealed in its auth when it's let in anyway,

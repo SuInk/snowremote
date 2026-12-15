@@ -43,7 +43,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         private set
     var saved by mutableStateOf<List<SavedComputer>>(emptyList())
         private set
-    var pinPrompt by mutableStateOf<PinPrompt?>(null)
     var alert by mutableStateOf<String?>(null)
     var streaming by mutableStateOf<StreamTarget?>(null)
 
@@ -106,7 +105,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         account.becameActive()
         startDiscovery()
         when (connection.phase) {
-            ConnectionState.PHASE_CONNECTED, ConnectionState.PHASE_CONNECTING, ConnectionState.PHASE_APPROVAL -> return
+            ConnectionState.PHASE_CONNECTED, ConnectionState.PHASE_CONNECTING -> return
             ConnectionState.PHASE_FAILED -> if (connection.errorCode != Mobilecore.ErrCodeLost && reconnectTries == 0) return
         }
         if (reconnectTries > 0 && reconnectHostId.isNotEmpty()) {
@@ -114,7 +113,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             reconnectJob = null
             redial(reconnectHostId)
         } else {
-            saved.maxByOrNull { it.lastConnected }?.let { connect(it.endpoints, "") }
+            saved.maxByOrNull { it.lastConnected }?.let { connect(it.endpoints) }
         }
     }
 
@@ -169,18 +168,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                         }
                         icons.clear()
                         thumbnails.clear()
-                        if (s.errorCode == Mobilecore.ErrCodePINRequired || s.errorCode == Mobilecore.ErrCodePINWrong) {
-                            pinPrompt = PinPrompt(
-                                endpoint = s.endpoint, hostName = s.host.hostname, message = s.errorMessage,
-                                wrong = s.errorCode == Mobilecore.ErrCodePINWrong,
-                            )
-                        } else if (s.errorCode == Mobilecore.ErrCodeDenied) {
-                            // Refused at the computer, or nobody answered: the code still works.
-                            pinPrompt = PinPrompt(
-                                endpoint = s.endpoint, hostName = s.host.hostname,
-                                message = s.errorMessage + "。也可以输入电脑上的配对码。", wrong = true,
-                            )
-                        }
                         snapshot = null
                         rttMs = null
                     }
@@ -272,10 +259,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     // region Connecting
 
-    fun connect(endpoints: String, pin: String) {
+    fun connect(endpoints: String) {
         stopReconnecting()
         pendingEndpoints = endpoints
-        core?.connect(endpoints, pin)
+        core?.connect(endpoints)
     }
 
     /// Switching computers from the panel: the one already connected (or connecting) is skipped;
@@ -286,13 +273,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             return
         }
         streaming = null
-        connect(endpoints(c), "")
+        connect(endpoints(c))
     }
 
     /// Why the last try failed, when it was this computer it tried.
     fun failure(c: Computer): String? {
         val s = connection
-        if (s.phase != ConnectionState.PHASE_FAILED || s.errorMessage.isEmpty() || s.errorCode == "pin_required" || s.errorCode == "denied") return null
+        if (s.phase != ConnectionState.PHASE_FAILED || s.errorMessage.isEmpty()) return null
         val tried = (s.host.hostId.isNotEmpty() && s.host.hostId == c.id) ||
             (s.endpoint.isNotEmpty() && s.endpoint in endpoints(c).split(","))
         return if (tried) s.errorMessage else null
@@ -310,40 +297,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         return eps.joinToString(",")
     }
 
-    /// Connects with a pairing link (a QR code or a deep link). False when text isn't one.
-    fun connectLink(link: String): Boolean {
-        val core = core ?: return false
-        if (!Mobilecore.isPairingLink(link)) return false
-        pendingEndpoints = Mobilecore.linkEndpoints(link)
-        return core.connectLink(link)
-    }
-
-    /// An address typed by hand: "192.168.1.5" or "192.168.1.5:7890".
-    fun connectAddress(address: String): Boolean {
-        val a = address.trim()
-        if (a.isEmpty()) return false
-        if (connectLink(a)) return true
-        val ep = if (a.contains("://") || Regex(":\\d+$").containsMatchIn(a)) a else "$a:7890"
-        connect(ep, "")
-        return true
-    }
-
-    fun submitPin(pin: String, prompt: PinPrompt) {
-        pinPrompt = null
-        connect(pendingEndpoints.ifEmpty { prompt.endpoint }, pin)
-    }
-
     fun disconnect() {
         stopReconnecting()
         core?.disconnect()
-    }
-
-    /// Stops waiting for 允许 at the computer and asks for its pairing code instead.
-    fun usePairingCode() {
-        val s = connection
-        val eps = pendingEndpoints.ifEmpty { s.endpoint }
-        disconnect()
-        pinPrompt = PinPrompt(endpoint = eps, hostName = s.host.hostname, message = "输入电脑上「本机被控」页显示的配对码。", wrong = false)
     }
 
     private fun scheduleReconnect() {
@@ -363,7 +319,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val all = computers.let { it.first + it.second }
         all.firstOrNull { it.id == hostId }?.let { pendingEndpoints = endpoints(it) }
             ?: saved.firstOrNull { it.hostId == hostId }?.let { pendingEndpoints = it.endpoints }
-        if (pendingEndpoints.isNotEmpty()) core?.connect(pendingEndpoints, "")
+        if (pendingEndpoints.isNotEmpty()) core?.connect(pendingEndpoints)
     }
 
     private fun stopReconnecting() {

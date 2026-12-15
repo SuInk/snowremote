@@ -1,11 +1,8 @@
 package uiapp
 
 import (
-	"fmt"
 	"runtime"
-	"sort"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/plugins/permissionflow"
 
@@ -29,58 +26,6 @@ func macSettingRow(c *ui.Context, title, sub string, trailing func()) {
 }
 
 func macRowDivider(c *ui.Context) { ui.Divider(c).Margin(0, 12, 0, 12) }
-
-func (a *App) renderMacPairCard(c *ui.Context) {
-	t := c.Theme()
-	link, ok := a.localPairingLink()
-	code := a.localHost.PIN()
-	exp := a.localHost.PINExpiresAt()
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		groupedCard(c, func() {
-			ui.Row(c).FillWidth().Padding(14).Gap(18).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(132, 132).Shrink(0).Padding(9).Radius(10).Background(ui.RGB(255, 255, 255)).Center().Children(func() {
-					if !ok {
-						ui.Text(c, tr("没有可用的网络地址")).FontSize(11.5).TextColor(ui.RGB(90, 90, 98))
-					} else if bmp := a.pairingQRBitmap(link.URL()); bmp != nil {
-						ui.Image(c, bmp).Fit(ui.Contain).Fill().Label(tr("配对二维码"))
-					}
-				})
-				ui.Column(c).Grow(1).MinWidth(0).Gap(10).Children(func() {
-					step := func(n, text string) {
-						ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Size(18, 18).Radius(9).Shrink(0).Center().Background(t.Text.Alpha(0.12)).Children(func() {
-								ui.Text(c, n).FontSize(11).FontWeight(600)
-							})
-							ui.Text(c, text).FontSize(13)
-						})
-					}
-					step("1", tr("在手机上打开 AnyRemote"))
-					step("2", tr("点「添加电脑」，扫左边的二维码"))
-					ui.Box(c).FillWidth().Height(0.5).Background(t.Text.Alpha(0.1))
-					ui.Column(c).Gap(2).Children(func() {
-						ui.Text(c, tr("扫不了？在手机上输入配对码")).FontSize(11.5).TextColor(t.TextMuted)
-						ui.Text(c, code).Font("monospace").FontSize(24).FontWeight(500).LetterSpacing(2).Selectable()
-					})
-					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						if !exp.IsZero() {
-							ui.Textf(c, tr("%s 后自动换新"), formatCountdown(time.Until(exp))).FontSize(11.5).TextColor(t.TextMuted).FontFeatures("tnum")
-						} else {
-							ui.Text(c, tr("固定配对码")).FontSize(11.5).TextColor(t.TextMuted)
-						}
-						ui.Spacer(c)
-						if macButton(c.Key("host-cp"), tr("复制"), false).Clicked() {
-							c.WriteClipboard(code)
-							c.Toast(tr("已复制配对码"))
-						}
-						if macButton(c.Key("host-rot"), tr("换一个"), false).Clicked() {
-							a.localHost.RotatePIN()
-						}
-					})
-				})
-			})
-		})
-	})
-}
 
 func (a *App) renderMacHostGateway(c *ui.Context) {
 	t := c.Theme()
@@ -146,137 +91,6 @@ func (a *App) renderMacHostGateway(c *ui.Context) {
 	})
 }
 
-// renderMacHostAddresses lists where phones can reach this computer, for typing an address by hand.
-func (a *App) renderMacHostAddresses(c *ui.Context) {
-	t := c.Theme()
-	link, _ := a.localPairingLink()
-	info := a.localHost.HostInfo()
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		sectionHeader(c, tr("本机地址"), "")
-		groupedCard(c, func() {
-			first := true
-			kv := func(k, v string) {
-				if !first {
-					macRowDivider(c)
-				}
-				first = false
-				ui.Row(c).FillWidth().MinHeight(36).Padding(8, 12).Gap(12).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, k).FontSize(13).Shrink(0)
-					ui.Spacer(c)
-					ui.Text(c, v).FontSize(12).Font("monospace").TextColor(t.TextMuted).SingleLine().TruncateMiddle().Selectable()
-				})
-			}
-			kv(tr("设备 ID"), info.HostID)
-			lan := 0
-			for _, ep := range link.LAN {
-				if isTailscaleEndpoint(ep) {
-					kv("Tailscale", ep)
-				} else {
-					lan++
-					label := tr("局域网")
-					if lan > 1 {
-						label = fmt.Sprintf(tr("局域网 %d"), lan)
-					}
-					kv(label, ep)
-				}
-			}
-			if len(link.LAN) == 0 {
-				kv(tr("局域网"), tr("无"))
-			}
-		})
-		ui.Text(c, tr("手机连不上二维码时，可以在手机上「通过地址连接」输入上面的地址。")).FontSize(11.5).TextColor(t.TextMuted).Padding(0, 4)
-	})
-}
-
-// renderMacPhones lists the phones paired with this computer, those connected now first, each with
-// what it is doing and the one thing to do to it.
-func (a *App) renderMacPhones(c *ui.Context) {
-	t := c.Theme()
-	active := map[string]string{}
-	var order []string
-	names := map[string]string{}
-	for _, cl := range a.localHost.ActiveClients() {
-		st := tr("已连接")
-		if cl.StreamingWindowID != 0 {
-			st = tr("正在查看窗口")
-		}
-		active[cl.DeviceID] = st
-		order = append(order, cl.DeviceID)
-		names[cl.DeviceID] = cl.DeviceName
-	}
-	paired := map[string]int64{}
-	for _, p := range a.localHost.TrustedPeers() {
-		paired[p.DeviceID] = p.PairedAt
-		if _, ok := active[p.DeviceID]; !ok {
-			order = append(order, p.DeviceID)
-		}
-		if names[p.DeviceID] == "" {
-			names[p.DeviceID] = p.DeviceName
-		}
-	}
-	// The host keeps both in maps: a fixed order, so the rows don't swap places as they redraw.
-	// Connected phones first, then by when they were paired, then by name.
-	sort.SliceStable(order, func(i, j int) bool {
-		x, y := order[i], order[j]
-		_, xOn := active[x]
-		_, yOn := active[y]
-		if xOn != yOn {
-			return xOn
-		}
-		if paired[x] != paired[y] {
-			return paired[x] < paired[y]
-		}
-		if names[x] != names[y] {
-			return names[x] < names[y]
-		}
-		return x < y
-	})
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		groupedCard(c, func() {
-			if len(order) == 0 {
-				ui.Row(c).FillWidth().Padding(14, 12).Children(func() {
-					ui.Text(c, tr("还没有手机连过这台电脑")).FontSize(12.5).TextColor(t.TextMuted)
-				})
-				return
-			}
-			for i, id := range order {
-				id := id
-				if i > 0 {
-					macRowDivider(c)
-				}
-				name := names[id]
-				if name == "" {
-					name = tr("未命名设备")
-				}
-				st, on := active[id]
-				sub, col := st, t.Success
-				if !on {
-					sub, col = tr("配对于 ")+time.Unix(paired[id], 0).Format("2006-01-02"), t.TextMuted
-				}
-				ui.Row(c.Key("ph-"+id)).FillWidth().MinHeight(48).Padding(6, 12).Gap(12).AlignItems(ui.Center).Children(func() {
-					sf(c, "iphone", svgPhone, 17).Color(t.Text.Alpha(0.8))
-					ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-						ui.Text(c, name).FontSize(13).SingleLine()
-						ui.Text(c, sub).FontSize(11.5).TextColor(col).SingleLine()
-					})
-					if on {
-						if macButton(c.Key("ph-off-"+id), tr("断开"), false).Clicked() {
-							a.localHost.DisconnectClient(id)
-							c.Toast(tr("已断开 ") + name)
-						}
-					} else if _, ok := paired[id]; ok {
-						if macButton(c.Key("ph-rm-"+id), tr("移除"), false).Clicked() {
-							a.localHost.RemoveTrustedPeer(id)
-							a.localHost.DisconnectClient(id)
-							c.Toast(tr("已移除，") + name + tr(" 下次连接需要重新配对"))
-						}
-					}
-				})
-			}
-		})
-	})
-}
-
 // renderMacPermSummary is one line while both permissions are granted, the full rows otherwise.
 func (a *App) renderMacPermSummary(c *ui.Context) {
 	t := c.Theme()
@@ -300,10 +114,10 @@ func (a *App) renderMacPermSummary(c *ui.Context) {
 // renderMacAddrRow shows this computer's first address; a click opens out all of them.
 func (a *App) renderMacAddrRow(c *ui.Context) {
 	t := c.Theme()
-	link, _ := a.localPairingLink()
+	addrs := a.localAddresses()
 	first := tr("无")
-	if len(link.LAN) > 0 {
-		first = link.LAN[0]
+	if len(addrs) > 0 {
+		first = addrs[0]
 	}
 	b := ui.ButtonBase(c.Key("host-addr")).FillWidth().MinHeight(40).Padding(8, 12).Gap(8).AlignItems(ui.Center).Label(tr("本机地址")).FocusRing(false)
 	b.Children(func() {
@@ -332,7 +146,7 @@ func (a *App) renderMacAddrRow(c *ui.Context) {
 		})
 	}
 	kv(tr("设备 ID"), a.localHost.HostInfo().HostID)
-	for _, ep := range link.LAN {
+	for _, ep := range addrs {
 		if isTailscaleEndpoint(ep) {
 			kv("Tailscale", ep)
 		} else {

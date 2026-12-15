@@ -18,7 +18,7 @@ import (
 // it. Settings has three pages:
 //   - 通用: open at login, keep awake, language, version and updates; 高级 folds away the gateway,
 //     SSH servers and the rest.
-//   - 安全: 允许同账号设备控制这台电脑 (on) and 允许他人用配对码协助 (off; the code shows once on).
+//   - 安全: 允许同账号设备控制这台电脑 (on). Only the account's devices ever come in.
 //   - 账号: the sign-in, or the profile, devices and sign-ins.
 // 清晰度 and the clipboard are in a remote window's ⋯ menu, where they're changed while connected.
 
@@ -40,7 +40,7 @@ func (a *App) keepHostUp() {
 // applyHostAccess hands the 安全 switches to the host.
 func (a *App) applyHostAccess() {
 	if a.localHost != nil {
-		a.localHost.SetAccess(!a.settings.AccountControlOff, a.settings.PairingOn)
+		a.localHost.SetAccess(!a.settings.AccountControlOff, false)
 	}
 }
 
@@ -79,32 +79,11 @@ func (a *App) renderMacSecurityPrefs(c *ui.Context) {
 					a.applyHostAccess()
 				}
 			})
-			macRowDivider(c)
-			macSettingRow(c, tr("允许他人用配对码协助"), tr("打开后，别人输入这台电脑的地址和配对码就能控制它。用完记得关掉。"), func() {
-				on := a.settings.PairingOn
-				if ui.Switch(c.Key("sec-pairing"), &on).Label(tr("允许他人用配对码协助")).Changed() {
-					a.settings.PairingOn = on
-					a.saveSettings()
-					a.applyHostAccess()
-				}
-			})
-			if a.settings.PairingOn && a.localHost != nil {
-				ui.Divider(c).Margin(0, 12, 0, 12)
-				a.renderMacPairBody(c)
-			}
 		})
 		if a.localHost == nil && a.localHostErr != "" {
 			ui.Text(c, a.localHostErr).FontSize(12).TextColor(t.Danger).Padding(0, 4)
 		}
 	})
-
-	if a.localHost != nil && len(a.localHost.TrustedPeers()) > 0 {
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			sectionHeader(c, tr("用配对码连过的设备"), "")
-			a.renderMacPhones(c)
-			ui.Text(c, tr("这些设备以后不用配对码也能连接；不认识的请移除。")).FontSize(11.5).TextColor(t.TextMuted).Padding(0, 4)
-		})
-	}
 
 	if runtime.GOOS == "darwin" && !a.simulateMobile {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
@@ -222,40 +201,6 @@ func (a *App) foldHeaderClosed(c *ui.Context, key, title string) bool {
 		open = !open
 	}
 	return open
-}
-
-// renderMacAssistPage is 帮别人远程协助: connect to another computer by its address; the person
-// there turns on 允许他人用配对码协助 and reads out the address and code.
-func (a *App) renderMacAssistPage(c *ui.Context) {
-	t := c.Theme()
-	macPage(c, func() {
-		groupedCard(c, func() {
-			ui.Column(c).FillWidth().Padding(14, 16, 16, 16).Gap(12).Children(func() {
-				ui.Column(c).FillWidth().Gap(2).Children(func() {
-					ui.Text(c, tr("帮别人远程协助")).FontSize(15).FontWeight(600)
-					ui.Text(c, tr("请对方打开 AnyRemote 的「设置 › 安全 › 允许他人用配对码协助」，把地址和配对码告诉你。")).FontSize(12).TextColor(t.TextMuted)
-				})
-				ui.Column(c).FillWidth().Gap(6).Children(func() {
-					ui.Text(c, tr("对方的地址")).FontSize(12).TextColor(t.TextMuted)
-					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						in := macField(c, ui.TextInput(c.Key("assist-ep"), &a.endpointInput).
-							Autocorrect(false).Capitalize(ui.CapitalizeNone).Font("monospace").
-							Placeholder("192.168.1.20").Label(tr("对方的地址"))).Height(30).Width(260)
-						ep := strings.TrimSpace(a.endpointInput)
-						if (macButton(c.Key("assist-go"), tr("连接"), ep != "").Clicked() || in.Submitted()) && ep != "" {
-							a.selectedHostID = ep
-							a.pinInput = ""
-							a.connectToEndpoint(ep, "")
-							a.page = navWindows
-						}
-					})
-				})
-				if macLink(c, "assist-nearby", tr("从附近的电脑里选…")) {
-					a.addOpen = true
-				}
-			})
-		})
-	})
 }
 
 // usingDefaultRelay: no gateway of one's own is set, so the built-in one is used, with the account.

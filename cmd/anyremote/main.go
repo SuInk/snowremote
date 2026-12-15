@@ -14,7 +14,6 @@ import (
 
 var (
 	defaultMobileEndpoint string
-	defaultMobilePIN      string
 	defaultMobileHostID   string
 )
 
@@ -22,7 +21,6 @@ func main() {
 	var (
 		noLocalHost = flag.Bool("no-local-host", false, "Do not auto-start the embedded local Host daemon")
 		endpoint    = flag.String("connect", defaultMobileEndpoint, "Optional remote host:port to prefill")
-		pin         = flag.String("pin", defaultMobilePIN, "Optional 6-digit pairing PIN")
 		autoWin     = flag.Uint("auto-window", 0, "Optional window ID to auto-open on connect after permission restart")
 		installUp   = flag.Bool("install-update", false, "Install a newer version, if there is one, and relaunch into it")
 		updatedFrom = flag.String("updated-from", "", "The version an update relaunched from (set by the updater)")
@@ -34,7 +32,6 @@ func main() {
 	state, err := uiapp.New(uiapp.Options{
 		AutoStartLocalHost: !*noLocalHost,
 		InitialEndpoint:    *endpoint,
-		InitialPIN:         *pin,
 		InitialHostID:      defaultMobileHostID,
 		AutoOpenWindowID:   uint32(*autoWin),
 	})

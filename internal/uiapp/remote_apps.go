@@ -222,7 +222,7 @@ func (a *App) startPeek(sc sideComputer) {
 			},
 		})
 		if err != nil {
-			fail(errors.Is(err, clientconn.ErrPINRequired) || pairingErrorMessage(err) != "")
+			fail(errors.Is(err, clientconn.ErrPINRequired) || strings.Contains(err.Error(), "同一账号"))
 			return
 		}
 		a.runUI(func() {
@@ -653,7 +653,7 @@ func (a *App) openHomeWindow(hc homeComputer, win protocol.WindowInfo, viewOnly 
 	a.stopPeek(p.id)
 	a.selectedHostID = ep
 	a.endpointInput = ep
-	a.connectToEndpoint(ep, "")
+	a.connectToEndpoint(ep)
 	a.autoOpenWinID = win.WindowID
 	a.page = navWindows
 }

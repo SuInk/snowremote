@@ -94,20 +94,16 @@ data class ConnectionState(
     val p2p: Boolean = false,
     @SerialName("error_code") val errorCode: String = "",
     @SerialName("error_message") val errorMessage: String = "",
-    @SerialName("approval_code") val approvalCode: String = "",
 ) {
     val isRelay: Boolean get() = endpoint.contains("/r/")
     val isForwarded: Boolean get() = endpoint.contains("/f/")
     val connected: Boolean get() = phase == PHASE_CONNECTED
-    /// Connecting, or waiting at the computer for 允许.
-    val connecting: Boolean get() = phase == PHASE_CONNECTING || phase == PHASE_APPROVAL
+    val connecting: Boolean get() = phase == PHASE_CONNECTING
     val live: Boolean get() = phase == PHASE_CONNECTED || connecting
 
     companion object {
         const val PHASE_IDLE = "idle"
         const val PHASE_CONNECTING = "connecting"
-        /// The computer's person is asked to allow this phone; approvalCode shows on both screens.
-        const val PHASE_APPROVAL = "approval"
         const val PHASE_CONNECTED = "connected"
         const val PHASE_FAILED = "failed"
     }
@@ -194,22 +190,5 @@ enum class AIStatus(val text: String, val color: Color) {
     }
 }
 
-/// Asks for a computer's pairing code, when the computer doesn't know this phone yet.
-data class PinPrompt(
-    val endpoint: String,
-    val hostName: String,
-    val message: String,
-    val wrong: Boolean,
-    val id: Long = System.nanoTime(),
-)
-
 /// The window (or whole screen) being shown full screen.
 data class StreamTarget(val windowId: Long, val title: String, val appId: String, val bounds: Rect)
-
-/// Pairing codes: 8 letters and digits; spaces and dashes typed along are dropped.
-object PairingCode {
-    const val LENGTH = 8
-
-    fun normalize(raw: String): String =
-        raw.uppercase().filter { it in 'A'..'Z' || it in '0'..'9' }.take(LENGTH)
-}

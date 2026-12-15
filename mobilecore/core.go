@@ -1,7 +1,7 @@
 // Package mobilecore is AnyRemote's connection core for the native iOS app, bound to Swift with
 // gomobile (scripts/build-ios-native.sh). It wraps the same packages the desktop app uses —
-// clientconn (the end-to-end encrypted session), auth (this device's identity and the hosts it
-// paired with), pairlink, discovery and the gateway's account API — behind an API of strings,
+// clientconn (the end-to-end encrypted session), auth (this device's identity and its account's
+// device chain), discovery and the gateway's account API — behind an API of strings,
 // numbers and JSON, which is what gomobile can bind.
 //
 // Everything the core reports reaches Swift through Listener.OnEvent, on a goroutine of its own:
@@ -28,7 +28,6 @@ import (
 	"anyremote/internal/clientconn"
 	"anyremote/internal/devicechain"
 	"anyremote/internal/discovery"
-	"anyremote/internal/pairlink"
 	"anyremote/internal/protocol"
 	"anyremote/internal/relay"
 	"anyremote/internal/sshconn"
@@ -58,21 +57,16 @@ type Listener interface {
 const (
 	PhaseIdle       = "idle"
 	PhaseConnecting = "connecting"
-	// PhaseApproval: the computer's person is being asked to allow this device; StateEvent.ApprovalCode
-	// is the four digits to show (the computer shows the same). Connected or failed follows.
-	PhaseApproval  = "approval"
-	PhaseConnected = "connected"
-	PhaseFailed    = "failed"
+	PhaseConnected  = "connected"
+	PhaseFailed     = "failed"
 )
 
 // Error codes of a failed connection, StateEvent.ErrorCode.
 const (
-	ErrCodeSelf        = "self"         // the endpoint is this device's own host
-	ErrCodePINRequired = "pin_required" // the host doesn't know this device yet: ask for its pairing code
-	ErrCodePINWrong    = "pin_wrong"    // the code was wrong, expired, or tried too often (ErrorMessage says)
-	ErrCodeDenied      = "denied"       // the computer's person refused, or didn't answer: offer the code
-	ErrCodeNetwork     = "network"      // anything else
-	ErrCodeLost        = "lost"         // a connection that was up dropped
+	ErrCodeSelf         = "self"           // the endpoint is this device's own host
+	ErrCodeNotOnAccount = "not_on_account" // the computer doesn't take this device as one of its account's
+	ErrCodeNetwork      = "network"        // anything else
+	ErrCodeLost         = "lost"           // a connection that was up dropped
 )
 
 // StateEvent is the connection's state.
@@ -83,7 +77,6 @@ type StateEvent struct {
 	P2P          bool              `json:"p2p"`
 	ErrorCode    string            `json:"error_code,omitempty"`
 	ErrorMessage string            `json:"error_message,omitempty"`
-	ApprovalCode string            `json:"approval_code,omitempty"` // PhaseApproval
 }
 
 // UnlockEvent reports unlocking the computer's screen.
@@ -219,10 +212,10 @@ func (c *Core) StateJSON() string {
 	return string(b)
 }
 
-// Connect connects to a computer: endpoints is one endpoint, or several separated by commas that
-// race (the first to answer wins), and pin its pairing code, "" when this device paired before.
-// It answers at once; the outcome comes as state events.
-func (c *Core) Connect(endpoints, pin string) {
+// Connect connects to a computer on this device's account: endpoints is one endpoint, or several
+// separated by commas that race (the first to answer wins). It answers at once; the outcome comes as
+// state events. A computer not on the account refuses (ErrCodeNotOnAccount).
+func (c *Core) Connect(endpoints string) {
 	cands := splitList(endpoints)
 	if len(cands) == 0 {
 		c.setState(StateEvent{Phase: PhaseFailed, ErrorCode: ErrCodeNetwork, ErrorMessage: "没有可用的地址"})
@@ -235,55 +228,8 @@ func (c *Core) Connect(endpoints, pin string) {
 		if len(cands) > 1 {
 			ep = race(cands, "")
 		}
-		c.dial(seq, ep, pin)
+		c.dial(seq, ep)
 	}()
-}
-
-// ConnectLink connects with a pairing link, from a QR code: the first LAN address that answers,
-// else the gateway. It reports false when link is not a pairing link.
-func (c *Core) ConnectLink(link string) bool {
-	l, ok := pairlink.Parse(link)
-	if !ok {
-		return false
-	}
-	relayEP := ""
-	if l.Relay != "" && l.ID != "" {
-		relayEP = clientconn.FormatRelayEndpoint(l.Relay, l.ID)
-	}
-	seq := c.begin()
-	first := relayEP
-	if len(l.LAN) > 0 {
-		first = l.LAN[0]
-	}
-	c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: first, Host: protocol.HostInfo{HostID: l.ID, Hostname: l.Name}})
-	go func() {
-		ep := relayEP
-		if len(l.LAN) > 0 {
-			ep = race(l.LAN, relayEP)
-		}
-		c.dial(seq, ep, l.Code)
-	}()
-	return true
-}
-
-// IsPairingLink reports whether text is an AnyRemote pairing link.
-func IsPairingLink(text string) bool {
-	_, ok := pairlink.Parse(text)
-	return ok
-}
-
-// LinkEndpoints is a pairing link's endpoints, comma-separated: its LAN addresses, then its
-// gateway's, for remembering where a computer is. "" when link is not one.
-func LinkEndpoints(link string) string {
-	l, ok := pairlink.Parse(link)
-	if !ok {
-		return ""
-	}
-	eps := append([]string(nil), l.LAN...)
-	if l.Relay != "" && l.ID != "" {
-		eps = append(eps, clientconn.FormatRelayEndpoint(l.Relay, l.ID))
-	}
-	return strings.Join(eps, ",")
 }
 
 // RelayEndpoint is the endpoint of a computer reached through a gateway.
@@ -324,18 +270,10 @@ func (c *Core) current(seq uint64) bool {
 	return c.seq == seq
 }
 
-func (c *Core) dial(seq uint64, endpoint, pin string) {
+func (c *Core) dial(seq uint64, endpoint string) {
 	var cli *clientconn.Client
 	cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
-		Endpoint: endpoint,
-		PIN:      pin,
-		// A computer that doesn't know this device yet asks its person instead of wanting the code.
-		AskApproval: pin == "",
-		OnApproval: func(code string, host protocol.HostInfo) {
-			if c.current(seq) {
-				c.setState(StateEvent{Phase: PhaseApproval, Endpoint: endpoint, Host: host, ApprovalCode: code})
-			}
-		},
+		Endpoint:   endpoint,
 		Store:      c.store,
 		ICEServers: stunServers,
 		Callbacks: clientconn.Callbacks{
@@ -449,22 +387,13 @@ func (c *Core) dial(seq uint64, endpoint, pin string) {
 // classify turns a failed dial into an error code and words for the user.
 func classify(err error) (code, message string) {
 	var denied *clientconn.ErrPairingDenied
-	switch {
-	case errors.As(err, &denied):
-		return ErrCodeDenied, denied.Reason
-	case errors.Is(err, clientconn.ErrSelfConnect):
-		return ErrCodeSelf, "这是本机自己，不能连接并控制本机"
-	case errors.Is(err, clientconn.ErrPINRequired):
-		return ErrCodePINRequired, "第一次连接这台电脑，需要输入它上面显示的配对码"
-	case errors.Is(err, clientconn.ErrHandshakeSealed):
-		return ErrCodePINWrong, "配对码不对或已过期，请看电脑上现在显示的配对码"
-	}
 	msg := err.Error()
 	switch {
-	case strings.Contains(msg, "too many wrong pairing codes"):
-		return ErrCodePINWrong, "输错次数太多，配对已暂停 30 秒，电脑上换了新的配对码"
-	case strings.Contains(msg, "invalid pairing PIN"):
-		return ErrCodePINWrong, "配对码不对或已过期，请看电脑上现在显示的配对码"
+	case errors.Is(err, clientconn.ErrSelfConnect):
+		return ErrCodeSelf, "这是本机自己，不能连接并控制本机"
+	case errors.Is(err, clientconn.ErrPINRequired), errors.As(err, &denied), strings.Contains(msg, "同一账号"):
+		// It wants a pairing code (an older computer), asks its person, or lets in only its account.
+		return ErrCodeNotOnAccount, "这台电脑不在你的账号里，只能连接自己账号里的设备"
 	}
 	if plain := clientconn.DescribeDialError(err); plain != "" {
 		return ErrCodeNetwork, plain
@@ -1376,8 +1305,8 @@ func (c *Core) SendFile(uploadID, path, name string, windowID int64, paste bool)
 //     with no code. If the computer's chain is older, the core sends it the missing records on its own.
 //  3. On signing out, call ClearAccountChain.
 //
-// A computer that doesn't know the phone (another account, or none) still asks for a pairing code
-// (ErrorCode "pin_required"), exactly as before.
+// A computer that doesn't know the phone (another account, or none) refuses it (ErrorCode
+// "not_on_account").
 
 // AccountChainInfo is what AccountChainJSON reports.
 type AccountChainInfo struct {

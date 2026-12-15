@@ -253,8 +253,7 @@ struct StateSnapshot: Codable, Equatable {
 
 /// The connection's state (mobilecore.StateEvent).
 struct ConnectionState: Codable, Equatable {
-    /// approval: the computer's person is asked to allow this phone (approvalCode on both screens).
-    enum Phase: String, Codable { case idle, connecting, approval, connected, failed }
+    enum Phase: String, Codable { case idle, connecting, connected, failed }
 
     var phase: Phase = .idle
     var endpoint: String = ""
@@ -262,14 +261,12 @@ struct ConnectionState: Codable, Equatable {
     var p2p: Bool = false
     var errorCode: String = ""
     var errorMessage: String = ""
-    var approvalCode: String = ""
 
-    /// Connecting, or waiting at the computer for 允许.
-    var isConnecting: Bool { phase == .connecting || phase == .approval }
+    var isConnecting: Bool { phase == .connecting }
 
     enum CodingKeys: String, CodingKey {
         case phase, endpoint, host, p2p
-        case errorCode = "error_code", errorMessage = "error_message", approvalCode = "approval_code"
+        case errorCode = "error_code", errorMessage = "error_message"
     }
 
     init() {}
@@ -282,7 +279,6 @@ struct ConnectionState: Codable, Equatable {
         p2p = try c.decodeIfPresent(Bool.self, forKey: .p2p) ?? false
         errorCode = try c.decodeIfPresent(String.self, forKey: .errorCode) ?? ""
         errorMessage = try c.decodeIfPresent(String.self, forKey: .errorMessage) ?? ""
-        approvalCode = try c.decodeIfPresent(String.self, forKey: .approvalCode) ?? ""
     }
 
     var isRelay: Bool { endpoint.contains("/r/") }

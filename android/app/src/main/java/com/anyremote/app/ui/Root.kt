@@ -44,7 +44,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AppModel
-import com.anyremote.app.core.ConnectionState
 import com.anyremote.app.core.HostInfo
 import com.anyremote.app.stream.StreamScreen
 
@@ -79,8 +78,6 @@ fun Root(model: AppModel) {
         }
     }
 
-    model.pinPrompt?.let { PinSheet(model, it) }
-    if (model.connection.phase == ConnectionState.PHASE_APPROVAL && model.pinPrompt == null) ApprovalSheet(model)
     model.account.recoveryToShow?.let { RecoveryCodeDialog(model.account, it) }
     if (model.account.recoveryToShow == null) model.account.approvals.firstOrNull()?.let { ApprovalDialog(model.account, it) }
     model.alert?.let { msg ->
