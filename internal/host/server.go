@@ -59,6 +59,7 @@ type Server struct {
 	pty     *ptymgr.Manager
 	plat    platform.Provider
 	httpSrv *http.Server
+	privacy privacyState // 隐私屏保: setPrivacy
 	// stopTailnet stops serving on the in-process Tailscale node (internal/tailnet), if any.
 	stopTailnet func()
 
@@ -1281,6 +1282,9 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 			ctrl = ws.ctrl
 			ws.showCursor = req.ShowCursor
 		}
+		if ws != nil && protocol.IsDisplayStream(ws.winID) {
+			c.srv.setPrivacy(c, req.Privacy)
+		}
 		if f, ok := ctrl.(platform.DisplayFitter); ok && protocol.IsDisplayStream(ws.winID) && req.FitWidth > 0 && req.FitHeight > 0 {
 			// The device turned: the virtual screen takes its new shape. That takes the computer a
 			// moment, which the other messages don't wait for.
@@ -1540,6 +1544,7 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	}
 	if protocol.IsDisplayStream(req.WindowID) {
 		initOpts.FitWidth, initOpts.FitHeight = req.FitWidth, req.FitHeight
+		c.srv.setPrivacy(c, req.Privacy)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1870,6 +1875,7 @@ func (c *clientConn) watchAppPopupsAndClipboard(ctx context.Context, targetWinID
 }
 
 func (c *clientConn) stopStream() {
+	c.srv.setPrivacy(c, false)
 	c.stopWindowStream(0)
 	// Pictures of the streams that ended must not reach the next one's decoder.
 	for {

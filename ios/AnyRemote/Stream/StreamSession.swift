@@ -444,6 +444,15 @@ final class StreamSession: ObservableObject {
         didSet { UserDefaults.standard.set(pointer, forKey: "desktopPointer") }
     }
 
+    /// 隐私屏保: the computer's own screens go black while this phone watches its whole desktop.
+    /// On unless turned off.
+    @Published var privacy: Bool = UserDefaults.standard.object(forKey: "desktopPrivacy") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(privacy, forKey: "desktopPrivacy")
+            if running { pushSettings(restart: false) }
+        }
+    }
+
     private weak var model: AppModel?
     private let receiver = FrameReceiver()
     var decodeMs: Double { receiver.decodeMs }
@@ -577,6 +586,7 @@ final class StreamSession: ObservableObject {
         var (fps, w, q, adaptive) = quality.params
         let (fitW, fitH) = displayFit
         core?.setDisplayFit(fitW, height: fitH)
+        core?.setPrivacy(privacy)
         let codec = self.codec
         if codec != sentCodec {
             core?.setStreamCodec(codec)

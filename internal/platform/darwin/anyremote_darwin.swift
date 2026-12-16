@@ -317,6 +317,24 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
     /// A whole display shown through the phone-shaped screen (PhoneScreen): the screen captured
     /// instead of the display itself, which mirrors it meanwhile.
     var captureDisplay: CGDirectDisplayID?
+    /// The whole display captured, to leave the privacy curtain out of it as that comes and goes.
+    private var scDisplay: SCDisplay?
+
+    /// Leaves the privacy curtain's windows (PrivacyCurtain) out of a whole display's picture: the
+    /// Mac's own screen is covered, the device watching sees what is under it.
+    func refreshCurtain() {
+        lock.lock()
+        let s = stream, d = scDisplay
+        lock.unlock()
+        guard let s, let d else { return }
+        let ids = PrivacyCurtain.shared.windowIDs
+        SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { content, _ in
+            let curtain = content?.windows.filter { ids.contains($0.windowID) } ?? []
+            s.updateContentFilter(SCContentFilter(display: d, excludingWindows: curtain)) { err in
+                if let err { setLastError("privacy curtain: \(err.localizedDescription)") }
+            }
+        }
+    }
 
     init(windowID: UInt32, maxWidth: Int, quality: Int, showCursor: Bool, h264: Bool = false, hevc: Bool = false, fullChroma: Bool = false) {
         self.windowID = windowID
@@ -439,8 +457,10 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         let contentSem = DispatchSemaphore(value: 0)
         var targetWindow: SCWindow?
         var targetDisplay: SCDisplay?
+        var curtain: [SCWindow] = []
         var contentError: Error?
         let displayID = captureDisplay ?? displayIDOfStream(self.windowID)
+        let curtainIDs = PrivacyCurtain.shared.windowIDs
 
         // A display that just stopped mirroring the phone-shaped screen (or the screen just made)
         // takes ScreenCaptureKit a moment to list: ask again for a little while.
@@ -451,6 +471,7 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
                 if let self = self, let content = content {
                     if let displayID {
                         targetDisplay = content.displays.first(where: { $0.displayID == displayID })
+                        curtain = content.windows.filter { curtainIDs.contains($0.windowID) }
                     } else {
                         targetWindow = content.windows.first(where: { $0.windowID == self.windowID })
                     }
@@ -478,8 +499,11 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
                 setLastError("Display #\(displayID) not found in SCShareableContent")
                 return false
             }
-            filter = SCContentFilter(display: display, excludingWindows: [])
+            filter = SCContentFilter(display: display, excludingWindows: curtain)
             frame = CGDisplayBounds(displayID)
+            self.lock.lock()
+            self.scDisplay = display
+            self.lock.unlock()
         } else {
             guard let target = targetWindow else {
                 setLastError("Window #\(self.windowID) not found in SCShareableContent")
@@ -641,6 +665,94 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         guard seq > afterSeq, let data = latestJPEG else { return nil }
         return (seq, latestWidth, latestHeight, latestTimestampUs, data)
     }
+}
+
+/// 隐私屏保: black over the Mac's screens while a device watches its whole desktop, so people by
+/// the Mac don't see what is done from the phone. The windows let clicks through, and display
+/// streams leave them out of their picture (refreshCurtain); they go with this process.
+final class PrivacyCurtain: @unchecked Sendable {
+    static let shared = PrivacyCurtain()
+
+    private var windows: [NSWindow] = []
+    private var wanted = false
+    private var observer: NSObjectProtocol?
+    private let idsLock = NSLock()
+    private var ids: Set<UInt32> = []
+
+    var windowIDs: Set<UInt32> {
+        idsLock.lock()
+        defer { idsLock.unlock() }
+        return ids
+    }
+
+    func set(_ on: Bool) {
+        DispatchQueue.main.async { self.apply(on) }
+    }
+
+    private func apply(_ on: Bool) {
+        guard on != wanted else { return }
+        wanted = on
+        if on, observer == nil {
+            // The phone-shaped screen comes, turns and goes: cover the screens as they are then.
+            observer = NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+            ) { [weak self] _ in self?.rebuild() }
+        } else if !on, let o = observer {
+            NotificationCenter.default.removeObserver(o)
+            observer = nil
+        }
+        rebuild()
+    }
+
+    private func rebuild() {
+        for w in windows {
+            w.orderOut(nil)
+            w.close()
+        }
+        windows = []
+        if wanted {
+            for screen in NSScreen.screens {
+                let w = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+                w.isReleasedWhenClosed = false
+                w.level = .screenSaver
+                w.backgroundColor = .black
+                w.isOpaque = true
+                w.hasShadow = false
+                w.ignoresMouseEvents = true
+                w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+                if let view = w.contentView {
+                    let label = NSTextField(labelWithString: "这台电脑正在被远程使用")
+                    label.textColor = NSColor(white: 1, alpha: 0.3)
+                    label.font = .systemFont(ofSize: 15)
+                    label.translatesAutoresizingMaskIntoConstraints = false
+                    view.addSubview(label)
+                    NSLayoutConstraint.activate([
+                        label.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+                        label.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+                    ])
+                }
+                w.setFrame(screen.frame, display: true)
+                w.orderFrontRegardless()
+                windows.append(w)
+            }
+        }
+        idsLock.lock()
+        ids = Set(windows.map { UInt32($0.windowNumber) })
+        idsLock.unlock()
+        // The streams of whole displays take the new windows out of their pictures, once
+        // ScreenCaptureKit lists them.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) {
+            sessionsLock.lock()
+            let all = Array(sessions.values)
+            sessionsLock.unlock()
+            for s in all { s.refreshCurtain() }
+        }
+    }
+}
+
+@_cdecl("ar_set_privacy_curtain")
+public func ar_set_privacy_curtain(_ on: Int32) {
+    PrivacyCurtain.shared.set(on != 0)
 }
 
 private let sessionsLock = NSLock()
@@ -2257,9 +2369,12 @@ public func ar_window_thumbnail(
     var target: SCWindow?
     var screen: SCDisplay?
     let displayID = displayIDOfStream(windowID) // a whole display: the computers list's still
+    let curtainIDs = PrivacyCurtain.shared.windowIDs
+    var curtain: [SCWindow] = []
     SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { content, _ in
         if let displayID {
             screen = content?.displays.first(where: { $0.displayID == displayID })
+            curtain = content?.windows.filter { curtainIDs.contains($0.windowID) } ?? []
         } else {
             target = content?.windows.first(where: { $0.windowID == windowID })
         }
@@ -2269,7 +2384,7 @@ public func ar_window_thumbnail(
     let filter: SCContentFilter
     let frame: CGRect
     if let d = screen {
-        filter = SCContentFilter(display: d, excludingWindows: [])
+        filter = SCContentFilter(display: d, excludingWindows: curtain)
         frame = CGRect(x: 0, y: 0, width: d.width, height: d.height)
     } else if let win = target {
         filter = SCContentFilter(desktopIndependentWindow: win)

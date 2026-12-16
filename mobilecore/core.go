@@ -157,6 +157,7 @@ type Core struct {
 	videoMu  sync.Mutex
 	videoWin map[uint32]*videoState // each window's video, for spotting a lost picture
 	codec    string                 // what window streams are asked for: "hevc444", "hevc" or "h264"
+	privacy  bool                   // cover the computer's screens while watching its desktop (SetPrivacy)
 	fitW     int                    // the screen whole displays are shaped like (SetDisplayFit), points
 	fitH     int
 
@@ -848,12 +849,21 @@ func (c *Core) SetDisplayFit(width, height int) {
 	c.videoMu.Unlock()
 }
 
+// SetPrivacy asks the computer to cover its own screens while the phone watches its whole
+// desktop (隐私屏保). It goes with the next StartStream or UpdateStream.
+func (c *Core) SetPrivacy(on bool) {
+	c.videoMu.Lock()
+	c.privacy = on
+	c.videoMu.Unlock()
+}
+
 // displayFit hands the shape asked for to the connection, before a stream request.
 func (c *Core) displayFit(cli *clientconn.Client) {
 	c.videoMu.Lock()
-	w, h := c.fitW, c.fitH
+	w, h, priv := c.fitW, c.fitH, c.privacy
 	c.videoMu.Unlock()
 	cli.SetDisplayFit(w, h)
+	cli.SetPrivacy(priv)
 }
 
 // RequestKeyframe asks the computer for a keyframe of every window shown, after the phone failed

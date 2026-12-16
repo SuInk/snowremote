@@ -36,6 +36,12 @@ type StreamOptions struct {
 
 // DisplayFitter is a StreamController of a whole display that can change the shape of the virtual
 // screen it shows the display through (StreamOptions.FitWidth), as the device turns.
+// PrivacyCurtain is a Provider that can cover the computer's own screens, leaving the covering
+// out of whole-display streams (隐私屏保).
+type PrivacyCurtain interface {
+	SetPrivacyCurtain(on bool)
+}
+
 type DisplayFitter interface {
 	SetDisplayFit(width, height int)
 }

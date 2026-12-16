@@ -90,6 +90,7 @@ type Client struct {
 	// that path direct and sealed, so it stays on it (no WebRTC upgrade) and says so in Route.
 	viaTailnet  bool
 	streamCodec atomic.Value  // string: "h264" or ""
+	privacy     atomic.Bool   // whole displays: cover the computer's screens (SetPrivacy)
 	displayFit  atomic.Uint64 // the screen whole displays are shaped to: width<<32 | height, points
 
 	// Smart Input Coalescer State
@@ -489,7 +490,7 @@ func (c *Client) StartWindowStreamAlongside(windowID uint32, maxFPS, maxWidth, q
 		PreferRTC:   !c.forceTCP.Load(),
 		Codec:       c.StreamCodec(),
 		Add:         true,
-	}.WithFit(c.DisplayFit()))
+	}.WithFit(c.DisplayFit()).WithPrivacy(c.privacy.Load()))
 }
 
 // StopOneWindowStream stops one window's stream, leaving the others.
@@ -507,7 +508,7 @@ func (c *Client) StartWindowStreamEx(windowID uint32, maxFPS, maxWidth, quality 
 		AdaptiveABR: adaptiveABR,
 		PreferRTC:   !c.forceTCP.Load(),
 		Codec:       c.StreamCodec(),
-	}.WithFit(c.DisplayFit()))
+	}.WithFit(c.DisplayFit()).WithPrivacy(c.privacy.Load()))
 }
 
 func (c *Client) UpdateWindowStream(windowID uint32, maxFPS, maxWidth, quality int, showCursor bool) error {
@@ -524,7 +525,7 @@ func (c *Client) UpdateWindowStreamEx(windowID uint32, maxFPS, maxWidth, quality
 		AdaptiveABR: adaptiveABR,
 		PreferRTC:   !c.forceTCP.Load(),
 		Codec:       c.StreamCodec(),
-	}.WithFit(c.DisplayFit()))
+	}.WithFit(c.DisplayFit()).WithPrivacy(c.privacy.Load()))
 }
 
 // SetStreamCodec picks how window streams come: "h264" for video, "" for JPEG pictures.
@@ -540,6 +541,10 @@ func (c *Client) SetDisplayFit(width, height int) {
 	}
 	c.displayFit.Store(uint64(uint32(width))<<32 | uint64(uint32(height)))
 }
+
+// SetPrivacy asks the computer to cover its own screens while it streams a whole display (隐私
+// 屏保). It goes with the next start or update of a display's stream.
+func (c *Client) SetPrivacy(on bool) { c.privacy.Store(on) }
 
 // DisplayFit is the screen whole displays are asked to be shaped like (SetDisplayFit).
 func (c *Client) DisplayFit() (width, height int) {

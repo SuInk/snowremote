@@ -582,6 +582,10 @@ private struct StreamControls<Split: View, Back: View>: View {
         ForEach(StreamQuality.allCases) { q in
             chip(q.title, selected: session.quality == q) { session.quality = q }
         }
+        if session.target.isDesktop {
+            Divider().frame(height: 22).overlay(Color.white.opacity(0.2))
+            chip(session.privacy ? "隐私屏保 开" : "隐私屏保 关", selected: session.privacy) { session.privacy.toggle() }
+        }
         if !session.target.isDesktop {
             Divider().frame(height: 22).overlay(Color.white.opacity(0.2))
             chip("放到主屏幕") { homeScreenHelp = true }

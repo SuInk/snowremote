@@ -509,6 +509,9 @@ type StartWindowStreamRequest struct {
 	// that can't make one streams the display as it is.
 	FitWidth  int `json:"fit_width,omitempty"`
 	FitHeight int `json:"fit_height,omitempty"`
+	// Privacy, for a whole display, covers the computer's own screens while the stream runs (隐私
+	// 屏保): people by the computer don't see what is done from the device, which still does.
+	Privacy bool `json:"privacy,omitempty"`
 }
 
 // WithFit is the request with FitWidth and FitHeight set when it is for a whole display; a
@@ -519,6 +522,12 @@ func (r StartWindowStreamRequest) WithFit(width, height int) StartWindowStreamRe
 	} else {
 		r.FitWidth, r.FitHeight = 0, 0
 	}
+	return r
+}
+
+// WithPrivacy is the request asking for the privacy curtain when it is for a whole display.
+func (r StartWindowStreamRequest) WithPrivacy(on bool) StartWindowStreamRequest {
+	r.Privacy = on && IsDisplayStream(r.WindowID)
 	return r
 }
 

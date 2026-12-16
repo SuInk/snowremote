@@ -52,6 +52,7 @@ type darwinProvider struct {
 	streamStop          func(handle uint64)
 	streamPollFrame     func(handle uint64, afterSeq uint64, outSeq *uint64, outW *uint32, outH *uint32, outTs *uint64, outLen *int32) uintptr
 	streamStart2        func(windowID uint32, maxFPS, maxWidth, quality, showCursor, codec int32) uint64
+	setPrivacyCurtain   func(on int32)
 	streamStart3        func(windowID uint32, maxFPS, maxWidth, quality, showCursor, codec, fitW, fitH int32) uint64
 	streamPhoneScreen   func(handle uint64) int32
 	streamFit           func(handle uint64, w, h int32) int32
@@ -112,6 +113,7 @@ func NewProvider() (Provider, error) {
 	purego.RegisterLibFunc(&p.streamPollFrame, cachedLib, "ar_stream_poll_frame")
 	purego.RegisterLibFunc(&p.streamStart2, cachedLib, "ar_stream_start2")
 	purego.RegisterLibFunc(&p.streamStart3, cachedLib, "ar_stream_start3")
+	purego.RegisterLibFunc(&p.setPrivacyCurtain, cachedLib, "ar_set_privacy_curtain")
 	purego.RegisterLibFunc(&p.streamPhoneScreen, cachedLib, "ar_stream_phone_screen")
 	purego.RegisterLibFunc(&p.streamFit, cachedLib, "ar_stream_fit")
 	purego.RegisterLibFunc(&p.writeClipboardFiles, cachedLib, "ar_write_clipboard_files")
@@ -457,6 +459,15 @@ func (c *darwinStreamCtrl) SetDisplayFit(width, height int) {
 	if c.prov.streamFit(c.handle, int32(w), int32(h)) != 1 {
 		log.Printf("phone screen: could not turn to %d×%d: %s", w, h, c.prov.takeLastError())
 	}
+}
+
+// SetPrivacyCurtain covers this Mac's screens, or uncovers them (隐私屏保).
+func (p *darwinProvider) SetPrivacyCurtain(on bool) {
+	var v int32
+	if on {
+		v = 1
+	}
+	p.setPrivacyCurtain(v)
 }
 
 func (c *darwinStreamCtrl) RequestKeyframe() {
