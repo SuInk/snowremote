@@ -238,7 +238,7 @@ func (n *node) watch(ctx context.Context, srv *tsnet.Server) {
 		if ctx.Err() != nil {
 			return
 		}
-		wait := time.Second
+		wait := 300 * time.Millisecond // while starting or signing in: soon
 		if err == nil {
 			s := convert(st)
 			n.mu.Lock()

@@ -233,17 +233,52 @@ func (s *Scanner) pollTailscaleAndLoopback(ctx context.Context, defaultPort int)
 				Source:   "lan",
 			})
 		}
-		for _, ip := range tailnetPeerIPs() {
-			ep := fmt.Sprintf("%s:%d", ip, defaultPort)
-			if info, err := ProbeHTTPInfo(ctx, ep); err == nil {
+		// Every peer at once: one that doesn't answer mustn't hold up the rest. Upserts keep the
+		// order tailnetPeerIPs gives (the built-in node's address last, so it's the one kept).
+		ips := tailnetPeerIPs()
+		found := make([]*protocol.HostInfo, len(ips))
+		var wg sync.WaitGroup
+		for i, ip := range ips {
+			wg.Add(1)
+			go func(i int, ip string) {
+				defer wg.Done()
+				if info, err := ProbeHTTPInfo(ctx, fmt.Sprintf("%s:%d", ip, defaultPort)); err == nil {
+					found[i] = &info
+				}
+			}(i, ip)
+		}
+		wg.Wait()
+		for i, info := range found {
+			if info != nil {
 				s.Upsert(DiscoveredHost{
-					Host:     info,
-					Endpoint: ep,
+					Host:     *info,
+					Endpoint: fmt.Sprintf("%s:%d", ips[i], defaultPort),
 					Source:   "tailscale",
 				})
 			}
 		}
 	}
+	// The built-in node coming up (or its peers changing) is a reason to look again at once,
+	// not at the next tick.
+	kick := make(chan struct{}, 1)
+	var mu sync.Mutex
+	lastPeers := ""
+	unwatch := tailnet.Watch(func(st tailnet.Status) {
+		mu.Lock()
+		defer mu.Unlock()
+		peers := ""
+		if st.State == tailnet.StateRunning {
+			peers = strings.Join(tailnet.OnlinePeerIPs(), ",")
+		}
+		if peers != lastPeers {
+			lastPeers = peers
+			select {
+			case kick <- struct{}{}:
+			default:
+			}
+		}
+	})
+	defer unwatch()
 	probe()
 	ticker := time.NewTicker(8 * time.Second)
 	defer ticker.Stop()
@@ -253,6 +288,9 @@ func (s *Scanner) pollTailscaleAndLoopback(ctx context.Context, defaultPort int)
 			return
 		case <-ticker.C:
 			probe()
+		case <-kick:
+			probe()
+			ticker.Reset(8 * time.Second)
 		}
 	}
 }
