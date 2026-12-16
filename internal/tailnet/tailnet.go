@@ -21,6 +21,8 @@ import (
 	"sync"
 	"time"
 
+	"tailscale.com/client/local"
+	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/envknob"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tsnet"
@@ -449,23 +451,33 @@ func Hostname(name string) string {
 }
 
 // Owner says who owns the device at remoteAddr (ip:port) on the tailnet, and whether it is the same
-// Tailscale account as this node's: the person's own device. ok is false when the node isn't running
-// or the address isn't a device on the tailnet.
+// Tailscale account as this machine's: the person's own device. It asks this process's node, else
+// the Tailscale app on this machine when that is on the tailnet. ok is false when neither knows the
+// address (not a tailnet address, or no Tailscale running).
 func Owner(ctx context.Context, remoteAddr string) (login string, same, ok bool) {
 	n.mu.Lock()
 	srv := n.srv
 	n.mu.Unlock()
-	if srv == nil || !Running() {
-		return "", false, false
+	if srv != nil && Running() {
+		if lc, err := srv.LocalClient(); err == nil {
+			if login, same, ok := ownerVia(ctx, lc, remoteAddr); ok {
+				return login, same, ok
+			}
+		}
 	}
-	lc, err := srv.LocalClient()
-	if err != nil {
-		return "", false, false
-	}
+	return ownerVia(ctx, systemClient, remoteAddr)
+}
+
+type whoIser interface {
+	WhoIs(ctx context.Context, remoteAddr string) (*apitype.WhoIsResponse, error)
+	StatusWithoutPeers(ctx context.Context) (*ipnstate.Status, error)
+}
+
+func ownerVia(ctx context.Context, lc whoIser, remoteAddr string) (login string, same, ok bool) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	who, err := lc.WhoIs(ctx, remoteAddr)
-	if err != nil || who.Node == nil || who.UserProfile == nil {
+	if err != nil || who == nil || who.Node == nil || who.UserProfile == nil {
 		return "", false, false
 	}
 	st, err := lc.StatusWithoutPeers(ctx)
@@ -475,6 +487,9 @@ func Owner(ctx context.Context, remoteAddr string) (login string, same, ok bool)
 	// A node shared in from another account counts as the sharer's, which is not the person here.
 	return who.UserProfile.LoginName, who.Node.User == st.Self.UserID && !who.Node.IsTagged(), true
 }
+
+// systemClient talks to the Tailscale app on this machine (its LocalAPI), as the tailscale CLI does.
+var systemClient = &local.Client{}
 
 // Login is the Tailscale account this node is signed in as, "" when it isn't.
 func Login() string {

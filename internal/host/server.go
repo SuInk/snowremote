@@ -79,7 +79,6 @@ type Server struct {
 
 	winRestoreMu sync.Mutex
 	origWindows  map[uint32]savedWindowBounds
-
 }
 
 // trustedNow reports whether a device may come in without anything more: one let in before. A
@@ -941,14 +940,19 @@ func (c *clientConn) performHandshake() bool {
 	// (also on the local network). Asked of the computer's own Tailscale node, by the address the
 	// connection came from: only the device holding that address can have made it.
 	viaTailnet := false
+	who := "not on the tailnet"
 	if !trusted {
-		if login, same, ok := tailnet.Owner(context.Background(), c.remoteAddr()); ok && same {
-			viaTailnet, trusted = true, true
-			log.Printf("[anyremoted] %s (%s) is on this computer's Tailscale account", hello.DeviceName, login)
+		if login, same, ok := tailnet.Owner(context.Background(), c.remoteAddr()); ok {
+			who = login
+			if same {
+				viaTailnet, trusted = true, true
+				log.Printf("[anyremoted] %s (%s) is on this computer's Tailscale account", hello.DeviceName, login)
+			}
 		}
 	}
 	withCode := !trusted && c.srv.cfg.FixedPIN != ""
 	if !trusted && !withCode {
+		log.Printf("[anyremoted] refused %s from %s (%s): not on this computer's Tailscale account", hello.DeviceName, c.remoteAddr(), who)
 		c.sendSyncError(env.RequestID, protocol.ErrCodeNotOnTailnet, "只有登录同一 Tailscale 账号的设备能连接这台电脑")
 		return false
 	}

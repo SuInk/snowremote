@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -229,7 +230,8 @@ func (c *Core) Connect(endpoints string) {
 		if len(cands) > 1 {
 			ep = race(cands, "")
 		}
-		c.dial(seq, ep)
+		log.Printf("[mobilecore] connect %v: trying %s", cands, ep)
+		c.dial(seq, ep, tailnetFallback(cands, ep))
 	}()
 }
 
@@ -266,7 +268,22 @@ func (c *Core) current(seq uint64) bool {
 	return c.seq == seq
 }
 
-func (c *Core) dial(seq uint64, endpoint string) {
+// tailnetFallback is a Tailscale address among cands to try when ep, on the local network, refuses
+// the phone: a computer knows whose device it is only over Tailscale, and trusts it on the local
+// network too after that first time.
+func tailnetFallback(cands []string, ep string) string {
+	if tailnet.Usable(ep) {
+		return ""
+	}
+	for _, c := range cands {
+		if c != ep && tailnet.Usable(c) {
+			return c
+		}
+	}
+	return ""
+}
+
+func (c *Core) dial(seq uint64, endpoint, fallback string) {
 	var cli *clientconn.Client
 	cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
 		Endpoint:   endpoint,
@@ -361,7 +378,13 @@ func (c *Core) dial(seq uint64, endpoint string) {
 		return
 	}
 	if err != nil {
+		log.Printf("[mobilecore] connect %s: %v", endpoint, err)
 		code, msg := classify(err)
+		if code == ErrCodeNotOnTailnet && fallback != "" && c.current(seq) {
+			log.Printf("[mobilecore] trying %s over Tailscale", fallback)
+			c.dial(seq, fallback, "")
+			return
+		}
 		c.setState(StateEvent{Phase: PhaseFailed, Endpoint: endpoint, Host: snap.Host, ErrorCode: code, ErrorMessage: msg})
 		return
 	}
@@ -393,7 +416,11 @@ func classify(err error) (code, message string) {
 	case errors.Is(err, clientconn.ErrPINRequired), errors.As(err, &denied), strings.Contains(msg, "Tailscale"):
 		// It wants a pairing code (an older computer), asks its person, or lets in only its own
 		// Tailscale account's devices.
-		return ErrCodeNotOnTailnet, "这台电脑没有登录你的 Tailscale 账号，只能连接同一 Tailscale 账号里的电脑"
+		if strings.Contains(msg, "Tailscale") {
+			return ErrCodeNotOnTailnet, "这台电脑没有登录你的 Tailscale 账号，只能连接同一 Tailscale 账号里的电脑"
+		}
+		// An AnyRemote from before Tailscale: it wants a pairing code or its own account.
+		return ErrCodeNotOnTailnet, "这台电脑的 AnyRemote 版本太旧，不认 Tailscale 账号，请先更新它"
 	}
 	if plain := clientconn.DescribeDialError(err); plain != "" {
 		return ErrCodeNetwork, plain
