@@ -442,15 +442,15 @@ private struct StreamControls<Split: View, Back: View>: View {
                 .padding(.vertical, 6)
             } else {
             HStack(spacing: 0) {
-                back
-                tab(.apps, "square.grid.2x2", "切换")
-                tab(.display, session.mode.symbol, "显示")
+                back.named("返回")
+                tab(.apps, "square.grid.2x2", "切换").named("切换")
+                tab(.display, session.mode.symbol, "显示").named("显示")
                 if session.target.isDesktop {
-                    tab(.mouse, session.pointer ? "cursorarrow" : "hand.point.up.left", "鼠标")
+                    tab(.mouse, session.pointer ? "cursorarrow" : "hand.point.up.left", "鼠标").named(session.pointer ? "鼠标" : "触摸")
                 }
-                tab(.keys, "command", "按键")
-                split
-                AttachMenu(symbol: "paperclip") { model.send(files: $0, pasteInto: active.target.window.windowID) }
+                tab(.keys, "command", "按键").named("快捷键")
+                split.named("分屏")
+                AttachMenu(symbol: "paperclip") { model.send(files: $0, pasteInto: active.target.window.windowID) }.named("传文件")
                 Button {
                     typing.toggle()
                 } label: {
@@ -459,10 +459,12 @@ private struct StreamControls<Split: View, Back: View>: View {
                 .glassButtonStyle()
                 .buttonBorderShape(.circle)
                 .accessibilityLabel(typing ? "收起键盘" : "打字")
+                .named(typing ? "收起" : "键盘")
             }
             .foregroundStyle(.white)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 6)
+            .padding(.top, 2)
+            .padding(.bottom, 5)
             .environment(\.inGlassBar, true)
             .barGlass()
             .padding(.horizontal, 8)
@@ -635,5 +637,23 @@ private extension View {
         } else {
             background(.ultraThinMaterial, in: Capsule())
         }
+    }
+}
+
+
+private extension View {
+    /// A control of the bottom row with its name under it, so the row reads without guessing.
+    func named(_ name: String) -> some View {
+        VStack(spacing: -3) {
+            self
+            Text(name)
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.75))
+                .lineLimit(1)
+                .fixedSize()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity)
     }
 }
