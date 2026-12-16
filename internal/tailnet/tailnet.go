@@ -291,7 +291,14 @@ func convert(st *ipnstate.Status) Status {
 		}
 		s.Peers = append(s.Peers, pe)
 	}
-	sort.Slice(s.Peers, func(i, j int) bool { return s.Peers[i].Name < s.Peers[j].Name })
+	// AnyRemote's own nodes (anyremote-…) first: those are the ones it connects through.
+	sort.Slice(s.Peers, func(i, j int) bool {
+		ai, aj := strings.HasPrefix(s.Peers[i].Name, "anyremote-"), strings.HasPrefix(s.Peers[j].Name, "anyremote-")
+		if ai != aj {
+			return ai
+		}
+		return s.Peers[i].Name < s.Peers[j].Name
+	})
 	if len(st.Health) > 0 && s.State != StateRunning {
 		s.Error = strings.Join(st.Health, "; ")
 	}

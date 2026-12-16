@@ -284,12 +284,14 @@ func ProbeHTTPInfo(ctx context.Context, endpoint string) (protocol.HostInfo, err
 	return info, nil
 }
 
-// tailnetPeerIPs lists the peers of the in-process Tailscale node (internal/tailnet) and of the
-// Tailscale app, each address once.
+// tailnetPeerIPs lists the peers of the Tailscale app and of the in-process Tailscale node
+// (internal/tailnet), each address once. A computer running both answers on each; the built-in
+// node's address comes last, so its probe is the one a computer is listed under (Upsert keeps the
+// last), as the way AnyRemote itself runs.
 func tailnetPeerIPs() []string {
 	seen := map[string]bool{}
 	var out []string
-	for _, ip := range append(tailnet.OnlinePeerIPs(), tailscalePeerIPs()...) {
+	for _, ip := range append(tailscalePeerIPs(), tailnet.OnlinePeerIPs()...) {
 		if !seen[ip] {
 			seen[ip] = true
 			out = append(out, ip)
