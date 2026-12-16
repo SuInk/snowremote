@@ -78,7 +78,7 @@ func (a *App) renderMacSwitches(c *ui.Context) {
 	groupedCard(c, func() {
 		macSettingRow(c, tr("开机时打开"), tr("登录这台 Mac 时自动打开 AnyRemote。"), func() {
 			on := a.openAtLogin()
-			if ui.Switch(c.Key("gen-login"), &on).Label(tr("开机时打开")).Changed() {
+			if macSwitch(c.Key("gen-login"), &on).Label(tr("开机时打开")).Changed() {
 				if a.win != nil { // a real app, not a test
 					if err := mygo.App.SetOpenAtLogin(on); err != nil {
 						c.Toast(err.Error())
@@ -90,7 +90,7 @@ func (a *App) renderMacSwitches(c *ui.Context) {
 		macRowDivider(c)
 		macSettingRow(c, tr("保持唤醒"), tr("接着电源时不自动睡眠，免得连不上；屏幕照常关闭。"), func() {
 			on := !a.settings.KeepAwakeOff
-			if ui.Switch(c.Key("gen-awake"), &on).Label(tr("保持唤醒")).Changed() {
+			if macSwitch(c.Key("gen-awake"), &on).Label(tr("保持唤醒")).Changed() {
 				a.settings.KeepAwakeOff = !on
 				a.saveSettings()
 				a.applyKeepAwake()

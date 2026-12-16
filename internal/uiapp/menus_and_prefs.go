@@ -488,7 +488,7 @@ func (a *App) renderPreferencesBody(c *ui.Context) {
 								ui.Text(c, tr("在远程窗口里粘贴，用的是这台设备上复制的内容。")).FontSize(12).TextColor(t.TextMuted)
 							})
 							v := a.settings.AutoClipboardSync
-							if ui.Switch(c.Key("pref-clip-sw"), &v).Label(tr("粘贴时同步剪贴板")).Changed() {
+							if macSwitch(c.Key("pref-clip-sw"), &v).Label(tr("粘贴时同步剪贴板")).Changed() {
 								a.settings.AutoClipboardSync = v
 								a.saveSettings()
 							}
@@ -513,7 +513,7 @@ func (a *App) prefSwitchRow(c *ui.Context, key, title, desc string, target *bool
 			ui.Text(c, desc).FontSize(11.5).TextColor(t.TextMuted)
 		})
 		val := *target
-		if ui.Switch(c.Key(key+"-sw"), &val).Changed() {
+		if macSwitch(c.Key(key+"-sw"), &val).Changed() {
 			*target = val
 			a.saveSettings()
 			if pushStream {

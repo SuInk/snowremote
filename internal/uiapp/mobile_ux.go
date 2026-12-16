@@ -666,7 +666,7 @@ func (a *App) renderMobileStreamSheet(c *ui.Context, winInfo protocol.WindowInfo
 							ui.Text(c, tr("移动网络或热点 UDP 受限时开启")).FontSize(11).TextColor(t.TextMuted)
 						})
 						ft := a.settings.ForceTCP
-						if ui.Switch(c.Key("ms-ftcp"), &ft).Changed() {
+						if macSwitch(c.Key("ms-ftcp"), &ft).Changed() {
 							a.SetForceTCP(ft)
 						}
 					})

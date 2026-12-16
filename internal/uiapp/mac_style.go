@@ -101,3 +101,17 @@ func macKV(c *ui.Context, label string, trailing func()) {
 func macDivider(c *ui.Context) {
 	ui.Box(c).FillWidth().Height(0.5).Margin(0, 12).Background(macHairline(c.Theme()))
 }
+
+// macSwitch is ui.Switch in green when on, as macOS's own: the app's accent is near white in the
+// dark, where a white knob on it can't be told from off.
+func macSwitch(c *ui.Context, on *bool) ui.Element {
+	sw := ui.Switch(c, on)
+	if *on {
+		if c.Theme().Dark {
+			sw.Background(ui.RGB(48, 209, 88))
+		} else {
+			sw.Background(ui.RGB(52, 199, 89))
+		}
+	}
+	return sw
+}

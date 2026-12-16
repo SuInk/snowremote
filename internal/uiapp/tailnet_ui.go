@@ -67,7 +67,7 @@ func (a *App) renderTailnetSection(c *ui.Context) {
 		groupedCard(c, func() {
 			macSettingRow(c, tr("内置 Tailscale"), tr("不用另装 Tailscale：同一 Tailscale 账号的设备直接点对点连这台 Mac。"), func() {
 				on := a.settings.TailnetOn
-				if ui.Switch(c.Key("tailnet-sw"), &on).Label(tr("内置 Tailscale")).Changed() {
+				if macSwitch(c.Key("tailnet-sw"), &on).Label(tr("内置 Tailscale")).Changed() {
 					a.settings.TailnetOn = on
 					a.saveSettings()
 					if on {

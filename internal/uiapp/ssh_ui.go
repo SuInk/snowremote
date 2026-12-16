@@ -357,7 +357,7 @@ func (a *App) renderSSHPage(c *ui.Context) {
 				in.Focus()
 				note(tr("勾上「记住密码」，下次就不用再输；记住的密码可以在「SSH 凭证」里忘记。"))
 				buttons(func() {
-					ui.Switch(c.Key("ssh-pw-remember"), &a.sshRemember).Label(tr("记住密码"))
+					macSwitch(c.Key("ssh-pw-remember"), &a.sshRemember).Label(tr("记住密码"))
 					ui.Spacer(c)
 					if (macButton(c.Key("ssh-pw-go"), tr("连接"), true).Clicked() || in.Submitted()) && a.sshPassword != "" {
 						pw := a.sshPassword

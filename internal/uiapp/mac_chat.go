@@ -245,7 +245,7 @@ func (a *App) renderChatToolbar(c *ui.Context) {
 	t := c.Theme()
 	ui.Text(c, tr("同步剪贴板")).FontSize(12.5).TextColor(t.TextMuted).Shrink(0)
 	on := a.settings.AutoClipboardSync
-	if ui.Switch(c.Key("chat-sync"), &on).Label(tr("同步剪贴板")).Tooltip(tr("电脑复制的文字自动放到这台 Mac 的剪贴板，粘贴到远程窗口时先发本机的剪贴板")).Changed() {
+	if macSwitch(c.Key("chat-sync"), &on).Label(tr("同步剪贴板")).Tooltip(tr("电脑复制的文字自动放到这台 Mac 的剪贴板，粘贴到远程窗口时先发本机的剪贴板")).Changed() {
 		a.settings.AutoClipboardSync = on
 		a.saveSettings()
 	}

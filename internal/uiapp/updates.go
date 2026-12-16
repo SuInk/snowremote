@@ -180,7 +180,7 @@ func (a *App) renderMacGeneralPrefs(c *ui.Context) {
 			macRowDivider(c)
 			macSettingRow(c, tr("自动检查更新"), tr("AnyRemote 会在后台检查更新，有新版本时提醒你。"), func() {
 				on := updater.AutomaticChecks()
-				if ui.Switch(c.Key("pref-update-auto"), &on).Label(tr("自动检查更新")).Changed() {
+				if macSwitch(c.Key("pref-update-auto"), &on).Label(tr("自动检查更新")).Changed() {
 					updater.SetAutomaticChecks(on)
 				}
 			})

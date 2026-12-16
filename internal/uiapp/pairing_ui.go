@@ -459,7 +459,7 @@ func (a *App) renderHostSharingPage(c *ui.Context) {
 						ui.Text(c, sub).FontSize(12.5).TextColor(t.TextMuted)
 					})
 					on := a.localHostOn
-					if ui.Switch(c.Key("host-sw"), &on).Label(tr("允许远程控制")).Changed() {
+					if macSwitch(c.Key("host-sw"), &on).Label(tr("允许远程控制")).Changed() {
 						if on {
 							a.startEmbeddedHost()
 						} else {

@@ -219,7 +219,7 @@ func (a *App) renderRemoteLockCard(c *ui.Context, keyPrefix string) {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tr("检测到锁屏时自动唤醒并解锁")).FontSize(12).TextColor(t.TextMuted).Grow(1)
 				au := autoUnlock
-				if ui.Switch(c.Key(keyPrefix+"-autosw"), &au).Changed() {
+				if macSwitch(c.Key(keyPrefix+"-autosw"), &au).Changed() {
 					_ = a.authStore.SetAutoUnlock(h.HostID, au)
 					if au {
 						a.unlockFailedThisLock = false
@@ -328,7 +328,7 @@ func (a *App) renderHostUnlockConfigRows(c *ui.Context) {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tr("检测到远端 Mac 锁屏时自动唤醒并输入密码")).FontSize(12).TextColor(t.TextMuted).Grow(1)
 				au := autoUnlock
-				if ui.Switch(c.Key("dev-ulk-autosw"), &au).Changed() {
+				if macSwitch(c.Key("dev-ulk-autosw"), &au).Changed() {
 					_ = a.authStore.SetAutoUnlock(h.HostID, au)
 					if au && h.ScreenLocked {
 						a.unlockFailedThisLock = false
@@ -418,7 +418,7 @@ func (a *App) renderSavedUnlockVaultSection(c *ui.Context) {
 					})
 					ui.Text(c, tr("自动解锁")).FontSize(11.5).TextColor(t.TextMuted)
 					au := item.AutoUnlock
-					if ui.Switch(c.Key("vault-sw-"+item.HostID), &au).Changed() {
+					if macSwitch(c.Key("vault-sw-"+item.HostID), &au).Changed() {
 						_ = a.authStore.SetAutoUnlock(item.HostID, au)
 					}
 					if ui.Button(c.Key("vault-del-"+item.HostID), tr("清除密码")).Clicked() {
