@@ -127,12 +127,63 @@ struct ComputerList: View {
     }
 }
 
-/// The connected computer, marked; while connecting, a way to stop.
+/// The connected computer, marked, with its screen: tap to go into its whole desktop. While
+/// connecting, a way to stop.
 private struct CurrentConnectionRow: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
         let s = model.connection
+        Group {
+            if s.isConnecting {
+                row(s) // its 取消 must stay a button of its own
+            } else {
+                Button { open(s) } label: { content(s) }
+            }
+        }
+        .onAppear {
+            model.loadScreenStill(s.host.hostID)
+            model.requestScreenStill()
+        }
+        .swipeActions {
+            Button("断开", role: .destructive) { model.disconnect() }
+        }
+        .contextMenu {
+            Button("刷新") { model.refreshState() }
+            Button("断开", role: .destructive) { model.disconnect() }
+        }
+    }
+
+    private func open(_ s: ConnectionState) {
+            if s.phase == .connected, let c = model.computers.mine.first(where: { $0.id == s.host.hostID })
+                ?? model.computers.nearbyOnly.first(where: { $0.id == s.host.hostID }) {
+                model.switchTo(c)
+            } else if s.phase == .connected, let snap = model.snapshot,
+                      let d = snap.displays.first(where: \.main) ?? snap.displays.first {
+                model.streaming = .desktop(d)
+            }
+    }
+
+    private func content(_ s: ConnectionState) -> some View {
+            VStack(alignment: .leading, spacing: 10) {
+                if let still = model.screenStills[s.host.hostID] {
+                    Image(uiImage: still)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 170)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.08))
+                        )
+                        .padding(.top, 4)
+                }
+                row(s)
+            }
+    }
+
+    private func row(_ s: ConnectionState) -> some View {
         HStack(spacing: 14) {
             Image(systemName: "laptopcomputer")
                 .font(.title3)
@@ -141,6 +192,7 @@ private struct CurrentConnectionRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(s.host.hostname.isEmpty ? "电脑" : s.host.hostname)
                     .font(.body.weight(.semibold))
+                    .foregroundStyle(Color.primary)
                 if s.phase == .connecting {
                     Text("正在连接…").font(.subheadline).foregroundStyle(Color.secondary)
                 } else {
@@ -162,13 +214,6 @@ private struct CurrentConnectionRow: View {
             }
         }
         .padding(.vertical, 4)
-        .swipeActions {
-            Button("断开", role: .destructive) { model.disconnect() }
-        }
-        .contextMenu {
-            Button("刷新") { model.refreshState() }
-            Button("断开", role: .destructive) { model.disconnect() }
-        }
     }
 
     private func statusText(_ s: ConnectionState) -> String {
