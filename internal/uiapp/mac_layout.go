@@ -250,14 +250,29 @@ func (a *App) renderMacAllDevices(c *ui.Context) {
 		}
 
 		ui.Column(c).FillWidth().Gap(10).Children(func() {
+			// removable is an account device's id and name: a right click offers to take it out.
+			var removable [2]string
+			menu := func(e ui.Element) {
+				id, name := removable[0], removable[1]
+				removable = [2]string{}
+				if id == "" {
+					return
+				}
+				e.ContextMenu(func(m *ui.Menu) {
+					if m.Item(tr("从账号移除…")).Danger().Chosen() {
+						a.confirmRemoveDevice(id, name)
+					}
+				})
+			}
 			card := func(key string, body func(hovered bool), click func()) {
 				if click == nil {
-					ui.Row(c.Key(key)).FillWidth().MinHeight(52).Padding(8, 14).Gap(12).Radius(10).
-						AlignItems(ui.Center).Background(macGroupFill(t)).Children(func() { body(false) })
+					menu(ui.Row(c.Key(key)).FillWidth().MinHeight(52).Padding(8, 14).Gap(12).Radius(10).
+						AlignItems(ui.Center).Background(macGroupFill(t)).Children(func() { body(false) }))
 					return
 				}
 				b := ui.ButtonBase(c.Key(key)).FillWidth().MinHeight(52).Padding(8, 14).Gap(12).Radius(10).
 					AlignItems(ui.Center).FocusRing(false)
+				menu(b)
 				bg := macGroupFill(t)
 				if b.Hovered() {
 					bg = t.Text.Alpha(0.075)
@@ -296,6 +311,9 @@ func (a *App) renderMacAllDevices(c *ui.Context) {
 				if key == "" {
 					key = sc.ep
 				}
+				if a.accountActive() && a.onAccount(sc.id) {
+					removable = [2]string{sc.id, sc.name}
+				}
 				card("all-pc-"+key, func(hovered bool) {
 					computerBadge(c, sc.server, reachable, 30)
 					status, col := a.computerStatus(c, sc, reachable)
@@ -330,6 +348,9 @@ func (a *App) renderMacAllDevices(c *ui.Context) {
 
 			for _, p := range a.myPhones() {
 				p := p
+				if a.accountActive() && a.onAccount(p.id) {
+					removable = [2]string{p.id, p.name}
+				}
 				card("all-ph-"+p.id, func(bool) {
 					ui.Box(c).Size(30, 30).Shrink(0).Center().Children(func() {
 						sf(c, "iphone", svgPhone, 20).Color(t.Text.Alpha(0.75))
@@ -352,7 +373,7 @@ func (a *App) selfStatus(c *ui.Context) (string, ui.Color) {
 	case len(a.hostPermsMissing()) > 0:
 		return tr("需要授权，其他设备才能看到和操作这台电脑"), t.Danger
 	case a.settings.AccountControlOff:
-		return tr("不接受连接（设置 › 安全）"), t.TextMuted
+		return tr("不接受连接（设置 › 这台 Mac）"), t.TextMuted
 	case !a.signedIn():
 		return tr("登录后，同账号的设备可以控制这台电脑"), t.TextMuted
 	}

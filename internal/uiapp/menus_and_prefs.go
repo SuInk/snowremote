@@ -431,13 +431,16 @@ func (a *App) renderPreferencesPage(c *ui.Context) {
 	t := c.Theme()
 	ui.Row(c).Grow(1).Basis(0).FillWidth().Children(func() {
 		ui.Column(c).Width(184).Shrink(0).FillHeight().Padding(6, 10, 10, 10).Gap(2).Children(func() {
-			// prefsTab: 0 通用, 2 安全, 1 账号 (1 stays 账号, which other pages open).
+			// prefsTab: 0 这台 Mac, 1 账号 (1 stays 账号, which other pages open).
+			if a.prefsTab != 1 {
+				a.prefsTab = 0
+			}
 			for _, it := range []struct {
 				tab   int
 				sym   string
 				svg   *ui.SVG
 				label string
-			}{{0, "gearshape", svgGear, tr("通用")}, {2, "lock.shield", svgShield, tr("安全")}, {1, "person.crop.circle", svgUser, tr("账号")}} {
+			}{{0, "laptopcomputer", svgLaptop, tr("这台 Mac")}, {1, "person.crop.circle", svgUser, tr("账号")}} {
 				i, it := it.tab, it
 				b := ui.ButtonBase(c.Key("prefs-nav-"+it.label)).FillWidth().Height(32).Padding(0, 10).Radius(8).Gap(9).
 					AlignItems(ui.Center).Justify(ui.Start).Label(it.label).FocusRing(false)
@@ -465,19 +468,12 @@ func (a *App) renderPreferencesPage(c *ui.Context) {
 func (a *App) renderPreferencesBody(c *ui.Context) {
 	t := c.Theme()
 	_, _, bottomSafe, _ := c.SafeArea()
-	general := !macStyle || a.prefsTab == 0
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(16, 16, a.tabBarReserve(bottomSafe), 16).Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(560).Gap(24).Children(func() {
-				if macStyle && !general {
-					a.renderMacSecurityPrefs(c)
-					return
-				}
 				if macStyle {
 					// 清晰度 and the clipboard are in a remote window's ⋯ menu.
-					a.renderMacGeneralSwitches(c)
-					a.renderMacGeneralPrefs(c)
-					a.renderMacAdvanced(c)
+					a.renderMacThisMacPrefs(c)
 					return
 				}
 				a.renderConnectionPrefs(c)

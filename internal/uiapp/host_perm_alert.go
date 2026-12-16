@@ -34,8 +34,8 @@ func (a *App) hostPermsMissing() []string {
 // renderHostPermAlert is the strip atop the page while a permission is missing.
 func (a *App) renderHostPermAlert(c *ui.Context) {
 	missing := a.hostPermsMissing()
-	if len(missing) == 0 {
-		return
+	if len(missing) == 0 || a.onThisMacPrefs() {
+		return // 设置 › 这台 Mac says it in its own card
 	}
 	t := c.Theme()
 	for i, m := range missing {
@@ -67,4 +67,9 @@ func (a *App) renderHostPermAlert(c *ui.Context) {
 			}
 		}
 	})
+}
+
+// onThisMacPrefs: the page is 设置 › 这台 Mac, whose top card speaks of the permissions.
+func (a *App) onThisMacPrefs() bool {
+	return a.desktop && macStyle && a.page == navPreferences && a.prefsTab != 1
 }

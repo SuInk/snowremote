@@ -9,17 +9,18 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/permissionflow"
 	"github.com/egoist/mygo/ui"
 )
 
 // MARK: - Simple, as UU 远程 is
 //
 // A Mac lets in the devices on its account as soon as it is signed in: there is no switch to share
-// it. Settings has three pages:
-//   - 通用: open at login, keep awake, language, version and updates; 高级 folds away the gateway,
-//     SSH servers and the rest.
-//   - 安全: 允许同账号设备控制这台电脑 (on). Only the account's devices ever come in.
-//   - 账号: the sign-in, or the profile, devices and sign-ins.
+// it. Settings has two pages:
+//   - 这台 Mac: one card saying whether other devices can control it (and the permission or sign-in
+//     it still needs), three switches (允许同账号设备控制, 开机时打开, 保持唤醒); 高级 folds away the
+//     gateway, SSH servers, language, updates and the rest.
+//   - 账号: the profile and the ways to sign in; 高级 folds away the sign-in history and the password.
 // 清晰度 and the clipboard are in a remote window's ⋯ menu, where they're changed while connected.
 
 // keepHostUp starts this computer's host again when it isn't running (the port was taken at launch,
@@ -66,40 +67,25 @@ func (a *App) applyKeepAwake() {
 	}
 }
 
-// renderMacSecurityPrefs is 设置 › 安全.
-func (a *App) renderMacSecurityPrefs(c *ui.Context) {
+// renderMacThisMacPrefs is 设置 › 这台 Mac: whether the account's devices can come in, said in one
+// card, then the three switches; everything else folds away under 高级.
+func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 	t := c.Theme()
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		groupedCard(c, func() {
-			macSettingRow(c, tr("允许同账号设备控制这台电脑"), tr("登录同一账号的电脑和手机，连接时不用配对码，也不用在这里点允许。"), func() {
-				on := !a.settings.AccountControlOff
-				if ui.Switch(c.Key("sec-account"), &on).Label(tr("允许同账号设备控制这台电脑")).Changed() {
-					a.settings.AccountControlOff = !on
-					a.saveSettings()
-					a.applyHostAccess()
-				}
-			})
-		})
-		if a.localHost == nil && a.localHostErr != "" {
-			ui.Text(c, a.localHostErr).FontSize(12).TextColor(t.Danger).Padding(0, 4)
-		}
-	})
-
-	if runtime.GOOS == "darwin" && !a.simulateMobile {
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			sectionHeader(c, tr("系统权限"), "")
-			groupedCard(c, func() { a.renderMacPermSummary(c) })
-		})
-	}
-}
-
-// renderMacGeneralSwitches is 开机自启 and 保持唤醒, atop 设置 › 通用.
-func (a *App) renderMacGeneralSwitches(c *ui.Context) {
-	if runtime.GOOS != "darwin" || a.simulateMobile {
-		return
-	}
+	a.renderMacStatusCard(c)
 	groupedCard(c, func() {
-		macSettingRow(c, tr("开机时打开"), tr("登录这台 Mac 时自动打开 AnyRemote，你的其他设备随时能连上。"), func() {
+		macSettingRow(c, tr("允许同账号设备控制这台 Mac"), tr("登录同一账号的电脑和手机，不用配对码就能连接。"), func() {
+			on := !a.settings.AccountControlOff
+			if ui.Switch(c.Key("sec-account"), &on).Label(tr("允许同账号设备控制这台 Mac")).Changed() {
+				a.settings.AccountControlOff = !on
+				a.saveSettings()
+				a.applyHostAccess()
+			}
+		})
+		if runtime.GOOS != "darwin" || a.simulateMobile {
+			return
+		}
+		macRowDivider(c)
+		macSettingRow(c, tr("开机时打开"), tr("登录这台 Mac 时自动打开 AnyRemote。"), func() {
 			on := a.openAtLogin()
 			if ui.Switch(c.Key("gen-login"), &on).Label(tr("开机时打开")).Changed() {
 				if a.win != nil { // a real app, not a test
@@ -120,6 +106,58 @@ func (a *App) renderMacGeneralSwitches(c *ui.Context) {
 			}
 		})
 	})
+	a.renderMacAdvanced(c)
+	ui.Text(c, "AnyRemote "+shownVersion()).FontSize(11.5).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
+}
+
+// renderMacStatusCard is the top of 设置 › 这台 Mac: one line on whether other devices can control
+// this Mac, and the one thing to do when they can't (grant a permission, sign in).
+func (a *App) renderMacStatusCard(c *ui.Context) {
+	t := c.Theme()
+	sub, col := a.selfStatus(c)
+	missing := a.hostPermsMissing()
+	title, sym, ic := tr("其他设备可以控制这台 Mac"), "checkmark.circle.fill", svgCheck
+	switch {
+	case a.localHost == nil && a.localHostErr != "":
+		title, sym, ic = tr("这台 Mac 现在不能被连接"), "exclamationmark.triangle.fill", svgShield
+	case a.localHost == nil:
+		title, sym, ic = tr("正在启动…"), "clock", svgShield
+	case len(missing) > 0:
+		title, sym, ic = tr("还差系统权限"), "exclamationmark.triangle.fill", svgShield
+		sub, col = tr("打开后，其他设备才能看到和操作这台 Mac：")+strings.Join(missing, tr("、")), t.Warning
+	case a.settings.AccountControlOff:
+		title, sym, ic = tr("不接受连接"), "minus.circle.fill", svgShield
+		sub, col = tr("下面的“允许同账号设备控制这台 Mac”已关闭"), t.TextMuted
+	case !a.signedIn():
+		title, sym, ic = tr("还没登录账号"), "person.crop.circle", svgUser
+	}
+	groupedCard(c, func() {
+		ui.Row(c.Key("mac-status")).FillWidth().MinHeight(56).Padding(10, 12).Gap(12).AlignItems(ui.Center).Children(func() {
+			sf(c, sym, ic, 22).Color(col)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, title).FontSize(13.5).FontWeight(600)
+				ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted)
+			})
+			switch {
+			case len(missing) > 0:
+				if macButton(c.Key("mac-status-perm"), tr("去开启…"), true).Clicked() {
+					if a.permScreenOK {
+						a.triggerPermissionGuide(permissionflow.Accessibility)
+					} else {
+						a.triggerPermissionGuide(permissionflow.ScreenRecording)
+					}
+				}
+			case !a.signedIn() && a.localHost != nil:
+				if macButton(c.Key("mac-status-signin"), tr("登录…"), true).Clicked() {
+					a.openSignIn()
+				}
+			}
+		})
+	})
+	// Granted, yet macOS still says no: the reset and restart are here, out of the way.
+	if len(missing) > 0 && a.foldHeaderClosed(c, "perm-trouble", tr("开了还是不行？")) {
+		groupedCard(c, func() { a.renderMacPermSummary(c) })
+	}
 }
 
 // openAtLogin asks macOS once whether AnyRemote opens at login; the switch keeps it after that.
@@ -134,8 +172,8 @@ func (a *App) openAtLogin() bool {
 	return *a.loginItem
 }
 
-// renderMacAdvanced is 高级, folded at the foot of 设置 › 通用: the gateway, SSH servers, UU 远程 and
-// the passwords kept for unlocking.
+// renderMacAdvanced is 高级, folded at the foot of 设置 › 这台 Mac: the gateway, SSH servers, UU 远程,
+// the passwords kept for unlocking, the language and updates.
 func (a *App) renderMacAdvanced(c *ui.Context) {
 	t := c.Theme()
 	ui.Column(c).FillWidth().Gap(10).Children(func() {
@@ -179,6 +217,7 @@ func (a *App) renderMacAdvanced(c *ui.Context) {
 		if len(a.authStore.ListSavedUnlockHosts()) > 0 {
 			a.renderSavedUnlockVaultSection(c)
 		}
+		a.renderMacGeneralPrefs(c)
 		_ = t
 	})
 }

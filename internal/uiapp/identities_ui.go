@@ -88,6 +88,8 @@ func (a *App) renderSignInMethods(c *ui.Context) {
 	}
 	t := c.Theme()
 	only := len(a.acctStatus.Identities) <= 1
+	// A Mac lists the ways already bound; 添加登录方式… opens out the rest.
+	all := !macStyle || a.acctAllMethods
 
 	row := func(key string, icon func(), title, sub string, trailing func()) {
 		ui.Row(c.Key(key)).FillWidth().MinHeight(macOr(44, 60)).Padding(macOr(7, 10), macOr(12, 16)).Gap(macOr(10, 14)).AlignItems(ui.Center).Children(func() {
@@ -149,15 +151,17 @@ func (a *App) renderSignInMethods(c *ui.Context) {
 			}
 
 			pw, hasPw := a.identityFor(account.ProviderPassword)
-			divider()
-			sub := tr("未设置")
-			if hasPw {
-				sub = pw.Username
+			if hasPw || all {
+				divider()
+				sub := tr("未设置")
+				if hasPw {
+					sub = pw.Username
+				}
+				row("id-password", func() { sf(c, "key", svgLock, macOr(15, 19)).Color(t.Text) }, tr("用户名和密码"), sub,
+					action("password", pw, hasPw, func() {
+						a.acctLinkPassword, a.acctErr, a.acctNote = true, "", ""
+					}))
 			}
-			row("id-password", func() { sf(c, "key", svgLock, macOr(15, 19)).Color(t.Text) }, tr("用户名和密码"), sub,
-				action("password", pw, hasPw, func() {
-					a.acctLinkPassword, a.acctErr, a.acctNote = true, "", ""
-				}))
 			if a.acctLinkPassword && !hasPw {
 				ui.Column(c).FillWidth().Gap(8).Padding(0, macOr(12, 16), macOr(10, 14), macOr(12, 16)).Children(func() {
 					a.accountInput(c, "id-pw-user", tr("用户名"), &a.acctUserDraft, tr("字母、数字"), false)
@@ -173,7 +177,7 @@ func (a *App) renderSignInMethods(c *ui.Context) {
 				})
 			}
 
-			if gh, ok := a.identityFor(account.ProviderGitHub); ok || a.githubOn() {
+			if gh, ok := a.identityFor(account.ProviderGitHub); ok || all && a.githubOn() {
 				divider()
 				sub := tr("未绑定")
 				if ok {
@@ -184,7 +188,7 @@ func (a *App) renderSignInMethods(c *ui.Context) {
 				}
 				row("id-github", brand(svgGitHubMark), "GitHub", sub, action("github", gh, ok, func() { a.signInWithGitHub(c, true) }))
 			}
-			if g, ok := a.identityFor(account.ProviderGoogle); ok || a.googleOn() {
+			if g, ok := a.identityFor(account.ProviderGoogle); ok || all && a.googleOn() {
 				divider()
 				sub := tr("未绑定")
 				if ok {
@@ -195,7 +199,7 @@ func (a *App) renderSignInMethods(c *ui.Context) {
 				}
 				row("id-google", brand(svgGoogleG), "Google", sub, action("google", g, ok, func() { a.signInWithGoogle(true) }))
 			}
-			if d, ok := a.identityFor(account.ProviderDiscord); ok || a.discordOn() {
+			if d, ok := a.identityFor(account.ProviderDiscord); ok || all && a.discordOn() {
 				divider()
 				sub := tr("未绑定")
 				if ok {
@@ -212,7 +216,7 @@ func (a *App) renderSignInMethods(c *ui.Context) {
 				on       bool
 			}{{account.ProviderX, "X", svgXMark, a.xOn()}, {account.ProviderVercel, "Vercel", svgVercel, a.vercelOn()}} {
 				pv := pv
-				if ident, ok := a.identityFor(pv.id); ok || pv.on {
+				if ident, ok := a.identityFor(pv.id); ok || all && pv.on {
 					divider()
 					sub := tr("未绑定")
 					if ok {
@@ -236,7 +240,7 @@ func (a *App) renderSignInMethods(c *ui.Context) {
 				row("id-passkey-"+ident.ID, func() { sf(c, "person.badge.key.fill", svgKey, macOr(15, 19)).Color(t.Text) },
 					fmt.Sprintf(tr("Passkey %d"), n), tr("已添加"), action("pk-"+ident.ID, ident, true, func() {}))
 			}
-			if a.passkeyOn() {
+			if a.passkeyOn() && all {
 				divider()
 				sub := tr("用指纹、面容或设备密码登录，不用记密码")
 				row("id-passkey-add", func() { sf(c, "person.badge.key.fill", svgKey, macOr(15, 19)).Color(t.Text) }, "Passkey", sub, func() {
@@ -262,7 +266,7 @@ func (a *App) renderSignInMethods(c *ui.Context) {
 				divider()
 				row("id-email", func() { sf(c, "envelope", svgUser, macOr(15, 19)).Color(t.Text) }, tr("邮箱"), em.Email, action("email", em, true, func() {}))
 			}
-			if ap, ok := a.identityFor(account.ProviderApple); ok || a.appleOn() {
+			if ap, ok := a.identityFor(account.ProviderApple); ok || all && a.appleOn() {
 				divider()
 				sub := tr("未绑定")
 				if ok {
@@ -274,6 +278,16 @@ func (a *App) renderSignInMethods(c *ui.Context) {
 				row("id-apple", brand(svgAppleLogo), "Apple", sub, action("apple", ap, ok, func() { a.signInWithApple(c, true) }))
 			}
 		})
+		if macStyle {
+			label := tr("添加登录方式…")
+			if a.acctAllMethods {
+				label = tr("只看已绑定的")
+			}
+			if macLink(c, "id-more", label) {
+				a.acctAllMethods = !a.acctAllMethods
+			}
+			return
+		}
 		ui.Text(c, tr("绑定后，用其中任何一种都能登录这个账号。至少要留一种。")).FontSize(12.5).TextColor(t.TextMuted).Padding(0, 4)
 	})
 }

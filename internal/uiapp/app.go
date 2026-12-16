@@ -72,7 +72,7 @@ type App struct {
 	signInOpen           bool                // the Mac 登录 dialog
 	signInMore           bool                // the dialog is past its home page, on the password form
 	oauth                oauthState          // a sign-in with GitHub or Google
-	prefsTab             int                 // the Mac settings tab: 0 通用, 1 账号, 2 网络
+	prefsTab             int                 // the Mac settings tab: 0 这台 Mac, 1 账号
 	sshSt                *sshconn.Store      // ssh_ui.go
 	sshTerms             map[string]*sshTerm // by server ID
 	sshActive            string              // the server navSSH shows

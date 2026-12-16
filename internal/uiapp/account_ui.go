@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"runtime"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/account"
@@ -51,13 +53,13 @@ type accountState struct {
 	acctShowPassword  bool   // the change-password form is open
 	acctLinkPassword  bool   // the set-a-password form (for an account made with GitHub/Google) is open
 	acctConfirmUnlink string // the sign-in whose 解绑 was clicked once: the next click removes it
+	acctAllMethods    bool   // a Mac's 登录方式 lists the unbound ones too (添加登录方式…)
 
 	acctBusy       bool
 	acctErr        string
 	acctNote       string // a passing confirmation ("密码已修改")
 	acctLoading    bool
 	acctStatus     accountsession.Status
-	acctApprovals  []account.PendingApproval
 	acctSignIns    []account.SignIn // the account's latest sign-ins, newest first
 	acctSignInsAll bool             // 登录记录 shows them all, not the first few
 	acctFetchedAt  time.Time
@@ -243,10 +245,8 @@ func (a *App) refreshAccount() {
 	}
 	go func() {
 		st, err := a.acct.Status()
-		var aps []account.PendingApproval
 		var ins []account.SignIn
 		if err == nil && st.DeviceStatus == account.StatusActive {
-			aps, _ = a.acct.Approvals()
 			ins, _ = a.acct.SignIns() // an older service has no history: none shows
 		}
 		a.runUI(func() {
@@ -257,9 +257,9 @@ func (a *App) refreshAccount() {
 				if a.acctErr != "" && !a.acctBusy {
 					a.acctErr = ""
 				}
-				a.acctStatus, a.acctApprovals, a.acctSignIns = st, aps, ins
+				a.acctStatus, a.acctSignIns = st, ins
 			case !a.signedIn():
-				a.acctStatus, a.acctApprovals, a.acctSignIns = accountsession.Status{}, nil, nil
+				a.acctStatus, a.acctSignIns = accountsession.Status{}, nil
 				a.acctErr = tr("登录已失效（可能在别的设备上移除了本机），请重新登录")
 			case errors.Is(err, account.ErrUnreachable):
 				// Offline: the chain kept still lets the account's devices in.
@@ -274,7 +274,7 @@ func (a *App) refreshAccount() {
 func (a *App) signOutAccount() {
 	a.acctUserDraft = a.settings.AccountUser
 	a.accountCall(a.acct.SignOut, func(error) {
-		a.acctStatus, a.acctApprovals, a.acctSignIns, a.acctNewCode = accountsession.Status{}, nil, nil, ""
+		a.acctStatus, a.acctSignIns, a.acctNewCode = accountsession.Status{}, nil, ""
 		a.pushChainToHost()
 	})
 }
@@ -283,13 +283,26 @@ func (a *App) removeAccountDevice(deviceID string) {
 	a.accountCall(func() error { return a.acct.RemoveDevice(deviceID) }, func(error) { a.refreshAccount() })
 }
 
-func (a *App) approveDevice(id string, ok bool) {
-	a.accountCall(func() error {
-		if ok {
-			return a.acct.Approve(id)
+// confirmRemoveDevice asks before taking a device out of the account (我的设备's right-click menu).
+func (a *App) confirmRemoveDevice(deviceID, name string) {
+	if a.win == nil { // a test: no dialog
+		a.removeAccountDevice(deviceID)
+		return
+	}
+	win := a.win
+	go func() {
+		r, err := mygo.Dialog.Message(mygo.MessageOptions{
+			Parent: win, Type: mygo.MessageWarning,
+			Message:            fmt.Sprintf(tr("把“%s”从账号移除？"), name),
+			Detail:             tr("那台设备会退出账号，不能再连接你的电脑。它重新登录就会再加入。"),
+			Buttons:            []string{tr("移除"), tr("取消")},
+			CancelButton:       1,
+			DestructiveButtons: []int{0},
+		})
+		if err == nil && r.Button == 0 {
+			a.runUI(func() { a.removeAccountDevice(deviceID) })
 		}
-		return a.acct.Deny(id)
-	}, func(error) { a.refreshAccount() })
+	}()
 }
 
 // acctDevice is one of the account's devices, as the 电脑 list and the account page show it.
@@ -620,52 +633,26 @@ func (a *App) renderSignedIn(c *ui.Context) {
 		return
 	}
 
-	if len(a.acctApprovals) > 0 {
+	if !macStyle { // a Mac lists them in 我的设备, where a right click removes one
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			sectionHeader(c, tr("请求加入账号的设备"), "")
+			sectionHeader(c, tr("账号里的设备"), "")
 			groupedCard(c, func() {
-				for i, ap := range a.acctApprovals {
+				for i, d := range a.accountDevices() {
 					if i > 0 {
 						ui.Divider(c).Margin(0, 0, 0, 52)
 					}
-					d := acctDevice{DeviceID: ap.DeviceID, DeviceName: ap.Name, Platform: ap.Platform}
-					sym, ic := deviceIcon(d)
-					name := ap.Name
-					if name == "" {
-						name = ap.DeviceID
-					}
-					ui.Box(c.Key("acct-ap-" + ap.ID)).FillWidth().Children(func() {
-						a.deviceRowBody(c, sym, ic, name, tr("核对数字：")+ap.Code, func() {
-							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-								if pillButton(c.Key("acct-ap-no-"+ap.ID), tr("拒绝"), false, 32).Clicked() {
-									a.approveDevice(ap.ID, false)
-								}
-								if pillButton(c.Key("acct-ap-ok-"+ap.ID), tr("允许"), true, 32).Clicked() {
-									a.approveDevice(ap.ID, true)
-								}
-							})
-						})
-					})
+					a.accountDeviceRow(c, d, true)
 				}
 			})
-			ui.Text(c, tr("先确认那台设备上显示的两位数字和这里一样，再允许。")).FontSize(12.5).TextColor(t.TextMuted).Padding(0, 4)
+			ui.Text(c, tr("移除后，那台设备会退出账号，本机也不再免码信任它。")).FontSize(12.5).TextColor(t.TextMuted).Padding(0, 4)
 		})
 	}
 
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		sectionHeader(c, tr("账号里的设备"), "")
-		groupedCard(c, func() {
-			for i, d := range a.accountDevices() {
-				if i > 0 {
-					ui.Divider(c).Margin(0, 0, 0, 52)
-				}
-				a.accountDeviceRow(c, d, true)
-			}
-		})
-		ui.Text(c, tr("移除后，那台设备会退出账号，本机也不再免码信任它。")).FontSize(12.5).TextColor(t.TextMuted).Padding(0, 4)
-	})
-
 	a.renderSignInMethods(c)
+	// A Mac folds the rest away: the sign-in history, the password and the recovery code.
+	if macStyle && !a.foldHeaderClosed(c, "acct-advanced", tr("高级")) {
+		return
+	}
 	a.renderSignInHistory(c)
 
 	ui.Column(c).FillWidth().Gap(8).Children(func() {

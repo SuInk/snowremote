@@ -92,7 +92,11 @@ func (a *App) renderSignInHistory(c *ui.Context) {
 			}
 		})
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(0, 4).Children(func() {
-			ui.Text(c, tr("不认识的登录：移除那台设备，再修改密码。")).FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+			hint := tr("不认识的登录：移除那台设备，再修改密码。")
+			if macStyle {
+				hint = tr("不认识的登录：在“我的设备”里右键移除那台设备，再修改密码。")
+			}
+			ui.Text(c, hint).FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
 			if len(a.acctSignIns) > signInsShown {
 				label := fmt.Sprintf(tr("显示全部 %d 条"), len(a.acctSignIns))
 				if a.acctSignInsAll {
