@@ -191,6 +191,34 @@ private struct ComputerRow: View {
         Button {
             model.switchTo(computer)
         } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                if let still = model.screenStills[computer.id] {
+                    // The screen as it was last seen: tap to go back into it.
+                    Image(uiImage: still)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 170)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.08))
+                        )
+                        .opacity(computer.reach == .offline ? 0.5 : 1)
+                        .padding(.top, 4)
+                }
+                row
+            }
+        }
+        .onAppear { model.loadScreenStill(computer.id) }
+        .swipeActions {
+            if computer.saved != nil {
+                Button("忘记", role: .destructive) { model.forget(computer) }
+            }
+        }
+    }
+
+    private var row: some View {
             HStack(spacing: 14) {
                 ZStack(alignment: .bottomTrailing) {
                     Image(systemName: computer.nearby.map { !$0.hasGUI } == true ? "server.rack" : "laptopcomputer")
@@ -225,13 +253,6 @@ private struct ComputerRow: View {
                     Image(systemName: "checkmark").foregroundStyle(.tint)
                 }
             }
-        }
-        .disabled(isCurrent)
-        .swipeActions {
-            if computer.saved != nil {
-                Button("忘记", role: .destructive) { model.forget(computer) }
-            }
-        }
     }
 
     private var dotColor: Color {

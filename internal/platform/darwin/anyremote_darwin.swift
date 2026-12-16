@@ -2255,16 +2255,33 @@ public func ar_window_thumbnail(
     }
     let contentSem = DispatchSemaphore(value: 0)
     var target: SCWindow?
+    var screen: SCDisplay?
+    let displayID = displayIDOfStream(windowID) // a whole display: the computers list's still
     SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { content, _ in
-        target = content?.windows.first(where: { $0.windowID == windowID })
+        if let displayID {
+            screen = content?.displays.first(where: { $0.displayID == displayID })
+        } else {
+            target = content?.windows.first(where: { $0.windowID == windowID })
+        }
         contentSem.signal()
     }
     if contentSem.wait(timeout: .now() + 3.0) == .timedOut { return nil }
-    guard let win = target, win.frame.width > 0, win.frame.height > 0 else { return nil }
+    let filter: SCContentFilter
+    let frame: CGRect
+    if let d = screen {
+        filter = SCContentFilter(display: d, excludingWindows: [])
+        frame = CGRect(x: 0, y: 0, width: d.width, height: d.height)
+    } else if let win = target {
+        filter = SCContentFilter(desktopIndependentWindow: win)
+        frame = win.frame
+    } else {
+        return nil
+    }
+    guard frame.width > 0, frame.height > 0 else { return nil }
 
     let cfg = SCStreamConfiguration()
-    let natW = Double(win.frame.width) * 2.0
-    let natH = Double(win.frame.height) * 2.0
+    let natW = Double(frame.width) * 2.0
+    let natH = Double(frame.height) * 2.0
     let scale = min(1.0, Double(max(64, maxWidth)) / natW)
     cfg.width = max(32, Int(natW * scale))
     cfg.height = max(24, Int(natH * scale))
@@ -2273,7 +2290,7 @@ public func ar_window_thumbnail(
 
     let shotSem = DispatchSemaphore(value: 0)
     var image: CGImage?
-    SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: win), configuration: cfg) { img, _ in
+    SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) { img, _ in
         image = img
         shotSem.signal()
     }

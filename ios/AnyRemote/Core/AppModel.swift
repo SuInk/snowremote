@@ -54,6 +54,13 @@ final class AppModel: ObservableObject {
     /// The window shown full screen, if any.
     @Published var streaming: StreamTarget? {
         didSet {
+            if oldValue?.isDesktop == true, streaming == nil {
+                // Back from the desktop: the list shows it as it was left.
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(800))
+                    self?.requestScreenStill()
+                }
+            }
             if let t = streaming, !t.isDesktop {
                 markSeen(window: t.window.windowID)
                 noteRecent(t)
@@ -89,6 +96,8 @@ final class AppModel: ObservableObject {
     private var pendingTerminal: (title: String, after: Set<String>)?
     /// Icons of the connected computer's apps, by app ID.
     @Published private(set) var icons: [String: UIImage] = [:]
+    /// The last still of each computer's whole screen, by host ID: the computers list's pictures.
+    @Published private(set) var screenStills: [String: UIImage] = [:]
     /// The last still of each of the connected computer's windows, by window ID.
     @Published private(set) var thumbnails: [UInt32: UIImage] = [:]
     private var thumbnailsAskedAt = Date.distantPast
@@ -114,8 +123,8 @@ final class AppModel: ObservableObject {
     private var reconnectTask: Task<Void, Never>?
     /// The window last shown, put back after the app was closed in the background (once).
     private var restoreLastOpen = true
-    /// A computer was just picked (or found by itself): show its whole desktop once its first state
-    /// comes, unless a window is opened by then.
+    /// A computer was just tapped in the list: show its whole desktop once its first state comes,
+    /// unless a window is opened by then. (Connecting by itself at launch stays on the list.)
     private var openDesktopNext = false
     /// The phone already connected by itself to the one computer online (once each time it comes
     /// to the front), and when it came to the front.
@@ -229,8 +238,6 @@ final class AppModel: ObservableObject {
                 // 电脑 or 设置, on to 窗口; switching from 窗口 or 终端 stays put).
                 if was != .connected, !reconnected {
                     showComputers = false
-                    if tab == .me || tab == .computers { tab = .windows }
-                    openDesktopNext = true
                 }
             case .failed:
                 if s.errorCode == MobilecoreErrCodeLost {
@@ -261,7 +268,9 @@ final class AppModel: ObservableObject {
                     unlockStatus = nil // a new lock: forget how the last one went
                 }
                 noteAIStatus(s)
+                let first = snapshot == nil
                 snapshot = s
+                if first { requestScreenStill() }
                 loadUnlockSettings()
                 loadIcons(for: s)
                 loadThumbnails(for: s)
@@ -284,7 +293,11 @@ final class AppModel: ObservableObject {
             if let r = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let id = (r["window_id"] as? NSNumber)?.uint32Value, let path = r["path"] as? String,
                let img = UIImage(contentsOfFile: path) {
-                thumbnails[id] = img
+                if id & 0x8000_0000 != 0 {
+                    if !connection.host.hostID.isEmpty { screenStills[connection.host.hostID] = img }
+                } else {
+                    thumbnails[id] = img
+                }
             }
         case MobilecoreEventFileProgress:
             noteUploadProgress(data)
@@ -376,13 +389,23 @@ final class AppModel: ObservableObject {
 
     /// Switching from one computer to another from the 窗口 or 终端 tab (or a remote window): you
     /// stay on the tab you're on.
+    /// A computer tapped in the list: its whole desktop, connecting first when it isn't yet.
     func switchTo(_ c: Computer) {
-        // Only skip the one already connected (or connecting): after a failure or a disconnect the
-        // last computer is still in `connection.host`, and tapping it again must try again.
+        // The one already connected (or connecting) isn't dialed again: after a failure or a
+        // disconnect the last computer is still in `connection.host`, and tapping it must try again.
         let live = connection.phase == .connected || connection.isConnecting
-        guard !(live && c.id == connection.host.hostID) else { return }
+        if live && c.id == connection.host.hostID {
+            if connection.phase == .connected, let s = snapshot,
+               let d = s.displays.first(where: \.main) ?? s.displays.first {
+                streaming = .desktop(d)
+            } else {
+                openDesktopNext = true
+            }
+            return
+        }
         streaming = nil
         terminalPath = []
+        openDesktopNext = true
         connect(c)
     }
 
@@ -458,7 +481,7 @@ final class AppModel: ObservableObject {
     private func openDesktopIfNew(_ s: StateSnapshot) {
         guard openDesktopNext, connection.phase == .connected else { return }
         openDesktopNext = false
-        guard streaming == nil, pendingApp == nil, tab == .windows,
+        guard streaming == nil, pendingApp == nil,
               let d = s.displays.first(where: \.main) ?? s.displays.first else { return }
         streaming = .desktop(d)
     }
@@ -733,6 +756,20 @@ final class AppModel: ObservableObject {
             let path = core.thumbnailPath(Int64(id))
             if !path.isEmpty, let img = UIImage(contentsOfFile: path) { thumbnails[id] = img }
         }
+    }
+
+    /// The still of a computer's screen kept from last time, read once.
+    func loadScreenStill(_ hostID: String) {
+        guard screenStills[hostID] == nil, let core else { return }
+        let path = core.screenStillPath(hostID)
+        if !path.isEmpty, let img = UIImage(contentsOfFile: path) { screenStills[hostID] = img }
+    }
+
+    /// Asks the connected computer for a fresh still of its main screen, for the computers list.
+    func requestScreenStill() {
+        guard let core, let s = snapshot, connection.phase == .connected,
+              let d = s.displays.first(where: \.main) ?? s.displays.first else { return }
+        core.requestThumbnails(String(d.displayID), maxWidth: 640)
     }
 
     /// Asks the computer for fresh stills of its windows; not more than once every few seconds.

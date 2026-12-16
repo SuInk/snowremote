@@ -1055,6 +1055,30 @@ func (c *Core) thumbFile(windowID uint32) string {
 	return filepath.Join(filepath.Dir(c.iconDir), "thumbs", host, strconv.FormatUint(uint64(windowID), 10)+".jpg")
 }
 
+// ScreenStillPath is the latest still of a computer's whole screen (taken while connected, kept
+// after), for the computers list; "" when there is none.
+func (c *Core) ScreenStillPath(hostID string) string {
+	if hostID == "" || strings.ContainsAny(hostID, `/\.`) {
+		return ""
+	}
+	dir := filepath.Join(filepath.Dir(c.iconDir), "thumbs", hostID)
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	best, bestT := "", time.Time{}
+	for _, e := range ents {
+		id, err := strconv.ParseUint(strings.TrimSuffix(e.Name(), ".jpg"), 10, 32)
+		if err != nil || !protocol.IsDisplayStream(uint32(id)) || !strings.HasSuffix(e.Name(), ".jpg") {
+			continue
+		}
+		if fi, err := e.Info(); err == nil && fi.ModTime().After(bestT) {
+			best, bestT = filepath.Join(dir, e.Name()), fi.ModTime()
+		}
+	}
+	return best
+}
+
 func (c *Core) saveThumbnail(th protocol.WindowThumbnail) {
 	p := c.thumbFile(th.WindowID)
 	if p == "" || len(th.JPEG) == 0 {
