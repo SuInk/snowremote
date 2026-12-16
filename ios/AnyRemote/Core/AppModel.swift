@@ -114,6 +114,13 @@ final class AppModel: ObservableObject {
     private var reconnectTask: Task<Void, Never>?
     /// The window last shown, put back after the app was closed in the background (once).
     private var restoreLastOpen = true
+    /// A computer was just picked (or found by itself): show its whole desktop once its first state
+    /// comes, unless a window is opened by then.
+    private var openDesktopNext = false
+    /// The phone already connected by itself to the one computer online (once each time it comes
+    /// to the front), and when it came to the front.
+    private var autoPicked = false
+    private var activeSince = Date()
 
     init() {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -147,6 +154,8 @@ final class AppModel: ObservableObject {
     /// the foreground.
     func becameActive() {
         active = true
+        autoPicked = false
+        activeSince = Date()
         core?.startDiscovery()
         bonjour.start()
         reopenLastWindow()
@@ -221,6 +230,7 @@ final class AppModel: ObservableObject {
                 if was != .connected, !reconnected {
                     showComputers = false
                     if tab == .me || tab == .computers { tab = .windows }
+                    openDesktopNext = true
                 }
             case .failed:
                 if s.errorCode == MobilecoreErrCodeLost {
@@ -257,6 +267,7 @@ final class AppModel: ObservableObject {
                 loadThumbnails(for: s)
                 openPendingTerminal(in: s)
                 openPendingApp(in: s)
+                openDesktopIfNew(s)
             }
         case MobilecoreEventUnlock:
             if let u = try? dec.decode(UnlockStatus.self, from: data) {
@@ -291,6 +302,7 @@ final class AppModel: ObservableObject {
             if let list = try? dec.decode([NearbyHost].self, from: data) {
                 coreNearby = list
                 mergeNearby()
+                connectToOnlyComputer()
             }
         default:
             break
@@ -437,6 +449,35 @@ final class AppModel: ObservableObject {
         reconnectTask = nil
         reconnectTries = 0
         reconnectHostID = ""
+    }
+
+    // MARK: - Straight to the desktop
+
+    /// Right after connecting to a computer, its whole desktop, not the list of its windows: unless
+    /// something else (a window put back, an app asked for) is opening, or it has no display.
+    private func openDesktopIfNew(_ s: StateSnapshot) {
+        guard openDesktopNext, connection.phase == .connected else { return }
+        openDesktopNext = false
+        guard streaming == nil, pendingApp == nil, tab == .windows,
+              let d = s.displays.first(where: \.main) ?? s.displays.first else { return }
+        streaming = .desktop(d)
+    }
+
+    /// Just opened and not connected (never connected anywhere, or the last computer isn't there):
+    /// connect by itself when exactly one of the person's computers is online, as there is nothing
+    /// to choose.
+    private func connectToOnlyComputer() {
+        guard active, !autoPicked, Date().timeIntervalSince(activeSince) < 20 else { return }
+        switch connection.phase {
+        case .connected, .connecting: return
+        case .failed where connection.errorCode != MobilecoreErrCodeNetwork && connection.errorCode != MobilecoreErrCodeLost:
+            return // refused: not a computer that isn't there
+        default: break
+        }
+        let online = nearby.filter { $0.hasGUI }
+        guard online.count == 1, let only = online.first else { return }
+        autoPicked = true
+        connect(endpoints: only.endpoint, name: only.name, hostID: only.hostID)
     }
 
     // MARK: - The window last open
