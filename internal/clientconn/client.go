@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -22,8 +21,6 @@ import (
 	"anyremote/internal/securechan"
 	"anyremote/internal/tailnet"
 	"anyremote/internal/transport"
-
-	"anyremote/internal/devicechain"
 )
 
 var ErrPINRequired = errors.New("pairing PIN required by host")
@@ -114,7 +111,7 @@ type ConnectOptions struct {
 	ForceTCP   bool
 	Callbacks  Callbacks
 	// ExpectedHostID, when set, is the host this connection must reach; the handshake fails if the
-	// other end proves a different identity. A relay endpoint (/r/<ID>/ws) sets it from its path.
+	// other end proves a different identity.
 	ExpectedHostID string
 	// AskApproval (with no PIN) asks a computer that doesn't trust this device yet to have its person
 	// allow it instead of wanting a code. A computer that can't answers ErrPINRequired as before.
@@ -137,109 +134,6 @@ var ErrPQDowngrade = errors.New("这台电脑以前用后量子加密，这次�
 
 var ErrHandshakeSealed = errors.New("pairing code is wrong, or the connection was tampered with")
 
-// relayHostID returns the host ID in a relay endpoint path /r/<ID>/ws, or "".
-func relayHostID(wsURL string) string {
-	u, err := url.Parse(wsURL)
-	if err != nil || !strings.HasPrefix(u.Path, "/r/") {
-		return ""
-	}
-	rest := strings.TrimPrefix(u.Path, "/r/")
-	if i := strings.Index(rest, "/"); i >= 0 {
-		rest = rest[:i]
-	}
-	id, err := url.PathUnescape(rest)
-	if err != nil {
-		return ""
-	}
-	return id
-}
-
-// RelayHostID returns the host ID an endpoint reaches through a gateway (/r/<ID>/ws), or "" for a direct one.
-func RelayHostID(endpoint string) string {
-	_, wsURL := normalizeClientWSURL(endpoint)
-	return relayHostID(wsURL)
-}
-
-// FormatRelayEndpoint constructs a client endpoint string targeting a specific HostID through a Relay Gateway.
-func FormatRelayEndpoint(relayBase, hostID string) string {
-	rb := strings.TrimSpace(relayBase)
-	hid := strings.TrimSpace(hostID)
-	if rb == "" || hid == "" {
-		return ""
-	}
-	if strings.HasPrefix(rb, "http://") {
-		rb = "ws://" + strings.TrimPrefix(rb, "http://")
-	} else if strings.HasPrefix(rb, "https://") {
-		rb = "wss://" + strings.TrimPrefix(rb, "https://")
-	} else if !strings.HasPrefix(rb, "ws://") && !strings.HasPrefix(rb, "wss://") {
-		rb = "ws://" + rb
-	}
-	rb = strings.TrimRight(rb, "/")
-	return fmt.Sprintf("%s/r/%s/ws", rb, url.PathEscape(hid))
-}
-
-// ErrForwardRefused: the computer asked to pass this device on doesn't trust it.
-var ErrForwardRefused = errors.New("the computer in between doesn't know this device")
-
-// FormatForwardEndpoint is the endpoint reaching hostID through another AnyRemote computer at via
-// (host:port), which passes the connection on.
-func FormatForwardEndpoint(via, hostID string) string {
-	return fmt.Sprintf("ws://%s/f/%s/ws", strings.TrimSpace(via), url.PathEscape(strings.TrimSpace(hostID)))
-}
-
-// ForwardVia is the computer (host:port) an endpoint goes through, or "" for any other endpoint.
-func ForwardVia(endpoint string) string {
-	_, wsURL := normalizeClientWSURL(endpoint)
-	if forwardTarget(wsURL) == "" {
-		return ""
-	}
-	if u, err := url.Parse(wsURL); err == nil {
-		return u.Host
-	}
-	return ""
-}
-
-func forwardTarget(wsURL string) string {
-	u, err := url.Parse(wsURL)
-	if err != nil {
-		return ""
-	}
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) == 3 && parts[0] == "f" && parts[2] == "ws" {
-		id, _ := url.PathUnescape(parts[1])
-		return id
-	}
-	return ""
-}
-
-// Peer is an AnyRemote computer another one can pass this device on to.
-type Peer struct {
-	HostID   string `json:"host_id"`
-	Hostname string `json:"hostname"`
-	HasGUI   bool   `json:"has_gui"`
-	Source   string `json:"source"`
-}
-
-// FetchPeers asks the computer at endpoint (host:port) which computers it can pass this device on
-// to. It answers only devices it trusts.
-func FetchPeers(ctx context.Context, endpoint string, id auth.Identity) ([]Peer, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+strings.TrimSpace(endpoint)+"/api/v1/peers", nil)
-	if err != nil {
-		return nil, err
-	}
-	id.SignRequest(req.Header, "peers")
-	resp, err := tailnet.HTTPClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("peers: %s", resp.Status)
-	}
-	var out []Peer
-	return out, json.NewDecoder(resp.Body).Decode(&out)
-}
-
 func normalizeClientWSURL(raw string) (canonicalEP, wsURL string) {
 	s := strings.TrimSpace(raw)
 	if strings.HasPrefix(s, "http://") {
@@ -253,46 +147,20 @@ func normalizeClientWSURL(raw string) (canonicalEP, wsURL string) {
 	if err != nil || u.Host == "" {
 		return raw, s
 	}
-	isRelayPath := strings.HasPrefix(u.Path, "/r/") || strings.HasPrefix(u.Path, "/f/")
-	if !strings.Contains(u.Host, ":") && u.Scheme == "ws" && !isRelayPath {
+	if !strings.Contains(u.Host, ":") && u.Scheme == "ws" {
 		u.Host = fmt.Sprintf("%s:%d", u.Host, protocol.DefaultPort)
 	}
 	if u.Path == "" || u.Path == "/" {
 		u.Path = "/ws"
-	} else if isRelayPath && !strings.HasSuffix(u.Path, "/ws") {
-		u.Path = strings.TrimRight(u.Path, "/") + "/ws"
 	}
 	return strings.TrimSpace(raw), u.String()
 }
 
-// chainWanted is connect's answer when the computer asked for a code but holds an older account chain
-// than this device: connecting again with the records it lacks may let this device in without one.
-type chainWanted struct {
-	seq  uint64
-	host protocol.HostInfo
-}
-
-func (e *chainWanted) Error() string { return ErrPINRequired.Error() }
-
 func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
-	cli, snap, err := connect(opts, nil)
-	var cw *chainWanted
-	if !errors.As(err, &cw) {
-		return cli, snap, err
-	}
-	tail := opts.Store.AccountChainTail(cw.seq)
-	if len(tail) == 0 || len(tail) > protocol.MaxChainTail {
-		return nil, protocol.StateSnapshot{Host: cw.host}, ErrPINRequired
-	}
-	cli, snap, err = connect(opts, tail)
-	if errors.As(err, &cw) {
-		err = ErrPINRequired
-	}
-	return cli, snap, err
+	return connect(opts)
 }
 
-// connect makes one connection; tail is the account chain records the computer asked for, if any.
-func connect(opts ConnectOptions, tail []devicechain.Record) (*Client, protocol.StateSnapshot, error) {
+func connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 	ep, wsURL := normalizeClientWSURL(opts.Endpoint)
 
 	// A tailnet address goes through the in-process Tailscale node when it runs (internal/tailnet).
@@ -309,17 +177,8 @@ func connect(opts ConnectOptions, tail []devicechain.Record) (*Client, protocol.
 		EnableCompression: true,
 	}
 	id := opts.Store.Identity()
-	var header http.Header
-	if target := forwardTarget(wsURL); target != "" {
-		// Passed on by another computer: it only does that for a device it trusts.
-		header = http.Header{}
-		id.SignRequest(header, "forward:"+target)
-	}
-	ws, resp, err := dialer.Dial(wsURL, header)
+	ws, _, err := dialer.Dial(wsURL, nil)
 	if err != nil {
-		if resp != nil && resp.StatusCode == http.StatusForbidden {
-			return nil, protocol.StateSnapshot{}, ErrForwardRefused
-		}
 		return nil, protocol.StateSnapshot{}, err
 	}
 
@@ -328,7 +187,6 @@ func connect(opts ConnectOptions, tail []devicechain.Record) (*Client, protocol.
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, err
 	}
-	chainSeq, chainHead := opts.Store.AccountChainHead()
 	helloEnv, _ := protocol.NewEnvelope(protocol.MsgHello, "init-1", protocol.HelloRequest{
 		DeviceID:       id.DeviceID,
 		DeviceName:     id.DeviceName,
@@ -336,9 +194,6 @@ func connect(opts ConnectOptions, tail []devicechain.Record) (*Client, protocol.
 		Version:        protocol.ProtocolVersion,
 		KexPublicKey:   eph.PublicBase64(),
 		PQKexPublicKey: eph.PQPublicBase64(),
-		ChainSeq:       chainSeq,
-		ChainHead:      chainHead,
-		ChainTail:      tail,
 		AskApproval:    opts.AskApproval && strings.TrimSpace(opts.PIN) == "",
 	})
 	if err := writeJSONEnvelope(ws, nil, helloEnv); err != nil {
@@ -397,9 +252,6 @@ func connect(opts ConnectOptions, tail []devicechain.Record) (*Client, protocol.
 		}
 	}
 	expected := strings.TrimSpace(opts.ExpectedHostID)
-	if expected == "" {
-		expected = relayHostID(wsURL)
-	}
 	if err := securechan.VerifyHost(tr, chal.HostSignature, chal.Host.HostID, expected); err != nil {
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, err
@@ -417,9 +269,6 @@ func connect(opts ConnectOptions, tail []devicechain.Record) (*Client, protocol.
 
 	if chal.RequiresPIN && strings.TrimSpace(opts.PIN) == "" {
 		_ = ws.Close()
-		if chal.ChainWanted && tail == nil {
-			return nil, protocol.StateSnapshot{Host: chal.Host}, &chainWanted{seq: chal.ChainSeq, host: chal.Host}
-		}
 		return nil, protocol.StateSnapshot{Host: chal.Host}, ErrPINRequired
 	}
 
@@ -438,16 +287,9 @@ func connect(opts ConnectOptions, tail []devicechain.Record) (*Client, protocol.
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, err
 	}
-	var authTail []devicechain.Record
-	if chal.ChainWanted && !chal.RequiresPIN {
-		if t := opts.Store.AccountChainTail(chal.ChainSeq); len(t) <= protocol.MaxChainTail {
-			authTail = t
-		}
-	}
 	authEnv, _ := protocol.NewEnvelope(protocol.MsgHelloAuth, "init-2", protocol.HelloAuth{
 		Signature: sig,
 		PIN:       strings.TrimSpace(opts.PIN),
-		ChainTail: authTail,
 	})
 	if err := writeJSONEnvelope(ws, sec, authEnv); err != nil {
 		_ = ws.Close()

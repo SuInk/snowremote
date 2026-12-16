@@ -4,12 +4,10 @@ import (
 	"fmt"
 	"runtime"
 	"sort"
-	"sync"
 
 	"anyremote/internal/discovery"
 	"anyremote/internal/protocol"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -197,78 +195,26 @@ func (a *App) sidebarRow(c *ui.Context, it sidebarItem) {
 	})
 	if btn.Clicked() {
 		a.page = it.page
-		if it.page == navGateway && a.settings.RelayURL != "" && len(a.gatewayHosts) == 0 {
-			a.refreshGateway()
-		}
 	}
-}
-
-// The account menu's icons, made once.
-type sideMenuIconSet struct{ gear, user, phone, out, in ui.MenuIcon }
-
-var (
-	sideMenuIconsOnce sync.Once
-	sideMenuIconsSet  sideMenuIconSet
-)
-
-func sideMenuIcons() sideMenuIconSet {
-	sideMenuIconsOnce.Do(func() {
-		mk := func(s *ui.SVG) ui.MenuIcon {
-			if ic, err := mygo.NewMenuIconSVG(s, true); err == nil {
-				return ic
-			}
-			return nil
-		}
-		sideMenuIconsSet = sideMenuIconSet{
-			gear:  mk(svgGear),
-			user:  mk(svgUser),
-			phone: mk(svgPhone),
-			out:   mk(fallbackSVG(`<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>`)),
-			in:    mk(fallbackSVG(`<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="m10 17 5-5-5-5"/><path d="M15 12H3"/>`)),
-		}
-	})
-	return sideMenuIconsSet
 }
 
 // sideComputer is a computer the sidebar lists.
 type sideComputer struct {
 	id, name, ep string
-	via          string // how it is reached: 附近, 同一账号, 经网关…
+	via          string // how it is reached: 附近 or Tailscale
 	server       bool   // no screen to show: terminals only
 }
 
-// sidebarComputers gathers the computers to list: the account's, those found nearby and those
-// reached through another computer, the connected one first; then the account's offline ones.
-func (a *App) sidebarComputers() (online, offline []sideComputer) {
+// sidebarComputers gathers the computers to list: those found on the local network and on the
+// tailnet, the connected one first.
+func (a *App) sidebarComputers() (online []sideComputer) {
 	localEP := fmt.Sprintf("127.0.0.1:%d", protocol.DefaultPort)
 	selfID := a.authStore.Identity().DeviceID
 	seen := map[string]bool{selfID: true}
 	if a.localHost != nil {
 		seen[a.localHost.HostInfo().HostID] = true
 	}
-	if a.signedIn() {
-		for _, d := range a.accountDevices() {
-			if d.IsSelf || !d.isComputer() || seen[d.DeviceID] {
-				continue
-			}
-			seen[d.DeviceID] = true
-			name := d.DeviceName
-			if name == "" {
-				name = d.DeviceID
-			}
-			sc := sideComputer{id: d.DeviceID, name: name, via: tr("同一账号")}
-			if ep, via := a.accountDeviceEndpoint(d); ep != "" {
-				sc.ep = ep
-				if via != "" {
-					sc.via = via
-				}
-				online = append(online, sc)
-			} else {
-				offline = append(offline, sc)
-			}
-		}
-	}
-	for _, dh := range bestRoutes(a.allDiscovered()) {
+	for _, dh := range bestRoutes(a.discovered) {
 		if dh.Endpoint == localEP || seen[dh.Host.HostID] {
 			continue
 		}
@@ -277,19 +223,10 @@ func (a *App) sidebarComputers() (online, offline []sideComputer) {
 		switch dh.Source {
 		case "tailscale":
 			via = "Tailscale"
-		case "uu":
-			via = tr("经 UU 远程")
 		}
 		online = append(online, sideComputer{id: dh.Host.HostID, name: dh.Host.Hostname, ep: dh.Endpoint, via: via, server: !dh.Host.HasGUI})
 	}
-	for _, r := range a.relayed {
-		if seen[r.HostID] {
-			continue
-		}
-		seen[r.HostID] = true
-		online = append(online, sideComputer{id: r.HostID, name: r.Name, ep: r.Endpoint, via: tr("经 ") + r.Via, server: !r.HasGUI})
-	}
-	// Found nearby and on the account in no fixed order: by name, so rows keep their places.
+	// Found nearby and on the tailnet in no fixed order: by name, so rows keep their places.
 	sort.SliceStable(online, func(i, j int) bool {
 		if online[i].name != online[j].name {
 			return online[i].name < online[j].name
@@ -314,8 +251,7 @@ func (a *App) sidebarComputers() (online, offline []sideComputer) {
 			online = append([]sideComputer{{id: a.snapshot.Host.HostID, name: name, ep: a.conn.Endpoint()}}, online...)
 		}
 	}
-	sort.Slice(offline, func(i, j int) bool { return offline[i].name < offline[j].name })
-	return online, offline
+	return online
 }
 
 func (a *App) sideConnected(sc sideComputer) bool {
@@ -414,7 +350,7 @@ func sideFill(c *ui.Context, b ui.Element, selected bool) {
 	b.Background(bg) // set outright: an animated fill could stay on a row after the page changed
 }
 
-// bestRoutes keeps one entry per computer: the one on the same network over Tailscale over UU, in the
+// bestRoutes keeps one entry per computer: the one on the same network over Tailscale, in the
 // order found. Found both ways, a computer used to take whichever its scan listed first, so its row
 // flipped between 附近 and Tailscale, and its address with it, at every scan.
 func bestRoutes(found []discovery.DiscoveredHost) []discovery.DiscoveredHost {
@@ -424,8 +360,6 @@ func bestRoutes(found []discovery.DiscoveredHost) []discovery.DiscoveredHost {
 			return 0
 		case "tailscale":
 			return 1
-		case "uu":
-			return 3
 		}
 		return 2
 	}

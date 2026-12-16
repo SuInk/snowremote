@@ -2,7 +2,6 @@ package uiapp
 
 import (
 	"runtime"
-	"strings"
 
 	"github.com/egoist/mygo/plugins/permissionflow"
 
@@ -26,70 +25,6 @@ func macSettingRow(c *ui.Context, title, sub string, trailing func()) {
 }
 
 func macRowDivider(c *ui.Context) { ui.Divider(c).Margin(0, 12, 0, 12) }
-
-func (a *App) renderMacHostGateway(c *ui.Context) {
-	t := c.Theme()
-	online, _, relayErr := a.localHost.RelayStatus()
-	pending := a.localHost.RelayAwaitingApproval()
-	on := a.hostRelayURL() != ""
-	note, col := "", t.TextMuted
-	switch {
-	case !on:
-	case online:
-		note, col = tr("已连上"), t.Success
-	case pending:
-		note, col = tr("等待网关管理员批准"), t.Warning
-	case relayErr != "":
-		note, col = gatewayErrorMessage(relayErr), t.Danger
-	default:
-		note, col = tr("正在连接…"), t.Warning
-	}
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		sectionHeader(c, tr("更多"), "")
-		groupedCard(c, func() {
-			macSettingRow(c, tr("不在同一网络也能连"), tr("经网关转发，内容端到端加密"), func() {
-				sw := on
-				if ui.Switch(c.Key("host-relay-sw"), &sw).Label(tr("从任何网络连接")).Changed() {
-					if sw && strings.TrimSpace(a.settings.RelayURL) == "" {
-						if DefaultRelayURL == "" {
-							a.page = navGateway
-							c.Toast(tr("先填网关地址"))
-							return
-						}
-						a.settings.RelayURL = DefaultRelayURL
-					}
-					a.settings.HostRelayOff = !sw
-					a.applyHostRelay()
-				}
-			})
-			if on && note != "" {
-				macRowDivider(c)
-				b := ui.ButtonBase(c.Key("host-gw-row")).FillWidth().MinHeight(40).Padding(8, 12).Gap(8).AlignItems(ui.Center).Label(tr("网关")).FocusRing(false)
-				b.Children(func() {
-					ui.Text(c, tr("网关")).FontSize(13).Shrink(0)
-					ui.Spacer(c)
-					statusDot(c, col)
-					ui.Text(c, note).FontSize(11.5).TextColor(col).SingleLine().Shrink(1).MinWidth(0)
-					sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted)
-				})
-				if b.Clicked() {
-					a.page = navGateway
-				}
-			}
-			if on && pending {
-				macRowDivider(c)
-				ui.Column(c).FillWidth().Padding(8, 12, 10, 12).Gap(4).Children(func() {
-					ui.Text(c, tr("请管理员在网关控制台的「待批准」里核对这台电脑的设备 ID：")).FontSize(11.5).TextColor(t.TextMuted)
-					ui.Text(c, a.localHost.HostInfo().HostID).Font("monospace").FontSize(12).Selectable()
-				})
-			}
-			macRowDivider(c)
-			a.renderMacPermSummary(c)
-			macRowDivider(c)
-			a.renderMacAddrRow(c)
-		})
-	})
-}
 
 // renderMacPermSummary is one line while both permissions are granted, the full rows otherwise.
 func (a *App) renderMacPermSummary(c *ui.Context) {

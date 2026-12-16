@@ -3,14 +3,13 @@ import SwiftUI
 // Switching between computers from wherever you are: the connected computer as a glass capsule atop
 // the 窗口 and 终端 lists, which opens the 电脑 panel, and the window menu inside a remote window.
 
-/// The connected computer, how it is reached, and a dot when a new computer nearby wants pairing.
+/// The connected computer and how it is reached.
 /// Tapping it opens the 电脑 panel; holding it offers to disconnect.
 struct ComputerCapsule: View {
     @EnvironmentObject private var model: AppModel
     let host: HostInfo
 
     var body: some View {
-        let newNearby = model.otherComputers.contains { $0.saved == nil && !$0.onAccount && $0.reach != .offline }
         Button { model.showComputers = true } label: {
                 HStack(spacing: 7) {
                     Image(systemName: "laptopcomputer").foregroundStyle(.tint)
@@ -23,11 +22,6 @@ struct ComputerCapsule: View {
                 .font(.subheadline)
                 .padding(.horizontal, 12)
                 .frame(height: 34)
-                .overlay(alignment: .topTrailing) {
-                    if newNearby {
-                        Circle().fill(.blue).frame(width: 9, height: 9).offset(x: 2, y: -1)
-                    }
-                }
             }
         .buttonStyle(.plain)
         .contextMenu {

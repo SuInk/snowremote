@@ -26,8 +26,6 @@ ios/build/
 xcuserdata/
 
 # The Mac app's UU Remote library and its WebRTC (make build-app)
-mac/uubridge/.build/
-resources/darwin/WebRTC.framework/
 
 # Native Android: the Go core built by scripts/build-android.sh, and Gradle's output
 android/app/libs/

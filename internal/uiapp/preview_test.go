@@ -102,7 +102,8 @@ func TestVisualSnapshotPreview(t *testing.T) {
 		app.snapshot.Sessions[0].Running = true
 		app.snapshot.Sessions[0].AIStatus = protocol.AIApproval
 	}
-	app.relayed = []relayedHost{{HostID: "77c3aa10", Name: "Studio iMac", Via: "Mac mini", HasGUI: true, Endpoint: "ws://100.71.61.108:7890/f/77c3aa10/ws"}}
+	app.discovered = append(app.discovered, discovery.DiscoveredHost{Host: protocol.HostInfo{HostID: "77c3aa10", Hostname: "Studio iMac", HasGUI: true},
+		Endpoint: "100.71.61.108:7890", Source: "tailscale"})
 	app.conn = &clientconn.Client{}
 	app.rtcConnected = true
 	app.rttMs = 3

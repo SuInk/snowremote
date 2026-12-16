@@ -34,8 +34,23 @@ struct TailnetStatus: Codable, Equatable {
 extension AppModel {
     static let tailnetOnKey = "tailnetOn"
     static let tailnetControlKey = "tailnetControlURL"
+    /// Set once the node got on a tailnet, cleared on logging out: while it starts at launch, the
+    /// computers list shows rather than the welcome.
+    static let tailnetLoggedInKey = "tailnetLoggedIn"
 
-    var tailnetOn: Bool { UserDefaults.standard.bool(forKey: Self.tailnetOnKey) }
+    /// On unless turned off in 设置: the tailnet is how this phone finds and reaches computers.
+    var tailnetOn: Bool { UserDefaults.standard.object(forKey: Self.tailnetOnKey) as? Bool ?? true }
+    var tailnetLoggedIn: Bool { UserDefaults.standard.bool(forKey: Self.tailnetLoggedInKey) }
+
+    /// The welcome (登录 Tailscale) instead of the computers: the node isn't on a tailnet, and isn't
+    /// just starting up after having been on one.
+    var tailnetNeedsLogin: Bool {
+        switch tailnet.state {
+        case "running": return false
+        case "starting": return !(tailnetOn && tailnetLoggedIn)
+        default: return true
+        }
+    }
     var tailnetControlURL: String { UserDefaults.standard.string(forKey: Self.tailnetControlKey) ?? "" }
 
     func startTailnetIfOn() {
@@ -56,16 +71,19 @@ extension AppModel {
         }
     }
 
-    /// Opens Tailscale's (or Headscale's) sign-in page, now or as soon as the node hands one out.
+    /// Opens Tailscale's (or Headscale's) sign-in page, now or as soon as the node hands one out;
+    /// turns the node on first if it was off.
     func tailnetLogin() {
         tailnetWantLogin = true
         tailnetOpened = ""
+        if !tailnetOn { setTailnet(on: true) }
         openTailnetLoginIfReady()
     }
 
     func tailnetLogout() {
         guard let core else { return }
         tailnetWantLogin = false
+        UserDefaults.standard.set(false, forKey: Self.tailnetLoggedInKey)
         Task.detached {
             try? core.tailnetLogout()
             await MainActor.run { self.startTailnetIfOn() } // back to 未登录, ready to sign in again
@@ -79,6 +97,8 @@ extension AppModel {
         if !v.isEmpty && !v.contains("://") { v = "https://" + v }
         guard v != tailnetControlURL else { return }
         UserDefaults.standard.set(v, forKey: Self.tailnetControlKey)
+        UserDefaults.standard.set(false, forKey: Self.tailnetLoggedInKey)
+        tailnet.authURL = nil // the old server's page: wait for the new one's
         guard let core, tailnetOn else { return }
         Task.detached {
             try? core.tailnetLogout()
@@ -90,6 +110,7 @@ extension AppModel {
         guard let st = try? JSONDecoder().decode(TailnetStatus.self, from: data) else { return }
         tailnet = st
         if st.running {
+            UserDefaults.standard.set(true, forKey: Self.tailnetLoggedInKey)
             if tailnetWantLogin { tailnetWebAuth.cancel() }
             tailnetWantLogin = false
             core?.startDiscovery() // look for computers on the tailnet now
@@ -107,7 +128,7 @@ extension AppModel {
     }
 }
 
-/// 设置 › 高级 › Tailscale.
+/// 设置 › Tailscale: the built-in node, its sign-in, the devices online and the control server.
 struct TailnetSection: View {
     @EnvironmentObject private var model: AppModel
     @State private var on = false
@@ -148,7 +169,7 @@ struct TailnetSection: View {
         } header: {
             Text("Tailscale")
         } footer: {
-            Text("不用另装 Tailscale，也不用 VPN 权限：登录你的 Tailscale 账号（个人免费套餐就够），同一账号里的电脑直接点对点连。连接时先试局域网，再试 Tailscale，最后才经网关。")
+            Text("不用另装 Tailscale，也不用 VPN 权限：登录你的 Tailscale 账号（个人免费套餐就够），同一账号里的电脑会自动出现，不用配对。连接时先试局域网，再试 Tailscale。")
         }
         .onAppear { on = model.tailnetOn }
         .alert("控制服务器", isPresented: $editingControl) {

@@ -26,11 +26,19 @@ func main() {
 		connect = flag.String("connect", "", "A computer to connect to (tailnet address:port)")
 		pin     = flag.String("pin", "", "Its pairing code, the first time")
 		wait    = flag.Duration("wait", 3*time.Minute, "How long to wait for signing in")
+		noNode  = flag.Bool("no-node", false, "Don't run a node of its own: connect over this machine's network (its Tailscale app, say)")
 	)
 	flag.Parse()
 
 	host, _ := os.Hostname()
-	if err := tailnet.Start(tailnet.Config{Dir: filepath.Join(*dir, "tailnet"), Hostname: tailnet.Hostname(host + "-check"), ControlURL: *control}); err != nil {
+	if *noNode {
+		if *connect == "" {
+			log.Fatal("-no-node needs -connect")
+		}
+		connectTo(*dir, *connect, *pin)
+		return
+	}
+	if err := tailnet.Start(tailnet.Config{Dir: filepath.Join(*dir, "tailnet"), Hostname: tailnet.Hostname(host) + "-check", ControlURL: *control}); err != nil {
 		log.Fatal(err)
 	}
 	defer tailnet.Stop()
@@ -56,20 +64,25 @@ func main() {
 		return
 	}
 
-	store, err := auth.LoadOrCreateStore(*dir, "")
+	connectTo(*dir, *connect, *pin)
+}
+
+// connectTo connects to the computer at endpoint as this check's own device, and reports the way.
+func connectTo(dir, endpoint, pin string) {
+	store, err := auth.LoadOrCreateStore(dir, "")
 	if err != nil {
 		log.Fatal(err)
 	}
 	store.SetDeviceName("tailnet-check")
 	start := time.Now()
-	cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{Endpoint: *connect, PIN: *pin, Store: store})
+	cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{Endpoint: endpoint, PIN: pin, Store: store})
 	if err != nil {
-		log.Fatalf("connect %s: %v", *connect, err)
+		log.Fatalf("connect %s: %v", endpoint, err)
 	}
 	defer cli.Close()
 	fmt.Printf("Connected to %s (%s) in %s, route=%q\n", snap.Host.Hostname, snap.Host.HostID, time.Since(start).Round(time.Millisecond), cli.Route())
-	h, _, _ := net.SplitHostPort(*connect)
-	for i := 0; i < 15; i++ {
+	h, _, _ := net.SplitHostPort(endpoint)
+	for i := 0; i < 15 && tailnet.Running(); i++ {
 		path, addr := tailnet.PeerPath(h)
 		fmt.Printf("  WireGuard path to %s: %q %s\n", h, path, addr)
 		if path == "direct" {

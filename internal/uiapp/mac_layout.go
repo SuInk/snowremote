@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"anyremote/internal/protocol"
+	"anyremote/internal/tailnet"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -116,10 +117,8 @@ func (a *App) renderMacTopBar(c *ui.Context, rightInset float32) {
 				a.renderSSHTopBar(c)
 			case onComputer && a.connecting:
 				title(a.connectingName(), tr("正在连接…"))
-			case a.page == navPreferences || a.page == navAccount:
+			case a.page == navPreferences:
 				title(tr("设置"), "")
-			case a.page == navGateway:
-				title(tr("网关"), "")
 			default:
 				title(tr("我的设备"), "")
 			}
@@ -152,10 +151,6 @@ func (a *App) renderMacTopBar(c *ui.Context, rightInset float32) {
 				})
 			case connected && a.page == navChat:
 				a.renderChatToolbar(c)
-			case a.page == navGateway && a.settings.RelayURL != "":
-				if toolbarIconButton(c.Key("gw-ref"), "arrow.clockwise", svgRefresh, tr("刷新"), a.gatewayLoading).Clicked() {
-					a.refreshGateway()
-				}
 			}
 		})
 	})
@@ -226,31 +221,21 @@ func (a *App) foldHeader(c *ui.Context, key, title string, n int, trailing func(
 	return !folded
 }
 
-// renderMacAllDevices is 我的设备: this computer, the others on the account or nearby, and the phones,
-// in one list, as UU 远程 has it. A click on a computer connects to it. Only the account's computers
-// are connected to.
+// renderMacAllDevices is 我的设备: this computer, the others found nearby or on the tailnet, and the
+// phones, in one list. A click on a computer connects to it.
 func (a *App) renderMacAllDevices(c *ui.Context) {
 	t := c.Theme()
-	online, offline := a.sidebarComputers()
+	online := a.sidebarComputers()
 	macPage(c, func() {
 		if a.failedMsg != "" && a.conn == nil && !a.connecting {
 			ui.Row(c).FillWidth().Padding(10, 14).Gap(10).Radius(10).AlignItems(ui.Center).Background(t.Danger.Alpha(0.1)).Children(func() {
 				ui.Text(c, a.failedMsg).FontSize(12.5).TextColor(t.Danger).Grow(1).MinWidth(0)
 			})
 		}
-		if !a.signedIn() {
-			a.loadProviders() // so the sign-in opens with its buttons
-			ui.Row(c).FillWidth().Padding(12, 14).Gap(12).Radius(10).AlignItems(ui.Center).Background(macAccent(t).Alpha(0.1)).Children(func() {
-				sf(c, "info.circle.fill", svgShield, 16).Color(macAccent(t))
-				ui.Text(c, tr("登录后，你的其他电脑会出现在这里")).FontSize(13).FontWeight(500).Grow(1).MinWidth(0)
-				if macButton(c.Key("all-signin"), tr("登录…"), false).Clicked() {
-					a.openSignIn()
-				}
-			})
-		}
+		a.renderTailnetLoginCard(c)
 
 		ui.Column(c).FillWidth().Gap(10).Children(func() {
-			// removable is an account device's id and name: a right click offers to take it out.
+			// removable is a paired device's id and name: a right click offers to forget it.
 			var removable [2]string
 			menu := func(e ui.Element) {
 				id, name := removable[0], removable[1]
@@ -259,8 +244,9 @@ func (a *App) renderMacAllDevices(c *ui.Context) {
 					return
 				}
 				e.ContextMenu(func(m *ui.Menu) {
-					if m.Item(tr("从账号移除…")).Danger().Chosen() {
-						a.confirmRemoveDevice(id, name)
+					if m.Item(tr("移除配对")).Danger().Chosen() && a.localHost != nil {
+						a.localHost.RemoveTrustedPeer(id)
+						c.Toast(tr("已移除 ") + name)
 					}
 				})
 			}
@@ -297,7 +283,7 @@ func (a *App) renderMacAllDevices(c *ui.Context) {
 				})
 			}
 
-			// This computer: whether the account's devices can come in.
+			// This computer: whether other devices can come in.
 			card("all-self", func(bool) {
 				computerBadge(c, false, a.localHost != nil, 30)
 				sub, col := a.selfStatus(c)
@@ -310,9 +296,6 @@ func (a *App) renderMacAllDevices(c *ui.Context) {
 				key := sc.id
 				if key == "" {
 					key = sc.ep
-				}
-				if a.accountActive() && a.onAccount(sc.id) {
-					removable = [2]string{sc.id, sc.name}
 				}
 				card("all-pc-"+key, func(hovered bool) {
 					computerBadge(c, sc.server, reachable, 30)
@@ -331,24 +314,13 @@ func (a *App) renderMacAllDevices(c *ui.Context) {
 					}
 				}, func() { a.openComputer(sc, reachable) })
 			}
-			// Signed in, the account's computers are on their way: one quiet row holds their place
-			// rather than the list growing from nothing.
-			if a.signedIn() && a.acctFetchedAt.IsZero() && len(online)+len(offline) == 0 {
-				card("all-loading", func(bool) {
-					ui.Box(c).Size(30, 30).Shrink(0).Center().Children(func() { ui.Spinner(c).Size(14, 14) })
-					ui.Text(c, tr("正在读取账号下的电脑…")).FontSize(12.5).TextColor(t.TextMuted)
-				}, nil)
-			}
 			for _, sc := range online {
 				row(sc, true)
-			}
-			for _, sc := range offline {
-				row(sc, false)
 			}
 
 			for _, p := range a.myPhones() {
 				p := p
-				if a.accountActive() && a.onAccount(p.id) {
+				if p.paired {
 					removable = [2]string{p.id, p.name}
 				}
 				card("all-ph-"+p.id, func(bool) {
@@ -372,10 +344,8 @@ func (a *App) selfStatus(c *ui.Context) (string, ui.Color) {
 		return tr("正在启动…"), t.TextMuted
 	case len(a.hostPermsMissing()) > 0:
 		return tr("需要授权，其他设备才能看到和操作这台电脑"), t.Danger
-	case a.settings.AccountControlOff:
-		return tr("不接受连接（设置 › 这台 Mac）"), t.TextMuted
-	case !a.signedIn():
-		return tr("登录后，同账号的设备可以控制这台电脑"), t.TextMuted
+	case !tailnet.Running():
+		return tr("登录 Tailscale 后，同一账号的设备可以控制这台电脑"), t.TextMuted
 	}
 	if n := len(a.localHost.ActiveClients()); n > 0 {
 		return fmt.Sprintf(tr("%d 台设备正在连接"), n), t.Success
@@ -383,10 +353,11 @@ func (a *App) selfStatus(c *ui.Context) (string, ui.Color) {
 	return tr("其他设备可以连接"), t.Success
 }
 
-// myPhone is a phone in 我的设备: on the account, or connected here.
+// myPhone is a phone in 我的设备: paired with this computer, or connected here.
 type myPhone struct {
 	id, name, status string
 	on               bool
+	paired           bool // remembered by this computer's host: it can be forgotten
 }
 
 func (p myPhone) col(t *ui.Theme) ui.Color {
@@ -396,7 +367,7 @@ func (p myPhone) col(t *ui.Theme) ui.Color {
 	return t.TextMuted
 }
 
-// myPhones are the account's phones, then the others connected here; connected first.
+// myPhones are the devices paired with this computer, then the others connected here; connected first.
 func (a *App) myPhones() []myPhone {
 	active := map[string]bool{}
 	if a.localHost != nil {
@@ -408,13 +379,12 @@ func (a *App) myPhones() []myPhone {
 	// a client), and one name is one row (a phone set up again after a reinstall has a new ID).
 	norm := func(n string) string { return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(n), ".local")) }
 	seen, seenName := map[string]bool{}, map[string]bool{norm(hostDisplayName()): true}
-	online, offline := a.sidebarComputers()
-	for _, sc := range append(online, offline...) {
+	for _, sc := range a.sidebarComputers() {
 		seen[sc.id] = true
 		seenName[norm(sc.name)] = true
 	}
 	var out []myPhone
-	add := func(id, name, idle string) {
+	add := func(id, name, idle string, paired bool) {
 		if seen[id] || (name != "" && seenName[norm(name)]) {
 			return
 		}
@@ -425,25 +395,18 @@ func (a *App) myPhones() []myPhone {
 		if name == "" {
 			name = tr("未命名设备")
 		}
-		p := myPhone{id: id, name: name, status: idle}
+		p := myPhone{id: id, name: name, status: idle, paired: paired}
 		if active[id] {
 			p.status, p.on = tr("正在控制这台电脑"), true
 		}
 		out = append(out, p)
 	}
-	for _, d := range a.accountDevices() {
-		if d.IsSelf || d.isComputer() {
-			continue
-		}
-		idle := tr("同一账号")
-		if d.LastSeen > 0 {
-			idle = tr("同一账号") + " · " + formatRelativeTime(d.LastSeen)
-		}
-		add(d.DeviceID, d.DeviceName, idle)
-	}
 	if a.localHost != nil {
+		for _, p := range a.localHost.TrustedPeers() {
+			add(p.DeviceID, p.DeviceName, tr("已配对"), true)
+		}
 		for _, cl := range a.localHost.ActiveClients() {
-			add(cl.DeviceID, cl.DeviceName, "")
+			add(cl.DeviceID, cl.DeviceName, "", false)
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].on && !out[j].on })
@@ -466,11 +429,10 @@ func hostDisplayName() string {
 const connectQuiet = 400 * time.Millisecond
 
 // connectingName names the computer being connected to: its name where the app knows it, else the
-// address's host (never a whole relay URL).
+// address's host.
 func (a *App) connectingName() string {
 	ep := a.desiredEndpoint
-	online, offline := a.sidebarComputers()
-	for _, sc := range append(online, offline...) {
+	for _, sc := range a.sidebarComputers() {
 		if sc.ep != "" && sc.ep == ep {
 			return sc.name
 		}
@@ -478,7 +440,7 @@ func (a *App) connectingName() string {
 	if u, err := url.Parse(ep); err == nil && u.Host != "" {
 		return u.Hostname()
 	}
-	return relayDisplayHost(ep)
+	return ep
 }
 
 // renderMacConnecting is the main area while a computer is being connected to: the device list for a

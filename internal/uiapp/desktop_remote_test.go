@@ -17,6 +17,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"anyremote/internal/discovery"
 	"anyremote/internal/host"
 	"anyremote/internal/platform"
 	"anyremote/internal/protocol"
@@ -155,21 +156,22 @@ func TestDesktopAppsByComputer(t *testing.T) {
 	defer app.cleanup()
 	tt := ui.NewTesterWith(app.View, 1280, 820, ui.TesterOptions{Dark: true})
 	bID := srvB.HostInfo().HostID
-	relay := func() {
-		// B is listed as reached through another computer: watchRelays would find it so.
-		app.relayed = []relayedHost{{HostID: bID, Name: "Studio", Via: "test", Endpoint: epB, HasGUI: true, seen: time.Now()}}
+	listB := func() {
+		// B is listed as found on the tailnet: discovery would find it so.
+		app.discovered = []discovery.DiscoveredHost{{Host: protocol.HostInfo{HostID: bID, Hostname: "Studio", HasGUI: true},
+			Endpoint: epB, Source: "tailscale", LastSeen: time.Now()}}
 	}
 	pump := func(d time.Duration, cond func() bool) bool {
 		end := time.Now().Add(d)
 		for time.Now().Before(end) {
-			relay()
+			listB()
 			tt.Frame()
 			if cond() {
 				return true
 			}
 			time.Sleep(15 * time.Millisecond)
 		}
-		relay()
+		listB()
 		tt.Frame()
 		return cond()
 	}

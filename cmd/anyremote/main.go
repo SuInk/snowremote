@@ -16,7 +16,6 @@ import (
 
 var (
 	defaultMobileEndpoint string
-	defaultMobileHostID   string
 )
 
 func main() {
@@ -36,16 +35,12 @@ func main() {
 	state, err := uiapp.New(uiapp.Options{
 		AutoStartLocalHost: !*noLocalHost,
 		InitialEndpoint:    *endpoint,
-		InitialHostID:      defaultMobileHostID,
 		AutoOpenWindowID:   uint32(*autoWin),
 	})
 	if err != nil {
 		log.Fatalf("anyremote init failed: %v", err)
 	}
 
-	mygo.App.OnOpenURL(func(rawURL string) {
-		state.HandleOpenURL(rawURL)
-	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		state.OnAppSuspendOrExit()
 	})

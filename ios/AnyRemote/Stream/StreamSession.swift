@@ -304,13 +304,6 @@ struct Picture {
         keep = nil
     }
 
-    /// A picture already on a surface (a UU Remote desktop's frame); keep holds it while it shows.
-    init(surface: IOSurface, keep: AnyObject) {
-        contents = surface
-        size = CGSize(width: surface.width, height: surface.height)
-        self.keep = keep
-    }
-
     init?(_ buffer: CVPixelBuffer) {
         guard let surface = CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue() else { return nil }
         contents = surface
@@ -556,7 +549,7 @@ final class StreamSession: ObservableObject {
     /// The video to ask for: full colour detail (sharper coloured text) when 画质 calls for it.
     private var codec: String {
         guard !cantFullColour, let c = model?.connection else { return "hevc" }
-        return quality.fullColour(direct: !c.isRelay && !c.isUU && !c.isForwarded) ? "hevc444" : "hevc"
+        return quality.fullColour(direct: !c.throughRelay) ? "hevc444" : "hevc"
     }
 
     /// The picture area a whole screen is shaped like (手机比例), in points; zero: the screen as it is.

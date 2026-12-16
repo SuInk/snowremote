@@ -1,8 +1,8 @@
 // Package mobilecore is AnyRemote's connection core for the native iOS app, bound to Swift with
 // gomobile (scripts/build-ios-native.sh). It wraps the same packages the desktop app uses —
-// clientconn (the end-to-end encrypted session), auth (this device's identity and its account's
-// device chain), discovery and the gateway's account API — behind an API of strings,
-// numbers and JSON, which is what gomobile can bind.
+// clientconn (the end-to-end encrypted session), auth (this device's identity), discovery and the
+// app's own Tailscale node (tailnet.go) — behind an API of strings, numbers and JSON, which is what
+// gomobile can bind.
 //
 // Everything the core reports reaches Swift through Listener.OnEvent, on a goroutine of its own:
 // the Swift side hops to the main thread.
@@ -12,9 +12,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"net"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,13 +20,10 @@ import (
 	"sync"
 	"time"
 
-	"anyremote/internal/accountsession"
 	"anyremote/internal/auth"
 	"anyremote/internal/clientconn"
-	"anyremote/internal/devicechain"
 	"anyremote/internal/discovery"
 	"anyremote/internal/protocol"
-	"anyremote/internal/relay"
 	"anyremote/internal/sshconn"
 	"anyremote/internal/tailnet"
 )
@@ -65,7 +59,7 @@ const (
 // Error codes of a failed connection, StateEvent.ErrorCode.
 const (
 	ErrCodeSelf         = "self"           // the endpoint is this device's own host
-	ErrCodeNotOnAccount = "not_on_account" // the computer doesn't take this device as one of its account's
+	ErrCodeNotOnTailnet = "not_on_tailnet" // the computer isn't on this device's Tailscale account
 	ErrCodeNetwork      = "network"        // anything else
 	ErrCodeLost         = "lost"           // a connection that was up dropped
 )
@@ -108,9 +102,8 @@ type NearbyHost struct {
 	HostID   string `json:"host_id"`
 	Name     string `json:"name"`
 	Endpoint string `json:"endpoint"`
-	Source   string `json:"source"` // "lan", "tailscale", or "relay" (passed on by another computer)
+	Source   string `json:"source"` // "lan" or "tailscale"
 	HasGUI   bool   `json:"has_gui"`
-	Via      string `json:"via,omitempty"` // for "relay": the computer that passes the connection on
 }
 
 var stunServers = protocol.DefaultSTUN()
@@ -157,10 +150,7 @@ type Core struct {
 	frames chan protocol.VideoFrame // holds the newest picture for the sink
 	video  chan protocol.VideoFrame // H.264 pictures, every one in order
 
-	acctOnce sync.Once
-	acctSess *accountsession.Session // account.go
-	oauth    oauthPending            // oauth.go
-	fwd      forwards                // ports on this phone carried to ports on a computer (portforward.go)
+	fwd forwards // ports on this phone carried to ports on a computer (portforward.go)
 
 	videoMu  sync.Mutex
 	videoWin map[uint32]*videoState // each window's video, for spotting a lost picture
@@ -241,11 +231,6 @@ func (c *Core) Connect(endpoints string) {
 		}
 		c.dial(seq, ep)
 	}()
-}
-
-// RelayEndpoint is the endpoint of a computer reached through a gateway.
-func RelayEndpoint(gateway, hostID string) string {
-	return clientconn.FormatRelayEndpoint(gateway, hostID)
 }
 
 // Disconnect closes the connection, or stops one being made.
@@ -405,9 +390,10 @@ func classify(err error) (code, message string) {
 	switch {
 	case errors.Is(err, clientconn.ErrSelfConnect):
 		return ErrCodeSelf, "这是本机自己，不能连接并控制本机"
-	case errors.Is(err, clientconn.ErrPINRequired), errors.As(err, &denied), strings.Contains(msg, "同一账号"):
-		// It wants a pairing code (an older computer), asks its person, or lets in only its account.
-		return ErrCodeNotOnAccount, "这台电脑不在你的账号里，只能连接自己账号里的设备"
+	case errors.Is(err, clientconn.ErrPINRequired), errors.As(err, &denied), strings.Contains(msg, "Tailscale"):
+		// It wants a pairing code (an older computer), asks its person, or lets in only its own
+		// Tailscale account's devices.
+		return ErrCodeNotOnTailnet, "这台电脑没有登录你的 Tailscale 账号，只能连接同一 Tailscale 账号里的电脑"
 	}
 	if plain := clientconn.DescribeDialError(err); plain != "" {
 		return ErrCodeNetwork, plain
@@ -425,28 +411,6 @@ func race(cands []string, fallback string) string {
 			if tailnet.Usable(ep) {
 				// Through this app's Tailscale node: right after the local network has had its chance.
 				time.Sleep(400 * time.Millisecond)
-			} else if strings.HasPrefix(ep, "127.0.0.1:") {
-				// A UU Remote tunnel on this device: it answers at once, so it waits its turn,
-				// after direct ways and other computers, before a gateway.
-				time.Sleep(1000 * time.Millisecond)
-			} else if via := clientconn.ForwardVia(ep); via != "" {
-				// Through another computer: only when nothing direct answers first.
-				time.Sleep(700 * time.Millisecond)
-				addr = via
-			} else if strings.Contains(ep, "://") {
-				// A gateway: the farthest way round, so last.
-				time.Sleep(1200 * time.Millisecond)
-				addr = ""
-				if u, err := url.Parse(ep); err == nil && u.Host != "" {
-					addr = u.Host
-					if u.Port() == "" {
-						addr = net.JoinHostPort(u.Hostname(), map[bool]string{true: "443", false: "80"}[u.Scheme == "wss" || u.Scheme == "https"])
-					}
-				}
-			}
-			if addr == "" {
-				won <- ""
-				return
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 			if tailnet.Usable(addr) {
@@ -1113,8 +1077,6 @@ func (c *Core) StartDiscovery() {
 	c.mu.Unlock()
 	sc.Start(ctx, protocol.DefaultPort)
 	self := c.DeviceID()
-	relays := &relayBook{seen: map[string]relayEntry{}}
-	go c.askForRelays(ctx, sc, relays)
 	go func() {
 		last := ""
 		t := time.NewTicker(time.Second)
@@ -1126,17 +1088,6 @@ func (c *Core) StartDiscovery() {
 					continue
 				}
 				list = append(list, NearbyHost{HostID: h.Host.HostID, Name: h.Host.Hostname, Endpoint: h.Endpoint, Source: h.Source, HasGUI: h.Host.HasGUI})
-			}
-			// Computers this phone doesn't reach itself, but one it does reach passes it on to.
-			direct := map[string]bool{}
-			for _, h := range list {
-				direct[h.HostID] = true
-			}
-			for _, h := range relays.list() {
-				if !direct[h.HostID] && h.HostID != self {
-					direct[h.HostID] = true
-					list = append(list, h)
-				}
 			}
 			sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
 			if list == nil {
@@ -1169,146 +1120,6 @@ func (c *Core) StopDiscovery() {
 	}
 }
 
-// SignIn signs in to (or, with signUp, signs up for) an account on a gateway, binding this
-// device's key to it. A bare host (gw.example.com) is resolved to the gateway's full address first. It
-// answers relay.SignInResponse as JSON, with "gateway" set to the address to keep using.
-func (c *Core) SignIn(gateway, username, password string, signUp bool) (string, error) {
-	id := c.store.Identity()
-	proof := relay.SignDeviceProof(id.DeviceID, c.deviceName, id.PrivateKey, time.Now())
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	gateway, err := relay.ResolveGateway(ctx, gateway)
-	if err != nil {
-		return "", err
-	}
-	var resp relay.SignInResponse
-	if signUp {
-		resp, err = relay.SignUp(ctx, gateway, strings.TrimSpace(username), password, proof)
-	} else {
-		resp, err = relay.SignIn(ctx, gateway, strings.TrimSpace(username), password, proof)
-	}
-	if err != nil {
-		return "", err
-	}
-	b, _ := json.Marshal(struct {
-		relay.SignInResponse
-		Gateway string `json:"gateway"`
-	}{resp, gateway})
-	return string(b), nil
-}
-
-// ErrNotSignedIn is the message of FetchAccount's error when the token no longer works.
-const ErrNotSignedIn = "not_signed_in"
-
-// FetchAccount answers the account and its devices, relay.AccountInfo as JSON.
-func (c *Core) FetchAccount(gateway, token string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	info, err := relay.FetchAccount(ctx, gateway, token)
-	if errors.Is(err, relay.ErrNotSignedIn) {
-		return "", errors.New(ErrNotSignedIn)
-	}
-	if err != nil {
-		return "", err
-	}
-	b, _ := json.Marshal(info)
-	return string(b), nil
-}
-
-// SignOut signs this device out of the account, forgetting the token on the gateway.
-func (c *Core) SignOut(gateway, token string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	_ = relay.SignOut(ctx, gateway, token)
-}
-
-// RemoveAccountDevice takes a device off the account.
-func (c *Core) RemoveAccountDevice(gateway, token, deviceID string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return relay.RemoveAccountDevice(ctx, gateway, token, deviceID)
-}
-
-// Relays: every AnyRemote computer can pass a trusted device on to the computers it reaches. The
-// phone asks the ones it reaches directly which those are.
-
-type relayEntry struct {
-	host NearbyHost
-	seen time.Time
-}
-
-type relayBook struct {
-	mu   sync.Mutex
-	seen map[string]relayEntry // by host ID
-}
-
-func (b *relayBook) put(h NearbyHost) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if old, ok := b.seen[h.HostID]; ok && old.host.Source == "relay" && time.Since(old.seen) < 20*time.Second && old.host.Via < h.Via {
-		return // keep one steady route rather than flip between computers
-	}
-	b.seen[h.HostID] = relayEntry{host: h, seen: time.Now()}
-}
-
-func (b *relayBook) list() []NearbyHost {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	var out []NearbyHost
-	for id, e := range b.seen {
-		if time.Since(e.seen) > 30*time.Second {
-			delete(b.seen, id)
-			continue
-		}
-		out = append(out, e.host)
-	}
-	return out
-}
-
-// askForRelays asks, every few seconds, each computer the phone reaches directly (found nearby, or
-// the one it's connected to) which other computers it can pass the phone on to.
-func (c *Core) askForRelays(ctx context.Context, sc *discovery.Scanner, book *relayBook) {
-	id := c.store.Identity()
-	t := time.NewTicker(6 * time.Second)
-	defer t.Stop()
-	for {
-		sources := map[string]string{} // endpoint -> name
-		for _, h := range sc.List() {
-			if h.Host.HostID != id.DeviceID && time.Since(h.LastSeen) < 15*time.Second && !strings.HasPrefix(h.Endpoint, "127.") {
-				sources[h.Endpoint] = h.Host.Hostname
-			}
-		}
-		c.mu.Lock()
-		st := c.state
-		c.mu.Unlock()
-		if st.Phase == PhaseConnected && !strings.Contains(st.Endpoint, "://") && st.Endpoint != "" {
-			sources[st.Endpoint] = st.Host.Hostname
-		}
-		for ep, name := range sources {
-			go func(ep, name string) {
-				cctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
-				defer cancel()
-				peers, err := clientconn.FetchPeers(cctx, ep, id)
-				if err != nil {
-					return
-				}
-				for _, p := range peers {
-					if p.HostID == id.DeviceID {
-						continue
-					}
-					book.put(NearbyHost{HostID: p.HostID, Name: p.Hostname, HasGUI: p.HasGUI, Source: "relay", Via: name,
-						Endpoint: clientconn.FormatForwardEndpoint(ep, p.HostID)})
-				}
-			}(ep, name)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-	}
-}
-
 // SendFile sends the file at path to the computer under name (its own name when empty), which
 // saves it in ~/Downloads/AnyRemote and, with paste, pastes it into windowID (a picture lands in a
 // chat box). It blocks until the computer has it and returns protocol.FileResult as JSON; progress
@@ -1336,74 +1147,4 @@ func (c *Core) SendFile(uploadID, path, name string, windowID int64, paste bool)
 	}
 	b, _ := json.Marshal(res)
 	return string(b), nil
-}
-
-// ---- Account device chain: connecting without a pairing code ----
-//
-// Devices on the same account connect to each other without a pairing code. Each keeps its account's
-// device chain (the signed list of the account's devices, devicechain) and checks it itself:
-//
-//  1. Once the account service lets this phone in (its device_status is "active"), fetch the chain
-//     (GET /v1/chain answers {"records": [...]}) and hand it to SetAccountChain. Do it again whenever
-//     the chain may have changed (a device was added or removed), e.g. after approving a device.
-//  2. Connect as usual. A computer on the same account that has this phone on its chain lets it in
-//     with no code. If the computer's chain is older, the core sends it the missing records on its own.
-//  3. On signing out, call ClearAccountChain.
-//
-// A computer that doesn't know the phone (another account, or none) refuses it (ErrorCode
-// "not_on_account").
-
-// AccountChainInfo is what AccountChainJSON reports.
-type AccountChainInfo struct {
-	AccountID string               `json:"account_id"`
-	Seq       uint64               `json:"seq"`
-	Devices   []AccountChainDevice `json:"devices"`
-}
-
-// AccountChainDevice is a device on the account's chain.
-type AccountChainDevice struct {
-	DeviceID   string `json:"device_id"`
-	DeviceName string `json:"device_name"`
-	Platform   string `json:"platform"`
-	IsSelf     bool   `json:"is_self"`
-}
-
-// SetAccountChain keeps the account's device chain. chainJSON is the account service's GET /v1/chain
-// answer ({"records": [...]}) or the bare records array. It fails when the chain doesn't check out,
-// doesn't have this phone on it (not let in yet), or is behind or forked from the chain kept before.
-func (c *Core) SetAccountChain(accountID, chainJSON string) error {
-	var recs []devicechain.Record
-	if err := json.Unmarshal([]byte(chainJSON), &recs); err != nil {
-		var wrapped struct {
-			Records []devicechain.Record `json:"records"`
-		}
-		if err2 := json.Unmarshal([]byte(chainJSON), &wrapped); err2 != nil {
-			return fmt.Errorf("account chain: %w", err)
-		}
-		recs = wrapped.Records
-	}
-	return c.store.SetAccountChain(accountID, recs)
-}
-
-// ClearAccountChain forgets the account chain (signed out).
-func (c *Core) ClearAccountChain() { c.store.ClearAccountChain() }
-
-// AccountChainJSON is the chain kept now as AccountChainInfo, "" when none.
-func (c *Core) AccountChainJSON() string {
-	acct, recs := c.store.AccountChain()
-	if acct == "" {
-		return ""
-	}
-	st, err := devicechain.Verify(acct, recs)
-	if err != nil {
-		return ""
-	}
-	info := AccountChainInfo{AccountID: acct, Seq: st.Seq, Devices: []AccountChainDevice{}}
-	self := c.store.Identity().DeviceID
-	for _, d := range st.Active {
-		info.Devices = append(info.Devices, AccountChainDevice{DeviceID: d.ID, DeviceName: d.Name, Platform: d.Platform, IsSelf: d.ID == self})
-	}
-	sort.Slice(info.Devices, func(i, j int) bool { return info.Devices[i].DeviceID < info.Devices[j].DeviceID })
-	raw, _ := json.Marshal(info)
-	return string(raw)
 }

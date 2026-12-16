@@ -440,3 +440,55 @@ func Hostname(name string) string {
 	}
 	return "anyremote-" + h
 }
+
+// Owner says who owns the device at remoteAddr (ip:port) on the tailnet, and whether it is the same
+// Tailscale account as this node's: the person's own device. ok is false when the node isn't running
+// or the address isn't a device on the tailnet.
+func Owner(ctx context.Context, remoteAddr string) (login string, same, ok bool) {
+	n.mu.Lock()
+	srv := n.srv
+	n.mu.Unlock()
+	if srv == nil || !Running() {
+		return "", false, false
+	}
+	lc, err := srv.LocalClient()
+	if err != nil {
+		return "", false, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	who, err := lc.WhoIs(ctx, remoteAddr)
+	if err != nil || who.Node == nil || who.UserProfile == nil {
+		return "", false, false
+	}
+	st, err := lc.StatusWithoutPeers(ctx)
+	if err != nil || st.Self == nil {
+		return who.UserProfile.LoginName, false, true
+	}
+	// A node shared in from another account counts as the sharer's, which is not the person here.
+	return who.UserProfile.LoginName, who.Node.User == st.Self.UserID && !who.Node.IsTagged(), true
+}
+
+// Login is the Tailscale account this node is signed in as, "" when it isn't.
+func Login() string {
+	n.mu.Lock()
+	srv := n.srv
+	n.mu.Unlock()
+	if srv == nil {
+		return ""
+	}
+	lc, err := srv.LocalClient()
+	if err != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	st, err := lc.StatusWithoutPeers(ctx)
+	if err != nil || st.Self == nil || st.User == nil {
+		return ""
+	}
+	if u, ok := st.User[st.Self.UserID]; ok {
+		return u.LoginName
+	}
+	return ""
+}

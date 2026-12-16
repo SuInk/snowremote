@@ -13,7 +13,7 @@ import (
 	"anyremote/internal/tailnet"
 )
 
-// tailnetUI is what the 设置 › 高级 › Tailscale section keeps between frames.
+// tailnetUI is what the Tailscale settings section and the computers list's login card keep between frames.
 type tailnetUI struct {
 	status    tailnet.Status
 	unwatch   func()
@@ -23,6 +23,10 @@ type tailnetUI struct {
 	editing   bool // the control server field is showing
 	err       string
 }
+
+// tailnetAutoStart: New brings the node up when the settings say so (they do by default). Tests turn
+// it off, so that no test starts a real Tailscale node.
+var tailnetAutoStart = true
 
 func (a *App) tailnetDir() string {
 	dir := a.configDir
@@ -57,14 +61,7 @@ func (a *App) startTailnet() {
 func (a *App) renderTailnetSection(c *ui.Context) {
 	t := c.Theme()
 	st := a.tn.status
-	// Open the sign-in page once Tailscale (or Headscale) hands one out after 登录.
-	if a.tn.wantLogin && st.AuthURL != "" && st.AuthURL != a.tn.opened {
-		a.tn.opened = st.AuthURL
-		c.OpenURL(st.AuthURL)
-	}
-	if st.State == tailnet.StateRunning {
-		a.tn.wantLogin = false
-	}
+	a.followTailnetLogin(c, st)
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		sectionHeader(c, "Tailscale", "")
 		groupedCard(c, func() {
@@ -125,11 +122,7 @@ func (a *App) renderTailnetSection(c *ui.Context) {
 				switch st.State {
 				case tailnet.StateNeedsLogin:
 					if macButton(c.Key("tailnet-login"), tr("登录…"), true).Clicked() {
-						a.tn.wantLogin, a.tn.opened = true, ""
-						if st.AuthURL != "" {
-							a.tn.opened = st.AuthURL
-							c.OpenURL(st.AuthURL)
-						}
+						a.tailnetLogin(c)
 					}
 				case tailnet.StateRunning:
 					if macButton(c.Key("tailnet-logout"), tr("退出登录"), false).Clicked() {
@@ -198,8 +191,67 @@ func (a *App) renderTailnetSection(c *ui.Context) {
 				})
 			}
 		})
-		ui.Text(c, tr("连接时先试局域网，再试 Tailscale，最后才经网关。走 Tailscale 时，连接信息里会写「Tailscale 直连」或「经 Tailscale 中继」。")).
+		ui.Text(c, tr("连接时先试局域网，再走 Tailscale。走 Tailscale 时，连接信息里会写「Tailscale 直连」或「经 Tailscale 中继」。")).
 			FontSize(11.5).TextColor(t.TextMuted).Padding(0, 4)
+	})
+}
+
+// followTailnetLogin opens the sign-in page once Tailscale (or Headscale) hands one out after 登录.
+func (a *App) followTailnetLogin(c *ui.Context, st tailnet.Status) {
+	if a.tn.wantLogin && st.AuthURL != "" && st.AuthURL != a.tn.opened {
+		a.tn.opened = st.AuthURL
+		c.OpenURL(st.AuthURL)
+	}
+	if st.State == tailnet.StateRunning {
+		a.tn.wantLogin = false
+	}
+}
+
+// tailnetLogin turns the built-in node on if it is off and opens the Tailscale sign-in page, now if
+// there is one already, else as soon as the node hands one out.
+func (a *App) tailnetLogin(c *ui.Context) {
+	if !a.settings.TailnetOn {
+		a.settings.TailnetOn = true
+		a.saveSettings()
+		a.startTailnet()
+	}
+	a.tn.wantLogin, a.tn.opened = true, ""
+	if st := tailnet.Current(); st.AuthURL != "" {
+		a.tn.opened = st.AuthURL
+		c.OpenURL(st.AuthURL)
+	}
+}
+
+// renderTailnetLoginCard heads the computers list while the built-in Tailscale node is not on the
+// tailnet: computers and phones on the same Tailscale account show up in the list by themselves.
+func (a *App) renderTailnetLoginCard(c *ui.Context) {
+	st := tailnet.Current()
+	a.followTailnetLogin(c, st)
+	if st.State == tailnet.StateRunning {
+		return
+	}
+	t := c.Theme()
+	groupedCard(c, func() {
+		ui.Row(c).FillWidth().Padding(macOr(12, 16)).Gap(12).AlignItems(ui.Center).Children(func() {
+			sf(c, "network", svgNetwork, macOr(20, 24)).Color(t.Accent)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, tr("登录 Tailscale")).FontSize(macOr(13, 16)).FontWeight(600)
+				sub := tr("登录同一个 Tailscale 账号的电脑和手机会自动出现在这里，不用配对")
+				if a.tn.wantLogin {
+					sub = tr("请在浏览器里完成登录…")
+				} else if st.State == tailnet.StateError && st.Error != "" {
+					sub = st.Error
+				}
+				ui.Text(c, sub).FontSize(macOr(11.5, 12.5)).TextColor(t.TextMuted)
+			})
+			if macStyle {
+				if macButton(c.Key("tailnet-card-login"), tr("登录…"), true).Clicked() {
+					a.tailnetLogin(c)
+				}
+			} else if pillButton(c.Key("tailnet-card-login"), tr("登录"), true, 32).Clicked() {
+				a.tailnetLogin(c)
+			}
+		})
 	})
 }
 

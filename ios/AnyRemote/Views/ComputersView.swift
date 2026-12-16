@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The 电脑 panel: the connected computer, the account's computers that answer, the others found
-/// nearby, the remembered ones that are offline, and SSH servers to add. Opened from the capsule atop 窗口 and 终端.
+/// The 电脑 panel: the connected computer, the computers found on the LAN and the tailnet, the
+/// remembered ones that are offline, and SSH servers to add. Opened from the capsule atop 窗口 and 终端.
 struct ComputersView: View {
     var body: some View {
         NavigationStack {
@@ -13,10 +13,10 @@ struct ComputersView: View {
     }
 }
 
-/// The computers to pick from: in the 电脑 panel, and on 窗口 while no computer is picked.
+/// The computers to pick from: in the 电脑 panel, and on 窗口 while no computer is picked. Before
+/// the built-in Tailscale node is on a tailnet, the welcome that signs in to it instead.
 struct ComputerList: View {
     @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var uu: UURemoteService
     @State private var showOffline = false
     @State private var addingSSH = false
     /// Shown in a tab's page rather than the panel: no close button, the tab's title.
@@ -25,14 +25,32 @@ struct ComputerList: View {
     var title = "窗口"
 
     var body: some View {
+        let live = model.connection.phase == .connected || model.connection.isConnecting
+        if model.tailnetNeedsLogin, !live {
+            TailnetWelcome()
+                .navigationTitle(embedded ? title : "电脑")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    if !embedded {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button { model.showComputers = false } label: { Image(systemName: "xmark") }
+                                .accessibilityLabel("关闭")
+                        }
+                    }
+                }
+        } else {
+            list
+        }
+    }
+
+    private var list: some View {
         Group {
             let lists = model.computers
             let active = model.connection.phase == .connected || model.connection.isConnecting
             let current = active ? model.connection.host.hostID : ""
             let all = (lists.mine + lists.nearbyOnly).filter { $0.id != current } // the current one has its own row
-            let isNew = { (c: Computer) in c.saved == nil && !c.onAccount }
-            // One list: the ones this phone knows first, then new ones nearby (their row says 配对).
-            let online = all.filter { $0.reach != .offline && !isNew($0) } + all.filter { $0.reach != .offline && isNew($0) }
+            // One list: the ones this phone connected to before first, then new ones.
+            let online = all.filter { $0.reach != .offline && $0.saved != nil } + all.filter { $0.reach != .offline && $0.saved == nil }
             let offline = all.filter { $0.reach == .offline }
                 .sorted { ($0.saved?.lastConnected ?? .distantPast) > ($1.saved?.lastConnected ?? .distantPast) }
             // Names shown more than once get a short ID, to tell the computers apart.
@@ -43,7 +61,7 @@ struct ComputerList: View {
                         CurrentConnectionRow()
                     }
                     ForEach(online) { c in
-                        ComputerRow(computer: c, showID: names.contains(c.name) || isNew(c))
+                        ComputerRow(computer: c, showID: names.contains(c.name))
                     }
                     if online.isEmpty, !active {
                         HStack(spacing: 8) {
@@ -54,16 +72,10 @@ struct ComputerList: View {
                 } header: {
                     Text("我的设备")
                 } footer: {
-                    if !model.signedIn {
-                        Button("登录账号，异地也能连，免配对码") {
-                            model.showComputers = false
-                            model.tab = .me
-                        }
-                        .font(.footnote)
+                    if !model.tailnet.running {
+                        Text("Tailscale 正在启动，同一账号里的电脑稍后出现。")
                     }
                 }
-
-                UURemoteSection(account: uu.account)
 
                 SSHServersSection(adding: $addingSSH)
 
@@ -92,10 +104,6 @@ struct ComputerList: View {
             }
             .navigationTitle(embedded ? title : "电脑")
             .navigationBarTitleDisplayMode(.inline)
-            .refreshable {
-                await model.refreshAccount()
-                try? await Task.sleep(for: .milliseconds(600))
-            }
             .toolbar {
                 if !embedded {
                     ToolbarItem(placement: .cancellationAction) {
@@ -215,13 +223,6 @@ private struct ComputerRow: View {
                 Spacer(minLength: 0)
                 if isCurrent {
                     Image(systemName: "checkmark").foregroundStyle(.tint)
-                } else if isNew {
-                    Text("配对")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .frame(height: 30)
-                        .background(Color.accentColor, in: Capsule())
                 }
             }
         }
@@ -233,17 +234,10 @@ private struct ComputerRow: View {
         }
     }
 
-    private var isNew: Bool {
-        computer.saved == nil && !computer.onAccount && computer.reach != .offline
-    }
-
     private var dotColor: Color {
         switch computer.reach {
         case .lan: return .green
         case .tailscale: return .teal
-        case .relay: return .purple
-        case .uu: return .orange
-        case .gateway: return .blue
         case .offline: return Color(uiColor: .systemGray3)
         }
     }
@@ -253,20 +247,12 @@ private struct ComputerRow: View {
         switch computer.reach {
         case .lan: parts.append("局域网")
         case .tailscale: parts.append("Tailscale")
-        case .relay: parts.append("经 \(computer.nearby?.via ?? "其他电脑") 转接")
-        case .uu: parts.append("经 UU 远程")
-        case .gateway: parts.append("经网关")
         case .offline:
             if let s = computer.saved {
                 parts.append("上次连接 " + s.lastConnected.formatted(.relative(presentation: .named)))
             } else {
                 parts.append("离线")
             }
-        }
-        if computer.saved == nil, !computer.onAccount, computer.reach != .offline {
-            parts.append("不在你的账号里")
-        } else if computer.onAccount {
-            parts.append("同一账号")
         }
         if let n = computer.nearby, !n.hasGUI { parts.append("仅终端") }
         return parts.joined(separator: " · ")

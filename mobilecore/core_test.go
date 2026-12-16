@@ -55,10 +55,10 @@ func (r *recorder) last() StateEvent {
 func TestClassify(t *testing.T) {
 	cases := map[error]string{
 		clientconn.ErrSelfConnect:                 ErrCodeSelf,
-		clientconn.ErrPINRequired:                 ErrCodeNotOnAccount,
-		&clientconn.ErrPairingDenied{Reason: "x"}: ErrCodeNotOnAccount,
-		errors.New("这台电脑只让同一账号的设备连接"):             ErrCodeNotOnAccount,
-		errors.New("dial tcp: no route"):          ErrCodeNetwork,
+		clientconn.ErrPINRequired:                 ErrCodeNotOnTailnet,
+		&clientconn.ErrPairingDenied{Reason: "x"}: ErrCodeNotOnTailnet,
+		errors.New("只有登录同一 Tailscale 账号的设备能连接这台电脑"): ErrCodeNotOnTailnet,
+		errors.New("dial tcp: no route"):            ErrCodeNetwork,
 	}
 	for err, want := range cases {
 		if code, msg := classify(err); code != want || msg == "" {

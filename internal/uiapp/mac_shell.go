@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/protocol"
+	"anyremote/internal/tailnet"
 )
 
 // thisMacLabel names this computer on the sidebar row that lets a phone in.
@@ -147,9 +148,6 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.sshForm.open {
 		a.renderSSHDialog(c)
 	}
-	if a.signInOpen {
-		a.renderMacSignInDialog(c)
-	}
 }
 
 func (a *App) renderMacAddDialog(c *ui.Context) {
@@ -159,7 +157,7 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 		selfID := a.authStore.Identity().DeviceID
 		n := 0
 		ui.Column(c).FillWidth().Gap(2).Children(func() {
-			for _, dh := range a.allDiscovered() {
+			for _, dh := range a.discovered {
 				if dh.Endpoint == localEP || dh.Host.HostID == selfID || (a.localHost != nil && dh.Host.HostID == a.localHost.HostInfo().HostID) {
 					continue
 				}
@@ -169,8 +167,6 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 				switch dh.Source {
 				case "tailscale":
 					via = tr("附近 · Tailscale")
-				case "uu":
-					via = tr("经 UU 远程")
 				}
 				if f := a.failureAt(dh.Endpoint); f != "" {
 					via = f
@@ -208,8 +204,8 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 			}
 		})
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			if !a.signedIn() && macLink(c, "add-signin", tr("登录账号，连接你的其他电脑")) {
-				a.openSignIn()
+			if !tailnet.Running() && macLink(c, "add-tailnet", tr("登录 Tailscale，连接你的其他电脑")) {
+				a.tailnetLogin(c)
 			}
 			ui.Spacer(c)
 			if macButton(c.Key("add-cancel"), tr("取消"), false).Clicked() {

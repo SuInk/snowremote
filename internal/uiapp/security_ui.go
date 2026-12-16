@@ -11,20 +11,20 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/permissionflow"
 	"github.com/egoist/mygo/ui"
+
+	"anyremote/internal/tailnet"
 )
 
-// MARK: - Simple, as UU 远程 is
+// MARK: - Settings
 //
-// A Mac lets in the devices on its account as soon as it is signed in: there is no switch to share
-// it. Settings has two pages:
-//   - 这台 Mac: one card saying whether other devices can control it (and the permission or sign-in
-//     it still needs), three switches (允许同账号设备控制, 开机时打开, 保持唤醒); 高级 folds away the
-//     gateway, SSH servers, language, updates and the rest.
-//   - 账号: the profile and the ways to sign in; 高级 folds away the sign-in history and the password.
+// A Mac lets in the devices on its Tailscale account (and the ones paired before): there is no switch
+// to share it. Settings is one page, 这台 Mac: Tailscale first, then one card saying whether other
+// devices can control it (and the permission it still needs), two switches (开机时打开, 保持唤醒);
+// 高级 folds away SSH servers, language, updates and the rest.
 // 清晰度 and the clipboard are in a remote window's ⋯ menu, where they're changed while connected.
 
 // keepHostUp starts this computer's host again when it isn't running (the port was taken at launch,
-// say), so nothing has to be switched on for the account's devices to come in.
+// say), so nothing has to be switched on for other devices to come in.
 func (a *App) keepHostUp() {
 	a.hostKeep = true
 	go func() {
@@ -38,15 +38,8 @@ func (a *App) keepHostUp() {
 	}()
 }
 
-// applyHostAccess hands the 安全 switches to the host.
-func (a *App) applyHostAccess() {
-	if a.localHost != nil {
-		a.localHost.SetAccess(!a.settings.AccountControlOff, false)
-	}
-}
-
 // applyKeepAwake keeps this Mac from sleeping on its own while it is plugged in (caffeinate -s), so
-// the account's devices can reach it; the display still sleeps. It ends with the app.
+// other devices can reach it; the display still sleeps. It ends with the app.
 func (a *App) applyKeepAwake() {
 	if runtime.GOOS != "darwin" || a.simulateMobile {
 		return
@@ -67,24 +60,22 @@ func (a *App) applyKeepAwake() {
 	}
 }
 
-// renderMacThisMacPrefs is 设置 › 这台 Mac: whether the account's devices can come in, said in one
-// card, then the three switches; everything else folds away under 高级.
+// renderMacThisMacPrefs is 设置 › 这台 Mac: Tailscale, then whether other devices can come in, said
+// in one card, then the switches; everything else folds away under 高级.
 func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 	t := c.Theme()
+	a.renderTailnetSection(c)
 	a.renderMacStatusCard(c)
+	if runtime.GOOS == "darwin" && !a.simulateMobile {
+		a.renderMacSwitches(c)
+	}
+	a.renderMacAdvanced(c)
+	ui.Text(c, "AnyRemote "+shownVersion()).FontSize(11.5).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
+}
+
+// renderMacSwitches is 开机时打开 and 保持唤醒.
+func (a *App) renderMacSwitches(c *ui.Context) {
 	groupedCard(c, func() {
-		macSettingRow(c, tr("允许同账号设备控制这台 Mac"), tr("登录同一账号的电脑和手机，不用配对码就能连接。"), func() {
-			on := !a.settings.AccountControlOff
-			if ui.Switch(c.Key("sec-account"), &on).Label(tr("允许同账号设备控制这台 Mac")).Changed() {
-				a.settings.AccountControlOff = !on
-				a.saveSettings()
-				a.applyHostAccess()
-			}
-		})
-		if runtime.GOOS != "darwin" || a.simulateMobile {
-			return
-		}
-		macRowDivider(c)
 		macSettingRow(c, tr("开机时打开"), tr("登录这台 Mac 时自动打开 AnyRemote。"), func() {
 			on := a.openAtLogin()
 			if ui.Switch(c.Key("gen-login"), &on).Label(tr("开机时打开")).Changed() {
@@ -106,12 +97,10 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 			}
 		})
 	})
-	a.renderMacAdvanced(c)
-	ui.Text(c, "AnyRemote "+shownVersion()).FontSize(11.5).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
 }
 
 // renderMacStatusCard is the top of 设置 › 这台 Mac: one line on whether other devices can control
-// this Mac, and the one thing to do when they can't (grant a permission, sign in).
+// this Mac, and the one thing to do when they can't (grant a permission, sign in to Tailscale).
 func (a *App) renderMacStatusCard(c *ui.Context) {
 	t := c.Theme()
 	sub, col := a.selfStatus(c)
@@ -125,11 +114,8 @@ func (a *App) renderMacStatusCard(c *ui.Context) {
 	case len(missing) > 0:
 		title, sym, ic = tr("还差系统权限"), "exclamationmark.triangle.fill", svgShield
 		sub, col = tr("打开后，其他设备才能看到和操作这台 Mac：")+strings.Join(missing, tr("、")), t.Warning
-	case a.settings.AccountControlOff:
-		title, sym, ic = tr("不接受连接"), "minus.circle.fill", svgShield
-		sub, col = tr("下面的“允许同账号设备控制这台 Mac”已关闭"), t.TextMuted
-	case !a.signedIn():
-		title, sym, ic = tr("还没登录账号"), "person.crop.circle", svgUser
+	case !tailnet.Running():
+		title, sym, ic = tr("还没登录 Tailscale"), "person.crop.circle", svgUser
 	}
 	groupedCard(c, func() {
 		ui.Row(c.Key("mac-status")).FillWidth().MinHeight(56).Padding(10, 12).Gap(12).AlignItems(ui.Center).Children(func() {
@@ -147,9 +133,9 @@ func (a *App) renderMacStatusCard(c *ui.Context) {
 						a.triggerPermissionGuide(permissionflow.ScreenRecording)
 					}
 				}
-			case !a.signedIn() && a.localHost != nil:
+			case !tailnet.Running() && a.localHost != nil:
 				if macButton(c.Key("mac-status-signin"), tr("登录…"), true).Clicked() {
-					a.openSignIn()
+					a.tailnetLogin(c)
 				}
 			}
 		})
@@ -172,7 +158,7 @@ func (a *App) openAtLogin() bool {
 	return *a.loginItem
 }
 
-// renderMacAdvanced is 高级, folded at the foot of 设置 › 这台 Mac: the gateway, SSH servers, UU 远程,
+// renderMacAdvanced is 高级, folded at the foot of 设置 › 这台 Mac: this Mac's addresses, SSH servers,
 // the passwords kept for unlocking, the language and updates.
 func (a *App) renderMacAdvanced(c *ui.Context) {
 	t := c.Theme()
@@ -180,9 +166,9 @@ func (a *App) renderMacAdvanced(c *ui.Context) {
 		if !a.foldHeaderClosed(c, "prefs-advanced", tr("高级")) {
 			return
 		}
-		a.renderMacAdvancedGateway(c)
-		a.renderTailnetSection(c)
-		a.renderUUSection(c)
+		if a.localHost != nil {
+			groupedCard(c, func() { a.renderMacAddrRow(c) })
+		}
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			sectionHeader(c, tr("SSH 服务器"), "")
 			groupedCard(c, func() {
@@ -241,91 +227,4 @@ func (a *App) foldHeaderClosed(c *ui.Context, key, title string) bool {
 		open = !open
 	}
 	return open
-}
-
-// usingDefaultRelay: no gateway of one's own is set, so the built-in one is used, with the account.
-func (a *App) usingDefaultRelay() bool {
-	u := strings.TrimSpace(a.settings.RelayURL)
-	return DefaultRelayURL != "" && (u == "" || u == DefaultRelayURL)
-}
-
-// relayLabel names the gateway in use: 内置网关, or the host of one's own.
-func (a *App) relayLabel() string {
-	if a.usingDefaultRelay() {
-		return tr("内置网关")
-	}
-	return relayDisplayHost(a.settings.RelayURL)
-}
-
-// renderMacAdvancedGateway is 网关 in 设置 › 高级: on by default through the built-in gateway, which
-// takes the account's sign-in, so there is nothing to fill in; one's own gateway is optional.
-func (a *App) renderMacAdvancedGateway(c *ui.Context) {
-	t := c.Theme()
-	on := a.hostRelayURL() != ""
-	note, col := "", t.TextMuted
-	if a.localHost != nil && on {
-		online, _, relayErr := a.localHost.RelayStatus()
-		switch {
-		case online:
-			note, col = tr("已连上"), t.Success
-		case a.localHost.RelayAwaitingApproval():
-			note, col = tr("等待网关管理员批准"), t.Warning
-		case a.usingDefaultRelay() && !a.signedIn():
-			note, col = tr("登录账号后可用"), t.Warning
-		case relayErr != "":
-			note, col = gatewayErrorMessage(relayErr), t.Danger
-		default:
-			note, col = tr("正在连接…"), t.Warning
-		}
-	}
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		sectionHeader(c, tr("网关"), "")
-		groupedCard(c, func() {
-			macSettingRow(c, tr("不在同一网络也能连"), tr("经网关转发，内容端到端加密。"), func() {
-				sw := on
-				if ui.Switch(c.Key("host-relay-sw"), &sw).Label(tr("不在同一网络也能连")).Changed() {
-					if sw && strings.TrimSpace(a.settings.RelayURL) == "" {
-						if DefaultRelayURL == "" {
-							a.page = navGateway
-							return
-						}
-						a.settings.RelayURL = DefaultRelayURL
-					}
-					a.settings.HostRelayOff = !sw
-					a.applyHostRelay()
-				}
-			})
-			macRowDivider(c)
-			b := ui.ButtonBase(c.Key("pref-gateway")).FillWidth().Label(tr("网关"))
-			b.Children(func() {
-				sub := a.relayLabel()
-				if a.usingDefaultRelay() {
-					sub = tr("内置网关 · 登录账号即可，不用填令牌")
-				}
-				a.deviceRowBody(c, "globe", svgNetwork, tr("网关"), sub, func() {
-					if note != "" {
-						statusDot(c, col)
-						ui.Text(c, note).FontSize(11.5).TextColor(col).SingleLine().Shrink(1).MinWidth(0).MaxWidth(220)
-					}
-					sf(c, "chevron.right", svgChevronRight, 13).Color(t.TextMuted)
-				})
-			})
-			if b.Clicked() {
-				a.page = navGateway
-				a.refreshGateway()
-			}
-			if a.localHost != nil && on && a.localHost.RelayAwaitingApproval() {
-				macRowDivider(c)
-				ui.Column(c).FillWidth().Padding(8, 12, 10, 12).Gap(4).Children(func() {
-					ui.Text(c, tr("请管理员在网关控制台的「待批准」里核对这台电脑的设备 ID：")).FontSize(11.5).TextColor(t.TextMuted)
-					ui.Text(c, a.localHost.HostInfo().HostID).Font("monospace").FontSize(12).Selectable()
-				})
-			}
-			if a.localHost != nil {
-				macRowDivider(c)
-				a.renderMacAddrRow(c)
-			}
-		})
-		ui.Text(c, tr("默认用内置网关：同一账号的设备在哪都能连上，不用填地址和令牌。自建网关可在「网关」里改。")).FontSize(11.5).TextColor(t.TextMuted).Padding(0, 4)
-	})
 }

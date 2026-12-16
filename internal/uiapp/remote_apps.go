@@ -332,7 +332,7 @@ func (a *App) idleAIApps(hc homeComputer, q string) []protocol.AppEntry {
 // computer, then 其他窗口.
 func (a *App) renderDesktopWindowsHome(c *ui.Context, q string) {
 	t := c.Theme()
-	online, _ := a.sidebarComputers()
+	online := a.sidebarComputers()
 	a.syncPeeks(online)
 	a.maybeRequestThumbnails()
 	comps := a.homeComputers()

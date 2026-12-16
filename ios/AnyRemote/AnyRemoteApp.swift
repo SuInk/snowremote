@@ -3,7 +3,6 @@ import SwiftUI
 @main
 struct AnyRemoteApp: App {
     @StateObject private var model = AppModel()
-    @StateObject private var uu = UURemoteService()
     @StateObject private var inbox = AppLinkInbox.shared
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var scenePhase
@@ -12,14 +11,9 @@ struct AnyRemoteApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(model)
-                .environmentObject(uu)
                 .onOpenURL { url in
                     if url.isFileURL { // shared from another app: send it to the computer
                         model.incomingFiles = [url]
-                        return
-                    }
-                    if url.scheme == "anyremote", url.host == "auth" { // the email pages' 打开 AnyRemote
-                        if url.path.hasPrefix("/email") { model.openedEmailLink() }
                         return
                     }
                     if let app = RemoteAppLink(url: url) { // one app of a computer, on its own
@@ -32,7 +26,6 @@ struct AnyRemoteApp: App {
                     model.open(app: link)
                 }
                 .onAppear { RecentApps.publishQuickActions(model.recentApps) }
-                .onReceive(uu.$anyRemoteHosts) { model.uuNearby = $0 }
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {
                     case .active: model.becameActive()
@@ -46,7 +39,6 @@ struct AnyRemoteApp: App {
 
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var uu: UURemoteService
 
     var body: some View {
         TabView(selection: $model.tab) {
@@ -65,7 +57,6 @@ struct RootView: View {
                 .tag(AppModel.Tab.terminals)
             MeView()
                 .tabItem { Label("设置", systemImage: "gearshape") }
-                .badge(model.approvals.count)
                 .tag(AppModel.Tab.me)
         }
         // The computers: a panel over whichever tab, from the capsule atop 窗口 and 终端.
@@ -84,9 +75,6 @@ struct RootView: View {
         .sheet(isPresented: Binding(get: { model.unlockSheet && model.streaming == nil }, set: { model.unlockSheet = $0 })) {
             UnlockSheet()
         }
-        .fullScreenCover(item: $uu.desktop) { target in
-            UUDesktopView(target: target, connections: uu.connections)
-        }
         .sheet(isPresented: Binding(get: { model.incomingFiles != nil }, set: { if !$0 { model.incomingFiles = nil } })) {
             IncomingFilesView(files: model.incomingFiles ?? [])
         }
@@ -100,16 +88,7 @@ struct RootView: View {
             PortForwardView()
         }
         .modelPrompts(when: !model.showComputers)
-        .sheet(item: Binding(get: { model.recoveryToShow.map { RecoveryCode(code: $0) } }, set: { if $0 == nil { model.recoveryToShow = nil } })) { r in
-            RecoveryCodeSheet(code: r.code)
-        }
-        .modifier(ApprovalAlert())
     }
-}
-
-private struct RecoveryCode: Identifiable {
-    let code: String
-    var id: String { code }
 }
 
 extension View {

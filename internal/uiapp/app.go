@@ -25,7 +25,6 @@ import (
 	"anyremote/internal/discovery"
 	"anyremote/internal/host"
 	"anyremote/internal/protocol"
-	"anyremote/internal/relay"
 	"anyremote/internal/sshconn"
 )
 
@@ -48,8 +47,6 @@ const (
 	navHostSharing
 	navPreferences
 	navDevices
-	navGateway
-	navAccount
 	navSSH   // a server's SSH terminal (ssh_ui.go)
 	navChat  // texts, pictures, files and clipboards to and from the computer (mac_chat.go)
 	navPorts // the computer's ports carried to this one (mac_ports.go)
@@ -60,20 +57,15 @@ const (
 // - 1-Tap Portrait Full-Screen Reflow (auto-resizes remote AI/IDE windows to phone screen & restores on exit)
 // - Native iOS 4-Tab Navigation (窗口 · 终端 · 设备 · 设置)
 type App struct {
-	tn tailnetUI // tailnet_ui.go: the app's own Tailscale node
+	tn                   tailnetUI                    // tailnet_ui.go: the app's own Tailscale node
 	aiLast               map[string]protocol.AIStatus // what each AI window/terminal was doing at the last snapshot
 	aiUnseen             map[string]bool              // finished while not open here: shown as 待回复
-	relayed              []relayedHost                // computers reached through another one
 	showOfflineComputers bool
 	sideFolded           map[string]bool // sidebar sections folded away, by key
 	sideHidden           bool            // the Mac sidebar is collapsed (⌘\)
 	updatesWatched       bool
 	menuFollowsLanguage  bool
 	addOpen              bool                // the Mac 添加电脑 dialog
-	signInOpen           bool                // the Mac 登录 dialog
-	signInMore           bool                // the dialog is past its home page, on the password form
-	oauth                oauthState          // a sign-in with GitHub or Google
-	prefsTab             int                 // the Mac settings tab: 0 这台 Mac, 1 账号
 	sshSt                *sshconn.Store      // ssh_ui.go
 	sshTerms             map[string]*sshTerm // by server ID
 	sshActive            string              // the server navSSH shows
@@ -130,7 +122,6 @@ type App struct {
 	// Remote Connection & Seamless Auto-Reconnect State
 	discovered       []discovery.DiscoveredHost
 	endpointInput    string
-	uu               uuUI // UU Remote account and its ways to AnyRemote computers (uu_ui.go)
 	desiredEndpoint  string
 	reconnecting     bool
 	reconnectAttempt int
@@ -197,19 +188,8 @@ type App struct {
 	desktopStreamState // a window open on the desktop, taking the mouse and keys (desktop_stream.go)
 	macChatState       // 聊天 (mac_chat.go)
 	macPortsState      // 端口转发 (mac_ports.go)
-	profileState       // 昵称和头像 (account_profile.go)
-	emailState         // 邮箱注册和登录 (email_ui.go)
-
-	accountState // sign-in form and the account's devices (account_ui.go)
 
 	hostPageVisible atomic.Bool // read by the timer goroutine
-
-	// Connect gateway, as the phone sees it
-	gatewayHosts     []relay.HostStatus
-	gatewayErr       string
-	gatewayLoading   bool
-	gatewayFetchedAt time.Time
-	gatewayEditing   bool
 
 	// Remote Mac Auto-Unlock & Encrypted Password Vault State
 	unlockPasswordDraft   string
@@ -227,7 +207,6 @@ type Options struct {
 	SimulateMobile     bool
 	ConfigDir          string
 	InitialEndpoint    string
-	InitialHostID      string
 	AutoOpenWindowID   uint32
 }
 
@@ -245,9 +224,6 @@ func New(opts Options) (*App, error) {
 	isRemoteOnly := opts.SimulateMobile || runtime.GOOS == "ios" || runtime.GOOS == "android"
 
 	cfg := loadUserSettings(opts.ConfigDir)
-	if cfg.RelayHostID == "" && opts.InitialHostID != "" {
-		cfg.RelayHostID = opts.InitialHostID
-	}
 	// Default to Handheld Trackpad Console for comfortable 1-thumb mobile control
 	cfg.TrackpadMode = true
 
@@ -279,8 +255,7 @@ func New(opts Options) (*App, error) {
 		unlockSaveChecked: true,
 	}
 
-	a.setupAccount()
-	if a.settings.TailnetOn {
+	if a.settings.TailnetOn && tailnetAutoStart {
 		a.startTailnet()
 	}
 
@@ -447,9 +422,6 @@ func (a *App) AttachWindow(win *mygo.Window) {
 		a.connectToEndpoint(a.endpointInput)
 	}
 
-	go a.watchRelays(a.scanCtx)
-	go a.watchUU(a.scanCtx)
-
 	go func() {
 		discTick := time.NewTicker(2 * time.Second)
 		defer discTick.Stop()
@@ -591,32 +563,25 @@ func (a *App) startEmbeddedHost() {
 	}
 	srv, err := host.NewServer(host.Config{
 		Port:       protocol.DefaultPort,
-		ConfigDir:  a.configDir, // the app's own identity: client and host are one device on the account
+		ConfigDir:  a.configDir, // the app's own identity: client and host are one device
 		ICEServers: protocol.DefaultSTUN(),
 		Advertise:  true,
-		RelayURL:   a.hostRelayURL(),
-		RelayToken: a.settings.RelayToken,
 	})
 	if err != nil {
 		a.localHostErr = err.Error()
 		return
 	}
-	// Before Start, which dials the gateway: its first registration should carry the sign-in.
-	srv.SetRelayAccess(a.relayAccessToken)
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := srv.Start(ctx); err != nil {
 		cancel()
 		a.localHostErr = fmt.Sprintf(tr("端口 %d 已被占用"), protocol.DefaultPort)
 		return
 	}
-	srv.SetAccess(!a.settings.AccountControlOff, false)
-	srv.SetAccountOnly(true) // only this account's devices: no pairing code, no asking here
 	a.localHost = srv
 	a.localHostCtx = ctx
 	a.localHostCancel = cancel
 	a.localHostOn = true
 	a.localHostErr = ""
-	a.pushChainToHost()
 }
 
 func (a *App) stopEmbeddedHost() {
@@ -817,8 +782,6 @@ func (a *App) renderBanners(c *ui.Context) {
 func (a *App) renderPage(c *ui.Context) {
 	if a.desktop {
 		switch {
-		case a.page == navAccount:
-			a.page, a.prefsTab = navPreferences, 1
 		case a.page == navSSH:
 			a.renderSSHPage(c)
 			return
@@ -842,14 +805,10 @@ func (a *App) renderPage(c *ui.Context) {
 		a.renderMobileDevicesPage(c)
 	case navHostSharing:
 		a.renderHostSharingPage(c)
-	case navGateway:
-		a.renderGatewayPage(c)
 	case navTerminals:
 		a.renderTerminalView(c)
 	case navPreferences:
 		a.renderPreferencesPage(c)
-	case navAccount:
-		a.renderAccountPage(c)
 	default:
 		a.renderMobileWindowsHome(c)
 	}
@@ -964,36 +923,12 @@ func (a *App) renderMobileTopBar(c *ui.Context, winW, winH, leftPad, rightInset,
 			ui.Text(c, tr("本机被控")).FontSize(15).Bold()
 			ui.Spacer(c)
 
-		case navGateway:
-			if !a.desktop && toolbarBackIcon(c) {
-				a.page = navPreferences
-			}
-			ui.Text(c, tr("Connect 网关")).FontSize(15).Bold()
-			ui.Spacer(c)
-			if a.settings.RelayURL != "" {
-				if toolbarIconButton(c.Key("gw-ref"), "arrow.clockwise", svgRefresh, tr("刷新"), a.gatewayLoading).Clicked() {
-					a.refreshGateway()
-				}
-			}
-
 		case navPreferences:
 			if !a.desktop && toolbarBackIcon(c) {
 				a.page = navDevices
 			}
 			ui.Text(c, tr("偏好设置")).FontSize(15).Bold()
 			ui.Spacer(c)
-
-		case navAccount:
-			if !a.desktop && toolbarBackIcon(c) {
-				a.page = navPreferences
-			}
-			ui.Text(c, tr("账号")).FontSize(15).Bold()
-			ui.Spacer(c)
-			if a.signedIn() {
-				if toolbarIconButton(c.Key("acct-ref"), "arrow.clockwise", svgRefresh, tr("刷新"), a.acctLoading).Clicked() {
-					a.refreshAccount()
-				}
-			}
 
 		default:
 			// Tappable Host Switcher Pill at top-left!
@@ -1959,15 +1894,12 @@ func (a *App) connectToEndpoint(endpoint string) {
 	a.dialEndpointAsync(endpoint, false, seq)
 }
 
-// isOwnEndpoint reports whether an endpoint is this device's own host: a loopback address, or this
-// device's ID on a gateway. The host refuses such a connection too; this skips the round trip.
+// isOwnEndpoint reports whether an endpoint is this device's own host: a loopback address. The host
+// refuses such a connection too; this skips the round trip.
 func (a *App) isOwnEndpoint(endpoint string) bool {
 	ep := strings.TrimSpace(endpoint)
 	if ep == "" {
 		return false
-	}
-	if id := clientconn.RelayHostID(ep); id != "" {
-		return id == a.authStore.Identity().DeviceID
 	}
 	hostPart := ep
 	if i := strings.Index(hostPart, "://"); i >= 0 {
@@ -2111,11 +2043,11 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				}
 				var denied *clientconn.ErrPairingDenied
 				if errors.Is(err, clientconn.ErrPINRequired) || errors.As(err, &denied) {
-					// The computer doesn't take this device as one of its account's: only those connect.
+					// The computer doesn't take this device: it is on another Tailscale account, and unpaired.
 					a.reconnecting = false
 					a.desiredEndpoint = ""
 					a.failedEP = endpoint
-					a.failedMsg = tr("这台电脑不在你的账号里，只能连接自己账号里的设备")
+					a.failedMsg = tr("这台电脑没有接受连接：两台设备要登录同一个 Tailscale 账号")
 					a.page = navDevices
 					return
 				}

@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-// The Go core's JSON (mobilecore, internal/protocol, internal/relay), decoded. Fields the app
+// The Go core's JSON (mobilecore, internal/protocol), decoded. Fields the app
 // doesn't use yet are left out; unknown keys are ignored.
 
 struct HostInfo: Codable, Equatable {
@@ -290,11 +290,8 @@ struct ConnectionState: Codable, Equatable {
         tailnetAddr = try c.decodeIfPresent(String.self, forKey: .tailnetAddr) ?? ""
     }
 
-    var isRelay: Bool { endpoint.contains("/r/") }
-    /// Passed on by another AnyRemote computer (ws://<that computer>/f/<this one>/ws).
-    var isForwarded: Bool { endpoint.contains("/f/") }
-    /// Through UU Remote: a tunnel on this phone (UUTunnel).
-    var isUU: Bool { endpoint.hasPrefix("127.0.0.1:") || endpoint.hasPrefix("ws://127.0.0.1:") }
+    /// Through a Tailscale relay (DERP) rather than straight to the computer.
+    var throughRelay: Bool { route == "tailnet" && tailnetPath == "derp" }
 }
 
 /// A computer found on the LAN or Tailscale (mobilecore.NearbyHost).
@@ -302,254 +299,13 @@ struct NearbyHost: Codable, Identifiable, Equatable {
     var hostID: String
     var name: String
     var endpoint: String
-    var source: String // "lan", "tailscale", "relay", or "uu"
+    var source: String // "lan" or "tailscale"
     var hasGUI: Bool
-    var via: String? // for "relay": the computer that passes the connection on
 
     var id: String { hostID }
 
     enum CodingKeys: String, CodingKey {
-        case hostID = "host_id", name, endpoint, source, hasGUI = "has_gui", via
-    }
-}
-
-/// A device on the account (the account service's /v1/me).
-/// A computer of the account's on the built-in gateway (relay.HostStatus).
-struct GatewayHost: Codable, Equatable {
-    var hostID: String
-    var hostname: String
-    var online: Bool
-
-    enum CodingKeys: String, CodingKey {
-        case hostID = "host_id", hostname, online
-    }
-
-    init(from d: Decoder) throws {
-        let c = try d.container(keyedBy: CodingKeys.self)
-        hostID = try c.decode(String.self, forKey: .hostID)
-        hostname = try c.decodeIfPresent(String.self, forKey: .hostname) ?? ""
-        online = try c.decodeIfPresent(Bool.self, forKey: .online) ?? false
-    }
-}
-
-struct AccountDevice: Codable, Identifiable, Equatable {
-    var deviceID: String
-    var deviceName: String
-    var platform: String
-    var lastSeen: Int64
-    var isSelf: Bool
-
-    var id: String { deviceID }
-
-    /// Phones and tablets are on the account too, but they aren't computers to control.
-    var isPhone: Bool { platform == "ios" || platform == "android" }
-
-    var symbol: String {
-        switch platform {
-        case "ios": return "iphone"
-        case "android": return "smartphone"
-        default: return "laptopcomputer"
-        }
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case deviceID = "device_id", deviceName = "device_name", platform, lastSeen = "last_seen", isSelf = "is_self"
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        deviceID = try c.decode(String.self, forKey: .deviceID)
-        deviceName = try c.decodeIfPresent(String.self, forKey: .deviceName) ?? ""
-        platform = try c.decodeIfPresent(String.self, forKey: .platform) ?? ""
-        lastSeen = try c.decodeIfPresent(Int64.self, forKey: .lastSeen) ?? 0
-        isSelf = try c.decodeIfPresent(Bool.self, forKey: .isSelf) ?? false
-    }
-}
-
-/// A way to sign in to the account (account.IdentitySummary).
-struct AccountIdentity: Codable, Equatable, Identifiable {
-    var id: String
-    var provider: String
-    var email: String?
-    var username: String?
-
-    /// What to show under the provider's name.
-    var detail: String {
-        if let u = username, !u.isEmpty { return u }
-        if let e = email, !e.isEmpty { return e }
-        return "已绑定"
-    }
-}
-
-/// What the account calls answer (mobilecore.AccountStatus).
-struct AccountStatus: Codable, Equatable {
-    var deviceStatus: String
-    var approvalCode: String
-    var recoveryCode: String
-    var usernames: [String]
-    var identities: [AccountIdentity]
-    var devices: [AccountDevice]
-    /// The account's nickname, or a name its sign-ins give; nameSet when it isn't such a fallback.
-    var name: String
-    var nameSet: Bool
-    /// The account's picture: AppModel.avatar holds it once fetched.
-    var avatarURL: String
-
-    var active: Bool { deviceStatus == "active" }
-
-    /// The account's sign-in with provider ("password", "github", "google", "apple"), if any.
-    func identity(_ provider: String) -> AccountIdentity? { identities.first { $0.provider == provider } }
-
-    enum CodingKeys: String, CodingKey {
-        case deviceStatus = "device_status", approvalCode = "approval_code", recoveryCode = "recovery_code", usernames, identities, devices
-        case name, nameSet = "name_set", avatarURL = "avatar_url"
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        deviceStatus = try c.decodeIfPresent(String.self, forKey: .deviceStatus) ?? ""
-        approvalCode = try c.decodeIfPresent(String.self, forKey: .approvalCode) ?? ""
-        recoveryCode = try c.decodeIfPresent(String.self, forKey: .recoveryCode) ?? ""
-        usernames = try c.decodeIfPresent([String].self, forKey: .usernames) ?? []
-        identities = try c.decodeIfPresent([AccountIdentity].self, forKey: .identities) ?? []
-        devices = try c.decodeIfPresent([AccountDevice].self, forKey: .devices) ?? []
-        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
-        nameSet = try c.decodeIfPresent(Bool.self, forKey: .nameSet) ?? false
-        avatarURL = try c.decodeIfPresent(String.self, forKey: .avatarURL) ?? ""
-    }
-}
-
-/// The ways the account service takes a sign-in (account.Providers); only what the app uses.
-struct AccountProviders: Decodable, Equatable {
-    var github: Bool
-    var google: Bool
-    /// Sign in with Apple through the system sheet (the service takes this app's bundle ID).
-    var apple: Bool
-    var discord: Bool
-    var x: Bool
-    var vercel: Bool
-    /// Passkeys, on the account service's page.
-    var passkey: Bool
-    /// Sign-up with an email and password, verified by a mailed link.
-    var email: Bool
-
-    private struct ClientID: Decodable { var client_id: String? }
-    private struct GoogleClients: Decodable { var ios_client_id: String? }
-    enum CodingKeys: String, CodingKey { case github, google, apple, discord, x, vercel, passkey, email, googleClients = "google_clients" }
-
-    init(github: Bool = false, google: Bool = false, apple: Bool = false, discord: Bool = false, x: Bool = false, vercel: Bool = false,
-         passkey: Bool = false, email: Bool = false) {
-        self.github = github
-        self.google = google
-        self.apple = apple
-        self.discord = discord
-        self.x = x
-        self.vercel = vercel
-        self.passkey = passkey
-        self.email = email
-    }
-
-    /// Any web sign-in besides a passkey.
-    var anyWeb: Bool { github || google || discord || x || vercel }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        let gh = try c.decodeIfPresent(ClientID.self, forKey: .github)
-        github = !(gh?.client_id ?? "").isEmpty
-        let dc = try c.decodeIfPresent(ClientID.self, forKey: .discord)
-        discord = !(dc?.client_id ?? "").isEmpty
-        x = !((try c.decodeIfPresent(ClientID.self, forKey: .x))?.client_id ?? "").isEmpty
-        vercel = !((try c.decodeIfPresent(ClientID.self, forKey: .vercel))?.client_id ?? "").isEmpty
-        passkey = try c.decodeIfPresent(Bool.self, forKey: .passkey) ?? false
-        apple = try c.decodeIfPresent(Bool.self, forKey: .apple) ?? false
-        email = try c.decodeIfPresent(Bool.self, forKey: .email) ?? false
-        let gc = try c.decodeIfPresent(GoogleClients.self, forKey: .googleClients)
-        google = (try c.decodeIfPresent(Bool.self, forKey: .google) ?? false) && !(gc?.ios_client_id ?? "").isEmpty
-    }
-}
-
-/// A web sign-in, through the system's web-auth sheet.
-enum OAuthProvider: String, Sendable {
-    case github, google, apple, discord, x, vercel, passkey
-}
-
-/// How an email sign-in or sign-up failed, when the screen does something about it
-/// (mobilecore.AccountErrorKind).
-enum AccountErrorKind: String {
-    case unverified, taken, otherProvider = "other_provider", wrongPassword = "wrong_password", locked
-}
-
-/// A device asking to join the account; both screens show `code`.
-/// One of the account's sign-ins, from its history (mobilecore AccountSignInsJSON), newest first.
-struct SignInRecord: Decodable, Identifiable, Equatable {
-    var at: Date
-    var deviceID: String
-    var deviceName: String
-    var platform: String
-    var provider: String
-    var ip: String
-    var location: String
-    var thisDevice: Bool
-    var id: String { "\(deviceID)-\(at.timeIntervalSince1970)" }
-
-    enum CodingKeys: String, CodingKey {
-        case at, deviceID = "device_id", deviceName = "device_name", platform, provider, ip, location, thisDevice = "this_device"
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        let raw = try c.decode(String.self, forKey: .at)
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        at = f.date(from: raw) ?? ISO8601DateFormatter().date(from: raw) ?? .distantPast
-        deviceID = try c.decodeIfPresent(String.self, forKey: .deviceID) ?? ""
-        deviceName = try c.decodeIfPresent(String.self, forKey: .deviceName) ?? ""
-        platform = try c.decodeIfPresent(String.self, forKey: .platform) ?? ""
-        provider = try c.decodeIfPresent(String.self, forKey: .provider) ?? ""
-        ip = try c.decodeIfPresent(String.self, forKey: .ip) ?? ""
-        location = try c.decodeIfPresent(String.self, forKey: .location) ?? ""
-        thisDevice = try c.decodeIfPresent(Bool.self, forKey: .thisDevice) ?? false
-    }
-
-    var symbol: String {
-        switch platform {
-        case "ios", "android": return "iphone"
-        case "": return deviceName.localizedCaseInsensitiveContains("phone") ? "iphone" : "laptopcomputer"
-        default: return "laptopcomputer"
-        }
-    }
-
-    /// How it signed in, as a person reads it.
-    var way: String {
-        switch provider {
-        case "password": return "用户名密码"
-        case "email": return "邮箱"
-        case "github": return "GitHub"
-        case "google": return "Google"
-        case "apple": return "Apple"
-        case "discord": return "Discord"
-        case "x": return "X"
-        case "vercel": return "Vercel"
-        case "passkey": return "Passkey"
-        default: return provider
-        }
-    }
-}
-
-struct PendingApproval: Codable, Identifiable, Equatable {
-    var id: String
-    var deviceName: String
-    var platform: String
-    var code: String
-
-    enum CodingKeys: String, CodingKey { case id, deviceName = "device_name", platform, code }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        deviceName = try c.decodeIfPresent(String.self, forKey: .deviceName) ?? ""
-        platform = try c.decodeIfPresent(String.self, forKey: .platform) ?? ""
-        code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
+        case hostID = "host_id", name, endpoint, source, hasGUI = "has_gui"
     }
 }
 

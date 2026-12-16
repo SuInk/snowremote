@@ -4,9 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 
-	"anyremote/internal/account"
 	"anyremote/internal/auth"
 )
 
@@ -60,38 +58,23 @@ type UserSettings struct {
 	SwapCtrlCmd       bool    `json:"swap_ctrl_cmd"`
 	AutoClipboardSync bool    `json:"auto_clipboard_sync"`
 
-	// Network, Relay Gateway & Workspace Layout
-	ForceTCP     bool   `json:"force_tcp"`
-	RelayURL     string `json:"relay_url,omitempty"`
-	RelayToken   string `json:"relay_token,omitempty"`
-	RelayHostID  string `json:"relay_host_id,omitempty"`
-	HostRelayOff bool   `json:"host_relay_off,omitempty"` // this Mac does not register with the gateway
+	// Network & Workspace Layout
+	ForceTCP bool `json:"force_tcp"`
 
-	// The app's own Tailscale node (tailnet_ui.go): on, and a self-hosted control server (Headscale),
-	// "" for Tailscale's own.
-	TailnetOn         bool   `json:"tailnet_on,omitempty"`
+	// The app's own Tailscale node (tailnet_ui.go): on (the default), and a self-hosted control server
+	// (Headscale), "" for Tailscale's own. No omitempty on TailnetOn: off must be saved, as on is the default.
+	TailnetOn         bool   `json:"tailnet_on"`
 	TailnetControlURL string `json:"tailnet_control_url,omitempty"`
 
-	// SignInProviders is the account service's ways to sign in as last fetched: the sign-in shows
-	// their buttons at once, and the fresh answer replaces them (usually with the same).
-	SignInProviders *account.Providers `json:"sign_in_providers,omitempty"`
-	BrowserLayout   string             `json:"browser_layout"` // "grid" or "list"
+	BrowserLayout string `json:"browser_layout"` // "grid" or "list"
 
 	// Which apps' windows the 窗口 page shows (remote_apps.go), by app ID: AI apps unless hidden,
 	// any other app once pinned. The same rule as the phones' home page.
 	HomePinned []string `json:"home_pinned,omitempty"`
 	HomeHidden []string `json:"home_hidden,omitempty"`
 
-	// 安全 (security_ui.go): who may control this computer. The zero values are the defaults: devices
-	// on the account come in; nobody else.
-	AccountControlOff bool `json:"account_control_off,omitempty"`
 	// 通用: keep this computer from sleeping on its own while plugged in, so it stays reachable.
 	KeepAwakeOff bool `json:"keep_awake_off,omitempty"`
-
-	// The AnyRemote account (account_ui.go): the devices on it trust each other without pairing codes.
-	// The sign-in itself is in the Keychain, not here.
-	AccountService string `json:"account_service,omitempty"` // "" is defaultAccountService
-	AccountUser    string `json:"account_user,omitempty"`    // shown while signed out, to sign in again
 }
 
 // appVersion is shown at the foot of the settings page; keep it in step with mygo.json.
@@ -116,6 +99,7 @@ func defaultUserSettings() UserSettings {
 		AutoClipboardSync: true,
 		ForceTCP:          false,
 		BrowserLayout:     "grid",
+		TailnetOn:         true,
 	}
 }
 
@@ -162,10 +146,6 @@ func loadUserSettings(dir string) UserSettings {
 	cfg.InvertScroll, cfg.ScrollSpeed, cfg.ShowRemoteCursor = d.InvertScroll, d.ScrollSpeed, d.ShowRemoteCursor
 	if cfg.Preset == qualityCustom {
 		cfg.Preset = qualityAuto
-	}
-	// The built-in gateway unless another is set: signed in, a Mac is reachable from anywhere.
-	if strings.TrimSpace(cfg.RelayURL) == "" {
-		cfg.RelayURL = DefaultRelayURL
 	}
 	return cfg
 }

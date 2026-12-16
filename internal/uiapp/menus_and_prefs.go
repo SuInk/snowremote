@@ -427,41 +427,9 @@ func (a *App) renderPreferencesPage(c *ui.Context) {
 		a.renderPreferencesBody(c)
 		return
 	}
-	// A Mac's settings: a second sidebar of sections on the left, the section on the right.
-	t := c.Theme()
-	ui.Row(c).Grow(1).Basis(0).FillWidth().Children(func() {
-		ui.Column(c).Width(184).Shrink(0).FillHeight().Padding(6, 10, 10, 10).Gap(2).Children(func() {
-			// prefsTab: 0 这台 Mac, 1 账号 (1 stays 账号, which other pages open).
-			if a.prefsTab != 1 {
-				a.prefsTab = 0
-			}
-			for _, it := range []struct {
-				tab   int
-				sym   string
-				svg   *ui.SVG
-				label string
-			}{{0, "laptopcomputer", svgLaptop, tr("这台 Mac")}, {1, "person.crop.circle", svgUser, tr("账号")}} {
-				i, it := it.tab, it
-				b := ui.ButtonBase(c.Key("prefs-nav-"+it.label)).FillWidth().Height(32).Padding(0, 10).Radius(8).Gap(9).
-					AlignItems(ui.Center).Justify(ui.Start).Label(it.label).FocusRing(false)
-				sideFill(c, b, i == a.prefsTab)
-				b.Children(func() {
-					sf(c, it.sym, it.svg, 15).Color(t.Text.Alpha(0.85))
-					ui.Text(c, it.label).FontSize(13).TextColor(t.Text)
-				})
-				if b.Clicked() {
-					a.prefsTab = i
-				}
-			}
-		})
-		ui.Box(c).Width(0.5).FillHeight().Shrink(0).Background(t.Text.Alpha(0.08))
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).FillHeight().Children(func() {
-			if a.prefsTab == 1 {
-				a.renderAccountPage(c)
-				return
-			}
-			a.renderPreferencesBody(c)
-		})
+	// A Mac's settings: one page, 这台 Mac.
+	ui.Column(c).Grow(1).Basis(0).FillWidth().FillHeight().Children(func() {
+		a.renderPreferencesBody(c)
 	})
 }
 
@@ -476,7 +444,7 @@ func (a *App) renderPreferencesBody(c *ui.Context) {
 					a.renderMacThisMacPrefs(c)
 					return
 				}
-				a.renderConnectionPrefs(c)
+				a.renderTailnetSection(c)
 
 				ui.Column(c).FillWidth().Gap(8).Children(func() {
 					sectionHeader(c, tr("画质"), "")
@@ -533,41 +501,6 @@ func (a *App) renderPreferencesBody(c *ui.Context) {
 				}
 				ui.Text(c, "AnyRemote "+appVersion).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
 			})
-		})
-	})
-}
-
-// renderConnectionPrefs holds the account and the Connect gateway: set once, so they live in settings
-// rather than on the 电脑 page.
-func (a *App) renderConnectionPrefs(c *ui.Context) {
-	t := c.Theme()
-	chevron := func() { sf(c, "chevron.right", svgChevronRight, 13).Color(t.TextMuted) }
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		sectionHeader(c, tr("连接"), "")
-		groupedCard(c, func() {
-			sub := tr("未登录 · 登录后能连接同一账号的电脑")
-			if a.signedIn() {
-				sub = a.accountName()
-			}
-			acct := ui.ButtonBase(c.Key("pref-account")).FillWidth().Label(tr("账号"))
-			acct.Children(func() { a.deviceRowBody(c, "person.crop.circle", svgUser, tr("账号"), sub, chevron) })
-			if acct.Clicked() {
-				a.openAccountPage()
-			}
-			ui.Divider(c).Margin(0, 0, 0, 52)
-			sub = tr("未添加 · 不在同一网络时经网关连接")
-			if a.settings.RelayURL != "" {
-				sub = relayDisplayHost(a.settings.RelayURL)
-				if n := a.gatewayOnlineCount(); n > 0 {
-					sub += fmt.Sprintf(tr(" · %d 台电脑在线"), n)
-				}
-			}
-			gw := ui.ButtonBase(c.Key("pref-gateway")).FillWidth().Label(tr("Connect 网关"))
-			gw.Children(func() { a.deviceRowBody(c, "globe", svgNetwork, tr("Connect 网关"), sub, chevron) })
-			if gw.Clicked() {
-				a.page = navGateway
-				a.refreshGateway()
-			}
 		})
 	})
 }
@@ -854,33 +787,4 @@ func (a *App) InstallAppMenuBar() {
 		{Role: mygo.RoleWindowMenu},
 	})
 	mygo.App.SetMenu(menu)
-}
-
-// renderMacNetworkPrefs is the 网络 tab: the routes used when not on the same network.
-func (a *App) renderMacNetworkPrefs(c *ui.Context) {
-	t := c.Theme()
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		sectionHeader(c, tr("网关"), "")
-		groupedCard(c, func() {
-			sub := tr("未添加")
-			if a.settings.RelayURL != "" {
-				sub = relayDisplayHost(a.settings.RelayURL)
-				if n := a.gatewayOnlineCount(); n > 0 {
-					sub += fmt.Sprintf(tr(" · %d 台电脑在线"), n)
-				}
-			}
-			gw := ui.ButtonBase(c.Key("pref-gateway")).FillWidth().Label(tr("Connect 网关"))
-			gw.Children(func() {
-				a.deviceRowBody(c, "globe", svgNetwork, tr("Connect 网关"), sub, func() {
-					sf(c, "chevron.right", svgChevronRight, 13).Color(t.TextMuted)
-				})
-			})
-			if gw.Clicked() {
-				a.page = navGateway
-				a.refreshGateway()
-			}
-		})
-		ui.Text(c, tr("不在同一网络时，连接经这些线路转发。内容端到端加密，线路看不到。")).FontSize(11.5).TextColor(t.TextMuted).Padding(0, 4)
-	})
-	a.renderUUSection(c)
 }

@@ -29,7 +29,7 @@ struct UnlockSheet: View {
                     } else if let s = model.unlockStatus, s.wrongPassword {
                         Text("保存的密码不对了（可能在电脑上改过密码），请重新输入。").foregroundStyle(.red)
                     } else {
-                        Text("密码只为这台电脑加密后发过去，网关和其他人都看不到。")
+                        Text("密码只为这台电脑加密后发过去，其他人都看不到。")
                     }
                 }
 

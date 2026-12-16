@@ -9,8 +9,6 @@
 /* Begin PBXBuildFile section */
 		A1000000000000000000F001 /* Mobilecore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1000000000000000000E001 /* Mobilecore.xcframework */; };
 		A1000000000000000000F002 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000F102 /* SwiftTerm */; };
-		A1000000000000000000F003 /* UURemoteKit in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000F202 /* UURemoteKit */; };
-		A1000000000000000000F004 /* WebRTC in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000F302 /* WebRTC */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -34,8 +32,6 @@
 			files = (
 				A1000000000000000000F001 /* Mobilecore.xcframework in Frameworks */,
 				A1000000000000000000F002 /* SwiftTerm in Frameworks */,
-				A1000000000000000000F003 /* UURemoteKit in Frameworks */,
-				A1000000000000000000F004 /* WebRTC in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -89,8 +85,6 @@
 			name = AnyRemote;
 			packageProductDependencies = (
 				A1000000000000000000F102 /* SwiftTerm */,
-				A1000000000000000000F202 /* UURemoteKit */,
-				A1000000000000000000F302 /* WebRTC */,
 			);
 			productName = AnyRemote;
 			productReference = A1000000000000000000E000 /* AnyRemote.app */;
@@ -117,8 +111,6 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				A1000000000000000000F101 /* XCRemoteSwiftPackageReference "SwiftTerm" */,
-				A1000000000000000000F201 /* XCRemoteSwiftPackageReference "UURemoteKit" */,
-				A1000000000000000000F301 /* XCRemoteSwiftPackageReference "WebRTC" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A1000000000000000000B001 /* Products */;
@@ -276,22 +268,6 @@
 				version = 1.11.2;
 			};
 		};
-		A1000000000000000000F201 /* XCRemoteSwiftPackageReference "UURemoteKit" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/mizorewww/UURemoteKit.git";
-			requirement = {
-				kind = revision;
-				revision = 940182f6fd1e536633195c5ceafdcec6aafc256d;
-			};
-		};
-		A1000000000000000000F301 /* XCRemoteSwiftPackageReference "WebRTC" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/stasel/WebRTC.git";
-			requirement = {
-				kind = exactVersion;
-				version = 157.0.0;
-			};
-		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -299,16 +275,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A1000000000000000000F101 /* XCRemoteSwiftPackageReference "SwiftTerm" */;
 			productName = SwiftTerm;
-		};
-		A1000000000000000000F202 /* UURemoteKit */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = A1000000000000000000F201 /* XCRemoteSwiftPackageReference "UURemoteKit" */;
-			productName = UURemoteKit;
-		};
-		A1000000000000000000F302 /* WebRTC */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = A1000000000000000000F301 /* XCRemoteSwiftPackageReference "WebRTC" */;
-			productName = WebRTC;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

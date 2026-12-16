@@ -5,8 +5,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"anyremote/internal/account"
 	"anyremote/internal/protocol"
+	"anyremote/internal/tailnet"
 )
 
 // MARK: - Desktop sidebar
@@ -18,7 +18,7 @@ import (
 //  2. What that computer has: 窗口, 终端, 聊天 and 端口转发 with no heading, then its AI apps under
 //     AI 编程. Only the chosen row's symbol is tinted; statuses are small text, and only 待确认 has a
 //     color of its own.
-//  3. This computer: 共享这台 Mac (phones connecting here), then the account and 设置.
+//  3. This computer: 共享这台 Mac (phones connecting here), then Tailscale and 设置.
 
 // onComputerPage is whether the main area shows something of the connected computer.
 func (a *App) onComputerPage() bool {
@@ -34,12 +34,9 @@ func (a *App) connectedRoute() string {
 	if a.conn == nil {
 		return ""
 	}
-	via := a.relayVia()
-	if via != "" {
-		via = tr("经 ") + via
-	} else {
-		online, _ := a.sidebarComputers()
-		for _, sc := range online {
+	via := a.tailnetRouteLabel()
+	if via == "" {
+		for _, sc := range a.sidebarComputers() {
 			if a.sideConnected(sc) && sc.via != "" {
 				via = sc.via
 				break
@@ -153,8 +150,7 @@ func (a *App) renderComputerHeader(c *ui.Context) {
 
 // switchTargets are the computers ⌃1–⌃9 reach, in the menu's order: the online ones.
 func (a *App) switchTargets() []sideComputer {
-	online, _ := a.sidebarComputers()
-	return online
+	return a.sidebarComputers()
 }
 
 // registerComputerShortcuts makes ⌃1–⌃9 switch to the computer at that place in the menu. While a
@@ -177,7 +173,7 @@ func (a *App) registerComputerShortcuts(c *ui.Context) {
 // buildComputerSwitchMenu is the switcher: the computers (the connected one checked, each with how
 // it is reached and its ⌃ number), the servers, then managing computers and the connected one.
 func (a *App) buildComputerSwitchMenu(m *ui.Menu) {
-	online, offline := a.sidebarComputers()
+	online := a.sidebarComputers()
 	keys := []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7, ui.Key8, ui.Key9}
 	for i, sc := range online {
 		sc := sc
@@ -192,9 +188,6 @@ func (a *App) buildComputerSwitchMenu(m *ui.Menu) {
 			a.openComputer(sc, true)
 		}
 	}
-	for _, sc := range offline {
-		m.Item(sc.name).Trailing(tr("离线")).Disabled(true)
-	}
 	if hosts := a.sshHosts(); len(hosts) > 0 {
 		m.Separator()
 		for _, h := range hosts {
@@ -204,7 +197,7 @@ func (a *App) buildComputerSwitchMenu(m *ui.Menu) {
 			}
 		}
 	}
-	if len(online)+len(offline) == 0 && len(a.sshHosts()) == 0 {
+	if len(online) == 0 && len(a.sshHosts()) == 0 {
 		m.Item(tr("还没有电脑")).Disabled(true)
 	}
 	m.Separator()
@@ -370,52 +363,32 @@ func countAppWindows(items []appWinItem, appID string) int {
 	return n
 }
 
-// renderSidebarFoot is the account, with its menu, and 设置.
+// renderSidebarFoot is Tailscale (signed in as whom, or a click to sign in) and 设置.
 func (a *App) renderSidebarFoot(c *ui.Context) {
 	t := c.Theme()
-	name, note := tr("未登录"), ""
-	switch {
-	case a.signedIn() && a.acctStatus.DeviceStatus == account.StatusPending:
-		name, note = a.accountName(), tr("正在加入…")
-	case a.signedIn():
-		name = a.accountName()
-	}
-	if name == "" {
-		name = tr("账号")
+	running := tailnet.Running()
+	name, dot := tr("登录 Tailscale"), t.TextMuted
+	if running {
+		name, dot = firstNonEmpty(tailnet.Login(), "Tailscale"), t.Success
 	}
 	ui.Row(c).FillWidth().Padding(6, sideInset, 10, sideInset).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
-		b := ui.ButtonBase(c.Key("side-account")).Grow(1).MinWidth(0).Height(34).Padding(0, 8).Radius(8).Gap(9).
+		b := ui.ButtonBase(c.Key("side-tailnet")).Grow(1).MinWidth(0).Height(34).Padding(0, 8).Radius(8).Gap(9).
 			AlignItems(ui.Center).Label(name).Tooltip("AnyRemote v" + shownVersion()).FocusRing(false)
 		sideFill(c, b, false)
 		b.Children(func() {
-			a.accountAvatar(c, 24)
-			head := name
-			if note != "" {
-				head += " · " + note
-			}
-			ui.Text(c, head).FontSize(13).FontWeight(500).TextColor(t.Text.Alpha(0.9)).SingleLine().Grow(1).MinWidth(0)
+			ui.Box(c).Size(24, 24).Shrink(0).Center().Children(func() {
+				sf(c, "network", svgNetwork, 15).Color(t.Text.Alpha(0.7))
+			})
+			ui.Text(c, name).FontSize(13).FontWeight(500).TextColor(t.Text.Alpha(0.9)).SingleLine().Grow(1).MinWidth(0)
+			ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(dot)
 		})
-		b.PopoverMenuButton(func(m *ui.Menu) {
-			ic := sideMenuIcons()
-			if m.Item(tr("账号与设备")).Icon(ic.user).Chosen() {
-				a.page, a.prefsTab = navPreferences, 1
-			}
-			if m.Item(tr("设置")).Icon(ic.gear).Shortcut(ui.Cmd, ui.KeyComma).Chosen() {
+		if b.Clicked() {
+			if running {
 				a.page = navPreferences
+			} else {
+				a.tailnetLogin(c)
 			}
-			m.Separator()
-			if a.signedIn() {
-				if m.Item(tr("退出登录")).Icon(ic.out).Chosen() {
-					a.signOutAccount()
-				}
-			} else if m.Item(tr("登录…")).Icon(ic.in).Chosen() {
-				a.openSignIn()
-			}
-		}, ui.PopoverMenuButtonOptions{
-			At: ui.AnchorTopStart, Self: ui.AnchorBottomStart,
-			Panel: func(p ui.Element) { p.Width(sidebarWidth - 2*sideMargin - 2*sideInset).Radius(12) },
-			Item:  func(it ui.Element) { it.Radius(7) },
-		})
+		}
 		gear := ui.ButtonBase(c.Key("side-prefs")).Size(30, 30).Radius(8).Shrink(0).Center().Label(tr("设置")).Tooltip(tr("设置") + " ⌘,").FocusRing(false)
 		sideFill(c, gear, a.page == navPreferences)
 		gear.Children(func() { sf(c, "gearshape", svgGear, 15).Color(t.Text.Alpha(0.6)) })

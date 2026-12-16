@@ -71,5 +71,5 @@ func (a *App) renderHostPermAlert(c *ui.Context) {
 
 // onThisMacPrefs: the page is 设置 › 这台 Mac, whose top card speaks of the permissions.
 func (a *App) onThisMacPrefs() bool {
-	return a.desktop && macStyle && a.page == navPreferences && a.prefsTab != 1
+	return a.desktop && macStyle && a.page == navPreferences
 }
