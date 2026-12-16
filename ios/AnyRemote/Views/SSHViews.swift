@@ -3,8 +3,8 @@ import SwiftTerm
 import SwiftUI
 import UIKit
 
-// SSH servers: machines that don't run AnyRemote, reached with this phone's own key or a password
-// (never stored, asked each time). One SSH terminal is open at a time (mobilecore/ssh.go).
+// SSH servers: machines that don't run AnyRemote, reached with this phone's keys or a password
+// (asked each time unless remembered; 设置 › SSH 凭证). One SSH terminal is open at a time (mobilecore/ssh.go).
 
 /// The 服务器 section of the computers list: the servers added, and a way to add one.
 struct SSHServersSection: View {
@@ -259,7 +259,7 @@ final class SSHSession: NSObject, ObservableObject {
     }
 
     /// Dials the server off the main thread; password and trust as the user just gave them.
-    func connect(password: String = "", trust: String = "") {
+    func connect(password: String = "", trust: String = "", remember: Bool = false) {
         guard let core else {
             phase = .failed(code: "error", message: "核心未启动")
             return
@@ -274,7 +274,7 @@ final class SSHSession: NSObject, ObservableObject {
         let sink = SSHSink(session: self, attempt: n)
         let id = host.id, c = cols, r = rows
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let json = core.openSSH(id, password: password, trust: trust, cols: c, rows: r, sink: sink)
+            let json = core.openSSH(id, password: password, trust: trust, remember: remember, cols: c, rows: r, sink: sink)
             let res = (try? JSONDecoder().decode(SSHResult.self, from: Data(json.utf8)))
                 ?? SSHResult(code: "error", message: "连接失败")
             DispatchQueue.main.async {
@@ -471,6 +471,11 @@ struct SSHTerminalScreen: View {
                 let p = password
                 password = ""
                 session.connect(password: p)
+            }
+            Button("连接并记住") {
+                let p = password
+                password = ""
+                session.connect(password: p, remember: true)
             }
         } message: {
             if case let .needPassword(message) = session.phase { Text(message) }

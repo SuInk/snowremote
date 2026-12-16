@@ -47,9 +47,10 @@ const (
 	navHostSharing
 	navPreferences
 	navDevices
-	navSSH   // a server's SSH terminal (ssh_ui.go)
-	navChat  // texts, pictures, files and clipboards to and from the computer (mac_chat.go)
-	navPorts // the computer's ports carried to this one (mac_ports.go)
+	navSSH      // a server's SSH terminal (ssh_ui.go)
+	navChat     // texts, pictures, files and clipboards to and from the computer (mac_chat.go)
+	navPorts    // the computer's ports carried to this one (mac_ports.go)
+	navSSHCreds // the keys and passwords SSH signs in with (ssh_creds_ui.go)
 )
 
 // App holds the pure mobile-first UI state of AnyRemote:
@@ -71,7 +72,9 @@ type App struct {
 	sshActive            string              // the server navSSH shows
 	sshForm              sshForm
 	sshPassword          string
-	hostAddrOpen         bool // 本机地址 opened out on the Mac host page
+	sshRemember          bool       // the password prompt's 记住密码
+	sshKeyF              sshKeyForm // the 凭证 page's 添加密钥 form
+	hostAddrOpen         bool       // 本机地址 opened out on the Mac host page
 
 	configDir string // where ui_settings.json lives; "" for the default config directory
 	desktop   bool   // this frame uses the sidebar layout (see desktop_ui.go)
@@ -784,6 +787,9 @@ func (a *App) renderPage(c *ui.Context) {
 		switch {
 		case a.page == navSSH:
 			a.renderSSHPage(c)
+			return
+		case a.page == navSSHCreds:
+			a.renderSSHCredsPage(c)
 			return
 		case a.onComputerPage() && a.conn == nil && !a.reconnecting && a.connecting:
 			a.renderMacConnecting(c)

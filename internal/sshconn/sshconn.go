@@ -102,6 +102,7 @@ type Store struct {
 	hosts []Host
 	known map[string]string // host:port → SHA256 fingerprint
 	key   ssh.Signer
+	creds *credsFile // creds.go, read on first use
 }
 
 type storeFile struct {
@@ -205,8 +206,9 @@ func (s *Store) Save(h Host) (Host, error) {
 	return h, s.saveLocked()
 }
 
-// Remove forgets the server with id.
+// Remove forgets the server with id, and its password.
 func (s *Store) Remove(id string) error {
+	_ = s.SetPassword(id, "")
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := s.hosts[:0]
@@ -288,12 +290,19 @@ type Options struct {
 	// UserKeys also tries the user's keys in ~/.ssh and their ssh-agent (desktop).
 	UserKeys bool
 	Timeout  time.Duration
+	// Remember keeps the password typed for the server once it signs in with it.
+	Remember bool
 }
 
 // Dial connects to h and starts a login shell on a terminal.
 func (s *Store) Dial(ctx context.Context, h Host, o Options) (*Session, error) {
+	typed := o.Password != ""
 	if h.Auth == "password" && o.Password == "" {
-		return nil, ErrNeedPassword
+		pw, ok := s.Password(h.ID)
+		if !ok {
+			return nil, ErrNeedPassword
+		}
+		o.Password = pw
 	}
 	if o.Timeout == 0 {
 		o.Timeout = 15 * time.Second
@@ -316,6 +325,7 @@ func (s *Store) Dial(ctx context.Context, h Host, o Options) (*Session, error) {
 			if k, err := s.signer(); err == nil {
 				out = append(out, k)
 			}
+			out = append(out, s.addedSigners()...)
 			if o.UserKeys {
 				out = append(out, userKeys()...)
 			}
@@ -377,11 +387,18 @@ func (s *Store) Dial(ctx context.Context, h Host, o Options) (*Session, error) {
 			return nil, hostErr
 		}
 		if strings.Contains(err.Error(), "unable to authenticate") {
+			if h.Auth == "password" && !typed {
+				_ = s.SetPassword(h.ID, "") // the password kept is no longer right
+				return nil, ErrNeedPassword
+			}
 			return nil, ErrAuth
 		}
 		return nil, err
 	}
 	_ = raw.SetDeadline(time.Time{})
+	if typed && o.Remember && h.Auth == "password" {
+		_ = s.SetPassword(h.ID, o.Password)
+	}
 	client := ssh.NewClient(cc, chans, reqs)
 	sess, err := openShell(client, o.Cols, o.Rows)
 	if err != nil {

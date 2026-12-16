@@ -51,6 +51,9 @@ struct StreamView: View {
                 TrackpadPanel(session: session)
                     .frame(maxHeight: 330)
             }
+            if session.target.isDesktop, split == nil, !typing {
+                DesktopDock()
+            }
             // Bottom: typing and the keys a phone keyboard lacks, for the active pane. While typing,
             // the bar rides on the keyboard and every key goes straight to the computer.
             ShortcutBar(session: active, typing: $typing) {
@@ -550,6 +553,54 @@ struct HomeScreenHelp: View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text("\(n)").font(.subheadline.weight(.bold)).foregroundStyle(.tint).frame(width: 18)
             Text(text)
+        }
+    }
+}
+
+/// Under the whole desktop: the computer's open apps, one tap to bring one to the front, so
+/// switching doesn't need the computer's own Dock (small, and off screen once zoomed in).
+private struct DesktopDock: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        let apps = (model.snapshot?.apps ?? []).filter { !$0.windows.isEmpty }
+        if !apps.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 14) {
+                    ForEach(apps) { app in
+                        Button {
+                            if let w = app.windows.first {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                model.focus(w)
+                            }
+                        } label: {
+                            icon(app)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("切换到 \(app.name)")
+                        .contextMenu {
+                            ForEach(app.windows, id: \.windowID) { w in
+                                Button(w.title.isEmpty ? app.name : w.title) { model.focus(w) }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+            }
+            .frame(height: 52)
+        }
+    }
+
+    @ViewBuilder
+    private func icon(_ app: AppEntry) -> some View {
+        if let img = model.icons[app.id] {
+            Image(uiImage: img).resizable().scaledToFit().frame(width: 38, height: 38)
+        } else {
+            Text(String(app.name.prefix(1)))
+                .font(.headline)
+                .frame(width: 38, height: 38)
+                .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
         }
     }
 }

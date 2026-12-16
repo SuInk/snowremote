@@ -86,6 +86,11 @@ func (a *App) openSSH(id string) {
 
 // dialSSH connects to the server, with a password or a fingerprint the user accepted.
 func (a *App) dialSSH(id, password, trust string) {
+	a.dialSSHRemember(id, password, trust, false)
+}
+
+// dialSSHRemember is dialSSH that keeps the password once it signs in, when remember.
+func (a *App) dialSSHRemember(id, password, trust string, remember bool) {
 	st := a.sshStore()
 	if st == nil {
 		return
@@ -105,12 +110,12 @@ func (a *App) dialSSH(id, password, trust string) {
 	}
 	t := &sshTerm{phase: "connecting", seq: seq, pw: password}
 	a.sshTerms[id] = t
-	if h.Auth == "password" && password == "" {
+	if _, saved := st.Password(h.ID); h.Auth == "password" && password == "" && !saved {
 		t.phase, t.msg = "password", ""
 		return
 	}
 	go func() {
-		s, err := st.Dial(context.Background(), h, sshconn.Options{Password: password, Trust: trust, Cols: 100, Rows: 30, UserKeys: true})
+		s, err := st.Dial(context.Background(), h, sshconn.Options{Password: password, Trust: trust, Remember: remember, Cols: 100, Rows: 30, UserKeys: true})
 		a.runUI(func() {
 			if a.sshTerms[id] != t {
 				if s != nil {
@@ -259,6 +264,9 @@ func (a *App) buildSSHMenu(m *ui.Menu, id string) {
 	if m.Item(tr("编辑…")).Chosen() {
 		a.editSSH(id)
 	}
+	if m.Item(tr("SSH 凭证…")).Chosen() {
+		a.openSSHCreds()
+	}
 	m.Separator()
 	if m.Item(tr("删除")).Chosen() {
 		a.removeSSH(id)
@@ -347,13 +355,14 @@ func (a *App) renderSSHPage(c *ui.Context) {
 				in := macField(c, ui.TextInput(c.Key("ssh-pw-"+h.ID), &a.sshPassword).Password().
 					Autocorrect(false).Capitalize(ui.CapitalizeNone).Placeholder(tr("密码")).Label(tr("密码"))).Height(30).FillWidth()
 				in.Focus()
-				note(tr("密码只用这一次，不会保存。用密钥登录就不用每次输入。"))
+				note(tr("勾上「记住密码」，下次就不用再输；记住的密码可以在「SSH 凭证」里忘记。"))
 				buttons(func() {
+					ui.Switch(c.Key("ssh-pw-remember"), &a.sshRemember).Label(tr("记住密码"))
 					ui.Spacer(c)
 					if (macButton(c.Key("ssh-pw-go"), tr("连接"), true).Clicked() || in.Submitted()) && a.sshPassword != "" {
 						pw := a.sshPassword
 						a.sshPassword = ""
-						a.dialSSH(h.ID, pw, "")
+						a.dialSSHRemember(h.ID, pw, "", a.sshRemember)
 					}
 				})
 			case "unknown":
@@ -485,7 +494,7 @@ func (a *App) renderSSHDialog(c *ui.Context) {
 			}
 		})
 		if f.password {
-			ui.Text(c, tr("密码在每次连接时输入，不会保存。")).FontSize(11.5).TextColor(t.TextMuted)
+			ui.Text(c, tr("密码在连接时输入，可以选择记住。")).FontSize(11.5).TextColor(t.TextMuted)
 		} else {
 			a.renderSSHPublicKey(c)
 		}
@@ -561,6 +570,9 @@ func (a *App) renderAllDevicesSSH(c *ui.Context) {
 	hosts := a.sshHosts()
 	ui.Column(c).FillWidth().Gap(10).Children(func() {
 		open := a.foldHeader(c, "all-ssh", tr("服务器"), len(hosts), func() {
+			if macLink(c, "all-ssh-creds", tr("凭证…")) {
+				a.openSSHCreds()
+			}
 			if macLink(c, "all-ssh-add", tr("添加 SSH 服务器…")) {
 				a.editSSH("")
 			}

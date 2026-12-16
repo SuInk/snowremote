@@ -49,7 +49,7 @@ func TestOpenSSHCodes(t *testing.T) {
 	}
 	open := func(pw, trust string, sink TermSink) result {
 		var r result
-		_ = json.Unmarshal([]byte(c.OpenSSH(h.ID, pw, trust, 80, 24, sink)), &r)
+		_ = json.Unmarshal([]byte(c.OpenSSH(h.ID, pw, trust, false, 80, 24, sink)), &r)
 		return r
 	}
 	if r := open("", "", nil); r.Code != "need-password" {

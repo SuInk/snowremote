@@ -17,6 +17,16 @@ struct MeView: View {
                 UnlockSettingsSection()
 
                 Section {
+                    NavigationLink {
+                        SSHCredentialsView(core: model.core)
+                    } label: {
+                        Label("SSH 凭证", systemImage: "key")
+                    }
+                } footer: {
+                    Text("登录服务器用的密钥、记住的密码和信任的服务器。")
+                }
+
+                Section {
                     Picker(selection: $portraitMode) {
                         ForEach(PortraitMode.allCases) { m in Text(m.title).tag(m.rawValue) }
                     } label: {

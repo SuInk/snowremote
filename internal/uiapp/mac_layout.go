@@ -115,6 +115,8 @@ func (a *App) renderMacTopBar(c *ui.Context, rightInset float32) {
 				title(pageName[a.page], who+tr("正在重新连接…"))
 			case a.page == navSSH:
 				a.renderSSHTopBar(c)
+			case a.page == navSSHCreds:
+				title(tr("SSH 凭证"), "")
 			case onComputer && a.connecting:
 				title(a.connectingName(), tr("正在连接…"))
 			case a.page == navPreferences:
