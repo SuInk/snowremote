@@ -23,11 +23,6 @@ struct StreamView: View {
 
     private var active: StreamSession { splitActive ? (split ?? session) : session }
 
-    /// The picture fills the screen's top too (the whole desktop, nothing above it).
-    private var fullTop: Bool {
-        session.target.isDesktop && split == nil && !(model.snapshot.map { PermissionBanner.needed($0.host) } ?? false)
-    }
-
     init(target: StreamTarget, model: AppModel) {
         _session = StateObject(wrappedValue: StreamSession(target: target, model: model))
     }
@@ -39,10 +34,7 @@ struct StreamView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
             }
-            // The whole desktop runs up to the top edge, round the camera: the Mac's menu bar sits
-            // in the status bar's row, where the island covers only its empty middle.
             pane(session, isActive: !splitActive)
-                .ignoresSafeArea(.container, edges: fullTop ? .top : [])
             if let split {
                 pane(split, isActive: splitActive)
             }
@@ -66,7 +58,7 @@ struct StreamView: View {
         }
         .animation(.spring(response: 0.35), value: model.upload)
         .background(Color.black)
-        .statusBarHidden(true)
+        .preferredColorScheme(.dark) // the phone's own status bar above the picture, light on black
         .sheet(isPresented: $model.unlockSheet) { UnlockSheet() }
         .sheet(isPresented: $homeScreenHelp) {
             HomeScreenHelp(link: appLink, icon: model.icons[session.target.app.id])
