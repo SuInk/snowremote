@@ -125,7 +125,8 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         // allows), show all of it rather than cut its sides off.
         if mode == .reflow {
             let fill = max(bounds.width / w, bounds.height / h)
-            if abs((w / h) / (bounds.width / bounds.height) - 1) < 0.06 { scale = fill }
+            // Fill only when next to nothing is lost; else show it all while the computer reshapes.
+            if abs((w / h) / (bounds.width / bounds.height) - 1) < 0.015 { scale = fill }
         }
         if keyboardUp { scale = max(scale, bounds.width / w) } // fill the width above the keyboard
         let size = CGSize(width: w * scale, height: h * scale)

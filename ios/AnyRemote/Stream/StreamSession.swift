@@ -424,7 +424,9 @@ final class StreamSession: ObservableObject {
                 // with the phone.
                 guard oldValue.width > 0 else { pushSettings(restart: true); return }
                 let before = oldValue.height / oldValue.width, after = viewport.height / viewport.width
-                if abs(after - before) / before > 0.03 { pushSettings(restart: false) }
+                // Even a sliver matters: the shape is filled edge to edge, so a mismatch shows as
+                // cut-off sides.
+                if abs(after - before) / before > 0.005 { pushSettings(restart: false) }
                 return
             }
             guard oldValue.width > 0 else { reflow(); return } // the first measure: reshape to it

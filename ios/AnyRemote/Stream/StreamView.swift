@@ -67,7 +67,6 @@ struct StreamView: View {
         .preferredColorScheme(.dark)
         .onAppear {
             session.start()
-            if session.target.isDesktop { panel = .apps } // the desktop's apps, one tap away
         }
         .onDisappear {
             split?.stop()
@@ -416,15 +415,33 @@ private struct StreamControls<Split: View, Back: View>: View {
     ]
 
     var body: some View {
-        VStack(spacing: 0) {
+        // One row: the buttons, or, once one is picked, its choices in their place.
+        Group {
             if let p = panel {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) { strip(p) }
-                        .padding(.horizontal, 12)
+                HStack(spacing: 6) {
+                    Button {
+                        panel = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(width: 36, height: 36)
+                    }
+                    .glassButtonStyle()
+                    .accessibilityLabel("收起")
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) { strip(p) }
+                            .padding(.trailing, 8)
+                    }
+                    .frame(height: 44)
                 }
-                .frame(height: 48)
-            }
-            HStack(spacing: 4) {
+                .foregroundStyle(.white)
+                .padding(.leading, 6)
+                .environment(\.inGlassBar, true)
+                .barGlass()
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+            } else {
+            HStack(spacing: 0) {
                 back
                 tab(.apps, "square.grid.2x2", "切换")
                 tab(.display, session.mode.symbol, "显示")
@@ -434,7 +451,6 @@ private struct StreamControls<Split: View, Back: View>: View {
                 tab(.keys, "command", "按键")
                 split
                 AttachMenu(symbol: "paperclip") { model.send(files: $0, pasteInto: active.target.window.windowID) }
-                Spacer(minLength: 0)
                 Button {
                     typing.toggle()
                 } label: {
@@ -444,8 +460,14 @@ private struct StreamControls<Split: View, Back: View>: View {
                 .buttonBorderShape(.circle)
                 .accessibilityLabel(typing ? "收起键盘" : "打字")
             }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .environment(\.inGlassBar, true)
+            .barGlass()
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
+            }
         }
         .animation(.easeOut(duration: 0.15), value: panel)
     }
@@ -458,10 +480,11 @@ private struct StreamControls<Split: View, Back: View>: View {
             Image(systemName: symbol)
                 .font(.system(size: 16, weight: .semibold))
                 .frame(width: 36, height: 36)
+                .foregroundStyle(panel == p ? Color.accentColor : .white)
+                .background(Circle().fill(Color.white.opacity(panel == p ? 0.15 : 0)))
         }
         .glassButtonStyle()
         .buttonBorderShape(.circle)
-        .tint(panel == p ? .accentColor : .white)
         .accessibilityLabel(label)
         .accessibilityAddTraits(panel == p ? .isSelected : [])
     }
@@ -594,6 +617,19 @@ private struct StreamControls<Split: View, Back: View>: View {
         ForEach(keys.indices, id: \.self) { i in
             let k = keys[i]
             chip(k.0) { active.key(k.1, modifiers: k.2) }
+        }
+    }
+}
+
+
+private extension View {
+    /// The control row's one glass capsule.
+    @ViewBuilder
+    func barGlass() -> some View {
+        if #available(iOS 26.0, *) {
+            glassEffect(.regular, in: Capsule())
+        } else {
+            background(.ultraThinMaterial, in: Capsule())
         }
     }
 }
