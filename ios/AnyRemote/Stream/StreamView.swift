@@ -395,6 +395,9 @@ enum StreamPanel: Hashable { case apps, display, mouse, keys }
 /// The bottom of a remote screen, in one row as UU 远程 has it: back, then 切换 (apps and windows),
 /// 显示 (how it shows, quality), 鼠标 (whole desktop), 按键, split screen, files and the keyboard.
 /// The part picked opens in a strip above the row; picking it again closes it.
+/// The bottom row is as tall with a panel's choices as with its buttons: nothing jumps.
+private let controlRowHeight: CGFloat = 54
+
 private struct StreamControls<Split: View, Back: View>: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var session: StreamSession
@@ -436,6 +439,7 @@ private struct StreamControls<Split: View, Back: View>: View {
                 }
                 .foregroundStyle(.white)
                 .padding(.leading, 6)
+                .frame(height: controlRowHeight)
                 .environment(\.inGlassBar, true)
                 .barGlass()
                 .padding(.horizontal, 8)
@@ -463,8 +467,7 @@ private struct StreamControls<Split: View, Back: View>: View {
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 6)
-            .padding(.top, 2)
-            .padding(.bottom, 5)
+            .frame(height: controlRowHeight)
             .environment(\.inGlassBar, true)
             .barGlass()
             .padding(.horizontal, 8)
