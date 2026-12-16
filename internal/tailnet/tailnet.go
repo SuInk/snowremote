@@ -187,6 +187,35 @@ func Current() Status {
 // Running reports whether the node is signed in and on the tailnet.
 func Running() bool { return Current().State == StateRunning }
 
+// WaitRunning waits until the node is on the tailnet, as when the app comes back to the front and
+// the node finds its way back; false at once when it is off, needs a login or failed, and when ctx
+// ends first.
+func WaitRunning(ctx context.Context) bool {
+	ch := make(chan bool, 1)
+	stop := Watch(func(st Status) {
+		switch st.State {
+		case StateRunning:
+			select {
+			case ch <- true:
+			default:
+			}
+		case StateStarting:
+		default:
+			select {
+			case ch <- false:
+			default:
+			}
+		}
+	})
+	defer stop()
+	select {
+	case ok := <-ch:
+		return ok
+	case <-ctx.Done():
+		return false
+	}
+}
+
 // Watch calls f with every change of status (and once now); the returned func stops it.
 func Watch(f func(Status)) func() {
 	n.mu.Lock()
@@ -408,7 +437,8 @@ func Dial(ctx context.Context, network, addr string) (conn net.Conn, viaNode boo
 		srv := n.srv
 		n.mu.Unlock()
 		if srv != nil {
-			cctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+			// Over a phone network the first packets may go through a relay far away.
+			cctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 			c, err := srv.Dial(cctx, network, addr)
 			cancel()
 			if err == nil {

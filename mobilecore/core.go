@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -226,6 +227,17 @@ func (c *Core) Connect(endpoints string) {
 	seq := c.begin()
 	c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: cands[0]})
 	go func() {
+		// Back in front after the app was put away, the Tailscale node takes a few seconds to be
+		// on the tailnet again: a computer reached only that way (away from home) waits for it
+		// rather than failing at once.
+		if c.wantsTailnet(cands) && !tailnet.Running() {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			tailnet.WaitRunning(ctx)
+			cancel()
+			if !c.current(seq) {
+				return
+			}
+		}
 		ep := cands[0]
 		if len(cands) > 1 {
 			ep = race(cands, "")
@@ -266,6 +278,20 @@ func (c *Core) current(seq uint64) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.seq == seq
+}
+
+// wantsTailnet: some candidate is a Tailscale address and this app's node is on (starting or
+// running), so waiting for it can help.
+func (c *Core) wantsTailnet(cands []string) bool {
+	if st := tailnet.Current().State; st != tailnet.StateStarting && st != tailnet.StateRunning {
+		return false
+	}
+	for _, ep := range cands {
+		if host, _, err := net.SplitHostPort(ep); err == nil && tailnet.IsTailnetHost(host) {
+			return true
+		}
+	}
+	return false
 }
 
 // tailnetFallback is a Tailscale address among cands to try when ep, on the local network, refuses
@@ -441,8 +467,9 @@ func race(cands []string, fallback string) string {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 			if tailnet.Usable(addr) {
-				// Finding the other device over the tailnet can take a moment the first time.
-				ctx, cancel = context.WithTimeout(context.Background(), 4*time.Second)
+				// Finding the other device over the tailnet can take a moment the first time, longer
+				// over a phone network.
+				ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
 			}
 			conn, _, err := tailnet.Dial(ctx, "tcp", addr)
 			cancel()
