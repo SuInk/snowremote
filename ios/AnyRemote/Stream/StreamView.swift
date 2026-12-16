@@ -220,6 +220,11 @@ struct StreamView: View {
                     }
                 }
             }
+            if session.target.isDesktop && session.mode != .handheld {
+                Toggle(isOn: $session.pointer) {
+                    Label { Text("鼠标"); Text("单指移动光标，轻点点击，双指滚动") } icon: { Image(systemName: "cursorarrow") }
+                }
+            }
             Picker("画质", selection: $session.quality) {
                 ForEach(StreamQuality.allCases) { q in Text(q.title).tag(q) }
             }

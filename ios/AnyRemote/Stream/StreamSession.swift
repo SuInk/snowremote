@@ -434,8 +434,13 @@ final class StreamSession: ObservableObject {
     }
     /// The phone's keyboard is up for typing to the computer.
     @Published var keyboardUp = false
-    /// The trackpad's cursor, relative to the window (handheld mode).
+    /// The trackpad's cursor, relative to the window (handheld mode, and the whole desktop's mouse).
     @Published var cursor = CGPoint(x: 0.5, y: 0.5)
+    /// The whole desktop is worked like a trackpad (鼠标): a finger moves a cursor drawn on the
+    /// picture, a tap clicks where it is. Off: a tap clicks where the finger is.
+    @Published var pointer: Bool {
+        didSet { UserDefaults.standard.set(pointer, forKey: "desktopPointer") }
+    }
 
     private weak var model: AppModel?
     private let receiver = FrameReceiver()
@@ -451,10 +456,17 @@ final class StreamSession: ObservableObject {
         self.target = target
         self.model = model
         self.alongside = alongside
+        let d = UserDefaults.standard
+        if d.object(forKey: "desktopDefaults2") == nil {
+            // The whole desktop now starts phone-shaped and worked with a mouse.
+            d.set(true, forKey: "desktopDefaults2")
+            d.removeObject(forKey: "desktopMode")
+            d.removeObject(forKey: "desktopPointer")
+        }
+        pointer = target.isDesktop && (d.object(forKey: "desktopPointer") as? Bool ?? true)
         if target.isDesktop {
-            // By default all of the screen, as wide as the phone; reflow makes the screen itself
-            // phone-shaped (手机比例).
-            mode = PortraitMode(rawValue: UserDefaults.standard.string(forKey: "desktopMode") ?? "") ?? .fitWidth
+            // By default the screen itself is made phone-shaped (手机比例).
+            mode = PortraitMode(rawValue: d.string(forKey: "desktopMode") ?? "") ?? .reflow
         } else {
             mode = PortraitMode(rawValue: UserDefaults.standard.string(forKey: "portraitMode") ?? "") ?? .columns
         }
