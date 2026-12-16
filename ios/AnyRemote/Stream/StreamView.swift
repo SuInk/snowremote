@@ -74,7 +74,6 @@ struct StreamView: View {
         }
         .onChange(of: typing) { _, up in
             active.keyboardUp = up
-            if up { panel = .keys }
         }
         .onChange(of: splitActive) { _, _ in typing = false }
         .onChange(of: model.textBoxClicked.count) { _, _ in

@@ -123,10 +123,11 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         // Reflow shaped the window like this screen, so fill it. If the window still came out a
         // different shape (an app with a minimum width, a window taller than the computer's screen
         // allows), show all of it rather than cut its sides off.
-        if mode == .reflow {
-            let fill = max(bounds.width / w, bounds.height / h)
-            // Fill only when next to nothing is lost; else show it all while the computer reshapes.
-            if abs((w / h) / (bounds.width / bounds.height) - 1) < 0.015 { scale = fill }
+        if mode == .reflow, !keyboardUp, abs((w / h) / (bounds.width / bounds.height) - 1) < 0.03 {
+            // The computer's screen has this shape to within a few points (whole points, even
+            // sizes, the video's own rounding): stretch it the last bit, so it is all there and
+            // the screen is full, rather than cut a sliver off or leave a thin bar.
+            return bounds
         }
         if keyboardUp { scale = max(scale, bounds.width / w) } // fill the width above the keyboard
         let size = CGSize(width: w * scale, height: h * scale)
