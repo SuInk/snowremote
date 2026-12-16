@@ -330,7 +330,8 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         let ids = PrivacyCurtain.shared.windowIDs
         SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { content, _ in
             let curtain = content?.windows.filter { ids.contains($0.windowID) } ?? []
-            s.updateContentFilter(SCContentFilter(display: d, excludingWindows: curtain)) { err in
+            let me = content?.applications.first { $0.processID == getpid() }
+            s.updateContentFilter(displayFilter(d, selfApp: me, curtain: curtain)) { err in
                 if let err { setLastError("privacy curtain: \(err.localizedDescription)") }
             }
         }
@@ -458,6 +459,7 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         var targetWindow: SCWindow?
         var targetDisplay: SCDisplay?
         var curtain: [SCWindow] = []
+        var selfApp: SCRunningApplication?
         var contentError: Error?
         let displayID = captureDisplay ?? displayIDOfStream(self.windowID)
         let curtainIDs = PrivacyCurtain.shared.windowIDs
@@ -472,6 +474,7 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
                     if let displayID {
                         targetDisplay = content.displays.first(where: { $0.displayID == displayID })
                         curtain = content.windows.filter { curtainIDs.contains($0.windowID) }
+                        selfApp = content.applications.first { $0.processID == getpid() }
                     } else {
                         targetWindow = content.windows.first(where: { $0.windowID == self.windowID })
                     }
@@ -499,7 +502,7 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
                 setLastError("Display #\(displayID) not found in SCShareableContent")
                 return false
             }
-            filter = SCContentFilter(display: display, excludingWindows: curtain)
+            filter = displayFilter(display, selfApp: selfApp, curtain: curtain)
             frame = CGDisplayBounds(displayID)
             self.lock.lock()
             self.scDisplay = display
@@ -720,17 +723,8 @@ final class PrivacyCurtain: @unchecked Sendable {
                 w.hasShadow = false
                 w.ignoresMouseEvents = true
                 w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
-                if let view = w.contentView {
-                    let label = NSTextField(labelWithString: "这台电脑正在被远程使用")
-                    label.textColor = NSColor(white: 1, alpha: 0.3)
-                    label.font = .systemFont(ofSize: 15)
-                    label.translatesAutoresizingMaskIntoConstraints = false
-                    view.addSubview(label)
-                    NSLayoutConstraint.activate([
-                        label.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-                        label.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-                    ])
-                }
+                w.backgroundColor = CurtainView.blue
+                w.contentView = CurtainView(frame: NSRect(origin: .zero, size: screen.frame.size))
                 w.setFrame(screen.frame, display: true)
                 w.orderFrontRegardless()
                 windows.append(w)
@@ -746,6 +740,107 @@ final class PrivacyCurtain: @unchecked Sendable {
             let all = Array(sessions.values)
             sessionsLock.unlock()
             for s in all { s.refreshCurtain() }
+        }
+    }
+}
+
+/// What a whole display's picture shows: everything but this app's own windows, the privacy
+/// curtain among them (listing the curtain's windows alone is not enough: ScreenCaptureKit may
+/// not have them yet).
+func displayFilter(_ d: SCDisplay, selfApp: SCRunningApplication?, curtain: [SCWindow]) -> SCContentFilter {
+    if let selfApp {
+        return SCContentFilter(display: d, excludingApplications: [selfApp], exceptingWindows: [])
+    }
+    return SCContentFilter(display: d, excludingWindows: curtain)
+}
+
+/// What the privacy curtain shows: a blue "updating" screen, which asks nobody anything and
+/// explains why the computer can't be used for now.
+final class CurtainView: NSView {
+    static let blue = NSColor(srgbRed: 0, green: 0.47, blue: 0.84, alpha: 1)
+    private let spinner = DotsSpinner()
+    private let title = NSTextField(labelWithString: "")
+    private let detail = NSTextField(labelWithString: "请不要关闭计算机，这可能需要一些时间。")
+    private var timer: Timer?
+    private var percent = 0
+    private static var shared = 0 // the same number on every screen, kept between curtains
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = Self.blue.cgColor
+        for l in [title, detail] {
+            l.textColor = .white
+            l.alignment = .center
+            l.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(l)
+        }
+        title.font = .systemFont(ofSize: 26, weight: .light)
+        detail.font = .systemFont(ofSize: 20, weight: .light)
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(spinner)
+        NSLayoutConstraint.activate([
+            spinner.centerXAnchor.constraint(equalTo: centerXAnchor),
+            spinner.bottomAnchor.constraint(equalTo: centerYAnchor, constant: -30),
+            spinner.widthAnchor.constraint(equalToConstant: 64),
+            spinner.heightAnchor.constraint(equalToConstant: 64),
+            title.centerXAnchor.constraint(equalTo: centerXAnchor),
+            title.topAnchor.constraint(equalTo: centerYAnchor, constant: 10),
+            detail.centerXAnchor.constraint(equalTo: centerXAnchor),
+            detail.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 12),
+        ])
+        percent = Self.shared
+        showPercent()
+        // Creeps up and stops short of the end, as such screens do.
+        timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if Self.shared < 99 && Int.random(in: 0..<3) > 0 { Self.shared += 1 }
+            self.percent = Self.shared
+            self.showPercent()
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { timer?.invalidate() }
+    }
+
+    private func showPercent() {
+        title.stringValue = "正在进行更新 \(percent)%"
+    }
+}
+
+/// White dots chasing round a circle.
+final class DotsSpinner: NSView {
+    private var phase: CGFloat = 0
+    private var timer: Timer?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.phase += 0.09
+            self.needsDisplay = true
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { timer?.invalidate() }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let c = CGPoint(x: bounds.midX, y: bounds.midY)
+        let r = min(bounds.width, bounds.height) / 2 - 4
+        NSColor.white.setFill()
+        for i in 0..<5 {
+            // Each dot a little behind the one before, quick at the bottom, slow at the top.
+            var a = phase - CGFloat(i) * 0.42
+            a += 0.6 * sin(a)
+            let p = CGPoint(x: c.x + r * cos(.pi / 2 - a), y: c.y + r * sin(.pi / 2 - a))
+            NSBezierPath(ovalIn: NSRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6)).fill()
         }
     }
 }
@@ -2371,10 +2466,12 @@ public func ar_window_thumbnail(
     let displayID = displayIDOfStream(windowID) // a whole display: the computers list's still
     let curtainIDs = PrivacyCurtain.shared.windowIDs
     var curtain: [SCWindow] = []
+    var selfApp: SCRunningApplication?
     SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { content, _ in
         if let displayID {
             screen = content?.displays.first(where: { $0.displayID == displayID })
             curtain = content?.windows.filter { curtainIDs.contains($0.windowID) } ?? []
+            selfApp = content?.applications.first { $0.processID == getpid() }
         } else {
             target = content?.windows.first(where: { $0.windowID == windowID })
         }
@@ -2384,7 +2481,7 @@ public func ar_window_thumbnail(
     let filter: SCContentFilter
     let frame: CGRect
     if let d = screen {
-        filter = SCContentFilter(display: d, excludingWindows: curtain)
+        filter = displayFilter(d, selfApp: selfApp, curtain: curtain)
         frame = CGRect(x: 0, y: 0, width: d.width, height: d.height)
     } else if let win = target {
         filter = SCContentFilter(desktopIndependentWindow: win)
