@@ -1,16 +1,21 @@
 import SwiftUI
 
-/// The connected computer's windows, as cards with a still of each. The top bar holds the computer
-/// (it opens the 电脑 panel), the whole desktop, and, only when something needs doing, a small
-/// status button (locked, missing permissions, resized windows); the cards get the rest.
+/// The connected computer's windows, one row per app: its icon, name, latest window's title and a
+/// small still; apps with several windows get a sub-row per extra window. AI windows and terminal
+/// agents that need you sit in a group on top. The top bar holds the computer (it opens the 电脑
+/// panel), search, the whole desktop and, for resized windows, a small status button; a locked
+/// screen or missing permissions show as banners atop the list.
 struct WindowsView: View {
     @EnvironmentObject private var model: AppModel
+    @State private var query = ""
+    @State private var searching = false
 
     var body: some View {
         NavigationStack {
             Group {
                 if let snap = model.snapshot, model.connection.phase == .connected {
-                    WindowGrid(snapshot: snap)
+                    WindowList(snapshot: snap, query: query)
+                        .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索应用或窗口标题")
                         .refreshable {
                             model.refreshState()
                             model.requestThumbnails(force: true)
@@ -23,6 +28,7 @@ struct WindowsView: View {
                                 try? await Task.sleep(for: .seconds(15))
                             }
                         }
+                        .onChange(of: searching) { _, on in if !on { query = "" } }
                 } else {
                     // No computer picked: the computers, one tap from their windows.
                     ComputerList(embedded: true)
@@ -32,10 +38,13 @@ struct WindowsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if let snap = model.snapshot, model.connection.phase == .connected {
-                    // The computer is the page's title: one line on top, the cards get the rest.
                     ToolbarItem(placement: .principal) { ComputerCapsule(host: snap.host) }
                     if HostStatusMenu.needed(snap.host) {
                         ToolbarItem(placement: .topBarTrailing) { HostStatusMenu(host: snap.host) }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { searching.toggle() } label: { Image(systemName: "magnifyingglass") }
+                            .accessibilityLabel("搜索窗口")
                     }
                     if !snap.displays.isEmpty {
                         ToolbarItem(placement: .topBarTrailing) { DesktopButton(displays: snap.displays) }
@@ -46,181 +55,390 @@ struct WindowsView: View {
     }
 }
 
-private struct WindowGrid: View {
+private enum WindowSort: String, CaseIterable {
+    case recent = "按最近", name = "按应用名"
+}
+
+/// One app's open windows, as shown in the list (terminal and need-you windows left out).
+private struct AppGroup: Identifiable {
+    let app: AppEntry
+    let windows: [WindowInfo]
+    var id: String { app.id }
+}
+
+private struct WindowList: View {
     @EnvironmentObject private var model: AppModel
     let snapshot: StateSnapshot
-
-    private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+    let query: String
+    @AppStorage("windowSort") private var sort: WindowSort = .recent
 
     var body: some View {
-        let ai = cards(snapshot.apps.filter(\.isAICoding))
-        let others = cards(snapshot.apps.filter { !$0.isAICoding && $0.category != "terminal" })
+        let q = query.trimmingCharacters(in: .whitespaces)
+        func match(_ s: String...) -> Bool { q.isEmpty || s.contains { $0.localizedCaseInsensitiveContains(q) } }
+
+        let apps = snapshot.apps.filter { $0.category != "terminal" }
+        // Need you: AI windows waiting for a yes/no or a reply, and terminal agents likewise.
+        let urgentWins: [(AppEntry, WindowInfo)] = apps.flatMap { app in
+            app.windows.filter { model.status(of: $0)?.needsYou == true }.map { (app, $0) }
+        }.filter { match($0.0.name, $0.1.title) }
         let agents = snapshot.sessions.filter { $0.running && $0.aiStatus != nil }
-        // AI apps on the computer that aren't open: one menu, not a card each.
+        let urgentAgents = agents.filter { model.status(of: $0)?.needsYou == true && match($0.title, "终端") }
+        let calmAgents = agents.filter { model.status(of: $0)?.needsYou != true && match($0.title, "终端") }
+        let urgentIDs = Set(urgentWins.map(\.1.windowID))
+
+        var groups: [AppGroup] = apps.compactMap { app in
+            let ws = app.windows.filter { !urgentIDs.contains($0.windowID) && match(app.name, $0.title) }
+            return ws.isEmpty ? nil : AppGroup(app: app, windows: ws)
+        }
+        if sort == .name {
+            groups.sort { $0.app.name.localizedStandardCompare($1.app.name) == .orderedAscending }
+        }
+        // AI apps on the computer that aren't open, for the empty state.
         let idle = snapshot.apps.filter { $0.isAICoding && $0.windows.isEmpty && ($0.installedGUI || $0.installedCLI) }
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 22) {
-                if PermissionBanner.needed(snapshot.host) {
-                    PermissionBanner(host: snapshot.host)
-                }
-                if !ai.isEmpty || !agents.isEmpty || !idle.isEmpty {
-                    section("AI 编程", trailing: idle.isEmpty ? nil : AnyView(LaunchAIMenu(apps: idle))) {
-                        ForEach(ai) { WindowCard(card: $0) }
-                        ForEach(agents) { TerminalAgentCard(session: $0) }
+        let nothingOpen = snapshot.apps.allSatisfy { $0.windows.isEmpty || $0.category == "terminal" } && agents.isEmpty
+
+        return List {
+            if snapshot.host.screenLocked || PermissionBanner.needed(snapshot.host) {
+                Section {
+                    if snapshot.host.screenLocked { WindowsLockBanner(host: snapshot.host) }
+                    if PermissionBanner.needed(snapshot.host) {
+                        PermissionBanner(host: snapshot.host, compact: true)
                     }
                 }
-                if !others.isEmpty {
-                    section("其他窗口") {
-                        ForEach(others) { WindowCard(card: $0) }
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                .listRowBackground(Color.clear)
+            }
+
+            if !urgentWins.isEmpty || !urgentAgents.isEmpty {
+                Section("等你处理") {
+                    ForEach(urgentWins, id: \.1.windowID) { app, w in
+                        AppRow(app: app, window: w, showStatus: true)
+                    }
+                    ForEach(urgentAgents) { TerminalAgentRow(session: $0) }
+                }
+            }
+
+            if !groups.isEmpty || !calmAgents.isEmpty {
+                Section {
+                    ForEach(groups) { g in
+                        AppRow(app: g.app, window: g.windows[0], showStatus: true)
+                        ForEach(g.windows.dropFirst()) { w in
+                            SubWindowRow(app: g.app, window: w, index: g.app.windows.firstIndex(where: { $0.windowID == w.windowID }) ?? 0)
+                        }
+                    }
+                    ForEach(calmAgents) { TerminalAgentRow(session: $0) }
+                } header: {
+                    HStack {
+                        Text("窗口")
+                        Spacer()
+                        Menu {
+                            Picker("排序", selection: $sort) {
+                                ForEach(WindowSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                            }
+                        } label: {
+                            HStack(spacing: 2) {
+                                Text(sort.rawValue)
+                                Image(systemName: "chevron.down").imageScale(.small)
+                            }
+                            .font(.footnote)
+                        }
+                        .textCase(nil)
                     }
                 }
-                if ai.isEmpty && others.isEmpty && agents.isEmpty {
+            }
+
+            if nothingOpen && q.isEmpty {
+                Section {
                     ContentUnavailableView {
                         Label("电脑上没有打开的窗口", systemImage: "macwindow")
+                    } description: {
+                        Text("可以直接看整个桌面，或者打开一个应用")
                     } actions: {
                         if let d = snapshot.displays.first(where: \.main) ?? snapshot.displays.first {
                             Button("看整个桌面") { model.streaming = .desktop(d) }
                                 .glassProminentButtonStyle()
                         }
-                        if !idle.isEmpty { LaunchAIMenu(apps: idle) }
                     }
-                    .padding(.top, 80)
+                    .listRowBackground(Color.clear)
                 }
+                if !idle.isEmpty {
+                    Section {
+                        ForEach(idle) { IdleAIRow(app: $0) }
+                    }
+                }
+            } else if !q.isEmpty && groups.isEmpty && urgentWins.isEmpty && agents.filter({ match($0.title, "终端") }).isEmpty {
+                ContentUnavailableView.search(text: q)
+                    .listRowBackground(Color.clear)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 24)
         }
-    }
-
-    private func section<Content: View>(_ title: String, trailing: AnyView? = nil, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
-                Spacer()
-                if let trailing { trailing.font(.subheadline) }
-            }
-            .padding(.horizontal, 4)
-            LazyVGrid(columns: columns, spacing: 16) { content() }
-        }
-    }
-
-    private func cards(_ apps: [AppEntry]) -> [WindowCardModel] {
-        apps.flatMap { app in app.windows.enumerated().map { WindowCardModel(app: app, window: $0.element, index: $0.offset) } }
+        .listStyle(.insetGrouped)
     }
 }
 
-private struct WindowCardModel: Identifiable {
+/// An app's row: icon, name, the window's title (or what its AI is doing), and a small still.
+/// Tapping opens that window; a long press has the window's actions.
+private struct AppRow: View {
+    @EnvironmentObject private var model: AppModel
+    let app: AppEntry
+    let window: WindowInfo
+    var showStatus = false
+
+    var body: some View {
+        let w = window
+        let status = model.status(of: w)
+        Button {
+            model.streaming = StreamTarget(app: app, window: w)
+        } label: {
+            HStack(spacing: 12) {
+                AppIconView(app: app, size: 34)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(app.name).font(.body.weight(.semibold)).lineLimit(1)
+                        if showStatus, let status { AIStatusBadge(status: status) }
+                    }
+                    Text(w.minimized ? "已最小化" : subtitle)
+                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Still(image: model.thumbnails[w.windowID], dimmed: w.minimized) {
+                    AppIconView(app: app, size: 20)
+                }
+            }
+            .opacity(w.minimized ? 0.55 : 1)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu { WindowActions(app: app, window: w) }
+        .accessibilityLabel([app.name, subtitle, w.minimized ? "已最小化" : "", status?.text ?? ""].filter { !$0.isEmpty }.joined(separator: "，"))
+    }
+
+    private var subtitle: String {
+        let t = window.title == app.name ? "" : window.title
+        return t.isEmpty ? "窗口" : t
+    }
+}
+
+/// An extra window of an app already shown above: its title and a chevron.
+private struct SubWindowRow: View {
+    @EnvironmentObject private var model: AppModel
     let app: AppEntry
     let window: WindowInfo
     let index: Int
 
-    var id: UInt32 { window.windowID }
+    var body: some View {
+        let w = window
+        Button {
+            model.streaming = StreamTarget(app: app, window: w)
+        } label: {
+            HStack(spacing: 8) {
+                Text(title).font(.subheadline).lineLimit(1)
+                if w.minimized { Text("已最小化").font(.caption).foregroundStyle(.secondary) }
+                if let st = model.status(of: w) { AIStatusBadge(status: st) }
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .padding(.leading, 46)
+            .opacity(w.minimized ? 0.55 : 1)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu { WindowActions(app: app, window: w) }
+    }
 
-    /// The window's own title when it says more than the app's name.
-    var subtitle: String {
-        var sub = window.title == app.name ? "" : window.title
-        if sub.isEmpty, app.windows.count > 1 { sub = "窗口 \(index + 1)" }
-        return sub
+    private var title: String {
+        let t = window.title == app.name ? "" : window.title
+        return t.isEmpty ? "窗口 \(index + 1)" : t
     }
 }
 
-/// One window: its last still, the app, and what an AI app is doing; tapping opens it.
-private struct WindowCard: View {
+/// A window's long-press actions.
+private struct WindowActions: View {
     @EnvironmentObject private var model: AppModel
-    let card: WindowCardModel
+    let app: AppEntry
+    let window: WindowInfo
 
     var body: some View {
-        let w = card.window
-        Button {
-            model.streaming = StreamTarget(app: card.app, window: w)
+        let w = window
+        Button { model.streaming = StreamTarget(app: app, window: w) } label: { Label("打开", systemImage: "arrow.up.forward.app") }
+        Button { model.focus(w) } label: { Label("在电脑上置于最前", systemImage: "macwindow.on.rectangle") }
+        if w.resized {
+            Button { model.restore(w) } label: { Label("还原窗口尺寸", systemImage: "arrow.uturn.backward") }
+        }
+        Menu {
+            ForEach([(1280.0, 800.0), (1440, 900), (1680, 1050), (1920, 1080)], id: \.0) { size in
+                Button("\(Int(size.0)) × \(Int(size.1))") { model.resize(w, width: size.0, height: size.1) }
+            }
         } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                Thumbnail(image: model.thumbnails[w.windowID], dimmed: w.minimized) {
-                    AppIconView(app: card.app, size: 36)
-                }
-                .overlay(alignment: .topTrailing) {
-                    if let st = model.status(of: w) {
-                        AIStatusBadge(status: st)
-                            .background(.regularMaterial, in: Capsule())
-                            .padding(6)
+            Label("调整窗口尺寸", systemImage: "arrow.up.left.and.arrow.down.right")
+        }
+        if app.installedCLI && app.category != "terminal" {
+            Button { model.createTerminal(preset: app.id, title: app.name) } label: {
+                Label("在终端里打开 \(app.name)", systemImage: "apple.terminal")
+            }
+        }
+        Divider()
+        Button {
+            UIPasteboard.general.string = "\(app.name) — \(w.title) (\(Int(w.bounds.width))×\(Int(w.bounds.height)))"
+        } label: {
+            Label("拷贝窗口标题", systemImage: "doc.on.doc")
+        }
+    }
+}
+
+/// An AI agent running in one of the computer's terminals (Claude Code, Codex…) and what it's
+/// doing; tapping opens the terminal.
+private struct TerminalAgentRow: View {
+    @EnvironmentObject private var model: AppModel
+    let session: TermSession
+
+    var body: some View {
+        Button {
+            model.terminalPath = [session]
+            model.tab = .terminals
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "apple.terminal.fill")
+                    .font(.system(size: 18)).foregroundStyle(.secondary)
+                    .frame(width: 34, height: 34)
+                    .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("终端").font(.body.weight(.semibold))
+                        if let st = model.status(of: session) { AIStatusBadge(status: st) }
                     }
+                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
-                .overlay(alignment: .bottomLeading) {
-                    if w.minimized {
-                        Text("已最小化")
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 7).padding(.vertical, 3)
-                            .background(.regularMaterial, in: Capsule())
-                            .padding(6)
-                    }
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var subtitle: String {
+        let t = session.title.isEmpty ? "终端" : session.title
+        return session.clients > 1 ? "\(t) · \(session.clients) 台设备在用" : t
+    }
+}
+
+/// An AI app on the computer that isn't open: one tap starts it, on the computer or in a terminal.
+private struct IdleAIRow: View {
+    @EnvironmentObject private var model: AppModel
+    let app: AppEntry
+
+    var body: some View {
+        Button {
+            if app.installedGUI { model.launchApp(app) } else { model.createTerminal(preset: app.id, title: app.name) }
+        } label: {
+            HStack(spacing: 12) {
+                AppIconView(app: app, size: 34)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(app.name).font(.body.weight(.semibold))
+                    Text(app.installedGUI ? "在电脑上打开" : "在终端里打开").font(.subheadline).foregroundStyle(.secondary)
                 }
-                HStack(spacing: 6) {
-                    AppIconView(app: card.app, size: 18)
-                    Text(card.app.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                }
-                .foregroundStyle(Color.primary)
-                if !card.subtitle.isEmpty {
-                    Text(card.subtitle).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
-                        .padding(.top, -5)
-                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .contextMenu {
-            Button { model.focus(w) } label: { Label("在电脑上置于最前", systemImage: "macwindow.on.rectangle") }
-            if w.resized {
-                Button { model.restore(w) } label: { Label("还原窗口尺寸", systemImage: "arrow.uturn.backward") }
-            }
-            Menu {
-                ForEach([(1280.0, 800.0), (1440, 900), (1680, 1050), (1920, 1080)], id: \.0) { size in
-                    Button("\(Int(size.0)) × \(Int(size.1))") { model.resize(w, width: size.0, height: size.1) }
+            if app.installedGUI && app.installedCLI {
+                Button { model.createTerminal(preset: app.id, title: app.name) } label: {
+                    Label("在终端里打开", systemImage: "apple.terminal")
                 }
-            } label: {
-                Label("调整窗口尺寸", systemImage: "arrow.up.left.and.arrow.down.right")
-            }
-            if card.app.installedCLI && card.app.category != "terminal" {
-                Button { model.createTerminal(preset: card.app.id, title: card.app.name) } label: {
-                    Label("在终端里打开 \(card.app.name)", systemImage: "apple.terminal")
-                }
-            }
-            Divider()
-            Button {
-                UIPasteboard.general.string = "\(card.app.name) — \(w.title) (\(Int(w.bounds.width))×\(Int(w.bounds.height)))"
-            } label: {
-                Label("拷贝窗口标题", systemImage: "doc.on.doc")
             }
         }
-        .accessibilityLabel([card.app.name, card.subtitle, model.status(of: w)?.text ?? ""].filter { !$0.isEmpty }.joined(separator: "，"))
     }
 }
 
-/// A window's still, filling a 16:10 frame; until one arrives, a placeholder.
-private struct Thumbnail<Placeholder: View>: View {
+/// A window's small still (16:10), until one arrives a placeholder.
+private struct Still<Placeholder: View>: View {
     let image: UIImage?
     var dimmed = false
     @ViewBuilder var placeholder: Placeholder
 
     var body: some View {
-        Color(uiColor: .secondarySystemFill)
-            .aspectRatio(16 / 10, contentMode: .fit)
+        Color(uiColor: .tertiarySystemFill)
+            .frame(width: 74, height: 46)
             .overlay {
                 if let image {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .opacity(dimmed ? 0.45 : 1)
+                    Image(uiImage: image).resizable().scaledToFill().opacity(dimmed ? 0.45 : 1)
                 } else {
                     placeholder
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .strokeBorder(Color(uiColor: .separator).opacity(0.5), lineWidth: 0.5)
             }
             .animation(.easeOut(duration: 0.2), value: image)
+    }
+}
+
+/// The computer is locked: a banner atop the list, with the unlock flow behind its button.
+private struct WindowsLockBanner: View {
+    @EnvironmentObject private var model: AppModel
+    let host: HostInfo
+
+    var body: some View {
+        let working = model.unlockStatus?.phase == .working
+        HStack(spacing: 12) {
+            Image(systemName: "lock.fill").foregroundStyle(.orange)
+                .symbolEffect(.pulse, isActive: working)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("电脑已锁屏").font(.subheadline.weight(.semibold))
+                Text(detail).font(.footnote).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if host.canUnlock {
+                Menu {
+                    Button { model.unlockNow() } label: {
+                        Label(model.unlockSettings.saved ? "解锁" : "输入密码解锁", systemImage: "lock.open")
+                    }
+                    if model.unlockSettings.saved {
+                        Button { model.unlockSheet = true } label: { Label("换个密码", systemImage: "key") }
+                    }
+                } label: {
+                    Text("解锁").font(.subheadline.weight(.semibold))
+                } primaryAction: {
+                    model.unlockNow()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.orange)
+                .disabled(working)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.orange.opacity(0.35), lineWidth: 1))
+    }
+
+    private var detail: String {
+        if let s = model.unlockStatus, s.phase != .done, !s.message.isEmpty { return s.message }
+        return model.unlockSettings.auto ? "已开启自动解锁" : "解锁后才能看到和操作窗口"
+    }
+}
+
+/// Windows the phone resized, as one small button in the top bar to put them back.
+private struct HostStatusMenu: View {
+    @EnvironmentObject private var model: AppModel
+    let host: HostInfo
+
+    static func needed(_ host: HostInfo) -> Bool { host.resizedWindows > 0 }
+
+    var body: some View {
+        Menu {
+            Button { model.restore(nil) } label: {
+                Label("还原 \(host.resizedWindows) 个调成手机尺寸的窗口", systemImage: "arrow.uturn.backward")
+            }
+        } label: {
+            Image(systemName: "rectangle.portrait.arrowtriangle.2.inward").foregroundStyle(.orange)
+        }
+        .accessibilityLabel("电脑状态")
     }
 }
 
@@ -277,56 +495,6 @@ struct AppIconView: View {
     }
 }
 
-/// What the computer needs before its windows can be used, as one small button in the top bar:
-/// a lock to unlock it, a shield for missing permissions, a phone shape for resized windows.
-private struct HostStatusMenu: View {
-    @EnvironmentObject private var model: AppModel
-    let host: HostInfo
-
-    static func needed(_ host: HostInfo) -> Bool {
-        host.screenLocked || host.resizedWindows > 0
-    }
-
-    var body: some View {
-        let working = model.unlockStatus?.phase == .working
-        Menu {
-            if host.screenLocked {
-                Section(lockText) {
-                    if host.canUnlock {
-                        Button { model.unlockNow() } label: {
-                            Label(model.unlockSettings.saved ? "解锁" : "输入密码解锁", systemImage: "lock.open")
-                        }
-                        .disabled(working)
-                        if model.unlockSettings.saved {
-                            Button { model.unlockSheet = true } label: { Label("换个密码", systemImage: "key") }
-                        }
-                    }
-                }
-            }
-            if host.resizedWindows > 0 {
-                Button { model.restore(nil) } label: {
-                    Label("还原 \(host.resizedWindows) 个调成手机尺寸的窗口", systemImage: "arrow.uturn.backward")
-                }
-            }
-        } label: {
-            Image(systemName: icon)
-                .foregroundStyle(.orange)
-                .symbolEffect(.pulse, isActive: working)
-        }
-        .accessibilityLabel(host.screenLocked ? "电脑已锁屏" : "电脑状态")
-    }
-
-    private var icon: String {
-        if host.screenLocked { return "lock.fill" }
-        return "rectangle.portrait.arrowtriangle.2.inward"
-    }
-
-    private var lockText: String {
-        if let s = model.unlockStatus, s.phase != .done, !s.message.isEmpty { return s.message }
-        return model.unlockSettings.auto ? "电脑已锁屏 · 已开启自动解锁" : "电脑已锁屏"
-    }
-}
-
 /// The computer is missing a permission: what stops working, and where to turn it on. A card atop
 /// the windows, not an icon in the corner, since without it the phone can't do its job.
 struct PermissionBanner: View {
@@ -368,65 +536,6 @@ struct PermissionBanner: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.orange.opacity(0.35), lineWidth: 1))
-    }
-}
-
-/// The AI apps on the computer that aren't open, to start one: on the computer, or in a terminal.
-private struct LaunchAIMenu: View {
-    @EnvironmentObject private var model: AppModel
-    let apps: [AppEntry]
-
-    var body: some View {
-        Menu {
-            ForEach(apps) { app in
-                if app.installedGUI {
-                    Button { model.launchApp(app) } label: { Label(app.name, systemImage: "play") }
-                } else {
-                    Button { model.createTerminal(preset: app.id, title: app.name) } label: {
-                        Label("\(app.name)（终端）", systemImage: "apple.terminal")
-                    }
-                }
-            }
-        } label: {
-            Label("打开", systemImage: "plus")
-        }
-    }
-}
-
-/// An AI agent running in one of the computer's terminals (Claude Code, Codex…), and what it's
-/// doing; tapping opens the terminal.
-private struct TerminalAgentCard: View {
-    @EnvironmentObject private var model: AppModel
-    let session: TermSession
-
-    var body: some View {
-        Button {
-            model.terminalPath = [session]
-            model.tab = .terminals
-        } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                Thumbnail(image: nil) {
-                    Image(systemName: "apple.terminal.fill").font(.system(size: 30)).foregroundStyle(Color.secondary)
-                }
-                .overlay(alignment: .topTrailing) {
-                    if let st = model.status(of: session) {
-                        AIStatusBadge(status: st)
-                            .background(.regularMaterial, in: Capsule())
-                            .padding(6)
-                    }
-                }
-                HStack(spacing: 6) {
-                    Image(systemName: "apple.terminal").font(.footnote).frame(width: 18, height: 18)
-                    Text(session.title.isEmpty ? "终端" : session.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                }
-                .foregroundStyle(Color.primary)
-                Text(session.clients > 1 ? "终端 · \(session.clients) 台设备在用" : "终端")
-                    .font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
-                    .padding(.top, -5)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 }
 
