@@ -57,10 +57,6 @@ struct ComputerList: View {
             // Names shown more than once get a short ID, to tell the computers apart.
             let names = Dictionary(grouping: all, by: \.name).filter { $0.value.count > 1 }.keys
             List {
-                if !model.tailnet.running {
-                    // Tailscale on its way: a line under the bar, not in it.
-                    TailnetLine().cardRow()
-                }
                 Section(isExpanded: $showOnline) {
                     if active {
                         CurrentConnectionRow().cardRow()
@@ -117,6 +113,9 @@ struct ComputerList: View {
                         Button { model.showComputers = false } label: { Image(systemName: "xmark") }
                             .accessibilityLabel("关闭")
                     }
+                }
+                ToolbarItem(placement: .topBarLeading) {
+                    TailnetPill()
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Menu {
@@ -398,7 +397,7 @@ private struct TailnetPill: View {
         let (color, text): (Color, String) = {
             switch model.tailnet.state {
             case "running": return (.green, "Tailscale")
-            case "starting": return (.orange, "连接中")
+            case "starting": return (.orange, "Tailscale 连接中")
             case "needs_login": return (.orange, "未登录")
             case "error": return (.red, "Tailscale 出错")
             default: return (.gray, "Tailscale 关")
@@ -477,35 +476,3 @@ extension View {
     }
 }
 
-/// Under the bar while the built-in Tailscale isn't on the tailnet: what it is doing, and where to
-/// see more. Nothing once it runs.
-private struct TailnetLine: View {
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        Button { model.tab = .me } label: {
-            HStack(spacing: 8) {
-                switch model.tailnet.state {
-                case "starting":
-                    ProgressView().controlSize(.small)
-                    Text("Tailscale 连接中，同一账号的电脑稍后出现")
-                case "needs_login":
-                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
-                    Text("Tailscale 未登录，只能找到局域网里的电脑")
-                case "error":
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
-                    Text("Tailscale 出错了，点这里查看")
-                default:
-                    Image(systemName: "circle.slash").foregroundStyle(Color.secondary)
-                    Text("Tailscale 已关闭，只能找到局域网里的电脑")
-                }
-                Spacer(minLength: 0)
-            }
-            .font(.footnote)
-            .foregroundStyle(Color.secondary)
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2)
-        }
-        .buttonStyle(.plain)
-    }
-}
