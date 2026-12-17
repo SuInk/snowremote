@@ -363,16 +363,24 @@ func Dial(ctx context.Context, network, addr string) (net.Conn, error) {
 	return tnet.DialContextTCPAddrPort(ctx, ap)
 }
 
-// PeerHosts is the address of every peer that is one host (a /32 or /128 allowed IP): where
-// computers may be, to look for.
+// PeerHosts is the address of every peer that is one host (a /32 or /128 allowed IP) and can be
+// reached now: it has an endpoint to send to, or shook hands lately. Where computers may be, to
+// look for; a phone that is away (no endpoint, no handshake) isn't asked every few seconds.
 func PeerHosts() []string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.cfg == nil {
 		return nil
 	}
+	online := map[string]bool{}
+	for _, p := range n.status.Peers {
+		online[p.PublicKey] = p.Online
+	}
 	var out []string
 	for _, p := range n.cfg.Peers {
+		if p.Endpoint == "" && !online[KeyString(p.PublicKey)] {
+			continue
+		}
 		for _, a := range p.AllowedIPs {
 			if a.IsSingleIP() {
 				out = append(out, a.Addr().String())
