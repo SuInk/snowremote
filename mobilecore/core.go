@@ -232,17 +232,33 @@ func (c *Core) Connect(endpoints string) {
 		// Back in front after the app was put away, the Tailscale node takes a few seconds to be
 		// on the tailnet again: a computer reached only that way (away from home) waits for it
 		// rather than failing at once.
+		// The local network first, at once: at home the computer answers there in a moment,
+		// without waiting for Tailscale.
+		ep := ""
 		if c.wantsTailnet(cands) && !tailnet.Running() {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			tailnet.WaitRunning(ctx)
-			cancel()
+			var local []string
+			for _, x := range cands {
+				if host, _, err := net.SplitHostPort(x); err != nil || !tailnet.IsTailnetHost(host) {
+					local = append(local, x)
+				}
+			}
+			if len(local) > 0 {
+				ep = raceOnly(local)
+			}
+			if ep == "" {
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				tailnet.WaitRunning(ctx)
+				cancel()
+			}
 			if !c.current(seq) {
 				return
 			}
 		}
-		ep := cands[0]
-		if len(cands) > 1 {
-			ep = race(cands, "")
+		if ep == "" {
+			ep = cands[0]
+			if len(cands) > 1 {
+				ep = race(cands, "")
+			}
 		}
 		log.Printf("[mobilecore] connect %v: trying %s", cands, ep)
 		c.dial(seq, ep, tailnetFallback(cands, ep))
@@ -459,6 +475,31 @@ func classify(err error) (code, message string) {
 		return ErrCodeNetwork, plain
 	}
 	return ErrCodeNetwork, "无法连接电脑：" + msg
+}
+
+// raceOnly is the first of cands to answer, or "" when none does.
+func raceOnly(cands []string) string {
+	won := make(chan string, len(cands))
+	for _, ep := range cands {
+		go func(ep string) {
+			ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+			defer cancel()
+			var d net.Dialer
+			conn, err := d.DialContext(ctx, "tcp", ep)
+			if err != nil {
+				won <- ""
+				return
+			}
+			_ = conn.Close()
+			won <- ep
+		}(ep)
+	}
+	for range cands {
+		if ep := <-won; ep != "" {
+			return ep
+		}
+	}
+	return ""
 }
 
 // race dials each candidate and returns the first that answers; fallback (or the first
