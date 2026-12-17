@@ -72,12 +72,6 @@ struct ComputerList: View {
                             Text("正在查找电脑…").foregroundStyle(Color.secondary)
                         }
                     }
-                } header: {
-                    Text("我的设备")
-                } footer: {
-                    if !model.tailnet.running {
-                        Text("Tailscale 正在启动，同一账号里的电脑稍后出现。")
-                    }
                 }
 
                 SSHServersSection(adding: $addingSSH)
@@ -113,6 +107,9 @@ struct ComputerList: View {
                         Button { model.showComputers = false } label: { Image(systemName: "xmark") }
                             .accessibilityLabel("关闭")
                     }
+                }
+                ToolbarItem(placement: .topBarLeading) {
+                    TailnetPill()
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Menu {
@@ -185,7 +182,11 @@ private struct CurrentConnectionRow: View {
             if s.isConnecting {
                 row(s) // its 取消 must stay a button of its own
             } else {
-                Button { open(s) } label: { content(s) }
+                VStack(spacing: 12) {
+                    Button { open(s) } label: { content(s) }
+                        .buttonStyle(.plain)
+                    if s.phase == .connected { actions }
+                }
             }
         }
         .onAppear {
@@ -199,6 +200,29 @@ private struct CurrentConnectionRow: View {
             Button("刷新") { model.refreshState() }
             Button("断开", role: .destructive) { model.disconnect() }
         }
+    }
+
+    /// Straight to what the computer is used for, without going through its desktop.
+    private var actions: some View {
+        HStack(spacing: 8) {
+            action("桌面", "display") { open(model.connection) }
+            action("窗口", "macwindow.on.rectangle") { model.tab = .windows }
+            AttachMenu(symbol: "doc.on.doc") { model.send(files: $0, pasteInto: nil) }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .modifier(ActionChip(title: "传文件"))
+            action("终端", "apple.terminal") { model.tab = .terminals }
+        }
+    }
+
+    private func action(_ title: String, _ symbol: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 36, height: 36)
+        }
+        .buttonStyle(.borderless)
+        .modifier(ActionChip(title: title))
     }
 
     private func open(_ s: ConnectionState) {
@@ -369,5 +393,48 @@ private struct ComputerRow: View {
         }
         if let n = computer.nearby, !n.hasGUI { parts.append("仅终端") }
         return parts.joined(separator: " · ")
+    }
+}
+
+
+/// A quick action under the connected computer: an icon over its name, in a tinted tile.
+private struct ActionChip: ViewModifier {
+    let title: String
+
+    func body(content: Content) -> some View {
+        VStack(spacing: 2) {
+            content
+            Text(title).font(.caption2.weight(.medium)).foregroundStyle(Color.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .tint(.primary)
+    }
+}
+
+/// Where the built-in Tailscale is, at a glance: a dot and a word, the details in 设置.
+private struct TailnetPill: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        let (color, text): (Color, String) = {
+            switch model.tailnet.state {
+            case "running": return (.green, "Tailscale")
+            case "starting": return (.orange, "连接中")
+            case "needs_login": return (.orange, "未登录")
+            case "error": return (.red, "Tailscale 出错")
+            default: return (.gray, "Tailscale 关")
+            }
+        }()
+        Button { model.tab = .me } label: {
+            HStack(spacing: 5) {
+                Circle().fill(color).frame(width: 7, height: 7)
+                Text(text).font(.footnote.weight(.medium))
+            }
+            .padding(.horizontal, 4)
+        }
+        .tint(.primary)
+        .accessibilityLabel("Tailscale：\(text)")
     }
 }
