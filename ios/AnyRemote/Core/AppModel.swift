@@ -154,6 +154,8 @@ final class AppModel: ObservableObject {
         loadSSHHosts()
         startTailnetIfOn()
         startWireGuardIfOn()
+        // `-startTab settings` on the launch command line (devicectl, Xcode): open on 设置.
+        if UserDefaults.standard.string(forKey: "startTab") == "settings" { tab = .me }
         if core == nil {
             alert = "启动失败：" + (err?.localizedDescription ?? "无法创建本机身份")
         }
