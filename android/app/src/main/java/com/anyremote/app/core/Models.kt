@@ -94,6 +94,11 @@ data class ConnectionState(
     val p2p: Boolean = false,
     @SerialName("error_code") val errorCode: String = "",
     @SerialName("error_message") val errorMessage: String = "",
+    /// "tailnet" when the connection goes through this app's own Tailscale node.
+    val route: String = "",
+    /// Through the tailnet: "direct" or "derp" (Tailscale's relay, in region tailnetAddr).
+    @SerialName("tailnet_path") val tailnetPath: String = "",
+    @SerialName("tailnet_addr") val tailnetAddr: String = "",
 ) {
     val isRelay: Boolean get() = endpoint.contains("/r/")
     val isForwarded: Boolean get() = endpoint.contains("/f/")
@@ -143,30 +148,20 @@ fun collapseReplaced(list: List<SavedComputer>): List<SavedComputer> {
 }
 
 /// A computer to list: remembered, found nearby, or both, merged by host ID.
-/// A computer of the account's on the built-in gateway (relay.HostStatus).
-@Serializable
-data class GatewayHost(
-    @SerialName("host_id") val hostId: String,
-    val hostname: String = "",
-    val online: Boolean = false,
-)
-
 data class Computer(
     val id: String,
     val name: String,
     val reach: Reach,
     val saved: SavedComputer? = null,
     val nearby: NearbyHost? = null,
-    val onAccount: Boolean = false,
 ) {
-    enum class Reach { LAN, TAILSCALE, RELAY, GATEWAY, OFFLINE }
+    enum class Reach { LAN, TAILSCALE, RELAY, OFFLINE }
 
     val reachText: String
         get() = when (reach) {
             Reach.LAN -> "局域网"
             Reach.TAILSCALE -> "Tailscale"
             Reach.RELAY -> nearby?.via?.let { "经 $it 转接" } ?: "经其他电脑转接"
-            Reach.GATEWAY -> "经网关"
             Reach.OFFLINE -> "不在线"
         }
 }

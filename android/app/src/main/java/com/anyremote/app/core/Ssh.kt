@@ -158,7 +158,7 @@ class SshSession(val host: SshHost, private val core: Core, private val scope: C
         }
         val pw = password
         scope.launch {
-            val out = withContext(sshThread) { core.openSSH(host.id, pw, trust, cols.toLong(), rows.toLong(), sink) }
+            val out = withContext(sshThread) { core.openSSH(host.id, pw, trust, false, cols.toLong(), rows.toLong(), sink) }
             if (gen != generation) return@launch
             val r = runCatching { json.decodeFromString(SshResult.serializer(), out) }.getOrDefault(SshResult(code = "error", message = "连接失败"))
             if (r.ok) {

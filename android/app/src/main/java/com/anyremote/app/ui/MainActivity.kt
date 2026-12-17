@@ -30,33 +30,13 @@ class MainActivity : ComponentActivity() {
         model.becameActive()
     }
 
-    override fun onResume() {
-        super.onResume()
-        model.account.resumed()
-    }
-
-    override fun onPause() {
-        super.onPause()
-        model.account.paused()
-    }
-
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) model.wentToBackground()
     }
 
-    /// anyremote:// links: GitHub's or Apple's sign-in answer (anyremote://auth/github?…, anyremote://auth/apple?…).
-    /// Links to a computer by its address (the old pairing links) are ignored: only the account's computers connect.
-    private fun handleLink(intent: Intent?) {
-        val link = intent?.dataString ?: return
-        val uri = intent.data
-        if (uri?.scheme == "anyremote" && uri.host == "auth" && uri.path.orEmpty().startsWith("/github")) {
-            model.account.finishGitHub(link)
-            return
-        }
-        if (uri?.scheme == "anyremote" && uri.host == "auth" && uri.path.orEmpty().startsWith("/apple")) {
-            model.account.finishApple(link)
-            return
-        }
-    }
+    /// anyremote:// links: nothing to do with them now (the old account's sign-in answers and
+    /// pairing links); opening one just brings the app forward.
+    @Suppress("UNUSED_PARAMETER")
+    private fun handleLink(intent: Intent?) {}
 }

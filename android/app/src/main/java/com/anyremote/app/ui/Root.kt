@@ -51,7 +51,9 @@ import com.anyremote.app.stream.StreamScreen
 fun Root(model: AppModel) {
     val target = model.streaming
     val ssh = model.ssh.session
-    if (ssh != null) {
+    if (model.tailnet.needsLogin && ssh == null) {
+        TailnetWelcome(model.tailnet) // sign in to Tailscale first: the computers come from it
+    } else if (ssh != null) {
         AnyRemoteTheme(dark = true) { SshTerminalScreen(model, ssh) } // a terminal is always on black
     } else if (target != null) {
         BackHandler { model.streaming = null }
@@ -63,7 +65,7 @@ fun Root(model: AppModel) {
                     TabItem(model, AppModel.Tab.DEVICES, "电脑", Icons.Outlined.Laptop, if (model.newNearby) -1 else 0)
                     TabItem(model, AppModel.Tab.WINDOWS, "窗口", Icons.Outlined.WebAsset, model.windowsNeedingYou)
                     TabItem(model, AppModel.Tab.TERMINALS, "终端", Icons.Outlined.Terminal, model.terminalsNeedingYou)
-                    TabItem(model, AppModel.Tab.SETTINGS, "设置", Icons.Outlined.Settings, if (model.account.approvals.isNotEmpty()) -1 else 0)
+                    TabItem(model, AppModel.Tab.SETTINGS, "设置", Icons.Outlined.Settings, if (model.tailnet.status.state == "needs_login" || model.tailnet.status.state == "error") -1 else 0)
                 }
             },
         ) { inner ->
@@ -78,8 +80,6 @@ fun Root(model: AppModel) {
         }
     }
 
-    model.account.recoveryToShow?.let { RecoveryCodeDialog(model.account, it) }
-    if (model.account.recoveryToShow == null) model.account.approvals.firstOrNull()?.let { ApprovalDialog(model.account, it) }
     model.alert?.let { msg ->
         AlertDialog(
             onDismissRequest = { model.alert = null },

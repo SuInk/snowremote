@@ -113,7 +113,7 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
                     Text("附近还没找到电脑", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "确认电脑上开着 AnyRemote、登录了同一个账号。",
+                        "确认电脑上开着 AnyRemote、登录了同一个 Tailscale 账号。",
                         color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                     )
                 }
@@ -170,7 +170,6 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String) {
                     failed != null -> failed
                     isCurrent && conn.connecting -> "正在连接…"
                     isCurrent -> "已连接 · " + model.route()
-                    c.onAccount -> c.reachText + " · 同一账号"
                     else -> c.reachText
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {

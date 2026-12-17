@@ -54,7 +54,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private var lastAIStatus = mapOf<String, String>()
 
     val core: Core?
-    val account: AccountModel
+    /// The app's own Tailscale node: how this phone finds and reaches its computers.
+    val tailnet: TailnetModel
     /// Servers reached over SSH, beside the computers.
     val ssh: SshModel
     private val main = Handler(Looper.getMainLooper())
@@ -80,13 +81,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             alert = "启动失败：${e.message ?: "无法创建本机身份"}"
             null
         }
-        account = AccountModel(core, prefs, viewModelScope)
+        tailnet = TailnetModel(core, prefs, viewModelScope)
         ssh = SshModel(core, viewModelScope)
         prefs.getString("savedComputers", null)?.let {
             val list = runCatching { json.decodeFromString(ListSerializer(SavedComputer.serializer()), it) }.getOrDefault(emptyList())
             saved = collapseReplaced(list)
             if (saved.size != list.size) persistSaved()
         }
+        tailnet.startIfOn()
     }
 
     val deviceId: String get() = core?.deviceID() ?: ""
@@ -102,7 +104,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// Starts looking for computers and reconnects to the last one, at launch and on coming back.
     fun becameActive() {
         active = true
-        account.becameActive()
+        tailnet.startIfOn()
         startDiscovery()
         when (connection.phase) {
             ConnectionState.PHASE_CONNECTED, ConnectionState.PHASE_CONNECTING -> return
@@ -119,7 +121,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun wentToBackground() {
         active = false
-        account.wentToBackground()
         reconnectJob?.cancel()
         reconnectJob = null
         core?.stopDiscovery()
@@ -142,7 +143,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun handle(kind: String, payload: String) {
         when (kind) {
-            Mobilecore.EventAccountSession -> account.onSession(payload)
+            Mobilecore.EventTailnet -> if (tailnet.changed(payload)) startDiscovery() // look on the tailnet now
             Mobilecore.EventState -> {
                 val s = runCatching { json.decodeFromString(ConnectionState.serializer(), payload) }.getOrNull() ?: return
                 val was = connection.phase
@@ -210,6 +211,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// How the connection gets there.
     fun route(short: Boolean = false): String {
         val c = connection
+        if (c.route == "tailnet") {
+            return when (c.tailnetPath) {
+                "direct" -> if (short) "Tailscale 直连" else "Tailscale 直连"
+                "derp" -> if (short) "Tailscale 中继" else "经 Tailscale 中继（${c.tailnetAddr}）"
+                else -> "Tailscale"
+            }
+        }
         return when {
             c.p2p -> if (short) "P2P" else "P2P 直连"
             c.isRelay -> "经网关"
@@ -289,11 +297,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val eps = mutableListOf<String>()
         c.nearby?.endpoint?.split(",")?.filter { it.isNotBlank() }?.let { eps.addAll(it) }
         c.saved?.endpoints?.split(",")?.forEach { if (it.isNotBlank() && it !in eps) eps.add(it) }
-        // The account's computers, last: through the built-in gateway, from any network.
-        if (c.onAccount || account.gatewayHosts.containsKey(c.id)) {
-            val gw = Mobilecore.relayEndpoint(Mobilecore.DefaultGateway, c.id)
-            if (gw !in eps) eps.add(gw)
-        }
         return eps.joinToString(",")
     }
 
@@ -439,25 +442,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         get() {
             val byId = linkedMapOf<String, Computer>()
             for (s in saved) byId[s.hostId] = Computer(s.hostId, s.name, Computer.Reach.OFFLINE, saved = s)
-            // The account's computers let this phone in without a code: they're yours, not new.
-            account.status?.takeIf { it.active }?.devices?.filter { !it.isSelf && !it.isPhone }?.forEach { d ->
-                val c = byId[d.deviceId] ?: Computer(d.deviceId, d.name, Computer.Reach.OFFLINE)
-                byId[d.deviceId] = c.copy(name = d.name.ifEmpty { c.name }, onAccount = true)
-            }
-            if (account.signedIn) {
-                for ((id, h) in account.gatewayHosts) {
-                    val c = byId[id] ?: Computer(id, h.hostname.ifEmpty { id }, Computer.Reach.OFFLINE)
-                    byId[id] = c.copy(
-                        onAccount = true,
-                        reach = if (h.online && c.reach == Computer.Reach.OFFLINE) Computer.Reach.GATEWAY else c.reach,
-                    )
-                }
-            }
             val nearbyOnly = mutableListOf<Computer>()
             for (n in nearby) {
                 val reach = when (n.source) {
                     "tailscale" -> Computer.Reach.TAILSCALE
-                    "relay" -> Computer.Reach.RELAY
                     else -> Computer.Reach.LAN
                 }
                 val known = byId[n.hostId]

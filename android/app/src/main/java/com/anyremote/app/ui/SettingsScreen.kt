@@ -24,7 +24,6 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.anyremote.app.core.ACCOUNT_SERVICE
 import com.anyremote.app.core.AppModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -32,20 +31,15 @@ import com.anyremote.app.core.AppModel
 fun SettingsScreen(model: AppModel) {
     Scaffold(topBar = { CenterAlignedTopAppBar(title = { Text("设置") }) }) { inner ->
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = inner.calculateTopPadding() + 8.dp, bottom = 24.dp)) {
-            item { AccountGroup(model.account) }
+            item { TailnetGroup(model.tailnet) }
             item {
-                val uri = LocalUriHandler.current
                 Group("关于") {
                     Row2("版本", "0.1（安卓预览版）")
                     Divider()
                     Row2("本机 ID", model.deviceId.take(12))
-                    Divider()
-                    Row2("服务条款", "", color = MaterialTheme.colorScheme.primary) { uri.openUri("$ACCOUNT_SERVICE/terms") }
-                    Divider()
-                    Row2("隐私政策", "", color = MaterialTheme.colorScheme.primary) { uri.openUri("$ACCOUNT_SERVICE/privacy") }
                 }
                 Text(
-                    "手机和电脑之间全程端到端加密，经网关连接时网关也看不到内容。",
+                    "手机和电脑之间全程端到端加密，经 Tailscale 中继时中继也看不到内容。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp),
                 )
