@@ -31,6 +31,7 @@ type sshTerm struct {
 	sess   *sshconn.Session
 	widget *terminal.Terminal
 	seq    int
+	stats  *sshconn.Stats // the server's usage, every few seconds while open (ssh_stats_ui.go)
 }
 
 // sshForm is the 添加/编辑 SSH 服务器 dialog's fields.
@@ -152,6 +153,7 @@ func (a *App) dialSSHRemember(id, password, trust string, remember bool) {
 				return
 			}
 			t.phase, t.sess, t.widget, t.pw = "open", s, w, ""
+			a.pollSSHStats(id, t)
 			go func() {
 				<-s.Done()
 				a.runUI(func() {
@@ -237,6 +239,8 @@ func (a *App) renderSidebarSSH(c *ui.Context) {
 			ui.Text(c, h.Label()).FontSize(13.5).TextColor(t.Text).Grow(1).MinWidth(0).SingleLine().Margin(0, 0, 0, 5)
 			if term != nil && term.phase == "connecting" {
 				ui.Spinner(c).Size(12, 12)
+			} else if term != nil && term.phase == "open" {
+				sshSidebarCPU(c, term.stats)
 			}
 		})
 		btn.ContextMenu(func(m *ui.Menu) { a.buildSSHMenu(m, h.ID) })
@@ -321,6 +325,7 @@ func (a *App) renderSSHPage(c *ui.Context) {
 		term = a.sshTerms[h.ID]
 	}
 	if term.phase == "open" && term.widget != nil {
+		renderSSHStatsStrip(c, term.stats)
 		ui.Box(c).Grow(1).Basis(0).FillWidth().Padding(4, 8, 4, 8).Children(func() {
 			terminal.View(c.Key("ssh-view-"+h.ID), term.widget).Fill()
 		})

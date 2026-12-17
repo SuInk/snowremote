@@ -242,7 +242,12 @@ final class SSHSession: NSObject, ObservableObject {
         case closed
     }
 
-    @Published var phase: Phase = .connecting
+    @Published var phase: Phase = .connecting {
+        didSet { phase == .connected ? startStats() : stopStats() }
+    }
+    /// The server's usage, every few seconds while connected.
+    @Published var stats: SSHStats?
+    private var statsTask: Task<Void, Never>?
     let host: SSHHost
     private let core: MobilecoreCore?
     weak var view: TerminalView?
@@ -335,8 +340,28 @@ final class SSHSession: NSObject, ObservableObject {
         if attempt == 0 { connect() }
     }
 
+    private func startStats() {
+        guard statsTask == nil, let core else { return }
+        statsTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let json = await Task.detached { core.sshStatsJSON() }.value
+                guard !Task.isCancelled else { return }
+                if let st = try? JSONDecoder().decode(SSHStats.self, from: Data(json.utf8)) {
+                    await MainActor.run { self?.stats = st }
+                }
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+
+    private func stopStats() {
+        statsTask?.cancel()
+        statsTask = nil
+    }
+
     /// Leaving the screen ends the connection.
     func close() {
+        stopStats()
         leaving = true
         if phase == .connected { core?.closeSSH() }
     }
@@ -442,6 +467,11 @@ struct SSHTerminalScreen: View {
             SSHTerminalHost(session: session)
                 .background(Color.black)
                 .ignoresSafeArea(.container, edges: .bottom)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if session.phase == .connected, let st = session.stats {
+                        SSHStatsStrip(stats: st)
+                    }
+                }
                 .overlay { overlay }
                 .navigationTitle(host.label.isEmpty ? host.target : host.label)
                 .navigationBarTitleDisplayMode(.inline)
