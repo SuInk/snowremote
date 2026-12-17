@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 /// The 电脑 panel: the connected computer, the computers found on the LAN and the tailnet, the
@@ -57,14 +58,15 @@ struct ComputerList: View {
             // Names shown more than once get a short ID, to tell the computers apart.
             let names = Dictionary(grouping: all, by: \.name).filter { $0.value.count > 1 }.keys
             List {
-                Section(isExpanded: $showOnline) {
+                Section {
+                  if showOnline {
                     if active {
                         CurrentConnectionRow().cardRow()
-                        if model.connection.phase == .connected {
-                            ConnectionActions().cardRow()
-                        }
                         if model.connection.phase == .connected, let agent = model.snapshot?.agent, agent.available {
                             AgentScreenRow(agent: agent)
+                                .padding(.horizontal, 16).padding(.vertical, 10)
+                                .deviceCard()
+                                .cardRow()
                         }
                     }
                     ForEach(online) { c in
@@ -75,20 +77,24 @@ struct ComputerList: View {
                             ProgressView().controlSize(.small)
                             Text("正在查找电脑…").foregroundStyle(Color.secondary)
                         }
+                        .cardRow()
                     }
+                  }
                 } header: {
-                    Text("在线 \(online.count + (active ? 1 : 0))")
+                    FoldHeader(title: "在线 \(online.count + (active ? 1 : 0))", open: $showOnline)
                 }
 
                 SSHServersSection(adding: $addingSSH)
 
                 if !offline.isEmpty {
-                    Section(isExpanded: $showOffline) {
-                        ForEach(offline) { c in
-                            ComputerRow(computer: c, showID: names.contains(c.name)).cardRow()
+                    Section {
+                        if showOffline {
+                            ForEach(offline) { c in
+                                ComputerRow(computer: c, showID: names.contains(c.name)).cardRow()
+                            }
                         }
                     } header: {
-                        Text("离线 \(offline.count)")
+                        FoldHeader(title: "离线 \(offline.count)", open: $showOffline)
                     }
                 }
 
@@ -101,7 +107,8 @@ struct ComputerList: View {
                     }
                 }
             }
-            .listStyle(.sidebar) // sections that fold, as 在线 and 离线
+            // Plain: a grouped or sidebar list rounds each row its own (large) way over the cards.
+            .listStyle(.plain)
             .listRowSpacing(10)
             .scrollContentBackground(.hidden)
             .background(Color(uiColor: .systemGroupedBackground))
@@ -113,9 +120,6 @@ struct ComputerList: View {
                         Button { model.showComputers = false } label: { Image(systemName: "xmark") }
                             .accessibilityLabel("关闭")
                     }
-                }
-                ToolbarItem(placement: .topBarLeading) {
-                    TailnetPill()
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Menu {
@@ -181,6 +185,9 @@ private struct AgentScreenRow: View {
 /// connecting, a way to stop.
 private struct CurrentConnectionRow: View {
     @EnvironmentObject private var model: AppModel
+    @State private var photos: [PhotosPickerItem] = []
+    @State private var pickingPhotos = false
+    @State private var pickingFiles = false
 
     var body: some View {
         let s = model.connection
@@ -205,9 +212,37 @@ private struct CurrentConnectionRow: View {
         .swipeActions {
             Button("断开", role: .destructive) { model.disconnect() }
         }
+        // Long press: straight to what the computer is used for, without going through its desktop.
         .contextMenu {
-            Button("刷新") { model.refreshState() }
-            Button("断开", role: .destructive) { model.disconnect() }
+            if s.phase == .connected {
+                Button { open(s) } label: { Label("桌面", systemImage: "display") }
+                Button { model.tab = .windows } label: { Label("窗口", systemImage: "macwindow.on.rectangle") }
+                Button { model.tab = .terminals } label: { Label("终端", systemImage: "apple.terminal") }
+                Menu {
+                    Button { pickingPhotos = true } label: { Label("照片或视频", systemImage: "photo.on.rectangle") }
+                    Button { pickingFiles = true } label: { Label("文件", systemImage: "doc") }
+                } label: {
+                    Label("传文件", systemImage: "doc.on.doc")
+                }
+                Divider()
+            }
+            Button { model.refreshState() } label: { Label("刷新", systemImage: "arrow.clockwise") }
+            Button(role: .destructive) { model.disconnect() } label: { Label("断开", systemImage: "xmark.circle") }
+        }
+        .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
+        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { model.send(files: urls, pasteInto: nil) }
+        }
+        .onChange(of: photos) { _, items in
+            guard !items.isEmpty else { return }
+            photos = []
+            Task {
+                var urls: [URL] = []
+                for item in items {
+                    if let f = try? await item.loadTransferable(type: PickedFile.self) { urls.append(f.url) }
+                }
+                model.send(files: urls, pasteInto: nil)
+            }
         }
     }
 
@@ -352,50 +387,6 @@ private struct ComputerRow: View {
 }
 
 
-/// A quick action under the connected computer: an icon over its name, in a tinted tile.
-private struct ActionChip: ViewModifier {
-    let title: String
-
-    func body(content: Content) -> some View {
-        VStack(spacing: 2) {
-            content
-            Text(title).font(.caption2.weight(.medium)).foregroundStyle(Color.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 6)
-        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .tint(.primary)
-    }
-}
-
-/// Where the built-in Tailscale is, at a glance: a dot and a word, the details in 设置.
-private struct TailnetPill: View {
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        let (color, text): (Color, String) = {
-            // Tailscale not on but the user's WireGuard network is: that is the way out now.
-            if !model.tailnet.running && model.wireguard.running { return (.green, "WireGuard") }
-            switch model.tailnet.state {
-            case "running": return (.green, "Tailscale")
-            case "starting": return (.orange, "Tailscale 连接中")
-            case "needs_login": return (.orange, "未登录")
-            case "error": return (.red, "Tailscale 出错")
-            default: return (.gray, "Tailscale 关")
-            }
-        }()
-        Button { model.tab = .me } label: {
-            HStack(spacing: 5) {
-                Circle().fill(color).frame(width: 7, height: 7)
-                Text(text).font(.footnote.weight(.medium))
-            }
-            .padding(.horizontal, 4)
-        }
-        .tint(.primary)
-        .accessibilityLabel("网络：\(text)")
-    }
-}
-
 /// A computer's screen as last seen, small, with where it is in a corner: the list's picture of it.
 struct ScreenThumb: View {
     struct Badge {
@@ -444,7 +435,7 @@ struct ScreenThumb: View {
 extension View {
     /// A list row that is its own card: no inset, separator or cell background of the list's.
     func cardRow() -> some View {
-        listRowInsets(EdgeInsets())
+        listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
     }
@@ -452,46 +443,33 @@ extension View {
     /// A computer's card: its screen flush on the left, the rest on a rounded tile.
     func deviceCard() -> some View {
         background(Color(uiColor: .secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
 
-/// Straight to what the connected computer is used for, without going through its desktop: a row
-/// of its own under the computer's card, so it reads the app's model itself.
-struct ConnectionActions: View {
-    @EnvironmentObject private var model: AppModel
+/// A section's title that folds it: the count, and a chevron that turns.
+private struct FoldHeader: View {
+    let title: String
+    @Binding var open: Bool
 
-    var body: some View { actions }
-
-    private var actions: some View {
-        HStack(spacing: 8) {
-            action("桌面", "display") { open(model.connection) }
-            action("窗口", "macwindow.on.rectangle") { model.tab = .windows }
-            AttachMenu(symbol: "doc.on.doc") { model.send(files: $0, pasteInto: nil) }
-                .environment(\.inGlassBar, true) // a plain icon, as its neighbours
-                .modifier(ActionChip(title: "传文件"))
-            action("终端", "apple.terminal") { model.tab = .terminals }
+    var body: some View {
+        Button {
+            withAnimation(.snappy) { open.toggle() }
+        } label: {
+            HStack {
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
+                Spacer()
+                Image(systemName: "chevron.down")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.secondary)
+                    .rotationEffect(.degrees(open ? 0 : -90))
+            }
+            .padding(.horizontal, 4)
+            .contentShape(Rectangle())
         }
-    }
-
-    private func action(_ title: String, _ symbol: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) {
-            Image(systemName: symbol)
-                .font(.system(size: 16, weight: .semibold))
-                .frame(width: 36, height: 36)
-        }
-        .buttonStyle(.borderless)
-        .modifier(ActionChip(title: title))
-    }
-
-    private func open(_ s: ConnectionState) {
-        if let c = model.computers.mine.first(where: { $0.id == s.host.hostID })
-            ?? model.computers.nearbyOnly.first(where: { $0.id == s.host.hostID }) {
-            model.switchTo(c)
-        } else if let snap = model.snapshot, let d = snap.displays.first(where: \.main) ?? snap.displays.first {
-            model.streaming = .desktop(d)
-        }
+        .buttonStyle(.plain)
     }
 }
