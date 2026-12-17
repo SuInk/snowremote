@@ -57,15 +57,22 @@ struct ComputerList: View {
             // Names shown more than once get a short ID, to tell the computers apart.
             let names = Dictionary(grouping: all, by: \.name).filter { $0.value.count > 1 }.keys
             List {
+                if !model.tailnet.running {
+                    // Tailscale on its way: a line under the bar, not in it.
+                    TailnetLine().cardRow()
+                }
                 Section(isExpanded: $showOnline) {
                     if active {
-                        CurrentConnectionRow()
+                        CurrentConnectionRow().cardRow()
+                        if model.connection.phase == .connected {
+                            CurrentConnectionRow().actions.cardRow()
+                        }
                         if model.connection.phase == .connected, let agent = model.snapshot?.agent, agent.available {
                             AgentScreenRow(agent: agent)
                         }
                     }
                     ForEach(online) { c in
-                        ComputerRow(computer: c, showID: names.contains(c.name))
+                        ComputerRow(computer: c, showID: names.contains(c.name)).cardRow()
                     }
                     if online.isEmpty, !active {
                         HStack(spacing: 8) {
@@ -82,7 +89,7 @@ struct ComputerList: View {
                 if !offline.isEmpty {
                     Section(isExpanded: $showOffline) {
                         ForEach(offline) { c in
-                            ComputerRow(computer: c, showID: names.contains(c.name))
+                            ComputerRow(computer: c, showID: names.contains(c.name)).cardRow()
                         }
                     } header: {
                         Text("离线 \(offline.count)")
@@ -100,17 +107,16 @@ struct ComputerList: View {
             }
             .listStyle(.sidebar) // sections that fold, as 在线 and 离线
             .listRowSpacing(10)
+            .scrollContentBackground(.hidden)
+            .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle(embedded ? title : "电脑")
-            .navigationBarTitleDisplayMode(embedded ? .large : .inline)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if !embedded {
                     ToolbarItem(placement: .cancellationAction) {
                         Button { model.showComputers = false } label: { Image(systemName: "xmark") }
                             .accessibilityLabel("关闭")
                     }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    TailnetPill()
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Menu {
@@ -181,13 +187,15 @@ private struct CurrentConnectionRow: View {
         let s = model.connection
         Group {
             if s.isConnecting {
-                row(s) // its 取消 must stay a button of its own
-            } else {
-                VStack(spacing: 12) {
-                    Button { open(s) } label: { content(s) }
-                        .buttonStyle(.plain)
-                    if s.phase == .connected { actions }
+                // Its 取消 must stay a button of its own.
+                HStack(spacing: 14) {
+                    ScreenThumb(image: model.screenStills[s.host.hostID], badge: .init(text: "连接中", color: .orange))
+                    row(s).padding(.trailing, 16)
                 }
+                .deviceCard()
+            } else {
+                Button { open(s) } label: { content(s) }
+                    .buttonStyle(.plain)
             }
         }
         .onAppear {
@@ -204,7 +212,7 @@ private struct CurrentConnectionRow: View {
     }
 
     /// Straight to what the computer is used for, without going through its desktop.
-    private var actions: some View {
+    var actions: some View {
         HStack(spacing: 8) {
             action("桌面", "display") { open(model.connection) }
             action("窗口", "macwindow.on.rectangle") { model.tab = .windows }
@@ -242,8 +250,9 @@ private struct CurrentConnectionRow: View {
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Color(uiColor: .tertiaryLabel))
+                    .padding(.trailing, 16)
             }
-            .contentShape(Rectangle())
+            .deviceCard()
     }
 
     private func row(_ s: ConnectionState) -> some View {
@@ -295,7 +304,9 @@ private struct ComputerRow: View {
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Color(uiColor: .tertiaryLabel))
+                    .padding(.trailing, 16)
             }
+            .deviceCard()
         }
         .onAppear { model.loadScreenStill(computer.id) }
         .swipeActions {
@@ -432,7 +443,7 @@ struct ScreenThumb: View {
                         )
                 }
             }
-            .frame(width: 116, height: 72)
+            .frame(width: 150, height: 86)
             .clipped()
             .saturation(dim ? 0 : 1)
             .opacity(dim ? 0.55 : 1)
@@ -446,8 +457,55 @@ struct ScreenThumb: View {
                 .padding(5)
             }
         }
-        .frame(width: 116, height: 72)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+        .frame(width: 150, height: 86)
+    }
+}
+
+extension View {
+    /// A list row that is its own card: no inset, separator or cell background of the list's.
+    func cardRow() -> some View {
+        listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+    }
+
+    /// A computer's card: its screen flush on the left, the rest on a rounded tile.
+    func deviceCard() -> some View {
+        background(Color(uiColor: .secondarySystemGroupedBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+/// Under the bar while the built-in Tailscale isn't on the tailnet: what it is doing, and where to
+/// see more. Nothing once it runs.
+private struct TailnetLine: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        Button { model.tab = .me } label: {
+            HStack(spacing: 8) {
+                switch model.tailnet.state {
+                case "starting":
+                    ProgressView().controlSize(.small)
+                    Text("Tailscale 连接中，同一账号的电脑稍后出现")
+                case "needs_login":
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                    Text("Tailscale 未登录，只能找到局域网里的电脑")
+                case "error":
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                    Text("Tailscale 出错了，点这里查看")
+                default:
+                    Image(systemName: "circle.slash").foregroundStyle(Color.secondary)
+                    Text("Tailscale 已关闭，只能找到局域网里的电脑")
+                }
+                Spacer(minLength: 0)
+            }
+            .font(.footnote)
+            .foregroundStyle(Color.secondary)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+        }
+        .buttonStyle(.plain)
     }
 }
