@@ -109,7 +109,12 @@ extension AppModel {
 struct WireGuardSection: View {
     @EnvironmentObject private var model: AppModel
     @State private var on = false
-    @State private var editing = false
+    /// The editor, kept by the settings page: a sheet on a List section goes away when the list
+    /// redraws the section (the status changes every few seconds).
+    @Binding var editing: Bool
+    /// What the editor shows, taken once when it opens, so a redraw doesn't put a fresh template
+    /// back over what is being typed.
+    @Binding var draft: String
 
     var body: some View {
         let st = model.wireguard
@@ -120,7 +125,7 @@ struct WireGuardSection: View {
             .onChange(of: on) { _, v in
                 guard v != model.wireguardOn else { return }
                 model.setWireGuard(on: v)
-                if v && model.wireguardConfig.isEmpty { editing = true }
+                if v && model.wireguardConfig.isEmpty { openEditor() }
             }
             if on {
                 statusRow(st)
@@ -138,7 +143,7 @@ struct WireGuardSection: View {
                         }
                     }
                 }
-                Button(model.wireguardConfig.isEmpty ? "添加配置…" : "编辑配置…") { editing = true }
+                Button(model.wireguardConfig.isEmpty ? "添加配置…" : "编辑配置…") { openEditor() }
             }
         } header: {
             Text("WireGuard")
@@ -146,9 +151,12 @@ struct WireGuardSection: View {
             Text("用你自己的 WireGuard 网络连电脑，不用装 WireGuard，也不用 VPN 权限。电脑上也打开内置 WireGuard，并把这部手机加到它的配置里，就不用配对码。")
         }
         .onAppear { on = model.wireguardOn }
-        .sheet(isPresented: $editing) {
-            WireGuardEditor(initial: model.wireguardConfig.isEmpty ? AppModel.wireguardTemplate() : model.wireguardConfig)
-        }
+    }
+
+    private func openEditor() {
+        let conf = model.wireguardConfig
+        draft = conf.isEmpty ? AppModel.wireguardTemplate() : conf
+        editing = true
     }
 
     @ViewBuilder private func statusRow(_ st: WireGuardStatus) -> some View {
@@ -176,11 +184,10 @@ struct WireGuardSection: View {
 }
 
 /// Paste, import or edit the wg-quick configuration.
-private struct WireGuardEditor: View {
+struct WireGuardEditor: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    @State var initial: String
-    @State private var text = ""
+    @Binding var text: String
     @State private var error: String?
     @State private var importing = false
 
@@ -235,6 +242,5 @@ private struct WireGuardEditor: View {
                 if let s = try? String(contentsOf: url, encoding: .utf8) { text = s }
             }
         }
-        .onAppear { text = initial }
     }
 }

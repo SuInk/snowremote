@@ -61,7 +61,7 @@ struct ComputerList: View {
                     if active {
                         CurrentConnectionRow().cardRow()
                         if model.connection.phase == .connected {
-                            CurrentConnectionRow().actions.cardRow()
+                            ConnectionActions().cardRow()
                         }
                         if model.connection.phase == .connected, let agent = model.snapshot?.agent, agent.available {
                             AgentScreenRow(agent: agent)
@@ -209,28 +209,6 @@ private struct CurrentConnectionRow: View {
             Button("刷新") { model.refreshState() }
             Button("断开", role: .destructive) { model.disconnect() }
         }
-    }
-
-    /// Straight to what the computer is used for, without going through its desktop.
-    var actions: some View {
-        HStack(spacing: 8) {
-            action("桌面", "display") { open(model.connection) }
-            action("窗口", "macwindow.on.rectangle") { model.tab = .windows }
-            AttachMenu(symbol: "doc.on.doc") { model.send(files: $0, pasteInto: nil) }
-                .environment(\.inGlassBar, true) // a plain icon, as its neighbours
-                .modifier(ActionChip(title: "传文件"))
-            action("终端", "apple.terminal") { model.tab = .terminals }
-        }
-    }
-
-    private func action(_ title: String, _ symbol: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) {
-            Image(systemName: symbol)
-                .font(.system(size: 16, weight: .semibold))
-                .frame(width: 36, height: 36)
-        }
-        .buttonStyle(.borderless)
-        .modifier(ActionChip(title: title))
     }
 
     private func open(_ s: ConnectionState) {
@@ -396,6 +374,8 @@ private struct TailnetPill: View {
 
     var body: some View {
         let (color, text): (Color, String) = {
+            // Tailscale not on but the user's WireGuard network is: that is the way out now.
+            if !model.tailnet.running && model.wireguard.running { return (.green, "WireGuard") }
             switch model.tailnet.state {
             case "running": return (.green, "Tailscale")
             case "starting": return (.orange, "Tailscale 连接中")
@@ -412,7 +392,7 @@ private struct TailnetPill: View {
             .padding(.horizontal, 4)
         }
         .tint(.primary)
-        .accessibilityLabel("Tailscale：\(text)")
+        .accessibilityLabel("网络：\(text)")
     }
 }
 
@@ -477,3 +457,41 @@ extension View {
     }
 }
 
+
+/// Straight to what the connected computer is used for, without going through its desktop: a row
+/// of its own under the computer's card, so it reads the app's model itself.
+struct ConnectionActions: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View { actions }
+
+    private var actions: some View {
+        HStack(spacing: 8) {
+            action("桌面", "display") { open(model.connection) }
+            action("窗口", "macwindow.on.rectangle") { model.tab = .windows }
+            AttachMenu(symbol: "doc.on.doc") { model.send(files: $0, pasteInto: nil) }
+                .environment(\.inGlassBar, true) // a plain icon, as its neighbours
+                .modifier(ActionChip(title: "传文件"))
+            action("终端", "apple.terminal") { model.tab = .terminals }
+        }
+    }
+
+    private func action(_ title: String, _ symbol: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 36, height: 36)
+        }
+        .buttonStyle(.borderless)
+        .modifier(ActionChip(title: title))
+    }
+
+    private func open(_ s: ConnectionState) {
+        if let c = model.computers.mine.first(where: { $0.id == s.host.hostID })
+            ?? model.computers.nearbyOnly.first(where: { $0.id == s.host.hostID }) {
+            model.switchTo(c)
+        } else if let snap = model.snapshot, let d = snap.displays.first(where: \.main) ?? snap.displays.first {
+            model.streaming = .desktop(d)
+        }
+    }
+}

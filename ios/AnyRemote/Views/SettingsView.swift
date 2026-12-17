@@ -6,6 +6,8 @@ struct MeView: View {
     @EnvironmentObject private var model: AppModel
     @AppStorage("portraitMode") private var portraitMode = PortraitMode.columns.rawValue
     @AppStorage("streamQuality") private var streamQuality = StreamQuality.auto.rawValue
+    @State private var wgEditing = false
+    @State private var wgDraft = ""
 
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
@@ -14,7 +16,7 @@ struct MeView: View {
             List {
                 TailnetSection()
 
-                WireGuardSection()
+                WireGuardSection(editing: $wgEditing, draft: $wgDraft)
 
                 UnlockSettingsSection()
 
@@ -55,6 +57,9 @@ struct MeView: View {
                 }
             }
             .navigationTitle("设置")
+            .sheet(isPresented: $wgEditing) {
+                WireGuardEditor(text: $wgDraft)
+            }
         }
     }
 }
