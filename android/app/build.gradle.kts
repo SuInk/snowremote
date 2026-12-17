@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -13,14 +15,31 @@ android {
         applicationId = "com.anyremote.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2.0"
+    }
+
+    // The release key lives outside the repo, in ~/Library/Application Support/AnyRemote-signing
+    // (signing.properties names the keystore; its password is in the login keychain under
+    // passwordKeychain). Without it, release builds fall back to the debug key.
+    val signingDir = File(System.getProperty("user.home"), "Library/Application Support/AnyRemote-signing")
+    val signingProps = File(signingDir, "signing.properties")
+    if (signingProps.isFile) {
+        val p = Properties().apply { signingProps.inputStream().use { load(it) } }
+        val pass = ProcessBuilder("security", "find-generic-password", "-s", p.getProperty("passwordKeychain"), "-w")
+            .start().inputStream.bufferedReader().readText().trim()
+        signingConfigs.create("release") {
+            storeFile = File(p.getProperty("storeFile"))
+            storePassword = pass
+            keyAlias = p.getProperty("keyAlias")
+            keyPassword = pass
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {
