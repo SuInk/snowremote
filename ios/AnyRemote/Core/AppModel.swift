@@ -387,8 +387,12 @@ final class AppModel: ObservableObject {
 
     // MARK: - Connecting
 
+    /// The computer being dialed, before it says who it is: the list shows it under its name.
+    @Published var dialing: (id: String, name: String) = ("", "")
+
     func connect(endpoints: String, name: String = "", hostID: String = "") {
         stopReconnecting()
+        dialing = (hostID, name)
         pendingEndpoints = endpoints
         core?.connect(endpoints)
     }

@@ -48,7 +48,7 @@ struct ComputerList: View {
         Group {
             let lists = model.computers
             let active = model.connection.phase == .connected || model.connection.isConnecting
-            let current = active ? model.connection.host.hostID : ""
+            let current = active ? (model.connection.host.hostID.isEmpty ? model.dialing.id : model.connection.host.hostID) : ""
             let all = (lists.mine + lists.nearbyOnly).filter { $0.id != current } // the current one has its own row
             // One list: the ones this phone connected to before first, then new ones.
             let online = all.filter { $0.reach != .offline && $0.saved != nil } + all.filter { $0.reach != .offline && $0.saved == nil }
@@ -188,7 +188,8 @@ private struct CurrentConnectionRow: View {
             if s.isConnecting {
                 // Its 取消 must stay a button of its own.
                 HStack(spacing: 14) {
-                    ScreenThumb(image: model.screenStills[s.host.hostID], badge: .init(text: "连接中", color: .orange))
+                    ScreenThumb(image: model.screenStills[s.host.hostID.isEmpty ? model.dialing.id : s.host.hostID],
+                                badge: .init(text: "连接中", color: .orange))
                     row(s).padding(.trailing, 16)
                 }
                 .deviceCard()
@@ -257,7 +258,7 @@ private struct CurrentConnectionRow: View {
     private func row(_ s: ConnectionState) -> some View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(s.host.hostname.isEmpty ? "电脑" : s.host.hostname)
+                Text(!s.host.hostname.isEmpty ? s.host.hostname : (model.dialing.name.isEmpty ? "电脑" : model.dialing.name))
                     .font(.body.weight(.semibold))
                     .foregroundStyle(Color.primary)
                 if s.phase == .connecting {
