@@ -43,6 +43,7 @@ const (
 	EventTextFocus    = "text_focus"    // protocol.TextFocus: a click landed in a text box, or didn't
 	EventStreamStats  = "stream_stats"  // protocol.StreamStats: how the picture is doing, once a second
 	EventFileProgress = "file_progress" // {"upload_id","sent","total"}: a file on its way to the computer
+	EventAgent        = "agent"         // protocol.AgentState: the agent screen changed (on, paused, what the agent did)
 )
 
 // Listener hears the core's events.
@@ -322,6 +323,11 @@ func (c *Core) dial(seq uint64, endpoint, fallback string) {
 					c.noteHost(s.Host)
 					c.emit(EventSnapshot, s)
 					c.maybeAutoUnlock(s.Host)
+				}
+			},
+			OnAgentState: func(st protocol.AgentState) {
+				if c.current(seq) {
+					c.emit(EventAgent, st)
 				}
 			},
 			OnUnlockResult: func(r protocol.UnlockHostResult) {
@@ -1139,6 +1145,14 @@ func (c *Core) saveThumbnail(th protocol.WindowThumbnail) {
 func (c *Core) LaunchApp(appID string) {
 	if cli := c.client(); cli != nil {
 		_ = cli.LaunchApp(appID, "")
+	}
+}
+
+// AgentControl turns the computer's agent screen on or off ("start", "stop"), or pauses or
+// resumes its agent ("pause", "resume"). The answer comes as an EventAgent.
+func (c *Core) AgentControl(action string) {
+	if cli := c.client(); cli != nil {
+		_ = cli.AgentControl(action)
 	}
 }
 
