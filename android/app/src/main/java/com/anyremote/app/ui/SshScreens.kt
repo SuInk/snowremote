@@ -288,6 +288,14 @@ internal fun PublicKeyBlock(model: AppModel) {
 @Composable
 fun SshTerminalScreen(model: AppModel, s: SshSession) {
     BackHandler { model.ssh.close() }
+    // The terminal's input view takes the keyboard; put it away when leaving.
+    val hostView = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            val imm = hostView.context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+            imm?.hideSoftInputFromWindow(hostView.windowToken, 0)
+        }
+    }
     var showKey by remember { mutableStateOf(false) }
     val h = s.host
 
@@ -295,6 +303,8 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
         if (s.phase == SshSession.Phase.CONNECTED) s.terminal.showKeyboard()
     }
 
+    // Nothing under it sets a light-on-dark text colour, so say it here.
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 2.dp, bottom = 2.dp)) {
             IconButton(onClick = { model.ssh.close() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
@@ -339,6 +349,7 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
             }
         }
         if (s.phase == SshSession.Phase.CONNECTED) TerminalKeyBar(s.terminal)
+    }
     }
 
     when (val a = s.ask) {

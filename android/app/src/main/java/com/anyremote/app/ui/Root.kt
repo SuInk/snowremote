@@ -53,6 +53,8 @@ fun Root(model: AppModel) {
     val ssh = model.ssh.session
     if (model.tailnet.needsLogin && ssh == null) {
         TailnetWelcome(model.tailnet) // sign in to Tailscale first: the computers come from it
+    } else if (model.terminal != null) {
+        AnyRemoteTheme(dark = true) { RemoteTerminalScreen(model, model.terminal!!) }
     } else if (ssh != null) {
         AnyRemoteTheme(dark = true) { SshTerminalScreen(model, ssh) } // a terminal is always on black
     } else if (target != null) {

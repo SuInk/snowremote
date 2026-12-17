@@ -198,6 +198,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 val s = runCatching { json.decodeFromString(StateSnapshot.serializer(), payload) }.getOrNull() ?: return
                 noteAIStatus(s)
                 snapshot = s
+                openCreated(s)
                 loadIcons(s)
                 loadThumbnails(s)
             }
@@ -391,7 +392,36 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         streaming = StreamTarget(d.displayId, d.name.ifEmpty { "整个桌面" }, "", d.bounds)
     }
 
-    fun createTerminal(preset: String, title: String) = core?.createTerminal(preset, title, 80, 24)
+    /// The computer's terminal open on this phone, if any.
+    var terminal by mutableStateOf<RemoteTerminal?>(null)
+        private set
+    // Sessions there were when one was created: the new one opens when it shows up.
+    private var openNewAfter: Set<String>? = null
+
+    fun openTerminal(t: TermSession) {
+        val c = core ?: return
+        markSeen(t)
+        terminal?.close()
+        terminal = RemoteTerminal(t, c, viewModelScope)
+    }
+
+    fun closeTerminal() {
+        terminal?.close()
+        terminal = null
+        refreshSoon()
+    }
+
+    fun createTerminal(preset: String, title: String) {
+        openNewAfter = snapshot?.sessions?.map { it.sessionId }?.toSet() ?: emptySet()
+        core?.createTerminal(preset, title, 80, 24)
+    }
+
+    private fun openCreated(s: StateSnapshot) {
+        val before = openNewAfter ?: return
+        val made = s.sessions.firstOrNull { it.running && it.sessionId !in before } ?: return
+        openNewAfter = null
+        if (terminal == null) openTerminal(made)
+    }
 
     fun killTerminal(t: TermSession) {
         core?.killTerminal(t.sessionId)

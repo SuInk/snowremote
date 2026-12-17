@@ -126,6 +126,8 @@ type FrameSink interface {
 
 // Core is one device's connection to a computer, with its identity.
 type Core struct {
+	// pin is a pairing code sent when connecting (SetPIN), for a computer started with -pin.
+	pin        string
 	store      *auth.Store
 	iconDir    string // where app icons are saved, a folder per computer
 	listener   Listener
@@ -316,6 +318,7 @@ func (c *Core) dial(seq uint64, endpoint, fallback string) {
 	cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
 		Endpoint:   endpoint,
 		Store:      c.store,
+		PIN:        c.pinCode(),
 		ICEServers: stunServers,
 		Callbacks: clientconn.Callbacks{
 			OnSnapshot: func(s protocol.StateSnapshot) {
@@ -1249,4 +1252,19 @@ func (c *Core) SendFile(uploadID, path, name string, windowID int64, paste bool)
 	}
 	b, _ := json.Marshal(res)
 	return string(b), nil
+}
+
+// SetPIN sets a pairing code to send when connecting, "" for none: for a computer started with
+// anyremoted -pin, which also lets in devices off the Tailscale account that know the code
+// (debug builds and tests).
+func (c *Core) SetPIN(pin string) {
+	c.mu.Lock()
+	c.pin = pin
+	c.mu.Unlock()
+}
+
+func (c *Core) pinCode() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.pin
 }

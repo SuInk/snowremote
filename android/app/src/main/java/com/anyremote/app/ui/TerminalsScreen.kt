@@ -104,8 +104,7 @@ private fun SessionRow(model: AppModel, s: TermSession) {
                 .fillMaxWidth()
                 .combinedClickable(
                     onClick = {
-                        model.markSeen(s)
-                        model.alert = "安卓端还不能显示终端画面，下一步就做。现在可以在电脑上或 iPhone 上打开它。"
+                        if (s.running) model.openTerminal(s) else model.markSeen(s)
                     },
                     onLongClick = { menu = true },
                 )

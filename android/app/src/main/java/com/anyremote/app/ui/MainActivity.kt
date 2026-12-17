@@ -22,6 +22,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         // The remote screen's, file sending's and app links' listeners, before any news comes.
         model.streamEvents; model.files; model.appLinks
+        testConnect(intent) // before handleLink, which replaces the intent
         handleLink(intent)
         setContent {
             AnyRemoteTheme { Root(model) }
@@ -69,4 +70,16 @@ class MainActivity : ComponentActivity() {
     private fun streams(intent: Intent): List<Uri> =
         (if (Build.VERSION.SDK_INT >= 33) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
         else intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)) ?: emptyList()
+
+    /// Debug builds only, for testing without a Tailscale sign-in:
+    ///   adb shell am start -n com.anyremote.app/.ui.MainActivity --es testPin <code> --es testHost <host:port>
+    /// against a computer started with `anyremoted -pin <code>`.
+    private fun testConnect(intent: Intent?) {
+        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return
+        val pin = intent?.getStringExtra("testPin") ?: return
+        val host = intent.getStringExtra("testHost") ?: return
+        model.core?.setPIN(pin)
+        model.tailnet.skipLogin = true
+        model.connect(host)
+    }
 }

@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AIStatus
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.focus.FocusRequester
@@ -203,8 +204,11 @@ private fun WindowList(model: AppModel, snapshot: StateSnapshot, query: String) 
         .filter { (a, w) -> matches(a, w, query) }
     val needTerms = snapshot.sessions.filter { it.running && model.status(it)?.needsYou == true }
         .filter { query.isEmpty() || it.title.contains(query, ignoreCase = true) || "终端".contains(query) }
+    // The ones waiting on you are listed once, up there, not again below.
+    val waiting = needWindows.map { it.second.windowId }.toSet()
     val shown = withWindows.mapNotNull { a ->
-        val ws = if (matches(a, null, query)) a.windows else a.windows.filter { it.title.contains(query, ignoreCase = true) }
+        val ws = (if (matches(a, null, query)) a.windows else a.windows.filter { it.title.contains(query, ignoreCase = true) })
+            .filter { it.windowId !in waiting }
         if (ws.isEmpty()) null else a.copy(windows = ws)
     }.let { list ->
         when (sort) {
@@ -229,7 +233,14 @@ private fun WindowList(model: AppModel, snapshot: StateSnapshot, query: String) 
         },
         modifier = Modifier.fillMaxSize(),
     ) {
-        LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
+        // When 等你处理 appears above, stay at the top so it's seen (a list otherwise keeps its first
+        // row in place and pushes new rows above it out of view).
+        val listState = rememberLazyListState()
+        val needCount = needWindows.size + needTerms.size
+        LaunchedEffect(needCount) {
+            if (needCount > 0 && listState.firstVisibleItemIndex <= 3) listState.scrollToItem(0)
+        }
+        LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
             // Locked: what's happening and the way to unlock, above the windows.
             if (snapshot.host.screenLocked) item(key = "lock") { LockBanner(model, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
             if (permissionsMissing(snapshot.host)) item(key = "permissions") { PermissionBanner(snapshot.host, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
