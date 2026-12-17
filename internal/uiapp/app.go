@@ -630,6 +630,7 @@ func (a *App) startEmbeddedHost() {
 		return
 	}
 	srv.SetPairingApprover(a.approvePairing)
+	srv.OnAgentState(func(protocol.AgentState) { a.runUI(func() {}) }) // the 代理屏 switches follow the phone
 	srv.SetAccess(!a.settings.AccountControlOff, a.settings.PairingOn)
 	a.localHost = srv
 	a.localHostCtx = ctx

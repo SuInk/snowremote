@@ -476,6 +476,7 @@ func (a *App) renderPreferencesBody(c *ui.Context) {
 				if macStyle {
 					// 清晰度 and the clipboard are in a remote window's ⋯ menu.
 					a.renderMacGeneralSwitches(c)
+					a.renderMacAgentPrefs(c)
 					a.renderMacGeneralPrefs(c)
 					a.renderMacAdvanced(c)
 					return

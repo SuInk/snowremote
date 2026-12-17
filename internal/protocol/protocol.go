@@ -77,6 +77,10 @@ const (
 	MsgPortData   MessageType = "port_data"   // PortData, both ways
 	MsgPortAck    MessageType = "port_ack"    // PortAck, both ways: bytes the other side may send again
 	MsgPortClose  MessageType = "port_close"  // PortClose, both ways
+
+	// The agent screen (AgentState): a client turns it on or off and pauses or resumes the agent.
+	MsgAgentControl MessageType = "agent_control" // AgentControlRequest, client to host
+	MsgAgentState   MessageType = "agent_state"   // AgentState, host to client, whenever it changes
 )
 
 // Envelope wraps JSON control messages over WebSocket or WebRTC control DataChannel.
@@ -209,7 +213,41 @@ type StateSnapshot struct {
 	// Displays are the computer's screens, each streamable whole: start a window stream (and send
 	// input) with DisplayID as the window ID.
 	Displays []DisplayInfo `json:"displays,omitempty"`
+	// Agent is the agent screen, on computers that have one.
+	Agent *AgentState `json:"agent,omitempty"`
 }
+
+// AgentState is the agent screen: a screen of its own on the computer, where an AI agent (Claude
+// Code, Codex) works through the computer's MCP tools while the person keeps theirs.
+type AgentState struct {
+	Available bool `json:"available"` // the computer can make one
+	On        bool `json:"on"`
+	// DisplayID is the screen to stream (a DisplayInfo.DisplayID, DisplayStreamFlag set) while On.
+	DisplayID uint32 `json:"display_id,omitempty"`
+	// Paused holds every agent tool call until resumed.
+	Paused bool `json:"paused"`
+	// Status is AIWorking while the agent is using the screen, AIIdle a while after its last call.
+	Status AIStatus `json:"status,omitempty"`
+	// LastAction says, in a few words, what the agent did last ("点击 (120, 300)").
+	LastAction string `json:"last_action,omitempty"`
+	// LastAt is when, Unix milliseconds.
+	LastAt int64 `json:"last_at,omitempty"`
+	// Waiting is how many tool calls are held by the pause.
+	Waiting int `json:"waiting,omitempty"`
+}
+
+// AgentControlRequest asks the computer to do something to its agent screen. The host answers
+// with MsgAgentState (or an error).
+type AgentControlRequest struct {
+	Action string `json:"action"` // AgentStart, AgentStop, AgentPause or AgentResume
+}
+
+const (
+	AgentStart  = "start"
+	AgentStop   = "stop"
+	AgentPause  = "pause"
+	AgentResume = "resume"
+)
 
 // DisplayStreamFlag marks a window ID that stands for a whole display (DisplayInfo.DisplayID).
 const DisplayStreamFlag uint32 = 0x80000000
@@ -223,6 +261,8 @@ type DisplayInfo struct {
 	Name      string `json:"name"`
 	Main      bool   `json:"main"`
 	Bounds    Rect   `json:"bounds"` // global points
+	// Agent marks the agent screen (AgentState).
+	Agent bool `json:"agent,omitempty"`
 }
 
 // Authentication Handshake Payloads

@@ -43,6 +43,9 @@ struct ComputerList: View {
                 Section {
                     if active {
                         CurrentConnectionRow()
+                        if model.connection.phase == .connected, let agent = model.snapshot?.agent, agent.available {
+                            AgentScreenRow(agent: agent)
+                        }
                     }
                     ForEach(online) { c in
                         ComputerRow(computer: c, showID: names.contains(c.name) || isNew(c))
@@ -130,6 +133,50 @@ struct ComputerList: View {
                 SSHHostEditor(host: SSHHost())
             }
         }
+    }
+}
+
+/// The connected computer's agent screen: what the agent is doing; tapping opens the screen
+/// (turning it on first).
+private struct AgentScreenRow: View {
+    @EnvironmentObject private var model: AppModel
+    let agent: AgentState
+
+    var body: some View {
+        Button {
+            model.openAgentScreen()
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: "sparkles.rectangle.stack")
+                    .font(.title3)
+                    .foregroundStyle(.tint)
+                    .frame(width: 36, height: 28)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("代理屏").font(.body.weight(.semibold)).foregroundStyle(Color.primary)
+                    HStack(spacing: 6) {
+                        Circle().fill(dot).frame(width: 7, height: 7)
+                        Text(agent.statusText).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
+                    }
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary)
+            }
+            .padding(.vertical, 4)
+        }
+        .swipeActions {
+            if agent.on {
+                Button("关闭", role: .destructive) { model.agentControl("stop") }
+                Button(agent.paused ? "继续" : "暂停") { model.agentControl(agent.paused ? "resume" : "pause") }
+                    .tint(agent.paused ? .green : .orange)
+            }
+        }
+        .accessibilityLabel("代理屏，\(agent.statusText)")
+    }
+
+    private var dot: Color {
+        if !agent.on { return .gray }
+        if agent.paused { return .orange }
+        return agent.status == "working" ? .green : .secondary
     }
 }
 

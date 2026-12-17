@@ -321,6 +321,12 @@ final class AppModel: ObservableObject {
                 loadThumbnails(for: s)
                 openPendingTerminal(in: s)
                 openPendingApp(in: s)
+                openAgentIfWanted()
+            }
+        case MobilecoreEventAgent:
+            if let a = try? dec.decode(AgentState.self, from: data), snapshot != nil {
+                snapshot?.agent = a
+                openAgentIfWanted()
             }
         case MobilecoreEventUnlock:
             if let u = try? dec.decode(UnlockStatus.self, from: data) {
@@ -563,6 +569,34 @@ final class AppModel: ObservableObject {
 
     func refreshState() {
         core?.refreshState()
+    }
+
+    // MARK: - Agent screen
+
+    /// The agent screen is to open once it's on (turned on from the phone, which takes a moment).
+    private var agentWanted = false
+
+    /// Opens the agent screen's stream, turning it on first if it is off.
+    func openAgentScreen() {
+        if let d = snapshot?.agentDisplay {
+            showComputers = false
+            streaming = .desktop(d)
+            return
+        }
+        agentWanted = true
+        core?.agentControl("start")
+    }
+
+    /// "start", "stop", "pause" or "resume" (protocol.AgentControlRequest).
+    func agentControl(_ action: String) {
+        core?.agentControl(action)
+    }
+
+    private func openAgentIfWanted() {
+        guard agentWanted, let d = snapshot?.agentDisplay else { return }
+        agentWanted = false
+        showComputers = false
+        streaming = .desktop(d)
     }
 
     func launchApp(_ app: AppEntry) {

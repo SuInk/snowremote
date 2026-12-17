@@ -92,6 +92,10 @@ type Server struct {
 	clientsMu sync.Mutex
 	clients   map[*clientConn]struct{}
 
+	agent        agentState // the agent screen: its pause, and what the agent did last (agent.go)
+	agentWatchMu sync.Mutex
+	agentWatch   func(protocol.AgentState)
+
 	aiMu     sync.Mutex
 	aiStatus map[uint32]protocol.AIStatus // what each AI app window is doing, by window ID
 	unlockMu sync.Mutex
@@ -370,6 +374,10 @@ func (s *Server) Snapshot() protocol.StateSnapshot {
 	if dl, ok := s.plat.(platform.DisplayLister); ok {
 		snap.Displays, _ = dl.ListDisplays()
 	}
+	if s.agentScreen() != nil {
+		st := s.AgentState()
+		snap.Agent = &st
+	}
 	return snap
 }
 
@@ -545,6 +553,7 @@ func (s *Server) Start(ctx context.Context) error {
 		go s.watchLockStateLoop(ctx)
 	}
 	go s.watchAIStatusLoop(ctx)
+	go s.serveAgentSocket(ctx)
 	if s.plat.Permissions().HasGUI && s.plat.Permissions().Accessibility {
 		go s.RestoreWindows(0)
 	}
@@ -1350,6 +1359,17 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 	case protocol.MsgListState:
 		snap, _ := protocol.NewEnvelope(protocol.MsgStateSnapshot, env.RequestID, c.srv.Snapshot())
 		_ = c.sendEnvelope(snap)
+
+	case protocol.MsgAgentControl:
+		var req protocol.AgentControlRequest
+		if json.Unmarshal(env.Payload, &req) != nil {
+			return
+		}
+		go func() { // turning the screen on takes the computer a moment
+			if err := c.srv.AgentControl(req.Action); err != nil {
+				c.sendError(env.RequestID, "agent_failed", err.Error())
+			}
+		}()
 
 	case protocol.MsgLaunchApp:
 		var req protocol.LaunchAppRequest
