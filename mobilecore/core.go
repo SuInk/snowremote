@@ -171,6 +171,10 @@ type Core struct {
 	sshSt          *sshconn.Store
 	sshS           *sshconn.Session
 	sshGen         uint64 // bumped by OpenSSH and CloseSSH: a dial that comes back after either is dropped
+
+	deskMu  sync.Mutex // desktop.go
+	desk    desktopSession
+	deskGen uint64
 }
 
 // NewCore opens (or makes) this device's identity in configDir. deviceName is how the device is

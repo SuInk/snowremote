@@ -44,7 +44,11 @@ struct SSHServersSection: View {
             SSHHostEditor(host: h)
         }
         .fullScreenCover(item: $opened) { h in
-            SSHTerminalScreen(host: h, core: model.core)
+            if h.isDesktop {
+                RemoteDesktopScreen(host: h, core: model.core)
+            } else {
+                SSHTerminalScreen(host: h, core: model.core)
+            }
         }
         .confirmationDialog(
             "删除「\(deleting?.label ?? "")」？",
@@ -64,14 +68,14 @@ private struct SSHHostRow: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: "terminal")
+            Image(systemName: host.isDesktop ? "display" : "terminal")
                 .font(.title3)
                 .foregroundStyle(Color.accentColor)
                 .frame(width: 36, height: 28)
             VStack(alignment: .leading, spacing: 3) {
                 Text(host.label.isEmpty ? host.target : host.label)
                     .font(.body.weight(.medium)).foregroundStyle(Color.primary).lineLimit(1)
-                Text(host.auth == "password" ? "\(host.target) · 密码登录" : host.target)
+                Text(host.isDesktop ? "\(host.kind.uppercased()) · \(host.target)" : host.auth == "password" ? "\(host.target) · 密码登录" : host.target)
                     .font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -91,22 +95,48 @@ struct SSHHostEditor: View {
     @State private var port: String
     @State private var user: String
     @State private var auth: String
+    @State private var kind: String
     @State private var error: String?
 
     init(host: SSHHost) {
         original = host
         _name = State(initialValue: host.name)
         _addr = State(initialValue: host.addr)
-        _port = State(initialValue: host.port > 0 && host.port != 22 ? String(host.port) : "")
+        _kind = State(initialValue: host.kind)
+        _port = State(initialValue: host.port > 0 && host.port != Self.defaultPort(host.kind) ? String(host.port) : "")
         _user = State(initialValue: host.user)
         _auth = State(initialValue: host.auth == "password" ? "password" : "key")
     }
 
     private var isNew: Bool { original.id.isEmpty }
 
+    static func defaultPort(_ kind: String) -> Int {
+        switch kind {
+        case "vnc": return 5900
+        case "rdp": return 3389
+        default: return 22
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Picker("类型", selection: $kind) {
+                        Text("SSH").tag("ssh")
+                        Text("VNC").tag("vnc")
+                        Text("RDP").tag("rdp")
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                } footer: {
+                    switch kind {
+                    case "vnc": Text("看整个桌面：Mac 的「屏幕共享」、Linux 的 VNC、树莓派。")
+                    case "rdp": Text("看整个桌面：Windows 远程桌面。")
+                    default: Text("不用在服务器上装 AnyRemote，开着 SSH 就行。")
+                    }
+                }
                 Section {
                     TextField("名称（可不填）", text: $name)
                     TextField("地址，例如 192.168.1.20 或 example.com", text: $addr)
@@ -114,11 +144,11 @@ struct SSHHostEditor: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     LabeledContent("端口") {
-                        TextField("22", text: $port)
+                        TextField(String(Self.defaultPort(kind)), text: $port)
                             .keyboardType(.numberPad)
                             .multilineTextAlignment(.trailing)
                     }
-                    TextField("用户名", text: $user)
+                    TextField(kind == "vnc" ? "用户名（连 Mac 时填）" : "用户名", text: $user)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .textContentType(.username)
@@ -126,6 +156,7 @@ struct SSHHostEditor: View {
                     Text("服务器")
                 }
 
+                if kind == "ssh" {
                 Section {
                     Picker("登录方式", selection: $auth) {
                         Text("本机密钥").tag("key")
@@ -151,6 +182,7 @@ struct SSHHostEditor: View {
                         Text("把这一行加到服务器的 ~/.ssh/authorized_keys 里")
                     }
                 }
+                }
 
                 if let error {
                     Section {
@@ -159,7 +191,7 @@ struct SSHHostEditor: View {
                     }
                 }
             }
-            .navigationTitle(isNew ? "添加 SSH 服务器" : "编辑服务器")
+            .navigationTitle(isNew ? "添加服务器" : "编辑服务器")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -167,7 +199,7 @@ struct SSHHostEditor: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(isNew ? "添加" : "保存") { save() }
-                        .disabled(addr.trimmingCharacters(in: .whitespaces).isEmpty || user.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(addr.trimmingCharacters(in: .whitespaces).isEmpty || (kind != "vnc" && user.trimmingCharacters(in: .whitespaces).isEmpty))
                 }
             }
         }
@@ -176,7 +208,7 @@ struct SSHHostEditor: View {
 
     private func save() {
         let p = port.trimmingCharacters(in: .whitespaces)
-        var portNumber = 22
+        var portNumber = Self.defaultPort(kind)
         if !p.isEmpty {
             guard let n = Int(p), (1...65535).contains(n) else {
                 error = "端口要是 1 到 65535 之间的数字"
@@ -189,7 +221,8 @@ struct SSHHostEditor: View {
         h.addr = addr.trimmingCharacters(in: .whitespaces)
         h.port = portNumber
         h.user = user.trimmingCharacters(in: .whitespaces)
-        h.auth = auth
+        h.auth = kind == "ssh" ? auth : "password"
+        h.kind = kind
         if let msg = model.saveSSHHost(h) {
             error = msg
         } else {

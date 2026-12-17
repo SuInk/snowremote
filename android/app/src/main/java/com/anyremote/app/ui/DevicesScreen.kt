@@ -79,7 +79,7 @@ fun DevicesScreen(model: AppModel) {
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Filled.Add, "添加") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("添加 SSH 服务器") }, onClick = { menu = false; addingSsh = true })
+                            DropdownMenuItem(text = { Text("添加服务器（SSH / VNC / RDP）") }, onClick = { menu = false; addingSsh = true })
                         }
                     }
                 },

@@ -37,8 +37,12 @@ data class SshHost(
     val auth: String = "key", // "key" or "password"
     val label: String = "",
     val target: String = "",
+    val kind: String = "ssh", // "ssh", "vnc" or "rdp"
 ) {
-    val usesKey: Boolean get() = auth != "password"
+    val usesKey: Boolean get() = auth != "password" && !isDesktop
+    /// A remote desktop (VNC or RDP) rather than an SSH terminal.
+    val isDesktop: Boolean get() = kind == "vnc" || kind == "rdp"
+    val kindLabel: String get() = kind.uppercase()
 }
 
 @Serializable
@@ -49,6 +53,9 @@ class SshModel(private val core: Core?, private val scope: CoroutineScope) {
     var hosts by mutableStateOf<List<SshHost>>(emptyList())
         private set
     var session by mutableStateOf<SshSession?>(null)
+        private set
+    /// The remote desktop open (a VNC or RDP server), if any.
+    var desktop by mutableStateOf<DesktopSession?>(null)
         private set
     private var key: String? = null
 
@@ -87,12 +94,18 @@ class SshModel(private val core: Core?, private val scope: CoroutineScope) {
     fun open(h: SshHost) {
         val c = core ?: return
         session?.close()
-        session = SshSession(h, c, scope)
+        session = null
+        desktop?.close()
+        desktop = null
+        if (h.isDesktop) desktop = DesktopSession(h, c, scope).also { it.connect() }
+        else session = SshSession(h, c, scope)
     }
 
     fun close() {
         session?.close()
         session = null
+        desktop?.close()
+        desktop = null
     }
 }
 

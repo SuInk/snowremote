@@ -116,11 +116,11 @@ struct ComputerList: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Menu {
-                        Button { addingSSH = true } label: { Label("添加 SSH 服务器", systemImage: "terminal") }
+                        Button { addingSSH = true } label: { Label("添加服务器（SSH / VNC / RDP）", systemImage: "server.rack") }
                     } label: {
                         Image(systemName: "plus")
                     }
-                    .accessibilityLabel("添加 SSH 服务器")
+                    .accessibilityLabel("添加服务器")
                 }
             }
             .sheet(isPresented: $addingSSH) {

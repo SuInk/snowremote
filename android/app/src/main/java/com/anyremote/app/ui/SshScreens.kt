@@ -30,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -130,12 +131,12 @@ private fun ServerRow(h: SshHost, onOpen: () -> Unit, onEdit: () -> Unit, onDele
                 .combinedClickable(onClick = onOpen, onLongClick = { menu = true })
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
-            Icon(Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+            Icon(if (h.isDesktop) Icons.Outlined.DesktopWindows else Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(h.label.ifEmpty { h.target }, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    h.target + if (h.usesKey) " · 本机密钥" else " · 密码",
+                    if (h.isDesktop) h.kindLabel + " · " + h.target else h.target + if (h.usesKey) " · 本机密钥" else " · 密码",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
@@ -159,7 +160,9 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, close: () -> Unit)
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(editing?.name.orEmpty()) }
     var addr by remember { mutableStateOf(editing?.addr.orEmpty()) }
-    var port by remember { mutableStateOf((editing?.port?.takeIf { it > 0 } ?: 22).toString()) }
+    var kind by remember { mutableStateOf(editing?.kind ?: "ssh") }
+    fun defaultPort(k: String) = when (k) { "vnc" -> 5900; "rdp" -> 3389; else -> 22 }
+    var port by remember { mutableStateOf((editing?.port?.takeIf { it > 0 } ?: defaultPort(kind)).toString()) }
     var user by remember { mutableStateOf(editing?.user.orEmpty()) }
     var useKey by remember { mutableStateOf(editing?.usesKey ?: true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -167,13 +170,13 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, close: () -> Unit)
 
     fun submit() {
         if (busy) return
-        val p = port.trim().ifEmpty { "22" }.toIntOrNull()
+        val p = port.trim().ifEmpty { defaultPort(kind).toString() }.toIntOrNull()
         if (p == null || p !in 1..65535) { error = "端口是 1 到 65535 之间的数字"; return }
         busy = true
         error = null
         scope.launch {
             val err = model.ssh.save(
-                SshHost(id = editing?.id.orEmpty(), name = name.trim(), addr = addr.trim(), port = p, user = user.trim(), auth = if (useKey) "key" else "password"),
+                SshHost(id = editing?.id.orEmpty(), name = name.trim(), addr = addr.trim(), port = p, user = user.trim(), auth = if (useKey && kind == "ssh") "key" else "password", kind = kind),
             )
             busy = false
             if (err == null) close() else error = err
@@ -190,10 +193,30 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, close: () -> Unit)
                 .navigationBarsPadding()
                 .padding(bottom = 16.dp),
         ) {
-            Text(if (editing == null) "添加 SSH 服务器" else "编辑服务器", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text(if (editing == null) "添加服务器" else "编辑服务器", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(4.dp))
-            Text("不用在服务器上装 AnyRemote，开着 SSH 就行。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(16.dp))
+            Text(
+                when (kind) {
+                    "vnc" -> "看整个桌面：Mac 的「屏幕共享」、Linux 的 VNC、树莓派。"
+                    "rdp" -> "看整个桌面：Windows 远程桌面（3389）。"
+                    else -> "不用在服务器上装 AnyRemote，开着 SSH 就行。"
+                },
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                listOf("ssh" to "SSH", "vnc" to "VNC", "rdp" to "RDP").forEachIndexed { i, (k, label) ->
+                    SegmentedButton(
+                        selected = kind == k,
+                        onClick = {
+                            if (port.trim() == defaultPort(kind).toString() || port.isBlank()) port = defaultPort(k).toString()
+                            kind = k
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(i, 3),
+                    ) { Text(label) }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
             OutlinedTextField(
                 name, { name = it }, label = { Text("名称（可不填）") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
@@ -213,10 +236,14 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, close: () -> Unit)
             }
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
-                user, { user = it }, label = { Text("用户名") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                user, { user = it }, label = { Text(if (kind == "vnc") "用户名（连 Mac 时填，其他可不填）" else "用户名") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { submit() }),
             )
+            if (kind != "ssh") {
+                Spacer(Modifier.height(12.dp))
+                Text("密码在连接时输入，可以选择记在这台手机上。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
             Spacer(Modifier.height(16.dp))
             Text("登录方式", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(6.dp))
@@ -230,12 +257,13 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, close: () -> Unit)
             } else {
                 Text("密码不会保存在手机上，每次连接时再输入。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            }
             error?.let {
                 Spacer(Modifier.height(8.dp))
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
             Spacer(Modifier.height(16.dp))
-            Button(onClick = { submit() }, enabled = !busy && addr.isNotBlank() && user.isNotBlank(), modifier = Modifier.fillMaxWidth().height(50.dp)) {
+            Button(onClick = { submit() }, enabled = !busy && addr.isNotBlank() && (user.isNotBlank() || kind == "vnc"), modifier = Modifier.fillMaxWidth().height(50.dp)) {
                 if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                 else Text(if (editing == null) "添加" else "保存")
             }

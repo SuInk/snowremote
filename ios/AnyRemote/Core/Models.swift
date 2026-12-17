@@ -426,6 +426,10 @@ struct SSHHost: Codable, Identifiable, Hashable {
     var auth: String = "key" // "key" (this phone's key) or "password" (asked when connecting)
     var label: String = ""   // the name, or user@addr
     var target: String = ""  // user@addr[:port]
+    var kind: String = "ssh" // "ssh", "vnc" or "rdp"
+
+    /// A remote desktop (VNC or RDP) rather than an SSH terminal.
+    var isDesktop: Bool { kind == "vnc" || kind == "rdp" }
 
     init() {}
 
@@ -439,6 +443,7 @@ struct SSHHost: Codable, Identifiable, Hashable {
         auth = try c.decodeIfPresent(String.self, forKey: .auth) ?? "key"
         label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
         target = try c.decodeIfPresent(String.self, forKey: .target) ?? ""
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "ssh"
     }
 }
 

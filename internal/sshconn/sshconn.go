@@ -40,7 +40,40 @@ type Host struct {
 	// Auth is how to sign in: "key" (this device's key, and on a desktop the user's own) or
 	// "password".
 	Auth string `json:"auth"`
+	// Kind is the protocol: "ssh" (when empty), "vnc" or "rdp". VNC and RDP servers are remote
+	// desktops the phones show (mobilecore); they keep their password here like an SSH server.
+	Kind string `json:"kind,omitempty"`
 }
+
+// Protocol kinds a Host can be.
+const (
+	KindSSH = "ssh"
+	KindVNC = "vnc"
+	KindRDP = "rdp"
+)
+
+// Proto is h.Kind, "ssh" when empty.
+func (h Host) Proto() string {
+	switch h.Kind {
+	case KindVNC, KindRDP:
+		return h.Kind
+	}
+	return KindSSH
+}
+
+// DefaultPort is the protocol's usual port: 22, 5900 or 3389.
+func (h Host) DefaultPort() int {
+	switch h.Proto() {
+	case KindVNC:
+		return 5900
+	case KindRDP:
+		return 3389
+	}
+	return 22
+}
+
+// HostPort is addr:port, the protocol's usual port when none is set.
+func (h Host) HostPort() string { return h.hostPort() }
 
 // Label is the host's name, or user@addr when it has none.
 func (h Host) Label() string {
@@ -56,7 +89,7 @@ func (h Host) Target() string {
 	if h.User != "" {
 		t = h.User + "@" + t
 	}
-	if h.Port != 0 && h.Port != 22 {
+	if h.Port != 0 && h.Port != h.DefaultPort() {
 		t += ":" + strconv.Itoa(h.Port)
 	}
 	return t
@@ -65,7 +98,7 @@ func (h Host) Target() string {
 func (h Host) hostPort() string {
 	p := h.Port
 	if p == 0 {
-		p = 22
+		p = h.DefaultPort()
 	}
 	return net.JoinHostPort(strings.TrimSpace(h.Addr), strconv.Itoa(p))
 }
@@ -176,13 +209,18 @@ func (s *Store) Save(h Host) (Host, error) {
 	if h.Addr == "" {
 		return h, errors.New("sshconn: no address")
 	}
-	if h.User == "" {
+	if h.Kind == KindSSH {
+		h.Kind = ""
+	}
+	if h.User == "" && h.Proto() != KindVNC {
 		return h, errors.New("sshconn: no user name")
 	}
 	if h.Port < 0 || h.Port > 65535 {
 		return h, errors.New("sshconn: bad port")
 	}
-	if h.Auth != "password" {
+	if h.Proto() != KindSSH {
+		h.Auth = "password"
+	} else if h.Auth != "password" {
 		h.Auth = "key"
 	}
 	s.mu.Lock()
@@ -296,6 +334,9 @@ type Options struct {
 
 // Dial connects to h and starts a login shell on a terminal.
 func (s *Store) Dial(ctx context.Context, h Host, o Options) (*Session, error) {
+	if h.Proto() != KindSSH {
+		return nil, fmt.Errorf("sshconn: %s is a %s server, not SSH", h.Label(), strings.ToUpper(h.Proto()))
+	}
 	typed := o.Password != ""
 	if h.Auth == "password" && o.Password == "" {
 		pw, ok := s.Password(h.ID)
