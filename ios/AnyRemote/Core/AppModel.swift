@@ -190,6 +190,18 @@ final class AppModel: ObservableObject {
 
     func wentToBackground() {
         active = false
+        // No picture while nobody looks: the computer lifts its privacy curtain. Asked here, not
+        // only by the stream's own screen (which may not be showing), with a moment granted to send
+        // it before the app is put to sleep.
+        if streaming != nil, let core {
+            var task = UIBackgroundTaskIdentifier.invalid
+            task = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(task) }
+            Task.detached {
+                core.stopStream()
+                try? await Task.sleep(for: .seconds(2))
+                await MainActor.run { UIApplication.shared.endBackgroundTask(task) }
+            }
+        }
         reconnectTask?.cancel() // tried again on coming back
         reconnectTask = nil
         core?.stopDiscovery()

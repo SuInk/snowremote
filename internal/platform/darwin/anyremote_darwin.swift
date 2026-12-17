@@ -673,11 +673,17 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
 /// 隐私屏保: black over the Mac's screens while a device watches its whole desktop, so people by
 /// the Mac don't see what is done from the phone. The windows let clicks through, and display
 /// streams leave them out of their picture (refreshCurtain); they go with this process.
+/// Marks the keys a remote device types, so that the curtain's Esc is the one pressed at this Mac.
+let remoteKeyMark: Int64 = 0x4152_4b59 // "ARKY"
+
 final class PrivacyCurtain: @unchecked Sendable {
     static let shared = PrivacyCurtain()
 
     private var windows: [NSWindow] = []
     private var wanted = false
+    /// Esc at this Mac took the curtain away: it stays away until the stream that wanted it ends.
+    private var dismissed = false
+    private var keyMonitors: [Any] = []
     private var observer: NSObjectProtocol?
     private let idsLock = NSLock()
     private var ids: Set<UInt32> = []
@@ -695,6 +701,7 @@ final class PrivacyCurtain: @unchecked Sendable {
     private func apply(_ on: Bool) {
         guard on != wanted else { return }
         wanted = on
+        if !on { dismissed = false }
         if on, observer == nil {
             // The phone-shaped screen comes, turns and goes: cover the screens as they are then.
             observer = NotificationCenter.default.addObserver(
@@ -713,7 +720,8 @@ final class PrivacyCurtain: @unchecked Sendable {
             w.close()
         }
         windows = []
-        if wanted {
+        watchEsc(wanted && !dismissed)
+        if wanted && !dismissed {
             for screen in NSScreen.screens {
                 let w = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
                 w.isReleasedWhenClosed = false
@@ -740,6 +748,30 @@ final class PrivacyCurtain: @unchecked Sendable {
             let all = Array(sessions.values)
             sessionsLock.unlock()
             for s in all { s.refreshCurtain() }
+        }
+    }
+
+    /// Esc pressed at this Mac (not typed from the phone) takes the curtain away: whoever is at the
+    /// computer can always get their screen back.
+    private func watchEsc(_ on: Bool) {
+        if !on {
+            for m in keyMonitors { NSEvent.removeMonitor(m) }
+            keyMonitors = []
+            return
+        }
+        guard keyMonitors.isEmpty else { return }
+        let handle: (NSEvent) -> Void = { [weak self] e in
+            guard e.keyCode == 53, // Esc
+                  e.cgEvent?.getIntegerValueField(.eventSourceUserData) != remoteKeyMark else { return }
+            DispatchQueue.main.async {
+                guard let self, self.wanted, !self.dismissed else { return }
+                self.dismissed = true
+                self.rebuild()
+            }
+        }
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: handle) { keyMonitors.append(g) }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { e in handle(e); return e }) {
+            keyMonitors.append(l)
         }
     }
 }
@@ -1373,6 +1405,7 @@ private func postKeyEvent(pid: pid_t, toPIDOnly: Bool, code: CGKeyCode, down: Bo
     let src = CGEventSource(stateID: .hidSystemState)
     guard let ke = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: down) else { return }
     ke.flags = flags
+    ke.setIntegerValueField(.eventSourceUserData, value: remoteKeyMark)
     if down && isRepeat {
         ke.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
     }
@@ -1505,6 +1538,8 @@ private func postLockScreenTap(src: CGEventSource?, code: CGKeyCode, flags: CGEv
        let up = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: false) {
         down.flags = flags
         up.flags = flags
+        down.setIntegerValueField(.eventSourceUserData, value: remoteKeyMark)
+        up.setIntegerValueField(.eventSourceUserData, value: remoteKeyMark)
         down.post(tap: .cghidEventTap)
         usleep(8_000)
         up.post(tap: .cghidEventTap)

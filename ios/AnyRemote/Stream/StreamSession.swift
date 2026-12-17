@@ -517,6 +517,9 @@ final class StreamSession: ObservableObject {
     }
 
     func start() {
+        // Not in front (opened in the background, or put away before it got here): no picture,
+        // and no privacy curtain on the computer for nobody to look at. It starts on coming back.
+        guard UIApplication.shared.applicationState != .background else { return }
         running = true
         core?.setWindowSink(windowID, s: receiver)
         pushSettings(restart: true)
