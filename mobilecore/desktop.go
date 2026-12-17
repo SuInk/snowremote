@@ -16,13 +16,14 @@ import (
 	"golang.org/x/image/draw"
 
 	"anyremote/internal/protocol"
+	"anyremote/internal/rdpconn"
 	"anyremote/internal/sshconn"
 	"anyremote/internal/tailnet"
 	"anyremote/internal/vncconn"
 )
 
 // Remote desktops: computers that don't run AnyRemote, shown whole over VNC (macOS Screen Sharing,
-// x11vnc, TigerVNC, a Raspberry Pi) and, later, RDP. They are servers in the SSH list with kind "vnc"
+// x11vnc, TigerVNC, a Raspberry Pi) and RDP (Windows). They are servers in the SSH list with kind "vnc"
 // or "rdp", their passwords kept the same way. One remote desktop is open at a time.
 
 // DesktopSink takes a remote desktop's pictures, JPEG, the newest only, on a goroutine of the core's
@@ -103,7 +104,20 @@ func (c *Core) OpenDesktop(id, password string, remember bool, sink DesktopSink)
 		s = vs
 		run = func(onUpdate func()) error { return v.Run(func(image.Rectangle) { onUpdate() }) }
 	case sshconn.KindRDP:
-		return res(result{Code: "error", Message: "RDP 还在做，暂时只能用 VNC"})
+		rc, err := rdpconn.Dial(ctx, tailnet.DialContext, h.HostPort(), rdpconn.Options{User: h.User, Password: password, Width: 1280, Height: 800, Name: c.deviceName})
+		if err != nil {
+			switch {
+			case errors.Is(err, rdpconn.ErrNeedPassword):
+				return res(result{Code: "need-password", Message: "输入 " + h.Target() + " 的密码"})
+			case errors.Is(err, rdpconn.ErrAuth):
+				return res(result{Code: "auth", Message: "用户名或密码不对"})
+			case errors.Is(err, rdpconn.ErrOldSecurity):
+				return res(result{Code: "error", Message: h.Label() + " 只支持旧的 RDP 加密：在 Windows 的远程桌面设置里打开「要求使用网络级别身份验证」"})
+			}
+			return res(result{Code: "error", Message: "连不上 " + h.Target() + "：" + err.Error()})
+		}
+		s = &rdpDesktop{c: rc}
+		run = func(onUpdate func()) error { return rc.Run(func(image.Rectangle) { onUpdate() }) }
 	default:
 		return res(result{Code: "error", Message: h.Label() + " 是 SSH 服务器"})
 	}
@@ -323,6 +337,55 @@ func (d *vncDesktop) Input(ev protocol.InputEvent) {
 		case protocol.SubmitEnter:
 			_ = d.v.Key(0xff0d, true)
 			_ = d.v.Key(0xff0d, false)
+		}
+	}
+}
+
+// rdpDesktop is a Windows desktop over RDP with the phone's input turned into fast-path events.
+type rdpDesktop struct {
+	c    *rdpconn.Conn
+	mu   sync.Mutex
+	x, y int
+}
+
+func (d *rdpDesktop) Size() (int, int)             { return d.c.Size() }
+func (d *rdpDesktop) Snapshot(f func(*image.RGBA)) { d.c.Snapshot(f) }
+func (d *rdpDesktop) Close() error                 { return d.c.Close() }
+
+func (d *rdpDesktop) Input(ev protocol.InputEvent) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	w, h := d.c.Size()
+	if ev.RX != 0 || ev.RY != 0 {
+		d.x, d.y = min(int(ev.RX*float64(w)), w-1), min(int(ev.RY*float64(h)), h-1)
+	}
+	switch ev.Kind {
+	case protocol.InputMouseMove, protocol.InputMouseDrag:
+		_ = d.c.Mouse(d.x, d.y)
+	case protocol.InputMouseDown, protocol.InputMouseUp:
+		_ = d.c.Button(ev.Button, ev.Kind == protocol.InputMouseDown, d.x, d.y)
+	case protocol.InputMouseScroll:
+		for _, wheel := range []struct {
+			delta    float64
+			sideways bool
+		}{{ev.DeltaY, false}, {ev.DeltaX, true}} {
+			n := min(int(math.Round(math.Abs(wheel.delta))), 20)
+			if wheel.delta != 0 && n == 0 {
+				n = 1
+			}
+			if wheel.delta < 0 {
+				n = -n
+			}
+			if n != 0 {
+				_ = d.c.Wheel(n, wheel.sideways, d.x, d.y)
+			}
+		}
+	case protocol.InputKeyDown, protocol.InputKeyShortcut:
+		_, _ = d.c.Key(ev.Key, ev.Modifiers)
+	case protocol.InputIMEText:
+		_ = d.c.Text(ev.Text)
+		if ev.Submit == protocol.SubmitEnter {
+			_, _ = d.c.Key("enter", nil)
 		}
 	}
 }

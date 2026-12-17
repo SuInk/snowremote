@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"anyremote/internal/rdpconn"
 	"anyremote/internal/vncconn/vnctest"
 )
 
@@ -108,4 +109,61 @@ func TestOpenDesktopVNC(t *testing.T) {
 	if !strings.Contains(c.SSHHostsJSON(), `"kind":"vnc"`) {
 		t.Errorf("hosts %s", c.SSHHostsJSON())
 	}
+}
+
+func TestOpenDesktopRDP(t *testing.T) {
+	srv, err := rdpconn.StartTestServer("alice", "pw", 64, 48)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	c, err := NewCore(t.TempDir(), "iPhone", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := c.SaveSSHHost(fmt.Sprintf(`{"addr":%q,"port":%d,"user":"alice","kind":"rdp"}`, srv.Addr, srv.Port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var h struct{ ID string }
+	_ = json.Unmarshal([]byte(saved), &h)
+	type result struct {
+		OK            bool
+		Code          string
+		Width, Height int
+	}
+	open := func(pw string, sink DesktopSink) result {
+		var r result
+		_ = json.Unmarshal([]byte(c.OpenDesktop(h.ID, pw, false, sink)), &r)
+		return r
+	}
+	if r := open("", nil); r.Code != "need-password" {
+		t.Fatalf("no password: %+v", r)
+	}
+	if r := open("bad", nil); r.Code != "auth" {
+		t.Fatalf("bad password: %+v", r)
+	}
+	sink := &deskSink{frames: make(chan []byte, 1), closed: make(chan string, 1)}
+	if r := open("pw", sink); !r.OK || r.Width != 64 || r.Height != 48 {
+		t.Fatalf("open: %+v", r)
+	}
+	select {
+	case b := <-sink.frames:
+		if _, err := jpeg.Decode(bytes.NewReader(b)); err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no picture")
+	}
+	c.DesktopInput(`{"kind":"mouse_down","rx":0.5,"ry":0.5}`)
+	c.DesktopInput(`{"kind":"ime_text","text":"a"}`)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && len(srv.Events()) < 3 {
+		time.Sleep(20 * time.Millisecond)
+	}
+	want := [][]byte{{0x20, 0x00, 0x90, 32, 0, 24, 0}, {0x80, 'a', 0}, {0x81, 'a', 0}}
+	if got := srv.Events(); !reflect.DeepEqual(got, want) {
+		t.Errorf("events %x, want %x", got, want)
+	}
+	c.CloseDesktop()
 }

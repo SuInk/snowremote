@@ -26,7 +26,7 @@ private val deskThread = Executors.newSingleThreadExecutor { Thread(it, "desktop
 @Serializable
 private data class DeskResult(val ok: Boolean = false, val code: String = "", val message: String = "", val width: Int = 0, val height: Int = 0)
 
-/// One remote desktop (VNC, later RDP), whole screen: connecting, showing, or ended.
+/// One remote desktop (VNC or RDP), whole screen: connecting, showing, or ended.
 class DesktopSession(val host: SshHost, private val core: Core, private val scope: CoroutineScope) {
     enum class Phase { CONNECTING, CONNECTED, CLOSED, FAILED }
 

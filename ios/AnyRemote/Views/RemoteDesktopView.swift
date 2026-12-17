@@ -2,7 +2,7 @@ import Mobilecore
 import SwiftUI
 import UIKit
 
-// Remote desktops: VNC (macOS 屏幕共享, x11vnc, TigerVNC, 树莓派) and, later, RDP servers from the
+// Remote desktops: VNC (macOS 屏幕共享, x11vnc, TigerVNC, 树莓派) and RDP (Windows) servers from the
 // 服务器 list, shown whole (mobilecore/desktop.go). One is open at a time.
 
 private struct DesktopResult: Decodable {
