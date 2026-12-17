@@ -80,6 +80,9 @@ fun Root(model: AppModel) {
         }
     }
 
+    UnlockHost(model)
+    PortForwardHost(model)
+
     model.alert?.let { msg ->
         AlertDialog(
             onDismissRequest = { model.alert = null },
@@ -133,6 +136,8 @@ fun ComputerCapsule(model: AppModel, host: HostInfo) {
             }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            if (host.canUnlock || model.unlock.settings.canUnlock) DropdownMenuItem(text = { Text("解锁电脑") }, onClick = { menu = false; model.unlock.unlockNow() })
+            DropdownMenuItem(text = { Text("端口转发") }, onClick = { menu = false; model.forwards.sheet = true })
             DropdownMenuItem(text = { Text("断开连接", color = MaterialTheme.colorScheme.error) }, onClick = {
                 menu = false
                 model.disconnect()

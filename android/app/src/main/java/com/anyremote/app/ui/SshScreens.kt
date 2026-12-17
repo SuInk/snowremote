@@ -342,7 +342,7 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
     }
 
     when (val a = s.ask) {
-        is SshSession.Ask.Password -> PasswordDialog(a.message, onCancel = { model.ssh.close() }) { s.withPassword(it) }
+        is SshSession.Ask.Password -> PasswordDialog(a.message, onCancel = { model.ssh.close() }) { pw, rem -> s.withPassword(pw, rem) }
         is SshSession.Ask.UnknownHost -> AlertDialog(
             onDismissRequest = {},
             title = { Text("核对服务器指纹") },
@@ -414,7 +414,7 @@ private fun Fingerprint(fp: String) {
 }
 
 @Composable
-private fun PasswordDialog(message: String, onCancel: () -> Unit, onSubmit: (String) -> Unit) {
+private fun PasswordDialog(message: String, onCancel: () -> Unit, onSubmit: (String, Boolean) -> Unit) {
     var pw by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = {},
@@ -427,13 +427,18 @@ private fun PasswordDialog(message: String, onCancel: () -> Unit, onSubmit: (Str
                     pw, { pw = it }, label = { Text("密码") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { if (pw.isNotEmpty()) onSubmit(pw) }),
+                    keyboardActions = KeyboardActions(onGo = { if (pw.isNotEmpty()) onSubmit(pw, false) }),
                 )
                 Spacer(Modifier.height(6.dp))
-                Text("密码只用这一次，不会保存。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("选「连接并记住」，下次就不用再输；密码只存在这台手机上，可在 设置 › SSH 凭证 里忘记。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
-        confirmButton = { TextButton(onClick = { onSubmit(pw) }, enabled = pw.isNotEmpty()) { Text("连接") } },
+        confirmButton = {
+            Row {
+                TextButton(onClick = { onSubmit(pw, false) }, enabled = pw.isNotEmpty()) { Text("连接") }
+                TextButton(onClick = { onSubmit(pw, true) }, enabled = pw.isNotEmpty()) { Text("连接并记住") }
+            }
+        },
         dismissButton = { TextButton(onClick = onCancel) { Text("取消") } },
     )
 }

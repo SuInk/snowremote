@@ -6,7 +6,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import android.net.Uri
+import android.os.Build
 import com.anyremote.app.core.AppModel
+import com.anyremote.app.core.RemoteAppLink
+import com.anyremote.app.core.appLinks
+import com.anyremote.app.core.files
+import com.anyremote.app.stream.streamEvents
 
 class MainActivity : ComponentActivity() {
     private val model: AppModel by viewModels()
@@ -14,6 +20,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // The remote screen's, file sending's and app links' listeners, before any news comes.
+        model.streamEvents; model.files; model.appLinks
         handleLink(intent)
         setContent {
             AnyRemoteTheme { Root(model) }
@@ -35,8 +43,30 @@ class MainActivity : ComponentActivity() {
         if (!isChangingConfigurations) model.wentToBackground()
     }
 
-    /// anyremote:// links: nothing to do with them now (the old account's sign-in answers and
-    /// pairing links); opening one just brings the app forward.
-    @Suppress("UNUSED_PARAMETER")
-    private fun handleLink(intent: Intent?) {}
+    /// anyremote://app/… links (launcher shortcuts, shared links) open that app of a computer;
+    /// files from the share sheet go to the computer. Other anyremote:// links just bring the app forward.
+    private fun handleLink(intent: Intent?) {
+        intent ?: return
+        when (intent.action) {
+            Intent.ACTION_VIEW -> RemoteAppLink.parse(intent.data)?.let { model.appLinks.open(it) }
+            Intent.ACTION_SEND -> {
+                val uri = stream(intent)
+                if (uri != null) model.files.shared(listOf(uri))
+                else intent.getStringExtra(Intent.EXTRA_TEXT)?.let { t -> RemoteAppLink.parse(Uri.parse(t.trim()))?.let { model.appLinks.open(it) } }
+            }
+            Intent.ACTION_SEND_MULTIPLE -> model.files.shared(streams(intent))
+        }
+        // Handled once: coming back to the app doesn't send it again.
+        setIntent(Intent(Intent.ACTION_MAIN))
+    }
+
+    @Suppress("DEPRECATION")
+    private fun stream(intent: Intent): Uri? =
+        if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        else intent.getParcelableExtra(Intent.EXTRA_STREAM)
+
+    @Suppress("DEPRECATION")
+    private fun streams(intent: Intent): List<Uri> =
+        (if (Build.VERSION.SDK_INT >= 33) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        else intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)) ?: emptyList()
 }

@@ -6,6 +6,10 @@ enum class PortraitMode(val title: String, val detail: String) {
     COLUMNS("等高分栏", "铺满高度，左右滑动看窗口的不同部分"),
     FIT_WIDTH("宽度占满", "竖着看全貌，双指放大看细节");
 
+    /// The whole desktop's reflow is the computer's screen itself made phone-shaped.
+    fun title(desktop: Boolean) = if (desktop && this == REFLOW) "手机比例" else title
+    fun detail(desktop: Boolean) = if (desktop && this == REFLOW) "电脑屏幕临时变成手机的形状，看得更大，退出时自动还原" else detail
+
     companion object {
         fun of(raw: String?, fallback: PortraitMode) = entries.firstOrNull { it.name == raw } ?: fallback
     }

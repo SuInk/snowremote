@@ -58,7 +58,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val tailnet: TailnetModel
     /// Servers reached over SSH, beside the computers.
     val ssh: SshModel
+    /// Unlocking the computer's screen, and ports forwarded from it.
+    val unlock: UnlockModel
+    val forwards: PortForwardModel
     private val main = Handler(Looper.getMainLooper())
+    /// Other parts of the app (unlock, port forwarding, file sending…) listen for their own core events.
+    /// Declared before init: the models built there subscribe at once.
+    private val listeners = mutableMapOf<String, MutableList<(String) -> Unit>>()
+
     private val prefs = app.getSharedPreferences("anyremote", Context.MODE_PRIVATE)
     private var pendingEndpoints = ""
     private var active = false
@@ -83,6 +90,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
         tailnet = TailnetModel(core, prefs, viewModelScope)
         ssh = SshModel(core, viewModelScope)
+        unlock = UnlockModel(core, this)
+        forwards = PortForwardModel(core)
         prefs.getString("savedComputers", null)?.let {
             val list = runCatching { json.decodeFromString(ListSerializer(SavedComputer.serializer()), it) }.getOrDefault(emptyList())
             saved = collapseReplaced(list)
@@ -126,6 +135,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         core?.stopDiscovery()
         multicast?.let { if (it.isHeld) it.release() }
         if ((snapshot?.host?.resizedWindows ?: 0) > 0) core?.restoreWindow(0)
+        forwards.stopAll() // forwarded ports listen on loopback, where other apps could reach them
     }
 
     private fun startDiscovery() {
@@ -141,7 +151,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     // region Events
 
+    /// Calls f on the main thread with the payload of every core event of this kind.
+    fun onEvent(kind: String, f: (String) -> Unit) {
+        listeners.getOrPut(kind) { mutableListOf() }.add(f)
+    }
+
     private fun handle(kind: String, payload: String) {
+        listeners[kind]?.forEach { it(payload) }
         when (kind) {
             Mobilecore.EventTailnet -> if (tailnet.changed(payload)) startDiscovery() // look on the tailnet now
             Mobilecore.EventState -> {

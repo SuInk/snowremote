@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AIStatus
 import com.anyremote.app.core.AppEntry
 import com.anyremote.app.core.AppModel
+import com.anyremote.app.core.files
 import com.anyremote.app.core.ConnectionState
 import com.anyremote.app.core.DisplayInfo
 import com.anyremote.app.core.HostInfo
@@ -102,7 +103,11 @@ fun WindowsScreen(model: AppModel) {
     ) { inner ->
         Box(Modifier.padding(top = inner.calculateTopPadding()).fillMaxSize()) {
             if (connected) {
-                WindowGrid(model, snap!!)
+                Column(Modifier.fillMaxSize()) {
+                    // Locked: what's happening and the way to unlock, above the windows.
+                    if (snap!!.host.screenLocked) LockBanner(model, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    Box(Modifier.weight(1f)) { WindowGrid(model, snap) }
+                }
                 // Fresh stills while the page is in view (not under a remote window).
                 LaunchedEffect(Unit) {
                     while (true) {
@@ -113,6 +118,10 @@ fun WindowsScreen(model: AppModel) {
             } else {
                 // No computer picked: the computers, one tap from their windows.
                 ComputerList(model)
+            }
+            // A file from the share sheet on its way to the computer.
+            model.files.upload?.let {
+                com.anyremote.app.stream.UploadCapsule(it, Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 16.dp, end = 16.dp))
             }
         }
     }

@@ -124,6 +124,7 @@ class SshSession(val host: SshHost, private val core: Core, private val scope: C
     private var rows = 0
     // Only for the questions of one connect (a password asked, then the fingerprint): never kept.
     private var password = ""
+    private var rememberPw = false
 
     /// The terminal's size, from its view; the first one starts connecting.
     fun sized(c: Int, r: Int) {
@@ -157,12 +158,14 @@ class SshSession(val host: SshHost, private val core: Core, private val scope: C
             }
         }
         val pw = password
+        val rem = rememberPw
         scope.launch {
-            val out = withContext(sshThread) { core.openSSH(host.id, pw, trust, false, cols.toLong(), rows.toLong(), sink) }
+            val out = withContext(sshThread) { core.openSSH(host.id, pw, trust, rem, cols.toLong(), rows.toLong(), sink) }
             if (gen != generation) return@launch
             val r = runCatching { json.decodeFromString(SshResult.serializer(), out) }.getOrDefault(SshResult(code = "error", message = "连接失败"))
             if (r.ok) {
                 password = ""
+                rememberPw = false
                 phase = Phase.CONNECTED
                 core.sshResize(cols.toLong(), rows.toLong())
                 return@launch
@@ -173,6 +176,7 @@ class SshSession(val host: SshHost, private val core: Core, private val scope: C
                 "host-changed" -> ask = Ask.HostChanged(r.fingerprint, r.message)
                 else -> {
                     password = ""
+                    rememberPw = false
                     keyRefused = r.code == "auth" && host.usesKey
                     failure = r.message.ifEmpty { "连接失败" }
                     phase = Phase.FAILED
@@ -181,8 +185,9 @@ class SshSession(val host: SshHost, private val core: Core, private val scope: C
         }
     }
 
-    fun withPassword(pw: String) {
+    fun withPassword(pw: String, remember: Boolean = false) {
         password = pw
+        rememberPw = remember
         connect()
     }
 
@@ -196,6 +201,7 @@ class SshSession(val host: SshHost, private val core: Core, private val scope: C
     fun close() {
         generation++
         password = ""
+        rememberPw = false
         scope.launch(sshThread) { core.closeSSH() }
     }
 }

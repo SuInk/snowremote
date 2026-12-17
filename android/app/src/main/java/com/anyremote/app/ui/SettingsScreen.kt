@@ -32,6 +32,8 @@ fun SettingsScreen(model: AppModel) {
     Scaffold(topBar = { CenterAlignedTopAppBar(title = { Text("设置") }) }) { inner ->
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = inner.calculateTopPadding() + 8.dp, bottom = 24.dp)) {
             item { TailnetGroup(model.tailnet) }
+            item { SshCredentialsEntry(model) }
+            item { UnlockSettingsSection(model) }
             item {
                 Group("关于") {
                     Row2("版本", "0.1（安卓预览版）")

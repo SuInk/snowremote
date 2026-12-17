@@ -1,0 +1,77 @@
+package com.anyremote.app.stream
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.anyremote.app.core.AppModel
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import mobilecore.Mobilecore
+import java.util.WeakHashMap
+
+/// How the picture is doing: what the computer sent in the last second.
+@Serializable
+data class StreamStats(
+    val fps: Double = 0.0,
+    @SerialName("kb_per_frame") val kbPerFrame: Double = 0.0,
+    @SerialName("delivery_ms") val deliveryMs: Double = 0.0,
+    val width: Int = 0,
+    val height: Int = 0,
+    val direct: Boolean = false,
+)
+
+/// The remote screen's share of the core's news: the picture's stats, clicks into text boxes, and
+/// each computer's last whole-screen still for the computers list.
+class StreamEvents private constructor(private val model: AppModel) {
+    var stats by mutableStateOf<StreamStats?>(null)
+    /// A click landed in a text box: which window, and a count that changes each time.
+    var textBoxClicked by mutableStateOf(0L to 0)
+        private set
+    val screenStills = mutableStateMapOf<String, Bitmap>()
+
+    init {
+        model.onEvent(Mobilecore.EventStreamStats) { payload ->
+            // A still picture sends nothing: keep showing the last second that had frames.
+            val st = runCatching { lenient.decodeFromString(StreamStats.serializer(), payload) }.getOrNull()
+            if (st != null && st.fps > 0) stats = st
+        }
+        model.onEvent(Mobilecore.EventTextFocus) { payload ->
+            val o = runCatching { lenient.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return@onEvent
+            val editable = runCatching { o["editable"]?.jsonPrimitive?.boolean }.getOrNull() ?: false
+            val id = runCatching { o["window_id"]?.jsonPrimitive?.long }.getOrNull() ?: return@onEvent
+            if (editable) textBoxClicked = id to textBoxClicked.second + 1
+        }
+        model.onEvent(Mobilecore.EventThumbnail) { payload ->
+            val o = runCatching { lenient.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return@onEvent
+            val id = runCatching { o["window_id"]?.jsonPrimitive?.long }.getOrNull() ?: return@onEvent
+            val path = o["path"]?.jsonPrimitive?.content ?: return@onEvent
+            val host = model.connection.host.hostId
+            if (id and 0x8000_0000L != 0L && host.isNotEmpty()) {
+                BitmapFactory.decodeFile(path)?.let { screenStills[host] = it }
+            }
+        }
+    }
+
+    /// The computer's last whole-screen still, loaded from disk the first time it's asked for.
+    fun loadStill(hostId: String) {
+        if (hostId.isEmpty() || screenStills.containsKey(hostId)) return
+        val path = model.core?.screenStillPath(hostId) ?: return
+        if (path.isNotEmpty()) BitmapFactory.decodeFile(path)?.let { screenStills[hostId] = it }
+    }
+
+    companion object {
+        private val lenient = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+        private val all = WeakHashMap<AppModel, StreamEvents>()
+        fun of(model: AppModel): StreamEvents = all.getOrPut(model) { StreamEvents(model) }
+    }
+}
+
+val AppModel.streamEvents: StreamEvents get() = StreamEvents.of(this)

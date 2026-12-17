@@ -1,11 +1,15 @@
 package com.anyremote.app.stream
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -15,6 +19,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.requiredSize
@@ -28,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -35,6 +41,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.HorizontalSplit
 import androidx.compose.material.icons.outlined.StayCurrentPortrait
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.ViewColumn
@@ -46,17 +57,22 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,6 +98,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.StreamTarget
+import com.anyremote.app.core.Upload
+import com.anyremote.app.core.appLinks
+import com.anyremote.app.core.files
 import com.anyremote.app.ui.permissionsMissing
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -91,33 +110,356 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
+/// Stream settings: 60 fps, up to 2880 pixels wide, quality 84, adapting to the network.
+private const val FPS = 60L
+private const val MAX_W = 2880L
+private const val QUALITY = 84L
+
 /// One window (or the whole screen) of the computer, full screen: tap to click, drag to scroll,
-/// pinch to zoom, hold for a right click, and a row of keys with a keyboard for typing.
+/// pinch to zoom, hold for a right click, and a row of keys with a keyboard for typing. A second
+/// window can be shown below it (分屏); keys and typing go to the one touched last.
 @Composable
 fun StreamScreen(model: AppModel, target: StreamTarget) {
+    val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val events = model.streamEvents
+    var typing by remember { mutableStateOf(false) }
+    var text by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    val prefs = context.getSharedPreferences("anyremote", Context.MODE_PRIVATE)
+    val isDesktop = target.appId.isEmpty()
+    val modeKey = if (isDesktop) "desktopMode" else "portraitMode"
+    var mode by remember(target.windowId) {
+        if (prefs.getBoolean("desktopDefaults2", false).not()) {
+            // The whole desktop now starts phone-shaped (手机比例).
+            prefs.edit().putBoolean("desktopDefaults2", true).remove("desktopMode").apply()
+        }
+        mutableStateOf(PortraitMode.of(prefs.getString(modeKey, null), if (isDesktop) PortraitMode.REFLOW else PortraitMode.COLUMNS))
+    }
+    // 隐私屏保: the computer's own screens go black while this phone watches its whole desktop.
+    var privacy by remember { mutableStateOf(prefs.getBoolean("desktopPrivacy", true)) }
+    var modeMenu by remember { mutableStateOf(false) }
+    var splitMenu by remember { mutableStateOf(false) }
+    var moreMenu by remember { mutableStateOf(false) }
+    var split by remember(target.windowId) { mutableStateOf<StreamTarget?>(null) }
+    var splitActive by remember(target.windowId) { mutableStateOf(false) }
+    // Bumped each time the first window's stream starts (that start replaces all): the second follows it.
+    var mainStarts by remember(target.windowId) { mutableIntStateOf(0) }
+    var mainResized by remember(target.windowId) { mutableStateOf(false) }
+    val mainInput = remember(target.windowId) { InputSender(model, target.windowId) }
+    val splitInput = remember(split?.windowId) { split?.let { InputSender(model, it.windowId) } }
+    val input = if (splitActive && splitInput != null) splitInput else mainInput
+    val activeWindow = if (splitActive && split != null) split!!.windowId else target.windowId
+
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        // 发送文件: pasted into the window shown (a picture lands in a chat box); the whole desktop only saves.
+        if (uris.isNotEmpty()) model.files.send(uris, if (isDesktop && !splitActive) null else activeWindow)
+    }
+
+    // The computer went away: back to the list.
+    LaunchedEffect(model.connection.phase) {
+        if (model.connection.phase == "failed" || model.connection.phase == "idle") model.streaming = null
+    }
+    // An app's window: first among the recent apps, and in the launcher's shortcuts.
+    LaunchedEffect(target.windowId) { if (!isDesktop) model.appLinks.noteRecent(target) }
+    LaunchedEffect(splitActive) { typing = false }
+    // Tapped into a text box on the computer: bring up the keyboard to type into it.
+    val seenClicks = remember { events.textBoxClicked.second }
+    LaunchedEffect(events.textBoxClicked) {
+        val (w, n) = events.textBoxClicked
+        if (n == seenClicks) return@LaunchedEffect
+        if (w == target.windowId) {
+            splitActive = false
+            typing = true
+        } else if (w == split?.windowId) {
+            splitActive = true
+            typing = true
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Column(Modifier.fillMaxSize()) {
+            model.snapshot?.host?.takeIf { permissionsMissing(it) }?.let {
+                com.anyremote.app.ui.PermissionBanner(it, Modifier.statusBarsPadding().padding(start = 12.dp, end = 12.dp, top = 8.dp), compact = true)
+            }
+            Column(Modifier.weight(1f).fillMaxWidth().statusBarsPadding()) {
+                StreamPane(
+                    model, target, alongside = false, mode = mode, privacy = privacy, typing = typing,
+                    active = split != null && !splitActive,
+                    label = statusText(model, target.title, events.stats),
+                    onActivate = { if (split != null) splitActive = false },
+                    onStarted = { mainStarts++ },
+                    onResized = { mainResized = it },
+                    input = mainInput,
+                )
+                split?.let { s ->
+                    Spacer(Modifier.height(2.dp))
+                    key2(s.windowId) {
+                        StreamPane(
+                            model, s, alongside = true, mode = if (s.appId.isEmpty()) PortraitMode.FIT_WIDTH else PortraitMode.COLUMNS,
+                            privacy = privacy, typing = typing, active = splitActive, label = s.title,
+                            onActivate = { splitActive = true },
+                            onClose = { split = null; splitActive = false },
+                            followStarts = mainStarts,
+                            input = splitInput!!,
+                        )
+                    }
+                }
+            }
+
+            // Keys, typing, and leaving.
+            Column(Modifier.fillMaxWidth().background(Color(0xFF111113)).navigationBarsPadding().imePadding()) {
+                if (typing) {
+                    LaunchedEffect(Unit) { focus.requestFocus() }
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        placeholder = { Text("输入要发到电脑上的文字") },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = {
+                            input.type(text, submit = true)
+                            text = ""
+                        }),
+                        singleLine = false,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp).focusRequester(focus),
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                ) {
+                    FilledTonalIconButton(onClick = { model.streaming = null }) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            when {
+                                mode != PortraitMode.REFLOW -> "返回"
+                                isDesktop -> "返回并还原屏幕"
+                                mainResized -> "返回并还原窗口"
+                                else -> "返回"
+                            },
+                        )
+                    }
+                    // 显示方式, and for the whole desktop 隐私屏保.
+                    Box {
+                        FilledTonalIconButton(onClick = { modeMenu = true }) {
+                            Icon(
+                                when (mode) {
+                                    PortraitMode.REFLOW -> Icons.Outlined.StayCurrentPortrait
+                                    PortraitMode.COLUMNS -> Icons.Outlined.ViewColumn
+                                    PortraitMode.FIT_WIDTH -> Icons.Outlined.SwapHoriz
+                                },
+                                "显示方式：${mode.title(isDesktop)}",
+                            )
+                        }
+                        DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
+                            PortraitMode.entries.forEach { m ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(m.title(isDesktop))
+                                            Text(m.detail(isDesktop), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    },
+                                    trailingIcon = { if (m == mode) Icon(Icons.Filled.Check, null) },
+                                    onClick = {
+                                        modeMenu = false
+                                        mode = m
+                                        prefs.edit().putString(modeKey, m.name).apply()
+                                    },
+                                )
+                            }
+                            if (isDesktop) {
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(if (privacy) "隐私屏保 开" else "隐私屏保 关")
+                                            Text("看整个桌面时，电脑自己的屏幕保持黑屏", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    },
+                                    trailingIcon = { if (privacy) Icon(Icons.Filled.Check, null) },
+                                    onClick = {
+                                        modeMenu = false
+                                        privacy = !privacy
+                                        prefs.edit().putBoolean("desktopPrivacy", privacy).apply()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    // 分屏: another window of the computer below this one, both live.
+                    Box {
+                        FilledTonalIconButton(onClick = { splitMenu = true }) {
+                            Icon(Icons.Outlined.HorizontalSplit, "分屏", tint = if (split != null) MaterialTheme.colorScheme.primary else androidx.compose.material3.LocalContentColor.current)
+                        }
+                        DropdownMenu(expanded = splitMenu, onDismissRequest = { splitMenu = false }) {
+                            if (split != null) {
+                                DropdownMenuItem(
+                                    text = { Text("关闭分屏", color = MaterialTheme.colorScheme.error) },
+                                    onClick = { splitMenu = false; split = null; splitActive = false },
+                                )
+                                HorizontalDivider()
+                            }
+                            Text(
+                                if (split == null) "分屏：下半屏显示" else "下半屏换成",
+                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                            )
+                            val apps = model.snapshot?.apps?.filter { it.windows.isNotEmpty() } ?: emptyList()
+                            apps.forEach { app ->
+                                app.windows.filter { it.windowId != target.windowId }.forEach { w ->
+                                    DropdownMenuItem(
+                                        text = { Text(if (w.title.isEmpty() || w.title == app.name) app.name else "${app.name} · ${w.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        trailingIcon = { if (w.windowId == split?.windowId) Icon(Icons.Filled.Check, null) },
+                                        onClick = {
+                                            splitMenu = false
+                                            split = StreamTarget(w.windowId, w.title.ifEmpty { app.name }, app.id, w.bounds)
+                                            splitActive = true
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
+                    ) {
+                        KEYS.forEach { (label, key, mods) ->
+                            FilledTonalButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    input.key(key, mods)
+                                },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
+                                modifier = Modifier.height(38.dp),
+                            ) { Text(label) }
+                        }
+                    }
+                    // 发送文件, 放到主屏幕, 分享直达链接.
+                    Box {
+                        FilledTonalIconButton(onClick = { moreMenu = true }) { Icon(Icons.Filled.MoreVert, "更多") }
+                        DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
+                            DropdownMenuItem(text = { Text("发送文件") }, onClick = { moreMenu = false; pickFiles.launch("*/*") })
+                            val link = model.appLinks.linkFor(target)
+                            if (link != null) {
+                                DropdownMenuItem(text = { Text("放到主屏幕") }, onClick = {
+                                    moreMenu = false
+                                    if (!model.appLinks.pin(link)) model.alert = "这个桌面不支持添加快捷方式；长按 AnyRemote 的图标，最近用过的应用在那里"
+                                })
+                                DropdownMenuItem(text = { Text("分享直达链接") }, onClick = {
+                                    moreMenu = false
+                                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link.uri.toString())
+                                    context.startActivity(Intent.createChooser(send, "分享直达链接"))
+                                })
+                            }
+                        }
+                    }
+                    FilledTonalIconButton(onClick = { typing = !typing }) {
+                        Icon(if (typing) Icons.Outlined.KeyboardHide else Icons.Outlined.Keyboard, if (typing) "收起键盘" else "打字")
+                    }
+                    FilledIconButton(onClick = {
+                        if (typing && text.isNotEmpty()) {
+                            input.type(text, submit = true)
+                            text = ""
+                        } else {
+                            input.key("enter", emptyList())
+                        }
+                    }) { Icon(Icons.Filled.ArrowUpward, "回车") }
+                }
+            }
+        }
+        model.files.upload?.let {
+            UploadCapsule(it, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 40.dp, start = 16.dp, end = 16.dp))
+        }
+    }
+}
+
+@Composable
+private fun key2(k: Any, content: @Composable () -> Unit) = androidx.compose.runtime.key(k) { content() }
+
+/// The window's name, and how the picture is doing: how long a frame takes to arrive, how many
+/// come, and how big each is — enough to tell what makes it lag.
+private fun statusText(model: AppModel, title: String, st: StreamStats?): String {
+    val parts = mutableListOf(title)
+    if (model.connection.connected) {
+        if (st != null && st.fps > 0) {
+            parts.add("画面 ${st.deliveryMs.toInt()} ms")
+            parts.add("${Math.round(st.fps)} fps")
+            parts.add(if (st.kbPerFrame < 10) String.format("%.1f KB", st.kbPerFrame) else "${st.kbPerFrame.toInt()} KB")
+        } else model.rttMs?.let { parts.add("$it ms") }
+    } else if (model.connection.connecting) parts.add("正在重新连接…")
+    return parts.joinToString(" · ")
+}
+
+/// The capsule showing a file on its way, and where it went.
+@Composable
+fun UploadCapsule(upload: Upload, modifier: Modifier = Modifier) {
+    Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 4.dp, modifier = modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+            when {
+                upload.error != null -> {
+                    Icon(Icons.Outlined.ErrorOutline, null, tint = Color(0xFFFF9F0A), modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("${upload.name} 没发出去：${upload.error}", maxLines = 2, style = MaterialTheme.typography.bodySmall)
+                }
+                upload.done -> {
+                    Icon(Icons.Outlined.CheckCircle, null, tint = Color(0xFF30D158), modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (upload.pasted) "${upload.name} 已粘贴到电脑上" else "${upload.name} 已存到电脑的「下载/AnyRemote」",
+                        maxLines = 2, style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                else -> Column {
+                    Text("正在发送 ${upload.name}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(4.dp))
+                    if (upload.total > 0) LinearProgressIndicator(progress = { upload.fraction }, modifier = Modifier.width(180.dp))
+                    else LinearProgressIndicator(Modifier.width(180.dp))
+                }
+            }
+        }
+    }
+}
+
+/// One window's picture and its gestures. The first (alongside = false) owns the stream; a second
+/// one runs alongside it and starts again each time the first does (followStarts).
+@Composable
+private fun ColumnScope.StreamPane(
+    model: AppModel,
+    target: StreamTarget,
+    alongside: Boolean,
+    mode: PortraitMode,
+    privacy: Boolean,
+    typing: Boolean,
+    active: Boolean,
+    label: String,
+    onActivate: () -> Unit,
+    input: InputSender,
+    onClose: (() -> Unit)? = null,
+    onStarted: () -> Unit = {},
+    onResized: (Boolean) -> Unit = {},
+    followStarts: Int = 0,
+) {
     val core = model.core
     val haptic = LocalHapticFeedback.current
     var videoSize by remember(target.windowId) { mutableStateOf(IntSize.Zero) }
     var jpeg by remember(target.windowId) { mutableStateOf<Bitmap?>(null) }
-    var typing by remember { mutableStateOf(false) }
-    var text by remember { mutableStateOf("") }
-    val focus = remember { FocusRequester() }
     var scale by remember(target.windowId) { mutableFloatStateOf(1f) }
     var offset by remember(target.windowId) { mutableStateOf(Offset.Zero) }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
     val touchSlop = LocalViewConfiguration.current.touchSlop
     val density = LocalDensity.current
-    val prefs = LocalContext.current.getSharedPreferences("anyremote", Context.MODE_PRIVATE)
     val isDesktop = target.appId.isEmpty()
-    val modeKey = if (isDesktop) "desktopMode" else "portraitMode"
-    var mode by remember(target.windowId) {
-        val m = PortraitMode.of(prefs.getString(modeKey, null), if (isDesktop) PortraitMode.FIT_WIDTH else PortraitMode.REFLOW)
-        mutableStateOf(if (isDesktop && m == PortraitMode.REFLOW) PortraitMode.FIT_WIDTH else m)
-    }
-    var modeMenu by remember { mutableStateOf(false) }
-    // The space the picture has with the keyboard down: reflow shapes the window like it.
+    // The space the picture has with the keyboard down: reflow shapes the window (or, for the
+    // whole desktop, the computer's screen) like it.
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     var resized by remember(target.windowId) { mutableStateOf(false) }
+    val currentMode by rememberUpdatedState(mode)
+    val currentPrivacy by rememberUpdatedState(privacy)
+    val currentViewport by rememberUpdatedState(viewport)
+    val activate by rememberUpdatedState(onActivate)
 
     val decoder = remember(target.windowId) {
         VideoDecoder(
@@ -126,30 +468,84 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             onBroken = { core?.requestWindowKeyframe(target.windowId) },
         )
     }
-    val input = remember(target.windowId) { InputSender(model, target.windowId) }
+
+    /// Hands the settings to the core: the phone-shaped screen asked for (手机比例 on the whole
+    /// desktop, in points), 隐私屏保, then a new stream or the running one's new settings.
+    fun push(restart: Boolean) {
+        val vp = currentViewport
+        val fit = isDesktop && currentMode == PortraitMode.REFLOW && vp.width > 0 && vp.height > 0
+        if (fit) core?.setDisplayFit(Math.round(vp.width / density.density).toLong(), Math.round(vp.height / density.density).toLong())
+        else core?.setDisplayFit(0L, 0L)
+        core?.setPrivacy(isDesktop && currentPrivacy)
+        if (!restart) {
+            core?.updateStream(target.windowId, FPS, MAX_W, QUALITY, true)
+        } else if (alongside) {
+            core?.startStreamAlongside(target.windowId, FPS, MAX_W, QUALITY, true)
+        } else {
+            core?.startStream(target.windowId, FPS, MAX_W, QUALITY, true)
+            onStarted()
+        }
+    }
 
     DisposableEffect(target.windowId) {
         core?.setWindowSink(target.windowId, decoder)
         core?.setStreamCodec(VideoDecoder.preferredCodec())
-        core?.startStream(target.windowId, 60, 2880, 84, true)
+        push(restart = true)
         onDispose {
             core?.setWindowSink(target.windowId, null)
-            core?.stopStream()
+            if (alongside) {
+                core?.stopWindowStream(target.windowId) // only this pane: the other keeps going
+            } else {
+                core?.stopStream()
+                model.streamEvents.stats = null
+            }
             decoder.close()
         }
+    }
+    // The first window's stream started again (it replaces all): this one runs alongside again.
+    if (alongside) {
+        val first = remember(target.windowId) { followStarts }
+        LaunchedEffect(followStarts) { if (followStarts != first) push(restart = true) }
     }
     // Reflow resized the window on the computer: it goes back when the phone leaves it.
     DisposableEffect(target.windowId) {
         onDispose { if (resized) model.restoreWindow(target.windowId) }
     }
-    // The computer went away: back to the list.
-    LaunchedEffect(model.connection.phase) {
-        if (model.connection.phase == "failed" || model.connection.phase == "idle") model.streaming = null
+    LaunchedEffect(resized) { onResized(resized) }
+    // 隐私屏保 turned on or off.
+    if (isDesktop) {
+        val first = remember { privacy }
+        var changed by remember { mutableStateOf(false) }
+        LaunchedEffect(privacy) {
+            if (privacy != first || changed) { changed = true; push(restart = false) }
+        }
+    }
+
+    // The whole desktop: 手机比例 on or off makes or drops the computer's phone-shaped screen with
+    // a new stream; turning the phone (or the bars changing) reshapes it.
+    if (isDesktop) {
+        val reflow = mode == PortraitMode.REFLOW
+        val firstReflow = remember { reflow }
+        var toggled by remember { mutableStateOf(false) }
+        LaunchedEffect(reflow) {
+            if (reflow != firstReflow || toggled) { toggled = true; push(restart = true) }
+        }
+        var sent by remember { mutableStateOf(IntSize.Zero) }
+        LaunchedEffect(viewport, reflow) {
+            if (!reflow || viewport.width <= 0) return@LaunchedEffect
+            val old = sent
+            sent = viewport
+            if (old.width <= 0) { push(restart = true); return@LaunchedEffect } // the first measure
+            val before = old.height.toFloat() / old.width
+            val after = viewport.height.toFloat() / viewport.width
+            // Even a sliver matters: the shape is filled edge to edge.
+            if (abs(after - before) / before > 0.005f) push(restart = false)
+        }
     }
 
     // Reflow: the window becomes 500 points wide and as tall as the phone's picture area in
     // proportion. Apps that won't go that narrow keep their width and get taller instead.
-    LaunchedEffect(target.windowId, mode, viewport) {
+    if (!isDesktop) LaunchedEffect(target.windowId, mode, viewport) {
         if (mode != PortraitMode.REFLOW) {
             if (resized) {
                 model.restoreWindow(target.windowId)
@@ -164,7 +560,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         val before = model.liveWindow(target.windowId)?.bounds
         model.resize(target.windowId, w, Math.round(h).toDouble())
         resized = true
-        for (d in listOf(150L, 450L)) { delay(d); core?.updateStream(target.windowId, 60, 2880, 84, true) }
+        for (d in listOf(150L, 450L)) { delay(d); core?.updateStream(target.windowId, FPS, MAX_W, QUALITY, true) }
         // Once the computer reports the new size, see whether the app let it go that narrow.
         repeat(6) {
             delay(800)
@@ -175,7 +571,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             }
             if (b.width > 0 && b.height > 0 && b.width <= 1100 && b.width / b.height > want * 1.04) {
                 model.resize(target.windowId, Math.round(b.width).toDouble(), Math.round(b.width / want).toDouble())
-                for (d in listOf(150L, 450L)) { delay(d); core?.updateStream(target.windowId, 60, 2880, 84, true) }
+                for (d in listOf(150L, 450L)) { delay(d); core?.updateStream(target.windowId, FPS, MAX_W, QUALITY, true) }
             }
             return@LaunchedEffect
         }
@@ -223,211 +619,133 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         return if (rx in 0f..1f && ry in 0f..1f) Offset(rx, ry) else null
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        Column(Modifier.fillMaxSize()) {
-            model.snapshot?.host?.takeIf { permissionsMissing(it) }?.let {
-                com.anyremote.app.ui.PermissionBanner(it, Modifier.statusBarsPadding().padding(start = 12.dp, end = 12.dp, top = 8.dp), compact = true)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth()
+            .clipToBounds()
+            .onSizeChanged {
+                boxSize = it
+                if (!typing) {
+                    val old = viewport
+                    // The whole desktop's phone-shaped screen follows the smallest change; a window's reflow only a real one.
+                    val limit = if (isDesktop) 0.005f else 0.03f
+                    val changed = old.width == 0 || abs(it.height.toFloat() / it.width - old.height.toFloat() / old.width) / (old.height.toFloat() / old.width) > limit
+                    if (changed) viewport = it
+                }
             }
-            // The picture.
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .clipToBounds()
-                    .onSizeChanged {
-                        boxSize = it
-                        if (!typing) {
-                            val old = viewport
-                            val changed = old.width == 0 || abs(it.height.toFloat() / it.width - old.height.toFloat() / old.width) / (old.height.toFloat() / old.width) > 0.03f
-                            if (changed) viewport = it
-                        }
-                    }
-                    .pointerInput(target.windowId) {
-                        detectTapGestures(
-                            onTap = { p -> relative(p)?.let { input.click(it, 0) } },
-                            onLongPress = { p ->
-                                relative(p)?.let {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    input.click(it, 1)
-                                }
-                            },
-                        )
-                    }
-                    .pointerInput(target.windowId) {
-                        // One finger scrolls the computer's window; two pinch and move the picture.
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            var moved = 0f
-                            var scrolling = false
-                            var panning = false
-                            while (true) {
-                                val ev = awaitPointerEvent()
-                                val pressed = ev.changes.filter { it.pressed }
-                                if (pressed.isEmpty()) break
-                                if (pressed.size >= 2) {
-                                    val z = ev.calculateZoom()
-                                    val pan = ev.calculatePan()
-                                    val ns = (scale * z).coerceIn(1f, 5f)
-                                    scale = ns
-                                    offset = clamp(offset + pan, ns)
-                                    ev.changes.forEach { it.consume() }
-                                    scrolling = false
-                                } else {
-                                    val ch = pressed[0]
-                                    val d = ch.positionChange()
-                                    moved += abs(d.x) + abs(d.y)
-                                    if (!scrolling && !panning && moved > touchSlop) {
-                                        // Sideways across a picture wider than the screen moves it;
-                                        // anything else scrolls the window on the computer.
-                                        val wide = base.width * scale > boxSize.width + 1
-                                        val tall = base.height * scale > boxSize.height + 1
-                                        val total = ch.position - down.position
-                                        panning = (wide && abs(total.x) > abs(total.y) * 1.2f) || (scale > 1f && tall)
-                                        scrolling = !panning
-                                    }
-                                    if (panning) {
-                                        offset = clamp(offset + d, scale)
-                                        ch.consume()
-                                    }
-                                    if (scrolling) {
-                                        val at = relative(down.position) ?: Offset(0.5f, 0.5f)
-                                        // Screen pixels to the window's points.
-                                        val winH = (model.liveWindow(target.windowId)?.bounds?.height ?: target.bounds.height).toFloat()
-                                        val ptsPerPx = if (base.height > 0 && winH > 0) winH / (base.height * scale) else 1f
-                                        input.scroll(at, d.x * ptsPerPx, d.y * ptsPerPx)
-                                        ch.consume()
-                                    }
-                                }
-                            }
+            .pointerInput(target.windowId) {
+                // Touching a pane makes it the one keys and typing go to.
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    activate()
+                }
+            }
+            .pointerInput(target.windowId) {
+                detectTapGestures(
+                    onTap = { p -> relative(p)?.let { input.click(it, 0) } },
+                    onLongPress = { p ->
+                        relative(p)?.let {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            input.click(it, 1)
                         }
                     },
-            ) {
-                Box(
-                    Modifier
-                        .requiredSize(with(density) { base.width.toDp() }, with(density) { base.height.toDp() })
-                        .graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
-                            translationX = offset.x
-                            translationY = offset.y
-                        },
-                ) {
-                    AndroidView(
-                        factory = { ctx ->
-                            SurfaceView(ctx).apply {
-                                holder.addCallback(object : SurfaceHolder.Callback {
-                                    override fun surfaceCreated(h: SurfaceHolder) = decoder.attach(h.surface)
-                                    override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hh: Int) {}
-                                    override fun surfaceDestroyed(h: SurfaceHolder) = decoder.attach(null)
-                                })
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    jpeg?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize()) }
-                }
-                // The window's name, small, over the top of the picture.
-                Text(
-                    target.title, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = 6.dp)
-                                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
-                                .padding(horizontal = 10.dp, vertical = 3.dp),
                 )
-                if (videoSize == IntSize.Zero && jpeg == null) {
-                    CircularProgressIndicator(color = Color.White.copy(alpha = 0.7f))
-                }
             }
-
-            // Keys, typing, and leaving.
-            Column(Modifier.fillMaxWidth().background(Color(0xFF111113)).navigationBarsPadding().imePadding()) {
-                if (typing) {
-                    LaunchedEffect(Unit) { focus.requestFocus() }
-                    OutlinedTextField(
-                        value = text,
-                        onValueChange = { text = it },
-                        placeholder = { Text("输入要发到电脑上的文字") },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = {
-                            input.type(text, submit = true)
-                            text = ""
-                        }),
-                        singleLine = false,
-                        maxLines = 4,
-                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp).focusRequester(focus),
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
-                ) {
-                    FilledTonalIconButton(onClick = { model.streaming = null }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, if (resized) "返回并还原窗口" else "返回")
-                    }
-                    Box {
-                        FilledTonalIconButton(onClick = { modeMenu = true }) {
-                            Icon(
-                                when (mode) {
-                                    PortraitMode.REFLOW -> Icons.Outlined.StayCurrentPortrait
-                                    PortraitMode.COLUMNS -> Icons.Outlined.ViewColumn
-                                    PortraitMode.FIT_WIDTH -> Icons.Outlined.SwapHoriz
-                                },
-                                "显示方式：${mode.title}",
-                            )
-                        }
-                        DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
-                            PortraitMode.entries.filter { !isDesktop || it != PortraitMode.REFLOW }.forEach { m ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Column {
-                                            Text(m.title)
-                                            Text(m.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    },
-                                    trailingIcon = { if (m == mode) Icon(Icons.Filled.Check, null) },
-                                    onClick = {
-                                        modeMenu = false
-                                        mode = m
-                                        prefs.edit().putString(modeKey, m.name).apply()
-                                    },
-                                )
+            .pointerInput(target.windowId) {
+                // One finger scrolls the computer's window; two pinch and move the picture.
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var moved = 0f
+                    var scrolling = false
+                    var panning = false
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val pressed = ev.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
+                        if (pressed.size >= 2) {
+                            val z = ev.calculateZoom()
+                            val pan = ev.calculatePan()
+                            val ns = (scale * z).coerceIn(1f, 5f)
+                            scale = ns
+                            offset = clamp(offset + pan, ns)
+                            ev.changes.forEach { it.consume() }
+                            scrolling = false
+                        } else {
+                            val ch = pressed[0]
+                            val d = ch.positionChange()
+                            moved += abs(d.x) + abs(d.y)
+                            if (!scrolling && !panning && moved > touchSlop) {
+                                // Sideways across a picture wider than the screen moves it;
+                                // anything else scrolls the window on the computer.
+                                val wide = base.width * scale > boxSize.width + 1
+                                val tall = base.height * scale > boxSize.height + 1
+                                val total = ch.position - down.position
+                                panning = (wide && abs(total.x) > abs(total.y) * 1.2f) || (scale > 1f && tall)
+                                scrolling = !panning
+                            }
+                            if (panning) {
+                                offset = clamp(offset + d, scale)
+                                ch.consume()
+                            }
+                            if (scrolling) {
+                                val at = relative(down.position) ?: Offset(0.5f, 0.5f)
+                                // Screen pixels to the window's points.
+                                val winH = (model.liveWindow(target.windowId)?.bounds?.height ?: target.bounds.height).toFloat()
+                                val ptsPerPx = if (base.height > 0 && winH > 0) winH / (base.height * scale) else 1f
+                                input.scroll(at, d.x * ptsPerPx, d.y * ptsPerPx)
+                                ch.consume()
                             }
                         }
                     }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
-                    ) {
-                        KEYS.forEach { (label, key, mods) ->
-                            FilledTonalButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    input.key(key, mods)
-                                },
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
-                                modifier = Modifier.height(38.dp),
-                            ) { Text(label) }
-                        }
-                    }
-                    FilledTonalIconButton(onClick = { typing = !typing }) {
-                        Icon(if (typing) Icons.Outlined.KeyboardHide else Icons.Outlined.Keyboard, if (typing) "收起键盘" else "打字")
-                    }
-                    FilledIconButton(onClick = {
-                        if (typing && text.isNotEmpty()) {
-                            input.type(text, submit = true)
-                            text = ""
-                        } else {
-                            input.key("enter", emptyList())
-                        }
-                    }) { Icon(Icons.Filled.ArrowUpward, "回车") }
                 }
             }
+            .then(if (active) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp)) else Modifier),
+    ) {
+        Box(
+            Modifier
+                .requiredSize(with(density) { base.width.toDp() }, with(density) { base.height.toDp() })
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = offset.x
+                    translationY = offset.y
+                },
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    SurfaceView(ctx).apply {
+                        holder.addCallback(object : SurfaceHolder.Callback {
+                            override fun surfaceCreated(h: SurfaceHolder) = decoder.attach(h.surface)
+                            override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hh: Int) {}
+                            override fun surfaceDestroyed(h: SurfaceHolder) = decoder.attach(null)
+                        })
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+            jpeg?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize()) }
         }
-
+        // The window's name (and how the picture is doing), small, over the top of the picture.
+        Text(
+            label, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 6.dp, start = 48.dp, end = 48.dp)
+                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
+                .padding(horizontal = 10.dp, vertical = 3.dp),
+        )
+        if (onClose != null) {
+            FilledTonalIconButton(
+                onClick = onClose,
+                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(30.dp),
+            ) { Icon(Icons.Filled.Close, "关闭下半屏", Modifier.size(16.dp)) }
+        }
+        if (videoSize == IntSize.Zero && jpeg == null) {
+            CircularProgressIndicator(color = Color.White.copy(alpha = 0.7f))
+        }
     }
 }
 

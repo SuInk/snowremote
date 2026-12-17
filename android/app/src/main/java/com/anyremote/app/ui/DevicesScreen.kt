@@ -55,6 +55,14 @@ import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.Computer
 import com.anyremote.app.core.ConnectionState
+import com.anyremote.app.stream.streamEvents
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.runtime.LaunchedEffect
 
 /// Every computer: the one connected, the account's, others found nearby, and the rest remembered. Its own
 /// tab, so switching computers is one tap from anywhere.
@@ -150,12 +158,33 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String) {
     var menu by remember { mutableStateOf(false) }
     val isCurrent = c.id == currentId
     val conn = model.connection
+    val events = model.streamEvents
+    LaunchedEffect(c.id) { events.loadStill(c.id) }
+    val still = events.screenStills[c.id]
+    // The connected one goes into its whole desktop; any other is switched to.
+    val tap = {
+        val main = model.snapshot?.displays?.let { d -> d.firstOrNull { it.main } ?: d.firstOrNull() }
+        if (isCurrent && conn.connected && main != null) model.open(main) else model.switchTo(c)
+    }
     Box {
+      Column(Modifier.fillMaxWidth().combinedClickable(onClick = tap, onLongClick = { menu = true })) {
+        if (still != null) {
+            // The screen as it was last seen: tap to go back into it.
+            Image(
+                still.asImageBitmap(), "${c.name} 的屏幕", contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .padding(start = 12.dp, end = 12.dp, top = 12.dp)
+                    .fillMaxWidth()
+                    .height(170.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                    .alpha(if (c.reach == Computer.Reach.OFFLINE && !isCurrent) 0.5f else 1f),
+            )
+        }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .combinedClickable(onClick = { model.switchTo(c) }, onLongClick = { menu = true })
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
             Icon(
@@ -185,6 +214,7 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String) {
                 isCurrent -> Icon(Icons.Filled.Check, "已连接", tint = MaterialTheme.colorScheme.primary)
             }
         }
+      }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             if (isCurrent) {
                 DropdownMenuItem(text = { Text("断开连接") }, onClick = { menu = false; model.disconnect() })
