@@ -109,6 +109,7 @@ final class AppModel: ObservableObject {
     private let listener = CoreListener()
     /// This app's own Tailscale node (Tailnet.swift).
     @Published var tailnet = TailnetStatus()
+    @Published var wireguard = WireGuardStatus()
     var tailnetWantLogin = false
     var tailnetOpened = ""
     let tailnetWebAuth = WebAuth()
@@ -152,6 +153,7 @@ final class AppModel: ObservableObject {
         }
         loadSSHHosts()
         startTailnetIfOn()
+        startWireGuardIfOn()
         if core == nil {
             alert = "启动失败：" + (err?.localizedDescription ?? "无法创建本机身份")
         }
@@ -224,6 +226,8 @@ final class AppModel: ObservableObject {
         switch kind {
         case MobilecoreEventTailnet:
             tailnetChanged(data)
+        case MobilecoreEventWireGuard:
+            wireguardChanged(data)
         case MobilecoreEventState:
             guard let s = try? dec.decode(ConnectionState.self, from: data) else { return }
             let was = connection.phase
@@ -331,6 +335,7 @@ final class AppModel: ObservableObject {
     /// How the connection gets there: "Tailscale 直连", "P2P 直连", "局域网".
     func route(short: Bool = false) -> String {
         let c = connection
+        if c.route == "wireguard" { return short ? "WireGuard" : "WireGuard 直连" }
         if c.route == "tailnet" {
             switch c.tailnetPath {
             case "direct": return short ? "Tailscale" : "Tailscale 直连"

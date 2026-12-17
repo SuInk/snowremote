@@ -8,14 +8,15 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/tailscale/wireguard-go/conn"
-	"github.com/tailscale/wireguard-go/device"
-	"github.com/tailscale/wireguard-go/tun/netstack"
+	"golang.zx2c4.com/wireguard/conn"
+	"golang.zx2c4.com/wireguard/device"
+	"golang.zx2c4.com/wireguard/tun/netstack"
 )
 
 // States of the network.
@@ -92,7 +93,11 @@ func Start(text string) error {
 		n.fail(fmt.Errorf("网络栈：%w", err))
 		return err
 	}
-	dev := device.NewDevice(tun, conn.NewDefaultBind(), device.NewLogger(device.LogLevelError, "[wgnet] "))
+	level := device.LogLevelError
+	if os.Getenv("ANYREMOTE_WG_DEBUG") != "" {
+		level = device.LogLevelVerbose
+	}
+	dev := device.NewDevice(tun, conn.NewDefaultBind(), device.NewLogger(level, "[wgnet] "))
 	uapi, err := uapiConfig(cfg)
 	if err != nil {
 		dev.Close()

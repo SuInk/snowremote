@@ -14,6 +14,8 @@ struct MeView: View {
             List {
                 TailnetSection()
 
+                WireGuardSection()
+
                 UnlockSettingsSection()
 
                 Section {
