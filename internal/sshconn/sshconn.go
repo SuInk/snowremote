@@ -441,6 +441,8 @@ type Session struct {
 
 	closeOnce sync.Once
 	done      chan struct{}
+
+	prev statsPrev // the last Stats sample, for rates (stats.go)
 }
 
 func openShell(client *ssh.Client, cols, rows int) (*Session, error) {

@@ -19,6 +19,7 @@ func TestSSHServerFromSidebar(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close()
+	srv.Exec = "Linux 6.1.0\n@@\nnas\n@@\ncpu  100 0 100 800 0 0 0 0\ncpu0 100 0 100 800 0 0 0 0\n@@\nMemTotal: 8000000 kB\nMemAvailable: 2000000 kB\n@@\n0.82 0.61 0.40 1/100 42\n@@\n/dev/sda1 80000000 74000000 6000000 92% /\n@@\n  eth0: 2048 0 0 0 0 0 0 0 1024 0 0 0 0 0 0 0\n@@\n780000 1\n"
 	a := newTestApp(t)
 	a.simulateMobile = false
 	h, err := a.sshStore().Save(sshconn.Host{Name: "nas", Addr: srv.Addr, Port: srv.Port, User: "me", Auth: "password"})
@@ -72,6 +73,9 @@ func TestSSHServerFromSidebar(t *testing.T) {
 	}
 	if term := a.sshTerms[h.ID]; term.phase != "open" {
 		t.Logf("terminal view unavailable here: %s", term.msg)
+	} else if !pump(t, tt, 5*time.Second, func() bool { return tt.HasText("内存") && tt.HasText("75%") && tt.HasText("92%") }) {
+		// The server's usage shows above its terminal.
+		t.Fatalf("no usage strip: %+v texts: %v", term.stats, tt.Texts())
 	}
 	snap(t, tt, "desktop_ssh_open.png")
 	a.disconnectSSH(h.ID)

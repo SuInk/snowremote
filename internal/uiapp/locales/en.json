@@ -908,5 +908,15 @@
   "已暂停，代理在等你继续。": "Paused: the agent is waiting for you to resume.",
   "暂停代理": "Pause agent",
   "在终端里运行这一行，把代理屏接入 Claude Code：": "Run this in Terminal to connect Claude Code to the agent screen:",
-  "已复制": "Copied"
+  "已复制": "Copied",
+  "读不到服务器状态：": "Can't read the server's status: ",
+  "不是 Linux 服务器，读不到资源占用": "Not a Linux server: usage isn't available",
+  "%d 核": "%d cores",
+  "内存": "Memory",
+  "磁盘": "Disk",
+  "负载": "Load",
+  "已运行": "Up",
+  "%d 天": "%d days",
+  "%d 小时": "%d hours",
+  "%d 分钟": "%d min"
 }

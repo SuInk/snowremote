@@ -227,6 +227,18 @@ func (c *Core) CloseSSH() {
 	}
 }
 
+// SSHStatsJSON reads the usage of the open SSH terminal's server (sshconn.Stats), over the same
+// connection. It blocks for a round trip: call it off the main thread. CPU and network rates
+// come from the change since the call before.
+func (c *Core) SSHStatsJSON() string {
+	s := c.ssh()
+	if s == nil {
+		return `{"ok":false,"error":"没有打开的 SSH 终端","cpu":-1}`
+	}
+	raw, _ := json.Marshal(s.Stats())
+	return string(raw)
+}
+
 // MARK: - Credentials (the 凭证 page)
 
 // SSHKeysJSON is the keys this phone signs in with: its own first, then those added:

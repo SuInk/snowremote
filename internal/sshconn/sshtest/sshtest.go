@@ -26,6 +26,9 @@ type Server struct {
 
 	mu      sync.Mutex
 	resized []string
+
+	// Exec is what a command run on the server prints (any command), for stats.
+	Exec string
 }
 
 // Start starts a server that takes password (unless "") or the key allowed (unless nil).
@@ -112,6 +115,11 @@ func (s *Server) serve(c net.Conn, cfg *ssh.ServerConfig) {
 							}
 						}()
 					}
+				case "exec":
+					_ = r.Reply(true, nil)
+					_, _ = io.WriteString(ch, s.Exec)
+					_, _ = ch.SendRequest("exit-status", false, []byte{0, 0, 0, 0})
+					_ = ch.Close()
 				case "window-change":
 					var wc struct{ W, H, PW, PH uint32 }
 					_ = ssh.Unmarshal(r.Payload, &wc)
