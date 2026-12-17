@@ -69,6 +69,9 @@ type darwinProvider struct {
 	bonjourUnregister   func(handle int64)
 
 	lastLocalClipWrite atomic.Int64
+
+	agentOnce sync.Once
+	agent     *agentFuncs // nil: the library has no agent screen
 }
 
 var (
@@ -698,3 +701,13 @@ func (e *darwinH264Encoder) Encode(bgra []byte, width, height, stride, quality, 
 }
 
 func (e *darwinH264Encoder) Close() { e.p.h264Free(e.handle) }
+
+// lastErrorString is the Swift side's last error message.
+func (p *darwinProvider) lastErrorString() string {
+	ptr := p.lastError()
+	if ptr == 0 {
+		return ""
+	}
+	defer p.freeBuffer(ptr)
+	return string(cStringBytes(ptr))
+}

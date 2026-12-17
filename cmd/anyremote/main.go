@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"anyremote/internal/agentmcp"
 	"anyremote/internal/platform"
 	"anyremote/internal/uiapp"
 )
@@ -21,6 +22,14 @@ var (
 func main() {
 	// Started again by itself for a small job (switching a phone-shaped screen to its Retina mode)?
 	platform.RunHelper(os.Args)
+	if len(os.Args) > 1 && os.Args[1] == "mcp" {
+		// The agent screen's MCP server: `claude mcp add anyremote -- /Applications/AnyRemote.app/Contents/MacOS/AnyRemote mcp`.
+		log.SetOutput(os.Stderr)
+		if err := agentmcp.Serve(context.Background(), os.Stdin, os.Stdout, &agentmcp.SocketCaller{Path: agentmcp.SocketPath()}, "app"); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	var (
 		noLocalHost = flag.Bool("no-local-host", false, "Do not auto-start the embedded local Host daemon")
 		endpoint    = flag.String("connect", defaultMobileEndpoint, "Optional remote host:port to prefill")

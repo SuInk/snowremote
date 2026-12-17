@@ -102,10 +102,12 @@ struct DisplayInfo: Codable, Identifiable, Equatable {
     var name: String
     var main: Bool
     var bounds: Rect
+    /// The agent screen (AgentState), not one of the computer's own.
+    var agent: Bool
 
     var id: UInt32 { displayID }
 
-    enum CodingKeys: String, CodingKey { case displayID = "display_id", name, main, bounds }
+    enum CodingKeys: String, CodingKey { case displayID = "display_id", name, main, bounds, agent }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -113,6 +115,50 @@ struct DisplayInfo: Codable, Identifiable, Equatable {
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? "显示器"
         main = try c.decodeIfPresent(Bool.self, forKey: .main) ?? false
         bounds = try c.decodeIfPresent(Rect.self, forKey: .bounds) ?? Rect()
+        agent = try c.decodeIfPresent(Bool.self, forKey: .agent) ?? false
+    }
+}
+
+/// The computer's agent screen (protocol.AgentState): a screen of its own where Claude Code or
+/// Codex works through AnyRemote's MCP tools, which the phone watches and can pause.
+struct AgentState: Codable, Equatable {
+    var available = false
+    var on = false
+    var displayID: UInt32 = 0
+    var paused = false
+    var status: String = ""
+    var lastAction: String = ""
+    var lastAt: Int64 = 0
+    var waiting = 0
+
+    enum CodingKeys: String, CodingKey {
+        case available, on, paused, status, waiting
+        case displayID = "display_id", lastAction = "last_action", lastAt = "last_at"
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        available = try c.decodeIfPresent(Bool.self, forKey: .available) ?? false
+        on = try c.decodeIfPresent(Bool.self, forKey: .on) ?? false
+        displayID = try c.decodeIfPresent(UInt32.self, forKey: .displayID) ?? 0
+        paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? false
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? ""
+        lastAction = try c.decodeIfPresent(String.self, forKey: .lastAction) ?? ""
+        lastAt = try c.decodeIfPresent(Int64.self, forKey: .lastAt) ?? 0
+        waiting = try c.decodeIfPresent(Int.self, forKey: .waiting) ?? 0
+    }
+
+    /// What the agent is doing, in a few words.
+    var statusText: String {
+        if !on { return "已关闭" }
+        if paused { return waiting > 0 ? "已暂停 · 代理在等你继续" : "已暂停" }
+        switch status {
+        case "working": return lastAction.isEmpty ? "代理在操作" : "代理在操作 · \(lastAction)"
+        case "idle": return "代理空闲"
+        default: return "等代理接入"
+        }
     }
 }
 
@@ -237,6 +283,7 @@ struct StateSnapshot: Codable, Equatable {
     var apps: [AppEntry]
     var sessions: [TermSession]
     var displays: [DisplayInfo]
+    var agent: AgentState?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -244,9 +291,16 @@ struct StateSnapshot: Codable, Equatable {
         apps = try c.decodeIfPresent([AppEntry].self, forKey: .apps) ?? []
         sessions = try c.decodeIfPresent([TermSession].self, forKey: .sessions) ?? []
         displays = try c.decodeIfPresent([DisplayInfo].self, forKey: .displays) ?? []
+        agent = try c.decodeIfPresent(AgentState.self, forKey: .agent)
     }
 
-    enum CodingKeys: String, CodingKey { case host, apps, sessions, displays }
+    enum CodingKeys: String, CodingKey { case host, apps, sessions, displays, agent }
+
+    /// The agent screen to stream, while it is on.
+    var agentDisplay: DisplayInfo? {
+        guard let a = agent, a.on else { return nil }
+        return displays.first { $0.agent || $0.displayID == a.displayID }
+    }
 
     var openWindowCount: Int { apps.reduce(0) { $0 + $1.windows.count } }
 }
