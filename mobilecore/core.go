@@ -28,6 +28,7 @@ import (
 	"anyremote/internal/protocol"
 	"anyremote/internal/sshconn"
 	"anyremote/internal/tailnet"
+	"anyremote/internal/wgnet"
 )
 
 // Event kinds, the first argument of Listener.OnEvent; the second is JSON.
@@ -164,6 +165,7 @@ type Core struct {
 
 	tailnetDir     string // tailnet.go
 	tailnetUnwatch func()
+	wgUnwatch      func()
 	sshDir         string // ssh.go
 	sshMu          sync.Mutex
 	sshSt          *sshconn.Store
@@ -238,7 +240,7 @@ func (c *Core) Connect(endpoints string) {
 		if c.wantsTailnet(cands) && !tailnet.Running() {
 			var local []string
 			for _, x := range cands {
-				if host, _, err := net.SplitHostPort(x); err != nil || !tailnet.IsTailnetHost(host) {
+				if host, _, err := net.SplitHostPort(x); (err != nil || !tailnet.IsTailnetHost(host)) && !wgnet.Usable(x) {
 					local = append(local, x)
 				}
 			}
@@ -316,11 +318,11 @@ func (c *Core) wantsTailnet(cands []string) bool {
 // the phone: a computer knows whose device it is only over Tailscale, and trusts it on the local
 // network too after that first time.
 func tailnetFallback(cands []string, ep string) string {
-	if tailnet.Usable(ep) {
+	if overlay(ep) {
 		return ""
 	}
 	for _, c := range cands {
-		if c != ep && tailnet.Usable(c) {
+		if c != ep && overlay(c) {
 			return c
 		}
 	}
@@ -466,7 +468,7 @@ func classify(err error) (code, message string) {
 		// It wants a pairing code (an older computer), asks its person, or lets in only its own
 		// Tailscale account's devices.
 		if strings.Contains(msg, "Tailscale") {
-			return ErrCodeNotOnTailnet, "这台电脑没有登录你的 Tailscale 账号，只能连接同一 Tailscale 账号里的电脑"
+			return ErrCodeNotOnTailnet, "这台电脑不认这部手机：它没登录你的 Tailscale 账号，这部手机也不在它的 WireGuard 配置里"
 		}
 		// An AnyRemote from before Tailscale: it wants a pairing code or its own account.
 		return ErrCodeNotOnTailnet, "这台电脑的 AnyRemote 版本太旧，不认 Tailscale 账号，请先更新它"
@@ -502,6 +504,10 @@ func raceOnly(cands []string) string {
 	return ""
 }
 
+// overlay: ep is reached through one of this app's own networks (Tailscale or WireGuard), where a
+// computer knows the phone is the user's own.
+func overlay(ep string) bool { return tailnet.Usable(ep) || wgnet.Usable(ep) }
+
 // race dials each candidate and returns the first that answers; fallback (or the first
 // candidate) when none does.
 func race(cands []string, fallback string) string {
@@ -509,12 +515,12 @@ func race(cands []string, fallback string) string {
 	for _, ep := range cands {
 		go func(ep string) {
 			addr := ep
-			if tailnet.Usable(ep) {
+			if overlay(ep) {
 				// Through this app's Tailscale node: right after the local network has had its chance.
 				time.Sleep(400 * time.Millisecond)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-			if tailnet.Usable(addr) {
+			if overlay(addr) {
 				// Finding the other device over the tailnet can take a moment the first time, longer
 				// over a phone network.
 				ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)

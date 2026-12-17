@@ -14,6 +14,7 @@ import (
 
 	"anyremote/internal/protocol"
 	"anyremote/internal/tailnet"
+	"anyremote/internal/wgnet"
 )
 
 const (
@@ -279,6 +280,23 @@ func (s *Scanner) pollTailscaleAndLoopback(ctx context.Context, defaultPort int)
 		}
 	})
 	defer unwatch()
+	lastWG := ""
+	unwatchWG := wgnet.Watch(func(st wgnet.Status) {
+		mu.Lock()
+		defer mu.Unlock()
+		peers := ""
+		if st.State == wgnet.StateRunning {
+			peers = strings.Join(wgnet.PeerHosts(), ",")
+		}
+		if peers != lastWG {
+			lastWG = peers
+			select {
+			case kick <- struct{}{}:
+			default:
+			}
+		}
+	})
+	defer unwatchWG()
 	probe()
 	ticker := time.NewTicker(8 * time.Second)
 	defer ticker.Stop()
@@ -329,7 +347,7 @@ func ProbeHTTPInfo(ctx context.Context, endpoint string) (protocol.HostInfo, err
 func tailnetPeerIPs() []string {
 	seen := map[string]bool{}
 	var out []string
-	for _, ip := range append(tailscalePeerIPs(), tailnet.OnlinePeerIPs()...) {
+	for _, ip := range append(append(tailscalePeerIPs(), tailnet.OnlinePeerIPs()...), wgnet.PeerHosts()...) {
 		if !seen[ip] {
 			seen[ip] = true
 			out = append(out, ip)

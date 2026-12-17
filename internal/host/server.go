@@ -32,6 +32,7 @@ import (
 	"anyremote/internal/securechan"
 	"anyremote/internal/tailnet"
 	"anyremote/internal/transport"
+	"anyremote/internal/wgnet"
 )
 
 const (
@@ -398,9 +399,10 @@ func (s *Server) Start(ctx context.Context) error {
 
 	// The same routes on the in-process Tailscale node, whenever it runs. Its network is its own, so
 	// the usual port is free there even when this one isn't: devices on the tailnet look there.
-	stops := []func(){tailnet.Serve(protocol.DefaultPort, mux)}
+	// And on the user's own WireGuard network (internal/wgnet), the same way.
+	stops := []func(){tailnet.Serve(protocol.DefaultPort, mux), wgnet.Serve(protocol.DefaultPort, mux)}
 	if s.cfg.Port != protocol.DefaultPort {
-		stops = append(stops, tailnet.Serve(s.cfg.Port, mux))
+		stops = append(stops, tailnet.Serve(s.cfg.Port, mux), wgnet.Serve(s.cfg.Port, mux))
 	}
 	s.stopTailnet = func() {
 		for _, stop := range stops {
@@ -951,6 +953,14 @@ func (c *clientConn) performHandshake() bool {
 	// connection came from: only the device holding that address can have made it.
 	viaTailnet := false
 	who := "not on the tailnet"
+	// A peer of this computer's WireGuard network: its configuration lists the user's own devices,
+	// and only the one holding that peer's key can have made a connection that came in that way.
+	if !trusted {
+		if peer, ok := wgnet.Owner(c.remoteAddr()); ok {
+			who, viaTailnet, trusted = "WireGuard "+peer, true, true
+			log.Printf("[anyremoted] %s is this computer's WireGuard peer %s", hello.DeviceName, peer)
+		}
+	}
 	if !trusted {
 		if login, same, ok := tailnet.Owner(context.Background(), c.remoteAddr()); ok {
 			who = login
@@ -962,8 +972,8 @@ func (c *clientConn) performHandshake() bool {
 	}
 	withCode := !trusted && c.srv.cfg.FixedPIN != ""
 	if !trusted && !withCode {
-		log.Printf("[anyremoted] refused %s from %s (%s): not on this computer's Tailscale account", hello.DeviceName, c.remoteAddr(), who)
-		c.sendSyncError(env.RequestID, protocol.ErrCodeNotOnTailnet, "只有登录同一 Tailscale 账号的设备能连接这台电脑")
+		log.Printf("[anyremoted] refused %s from %s (%s): not on this computer's Tailscale account or WireGuard network", hello.DeviceName, c.remoteAddr(), who)
+		c.sendSyncError(env.RequestID, protocol.ErrCodeNotOnTailnet, "只有登录同一 Tailscale 账号、或在这台电脑 WireGuard 配置里的设备能连接它")
 		return false
 	}
 	pairingCode := ""

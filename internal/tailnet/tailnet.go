@@ -26,6 +26,8 @@ import (
 	"tailscale.com/envknob"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tsnet"
+
+	"anyremote/internal/wgnet"
 )
 
 // Config says how to run the node.
@@ -432,6 +434,16 @@ func Usable(addr string) bool {
 // the system's own network, which may have the Tailscale app), otherwise as usual. viaNode reports
 // which way the connection went.
 func Dial(ctx context.Context, network, addr string) (conn net.Conn, viaNode bool, err error) {
+	// The user's own WireGuard network (internal/wgnet), when the address is one of its peers'.
+	if wgnet.Usable(addr) {
+		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		c, err := wgnet.Dial(cctx, network, addr)
+		cancel()
+		if err == nil {
+			return c, true, nil
+		}
+		log.Printf("[tailnet] dial %s through WireGuard: %v; trying the system network", addr, err)
+	}
 	if Usable(addr) {
 		n.mu.Lock()
 		srv := n.srv

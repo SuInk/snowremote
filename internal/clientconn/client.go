@@ -21,6 +21,7 @@ import (
 	"anyremote/internal/securechan"
 	"anyremote/internal/tailnet"
 	"anyremote/internal/transport"
+	"anyremote/internal/wgnet"
 )
 
 var ErrPINRequired = errors.New("pairing PIN required by host")
@@ -435,6 +436,9 @@ func (c *Client) Endpoint() string {
 // Route is the way this connection goes: "tailnet" through the in-process Tailscale node, else "".
 func (c *Client) Route() string {
 	if c != nil && c.viaTailnet {
+		if wgnet.Usable(c.endpoint) {
+			return "wireguard"
+		}
 		return "tailnet"
 	}
 	return ""
