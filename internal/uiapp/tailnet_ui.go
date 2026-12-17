@@ -137,22 +137,6 @@ func (a *App) renderTailnetSection(c *ui.Context) {
 					}
 				}
 			})
-			if st.State == tailnet.StateRunning {
-				for _, p := range st.Peers {
-					if !p.Online || len(p.IPs) == 0 {
-						continue
-					}
-					macRowDivider(c)
-					way := tr("在线")
-					switch p.Path {
-					case "direct":
-						way = tr("直连") + " · " + p.PathAddr
-					case "derp":
-						way = tr("经 Tailscale 中继") + " · " + p.PathAddr
-					}
-					macSettingRow(c, p.Name, p.IPs[0]+" · "+way, nil)
-				}
-			}
 			macRowDivider(c)
 			ctrl := a.settings.TailnetControlURL
 			ctrlSub := tr("Tailscale 官方")
@@ -191,8 +175,50 @@ func (a *App) renderTailnetSection(c *ui.Context) {
 				})
 			}
 		})
-		ui.Text(c, tr("连接时先试局域网，再走 Tailscale。走 Tailscale 时，连接信息里会写「Tailscale 直连」或「经 Tailscale 中继」。")).
-			FontSize(11.5).TextColor(t.TextMuted).Padding(0, 4)
+		if a.settings.TailnetOn && st.State == tailnet.StateRunning {
+			a.renderTailnetPeers(c, st)
+		}
+	})
+}
+
+// renderTailnetPeers lists the devices online on the tailnet: the name and its Tailscale address,
+// and on the right whether the way there is direct or through a Tailscale relay.
+func (a *App) renderTailnetPeers(c *ui.Context, st tailnet.Status) {
+	t := c.Theme()
+	var peers []tailnet.Peer
+	for _, p := range st.Peers {
+		if p.Online && len(p.IPs) > 0 {
+			peers = append(peers, p)
+		}
+	}
+	if len(peers) == 0 {
+		return
+	}
+	ui.Column(c).FillWidth().Gap(8).Padding(16, 0, 0, 0).Children(func() {
+		sectionHeader(c, tr("在线设备"), fmt.Sprint(len(peers)))
+		groupedCard(c, func() {
+			for i, p := range peers {
+				if i > 0 {
+					macRowDivider(c)
+				}
+				ui.Row(c).FillWidth().MinHeight(40).Padding(6, 12).Gap(10).AlignItems(ui.Center).Children(func() {
+					sf(c, "laptopcomputer", svgLaptop, 15).Color(t.TextMuted)
+					ui.Text(c, p.Name).FontSize(13).SingleLine().Shrink(1).MinWidth(0)
+					ui.Spacer(c)
+					ui.Text(c, p.IPs[0]).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+					way, col := tr("在线"), t.TextMuted
+					switch p.Path {
+					case "direct":
+						way, col = tr("直连"), t.Success
+					case "derp":
+						way, col = tr("中继"), t.Warning
+					}
+					ui.Box(c).Padding(2, 8).Radius(999).Background(col.Alpha(0.14)).Shrink(0).Children(func() {
+						ui.Text(c, way).FontSize(11).FontWeight(500).TextColor(col).SingleLine()
+					})
+				})
+			}
+		})
 	})
 }
 

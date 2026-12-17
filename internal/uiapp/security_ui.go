@@ -64,10 +64,14 @@ func (a *App) applyKeepAwake() {
 // in one card, then the switches; everything else folds away under 高级.
 func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 	t := c.Theme()
-	a.renderTailnetSection(c)
+	ui.Text(c, tr("设置")).FontSize(26).FontWeight(700).Padding(0, 2)
 	a.renderMacStatusCard(c)
+	a.renderTailnetSection(c)
 	if runtime.GOOS == "darwin" && !a.simulateMobile {
-		a.renderMacSwitches(c)
+		ui.Column(c).FillWidth().Gap(8).Children(func() {
+			sectionHeader(c, tr("这台 Mac"), "")
+			a.renderMacSwitches(c)
+		})
 	}
 	a.renderMacAdvanced(c)
 	ui.Text(c, "AnyRemote "+shownVersion()).FontSize(11.5).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()

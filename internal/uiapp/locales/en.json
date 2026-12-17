@@ -868,6 +868,8 @@
   "还没登录 Tailscale": "Not signed in to Tailscale",
   "连接时先试局域网，再走 Tailscale。走 Tailscale 时，连接信息里会写「Tailscale 直连」或「经 Tailscale 中继」。": "Connections try the local network first, then Tailscale. Over Tailscale, the connection info says \"Tailscale direct\" or \"Via Tailscale relay\".",
   "登录同一个 Tailscale 账号的电脑和手机会自动出现在这里，不用配对": "Computers and phones signed in to the same Tailscale account show up here on their own, with no pairing",
+  "中继": "Relay",
+  "在线设备": "Online devices",
   "SSH 凭证": "SSH credentials",
   "SSH 凭证…": "SSH Credentials…",
   "信任的服务器": "Trusted servers",
