@@ -553,6 +553,7 @@
   "这台 Mac": "This Mac",
   "这台服务器现在出示的指纹和以前信任的不一样。如果你没有重装过它，可能有人在中间冒充它，不要继续。": "This server shows a different fingerprint than the one trusted before. Unless you reinstalled it, someone may be impersonating it — don't continue.",
   "这台电脑": "This computer",
+  "登录这台电脑时自动打开 AnyRemote。": "Open AnyRemote when you log in to this computer.",
   "这台电脑的公钥": "This computer's public key",
   "这是本机自己，不能连接并控制本机": "This is your own Mac; you can't connect to and control it",
   "进入 CLI 终端": "Enter CLI terminal",
