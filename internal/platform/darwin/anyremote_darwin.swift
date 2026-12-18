@@ -673,6 +673,74 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
 /// 隐私屏保: black over the Mac's screens while a device watches its whole desktop, so people by
 /// the Mac don't see what is done from the phone. The windows let clicks through, and display
 /// streams leave them out of their picture (refreshCurtain); they go with this process.
+/// A display's modes by their number, through SkyLight: CGDisplayCopyAllDisplayModes lists only
+/// modes like the current one, so a Retina mode can't be found again from a plain one.
+enum DisplayLink {
+    private typealias CurrentFn = @convention(c) (UInt32, UnsafeMutablePointer<Int32>) -> Int32
+    private typealias CountFn = @convention(c) (UInt32, UnsafeMutablePointer<Int32>) -> Int32
+    private typealias DescFn = @convention(c) (UInt32, Int32, UnsafeMutableRawPointer, Int32) -> Int32
+    private typealias ConfigureFn = @convention(c) (CGDisplayConfigRef?, UInt32, Int32) -> Int32
+
+    private static let sky = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW)
+    private static func fn<T>(_ name: String, _: T.Type) -> T? {
+        guard let sky, let p = dlsym(sky, name) else { return nil }
+        return unsafeBitCast(p, to: T.self)
+    }
+
+    static func currentMode(_ d: CGDirectDisplayID) -> Int32 {
+        guard let get = fn("CGSGetCurrentDisplayMode", CurrentFn.self) else { return -1 }
+        var m: Int32 = -1
+        return get(d, &m) == 0 ? m : -1
+    }
+
+    /// Width, height and scale of mode number i.
+    private static func describe(_ d: CGDirectDisplayID, _ i: Int32) -> (UInt32, UInt32, Float)? {
+        guard let desc = fn("CGSGetDisplayModeDescriptionOfLength", DescFn.self) else { return nil }
+        let buf = UnsafeMutableRawPointer.allocate(byteCount: 212, alignment: 8)
+        defer { buf.deallocate() }
+        memset(buf, 0, 212)
+        guard desc(d, i, buf, 212) == 0 else { return nil }
+        return (buf.load(fromByteOffset: 8, as: UInt32.self), buf.load(fromByteOffset: 12, as: UInt32.self),
+                buf.load(fromByteOffset: 0xD0, as: Float.self))
+    }
+
+    private static func set(_ d: CGDirectDisplayID, _ i: Int32) -> Bool {
+        guard let configure = fn("CGSConfigureDisplayMode", ConfigureFn.self) else { return false }
+        var cfg: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&cfg) == .success else { return false }
+        guard configure(cfg, d, i) == 0 else {
+            CGCancelDisplayConfiguration(cfg)
+            return false
+        }
+        return CGCompleteDisplayConfiguration(cfg, .forSession) == .success
+    }
+
+    /// Switches d to a plain mode of the same size and back to mode, then checks it is back.
+    static func renegotiate(_ d: CGDirectDisplayID, mode: Int32) {
+        guard let want = describe(d, mode),
+              let count = fn("CGSGetNumberOfDisplayModes", CountFn.self) else { return }
+        var n: Int32 = 0
+        _ = count(d, &n)
+        var other: Int32 = -1
+        for i in 0..<n where i != mode {
+            if let m = describe(d, i), m.0 == want.0, m.1 == want.1, m.2 != want.2 {
+                other = i
+                break
+            }
+        }
+        guard other >= 0, set(d, other) else { return }
+        Thread.sleep(forTimeInterval: 1.5)
+        for _ in 0..<3 {
+            if set(d, mode) {
+                Thread.sleep(forTimeInterval: 1)
+                if currentMode(d) == mode { return }
+            }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        NSLog("AnyRemote: display %u did not go back to mode %d", d, mode)
+    }
+}
+
 /// Marks the keys a remote device types, so that the curtain's Esc is the one pressed at this Mac.
 let remoteKeyMark: Int64 = 0x4152_4b59 // "ARKY"
 
@@ -912,6 +980,7 @@ final class PhoneScreen: @unchecked Sendable {
     private var users = 0
     private var generation = 0                // bumped by every acquire, to call off a pending release
     private var savedFrames: [UInt32: CGRect] = [:] // the display's windows before: macOS doesn't put back all of them
+    private var savedMode: Int32 = -1 // the display's own mode before, to bring its picture back sharp
 
     /// Pixels the screen can have on either side, so both of a phone's shapes fit, upright and turned.
     private static let maxPixels = 3200
@@ -1019,6 +1088,7 @@ final class PhoneScreen: @unchecked Sendable {
         virtualID = id
         physicalID = physical
         savedFrames = Self.windowFrames(on: CGDisplayBounds(physical))
+        savedMode = DisplayLink.currentMode(physical)
         guard reshapeLocked(w: w, h: h) else { return false }
 
         // The display shows what the phone-shaped screen shows. For this app only: undone when it quits.
@@ -1122,6 +1192,13 @@ final class PhoneScreen: @unchecked Sendable {
         for _ in 0..<40 where physicalID != 0 && CGDisplayMirrorsDisplay(physicalID) != kCGNullDirectDisplay {
             Thread.sleep(forTimeInterval: 0.05)
         }
+        // Back from showing the phone's screen, a monitor sometimes keeps a blurry signal while the
+        // picture itself is sharp (screenshots look fine): another mode and back makes the Mac and
+        // the monitor agree on the signal again.
+        if physicalID != 0 && savedMode >= 0 {
+            DisplayLink.renegotiate(physicalID, mode: savedMode)
+        }
+        savedMode = -1
         virtualID = 0
         physicalID = 0
         size = (0, 0)
