@@ -1,8 +1,8 @@
 import PhotosUI
 import SwiftUI
 
-/// 设置: 账号 first (the AnyRemote account and Tailscale: a computer lets in the devices on either),
-/// then the built-in Tailscale node, unlocking, 通用 (how windows show), and 关于 last.
+/// 设置: the one account row first, then unlocking, SSH, 通用 (how windows show), 高级 (the built-in
+/// Tailscale node), and 关于 last.
 struct MeView: View {
     @EnvironmentObject private var model: AppModel
     @AppStorage("portraitMode") private var portraitMode = PortraitMode.columns.rawValue
@@ -14,8 +14,6 @@ struct MeView: View {
         NavigationStack {
             List {
                 AccountsSection()
-
-                TailnetSection()
 
                 UnlockSettingsSection()
 
@@ -48,6 +46,14 @@ struct MeView: View {
 
                 Section {
                     NavigationLink {
+                        AdvancedSettingsView()
+                    } label: {
+                        Label("高级", systemImage: "slider.horizontal.3")
+                    }
+                }
+
+                Section {
+                    NavigationLink {
                         AboutView()
                     } label: {
                         Label("关于 AnyRemote", systemImage: "info.circle")
@@ -61,7 +67,8 @@ struct MeView: View {
     }
 }
 
-/// 设置 › 账号: the AnyRemote account (opens 账号, or the sign-in page) and Tailscale.
+/// 设置 › the one account row: 登录 while on neither account (opening the one sign-in page); else the
+/// picture, the name and the way it signed in: the AnyRemote account, or Tailscale.
 struct AccountsSection: View {
     @EnvironmentObject private var model: AppModel
 
@@ -71,31 +78,66 @@ struct AccountsSection: View {
                 AccountView()
             } label: {
                 HStack(spacing: 12) {
-                    AccountAvatar(size: 40)
+                    if model.signedIn {
+                        AccountAvatar(size: 48)
+                    } else {
+                        Image(systemName: model.tailnet.running ? "point.3.connected.trianglepath.dotted" : "person.crop.circle.fill")
+                            .font(.system(size: 30))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: 48, height: 48)
+                    }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(model.signedIn ? model.accountName : "AnyRemote 账号")
-                            .font(.body.weight(.semibold))
-                        Text(!model.signedIn ? "未登录" : model.accountPending ? "正在加入账号…" : "AnyRemote 账号")
-                            .font(.subheadline)
-                            .foregroundStyle(Color.secondary)
+                        Text(title).font(.body.weight(.semibold))
+                        if let sub {
+                            Text(sub).font(.subheadline).foregroundStyle(Color.secondary)
+                        }
                     }
                 }
                 .padding(.vertical, 2)
             }
-            HStack {
-                Label("Tailscale", systemImage: "network")
-                Spacer()
-                if model.tailnet.running {
-                    Text(model.tailnet.tailnet ?? "已登录")
-                        .foregroundStyle(Color.secondary)
-                } else {
-                    Button("登录") { model.tailnetLogin() }
-                }
+        }
+    }
+
+    private var title: String {
+        if model.signedIn { return model.accountName }
+        if model.tailnet.running { return model.tailnet.login ?? model.tailnet.tailnet ?? "Tailscale" }
+        return "登录"
+    }
+
+    private var sub: String? {
+        if model.signedIn {
+            if model.accountPending { return "正在加入账号…" }
+            let p = model.signIns.first?.way ?? model.account?.identities.first.map { SignInRecord.wayName($0.provider) }
+            return p.map { "通过 \($0) 登录" } ?? "AnyRemote 账号"
+        }
+        if model.tailnet.running { return "通过 Tailscale 登录" }
+        return nil
+    }
+}
+
+/// 设置 › 高级: the built-in Tailscale node's switch, the control server and the devices on it.
+struct AdvancedSettingsView: View {
+    var body: some View {
+        List { TailnetSection() }
+            .navigationTitle("高级")
+            .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Signed in with Tailscale only: who, and signing out.
+private struct TailscaleAccountView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        List {
+            Section {
+                LabeledContent("账号", value: model.tailnet.login ?? "Tailscale")
+                if let t = model.tailnet.tailnet { LabeledContent("Tailnet", value: t) }
+                LabeledContent("登录方式", value: "Tailscale")
             }
-        } header: {
-            Text("账号")
-        } footer: {
-            Text("登录同一 AnyRemote 账号或同一 Tailscale 账号的设备，不用配对就能互相连接。")
+            Section {
+                Button("退出登录", role: .destructive) { model.tailnetLogout() }
+            }
         }
     }
 }
@@ -145,7 +187,9 @@ struct AccountView: View {
 
     var body: some View {
         Group {
-            if !model.signedIn {
+            if !model.signedIn && model.tailnet.running {
+                TailscaleAccountView()
+            } else if !model.signedIn {
                 SignInForm()
             } else if model.accountPending {
                 PendingApprovalView()

@@ -98,7 +98,7 @@ func (a *App) renderTailnetSection(c *ui.Context) {
 				sub = fmt.Sprintf(tr("%s · %d 台设备在线"), firstNonEmpty(st.Tailnet, st.DNSName), online)
 			case tailnet.StateNeedsLogin:
 				title, col = tr("未登录"), t.Warning
-				sub = tr("登录你的 Tailscale 账号，个人免费套餐就够。")
+				sub = tr("在设置最上面的「登录」里选 Tailscale。")
 				if a.tn.wantLogin {
 					sub = tr("请在浏览器里完成登录…")
 				}
@@ -120,10 +120,6 @@ func (a *App) renderTailnetSection(c *ui.Context) {
 					}
 				})
 				switch st.State {
-				case tailnet.StateNeedsLogin:
-					if macButton(c.Key("tailnet-login"), tr("登录…"), true).Clicked() {
-						a.tailnetLogin(c)
-					}
 				case tailnet.StateRunning:
 					if macButton(c.Key("tailnet-logout"), tr("退出登录"), false).Clicked() {
 						go func() {

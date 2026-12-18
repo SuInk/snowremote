@@ -29,6 +29,7 @@ data class TailnetStatus(
     val dnsName: String? = null,
     val ips: List<String>? = null,
     val tailnet: String? = null,
+    val login: String? = null,
     val peers: List<Peer>? = null,
     val error: String? = null,
 ) {

@@ -76,7 +76,7 @@ fun TailnetGroup(tn: TailnetModel) {
                     }
                     TextButton(onClick = { tn.logout() }) { Text("退出登录", color = MaterialTheme.colorScheme.error) }
                 }
-                "needs_login" -> Row2("登录 Tailscale 账号…", "", color = MaterialTheme.colorScheme.primary) { tn.login(ctx) }
+                "needs_login" -> Row2("未登录", "在「设置」最上面的「登录」里选 Tailscale")
                 "error" -> Text(st.error ?: "出错了", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp))
                 else -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(16.dp)) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -105,7 +105,7 @@ fun TailnetGroup(tn: TailnetModel) {
         }
     }
     Text(
-        "不用另装 Tailscale，也不用 VPN 权限：登录你的 Tailscale 账号（个人免费套餐就够），同一账号里的电脑会自动出现，不用配对。连接时先试局域网，再试 Tailscale。",
+        "不用另装 Tailscale，也不用 VPN 权限。连接时先试局域网，再试 Tailscale。",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp),
     )

@@ -207,8 +207,8 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 			}
 		})
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			if !tailnet.Running() && macLink(c, "add-tailnet", tr("登录 Tailscale，连接你的其他电脑")) {
-				a.tailnetLogin(c)
+			if !tailnet.Running() && !a.signedIn() && macLink(c, "add-tailnet", tr("登录，连接你的其他电脑")) {
+				a.openSignIn()
 			}
 			ui.Spacer(c)
 			if macButton(c.Key("add-cancel"), tr("取消"), false).Clicked() {

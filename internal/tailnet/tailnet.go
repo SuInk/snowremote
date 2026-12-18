@@ -71,6 +71,7 @@ type Status struct {
 	DNSName    string   `json:"dnsName,omitempty"`
 	IPs        []string `json:"ips,omitempty"`
 	Tailnet    string   `json:"tailnet,omitempty"`
+	Login      string   `json:"login,omitempty"` // the Tailscale account signed in, e.g. someone@github
 	Peers      []Peer   `json:"peers,omitempty"`
 	Error      string   `json:"error,omitempty"`
 }
@@ -325,6 +326,11 @@ func convert(st *ipnstate.Status) Status {
 	}
 	if st.CurrentTailnet != nil {
 		s.Tailnet = st.CurrentTailnet.Name
+	}
+	if st.Self != nil && st.User != nil {
+		if u, ok := st.User[st.Self.UserID]; ok {
+			s.Login = u.LoginName
+		}
 	}
 	for _, p := range st.Peer {
 		pe := Peer{Name: p.HostName, DNSName: strings.TrimSuffix(p.DNSName, "."), OS: p.OS, Online: p.Online}

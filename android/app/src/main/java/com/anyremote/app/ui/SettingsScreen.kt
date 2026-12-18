@@ -25,6 +25,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AppModel
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -32,9 +44,9 @@ fun SettingsScreen(model: AppModel) {
     Scaffold(topBar = { CenterAlignedTopAppBar(title = { Text("设置") }) }) { inner ->
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = inner.calculateTopPadding() + 8.dp, bottom = 24.dp)) {
             item { AccountGroup(model) }
-            item { TailnetGroup(model.tailnet) }
             item { SshCredentialsEntry(model) }
             item { UnlockSettingsSection(model) }
+            item { AdvancedEntry(model) }
             item {
                 Group("关于") {
                     Row2("版本", "0.1（安卓预览版）")
@@ -76,5 +88,25 @@ internal fun Row2(label: String, value: String, color: Color = Color.Unspecified
         Text(label, color = color, modifier = Modifier.weight(1f))
         Spacer(Modifier.width(12.dp))
         Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/// 设置 › 高级: the built-in Tailscale node's switch, the control server and the devices on it.
+@Composable
+private fun AdvancedEntry(model: AppModel) {
+    var open by remember { mutableStateOf(false) }
+    Group("") { Row2("高级", "") { open = true } }
+    if (open) {
+        Dialog(onDismissRequest = { open = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Column(Modifier.statusBarsPadding().padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                        Text("高级", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { open = false }) { Text("完成") }
+                    }
+                    TailnetGroup(model.tailnet)
+                }
+            }
+        }
     }
 }

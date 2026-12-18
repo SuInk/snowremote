@@ -24,6 +24,7 @@ struct TailnetStatus: Codable, Equatable {
     var dnsName: String?
     var ips: [String]?
     var tailnet: String?
+    var login: String?
     var peers: [Peer]?
     var error: String?
 
@@ -169,7 +170,7 @@ struct TailnetSection: View {
         } header: {
             Text("Tailscale")
         } footer: {
-            Text("不用另装 Tailscale，也不用 VPN 权限：登录你的 Tailscale 账号（个人免费套餐就够），同一账号里的电脑会自动出现，不用配对。连接时先试局域网，再试 Tailscale。")
+            Text("不用另装 Tailscale，也不用 VPN 权限。连接时先试局域网，再试 Tailscale。")
         }
         .onAppear { on = model.tailnetOn }
         .alert("控制服务器", isPresented: $editingControl) {
@@ -199,11 +200,7 @@ struct TailnetSection: View {
                     .buttonStyle(.borderless)
             }
         case "needs_login":
-            Button {
-                model.tailnetLogin()
-            } label: {
-                Label("登录 Tailscale 账号…", systemImage: "person.crop.circle.badge.plus")
-            }
+            Text("未登录：在「设置」最上面的「登录」里选 Tailscale").foregroundStyle(.secondary).font(.footnote)
         case "error":
             Text(st.error ?? "出错了").foregroundStyle(.red).font(.footnote)
         default:

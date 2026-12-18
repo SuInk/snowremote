@@ -1,49 +1,75 @@
 package uiapp
 
 import (
+	"fmt"
+
 	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/tailnet"
 )
 
-// MARK: - 设置 › 账号
+// MARK: - 设置 › the account row
 //
-// The two accounts a device can be on, side by side: the AnyRemote account (Passkey, Apple, Google,
-// GitHub, Discord, Vercel) and Tailscale. A computer lets in the devices on either. Signing in to
-// either opens the same sign-in page (renderMacSignInDialog), where Tailscale is one of the ways.
+// One row at the top of 设置: 登录 while this device is on neither account, which opens the one
+// sign-in page (renderMacSignInDialog, Tailscale among its ways). Signed in, the picture, the name and
+// the way it signed in: the AnyRemote account, else Tailscale. The built-in node's switch and control
+// server are under 高级.
 
 func (a *App) renderAccountGroup(c *ui.Context) {
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		sectionHeader(c, tr("账号"), "")
-		groupedCard(c, func() {
-			who := tr("未登录")
-			if a.signedIn() {
-				who = firstNonEmpty(a.accountName(), a.settings.AccountUser, tr("已登录"))
+	t := c.Theme()
+	title, sub := tr("登录"), ""
+	switch {
+	case a.signedIn():
+		title = firstNonEmpty(a.accountName(), a.settings.AccountUser, tr("已登录"))
+		sub = tr("AnyRemote 账号")
+		if way := a.accountSignInWay(); way != "" {
+			sub = fmt.Sprintf(tr("通过 %s 登录"), way)
+		}
+	case tailnet.Running():
+		title = firstNonEmpty(tailnet.Login(), tailnet.Current().Tailnet, "Tailscale")
+		sub = tr("通过 Tailscale 登录")
+	}
+	groupedCard(c, func() {
+		ui.Row(c).FillWidth().MinHeight(52).Padding(8, 12).Gap(12).AlignItems(ui.Center).Children(func() {
+			icon := "person.crop.circle.fill"
+			if !a.signedIn() && tailnet.Running() {
+				icon = "network"
 			}
-			macSettingRow(c, tr("AnyRemote 账号"), who, func() {
-				label := tr("登录…")
-				if a.signedIn() {
-					label = tr("管理…")
+			sf(c, icon, svgUser, 28).Color(t.Accent)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, title).FontSize(13).FontWeight(600).SingleLine()
+				if sub != "" {
+					ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 				}
-				if macButton(c.Key("acct-group-anyremote"), label, !a.signedIn()).Clicked() {
+			})
+			switch {
+			case a.signedIn():
+				if macButton(c.Key("acct-row"), tr("管理…"), false).Clicked() {
 					a.openSignIn()
 				}
-			})
-			macRowDivider(c)
-			tsWho := tr("未登录")
-			if tailnet.Running() {
-				tsWho = firstNonEmpty(tailnet.Login(), tr("已登录"))
+			case tailnet.Running():
+			default:
+				if macButton(c.Key("acct-row"), tr("登录…"), true).Clicked() {
+					a.openSignIn()
+				}
 			}
-			macSettingRow(c, "Tailscale", tsWho, func() {
-				if tailnet.Running() {
-					return
-				}
-				if macButton(c.Key("acct-group-tailnet"), tr("登录…"), false).Clicked() {
-					a.tailnetLogin(c)
-				}
-			})
 		})
-		ui.Text(c, tr("登录同一 AnyRemote 账号或同一 Tailscale 账号的设备，不用配对就能互相连接。")).
-			FontSize(11.5).TextColor(c.Theme().TextMuted).Padding(0, 4)
 	})
+}
+
+// accountSignInWay is the way the AnyRemote account signed in, as a person reads it: the first of its
+// linked identities. "" when not known.
+func (a *App) accountSignInWay() string {
+	for _, id := range a.acctStatus.Identities {
+		switch id.Provider {
+		case "email":
+			return tr("邮箱")
+		case "password":
+			return tr("用户名密码")
+		case "":
+		default:
+			return providerName(id.Provider)
+		}
+	}
+	return ""
 }

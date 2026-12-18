@@ -554,7 +554,9 @@ struct SignInRecord: Decodable, Identifiable, Equatable {
     }
 
     /// How it signed in, as a person reads it.
-    var way: String {
+    var way: String { Self.wayName(provider) }
+
+    static func wayName(_ provider: String) -> String {
         switch provider {
         case "password": return "用户名密码"
         case "email": return "邮箱"

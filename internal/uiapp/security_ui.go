@@ -97,7 +97,6 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 	ui.Text(c, tr("设置")).FontSize(26).FontWeight(700).Padding(0, 2)
 	a.renderMacStatusCard(c)
 	a.renderAccountGroup(c)
-	a.renderTailnetSection(c)
 	if isDesktopOS() && !a.simulateMobile {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			sectionHeader(c, thisComputerName(), "")
@@ -201,6 +200,7 @@ func (a *App) renderMacAdvanced(c *ui.Context) {
 		if !a.foldHeaderClosed(c, "prefs-advanced", tr("高级")) {
 			return
 		}
+		a.renderTailnetSection(c)
 		if a.localHost != nil {
 			groupedCard(c, func() { a.renderMacAddrRow(c) })
 		}

@@ -923,5 +923,9 @@
   "管理…": "Manage…",
   "登录同一 AnyRemote 账号或同一 Tailscale 账号的设备，不用配对就能互相连接。": "Devices signed in to the same AnyRemote account or the same Tailscale account connect to each other with no pairing.",
   "登录同一 AnyRemote 账号或同一 Tailscale 账号的电脑和手机会自动出现在这里，不用配对": "Computers and phones signed in to the same AnyRemote or Tailscale account show up here on their own, with no pairing",
-  "这台电脑只让同一 AnyRemote 账号或同一 Tailscale 账号的设备连接": "This computer only lets in devices on the same AnyRemote or Tailscale account"
+  "这台电脑只让同一 AnyRemote 账号或同一 Tailscale 账号的设备连接": "This computer only lets in devices on the same AnyRemote or Tailscale account",
+  "通过 %s 登录": "Signed in with %s",
+  "通过 Tailscale 登录": "Signed in with Tailscale",
+  "登录，连接你的其他电脑": "Sign in to connect to your other computers",
+  "在设置最上面的「登录」里选 Tailscale。": "Choose Tailscale under Sign In at the top of Settings."
 }

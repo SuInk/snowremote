@@ -246,10 +246,11 @@ func TestPreferencesAreFew(t *testing.T) {
 	a.page = navPreferences
 	tt := ui.NewTesterWith(a.View, 1120, 760, ui.TesterOptions{})
 	tt.SetScale(2)
-	// 这台 Mac: Tailscale, one status card and two switches; no 画质 or clipboard (they're in a window's
-	// ⋯ menu), no pairing code, no account or gateway; the language and the rest are folded under 高级.
+	// 这台 Mac: one account row (登录), one status card and two switches; no 画质 or clipboard (they're
+	// in a window's ⋯ menu), no pairing code or gateway, no second sign-in; Tailscale, the language and
+	// the rest are folded under 高级.
 	if !pump(t, tt, 2*time.Second, func() bool {
-		return tt.HasText("内置 Tailscale") && tt.HasText("保持唤醒") && tt.HasText("开机时打开") && tt.HasText("高级")
+		return tt.HasText("登录…") && !tt.HasText("内置 Tailscale") && tt.HasText("保持唤醒") && tt.HasText("开机时打开") && tt.HasText("高级")
 	}) {
 		t.Fatalf("preferences; texts: %v", tt.Texts())
 	}

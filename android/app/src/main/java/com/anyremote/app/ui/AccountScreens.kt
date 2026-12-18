@@ -80,8 +80,18 @@ fun AccountGroup(model: AppModel) {
     var removing by remember { mutableStateOf<AccountDevice?>(null) }
     val st = acct.status
 
-    Group("账号") {
+    Group("") {
         when {
+            !acct.signedIn && tn.status.running -> {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                    Icon(Icons.Outlined.Hub, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(tn.status.login ?: tn.status.tailnet ?: "Tailscale", fontWeight = FontWeight.SemiBold)
+                        Text("通过 Tailscale 登录", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
             !acct.signedIn -> {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -90,8 +100,7 @@ fun AccountGroup(model: AppModel) {
                     Icon(Icons.Outlined.AccountCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("AnyRemote 账号", fontWeight = FontWeight.SemiBold)
-                        Text("未登录", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("登录", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -123,27 +132,14 @@ fun AccountGroup(model: AppModel) {
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(acct.username.ifEmpty { "已登录" }, fontWeight = FontWeight.SemiBold)
-                        Text("AnyRemote 账号", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val way = st?.identities?.firstOrNull()?.provider?.let { wayName(it) }
+                        Text(way?.let { "通过 $it 登录" } ?: "AnyRemote 账号", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
         }
-        Divider()
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Icon(Icons.Outlined.Hub, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text("Tailscale", fontWeight = FontWeight.SemiBold)
-                Text(if (tn.status.running) tn.status.tailnet ?: "已登录" else "未登录", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (!tn.status.running) TextButton(onClick = { tn.login(ctx) }) { Text("登录") }
-        }
     }
-    Text(
-        "登录同一 AnyRemote 账号或同一 Tailscale 账号的设备，不用配对就能互相连接。",
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp),
-    )
+    Spacer(Modifier.height(20.dp))
 
     if (acct.signedIn && !acct.pending) {
         SignInMethodsGroup(acct)
@@ -373,4 +369,17 @@ fun ApprovalDialog(acct: AccountModel, a: PendingApproval) {
         confirmButton = { TextButton(enabled = !acct.busy, onClick = { acct.approve(a) }) { Text("批准") } },
         dismissButton = { TextButton(enabled = !acct.busy, onClick = { acct.deny(a) }) { Text("拒绝", color = MaterialTheme.colorScheme.error) } },
     )
+}
+
+/// How an account signed in, as a person reads it.
+internal fun wayName(provider: String): String = when (provider) {
+    "password" -> "用户名密码"
+    "email" -> "邮箱"
+    "github" -> "GitHub"
+    "google" -> "Google"
+    "apple" -> "Apple"
+    "discord" -> "Discord"
+    "vercel" -> "Vercel"
+    "passkey" -> "Passkey"
+    else -> provider
 }
