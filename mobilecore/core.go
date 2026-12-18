@@ -431,7 +431,9 @@ func (c *Core) dial(seq uint64, endpoint, fallback string) {
 	if err != nil {
 		log.Printf("[mobilecore] connect %s: %v", endpoint, err)
 		code, msg := classify(err)
-		if code == ErrCodeNotOnTailnet && fallback != "" && c.current(seq) {
+		// Refused by the computer (it knows the phone only over Tailscale), or not reached at all
+		// (the phone is away from that network): Tailscale is tried next.
+		if (code == ErrCodeNotOnTailnet || code == ErrCodeNetwork) && fallback != "" && c.current(seq) {
 			log.Printf("[mobilecore] trying %s over Tailscale", fallback)
 			c.dial(seq, fallback, "")
 			return
@@ -542,6 +544,19 @@ func race(cands []string, fallback string) string {
 	}
 	if fallback != "" {
 		return fallback
+	}
+	return untried(cands, overlay)
+}
+
+// untried is the address to dial when no candidate answered a quick probe: one on this app's own
+// network (Tailscale or WireGuard) first. Away from home the computer's local address can't answer,
+// while over a phone network Tailscale's first packets may go through a relay far away and only
+// make it with the longer wait of a real connection.
+func untried(cands []string, onOverlay func(string) bool) string {
+	for _, c := range cands {
+		if onOverlay(c) {
+			return c
+		}
 	}
 	return cands[0]
 }
