@@ -9,6 +9,7 @@ import ImageIO
 import UniformTypeIdentifiers
 import Metal
 import IOKit.pwr_mgt
+import Carbon.HIToolbox
 import OpenDirectory
 import dnssd
 import VideoToolbox
@@ -752,6 +753,12 @@ final class PrivacyCurtain: @unchecked Sendable {
     /// Esc at this Mac took the curtain away: it stays away until the stream that wanted it ends.
     private var dismissed = false
     private var keyMonitors: [Any] = []
+    var wantedNow: Bool { wanted }
+    var dismissedNow: Bool { dismissed }
+    func dismissNow() {
+        dismissed = true
+        rebuild()
+    }
     private var observer: NSObjectProtocol?
     private let idsLock = NSLock()
     private var ids: Set<UInt32> = []
@@ -822,6 +829,7 @@ final class PrivacyCurtain: @unchecked Sendable {
     /// Esc pressed at this Mac (not typed from the phone) takes the curtain away: whoever is at the
     /// computer can always get their screen back.
     private func watchEsc(_ on: Bool) {
+        escHotKey(on)
         if !on {
             for m in keyMonitors { NSEvent.removeMonitor(m) }
             keyMonitors = []
@@ -837,12 +845,89 @@ final class PrivacyCurtain: @unchecked Sendable {
                 self.rebuild()
             }
         }
+        if !AXIsProcessTrusted() {
+            NSLog("AnyRemote: privacy curtain: not trusted for Accessibility, Esc comes through the hot key alone")
+        }
         if let g = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: handle) { keyMonitors.append(g) }
         if let l = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { e in handle(e); return e }) {
             keyMonitors.append(l)
         }
     }
 }
+
+extension PrivacyCurtain {
+    /// Esc as a system hot key while the curtain is up: it needs no Accessibility or Input
+    /// Monitoring permission, so the person at the Mac can always take the curtain away, even when
+    /// the key monitors above get nothing (a rebuilt app whose old grant no longer matches).
+    fileprivate func escHotKey(_ on: Bool) {
+        curtainHotKey.lock.lock()
+        defer { curtainHotKey.lock.unlock() }
+        curtainHotKey.wanted = on
+        curtainHotKey.sync()
+    }
+
+    /// Esc pressed at this Mac, through the hot key.
+    fileprivate func escPressedHere() {
+        DispatchQueue.main.async {
+            guard self.wantedNow, !self.dismissedNow else { return }
+            self.dismissNow()
+        }
+    }
+}
+
+/// The curtain's Esc hot key. A remote Esc is posted with it let go for a moment, or the hot key
+/// would swallow the key the phone meant for an app.
+final class CurtainHotKey: @unchecked Sendable {
+    let lock = NSLock()
+    var wanted = false
+    var pausedUntil = Date.distantPast
+    private var ref: EventHotKeyRef?
+    private var handlerInstalled = false
+
+    /// Registers or unregisters as wanted and not paused. Called with lock held.
+    func sync() {
+        let on = wanted && Date() >= pausedUntil
+        if on, ref == nil {
+            if !handlerInstalled {
+                var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+                InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
+                    PrivacyCurtain.shared.escPressedHere()
+                    return noErr
+                }, 1, &spec, nil, nil)
+                handlerInstalled = true
+            }
+            var r: EventHotKeyRef?
+            let id = EventHotKeyID(signature: OSType(0x4152_4553), id: 1) // "ARES"
+            if RegisterEventHotKey(UInt32(kVK_Escape), 0, id, GetApplicationEventTarget(), 0, &r) == noErr {
+                ref = r
+            } else {
+                NSLog("AnyRemote: privacy curtain: Esc hot key not registered")
+            }
+        } else if !on, let r = ref {
+            UnregisterEventHotKey(r)
+            ref = nil
+        }
+    }
+
+    /// Lets go of the hot key around a remote Esc.
+    func passRemoteEsc(_ post: () -> Void) {
+        let run = {
+            self.lock.lock()
+            self.pausedUntil = Date().addingTimeInterval(0.25)
+            self.sync()
+            self.lock.unlock()
+        }
+        if Thread.isMainThread { run() } else { DispatchQueue.main.sync(execute: run) }
+        post()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            self.lock.lock()
+            self.sync()
+            self.lock.unlock()
+        }
+    }
+}
+
+let curtainHotKey = CurtainHotKey()
 
 /// What a whole display's picture shows: everything but this app's own windows, the privacy
 /// curtain among them (listing the curtain's windows alone is not enough: ScreenCaptureKit may
@@ -1488,6 +1573,8 @@ private func postKeyEvent(pid: pid_t, toPIDOnly: Bool, code: CGKeyCode, down: Bo
     }
     if toPIDOnly && pid > 0 {
         ke.postToPid(pid)
+    } else if code == 53 && down {
+        curtainHotKey.passRemoteEsc { ke.post(tap: .cghidEventTap) }
     } else {
         ke.post(tap: .cghidEventTap)
     }
