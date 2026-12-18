@@ -584,7 +584,6 @@ func (a *App) startEmbeddedHost() {
 		a.localHostErr = fmt.Sprintf(tr("端口 %d 已被占用"), protocol.DefaultPort)
 		return
 	}
-	srv.OnAgentState(func(protocol.AgentState) { a.runUI(func() {}) }) // the 代理屏 switches follow the phone
 	a.localHost = srv
 	a.localHostCtx = ctx
 	a.localHostCancel = cancel

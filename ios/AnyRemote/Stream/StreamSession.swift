@@ -475,10 +475,7 @@ final class StreamSession: ObservableObject {
             d.removeObject(forKey: "desktopPointer")
         }
         pointer = target.isDesktop && (d.object(forKey: "desktopPointer") as? Bool ?? true)
-        if target.isDesktop, model.snapshot?.agent?.displayID == target.window.windowID {
-            // The agent screen is watched as it is: it keeps the shape the agent works on.
-            mode = .fitWidth
-        } else if target.isDesktop {
+        if target.isDesktop {
             // By default the screen itself is made phone-shaped (手机比例).
             mode = PortraitMode(rawValue: d.string(forKey: "desktopMode") ?? "") ?? .reflow
         } else {
