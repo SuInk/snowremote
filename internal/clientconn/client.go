@@ -38,6 +38,7 @@ const (
 type Callbacks struct {
 	OnSnapshot     func(protocol.StateSnapshot)
 	OnVideoFrame   func(protocol.VideoFrame)
+	OnAudio        func(protocol.VideoFrame) // the computer's sound: CodecAAC packets (StartAudio)
 	OnPopup        func(protocol.WindowPopupNotice)
 	OnThumbnail    func(protocol.WindowThumbnail)
 	OnAppIcon      func(protocol.AppIcon)
@@ -620,6 +621,11 @@ func (c *Client) SendFile(uploadID, name string, r io.Reader, size int64, window
 }
 
 // RequestKeyframe asks for a keyframe of windowID (0: every window) after a picture was lost.
+// StartAudio asks the computer for its sound, which comes to Callbacks.OnAudio; StopAudio stops it.
+func (c *Client) StartAudio() error { return c.sendControl(protocol.MsgAudioStart, nil) }
+
+func (c *Client) StopAudio() error { return c.sendControl(protocol.MsgAudioStop, nil) }
+
 func (c *Client) RequestKeyframe(windowID uint32) error {
 	return c.sendControl(protocol.MsgKeyframeRequest, protocol.KeyframeRequest{WindowID: windowID})
 }
@@ -889,6 +895,12 @@ func (c *Client) Close() error {
 }
 
 func (c *Client) acknowledgeAndDeliverFrame(vf protocol.VideoFrame) {
+	if protocol.IsAudio(vf.Codec) { // sound isn't paced by acks
+		if c.cb.OnAudio != nil {
+			c.cb.OnAudio(vf)
+		}
+		return
+	}
 	// Immediately send lightweight FrameAck so Host paces TCP in-flight window & runs ABR!
 	_ = c.sendControl(protocol.MsgFrameAck, protocol.FrameAckPayload{
 		WindowID:   vf.WindowID,

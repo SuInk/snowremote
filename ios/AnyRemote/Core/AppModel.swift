@@ -66,7 +66,32 @@ final class AppModel: ObservableObject {
                 noteRecent(t)
             }
             saveLastOpen()
+            syncAudio()
         }
+    }
+
+    /// 远程声音: the computer's sound plays while one of its windows or its desktop is shown.
+    /// On unless turned off.
+    @Published var soundOn: Bool = UserDefaults.standard.object(forKey: "remoteSound") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(soundOn, forKey: "remoteSound")
+            syncAudio()
+        }
+    }
+    private let audioPlayer = AudioPlayer()
+    private var audioWanted = false
+
+    private func syncAudio() {
+        let want = soundOn && streaming != nil
+        guard want != audioWanted else { return }
+        audioWanted = want
+        if want {
+            audioPlayer.start()
+            core?.setAudioSink(audioPlayer)
+        } else {
+            audioPlayer.stop()
+        }
+        core?.setAudio(want)
     }
     /// An app asked for from a quick action, link or Shortcut, to open once its computer is
     /// connected and lists a window of it; when it was asked for, and whether it was launched.
@@ -152,6 +177,14 @@ final class AppModel: ObservableObject {
         }
         loadSSHHosts()
         startTailnetIfOn()
+        #if DEBUG
+        // Tests only: connect straight to a computer and show its desktop (simctl launch with
+        // SIMCTL_CHILD_ANYREMOTE_TEST_CONNECT=host:port).
+        if let ep = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_CONNECT"], !ep.isEmpty {
+            openDesktopNext = true
+            connect(endpoints: ep)
+        }
+        #endif
         if core == nil {
             alert = "启动失败：" + (err?.localizedDescription ?? "无法创建本机身份")
         }

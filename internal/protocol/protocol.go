@@ -79,6 +79,11 @@ const (
 	// The agent screen (AgentState): a client turns it on or off and pauses or resumes the agent.
 	MsgAgentControl MessageType = "agent_control" // AgentControlRequest, client to host
 	MsgAgentState   MessageType = "agent_state"   // AgentState, host to client, whenever it changes
+
+	// The computer's sound (远程声音): a client asks for it, and the host sends AAC packets as
+	// binary frames with Codec CodecAAC until asked to stop or the client leaves.
+	MsgAudioStart MessageType = "audio_start" // no payload, client to host
+	MsgAudioStop  MessageType = "audio_stop"  // no payload, client to host
 )
 
 // Envelope wraps JSON control messages over WebSocket or WebRTC control DataChannel.
@@ -750,7 +755,14 @@ const (
 	CodecHEVC    uint8 = 4
 	// CodecHEVC444 is only asked for (HEVC with full colour detail); frames come as CodecHEVC.
 	CodecHEVC444 uint8 = 5
+	// CodecAAC is the computer's sound, not a picture: one raw AAC-LC access unit (1024 samples a
+	// channel, no ADTS header) in a frame whose Width is the sample rate, Height the channel count
+	// and WindowID 0. It gets no FrameAck and doesn't count towards the picture's pacing.
+	CodecAAC uint8 = 6
 )
+
+// IsAudio says whether a binary frame carries the computer's sound.
+func IsAudio(codec uint8) bool { return codec == CodecAAC }
 
 // IsVideo says whether codec is a video codec (each picture builds on the last), not still pictures.
 func IsVideo(codec uint8) bool { return codec == CodecH264 || codec == CodecHEVC }

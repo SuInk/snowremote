@@ -152,6 +152,20 @@ type Provider interface {
 	Close() error
 }
 
+// AudioPacket is one packet of the computer's sound: a raw AAC-LC access unit.
+type AudioPacket struct {
+	SampleRate  int
+	Channels    int
+	TimestampUs uint64
+	Data        []byte
+}
+
+// AudioCapturer is a Provider that can send the computer's sound (what its speakers play, less
+// AnyRemote's own). StartAudio calls onPacket until ctx ends.
+type AudioCapturer interface {
+	StartAudio(ctx context.Context, onPacket func(AudioPacket)) error
+}
+
 // AgentScreenSize is the agent screen's size in points unless asked otherwise.
 const (
 	AgentScreenWidth  = 1440
