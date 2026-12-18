@@ -75,8 +75,18 @@ struct ComputerList: View {
                 } header: {
                     Text("我的设备")
                 } footer: {
-                    if !model.tailnet.running {
+                    // 只有真在启动时才说「正在启动」；没登录、关着或出错时说清楚，免得一直挂着像很慢。
+                    switch model.tailnet.state {
+                    case "running":
+                        EmptyView()
+                    case "starting":
                         Text("Tailscale 正在启动，同一账号里的电脑稍后出现。")
+                    case "needs_login":
+                        Text("现在只找同一个 Wi-Fi 里的电脑。在「设置」里登录 Tailscale 后，人在外面也能连。")
+                    case "error":
+                        Text("Tailscale 没连上，现在只找同一个 Wi-Fi 里的电脑。")
+                    default:
+                        Text("内置 Tailscale 已关闭，现在只找同一个 Wi-Fi 里的电脑。")
                     }
                 }
 
