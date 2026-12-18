@@ -1251,7 +1251,7 @@ func (c *Core) StartDiscovery() {
 				if h.Host.HostID == "" || h.Host.HostID == self || time.Since(h.LastSeen) > 15*time.Second {
 					continue
 				}
-				list = append(list, NearbyHost{HostID: h.Host.HostID, Name: h.Host.Hostname, Endpoint: h.Endpoint, Source: h.Source, HasGUI: h.Host.HasGUI})
+				list = append(list, NearbyHost{HostID: h.Host.HostID, Name: h.Host.Hostname, Endpoint: strings.Join(append([]string{h.Endpoint}, h.Others...), ","), Source: h.Source, HasGUI: h.Host.HasGUI})
 			}
 			sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
 			if list == nil {
