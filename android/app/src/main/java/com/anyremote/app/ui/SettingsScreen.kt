@@ -45,7 +45,6 @@ fun SettingsScreen(model: AppModel) {
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = inner.calculateTopPadding() + 8.dp, bottom = 24.dp)) {
             item { AccountGroup(model) }
             item { SshCredentialsEntry(model) }
-            item { UnlockSettingsSection(model) }
             item { AdvancedEntry(model) }
             item {
                 Group("关于") {

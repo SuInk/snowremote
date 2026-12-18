@@ -15,16 +15,14 @@ struct MeView: View {
             List {
                 AccountsSection()
 
-                UnlockSettingsSection()
-
                 Section {
                     NavigationLink {
                         SSHCredentialsView(core: model.core)
                     } label: {
-                        Label("SSH 凭证", systemImage: "key")
+                        Label("凭证", systemImage: "key")
                     }
                 } footer: {
-                    Text("登录服务器用的密钥、记住的密码和信任的服务器。")
+                    Text("电脑的登录密码（用来解锁），以及 SSH 的密钥、记住的密码和信任的服务器。")
                 }
 
                 Section {

@@ -76,4 +76,26 @@ class UnlockModel(private val core: Core?, private val app: AppModel) {
 
     fun setAuto(on: Boolean) { core?.setAutoUnlock(on); load() }
     fun forget() { core?.forgetUnlock(); load() }
+
+    /// Every computer's unlock password, for 凭证: the computers connected to before, and any other with
+    /// a password saved. Saving one needs that computer connected (it seals the password itself).
+    data class Entry(val hostId: String, val name: String, val saved: Boolean, val auto: Boolean)
+
+    @Serializable
+    private data class Saved(@SerialName("host_id") val hostId: String = "", val hostname: String = "", val auto: Boolean = false)
+
+    fun entries(): List<Entry> {
+        val list = runCatching {
+            json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(Saved.serializer()), core?.unlockPasswordsJSON() ?: "[]")
+        }.getOrDefault(emptyList())
+        val out = app.saved.map { c ->
+            val s = list.firstOrNull { it.hostId == c.hostId }
+            Entry(c.hostId, c.name, s != null, s?.auto ?: false)
+        }.toMutableList()
+        for (s in list) if (out.none { it.hostId == s.hostId }) out.add(Entry(s.hostId, s.hostname.ifEmpty { "电脑" }, true, s.auto))
+        return out
+    }
+
+    fun setAuto(hostId: String, on: Boolean) { core?.setAutoUnlockFor(hostId, on); load() }
+    fun forget(hostId: String) { core?.forgetUnlockFor(hostId); load() }
 }

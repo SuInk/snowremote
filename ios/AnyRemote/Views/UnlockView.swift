@@ -118,31 +118,76 @@ struct LockBanner: View {
     }
 }
 
-/// The connected computer's unlock settings, for 我的.
-struct UnlockSettingsSection: View {
+/// 凭证 › 电脑登录密码: every computer this phone knows, saved or not. A password is saved while
+/// connected to that computer (it keeps the password sealed, this phone only the key); taking one away
+/// or turning auto-unlock on and off works any time.
+struct UnlockPasswordsSection: View {
     @EnvironmentObject private var model: AppModel
-    @State private var confirmForget = false
+    @State private var entries: [AppModel.UnlockEntry] = []
 
     var body: some View {
-        let s = model.unlockSettings
-        if model.connection.phase == .connected, s.canUnlock {
-            Section {
-                if s.saved {
-                    Toggle(isOn: Binding(get: { s.auto }, set: { model.setAutoUnlock($0) })) {
-                        Label("锁屏时自动解锁", systemImage: "lock.open")
-                    }
-                    Button { model.unlockSheet = true } label: { Label("更换保存的密码", systemImage: "key") }
-                    Button(role: .destructive) { confirmForget = true } label: { Label("删除保存的密码", systemImage: "trash") }
-                } else {
-                    Button { model.unlockSheet = true } label: { Label("保存登录密码，用来解锁", systemImage: "key") }
-                }
-            } header: {
-                Text("解锁 \(model.connection.host.hostname)")
-            } footer: {
-                Text("电脑锁屏时，手机可以帮它解锁。密码加密存在电脑上，这台手机只留打开它的钥匙；在电脑上改了登录密码后，需要重新输入一次。")
+        Section {
+            if entries.isEmpty {
+                Text("还没有连接过电脑").foregroundStyle(Color.secondary)
             }
-            .confirmationDialog("删除后不能自动解锁这台电脑了。", isPresented: $confirmForget, titleVisibility: .visible) {
-                Button("删除保存的密码", role: .destructive) { model.forgetUnlock() }
+            ForEach(entries) { e in
+                NavigationLink {
+                    UnlockPasswordDetail(entry: e)
+                } label: {
+                    LabeledContent {
+                        Text(e.saved ? "已保存" : "未保存")
+                    } label: {
+                        Label(e.name, systemImage: "laptopcomputer")
+                    }
+                }
+            }
+        } header: {
+            Text("电脑登录密码")
+        } footer: {
+            Text("电脑锁屏时，手机用它帮电脑解锁。密码加密存在电脑上，这台手机只留打开它的钥匙。")
+        }
+        .onAppear { entries = model.unlockEntries() }
+        .onChange(of: model.unlockSettings) { _, _ in entries = model.unlockEntries() }
+    }
+}
+
+/// One computer's unlock password: save or change it (while connected to it), auto-unlock, delete.
+private struct UnlockPasswordDetail: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let entry: AppModel.UnlockEntry
+    @State private var auto = false
+    @State private var confirmForget = false
+
+    private var connectedHere: Bool { model.connection.phase == .connected && model.connection.host.hostID == entry.id }
+
+    var body: some View {
+        List {
+            Section {
+                LabeledContent("密码", value: entry.saved ? "已保存" : "未保存")
+                if connectedHere, model.unlockSettings.canUnlock {
+                    Button(entry.saved ? "修改密码" : "保存密码") { model.unlockSheet = true }
+                }
+            } footer: {
+                if !connectedHere {
+                    Text("连上这台电脑后才能保存或修改密码：密码要交给电脑加密保管。")
+                }
+            }
+            if entry.saved {
+                Section {
+                    Toggle("锁屏时自动解锁", isOn: $auto)
+                        .onChange(of: auto) { _, v in model.setAutoUnlock(v, for: entry.id) }
+                    Button("删除保存的密码", role: .destructive) { confirmForget = true }
+                }
+            }
+        }
+        .navigationTitle(entry.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { auto = entry.auto }
+        .confirmationDialog("删除后不能自动解锁这台电脑了。", isPresented: $confirmForget, titleVisibility: .visible) {
+            Button("删除保存的密码", role: .destructive) {
+                model.forgetUnlock(for: entry.id)
+                dismiss()
             }
         }
     }

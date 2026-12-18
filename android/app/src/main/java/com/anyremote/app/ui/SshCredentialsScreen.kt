@@ -1,5 +1,7 @@
 package com.anyremote.app.ui
 
+import androidx.compose.material3.Switch
+import com.anyremote.app.core.UnlockModel
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -83,22 +85,23 @@ private fun <T> decodeList(s: String, ser: kotlinx.serialization.KSerializer<T>)
 @Composable
 fun SshCredentialsEntry(model: AppModel) {
     var open by remember { mutableStateOf(false) }
-    Group("SSH") { Row2("SSH 凭证", "›", onClick = { open = true }) }
+    Group("") { Row2("凭证", "›", onClick = { open = true }) }
     Text(
-        "登录服务器用的密钥、记住的密码和信任的服务器。",
+        "电脑的登录密码（用来解锁），以及 SSH 的密钥、记住的密码和信任的服务器。",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp),
     )
     if (open) {
         Dialog(onDismissRequest = { open = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            SshCredentialsScreen(model.core) { open = false }
+            SshCredentialsScreen(model) { open = false }
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SshCredentialsScreen(core: Core?, onClose: () -> Unit) {
+private fun SshCredentialsScreen(model: AppModel, onClose: () -> Unit) {
+    val core = model.core
     var keys by remember { mutableStateOf<List<SshKeyInfo>>(emptyList()) }
     var passwords by remember { mutableStateOf<List<SshSavedPassword>>(emptyList()) }
     var known by remember { mutableStateOf<List<SshKnownServer>>(emptyList()) }
@@ -121,7 +124,7 @@ private fun SshCredentialsScreen(core: Core?, onClose: () -> Unit) {
 
     Scaffold(topBar = {
         CenterAlignedTopAppBar(
-            title = { Text(detail?.name ?: "SSH 凭证", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            title = { Text(detail?.name ?: "凭证", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { TextButton(onClick = { if (detail != null) detail = null else onClose() }) { Text("返回") } },
         )
     }) { inner ->
@@ -132,6 +135,7 @@ private fun SshCredentialsScreen(core: Core?, onClose: () -> Unit) {
             return@Scaffold
         }
         LazyColumn(contentPadding = pad, modifier = Modifier.fillMaxSize()) {
+            item { UnlockPasswordsGroup(model) { onClose() } }
             item {
                 Group("密钥") {
                     keys.forEachIndexed { i, k ->
@@ -291,5 +295,53 @@ private fun AddKeyDialog(core: Core?, onDone: () -> Unit) {
             }) { Text("添加") }
         },
         dismissButton = { TextButton(onClick = onDone) { Text("取消") } },
+    )
+}
+
+/// 凭证 › 电脑登录密码: every computer this phone knows, saved or not. A password is saved while connected
+/// to that computer (it keeps the password sealed, this phone only the key); taking one away or turning
+/// auto-unlock on and off works any time.
+@Composable
+private fun UnlockPasswordsGroup(model: AppModel, closeCredentials: () -> Unit) {
+    val u = model.unlock
+    var version by remember { mutableStateOf(0) }
+    val entries = remember(version, u.settings) { u.entries() }
+    var open by remember { mutableStateOf<UnlockModel.Entry?>(null) }
+    Group("电脑登录密码") {
+        if (entries.isEmpty()) Row2("还没有连接过电脑", "", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        entries.forEachIndexed { i, e ->
+            if (i > 0) Divider()
+            Row2(e.name, if (e.saved) "已保存" else "未保存", onClick = { open = e })
+        }
+    }
+    Footer("电脑锁屏时，手机用它帮电脑解锁。密码加密存在电脑上，这台手机只留打开它的钥匙。")
+    val e = open ?: return
+    val here = model.connection.connected && model.connection.host.hostId == e.hostId
+    AlertDialog(
+        onDismissRequest = { open = null },
+        title = { Text(e.name) },
+        text = {
+            Column {
+                Text(if (e.saved) "密码已保存" else "密码未保存")
+                if (!here) {
+                    Spacer(Modifier.height(8.dp))
+                    Text("连上这台电脑后才能保存或修改密码：密码要交给电脑加密保管。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (e.saved) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("锁屏时自动解锁", modifier = Modifier.weight(1f))
+                        Switch(checked = e.auto, onCheckedChange = { u.setAuto(e.hostId, it); version++; open = e.copy(auto = it) })
+                    }
+                    TextButton(onClick = { u.forget(e.hostId); version++; open = null }) { Text("删除保存的密码", color = MaterialTheme.colorScheme.error) }
+                }
+            }
+        },
+        confirmButton = {
+            if (here && u.settings.canUnlock) {
+                TextButton(onClick = { open = null; closeCredentials(); u.sheet = true }) { Text(if (e.saved) "修改密码" else "保存密码") }
+            }
+        },
+        dismissButton = { TextButton(onClick = { open = null }) { Text("完成") } },
     )
 }

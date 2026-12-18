@@ -1345,3 +1345,48 @@ func (c *Core) AccountChainJSON() string {
 	raw, _ := json.Marshal(info)
 	return string(raw)
 }
+
+// ---- Unlock passwords of every computer, for the 凭证 page ----
+//
+// The computer keeps each unlock password sealed and this phone only the key to it, so a password is
+// saved (or changed) only while connected to that computer (Unlock with save). Taking one away, or
+// turning sending it on its own on or off, needs no connection.
+
+// SavedUnlock is one computer's saved unlock password, as UnlockPasswordsJSON lists it.
+type SavedUnlock struct {
+	HostID     string `json:"host_id"`
+	Hostname   string `json:"hostname"`
+	AutoUnlock bool   `json:"auto"`
+	UpdatedAt  int64  `json:"updated_at"`
+}
+
+// UnlockPasswordsJSON lists the computers with an unlock password saved, newest first ([]SavedUnlock).
+func (c *Core) UnlockPasswordsJSON() string {
+	out := []SavedUnlock{}
+	for _, m := range c.store.ListSavedUnlockHosts() {
+		out = append(out, SavedUnlock{HostID: m.HostID, Hostname: m.Hostname, AutoUnlock: m.AutoUnlock, UpdatedAt: m.UpdatedAt})
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
+}
+
+// ForgetUnlockFor deletes the unlock password saved for the computer with this ID.
+func (c *Core) ForgetUnlockFor(hostID string) {
+	if hostID != "" {
+		_ = c.store.DeleteUnlockCredential(hostID)
+	}
+}
+
+// SetAutoUnlockFor turns sending the saved password on its own on or off for the computer with this ID.
+func (c *Core) SetAutoUnlockFor(hostID string, on bool) {
+	if hostID == "" {
+		return
+	}
+	_ = c.store.SetAutoUnlock(hostID, on)
+	if h := c.host(); on && h.HostID == hostID {
+		c.maybeAutoUnlock(h)
+	}
+}
+
+// ConnectedHostID is the ID of the computer connected now, "" when none.
+func (c *Core) ConnectedHostID() string { return c.host().HostID }

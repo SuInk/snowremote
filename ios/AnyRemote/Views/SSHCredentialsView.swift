@@ -94,6 +94,8 @@ struct SSHCredentialsView: View {
 
     var body: some View {
         List {
+            UnlockPasswordsSection()
+
             Section {
                 ForEach(creds.keys) { k in
                     NavigationLink {
@@ -160,7 +162,7 @@ struct SSHCredentialsView: View {
                 Text("第一次连接时核对过指纹的服务器。忘记后，下次连接会重新让你核对。")
             }
         }
-        .navigationTitle("SSH 凭证")
+        .navigationTitle("凭证")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { creds.load() }
         .sheet(isPresented: $adding) {

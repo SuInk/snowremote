@@ -648,6 +648,38 @@ final class AppModel: ObservableObject {
         loadUnlockSettings()
     }
 
+    /// Every computer's unlock password, for 凭证: the computers connected to before, and any other
+    /// with a password saved. Saving one needs that computer connected (it seals the password itself).
+    struct UnlockEntry: Identifiable, Equatable {
+        var id: String // host ID
+        var name: String
+        var saved: Bool
+        var auto: Bool
+    }
+
+    func unlockEntries() -> [UnlockEntry] {
+        struct Saved: Decodable { var host_id: String; var hostname: String; var auto: Bool }
+        let list = (try? JSONDecoder().decode([Saved].self, from: Data((core?.unlockPasswordsJSON() ?? "[]").utf8))) ?? []
+        var out: [UnlockEntry] = saved.map { c in
+            let s = list.first { $0.host_id == c.hostID }
+            return UnlockEntry(id: c.hostID, name: c.name, saved: s != nil, auto: s?.auto ?? false)
+        }
+        for s in list where !out.contains(where: { $0.id == s.host_id }) {
+            out.append(UnlockEntry(id: s.host_id, name: s.hostname.isEmpty ? "电脑" : s.hostname, saved: true, auto: s.auto))
+        }
+        return out
+    }
+
+    func setAutoUnlock(_ on: Bool, for hostID: String) {
+        core?.setAutoUnlockFor(hostID, on: on)
+        loadUnlockSettings()
+    }
+
+    func forgetUnlock(for hostID: String) {
+        core?.forgetUnlock(for: hostID)
+        loadUnlockSettings()
+    }
+
     // MARK: - SSH servers
 
     func loadSSHHosts() {

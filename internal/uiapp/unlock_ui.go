@@ -373,60 +373,93 @@ func (a *App) renderHostUnlockConfigRows(c *ui.Context) {
 	})
 }
 
-// renderSavedUnlockVaultSection renders saved Mac unlock credentials management in Preferences.
+// renderSavedUnlockVaultSection is 凭证 › 电脑登录密码: every computer this Mac knows (seen nearby or on
+// the tailnet, or with a password saved), each saved or not. A password is saved while connected to
+// that computer, since the computer keeps it sealed; clearing one or switching auto-unlock works any time.
 func (a *App) renderSavedUnlockVaultSection(c *ui.Context) {
 	t := c.Theme()
-	savedList := a.authStore.ListSavedUnlockHosts()
-	canCfgCurrent := a.conn != nil && a.snapshot.Host.CanUnlock
-	if len(savedList) == 0 && !canCfgCurrent {
-		return
+	type entry struct {
+		id, name    string
+		saved, auto bool
+	}
+	var list []entry
+	idx := map[string]int{}
+	for _, sc := range a.sidebarComputers() {
+		if sc.server {
+			continue
+		}
+		if _, dup := idx[sc.id]; dup {
+			continue
+		}
+		idx[sc.id] = len(list)
+		list = append(list, entry{id: sc.id, name: sc.name})
+	}
+	for _, item := range a.authStore.ListSavedUnlockHosts() {
+		i, ok := idx[item.HostID]
+		if !ok {
+			name := item.Hostname
+			if name == "" {
+				name = tr("电脑")
+			}
+			idx[item.HostID] = len(list)
+			list = append(list, entry{id: item.HostID, name: name})
+			i = len(list) - 1
+		}
+		list[i].saved, list[i].auto = true, item.AutoUnlock
 	}
 
-	ui.Column(c).FillWidth().Gap(6).Children(func() {
-		sectionHeader(c, tr("已保存的解锁密码"), "")
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		ui.Text(c, tr("电脑登录密码")).FontSize(13).FontWeight(600)
 		groupedCard(c, func() {
-			if len(savedList) == 0 {
-				ui.Row(c).FillWidth().Padding(13, 16).Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Column(c).Grow(1).Gap(2).Children(func() {
-						ui.Text(c, tr("尚未保存任何 Mac 锁屏解锁密码")).FontSize(13).Bold()
-						ui.Text(c, tr("密码采用本机密钥派生的 AES-256-GCM 加密存储，传输时采用一次性 X25519 端到端加密")).FontSize(11.5).TextColor(t.TextMuted)
+			if len(list) == 0 {
+				ui.Row(c).FillWidth().MinHeight(48).Padding(8, 14).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, tr("还没有见过别的电脑")).FontSize(13).TextColor(t.TextMuted)
+				})
+			}
+			for i, e := range list {
+				e := e
+				if i > 0 {
+					ui.Box(c).FillWidth().Height(1).Margin(0, 14, 0, 14).Background(t.Text.Alpha(0.06))
+				}
+				here := a.conn != nil && a.snapshot.Host.HostID == e.id && a.snapshot.Host.CanUnlock
+				ui.Row(c.Key("vault-row-"+e.id)).FillWidth().MinHeight(48).Padding(8, 14).Gap(12).AlignItems(ui.Center).Children(func() {
+					sf(c, "laptopcomputer", svgLock, 16).Color(t.Accent)
+					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+						ui.Text(c, e.name).FontSize(13).SingleLine()
+						st := tr("未保存")
+						if e.saved {
+							st = tr("已保存")
+						}
+						if !here && !e.saved {
+							st += " · " + tr("连上后才能保存")
+						}
+						ui.Text(c, st).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 					})
-					if canCfgCurrent {
-						if ui.PrimaryButton(c.Key("pref-go-ulk"), tr("去配置")).Clicked() {
+					if e.saved {
+						ui.Text(c, tr("自动解锁")).FontSize(11.5).TextColor(t.TextMuted)
+						au := e.auto
+						if macSwitch(c.Key("vault-sw-"+e.id), &au).Changed() {
+							_ = a.authStore.SetAutoUnlock(e.id, au)
+						}
+					}
+					if here {
+						lbl := tr("保存…")
+						if e.saved {
+							lbl = tr("修改…")
+						}
+						if ui.Button(c.Key("vault-edit-"+e.id), lbl).Clicked() {
 							a.unlockEditorOpen = true
+							a.unlockSaveChecked = true
 							a.page = navDevices
 						}
 					}
-				})
-				return
-			}
-
-			for idx, item := range savedList {
-				item := item
-				if idx > 0 {
-					ui.Divider(c)
-				}
-				ui.Row(c.Key("vault-row-"+item.HostID)).FillWidth().Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
-					sf(c, "lock.laptopcomputer", svgLock, 17).Color(t.Accent)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						name := item.Hostname
-						if name == "" {
-							name = tr("Mac 主机")
-						}
-						ui.Text(c, name).FontSize(13).Bold().SingleLine()
-						ui.Textf(c, tr("设备指纹 %s · AES-256-GCM 已加密保存"), item.HostID).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
-					})
-					ui.Text(c, tr("自动解锁")).FontSize(11.5).TextColor(t.TextMuted)
-					au := item.AutoUnlock
-					if macSwitch(c.Key("vault-sw-"+item.HostID), &au).Changed() {
-						_ = a.authStore.SetAutoUnlock(item.HostID, au)
-					}
-					if ui.Button(c.Key("vault-del-"+item.HostID), tr("清除密码")).Clicked() {
-						_ = a.authStore.DeleteUnlockCredential(item.HostID)
-						c.Toast(tr("已清除保存的解锁密码"))
+					if e.saved && ui.Button(c.Key("vault-del-"+e.id), tr("删除")).Clicked() {
+						_ = a.authStore.DeleteUnlockCredential(e.id)
+						c.Toast(tr("已删除保存的密码"))
 					}
 				})
 			}
 		})
+		ui.Text(c, tr("电脑锁屏时用它帮电脑解锁。密码加密存在那台电脑上，这台 Mac 只留打开它的钥匙。")).FontSize(12).LineHeight(1.45).TextColor(t.TextMuted)
 	})
 }

@@ -496,9 +496,6 @@ func (a *App) renderPreferencesBody(c *ui.Context) {
 					})
 				})
 
-				if len(a.authStore.ListSavedUnlockHosts()) > 0 {
-					a.renderSavedUnlockVaultSection(c)
-				}
 				ui.Text(c, "AnyRemote "+appVersion).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
 			})
 		})

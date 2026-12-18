@@ -237,9 +237,6 @@ func (a *App) renderMacAdvanced(c *ui.Context) {
 				})
 			})
 		})
-		if len(a.authStore.ListSavedUnlockHosts()) > 0 {
-			a.renderSavedUnlockVaultSection(c)
-		}
 		a.renderMacGeneralPrefs(c)
 		_ = t
 	})

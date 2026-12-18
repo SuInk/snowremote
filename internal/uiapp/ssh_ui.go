@@ -268,7 +268,7 @@ func (a *App) buildSSHMenu(m *ui.Menu, id string) {
 	if m.Item(tr("编辑…")).Chosen() {
 		a.editSSH(id)
 	}
-	if m.Item(tr("SSH 凭证…")).Chosen() {
+	if m.Item(tr("凭证…")).Chosen() {
 		a.openSSHCreds()
 	}
 	m.Separator()
@@ -360,7 +360,7 @@ func (a *App) renderSSHPage(c *ui.Context) {
 				in := macField(c, ui.TextInput(c.Key("ssh-pw-"+h.ID), &a.sshPassword).Password().
 					Autocorrect(false).Capitalize(ui.CapitalizeNone).Placeholder(tr("密码")).Label(tr("密码"))).Height(30).FillWidth()
 				in.Focus()
-				note(tr("勾上「记住密码」，下次就不用再输；记住的密码可以在「SSH 凭证」里忘记。"))
+				note(tr("勾上「记住密码」，下次就不用再输；记住的密码可以在「凭证」里忘记。"))
 				buttons(func() {
 					macSwitch(c.Key("ssh-pw-remember"), &a.sshRemember).Label(tr("记住密码"))
 					ui.Spacer(c)

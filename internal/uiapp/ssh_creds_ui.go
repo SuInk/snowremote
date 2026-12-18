@@ -47,6 +47,7 @@ func (a *App) renderSSHCredsPage(c *ui.Context) {
 	}
 
 	macPage(c, func() {
+		a.renderSavedUnlockVaultSection(c)
 		// Keys.
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
