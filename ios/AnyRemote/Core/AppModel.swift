@@ -109,6 +109,7 @@ final class AppModel: ObservableObject {
     private let listener = CoreListener()
     /// This app's own Tailscale node (Tailnet.swift).
     @Published var tailnet = TailnetStatus()
+    @Published var wireguard = WireGuardStatus()
     var tailnetWantLogin = false
     var tailnetOpened = ""
     let tailnetWebAuth = WebAuth()
@@ -152,6 +153,9 @@ final class AppModel: ObservableObject {
         }
         loadSSHHosts()
         startTailnetIfOn()
+        startWireGuardIfOn()
+        // `-startTab settings` on the launch command line (devicectl, Xcode): open on 设置.
+        if UserDefaults.standard.string(forKey: "startTab") == "settings" { tab = .me }
         if core == nil {
             alert = "启动失败：" + (err?.localizedDescription ?? "无法创建本机身份")
         }
@@ -186,6 +190,18 @@ final class AppModel: ObservableObject {
 
     func wentToBackground() {
         active = false
+        // No picture while nobody looks: the computer lifts its privacy curtain. Asked here, not
+        // only by the stream's own screen (which may not be showing), with a moment granted to send
+        // it before the app is put to sleep.
+        if streaming != nil, let core {
+            var task = UIBackgroundTaskIdentifier.invalid
+            task = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(task) }
+            Task.detached {
+                core.stopStream()
+                try? await Task.sleep(for: .seconds(2))
+                await MainActor.run { UIApplication.shared.endBackgroundTask(task) }
+            }
+        }
         reconnectTask?.cancel() // tried again on coming back
         reconnectTask = nil
         core?.stopDiscovery()
@@ -224,6 +240,8 @@ final class AppModel: ObservableObject {
         switch kind {
         case MobilecoreEventTailnet:
             tailnetChanged(data)
+        case MobilecoreEventWireGuard:
+            wireguardChanged(data)
         case MobilecoreEventState:
             guard let s = try? dec.decode(ConnectionState.self, from: data) else { return }
             let was = connection.phase
@@ -331,6 +349,7 @@ final class AppModel: ObservableObject {
     /// How the connection gets there: "Tailscale 直连", "P2P 直连", "局域网".
     func route(short: Bool = false) -> String {
         let c = connection
+        if c.route == "wireguard" { return short ? "WireGuard" : "WireGuard 直连" }
         if c.route == "tailnet" {
             switch c.tailnetPath {
             case "direct": return short ? "Tailscale" : "Tailscale 直连"
@@ -387,8 +406,12 @@ final class AppModel: ObservableObject {
 
     // MARK: - Connecting
 
+    /// The computer being dialed, before it says who it is: the list shows it under its name.
+    @Published var dialing: (id: String, name: String) = ("", "")
+
     func connect(endpoints: String, name: String = "", hostID: String = "") {
         stopReconnecting()
+        dialing = (hostID, name)
         pendingEndpoints = endpoints
         core?.connect(endpoints)
     }

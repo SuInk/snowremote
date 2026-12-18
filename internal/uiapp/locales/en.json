@@ -919,5 +919,19 @@
   "已运行": "Up",
   "%d 天": "%d days",
   "%d 小时": "%d hours",
-  "%d 分钟": "%d min"
+  "%d 分钟": "%d min",
+  "内置 WireGuard": "Built-in WireGuard",
+  "配置里列出的设备直接连这台 Mac，不用配对码。": "Devices listed in the configuration connect to this Mac without a code.",
+  "还没有配置": "No configuration yet",
+  "粘贴一份 wg-quick 配置（.conf），或从模板开始。": "Paste a wg-quick configuration (.conf), or start from the template.",
+  "%d 个对端，%d 个最近握手过": "%d peers, %d with a recent handshake",
+  "编辑配置…": "Edit Configuration…",
+  "这台 Mac 的公钥": "This Mac's public key",
+  "粘贴 wg-quick 配置：[Interface] 和 [Peer]": "Paste a wg-quick configuration: [Interface] and [Peer]",
+  "WireGuard 配置": "WireGuard configuration",
+  "用模板": "Use Template",
+  "保存并连接": "Save and Connect",
+  "WireGuard 对端": "WireGuard peers",
+  "没握手": "No handshake",
+  "%s前": "%s ago"
 }

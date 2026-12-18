@@ -40,7 +40,7 @@ func (c *Core) TailnetStatusJSON() string {
 func withRoute(st *StateEvent, cli *clientconn.Client) {
 	st.Route, st.TailnetPath, st.TailnetAddr = cli.Route(), "", ""
 	if st.Route != "tailnet" {
-		return
+		return // "wireguard" has no relay to tell apart
 	}
 	if host, _, err := net.SplitHostPort(st.Endpoint); err == nil {
 		st.TailnetPath, st.TailnetAddr = tailnet.PeerPath(host)

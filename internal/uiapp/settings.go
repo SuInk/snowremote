@@ -65,6 +65,8 @@ type UserSettings struct {
 	// (Headscale), "" for Tailscale's own. No omitempty on TailnetOn: off must be saved, as on is the default.
 	TailnetOn         bool   `json:"tailnet_on"`
 	TailnetControlURL string `json:"tailnet_control_url,omitempty"`
+	// WireGuardOn: join the WireGuard network in wireguard.conf (wireguard_ui.go).
+	WireGuardOn bool `json:"wireguard_on,omitempty"`
 
 	BrowserLayout string `json:"browser_layout"` // "grid" or "list"
 
