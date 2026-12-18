@@ -14,10 +14,10 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
-
 )
 
 // Identity represents a device's persistent Ed25519 cryptographic identity.
@@ -270,6 +270,14 @@ func (s *Store) TrustedPeers() []TrustedPeer {
 	for _, p := range s.peers {
 		out = append(out, p)
 	}
+	// A fixed order: the peers live in a map, whose order changes from one read to the next, so the
+	// devices list on the Mac reshuffled itself. Most recently paired first.
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].PairedAt != out[j].PairedAt {
+			return out[i].PairedAt > out[j].PairedAt
+		}
+		return out[i].DeviceID < out[j].DeviceID
+	})
 	return out
 }
 
