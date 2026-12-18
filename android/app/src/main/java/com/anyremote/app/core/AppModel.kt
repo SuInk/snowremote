@@ -473,11 +473,31 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (!connection.connected) return
         val now = System.currentTimeMillis()
         if (!force && now - thumbnailsAskedAt < 5000) return
-        val ids = thumbnailWindows(s).take(40)
+        // Only the rows on screen (the first dozen before any has shown); the computer leaves out
+        // stills that haven't changed since it last sent them.
+        val all = thumbnailWindows(s)
+        val ids = if (visibleThumbnailRows.isEmpty()) all.take(12) else all.filter { it in visibleThumbnailRows }
         if (ids.isEmpty()) return
         thumbnailsAskedAt = now
-        core.requestThumbnails(ids.joinToString(","), 480)
+        core.requestThumbnails(ids.joinToString(","), 360)
     }
+
+    private val visibleThumbnailRows = mutableSetOf<Long>()
+
+    /** A window row came on screen (true) or left it. One that comes with no still yet gets its own right away. */
+    fun thumbnailRow(id: Long, visible: Boolean) {
+        if (!visible) { visibleThumbnailRows.remove(id); return }
+        visibleThumbnailRows.add(id)
+        val core = core ?: return
+        if (thumbnails[id] == null && connection.connected) core.requestThumbnails(id.toString(), 360)
+    }
+
+    /** How long the windows page waits between fresh stills: longer on cellular or a hotspot. */
+    val thumbnailIntervalMs: Long
+        get() {
+            val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+            return if (cm?.isActiveNetworkMetered == true) 60_000 else 15_000
+        }
 
     // endregion
 

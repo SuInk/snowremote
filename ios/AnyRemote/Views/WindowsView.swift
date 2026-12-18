@@ -25,7 +25,7 @@ struct WindowsView: View {
                             // Fresh stills while the page is in view (not under a remote window).
                             while !Task.isCancelled {
                                 if model.streaming == nil { model.requestThumbnails() }
-                                try? await Task.sleep(for: .seconds(15))
+                                try? await Task.sleep(for: model.thumbnailInterval)
                             }
                         }
                         .onChange(of: searching) { _, on in if !on { query = "" } }
@@ -209,6 +209,8 @@ private struct AppRow: View {
         }
         .buttonStyle(.plain)
         .contextMenu { WindowActions(app: app, window: w) }
+        .onAppear { model.thumbnailRow(w.windowID, visible: true) }
+        .onDisappear { model.thumbnailRow(w.windowID, visible: false) }
         .accessibilityLabel([app.name, subtitle, w.minimized ? "已最小化" : "", status?.text ?? ""].filter { !$0.isEmpty }.joined(separator: "，"))
     }
 

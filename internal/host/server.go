@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -768,11 +769,12 @@ func (s *Server) UnlockWithPassword(password string, verifyOnly bool) protocol.U
 }
 
 type clientConn struct {
-	srv     *Server
-	ws      *websocket.Conn
-	writeMu sync.Mutex
-	thumbMu sync.Mutex // one thumbnail batch at a time
-	authed  bool
+	srv       *Server
+	ws        *websocket.Conn
+	writeMu   sync.Mutex
+	thumbMu   sync.Mutex          // one thumbnail batch at a time
+	thumbSent map[uint32][32]byte // what each window's last still sent to this phone hashed to, under thumbMu
+	authed    bool
 	// sec seals every message after the hello challenge; set once during the handshake.
 	sec *securechan.Channel
 
@@ -1521,11 +1523,28 @@ func (c *clientConn) sendThumbnails(req protocol.GetThumbnailsRequest, reqID str
 		if err != nil {
 			continue
 		}
+		if !c.thumbChanged(id, w, data) {
+			continue // the phone already has this very still: don't send it again
+		}
 		out, _ := protocol.NewEnvelope(protocol.MsgWindowThumbnail, reqID, protocol.WindowThumbnail{WindowID: id, Width: tw, Height: th, JPEG: data})
 		if c.sendEnvelope(out) != nil {
 			return
 		}
 	}
+}
+
+// thumbChanged reports whether a still differs from the last one sent for that window at that
+// width, and remembers it. Called under thumbMu.
+func (c *clientConn) thumbChanged(id uint32, width int, data []byte) bool {
+	if c.thumbSent == nil {
+		c.thumbSent = make(map[uint32][32]byte)
+	}
+	h := sha256.Sum256(append(data, byte(width), byte(width>>8)))
+	if c.thumbSent[id] == h {
+		return false
+	}
+	c.thumbSent[id] = h
+	return true
 }
 
 func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID string) {

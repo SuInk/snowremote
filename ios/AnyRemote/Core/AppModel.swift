@@ -101,6 +101,8 @@ final class AppModel: ObservableObject {
     /// The last still of each of the connected computer's windows, by window ID.
     @Published private(set) var thumbnails: [UInt32: UIImage] = [:]
     private var thumbnailsAskedAt = Date.distantPast
+    /// The window rows on screen in the windows list: only their stills are asked for.
+    private var visibleThumbnailRows = Set<UInt32>()
 
     /// Servers added for SSH terminals.
     @Published private(set) var sshHosts: [SSHHost] = []
@@ -799,11 +801,26 @@ final class AppModel: ObservableObject {
     func requestThumbnails(force: Bool = false) {
         guard let core, let s = snapshot, connection.phase == .connected else { return }
         guard force || Date().timeIntervalSince(thumbnailsAskedAt) > 5 else { return }
-        let ids = Self.thumbnailWindows(s).prefix(40)
+        // Only the rows on screen (the first dozen before any has shown); the computer leaves out
+        // stills that haven't changed since it last sent them.
+        let all = Self.thumbnailWindows(s)
+        let ids = visibleThumbnailRows.isEmpty ? Array(all.prefix(12)) : all.filter { visibleThumbnailRows.contains($0) }
         guard !ids.isEmpty else { return }
         thumbnailsAskedAt = Date()
-        core.requestThumbnails(ids.map(String.init).joined(separator: ","), maxWidth: 480)
+        core.requestThumbnails(ids.map(String.init).joined(separator: ","), maxWidth: 360)
     }
+
+    /// A window row scrolled into view (true) or out of it. One that comes in with no still yet
+    /// gets its own right away.
+    func thumbnailRow(_ id: UInt32, visible: Bool) {
+        if !visible { visibleThumbnailRows.remove(id); return }
+        visibleThumbnailRows.insert(id)
+        guard thumbnails[id] == nil, let core, connection.phase == .connected else { return }
+        core.requestThumbnails(String(id), maxWidth: 360)
+    }
+
+    /// How long the windows page waits between fresh stills: longer on cellular or a hotspot.
+    var thumbnailInterval: Duration { NetworkWatch.shared.metered ? .seconds(60) : .seconds(15) }
 
     /// The other computers to switch to, for the menu at the top of the windows page.
     var otherComputers: [Computer] {

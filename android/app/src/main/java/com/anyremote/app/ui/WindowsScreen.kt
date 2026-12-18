@@ -41,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -160,7 +161,7 @@ fun WindowsScreen(model: AppModel) {
                 LaunchedEffect(Unit) {
                     while (true) {
                         if (model.streaming == null) model.requestThumbnails()
-                        delay(15_000)
+                        delay(model.thumbnailIntervalMs)
                     }
                 }
             } else {
@@ -359,6 +360,10 @@ private fun AppRow(
             }
         }
         Spacer(Modifier.width(10.dp))
+        DisposableEffect(w.windowId) {
+            model.thumbnailRow(w.windowId, true)
+            onDispose { model.thumbnailRow(w.windowId, false) }
+        }
         SmallStill(model.thumbnails[w.windowId], w.minimized)
     }
 }
