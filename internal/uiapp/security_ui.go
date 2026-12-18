@@ -96,6 +96,7 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 	t := c.Theme()
 	ui.Text(c, tr("设置")).FontSize(26).FontWeight(700).Padding(0, 2)
 	a.renderMacStatusCard(c)
+	a.renderAccountGroup(c)
 	a.renderTailnetSection(c)
 	if isDesktopOS() && !a.simulateMobile {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {

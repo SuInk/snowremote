@@ -39,6 +39,16 @@ class MainActivity : ComponentActivity() {
         model.becameActive()
     }
 
+    override fun onResume() {
+        super.onResume()
+        model.account.resumed()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        model.account.paused()
+    }
+
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) model.wentToBackground()
@@ -48,6 +58,18 @@ class MainActivity : ComponentActivity() {
     /// files from the share sheet go to the computer. Other anyremote:// links just bring the app forward.
     private fun handleLink(intent: Intent?) {
         intent ?: return
+        // A sign-in's answer: anyremote://auth/<github|apple|discord|vercel|passkey>?…
+        val uri = intent.data
+        if (intent.action == Intent.ACTION_VIEW && uri?.scheme == "anyremote" && uri.host == "auth") {
+            val link = intent.dataString.orEmpty()
+            when (val provider = uri.pathSegments.firstOrNull().orEmpty()) {
+                "github" -> model.account.finishGitHub(link)
+                "apple" -> model.account.finishApple(link)
+                "discord", "vercel", "passkey" -> model.account.finishLink(provider, link)
+            }
+            setIntent(Intent(Intent.ACTION_MAIN))
+            return
+        }
         when (intent.action) {
             Intent.ACTION_VIEW -> RemoteAppLink.parse(intent.data)?.let { model.appLinks.open(it) }
             Intent.ACTION_SEND -> {

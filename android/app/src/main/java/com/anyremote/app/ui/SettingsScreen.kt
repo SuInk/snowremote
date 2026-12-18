@@ -31,6 +31,7 @@ import com.anyremote.app.core.AppModel
 fun SettingsScreen(model: AppModel) {
     Scaffold(topBar = { CenterAlignedTopAppBar(title = { Text("设置") }) }) { inner ->
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = inner.calculateTopPadding() + 8.dp, bottom = 24.dp)) {
+            item { AccountGroup(model) }
             item { TailnetGroup(model.tailnet) }
             item { SshCredentialsEntry(model) }
             item { UnlockSettingsSection(model) }

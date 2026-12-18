@@ -148,6 +148,9 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.sshForm.open {
 		a.renderSSHDialog(c)
 	}
+	if a.signInOpen {
+		a.renderMacSignInDialog(c)
+	}
 }
 
 func (a *App) renderMacAddDialog(c *ui.Context) {

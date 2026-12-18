@@ -13,8 +13,8 @@ struct ComputersView: View {
     }
 }
 
-/// The computers to pick from: in the 电脑 panel, and on 窗口 while no computer is picked. Before
-/// the built-in Tailscale node is on a tailnet, the welcome that signs in to it instead.
+/// The computers to pick from: in the 电脑 panel, and on 窗口 while no computer is picked. While
+/// this phone is on neither the AnyRemote account nor Tailscale, the sign-in page instead.
 struct ComputerList: View {
     @EnvironmentObject private var model: AppModel
     @State private var showOffline = false
@@ -26,8 +26,9 @@ struct ComputerList: View {
 
     var body: some View {
         let live = model.connection.phase == .connected || model.connection.isConnecting
-        if model.tailnetNeedsLogin, !live {
-            TailnetWelcome()
+        if model.tailnetNeedsLogin, !model.signedIn, !live {
+            // On neither account yet: the one sign-in page, with Tailscale as one of its ways.
+            SignInForm()
                 .navigationTitle(embedded ? title : "电脑")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {

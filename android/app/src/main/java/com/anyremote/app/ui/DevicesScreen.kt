@@ -121,7 +121,7 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
                     Text("附近还没找到电脑", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "确认电脑上开着 AnyRemote、登录了同一个 Tailscale 账号。",
+                        "确认电脑上开着 AnyRemote、登录了同一个 AnyRemote 账号或 Tailscale 账号。",
                         color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                     )
                 }

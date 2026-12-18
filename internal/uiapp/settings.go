@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"anyremote/internal/account"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -66,7 +67,19 @@ type UserSettings struct {
 	TailnetOn         bool   `json:"tailnet_on"`
 	TailnetControlURL string `json:"tailnet_control_url,omitempty"`
 
-	BrowserLayout string `json:"browser_layout"` // "grid" or "list"
+	// SignInProviders is the account service's ways to sign in as last fetched: the sign-in shows
+	// their buttons at once, and the fresh answer replaces them (usually with the same).
+	SignInProviders *account.Providers `json:"sign_in_providers,omitempty"`
+	BrowserLayout   string             `json:"browser_layout"` // "grid" or "list"
+
+	// Who may control this computer: devices on its AnyRemote account or its Tailscale account. The
+	// zero value is the default (they come in).
+	AccountControlOff bool `json:"account_control_off,omitempty"`
+
+	// The AnyRemote account (account_ui.go): the devices on it trust each other without pairing codes.
+	// The sign-in itself is in the Keychain, not here.
+	AccountService string `json:"account_service,omitempty"` // "" is defaultAccountService
+	AccountUser    string `json:"account_user,omitempty"`    // shown while signed out, to sign in again
 
 	// Which apps' windows the 窗口 page shows (remote_apps.go), by app ID: AI apps unless hidden,
 	// any other app once pinned. The same rule as the phones' home page.

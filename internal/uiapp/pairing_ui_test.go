@@ -112,14 +112,14 @@ func TestSettingsHoldTailscale(t *testing.T) {
 	snap(t, tt, "prefs.png")
 }
 
-func TestDevicesPageOffersTailscaleLogin(t *testing.T) {
+func TestDevicesPageOffersSignIn(t *testing.T) {
 	a := newTestApp(t)
 	a.page = navDevices
 	tt := ui.NewTesterWith(a.View, 412, 868, ui.TesterOptions{})
 	tt.SetScale(2)
 	tt.SetInsets(50, 0, 28, 0)
 	if !pump(t, tt, 2*time.Second, func() bool {
-		return tt.HasText("登录 Tailscale") && tt.HasText("登录同一个 Tailscale 账号的电脑和手机会自动出现在这里，不用配对")
+		return tt.HasText("登录") && tt.HasText("登录同一 AnyRemote 账号或同一 Tailscale 账号的电脑和手机会自动出现在这里，不用配对")
 	}) {
 		t.Fatalf("devices page has no Tailscale login card; texts: %v", tt.Texts())
 	}

@@ -919,5 +919,9 @@
   "已运行": "Up",
   "%d 天": "%d days",
   "%d 小时": "%d hours",
-  "%d 分钟": "%d min"
+  "%d 分钟": "%d min",
+  "管理…": "Manage…",
+  "登录同一 AnyRemote 账号或同一 Tailscale 账号的设备，不用配对就能互相连接。": "Devices signed in to the same AnyRemote account or the same Tailscale account connect to each other with no pairing.",
+  "登录同一 AnyRemote 账号或同一 Tailscale 账号的电脑和手机会自动出现在这里，不用配对": "Computers and phones signed in to the same AnyRemote or Tailscale account show up here on their own, with no pairing",
+  "这台电脑只让同一 AnyRemote 账号或同一 Tailscale 账号的设备连接": "This computer only lets in devices on the same AnyRemote or Tailscale account"
 }

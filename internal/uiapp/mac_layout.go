@@ -121,6 +121,8 @@ func (a *App) renderMacTopBar(c *ui.Context, rightInset float32) {
 				title(a.connectingName(), tr("正在连接…"))
 			case a.page == navPreferences:
 				// The page heads itself, in line with its content.
+			case a.page == navAccount:
+				title(tr("账号"), "")
 			default:
 				title(tr("我的设备"), "")
 			}

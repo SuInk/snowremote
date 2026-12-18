@@ -248,21 +248,22 @@ func (a *App) tailnetLogin(c *ui.Context) {
 	}
 }
 
-// renderTailnetLoginCard heads the computers list while the built-in Tailscale node is not on the
-// tailnet: computers and phones on the same Tailscale account show up in the list by themselves.
+// renderTailnetLoginCard heads the computers list while this device is on neither account: its 登录…
+// opens the sign-in page, where Tailscale is one of the ways. Computers and phones on the same
+// AnyRemote or Tailscale account then show up in the list by themselves.
 func (a *App) renderTailnetLoginCard(c *ui.Context) {
 	st := tailnet.Current()
 	a.followTailnetLogin(c, st)
-	if st.State == tailnet.StateRunning {
+	if st.State == tailnet.StateRunning || a.signedIn() {
 		return
 	}
 	t := c.Theme()
 	groupedCard(c, func() {
 		ui.Row(c).FillWidth().Padding(macOr(12, 16)).Gap(12).AlignItems(ui.Center).Children(func() {
-			sf(c, "network", svgNetwork, macOr(20, 24)).Color(t.Accent)
+			sf(c, "person.crop.circle", svgUser, macOr(20, 24)).Color(t.Accent)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, tr("登录 Tailscale")).FontSize(macOr(13, 16)).FontWeight(600)
-				sub := tr("登录同一个 Tailscale 账号的电脑和手机会自动出现在这里，不用配对")
+				ui.Text(c, tr("登录")).FontSize(macOr(13, 16)).FontWeight(600)
+				sub := tr("登录同一 AnyRemote 账号或同一 Tailscale 账号的电脑和手机会自动出现在这里，不用配对")
 				if a.tn.wantLogin {
 					sub = tr("请在浏览器里完成登录…")
 				} else if st.State == tailnet.StateError && st.Error != "" {
@@ -272,10 +273,10 @@ func (a *App) renderTailnetLoginCard(c *ui.Context) {
 			})
 			if macStyle {
 				if macButton(c.Key("tailnet-card-login"), tr("登录…"), true).Clicked() {
-					a.tailnetLogin(c)
+					a.openSignIn()
 				}
 			} else if pillButton(c.Key("tailnet-card-login"), tr("登录"), true, 32).Clicked() {
-				a.tailnetLogin(c)
+				a.openSignIn()
 			}
 		})
 	})

@@ -52,8 +52,8 @@ fun Root(model: AppModel) {
     val target = model.streaming
     val ssh = model.ssh.session
     val desk = model.ssh.desktop
-    if (model.tailnet.needsLogin && ssh == null && desk == null) {
-        TailnetWelcome(model.tailnet) // sign in to Tailscale first: the computers come from it
+    if (model.tailnet.needsLogin && !model.account.signedIn && ssh == null && desk == null) {
+        SignInScreen(model) // on neither account yet: the computers come from one of them
     } else if (model.terminal != null) {
         AnyRemoteTheme(dark = true) { RemoteTerminalScreen(model, model.terminal!!) }
     } else if (desk != null) {
@@ -70,7 +70,7 @@ fun Root(model: AppModel) {
                     TabItem(model, AppModel.Tab.DEVICES, "电脑", Icons.Outlined.Laptop, if (model.newNearby) -1 else 0)
                     TabItem(model, AppModel.Tab.WINDOWS, "窗口", Icons.Outlined.WebAsset, model.windowsNeedingYou)
                     TabItem(model, AppModel.Tab.TERMINALS, "终端", Icons.Outlined.Terminal, model.terminalsNeedingYou)
-                    TabItem(model, AppModel.Tab.SETTINGS, "设置", Icons.Outlined.Settings, if (model.tailnet.status.state == "needs_login" || model.tailnet.status.state == "error") -1 else 0)
+                    TabItem(model, AppModel.Tab.SETTINGS, "设置", Icons.Outlined.Settings, if (model.account.approvals.isNotEmpty() || model.tailnet.status.state == "error") -1 else 0)
                 }
             },
         ) { inner ->
@@ -85,6 +85,8 @@ fun Root(model: AppModel) {
         }
     }
 
+    model.account.recoveryToShow?.let { RecoveryCodeDialog(model.account, it) }
+    if (model.account.recoveryToShow == null) model.account.approvals.firstOrNull()?.let { ApprovalDialog(model.account, it) }
     UnlockHost(model)
     PortForwardHost(model)
 

@@ -157,6 +157,7 @@ data class Computer(
     val reach: Reach,
     val saved: SavedComputer? = null,
     val nearby: NearbyHost? = null,
+    val onAccount: Boolean = false,
 ) {
     enum class Reach { LAN, TAILSCALE, RELAY, OFFLINE }
 

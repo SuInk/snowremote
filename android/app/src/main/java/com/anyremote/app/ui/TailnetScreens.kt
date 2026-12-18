@@ -46,60 +46,6 @@ import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.TailnetModel
 import com.anyremote.app.core.TailnetStatus
 
-/// The first screen, while the built-in Tailscale node isn't on a tailnet: sign in to Tailscale (or a
-/// Headscale server) and the computers on the same account show up by themselves.
-@Composable
-fun TailnetWelcome(tn: TailnetModel) {
-    val ctx = LocalContext.current
-    val st = tn.status
-    var tapped by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf(false) }
-    Box(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding(),
-        contentAlignment = Alignment.TopCenter,
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.widthIn(max = 480.dp).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
-        ) {
-            Spacer(Modifier.height(72.dp))
-            Box(
-                Modifier.size(92.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(22.dp)),
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Outlined.Hub, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(48.dp)) }
-            Spacer(Modifier.height(20.dp))
-            Text("AnyRemote", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(10.dp))
-            Text(
-                "登录 Tailscale 后，同一账号里的电脑会自动出现，不用配对",
-                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(40.dp))
-            Button(
-                onClick = { tapped = true; tn.login(ctx) },
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().height(50.dp),
-            ) {
-                if (tapped && (st.state == "starting" || st.state == "off")) {
-                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                } else Text("登录 Tailscale", fontWeight = FontWeight.SemiBold)
-            }
-            if (st.state == "error") {
-                Spacer(Modifier.height(12.dp))
-                Text(st.error ?: "Tailscale 启动失败", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
-            }
-            Spacer(Modifier.height(16.dp))
-            TextButton(onClick = { editing = true }) {
-                Text(
-                    if (tn.controlURL.isEmpty()) "使用自建服务器（Headscale）" else "自建服务器：${tn.controlURL}",
-                    style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-    if (editing) ControlServerDialog(tn, "填你的 Headscale 地址，再点「登录 Tailscale」；留空用 Tailscale 官方。") { editing = false }
-}
-
 /// 设置 › Tailscale: the built-in node, its sign-in, the devices online and the control server.
 @Composable
 fun TailnetGroup(tn: TailnetModel) {

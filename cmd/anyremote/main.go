@@ -50,6 +50,9 @@ func main() {
 		log.Fatalf("anyremote init failed: %v", err)
 	}
 
+	mygo.App.OnOpenURL(func(rawURL string) {
+		state.HandleOpenURL(rawURL) // sign-in callbacks: anyremote://auth/...
+	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		state.OnAppSuspendOrExit()
 	})

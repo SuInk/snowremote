@@ -363,12 +363,16 @@ func countAppWindows(items []appWinItem, appID string) int {
 	return n
 }
 
-// renderSidebarFoot is Tailscale (signed in as whom, or a click to sign in) and 设置.
+// renderSidebarFoot is the account (signed in as whom, or 登录, which opens the sign-in page with
+// every way, Tailscale among them) and 设置.
 func (a *App) renderSidebarFoot(c *ui.Context) {
 	t := c.Theme()
 	running := tailnet.Running()
-	name, dot := tr("登录 Tailscale"), t.TextMuted
-	if running {
+	name, dot := tr("登录"), t.TextMuted
+	switch {
+	case a.signedIn():
+		name, dot = firstNonEmpty(a.accountName(), a.settings.AccountUser, "AnyRemote"), t.Success
+	case running:
 		name, dot = firstNonEmpty(tailnet.Login(), "Tailscale"), t.Success
 	}
 	ui.Row(c).FillWidth().Padding(6, sideInset, 10, sideInset).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
@@ -377,16 +381,16 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 		sideFill(c, b, false)
 		b.Children(func() {
 			ui.Box(c).Size(24, 24).Shrink(0).Center().Children(func() {
-				sf(c, "network", svgNetwork, 15).Color(t.Text.Alpha(0.7))
+				sf(c, "person.crop.circle", svgUser, 15).Color(t.Text.Alpha(0.7))
 			})
 			ui.Text(c, name).FontSize(13).FontWeight(500).TextColor(t.Text.Alpha(0.9)).SingleLine().Grow(1).MinWidth(0)
 			ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(dot)
 		})
 		if b.Clicked() {
-			if running {
-				a.page = navPreferences
+			if a.signedIn() || running {
+				a.page, a.prefsTab = navPreferences, 1
 			} else {
-				a.tailnetLogin(c)
+				a.openSignIn()
 			}
 		}
 		gear := ui.ButtonBase(c.Key("side-prefs")).Size(30, 30).Radius(8).Shrink(0).Center().Label(tr("设置")).Tooltip(tr("设置") + " ⌘,").FocusRing(false)

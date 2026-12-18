@@ -51,6 +51,7 @@ const (
 	navChat     // texts, pictures, files and clipboards to and from the computer (mac_chat.go)
 	navPorts    // the computer's ports carried to this one (mac_ports.go)
 	navSSHCreds // the keys and passwords SSH signs in with (ssh_creds_ui.go)
+	navAccount  // the AnyRemote account and its devices (account_ui.go)
 )
 
 // App holds the pure mobile-first UI state of AnyRemote:
@@ -75,6 +76,13 @@ type App struct {
 	sshRemember          bool       // the password prompt's 记住密码
 	sshKeyF              sshKeyForm // the 凭证 page's 添加密钥 form
 	hostAddrOpen         bool       // 本机地址 opened out on the Mac host page
+	signInOpen           bool       // the Mac 登录 dialog
+	signInMore           bool       // the dialog is past its home page, on the password form
+	oauth                oauthState // a sign-in with Apple, GitHub, Google, Discord or Vercel
+	prefsTab             int        // the Mac settings tab: 0 这台 Mac, 1 账号
+	profileState                    // 昵称和头像 (account_profile.go)
+	emailState                      // 邮箱注册和登录 (email_ui.go)
+	accountState                    // sign-in form and the account's devices (account_ui.go)
 
 	configDir string // where ui_settings.json lives; "" for the default config directory
 	desktop   bool   // this frame uses the sidebar layout (see desktop_ui.go)
@@ -258,6 +266,7 @@ func New(opts Options) (*App, error) {
 		unlockSaveChecked: true,
 	}
 
+	a.setupAccount()
 	if a.settings.TailnetOn && tailnetAutoStart {
 		a.startTailnet()
 	}
@@ -581,6 +590,9 @@ func (a *App) startEmbeddedHost() {
 		return
 	}
 	srv.OnAgentState(func(protocol.AgentState) { a.runUI(func() {}) }) // the 代理屏 switches follow the phone
+	// Devices on this computer's AnyRemote account, or on its Tailscale account: no pairing code, no asking.
+	srv.SetAccess(!a.settings.AccountControlOff, false)
+	srv.SetAccountOnly(true)
 	a.localHost = srv
 	a.localHostCtx = ctx
 	a.localHostCancel = cancel
@@ -816,6 +828,8 @@ func (a *App) renderPage(c *ui.Context) {
 		a.renderTerminalView(c)
 	case navPreferences:
 		a.renderPreferencesPage(c)
+	case navAccount:
+		a.renderAccountPage(c)
 	default:
 		a.renderMobileWindowsHome(c)
 	}
@@ -935,6 +949,13 @@ func (a *App) renderMobileTopBar(c *ui.Context, winW, winH, leftPad, rightInset,
 				a.page = navDevices
 			}
 			ui.Text(c, tr("偏好设置")).FontSize(15).Bold()
+			ui.Spacer(c)
+
+		case navAccount:
+			if !a.desktop && toolbarBackIcon(c) {
+				a.page = navPreferences
+			}
+			ui.Text(c, tr("账号")).FontSize(15).Bold()
 			ui.Spacer(c)
 
 		default:

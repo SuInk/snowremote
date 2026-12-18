@@ -71,6 +71,8 @@ type Server struct {
 	ln       net.Listener
 	upgrader websocket.Upgrader
 
+	chainAgent chainAgent // keeps the account chain fresh from the account service (chain_agent.go)
+
 	clientsMu sync.Mutex
 	clients   map[*clientConn]struct{}
 
@@ -84,13 +86,172 @@ type Server struct {
 
 	winRestoreMu sync.Mutex
 	origWindows  map[uint32]savedWindowBounds
+
+	pairMu   sync.Mutex
+	approver PairingApprover
+	// Who may come in (SetAccess); the zero values let everyone ask, as a computer always did.
+	accountOff bool // devices on the account are not trusted for being on it
+	pairingOff bool // no pairing code and no asking: only devices already trusted
+	// accountOnly lets in only devices on this computer's account: no pairing code, no asking, and
+	// devices paired by code before are not let in either (SetAccountOnly).
+	accountOnly bool
+	pairAsking  bool                 // one request on screen at a time
+	pairDenied  map[string]time.Time // devices refused lately, which aren't asked about again for a while
+	// tailnetPeers are devices let in for being on this computer's Tailscale account (by device ID,
+	// their public key): as good as the AnyRemote account, also when only account devices may come in.
+	tailnetPeers map[string]string
 }
 
-// trustedNow reports whether a device may come in without anything more: one let in before. A
-// device is let in the first time because it is on this computer's Tailscale account
-// (tailnet.Owner), or with the fixed pairing code a headless computer was started with.
+func (s *Server) noteTailnetPeer(deviceID, pub string) {
+	s.pairMu.Lock()
+	defer s.pairMu.Unlock()
+	if s.tailnetPeers == nil {
+		s.tailnetPeers = map[string]string{}
+	}
+	s.tailnetPeers[deviceID] = pub
+}
+
+func (s *Server) isTailnetPeer(deviceID, pub string) bool {
+	s.pairMu.Lock()
+	defer s.pairMu.Unlock()
+	return pub != "" && s.tailnetPeers[deviceID] == pub
+}
+
+// PairingRequest is a device asking the person at this computer to let it in (no pairing code).
+type PairingRequest struct {
+	DeviceID   string
+	DeviceName string
+	// Code is the four digits the device shows too: the same on both screens means nobody in between.
+	Code string
+}
+
+// PairingApprover asks the person at this computer whether to let a device in, and answers when they
+// do. It gives up (false) when ctx ends.
+type PairingApprover func(ctx context.Context, req PairingRequest) bool
+
+// pairingDeniedCooldown keeps a refused device from asking again right away.
+const pairingDeniedCooldown = 30 * time.Second
+
+// SetPairingApprover lets devices ask to be let in without a code; nil (the default, e.g. a computer
+// with nobody at a screen) wants the code.
+func (s *Server) SetPairingApprover(fn PairingApprover) {
+	s.pairMu.Lock()
+	s.approver = fn
+	s.pairMu.Unlock()
+}
+
+// SetAccess says who may connect: devices on this computer's account (account), and other devices with
+// the pairing code or by asking the person here (pairing). Devices paired before stay trusted either
+// way. Connections no longer allowed are dropped.
+func (s *Server) SetAccess(account, pairing bool) {
+	s.pairMu.Lock()
+	s.accountOff, s.pairingOff = !account, !pairing
+	s.pairMu.Unlock()
+	s.clientsMu.Lock()
+	var drop []*clientConn
+	for c := range s.clients {
+		if c.authed && !s.mayStay(c.deviceID, c.devicePub) {
+			drop = append(drop, c)
+		}
+	}
+	s.clientsMu.Unlock()
+	for _, c := range drop {
+		c.close()
+	}
+}
+
+// SetAccountOnly lets in only the devices on this computer's account, as the app's computer does:
+// nobody gets in with a pairing code or by asking here, and devices paired that way before are
+// dropped. Connections no longer allowed are closed.
+func (s *Server) SetAccountOnly(on bool) {
+	s.pairMu.Lock()
+	s.accountOnly = on
+	account, pairing := !s.accountOff, !s.pairingOff
+	s.pairMu.Unlock()
+	s.SetAccess(account, pairing)
+}
+
+func (s *Server) access() (account, pairing bool) {
+	s.pairMu.Lock()
+	defer s.pairMu.Unlock()
+	return !s.accountOff, !s.pairingOff && !s.accountOnly
+}
+
+func (s *Server) isAccountOnly() bool {
+	s.pairMu.Lock()
+	defer s.pairMu.Unlock()
+	return s.accountOnly
+}
+
+// trustedNow is IsTrusted as SetAccess and SetAccountOnly have it: with the account off, only devices
+// paired themselves; account-only, only the account's devices.
 func (s *Server) trustedNow(deviceID, pub string) bool {
+	account, _ := s.access()
+	if s.isAccountOnly() {
+		return account && (s.auth.IsAccountPeer(deviceID, pub) || s.isTailnetPeer(deviceID, pub))
+	}
+	if !account {
+		return s.auth.IsPairedPeer(deviceID, pub)
+	}
 	return s.auth.IsTrusted(deviceID, pub)
+}
+
+// mayStay reports whether a connected device is still let in.
+func (s *Server) mayStay(deviceID, pub string) bool {
+	return s.trustedNow(deviceID, pub)
+}
+
+// canAskPairing reports whether a device's request may go to the person at this computer.
+func (s *Server) canAskPairing(deviceID string) bool {
+	s.pairMu.Lock()
+	defer s.pairMu.Unlock()
+	if s.approver == nil || s.pairingOff || s.accountOnly || s.auth.PairingLocked() {
+		return false
+	}
+	return time.Since(s.pairDenied[deviceID]) > pairingDeniedCooldown
+}
+
+// askPairing shows one request at a time and waits for the answer.
+func (s *Server) askPairing(req PairingRequest) (bool, string) {
+	s.pairMu.Lock()
+	fn := s.approver
+	if fn == nil {
+		s.pairMu.Unlock()
+		return false, "这台电脑现在不能确认，请改用配对码"
+	}
+	if s.pairAsking {
+		s.pairMu.Unlock()
+		return false, "电脑上正在确认另一台设备，请稍后再试"
+	}
+	s.pairAsking = true
+	s.pairMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), protocol.PairingApprovalTimeout)
+	ok := fn(ctx, req)
+	timedOut := ctx.Err() != nil
+	cancel()
+
+	s.pairMu.Lock()
+	s.pairAsking = false
+	if !ok {
+		if s.pairDenied == nil {
+			s.pairDenied = map[string]time.Time{}
+		}
+		for id, at := range s.pairDenied {
+			if time.Since(at) > pairingDeniedCooldown {
+				delete(s.pairDenied, id)
+			}
+		}
+		s.pairDenied[req.DeviceID] = time.Now()
+	}
+	s.pairMu.Unlock()
+	if ok {
+		return true, ""
+	}
+	if timedOut {
+		return false, "电脑上没有人点允许，已超时"
+	}
+	return false, "电脑上拒绝了这台设备"
 }
 
 type savedWindowBounds struct {
@@ -502,6 +663,7 @@ func (s *Server) Shutdown() error {
 		s.stopTailnet()
 	}
 	s.stopBonjour()
+	s.SetAccountSession(nil)
 	s.clientsMu.Lock()
 	conns := make([]*clientConn, 0, len(s.clients))
 	for c := range s.clients {
@@ -945,10 +1107,18 @@ func (c *clientConn) performHandshake() bool {
 		c.sendSyncError(env.RequestID, "pq_required", "这台设备以前用后量子加密连接，这次没有，可能有人在中间篡改连接")
 		return false
 	}
+	// Records another device on the account brought along: taken only if they extend our chain.
+	if n := len(hello.ChainTail); n > 0 && n <= protocol.MaxChainTail {
+		if grew, err := c.srv.auth.ExtendAccountChain(hello.ChainTail); grew {
+			go c.srv.dropUntrustedAccountClients() // a device may have been removed
+		} else if err != nil {
+			log.Printf("account chain from %s not taken: %v", hello.DeviceID, err)
+		}
+	}
 	trusted := c.srv.trustedNow(hello.DeviceID, hello.PublicKey)
-	// The first time: a device on this computer's own Tailscale account comes in, and stays trusted
-	// (also on the local network). Asked of the computer's own Tailscale node, by the address the
-	// connection came from: only the device holding that address can have made it.
+	// Not on this computer's AnyRemote account (or trusted before): a device on this computer's own
+	// Tailscale account comes in too, and stays trusted. Asked of the computer's own Tailscale node,
+	// by the address the connection came from: only the device holding that address can have made it.
 	viaTailnet := false
 	who := "not on the tailnet"
 	if !trusted {
@@ -960,14 +1130,30 @@ func (c *clientConn) performHandshake() bool {
 			}
 		}
 	}
-	withCode := !trusted && c.srv.cfg.FixedPIN != ""
-	if !trusted && !withCode {
-		log.Printf("[anyremoted] refused %s from %s (%s): not on this computer's Tailscale account", hello.DeviceName, c.remoteAddr(), who)
-		c.sendSyncError(env.RequestID, protocol.ErrCodeNotOnTailnet, "只有登录同一 Tailscale 账号的设备能连接这台电脑")
+	// Anyone else only with the fixed pairing code a headless computer was started with, or by asking
+	// the person at this computer (when it can ask).
+	_, pairing := c.srv.access()
+	askable := hello.AskApproval && c.srv.canAskPairing(hello.DeviceID)
+	// A device further along the account chain than this computer gets the challenge anyway: it
+	// connects again with the records this computer is missing (ChainWanted below).
+	behind := len(hello.ChainTail) == 0 && c.srv.auth.ChainWants(hello.ChainSeq, hello.ChainHead)
+	if !trusted && !behind && !(pairing && (c.srv.cfg.FixedPIN != "" || askable)) {
+		log.Printf("[anyremoted] refused %s from %s (%s): not on this computer's accounts", hello.DeviceName, c.remoteAddr(), who)
+		c.sendSyncError(env.RequestID, "auth_failed", "这台电脑只让同一 AnyRemote 账号或同一 Tailscale 账号的设备连接")
 		return false
 	}
+	// A client further along tells us what we missed: sealed in its auth when it's let in anyway,
+	// else by connecting again with the records (we may be asking for a code only because we're behind).
+	var chainWanted bool
+	var chainSeq uint64
+	if len(hello.ChainTail) == 0 && c.srv.auth.ChainWants(hello.ChainSeq, hello.ChainHead) {
+		chainWanted = true
+		chainSeq, _ = c.srv.auth.AccountChainHead()
+	}
+	// A device asking to be allowed (no code) gets a channel without one when someone can answer here.
+	approval := !trusted && hello.AskApproval && c.srv.canAskPairing(hello.DeviceID)
 	pairingCode := ""
-	if withCode {
+	if !trusted && !approval {
 		pairingCode = c.srv.auth.CurrentPairingCode()
 	}
 	sec, err := securechan.Derive(eph, hello.KexPublicKey, pqSecret, tr, pairingCode, true)
@@ -977,13 +1163,16 @@ func (c *clientConn) performHandshake() bool {
 	}
 	chalEnv, _ := protocol.NewEnvelope(protocol.MsgHelloChallenge, env.RequestID, protocol.HelloChallenge{
 		Nonce:       nonce,
-		RequiresPIN: withCode,
+		RequiresPIN: !trusted && !approval,
+		Approval:    approval,
 		// Only what the client needs before the channel is up; the full HostInfo comes sealed in the ack.
 		Host:          publicHostInfo(c.srv.HostInfo()),
 		HostPublicKey: tr.HostPublicKey,
 		KexPublicKey:  tr.HostKex,
 		PQCiphertext:  tr.HostPQCipher,
 		HostSignature: securechan.SignTranscript(id.PrivateKey, tr),
+		ChainWanted:   chainWanted,
+		ChainSeq:      chainSeq,
 	})
 	if err := c.writeRawSync(websocket.TextMessage, mustJSON(chalEnv)); err != nil {
 		return false
@@ -995,7 +1184,7 @@ func (c *clientConn) performHandshake() bool {
 
 	_, rawAuth, err := c.readMessage()
 	if err != nil {
-		if errors.Is(err, securechan.ErrOpen) && withCode {
+		if errors.Is(err, securechan.ErrOpen) && !trusted && !approval {
 			// A client with another pairing code derives other keys; count it like a wrong code. The
 			// refusal is sealed with this side's keys, so the client sees only that it cannot open it.
 			_ = c.srv.auth.NotePairingFailure()
@@ -1012,9 +1201,36 @@ func (c *clientConn) performHandshake() bool {
 		return false
 	}
 
+	if n := len(authMsg.ChainTail); n > 0 && n <= protocol.MaxChainTail && trusted && !viaTailnet {
+		if grew, err := c.srv.auth.ExtendAccountChain(authMsg.ChainTail); grew {
+			go c.srv.dropUntrustedAccountClients()
+		} else if err != nil {
+			log.Printf("account chain from %s not taken: %v", hello.DeviceID, err)
+		}
+		// What it brought may take the client itself (or this computer) off the account.
+		if !c.srv.trustedNow(hello.DeviceID, hello.PublicKey) {
+			c.sendSyncError(authEnv.RequestID, "auth_failed", "这台设备已不在账号里")
+			return false
+		}
+	}
 	if viaTailnet {
 		if err := auth.VerifyDeviceSignature(hello.DeviceID, hello.PublicKey, tr.HashBase64(), authMsg.Signature); err != nil {
 			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
+			return false
+		}
+		if err := c.srv.auth.TrustApproved(hello.DeviceID, hello.DeviceName, hello.PublicKey); err != nil {
+			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
+			return false
+		}
+		c.srv.noteTailnetPeer(hello.DeviceID, hello.PublicKey)
+	} else if approval {
+		if err := auth.VerifyDeviceSignature(hello.DeviceID, hello.PublicKey, tr.HashBase64(), authMsg.Signature); err != nil {
+			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
+			return false
+		}
+		ok, why := c.srv.askPairing(PairingRequest{DeviceID: hello.DeviceID, DeviceName: hello.DeviceName, Code: auth.ApprovalCode(tr.Hash())})
+		if !ok {
+			c.sendSyncError(authEnv.RequestID, protocol.ErrCodePairingDenied, why)
 			return false
 		}
 		if err := c.srv.auth.TrustApproved(hello.DeviceID, hello.DeviceName, hello.PublicKey); err != nil {
@@ -1033,6 +1249,7 @@ func (c *clientConn) performHandshake() bool {
 	c.deviceID = hello.DeviceID
 	c.deviceName = hello.DeviceName
 	c.devicePub = hello.PublicKey
+	c.viaAccount = trusted && c.srv.auth.IsAccountPeer(hello.DeviceID, hello.PublicKey)
 	c.connectedAt = time.Now()
 	c.authed = true
 	c.srv.clientsMu.Unlock()
@@ -1044,7 +1261,8 @@ func (c *clientConn) performHandshake() bool {
 	return c.writeRawSync(websocket.TextMessage, mustJSON(ackEnv)) == nil
 }
 
-// publicHostInfo keeps the fields a client needs to verify the host before the end-to-end channel is up.
+// publicHostInfo keeps the fields a client needs to verify the host and ask for a pairing code; they
+// travel before the end-to-end channel is up, so a relay gateway sees them.
 func publicHostInfo(h protocol.HostInfo) protocol.HostInfo {
 	return protocol.HostInfo{HostID: h.HostID, Hostname: h.Hostname, OS: h.OS, Version: h.Version}
 }

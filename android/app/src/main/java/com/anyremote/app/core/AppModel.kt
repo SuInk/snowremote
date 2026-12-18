@@ -56,6 +56,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val core: Core?
     /// The app's own Tailscale node: how this phone finds and reaches its computers.
     val tailnet: TailnetModel
+    /// The AnyRemote account (Passkey, Apple, Google, GitHub, Discord, Vercel): the other account a
+    /// computer lets this phone in on.
+    val account: AccountModel
     /// Servers reached over SSH, beside the computers.
     val ssh: SshModel
     /// Unlocking the computer's screen, and ports forwarded from it.
@@ -89,6 +92,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             null
         }
         tailnet = TailnetModel(core, prefs, viewModelScope)
+        account = AccountModel(core, prefs, viewModelScope)
         ssh = SshModel(core, viewModelScope)
         unlock = UnlockModel(core, this)
         forwards = PortForwardModel(core)
@@ -114,6 +118,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun becameActive() {
         active = true
         tailnet.startIfOn()
+        account.becameActive()
         startDiscovery()
         when (connection.phase) {
             ConnectionState.PHASE_CONNECTED, ConnectionState.PHASE_CONNECTING -> return
@@ -130,6 +135,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun wentToBackground() {
         active = false
+        account.wentToBackground()
         reconnectJob?.cancel()
         reconnectJob = null
         core?.stopDiscovery()
@@ -159,6 +165,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private fun handle(kind: String, payload: String) {
         listeners[kind]?.forEach { it(payload) }
         when (kind) {
+            Mobilecore.EventAccountSession -> account.onSession(payload)
             Mobilecore.EventTailnet -> if (tailnet.changed(payload)) startDiscovery() // look on the tailnet now
             Mobilecore.EventState -> {
                 val s = runCatching { json.decodeFromString(ConnectionState.serializer(), payload) }.getOrNull() ?: return
@@ -488,6 +495,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         get() {
             val byId = linkedMapOf<String, Computer>()
             for (s in saved) byId[s.hostId] = Computer(s.hostId, s.name, Computer.Reach.OFFLINE, saved = s)
+            // The account's computers let this phone in without a code: they're yours, not new.
+            account.status?.takeIf { it.active }?.devices?.filter { !it.isSelf && !it.isPhone }?.forEach { d ->
+                val c = byId[d.deviceId] ?: Computer(d.deviceId, d.name, Computer.Reach.OFFLINE)
+                byId[d.deviceId] = c.copy(name = d.name.ifEmpty { c.name }, onAccount = true)
+            }
             val nearbyOnly = mutableListOf<Computer>()
             for (n in nearby) {
                 val reach = when (n.source) {

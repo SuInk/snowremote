@@ -1,7 +1,7 @@
 // Package mobilecore is AnyRemote's connection core for the native iOS app, bound to Swift with
 // gomobile (scripts/build-ios-native.sh). It wraps the same packages the desktop app uses —
 // clientconn (the end-to-end encrypted session), auth (this device's identity), discovery and the
-// app's own Tailscale node (tailnet.go) — behind an API of strings, numbers and JSON, which is what
+// app's own Tailscale node (tailnet.go) and the AnyRemote account (account.go, oauth.go) — behind an API of strings, numbers and JSON, which is what
 // gomobile can bind.
 //
 // Everything the core reports reaches Swift through Listener.OnEvent, on a goroutine of its own:
@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"os"
@@ -22,8 +23,10 @@ import (
 	"sync"
 	"time"
 
+	"anyremote/internal/accountsession"
 	"anyremote/internal/auth"
 	"anyremote/internal/clientconn"
+	"anyremote/internal/devicechain"
 	"anyremote/internal/discovery"
 	"anyremote/internal/protocol"
 	"anyremote/internal/sshconn"
@@ -61,10 +64,11 @@ const (
 
 // Error codes of a failed connection, StateEvent.ErrorCode.
 const (
-	ErrCodeSelf         = "self"           // the endpoint is this device's own host
-	ErrCodeNotOnTailnet = "not_on_tailnet" // the computer isn't on this device's Tailscale account
-	ErrCodeNetwork      = "network"        // anything else
-	ErrCodeLost         = "lost"           // a connection that was up dropped
+	ErrCodeSelf         = "self"              // the endpoint is this device's own host
+	ErrCodeNotOnAccount = "not_on_account"    // the computer takes neither this device's AnyRemote account nor its Tailscale account
+	ErrCodeNotOnTailnet = ErrCodeNotOnAccount // the older name
+	ErrCodeNetwork      = "network"           // anything else
+	ErrCodeLost         = "lost"              // a connection that was up dropped
 )
 
 // StateEvent is the connection's state.
@@ -155,7 +159,10 @@ type Core struct {
 	frames chan protocol.VideoFrame // holds the newest picture for the sink
 	video  chan protocol.VideoFrame // H.264 pictures, every one in order
 
-	fwd forwards // ports on this phone carried to ports on a computer (portforward.go)
+	acctOnce sync.Once
+	acctSess *accountsession.Session // account.go
+	oauth    oauthPending            // oauth.go
+	fwd      forwards                // ports on this phone carried to ports on a computer (portforward.go)
 
 	videoMu  sync.Mutex
 	videoWin map[uint32]*videoState // each window's video, for spotting a lost picture
@@ -420,7 +427,7 @@ func (c *Core) dial(seq uint64, endpoint, fallback string) {
 	if err != nil {
 		log.Printf("[mobilecore] connect %s: %v", endpoint, err)
 		code, msg := classify(err)
-		if code == ErrCodeNotOnTailnet && fallback != "" && c.current(seq) {
+		if code == ErrCodeNotOnAccount && fallback != "" && c.current(seq) {
 			log.Printf("[mobilecore] trying %s over Tailscale", fallback)
 			c.dial(seq, fallback, "")
 			return
@@ -453,14 +460,10 @@ func classify(err error) (code, message string) {
 	switch {
 	case errors.Is(err, clientconn.ErrSelfConnect):
 		return ErrCodeSelf, "这是本机自己，不能连接并控制本机"
-	case errors.Is(err, clientconn.ErrPINRequired), errors.As(err, &denied), strings.Contains(msg, "Tailscale"):
-		// It wants a pairing code (an older computer), asks its person, or lets in only its own
-		// Tailscale account's devices.
-		if strings.Contains(msg, "Tailscale") {
-			return ErrCodeNotOnTailnet, "这台电脑没有登录你的 Tailscale 账号，只能连接同一 Tailscale 账号里的电脑"
-		}
-		// An AnyRemote from before Tailscale: it wants a pairing code or its own account.
-		return ErrCodeNotOnTailnet, "这台电脑的 AnyRemote 版本太旧，不认 Tailscale 账号，请先更新它"
+	case errors.Is(err, clientconn.ErrPINRequired), errors.As(err, &denied), strings.Contains(msg, "Tailscale"), strings.Contains(msg, "同一账号"), strings.Contains(msg, "AnyRemote 账号"):
+		// It wants a pairing code (an older computer), asks its person, or lets in only devices on its
+		// AnyRemote account or its Tailscale account.
+		return ErrCodeNotOnAccount, "这台电脑不在你的 AnyRemote 账号里，也没有登录你的 Tailscale 账号"
 	}
 	if plain := clientconn.DescribeDialError(err); plain != "" {
 		return ErrCodeNetwork, plain
@@ -1271,4 +1274,74 @@ func (c *Core) pinCode() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.pin
+}
+
+// ---- Account device chain: connecting without a pairing code ----
+//
+// Devices on the same account connect to each other without a pairing code. Each keeps its account's
+// device chain (the signed list of the account's devices, devicechain) and checks it itself:
+//
+//  1. Once the account service lets this phone in (its device_status is "active"), fetch the chain
+//     (GET /v1/chain answers {"records": [...]}) and hand it to SetAccountChain. Do it again whenever
+//     the chain may have changed (a device was added or removed), e.g. after approving a device.
+//  2. Connect as usual. A computer on the same account that has this phone on its chain lets it in
+//     with no code. If the computer's chain is older, the core sends it the missing records on its own.
+//  3. On signing out, call ClearAccountChain.
+//
+// A computer that doesn't know the phone (another account, or none) refuses it (ErrorCode
+// "not_on_account").
+
+// AccountChainInfo is what AccountChainJSON reports.
+type AccountChainInfo struct {
+	AccountID string               `json:"account_id"`
+	Seq       uint64               `json:"seq"`
+	Devices   []AccountChainDevice `json:"devices"`
+}
+
+// AccountChainDevice is a device on the account's chain.
+type AccountChainDevice struct {
+	DeviceID   string `json:"device_id"`
+	DeviceName string `json:"device_name"`
+	Platform   string `json:"platform"`
+	IsSelf     bool   `json:"is_self"`
+}
+
+// SetAccountChain keeps the account's device chain. chainJSON is the account service's GET /v1/chain
+// answer ({"records": [...]}) or the bare records array. It fails when the chain doesn't check out,
+// doesn't have this phone on it (not let in yet), or is behind or forked from the chain kept before.
+func (c *Core) SetAccountChain(accountID, chainJSON string) error {
+	var recs []devicechain.Record
+	if err := json.Unmarshal([]byte(chainJSON), &recs); err != nil {
+		var wrapped struct {
+			Records []devicechain.Record `json:"records"`
+		}
+		if err2 := json.Unmarshal([]byte(chainJSON), &wrapped); err2 != nil {
+			return fmt.Errorf("account chain: %w", err)
+		}
+		recs = wrapped.Records
+	}
+	return c.store.SetAccountChain(accountID, recs)
+}
+
+// ClearAccountChain forgets the account chain (signed out).
+func (c *Core) ClearAccountChain() { c.store.ClearAccountChain() }
+
+// AccountChainJSON is the chain kept now as AccountChainInfo, "" when none.
+func (c *Core) AccountChainJSON() string {
+	acct, recs := c.store.AccountChain()
+	if acct == "" {
+		return ""
+	}
+	st, err := devicechain.Verify(acct, recs)
+	if err != nil {
+		return ""
+	}
+	info := AccountChainInfo{AccountID: acct, Seq: st.Seq, Devices: []AccountChainDevice{}}
+	self := c.store.Identity().DeviceID
+	for _, d := range st.Active {
+		info.Devices = append(info.Devices, AccountChainDevice{DeviceID: d.ID, DeviceName: d.Name, Platform: d.Platform, IsSelf: d.ID == self})
+	}
+	sort.Slice(info.Devices, func(i, j int) bool { return info.Devices[i].DeviceID < info.Devices[j].DeviceID })
+	raw, _ := json.Marshal(info)
+	return string(raw)
 }
