@@ -240,16 +240,17 @@ func TestPreferencesAreFew(t *testing.T) {
 	a.localHost = srv
 	a.localHostOn = true
 	a.page = navPreferences
-	tt := ui.NewTesterWith(a.View, 1120, 760, ui.TesterOptions{})
+	tt := ui.NewTesterWith(a.View, 1120, 1100, ui.TesterOptions{})
 	tt.SetScale(2)
-	// 设置: one status card, the account row (登录) and two rows — 凭证, 通用; no 画质 or clipboard
-	// (they're in a window's ⋯ menu), no pairing code or gateway, no second sign-in, none of the details.
+	// 设置, as on the phone: the status card, the account row (登录), 远程连接 (Tailscale, WireGuard),
+	// the switches used most on the page, then 凭证, 连接记录, 高级; no pairing code or gateway.
 	if !pump(t, tt, 2*time.Second, func() bool {
-		return tt.HasText("登录…") && !tt.HasText("内置 Tailscale") && tt.HasText("凭证") && tt.HasText("通用") && !tt.HasText("保持唤醒")
+		return tt.HasText("登录…") && tt.HasText("远程连接") && tt.HasText("Tailscale") && !tt.HasText("内置 Tailscale") &&
+			tt.HasText("凭证") && !tt.HasText("通用") && tt.HasText("保持唤醒") && tt.HasText("播放电脑的声音")
 	}) {
 		t.Fatalf("preferences; texts: %v", tt.Texts())
 	}
-	for _, gone := range []string{"网络", "内置 Tailscale", "内置 WireGuard", "保持唤醒", "画质", "粘贴时同步剪贴板", "安全", "语言", "网关", "Connect 网关", "允许同账号设备控制这台 Mac", "滚轮速度倍率", "恢复出厂默认偏好设置", "允许他人用配对码协助", srv.PIN()} {
+	for _, gone := range []string{"内置 Tailscale", "内置 WireGuard", "画质", "粘贴时同步剪贴板", "安全", "语言", "网关", "Connect 网关", "允许同账号设备控制这台 Mac", "滚轮速度倍率", "恢复出厂默认偏好设置", "允许他人用配对码协助", srv.PIN()} {
 		if tt.HasText(gone) {
 			t.Errorf("%q is still on the settings page", gone)
 		}
@@ -260,7 +261,8 @@ func TestPreferencesAreFew(t *testing.T) {
 	snap(t, tt, "desktop_prefs.png")
 	for _, p := range []struct{ row, want, file string }{
 		{"凭证", "密钥和密码", "desktop_prefs_creds.png"},
-		{"通用", "保持唤醒", "desktop_prefs_general.png"},
+		{"Tailscale", "内置 Tailscale", "desktop_prefs_tailscale.png"},
+		{"自己的 WireGuard 网络", "内置 WireGuard", "desktop_prefs_wireguard.png"},
 	} {
 		a.prefsSub = ""
 		tt.Frame()
@@ -272,13 +274,10 @@ func TestPreferencesAreFew(t *testing.T) {
 		}
 		snap(t, tt, p.file)
 	}
-	a.prefsSub = "general"
+	a.prefsSub = "advanced"
 	tt.Frame()
-	if err := tt.Click("高级"); err != nil {
-		t.Fatal(err)
-	}
 	if !pump(t, tt, time.Second, func() bool {
-		return tt.HasText("内置 Tailscale") && tt.HasText("本机地址") && tt.HasText("添加 SSH 服务器") && tt.HasText("语言")
+		return tt.HasText("本机地址") && tt.HasText("添加 SSH 服务器") && tt.HasText("语言")
 	}) {
 		t.Fatalf("高级 did not open; texts: %v", tt.Texts())
 	}

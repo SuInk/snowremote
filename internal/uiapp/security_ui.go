@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
@@ -14,6 +15,7 @@ import (
 
 	"anyremote/internal/platform"
 	"anyremote/internal/tailnet"
+	"anyremote/internal/wgnet"
 )
 
 // MARK: - Settings
@@ -90,11 +92,13 @@ func (a *App) applyKeepAwake() {
 	}
 }
 
-// renderMacThisMacPrefs is 设置 › 这台 Mac: whether other devices can come in, said in one card, the
-// one sign-in row, then two rows — 凭证 and 通用 — that open their pages; Tailscale is under 通用 › 高级.
+// renderMacThisMacPrefs is 设置, as on the phone: whether other devices can come in, the one
+// sign-in row, then 远程连接 (Tailscale first, WireGuard after, each opening its page), the
+// switches used most (这台 Mac, 远程控制) on the page itself, and 凭证, 连接记录, 高级.
 func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 	t := c.Theme()
-	sub := map[string]string{"creds": tr("凭证"), "general": tr("通用"), "connlog": tr("连接记录")}
+	sub := map[string]string{"creds": tr("凭证"), "connlog": tr("连接记录"), "tailscale": "Tailscale",
+		"wireguard": "WireGuard", "advanced": tr("高级")}
 	if name, ok := sub[a.prefsSub]; ok {
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 			if macLink(c, "prefs-back", "‹ "+tr("设置")) {
@@ -113,13 +117,11 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 			})
 		case "connlog":
 			a.renderConnectionLog(c)
-		case "general":
-			if isDesktopOS() && !a.simulateMobile {
-				ui.Column(c).FillWidth().Gap(8).Children(func() {
-					sectionHeader(c, thisComputerName(), "")
-					a.renderMacSwitches(c)
-				})
-			}
+		case "tailscale":
+			a.renderTailnetSection(c, "")
+		case "wireguard":
+			a.renderWireGuardSection(c)
+		case "advanced":
 			a.renderMacAdvanced(c)
 		}
 		return
@@ -127,32 +129,98 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 	ui.Text(c, tr("设置")).FontSize(26).FontWeight(700).Padding(0, 2)
 	a.renderMacStatusCard(c)
 	a.renderAccountGroup(c)
-	groupedCard(c, func() {
-		rows := []struct{ key, title, value string }{
-			{"creds", tr("凭证"), ""},
-			{"general", tr("通用"), ""},
-			{"connlog", tr("连接记录"), a.connLogSummary()},
-		}
-		for i, r := range rows {
-			r := r
-			if i > 0 {
-				macRowDivider(c)
-			}
-			b := ui.ButtonBase(c.Key("prefs-row-"+r.key)).FillWidth().MinHeight(44).Padding(8, 12).Gap(12).
-				AlignItems(ui.Center).Label(r.title).FocusRing(false)
-			b.Children(func() {
-				ui.Text(c, r.title).FontSize(13).Grow(1)
-				if r.value != "" {
-					ui.Text(c, r.value).FontSize(12.5).TextColor(t.TextMuted)
+
+	navRows := func(keyPrefix string, rows []struct{ key, title, value string }) {
+		groupedCard(c, func() {
+			for i, r := range rows {
+				r := r
+				if i > 0 {
+					macRowDivider(c)
 				}
-				sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted)
-			})
-			if b.Clicked() {
-				a.prefsSub = r.key
+				b := ui.ButtonBase(c.Key(keyPrefix+r.key)).FillWidth().MinHeight(44).Padding(8, 12).Gap(12).
+					AlignItems(ui.Center).Label(r.title).FocusRing(false)
+				b.Children(func() {
+					ui.Text(c, r.title).FontSize(13).Grow(1)
+					if r.value != "" {
+						ui.Text(c, r.value).FontSize(12.5).TextColor(t.TextMuted)
+					}
+					sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted)
+				})
+				if b.Clicked() {
+					a.prefsSub = r.key
+				}
 			}
-		}
+		})
+	}
+
+	// 远程连接: Tailscale is what reaches the computers from anywhere, so it comes first.
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		sectionHeader(c, tr("远程连接"), "")
+		navRows("prefs-row-", []struct{ key, title, value string }{
+			{"tailscale", "Tailscale", a.tailscaleSummary()},
+			{"wireguard", tr("自己的 WireGuard 网络"), a.wireguardSummary()},
+		})
+	})
+
+	if isDesktopOS() && !a.simulateMobile {
+		ui.Column(c).FillWidth().Gap(8).Children(func() {
+			sectionHeader(c, thisComputerName(), "")
+			a.renderMacSwitches(c)
+		})
+	}
+
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		sectionHeader(c, tr("远程控制"), "")
+		groupedCard(c, func() {
+			macSettingRow(c, tr("播放电脑的声音"), tr("看别的电脑时，把它的声音也放出来。"), func() {
+				on := !a.settings.SoundOff
+				if macSwitch(c.Key("gen-sound"), &on).Label(tr("播放电脑的声音")).Changed() {
+					a.settings.SoundOff = !on
+					a.saveSettings()
+					a.syncAudio()
+				}
+			})
+		})
+	})
+
+	navRows("prefs-row-", []struct{ key, title, value string }{
+		{"creds", tr("凭证"), ""},
+		{"connlog", tr("连接记录"), a.connLogSummary()},
+		{"advanced", tr("高级"), ""},
 	})
 	ui.Text(c, "AnyRemote "+shownVersion()).FontSize(11.5).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
+}
+
+// tailscaleSummary is the Tailscale row's value on 设置: 已连接 · N 台在线, 未登录 or 未开启.
+func (a *App) tailscaleSummary() string {
+	if !a.settings.TailnetOn {
+		return tr("未开启")
+	}
+	st := tailnet.Current()
+	switch st.State {
+	case tailnet.StateRunning:
+		n := 0
+		for _, p := range st.Peers {
+			if p.Online {
+				n++
+			}
+		}
+		return fmt.Sprintf(tr("已连接 · %d 台在线"), n)
+	case tailnet.StateNeedsLogin:
+		return tr("未登录")
+	}
+	return tr("正在启动…")
+}
+
+// wireguardSummary is the WireGuard row's value: 已连接, 正在连接 or 未开启.
+func (a *App) wireguardSummary() string {
+	if !a.settings.WireGuardOn {
+		return tr("未开启")
+	}
+	if a.wg.status.State == wgnet.StateRunning {
+		return tr("已连接")
+	}
+	return tr("正在启动…")
 }
 
 // renderMacSwitches is 开机时打开, 保持唤醒 and 共享剪贴板.
@@ -264,11 +332,6 @@ func (a *App) openAtLogin() bool {
 func (a *App) renderMacAdvanced(c *ui.Context) {
 	t := c.Theme()
 	ui.Column(c).FillWidth().Gap(10).Children(func() {
-		if !a.foldHeaderClosed(c, "prefs-advanced", tr("高级")) {
-			return
-		}
-		a.renderTailnetSection(c, "")
-		a.renderWireGuardSection(c)
 		if a.localHost != nil {
 			groupedCard(c, func() { a.renderMacAddrRow(c) })
 		}
