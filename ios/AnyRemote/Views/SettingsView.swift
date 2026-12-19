@@ -63,12 +63,48 @@ struct MeView: View {
 /// picture, the name and the way it signed in: the AnyRemote account, or Tailscale.
 struct AccountsSection: View {
     @EnvironmentObject private var model: AppModel
+    @State private var signingIn = false
 
     var body: some View {
         Section {
-            NavigationLink {
-                AccountView()
-            } label: {
+            if !model.signedIn && !model.tailnet.running {
+                // Signed out: one row, and the ways to sign in in a sheet over 设置.
+                Button { signingIn = true } label: {
+                    HStack {
+                        rowLabel
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Color(.tertiaryLabel))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                NavigationLink {
+                    AccountView()
+                } label: {
+                    rowLabel
+                }
+            }
+        }
+        .sheet(isPresented: $signingIn) {
+            NavigationStack {
+                SignInForm()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("关闭") { signingIn = false }
+                        }
+                    }
+            }
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
+        .onChange(of: model.signedIn) { _, on in if on { signingIn = false } }
+        .onChange(of: model.tailnet.running) { _, on in if on { signingIn = false } }
+    }
+
+    private var rowLabel: some View {
                 HStack(spacing: 12) {
                     if model.signedIn {
                         AccountAvatar(size: 48)
@@ -86,8 +122,6 @@ struct AccountsSection: View {
                     }
                 }
                 .padding(.vertical, 2)
-            }
-        }
     }
 
     private var title: String {
