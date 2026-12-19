@@ -25,13 +25,20 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- anyremote:// links: anyremote://auth/github and /apple, where the sign-in page
-                 sends its answer back from the Custom Tab (singleTask brings this same activity back). -->
+            <!-- anyremote:// links: anyremote://app/<app>?host=… opens one app of a computer (launcher
+                 shortcuts, shared links); singleTask brings this same activity back. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="anyremote" />
+            </intent-filter>
+            <!-- Files from other apps' share sheet: sent to the connected computer. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
     </application>

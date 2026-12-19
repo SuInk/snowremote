@@ -21,6 +21,7 @@ import (
 	"anyremote/internal/securechan"
 	"anyremote/internal/tailnet"
 	"anyremote/internal/transport"
+	"anyremote/internal/wgnet"
 )
 
 var ErrPINRequired = errors.New("pairing PIN required by host")
@@ -49,7 +50,6 @@ type Callbacks struct {
 	OnRTT          func(rttMs int64)
 	OnTermExit     func(protocol.TermExitNotice)
 	OnUnlockResult func(protocol.UnlockHostResult)
-	OnAgentState   func(protocol.AgentState)
 	OnError        func(code, message string)
 	OnRTCState     func(connected bool)
 	OnDisconnect   func(err error)
@@ -436,6 +436,9 @@ func (c *Client) Endpoint() string {
 // Route is the way this connection goes: "tailnet" through the in-process Tailscale node, else "".
 func (c *Client) Route() string {
 	if c != nil && c.viaTailnet {
+		if wgnet.Usable(c.endpoint) {
+			return "wireguard"
+		}
 		return "tailnet"
 	}
 	return ""
@@ -457,12 +460,6 @@ func (c *Client) LaunchApp(appID, workspacePath string) error {
 		AppID:         appID,
 		WorkspacePath: workspacePath,
 	})
-}
-
-// AgentControl turns the computer's agent screen on or off, or pauses or resumes its agent
-// (protocol.AgentStart, AgentStop, AgentPause, AgentResume).
-func (c *Client) AgentControl(action string) error {
-	return c.sendControl(protocol.MsgAgentControl, protocol.AgentControlRequest{Action: action})
 }
 
 func (c *Client) FocusWindow(windowID uint32) error {
@@ -1146,11 +1143,6 @@ func (c *Client) readLoop() {
 			var p protocol.TextFocus
 			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnTextFocus != nil {
 				c.cb.OnTextFocus(p)
-			}
-		case protocol.MsgAgentState:
-			var p protocol.AgentState
-			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnAgentState != nil {
-				c.cb.OnAgentState(p)
 			}
 		case protocol.MsgAppIcon:
 			var p protocol.AppIcon

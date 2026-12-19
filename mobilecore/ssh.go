@@ -23,10 +23,11 @@ type sshHostJSON struct {
 	Auth   string `json:"auth"`   // "key" or "password"
 	Label  string `json:"label"`  // the name, or user@addr
 	Target string `json:"target"` // user@addr[:port]
+	Kind   string `json:"kind"`   // "ssh", "vnc" or "rdp"
 }
 
 func toJSONHost(h sshconn.Host) sshHostJSON {
-	return sshHostJSON{ID: h.ID, Name: h.Name, Addr: h.Addr, Port: h.Port, User: h.User, Auth: h.Auth, Label: h.Label(), Target: h.Target()}
+	return sshHostJSON{ID: h.ID, Name: h.Name, Addr: h.Addr, Port: h.Port, User: h.User, Auth: h.Auth, Label: h.Label(), Target: h.Target(), Kind: h.Proto()}
 }
 
 func (c *Core) sshStore() (*sshconn.Store, error) {
@@ -66,7 +67,7 @@ func (c *Core) SaveSSHHost(hostJSON string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	h, err := st.Save(sshconn.Host{ID: in.ID, Name: in.Name, Addr: in.Addr, Port: in.Port, User: in.User, Auth: in.Auth})
+	h, err := st.Save(sshconn.Host{ID: in.ID, Name: in.Name, Addr: in.Addr, Port: in.Port, User: in.User, Auth: in.Auth, Kind: in.Kind})
 	if err != nil {
 		switch {
 		case in.Addr == "":

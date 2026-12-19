@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/plugins/permissionflow"
 	"github.com/egoist/mygo/ui"
 
+	"anyremote/internal/platform"
 	"anyremote/internal/tailnet"
 )
 
@@ -41,10 +42,39 @@ func (a *App) keepHostUp() {
 // applyKeepAwake keeps this Mac from sleeping on its own while it is plugged in (caffeinate -s), so
 // other devices can reach it; the display still sleeps. It ends with the app.
 func (a *App) applyKeepAwake() {
-	if runtime.GOOS != "darwin" || a.simulateMobile {
+	if a.simulateMobile {
 		return
 	}
 	want := !a.settings.KeepAwakeOff
+	if runtime.GOOS == "windows" {
+		// SetThreadExecutionState, held by a thread of this process: it ends with the app.
+		platform.KeepSystemAwake(want)
+		return
+	}
+	if runtime.GOOS == "linux" {
+		if want == (a.awakeCmd != nil) {
+			return
+		}
+		if !want {
+			_ = a.awakeCmd.Process.Kill()
+			_ = a.awakeCmd.Wait()
+			a.awakeCmd = nil
+			return
+		}
+		// systemd-inhibit holds a sleep lock while its child runs; the child is this app's pid
+		// waiter, so the lock ends with the app.
+		if path, err := exec.LookPath("systemd-inhibit"); err == nil {
+			cmd := exec.Command(path, "--what=sleep:idle", "--who=AnyRemote", "--why="+tr("保持唤醒"), "--mode=block",
+				"sh", "-c", "while kill -0 "+strconv.Itoa(os.Getpid())+" 2>/dev/null; do sleep 5; done")
+			if cmd.Start() == nil {
+				a.awakeCmd = cmd
+			}
+		}
+		return
+	}
+	if runtime.GOOS != "darwin" {
+		return
+	}
 	if want == (a.awakeCmd != nil) {
 		return
 	}
@@ -67,9 +97,10 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 	ui.Text(c, tr("设置")).FontSize(26).FontWeight(700).Padding(0, 2)
 	a.renderMacStatusCard(c)
 	a.renderTailnetSection(c)
-	if runtime.GOOS == "darwin" && !a.simulateMobile {
+	a.renderWireGuardSection(c)
+	if isDesktopOS() && !a.simulateMobile {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			sectionHeader(c, tr("这台 Mac"), "")
+			sectionHeader(c, thisComputerName(), "")
 			a.renderMacSwitches(c)
 		})
 	}
@@ -80,7 +111,7 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 // renderMacSwitches is 开机时打开 and 保持唤醒.
 func (a *App) renderMacSwitches(c *ui.Context) {
 	groupedCard(c, func() {
-		macSettingRow(c, tr("开机时打开"), tr("登录这台 Mac 时自动打开 AnyRemote。"), func() {
+		macSettingRow(c, tr("开机时打开"), openAtLoginHint(), func() {
 			on := a.openAtLogin()
 			if macSwitch(c.Key("gen-login"), &on).Label(tr("开机时打开")).Changed() {
 				if a.win != nil { // a real app, not a test
@@ -173,7 +204,6 @@ func (a *App) renderMacAdvanced(c *ui.Context) {
 		if a.localHost != nil {
 			groupedCard(c, func() { a.renderMacAddrRow(c) })
 		}
-		a.renderMacAgentPrefs(c)
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			sectionHeader(c, tr("SSH 服务器"), "")
 			groupedCard(c, func() {
@@ -232,4 +262,27 @@ func (a *App) foldHeaderClosed(c *ui.Context, key, title string) bool {
 		open = !open
 	}
 	return open
+}
+
+func isDesktopOS() bool {
+	switch runtime.GOOS {
+	case "darwin", "windows", "linux":
+		return true
+	}
+	return false
+}
+
+// thisComputerName is 这台 Mac on a Mac, 这台电脑 elsewhere.
+func thisComputerName() string {
+	if runtime.GOOS == "darwin" {
+		return tr("这台 Mac")
+	}
+	return tr("这台电脑")
+}
+
+func openAtLoginHint() string {
+	if runtime.GOOS == "darwin" {
+		return tr("登录这台 Mac 时自动打开 AnyRemote。")
+	}
+	return tr("登录这台电脑时自动打开 AnyRemote。")
 }

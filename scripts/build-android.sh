@@ -4,6 +4,7 @@
 #
 #   scripts/build-android.sh            # build, install and launch on the one device adb sees
 #   scripts/build-android.sh build      # only build the APK
+#   scripts/build-android.sh release    # the release APK, signed with the release key, as dist/anyremote.apk
 #   ANDROID_SERIAL=emulator-5554 scripts/build-android.sh   # pick a device when several are attached
 set -euo pipefail
 
@@ -36,6 +37,15 @@ fi
 
 GRADLE="$ROOT_DIR/android/gradlew"
 [[ -x "$GRADLE" ]] || GRADLE="$(command -v gradle || echo "$HOME/.local/opt/gradle-8.14.3/bin/gradle")"
+
+if [[ "$MODE" == "release" ]]; then
+  echo "== 编译发布版 (Gradle)…"
+  (cd android && "$GRADLE" --quiet assembleRelease)
+  mkdir -p "$ROOT_DIR/dist"
+  cp "$ROOT_DIR/android/app/build/outputs/apk/release/app-release.apk" "$ROOT_DIR/dist/anyremote.apk"
+  echo "APK: $ROOT_DIR/dist/anyremote.apk"
+  exit 0
+fi
 
 echo "== 编译 App (Gradle)…"
 (cd android && "$GRADLE" --quiet assembleDebug)

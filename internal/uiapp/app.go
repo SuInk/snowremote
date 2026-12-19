@@ -59,6 +59,7 @@ const (
 // - Native iOS 4-Tab Navigation (窗口 · 终端 · 设备 · 设置)
 type App struct {
 	tn                   tailnetUI                    // tailnet_ui.go: the app's own Tailscale node
+	wg                   wireguardUI                  // wireguard_ui.go: the app's own WireGuard network
 	aiLast               map[string]protocol.AIStatus // what each AI window/terminal was doing at the last snapshot
 	aiUnseen             map[string]bool              // finished while not open here: shown as 待回复
 	showOfflineComputers bool
@@ -260,6 +261,9 @@ func New(opts Options) (*App, error) {
 
 	if a.settings.TailnetOn && tailnetAutoStart {
 		a.startTailnet()
+	}
+	if a.settings.WireGuardOn && tailnetAutoStart {
+		a.startWireGuard()
 	}
 
 	if opts.AutoStartLocalHost && !isRemoteOnly {
@@ -580,7 +584,6 @@ func (a *App) startEmbeddedHost() {
 		a.localHostErr = fmt.Sprintf(tr("端口 %d 已被占用"), protocol.DefaultPort)
 		return
 	}
-	srv.OnAgentState(func(protocol.AgentState) { a.runUI(func() {}) }) // the 代理屏 switches follow the phone
 	a.localHost = srv
 	a.localHostCtx = ctx
 	a.localHostCancel = cancel

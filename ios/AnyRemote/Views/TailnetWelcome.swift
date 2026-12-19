@@ -84,3 +84,41 @@ struct TailnetWelcome: View {
         }
     }
 }
+
+/// Atop the computers list while not on a tailnet: what signing in adds, and the button.
+struct TailnetSignInCard: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var tapped = false
+
+    var body: some View {
+        let st = model.tailnet
+        VStack(alignment: .leading, spacing: 10) {
+            Text("登录 Tailscale，人在外面也能连")
+                .font(.headline)
+            Text("第一次连电脑，要登录和电脑同一个 Tailscale 账号。连过一次后，在同一 Wi-Fi 下不登录也能连；登录了，人在外面也能连。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            if st.state == "error" {
+                Text(st.error ?? "Tailscale 启动失败").font(.footnote).foregroundStyle(.red)
+            }
+            Button {
+                tapped = true
+                model.tailnetLogin()
+            } label: {
+                Group {
+                    if tapped, st.state == "starting" || st.state == "off" {
+                        ProgressView().tint(.white)
+                    } else {
+                        Text("登录 Tailscale").font(.subheadline.weight(.semibold))
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 36)
+            }
+            .glassProminentButtonStyle()
+            .buttonBorderShape(.roundedRectangle(radius: 12))
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .deviceCard()
+    }
+}

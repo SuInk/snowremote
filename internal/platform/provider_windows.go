@@ -1,0 +1,797 @@
+//go:build windows
+
+package platform
+
+// The Windows host's screen, in pure Go over user32/gdi32 (golang.org/x/sys/windows), so it builds
+// with CGO_ENABLED=0. Windows come from EnumWindows, pictures from PrintWindow (a window, even when
+// covered) or BitBlt of the screen (the whole desktop) as JPEG, input from SendInput (text as
+// Unicode key events), the clipboard as CF_UNICODETEXT.
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"hash/maphash"
+	"image/jpeg"
+	"log"
+	"math"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf16"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+
+	"anyremote/internal/protocol"
+)
+
+// winDisplayID is the whole virtual desktop as a display.
+const winDisplayID = protocol.DisplayStreamFlag | 1
+
+var (
+	user32   = windows.NewLazySystemDLL("user32.dll")
+	gdi32    = windows.NewLazySystemDLL("gdi32.dll")
+	kernel32 = windows.NewLazySystemDLL("kernel32.dll")
+	dwmapi   = windows.NewLazySystemDLL("dwmapi.dll")
+
+	pEnumWindows                   = user32.NewProc("EnumWindows")
+	pIsWindowVisible               = user32.NewProc("IsWindowVisible")
+	pIsWindow                      = user32.NewProc("IsWindow")
+	pIsIconic                      = user32.NewProc("IsIconic")
+	pGetWindowTextW                = user32.NewProc("GetWindowTextW")
+	pGetWindowTextLengthW          = user32.NewProc("GetWindowTextLengthW")
+	pGetWindowThreadProcessId      = user32.NewProc("GetWindowThreadProcessId")
+	pGetWindowRect                 = user32.NewProc("GetWindowRect")
+	pGetWindow                     = user32.NewProc("GetWindow")
+	pGetWindowLongW                = user32.NewProc("GetWindowLongW")
+	pGetForegroundWindow           = user32.NewProc("GetForegroundWindow")
+	pSetForegroundWindow           = user32.NewProc("SetForegroundWindow")
+	pShowWindow                    = user32.NewProc("ShowWindow")
+	pSetWindowPos                  = user32.NewProc("SetWindowPos")
+	pSendInput                     = user32.NewProc("SendInput")
+	pSetCursorPos                  = user32.NewProc("SetCursorPos")
+	pGetSystemMetrics              = user32.NewProc("GetSystemMetrics")
+	pGetDC                         = user32.NewProc("GetDC")
+	pReleaseDC                     = user32.NewProc("ReleaseDC")
+	pPrintWindow                   = user32.NewProc("PrintWindow")
+	pOpenClipboard                 = user32.NewProc("OpenClipboard")
+	pCloseClipboard                = user32.NewProc("CloseClipboard")
+	pEmptyClipboard                = user32.NewProc("EmptyClipboard")
+	pGetClipboardData              = user32.NewProc("GetClipboardData")
+	pSetClipboardData              = user32.NewProc("SetClipboardData")
+	pGetClipboardSequenceNumber    = user32.NewProc("GetClipboardSequenceNumber")
+	pSetProcessDpiAwarenessContext = user32.NewProc("SetProcessDpiAwarenessContext")
+	pCreateCompatibleDC            = gdi32.NewProc("CreateCompatibleDC")
+	pCreateDIBSection              = gdi32.NewProc("CreateDIBSection")
+	pSelectObject                  = gdi32.NewProc("SelectObject")
+	pBitBlt                        = gdi32.NewProc("BitBlt")
+	pDeleteObject                  = gdi32.NewProc("DeleteObject")
+	pDeleteDC                      = gdi32.NewProc("DeleteDC")
+	pGlobalAlloc                   = kernel32.NewProc("GlobalAlloc")
+	pGlobalLock                    = kernel32.NewProc("GlobalLock")
+	pGlobalUnlock                  = kernel32.NewProc("GlobalUnlock")
+	pSetThreadExecutionState       = kernel32.NewProc("SetThreadExecutionState")
+	pDwmGetWindowAttribute         = dwmapi.NewProc("DwmGetWindowAttribute")
+)
+
+type winRect struct{ Left, Top, Right, Bottom int32 }
+
+type winProvider struct {
+	inputMu                    sync.Mutex
+	scrollCarryX, scrollCarryY float64
+
+	clipMu    sync.Mutex
+	ownSeq    uint32 // the clipboard sequence number after this host's own write
+	awakeMu   sync.Mutex
+	awakeStop chan struct{}
+}
+
+// RunHelper returns at once: there are no helpers here.
+func RunHelper(args []string) {}
+
+func NewProvider() (Provider, error) {
+	// Physical pixels everywhere, so window rectangles, pictures and the cursor agree on a scaled
+	// display. -4 is DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 (Windows 10 1703+).
+	if pSetProcessDpiAwarenessContext.Find() == nil {
+		pSetProcessDpiAwarenessContext.Call(^uintptr(3))
+	}
+	return &winProvider{}, nil
+}
+
+func (p *winProvider) Permissions() PermissionStatus {
+	return PermissionStatus{HasGUI: true, ScreenRecording: true, Accessibility: true}
+}
+
+func (p *winProvider) RequestPermissions() {}
+
+func (p *winProvider) LockStatus() ScreenLockStatus { return ScreenLockStatus{} }
+
+func (p *winProvider) UnlockScreen(password string, verifyOnly bool) (bool, error) {
+	return false, errors.New("Windows 主机暂不支持远程解锁屏幕")
+}
+
+var systemAwake struct {
+	mu   sync.Mutex
+	stop chan struct{}
+}
+
+// KeepSystemAwake keeps the computer from sleeping on its own (保持唤醒); the display still sleeps.
+func KeepSystemAwake(on bool) {
+	systemAwake.mu.Lock()
+	defer systemAwake.mu.Unlock()
+	systemAwake.stop = holdExecutionState(systemAwake.stop, on, 0x1)
+}
+
+// holdExecutionState starts (on) or ends a locked thread holding SetThreadExecutionState(flags).
+func holdExecutionState(stop chan struct{}, on bool, flags uintptr) chan struct{} {
+	if !on {
+		if stop != nil {
+			close(stop)
+		}
+		return nil
+	}
+	if stop != nil {
+		return stop
+	}
+	stop = make(chan struct{})
+	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		const esContinuous = 0x80000000
+		pSetThreadExecutionState.Call(esContinuous | flags)
+		<-stop
+		pSetThreadExecutionState.Call(esContinuous)
+	}()
+	return stop
+}
+
+// SetPreventSleep keeps the computer and display awake: SetThreadExecutionState holds only while
+// the thread that called it lives, so one locked thread holds it until asked to stop.
+func (p *winProvider) SetPreventSleep(enable bool) error {
+	p.awakeMu.Lock()
+	defer p.awakeMu.Unlock()
+	p.awakeStop = holdExecutionState(p.awakeStop, enable, 0x1|0x2) // system and display
+	return nil
+}
+
+func (p *winProvider) Close() error {
+	return p.SetPreventSleep(false)
+}
+
+// ---- windows ----
+
+func windowRect(h windows.HWND) (x, y, w, hgt int, err error) {
+	var r winRect
+	if ok, _, e := pGetWindowRect.Call(uintptr(h), uintptr(unsafe.Pointer(&r))); ok == 0 {
+		return 0, 0, 0, 0, fmt.Errorf("窗口 %d 不在了：%v", h, e)
+	}
+	return int(r.Left), int(r.Top), int(r.Right - r.Left), int(r.Bottom - r.Top), nil
+}
+
+func virtualScreen() (x, y, w, h int) {
+	m := func(i uintptr) int { v, _, _ := pGetSystemMetrics.Call(i); return int(int32(v)) }
+	return m(76), m(77), m(78), m(79) // SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN
+}
+
+// targetRect is a window's rectangle, or the whole desktop's for 0 or a display ID.
+func targetRect(id uint32) (x, y, w, h int, err error) {
+	if id == 0 || protocol.IsDisplayStream(id) {
+		x, y, w, h = virtualScreen()
+		return x, y, w, h, nil
+	}
+	return windowRect(windows.HWND(uintptr(id)))
+}
+
+func windowText(h windows.HWND) string {
+	n, _, _ := pGetWindowTextLengthW.Call(uintptr(h))
+	if n == 0 {
+		return ""
+	}
+	buf := make([]uint16, n+1)
+	pGetWindowTextW.Call(uintptr(h), uintptr(unsafe.Pointer(&buf[0])), n+1)
+	return windows.UTF16ToString(buf)
+}
+
+func processPath(pid uint32) string {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return ""
+	}
+	defer windows.CloseHandle(h)
+	buf := make([]uint16, 1024)
+	n := uint32(len(buf))
+	if windows.QueryFullProcessImageName(h, 0, &buf[0], &n) != nil {
+		return ""
+	}
+	return windows.UTF16ToString(buf[:n])
+}
+
+func cloaked(h windows.HWND) bool {
+	if pDwmGetWindowAttribute.Find() != nil {
+		return false
+	}
+	var v uint32
+	r, _, _ := pDwmGetWindowAttribute.Call(uintptr(h), 14 /* DWMWA_CLOAKED */, uintptr(unsafe.Pointer(&v)), 4)
+	return r == 0 && v != 0
+}
+
+func (p *winProvider) ListWindows() ([]protocol.WindowInfo, error) {
+	fg, _, _ := pGetForegroundWindow.Call()
+	self := uint32(windows.GetCurrentProcessId())
+	var out []protocol.WindowInfo
+	cb := windows.NewCallback(func(hwnd uintptr, _ uintptr) uintptr {
+		h := windows.HWND(hwnd)
+		if v, _, _ := pIsWindowVisible.Call(hwnd); v == 0 || cloaked(h) {
+			return 1
+		}
+		const gwlExStyle = ^uintptr(19) // -20
+		ex, _, _ := pGetWindowLongW.Call(hwnd, gwlExStyle)
+		if ex&0x80 != 0 { // WS_EX_TOOLWINDOW: not on the taskbar
+			return 1
+		}
+		owner, _, _ := pGetWindow.Call(hwnd, 4) // GW_OWNER
+		title := windowText(h)
+		if title == "" && owner == 0 {
+			return 1
+		}
+		var pid uint32
+		pGetWindowThreadProcessId.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+		if pid == self {
+			return 1
+		}
+		x, y, w, hh, err := windowRect(h)
+		if err != nil || w < 2 || hh < 2 {
+			return 1
+		}
+		path := processPath(pid)
+		app := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+		if path == "" {
+			app = title
+		}
+		if app == "" {
+			return 1
+		}
+		minimized, _, _ := pIsIconic.Call(hwnd)
+		out = append(out, protocol.WindowInfo{
+			WindowID:  uint32(hwnd),
+			PID:       int(pid),
+			AppName:   app,
+			AppPath:   path,
+			Title:     title,
+			Bounds:    protocol.Rect{X: float64(x), Y: float64(y), Width: float64(w), Height: float64(hh)},
+			Minimized: minimized != 0,
+			Focused:   hwnd == fg,
+			IsPopup:   owner != 0,
+		})
+		return 1
+	})
+	pEnumWindows.Call(cb, 0)
+	return out, nil
+}
+
+func (p *winProvider) ListDisplays() ([]protocol.DisplayInfo, error) {
+	x, y, w, h := virtualScreen()
+	return []protocol.DisplayInfo{{
+		DisplayID: winDisplayID,
+		Name:      "整个桌面",
+		Main:      true,
+		Bounds:    protocol.Rect{X: float64(x), Y: float64(y), Width: float64(w), Height: float64(h)},
+	}}, nil
+}
+
+func validWindow(id uint32) (windows.HWND, error) {
+	h := windows.HWND(uintptr(id))
+	if v, _, _ := pIsWindow.Call(uintptr(h)); v == 0 {
+		return 0, fmt.Errorf("窗口 %d 不在了", id)
+	}
+	return h, nil
+}
+
+// FocusWindow restores a minimized window and brings it to the front. Windows lets a background
+// process take the foreground only right after input, so an Alt tap comes first.
+func (p *winProvider) FocusWindow(windowID uint32) error {
+	h, err := validWindow(windowID)
+	if err != nil {
+		return err
+	}
+	if m, _, _ := pIsIconic.Call(uintptr(h)); m != 0 {
+		pShowWindow.Call(uintptr(h), 9) // SW_RESTORE
+	}
+	if fg, _, _ := pGetForegroundWindow.Call(); fg == uintptr(h) {
+		return nil
+	}
+	sendKeys([]winKey{{vk: vkMenu}, {vk: vkMenu, up: true}})
+	if ok, _, _ := pSetForegroundWindow.Call(uintptr(h)); ok == 0 {
+		return errors.New("Windows 没让这个窗口到前台")
+	}
+	return nil
+}
+
+func (p *winProvider) ResizeWindow(windowID uint32, width, height float64) error {
+	h, err := validWindow(windowID)
+	if err != nil {
+		return err
+	}
+	if width < 1 || height < 1 {
+		return errors.New("窗口大小不对")
+	}
+	const swpNoMove, swpNoZOrder, swpNoActivate = 0x2, 0x4, 0x10
+	if ok, _, e := pSetWindowPos.Call(uintptr(h), 0, 0, 0, uintptr(int(width)), uintptr(int(height)),
+		swpNoMove|swpNoZOrder|swpNoActivate); ok == 0 {
+		return fmt.Errorf("改不了窗口大小：%v", e)
+	}
+	return nil
+}
+
+// ---- pictures ----
+
+// grab is a w×h picture (BGRX, w*4 bytes a row) of a window (PrintWindow, which draws it even when
+// covered) or of the desktop from (x, y).
+func grab(id uint32, x, y, w, h int) ([]byte, error) {
+	if w <= 0 || h <= 0 {
+		return nil, errors.New("窗口没有大小")
+	}
+	screen, _, _ := pGetDC.Call(0)
+	if screen == 0 {
+		return nil, errors.New("拿不到屏幕")
+	}
+	defer pReleaseDC.Call(0, screen)
+	mem, _, _ := pCreateCompatibleDC.Call(screen)
+	if mem == 0 {
+		return nil, errors.New("CreateCompatibleDC 失败")
+	}
+	defer pDeleteDC.Call(mem)
+	type bitmapInfoHeader struct {
+		Size                         uint32
+		Width, Height                int32
+		Planes, BitCount             uint16
+		Compression, SizeImage       uint32
+		XPels, YPels, ClrUsed, ClrIm uint32
+	}
+	bi := bitmapInfoHeader{Width: int32(w), Height: -int32(h), Planes: 1, BitCount: 32}
+	bi.Size = uint32(unsafe.Sizeof(bi))
+	var bits unsafe.Pointer
+	bmp, _, _ := pCreateDIBSection.Call(mem, uintptr(unsafe.Pointer(&bi)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if bmp == 0 || bits == nil {
+		return nil, errors.New("CreateDIBSection 失败")
+	}
+	defer pDeleteObject.Call(bmp)
+	old, _, _ := pSelectObject.Call(mem, bmp)
+	defer pSelectObject.Call(mem, old)
+	ok := uintptr(0)
+	if id != 0 && !protocol.IsDisplayStream(id) {
+		ok, _, _ = pPrintWindow.Call(uintptr(id), mem, 2) // PW_RENDERFULLCONTENT
+	}
+	if ok == 0 {
+		const srcCopy, captureBlt = 0x00CC0020, 0x40000000
+		ok, _, _ = pBitBlt.Call(mem, 0, 0, uintptr(w), uintptr(h), screen, uintptr(x), uintptr(y), srcCopy|captureBlt)
+	}
+	if ok == 0 {
+		return nil, errors.New("截图失败")
+	}
+	pix := make([]byte, w*h*4)
+	copy(pix, unsafe.Slice((*byte)(bits), len(pix)))
+	return pix, nil
+}
+
+var winLayout = pixelLayout{2, 1, 0}
+
+func shot(id uint32) (pix []byte, w, h int, sum uint64, err error) {
+	x, y, w, h, err := targetRect(id)
+	if err != nil {
+		return nil, 0, 0, 0, err
+	}
+	if pix, err = grab(id, x, y, w, h); err != nil {
+		return nil, 0, 0, 0, err
+	}
+	return pix, w, h, maphash.Bytes(pictureSeed, pix), nil
+}
+
+func jpegOf(pix []byte, w, h, maxW, quality int) ([]byte, int, int, error) {
+	dw, dh := fitWidth(w, h, maxW)
+	img := scaleToRGBA(pix, w, h, w*4, winLayout, dw, dh)
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: min(100, max(1, quality))}); err != nil {
+		return nil, 0, 0, err
+	}
+	return buf.Bytes(), dw, dh, nil
+}
+
+var pictureSeed = maphash.MakeSeed()
+
+func (p *winProvider) WindowThumbnail(windowID uint32, maxWidth int) ([]byte, int, int, error) {
+	if maxWidth <= 0 {
+		maxWidth = 480
+	}
+	pix, w, h, _, err := shot(windowID)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	return jpegOf(pix, w, h, maxWidth, 70)
+}
+
+type winStreamCtrl struct {
+	mu   sync.Mutex
+	opts StreamOptions
+}
+
+func (c *winStreamCtrl) Update(opts StreamOptions) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	id := c.opts.WindowID
+	c.opts = normalizeStream(opts)
+	c.opts.WindowID = id
+}
+
+func (c *winStreamCtrl) get() StreamOptions {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.opts
+}
+
+func normalizeStream(o StreamOptions) StreamOptions {
+	if o.MaxFPS <= 0 {
+		o.MaxFPS = 30
+	}
+	o.MaxFPS = min(o.MaxFPS, 60)
+	if o.MaxWidth <= 0 {
+		o.MaxWidth = 1920
+	}
+	if o.Quality <= 0 {
+		o.Quality = 75
+	}
+	o.Quality = min(o.Quality, 100)
+	return o
+}
+
+// StartWindowStream sends JPEG pictures of a window or the desktop, as on Linux: as fast as MaxFPS
+// allows, only when they change (at least every 2 s).
+func (p *winProvider) StartWindowStream(ctx context.Context, opts StreamOptions, onFrame func(CapturedFrame)) (StreamController, error) {
+	if _, _, _, _, err := targetRect(opts.WindowID); err != nil {
+		return nil, err
+	}
+	ctrl := &winStreamCtrl{opts: normalizeStream(opts)}
+	go func() {
+		var seq, lastSum uint64
+		var lastSent time.Time
+		var lastErr string
+		for {
+			o := ctrl.get()
+			start := time.Now()
+			pix, w, h, sum, err := shot(opts.WindowID)
+			var data []byte
+			if err == nil && (sum != lastSum || time.Since(lastSent) >= 2*time.Second) {
+				data, w, h, err = jpegOf(pix, w, h, o.MaxWidth, o.Quality)
+			}
+			switch {
+			case err != nil:
+				if msg := err.Error(); msg != lastErr {
+					log.Printf("Windows 图形: 窗口 %d 截图失败：%v", opts.WindowID, err)
+					lastErr = msg
+				}
+			case data != nil:
+				lastErr = ""
+				lastSum, lastSent = sum, time.Now()
+				seq++
+				onFrame(CapturedFrame{Seq: seq, WindowID: opts.WindowID, Width: uint32(w), Height: uint32(h),
+					TimestampUs: uint64(time.Now().UnixMicro()), Codec: protocol.CodecJPEG, Data: data})
+			}
+			wait := time.Second/time.Duration(o.MaxFPS) - time.Since(start)
+			if err != nil {
+				wait = 500 * time.Millisecond
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(max(wait, time.Millisecond)):
+			}
+		}
+	}()
+	return ctrl, nil
+}
+
+// ---- input ----
+
+// mouseInput and keybdInput are INPUT's union members, laid out as in C on 32- and 64-bit Windows.
+type mouseInput struct {
+	Dx, Dy                 int32
+	MouseData, Flags, Time uint32
+	Extra                  uintptr
+}
+
+type keybdInput struct {
+	Vk, Scan    uint16
+	Flags, Time uint32
+	Extra       uintptr
+	_           [8]byte // the union is as large as MOUSEINPUT
+}
+
+type mouseINPUT struct {
+	Type uint32
+	Mi   mouseInput
+}
+
+type keybdINPUT struct {
+	Type uint32
+	Ki   keybdInput
+}
+
+type winKey struct {
+	vk      uint16
+	unicode uint16
+	up      bool
+}
+
+func sendKeys(keys []winKey) {
+	if len(keys) == 0 {
+		return
+	}
+	in := make([]keybdINPUT, len(keys))
+	for i, k := range keys {
+		in[i].Type = 1 // INPUT_KEYBOARD
+		in[i].Ki.Vk = k.vk
+		if k.unicode != 0 {
+			in[i].Ki.Scan = k.unicode
+			in[i].Ki.Flags |= 0x4 // KEYEVENTF_UNICODE
+		}
+		if k.up {
+			in[i].Ki.Flags |= 0x2 // KEYEVENTF_KEYUP
+		}
+		if isExtendedVK(k.vk) {
+			in[i].Ki.Flags |= 0x1
+		}
+	}
+	pSendInput.Call(uintptr(len(in)), uintptr(unsafe.Pointer(&in[0])), unsafe.Sizeof(in[0]))
+}
+
+func isExtendedVK(vk uint16) bool {
+	switch vk {
+	case vkPrior, vkNext, vkEnd, vkHome, vkLeft, vkUp, vkRight, vkDown, vkDelete, vkLWin:
+		return true
+	}
+	return false
+}
+
+func sendMouse(flags, data uint32) {
+	in := mouseINPUT{Type: 0, Mi: mouseInput{Flags: flags, MouseData: data}}
+	pSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
+}
+
+func mouseButtonFlags(b int, down bool) uint32 {
+	switch b {
+	case 1:
+		if down {
+			return 0x8 // RIGHTDOWN
+		}
+		return 0x10
+	case 2:
+		if down {
+			return 0x20 // MIDDLEDOWN
+		}
+		return 0x40
+	}
+	if down {
+		return 0x2 // LEFTDOWN
+	}
+	return 0x4
+}
+
+func withMods(mods []uint16, f func()) {
+	var down, up []winKey
+	for _, m := range mods {
+		down = append(down, winKey{vk: m})
+		up = append([]winKey{{vk: m, up: true}}, up...)
+	}
+	sendKeys(down)
+	f()
+	sendKeys(up)
+}
+
+// InjectInput plays the clients' mouse and keys through SendInput. RX, RY (0–1) are of the window's
+// rectangle, or of the whole desktop for a display ID.
+func (p *winProvider) InjectInput(ev protocol.InputEvent) error {
+	p.inputMu.Lock()
+	defer p.inputMu.Unlock()
+	wx, wy, ww, wh, err := targetRect(ev.WindowID)
+	if err != nil {
+		return err
+	}
+	rx, ry := math.Min(1, math.Max(0, ev.RX)), math.Min(1, math.Max(0, ev.RY))
+	px := wx + min(ww-1, int(rx*float64(ww)))
+	py := wy + min(wh-1, int(ry*float64(wh)))
+	isWindow := ev.WindowID != 0 && !protocol.IsDisplayStream(ev.WindowID)
+	focus := func() {
+		if isWindow {
+			_ = p.FocusWindow(ev.WindowID)
+		}
+	}
+	move := func() { pSetCursorPos.Call(uintptr(px), uintptr(py)) }
+	mods := winModifierVKs(ev.Modifiers)
+
+	switch ev.Kind {
+	case protocol.InputMouseMove, protocol.InputMouseDrag:
+		move()
+		sendMouse(0x1, 0) // MOVE (0, 0): lets apps see the move
+	case protocol.InputMouseDown:
+		focus()
+		move()
+		withMods(mods, func() { sendMouse(mouseButtonFlags(ev.Button, true), 0) })
+	case protocol.InputMouseUp:
+		move()
+		withMods(mods, func() { sendMouse(mouseButtonFlags(ev.Button, false), 0) })
+	case protocol.InputMouseScroll:
+		move()
+		// The clients send pixels; Windows takes WHEEL_DELTA (120) a notch.
+		var ny, nx int
+		ny, p.scrollCarryY = x11WheelClicks(ev.DeltaY, p.scrollCarryY)
+		nx, p.scrollCarryX = x11WheelClicks(ev.DeltaX, p.scrollCarryX)
+		withMods(mods, func() {
+			if ny != 0 {
+				sendMouse(0x800, uint32(int32(ny*120))) // WHEEL, positive: up
+			}
+			if nx != 0 {
+				sendMouse(0x1000, uint32(int32(-nx*120))) // HWHEEL, positive: right
+			}
+		})
+	case protocol.InputKeyDown, protocol.InputKeyUp, protocol.InputKeyShortcut:
+		focus()
+		name := ev.Key
+		if name == "" {
+			n, ok := macKeyNames[ev.KeyCode]
+			if !ok {
+				return fmt.Errorf("不认识的按键代码 %d", ev.KeyCode)
+			}
+			name = n
+		}
+		vk, ok := winVKForName(name)
+		if !ok {
+			if rs := []rune(name); len(rs) == 1 && len(mods) == 0 {
+				typeText(name)
+				return nil
+			}
+			return fmt.Errorf("不认识的按键 %q", name)
+		}
+		switch ev.Kind {
+		case protocol.InputKeyDown:
+			for _, m := range mods {
+				sendKeys([]winKey{{vk: m}})
+			}
+			sendKeys([]winKey{{vk: vk}})
+		case protocol.InputKeyUp:
+			sendKeys([]winKey{{vk: vk, up: true}})
+			for i := len(mods) - 1; i >= 0; i-- {
+				sendKeys([]winKey{{vk: mods[i], up: true}})
+			}
+		default:
+			withMods(mods, func() { sendKeys([]winKey{{vk: vk}, {vk: vk, up: true}}) })
+		}
+	case protocol.InputIMEText:
+		focus()
+		if ev.Text != "" {
+			typeText(ev.Text)
+		}
+		switch ev.Submit {
+		case protocol.SubmitEnter:
+			time.Sleep(15 * time.Millisecond)
+			sendKeys([]winKey{{vk: vkReturn}, {vk: vkReturn, up: true}})
+		case protocol.SubmitCmdEnter:
+			time.Sleep(15 * time.Millisecond)
+			withMods([]uint16{vkControl}, func() { sendKeys([]winKey{{vk: vkReturn}, {vk: vkReturn, up: true}}) })
+		}
+	default:
+		return fmt.Errorf("不支持的输入类型 %q", ev.Kind)
+	}
+	return nil
+}
+
+// typeText types any text as Unicode key events, whatever the keyboard layout; new lines are Enter.
+func typeText(text string) {
+	var keys []winKey
+	for _, r := range strings.ReplaceAll(text, "\r\n", "\n") {
+		switch r {
+		case '\n', '\r':
+			keys = append(keys, winKey{vk: vkReturn}, winKey{vk: vkReturn, up: true})
+			continue
+		case '\t':
+			keys = append(keys, winKey{vk: vkTab}, winKey{vk: vkTab, up: true})
+			continue
+		}
+		for _, u := range utf16.Encode([]rune{r}) {
+			keys = append(keys, winKey{unicode: u}, winKey{unicode: u, up: true})
+		}
+	}
+	for len(keys) > 0 { // in pieces, so a long text doesn't overrun the input queue
+		n := min(len(keys), 64)
+		sendKeys(keys[:n])
+		keys = keys[n:]
+		if len(keys) > 0 {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+}
+
+// ---- clipboard ----
+
+const cfUnicodeText = 13
+
+func openClipboard() bool {
+	for i := 0; i < 10; i++ { // another app may hold it for a moment
+		if ok, _, _ := pOpenClipboard.Call(0); ok != 0 {
+			return true
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return false
+}
+
+// ReadClipboard reports the clipboard's text when it changed since lastChange (its sequence number),
+// not when the change was this host's own.
+func (p *winProvider) ReadClipboard(lastChange int64) (string, int64, bool) {
+	s, _, _ := pGetClipboardSequenceNumber.Call()
+	cur := int64(uint32(s))
+	if cur == lastChange {
+		return "", cur, false
+	}
+	p.clipMu.Lock()
+	own := uint32(s) == p.ownSeq
+	p.clipMu.Unlock()
+	if own || !openClipboard() {
+		return "", cur, false
+	}
+	defer pCloseClipboard.Call()
+	h, _, _ := pGetClipboardData.Call(cfUnicodeText)
+	if h == 0 {
+		return "", cur, false
+	}
+	ptr, _, _ := pGlobalLock.Call(h)
+	if ptr == 0 {
+		return "", cur, false
+	}
+	defer pGlobalUnlock.Call(h)
+	text := windows.UTF16PtrToString((*uint16)(ptrOf(ptr)))
+	return strings.ReplaceAll(text, "\r\n", "\n"), cur, true
+}
+
+func (p *winProvider) WriteClipboard(text string) error {
+	u := utf16.Encode([]rune(strings.ReplaceAll(text, "\n", "\r\n")))
+	u = append(u, 0)
+	if !openClipboard() {
+		return errors.New("剪贴板被别的程序占着")
+	}
+	if err := setClipboardText(u); err != nil {
+		pCloseClipboard.Call()
+		return err
+	}
+	pCloseClipboard.Call()
+	s, _, _ := pGetClipboardSequenceNumber.Call()
+	p.clipMu.Lock()
+	p.ownSeq = uint32(s)
+	p.clipMu.Unlock()
+	return nil
+}
+
+func setClipboardText(u []uint16) error {
+	pEmptyClipboard.Call()
+	const gmemMoveable = 0x2
+	h, _, _ := pGlobalAlloc.Call(gmemMoveable, uintptr(len(u)*2))
+	if h == 0 {
+		return errors.New("GlobalAlloc 失败")
+	}
+	ptr, _, _ := pGlobalLock.Call(h)
+	if ptr == 0 {
+		return errors.New("GlobalLock 失败")
+	}
+	copy(unsafe.Slice((*uint16)(ptrOf(ptr)), len(u)), u)
+	pGlobalUnlock.Call(h)
+	if r, _, e := pSetClipboardData.Call(cfUnicodeText, h); r == 0 {
+		return fmt.Errorf("写不进剪贴板：%v", e)
+	}
+	return nil
+}
+
+// ptrOf is memory a Windows call returned as a number (GlobalLock), as a pointer.
+func ptrOf(p uintptr) unsafe.Pointer { return *(*unsafe.Pointer)(unsafe.Pointer(&p)) }

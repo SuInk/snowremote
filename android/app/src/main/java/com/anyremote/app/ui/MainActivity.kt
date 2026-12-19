@@ -6,7 +6,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import android.net.Uri
+import android.os.Build
 import com.anyremote.app.core.AppModel
+import com.anyremote.app.core.RemoteAppLink
+import com.anyremote.app.core.appLinks
+import com.anyremote.app.core.files
+import com.anyremote.app.stream.streamEvents
 
 class MainActivity : ComponentActivity() {
     private val model: AppModel by viewModels()
@@ -14,6 +20,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // The remote screen's, file sending's and app links' listeners, before any news comes.
+        model.streamEvents; model.files; model.appLinks
+        testConnect(intent) // before handleLink, which replaces the intent
         handleLink(intent)
         setContent {
             AnyRemoteTheme { Root(model) }
@@ -30,33 +39,47 @@ class MainActivity : ComponentActivity() {
         model.becameActive()
     }
 
-    override fun onResume() {
-        super.onResume()
-        model.account.resumed()
-    }
-
-    override fun onPause() {
-        super.onPause()
-        model.account.paused()
-    }
-
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) model.wentToBackground()
     }
 
-    /// anyremote:// links: GitHub's or Apple's sign-in answer (anyremote://auth/github?…, anyremote://auth/apple?…).
-    /// Links to a computer by its address (the old pairing links) are ignored: only the account's computers connect.
+    /// anyremote://app/… links (launcher shortcuts, shared links) open that app of a computer;
+    /// files from the share sheet go to the computer. Other anyremote:// links just bring the app forward.
     private fun handleLink(intent: Intent?) {
-        val link = intent?.dataString ?: return
-        val uri = intent.data
-        if (uri?.scheme == "anyremote" && uri.host == "auth" && uri.path.orEmpty().startsWith("/github")) {
-            model.account.finishGitHub(link)
-            return
+        intent ?: return
+        when (intent.action) {
+            Intent.ACTION_VIEW -> RemoteAppLink.parse(intent.data)?.let { model.appLinks.open(it) }
+            Intent.ACTION_SEND -> {
+                val uri = stream(intent)
+                if (uri != null) model.files.shared(listOf(uri))
+                else intent.getStringExtra(Intent.EXTRA_TEXT)?.let { t -> RemoteAppLink.parse(Uri.parse(t.trim()))?.let { model.appLinks.open(it) } }
+            }
+            Intent.ACTION_SEND_MULTIPLE -> model.files.shared(streams(intent))
         }
-        if (uri?.scheme == "anyremote" && uri.host == "auth" && uri.path.orEmpty().startsWith("/apple")) {
-            model.account.finishApple(link)
-            return
-        }
+        // Handled once: coming back to the app doesn't send it again.
+        setIntent(Intent(Intent.ACTION_MAIN))
+    }
+
+    @Suppress("DEPRECATION")
+    private fun stream(intent: Intent): Uri? =
+        if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        else intent.getParcelableExtra(Intent.EXTRA_STREAM)
+
+    @Suppress("DEPRECATION")
+    private fun streams(intent: Intent): List<Uri> =
+        (if (Build.VERSION.SDK_INT >= 33) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        else intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)) ?: emptyList()
+
+    /// Debug builds only, for testing without a Tailscale sign-in:
+    ///   adb shell am start -n com.anyremote.app/.ui.MainActivity --es testPin <code> --es testHost <host:port>
+    /// against a computer started with `anyremoted -pin <code>`.
+    private fun testConnect(intent: Intent?) {
+        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return
+        val pin = intent?.getStringExtra("testPin") ?: return
+        val host = intent.getStringExtra("testHost") ?: return
+        model.core?.setPIN(pin)
+        model.tailnet.skipLogin = true
+        model.connect(host)
     }
 }

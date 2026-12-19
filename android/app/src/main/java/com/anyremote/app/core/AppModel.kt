@@ -29,6 +29,9 @@ import java.io.File
 
 /// The app's state: the connection to one computer, what it has open, and the computers to pick
 /// from. The Go core does the work; this keeps what the screens show, on the main thread.
+/** The window ID that asks for the computer's desktop picture (protocol.WallpaperStillID). */
+const val WALLPAPER_ID = 0xFFFF_FFFFL
+
 class AppModel(app: Application) : AndroidViewModel(app) {
     enum class Tab { WINDOWS, TERMINALS, DEVICES, SETTINGS }
 
@@ -54,10 +57,18 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private var lastAIStatus = mapOf<String, String>()
 
     val core: Core?
-    val account: AccountModel
+    /// The app's own Tailscale node: how this phone finds and reaches its computers.
+    val tailnet: TailnetModel
     /// Servers reached over SSH, beside the computers.
     val ssh: SshModel
+    /// Unlocking the computer's screen, and ports forwarded from it.
+    val unlock: UnlockModel
+    val forwards: PortForwardModel
     private val main = Handler(Looper.getMainLooper())
+    /// Other parts of the app (unlock, port forwarding, file sending…) listen for their own core events.
+    /// Declared before init: the models built there subscribe at once.
+    private val listeners = mutableMapOf<String, MutableList<(String) -> Unit>>()
+
     private val prefs = app.getSharedPreferences("anyremote", Context.MODE_PRIVATE)
     private var pendingEndpoints = ""
     private var active = false
@@ -80,13 +91,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             alert = "启动失败：${e.message ?: "无法创建本机身份"}"
             null
         }
-        account = AccountModel(core, prefs, viewModelScope)
+        tailnet = TailnetModel(core, prefs, viewModelScope)
         ssh = SshModel(core, viewModelScope)
+        unlock = UnlockModel(core, this)
+        forwards = PortForwardModel(core)
         prefs.getString("savedComputers", null)?.let {
             val list = runCatching { json.decodeFromString(ListSerializer(SavedComputer.serializer()), it) }.getOrDefault(emptyList())
             saved = collapseReplaced(list)
             if (saved.size != list.size) persistSaved()
         }
+        tailnet.startIfOn()
     }
 
     val deviceId: String get() = core?.deviceID() ?: ""
@@ -102,7 +116,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// Starts looking for computers and reconnects to the last one, at launch and on coming back.
     fun becameActive() {
         active = true
-        account.becameActive()
+        tailnet.startIfOn()
         startDiscovery()
         when (connection.phase) {
             ConnectionState.PHASE_CONNECTED, ConnectionState.PHASE_CONNECTING -> return
@@ -119,12 +133,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun wentToBackground() {
         active = false
-        account.wentToBackground()
         reconnectJob?.cancel()
         reconnectJob = null
         core?.stopDiscovery()
         multicast?.let { if (it.isHeld) it.release() }
         if ((snapshot?.host?.resizedWindows ?: 0) > 0) core?.restoreWindow(0)
+        forwards.stopAll() // forwarded ports listen on loopback, where other apps could reach them
     }
 
     private fun startDiscovery() {
@@ -140,9 +154,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     // region Events
 
+    /// Calls f on the main thread with the payload of every core event of this kind.
+    fun onEvent(kind: String, f: (String) -> Unit) {
+        listeners.getOrPut(kind) { mutableListOf() }.add(f)
+    }
+
     private fun handle(kind: String, payload: String) {
+        listeners[kind]?.forEach { it(payload) }
         when (kind) {
-            Mobilecore.EventAccountSession -> account.onSession(payload)
+            Mobilecore.EventTailnet -> if (tailnet.changed(payload)) startDiscovery() // look on the tailnet now
             Mobilecore.EventState -> {
                 val s = runCatching { json.decodeFromString(ConnectionState.serializer(), payload) }.getOrNull() ?: return
                 val was = connection.phase
@@ -180,7 +200,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             Mobilecore.EventSnapshot -> {
                 val s = runCatching { json.decodeFromString(StateSnapshot.serializer(), payload) }.getOrNull() ?: return
                 noteAIStatus(s)
+                // The first picture of a connection: ask for the desktop picture, shown while it's offline.
+                if (snapshot == null) core?.requestThumbnails(WALLPAPER_ID.toString(), 640)
                 snapshot = s
+                openCreated(s)
                 loadIcons(s)
                 loadThumbnails(s)
             }
@@ -210,6 +233,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// How the connection gets there.
     fun route(short: Boolean = false): String {
         val c = connection
+        if (c.route == "tailnet") {
+            return when (c.tailnetPath) {
+                "direct" -> if (short) "Tailscale 直连" else "Tailscale 直连"
+                "derp" -> if (short) "Tailscale 中继" else "经 Tailscale 中继（${c.tailnetAddr}）"
+                else -> "Tailscale"
+            }
+        }
         return when {
             c.p2p -> if (short) "P2P" else "P2P 直连"
             c.isRelay -> "经网关"
@@ -289,11 +319,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val eps = mutableListOf<String>()
         c.nearby?.endpoint?.split(",")?.filter { it.isNotBlank() }?.let { eps.addAll(it) }
         c.saved?.endpoints?.split(",")?.forEach { if (it.isNotBlank() && it !in eps) eps.add(it) }
-        // The account's computers, last: through the built-in gateway, from any network.
-        if (c.onAccount || account.gatewayHosts.containsKey(c.id)) {
-            val gw = Mobilecore.relayEndpoint(Mobilecore.DefaultGateway, c.id)
-            if (gw !in eps) eps.add(gw)
-        }
         return eps.joinToString(",")
     }
 
@@ -372,7 +397,36 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         streaming = StreamTarget(d.displayId, d.name.ifEmpty { "整个桌面" }, "", d.bounds)
     }
 
-    fun createTerminal(preset: String, title: String) = core?.createTerminal(preset, title, 80, 24)
+    /// The computer's terminal open on this phone, if any.
+    var terminal by mutableStateOf<RemoteTerminal?>(null)
+        private set
+    // Sessions there were when one was created: the new one opens when it shows up.
+    private var openNewAfter: Set<String>? = null
+
+    fun openTerminal(t: TermSession) {
+        val c = core ?: return
+        markSeen(t)
+        terminal?.close()
+        terminal = RemoteTerminal(t, c, viewModelScope)
+    }
+
+    fun closeTerminal() {
+        terminal?.close()
+        terminal = null
+        refreshSoon()
+    }
+
+    fun createTerminal(preset: String, title: String) {
+        openNewAfter = snapshot?.sessions?.map { it.sessionId }?.toSet() ?: emptySet()
+        core?.createTerminal(preset, title, 80, 24)
+    }
+
+    private fun openCreated(s: StateSnapshot) {
+        val before = openNewAfter ?: return
+        val made = s.sessions.firstOrNull { it.running && it.sessionId !in before } ?: return
+        openNewAfter = null
+        if (terminal == null) openTerminal(made)
+    }
 
     fun killTerminal(t: TermSession) {
         core?.killTerminal(t.sessionId)
@@ -417,18 +471,50 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** The apps whose windows show a still in the windows list. None by default, to save data; each is added from its row's menu. */
+    var stillApps by mutableStateOf(prefs.getStringSet("stillApps", emptySet())!!.toSet())
+        private set
+
+    /** Shows or hides the stills of an app's windows; a newly shown one gets fresh stills at once. */
+    fun setStills(on: Boolean, app: String) {
+        stillApps = if (on) stillApps + app else stillApps - app
+        prefs.edit().putStringSet("stillApps", stillApps).apply()
+        if (on) requestThumbnails(force = true)
+    }
+
     /// Asks the computer for fresh stills of its windows; not more than once every few seconds.
     fun requestThumbnails(force: Boolean = false) {
+        if (stillApps.isEmpty()) return
         val core = core ?: return
         val s = snapshot ?: return
         if (!connection.connected) return
         val now = System.currentTimeMillis()
         if (!force && now - thumbnailsAskedAt < 5000) return
-        val ids = thumbnailWindows(s).take(40)
+        // Only the rows on screen (the first dozen before any has shown); the computer leaves out
+        // stills that haven't changed since it last sent them.
+        val all = s.apps.filter { it.id in stillApps }.flatMap { a -> a.windows.map { it.windowId } }
+        val ids = if (visibleThumbnailRows.isEmpty()) all.take(12) else all.filter { it in visibleThumbnailRows }
         if (ids.isEmpty()) return
         thumbnailsAskedAt = now
-        core.requestThumbnails(ids.joinToString(","), 480)
+        core.requestThumbnails(ids.joinToString(","), 360)
     }
+
+    private val visibleThumbnailRows = mutableSetOf<Long>()
+
+    /** A window row came on screen (true) or left it. One that comes with no still yet gets its own right away. */
+    fun thumbnailRow(id: Long, app: String, visible: Boolean) {
+        if (!visible) { visibleThumbnailRows.remove(id); return }
+        visibleThumbnailRows.add(id)
+        val core = core ?: return
+        if (app in stillApps && thumbnails[id] == null && connection.connected) core.requestThumbnails(id.toString(), 360)
+    }
+
+    /** How long the windows page waits between fresh stills: longer on cellular or a hotspot. */
+    val thumbnailIntervalMs: Long
+        get() {
+            val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+            return if (cm?.isActiveNetworkMetered == true) 60_000 else 15_000
+        }
 
     // endregion
 
@@ -439,25 +525,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         get() {
             val byId = linkedMapOf<String, Computer>()
             for (s in saved) byId[s.hostId] = Computer(s.hostId, s.name, Computer.Reach.OFFLINE, saved = s)
-            // The account's computers let this phone in without a code: they're yours, not new.
-            account.status?.takeIf { it.active }?.devices?.filter { !it.isSelf && !it.isPhone }?.forEach { d ->
-                val c = byId[d.deviceId] ?: Computer(d.deviceId, d.name, Computer.Reach.OFFLINE)
-                byId[d.deviceId] = c.copy(name = d.name.ifEmpty { c.name }, onAccount = true)
-            }
-            if (account.signedIn) {
-                for ((id, h) in account.gatewayHosts) {
-                    val c = byId[id] ?: Computer(id, h.hostname.ifEmpty { id }, Computer.Reach.OFFLINE)
-                    byId[id] = c.copy(
-                        onAccount = true,
-                        reach = if (h.online && c.reach == Computer.Reach.OFFLINE) Computer.Reach.GATEWAY else c.reach,
-                    )
-                }
-            }
             val nearbyOnly = mutableListOf<Computer>()
             for (n in nearby) {
                 val reach = when (n.source) {
                     "tailscale" -> Computer.Reach.TAILSCALE
-                    "relay" -> Computer.Reach.RELAY
                     else -> Computer.Reach.LAN
                 }
                 val known = byId[n.hostId]

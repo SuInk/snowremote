@@ -26,6 +26,8 @@ import (
 	"tailscale.com/envknob"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tsnet"
+
+	"anyremote/internal/wgnet"
 )
 
 // Config says how to run the node.
@@ -94,8 +96,14 @@ type serving struct {
 
 var n = &node{status: Status{State: StateOff}, serves: map[int]*serving{}, watchers: map[int]func(Status){}}
 
+// startMu lets one Start (or Stop) run at a time: two at once would each start a node, each with
+// its own sign-in.
+var startMu sync.Mutex
+
 // Start runs the node with cfg, or restarts it when cfg differs from the running one.
 func Start(cfg Config) error {
+	startMu.Lock()
+	defer startMu.Unlock()
 	cfg.ControlURL = strings.TrimRight(strings.TrimSpace(cfg.ControlURL), "/")
 	if cfg.Dir == "" {
 		return errors.New("tailnet: no state directory")
@@ -106,13 +114,18 @@ func Start(cfg Config) error {
 		return nil
 	}
 	n.mu.Unlock()
-	Stop()
+	stop()
 
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return err
 	}
 	// The node's own logs stay here: nothing goes to Tailscale's log servers.
 	envknob.SetNoLogsNoSupport()
+	// Where Tailscale keeps its log state: its own guesses know no place on Android (it panics
+	// there), so name the node's directory.
+	if os.Getenv("TS_LOGS_DIR") == "" {
+		os.Setenv("TS_LOGS_DIR", cfg.Dir)
+	}
 	srv := &tsnet.Server{
 		Dir:        cfg.Dir,
 		Hostname:   cfg.Hostname,
@@ -138,6 +151,12 @@ func Start(cfg Config) error {
 
 // Stop shuts the node down; it keeps its login for the next Start.
 func Stop() {
+	startMu.Lock()
+	defer startMu.Unlock()
+	stop()
+}
+
+func stop() {
 	n.mu.Lock()
 	srv, cancel := n.srv, n.cancel
 	n.srv, n.cancel = nil, nil
@@ -432,6 +451,16 @@ func Usable(addr string) bool {
 // the system's own network, which may have the Tailscale app), otherwise as usual. viaNode reports
 // which way the connection went.
 func Dial(ctx context.Context, network, addr string) (conn net.Conn, viaNode bool, err error) {
+	// The user's own WireGuard network (internal/wgnet), when the address is one of its peers'.
+	if wgnet.Usable(addr) {
+		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		c, err := wgnet.Dial(cctx, network, addr)
+		cancel()
+		if err == nil {
+			return c, true, nil
+		}
+		log.Printf("[tailnet] dial %s through WireGuard: %v; trying the system network", addr, err)
+	}
 	if Usable(addr) {
 		n.mu.Lock()
 		srv := n.srv

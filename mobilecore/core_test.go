@@ -3,6 +3,7 @@ package mobilecore
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -116,4 +117,14 @@ func trustOn(t *testing.T, c *Core, endpoint, code string) {
 		t.Fatalf("trust %s: %v", endpoint, err)
 	}
 	_ = cli.Close()
+}
+
+func TestUntriedPrefersOverlay(t *testing.T) {
+	isTS := func(ep string) bool { return strings.HasPrefix(ep, "100.") }
+	if got := untried([]string{"192.168.3.75:7890", "100.126.190.86:7890"}, isTS); got != "100.126.190.86:7890" {
+		t.Fatalf("away from home: got %s, want the Tailscale address", got)
+	}
+	if got := untried([]string{"192.168.3.75:7890", "10.0.0.2:7890"}, isTS); got != "192.168.3.75:7890" {
+		t.Fatalf("no Tailscale address: got %s, want the first", got)
+	}
 }

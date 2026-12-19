@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +33,7 @@ import (
 	"anyremote/internal/securechan"
 	"anyremote/internal/tailnet"
 	"anyremote/internal/transport"
+	"anyremote/internal/wgnet"
 )
 
 const (
@@ -73,10 +75,6 @@ type Server struct {
 
 	clientsMu sync.Mutex
 	clients   map[*clientConn]struct{}
-
-	agent        agentState // the agent screen: its pause, and what the agent did last (agent.go)
-	agentWatchMu sync.Mutex
-	agentWatch   func(protocol.AgentState)
 
 	aiMu     sync.Mutex
 	aiStatus map[uint32]protocol.AIStatus // what each AI app window is doing, by window ID
@@ -240,10 +238,6 @@ func (s *Server) Snapshot() protocol.StateSnapshot {
 	if dl, ok := s.plat.(platform.DisplayLister); ok {
 		snap.Displays, _ = dl.ListDisplays()
 	}
-	if s.agentScreen() != nil {
-		st := s.AgentState()
-		snap.Agent = &st
-	}
 	return snap
 }
 
@@ -398,9 +392,10 @@ func (s *Server) Start(ctx context.Context) error {
 
 	// The same routes on the in-process Tailscale node, whenever it runs. Its network is its own, so
 	// the usual port is free there even when this one isn't: devices on the tailnet look there.
-	stops := []func(){tailnet.Serve(protocol.DefaultPort, mux)}
+	// And on the user's own WireGuard network (internal/wgnet), the same way.
+	stops := []func(){tailnet.Serve(protocol.DefaultPort, mux), wgnet.Serve(protocol.DefaultPort, mux)}
 	if s.cfg.Port != protocol.DefaultPort {
-		stops = append(stops, tailnet.Serve(s.cfg.Port, mux))
+		stops = append(stops, tailnet.Serve(s.cfg.Port, mux), wgnet.Serve(s.cfg.Port, mux))
 	}
 	s.stopTailnet = func() {
 		for _, stop := range stops {
@@ -424,7 +419,6 @@ func (s *Server) Start(ctx context.Context) error {
 		go s.watchLockStateLoop(ctx)
 	}
 	go s.watchAIStatusLoop(ctx)
-	go s.serveAgentSocket(ctx)
 	if s.plat.Permissions().HasGUI && s.plat.Permissions().Accessibility {
 		go s.RestoreWindows(0)
 	}
@@ -775,11 +769,12 @@ func (s *Server) UnlockWithPassword(password string, verifyOnly bool) protocol.U
 }
 
 type clientConn struct {
-	srv     *Server
-	ws      *websocket.Conn
-	writeMu sync.Mutex
-	thumbMu sync.Mutex // one thumbnail batch at a time
-	authed  bool
+	srv       *Server
+	ws        *websocket.Conn
+	writeMu   sync.Mutex
+	thumbMu   sync.Mutex          // one thumbnail batch at a time
+	thumbSent map[uint32][32]byte // what each window's last still sent to this phone hashed to, under thumbMu
+	authed    bool
 	// sec seals every message after the hello challenge; set once during the handshake.
 	sec *securechan.Channel
 
@@ -957,6 +952,14 @@ func (c *clientConn) performHandshake() bool {
 	// connection came from: only the device holding that address can have made it.
 	viaTailnet := false
 	who := "not on the tailnet"
+	// A peer of this computer's WireGuard network: its configuration lists the user's own devices,
+	// and only the one holding that peer's key can have made a connection that came in that way.
+	if !trusted {
+		if peer, ok := wgnet.Owner(c.remoteAddr()); ok {
+			who, viaTailnet, trusted = "WireGuard "+peer, true, true
+			log.Printf("[anyremoted] %s is this computer's WireGuard peer %s", hello.DeviceName, peer)
+		}
+	}
 	if !trusted {
 		if login, same, ok := tailnet.Owner(context.Background(), c.remoteAddr()); ok {
 			who = login
@@ -968,8 +971,8 @@ func (c *clientConn) performHandshake() bool {
 	}
 	withCode := !trusted && c.srv.cfg.FixedPIN != ""
 	if !trusted && !withCode {
-		log.Printf("[anyremoted] refused %s from %s (%s): not on this computer's Tailscale account", hello.DeviceName, c.remoteAddr(), who)
-		c.sendSyncError(env.RequestID, protocol.ErrCodeNotOnTailnet, "只有登录同一 Tailscale 账号的设备能连接这台电脑")
+		log.Printf("[anyremoted] refused %s from %s (%s): not on this computer's Tailscale account or WireGuard network", hello.DeviceName, c.remoteAddr(), who)
+		c.sendSyncError(env.RequestID, protocol.ErrCodeNotOnTailnet, "只有登录同一 Tailscale 账号、或在这台电脑 WireGuard 配置里的设备能连接它")
 		return false
 	}
 	pairingCode := ""
@@ -1230,17 +1233,6 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 	case protocol.MsgListState:
 		snap, _ := protocol.NewEnvelope(protocol.MsgStateSnapshot, env.RequestID, c.srv.Snapshot())
 		_ = c.sendEnvelope(snap)
-
-	case protocol.MsgAgentControl:
-		var req protocol.AgentControlRequest
-		if json.Unmarshal(env.Payload, &req) != nil {
-			return
-		}
-		go func() { // turning the screen on takes the computer a moment
-			if err := c.srv.AgentControl(req.Action); err != nil {
-				c.sendError(env.RequestID, "agent_failed", err.Error())
-			}
-		}()
 
 	case protocol.MsgLaunchApp:
 		var req protocol.LaunchAppRequest
@@ -1548,11 +1540,28 @@ func (c *clientConn) sendThumbnails(req protocol.GetThumbnailsRequest, reqID str
 		if err != nil {
 			continue
 		}
+		if !c.thumbChanged(id, w, data) {
+			continue // the phone already has this very still: don't send it again
+		}
 		out, _ := protocol.NewEnvelope(protocol.MsgWindowThumbnail, reqID, protocol.WindowThumbnail{WindowID: id, Width: tw, Height: th, JPEG: data})
 		if c.sendEnvelope(out) != nil {
 			return
 		}
 	}
+}
+
+// thumbChanged reports whether a still differs from the last one sent for that window at that
+// width, and remembers it. Called under thumbMu.
+func (c *clientConn) thumbChanged(id uint32, width int, data []byte) bool {
+	if c.thumbSent == nil {
+		c.thumbSent = make(map[uint32][32]byte)
+	}
+	h := sha256.Sum256(append(data, byte(width), byte(width>>8)))
+	if c.thumbSent[id] == h {
+		return false
+	}
+	c.thumbSent[id] = h
+	return true
 }
 
 func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID string) {

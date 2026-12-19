@@ -51,7 +51,12 @@ import com.anyremote.app.stream.StreamScreen
 fun Root(model: AppModel) {
     val target = model.streaming
     val ssh = model.ssh.session
-    if (ssh != null) {
+    val desk = model.ssh.desktop
+    if (model.terminal != null) {
+        AnyRemoteTheme(dark = true) { RemoteTerminalScreen(model, model.terminal!!) }
+    } else if (desk != null) {
+        AnyRemoteTheme(dark = true) { DesktopScreen(model, desk) }
+    } else if (ssh != null) {
         AnyRemoteTheme(dark = true) { SshTerminalScreen(model, ssh) } // a terminal is always on black
     } else if (target != null) {
         BackHandler { model.streaming = null }
@@ -63,7 +68,7 @@ fun Root(model: AppModel) {
                     TabItem(model, AppModel.Tab.DEVICES, "电脑", Icons.Outlined.Laptop, if (model.newNearby) -1 else 0)
                     TabItem(model, AppModel.Tab.WINDOWS, "窗口", Icons.Outlined.WebAsset, model.windowsNeedingYou)
                     TabItem(model, AppModel.Tab.TERMINALS, "终端", Icons.Outlined.Terminal, model.terminalsNeedingYou)
-                    TabItem(model, AppModel.Tab.SETTINGS, "设置", Icons.Outlined.Settings, if (model.account.approvals.isNotEmpty()) -1 else 0)
+                    TabItem(model, AppModel.Tab.SETTINGS, "设置", Icons.Outlined.Settings, if (model.tailnet.status.state == "needs_login" || model.tailnet.status.state == "error") -1 else 0)
                 }
             },
         ) { inner ->
@@ -78,8 +83,9 @@ fun Root(model: AppModel) {
         }
     }
 
-    model.account.recoveryToShow?.let { RecoveryCodeDialog(model.account, it) }
-    if (model.account.recoveryToShow == null) model.account.approvals.firstOrNull()?.let { ApprovalDialog(model.account, it) }
+    UnlockHost(model)
+    PortForwardHost(model)
+
     model.alert?.let { msg ->
         AlertDialog(
             onDismissRequest = { model.alert = null },
@@ -133,6 +139,8 @@ fun ComputerCapsule(model: AppModel, host: HostInfo) {
             }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            if (host.canUnlock || model.unlock.settings.canUnlock) DropdownMenuItem(text = { Text("解锁电脑") }, onClick = { menu = false; model.unlock.unlockNow() })
+            DropdownMenuItem(text = { Text("端口转发") }, onClick = { menu = false; model.forwards.sheet = true })
             DropdownMenuItem(text = { Text("断开连接", color = MaterialTheme.colorScheme.error) }, onClick = {
                 menu = false
                 model.disconnect()

@@ -29,11 +29,6 @@ struct StreamView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let agent = model.snapshot?.agent, agent.on, agent.displayID == session.target.window.windowID {
-                AgentStatusBar(agent: agent)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-            }
             if let host = model.snapshot?.host, PermissionBanner.needed(host) {
                 PermissionBanner(host: host, compact: true)
                     .padding(.horizontal, 12)
@@ -664,36 +659,5 @@ private extension View {
                 .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity)
-    }
-}
-
-/// Atop the agent screen: what the agent is doing, and the pause.
-private struct AgentStatusBar: View {
-    @EnvironmentObject private var model: AppModel
-    let agent: AgentState
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Circle().fill(agent.paused ? Color.orange : (agent.status == "working" ? Color.green : Color.gray))
-                .frame(width: 8, height: 8)
-            Text(agent.statusText)
-                .font(.footnote)
-                .foregroundStyle(.white.opacity(0.9))
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 0)
-            Button {
-                model.agentControl(agent.paused ? "resume" : "pause")
-            } label: {
-                Label(agent.paused ? "继续" : "暂停", systemImage: agent.paused ? "play.fill" : "pause.fill")
-                    .font(.footnote.weight(.semibold))
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(agent.paused ? .green : .orange)
-            .controlSize(.small)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
     }
 }
