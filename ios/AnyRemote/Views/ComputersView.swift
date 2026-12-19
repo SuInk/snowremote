@@ -300,10 +300,12 @@ private struct ComputerRow: View {
             .deviceCard()
         }
         .onAppear { model.loadScreenStill(computer.id) }
-        .swipeActions {
+        // 左滑: 删除 (asked again first), 编辑 (the name on this phone), 唤醒 when it sleeps.
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if computer.saved != nil {
-                Button("忘记", role: .destructive) { model.forget(computer) }
+                Button { deleting = true } label: { Label("删除", systemImage: "trash") }.tint(.red)
             }
+            Button { draft = computer.name; editing = true } label: { Label("编辑", systemImage: "pencil") }.tint(.gray)
             if model.canWake(computer) {
                 Button("唤醒") { model.wake(computer) }.tint(.orange)
             }
@@ -312,11 +314,28 @@ private struct ComputerRow: View {
             if model.canWake(computer) {
                 Button { model.wake(computer) } label: { Label("唤醒", systemImage: "power") }
             }
+            Button { draft = computer.name; editing = true } label: { Label("编辑", systemImage: "pencil") }
             if computer.saved != nil {
-                Button(role: .destructive) { model.forget(computer) } label: { Label("忘记", systemImage: "trash") }
+                Button(role: .destructive) { deleting = true } label: { Label("删除", systemImage: "trash") }
             }
         }
+        .confirmationDialog("删除「\(computer.name)」？", isPresented: $deleting, titleVisibility: .visible) {
+            Button("删除", role: .destructive) { model.forget(computer) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(computer.onAccount ? "手机不再记住它。它还在你的账号里，所以仍会显示在列表中。" : "手机不再记住它，下次要重新连接。")
+        }
+        .alert("编辑电脑", isPresented: $editing) {
+            TextField("名字", text: $draft)
+            Button("保存") { model.rename(computer, to: draft) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("只改这台手机上显示的名字，留空就用电脑自己的名字。")
+        }
     }
+    @State private var deleting = false
+    @State private var editing = false
+    @State private var draft = ""
 
     private var row: some View {
             HStack(spacing: 14) {

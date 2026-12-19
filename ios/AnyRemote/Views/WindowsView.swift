@@ -44,21 +44,6 @@ struct WindowsView: View {
             }
             .navigationTitle("窗口")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if let snap = model.snapshot, model.connection.phase == .connected {
-                    ToolbarItem(placement: .principal) { ComputerCapsule(host: snap.host) }
-                    if HostStatusMenu.needed(snap.host) {
-                        ToolbarItem(placement: .topBarTrailing) { HostStatusMenu(host: snap.host) }
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { searching.toggle() } label: { Image(systemName: "magnifyingglass") }
-                            .accessibilityLabel("搜索窗口")
-                    }
-                    if !snap.displays.isEmpty {
-                        ToolbarItem(placement: .topBarTrailing) { DesktopButton(displays: snap.displays) }
-                    }
-                }
-            }
         }
     }
 }
@@ -287,18 +272,7 @@ private struct WindowList: View {
                     HStack {
                         ComputerHeader(name: snapshot.host.hostname.isEmpty ? "这台电脑" : snapshot.host.hostname, state: "已连接", on: true)
                         Spacer()
-                        Menu {
-                            Picker("排序", selection: $sort) {
-                                ForEach(WindowSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                            }
-                        } label: {
-                            HStack(spacing: 2) {
-                                Text(sort.rawValue)
-                                Image(systemName: "chevron.down").imageScale(.small)
-                            }
-                            .font(.footnote)
-                        }
-                        .textCase(nil)
+                        ConnectedComputerMenu(snapshot: snapshot, sort: $sort)
                     }
                 }
             }
@@ -604,25 +578,6 @@ private struct WindowsLockBanner: View {
     }
 }
 
-/// Windows the phone resized, as one small button in the top bar to put them back.
-private struct HostStatusMenu: View {
-    @EnvironmentObject private var model: AppModel
-    let host: HostInfo
-
-    static func needed(_ host: HostInfo) -> Bool { host.resizedWindows > 0 }
-
-    var body: some View {
-        Menu {
-            Button { model.restore(nil) } label: {
-                Label("还原 \(host.resizedWindows) 个调成手机尺寸的窗口", systemImage: "arrow.uturn.backward")
-            }
-        } label: {
-            Image(systemName: "rectangle.portrait.arrowtriangle.2.inward").foregroundStyle(.orange)
-        }
-        .accessibilityLabel("电脑状态")
-    }
-}
-
 /// A rounded square with the app's initial, standing in for its icon.
 struct AppMonogram: View {
     let name: String
@@ -748,25 +703,45 @@ struct AIStatusBadge: View {
 
 /// The whole screen (menu bar and Dock included), as a button in the top bar; a menu when there are
 /// several displays.
-private struct DesktopButton: View {
+/// The connected computer's ⋯ on 窗口, in place of the toolbar's capsule and buttons: the whole
+/// desktop, the order, what it can do (files, ports, power), windows to restore, and 断开连接.
+private struct ConnectedComputerMenu: View {
     @EnvironmentObject private var model: AppModel
-    let displays: [DisplayInfo]
+    let snapshot: StateSnapshot
+    @Binding var sort: WindowSort
+    @State private var confirming: PowerAction?
 
     var body: some View {
-        if displays.count == 1, let d = displays.first {
-            Button { model.streaming = .desktop(d) } label: { Image(systemName: "desktopcomputer") }
-                .accessibilityLabel("整个桌面")
-        } else {
-            Menu {
-                ForEach(displays) { d in
-                    Button { model.streaming = .desktop(d) } label: {
-                        Label(model.displayLabel(d, in: displays), systemImage: "display")
-                    }
+        let host = snapshot.host
+        Menu {
+            ForEach(snapshot.displays) { d in
+                Button { model.streaming = .desktop(d) } label: {
+                    Label(snapshot.displays.count > 1 ? model.displayLabel(d, in: snapshot.displays) : "整个桌面",
+                          systemImage: "desktopcomputer")
                 }
-            } label: {
-                Image(systemName: "display.2")
             }
-            .accessibilityLabel("整个桌面")
+            Picker(selection: $sort) {
+                ForEach(WindowSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            } label: { Label("排序：\(sort.rawValue)", systemImage: "arrow.up.arrow.down") }
+            .pickerStyle(.menu)
+            if host.resizedWindows > 0 {
+                Button { model.restore(nil) } label: {
+                    Label("还原 \(host.resizedWindows) 个调成手机尺寸的窗口", systemImage: "arrow.uturn.backward")
+                }
+            }
+            Divider()
+            Button { model.filesSheet = true } label: { Label("电脑文件", systemImage: "folder") }
+            Button { model.portForwardSheet = true } label: { Label("端口转发", systemImage: "arrow.left.arrow.right") }
+            PowerMenu(host: host, confirming: $confirming)
+            Button(role: .destructive) { model.disconnect() } label: { Label("断开连接", systemImage: "xmark.circle") }
+        } label: {
+            Image(systemName: host.resizedWindows > 0 ? "ellipsis.circle.fill" : "ellipsis.circle")
+                .foregroundStyle(host.resizedWindows > 0 ? Color.orange : Color.accentColor)
+                .imageScale(.large)
         }
+        .textCase(nil)
+        .accessibilityLabel("\(host.hostname.isEmpty ? "这台电脑" : host.hostname) 的更多操作")
+        .powerConfirmation($confirming, host: host.hostname, model: model)
     }
 }
+

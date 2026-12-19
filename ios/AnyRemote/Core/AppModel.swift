@@ -43,6 +43,9 @@ final class AppModel: ObservableObject {
     private var bonjourNearby: [NearbyHost] = []
     private let bonjour = BonjourBrowser()
     @Published private(set) var saved: [SavedComputer] = []
+    /// Names given to computers on this phone (电脑 › 左滑 › 编辑), by host ID.
+    @Published private(set) var computerNames: [String: String] =
+        UserDefaults.standard.dictionary(forKey: "computerNames") as? [String: String] ?? [:]
     /// The AnyRemote account: this phone's standing on it, the devices on it, devices asking to join.
     @Published private(set) var account: AccountStatus? { didSet { syncAvatar() } }
     /// The account's picture, fetched for avatarFor.
@@ -1129,6 +1132,13 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Gives a computer a name on this phone; "" goes back to the computer's own.
+    func rename(_ c: Computer, to name: String) {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        computerNames[c.id] = n.isEmpty ? nil : n
+        UserDefaults.standard.set(computerNames, forKey: "computerNames")
+    }
+
     private func persistSaved() {
         if let data = try? JSONEncoder().encode(saved) {
             UserDefaults.standard.set(data, forKey: "savedComputers")
@@ -1159,6 +1169,12 @@ final class AppModel: ObservableObject {
             } else {
                 nearbyOnly.append(Computer(id: n.hostID, name: n.name, reach: reach, onAccount: false, nearby: n))
             }
+        }
+        for (id, var c) in byID {
+            if let n = computerNames[id] { c.name = n; byID[id] = c }
+        }
+        for i in nearbyOnly.indices {
+            if let n = computerNames[nearbyOnly[i].id] { nearbyOnly[i].name = n }
         }
         let mine = byID.values.sorted { a, b in
             if (a.reach == .offline) != (b.reach == .offline) { return b.reach == .offline }

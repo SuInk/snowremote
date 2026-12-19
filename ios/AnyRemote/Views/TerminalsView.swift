@@ -24,7 +24,6 @@ struct TerminalsView: View {
             }
             .toolbar {
                 if model.connection.phase == .connected {
-                    ToolbarItem(placement: .principal) { ComputerCapsule(host: model.connection.host) }
                     ToolbarItem(placement: .topBarTrailing) { NewTerminalMenu() }
                 }
             }
