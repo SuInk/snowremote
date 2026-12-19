@@ -54,10 +54,6 @@ struct WindowsView: View {
                         Button { searching.toggle() } label: { Image(systemName: "magnifyingglass") }
                             .accessibilityLabel("搜索窗口")
                     }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { adding = true } label: { Image(systemName: "plus") }
-                            .accessibilityLabel("添加窗口")
-                    }
                     if !snap.displays.isEmpty {
                         ToolbarItem(placement: .topBarTrailing) { DesktopButton(displays: snap.displays) }
                     }
