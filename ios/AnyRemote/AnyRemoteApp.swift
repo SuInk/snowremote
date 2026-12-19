@@ -87,6 +87,9 @@ struct RootView: View {
         .sheet(isPresented: Binding(get: { model.portForwardSheet && model.streaming == nil && !model.showComputers }, set: { model.portForwardSheet = $0 })) {
             PortForwardView()
         }
+        .sheet(isPresented: Binding(get: { model.filesSheet && model.streaming == nil && !model.showComputers }, set: { model.filesSheet = $0 })) {
+            RemoteFilesView()
+        }
         .modelPrompts(when: !model.showComputers)
     }
 }

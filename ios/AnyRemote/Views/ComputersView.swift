@@ -192,7 +192,7 @@ private struct CurrentConnectionRow: View {
                 ?? model.computers.nearbyOnly.first(where: { $0.id == s.host.hostID }) {
                 model.switchTo(c)
             } else if s.phase == .connected, let snap = model.snapshot,
-                      let d = snap.displays.first(where: \.main) ?? snap.displays.first {
+                      let d = model.preferredDisplay(snap.displays) {
                 model.streaming = .desktop(d)
             }
     }

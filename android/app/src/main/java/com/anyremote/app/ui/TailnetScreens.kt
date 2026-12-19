@@ -112,7 +112,7 @@ fun TailnetSignInCard(tn: TailnetModel) {
             Text("登录 Tailscale，人在外面也能连", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
             Text(
-                "不登录也能用：同一 Wi-Fi 下的电脑会自动出现。登录后，同一账号里的电脑在哪都能连上，不用配对。",
+                "第一次连电脑，要登录和电脑同一个 Tailscale 账号。连过一次后，在同一 Wi-Fi 下不登录也能连；登录了，人在外面也能连。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (st.state == "error") {

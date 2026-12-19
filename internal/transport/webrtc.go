@@ -25,6 +25,7 @@ type Peer struct {
 	mu        sync.RWMutex
 	framesDC  *webrtc.DataChannel
 	inputDC   *webrtc.DataChannel
+	audioDC   *webrtc.DataChannel // the computer's sound: unordered, never resent (late sound is useless)
 	connected atomic.Bool
 	sendSeq   atomic.Uint32
 	sealer    Sealer // nil: DTLS only (a peer that doesn't seal)
@@ -148,6 +149,17 @@ func NewOfferPeer(iceServers []protocol.ICEServer, cb PeerCallbacks) (*Peer, pro
 	}
 	p.attachInputDC(inputDC)
 
+	noRetransmits := uint16(0)
+	audioDC, err := pc.CreateDataChannel("audio", &webrtc.DataChannelInit{
+		Ordered:        &orderedFalse,
+		MaxRetransmits: &noRetransmits,
+	})
+	if err != nil {
+		_ = pc.Close()
+		return nil, protocol.WebRTCSDPPayload{}, err
+	}
+	p.attachAudioDC(audioDC)
+
 	offer, err := pc.CreateOffer(nil)
 	if err != nil {
 		_ = pc.Close()
@@ -186,6 +198,8 @@ func NewAnswerPeer(offerSDP protocol.WebRTCSDPPayload, iceServers []protocol.ICE
 			p.attachFramesDC(dc)
 		case "input":
 			p.attachInputDC(dc)
+		case "audio":
+			p.attachAudioDC(dc)
 		}
 	})
 
@@ -300,6 +314,52 @@ func (p *Peer) TrySendVideoFrame(vf protocol.VideoFrame) error {
 		}
 	}
 	return nil
+}
+
+// ErrNoAudioChannel: the peer is older and opened no audio channel; send the sound another way.
+var ErrNoAudioChannel = errors.New("webrtc audio channel not open")
+
+// SendAudio sends one sound packet (a CodecAAC frame) on the audio channel. A packet is dropped
+// rather than queued behind others: sound that arrives late is only a delay.
+func (p *Peer) SendAudio(vf protocol.VideoFrame) error {
+	p.mu.RLock()
+	dc := p.audioDC
+	p.mu.RUnlock()
+	if dc == nil || dc.ReadyState() != webrtc.DataChannelStateOpen {
+		return ErrNoAudioChannel
+	}
+	if dc.BufferedAmount() > 32*1024 {
+		return nil // ~0.5 s of sound already waiting: skip this packet
+	}
+	return dc.Send(p.seal(protocol.EncodeVideoFrame(vf)))
+}
+
+// HasAudioChannel says whether the audio channel is open.
+func (p *Peer) HasAudioChannel() bool {
+	p.mu.RLock()
+	dc := p.audioDC
+	p.mu.RUnlock()
+	return dc != nil && dc.ReadyState() == webrtc.DataChannelStateOpen
+}
+
+func (p *Peer) attachAudioDC(dc *webrtc.DataChannel) {
+	dc.OnOpen(func() {
+		p.mu.Lock()
+		p.audioDC = dc
+		p.mu.Unlock()
+	})
+	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
+		if p.onFrame == nil {
+			return
+		}
+		data, ok := p.open(msg.Data)
+		if !ok {
+			return
+		}
+		if vf, err := protocol.DecodeVideoFrame(data); err == nil && protocol.IsAudio(vf.Codec) {
+			p.onFrame(vf)
+		}
+	})
 }
 
 func (p *Peer) SendInput(ev protocol.InputEvent) error {

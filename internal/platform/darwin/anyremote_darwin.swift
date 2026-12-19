@@ -14,6 +14,7 @@ import OpenDirectory
 import dnssd
 import VideoToolbox
 import CoreVideo
+import AVFoundation
 
 // MARK: - Data Models (Matches internal/protocol JSON layout)
 
@@ -1967,8 +1968,10 @@ public func ar_list_displays_json() -> UnsafeMutablePointer<CChar>? {
         }
     }
     let main = CGMainDisplayID()
-    // The phone-shaped screen is how a display is shown, not a display of its own.
-    let out: [[String: Any]] = ids.prefix(Int(count)).filter { !PhoneScreen.shared.isVirtual($0) }.map { id in
+    // The phone-shaped screen is how a display is shown, not a display of its own; a display
+    // mirroring another shows the same picture, so only the one it mirrors is listed.
+    let out: [[String: Any]] = ids.prefix(Int(count))
+        .filter { !PhoneScreen.shared.isVirtual($0) && CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay }.map { id in
         let b = CGDisplayBounds(id)
         return [
             "display_id": Int(id | displayStreamFlag),
@@ -2793,4 +2796,210 @@ public func ar_lock_screen() -> Int32 {
     }
     typealias Lock = @convention(c) () -> Int32
     return unsafeBitCast(sym, to: Lock.self)()
+}
+
+// MARK: - The computer's sound (远程声音)
+
+
+/// Captures what the Mac plays (less AnyRemote's own sound) with ScreenCaptureKit and encodes it
+/// as AAC-LC, 48 kHz stereo. Packets wait in a short queue for ar_audio_poll; when nobody takes
+/// them the oldest go, so the sound never falls behind.
+final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    static let sampleRate = 48000.0
+    static let channels: AVAudioChannelCount = 2
+    private var stream: SCStream?
+    private let queue = DispatchQueue(label: "anyremote.audio")
+    private var converter: AVAudioConverter?
+    private var pcmFormat: AVAudioFormat?
+    private let aacFormat: AVAudioFormat
+    private let lock = NSLock()
+    private var packets: [(ts: UInt64, data: Data)] = []
+    // PCM not yet encoded: the encoder takes 1024 frames a packet.
+    private var pending: AVAudioPCMBuffer?
+
+    override init() {
+        var asbd = AudioStreamBasicDescription(mSampleRate: AudioCapture.sampleRate, mFormatID: kAudioFormatMPEG4AAC,
+                                               mFormatFlags: 0, mBytesPerPacket: 0, mFramesPerPacket: 1024,
+                                               mBytesPerFrame: 0, mChannelsPerFrame: UInt32(AudioCapture.channels),
+                                               mBitsPerChannel: 0, mReserved: 0)
+        aacFormat = AVAudioFormat(streamDescription: &asbd)!
+        super.init()
+    }
+
+    func start() -> Bool {
+        let sem = DispatchSemaphore(value: 0)
+        var content: SCShareableContent?
+        var err: Error?
+        SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { c, e in
+            content = c; err = e; sem.signal()
+        }
+        guard sem.wait(timeout: .now() + 5) == .success, let content, let display = content.displays.first else {
+            setLastError("no display to capture sound from: \(err?.localizedDescription ?? "timed out")")
+            return false
+        }
+        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let cfg = SCStreamConfiguration()
+        cfg.capturesAudio = true
+        cfg.excludesCurrentProcessAudio = true
+        cfg.sampleRate = Int(AudioCapture.sampleRate)
+        cfg.channelCount = Int(AudioCapture.channels)
+        // The picture isn't wanted: as small and rare as ScreenCaptureKit allows.
+        cfg.width = 2
+        cfg.height = 2
+        cfg.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+        cfg.queueDepth = 3
+        let s = SCStream(filter: filter, configuration: cfg, delegate: self)
+        do {
+            try s.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
+            try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        } catch {
+            setLastError("audio output: \(error.localizedDescription)")
+            return false
+        }
+        var startErr: Error?
+        let started = DispatchSemaphore(value: 0)
+        s.startCapture { e in startErr = e; started.signal() }
+        guard started.wait(timeout: .now() + 5) == .success else {
+            setLastError("audio capture timed out")
+            return false
+        }
+        if let startErr {
+            setLastError("audio capture failed: \(startErr.localizedDescription)")
+            return false
+        }
+        stream = s
+        return true
+    }
+
+    func stop() {
+        stream?.stopCapture { _ in }
+        stream = nil
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        setLastError("audio capture stopped: \(error.localizedDescription)")
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .audio, sb.isValid, let fd = CMSampleBufferGetFormatDescription(sb),
+              let asbdPtr = CMAudioFormatDescriptionGetStreamBasicDescription(fd) else { return }
+        let frames = AVAudioFrameCount(CMSampleBufferGetNumSamples(sb))
+        guard frames > 0 else { return }
+        var asbd = asbdPtr.pointee
+        guard let inFormat = AVAudioFormat(streamDescription: &asbd) else { return }
+        if pcmFormat == nil || pcmFormat! != inFormat {
+            pcmFormat = inFormat
+            converter = AVAudioConverter(from: inFormat, to: aacFormat)
+            converter?.bitRate = 128_000
+            pending = nil
+        }
+        guard let buf = AVAudioPCMBuffer(pcmFormat: inFormat, frameCapacity: frames) else { return }
+        buf.frameLength = frames
+        let st = CMSampleBufferCopyPCMDataIntoAudioBufferList(sb, at: 0, frameCount: Int32(frames), into: buf.mutableAudioBufferList)
+        guard st == noErr else { return }
+        append(buf)
+        encodeWhole()
+    }
+
+    private func append(_ buf: AVAudioPCMBuffer) {
+        guard let fmt = pcmFormat else { return }
+        let have = pending?.frameLength ?? 0
+        guard let joined = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: have + buf.frameLength) else { return }
+        for src in [pending, buf].compactMap({ $0 }) {
+            copyFrames(src, into: joined)
+        }
+        pending = joined
+    }
+
+    private func copyFrames(_ src: AVAudioPCMBuffer, into dst: AVAudioPCMBuffer, from: AVAudioFrameCount = 0, count: AVAudioFrameCount? = nil) {
+        let n = count ?? (src.frameLength - from)
+        let srcList = UnsafeMutableAudioBufferListPointer(src.mutableAudioBufferList)
+        let dstList = UnsafeMutableAudioBufferListPointer(dst.mutableAudioBufferList)
+        let bpf = Int(src.format.streamDescription.pointee.mBytesPerFrame)
+        for i in 0..<min(srcList.count, dstList.count) {
+            guard let s = srcList[i].mData, let d = dstList[i].mData else { continue }
+            memcpy(d + Int(dst.frameLength) * bpf, s + Int(from) * bpf, Int(n) * bpf)
+            dstList[i].mDataByteSize = UInt32((Int(dst.frameLength) + Int(n)) * bpf)
+        }
+        dst.frameLength += n
+    }
+
+    /// Encodes every whole 1024 frames waiting; the rest waits for more.
+    private func encodeWhole() {
+        guard let conv = converter, let fmt = pcmFormat, let all = pending else { return }
+        var used: AVAudioFrameCount = 0
+        while all.frameLength - used >= 1024 {
+            guard let chunk = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 1024) else { return }
+            copyFrames(all, into: chunk, from: used, count: 1024)
+            used += 1024
+            let out = AVAudioCompressedBuffer(format: aacFormat, packetCapacity: 4, maximumPacketSize: conv.maximumOutputPacketSize)
+            var fed = false
+            var cerr: NSError?
+            let status = conv.convert(to: out, error: &cerr) { _, outStatus in
+                if fed { outStatus.pointee = .noDataNow; return nil }
+                fed = true
+                outStatus.pointee = .haveData
+                return chunk
+            }
+            if status == .error { continue }
+            let ts = UInt64(Date().timeIntervalSince1970 * 1_000_000)
+            for i in 0..<Int(out.packetCount) {
+                guard let desc = out.packetDescriptions?[i] else { continue }
+                let data = Data(bytes: out.data + Int(desc.mStartOffset), count: Int(desc.mDataByteSize))
+                lock.lock()
+                packets.append((ts, data))
+                if packets.count > 50 { packets.removeFirst(packets.count - 50) } // ~1 s
+                lock.unlock()
+            }
+        }
+        if used > 0 {
+            let rest = all.frameLength - used
+            if let left = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: max(rest, 1)) {
+                if rest > 0 { copyFrames(all, into: left, from: used, count: rest) }
+                pending = left
+            }
+        }
+    }
+
+    func next() -> (ts: UInt64, data: Data)? {
+        lock.lock(); defer { lock.unlock() }
+        return packets.isEmpty ? nil : packets.removeFirst()
+    }
+}
+
+private var audioCaptures: [UInt64: AudioCapture] = [:]
+private var nextAudioHandle: UInt64 = 1
+private let audioLock = NSLock()
+
+/// Starts capturing the Mac's sound; 0 when it can't (ar_last_error says why).
+@_cdecl("ar_audio_start")
+public func ar_audio_start() -> UInt64 {
+    let cap = AudioCapture()
+    guard cap.start() else { return 0 }
+    audioLock.lock(); defer { audioLock.unlock() }
+    let h = nextAudioHandle
+    nextAudioHandle &+= 1
+    audioCaptures[h] = cap
+    return h
+}
+
+@_cdecl("ar_audio_stop")
+public func ar_audio_stop(_ handle: UInt64) {
+    audioLock.lock()
+    let cap = audioCaptures.removeValue(forKey: handle)
+    audioLock.unlock()
+    cap?.stop()
+}
+
+/// The next AAC packet (malloc'd, free with ar_free_buffer), or nil when none waits.
+@_cdecl("ar_audio_poll")
+public func ar_audio_poll(_ handle: UInt64, _ outTsUs: UnsafeMutablePointer<UInt64>?, _ outLen: UnsafeMutablePointer<Int32>?) -> UnsafeMutableRawPointer? {
+    audioLock.lock()
+    let cap = audioCaptures[handle]
+    audioLock.unlock()
+    guard let cap, let pk = cap.next(), pk.data.count > 0, let buf = malloc(pk.data.count) else { return nil }
+    pk.data.copyBytes(to: buf.assumingMemoryBound(to: UInt8.self), count: pk.data.count)
+    outTsUs?.pointee = pk.ts
+    outLen?.pointee = Int32(pk.data.count)
+    return buf
 }

@@ -154,7 +154,7 @@ private struct WindowList: View {
                     } description: {
                         Text("可以直接看整个桌面，或者打开一个应用")
                     } actions: {
-                        if let d = snapshot.displays.first(where: \.main) ?? snapshot.displays.first {
+                        if let d = model.preferredDisplay(snapshot.displays) {
                             Button("看整个桌面") { model.streaming = .desktop(d) }
                                 .glassProminentButtonStyle()
                         }
@@ -589,7 +589,7 @@ private struct DesktopButton: View {
             Menu {
                 ForEach(displays) { d in
                     Button { model.streaming = .desktop(d) } label: {
-                        Label(d.main ? "\(d.name)（主显示器）" : d.name, systemImage: "display")
+                        Label(model.displayLabel(d, in: displays), systemImage: "display")
                     }
                 }
             } label: {

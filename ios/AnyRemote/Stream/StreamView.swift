@@ -523,8 +523,17 @@ private struct StreamControls<Split: View, Back: View>: View {
     @ViewBuilder
     private var apps: some View {
         let current = session.target
-        if let displays = model.snapshot?.displays, !current.isDesktop,
-           let d = displays.first(where: \.main) ?? displays.first {
+        let displays = model.screens(model.snapshot?.displays ?? [])
+        if displays.count > 1 {
+            // Several screens: one chip each, the one shown lit; from a window, each opens it.
+            ForEach(displays) { d in
+                chip(model.displayLabel(d, in: displays), selected: current.isDesktop && current.window.windowID == d.displayID) {
+                    if !(current.isDesktop && current.window.windowID == d.displayID) { model.streaming = .desktop(d) }
+                }
+                .accessibilityLabel("看屏幕 \(model.displayLabel(d, in: displays))")
+            }
+            Divider().frame(height: 22).overlay(Color.white.opacity(0.2))
+        } else if !current.isDesktop, let d = model.preferredDisplay(model.snapshot?.displays ?? []) {
             chip("整个桌面") { model.streaming = .desktop(d) }
         }
         ForEach((model.snapshot?.apps ?? []).filter { !$0.windows.isEmpty }) { app in
@@ -586,6 +595,8 @@ private struct StreamControls<Split: View, Back: View>: View {
         ForEach(StreamQuality.allCases) { q in
             chip(q.title, selected: session.quality == q) { session.quality = q }
         }
+        Divider().frame(height: 22).overlay(Color.white.opacity(0.2))
+        chip(model.soundOn ? "声音 开" : "声音 关", selected: model.soundOn) { model.soundOn.toggle() }
         if session.target.isDesktop {
             Divider().frame(height: 22).overlay(Color.white.opacity(0.2))
             chip(session.privacy ? "隐私屏保 开" : "隐私屏保 关", selected: session.privacy) { session.privacy.toggle() }
