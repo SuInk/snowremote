@@ -201,10 +201,10 @@ func (a *App) renderMacAdvanced(c *ui.Context) {
 			return
 		}
 		a.renderTailnetSection(c)
+		a.renderWireGuardSection(c)
 		if a.localHost != nil {
 			groupedCard(c, func() { a.renderMacAddrRow(c) })
 		}
-		a.renderMacAgentPrefs(c)
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			sectionHeader(c, tr("SSH 服务器"), "")
 			groupedCard(c, func() {

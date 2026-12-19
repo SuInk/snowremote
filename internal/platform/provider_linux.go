@@ -532,3 +532,31 @@ func (s *x11Session) resize(w xproto.Window, width, height int) error {
 func (s *x11Session) sync() {
 	_, _ = xproto.GetInputFocus(s.c).Reply()
 }
+
+func (p *linuxProvider) PowerActions() []string {
+	return []string{protocol.PowerLock, protocol.PowerDisplaySleep, protocol.PowerSleep,
+		protocol.PowerRestart, protocol.PowerShutdown, protocol.PowerLogout}
+}
+
+// Power uses logind (loginctl, systemctl), which lets the user at the seat do these without root.
+func (p *linuxProvider) Power(action string) error {
+	switch action {
+	case protocol.PowerLock:
+		return runPower("loginctl", "lock-sessions") // a user service has no session of its own
+	case protocol.PowerDisplaySleep:
+		return runPower("xset", "dpms", "force", "off")
+	case protocol.PowerSleep:
+		return runPower("systemctl", "suspend")
+	case protocol.PowerRestart:
+		return runPower("systemctl", "reboot")
+	case protocol.PowerShutdown:
+		return runPower("systemctl", "poweroff")
+	case protocol.PowerLogout:
+		sid := os.Getenv("XDG_SESSION_ID")
+		if sid == "" {
+			sid = "self"
+		}
+		return runPower("loginctl", "terminate-session", sid)
+	}
+	return errors.New("unknown power action " + action)
+}

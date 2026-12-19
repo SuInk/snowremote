@@ -41,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -79,6 +80,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.FlipToFront
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Search
@@ -160,7 +162,7 @@ fun WindowsScreen(model: AppModel) {
                 LaunchedEffect(Unit) {
                     while (true) {
                         if (model.streaming == null) model.requestThumbnails()
-                        delay(15_000)
+                        delay(model.thumbnailIntervalMs)
                     }
                 }
             } else {
@@ -359,7 +361,11 @@ private fun AppRow(
             }
         }
         Spacer(Modifier.width(10.dp))
-        SmallStill(model.thumbnails[w.windowId], w.minimized)
+        DisposableEffect(w.windowId) {
+            model.thumbnailRow(w.windowId, app.id, true)
+            onDispose { model.thumbnailRow(w.windowId, app.id, false) }
+        }
+        if (app.id in model.stillApps) SmallStill(model.thumbnails[w.windowId], w.minimized)
     }
 }
 
@@ -460,6 +466,10 @@ private fun WindowSheet(model: AppModel, app: AppEntry, w: WindowInfo, onDismiss
         SheetItem(Icons.Outlined.FlipToFront, "在电脑上置于最前") { onDismiss(); model.focus(w) }
         SheetItem(Icons.Outlined.AspectRatio, "调整窗口尺寸", onResize)
         if (w.resized) SheetItem(Icons.Outlined.Restore, "恢复原来的尺寸") { onDismiss(); model.restore(w) }
+        if (app.category != "terminal") {
+            val on = app.id in model.stillApps
+            SheetItem(Icons.Outlined.Image, if (on) "不显示缩略图" else "显示缩略图") { onDismiss(); model.setStills(!on, app.id) }
+        }
         val link = model.appLinks.linkFor(StreamTarget(w.windowId, w.title, app.id, w.bounds))
         if (link != null) {
             SheetItem(Icons.Outlined.AddToHomeScreen, "放到主屏幕") {

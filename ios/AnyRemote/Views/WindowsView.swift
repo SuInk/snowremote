@@ -25,7 +25,7 @@ struct WindowsView: View {
                             // Fresh stills while the page is in view (not under a remote window).
                             while !Task.isCancelled {
                                 if model.streaming == nil { model.requestThumbnails() }
-                                try? await Task.sleep(for: .seconds(15))
+                                try? await Task.sleep(for: model.thumbnailInterval)
                             }
                         }
                         .onChange(of: searching) { _, on in if !on { query = "" } }
@@ -154,7 +154,7 @@ private struct WindowList: View {
                     } description: {
                         Text("可以直接看整个桌面，或者打开一个应用")
                     } actions: {
-                        if let d = snapshot.displays.first(where: \.main) ?? snapshot.displays.first {
+                        if let d = model.preferredDisplay(snapshot.displays) {
                             Button("看整个桌面") { model.streaming = .desktop(d) }
                                 .glassProminentButtonStyle()
                         }
@@ -200,8 +200,10 @@ private struct AppRow: View {
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Still(image: model.thumbnails[w.windowID], dimmed: w.minimized) {
-                    AppIconView(app: app, size: 20)
+                if model.stillApps.contains(app.id) {
+                    Still(image: model.thumbnails[w.windowID], dimmed: w.minimized) {
+                        AppIconView(app: app, size: 20)
+                    }
                 }
             }
             .opacity(w.minimized ? 0.55 : 1)
@@ -209,6 +211,8 @@ private struct AppRow: View {
         }
         .buttonStyle(.plain)
         .contextMenu { WindowActions(app: app, window: w) }
+        .onAppear { model.thumbnailRow(w.windowID, app: app.id, visible: true) }
+        .onDisappear { model.thumbnailRow(w.windowID, app: app.id, visible: false) }
         .accessibilityLabel([app.name, subtitle, w.minimized ? "已最小化" : "", status?.text ?? ""].filter { !$0.isEmpty }.joined(separator: "，"))
     }
 
@@ -270,6 +274,12 @@ private struct WindowActions: View {
             }
         } label: {
             Label("调整窗口尺寸", systemImage: "arrow.up.left.and.arrow.down.right")
+        }
+        if app.category != "terminal" {
+            let on = model.stillApps.contains(app.id)
+            Button { model.setStills(!on, for: app.id) } label: {
+                Label(on ? "不显示缩略图" : "显示缩略图", systemImage: on ? "photo.badge.minus" : "photo")
+            }
         }
         if app.installedCLI && app.category != "terminal" {
             Button { model.createTerminal(preset: app.id, title: app.name) } label: {
@@ -579,7 +589,7 @@ private struct DesktopButton: View {
             Menu {
                 ForEach(displays) { d in
                     Button { model.streaming = .desktop(d) } label: {
-                        Label(d.main ? "\(d.name)（主显示器）" : d.name, systemImage: "display")
+                        Label(model.displayLabel(d, in: displays), systemImage: "display")
                     }
                 }
             } label: {

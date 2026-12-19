@@ -445,6 +445,7 @@ func (a *App) renderPreferencesBody(c *ui.Context) {
 					return
 				}
 				a.renderTailnetSection(c)
+				a.renderWireGuardSection(c)
 
 				ui.Column(c).FillWidth().Gap(8).Children(func() {
 					sectionHeader(c, tr("画质"), "")

@@ -7,6 +7,8 @@ struct MeView: View {
     @EnvironmentObject private var model: AppModel
     @AppStorage("portraitMode") private var portraitMode = PortraitMode.columns.rawValue
     @AppStorage("streamQuality") private var streamQuality = StreamQuality.auto.rawValue
+    @State private var wgEditing = false
+    @State private var wgDraft = ""
 
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
@@ -44,7 +46,7 @@ struct MeView: View {
 
                 Section {
                     NavigationLink {
-                        AdvancedSettingsView()
+                        AdvancedSettingsView(wgEditing: $wgEditing, wgDraft: $wgDraft)
                     } label: {
                         Label("高级", systemImage: "slider.horizontal.3")
                     }
@@ -61,6 +63,9 @@ struct MeView: View {
             }
             .navigationTitle("设置")
             .navigationDestination(isPresented: $model.showAccount) { AccountView() }
+            .sheet(isPresented: $wgEditing) {
+                WireGuardEditor(text: $wgDraft)
+            }
         }
     }
 }
@@ -113,10 +118,16 @@ struct AccountsSection: View {
     }
 }
 
-/// 设置 › 高级: the built-in Tailscale node's switch, the control server and the devices on it.
+/// 设置 › 高级: the built-in Tailscale node's switch, its control server and devices, and WireGuard.
 struct AdvancedSettingsView: View {
+    @Binding var wgEditing: Bool
+    @Binding var wgDraft: String
+
     var body: some View {
-        List { TailnetSection() }
+        List {
+            TailnetSection()
+            WireGuardSection(editing: $wgEditing, draft: $wgDraft)
+        }
             .navigationTitle("高级")
             .navigationBarTitleDisplayMode(.inline)
     }

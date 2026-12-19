@@ -160,11 +160,11 @@ func TestDesktopLayout(t *testing.T) {
 	a.localHostOn = true
 	a.page = navDevices
 
-	// 我的设备: this computer, no switch to share it, and no way to someone else's computer.
+	// The device list with this Mac chosen: no switch to share it, and no way to someone else's computer.
 	tt := ui.NewTesterWith(a.View, 1120, 760, ui.TesterOptions{})
 	tt.SetScale(2)
 	if !pump(t, tt, 3*time.Second, func() bool {
-		return tt.HasText("我的设备") && tt.HasText("本机") && !tt.HasText("帮别人远程协助")
+		return tt.HasText("我的设备") && tt.HasText("这台 Mac") && !tt.HasText("帮别人远程协助")
 	}) {
 		t.Fatalf("desktop home; texts: %v", tt.Texts())
 	}
@@ -189,13 +189,9 @@ func TestDesktopLayout(t *testing.T) {
 	}
 	snap(t, tt, "desktop_home.png")
 
-	// 添加电脑… in the computer switcher atop the sidebar opens the dialog: nearby computers, and no
-	// address to type.
-	if err := tt.Click("切换电脑，当前 未连接"); err != nil {
+	// The + atop the sidebar opens 添加电脑: nearby computers, and no address to type.
+	if err := tt.Click("添加电脑"); err != nil {
 		t.Fatal(err)
-	}
-	if err := tt.ChooseMenuItem("添加电脑…"); err != nil {
-		t.Fatalf("%v; menu: %v", err, tt.Menu())
 	}
 	if !pump(t, tt, 2*time.Second, func() bool {
 		return a.addOpen && tt.HasText("正在找附近的电脑…") && !tt.HasText("不在列表里？输入它的地址")

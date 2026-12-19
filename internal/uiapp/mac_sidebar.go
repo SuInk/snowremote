@@ -80,19 +80,24 @@ func (a *App) renderSidebarCard(c *ui.Context, barH float32) {
 	{
 		// Room for the traffic lights, and the button that tucks the sidebar away.
 		ui.Row(c).FillWidth().Height(max(float32(desktopBarH)-sideMargin, barH-sideMargin)).Shrink(0).Padding(0, sideInset, 0, 0).
-			AlignItems(ui.Center).DragWindow().Children(func() {
+			AlignItems(ui.Center).Gap(2).DragWindow().Children(func() {
 			ui.Spacer(c)
+			add := ui.ButtonBase(c.Key("side-add")).Size(28, 28).Radius(7).Center().Shrink(0).Label(tr("添加电脑")).Tooltip(tr("添加电脑") + " ⌘K").FocusRing(false)
+			sideFill(c, add, false)
+			add.Children(func() { sf(c, "plus", svgPlus, 15).Color(t.Text.Alpha(0.75)) })
+			if add.Clicked() {
+				a.addOpen = true
+			}
 			if sideToggleButton(c, "side-hide", tr("收起侧栏")).Clicked() {
 				a.sideHidden = true
 			}
 		})
-		ui.Box(c).FillWidth().Padding(0, sideInset).Shrink(0).Children(func() {
-			a.renderComputerHeader(c)
+		ui.Box(c).FillWidth().Padding(2, sideInset+2, 4, sideInset+2).Shrink(0).Children(func() {
+			ui.SearchField(c.Key("side-search"), &a.deviceSearch).Placeholder(tr("搜索")).FillWidth().Height(30)
 		})
 		ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().Padding(14, sideInset, 12, sideInset).Gap(20).Children(func() {
-				a.renderSidebarPlaces(c)
-				a.renderSidebarAI(c)
+			ui.Column(c).FillWidth().Padding(12, sideInset, 12, sideInset).Children(func() {
+				a.renderSidebarDevices(c)
 			})
 		})
 		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Margin(0, sideInset+4).Background(t.Text.Alpha(0.07))

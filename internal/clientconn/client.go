@@ -23,6 +23,7 @@ import (
 	"anyremote/internal/transport"
 
 	"anyremote/internal/devicechain"
+	"anyremote/internal/wgnet"
 )
 
 var ErrPINRequired = errors.New("pairing PIN required by host")
@@ -40,6 +41,7 @@ const (
 type Callbacks struct {
 	OnSnapshot     func(protocol.StateSnapshot)
 	OnVideoFrame   func(protocol.VideoFrame)
+	OnAudio        func(protocol.VideoFrame) // the computer's sound: CodecAAC packets (StartAudio)
 	OnPopup        func(protocol.WindowPopupNotice)
 	OnThumbnail    func(protocol.WindowThumbnail)
 	OnAppIcon      func(protocol.AppIcon)
@@ -50,7 +52,6 @@ type Callbacks struct {
 	OnRTT          func(rttMs int64)
 	OnTermExit     func(protocol.TermExitNotice)
 	OnUnlockResult func(protocol.UnlockHostResult)
-	OnAgentState   func(protocol.AgentState)
 	OnError        func(code, message string)
 	OnRTCState     func(connected bool)
 	OnDisconnect   func(err error)
@@ -78,15 +79,18 @@ type Client struct {
 	host        protocol.HostInfo // ID, name and whether it keeps passwords (UnlockEscrow)
 	keepPending *keepRequest      // a password sent with Keep, until its result comes back
 
-	rtcMu    sync.Mutex
-	rtc      *transport.Peer
-	rtcAt    time.Time     // when the current peer was offered
-	rtcUp    bool          // it has connected at some point
-	rtcRetry time.Duration // how long a peer that hasn't connected gets before the next try
-	rtcKick  chan struct{} // wakes the supervisor: the direct path just dropped
-	ports    *portfwd.Mux  // TCP connections carried to ports on the computer
-	fileMu   sync.Mutex
-	fileWait map[string]chan protocol.FileResult // uploads waiting for the computer's answer
+	rtcMu     sync.Mutex
+	rtc       *transport.Peer
+	rtcAt     time.Time     // when the current peer was offered
+	rtcUp     bool          // it has connected at some point
+	rtcRetry  time.Duration // how long a peer that hasn't connected gets before the next try
+	rtcKick   chan struct{} // wakes the supervisor: the direct path just dropped
+	ports     *portfwd.Mux  // TCP connections carried to ports on the computer
+	fileMu    sync.Mutex
+	fileWait  map[string]chan protocol.FileResult // uploads waiting for the computer's answer
+	reqWait   map[string]chan protocol.Envelope   // requests (files.go) waiting for their answer, by RequestID
+	reqSeq    atomic.Uint64
+	powerWait map[string]chan protocol.PowerResult // power requests waiting, by action
 
 	forceTCP atomic.Bool
 	// viaTailnet: the connection went through the in-process Tailscale node. WireGuard already makes
@@ -474,6 +478,9 @@ func (c *Client) Endpoint() string {
 // Route is the way this connection goes: "tailnet" through the in-process Tailscale node, else "".
 func (c *Client) Route() string {
 	if c != nil && c.viaTailnet {
+		if wgnet.Usable(c.endpoint) {
+			return "wireguard"
+		}
 		return "tailnet"
 	}
 	return ""
@@ -495,12 +502,6 @@ func (c *Client) LaunchApp(appID, workspacePath string) error {
 		AppID:         appID,
 		WorkspacePath: workspacePath,
 	})
-}
-
-// AgentControl turns the computer's agent screen on or off, or pauses or resumes its agent
-// (protocol.AgentStart, AgentStop, AgentPause, AgentResume).
-func (c *Client) AgentControl(action string) error {
-	return c.sendControl(protocol.MsgAgentControl, protocol.AgentControlRequest{Action: action})
 }
 
 func (c *Client) FocusWindow(windowID uint32) error {
@@ -609,6 +610,10 @@ const fileChunkSize = 256 * 1024
 // SendFile sends a file to the computer, which saves it in ~/Downloads/AnyRemote and, with paste,
 // pastes it into windowID. It returns once the computer has it.
 func (c *Client) SendFile(uploadID, name string, r io.Reader, size int64, windowID uint32, paste bool) (protocol.FileResult, error) {
+	return c.sendFile(uploadID, name, "", r, size, windowID, paste)
+}
+
+func (c *Client) sendFile(uploadID, name, dir string, r io.Reader, size int64, windowID uint32, paste bool) (protocol.FileResult, error) {
 	wait := make(chan protocol.FileResult, 1)
 	c.fileMu.Lock()
 	if c.fileWait == nil {
@@ -631,6 +636,9 @@ func (c *Client) SendFile(uploadID, name string, r io.Reader, size int64, window
 		}
 		final := off+int64(n) >= size || n < len(buf)
 		chunk := protocol.FileChunk{UploadID: uploadID, Name: name, Size: size, Offset: off, Data: buf[:n], Final: final}
+		if off == 0 {
+			chunk.Dir = dir
+		}
 		if final {
 			chunk.Paste, chunk.WindowID = paste, windowID
 		}
@@ -659,6 +667,47 @@ func (c *Client) SendFile(uploadID, name string, r io.Reader, size int64, window
 }
 
 // RequestKeyframe asks for a keyframe of windowID (0: every window) after a picture was lost.
+// Power asks the computer to lock, sleep, restart, shut down or log out (protocol.Power*), and
+// waits for its answer.
+func (c *Client) Power(action string) error {
+	wait := make(chan protocol.PowerResult, 1)
+	c.fileMu.Lock()
+	if c.powerWait == nil {
+		c.powerWait = map[string]chan protocol.PowerResult{}
+	}
+	c.powerWait[action] = wait
+	c.fileMu.Unlock()
+	defer func() {
+		c.fileMu.Lock()
+		if c.powerWait[action] == wait {
+			delete(c.powerWait, action)
+		}
+		c.fileMu.Unlock()
+	}()
+	if err := c.sendControl(protocol.MsgPower, protocol.PowerRequest{Action: action}); err != nil {
+		return err
+	}
+	select {
+	case res := <-wait:
+		if !res.OK {
+			return errors.New(res.Error)
+		}
+		return nil
+	case <-c.closed:
+		if action == protocol.PowerLock || action == protocol.PowerDisplaySleep {
+			return errors.New("连接断开了")
+		}
+		return nil // the computer went before its answer did
+	case <-time.After(20 * time.Second):
+		return errors.New("电脑没有回应")
+	}
+}
+
+// StartAudio asks the computer for its sound, which comes to Callbacks.OnAudio; StopAudio stops it.
+func (c *Client) StartAudio() error { return c.sendControl(protocol.MsgAudioStart, nil) }
+
+func (c *Client) StopAudio() error { return c.sendControl(protocol.MsgAudioStop, nil) }
+
 func (c *Client) RequestKeyframe(windowID uint32) error {
 	return c.sendControl(protocol.MsgKeyframeRequest, protocol.KeyframeRequest{WindowID: windowID})
 }
@@ -928,6 +977,12 @@ func (c *Client) Close() error {
 }
 
 func (c *Client) acknowledgeAndDeliverFrame(vf protocol.VideoFrame) {
+	if protocol.IsAudio(vf.Codec) { // sound isn't paced by acks
+		if c.cb.OnAudio != nil {
+			c.cb.OnAudio(vf)
+		}
+		return
+	}
 	// Immediately send lightweight FrameAck so Host paces TCP in-flight window & runs ABR!
 	_ = c.sendControl(protocol.MsgFrameAck, protocol.FrameAckPayload{
 		WindowID:   vf.WindowID,
@@ -1087,6 +1142,9 @@ func (c *Client) readLoop() {
 		if json.Unmarshal(raw, &env) != nil {
 			continue
 		}
+		if c.deliverAnswer(env) {
+			continue
+		}
 		switch env.Type {
 		case protocol.MsgPong:
 			var p protocol.PingPayload
@@ -1153,6 +1211,17 @@ func (c *Client) readLoop() {
 			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnThumbnail != nil {
 				c.cb.OnThumbnail(p)
 			}
+		case protocol.MsgPowerResult:
+			var p protocol.PowerResult
+			if json.Unmarshal(env.Payload, &p) == nil {
+				c.fileMu.Lock()
+				ch := c.powerWait[p.Action]
+				delete(c.powerWait, p.Action)
+				c.fileMu.Unlock()
+				if ch != nil {
+					ch <- p
+				}
+			}
 		case protocol.MsgFileResult:
 			var p protocol.FileResult
 			if json.Unmarshal(env.Payload, &p) == nil {
@@ -1173,11 +1242,6 @@ func (c *Client) readLoop() {
 			var p protocol.TextFocus
 			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnTextFocus != nil {
 				c.cb.OnTextFocus(p)
-			}
-		case protocol.MsgAgentState:
-			var p protocol.AgentState
-			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnAgentState != nil {
-				c.cb.OnAgentState(p)
 			}
 		case protocol.MsgAppIcon:
 			var p protocol.AppIcon

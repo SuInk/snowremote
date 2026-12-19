@@ -72,6 +72,10 @@ final class AppModel: ObservableObject {
     @Published var unlockSheet = false
     /// The port forwarding sheet is up.
     @Published var portForwardSheet = false
+    /// The computer's files (电脑文件) sheet is up.
+    @Published var filesSheet = false
+    /// Downloads and uploads of the file browser, by id: how far along (0–1).
+    @Published var transferProgress: [String: Double] = [:]
 
     /// The window shown full screen, if any.
     @Published var streaming: StreamTarget? {
@@ -88,7 +92,60 @@ final class AppModel: ObservableObject {
                 noteRecent(t)
             }
             saveLastOpen()
+            if let t = streaming, t.isDesktop {
+                lastDisplay[connection.host.hostID] = t.window.windowID
+            }
+            syncAudio()
         }
+    }
+
+    /// 远程声音: the computer's sound plays while one of its windows or its desktop is shown.
+    /// On unless turned off.
+    @Published var soundOn: Bool = UserDefaults.standard.object(forKey: "remoteSound") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(soundOn, forKey: "remoteSound")
+            syncAudio()
+        }
+    }
+    private let audioPlayer = AudioPlayer()
+    private var audioWanted = false
+
+    private func syncAudio() {
+        let want = soundOn && streaming != nil
+        guard want != audioWanted else { return }
+        audioWanted = want
+        if want {
+            audioPlayer.start()
+            core?.setAudioSink(audioPlayer)
+        } else {
+            audioPlayer.stop()
+        }
+        core?.setAudio(want)
+    }
+
+
+    /// The display last watched on each computer, by host ID: the whole desktop opens on it.
+    private var lastDisplay: [String: UInt32] {
+        get { (UserDefaults.standard.dictionary(forKey: "lastDisplay") as? [String: Int] ?? [:]).mapValues { UInt32($0) } }
+        set { UserDefaults.standard.set(newValue.mapValues { Int($0) }, forKey: "lastDisplay") }
+    }
+
+    /// The computer's screens to choose from (a hook for screens that aren't the person's own).
+    func screens(_ displays: [DisplayInfo]) -> [DisplayInfo] { displays }
+
+    /// The display the whole desktop opens on: the one last watched on this computer, else the
+    /// main one.
+    func preferredDisplay(_ displays: [DisplayInfo]) -> DisplayInfo? {
+        let list = screens(displays)
+        if let id = lastDisplay[connection.host.hostID], let d = list.first(where: { $0.displayID == id }) { return d }
+        return list.first(where: \.main) ?? list.first
+    }
+
+    /// A display's name for buttons: numbered when there are several, and when two share a name.
+    func displayLabel(_ d: DisplayInfo, in displays: [DisplayInfo]) -> String {
+        let list = screens(displays)
+        guard list.count > 1, let i = list.firstIndex(of: d) else { return d.name }
+        return "\(i + 1) · \(d.name)" + (d.main ? "（主）" : "")
     }
     /// An app asked for from a quick action, link or Shortcut, to open once its computer is
     /// connected and lists a window of it; when it was asked for, and whether it was launched.
@@ -120,9 +177,13 @@ final class AppModel: ObservableObject {
     @Published private(set) var icons: [String: UIImage] = [:]
     /// The last still of each computer's whole screen, by host ID: the computers list's pictures.
     @Published private(set) var screenStills: [String: UIImage] = [:]
+    /// Each computer's desktop picture, kept from when it was last connected: shown while it's offline.
+    @Published private(set) var wallpapers: [String: UIImage] = [:]
     /// The last still of each of the connected computer's windows, by window ID.
     @Published private(set) var thumbnails: [UInt32: UIImage] = [:]
     private var thumbnailsAskedAt = Date.distantPast
+    /// The window rows on screen in the windows list: only their stills are asked for.
+    private var visibleThumbnailRows = Set<UInt32>()
 
     @AppStorage("accountUser") var accountUser = ""
     /// Servers added for SSH terminals.
@@ -134,6 +195,7 @@ final class AppModel: ObservableObject {
     private let listener = CoreListener()
     /// This app's own Tailscale node (Tailnet.swift).
     @Published var tailnet = TailnetStatus()
+    @Published var wireguard = WireGuardStatus()
     var tailnetWantLogin = false
     var tailnetOpened = ""
     let tailnetWebAuth = WebAuth()
@@ -184,12 +246,37 @@ final class AppModel: ObservableObject {
         }
         loadSSHHosts()
         startTailnetIfOn()
+        startWireGuardIfOn()
+        // `-startTab settings` on the launch command line (devicectl, Xcode): open on 设置.
+        if UserDefaults.standard.string(forKey: "startTab") == "settings" { tab = .me }
+        #if DEBUG
+        // Tests only: connect straight to a computer and show its desktop (simctl launch with
+        // SIMCTL_CHILD_ANYREMOTE_TEST_CONNECT=host:port).
+        if let ep = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_CONNECT"], !ep.isEmpty {
+            openDesktopNext = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_FILES"] == nil
+            filesSheet = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_FILES"] != nil
+            connect(endpoints: ep)
+        }
+        #endif
         if core == nil {
             alert = "启动失败：" + (err?.localizedDescription ?? "无法创建本机身份")
         }
     }
 
     // MARK: - Lifecycle
+
+    /// The refresh on the computers page: looks for computers afresh, and updates the connected
+    /// one's state and screen still.
+    func refreshComputers() {
+        core?.stopDiscovery()
+        bonjour.stop()
+        core?.startDiscovery()
+        bonjour.start()
+        if connection.phase == .connected {
+            refreshState()
+            requestScreenStill()
+        }
+    }
 
     /// Starts looking for computers and reconnects to the last one, at launch and on returning to
     /// the foreground.
@@ -220,6 +307,18 @@ final class AppModel: ObservableObject {
     func wentToBackground() {
         active = false
         accountPoll?.cancel()
+        // No picture while nobody looks: the computer lifts its privacy curtain. Asked here, not
+        // only by the stream's own screen (which may not be showing), with a moment granted to send
+        // it before the app is put to sleep.
+        if streaming != nil, let core {
+            var task = UIBackgroundTaskIdentifier.invalid
+            task = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(task) }
+            Task.detached {
+                core.stopStream()
+                try? await Task.sleep(for: .seconds(2))
+                await MainActor.run { UIApplication.shared.endBackgroundTask(task) }
+            }
+        }
         reconnectTask?.cancel() // tried again on coming back
         reconnectTask = nil
         core?.stopDiscovery()
@@ -260,6 +359,8 @@ final class AppModel: ObservableObject {
             accountSessionChanged(data)
         case MobilecoreEventTailnet:
             tailnetChanged(data)
+        case MobilecoreEventWireGuard:
+            wireguardChanged(data)
         case MobilecoreEventState:
             guard let s = try? dec.decode(ConnectionState.self, from: data) else { return }
             let was = connection.phase
@@ -313,12 +414,6 @@ final class AppModel: ObservableObject {
                 openPendingTerminal(in: s)
                 openPendingApp(in: s)
                 openDesktopIfNew(s)
-                openAgentIfWanted()
-            }
-        case MobilecoreEventAgent:
-            if let a = try? dec.decode(AgentState.self, from: data), snapshot != nil {
-                snapshot?.agent = a
-                openAgentIfWanted()
             }
         case MobilecoreEventUnlock:
             if let u = try? dec.decode(UnlockStatus.self, from: data) {
@@ -335,7 +430,9 @@ final class AppModel: ObservableObject {
             if let r = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let id = (r["window_id"] as? NSNumber)?.uint32Value, let path = r["path"] as? String,
                let img = UIImage(contentsOfFile: path) {
-                if id & 0x8000_0000 != 0 {
+                if id == 0xFFFF_FFFF {
+                    if !connection.host.hostID.isEmpty { wallpapers[connection.host.hostID] = img }
+                } else if id & 0x8000_0000 != 0 {
                     if !connection.host.hostID.isEmpty { screenStills[connection.host.hostID] = img }
                 } else {
                     thumbnails[id] = img
@@ -367,6 +464,7 @@ final class AppModel: ObservableObject {
     /// How the connection gets there: "Tailscale 直连", "P2P 直连", "局域网".
     func route(short: Bool = false) -> String {
         let c = connection
+        if c.route == "wireguard" { return short ? "WireGuard" : "WireGuard 直连" }
         if c.route == "tailnet" {
             switch c.tailnetPath {
             case "direct": return short ? "Tailscale" : "Tailscale 直连"
@@ -423,8 +521,12 @@ final class AppModel: ObservableObject {
 
     // MARK: - Connecting
 
+    /// The computer being dialed, before it says who it is: the list shows it under its name.
+    @Published var dialing: (id: String, name: String) = ("", "")
+
     func connect(endpoints: String, name: String = "", hostID: String = "") {
         stopReconnecting()
+        dialing = (hostID, name)
         pendingEndpoints = endpoints
         core?.connect(endpoints)
     }
@@ -438,7 +540,7 @@ final class AppModel: ObservableObject {
         let live = connection.phase == .connected || connection.isConnecting
         if live && c.id == connection.host.hostID {
             if connection.phase == .connected, let s = snapshot,
-               let d = s.displays.first(where: \.main) ?? s.displays.first {
+               let d = preferredDisplay(s.displays) {
                 streaming = .desktop(d)
             } else {
                 openDesktopNext = true
@@ -524,7 +626,7 @@ final class AppModel: ObservableObject {
         guard openDesktopNext, connection.phase == .connected else { return }
         openDesktopNext = false
         guard streaming == nil, pendingApp == nil,
-              let d = s.displays.first(where: \.main) ?? s.displays.first else { return }
+              let d = preferredDisplay(s.displays) else { return }
         streaming = .desktop(d)
     }
 
@@ -579,34 +681,6 @@ final class AppModel: ObservableObject {
 
     func refreshState() {
         core?.refreshState()
-    }
-
-    // MARK: - Agent screen
-
-    /// The agent screen is to open once it's on (turned on from the phone, which takes a moment).
-    private var agentWanted = false
-
-    /// Opens the agent screen's stream, turning it on first if it is off.
-    func openAgentScreen() {
-        if let d = snapshot?.agentDisplay {
-            showComputers = false
-            streaming = .desktop(d)
-            return
-        }
-        agentWanted = true
-        core?.agentControl("start")
-    }
-
-    /// "start", "stop", "pause" or "resume" (protocol.AgentControlRequest).
-    func agentControl(_ action: String) {
-        core?.agentControl(action)
-    }
-
-    private func openAgentIfWanted() {
-        guard agentWanted, let d = snapshot?.agentDisplay else { return }
-        agentWanted = false
-        showComputers = false
-        streaming = .desktop(d)
     }
 
     func launchApp(_ app: AppEntry) {
@@ -862,27 +936,59 @@ final class AppModel: ObservableObject {
 
     /// The still of a computer's screen kept from last time, read once.
     func loadScreenStill(_ hostID: String) {
-        guard screenStills[hostID] == nil, let core else { return }
-        let path = core.screenStillPath(hostID)
-        if !path.isEmpty, let img = UIImage(contentsOfFile: path) { screenStills[hostID] = img }
+        guard let core else { return }
+        if screenStills[hostID] == nil {
+            let path = core.screenStillPath(hostID)
+            if !path.isEmpty, let img = UIImage(contentsOfFile: path) { screenStills[hostID] = img }
+        }
+        if wallpapers[hostID] == nil {
+            let wp = core.wallpaperPath(hostID)
+            if !wp.isEmpty, let img = UIImage(contentsOfFile: wp) { wallpapers[hostID] = img }
+        }
     }
 
     /// Asks the connected computer for a fresh still of its main screen, for the computers list.
     func requestScreenStill() {
         guard let core, let s = snapshot, connection.phase == .connected,
               let d = s.displays.first(where: \.main) ?? s.displays.first else { return }
-        core.requestThumbnails(String(d.displayID), maxWidth: 640)
+        core.requestThumbnails("\(d.displayID),\(UInt32.max)", maxWidth: 640)
     }
 
     /// Asks the computer for fresh stills of its windows; not more than once every few seconds.
     func requestThumbnails(force: Bool = false) {
-        guard let core, let s = snapshot, connection.phase == .connected else { return }
+        guard !stillApps.isEmpty, let core, let s = snapshot, connection.phase == .connected else { return }
         guard force || Date().timeIntervalSince(thumbnailsAskedAt) > 5 else { return }
-        let ids = Self.thumbnailWindows(s).prefix(40)
+        // Only the apps picked to show stills, and of those the rows on screen (the first dozen
+        // before any has shown); the computer leaves out stills that haven't changed since it last sent them.
+        let all = s.apps.filter { stillApps.contains($0.id) }.flatMap { $0.windows.map(\.windowID) }
+        let ids = visibleThumbnailRows.isEmpty ? Array(all.prefix(12)) : all.filter { visibleThumbnailRows.contains($0) }
         guard !ids.isEmpty else { return }
         thumbnailsAskedAt = Date()
-        core.requestThumbnails(ids.map(String.init).joined(separator: ","), maxWidth: 480)
+        core.requestThumbnails(ids.map(String.init).joined(separator: ","), maxWidth: 360)
     }
+
+    /// A window row scrolled into view (true) or out of it. One that comes in with no still yet
+    /// gets its own right away.
+    func thumbnailRow(_ id: UInt32, app: String, visible: Bool) {
+        if !visible { visibleThumbnailRows.remove(id); return }
+        visibleThumbnailRows.insert(id)
+        guard stillApps.contains(app), thumbnails[id] == nil, let core, connection.phase == .connected else { return }
+        core.requestThumbnails(String(id), maxWidth: 360)
+    }
+
+    /// The apps whose windows show a still in the windows list. None by default, to save data;
+    /// each is added from its row's menu.
+    @Published private(set) var stillApps: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "stillApps") ?? [])
+
+    /// Shows or hides the stills of an app's windows; a newly shown one gets fresh stills at once.
+    func setStills(_ on: Bool, for app: String) {
+        if on { stillApps.insert(app) } else { stillApps.remove(app) }
+        UserDefaults.standard.set(Array(stillApps), forKey: "stillApps")
+        if on { requestThumbnails(force: true) }
+    }
+
+    /// How long the windows page waits between fresh stills: longer on cellular or a hotspot.
+    var thumbnailInterval: Duration { NetworkWatch.shared.metered ? .seconds(60) : .seconds(15) }
 
     /// The other computers to switch to, for the menu at the top of the windows page.
     var otherComputers: [Computer] {

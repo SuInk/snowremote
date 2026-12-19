@@ -52,9 +52,18 @@ const (
 	MsgKeyframeRequest    MessageType = "keyframe_request"
 	MsgFileChunk          MessageType = "file_chunk"
 	MsgFileResult         MessageType = "file_result"
+	// The computer's files (文件传输): a client lists a folder and reads a file in pieces; each
+	// answer carries the request's RequestID.
+	MsgFileList       MessageType = "file_list"        // FileListRequest, client to host
+	MsgFileListResult MessageType = "file_list_result" // FileList, host to client
+	MsgFileRead       MessageType = "file_read"        // FileReadRequest, client to host
+	MsgFileReadResult MessageType = "file_read_result" // FileReadResult, host to client
 	MsgClipboardSync      MessageType = "clipboard_sync"
 	MsgUnlockHost         MessageType = "unlock_host"
 	MsgUnlockHostResult   MessageType = "unlock_host_result"
+	// 电源: lock, sleep, restart or shut down the computer (PowerRequest); the answer is a PowerResult with the request's RequestID.
+	MsgPower       MessageType = "power"
+	MsgPowerResult MessageType = "power_result"
 
 	// Headless CLI / Persistent PTY Sessions
 	MsgTermCreate MessageType = "term_create"
@@ -78,9 +87,10 @@ const (
 	MsgPortAck    MessageType = "port_ack"    // PortAck, both ways: bytes the other side may send again
 	MsgPortClose  MessageType = "port_close"  // PortClose, both ways
 
-	// The agent screen (AgentState): a client turns it on or off and pauses or resumes the agent.
-	MsgAgentControl MessageType = "agent_control" // AgentControlRequest, client to host
-	MsgAgentState   MessageType = "agent_state"   // AgentState, host to client, whenever it changes
+	// The computer's sound (远程声音): a client asks for it, and the host sends AAC packets as
+	// binary frames with Codec CodecAAC until asked to stop or the client leaves.
+	MsgAudioStart MessageType = "audio_start" // no payload, client to host
+	MsgAudioStop  MessageType = "audio_stop"  // no payload, client to host
 )
 
 // Envelope wraps JSON control messages over WebSocket or WebRTC control DataChannel.
@@ -127,6 +137,8 @@ type HostInfo struct {
 	ResizedWindows    int      `json:"resized_windows,omitempty"`
 	Addresses         []string `json:"addresses,omitempty"`
 	Port              int      `json:"port"`
+	// Power lists the PowerRequest actions the computer can do.
+	Power []string `json:"power,omitempty"`
 }
 
 type Rect struct {
@@ -213,44 +225,15 @@ type StateSnapshot struct {
 	// Displays are the computer's screens, each streamable whole: start a window stream (and send
 	// input) with DisplayID as the window ID.
 	Displays []DisplayInfo `json:"displays,omitempty"`
-	// Agent is the agent screen, on computers that have one.
-	Agent *AgentState `json:"agent,omitempty"`
 }
-
-// AgentState is the agent screen: a screen of its own on the computer, where an AI agent (Claude
-// Code, Codex) works through the computer's MCP tools while the person keeps theirs.
-type AgentState struct {
-	Available bool `json:"available"` // the computer can make one
-	On        bool `json:"on"`
-	// DisplayID is the screen to stream (a DisplayInfo.DisplayID, DisplayStreamFlag set) while On.
-	DisplayID uint32 `json:"display_id,omitempty"`
-	// Paused holds every agent tool call until resumed.
-	Paused bool `json:"paused"`
-	// Status is AIWorking while the agent is using the screen, AIIdle a while after its last call.
-	Status AIStatus `json:"status,omitempty"`
-	// LastAction says, in a few words, what the agent did last ("点击 (120, 300)").
-	LastAction string `json:"last_action,omitempty"`
-	// LastAt is when, Unix milliseconds.
-	LastAt int64 `json:"last_at,omitempty"`
-	// Waiting is how many tool calls are held by the pause.
-	Waiting int `json:"waiting,omitempty"`
-}
-
-// AgentControlRequest asks the computer to do something to its agent screen. The host answers
-// with MsgAgentState (or an error).
-type AgentControlRequest struct {
-	Action string `json:"action"` // AgentStart, AgentStop, AgentPause or AgentResume
-}
-
-const (
-	AgentStart  = "start"
-	AgentStop   = "stop"
-	AgentPause  = "pause"
-	AgentResume = "resume"
-)
 
 // DisplayStreamFlag marks a window ID that stands for a whole display (DisplayInfo.DisplayID).
 const DisplayStreamFlag uint32 = 0x80000000
+
+// WallpaperStillID asks GetThumbnails for the main screen's desktop picture, with no windows on
+// it: what the phone shows for the computer while it's offline. Computers that can't give one
+// skip it.
+const WallpaperStillID uint32 = 0xFFFFFFFF
 
 // IsDisplayStream reports whether a window ID is a whole display.
 func IsDisplayStream(windowID uint32) bool { return windowID&DisplayStreamFlag != 0 }
@@ -261,8 +244,6 @@ type DisplayInfo struct {
 	Name      string `json:"name"`
 	Main      bool   `json:"main"`
 	Bounds    Rect   `json:"bounds"` // global points
-	// Agent marks the agent screen (AgentState).
-	Agent bool `json:"agent,omitempty"`
 }
 
 // Authentication Handshake Payloads
@@ -605,6 +586,49 @@ type FileChunk struct {
 	Final    bool   `json:"final"`
 	Paste    bool   `json:"paste,omitempty"`
 	WindowID uint32 `json:"window_id,omitempty"`
+	// Dir, on the first chunk, saves the file in that folder of the computer instead of
+	// ~/Downloads/AnyRemote (sent from the phone's file browser).
+	Dir string `json:"dir,omitempty"`
+}
+
+// FileListRequest asks for a folder's contents; an empty Path or "~" is the home folder.
+type FileListRequest struct {
+	Path string `json:"path"`
+}
+
+// FileEntry is one item in a folder.
+type FileEntry struct {
+	Name    string `json:"name"`
+	Dir     bool   `json:"dir,omitempty"`
+	Size    int64  `json:"size"`
+	ModTime int64  `json:"mod_time"` // unix seconds
+	Hidden  bool   `json:"hidden,omitempty"`
+}
+
+// FileList is a folder's contents, folders first, then by name.
+type FileList struct {
+	Path    string      `json:"path"`             // absolute
+	Parent  string      `json:"parent,omitempty"` // empty at the root
+	Home    string      `json:"home,omitempty"`
+	Entries []FileEntry `json:"entries"`
+	Error   string      `json:"error,omitempty"`
+}
+
+// FileReadRequest asks for up to Length bytes of a file from Offset.
+type FileReadRequest struct {
+	Path   string `json:"path"`
+	Offset int64  `json:"offset"`
+	Length int    `json:"length"`
+}
+
+// FileReadResult is a piece of a file; EOF when it reaches the end.
+type FileReadResult struct {
+	Path   string `json:"path"`
+	Offset int64  `json:"offset"`
+	Size   int64  `json:"size"`
+	Data   []byte `json:"data"`
+	EOF    bool   `json:"eof,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 // FileResult answers a file's last chunk: where it was saved, and whether it was pasted.
@@ -767,7 +791,14 @@ const (
 	CodecHEVC    uint8 = 4
 	// CodecHEVC444 is only asked for (HEVC with full colour detail); frames come as CodecHEVC.
 	CodecHEVC444 uint8 = 5
+	// CodecAAC is the computer's sound, not a picture: one raw AAC-LC access unit (1024 samples a
+	// channel, no ADTS header) in a frame whose Width is the sample rate, Height the channel count
+	// and WindowID 0. It gets no FrameAck and doesn't count towards the picture's pacing.
+	CodecAAC uint8 = 6
 )
+
+// IsAudio says whether a binary frame carries the computer's sound.
+func IsAudio(codec uint8) bool { return codec == CodecAAC }
 
 // IsVideo says whether codec is a video codec (each picture builds on the last), not still pictures.
 func IsVideo(codec uint8) bool { return codec == CodecH264 || codec == CodecHEVC }
@@ -828,4 +859,26 @@ func DecodeVideoFrame(buf []byte) (VideoFrame, error) {
 		FrameSeq:    binary.BigEndian.Uint32(buf[25:29]),
 		Data:        buf[FrameHeaderBytes:],
 	}, nil
+}
+
+// PowerRequest's actions.
+const (
+	PowerLock         = "lock"          // lock the screen
+	PowerDisplaySleep = "display_sleep" // turn the screens off
+	PowerSleep        = "sleep"         // put the computer to sleep
+	PowerRestart      = "restart"
+	PowerShutdown     = "shutdown"
+	PowerLogout       = "logout"
+)
+
+// PowerRequest asks the computer to do a power action.
+type PowerRequest struct {
+	Action string `json:"action"`
+}
+
+// PowerResult answers a PowerRequest.
+type PowerResult struct {
+	Action string `json:"action"`
+	OK     bool   `json:"ok"`
+	Error  string `json:"error,omitempty"`
 }

@@ -60,11 +60,14 @@ const (
 // - Native iOS 4-Tab Navigation (窗口 · 终端 · 设备 · 设置)
 type App struct {
 	tn                   tailnetUI                    // tailnet_ui.go: the app's own Tailscale node
+	wg                   wireguardUI                  // wireguard_ui.go: the app's own WireGuard network
 	aiLast               map[string]protocol.AIStatus // what each AI window/terminal was doing at the last snapshot
 	aiUnseen             map[string]bool              // finished while not open here: shown as 待回复
 	showOfflineComputers bool
 	sideFolded           map[string]bool // sidebar sections folded away, by key
 	sideHidden           bool            // the Mac sidebar is collapsed (⌘\)
+	deviceSel            string          // the Mac sidebar's chosen device: self, pc:<id>, ph:<id> (mac_devices.go)
+	deviceSearch         string          // the Mac sidebar's search field
 	updatesWatched       bool
 	menuFollowsLanguage  bool
 	addOpen              bool                // the Mac 添加电脑 dialog
@@ -269,6 +272,9 @@ func New(opts Options) (*App, error) {
 	a.setupAccount()
 	if a.settings.TailnetOn && tailnetAutoStart {
 		a.startTailnet()
+	}
+	if a.settings.WireGuardOn && tailnetAutoStart {
+		a.startWireGuard()
 	}
 
 	if opts.AutoStartLocalHost && !isRemoteOnly {
@@ -589,7 +595,6 @@ func (a *App) startEmbeddedHost() {
 		a.localHostErr = fmt.Sprintf(tr("端口 %d 已被占用"), protocol.DefaultPort)
 		return
 	}
-	srv.OnAgentState(func(protocol.AgentState) { a.runUI(func() {}) }) // the 代理屏 switches follow the phone
 	// Devices on this computer's AnyRemote account, or on its Tailscale account: no pairing code, no asking.
 	srv.SetAccess(!a.settings.AccountControlOff, false)
 	srv.SetAccountOnly(true)

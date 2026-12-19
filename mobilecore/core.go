@@ -31,6 +31,7 @@ import (
 	"anyremote/internal/protocol"
 	"anyremote/internal/sshconn"
 	"anyremote/internal/tailnet"
+	"anyremote/internal/wgnet"
 )
 
 // Event kinds, the first argument of Listener.OnEvent; the second is JSON.
@@ -46,7 +47,6 @@ const (
 	EventTextFocus    = "text_focus"    // protocol.TextFocus: a click landed in a text box, or didn't
 	EventStreamStats  = "stream_stats"  // protocol.StreamStats: how the picture is doing, once a second
 	EventFileProgress = "file_progress" // {"upload_id","sent","total"}: a file on its way to the computer
-	EventAgent        = "agent"         // protocol.AgentState: the agent screen changed (on, paused, what the agent did)
 )
 
 // Listener hears the core's events.
@@ -128,6 +128,12 @@ type FrameSink interface {
 	OnFrame(windowID int64, codec, width, height int, seq int64, data []byte)
 }
 
+// AudioSink takes the computer's sound (SetAudio), on a goroutine of the core's own: one raw
+// AAC-LC access unit a call (1024 samples a channel, no ADTS header).
+type AudioSink interface {
+	OnAudio(sampleRate, channels int, data []byte)
+}
+
 // Core is one device's connection to a computer, with its identity.
 type Core struct {
 	// pin is a pairing code sent when connecting (SetPIN), for a computer started with -pin.
@@ -159,10 +165,15 @@ type Core struct {
 	frames chan protocol.VideoFrame // holds the newest picture for the sink
 	video  chan protocol.VideoFrame // H.264 pictures, every one in order
 
-	acctOnce sync.Once
-	acctSess *accountsession.Session // account.go
-	oauth    oauthPending            // oauth.go
-	fwd      forwards                // ports on this phone carried to ports on a computer (portforward.go)
+	acctOnce  sync.Once
+	acctSess  *accountsession.Session // account.go
+	oauth     oauthPending            // oauth.go
+	audioMu   sync.Mutex
+	audioOn   bool // the computer's sound is wanted, on this connection and the next ones
+	audioSink AudioSink
+	audio     chan protocol.VideoFrame
+
+	fwd forwards // ports on this phone carried to ports on a computer (portforward.go)
 
 	videoMu  sync.Mutex
 	videoWin map[uint32]*videoState // each window's video, for spotting a lost picture
@@ -173,6 +184,7 @@ type Core struct {
 
 	tailnetDir     string // tailnet.go
 	tailnetUnwatch func()
+	wgUnwatch      func()
 	sshDir         string // ssh.go
 	sshMu          sync.Mutex
 	sshSt          *sshconn.Store
@@ -194,7 +206,9 @@ func NewCore(configDir, deviceName string, listener Listener) (*Core, error) {
 	store.SetDeviceName(deviceName)
 	c := &Core{store: store, iconDir: filepath.Join(configDir, "icons"), listener: listener, deviceName: deviceName,
 		sshDir: filepath.Join(configDir, "ssh"), tailnetDir: filepath.Join(configDir, "tailnet"),
-		state: StateEvent{Phase: PhaseIdle}, frames: make(chan protocol.VideoFrame, 1), video: make(chan protocol.VideoFrame, 120)}
+		state: StateEvent{Phase: PhaseIdle}, frames: make(chan protocol.VideoFrame, 1), video: make(chan protocol.VideoFrame, 120),
+		audio: make(chan protocol.VideoFrame, 32)}
+	go c.pumpAudio()
 	go c.pumpFrames(c.frames)
 	go c.pumpFrames(c.video)
 	return c, nil
@@ -245,17 +259,33 @@ func (c *Core) Connect(endpoints string) {
 		// Back in front after the app was put away, the Tailscale node takes a few seconds to be
 		// on the tailnet again: a computer reached only that way (away from home) waits for it
 		// rather than failing at once.
+		// The local network first, at once: at home the computer answers there in a moment,
+		// without waiting for Tailscale.
+		ep := ""
 		if c.wantsTailnet(cands) && !tailnet.Running() {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			tailnet.WaitRunning(ctx)
-			cancel()
+			var local []string
+			for _, x := range cands {
+				if host, _, err := net.SplitHostPort(x); (err != nil || !tailnet.IsTailnetHost(host)) && !wgnet.Usable(x) {
+					local = append(local, x)
+				}
+			}
+			if len(local) > 0 {
+				ep = raceOnly(local)
+			}
+			if ep == "" {
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				tailnet.WaitRunning(ctx)
+				cancel()
+			}
 			if !c.current(seq) {
 				return
 			}
 		}
-		ep := cands[0]
-		if len(cands) > 1 {
-			ep = race(cands, "")
+		if ep == "" {
+			ep = cands[0]
+			if len(cands) > 1 {
+				ep = race(cands, "")
+			}
 		}
 		log.Printf("[mobilecore] connect %v: trying %s", cands, ep)
 		c.dial(seq, ep, tailnetFallback(cands, ep))
@@ -313,11 +343,11 @@ func (c *Core) wantsTailnet(cands []string) bool {
 // the phone: a computer knows whose device it is only over Tailscale, and trusts it on the local
 // network too after that first time.
 func tailnetFallback(cands []string, ep string) string {
-	if tailnet.Usable(ep) {
+	if overlay(ep) {
 		return ""
 	}
 	for _, c := range cands {
-		if c != ep && tailnet.Usable(c) {
+		if c != ep && overlay(c) {
 			return c
 		}
 	}
@@ -339,11 +369,6 @@ func (c *Core) dial(seq uint64, endpoint, fallback string) {
 					c.maybeAutoUnlock(s.Host)
 				}
 			},
-			OnAgentState: func(st protocol.AgentState) {
-				if c.current(seq) {
-					c.emit(EventAgent, st)
-				}
-			},
 			OnUnlockResult: func(r protocol.UnlockHostResult) {
 				if c.current(seq) {
 					c.unlockResult(r)
@@ -352,6 +377,11 @@ func (c *Core) dial(seq uint64, endpoint, fallback string) {
 			OnVideoFrame: func(vf protocol.VideoFrame) {
 				if c.current(seq) {
 					c.offerFrame(vf)
+				}
+			},
+			OnAudio: func(vf protocol.VideoFrame) {
+				if c.current(seq) {
+					c.offerAudio(vf)
 				}
 			},
 			OnTermExit: func(n protocol.TermExitNotice) {
@@ -427,7 +457,9 @@ func (c *Core) dial(seq uint64, endpoint, fallback string) {
 	if err != nil {
 		log.Printf("[mobilecore] connect %s: %v", endpoint, err)
 		code, msg := classify(err)
-		if code == ErrCodeNotOnAccount && fallback != "" && c.current(seq) {
+		// Refused by the computer (the phone is on none of its accounts), or not reached at all
+		// (the phone is away from that network): Tailscale is tried next.
+		if (code == ErrCodeNotOnAccount || code == ErrCodeNetwork) && fallback != "" && c.current(seq) {
 			log.Printf("[mobilecore] trying %s over Tailscale", fallback)
 			c.dial(seq, fallback, "")
 			return
@@ -443,6 +475,11 @@ func (c *Core) dial(seq uint64, endpoint, fallback string) {
 		_ = c.term.Rebind(cli) // the open terminal carries on over the new connection
 	}
 	c.termMu.Unlock()
+	c.audioMu.Lock()
+	if c.audioOn {
+		_ = cli.StartAudio() // sound was on: it carries on over the new connection
+	}
+	c.audioMu.Unlock()
 	c.unlockMu.Lock()
 	c.unlockBusy, c.unlockFailedLock = false, false
 	c.unlockMu.Unlock()
@@ -463,13 +500,42 @@ func classify(err error) (code, message string) {
 	case errors.Is(err, clientconn.ErrPINRequired), errors.As(err, &denied), strings.Contains(msg, "Tailscale"), strings.Contains(msg, "同一账号"), strings.Contains(msg, "AnyRemote 账号"):
 		// It wants a pairing code (an older computer), asks its person, or lets in only devices on its
 		// AnyRemote account or its Tailscale account.
-		return ErrCodeNotOnAccount, "这台电脑不在你的 AnyRemote 账号里，也没有登录你的 Tailscale 账号"
+		return ErrCodeNotOnAccount, "这台电脑不在你的 AnyRemote 账号里，没登录你的 Tailscale 账号，这部手机也不在它的 WireGuard 配置里"
 	}
 	if plain := clientconn.DescribeDialError(err); plain != "" {
 		return ErrCodeNetwork, plain
 	}
 	return ErrCodeNetwork, "无法连接电脑：" + msg
 }
+
+// raceOnly is the first of cands to answer, or "" when none does.
+func raceOnly(cands []string) string {
+	won := make(chan string, len(cands))
+	for _, ep := range cands {
+		go func(ep string) {
+			ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+			defer cancel()
+			var d net.Dialer
+			conn, err := d.DialContext(ctx, "tcp", ep)
+			if err != nil {
+				won <- ""
+				return
+			}
+			_ = conn.Close()
+			won <- ep
+		}(ep)
+	}
+	for range cands {
+		if ep := <-won; ep != "" {
+			return ep
+		}
+	}
+	return ""
+}
+
+// overlay: ep is reached through one of this app's own networks (Tailscale or WireGuard), where a
+// computer knows the phone is the user's own.
+func overlay(ep string) bool { return tailnet.Usable(ep) || wgnet.Usable(ep) }
 
 // race dials each candidate and returns the first that answers; fallback (or the first
 // candidate) when none does.
@@ -478,12 +544,12 @@ func race(cands []string, fallback string) string {
 	for _, ep := range cands {
 		go func(ep string) {
 			addr := ep
-			if tailnet.Usable(ep) {
+			if overlay(ep) {
 				// Through this app's Tailscale node: right after the local network has had its chance.
 				time.Sleep(400 * time.Millisecond)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-			if tailnet.Usable(addr) {
+			if overlay(addr) {
 				// Finding the other device over the tailnet can take a moment the first time, longer
 				// over a phone network.
 				ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
@@ -505,6 +571,19 @@ func race(cands []string, fallback string) string {
 	}
 	if fallback != "" {
 		return fallback
+	}
+	return untried(cands, overlay)
+}
+
+// untried is the address to dial when no candidate answered a quick probe: one on this app's own
+// network (Tailscale or WireGuard) first. Away from home the computer's local address can't answer,
+// while over a phone network Tailscale's first packets may go through a relay far away and only
+// make it with the longer wait of a real connection.
+func untried(cands []string, onOverlay func(string) bool) string {
+	for _, c := range cands {
+		if onOverlay(c) {
+			return c
+		}
 	}
 	return cands[0]
 }
@@ -1122,7 +1201,7 @@ func (c *Core) ScreenStillPath(hostID string) string {
 	best, bestT := "", time.Time{}
 	for _, e := range ents {
 		id, err := strconv.ParseUint(strings.TrimSuffix(e.Name(), ".jpg"), 10, 32)
-		if err != nil || !protocol.IsDisplayStream(uint32(id)) || !strings.HasSuffix(e.Name(), ".jpg") {
+		if err != nil || uint32(id) == protocol.WallpaperStillID || !protocol.IsDisplayStream(uint32(id)) || !strings.HasSuffix(e.Name(), ".jpg") {
 			continue
 		}
 		if fi, err := e.Info(); err == nil && fi.ModTime().After(bestT) {
@@ -1130,6 +1209,19 @@ func (c *Core) ScreenStillPath(hostID string) string {
 		}
 	}
 	return best
+}
+
+// WallpaperPath is the desktop picture of a computer kept from when it was last connected, for
+// the computers list while it's offline; "" when there is none.
+func (c *Core) WallpaperPath(hostID string) string {
+	if hostID == "" || strings.ContainsAny(hostID, `/\.`) {
+		return ""
+	}
+	p := filepath.Join(filepath.Dir(c.iconDir), "thumbs", hostID, strconv.FormatUint(uint64(protocol.WallpaperStillID), 10)+".jpg")
+	if _, err := os.Stat(p); err != nil {
+		return ""
+	}
+	return p
 }
 
 func (c *Core) saveThumbnail(th protocol.WindowThumbnail) {
@@ -1155,14 +1247,6 @@ func (c *Core) saveThumbnail(th protocol.WindowThumbnail) {
 func (c *Core) LaunchApp(appID string) {
 	if cli := c.client(); cli != nil {
 		_ = cli.LaunchApp(appID, "")
-	}
-}
-
-// AgentControl turns the computer's agent screen on or off ("start", "stop"), or pauses or
-// resumes its agent ("pause", "resume"). The answer comes as an EventAgent.
-func (c *Core) AgentControl(action string) {
-	if cli := c.client(); cli != nil {
-		_ = cli.AgentControl(action)
 	}
 }
 
@@ -1199,7 +1283,7 @@ func (c *Core) StartDiscovery() {
 				if h.Host.HostID == "" || h.Host.HostID == self || time.Since(h.LastSeen) > 15*time.Second {
 					continue
 				}
-				list = append(list, NearbyHost{HostID: h.Host.HostID, Name: h.Host.Hostname, Endpoint: h.Endpoint, Source: h.Source, HasGUI: h.Host.HasGUI})
+				list = append(list, NearbyHost{HostID: h.Host.HostID, Name: h.Host.Hostname, Endpoint: strings.Join(append([]string{h.Endpoint}, h.Others...), ","), Source: h.Source, HasGUI: h.Host.HasGUI})
 			}
 			sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
 			if list == nil {
@@ -1259,6 +1343,65 @@ func (c *Core) SendFile(uploadID, path, name string, windowID int64, paste bool)
 	}
 	b, _ := json.Marshal(res)
 	return string(b), nil
+}
+
+// SetAudioSink sets (or, with nil, clears) where the computer's sound goes.
+func (c *Core) SetAudioSink(s AudioSink) {
+	c.audioMu.Lock()
+	c.audioSink = s
+	c.audioMu.Unlock()
+}
+
+// SetAudio turns the computer's sound (远程声音) on or off. It stays as set across reconnects.
+func (c *Core) SetAudio(on bool) {
+	c.audioMu.Lock()
+	c.audioOn = on
+	c.audioMu.Unlock()
+	cli := c.client()
+	if cli == nil {
+		return
+	}
+	if on {
+		_ = cli.StartAudio()
+	} else {
+		_ = cli.StopAudio()
+	}
+}
+
+// AudioOn says whether the computer's sound is asked for.
+func (c *Core) AudioOn() bool {
+	c.audioMu.Lock()
+	defer c.audioMu.Unlock()
+	return c.audioOn
+}
+
+// offerAudio queues a sound packet for the sink, dropping the oldest when the sink is behind.
+func (c *Core) offerAudio(vf protocol.VideoFrame) {
+	vf.Data = append([]byte(nil), vf.Data...)
+	select {
+	case c.audio <- vf:
+		return
+	default:
+	}
+	select {
+	case <-c.audio:
+	default:
+	}
+	select {
+	case c.audio <- vf:
+	default:
+	}
+}
+
+func (c *Core) pumpAudio() {
+	for vf := range c.audio {
+		c.audioMu.Lock()
+		s, on := c.audioSink, c.audioOn
+		c.audioMu.Unlock()
+		if s != nil && on {
+			s.OnAudio(int(vf.Width), int(vf.Height), vf.Data)
+		}
+	}
 }
 
 // SetPIN sets a pairing code to send when connecting, "" for none: for a computer started with
@@ -1390,3 +1533,13 @@ func (c *Core) SetAutoUnlockFor(hostID string, on bool) {
 
 // ConnectedHostID is the ID of the computer connected now, "" when none.
 func (c *Core) ConnectedHostID() string { return c.host().HostID }
+
+// Power asks the connected computer to "lock", "display_sleep", "sleep", "restart", "shutdown"
+// or "logout"; the actions it can do are in its HostInfo's power list.
+func (c *Core) Power(action string) error {
+	cli := c.client()
+	if cli == nil {
+		return errors.New("还没有连接电脑")
+	}
+	return cli.Power(action)
+}

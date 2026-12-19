@@ -46,6 +46,8 @@ extension AppModel {
     /// The welcome (登录 Tailscale) instead of the computers: the node isn't on a tailnet, and isn't
     /// just starting up after having been on one.
     var tailnetNeedsLogin: Bool {
+        // The user's own WireGuard network finds and reaches computers too: no need for Tailscale.
+        if wireguardOn && !wireguardConfig.isEmpty { return false }
         switch tailnet.state {
         case "running": return false
         case "starting": return !(tailnetOn && tailnetLoggedIn)

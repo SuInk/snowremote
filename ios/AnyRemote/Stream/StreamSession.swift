@@ -475,10 +475,7 @@ final class StreamSession: ObservableObject {
             d.removeObject(forKey: "desktopPointer")
         }
         pointer = target.isDesktop && (d.object(forKey: "desktopPointer") as? Bool ?? true)
-        if target.isDesktop, model.snapshot?.agent?.displayID == target.window.windowID {
-            // The agent screen is watched as it is: it keeps the shape the agent works on.
-            mode = .fitWidth
-        } else if target.isDesktop {
+        if target.isDesktop {
             // By default the screen itself is made phone-shaped (手机比例).
             mode = PortraitMode(rawValue: d.string(forKey: "desktopMode") ?? "") ?? .reflow
         } else {
@@ -517,6 +514,9 @@ final class StreamSession: ObservableObject {
     }
 
     func start() {
+        // Not in front (opened in the background, or put away before it got here): no picture,
+        // and no privacy curtain on the computer for nobody to look at. It starts on coming back.
+        guard UIApplication.shared.applicationState != .background else { return }
         running = true
         core?.setWindowSink(windowID, s: receiver)
         pushSettings(restart: true)

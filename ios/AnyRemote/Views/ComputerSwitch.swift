@@ -8,6 +8,7 @@ import SwiftUI
 struct ComputerCapsule: View {
     @EnvironmentObject private var model: AppModel
     let host: HostInfo
+    @State private var confirming: PowerAction?
 
     var body: some View {
         Button { model.showComputers = true } label: {
@@ -25,9 +26,12 @@ struct ComputerCapsule: View {
             }
         .buttonStyle(.plain)
         .contextMenu {
+            Button { model.filesSheet = true } label: { Label("电脑文件", systemImage: "folder") }
             Button { model.portForwardSheet = true } label: { Label("端口转发", systemImage: "arrow.left.arrow.right") }
+            PowerMenu(host: host, confirming: $confirming)
             Button(role: .destructive) { model.disconnect() } label: { Label("断开连接", systemImage: "xmark.circle") }
         }
+        .powerConfirmation($confirming, host: host.hostname, model: model)
         .accessibilityLabel("\(host.hostname)，\(model.route())，换电脑")
     }
 }

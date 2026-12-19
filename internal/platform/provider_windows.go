@@ -795,3 +795,23 @@ func setClipboardText(u []uint16) error {
 
 // ptrOf is memory a Windows call returned as a number (GlobalLock), as a pointer.
 func ptrOf(p uintptr) unsafe.Pointer { return *(*unsafe.Pointer)(unsafe.Pointer(&p)) }
+
+func (p *winProvider) PowerActions() []string {
+	return []string{protocol.PowerLock, protocol.PowerSleep, protocol.PowerRestart, protocol.PowerShutdown, protocol.PowerLogout}
+}
+
+func (p *winProvider) Power(action string) error {
+	switch action {
+	case protocol.PowerLock:
+		return runPower("rundll32.exe", "user32.dll,LockWorkStation")
+	case protocol.PowerSleep:
+		return runPower("rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0")
+	case protocol.PowerRestart:
+		return runPower("shutdown.exe", "/r", "/t", "0")
+	case protocol.PowerShutdown:
+		return runPower("shutdown.exe", "/s", "/t", "0")
+	case protocol.PowerLogout:
+		return runPower("shutdown.exe", "/l")
+	}
+	return errors.New("unknown power action " + action)
+}

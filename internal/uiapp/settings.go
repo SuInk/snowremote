@@ -66,6 +66,8 @@ type UserSettings struct {
 	// (Headscale), "" for Tailscale's own. No omitempty on TailnetOn: off must be saved, as on is the default.
 	TailnetOn         bool   `json:"tailnet_on"`
 	TailnetControlURL string `json:"tailnet_control_url,omitempty"`
+	// WireGuardOn: join the WireGuard network in wireguard.conf (wireguard_ui.go).
+	WireGuardOn bool `json:"wireguard_on,omitempty"`
 
 	// SignInProviders is the account service's ways to sign in as last fetched: the sign-in shows
 	// their buttons at once, and the fresh answer replaces them (usually with the same).
