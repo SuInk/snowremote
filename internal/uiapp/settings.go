@@ -90,6 +90,8 @@ type UserSettings struct {
 
 	// 通用: keep this computer from sleeping on its own while plugged in, so it stays reachable.
 	KeepAwakeOff bool `json:"keep_awake_off,omitempty"`
+	// 通用: this Mac's clipboard is not shared with the devices connected to it (on by default).
+	ClipboardShareOff bool `json:"clipboard_share_off,omitempty"`
 }
 
 // appVersion is shown at the foot of the settings page; keep it in step with mygo.json.

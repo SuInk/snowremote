@@ -796,6 +796,8 @@
   "开机时打开": "Open at login",
   "登录这台 Mac 时自动打开 AnyRemote，你的其他设备随时能连上。": "Open AnyRemote when you log in to this Mac, so your other devices can always connect.",
   "保持唤醒": "Keep awake",
+  "共享剪贴板": "Share clipboard",
+  "已连接的手机可以拿到这台 Mac 复制的文字，也可以把文字粘贴过来。": "Connected phones can get text copied on this Mac, and paste text into it.",
   "接着电源时不自动睡眠，免得连不上；屏幕照常关闭。": "Don't sleep while plugged in, so it stays reachable; the display still turns off.",
   "高级": "Advanced",
   "SSH 服务器": "SSH servers",

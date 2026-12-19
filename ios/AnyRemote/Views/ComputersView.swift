@@ -320,13 +320,29 @@ private struct ComputerRow: View {
                         }
                     }
                     if let failed = model.failure(computer) {
-                        Text(failed).font(.subheadline).foregroundStyle(.red).lineLimit(2)
+                        // One quiet line: why the last try failed, without the "连不上：" every one starts with.
+                        HStack(spacing: 4) {
+                            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                            Text(Self.shortFailure(failed)).lineLimit(1).minimumScaleFactor(0.85)
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondary)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("连不上：\(Self.shortFailure(failed))")
                     } else {
                         Text(subtitle).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)
             }
+    }
+
+    /// "连不上：电脑上的 AnyRemote 没在运行" → "AnyRemote 没在运行": short enough for one line.
+    static func shortFailure(_ s: String) -> String {
+        var t = s
+        for p in ["连不上：", "连不上:", "连接失败："] where t.hasPrefix(p) { t.removeFirst(p.count) }
+        if t.hasPrefix("电脑上的 ") { t.removeFirst("电脑上的 ".count) }
+        return t
     }
 
     private var badge: ScreenThumb.Badge? {

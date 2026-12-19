@@ -598,6 +598,7 @@ func (a *App) startEmbeddedHost() {
 	// Devices on this computer's AnyRemote account, or on its Tailscale account: no pairing code, no asking.
 	srv.SetAccess(!a.settings.AccountControlOff, false)
 	srv.SetAccountOnly(true)
+	srv.SetClipboardSharing(!a.settings.ClipboardShareOff)
 	a.localHost = srv
 	a.localHostCtx = ctx
 	a.localHostCancel = cancel

@@ -59,6 +59,7 @@ const (
 	MsgFileRead       MessageType = "file_read"        // FileReadRequest, client to host
 	MsgFileReadResult MessageType = "file_read_result" // FileReadResult, host to client
 	MsgClipboardSync      MessageType = "clipboard_sync"
+	MsgClipboardGet       MessageType = "clipboard_get" // the computer answers with its clipboard_sync
 	MsgUnlockHost         MessageType = "unlock_host"
 	MsgUnlockHostResult   MessageType = "unlock_host_result"
 	// 电源: lock, sleep, restart or shut down the computer (PowerRequest); the answer is a PowerResult with the request's RequestID.
@@ -494,9 +495,15 @@ type PingPayload struct {
 	ClientTimeMs int64 `json:"client_time_ms"`
 }
 
+// ClipboardPayload is text copied on one side, for the other's clipboard. In the computer's answer
+// to MsgClipboardGet, Off says the computer doesn't share its clipboard (its setting).
 type ClipboardPayload struct {
 	Text string `json:"text"`
+	Off  bool   `json:"off,omitempty"`
 }
+
+// MaxClipboardText is the most text either side takes from, or puts on, a clipboard in one go.
+const MaxClipboardText = 1 << 20
 
 // UnlockHostRequest carries a macOS account password sealed end to end for the computer (X25519, plus
 // ML-KEM-768 when the computer offers it, then AES-256-GCM) from the controlling client to wake and

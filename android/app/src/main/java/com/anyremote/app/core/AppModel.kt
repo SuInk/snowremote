@@ -67,6 +67,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// Unlocking the computer's screen, and ports forwarded from it.
     val unlock: UnlockModel
     val forwards: PortForwardModel
+    /// The clipboard shared with the connected computer (ClipboardShare.kt).
+    val clipboard: ClipboardShare
     private val main = Handler(Looper.getMainLooper())
     /// Other parts of the app (unlock, port forwarding, file sending…) listen for their own core events.
     /// Declared before init: the models built there subscribe at once.
@@ -99,6 +101,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         ssh = SshModel(core, viewModelScope)
         unlock = UnlockModel(core, this)
         forwards = PortForwardModel(core)
+        clipboard = ClipboardShare(app, this)
         prefs.getString("savedComputers", null)?.let {
             val list = runCatching { json.decodeFromString(ListSerializer(SavedComputer.serializer()), it) }.getOrDefault(emptyList())
             saved = collapseReplaced(list)
@@ -124,7 +127,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         account.becameActive()
         startDiscovery()
         when (connection.phase) {
-            ConnectionState.PHASE_CONNECTED, ConnectionState.PHASE_CONNECTING -> return
+            ConnectionState.PHASE_CONNECTED -> {
+                clipboard.requestFromComputer() // what was copied on the computer while away
+                return
+            }
+            ConnectionState.PHASE_CONNECTING -> return
             ConnectionState.PHASE_FAILED -> if (connection.errorCode != Mobilecore.ErrCodeLost && reconnectTries == 0) return
         }
         if (reconnectTries > 0 && reconnectHostId.isNotEmpty()) {

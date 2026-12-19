@@ -326,6 +326,15 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
                     ) {
+                        // The phone's copied text, onto the computer's clipboard and pasted into the window.
+                        FilledTonalButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                model.clipboard.pasteToComputer { input.key("v", listOf("cmd")) }
+                            },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
+                            modifier = Modifier.height(38.dp),
+                        ) { Text("粘贴到电脑") }
                         KEYS.forEach { (label, key, mods) ->
                             FilledTonalButton(
                                 onClick = {
@@ -372,6 +381,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         }
         model.files.upload?.let {
             UploadCapsule(it, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 40.dp, start = 16.dp, end = 16.dp))
+        } ?: model.clipboard.notice?.let {
+            ClipCapsule(it, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 40.dp, start = 16.dp, end = 16.dp))
         }
     }
 }
@@ -391,6 +402,14 @@ private fun statusText(model: AppModel, title: String, st: StreamStats?): String
         } else model.rttMs?.let { parts.add("$it ms") }
     } else if (model.connection.connecting) parts.add("正在重新连接…")
     return parts.joinToString(" · ")
+}
+
+/// A short line on what happened to the clipboard shared with the computer.
+@Composable
+fun ClipCapsule(text: String, modifier: Modifier = Modifier) {
+    Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 4.dp, modifier = modifier) {
+        Text(text, maxLines = 1, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+    }
 }
 
 /// The capsule showing a file on its way, and where it went.
