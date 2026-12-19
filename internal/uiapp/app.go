@@ -85,7 +85,7 @@ type App struct {
 	win            *mygo.Window
 	pendingUI      chan func()
 	simulateMobile bool
-	// prefsSub is the 设置 page open one level down: "", "account", "network", "creds" or "general".
+	// prefsSub is the 设置 page open one level down: "", "account", "creds" or "general".
 	prefsSub  string
 	services  ui.Services
 	hasSvc    bool

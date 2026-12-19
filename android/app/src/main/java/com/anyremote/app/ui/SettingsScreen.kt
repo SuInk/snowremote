@@ -48,8 +48,6 @@ fun SettingsScreen(model: AppModel) {
                     Column {
                         Row2("账号", (if (tn.status.running) "Tailscale 已登录" else "未登录") + "  ›") { page = "账号" }
                         Divider()
-                        Row2("网络", (if (tn.status.running) "Tailscale 已连上" else "仅局域网") + "  ›") { page = "网络" }
-                        Divider()
                         Row2("凭证", "›") { page = "凭证" }
                         Divider()
                         Row2("通用", "›") { page = "通用" }
@@ -71,8 +69,7 @@ fun SettingsScreen(model: AppModel) {
         }
         else -> SubPage(p, { page = null }) {
             when (p) {
-                "账号" -> item { TailnetGroup(tn, account = true) }
-                "网络" -> item { TailnetGroup(tn, account = false) }
+                "账号" -> item { TailnetGroup(tn) }
                 else -> item {
                     Group("关于") {
                         Row2("版本", "0.1（安卓预览版）")

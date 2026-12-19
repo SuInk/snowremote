@@ -130,11 +130,8 @@ extension AppModel {
     }
 }
 
-/// 设置 › 账号: the Tailscale sign-in and the control server. 设置 › 网络: the built-in node's switch
-/// and the devices online.
+/// 设置 › 账号 › Tailscale: the built-in node, its sign-in, the devices online and the control server.
 struct TailnetSection: View {
-    enum Part { case account, network }
-    var part: Part
     @EnvironmentObject private var model: AppModel
     @State private var on = false
     @State private var editingControl = false
@@ -143,14 +140,15 @@ struct TailnetSection: View {
     var body: some View {
         let st = model.tailnet
         Section {
-            if part == .network {
-                Toggle(isOn: $on) {
-                    Label("内置 Tailscale", systemImage: "point.3.connected.trianglepath.dotted")
-                }
-                .onChange(of: on) { _, v in
-                    if v != model.tailnetOn { model.setTailnet(on: v) }
-                }
-                if on && st.running {
+            Toggle(isOn: $on) {
+                Label("内置 Tailscale", systemImage: "point.3.connected.trianglepath.dotted")
+            }
+            .onChange(of: on) { _, v in
+                if v != model.tailnetOn { model.setTailnet(on: v) }
+            }
+            if on {
+                statusRow(st)
+                if st.running {
                     ForEach(st.onlinePeers) { p in
                         LabeledContent {
                             Text(pathText(p)).font(.footnote).foregroundStyle(.secondary)
@@ -161,12 +159,6 @@ struct TailnetSection: View {
                             }
                         }
                     }
-                }
-            } else {
-                if model.tailnetOn {
-                    statusRow(st)
-                } else {
-                    Text("内置 Tailscale 已关闭，到「网络」里打开。").foregroundStyle(.secondary)
                 }
                 Button {
                     controlDraft = model.tailnetControlURL
@@ -179,9 +171,7 @@ struct TailnetSection: View {
         } header: {
             Text("Tailscale")
         } footer: {
-            Text(part == .network
-                 ? "不用另装 Tailscale，也不用 VPN 权限。同一账号的电脑自动出现，先试局域网再试 Tailscale。"
-                 : "个人免费套餐就够。")
+            Text("不用另装 Tailscale，也不用 VPN 权限，个人免费套餐就够。同一账号的电脑自动出现。")
         }
         .onAppear { on = model.tailnetOn }
         .alert("控制服务器", isPresented: $editingControl) {

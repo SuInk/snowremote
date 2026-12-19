@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 设置: four rows — 账号, 网络, 凭证, 通用 — with the details one level down, and the version in
+/// 设置: three rows — 账号, 凭证, 通用 — with the details one level down, and the version in
 /// small print at the bottom.
 struct MeView: View {
     @EnvironmentObject private var model: AppModel
@@ -14,21 +14,12 @@ struct MeView: View {
             List {
                 Section {
                     NavigationLink {
-                        AccountSettingsView()
+                        AccountSettingsView(wgEditing: $wgEditing, wgDraft: $wgDraft)
                     } label: {
                         LabeledContent {
                             Text(accountStatus)
                         } label: {
                             Label("账号", systemImage: "person.crop.circle")
-                        }
-                    }
-                    NavigationLink {
-                        NetworkSettingsView(wgEditing: $wgEditing, wgDraft: $wgDraft)
-                    } label: {
-                        LabeledContent {
-                            Text(networkStatus)
-                        } label: {
-                            Label("网络", systemImage: "network")
                         }
                     }
                     NavigationLink {
@@ -54,43 +45,30 @@ struct MeView: View {
         }
     }
 
+    /// One line for both networks: Tailscale first, then WireGuard, else 未登录.
     private var accountStatus: String {
-        model.tailnet.running ? "Tailscale 已登录" : "未登录"
-    }
-
-    private var networkStatus: String {
         let wg = model.wireguard
         let ts = model.tailnet.running
         if wg.running {
             let ip = wg.addresses?.first.map { String($0.split(separator: "/").first ?? "") } ?? ""
             return ts ? "Tailscale · WireGuard" : "WireGuard · \(ip)"
         }
-        return ts ? "Tailscale 已连上" : "仅局域网"
+        return ts ? "Tailscale 已登录" : "未登录"
     }
 }
 
-/// 设置 › 账号: the Tailscale sign-in and its control server. (The AnyRemote account goes here too.)
+/// 设置 › 账号: Tailscale (sign-in, switch, devices, control server) and WireGuard. (The AnyRemote
+/// account goes here too.)
 struct AccountSettingsView: View {
-    var body: some View {
-        List {
-            TailnetSection(part: .account)
-        }
-        .navigationTitle("账号")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-/// 设置 › 网络: the built-in Tailscale and WireGuard networks.
-struct NetworkSettingsView: View {
     @Binding var wgEditing: Bool
     @Binding var wgDraft: String
 
     var body: some View {
         List {
-            TailnetSection(part: .network)
+            TailnetSection()
             WireGuardSection(editing: $wgEditing, draft: $wgDraft)
         }
-        .navigationTitle("网络")
+        .navigationTitle("账号")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

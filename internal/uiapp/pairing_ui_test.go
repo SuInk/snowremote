@@ -242,14 +242,14 @@ func TestPreferencesAreFew(t *testing.T) {
 	a.page = navPreferences
 	tt := ui.NewTesterWith(a.View, 1120, 760, ui.TesterOptions{})
 	tt.SetScale(2)
-	// 设置: one status card and four rows — 账号, 网络, 凭证, 通用; no 画质 or clipboard (they're in a
+	// 设置: one status card and three rows — 账号, 凭证, 通用; no 画质 or clipboard (they're in a
 	// window's ⋯ menu), no pairing code, no account or gateway, and none of the details.
 	if !pump(t, tt, 2*time.Second, func() bool {
-		return tt.HasText("账号") && tt.HasText("网络") && tt.HasText("凭证") && tt.HasText("通用")
+		return tt.HasText("账号") && tt.HasText("凭证") && tt.HasText("通用")
 	}) {
 		t.Fatalf("preferences; texts: %v", tt.Texts())
 	}
-	for _, gone := range []string{"内置 Tailscale", "内置 WireGuard", "保持唤醒", "画质", "粘贴时同步剪贴板", "安全", "语言", "网关", "Connect 网关", "允许同账号设备控制这台 Mac", "滚轮速度倍率", "恢复出厂默认偏好设置", "允许他人用配对码协助", srv.PIN()} {
+	for _, gone := range []string{"网络", "内置 Tailscale", "内置 WireGuard", "保持唤醒", "画质", "粘贴时同步剪贴板", "安全", "语言", "网关", "Connect 网关", "允许同账号设备控制这台 Mac", "滚轮速度倍率", "恢复出厂默认偏好设置", "允许他人用配对码协助", srv.PIN()} {
 		if tt.HasText(gone) {
 			t.Errorf("%q is still on the settings page", gone)
 		}
@@ -259,8 +259,7 @@ func TestPreferencesAreFew(t *testing.T) {
 	}
 	snap(t, tt, "desktop_prefs.png")
 	for _, p := range []struct{ row, want, file string }{
-		{"账号", "控制服务器", "desktop_prefs_account.png"},
-		{"网络", "内置 WireGuard", "desktop_prefs_network.png"},
+		{"账号", "内置 WireGuard", "desktop_prefs_account.png"},
 		{"凭证", "SSH 密钥和密码", "desktop_prefs_creds.png"},
 		{"通用", "保持唤醒", "desktop_prefs_general.png"},
 	} {

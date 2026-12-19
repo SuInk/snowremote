@@ -21,7 +21,7 @@ import (
 //
 // A Mac lets in the devices on its Tailscale account (and the ones paired before): there is no switch
 // to share it. Settings is one card saying whether other devices can control it (and the permission it
-// still needs), then four rows — 账号, 网络, 凭证, 通用 — each opening its page; 通用 has the two
+// still needs), then three rows — 账号 (Tailscale and WireGuard), 凭证, 通用 — each opening its page; 通用 has the two
 // switches (开机时打开, 保持唤醒) and 高级 (SSH servers, language, updates and the rest).
 // 清晰度 and the clipboard are in a remote window's ⋯ menu, where they're changed while connected.
 
@@ -95,7 +95,7 @@ func (a *App) applyKeepAwake() {
 // in one card, then the switches; everything else folds away under 高级.
 func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 	t := c.Theme()
-	sub := map[string]string{"account": tr("账号"), "network": tr("网络"), "creds": tr("凭证"), "general": tr("通用")}
+	sub := map[string]string{"account": tr("账号"), "creds": tr("凭证"), "general": tr("通用")}
 	if name, ok := sub[a.prefsSub]; ok {
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 			if macLink(c, "prefs-back", "‹ "+tr("设置")) {
@@ -105,9 +105,7 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 		ui.Text(c, name).FontSize(26).FontWeight(700).Padding(0, 2)
 		switch a.prefsSub {
 		case "account":
-			a.renderTailnetSection(c, "account")
-		case "network":
-			a.renderTailnetSection(c, "network")
+			a.renderTailnetSection(c, "")
 			a.renderWireGuardSection(c)
 		case "creds":
 			groupedCard(c, func() {
@@ -133,23 +131,23 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 	}
 	ui.Text(c, tr("设置")).FontSize(26).FontWeight(700).Padding(0, 2)
 	a.renderMacStatusCard(c)
-	acct, netw := tr("未登录"), tr("仅局域网")
+	// One line for both networks: Tailscale first, then WireGuard, else 未登录.
+	acct := tr("未登录")
 	if tailnet.Running() {
-		acct, netw = tr("Tailscale 已登录"), tr("Tailscale 已连上")
+		acct = tr("Tailscale 已登录")
 	}
 	if wg := wgnet.Current(); wg.State == wgnet.StateRunning {
-		netw = "WireGuard"
+		acct = "WireGuard"
 		if len(wg.Addresses) > 0 {
-			netw += " · " + strings.Split(wg.Addresses[0], "/")[0]
+			acct += " · " + strings.Split(wg.Addresses[0], "/")[0]
 		}
 		if tailnet.Running() {
-			netw = "Tailscale · WireGuard"
+			acct = "Tailscale · WireGuard"
 		}
 	}
 	groupedCard(c, func() {
 		rows := []struct{ key, title, value string }{
 			{"account", tr("账号"), acct},
-			{"network", tr("网络"), netw},
 			{"creds", tr("凭证"), ""},
 			{"general", tr("通用"), ""},
 		}
