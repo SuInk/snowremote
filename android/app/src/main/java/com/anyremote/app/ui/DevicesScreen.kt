@@ -1,5 +1,12 @@
 package com.anyremote.app.ui
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.rotate
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -76,6 +83,14 @@ fun DevicesScreen(model: AppModel) {
             CenterAlignedTopAppBar(
                 title = { Text("电脑") },
                 actions = {
+                    val scope = rememberCoroutineScope()
+                    var refreshing by remember { mutableStateOf(false) }
+                    val turn by animateFloatAsState(if (refreshing) 360f else 0f, tween(if (refreshing) 800 else 0), label = "refresh")
+                    IconButton(enabled = !refreshing, onClick = {
+                        refreshing = true
+                        model.refreshComputers()
+                        scope.launch { delay(1200); refreshing = false }
+                    }) { Icon(Icons.Filled.Refresh, "刷新", Modifier.rotate(turn)) }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Filled.Add, "添加") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

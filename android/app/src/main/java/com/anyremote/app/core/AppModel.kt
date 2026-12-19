@@ -141,6 +141,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         forwards.stopAll() // forwarded ports listen on loopback, where other apps could reach them
     }
 
+    /** The refresh on the computers page: looks for computers afresh, and updates the connected one. */
+    fun refreshComputers() {
+        core?.stopDiscovery()
+        startDiscovery()
+        if (connection.connected) {
+            core?.refreshState()
+            core?.requestThumbnails(WALLPAPER_ID.toString(), 640)
+        }
+    }
+
     private fun startDiscovery() {
         if (multicast == null) {
             val wifi = getApplication<Application>().getSystemService(Context.WIFI_SERVICE) as? WifiManager
