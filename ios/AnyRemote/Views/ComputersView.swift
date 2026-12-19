@@ -21,6 +21,15 @@ struct ComputerList: View {
     @State private var showOffline = true
     @State private var showOnline = true
     @State private var addingSSH = false
+    @State private var refreshing = false
+
+    /// Looks for computers afresh; the spinner turns for a moment so the tap is seen.
+    private func refresh() async {
+        refreshing = true
+        model.refreshComputers()
+        try? await Task.sleep(for: .seconds(1.2))
+        refreshing = false
+    }
     /// Shown in a tab's page rather than the panel: no close button, the tab's title.
     var embedded: Bool
     /// The tab's title when embedded.
@@ -91,6 +100,7 @@ struct ComputerList: View {
             }
             // Plain: a grouped or sidebar list rounds each row its own (large) way over the cards.
             .listStyle(.plain)
+            .refreshable { await refresh() }
             .listRowSpacing(10)
             .scrollContentBackground(.hidden)
             .background(Color(uiColor: .systemGroupedBackground))
@@ -102,6 +112,17 @@ struct ComputerList: View {
                         Button { model.showComputers = false } label: { Image(systemName: "xmark") }
                             .accessibilityLabel("关闭")
                     }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task { await refresh() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .rotationEffect(.degrees(refreshing ? 360 : 0))
+                            .animation(refreshing ? .linear(duration: 0.8).repeatForever(autoreverses: false) : .default, value: refreshing)
+                    }
+                    .disabled(refreshing)
+                    .accessibilityLabel("刷新")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Menu {
