@@ -79,7 +79,7 @@ struct ComputerList: View {
                   }
                 } header: {
                     // Still looking: a small spinner by the title, not a row of its own.
-                    FoldHeader(title: online.isEmpty && !active ? "正在查找附近的电脑" : "在线 \(online.count + (active ? 1 : 0))",
+                    FoldHeader(title: "在线 \(online.count + (active ? 1 : 0))",
                                open: $showOnline, busy: online.isEmpty && !active)
                 }
 

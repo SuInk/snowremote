@@ -324,9 +324,8 @@ final class AppModel: ObservableObject {
                 reconnectTask?.cancel()
                 reconnectTask = nil
                 redial(reconnectHostID)
-            } else if let last = saved.max(by: { $0.lastConnected < $1.lastConnected }) {
-                connect(endpoints: last.endpoints, name: last.name, hostID: last.hostID)
             }
+            // No connecting by itself to the last computer: the person picks one.
         }
     }
 
@@ -676,6 +675,7 @@ final class AppModel: ObservableObject {
     /// connect by itself when exactly one of the person's computers is online, as there is nothing
     /// to choose.
     private func connectToOnlyComputer() {
+        return // the person picks the computer, even when only one is online
         guard active, !autoPicked, Date().timeIntervalSince(activeSince) < 20 else { return }
         switch connection.phase {
         case .connected, .connecting: return
@@ -708,6 +708,7 @@ final class AppModel: ObservableObject {
     /// At launch: the window that was open when the app was last put away (and closed by the
     /// system since), if that was in the last half hour.
     private func reopenLastWindow() {
+        return // nothing opens by itself: the person picks the computer and the window
         guard restoreLastOpen else { return }
         restoreLastOpen = false
         guard streaming == nil, pendingApp == nil,
