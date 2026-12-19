@@ -15,6 +15,8 @@ struct HostInfo: Codable, Equatable {
     var canUnlock: Bool = false
     var loginUser: String = ""
     var resizedWindows: Int = 0
+    /// The power actions the computer can do (PowerAction raw values).
+    var power: [String] = []
 
     enum CodingKeys: String, CodingKey {
         case hostID = "host_id", hostname, os
@@ -24,6 +26,7 @@ struct HostInfo: Codable, Equatable {
         case screenLocked = "screen_locked"
         case canUnlock = "can_unlock", loginUser = "login_user"
         case resizedWindows = "resized_windows"
+        case power
     }
 
     init() {}
@@ -33,6 +36,7 @@ struct HostInfo: Codable, Equatable {
         hostID = try c.decodeIfPresent(String.self, forKey: .hostID) ?? ""
         hostname = try c.decodeIfPresent(String.self, forKey: .hostname) ?? ""
         os = try c.decodeIfPresent(String.self, forKey: .os) ?? ""
+        power = try c.decodeIfPresent([String].self, forKey: .power) ?? []
         hasGUI = try c.decodeIfPresent(Bool.self, forKey: .hasGUI) ?? false
         screenRecordingGranted = try c.decodeIfPresent(Bool.self, forKey: .screenRecordingGranted) ?? false
         accessibilityGranted = try c.decodeIfPresent(Bool.self, forKey: .accessibilityGranted) ?? false

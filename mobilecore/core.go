@@ -1333,3 +1333,13 @@ func (c *Core) pinCode() string {
 	defer c.mu.Unlock()
 	return c.pin
 }
+
+// Power asks the connected computer to "lock", "display_sleep", "sleep", "restart", "shutdown"
+// or "logout"; the actions it can do are in its HostInfo's power list.
+func (c *Core) Power(action string) error {
+	cli := c.client()
+	if cli == nil {
+		return errors.New("还没有连接电脑")
+	}
+	return cli.Power(action)
+}

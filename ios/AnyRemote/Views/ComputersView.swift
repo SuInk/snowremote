@@ -125,6 +125,7 @@ private struct CurrentConnectionRow: View {
     @EnvironmentObject private var model: AppModel
     @State private var photos: [PhotosPickerItem] = []
     @State private var pickingPhotos = false
+    @State private var confirmingPower: PowerAction?
     @State private var pickingFiles = false
 
     var body: some View {
@@ -162,11 +163,13 @@ private struct CurrentConnectionRow: View {
                 } label: {
                     Label("传文件", systemImage: "doc.on.doc")
                 }
+                PowerMenu(host: s.host, confirming: $confirmingPower)
                 Divider()
             }
             Button { model.refreshState() } label: { Label("刷新", systemImage: "arrow.clockwise") }
             Button(role: .destructive) { model.disconnect() } label: { Label("断开", systemImage: "xmark.circle") }
         }
+        .powerConfirmation($confirmingPower, host: s.host.hostname, model: model)
         .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { model.send(files: urls, pasteInto: nil) }

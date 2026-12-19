@@ -76,15 +76,16 @@ type Client struct {
 	host        protocol.HostInfo // ID, name and whether it keeps passwords (UnlockEscrow)
 	keepPending *keepRequest      // a password sent with Keep, until its result comes back
 
-	rtcMu    sync.Mutex
-	rtc      *transport.Peer
-	rtcAt    time.Time     // when the current peer was offered
-	rtcUp    bool          // it has connected at some point
-	rtcRetry time.Duration // how long a peer that hasn't connected gets before the next try
-	rtcKick  chan struct{} // wakes the supervisor: the direct path just dropped
-	ports    *portfwd.Mux  // TCP connections carried to ports on the computer
-	fileMu   sync.Mutex
-	fileWait map[string]chan protocol.FileResult // uploads waiting for the computer's answer
+	rtcMu     sync.Mutex
+	rtc       *transport.Peer
+	rtcAt     time.Time     // when the current peer was offered
+	rtcUp     bool          // it has connected at some point
+	rtcRetry  time.Duration // how long a peer that hasn't connected gets before the next try
+	rtcKick   chan struct{} // wakes the supervisor: the direct path just dropped
+	ports     *portfwd.Mux  // TCP connections carried to ports on the computer
+	fileMu    sync.Mutex
+	fileWait  map[string]chan protocol.FileResult  // uploads waiting for the computer's answer
+	powerWait map[string]chan protocol.PowerResult // power requests waiting, by action
 
 	forceTCP atomic.Bool
 	// viaTailnet: the connection went through the in-process Tailscale node. WireGuard already makes
@@ -617,6 +618,42 @@ func (c *Client) SendFile(uploadID, name string, r io.Reader, size int64, window
 }
 
 // RequestKeyframe asks for a keyframe of windowID (0: every window) after a picture was lost.
+// Power asks the computer to lock, sleep, restart, shut down or log out (protocol.Power*), and
+// waits for its answer.
+func (c *Client) Power(action string) error {
+	wait := make(chan protocol.PowerResult, 1)
+	c.fileMu.Lock()
+	if c.powerWait == nil {
+		c.powerWait = map[string]chan protocol.PowerResult{}
+	}
+	c.powerWait[action] = wait
+	c.fileMu.Unlock()
+	defer func() {
+		c.fileMu.Lock()
+		if c.powerWait[action] == wait {
+			delete(c.powerWait, action)
+		}
+		c.fileMu.Unlock()
+	}()
+	if err := c.sendControl(protocol.MsgPower, protocol.PowerRequest{Action: action}); err != nil {
+		return err
+	}
+	select {
+	case res := <-wait:
+		if !res.OK {
+			return errors.New(res.Error)
+		}
+		return nil
+	case <-c.closed:
+		if action == protocol.PowerLock || action == protocol.PowerDisplaySleep {
+			return errors.New("连接断开了")
+		}
+		return nil // the computer went before its answer did
+	case <-time.After(20 * time.Second):
+		return errors.New("电脑没有回应")
+	}
+}
+
 func (c *Client) RequestKeyframe(windowID uint32) error {
 	return c.sendControl(protocol.MsgKeyframeRequest, protocol.KeyframeRequest{WindowID: windowID})
 }
@@ -1110,6 +1147,17 @@ func (c *Client) readLoop() {
 			var p protocol.WindowThumbnail
 			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnThumbnail != nil {
 				c.cb.OnThumbnail(p)
+			}
+		case protocol.MsgPowerResult:
+			var p protocol.PowerResult
+			if json.Unmarshal(env.Payload, &p) == nil {
+				c.fileMu.Lock()
+				ch := c.powerWait[p.Action]
+				delete(c.powerWait, p.Action)
+				c.fileMu.Unlock()
+				if ch != nil {
+					ch <- p
+				}
 			}
 		case protocol.MsgFileResult:
 			var p protocol.FileResult

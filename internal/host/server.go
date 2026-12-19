@@ -213,6 +213,7 @@ func (s *Server) HostInfo() protocol.HostInfo {
 		ResizedWindows:         resizedCount,
 		Addresses:              discovery.LocalIPv4Addresses(),
 		Port:                   s.cfg.Port,
+		Power:                  s.powerActions(),
 	}
 }
 
@@ -1163,6 +1164,12 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 		var ch protocol.FileChunk
 		if json.Unmarshal(env.Payload, &ch) == nil {
 			c.handleFileChunk(ch)
+		}
+
+	case protocol.MsgPower:
+		var req protocol.PowerRequest
+		if json.Unmarshal(env.Payload, &req) == nil {
+			go c.power(req, env.RequestID)
 		}
 
 	case protocol.MsgKeyframeRequest:

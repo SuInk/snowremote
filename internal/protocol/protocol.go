@@ -53,6 +53,9 @@ const (
 	MsgClipboardSync      MessageType = "clipboard_sync"
 	MsgUnlockHost         MessageType = "unlock_host"
 	MsgUnlockHostResult   MessageType = "unlock_host_result"
+	// 电源: lock, sleep, restart or shut down the computer (PowerRequest); the answer is a PowerResult with the request's RequestID.
+	MsgPower       MessageType = "power"
+	MsgPowerResult MessageType = "power_result"
 
 	// Headless CLI / Persistent PTY Sessions
 	MsgTermCreate MessageType = "term_create"
@@ -121,6 +124,8 @@ type HostInfo struct {
 	ResizedWindows    int      `json:"resized_windows,omitempty"`
 	Addresses         []string `json:"addresses,omitempty"`
 	Port              int      `json:"port"`
+	// Power lists the PowerRequest actions the computer can do.
+	Power []string `json:"power,omitempty"`
 }
 
 type Rect struct {
@@ -776,4 +781,26 @@ func DecodeVideoFrame(buf []byte) (VideoFrame, error) {
 		FrameSeq:    binary.BigEndian.Uint32(buf[25:29]),
 		Data:        buf[FrameHeaderBytes:],
 	}, nil
+}
+
+// PowerRequest's actions.
+const (
+	PowerLock         = "lock"          // lock the screen
+	PowerDisplaySleep = "display_sleep" // turn the screens off
+	PowerSleep        = "sleep"         // put the computer to sleep
+	PowerRestart      = "restart"
+	PowerShutdown     = "shutdown"
+	PowerLogout       = "logout"
+)
+
+// PowerRequest asks the computer to do a power action.
+type PowerRequest struct {
+	Action string `json:"action"`
+}
+
+// PowerResult answers a PowerRequest.
+type PowerResult struct {
+	Action string `json:"action"`
+	OK     bool   `json:"ok"`
+	Error  string `json:"error,omitempty"`
 }

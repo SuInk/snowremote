@@ -2780,3 +2780,17 @@ public func ar_window_thumbnail(
     outLen?.pointee = Int32(data.length)
     return buf
 }
+
+// MARK: - Power (电源)
+
+/// Locks the screen at once, as Control-Command-Q does: 0 when done.
+@_cdecl("ar_lock_screen")
+public func ar_lock_screen() -> Int32 {
+    guard let h = dlopen("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login", RTLD_LAZY),
+          let sym = dlsym(h, "SACLockScreenImmediate") else {
+        setLastError("this macOS has no SACLockScreenImmediate")
+        return -1
+    }
+    typealias Lock = @convention(c) () -> Int32
+    return unsafeBitCast(sym, to: Lock.self)()
+}

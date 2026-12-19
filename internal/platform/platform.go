@@ -134,6 +134,13 @@ type AIStatusInspector interface {
 }
 
 // Provider abstracts OS-specific window enumeration, per-window capture, clipboard, and input injection.
+// PowerController is a Provider that can lock, sleep, restart or shut down the computer
+// (protocol.Power* actions).
+type PowerController interface {
+	PowerActions() []string
+	Power(action string) error
+}
+
 type Provider interface {
 	Permissions() PermissionStatus
 	RequestPermissions()

@@ -160,6 +160,13 @@ final class AppModel: ObservableObject {
         startWireGuardIfOn()
         // `-startTab settings` on the launch command line (devicectl, Xcode): open on 设置.
         if UserDefaults.standard.string(forKey: "startTab") == "settings" { tab = .me }
+        #if DEBUG
+        // Tests only: connect straight to a computer (simctl launch with
+        // SIMCTL_CHILD_ANYREMOTE_TEST_CONNECT=host:port).
+        if let ep = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_CONNECT"], !ep.isEmpty {
+            connect(endpoints: ep)
+        }
+        #endif
         if core == nil {
             alert = "启动失败：" + (err?.localizedDescription ?? "无法创建本机身份")
         }
