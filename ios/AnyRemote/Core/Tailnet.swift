@@ -202,7 +202,11 @@ struct TailnetSection: View {
                     .buttonStyle(.borderless)
             }
         case "needs_login":
-            Text("未登录：在「设置」最上面的「登录」里选 Tailscale").foregroundStyle(.secondary).font(.footnote)
+            Button {
+                Task { _ = await model.signIn(with: .tailscale) }
+            } label: {
+                Label("登录 Tailscale", systemImage: "person.crop.circle.badge.checkmark")
+            }
         case "error":
             Text(st.error ?? "出错了").foregroundStyle(.red).font(.footnote)
         default:

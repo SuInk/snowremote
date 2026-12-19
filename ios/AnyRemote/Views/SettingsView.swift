@@ -676,16 +676,12 @@ struct SignInForm: View {
     private var ways: [(OAuthProvider, String)] {
         let p = model.accountProviders
         var w: [(OAuthProvider, String)] = []
-        // GitHub, Google, then Apple (once the app signs in with it), then the rest as small icons:
-        // Passkey, Discord, Vercel and Tailscale. The first three are the large buttons.
+        // Four, all large buttons: GitHub, Google, Apple and Passkey. Tailscale is under 第三方服务;
+        // Discord and Vercel, which the service also takes, stay off the phone to keep it short.
         if p.github { w.append((.github, "GitHub")) }
         if p.google { w.append((.google, "Google")) }
         if p.apple { w.append((.apple, "Apple")) }
         if p.passkey { w.append((.passkey, "Passkey")) }
-        if p.discord { w.append((.discord, "Discord")) }
-        if p.vercel { w.append((.vercel, "Vercel")) }
-        // Tailscale, the other account a computer takes, once the service has answered.
-        if !w.isEmpty, !model.tailnet.running { w.append((.tailscale, "Tailscale")) }
         return w
     }
 
@@ -1174,7 +1170,7 @@ private struct SignInHome: View {
                 } else if ways.isEmpty {
                     // The buttons' places while the service is asked which ways it takes.
                     VStack(spacing: 10) {
-                        ForEach(0..<3, id: \.self) { _ in
+                        ForEach(0..<4, id: \.self) { _ in
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 .fill(Color(.tertiarySystemFill))
                                 .frame(height: 44)
@@ -1184,7 +1180,7 @@ private struct SignInHome: View {
                     .accessibilityLabel("正在加载登录方式")
                 }
                 VStack(spacing: 10) {
-                    ForEach(ways.prefix(3), id: \.0) { way in
+                    ForEach(ways.prefix(4), id: \.0) { way in
                         Button { go(way.0) } label: {
                             // Icon and name as one block of a fixed width, centered: the icons line up
                             // down the buttons, and so do the names' left edges.
@@ -1204,9 +1200,9 @@ private struct SignInHome: View {
                         .glassButtonStyle()
                         .buttonBorderShape(.roundedRectangle(radius: 14))
                     }
-                    if ways.count > 3 {
+                    if ways.count > 4 {
                         HStack(spacing: 10) {
-                            ForEach(ways.dropFirst(3), id: \.0) { way in
+                            ForEach(ways.dropFirst(4), id: \.0) { way in
                                 Button { go(way.0) } label: {
                                     Group {
                                         if model.oauthBusy == way.0 { ProgressView() } else { icon(way.0) }
