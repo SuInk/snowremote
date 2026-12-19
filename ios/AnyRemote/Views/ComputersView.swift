@@ -132,9 +132,8 @@ struct ComputerList: View {
                     Button {
                         Task { await refresh() }
                     } label: {
+                        // No spinning: the spinner by 正在查找附近的电脑 already says it is looking.
                         Image(systemName: "arrow.clockwise")
-                            .rotationEffect(.degrees(refreshing ? 360 : 0))
-                            .animation(refreshing ? .linear(duration: 0.8).repeatForever(autoreverses: false) : .default, value: refreshing)
                     }
                     .disabled(refreshing)
                     .accessibilityLabel("刷新")
