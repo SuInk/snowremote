@@ -2,12 +2,10 @@ import PhotosUI
 import SwiftUI
 
 /// 设置: the account, then the settings used most — how windows show, the picture, the sound — on
-/// the page itself; how this phone reaches the computers (Tailscale) with where it stands; then
-/// 凭证, 高级 and 关于 one level down, and the version in small print at the bottom.
+/// the page itself; then 凭证 and 关于 one level down (Tailscale and WireGuard are under 登录), and the version in
+/// small print at the bottom.
 struct MeView: View {
     @EnvironmentObject private var model: AppModel
-    @State private var wgEditing = false
-    @State private var wgDraft = ""
     @AppStorage("portraitMode") private var portraitMode = PortraitMode.columns.rawValue
     @AppStorage("streamQuality") private var streamQuality = StreamQuality.auto.rawValue
 
@@ -40,27 +38,6 @@ struct MeView: View {
 
                 Section {
                     NavigationLink {
-                        AdvancedSettingsView(wgEditing: $wgEditing, wgDraft: $wgDraft)
-                    } label: {
-                        LabeledContent {
-                            Text(tailnetSummary)
-                        } label: {
-                            Label("Tailscale", systemImage: "network")
-                        }
-                    }
-                    LabeledContent {
-                        Text("\(model.saved.count) 台")
-                    } label: {
-                        Label("记住的电脑", systemImage: "desktopcomputer")
-                    }
-                } header: {
-                    Text("网络")
-                } footer: {
-                    Text("在外面时，手机经 Tailscale 连家里的电脑。不想要的电脑可以在「电脑」页左滑忘记。")
-                }
-
-                Section {
-                    NavigationLink {
                         SSHCredentialsView(core: model.core)
                     } label: {
                         Label("凭证", systemImage: "key")
@@ -78,21 +55,7 @@ struct MeView: View {
             }
             .navigationTitle("设置")
             .navigationDestination(isPresented: $model.showAccount) { AccountView() }
-            .sheet(isPresented: $wgEditing) {
-                WireGuardEditor(text: $wgDraft)
-            }
         }
-    }
-
-    /// Where Tailscale stands, in a word or two.
-    private var tailnetSummary: String {
-        let t = model.tailnet
-        if t.running {
-            let n = t.onlinePeers.count
-            return n > 0 ? "已连接 · \(n) 台在线" : "已连接"
-        }
-        if t.error != nil { return "出错了" }
-        return t.login == nil ? "未登录" : "未连接"
     }
 }
 
@@ -145,17 +108,103 @@ struct AccountsSection: View {
 }
 
 /// 设置 › 高级: the built-in Tailscale node's switch, its control server and devices, and WireGuard.
-struct AdvancedSettingsView: View {
-    @Binding var wgEditing: Bool
-    @Binding var wgDraft: String
+struct TailscaleSettingsView: View {
+    var body: some View {
+        List { TailnetSection() }
+            .navigationTitle("Tailscale")
+            .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct WireGuardSettingsView: View {
+    @State private var wgEditing = false
+    @State private var wgDraft = ""
 
     var body: some View {
-        List {
-            TailnetSection()
-            WireGuardSection(editing: $wgEditing, draft: $wgDraft)
-        }
-            .navigationTitle("Tailscale 与 WireGuard")
+        List { WireGuardSection(editing: $wgEditing, draft: $wgDraft) }
+            .navigationTitle("WireGuard")
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $wgEditing) {
+                WireGuardEditor(text: $wgDraft)
+            }
+    }
+}
+
+/// 登录 › 第三方服务: Tailscale and WireGuard, the networks besides the AnyRemote account that let
+/// this phone reach the computers without a pairing code; with where each stands.
+struct ThirdPartySection: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        Section {
+            ThirdPartyRows()
+        } header: {
+            Text("第三方服务")
+        } footer: {
+            Text("同一个 Tailscale 账号或 WireGuard 网络里的电脑，连接时也不用配对码。")
+        }
+    }
+}
+
+/// A button style chosen at run time.
+struct AnyButtonStyle: PrimitiveButtonStyle {
+    private let make: (Configuration) -> AnyView
+    init<S: PrimitiveButtonStyle>(_ style: S) { make = { AnyView(style.makeBody(configuration: $0)) } }
+    func makeBody(configuration: Configuration) -> some View { make(configuration) }
+}
+
+struct ThirdPartyRows: View {
+    @EnvironmentObject private var model: AppModel
+    /// Outside a List (the sign-in page): rows draw their own chevron and line between them.
+    var standalone = false
+
+    var body: some View {
+        row("Tailscale", "network", tailscale) { TailscaleSettingsView() }
+        if standalone { Divider().padding(.leading, 52) }
+        row("WireGuard", "lock.shield", wireguard) { WireGuardSettingsView() }
+    }
+
+    private func row<D: View>(_ title: String, _ symbol: String, _ value: String, @ViewBuilder to: () -> D) -> some View {
+        NavigationLink {
+            to()
+        } label: {
+            HStack {
+                LabeledContent {
+                    Text(value)
+                } label: {
+                    Label(title, systemImage: symbol)
+                }
+                if standalone {
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color(.tertiaryLabel))
+                }
+            }
+            .padding(.horizontal, standalone ? 16 : 0)
+            .frame(minHeight: standalone ? 50 : 0)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(standalone ? AnyButtonStyle(.plain) : AnyButtonStyle(.automatic))
+    }
+
+    private var wireguard: String {
+        let w = model.wireguard
+        if w.running {
+            let n = (w.peers ?? []).filter(\.online).count
+            return n > 0 ? "已连接 · \(n) 台在线" : "已连接"
+        }
+        if w.error != nil { return "出错了" }
+        return model.wireguardOn ? "正在连接" : "未开启"
+    }
+
+    private var tailscale: String {
+        let t = model.tailnet
+        if t.running {
+            let n = t.onlinePeers.count
+            return n > 0 ? "已连接 · \(n) 台在线" : "已连接"
+        }
+        if t.login == nil { return "未登录" }
+        return t.error != nil ? "出错了" : "未连接"
     }
 }
 
@@ -170,6 +219,7 @@ private struct TailscaleAccountView: View {
                 if let t = model.tailnet.tailnet { LabeledContent("Tailnet", value: t) }
                 LabeledContent("登录方式", value: "Tailscale")
             }
+            ThirdPartySection()
             Section {
                 Button("退出登录", role: .destructive) { model.tailnetLogout() }
             }
@@ -278,6 +328,8 @@ private struct SignedInView: View {
             ProfileSection()
 
             SignInMethodsSection()
+
+            ThirdPartySection()
 
             if !model.approvals.isEmpty {
                 Section("请求加入") {
@@ -1177,6 +1229,22 @@ private struct SignInHome: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, 12)
                 }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("第三方服务")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 4)
+                    VStack(spacing: 0) {
+                        ThirdPartyRows(standalone: true)
+                    }
+                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    Text("不用 AnyRemote 账号也行：同一个 Tailscale 账号或 WireGuard 网络里的电脑，连接时不用配对码。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+                }
+                .padding(.top, 32)
 
                 HStack(spacing: 6) {
                     if let terms = URL(string: AppModel.accountService + "/terms") {
