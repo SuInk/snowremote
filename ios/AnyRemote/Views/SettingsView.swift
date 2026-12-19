@@ -676,7 +676,7 @@ struct SignInForm: View {
     private var ways: [(OAuthProvider, String)] {
         let p = model.accountProviders
         var w: [(OAuthProvider, String)] = []
-        // Four, all large buttons: GitHub, Google, Apple and Passkey. Tailscale is under 第三方服务;
+        // Four, in one row of icon buttons: GitHub, Google, Apple and Passkey. Tailscale is under 第三方服务;
         // Discord and Vercel, which the service also takes, stay off the phone to keep it short.
         if p.github { w.append((.github, "GitHub")) }
         if p.google { w.append((.google, "Google")) }
@@ -1169,51 +1169,28 @@ private struct SignInHome: View {
                     }
                 } else if ways.isEmpty {
                     // The buttons' places while the service is asked which ways it takes.
-                    VStack(spacing: 10) {
+                    HStack(spacing: 10) {
                         ForEach(0..<4, id: \.self) { _ in
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 .fill(Color(.tertiarySystemFill))
-                                .frame(height: 44)
+                                .frame(height: 56)
                         }
                     }
                     .overlay { ProgressView() }
                     .accessibilityLabel("正在加载登录方式")
                 }
-                VStack(spacing: 10) {
-                    ForEach(ways.prefix(4), id: \.0) { way in
+                // One row: each way an icon button, its name for VoiceOver.
+                HStack(spacing: 10) {
+                    ForEach(ways, id: \.0) { way in
                         Button { go(way.0) } label: {
-                            // Icon and name as one block of a fixed width, centered: the icons line up
-                            // down the buttons, and so do the names' left edges.
                             Group {
-                                if model.oauthBusy == way.0 {
-                                    ProgressView()
-                                } else {
-                                    HStack(spacing: 12) {
-                                        icon(way.0).frame(width: 22)
-                                        Text("使用 \(way.1) 登录").font(.headline).lineLimit(1).minimumScaleFactor(0.8)
-                                    }
-                                    .frame(width: 196, alignment: .leading)
-                                }
+                                if model.oauthBusy == way.0 { ProgressView() } else { icon(way.0).scaleEffect(1.25) }
                             }
-                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .frame(maxWidth: .infinity, minHeight: 56)
                         }
                         .glassButtonStyle()
                         .buttonBorderShape(.roundedRectangle(radius: 14))
-                    }
-                    if ways.count > 4 {
-                        HStack(spacing: 10) {
-                            ForEach(ways.dropFirst(4), id: \.0) { way in
-                                Button { go(way.0) } label: {
-                                    Group {
-                                        if model.oauthBusy == way.0 { ProgressView() } else { icon(way.0) }
-                                    }
-                                    .frame(maxWidth: .infinity, minHeight: 44)
-                                }
-                                .glassButtonStyle()
-                                .buttonBorderShape(.roundedRectangle(radius: 14))
-                                .accessibilityLabel("使用 \(way.1) 登录")
-                            }
-                        }
+                        .accessibilityLabel("使用 \(way.1) 登录")
                     }
                 }
                 .disabled(model.accountBusy || model.oauthBusy != nil)
