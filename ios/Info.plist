@@ -24,7 +24,7 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>dev.suink.anyremote</string>
+			<string>net.0oq.anyremote</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>anyremote</string>
@@ -35,8 +35,6 @@
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>AnyRemote 不使用麦克风。连接 UU 远程电脑用到的通话组件会询问它，拒绝不影响使用。</string>
-	<key>NSCameraUsageDescription</key>
-	<string>扫描电脑上的二维码来连接电脑。</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_anyremote._tcp</string>

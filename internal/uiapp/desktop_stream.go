@@ -1,0 +1,536 @@
+package uiapp
+
+import (
+	"fmt"
+
+	"github.com/egoist/mygo/ui"
+
+	"anyremote/internal/protocol"
+	"github.com/egoist/mygo/plugins/permissionflow"
+)
+
+// MARK: - One window, on the desktop
+//
+// On the desktop a remote window opens in the main area, beside the sidebar, shown as it is (no
+// phone layouts). The mouse and keyboard go straight to it: the pointer's place over the picture is
+// sent as 0–1 coordinates of the window, as every client does; buttons, double clicks, drags and the
+// wheel as they come; special keys and shortcuts as keys; typed text (input methods included, so
+// Chinese composes here and arrives whole) as text.
+
+// desktopStreamState lives on App.
+type desktopStreamState struct {
+	dsFocus    bool    // give the picture the keyboard on the next frame
+	dsButton   int     // the mouse button held over the picture, plus one; 0 when none
+	dsClicks   int     // the click count of that press
+	dsLastRX   float64 // the last place sent, so a still pointer sends nothing
+	dsLastRY   float64
+	dsKeysDown map[string]bool // keys sent down and not yet up
+	dsCompose  string          // the input method's composition, shown over the picture
+}
+
+// renderDesktopStreamBar is the main area's bar while a window is open: back, the window, and what
+// can be done to it.
+func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
+	t := c.Theme()
+	win := *a.activeWindow
+	ui.Box(c).FillWidth().Height(desktopBarH).Shrink(0).DragWindow().Children(func() {
+		ui.Row(c).FillWidth().FillHeight().Padding(0, rightInset+12, 0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+			if a.sideHidden {
+				ui.Box(c).Width(56).Shrink(0) // the traffic lights
+				if sideToggleButton(c, "side-show", tr("展开侧栏")).Clicked() {
+					a.sideHidden = false
+				}
+			}
+			back := ui.ButtonBase(c.Key("ds-back")).Size(28, 28).Radius(6).Center().Label(tr("返回窗口列表")).Tooltip(tr("返回窗口列表")).FocusRing(false)
+			if back.Hovered() {
+				back.Background(t.Text.Alpha(0.07))
+			}
+			back.Children(func() { sf(c, "chevron.left", svgBack, 14).Color(t.Text) })
+			if back.Clicked() {
+				a.leaveStreamToBrowser()
+				return
+			}
+			if a.sideHidden {
+				// The sidebar's switcher is out of sight: the same menu, from the bar.
+				a.computerCapsule(c)
+				ui.Box(c).Width(0.5).Height(18).Shrink(0).Background(t.Text.Alpha(0.12))
+			}
+			if app, ok := a.appOf(win); ok {
+				a.renderAppIcon(c, app, 20)
+			}
+			name := win.AppName
+			ui.Text(c, name).FontSize(14).FontWeight(600).SingleLine().Shrink(0)
+			if win.Title != "" && win.Title != name {
+				ui.Text(c, win.Title).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+			}
+			if a.settings.ViewOnly {
+				ui.Box(c).Padding(2, 6).Radius(5).Shrink(0).Background(t.Warning.Alpha(0.16)).Children(func() {
+					ui.Text(c, tr("仅观看")).FontSize(10.5).Bold().TextColor(t.Warning).SingleLine()
+				})
+			}
+			ui.Spacer(c)
+			label := a.connectedRoute()
+			if !a.sideHidden {
+				label = a.hostDisplayName() + " · " + label
+			}
+			ui.Text(c, label).FontSize(11.5).TextColor(t.TextMuted).
+				FontFeatures("tnum").SingleLine().Shrink(1).MinWidth(0)
+			ui.PopoverMenuButton(c.Key("ds-switch"), tr("切换窗口"), func(m *ui.Menu) { a.buildDesktopSwitchMenu(m, win) })
+			if toolbarIconButton(c.Key("ds-clip"), "doc.on.clipboard", svgClipboard, tr("把本机剪贴板发到电脑"), false).Clicked() {
+				a.PushClipboardToRemote()
+				c.Toast(tr("已把本机剪贴板发到电脑"))
+			}
+			if toolbarIconButton(c.Key("ds-send"), "square.and.arrow.up", svgUpload, tr("发送文件到电脑"), false).Clicked() {
+				a.pickAndSendFiles()
+			}
+			toolbarMenuButton(c, "keyboard", svgKeyboard, tr("快捷键"), false, func(m *ui.Menu) {
+				a.buildShortcutsMenu(m, win)
+			})
+			more := ui.ButtonBase(c.Key("ds-more")).Size(28, 28).Radius(6).Center().Label(tr("更多")).FocusRing(false)
+			if more.Hovered() {
+				more.Background(t.Text.Alpha(0.07))
+			}
+			more.Children(func() { sf(c, "ellipsis", svgMore, 14).Color(t.Text.Alpha(0.8)) })
+			more.Menu(func(m *ui.Menu) { a.buildDesktopStreamMenu(m, win) })
+		})
+	})
+}
+
+// appOf is the app a window belongs to, on the connected computer.
+func (a *App) appOf(win protocol.WindowInfo) (protocol.AppEntry, bool) {
+	for _, app := range a.snapshot.Apps {
+		if app.ID == win.AppID {
+			return app, true
+		}
+		for _, w := range app.Windows {
+			if w.WindowID == win.WindowID {
+				return app, true
+			}
+		}
+	}
+	return protocol.AppEntry{}, false
+}
+
+// buildDesktopSwitchMenu lists the connected computer's other windows, those on the page first.
+func (a *App) buildDesktopSwitchMenu(m *ui.Menu, cur protocol.WindowInfo) {
+	hc := homeComputer{main: true, snap: a.snapshot}
+	home := homeWindows(hc, "", a.onHome)
+	rest := homeWindows(hc, "", func(app protocol.AppEntry) bool { return !a.onHome(app) })
+	item := func(it appWinItem) {
+		label := it.app.Name
+		if it.win.Title != "" && it.win.Title != it.app.Name {
+			label += " — " + it.win.Title
+		}
+		w := *it.win
+		if m.Item(label).Radio(w.WindowID == cur.WindowID).Chosen() && w.WindowID != cur.WindowID {
+			a.openWindowStreamWithMode(w, ConvertColumnSlice)
+		}
+	}
+	for _, it := range home {
+		item(it)
+	}
+	if len(rest) > 0 {
+		if len(home) > 0 {
+			m.Separator()
+		}
+		m.Submenu(tr("其他窗口"), func(sub *ui.Menu) {
+			for _, it := range rest {
+				label := it.app.Name
+				if it.win.Title != "" && it.win.Title != it.app.Name {
+					label += " — " + it.win.Title
+				}
+				w := *it.win
+				if sub.Item(label).Chosen() {
+					a.openWindowStreamWithMode(w, ConvertColumnSlice)
+				}
+			}
+		})
+	}
+	if len(home)+len(rest) == 0 {
+		m.Item(tr("没有打开的窗口")).Disabled(true)
+	}
+}
+
+// buildDesktopStreamMenu is the window's ⋯ menu.
+func (a *App) buildDesktopStreamMenu(m *ui.Menu, win protocol.WindowInfo) {
+	if m.Item(tr("仅观看（不操作）")).Checked(a.settings.ViewOnly).Chosen() {
+		a.settings.ViewOnly = !a.settings.ViewOnly
+		a.saveSettings()
+	}
+	if m.Item(tr("显示远端鼠标指针")).Checked(a.settings.ShowRemoteCursor).Chosen() {
+		a.settings.ShowRemoteCursor = !a.settings.ShowRemoteCursor
+		a.saveSettings()
+		a.pushStreamSettings()
+	}
+	m.Submenu(tr("画质"), func(sub *ui.Menu) {
+		presets := []struct {
+			p   qualityPreset
+			lbl string
+		}{
+			{qualityAuto, tr("自动")},
+			{qualityTurbo60, tr("流畅 60FPS")},
+			{qualityHD60, tr("高清")},
+			{qualityRetina, tr("Retina 原画")},
+			{qualityDataSaver, tr("省流量")},
+		}
+		for _, p := range presets {
+			if sub.Item(p.lbl).Radio(a.settings.Preset == p.p).Chosen() {
+				a.settings.Preset = p.p
+				a.saveSettings()
+				a.pushStreamSettings()
+			}
+		}
+	})
+	m.Separator()
+	if m.Item(tr("粘贴时同步剪贴板")).Checked(a.settings.AutoClipboardSync).Chosen() {
+		a.settings.AutoClipboardSync = !a.settings.AutoClipboardSync
+		a.saveSettings()
+	}
+	if m.Item(tr("把电脑剪贴板换成本机的")).Disabled(a.conn == nil).Chosen() {
+		a.PushClipboardToRemote()
+	}
+	if m.Item(tr("在电脑上置于最前")).Chosen() && a.conn != nil {
+		_ = a.conn.FocusWindow(win.WindowID)
+	}
+	if m.Item(tr("刷新画面")).Chosen() && a.conn != nil {
+		_ = a.conn.RequestKeyframe(win.WindowID)
+	}
+	m.Submenu(tr("网络"), func(sub *ui.Menu) { a.buildNetworkMenu(sub) })
+	m.Separator()
+	if m.Item(tr("断开连接")).Chosen() {
+		a.disconnectRemote()
+	}
+}
+
+// renderDesktopStream is the window's picture filling the main area, taking the mouse and keys.
+func (a *App) renderDesktopStream(c *ui.Context) {
+	t := c.Theme()
+	if a.activeWindow == nil { // closed by the bar in this frame
+		ui.Box(c).Grow(1).Basis(0).FillWidth()
+		c.AnimationFrame()
+		return
+	}
+	win := *a.activeWindow
+	stage := ui.Box(c.Key("ds-stage")).Grow(1).Basis(0).FillWidth().Clip().Background(ui.Hex("#111113")).
+		Focusable().FocusRing(false).Label(tr("远端窗口画面"))
+	if files := stage.DroppedFiles(); len(files) > 0 {
+		a.sendFilesToWindow(c, files, win.WindowID)
+	}
+	if a.dsFocus {
+		stage.Focus()
+		a.dsFocus = false
+	}
+	b := stage.Bounds()
+	if bmp := a.streamBitmap; bmp != nil && !a.settings.ViewOnly && a.conn != nil {
+		fw, fh := bmp.Size()
+		// The input method's candidates show by the pointer's last place.
+		rx, ry := a.dsLastRX, a.dsLastRY
+		if rx < 0 {
+			rx, ry = 0.5, 0.5
+		}
+		cx, cy := unmapContainedCoords(rx, ry, b.W, b.H, fw, fh)
+		stage.TextCaret(ui.Rect{X: cx, Y: cy, W: 1, H: 18})
+		stage.HandleInput(func(ev ui.InputEvent) bool {
+			return a.desktopStreamInput(ev, win.WindowID, b.W, b.H, fw, fh)
+		})
+	}
+	stage.Children(func() {
+		if a.streamBitmap == nil {
+			switch {
+			case a.isControllingLocalMac() && a.streamPermBlocked:
+				ui.Column(c).Fill().Center().Gap(10).Children(func() {
+					sf(c, "exclamationmark.shield", svgShield, 26).Color(t.Warning)
+					ui.Textf(c, tr("需要「%s」权限"), screenRecordingTitle()).FontSize(14).Bold().TextColor(ui.RGB(235, 235, 240))
+					if macButton(c.Key("ds-perm"), tr("系统设置…"), true).Clicked() {
+						a.triggerPermissionGuide(permissionflow.ScreenRecording)
+					}
+				})
+			case a.snapshot.Host.ScreenLocked:
+				ui.Column(c).Fill().Center().Padding(20).Children(func() {
+					ui.Column(c).FillWidth().MaxWidth(420).Children(func() { a.renderRemoteLockCard(c, "ds-ulk") })
+				})
+			default:
+				ui.Column(c).Fill().Center().Gap(10).Children(func() {
+					ui.Spinner(c)
+					ui.Text(c, tr("正在接收电脑窗口画面…")).FontSize(12.5).TextColor(ui.RGB(180, 180, 185))
+				})
+			}
+			return
+		}
+		ui.Image(c, a.streamBitmap).Fit(ui.Contain).Fill()
+		if a.dsCompose != "" {
+			ui.Row(c).Absolute().Left(16).Bottom(16).Padding(6, 10).Radius(8).
+				Background(ui.RGBA(18, 18, 20, 0.88)).Border(1, ui.RGBA(255, 255, 255, 0.16)).Children(func() {
+				ui.Text(c, a.dsCompose).FontSize(14).TextColor(ui.RGB(240, 240, 245)).SingleLine()
+			})
+		}
+		if a.reconnecting {
+			ui.Row(c).Absolute().Right(12).Top(12).Padding(6, 10).Radius(8).Gap(6).AlignItems(ui.Center).
+				Background(t.Surface).Border(1, t.Border).Children(func() {
+				ui.Spinner(c)
+				ui.Text(c, tr("重连中…")).FontSize(11.5)
+			})
+		}
+	})
+}
+
+// desktopStreamInput sends the picture's input to the window; it reports whether it took ev.
+// w×h is the picture's box, fw×fh the frame drawn in it (contained).
+func (a *App) desktopStreamInput(ev ui.InputEvent, winID uint32, w, h float32, fw, fh int) bool {
+	if a.conn == nil {
+		return false
+	}
+	send := func(ie protocol.InputEvent) {
+		ie.WindowID = winID
+		_ = a.conn.SendInput(ie)
+	}
+	switch ev.Kind {
+	case ui.InputPointerDown:
+		a.dsFocus = true
+		rx, ry, inside := mapContainedCoords(ev.X, ev.Y, w, h, fw, fh)
+		if !inside {
+			return true
+		}
+		a.dsButton, a.dsClicks = ev.Button+1, max(ev.Clicks, 1)
+		a.dsLastRX, a.dsLastRY = rx, ry
+		send(protocol.InputEvent{Kind: protocol.InputMouseDown, RX: rx, RY: ry, Button: ev.Button, ClickCount: a.dsClicks, Modifiers: a.remoteMods(ev.Mods)})
+		return true
+	case ui.InputPointerMove:
+		rx, ry, inside := mapContainedCoords(ev.X, ev.Y, w, h, fw, fh)
+		if a.dsButton == 0 && !inside {
+			return false
+		}
+		if rx == a.dsLastRX && ry == a.dsLastRY {
+			return true
+		}
+		a.dsLastRX, a.dsLastRY = rx, ry
+		if a.dsButton > 0 {
+			send(protocol.InputEvent{Kind: protocol.InputMouseDrag, RX: rx, RY: ry, Button: a.dsButton - 1, Modifiers: a.remoteMods(ev.Mods)})
+		} else {
+			send(protocol.InputEvent{Kind: protocol.InputMouseMove, RX: rx, RY: ry})
+		}
+		return true
+	case ui.InputPointerUp:
+		if a.dsButton == 0 {
+			return false
+		}
+		rx, ry, _ := mapContainedCoords(ev.X, ev.Y, w, h, fw, fh)
+		a.dsLastRX, a.dsLastRY = rx, ry
+		send(protocol.InputEvent{Kind: protocol.InputMouseUp, RX: rx, RY: ry, Button: a.dsButton - 1, ClickCount: a.dsClicks, Modifiers: a.remoteMods(ev.Mods)})
+		a.dsButton, a.dsClicks = 0, 0
+		return true
+	case ui.InputScroll:
+		rx, ry, inside := mapContainedCoords(ev.X, ev.Y, w, h, fw, fh)
+		if !inside {
+			return false
+		}
+		dx, dy := remoteScroll(ev.DX, ev.DY, a.settings.ScrollSpeed, a.settings.InvertScroll)
+		send(protocol.InputEvent{Kind: protocol.InputMouseScroll, RX: rx, RY: ry, DeltaX: dx, DeltaY: dy, Modifiers: a.remoteMods(ev.Mods)})
+		return true
+	case ui.InputKeyDown:
+		mods := a.remoteMods(ev.Mods)
+		if name, ok := specialKeyName(ev.Key); ok {
+			if a.dsKeysDown == nil {
+				a.dsKeysDown = map[string]bool{}
+			}
+			a.dsKeysDown[name] = true
+			send(protocol.InputEvent{Kind: protocol.InputKeyDown, Key: name, Modifiers: mods, Repeat: ev.Repeat})
+			return true
+		}
+		if ev.Mods&(ui.Super|ui.Ctrl) == 0 {
+			return false // it types: the text comes as InputText
+		}
+		name, ok := charKeyName(ev.Key)
+		if !ok {
+			return false
+		}
+		if name == "v" && ev.Mods&ui.Super != 0 && a.settings.AutoClipboardSync {
+			a.PushClipboardToRemote() // paste what is copied here
+		}
+		send(protocol.InputEvent{Kind: protocol.InputKeyShortcut, Key: name, Modifiers: mods})
+		return true
+	case ui.InputKeyUp:
+		name, ok := specialKeyName(ev.Key)
+		if !ok || !a.dsKeysDown[name] {
+			return false
+		}
+		delete(a.dsKeysDown, name)
+		send(protocol.InputEvent{Kind: protocol.InputKeyUp, Key: name, Modifiers: a.remoteMods(ev.Mods)})
+		return true
+	case ui.InputText:
+		a.dsCompose = ""
+		if ev.Text == "" {
+			return true
+		}
+		send(protocol.InputEvent{Kind: protocol.InputIMEText, Text: ev.Text})
+		return true
+	case ui.InputCompose:
+		a.dsCompose = ev.Text
+		return true // keep composing here; the text comes whole as InputText
+	case ui.InputCommand:
+		key, mods, ok := commandShortcut(ev.Text)
+		if !ok {
+			return false
+		}
+		if key == "v" && a.settings.AutoClipboardSync {
+			a.PushClipboardToRemote()
+		}
+		send(protocol.InputEvent{Kind: protocol.InputKeyShortcut, Key: key, Modifiers: mods})
+		return true
+	}
+	return false
+}
+
+// releaseDesktopInput lets go of what the picture holds down on the window, as when it closes.
+func (a *App) releaseDesktopInput() {
+	if a.conn != nil && a.activeWindow != nil {
+		id := a.activeWindow.WindowID
+		if a.dsButton > 0 {
+			_ = a.conn.SendInput(protocol.InputEvent{WindowID: id, Kind: protocol.InputMouseUp, RX: a.dsLastRX, RY: a.dsLastRY, Button: a.dsButton - 1, ClickCount: 1})
+		}
+		for k := range a.dsKeysDown {
+			_ = a.conn.SendInput(protocol.InputEvent{WindowID: id, Kind: protocol.InputKeyUp, Key: k})
+		}
+	}
+	a.dsButton, a.dsClicks, a.dsKeysDown, a.dsCompose = 0, 0, nil, ""
+}
+
+// remoteMods names the modifiers held, as the computer reads them; 交换 Ctrl/⌘ swaps those two.
+func (a *App) remoteMods(m ui.Modifiers) []string {
+	return modNames(m, a.settings.SwapCtrlCmd)
+}
+
+func modNames(m ui.Modifiers, swapCtrlCmd bool) []string {
+	var out []string
+	cmd, ctrl := m&ui.Super != 0, m&ui.Ctrl != 0
+	if swapCtrlCmd {
+		cmd, ctrl = ctrl, cmd
+	}
+	if cmd {
+		out = append(out, "cmd")
+	}
+	if ctrl {
+		out = append(out, "ctrl")
+	}
+	if m&ui.Alt != 0 {
+		out = append(out, "alt")
+	}
+	if m&ui.Shift != 0 {
+		out = append(out, "shift")
+	}
+	return out
+}
+
+// remoteScroll turns a scroll here (DIPs; positive dy moves the view down the content) into the
+// computer's wheel deltas (pixels; positive scrolls up, as a wheel turned away).
+func remoteScroll(dx, dy float32, speed float64, invert bool) (float64, float64) {
+	if speed <= 0 {
+		speed = 1
+	}
+	x, y := -float64(dx)*speed, -float64(dy)*speed
+	if invert {
+		x, y = -x, -y
+	}
+	return x, y
+}
+
+// specialKeyName names a key that types no text, as the computer reads it.
+func specialKeyName(k ui.Key) (string, bool) {
+	switch k {
+	case ui.KeyEnter:
+		return "enter", true
+	case ui.KeyEscape:
+		return "escape", true
+	case ui.KeyBackspace:
+		return "backspace", true
+	case ui.KeyTab:
+		return "tab", true
+	case ui.KeyDelete:
+		return "delete", true
+	case ui.KeyHome:
+		return "home", true
+	case ui.KeyEnd:
+		return "end", true
+	case ui.KeyPageUp:
+		return "pageup", true
+	case ui.KeyPageDown:
+		return "pagedown", true
+	case ui.KeyLeft:
+		return "left", true
+	case ui.KeyRight:
+		return "right", true
+	case ui.KeyUp:
+		return "up", true
+	case ui.KeyDown:
+		return "down", true
+	}
+	if k >= ui.KeyF1 && k <= ui.KeyF12 {
+		return fmt.Sprintf("f%d", int(k-ui.KeyF1)+1), true
+	}
+	return "", false
+}
+
+// charKeyName names a key that types a character, for a shortcut such as ⌘K.
+func charKeyName(k ui.Key) (string, bool) {
+	switch {
+	case k >= ui.KeyA && k <= ui.KeyZ:
+		return string(rune('a' + int(k-ui.KeyA))), true
+	case k >= ui.Key0 && k <= ui.Key9:
+		return string(rune('0' + int(k-ui.Key0))), true
+	}
+	switch k {
+	case ui.KeySpace:
+		return "space", true
+	case ui.KeyMinus:
+		return "minus", true
+	case ui.KeyEqual:
+		return "equal", true
+	case ui.KeyComma:
+		return "comma", true
+	case ui.KeyPeriod:
+		return "period", true
+	case ui.KeySlash:
+		return "slash", true
+	case ui.KeySemicolon:
+		return "semicolon", true
+	case ui.KeyQuote:
+		return "quote", true
+	case ui.KeyBracketLeft:
+		return "bracketleft", true
+	case ui.KeyBracketRight:
+		return "bracketright", true
+	case ui.KeyBackslash:
+		return "backslash", true
+	case ui.KeyBackquote:
+		return "backquote", true
+	}
+	return "", false
+}
+
+// commandShortcut is the shortcut an edit command of the menus stands for (⌘C for Copy).
+func commandShortcut(cmd string) (key string, mods []string, ok bool) {
+	switch cmd {
+	case "copy":
+		return "c", []string{"cmd"}, true
+	case "cut":
+		return "x", []string{"cmd"}, true
+	case "paste", "pasteAndMatchStyle":
+		return "v", []string{"cmd"}, true
+	case "selectAll":
+		return "a", []string{"cmd"}, true
+	case "undo":
+		return "z", []string{"cmd"}, true
+	case "redo":
+		return "z", []string{"cmd", "shift"}, true
+	case "delete":
+		return "delete", nil, true
+	}
+	return "", nil, false
+}
+
+// openedDesktopStream readies the picture for a window just opened on the desktop.
+func (a *App) openedDesktopStream() {
+	a.releaseDesktopInput()
+	a.dsFocus = true
+	a.dsLastRX, a.dsLastRY = -1, -1 // nowhere yet: the first move is sent
+}

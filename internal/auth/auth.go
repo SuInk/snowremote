@@ -2,6 +2,7 @@ package auth
 
 import (
 	"crypto/ed25519"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -56,11 +57,12 @@ type Store struct {
 	peers    map[string]TrustedPeer          // keyed by DeviceID
 	vault    map[string]savedUnlockVaultItem // keyed by HostID
 
-	// accountPeers are the other devices on this device's account (device ID -> public key), as the
-	// gateway lists them. They are trusted like paired peers but never written to trusted_peers.json.
-	accountPeers map[string]string
-
 	pqPins map[string]bool // see pq_pins.go; loaded on first use
+
+	// The ML-KEM-768 half of the unlock password key (unlock_vault.go), made on first use.
+	unlockPQOnce sync.Once
+	unlockPQ     *mlkem.DecapsulationKey768
+	unlockPQErr  error
 
 	// Pairing code state. A fixed code (from -pin or tests) never expires or rotates.
 	pin         string // normalized: upper case, no separators
@@ -294,11 +296,8 @@ func (s *Store) RemoveTrustedPeer(deviceID string) {
 }
 
 func (s *Store) IsTrusted(deviceID, pubKeyB64 string) bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if pub, ok := s.accountPeers[deviceID]; ok && pub == pubKeyB64 {
-		return true
-	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	peer, ok := s.peers[deviceID]
 	if !ok {
 		return false
@@ -306,26 +305,13 @@ func (s *Store) IsTrusted(deviceID, pubKeyB64 string) bool {
 	return peer.PublicKey == pubKeyB64
 }
 
-// SetAccountPeers replaces the devices trusted through this device's account (device ID -> base64
-// public key). This device itself is never among them. nil clears them.
-func (s *Store) SetAccountPeers(peers map[string]string) {
+// IsPairedPeer reports whether a device was paired with this one itself (a code, or allowed at the
+// screen), apart from the account.
+func (s *Store) IsPairedPeer(deviceID, pubKeyB64 string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	m := make(map[string]string, len(peers))
-	for id, pub := range peers {
-		if id != "" && pub != "" && id != s.identity.DeviceID {
-			m[id] = pub
-		}
-	}
-	s.accountPeers = m
-}
-
-// IsAccountPeer reports whether a device is trusted through this device's account.
-func (s *Store) IsAccountPeer(deviceID, pubKeyB64 string) bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	pub, ok := s.accountPeers[deviceID]
-	return ok && pub == pubKeyB64
+	peer, ok := s.peers[deviceID]
+	return ok && peer.PublicKey == pubKeyB64
 }
 
 // IsSelf reports whether a device ID or public key is this device's own identity.
@@ -334,6 +320,65 @@ func (s *Store) IsSelf(deviceID, pubKeyB64 string) bool {
 }
 
 func (s *Store) VerifyAndAuthenticate(deviceID, deviceName, pubKeyB64, nonceB64, sigB64, pin string) error {
+	if err := VerifyDeviceSignature(deviceID, pubKeyB64, nonceB64, sigB64); err != nil {
+		return err
+	}
+	if s.IsTrusted(deviceID, pubKeyB64) {
+		return nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.now().Before(s.lockedUntil) {
+		return ErrPairingLocked
+	}
+	s.refreshLocked()
+	if !s.matchLocked(pin) {
+		return s.failLocked()
+	}
+	// A generated code pairs one device only.
+	if !s.pinFixed {
+		s.rotateLocked()
+	}
+	s.pinFailures = 0
+	return s.trustLocked(deviceID, deviceName, pubKeyB64)
+}
+
+// TrustApproved trusts a device the person at this computer allowed (after VerifyDeviceSignature).
+func (s *Store) TrustApproved(deviceID, deviceName, pubKeyB64 string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.trustLocked(deviceID, deviceName, pubKeyB64)
+}
+
+func (s *Store) trustLocked(deviceID, deviceName, pubKeyB64 string) error {
+	s.peers[deviceID] = TrustedPeer{
+		DeviceID:   deviceID,
+		DeviceName: deviceName,
+		PublicKey:  pubKeyB64,
+		PairedAt:   time.Now().Unix(),
+	}
+	return s.savePeersLocked()
+}
+
+// PairingLocked reports whether too many wrong codes locked pairing for now.
+func (s *Store) PairingLocked() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.now().Before(s.lockedUntil)
+}
+
+// ApprovalCode is the four digits a device and a computer both show while the person allows the
+// device (HelloChallenge.Approval). They come from the handshake transcript hash, so a connection
+// someone in between altered shows different digits on the two screens.
+func ApprovalCode(transcriptHash []byte) string {
+	h := sha256.Sum256(append([]byte("anyremote pairing approval v1\x00"), transcriptHash...))
+	n := (uint32(h[0])<<24 | uint32(h[1])<<16 | uint32(h[2])<<8 | uint32(h[3])) % 10000
+	return fmt.Sprintf("%04d", n)
+}
+
+// VerifyDeviceSignature checks that pubKeyB64 is deviceID's key and signed the nonce.
+func VerifyDeviceSignature(deviceID, pubKeyB64, nonceB64, sigB64 string) error {
 	pubBytes, err := base64.StdEncoding.DecodeString(pubKeyB64)
 	if err != nil || len(pubBytes) != ed25519.PublicKeySize {
 		return errors.New("invalid ed25519 public key")
@@ -355,33 +400,7 @@ func (s *Store) VerifyAndAuthenticate(deviceID, deviceName, pubKeyB64, nonceB64,
 	if !ed25519.Verify(ed25519.PublicKey(pubBytes), nonce, sig) {
 		return errors.New("ed25519 signature verification failed")
 	}
-
-	if s.IsTrusted(deviceID, pubKeyB64) {
-		return nil
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.now().Before(s.lockedUntil) {
-		return ErrPairingLocked
-	}
-	s.refreshLocked()
-	if !s.matchLocked(pin) {
-		return s.failLocked()
-	}
-	// A generated code pairs one device only.
-	if !s.pinFixed {
-		s.rotateLocked()
-	}
-	s.pinFailures = 0
-
-	s.peers[deviceID] = TrustedPeer{
-		DeviceID:   deviceID,
-		DeviceName: deviceName,
-		PublicKey:  pubKeyB64,
-		PairedAt:   time.Now().Unix(),
-	}
-	return s.savePeersLocked()
+	return nil
 }
 
 // failLocked counts one wrong pairing code and locks pairing after PairingMaxFailures of them.

@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,7 +31,9 @@ import (
 	"anyremote/internal/protocol"
 	"anyremote/internal/ptymgr"
 	"anyremote/internal/securechan"
+	"anyremote/internal/tailnet"
 	"anyremote/internal/transport"
+	"anyremote/internal/wgnet"
 )
 
 const (
@@ -47,8 +50,6 @@ type Config struct {
 	FixedPIN   string
 	ICEServers []string
 	Advertise  bool
-	RelayURL   string
-	RelayToken string
 	Platform   platform.Provider
 }
 
@@ -60,6 +61,9 @@ type Server struct {
 	pty     *ptymgr.Manager
 	plat    platform.Provider
 	httpSrv *http.Server
+	privacy privacyState // 隐私屏保: setPrivacy
+	// stopTailnet stops serving on the in-process Tailscale node (internal/tailnet), if any.
+	stopTailnet func()
 
 	bonjourMu   sync.Mutex
 	bonjourStop func()
@@ -68,22 +72,6 @@ type Server struct {
 	icons    map[string][]byte // app icons as PNG by "path@size"; nil entries mean none
 	ln       net.Listener
 	upgrader websocket.Upgrader
-
-	peersMu  sync.Mutex
-	peers    *discovery.Scanner // other AnyRemote computers this one can pass devices on to
-	forwards atomic.Int32       // connections being passed on right now
-
-	relayMu      sync.RWMutex
-	relayCancel  context.CancelFunc
-	relayURL     string
-	relayToken   string
-	relayOnline  bool
-	relayLastErr string
-	relayPending bool // the gateway holds our key on its pending list
-	// relayICE are the STUN/TURN servers and credentials the gateway lent us, for WebRTC.
-	relayICE []protocol.ICEServer
-
-	account accountState // the account this host is signed in to (account_agent.go)
 
 	clientsMu sync.Mutex
 	clients   map[*clientConn]struct{}
@@ -94,6 +82,13 @@ type Server struct {
 
 	winRestoreMu sync.Mutex
 	origWindows  map[uint32]savedWindowBounds
+}
+
+// trustedNow reports whether a device may come in without anything more: one let in before. A
+// device is let in the first time because it is on this computer's Tailscale account
+// (tailnet.Owner), or with the fixed pairing code a headless computer was started with.
+func (s *Server) trustedNow(deviceID, pub string) bool {
+	return s.auth.IsTrusted(deviceID, pub)
 }
 
 type savedWindowBounds struct {
@@ -213,10 +208,12 @@ func (s *Server) HostInfo() protocol.HostInfo {
 		CanUnlock:              lock.CanUnlock,
 		LoginUser:              lock.LoginUser,
 		UnlockPublicKey:        s.auth.UnlockPublicKeyBase64(),
+		UnlockPQPublicKey:      s.auth.UnlockPQPublicKeyBase64(),
 		UnlockEscrow:           true,
 		ResizedWindows:         resizedCount,
 		Addresses:              discovery.LocalIPv4Addresses(),
 		Port:                   s.cfg.Port,
+		Power:                  s.powerActions(),
 	}
 }
 
@@ -387,8 +384,6 @@ func (s *Server) Start(ctx context.Context) error {
 		_ = json.NewEncoder(w).Encode(s.HostInfo())
 	})
 	mux.HandleFunc("/ws", s.handleWebSocket)
-	mux.HandleFunc("/api/v1/peers", s.handlePeers)
-	mux.HandleFunc("/f/", s.handleForward)
 	s.registerMobileStandaloneRoutes(mux)
 
 	s.httpSrv = &http.Server{
@@ -396,16 +391,24 @@ func (s *Server) Start(ctx context.Context) error {
 		ReadHeaderTimeout: 15 * time.Second,
 	}
 
+	// The same routes on the in-process Tailscale node, whenever it runs. Its network is its own, so
+	// the usual port is free there even when this one isn't: devices on the tailnet look there.
+	// And on the user's own WireGuard network (internal/wgnet), the same way.
+	stops := []func(){tailnet.Serve(protocol.DefaultPort, mux), wgnet.Serve(protocol.DefaultPort, mux)}
+	if s.cfg.Port != protocol.DefaultPort {
+		stops = append(stops, tailnet.Serve(s.cfg.Port, mux), wgnet.Serve(s.cfg.Port, mux))
+	}
+	s.stopTailnet = func() {
+		for _, stop := range stops {
+			stop()
+		}
+	}
+
 	if s.cfg.Advertise {
 		if err := discovery.StartAdvertiser(ctx, s.HostInfo); err != nil {
 			log.Printf("[anyremoted] UDP LAN advertiser notice: %v", err)
 		}
 		s.startBonjour()
-		s.startPeerDiscovery(ctx)
-	}
-
-	if strings.TrimSpace(s.cfg.RelayURL) != "" {
-		s.SetRelay(s.cfg.RelayURL, s.cfg.RelayToken)
 	}
 
 	go func() {
@@ -490,9 +493,10 @@ func (s *Server) stopBonjour() {
 }
 
 func (s *Server) Shutdown() error {
+	if s.stopTailnet != nil {
+		s.stopTailnet()
+	}
 	s.stopBonjour()
-	s.stopRelay()
-	s.stopAccount()
 	s.clientsMu.Lock()
 	conns := make([]*clientConn, 0, len(s.clients))
 	for c := range s.clients {
@@ -522,6 +526,8 @@ type ActiveClient struct {
 	StreamingWindowID uint32
 	// P2P is true when its media goes over a WebRTC peer connection.
 	P2P bool
+	// Tailnet is true when it came in over Tailscale (from a 100.x / fd7a: address).
+	Tailnet bool
 }
 
 // ActiveClients lists the authenticated controllers connected now, oldest first (then by device ID).
@@ -537,6 +543,11 @@ func (s *Server) ActiveClients() []ActiveClient {
 	}
 	s.clientsMu.Unlock()
 	for i, c := range conns {
+		if c.ws != nil {
+			if host, _, err := net.SplitHostPort(c.ws.RemoteAddr().String()); err == nil {
+				out[i].Tailnet = tailnet.IsTailnetHost(host)
+			}
+		}
 		c.streamMu.Lock()
 		out[i].StreamingWindowID = c.primary
 		c.streamMu.Unlock()
@@ -764,11 +775,12 @@ func (s *Server) UnlockWithPassword(password string, verifyOnly bool) protocol.U
 }
 
 type clientConn struct {
-	srv     *Server
-	ws      *websocket.Conn
-	writeMu sync.Mutex
-	thumbMu sync.Mutex // one thumbnail batch at a time
-	authed  bool
+	srv       *Server
+	ws        *websocket.Conn
+	writeMu   sync.Mutex
+	thumbMu   sync.Mutex          // one thumbnail batch at a time
+	thumbSent map[uint32][32]byte // what each window's last still sent to this phone hashed to, under thumbMu
+	authed    bool
 	// sec seals every message after the hello challenge; set once during the handshake.
 	sec *securechan.Channel
 
@@ -785,6 +797,7 @@ type clientConn struct {
 	ctrlOut       chan []byte
 	frameOut      chan protocol.VideoFrame
 	h264Out       chan protocol.VideoFrame // H.264 pictures, every one in order
+	audioOut      chan protocol.VideoFrame // sound packets for the WebSocket, the oldest dropped when full
 	frameSeq      atomic.Uint32
 	inFlightWS    atomic.Int32
 	lastWSFrameAt atomic.Int64 // UnixMilli of last WS binary frame write
@@ -804,6 +817,10 @@ type clientConn struct {
 	uploads   uploads                            // files being received
 	termSize  map[string]func(cols, rows uint16) // this device's size, for each attached terminal
 	ports     *portfwd.Mux                       // TCP connections the device forwards to this computer's loopback
+
+	audioMu     sync.Mutex
+	audioCancel context.CancelFunc // the computer's sound is going to this device
+	audioSeq    atomic.Uint32
 
 	rtcMu     sync.Mutex
 	rtc       *transport.Peer
@@ -826,6 +843,7 @@ func (s *Server) serveWSConn(ws *websocket.Conn) {
 		ctrlOut:   make(chan []byte, 256),
 		frameOut:  make(chan protocol.VideoFrame, 1),
 		h264Out:   make(chan protocol.VideoFrame, 64),
+		audioOut:  make(chan protocol.VideoFrame, 24),
 		abr:       newAdaptiveController(true),
 		termUnsub: make(map[string]func()),
 		termSize:  make(map[string]func(cols, rows uint16)),
@@ -934,9 +952,37 @@ func (c *clientConn) performHandshake() bool {
 		c.sendSyncError(env.RequestID, "pq_required", "这台设备以前用后量子加密连接，这次没有，可能有人在中间篡改连接")
 		return false
 	}
-	trusted := c.srv.auth.IsTrusted(hello.DeviceID, hello.PublicKey)
-	pairingCode := ""
+	trusted := c.srv.trustedNow(hello.DeviceID, hello.PublicKey)
+	// The first time: a device on this computer's own Tailscale account comes in, and stays trusted
+	// (also on the local network). Asked of the computer's own Tailscale node, by the address the
+	// connection came from: only the device holding that address can have made it.
+	viaTailnet := false
+	who := "not on the tailnet"
+	// A peer of this computer's WireGuard network: its configuration lists the user's own devices,
+	// and only the one holding that peer's key can have made a connection that came in that way.
 	if !trusted {
+		if peer, ok := wgnet.Owner(c.remoteAddr()); ok {
+			who, viaTailnet, trusted = "WireGuard "+peer, true, true
+			log.Printf("[anyremoted] %s is this computer's WireGuard peer %s", hello.DeviceName, peer)
+		}
+	}
+	if !trusted {
+		if login, same, ok := tailnet.Owner(context.Background(), c.remoteAddr()); ok {
+			who = login
+			if same {
+				viaTailnet, trusted = true, true
+				log.Printf("[anyremoted] %s (%s) is on this computer's Tailscale account", hello.DeviceName, login)
+			}
+		}
+	}
+	withCode := !trusted && c.srv.cfg.FixedPIN != ""
+	if !trusted && !withCode {
+		log.Printf("[anyremoted] refused %s from %s (%s): not on this computer's Tailscale account or WireGuard network", hello.DeviceName, c.remoteAddr(), who)
+		c.sendSyncError(env.RequestID, protocol.ErrCodeNotOnTailnet, "只有登录同一 Tailscale 账号、或在这台电脑 WireGuard 配置里的设备能连接它")
+		return false
+	}
+	pairingCode := ""
+	if withCode {
 		pairingCode = c.srv.auth.CurrentPairingCode()
 	}
 	sec, err := securechan.Derive(eph, hello.KexPublicKey, pqSecret, tr, pairingCode, true)
@@ -946,7 +992,7 @@ func (c *clientConn) performHandshake() bool {
 	}
 	chalEnv, _ := protocol.NewEnvelope(protocol.MsgHelloChallenge, env.RequestID, protocol.HelloChallenge{
 		Nonce:       nonce,
-		RequiresPIN: !trusted,
+		RequiresPIN: withCode,
 		// Only what the client needs before the channel is up; the full HostInfo comes sealed in the ack.
 		Host:          publicHostInfo(c.srv.HostInfo()),
 		HostPublicKey: tr.HostPublicKey,
@@ -964,7 +1010,7 @@ func (c *clientConn) performHandshake() bool {
 
 	_, rawAuth, err := c.readMessage()
 	if err != nil {
-		if errors.Is(err, securechan.ErrOpen) && !trusted {
+		if errors.Is(err, securechan.ErrOpen) && withCode {
 			// A client with another pairing code derives other keys; count it like a wrong code. The
 			// refusal is sealed with this side's keys, so the client sees only that it cannot open it.
 			_ = c.srv.auth.NotePairingFailure()
@@ -981,7 +1027,16 @@ func (c *clientConn) performHandshake() bool {
 		return false
 	}
 
-	if err := c.srv.auth.VerifyAndAuthenticate(hello.DeviceID, hello.DeviceName, hello.PublicKey, tr.HashBase64(), authMsg.Signature, authMsg.PIN); err != nil {
+	if viaTailnet {
+		if err := auth.VerifyDeviceSignature(hello.DeviceID, hello.PublicKey, tr.HashBase64(), authMsg.Signature); err != nil {
+			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
+			return false
+		}
+		if err := c.srv.auth.TrustApproved(hello.DeviceID, hello.DeviceName, hello.PublicKey); err != nil {
+			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
+			return false
+		}
+	} else if err := c.srv.auth.VerifyAndAuthenticate(hello.DeviceID, hello.DeviceName, hello.PublicKey, tr.HashBase64(), authMsg.Signature, authMsg.PIN); err != nil {
 		c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
 		return false
 	}
@@ -993,20 +1048,18 @@ func (c *clientConn) performHandshake() bool {
 	c.deviceID = hello.DeviceID
 	c.deviceName = hello.DeviceName
 	c.devicePub = hello.PublicKey
-	c.viaAccount = trusted && c.srv.auth.IsAccountPeer(hello.DeviceID, hello.PublicKey)
 	c.connectedAt = time.Now()
 	c.authed = true
 	c.srv.clientsMu.Unlock()
 	ackEnv, _ := protocol.NewEnvelope(protocol.MsgHelloAck, authEnv.RequestID, protocol.HelloAck{
 		Trusted:    true,
 		Snapshot:   c.srv.Snapshot(),
-		ICEServers: c.srv.gatewayICE(),
+		ICEServers: c.srv.iceServers(),
 	})
 	return c.writeRawSync(websocket.TextMessage, mustJSON(ackEnv)) == nil
 }
 
-// publicHostInfo keeps the fields a client needs to verify the host and ask for a pairing code; they
-// travel before the end-to-end channel is up, so a relay gateway sees them.
+// publicHostInfo keeps the fields a client needs to verify the host before the end-to-end channel is up.
 func publicHostInfo(h protocol.HostInfo) protocol.HostInfo {
 	return protocol.HostInfo{HostID: h.HostID, Hostname: h.Hostname, OS: h.OS, Version: h.Version}
 }
@@ -1071,6 +1124,11 @@ func (c *clientConn) asyncWriterLoop() {
 				c.close()
 				return
 			}
+		case vf := <-c.audioOut:
+			if c.writeRawSync(websocket.BinaryMessage, protocol.EncodeVideoFrame(vf)) != nil {
+				c.close()
+				return
+			}
 		case vf := <-c.frameOut:
 			if !c.canSendWSFrame() {
 				// Re-park latest frame if slot is still empty so retryTick sends it once ACK arrives
@@ -1123,6 +1181,29 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 		if json.Unmarshal(env.Payload, &ch) == nil {
 			c.handleFileChunk(ch)
 		}
+
+	case protocol.MsgPower:
+		var req protocol.PowerRequest
+		if json.Unmarshal(env.Payload, &req) == nil {
+			go c.power(req, env.RequestID)
+		}
+
+	case protocol.MsgFileList:
+		var req protocol.FileListRequest
+		_ = json.Unmarshal(env.Payload, &req)
+		go c.listFiles(req, env.RequestID)
+
+	case protocol.MsgFileRead:
+		var req protocol.FileReadRequest
+		if json.Unmarshal(env.Payload, &req) == nil {
+			go c.readFile(req, env.RequestID)
+		}
+
+	case protocol.MsgAudioStart:
+		c.startAudio(env.RequestID)
+
+	case protocol.MsgAudioStop:
+		c.stopAudio()
 
 	case protocol.MsgKeyframeRequest:
 		var req protocol.KeyframeRequest
@@ -1252,6 +1333,14 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 		if ws != nil {
 			ctrl = ws.ctrl
 			ws.showCursor = req.ShowCursor
+		}
+		if ws != nil && protocol.IsDisplayStream(ws.winID) {
+			c.srv.setPrivacy(c, req.Privacy)
+		}
+		if f, ok := ctrl.(platform.DisplayFitter); ok && protocol.IsDisplayStream(ws.winID) && req.FitWidth > 0 && req.FitHeight > 0 {
+			// The device turned: the virtual screen takes its new shape. That takes the computer a
+			// moment, which the other messages don't wait for.
+			go f.SetDisplayFit(req.FitWidth, req.FitHeight)
 		}
 		if ctrl != nil {
 			if req.AdaptiveABR {
@@ -1474,11 +1563,28 @@ func (c *clientConn) sendThumbnails(req protocol.GetThumbnailsRequest, reqID str
 		if err != nil {
 			continue
 		}
+		if !c.thumbChanged(id, w, data) {
+			continue // the phone already has this very still: don't send it again
+		}
 		out, _ := protocol.NewEnvelope(protocol.MsgWindowThumbnail, reqID, protocol.WindowThumbnail{WindowID: id, Width: tw, Height: th, JPEG: data})
 		if c.sendEnvelope(out) != nil {
 			return
 		}
 	}
+}
+
+// thumbChanged reports whether a still differs from the last one sent for that window at that
+// width, and remembers it. Called under thumbMu.
+func (c *clientConn) thumbChanged(id uint32, width int, data []byte) bool {
+	if c.thumbSent == nil {
+		c.thumbSent = make(map[uint32][32]byte)
+	}
+	h := sha256.Sum256(append(data, byte(width), byte(width>>8)))
+	if c.thumbSent[id] == h {
+		return false
+	}
+	c.thumbSent[id] = h
+	return true
 }
 
 func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID string) {
@@ -1504,6 +1610,10 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	}
 	if req.AdaptiveABR {
 		initOpts = c.abr.CurrentOptions(req.WindowID, req.ShowCursor)
+	}
+	if protocol.IsDisplayStream(req.WindowID) {
+		initOpts.FitWidth, initOpts.FitHeight = req.FitWidth, req.FitHeight
+		c.srv.setPrivacy(c, req.Privacy)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1718,7 +1828,12 @@ func (c *clientConn) handleUnlockHost(req protocol.UnlockHostRequest, reqID stri
 		return
 	}
 
-	password, err := c.srv.auth.DecryptUnlockPassword(req.EphemeralPubKey, req.Nonce, req.Ciphertext)
+	password, err := c.srv.auth.DecryptUnlockPassword(auth.UnlockEnvelope{
+		EphemeralPub: req.EphemeralPubKey,
+		PQCiphertext: req.PQCiphertext,
+		Nonce:        req.Nonce,
+		Ciphertext:   req.Ciphertext,
+	})
 	if err != nil {
 		lock := c.srv.plat.LockStatus()
 		out, _ := protocol.NewEnvelope(protocol.MsgUnlockHostResult, reqID, protocol.UnlockHostResult{
@@ -1829,6 +1944,7 @@ func (c *clientConn) watchAppPopupsAndClipboard(ctx context.Context, targetWinID
 }
 
 func (c *clientConn) stopStream() {
+	c.srv.setPrivacy(c, false)
 	c.stopWindowStream(0)
 	// Pictures of the streams that ended must not reach the next one's decoder.
 	for {
@@ -1985,6 +2101,7 @@ func (c *clientConn) close() {
 		close(c.closed)
 		_ = c.ws.Close()
 		c.stopStream()
+		c.stopAudio()
 		c.closeUploads()
 		c.ports.Close()
 		c.srv.restoreWindowsOwnedBy(c)
@@ -2015,4 +2132,17 @@ func hashBytes64(b []byte) uint64 {
 	h := fnv.New64a()
 	_, _ = h.Write(b)
 	return h.Sum64()
+}
+
+// iceServers are the STUN servers this computer offers devices for WebRTC.
+func (s *Server) iceServers() []protocol.ICEServer {
+	return protocol.ICEServersFromURLs(s.cfg.ICEServers)
+}
+
+// remoteAddr is the address the connection came from (ip:port).
+func (c *clientConn) remoteAddr() string {
+	if c.ws == nil {
+		return ""
+	}
+	return c.ws.RemoteAddr().String()
 }

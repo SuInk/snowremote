@@ -24,13 +24,13 @@ const (
 func (s aiShown) text() string {
 	switch s {
 	case aiWorking:
-		return "工作中"
+		return tr("工作中")
 	case aiApproval:
-		return "待确认"
+		return tr("待确认")
 	case aiWaiting:
-		return "待回复"
+		return tr("待回复")
 	case aiIdle:
-		return "空闲"
+		return tr("空闲")
 	}
 	return ""
 }

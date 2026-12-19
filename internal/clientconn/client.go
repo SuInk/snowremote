@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -20,7 +19,9 @@ import (
 	"anyremote/internal/portfwd"
 	"anyremote/internal/protocol"
 	"anyremote/internal/securechan"
+	"anyremote/internal/tailnet"
 	"anyremote/internal/transport"
+	"anyremote/internal/wgnet"
 )
 
 var ErrPINRequired = errors.New("pairing PIN required by host")
@@ -38,6 +39,7 @@ const (
 type Callbacks struct {
 	OnSnapshot     func(protocol.StateSnapshot)
 	OnVideoFrame   func(protocol.VideoFrame)
+	OnAudio        func(protocol.VideoFrame) // the computer's sound: CodecAAC packets (StartAudio)
 	OnPopup        func(protocol.WindowPopupNotice)
 	OnThumbnail    func(protocol.WindowThumbnail)
 	OnAppIcon      func(protocol.AppIcon)
@@ -75,18 +77,26 @@ type Client struct {
 	host        protocol.HostInfo // ID, name and whether it keeps passwords (UnlockEscrow)
 	keepPending *keepRequest      // a password sent with Keep, until its result comes back
 
-	rtcMu    sync.Mutex
-	rtc      *transport.Peer
-	rtcAt    time.Time     // when the current peer was offered
-	rtcUp    bool          // it has connected at some point
-	rtcRetry time.Duration // how long a peer that hasn't connected gets before the next try
-	rtcKick  chan struct{} // wakes the supervisor: the direct path just dropped
-	ports    *portfwd.Mux  // TCP connections carried to ports on the computer
-	fileMu   sync.Mutex
-	fileWait map[string]chan protocol.FileResult // uploads waiting for the computer's answer
+	rtcMu     sync.Mutex
+	rtc       *transport.Peer
+	rtcAt     time.Time     // when the current peer was offered
+	rtcUp     bool          // it has connected at some point
+	rtcRetry  time.Duration // how long a peer that hasn't connected gets before the next try
+	rtcKick   chan struct{} // wakes the supervisor: the direct path just dropped
+	ports     *portfwd.Mux  // TCP connections carried to ports on the computer
+	fileMu    sync.Mutex
+	fileWait  map[string]chan protocol.FileResult // uploads waiting for the computer's answer
+	reqWait   map[string]chan protocol.Envelope   // requests (files.go) waiting for their answer, by RequestID
+	reqSeq    atomic.Uint64
+	powerWait map[string]chan protocol.PowerResult // power requests waiting, by action
 
-	forceTCP    atomic.Bool
-	streamCodec atomic.Value // string: "h264" or ""
+	forceTCP atomic.Bool
+	// viaTailnet: the connection went through the in-process Tailscale node. WireGuard already makes
+	// that path direct and sealed, so it stays on it (no WebRTC upgrade) and says so in Route.
+	viaTailnet  bool
+	streamCodec atomic.Value  // string: "h264" or ""
+	privacy     atomic.Bool   // whole displays: cover the computer's screens (SetPrivacy)
+	displayFit  atomic.Uint64 // the screen whole displays are shaped to: width<<32 | height, points
 
 	// Smart Input Coalescer State
 	inputMu       sync.Mutex
@@ -107,9 +117,20 @@ type ConnectOptions struct {
 	ForceTCP   bool
 	Callbacks  Callbacks
 	// ExpectedHostID, when set, is the host this connection must reach; the handshake fails if the
-	// other end proves a different identity. A relay endpoint (/r/<ID>/ws) sets it from its path.
+	// other end proves a different identity.
 	ExpectedHostID string
+	// AskApproval (with no PIN) asks a computer that doesn't trust this device yet to have its person
+	// allow it instead of wanting a code. A computer that can't answers ErrPINRequired as before.
+	AskApproval bool
+	// OnApproval is told the four digits to show while the computer's person decides (the computer
+	// shows the same ones), and which computer it is. Called from the connecting goroutine.
+	OnApproval func(code string, host protocol.HostInfo)
 }
+
+// ErrPairingDenied means the person at the computer refused this device, or didn't answer in time.
+type ErrPairingDenied struct{ Reason string }
+
+func (e *ErrPairingDenied) Error() string { return e.Reason }
 
 // ErrHandshakeSealed means the host's sealed reply could not be opened: the pairing code was wrong,
 // or something between the two ends altered the handshake.
@@ -118,109 +139,6 @@ type ConnectOptions struct {
 var ErrPQDowngrade = errors.New("这台电脑以前用后量子加密，这次没有，可能有人在中间篡改连接")
 
 var ErrHandshakeSealed = errors.New("pairing code is wrong, or the connection was tampered with")
-
-// relayHostID returns the host ID in a relay endpoint path /r/<ID>/ws, or "".
-func relayHostID(wsURL string) string {
-	u, err := url.Parse(wsURL)
-	if err != nil || !strings.HasPrefix(u.Path, "/r/") {
-		return ""
-	}
-	rest := strings.TrimPrefix(u.Path, "/r/")
-	if i := strings.Index(rest, "/"); i >= 0 {
-		rest = rest[:i]
-	}
-	id, err := url.PathUnescape(rest)
-	if err != nil {
-		return ""
-	}
-	return id
-}
-
-// RelayHostID returns the host ID an endpoint reaches through a gateway (/r/<ID>/ws), or "" for a direct one.
-func RelayHostID(endpoint string) string {
-	_, wsURL := normalizeClientWSURL(endpoint)
-	return relayHostID(wsURL)
-}
-
-// FormatRelayEndpoint constructs a client endpoint string targeting a specific HostID through a Relay Gateway.
-func FormatRelayEndpoint(relayBase, hostID string) string {
-	rb := strings.TrimSpace(relayBase)
-	hid := strings.TrimSpace(hostID)
-	if rb == "" || hid == "" {
-		return ""
-	}
-	if strings.HasPrefix(rb, "http://") {
-		rb = "ws://" + strings.TrimPrefix(rb, "http://")
-	} else if strings.HasPrefix(rb, "https://") {
-		rb = "wss://" + strings.TrimPrefix(rb, "https://")
-	} else if !strings.HasPrefix(rb, "ws://") && !strings.HasPrefix(rb, "wss://") {
-		rb = "ws://" + rb
-	}
-	rb = strings.TrimRight(rb, "/")
-	return fmt.Sprintf("%s/r/%s/ws", rb, url.PathEscape(hid))
-}
-
-// ErrForwardRefused: the computer asked to pass this device on doesn't trust it.
-var ErrForwardRefused = errors.New("the computer in between doesn't know this device")
-
-// FormatForwardEndpoint is the endpoint reaching hostID through another AnyRemote computer at via
-// (host:port), which passes the connection on.
-func FormatForwardEndpoint(via, hostID string) string {
-	return fmt.Sprintf("ws://%s/f/%s/ws", strings.TrimSpace(via), url.PathEscape(strings.TrimSpace(hostID)))
-}
-
-// ForwardVia is the computer (host:port) an endpoint goes through, or "" for any other endpoint.
-func ForwardVia(endpoint string) string {
-	_, wsURL := normalizeClientWSURL(endpoint)
-	if forwardTarget(wsURL) == "" {
-		return ""
-	}
-	if u, err := url.Parse(wsURL); err == nil {
-		return u.Host
-	}
-	return ""
-}
-
-func forwardTarget(wsURL string) string {
-	u, err := url.Parse(wsURL)
-	if err != nil {
-		return ""
-	}
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) == 3 && parts[0] == "f" && parts[2] == "ws" {
-		id, _ := url.PathUnescape(parts[1])
-		return id
-	}
-	return ""
-}
-
-// Peer is an AnyRemote computer another one can pass this device on to.
-type Peer struct {
-	HostID   string `json:"host_id"`
-	Hostname string `json:"hostname"`
-	HasGUI   bool   `json:"has_gui"`
-	Source   string `json:"source"`
-}
-
-// FetchPeers asks the computer at endpoint (host:port) which computers it can pass this device on
-// to. It answers only devices it trusts.
-func FetchPeers(ctx context.Context, endpoint string, id auth.Identity) ([]Peer, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+strings.TrimSpace(endpoint)+"/api/v1/peers", nil)
-	if err != nil {
-		return nil, err
-	}
-	id.SignRequest(req.Header, "peers")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("peers: %s", resp.Status)
-	}
-	var out []Peer
-	return out, json.NewDecoder(resp.Body).Decode(&out)
-}
 
 func normalizeClientWSURL(raw string) (canonicalEP, wsURL string) {
 	s := strings.TrimSpace(raw)
@@ -235,42 +153,38 @@ func normalizeClientWSURL(raw string) (canonicalEP, wsURL string) {
 	if err != nil || u.Host == "" {
 		return raw, s
 	}
-	isRelayPath := strings.HasPrefix(u.Path, "/r/") || strings.HasPrefix(u.Path, "/f/")
-	if !strings.Contains(u.Host, ":") && u.Scheme == "ws" && !isRelayPath {
+	if !strings.Contains(u.Host, ":") && u.Scheme == "ws" {
 		u.Host = fmt.Sprintf("%s:%d", u.Host, protocol.DefaultPort)
 	}
 	if u.Path == "" || u.Path == "/" {
 		u.Path = "/ws"
-	} else if isRelayPath && !strings.HasSuffix(u.Path, "/ws") {
-		u.Path = strings.TrimRight(u.Path, "/") + "/ws"
 	}
 	return strings.TrimSpace(raw), u.String()
 }
 
 func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
+	return connect(opts)
+}
+
+func connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 	ep, wsURL := normalizeClientWSURL(opts.Endpoint)
 
-	netDialer := &net.Dialer{
-		Timeout:   clientHandshakeTimeout,
-		KeepAlive: 15 * time.Second,
-	}
+	// A tailnet address goes through the in-process Tailscale node when it runs (internal/tailnet).
+	var viaTailnet atomic.Bool
 	dialer := websocket.Dialer{
-		NetDialContext:    netDialer.DialContext,
+		NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			ctx, cancel := context.WithTimeout(ctx, clientHandshakeTimeout)
+			defer cancel()
+			conn, viaNode, err := tailnet.Dial(ctx, network, addr)
+			viaTailnet.Store(viaNode)
+			return conn, err
+		},
 		HandshakeTimeout:  clientHandshakeTimeout,
 		EnableCompression: true,
 	}
 	id := opts.Store.Identity()
-	var header http.Header
-	if target := forwardTarget(wsURL); target != "" {
-		// Passed on by another computer: it only does that for a device it trusts.
-		header = http.Header{}
-		id.SignRequest(header, "forward:"+target)
-	}
-	ws, resp, err := dialer.Dial(wsURL, header)
+	ws, _, err := dialer.Dial(wsURL, nil)
 	if err != nil {
-		if resp != nil && resp.StatusCode == http.StatusForbidden {
-			return nil, protocol.StateSnapshot{}, ErrForwardRefused
-		}
 		return nil, protocol.StateSnapshot{}, err
 	}
 
@@ -286,6 +200,7 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 		Version:        protocol.ProtocolVersion,
 		KexPublicKey:   eph.PublicBase64(),
 		PQKexPublicKey: eph.PQPublicBase64(),
+		AskApproval:    opts.AskApproval && strings.TrimSpace(opts.PIN) == "",
 	})
 	if err := writeJSONEnvelope(ws, nil, helloEnv); err != nil {
 		_ = ws.Close()
@@ -343,9 +258,6 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 		}
 	}
 	expected := strings.TrimSpace(opts.ExpectedHostID)
-	if expected == "" {
-		expected = relayHostID(wsURL)
-	}
 	if err := securechan.VerifyHost(tr, chal.HostSignature, chal.Host.HostID, expected); err != nil {
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, err
@@ -390,6 +302,12 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 		return nil, protocol.StateSnapshot{}, err
 	}
 
+	if chal.Approval {
+		if opts.OnApproval != nil {
+			opts.OnApproval(auth.ApprovalCode(tr.Hash()), chal.Host)
+		}
+		_ = ws.SetReadDeadline(time.Now().Add(protocol.PairingApprovalTimeout + clientHandshakeTimeout))
+	}
 	rawAck, err := readSealed(ws, sec)
 	if err != nil {
 		_ = ws.Close()
@@ -407,6 +325,9 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 		var epErr protocol.ErrorPayload
 		_ = json.Unmarshal(ackEnv.Payload, &epErr)
 		_ = ws.Close()
+		if epErr.Code == protocol.ErrCodePairingDenied {
+			return nil, protocol.StateSnapshot{Host: chal.Host}, &ErrPairingDenied{Reason: epErr.Message}
+		}
 		return nil, protocol.StateSnapshot{}, fmt.Errorf("%s", epErr.Message)
 	}
 	if ackEnv.Type != protocol.MsgHelloAck {
@@ -447,6 +368,7 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 	}
 
 	c.forceTCP.Store(opts.ForceTCP)
+	c.viaTailnet = viaTailnet.Load()
 	c.ports = portfwd.New(c.sendControl, nil)
 
 	go c.readLoop()
@@ -514,6 +436,17 @@ func (c *Client) Endpoint() string {
 	return c.endpoint
 }
 
+// Route is the way this connection goes: "tailnet" through the in-process Tailscale node, else "".
+func (c *Client) Route() string {
+	if c != nil && c.viaTailnet {
+		if wgnet.Usable(c.endpoint) {
+			return "wireguard"
+		}
+		return "tailnet"
+	}
+	return ""
+}
+
 func (c *Client) IsRTCConnected() bool {
 	c.rtcMu.Lock()
 	peer := c.rtc
@@ -565,7 +498,7 @@ func (c *Client) StartWindowStreamAlongside(windowID uint32, maxFPS, maxWidth, q
 		PreferRTC:   !c.forceTCP.Load(),
 		Codec:       c.StreamCodec(),
 		Add:         true,
-	})
+	}.WithFit(c.DisplayFit()).WithPrivacy(c.privacy.Load()))
 }
 
 // StopOneWindowStream stops one window's stream, leaving the others.
@@ -583,7 +516,7 @@ func (c *Client) StartWindowStreamEx(windowID uint32, maxFPS, maxWidth, quality 
 		AdaptiveABR: adaptiveABR,
 		PreferRTC:   !c.forceTCP.Load(),
 		Codec:       c.StreamCodec(),
-	})
+	}.WithFit(c.DisplayFit()).WithPrivacy(c.privacy.Load()))
 }
 
 func (c *Client) UpdateWindowStream(windowID uint32, maxFPS, maxWidth, quality int, showCursor bool) error {
@@ -600,11 +533,32 @@ func (c *Client) UpdateWindowStreamEx(windowID uint32, maxFPS, maxWidth, quality
 		AdaptiveABR: adaptiveABR,
 		PreferRTC:   !c.forceTCP.Load(),
 		Codec:       c.StreamCodec(),
-	})
+	}.WithFit(c.DisplayFit()).WithPrivacy(c.privacy.Load()))
 }
 
 // SetStreamCodec picks how window streams come: "h264" for video, "" for JPEG pictures.
 func (c *Client) SetStreamCodec(codec string) { c.streamCodec.Store(codec) }
+
+// SetDisplayFit asks for whole displays shaped like a screen of width × height points (the
+// device's), through a virtual screen on the computer; zero shows them as they are. It goes with
+// the next start or update of a display's stream.
+func (c *Client) SetDisplayFit(width, height int) {
+	if width <= 0 || height <= 0 {
+		c.displayFit.Store(0)
+		return
+	}
+	c.displayFit.Store(uint64(uint32(width))<<32 | uint64(uint32(height)))
+}
+
+// SetPrivacy asks the computer to cover its own screens while it streams a whole display (隐私
+// 屏保). It goes with the next start or update of a display's stream.
+func (c *Client) SetPrivacy(on bool) { c.privacy.Store(on) }
+
+// DisplayFit is the screen whole displays are asked to be shaped like (SetDisplayFit).
+func (c *Client) DisplayFit() (width, height int) {
+	v := c.displayFit.Load()
+	return int(v >> 32), int(uint32(v))
+}
 
 // StreamCodec is the codec window streams are asked for.
 func (c *Client) StreamCodec() string {
@@ -617,6 +571,10 @@ const fileChunkSize = 256 * 1024
 // SendFile sends a file to the computer, which saves it in ~/Downloads/AnyRemote and, with paste,
 // pastes it into windowID. It returns once the computer has it.
 func (c *Client) SendFile(uploadID, name string, r io.Reader, size int64, windowID uint32, paste bool) (protocol.FileResult, error) {
+	return c.sendFile(uploadID, name, "", r, size, windowID, paste)
+}
+
+func (c *Client) sendFile(uploadID, name, dir string, r io.Reader, size int64, windowID uint32, paste bool) (protocol.FileResult, error) {
 	wait := make(chan protocol.FileResult, 1)
 	c.fileMu.Lock()
 	if c.fileWait == nil {
@@ -639,6 +597,9 @@ func (c *Client) SendFile(uploadID, name string, r io.Reader, size int64, window
 		}
 		final := off+int64(n) >= size || n < len(buf)
 		chunk := protocol.FileChunk{UploadID: uploadID, Name: name, Size: size, Offset: off, Data: buf[:n], Final: final}
+		if off == 0 {
+			chunk.Dir = dir
+		}
 		if final {
 			chunk.Paste, chunk.WindowID = paste, windowID
 		}
@@ -667,6 +628,47 @@ func (c *Client) SendFile(uploadID, name string, r io.Reader, size int64, window
 }
 
 // RequestKeyframe asks for a keyframe of windowID (0: every window) after a picture was lost.
+// Power asks the computer to lock, sleep, restart, shut down or log out (protocol.Power*), and
+// waits for its answer.
+func (c *Client) Power(action string) error {
+	wait := make(chan protocol.PowerResult, 1)
+	c.fileMu.Lock()
+	if c.powerWait == nil {
+		c.powerWait = map[string]chan protocol.PowerResult{}
+	}
+	c.powerWait[action] = wait
+	c.fileMu.Unlock()
+	defer func() {
+		c.fileMu.Lock()
+		if c.powerWait[action] == wait {
+			delete(c.powerWait, action)
+		}
+		c.fileMu.Unlock()
+	}()
+	if err := c.sendControl(protocol.MsgPower, protocol.PowerRequest{Action: action}); err != nil {
+		return err
+	}
+	select {
+	case res := <-wait:
+		if !res.OK {
+			return errors.New(res.Error)
+		}
+		return nil
+	case <-c.closed:
+		if action == protocol.PowerLock || action == protocol.PowerDisplaySleep {
+			return errors.New("连接断开了")
+		}
+		return nil // the computer went before its answer did
+	case <-time.After(20 * time.Second):
+		return errors.New("电脑没有回应")
+	}
+}
+
+// StartAudio asks the computer for its sound, which comes to Callbacks.OnAudio; StopAudio stops it.
+func (c *Client) StartAudio() error { return c.sendControl(protocol.MsgAudioStart, nil) }
+
+func (c *Client) StopAudio() error { return c.sendControl(protocol.MsgAudioStop, nil) }
+
 func (c *Client) RequestKeyframe(windowID uint32) error {
 	return c.sendControl(protocol.MsgKeyframeRequest, protocol.KeyframeRequest{WindowID: windowID})
 }
@@ -702,14 +704,15 @@ func (c *Client) UnlockHost(password string, verifyOnly, keep, auto bool) error 
 			return err
 		}
 	}
-	ephemPub, nonce, cipherText, err := auth.EncryptUnlockPassword(pubKey, password)
+	env, err := auth.EncryptUnlockPassword(pubKey, h.UnlockPQPublicKey, password)
 	if err != nil {
 		return err
 	}
 	return c.sendControl(protocol.MsgUnlockHost, protocol.UnlockHostRequest{
-		EphemeralPubKey: ephemPub,
-		Nonce:           nonce,
-		Ciphertext:      cipherText,
+		EphemeralPubKey: env.EphemeralPub,
+		PQCiphertext:    env.PQCiphertext,
+		Nonce:           env.Nonce,
+		Ciphertext:      env.Ciphertext,
 		VerifyOnly:      verifyOnly,
 		Keep:            escrow,
 	})
@@ -935,6 +938,12 @@ func (c *Client) Close() error {
 }
 
 func (c *Client) acknowledgeAndDeliverFrame(vf protocol.VideoFrame) {
+	if protocol.IsAudio(vf.Codec) { // sound isn't paced by acks
+		if c.cb.OnAudio != nil {
+			c.cb.OnAudio(vf)
+		}
+		return
+	}
 	// Immediately send lightweight FrameAck so Host paces TCP in-flight window & runs ABR!
 	_ = c.sendControl(protocol.MsgFrameAck, protocol.FrameAckPayload{
 		WindowID:   vf.WindowID,
@@ -963,7 +972,7 @@ func (c *Client) rtcSupervisor() {
 	tk := time.NewTicker(rtcTick)
 	defer tk.Stop()
 	for {
-		if !c.forceTCP.Load() && c.rtcDue(time.Now()) {
+		if !c.forceTCP.Load() && !c.viaTailnet && c.rtcDue(time.Now()) {
 			c.startWebRTCUpgrade()
 		}
 		select {
@@ -1094,6 +1103,9 @@ func (c *Client) readLoop() {
 		if json.Unmarshal(raw, &env) != nil {
 			continue
 		}
+		if c.deliverAnswer(env) {
+			continue
+		}
 		switch env.Type {
 		case protocol.MsgPong:
 			var p protocol.PingPayload
@@ -1159,6 +1171,17 @@ func (c *Client) readLoop() {
 			var p protocol.WindowThumbnail
 			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnThumbnail != nil {
 				c.cb.OnThumbnail(p)
+			}
+		case protocol.MsgPowerResult:
+			var p protocol.PowerResult
+			if json.Unmarshal(env.Payload, &p) == nil {
+				c.fileMu.Lock()
+				ch := c.powerWait[p.Action]
+				delete(c.powerWait, p.Action)
+				c.fileMu.Unlock()
+				if ch != nil {
+					ch <- p
+				}
 			}
 		case protocol.MsgFileResult:
 			var p protocol.FileResult

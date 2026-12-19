@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-// The Go core's JSON (mobilecore, internal/protocol, internal/relay), decoded. Fields the app
+// The Go core's JSON (mobilecore, internal/protocol), decoded. Fields the app
 // doesn't use yet are left out; unknown keys are ignored.
 
 struct HostInfo: Codable, Equatable {
@@ -15,6 +15,8 @@ struct HostInfo: Codable, Equatable {
     var canUnlock: Bool = false
     var loginUser: String = ""
     var resizedWindows: Int = 0
+    /// The power actions the computer can do (PowerAction raw values).
+    var power: [String] = []
 
     enum CodingKeys: String, CodingKey {
         case hostID = "host_id", hostname, os
@@ -24,6 +26,7 @@ struct HostInfo: Codable, Equatable {
         case screenLocked = "screen_locked"
         case canUnlock = "can_unlock", loginUser = "login_user"
         case resizedWindows = "resized_windows"
+        case power
     }
 
     init() {}
@@ -33,6 +36,7 @@ struct HostInfo: Codable, Equatable {
         hostID = try c.decodeIfPresent(String.self, forKey: .hostID) ?? ""
         hostname = try c.decodeIfPresent(String.self, forKey: .hostname) ?? ""
         os = try c.decodeIfPresent(String.self, forKey: .os) ?? ""
+        power = try c.decodeIfPresent([String].self, forKey: .power) ?? []
         hasGUI = try c.decodeIfPresent(Bool.self, forKey: .hasGUI) ?? false
         screenRecordingGranted = try c.decodeIfPresent(Bool.self, forKey: .screenRecordingGranted) ?? false
         accessibilityGranted = try c.decodeIfPresent(Bool.self, forKey: .accessibilityGranted) ?? false
@@ -261,10 +265,18 @@ struct ConnectionState: Codable, Equatable {
     var p2p: Bool = false
     var errorCode: String = ""
     var errorMessage: String = ""
+    /// "tailnet": through this app's own Tailscale node; then tailnetPath is "direct" or "derp" (a
+    /// Tailscale relay, region tailnetAddr), "" until known.
+    var route: String = ""
+    var tailnetPath: String = ""
+    var tailnetAddr: String = ""
+
+    var isConnecting: Bool { phase == .connecting }
 
     enum CodingKeys: String, CodingKey {
         case phase, endpoint, host, p2p
         case errorCode = "error_code", errorMessage = "error_message"
+        case route, tailnetPath = "tailnet_path", tailnetAddr = "tailnet_addr"
     }
 
     init() {}
@@ -277,13 +289,13 @@ struct ConnectionState: Codable, Equatable {
         p2p = try c.decodeIfPresent(Bool.self, forKey: .p2p) ?? false
         errorCode = try c.decodeIfPresent(String.self, forKey: .errorCode) ?? ""
         errorMessage = try c.decodeIfPresent(String.self, forKey: .errorMessage) ?? ""
+        route = try c.decodeIfPresent(String.self, forKey: .route) ?? ""
+        tailnetPath = try c.decodeIfPresent(String.self, forKey: .tailnetPath) ?? ""
+        tailnetAddr = try c.decodeIfPresent(String.self, forKey: .tailnetAddr) ?? ""
     }
 
-    var isRelay: Bool { endpoint.contains("/r/") }
-    /// Passed on by another AnyRemote computer (ws://<that computer>/f/<this one>/ws).
-    var isForwarded: Bool { endpoint.contains("/f/") }
-    /// Through UU Remote: a tunnel on this phone (UUTunnel).
-    var isUU: Bool { endpoint.hasPrefix("127.0.0.1:") || endpoint.hasPrefix("ws://127.0.0.1:") }
+    /// Through a Tailscale relay (DERP) rather than straight to the computer.
+    var throughRelay: Bool { route == "tailnet" && tailnetPath == "derp" }
 }
 
 /// A computer found on the LAN or Tailscale (mobilecore.NearbyHost).
@@ -291,62 +303,14 @@ struct NearbyHost: Codable, Identifiable, Equatable {
     var hostID: String
     var name: String
     var endpoint: String
-    var source: String // "lan", "tailscale", "relay", or "uu"
+    var source: String // "lan" or "tailscale"
     var hasGUI: Bool
-    var via: String? // for "relay": the computer that passes the connection on
 
     var id: String { hostID }
 
     enum CodingKeys: String, CodingKey {
-        case hostID = "host_id", name, endpoint, source, hasGUI = "has_gui", via
+        case hostID = "host_id", name, endpoint, source, hasGUI = "has_gui"
     }
-}
-
-/// A device on the account (relay.AccountDeviceStatus).
-struct AccountDevice: Codable, Identifiable, Equatable {
-    var deviceID: String
-    var deviceName: String
-    var online: Bool
-    var hasGUI: Bool
-    var isSelf: Bool
-
-    var id: String { deviceID }
-
-    /// Phones and tablets are on the account too, but they aren't computers to control.
-    var isPhone: Bool {
-        deviceName.hasPrefix("iPhone") || deviceName.hasPrefix("iPad") || deviceName.hasPrefix("Android")
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case deviceID = "device_id", deviceName = "device_name", online, hasGUI = "has_gui", isSelf = "is_self"
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        deviceID = try c.decode(String.self, forKey: .deviceID)
-        deviceName = try c.decodeIfPresent(String.self, forKey: .deviceName) ?? ""
-        online = try c.decodeIfPresent(Bool.self, forKey: .online) ?? false
-        hasGUI = try c.decodeIfPresent(Bool.self, forKey: .hasGUI) ?? false
-        isSelf = try c.decodeIfPresent(Bool.self, forKey: .isSelf) ?? false
-    }
-}
-
-struct AccountInfo: Codable, Equatable {
-    var username: String
-    var devices: [AccountDevice]
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        username = try c.decodeIfPresent(String.self, forKey: .username) ?? ""
-        devices = try c.decodeIfPresent([AccountDevice].self, forKey: .devices) ?? []
-    }
-
-    enum CodingKeys: String, CodingKey { case username, devices }
-}
-
-struct SignInResponse: Codable {
-    var token: String
-    var username: String
 }
 
 /// A computer this phone connected to, remembered so it can reconnect without a code.
@@ -399,5 +363,60 @@ struct UnlockStatus: Codable, Equatable {
         auto = try c.decodeIfPresent(Bool.self, forKey: .auto) ?? false
         message = try c.decodeIfPresent(String.self, forKey: .message) ?? ""
         wrongPassword = try c.decodeIfPresent(Bool.self, forKey: .wrongPassword) ?? false
+    }
+}
+
+/// A server reached over SSH (mobilecore/ssh.go): it doesn't run AnyRemote, the phone opens a shell on it.
+struct SSHHost: Codable, Identifiable, Hashable {
+    var id: String = ""
+    var name: String = ""
+    var addr: String = ""
+    var port: Int = 22
+    var user: String = ""
+    var auth: String = "key" // "key" (this phone's key) or "password" (asked when connecting)
+    var label: String = ""   // the name, or user@addr
+    var target: String = ""  // user@addr[:port]
+    var kind: String = "ssh" // "ssh", "vnc" or "rdp"
+
+    /// A remote desktop (VNC or RDP) rather than an SSH terminal.
+    var isDesktop: Bool { kind == "vnc" || kind == "rdp" }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        addr = try c.decodeIfPresent(String.self, forKey: .addr) ?? ""
+        port = try c.decodeIfPresent(Int.self, forKey: .port) ?? 22
+        user = try c.decodeIfPresent(String.self, forKey: .user) ?? ""
+        auth = try c.decodeIfPresent(String.self, forKey: .auth) ?? "key"
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        target = try c.decodeIfPresent(String.self, forKey: .target) ?? ""
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "ssh"
+    }
+}
+
+/// What OpenSSH answers: ok, or a code with its message (need-password, auth, unknown-host,
+/// host-changed, error).
+struct SSHResult: Decodable {
+    var ok: Bool = false
+    var code: String = ""
+    var fingerprint: String = ""
+    var message: String = ""
+
+    enum CodingKeys: String, CodingKey { case ok, code, fingerprint, message }
+
+    init(code: String, message: String) {
+        self.code = code
+        self.message = message
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
+        fingerprint = try c.decodeIfPresent(String.self, forKey: .fingerprint) ?? ""
+        message = try c.decodeIfPresent(String.self, forKey: .message) ?? ""
     }
 }

@@ -1,26 +1,17 @@
 package uiapp
 
 import (
-	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"net/http"
 	"runtime"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/plugins/permissionflow"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/mobile"
 
-	"anyremote/internal/auth"
-	"anyremote/internal/clientconn"
 	"anyremote/internal/discovery"
 	"anyremote/internal/protocol"
-	"anyremote/internal/relay"
 )
 
 // MARK: - Shared pieces
@@ -91,35 +82,6 @@ func pillButton(c *ui.Context, label string, primary bool, height float32) ui.El
 	return b
 }
 
-// pairingCodeField is the input for a host's pairing code ("7KQX-M29F"); letters are upper-cased as typed.
-func (a *App) pairingCodeField(c *ui.Context, key string) ui.Element {
-	t := c.Theme()
-	return ui.TextInput(c.Key(key), &a.pinInput).
-		Placeholder("XXXX-XXXX").
-		Capitalize(ui.CapitalizeCharacters).Autocorrect(false).Keyboard(ui.KeyboardDefault).ReturnKey(ui.ReturnGo).
-		Font("monospace").FontSize(20).LetterSpacing(2).MaxLength(16).
-		Height(52).Radius(14).Background(t.Background).Label("配对码")
-}
-
-// pairingErrorMessage turns a host's refusal of a pairing code into words for the user; "" when err is not one.
-func pairingErrorMessage(err error) string {
-	if err == nil {
-		return ""
-	}
-	if errors.Is(err, clientconn.ErrHandshakeSealed) {
-		// The host's reply cannot be opened: with end-to-end encryption a wrong code derives other keys.
-		return "配对码不对或已过期，请看电脑上现在显示的配对码"
-	}
-	msg := err.Error()
-	switch {
-	case strings.Contains(msg, "too many wrong pairing codes"):
-		return "输错次数太多，配对已暂停 30 秒，电脑上换了新的配对码"
-	case strings.Contains(msg, "invalid pairing PIN"):
-		return "配对码不对或已过期，请看电脑上现在显示的配对码"
-	}
-	return ""
-}
-
 func formatCountdown(d time.Duration) string {
 	if d < 0 {
 		d = 0
@@ -139,9 +101,9 @@ func (a *App) renderGlassTabBar(c *ui.Context, bottomSafe float32) {
 		label string
 		badge int
 	}{
-		{navWindows, "macwindow", svgWindow, "窗口", a.totalOpenWindows()},
-		{navTerminals, "terminal", svgTerminal, "终端", len(a.snapshot.Sessions)},
-		{navDevices, "laptopcomputer", svgLaptop, "电脑", 0},
+		{navWindows, "macwindow", svgWindow, tr("窗口"), a.totalOpenWindows()},
+		{navTerminals, "terminal", svgTerminal, tr("终端"), len(a.snapshot.Sessions)},
+		{navDevices, "laptopcomputer", svgLaptop, tr("电脑"), 0},
 	}
 	if a.conn == nil {
 		for i := range tabs {
@@ -158,7 +120,7 @@ func (a *App) renderGlassTabBar(c *ui.Context, bottomSafe float32) {
 		for _, tb := range tabs {
 			tb := tb
 			selected := a.page == tb.pg ||
-				(tb.pg == navDevices && (a.page == navPreferences || a.page == navHostSharing || a.page == navGateway || a.page == navAccount))
+				(tb.pg == navDevices && (a.page == navPreferences || a.page == navHostSharing))
 			col := t.TextMuted
 			if selected {
 				col = t.Text
@@ -194,10 +156,6 @@ func (a *App) renderMobileDevicesPage(c *ui.Context) {
 	t := c.Theme()
 	_, _, bottomSafe, _ := c.SafeArea()
 	isDesktop := runtime.GOOS != "ios" && runtime.GOOS != "android"
-	if a.needPINPrompt || a.desktop {
-		a.manualOpen = true // a Mac has no camera flow: the address form is the way in
-	}
-
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().MaxWidth(600).AlignSelf(ui.Center).Padding(8, 16, a.tabBarReserve(bottomSafe), 16).Gap(22).Children(func() {
 
@@ -206,32 +164,20 @@ func (a *App) renderMobileDevicesPage(c *ui.Context) {
 				a.renderConnectedCard(c)
 			}
 
-			// One way in on a phone: 添加电脑 opens a sheet with 扫码连接 and 输入地址. On desktop the address
-			// form below is always open instead.
-			if !a.desktop {
-				if pillButton(c.Key("dev-add"), "添加电脑", true, 48).FillWidth().Clicked() {
-					a.addSheetOpen = true
-				}
-			}
-
-			if a.manualOpen {
-				a.renderManualConnectCard(c)
-			}
-
 			a.renderComputersSection(c)
 
 			// This Mac as a host (the sidebar has it on desktop)
 			if isDesktop && !a.desktop {
 				ui.Column(c).FillWidth().Gap(8).Children(func() {
-					sectionHeader(c, "本机被控", "")
+					sectionHeader(c, tr("本机被控"), "")
 					groupedCard(c, func() {
-						sub := "已关闭，其他设备连不到这台电脑"
+						sub := tr("已关闭，其他设备连不到这台电脑")
 						if a.localHostOn {
-							sub = "手机可以扫码或输入配对码连到这台电脑"
+							sub = tr("同一账号的手机可以连到这台电脑")
 						}
-						row := ui.ButtonBase(c.Key("dev-host")).FillWidth().Label("本机被控")
+						row := ui.ButtonBase(c.Key("dev-host")).FillWidth().Label(tr("本机被控"))
 						row.Children(func() {
-							a.deviceRowBody(c, "iphone.and.arrow.forward", svgPhone, "让手机连到这台电脑", sub, func() {
+							a.deviceRowBody(c, "iphone.and.arrow.forward", svgPhone, tr("让手机连到这台电脑"), sub, func() {
 								sf(c, "chevron.right", svgChevronRight, 13).Color(t.TextMuted)
 							})
 						})
@@ -245,197 +191,127 @@ func (a *App) renderMobileDevicesPage(c *ui.Context) {
 	})
 }
 
-// renderComputersSection is the one list of computers to connect to: the account's computers first (each
-// reached over the LAN when nearby, else through the gateway), then the other computers found nearby.
-// This device itself is never listed: a device does not control itself.
+// renderComputersSection is the one list of computers to connect to: the ones found on the local
+// network and the ones on this Tailscale account. This device itself is never listed: a device does
+// not control itself.
 func (a *App) renderComputersSection(c *ui.Context) {
 	t := c.Theme()
-	if a.signedIn() && (a.acctFetchedAt.IsZero() || time.Since(a.acctFetchedAt) > accountRefreshAfter) {
-		a.refreshAccount()
-	}
-	var mine []relay.AccountDeviceStatus
-	if a.signedIn() {
-		for _, d := range a.acctInfo.Devices {
-			if !d.IsSelf && !isPhoneName(d.DeviceName) { // phones are on the account but are not computers
-				mine = append(mine, d)
-			}
-		}
-	}
 	localEP := fmt.Sprintf("127.0.0.1:%d", protocol.DefaultPort)
 	selfID := a.authStore.Identity().DeviceID
-	var nearby []discovery.DiscoveredHost
-	anyNearby := false
-	for _, dh := range a.allDiscovered() {
+	var found []discovery.DiscoveredHost
+	for _, dh := range bestRoutes(a.discovered) {
 		if dh.Endpoint == localEP || dh.Host.HostID == selfID || (a.localHost != nil && dh.Host.HostID == a.localHost.HostInfo().HostID) {
 			continue
 		}
-		anyNearby = true
-		if !a.onAccount(dh.Host.HostID) { // listed once, as the account's
-			nearby = append(nearby, dh)
-		}
+		found = append(found, dh)
 	}
 
-	// Reached through another computer, when not reached any other way.
-	direct := map[string]bool{}
-	for _, d := range mine {
-		if ep, _ := a.accountDeviceEndpoint(d); ep != "" {
-			direct[d.DeviceID] = true
-		}
-	}
-	for _, dh := range a.allDiscovered() {
-		direct[dh.Host.HostID] = true
-	}
-	var relayed []relayedHost
-	for _, r := range a.relayed {
-		if !direct[r.HostID] && r.HostID != selfID {
-			relayed = append(relayed, r)
-		}
-	}
-	var online, offline []relay.AccountDeviceStatus
-	for _, d := range mine {
-		if ep, _ := a.accountDeviceEndpoint(d); ep != "" {
-			online = append(online, d)
-		} else {
-			offline = append(offline, d)
-		}
-	}
-	sort.Slice(offline, func(i, j int) bool { return offline[i].LastSeen > offline[j].LastSeen })
-
+	a.failShown = false
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		if len(online)+len(nearby)+len(relayed) > 0 {
-			sectionHeader(c, "在线", "")
+		a.renderTailnetLoginCard(c)
+		if len(found) > 0 {
+			sectionHeader(c, tr("在线"), "")
 			groupedCard(c, func() {
-				n := 0
-				sep := func() {
-					if n > 0 {
+				for i, dh := range found {
+					if i > 0 {
 						ui.Divider(c).Margin(0, 0, 0, 52)
 					}
-					n++
-				}
-				for _, d := range online {
-					sep()
-					a.accountDeviceRow(c, d, false)
-				}
-				for _, dh := range nearby {
-					sep()
 					a.nearbyRow(c, dh)
 				}
-				for _, r := range relayed {
-					sep()
-					a.relayedRow(c, r)
-				}
 			})
 		}
-		if len(offline) > 0 {
-			label := fmt.Sprintf("离线的电脑（%d 台）", len(offline))
-			b := ui.ButtonBase(c.Key("dev-offline")).Padding(4, 4).Gap(6).AlignItems(ui.Center).Label(label)
-			b.Children(func() {
-				sym, ic := "chevron.right", svgChevronRight
-				if a.showOfflineComputers {
-					sym, ic = "chevron.down", svgChevronDown
-				}
-				sf(c, sym, ic, 11).Color(t.TextMuted)
-				ui.Text(c, label).FontSize(12.5).TextColor(t.TextMuted)
-			})
-			if b.Clicked() {
-				a.showOfflineComputers = !a.showOfflineComputers
-			}
-			if a.showOfflineComputers {
+		// A failure no row owns (an address typed in): under the list.
+		if a.failedMsg != "" && !a.failShown && !a.connecting && a.conn == nil {
+			ui.Text(c, a.failedMsg).FontSize(12.5).TextColor(t.Danger).Padding(0, 16)
+		}
+		if len(found) == 0 {
+			if macStyle {
 				groupedCard(c, func() {
-					for i, d := range offline {
-						if i > 0 {
-							ui.Divider(c).Margin(0, 0, 0, 52)
-						}
-						a.accountDeviceRow(c, d, false)
-					}
+					ui.Column(c).FillWidth().Padding(28, 16).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Spinner(c).Size(14, 14)
+							ui.Text(c, tr("正在寻找附近的电脑…")).FontSize(13)
+						})
+						ui.Text(c, tr("那台电脑要开着 AnyRemote，并且和这台在同一个网络里。")).FontSize(11.5).TextColor(t.TextMuted).TextAlign(ui.Center)
+					})
 				})
+			} else {
+				ui.Text(c, tr("正在搜索附近的电脑…")).FontSize(12.5).TextColor(t.TextMuted).Padding(0, 16)
 			}
-		}
-		hint := func(key, text string, onTap func()) {
-			if onTap == nil {
-				ui.Text(c, text).FontSize(12.5).TextColor(t.TextMuted).Padding(0, 16)
-				return
-			}
-			b := ui.ButtonBase(c.Key(key)).Padding(2, 16).Label(text)
-			b.Children(func() { ui.Text(c, text).FontSize(12.5).TextColor(t.Accent) })
-			if b.Clicked() {
-				onTap()
-			}
-		}
-		if !anyNearby {
-			hint("dev-searching", "正在搜索附近的电脑…", nil)
-		}
-		if !a.signedIn() {
-			hint("dev-signin", "登录账号，同一账号的电脑不用配对码", a.openAccountPage)
 		}
 	})
 }
 
-// nearbyRow is a computer found on the LAN or Tailscale that is not on the account.
+// nearbyRow is a computer found on the LAN or on the Tailscale account.
 func (a *App) nearbyRow(c *ui.Context, dh discovery.DiscoveredHost) {
 	t := c.Theme()
 	sym, ic := "laptopcomputer", svgLaptop
-	sub := "附近 · 局域网"
+	sub := tr("附近 · 局域网")
 	if dh.Source == "tailscale" {
-		sub = "附近 · Tailscale"
-	} else if dh.Source == "uu" {
-		sub = "经 UU 远程"
-		if h, ok := a.uuHostFor(dh.Host.HostID); ok && h.Via != "" && h.Via != dh.Host.Hostname {
-			sub += " · " + h.Via
-		}
+		sub = tr("附近 · Tailscale")
 	}
 	if !dh.Host.HasGUI {
 		sym, ic = "server.rack", svgServer
-		sub += " · 仅终端"
+		sub += tr(" · 仅终端")
 	}
 	isConn := a.conn != nil && a.conn.Endpoint() == dh.Endpoint
-	a.deviceRow(c, "mdev-"+dh.Endpoint, sym, ic, dh.Host.Hostname, sub, func() {
+	failed := false
+	if msg := a.failureAt(dh.Endpoint); msg != "" {
+		sub, failed = msg, true
+	}
+	a.deviceRowFail(c, "mdev-"+dh.Endpoint, sym, ic, dh.Host.Hostname, sub, failed, func() {
 		if isConn {
-			ui.Text(c, "已连接").FontSize(13).Bold().TextColor(t.Success)
-		} else if pillButton(c.Key("mconn-"+dh.Endpoint), "连接", false, 32).Clicked() {
+			ui.Text(c, tr("已连接")).FontSize(13).Bold().TextColor(t.Success)
+		} else if pillButton(c.Key("mconn-"+dh.Endpoint), tr("连接"), false, 32).Clicked() {
 			a.selectedHostID = dh.Endpoint
 			a.endpointInput = dh.Endpoint
-			a.connectToEndpoint(dh.Endpoint, a.pinInput)
-		}
-	})
-}
-
-// relayedRow is a computer reached through another AnyRemote computer.
-func (a *App) relayedRow(c *ui.Context, r relayedHost) {
-	t := c.Theme()
-	sym, ic := "laptopcomputer", svgLaptop
-	sub := "经 " + r.Via + " 转接"
-	if !r.HasGUI {
-		sym, ic = "server.rack", svgServer
-		sub += " · 仅终端"
-	}
-	isConn := a.conn != nil && a.conn.Endpoint() == r.Endpoint
-	a.deviceRow(c, "relay-"+r.HostID, sym, ic, r.Name, sub, func() {
-		if isConn {
-			ui.Text(c, "已连接").FontSize(13).Bold().TextColor(t.Success)
-		} else if pillButton(c.Key("rconn-"+r.HostID), "连接", false, 32).Clicked() {
-			a.selectedHostID = r.Endpoint
-			a.endpointInput = r.Endpoint
-			a.connectToEndpoint(r.Endpoint, a.pinInput)
+			a.connectToEndpoint(dh.Endpoint)
 		}
 	})
 }
 
 func (a *App) deviceRow(c *ui.Context, key, sym string, ic *ui.SVG, title, sub string, trailing func()) {
+	a.deviceRowFail(c, key, sym, ic, title, sub, false, trailing)
+}
+
+func (a *App) deviceRowFail(c *ui.Context, key, sym string, ic *ui.SVG, title, sub string, failed bool, trailing func()) {
 	ui.Row(c.Key(key)).FillWidth().Children(func() {
-		a.deviceRowBody(c, sym, ic, title, sub, trailing)
+		a.deviceRowContent(c, sym, ic, title, sub, failed, trailing)
 	})
 }
 
 func (a *App) deviceRowBody(c *ui.Context, sym string, ic *ui.SVG, title, sub string, trailing func()) {
+	a.deviceRowContent(c, sym, ic, title, sub, false, trailing)
+}
+
+// failureAt is why the last try at one of these addresses failed, or "".
+func (a *App) failureAt(endpoints ...string) string {
+	if a.failedEP == "" || a.connecting || a.conn != nil {
+		return ""
+	}
+	for _, ep := range endpoints {
+		if ep == a.failedEP {
+			a.failShown = true
+			return a.failedMsg
+		}
+	}
+	return ""
+}
+
+// deviceRowContent is a row; failed shows sub as the reason it could not connect.
+func (a *App) deviceRowContent(c *ui.Context, sym string, ic *ui.SVG, title, sub string, failed bool, trailing func()) {
 	t := c.Theme()
+	subColor := t.TextMuted
+	if failed {
+		subColor = t.Danger
+	}
 	if macStyle {
 		ui.Row(c).FillWidth().MinHeight(44).Padding(7, 12).Gap(10).AlignItems(ui.Center).Children(func() {
 			sf(c, sym, ic, 17).Color(t.TextMuted)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 				ui.Text(c, title).FontSize(13).SingleLine()
 				if sub != "" {
-					ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+					ui.Text(c, sub).FontSize(11.5).TextColor(subColor).SingleLine()
 				}
 			})
 			if trailing != nil {
@@ -449,7 +325,7 @@ func (a *App) deviceRowBody(c *ui.Context, sym string, ic *ui.SVG, title, sub st
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, title).FontSize(16).FontWeight(500).SingleLine()
 			if sub != "" {
-				ui.Text(c, sub).FontSize(12.5).TextColor(t.TextMuted).SingleLine()
+				ui.Text(c, sub).FontSize(12.5).TextColor(subColor).SingleLine()
 			}
 		})
 		if trailing != nil {
@@ -462,21 +338,16 @@ func (a *App) renderConnectedCard(c *ui.Context) {
 	t := c.Theme()
 	name := a.snapshot.Host.Hostname
 	if a.isControllingLocalMac() {
-		name = "此 Mac"
+		name = tr("此 Mac")
 	} else if name == "" {
 		name = a.conn.Endpoint()
 	}
 	proto := "TCP"
 	if a.rtcConnected && !a.settings.ForceTCP {
-		proto = "P2P 直连"
+		proto = tr("P2P 直连")
 	}
-	if via := a.relayVia(); via != "" {
-		proto = "经 " + via + " 转接"
-	} else if strings.Contains(a.conn.Endpoint(), "/r/") {
-		proto = "经网关"
-		if a.rtcConnected && !a.settings.ForceTCP {
-			proto = "经网关 · P2P"
-		}
+	if ts := a.tailnetRouteLabel(); ts != "" {
+		proto = ts
 	}
 	_, _, _, _, quality, _ := a.presetParams()
 
@@ -484,36 +355,36 @@ func (a *App) renderConnectedCard(c *ui.Context) {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			groupedCard(c, func() {
 				ui.Row(c).FillWidth().Padding(12).Gap(12).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(40, 40).Radius(9).Background(macAccent(t).Alpha(0.14)).Center().Children(func() {
-						sf(c, "laptopcomputer", svgLaptop, 20).Color(macAccent(t))
+					ui.Box(c).Size(40, 40).Radius(9).Background(t.Text.Alpha(0.07)).Center().Children(func() {
+						sf(c, "laptopcomputer", svgLaptop, 20).Color(t.Text)
 					})
 					ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 						ui.Text(c, name).FontSize(13).FontWeight(600).SingleLine()
 						ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 							ui.Box(c).Size(7, 7).Radius(3.5).Background(t.Success)
-							ui.Textf(c, "已连接 · %s · %d ms", proto, a.rttMs).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+							ui.Textf(c, tr("已连接 · %s · %d ms"), proto, a.rttMs).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 						})
 					})
-					if pillButton(c.Key("cc-off"), "断开", false, 24).Clicked() {
+					if pillButton(c.Key("cc-off"), tr("断开"), false, 24).Clicked() {
 						a.disconnectRemote()
 					}
 				})
 				macDivider(c)
-				macKV(c, "窗口", func() {
-					ui.Textf(c, "%d 个", a.totalOpenWindows()).FontSize(13).TextColor(t.TextMuted)
-					if pillButton(c.Key("cc-win"), "打开…", false, 24).Clicked() {
+				macKV(c, tr("窗口"), func() {
+					ui.Textf(c, tr("%d 个"), a.totalOpenWindows()).FontSize(13).TextColor(t.TextMuted)
+					if pillButton(c.Key("cc-win"), tr("打开…"), false, 24).Clicked() {
 						a.page = navWindows
 					}
 				})
 				macDivider(c)
-				macKV(c, "终端会话", func() {
-					ui.Textf(c, "%d 个", len(a.snapshot.Sessions)).FontSize(13).TextColor(t.TextMuted)
-					if pillButton(c.Key("cc-term"), "打开…", false, 24).Clicked() {
+				macKV(c, tr("终端会话"), func() {
+					ui.Textf(c, tr("%d 个"), len(a.snapshot.Sessions)).FontSize(13).TextColor(t.TextMuted)
+					if pillButton(c.Key("cc-term"), tr("打开…"), false, 24).Clicked() {
 						a.page = navTerminals
 					}
 				})
 				macDivider(c)
-				macKV(c, "画质", func() {
+				macKV(c, tr("画质"), func() {
 					ui.Text(c, quality).FontSize(13).TextColor(t.TextMuted)
 				})
 				a.renderHostUnlockConfigRows(c)
@@ -524,7 +395,7 @@ func (a *App) renderConnectedCard(c *ui.Context) {
 
 	ui.Column(c).FillWidth().Padding(18).Gap(18).Radius(22).Background(t.Surface).Children(func() {
 		ui.Column(c).FillWidth().Gap(3).Children(func() {
-			ui.Text(c, "已连接").FontSize(13).Bold().TextColor(t.Success)
+			ui.Text(c, tr("已连接")).FontSize(13).Bold().TextColor(t.Success)
 			ui.Text(c, name).FontSize(22).Bold().SingleLine()
 			ui.Textf(c, "%s · %d ms", proto, a.rttMs).FontSize(13).TextColor(t.TextMuted)
 		})
@@ -535,18 +406,18 @@ func (a *App) renderConnectedCard(c *ui.Context) {
 					ui.Text(c, label).FontSize(12).TextColor(t.TextMuted).SingleLine()
 				})
 			}
-			stat(fmt.Sprintf("%d", a.totalOpenWindows()), "窗口")
-			stat(fmt.Sprintf("%d", len(a.snapshot.Sessions)), "终端会话")
-			stat(quality, "画质")
+			stat(fmt.Sprintf("%d", a.totalOpenWindows()), tr("窗口"))
+			stat(fmt.Sprintf("%d", len(a.snapshot.Sessions)), tr("终端会话"))
+			stat(quality, tr("画质"))
 		})
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
-			if pillButton(c.Key("cc-win"), "打开窗口", true, 48).Grow(1).Basis(0).Clicked() {
+			if pillButton(c.Key("cc-win"), tr("打开窗口"), true, 48).Grow(1).Basis(0).Clicked() {
 				a.page = navWindows
 			}
-			if pillButton(c.Key("cc-term"), "终端", false, 48).Grow(1).Basis(0).Clicked() {
+			if pillButton(c.Key("cc-term"), tr("终端"), false, 48).Grow(1).Basis(0).Clicked() {
 				a.page = navTerminals
 			}
-			if pillButton(c.Key("cc-off"), "断开", false, 48).Clicked() {
+			if pillButton(c.Key("cc-off"), tr("断开"), false, 48).Clicked() {
 				a.disconnectRemote()
 			}
 		})
@@ -554,163 +425,19 @@ func (a *App) renderConnectedCard(c *ui.Context) {
 	})
 }
 
-func (a *App) renderManualConnectCard(c *ui.Context) {
-	t := c.Theme()
-	if macStyle && !a.needPINPrompt {
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			sectionHeader(c, "连接其他电脑", "")
-			groupedCard(c, func() {
-				var submitted bool
-				macKV(c, "地址", func() {
-					in := macField(c, ui.TextInput(c.Key("m-ep-in"), &a.endpointInput).
-						Autocorrect(false).Capitalize(ui.CapitalizeNone).Font("monospace").
-						Placeholder("192.168.8.27:7890").Label("电脑地址")).Width(260)
-					submitted = submitted || in.Submitted()
-				})
-				macDivider(c)
-				macKV(c, "配对码", func() {
-					in := macField(c, ui.TextInput(c.Key("m-pin-in"), &a.pinInput).
-						Placeholder("首次连接需要").Capitalize(ui.CapitalizeCharacters).Autocorrect(false).
-						Font("monospace").MaxLength(16).Label("配对码")).Width(260)
-					submitted = submitted || in.Submitted()
-				})
-				macDivider(c)
-				ui.Row(c).FillWidth().Padding(8, 12).Gap(12).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "配对码在那台电脑的「本机被控」里，配对一次以后就不用再输。").FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
-					ep := strings.TrimSpace(a.endpointInput)
-					b := pillButton(c.Key("m-do-connect"), "连接", true, 24)
-					if (b.Clicked() || submitted) && ep != "" {
-						a.selectedHostID = ep
-						a.connectToEndpoint(ep, auth.NormalizePairingCode(a.pinInput))
-					}
-				})
-			})
-		})
-		return
-	}
-	ui.Column(c).FillWidth().Padding(18).Gap(12).Radius(22).Background(t.Surface).Children(func() {
-		if a.needPINPrompt {
-			target := a.pinPromptHost
-			if target == "" {
-				target = "电脑"
-			}
-			ui.Textf(c, "输入 %s 上的配对码", target).FontSize(17).Bold()
-			ui.Text(c, "在那台电脑的 AnyRemote「电脑 › 本机被控」里能看到。").FontSize(13).TextColor(t.TextMuted)
-			if a.pinPromptErr != "" {
-				ui.Text(c, a.pinPromptErr).FontSize(13).Bold().TextColor(t.Danger)
-			}
-		} else {
-			ui.Text(c, "地址").FontSize(13).TextColor(t.TextMuted)
-			ui.TextInput(c.Key("m-ep-in"), &a.endpointInput).
-				Keyboard(ui.KeyboardURL).Autocorrect(false).Capitalize(ui.CapitalizeNone).ReturnKey(ui.ReturnNext).
-				Font("monospace").Height(46).Radius(14).Background(t.Background).
-				Placeholder("192.168.8.27:7890 或 100.71.x.x:7890").Label("电脑地址")
-			ui.Text(c, "配对码（首次连接需要）").FontSize(13).TextColor(t.TextMuted)
-		}
-		codeIn := a.pairingCodeField(c, "m-pin-in")
-		connect := pillButton(c.Key("m-do-connect"), "连接电脑", true, 50).FillWidth().Clicked() || codeIn.Submitted()
-		if connect {
-			ep := strings.TrimSpace(a.endpointInput)
-			if a.needPINPrompt && a.desiredEndpoint != "" {
-				ep = a.desiredEndpoint
-			}
-			if ep != "" {
-				a.needPINPrompt = false
-				a.selectedHostID = ep
-				a.connectToEndpoint(ep, auth.NormalizePairingCode(a.pinInput))
-			}
-		}
-		self := "这台手机"
-		if a.desktop {
-			self = "这台电脑"
-		}
-		ui.Text(c, "字母不区分大小写。配对成功后，"+self+"以后连接不再需要配对码。").FontSize(12).TextColor(t.TextMuted)
-	})
-}
-
 // MARK: - 添加电脑 sheet
 
-func (a *App) renderAddSheet(c *ui.Context) {
-	if !a.addSheetOpen {
-		return
-	}
-	t := c.Theme()
-	mobile.Sheet(c.Key("add-sheet"), &a.addSheetOpen, mobile.SheetOptions{Detents: []float32{0.34}, Label: "添加电脑"}, func() {
-		ui.Column(c).FillWidth().Padding(8, 16, 26, 16).Gap(14).Children(func() {
-			ui.Text(c, "添加电脑").FontSize(22).Bold().Padding(0, 6)
-			groupedCard(c, func() {
-				scan := ui.ButtonBase(c.Key("add-scan")).FillWidth().Label("扫码连接")
-				scan.Children(func() {
-					a.deviceRowBody(c, "qrcode.viewfinder", svgGrid, "扫码连接", "扫电脑「本机被控」页上的二维码", func() {
-						sf(c, "chevron.right", svgChevronRight, 13).Color(t.TextMuted)
-					})
-				})
-				if scan.Clicked() {
-					a.addSheetOpen = false
-					if runtime.GOOS == "ios" {
-						a.startQRScan() // the app's own scanner
-					} else {
-						a.scanSheetOpen = true // how to scan with the system camera
-					}
-				}
-				ui.Divider(c).Margin(0, 0, 0, 52)
-				manual := ui.ButtonBase(c.Key("add-manual")).FillWidth().Label("输入地址")
-				manual.Children(func() {
-					a.deviceRowBody(c, "keyboard", svgKeyboard, "输入地址", "填电脑的地址和配对码", func() {
-						sf(c, "chevron.right", svgChevronRight, 13).Color(t.TextMuted)
-					})
-				})
-				if manual.Clicked() {
-					a.addSheetOpen, a.manualOpen = false, true
-				}
-			})
-		})
-	})
-}
-
 // MARK: - 扫码 sheet
-
-func (a *App) renderScanSheet(c *ui.Context) {
-	if !a.scanSheetOpen {
-		return
-	}
-	t := c.Theme()
-	mobile.Sheet(c.Key("scan-sheet"), &a.scanSheetOpen, mobile.SheetOptions{Detents: []float32{0.56}, Label: "扫码连接"}, func() {
-		ui.Column(c).FillWidth().Padding(8, 22, 26, 22).Gap(18).Children(func() {
-			ui.Text(c, "扫码连接").FontSize(22).Bold()
-			steps := []string{
-				"在电脑上打开 AnyRemote，进入「电脑 › 本机被控」，屏幕上会显示一个二维码。",
-				"打开 iPhone 的「相机」，对准这个二维码。",
-				"点相机里出现的 AnyRemote 链接，就会回到这里自动配对并连接。",
-			}
-			for i, s := range steps {
-				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Start).Children(func() {
-					ui.Box(c).Size(26, 26).Radius(13).Shrink(0).Center().Background(secondaryFill(t)).Children(func() {
-						ui.Textf(c, "%d", i+1).FontSize(13).Bold()
-					})
-					ui.Text(c, s).FontSize(15).LineHeight(1.45).Grow(1).MinWidth(0)
-				})
-			}
-			ui.Text(c, "用的是系统相机，AnyRemote 不需要相机权限。二维码里的配对码只能用一次，5 分钟后失效。").FontSize(12.5).TextColor(t.TextMuted)
-			ui.Row(c).FillWidth().Gap(8).Children(func() {
-				if pillButton(c.Key("scan-manual"), "改为输入配对码", false, 48).Grow(1).Basis(0).Clicked() {
-					a.scanSheetOpen = false
-					a.manualOpen = true
-				}
-				if pillButton(c.Key("scan-done"), "好的", true, 48).Grow(1).Basis(0).Clicked() {
-					a.scanSheetOpen = false
-				}
-			})
-		})
-	})
-}
 
 // MARK: - 本机被控 (this Mac as a host)
 
 func (a *App) renderHostSharingPage(c *ui.Context) {
 	t := c.Theme()
 	_, _, bottomSafe, _ := c.SafeArea()
-	wide := a.mainWidth(c) >= 720
+	if macStyle {
+		a.page = navDevices // the Mac has no page of its own for this
+		return
+	}
 
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(8, 16, a.tabBarReserve(bottomSafe), 16).Children(func() {
@@ -724,15 +451,15 @@ func (a *App) renderHostSharingPage(c *ui.Context) {
 				}
 				master.Children(func() {
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, "允许手机远程控制此电脑").FontSize(titleSize).Bold()
-						sub := "已配对的手机可以查看和操作这台电脑上的窗口与终端"
+						ui.Text(c, tr("允许手机远程控制此电脑")).FontSize(titleSize).Bold()
+						sub := tr("已配对的手机可以查看和操作这台电脑上的窗口与终端")
 						if !a.localHostOn {
-							sub = "已关闭。这台电脑仍然可以去连别的电脑。"
+							sub = tr("已关闭。这台电脑仍然可以去连别的电脑。")
 						}
 						ui.Text(c, sub).FontSize(12.5).TextColor(t.TextMuted)
 					})
 					on := a.localHostOn
-					if ui.Switch(c.Key("host-sw"), &on).Label("允许远程控制").Changed() {
+					if macSwitch(c.Key("host-sw"), &on).Label(tr("允许远程控制")).Changed() {
 						if on {
 							a.startEmbeddedHost()
 						} else {
@@ -747,102 +474,10 @@ func (a *App) renderHostSharingPage(c *ui.Context) {
 					return
 				}
 
-				left := func() { a.renderPairNewPhoneCard(c) }
-				right := func() {
-					ui.Column(c).FillWidth().Gap(22).Children(func() {
-						a.renderActiveClientsSection(c)
-						a.renderHostGatewaySection(c)
-						a.renderHostPermissionsSection(c)
-						a.renderTrustedPeersSection(c)
-					})
-				}
-				if wide {
-					ui.Row(c).FillWidth().Gap(20).AlignItems(ui.Start).Children(func() {
-						ui.Column(c).Width(340).Shrink(0).Children(left)
-						ui.Column(c).Grow(1).MinWidth(0).Children(right)
-					})
-				} else {
-					left()
-					right()
-				}
+				a.renderActiveClientsSection(c)
+				a.renderHostPermissionsSection(c)
 			})
 		})
-	})
-}
-
-func (a *App) renderPairNewPhoneCard(c *ui.Context) {
-	t := c.Theme()
-	link, ok := a.localPairingLink()
-	code := a.localHost.PIN()
-	exp := a.localHost.PINExpiresAt()
-	info := a.localHost.HostInfo()
-
-	card := ui.Column(c).FillWidth().Padding(22).Gap(16).Radius(22).Background(t.Surface).AlignItems(ui.Center)
-	titleSize, qr, codeSize := float32(16), float32(220), float32(30)
-	if macStyle {
-		card.Padding(16).Gap(12).Radius(10).Background(macGroupFill(t)).Border(0.5, macHairline(t))
-		titleSize, qr, codeSize = 13, 180, 24
-	}
-	card.Children(func() {
-		ui.Text(c, "连接新手机").FontSize(titleSize).Bold().AlignSelf(ui.Start)
-		ui.Box(c).Size(qr, qr).Padding(14).Radius(18).Background(ui.RGB(255, 255, 255)).Center().Children(func() {
-			if !ok {
-				ui.Text(c, "没有可用的网络地址").FontSize(12.5).TextColor(ui.RGB(90, 90, 98))
-			} else if bmp := a.pairingQRBitmap(link.URL()); bmp != nil {
-				ui.Image(c, bmp).Fit(ui.Contain).Fill().Label("配对二维码")
-			}
-		})
-		ui.Text(c, "用 iPhone 相机扫码，或在手机上输入配对码").FontSize(13).TextColor(t.TextMuted).TextAlign(ui.Center)
-		ui.Text(c, code).Font("monospace").FontSize(codeSize).FontWeight(500).LetterSpacing(3).Selectable()
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			if !exp.IsZero() {
-				ui.Textf(c, "%s 后刷新", formatCountdown(time.Until(exp))).FontSize(12.5).TextColor(t.TextMuted).FontFeatures("tnum")
-			} else {
-				ui.Text(c, "固定配对码").FontSize(12.5).TextColor(t.TextMuted)
-			}
-			if pillButton(c.Key("host-rot"), "换一个", false, 28).Clicked() {
-				a.localHost.RotatePIN()
-			}
-			if pillButton(c.Key("host-cp"), "复制", false, 28).Clicked() {
-				c.WriteClipboard(code)
-				c.Toast("已复制配对码")
-			}
-		})
-		ui.Divider(c)
-		kv := func(k, v string, mono bool) {
-			ui.Row(c).FillWidth().Gap(12).Children(func() {
-				ui.Text(c, k).FontSize(12.5).TextColor(t.TextMuted).Shrink(0)
-				ui.Spacer(c)
-				el := ui.Text(c, v).FontSize(12.5).SingleLine().TruncateMiddle().Selectable()
-				if mono {
-					el.Font("monospace")
-				}
-			})
-		}
-		kv("设备 ID", info.HostID, true)
-		if len(link.LAN) == 0 {
-			kv("局域网", "无", false)
-		}
-		for _, ep := range link.LAN {
-			if isTailscaleEndpoint(ep) {
-				kv("Tailscale", ep, true)
-			} else {
-				kv("局域网", ep, true)
-			}
-		}
-		online, relayURL, relayErr := a.localHost.RelayStatus()
-		switch {
-		case online:
-			kv("网关", relayDisplayHost(relayURL), true)
-		case relayURL != "" && a.localHost.RelayAwaitingApproval():
-			kv("网关", "等待批准", false)
-		case relayURL != "" && relayErr != "":
-			kv("网关", "连不上", false)
-		case relayURL != "":
-			kv("网关", "正在连接…", false)
-		default:
-			kv("网关", "未开启", false)
-		}
 	})
 }
 
@@ -850,11 +485,11 @@ func (a *App) renderActiveClientsSection(c *ui.Context) {
 	t := c.Theme()
 	clients := a.localHost.ActiveClients()
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		sectionHeader(c, "当前连接", "")
+		sectionHeader(c, tr("当前连接"), "")
 		groupedCard(c, func() {
 			if len(clients) == 0 {
 				ui.Row(c).FillWidth().Padding(18, 16).Children(func() {
-					ui.Text(c, "现在没有手机连着这台电脑").FontSize(13).TextColor(t.TextMuted)
+					ui.Text(c, tr("现在没有手机连着这台电脑")).FontSize(13).TextColor(t.TextMuted)
 				})
 				return
 			}
@@ -865,140 +500,31 @@ func (a *App) renderActiveClientsSection(c *ui.Context) {
 				}
 				name := cl.DeviceName
 				if name == "" {
-					name = "未命名设备"
+					name = tr("未命名设备")
 				}
 				var parts []string
 				if cl.StreamingWindowID != 0 {
-					parts = append(parts, "正在查看窗口")
+					parts = append(parts, tr("正在查看窗口"))
 				} else {
-					parts = append(parts, "已连接")
+					parts = append(parts, tr("已连接"))
 				}
-				if cl.P2P {
+				if cl.Tailnet {
+					parts = append(parts, "Tailscale")
+				} else if cl.P2P {
 					parts = append(parts, "P2P")
 				} else {
 					parts = append(parts, "TCP")
 				}
-				parts = append(parts, formatRelativeTime(cl.ConnectedAt.Unix())+"连接")
+				parts = append(parts, formatRelativeTime(cl.ConnectedAt.Unix())+tr("连接"))
 				a.deviceRow(c, "cl-"+cl.DeviceID, "iphone", svgPhone, name, strings.Join(parts, " · "), func() {
-					if pillButton(c.Key("cl-off-"+cl.DeviceID), "断开", false, 32).Clicked() {
+					if pillButton(c.Key("cl-off-"+cl.DeviceID), tr("断开"), false, 32).Clicked() {
 						a.localHost.DisconnectClient(cl.DeviceID)
-						c.Toast("已断开 " + name)
+						c.Toast(tr("已断开 ") + name)
 					}
 				})
 			}
 		})
 	})
-}
-
-// hostRelayURL is the gateway this Mac registers with, or "" when it should not.
-func (a *App) hostRelayURL() string {
-	if a.settings.HostRelayOff {
-		return ""
-	}
-	return strings.TrimSpace(a.settings.RelayURL)
-}
-
-func (a *App) applyHostRelay() {
-	a.saveSettings()
-	if a.localHost != nil {
-		a.localHost.SetRelay(a.hostRelayURL(), a.settings.RelayToken)
-	}
-}
-
-func (a *App) renderHostGatewaySection(c *ui.Context) {
-	t := c.Theme()
-	online, _, relayErr := a.localHost.RelayStatus()
-	pending := a.localHost.RelayAwaitingApproval()
-	on := a.hostRelayURL() != ""
-
-	note, col := "关闭", t.TextMuted
-	switch {
-	case !on:
-	case online:
-		note, col = "已连上", t.Success
-	case pending:
-		note, col = "等待批准", t.Warning
-	case relayErr != "":
-		note, col = "连不上", t.Danger
-	default:
-		note, col = "正在连接…", t.Warning
-	}
-
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		sectionHeader(c, "从任何网络连接", "")
-		ui.Column(c).FillWidth().Padding(16).Gap(12).Radius(14).Background(t.Surface).Children(func() {
-			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-					ui.Text(c, "不在同一网络时，经网关连到这台电脑").FontSize(14).Bold()
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						statusDot(c, col)
-						ui.Text(c, note).FontSize(12.5).TextColor(col)
-						if on {
-							ui.Text(c, "· "+relayDisplayHost(a.settings.RelayURL)).FontSize(12.5).TextColor(t.TextMuted).SingleLine().TruncateMiddle()
-						}
-					})
-				})
-				sw := on
-				if ui.Switch(c.Key("host-relay-sw"), &sw).Label("从任何网络连接").Changed() {
-					if sw && strings.TrimSpace(a.settings.RelayURL) == "" {
-						if DefaultRelayURL == "" {
-							a.gatewayEditing = true
-							c.Toast("先填网关地址")
-							return
-						}
-						a.settings.RelayURL = DefaultRelayURL
-					}
-					a.settings.HostRelayOff = !sw
-					a.applyHostRelay()
-				}
-			})
-
-			if on && pending {
-				ui.Column(c).FillWidth().Padding(12).Gap(6).Radius(10).Background(t.Background).Children(func() {
-					ui.Text(c, "网关管理员批准后自动连上").FontSize(13).Bold()
-					ui.Text(c, "请管理员打开网关控制台，在「待批准」里找到这台电脑。核对设备 ID：").
-						FontSize(12.5).TextColor(t.TextMuted).LineHeight(1.4)
-					ui.Text(c, a.localHost.HostInfo().HostID).Font("monospace").FontSize(13).Selectable()
-				})
-			} else if on && relayErr != "" && !online {
-				ui.Text(c, gatewayErrorMessage(relayErr)).FontSize(12.5).TextColor(t.Danger).MaxLines(2)
-			}
-
-			if !a.gatewayEditing {
-				if ui.Text(c.Key("host-relay-edit"), "更改网关").FontSize(13).TextColor(t.Accent).Clicked() {
-					a.gatewayEditing = true
-				}
-				return
-			}
-			ui.TextInput(c.Key("host-relay-in"), &a.settings.RelayURL).
-				Keyboard(ui.KeyboardURL).Autocorrect(false).Capitalize(ui.CapitalizeNone).
-				Font("monospace").Height(40).Radius(10).Background(t.Background).
-				Placeholder("wss://relay.example.dev").Label("网关地址")
-			ui.TextInput(c.Key("host-relay-tok"), &a.settings.RelayToken).Password().
-				Autocorrect(false).Capitalize(ui.CapitalizeNone).
-				Height(40).Radius(10).Background(t.Background).
-				Placeholder("令牌（可选，有令牌就不用等批准）").Label("网关令牌")
-			if pillButton(c.Key("host-relay-apply"), "保存", true, 36).AlignSelf(ui.End).Clicked() {
-				a.gatewayEditing = false
-				if strings.TrimSpace(a.settings.RelayURL) != "" {
-					a.settings.HostRelayOff = false
-				}
-				a.applyHostRelay()
-				c.Toast("已保存网关设置")
-			}
-		})
-	})
-}
-
-// gatewayErrorMessage turns a host's relay error into words.
-func gatewayErrorMessage(e string) string {
-	switch {
-	case strings.Contains(e, "bad handshake"), strings.Contains(e, "401"):
-		return "网关拒绝了注册：令牌不对，或者这个网关不接受申请"
-	case strings.Contains(e, "no such host"), strings.Contains(e, "connection refused"), strings.Contains(e, "timeout"), strings.Contains(e, "i/o timeout"):
-		return "连不上网关，检查地址和网络"
-	}
-	return e
 }
 
 func (a *App) renderHostPermissionsSection(c *ui.Context) {
@@ -1006,260 +532,11 @@ func (a *App) renderHostPermissionsSection(c *ui.Context) {
 		return
 	}
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		sectionHeader(c, "系统权限", "")
+		sectionHeader(c, tr("系统权限"), "")
 		groupedCard(c, func() {
-			a.renderPermStatusRow(c, screenRecordingTitle(), "只采集手机选中的那个窗口", a.permScreenOK, permissionflow.ScreenRecording, true)
+			a.renderPermStatusRow(c, screenRecordingTitle(), tr("只采集手机选中的那个窗口"), a.permScreenOK, permissionflow.ScreenRecording, true)
 			ui.Divider(c)
-			a.renderPermStatusRow(c, accessibilityTitle(), "把手机上的点按、滚动和键盘输入送到窗口", a.permAccessOK, permissionflow.Accessibility, false)
-		})
-	})
-}
-
-func (a *App) renderTrustedPeersSection(c *ui.Context) {
-	t := c.Theme()
-	peers := a.localHost.TrustedPeers()
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		sectionHeader(c, "已配对设备", fmt.Sprintf("%d", len(peers)))
-		groupedCard(c, func() {
-			if len(peers) == 0 {
-				ui.Row(c).FillWidth().Padding(18, 16).Children(func() {
-					ui.Text(c, "还没有配对过的设备").FontSize(13).TextColor(t.TextMuted)
-				})
-				return
-			}
-			for i, p := range peers {
-				p := p
-				if i > 0 {
-					ui.Divider(c).Margin(0, 0, 0, 52)
-				}
-				name := p.DeviceName
-				if name == "" {
-					name = "未命名设备"
-				}
-				sub := "配对于 " + time.Unix(p.PairedAt, 0).Format("2006-01-02")
-				a.deviceRow(c, "peer-"+p.DeviceID, "iphone", svgPhone, name, sub, func() {
-					if pillButton(c.Key("rev-"+p.DeviceID), "移除", false, 32).Clicked() {
-						a.localHost.RemoveTrustedPeer(p.DeviceID)
-						a.localHost.DisconnectClient(p.DeviceID)
-						c.Toast("已移除，" + name + " 下次连接需要重新配对")
-					}
-				})
-			}
-		})
-	})
-}
-
-// MARK: - Connect 网关 (phone side)
-
-func relayDisplayHost(raw string) string {
-	s := strings.TrimSpace(raw)
-	for _, p := range []string{"wss://", "ws://", "https://", "http://"} {
-		s = strings.TrimPrefix(s, p)
-	}
-	return strings.TrimRight(s, "/")
-}
-
-func relayHTTPBase(raw string) string {
-	s := strings.TrimRight(strings.TrimSpace(raw), "/")
-	switch {
-	case strings.HasPrefix(s, "wss://"):
-		return "https://" + strings.TrimPrefix(s, "wss://")
-	case strings.HasPrefix(s, "ws://"):
-		return "http://" + strings.TrimPrefix(s, "ws://")
-	case strings.HasPrefix(s, "http://"), strings.HasPrefix(s, "https://"):
-		return s
-	case s == "":
-		return ""
-	default:
-		return "http://" + s
-	}
-}
-
-func (a *App) gatewayOnlineCount() int {
-	n := 0
-	for _, h := range a.gatewayHosts {
-		if h.Online {
-			n++
-		}
-	}
-	return n
-}
-
-// refreshGateway fetches the hosts registered on the configured gateway.
-func (a *App) refreshGateway() {
-	base := relayHTTPBase(a.settings.RelayURL)
-	if base == "" || a.gatewayLoading {
-		return
-	}
-	token := a.settings.RelayToken
-	a.gatewayLoading = true
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		var hosts []relay.HostStatus
-		errMsg := ""
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/hosts", nil)
-		if err == nil {
-			req.Header.Set("X-Relay-Token", token)
-			var resp *http.Response
-			resp, err = http.DefaultClient.Do(req)
-			if err == nil {
-				defer resp.Body.Close()
-				switch resp.StatusCode {
-				case http.StatusOK:
-					var body struct {
-						Hosts []relay.HostStatus `json:"hosts"`
-					}
-					if json.NewDecoder(resp.Body).Decode(&body) == nil {
-						hosts = body.Hosts
-					} else {
-						errMsg = "网关返回的内容看不懂，版本可能太旧"
-					}
-				case http.StatusUnauthorized:
-					errMsg = "令牌不对"
-				case http.StatusNotFound:
-					errMsg = "这个地址不是 AnyRemote Connect 网关，或者网关版本太旧"
-				default:
-					errMsg = fmt.Sprintf("网关出错（HTTP %d）", resp.StatusCode)
-				}
-			}
-		}
-		if err != nil {
-			errMsg = "连不上网关"
-		}
-		a.runUI(func() {
-			a.gatewayLoading = false
-			a.gatewayErr = errMsg
-			a.gatewayFetchedAt = time.Now()
-			if errMsg == "" {
-				a.gatewayHosts = hosts
-			}
-		})
-	}()
-}
-
-func (a *App) renderGatewayPage(c *ui.Context) {
-	t := c.Theme()
-	_, _, bottomSafe, _ := c.SafeArea()
-	configured := a.settings.RelayURL != ""
-	if !configured {
-		a.gatewayEditing = true
-	}
-
-	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().MaxWidth(560).Padding(8, 16, a.tabBarReserve(bottomSafe), 16).Gap(24).Children(func() {
-			ui.Text(c, "不在同一网络时，经自建网关连到电脑。能直连就自动走 P2P，连不通才由网关中转；配对和画面都是端到端加密的。").
-				FontSize(14).LineHeight(1.5).TextColor(t.TextMuted).Padding(0, 4)
-
-			// Gateway card
-			ui.Column(c).FillWidth().Padding(16).Gap(12).Radius(22).Background(t.Surface).Children(func() {
-				if a.gatewayEditing {
-					ui.Text(c, "网关地址").FontSize(13).TextColor(t.TextMuted)
-					ui.TextInput(c.Key("gw-url"), &a.settings.RelayURL).
-						Keyboard(ui.KeyboardURL).Autocorrect(false).Capitalize(ui.CapitalizeNone).ReturnKey(ui.ReturnNext).
-						Font("monospace").Height(46).Radius(14).Background(t.Background).
-						Placeholder("wss://relay.example.dev").Label("网关地址")
-					ui.Text(c, "令牌").FontSize(13).TextColor(t.TextMuted)
-					tok := ui.TextInput(c.Key("gw-tok"), &a.settings.RelayToken).Password().
-						Autocorrect(false).Capitalize(ui.CapitalizeNone).ReturnKey(ui.ReturnDone).
-						Height(46).Radius(14).Background(t.Background).
-						Placeholder("启动网关时设置的令牌").Label("网关令牌")
-					if pillButton(c.Key("gw-save"), "保存", true, 48).FillWidth().Clicked() || tok.Submitted() {
-						if strings.TrimSpace(a.settings.RelayURL) != "" {
-							a.saveSettings()
-							a.gatewayEditing = false
-							a.gatewayHosts = nil
-							a.refreshGateway()
-						}
-					}
-					return
-				}
-				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-					sf(c, "globe", svgNetwork, 24).Color(t.Text)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, relayDisplayHost(a.settings.RelayURL)).Font("monospace").FontSize(15).SingleLine().TruncateMiddle()
-						switch {
-						case a.gatewayLoading:
-							ui.Text(c, "正在读取…").FontSize(12.5).TextColor(t.TextMuted)
-						case a.gatewayErr != "":
-							ui.Text(c, a.gatewayErr).FontSize(12.5).Bold().TextColor(t.Danger)
-						case !a.gatewayFetchedAt.IsZero():
-							ui.Textf(c, "%d 台电脑在线", a.gatewayOnlineCount()).FontSize(12.5).Bold().TextColor(t.Success)
-						}
-					})
-					if pillButton(c.Key("gw-edit"), "修改", false, 32).Clicked() {
-						a.gatewayEditing = true
-					}
-				})
-			})
-
-			if !configured || a.gatewayEditing {
-				return
-			}
-
-			// Hosts on the gateway
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				sectionHeader(c, "网关上的电脑", "")
-				groupedCard(c, func() {
-					if len(a.gatewayHosts) == 0 {
-						msg := "网关上还没有电脑。在电脑的「本机被控 › Connect 网关」里填入这个网关。"
-						if a.gatewayLoading {
-							msg = "正在读取…"
-						}
-						ui.Row(c).FillWidth().Padding(18, 16).Children(func() {
-							ui.Text(c, msg).FontSize(13).TextColor(t.TextMuted)
-						})
-						return
-					}
-					for i, h := range a.gatewayHosts {
-						h := h
-						if i > 0 {
-							ui.Divider(c).Margin(0, 0, 0, 52)
-						}
-						sym, ic := "laptopcomputer", svgLaptop
-						var tags []string
-						if !h.HasGUI {
-							sym, ic = "server.rack", svgServer
-							tags = append(tags, "仅终端")
-						}
-						ep := clientconn.FormatRelayEndpoint(a.settings.RelayURL, h.HostID)
-						isConn := a.conn != nil && a.conn.Endpoint() == ep
-						if !h.Online {
-							tags = []string{"离线 · " + formatRelativeTime(h.LastSeen)}
-						}
-						name := h.Hostname
-						if name == "" {
-							name = h.HostID
-						}
-						opacity := float32(1)
-						if !h.Online {
-							opacity = 0.5
-						}
-						ui.Box(c.Key("gwh-" + h.HostID)).FillWidth().Opacity(opacity).Children(func() {
-							if h.HostID == a.authStore.Identity().DeviceID {
-								tags = append([]string{"本机"}, tags...)
-							}
-							a.deviceRowBody(c, sym, ic, name, strings.Join(tags, " · "), func() {
-								if !h.Online || h.HostID == a.authStore.Identity().DeviceID {
-									return
-								}
-								if isConn {
-									ui.Text(c, "已连接").FontSize(13).Bold().TextColor(t.Success)
-									return
-								}
-								// A host this phone never paired with asks for its code, which brings up the code card.
-								if pillButton(c.Key("gwc-"+h.HostID), "连接", false, 32).Clicked() {
-									a.settings.RelayHostID = h.HostID
-									a.saveSettings()
-									a.selectedHostID = ep
-									a.endpointInput = ep
-									a.connectToEndpoint(ep, "")
-								}
-							})
-						})
-					}
-				})
-			})
+			a.renderPermStatusRow(c, accessibilityTitle(), tr("把手机上的点按、滚动和键盘输入送到窗口"), a.permAccessOK, permissionflow.Accessibility, false)
 		})
 	})
 }
@@ -1271,13 +548,13 @@ func formatRelativeTime(unixSec int64) string {
 	}
 	d := time.Since(time.Unix(unixSec, 0))
 	if d < 45*time.Second {
-		return "刚刚"
+		return tr("刚刚")
 	}
 	if d < time.Hour {
-		return fmt.Sprintf("%d分钟前", int(d.Minutes()))
+		return fmt.Sprintf(tr("%d分钟前"), int(d.Minutes()))
 	}
 	if d < 24*time.Hour {
-		return fmt.Sprintf("%d小时前", int(d.Hours()))
+		return fmt.Sprintf(tr("%d小时前"), int(d.Hours()))
 	}
 	return time.Unix(unixSec, 0).Format("01-02 15:04")
 }

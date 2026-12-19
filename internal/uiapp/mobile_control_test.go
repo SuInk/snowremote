@@ -16,6 +16,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"anyremote/internal/auth"
+	"anyremote/internal/clientconn"
 	"anyremote/internal/host"
 	"anyremote/internal/platform"
 	"anyremote/internal/protocol"
@@ -293,12 +295,23 @@ func TestMobileClientControllingDesktopHostEndToEnd(t *testing.T) {
 
 	hostEndpoint := fmt.Sprintf("127.0.0.1:%d", srv.Port())
 
+	// The host trusts this phone already (as one on its account would be): the app sends no code.
+	phoneDir := t.TempDir()
+	phoneStore, err := auth.LoadOrCreateStore(phoneDir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pre, _, err := clientconn.Connect(clientconn.ConnectOptions{Endpoint: hostEndpoint, PIN: "886644", Store: phoneStore, ForceTCP: true})
+	if err != nil {
+		t.Fatalf("trust the phone: %v", err)
+	}
+	_ = pre.Close()
+
 	app, err := uiapp.New(uiapp.Options{
 		AutoStartLocalHost: false,
 		SimulateMobile:     true,
-		ConfigDir:          t.TempDir(),
+		ConfigDir:          phoneDir,
 		InitialEndpoint:    hostEndpoint,
-		InitialPIN:         "886644",
 	})
 	if err != nil {
 		t.Fatalf("uiapp.New mobile: %v", err)
@@ -308,21 +321,8 @@ func TestMobileClientControllingDesktopHostEndToEnd(t *testing.T) {
 	tt.SetScale(2.0)
 	tt.SetInsets(50, 0, 28, 0)
 
-	// 1. Mobile Devices Page -> Connect!
-	if err := tt.Click("添加电脑"); err != nil {
-		t.Fatalf("Click 添加电脑: %v", err)
-	}
-	if !pumpMobileUntil(t, tt, 2*time.Second, func() bool { return tt.HasText("输入地址") }) {
-		t.Fatalf("add sheet did not open; texts: %v", tt.Texts())
-	}
-	pumpMobileUntil(t, tt, 600*time.Millisecond, func() bool { return false }) // let the sheet slide in
-
-	if err := tt.Click("输入地址"); err != nil {
-		t.Fatalf("Click 输入地址: %v", err)
-	}
-	if err := tt.Click("连接电脑"); err != nil {
-		t.Fatalf("Click 连接电脑: %v", err)
-	}
+	// 1. Connect to the computer, which trusts the phone already.
+	app.ConnectTo(hostEndpoint)
 	if !pumpMobileUntil(t, tt, 4*time.Second, func() bool {
 		return tt.HasText("窗口") && tt.HasText("终端") && tt.HasText("电脑") && !tt.HasText("变更")
 	}) {

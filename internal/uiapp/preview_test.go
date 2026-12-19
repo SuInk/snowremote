@@ -102,7 +102,8 @@ func TestVisualSnapshotPreview(t *testing.T) {
 		app.snapshot.Sessions[0].Running = true
 		app.snapshot.Sessions[0].AIStatus = protocol.AIApproval
 	}
-	app.relayed = []relayedHost{{HostID: "77c3aa10", Name: "Studio iMac", Via: "Mac mini", HasGUI: true, Endpoint: "ws://100.71.61.108:7890/f/77c3aa10/ws"}}
+	app.discovered = append(app.discovered, discovery.DiscoveredHost{Host: protocol.HostInfo{HostID: "77c3aa10", Hostname: "Studio iMac", HasGUI: true},
+		Endpoint: "100.71.61.108:7890", Source: "tailscale"})
 	app.conn = &clientconn.Client{}
 	app.rtcConnected = true
 	app.rttMs = 3
@@ -153,9 +154,13 @@ func TestVisualSnapshotPreview(t *testing.T) {
 		for _, pg := range []struct {
 			name string
 			page navPage
-		}{{"windows", navWindows}, {"devices", navDevices}, {"sharing", navHostSharing}, {"prefs", navPreferences}} {
+		}{{"windows", navWindows}, {"devices", navDevices}, {"dev-mini", navDevices}, {"sharing", navHostSharing}, {"prefs", navPreferences}} {
 			app.page = pg.page
+			app.deviceSel = map[string]string{"dev-mini": "pc:99a1cc02", "devices": "self"}[pg.name]
 			saveAt(outDesktop+"-"+pg.name+".png", ui.LightTheme(), 1200, 780)
+			if pg.name == "dev-mini" {
+				saveAt(outDesktop+"-"+pg.name+"-dark.png", ui.DarkTheme(), 1200, 780)
+			}
 		}
 		app.page = navWindows
 	}

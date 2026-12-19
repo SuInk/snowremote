@@ -1,5 +1,6 @@
 import Foundation
 import Mobilecore
+import Security
 import SwiftUI
 
 /// Hears the Go core, on its goroutines, and hands each event to the model on the main thread.
@@ -14,32 +15,25 @@ private final class CoreListener: NSObject, MobilecoreListenerProtocol {
     }
 }
 
-/// A computer the user can connect to: one they connected to before, one on their account, or one
-/// found nearby, merged by host ID.
+/// A computer the user can connect to: one they connected to before, or one found on the LAN or the
+/// tailnet, merged by host ID.
 struct Computer: Identifiable, Equatable {
-    enum Reach: Equatable { case lan, tailscale, relay, uu, gateway, offline }
+    enum Reach: Equatable { case lan, tailscale, offline }
 
     var id: String // host ID
     var name: String
     var reach: Reach
-    var onAccount: Bool
     var saved: SavedComputer?
     var nearby: NearbyHost?
 }
 
-/// Asks for a computer's pairing code, when the computer doesn't know this phone yet.
-struct PINPrompt: Identifiable, Equatable {
-    var id = UUID()
-    var endpoint: String
-    var hostName: String
-    var message: String
-}
-
 @MainActor
 final class AppModel: ObservableObject {
-    enum Tab: Hashable { case windows, terminals, computers, me }
+    enum Tab: Hashable { case computers, windows, terminals, me }
 
     @Published var tab: Tab = .computers
+    /// The 电脑 panel, opened from the computer capsule atop 窗口 and 终端.
+    @Published var showComputers = false
     @Published private(set) var connection = ConnectionState()
     @Published private(set) var snapshot: StateSnapshot?
     @Published private(set) var rttMs: Int?
@@ -47,14 +41,8 @@ final class AppModel: ObservableObject {
     /// Found by the Go core (UDP broadcast, Tailscale) and by Bonjour, merged into nearby.
     private var coreNearby: [NearbyHost] = []
     private var bonjourNearby: [NearbyHost] = []
-    /// AnyRemote computers reached through UU Remote's port mapping (UURemoteService).
-    var uuNearby: [NearbyHost] = [] { didSet { if uuNearby != oldValue { mergeNearby() } } }
     private let bonjour = BonjourBrowser()
     @Published private(set) var saved: [SavedComputer] = []
-    @Published private(set) var account: AccountInfo?
-    @Published private(set) var accountLoading = false
-    @Published var accountError: String?
-    @Published var pinPrompt: PINPrompt?
     @Published var alert: String?
     /// Unlocking the computer's screen: the last news, what is saved, and the password sheet.
     @Published private(set) var unlockStatus: UnlockStatus?
@@ -62,16 +50,80 @@ final class AppModel: ObservableObject {
     @Published var unlockSheet = false
     /// The port forwarding sheet is up.
     @Published var portForwardSheet = false
+    /// The computer's files (电脑文件) sheet is up.
+    @Published var filesSheet = false
+    /// Downloads and uploads of the file browser, by id: how far along (0–1).
+    @Published var transferProgress: [String: Double] = [:]
 
     /// The window shown full screen, if any.
     @Published var streaming: StreamTarget? {
         didSet {
+            if oldValue?.isDesktop == true, streaming == nil {
+                // Back from the desktop: the list shows it as it was left.
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(800))
+                    self?.requestScreenStill()
+                }
+            }
             if let t = streaming, !t.isDesktop {
                 markSeen(window: t.window.windowID)
                 noteRecent(t)
             }
             saveLastOpen()
+            if let t = streaming, t.isDesktop {
+                lastDisplay[connection.host.hostID] = t.window.windowID
+            }
+            syncAudio()
         }
+    }
+
+    /// 远程声音: the computer's sound plays while one of its windows or its desktop is shown.
+    /// On unless turned off.
+    @Published var soundOn: Bool = UserDefaults.standard.object(forKey: "remoteSound") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(soundOn, forKey: "remoteSound")
+            syncAudio()
+        }
+    }
+    private let audioPlayer = AudioPlayer()
+    private var audioWanted = false
+
+    private func syncAudio() {
+        let want = soundOn && streaming != nil
+        guard want != audioWanted else { return }
+        audioWanted = want
+        if want {
+            audioPlayer.start()
+            core?.setAudioSink(audioPlayer)
+        } else {
+            audioPlayer.stop()
+        }
+        core?.setAudio(want)
+    }
+
+
+    /// The display last watched on each computer, by host ID: the whole desktop opens on it.
+    private var lastDisplay: [String: UInt32] {
+        get { (UserDefaults.standard.dictionary(forKey: "lastDisplay") as? [String: Int] ?? [:]).mapValues { UInt32($0) } }
+        set { UserDefaults.standard.set(newValue.mapValues { Int($0) }, forKey: "lastDisplay") }
+    }
+
+    /// The computer's screens to choose from (a hook for screens that aren't the person's own).
+    func screens(_ displays: [DisplayInfo]) -> [DisplayInfo] { displays }
+
+    /// The display the whole desktop opens on: the one last watched on this computer, else the
+    /// main one.
+    func preferredDisplay(_ displays: [DisplayInfo]) -> DisplayInfo? {
+        let list = screens(displays)
+        if let id = lastDisplay[connection.host.hostID], let d = list.first(where: { $0.displayID == id }) { return d }
+        return list.first(where: \.main) ?? list.first
+    }
+
+    /// A display's name for buttons: numbered when there are several, and when two share a name.
+    func displayLabel(_ d: DisplayInfo, in displays: [DisplayInfo]) -> String {
+        let list = screens(displays)
+        guard list.count > 1, let i = list.firstIndex(of: d) else { return d.name }
+        return "\(i + 1) · \(d.name)" + (d.main ? "（主）" : "")
     }
     /// An app asked for from a quick action, link or Shortcut, to open once its computer is
     /// connected and lists a window of it; when it was asked for, and whether it was launched.
@@ -101,16 +153,29 @@ final class AppModel: ObservableObject {
     private var pendingTerminal: (title: String, after: Set<String>)?
     /// Icons of the connected computer's apps, by app ID.
     @Published private(set) var icons: [String: UIImage] = [:]
+    /// The last still of each computer's whole screen, by host ID: the computers list's pictures.
+    @Published private(set) var screenStills: [String: UIImage] = [:]
+    /// Each computer's desktop picture, kept from when it was last connected: shown while it's offline.
+    @Published private(set) var wallpapers: [String: UIImage] = [:]
+    /// The last still of each of the connected computer's windows, by window ID.
+    @Published private(set) var thumbnails: [UInt32: UIImage] = [:]
+    private var thumbnailsAskedAt = Date.distantPast
+    /// The window rows on screen in the windows list: only their stills are asked for.
+    private var visibleThumbnailRows = Set<UInt32>()
 
-    @AppStorage("accountGateway") var accountGateway = ""
-    @AppStorage("accountUser") var accountUser = ""
-    @Published private(set) var accountToken: String
+    /// Servers added for SSH terminals.
+    @Published private(set) var sshHosts: [SSHHost] = []
 
     let core: MobilecoreCore?
     private let listener = CoreListener()
+    /// This app's own Tailscale node (Tailnet.swift).
+    @Published var tailnet = TailnetStatus()
+    @Published var wireguard = WireGuardStatus()
+    var tailnetWantLogin = false
+    var tailnetOpened = ""
+    let tailnetWebAuth = WebAuth()
     /// The endpoints of the computer being connected to, remembered with it once connected.
     private var pendingEndpoints = ""
-    private var accountFetchedAt: Date?
     /// The app is in front (reconnecting only happens then).
     private var active = false
     /// Reconnecting by itself after a connection that was up dropped: to which computer, how many
@@ -120,8 +185,13 @@ final class AppModel: ObservableObject {
     private var reconnectTask: Task<Void, Never>?
     /// The window last shown, put back after the app was closed in the background (once).
     private var restoreLastOpen = true
-
-    var signedIn: Bool { !accountToken.isEmpty && !accountGateway.isEmpty }
+    /// A computer was just tapped in the list: show its whole desktop once its first state comes,
+    /// unless a window is opened by then. (Connecting by itself at launch stays on the list.)
+    private var openDesktopNext = false
+    /// The phone already connected by itself to the one computer online (once each time it comes
+    /// to the front), and when it came to the front.
+    private var autoPicked = false
+    private var activeSince = Date()
 
     init() {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -129,16 +199,33 @@ final class AppModel: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var err: NSError?
         core = MobilecoreNewCore(dir.path, UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone", listener, &err)
-        accountToken = Keychain.get("accountToken") ?? ""
         listener.model = self
+        Self.forgetOldAccount()
+        StreamQuality.migrateFullChroma()
+        _ = NetworkWatch.shared // start watching, so 画质「自动」knows the network by the first stream
         bonjour.onChange = { [weak self] list in
             self?.bonjourNearby = list
             self?.mergeNearby()
         }
         if let data = UserDefaults.standard.data(forKey: "savedComputers"),
            let list = try? JSONDecoder().decode([SavedComputer].self, from: data) {
-            saved = list
+            saved = Self.collapseReplaced(list)
+            if saved.count != list.count { persistSaved() }
         }
+        loadSSHHosts()
+        startTailnetIfOn()
+        startWireGuardIfOn()
+        // `-startTab settings` on the launch command line (devicectl, Xcode): open on 设置.
+        if UserDefaults.standard.string(forKey: "startTab") == "settings" { tab = .me }
+        #if DEBUG
+        // Tests only: connect straight to a computer and show its desktop (simctl launch with
+        // SIMCTL_CHILD_ANYREMOTE_TEST_CONNECT=host:port).
+        if let ep = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_CONNECT"], !ep.isEmpty {
+            openDesktopNext = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_FILES"] == nil
+            filesSheet = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_FILES"] != nil
+            connect(endpoints: ep)
+        }
+        #endif
         if core == nil {
             alert = "启动失败：" + (err?.localizedDescription ?? "无法创建本机身份")
         }
@@ -146,13 +233,27 @@ final class AppModel: ObservableObject {
 
     // MARK: - Lifecycle
 
+    /// The refresh on the computers page: looks for computers afresh, and updates the connected
+    /// one's state and screen still.
+    func refreshComputers() {
+        core?.stopDiscovery()
+        bonjour.stop()
+        core?.startDiscovery()
+        bonjour.start()
+        if connection.phase == .connected {
+            refreshState()
+            requestScreenStill()
+        }
+    }
+
     /// Starts looking for computers and reconnects to the last one, at launch and on returning to
     /// the foreground.
     func becameActive() {
         active = true
+        autoPicked = false
+        activeSince = Date()
         core?.startDiscovery()
         bonjour.start()
-        refreshAccountIfStale()
         reopenLastWindow()
         switch connection.phase {
         case .connected, .connecting:
@@ -165,13 +266,25 @@ final class AppModel: ObservableObject {
                 reconnectTask = nil
                 redial(reconnectHostID)
             } else if let last = saved.max(by: { $0.lastConnected < $1.lastConnected }) {
-                connect(endpoints: last.endpoints, pin: "", name: last.name, hostID: last.hostID)
+                connect(endpoints: last.endpoints, name: last.name, hostID: last.hostID)
             }
         }
     }
 
     func wentToBackground() {
         active = false
+        // No picture while nobody looks: the computer lifts its privacy curtain. Asked here, not
+        // only by the stream's own screen (which may not be showing), with a moment granted to send
+        // it before the app is put to sleep.
+        if streaming != nil, let core {
+            var task = UIBackgroundTaskIdentifier.invalid
+            task = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(task) }
+            Task.detached {
+                core.stopStream()
+                try? await Task.sleep(for: .seconds(2))
+                await MainActor.run { UIApplication.shared.endBackgroundTask(task) }
+            }
+        }
         reconnectTask?.cancel() // tried again on coming back
         reconnectTask = nil
         core?.stopDiscovery()
@@ -199,17 +312,6 @@ final class AppModel: ObservableObject {
                 byID[h.hostID] = h
             }
         }
-        // Through UU: a last way to a computer found some other way, or the only one.
-        for h in uuNearby {
-            if var known = byID[h.hostID] {
-                if !known.endpoint.split(separator: ",").contains(Substring(h.endpoint)) {
-                    known.endpoint += "," + h.endpoint
-                }
-                byID[h.hostID] = known
-            } else {
-                byID[h.hostID] = h
-            }
-        }
         let me = deviceID
         nearby = byID.values.filter { $0.hostID != me }.sorted { $0.name < $1.name }
     }
@@ -219,6 +321,10 @@ final class AppModel: ObservableObject {
     fileprivate func handle(kind: String, data: Data) {
         let dec = JSONDecoder()
         switch kind {
+        case MobilecoreEventTailnet:
+            tailnetChanged(data)
+        case MobilecoreEventWireGuard:
+            wireguardChanged(data)
         case MobilecoreEventState:
             guard let s = try? dec.decode(ConnectionState.self, from: data) else { return }
             let was = connection.phase
@@ -229,8 +335,11 @@ final class AppModel: ObservableObject {
                 let reconnected = reconnectTries > 0 && s.host.hostID == reconnectHostID
                 stopReconnecting()
                 // Back after a drop: stay where you were (the window open, the same tab).
-                // From the 电脑 tab, on to the computer's windows; switching from 窗口 or 终端 stays put.
-                if was != .connected, !reconnected, tab != .windows, tab != .terminals { tab = .windows }
+                // Picked in the 电脑 panel or tab: close it and show the computer's windows (from
+                // 电脑 or 设置, on to 窗口; switching from 窗口 or 终端 stays put).
+                if was != .connected, !reconnected {
+                    showComputers = false
+                }
             case .failed:
                 if s.errorCode == MobilecoreErrCodeLost {
                     reconnectHostID = s.host.hostID
@@ -241,12 +350,10 @@ final class AppModel: ObservableObject {
                     stopReconnecting()
                 }
                 icons = [:]
-                if s.errorCode == MobilecoreErrCodePINRequired || s.errorCode == MobilecoreErrCodePINWrong {
-                    pinPrompt = PINPrompt(endpoint: s.endpoint, hostName: s.host.hostname, message: s.errorMessage)
-                }
+                thumbnails = [:]
                 snapshot = nil
                 rttMs = nil
-                if let p = pendingApp, s.errorCode != MobilecoreErrCodePINRequired, s.errorCode != MobilecoreErrCodePINWrong {
+                if let p = pendingApp {
                     pendingApp = nil
                     alert = "连不上\(p.link.hostName.isEmpty ? "电脑" : p.link.hostName)，没能打开 \(p.link.appName)"
                 }
@@ -262,11 +369,15 @@ final class AppModel: ObservableObject {
                     unlockStatus = nil // a new lock: forget how the last one went
                 }
                 noteAIStatus(s)
+                let first = snapshot == nil
                 snapshot = s
+                if first { requestScreenStill() }
                 loadUnlockSettings()
                 loadIcons(for: s)
+                loadThumbnails(for: s)
                 openPendingTerminal(in: s)
                 openPendingApp(in: s)
+                openDesktopIfNew(s)
             }
         case MobilecoreEventUnlock:
             if let u = try? dec.decode(UnlockStatus.self, from: data) {
@@ -278,6 +389,18 @@ final class AppModel: ObservableObject {
             if let r = try? dec.decode([String: String].self, from: data), let id = r["app_id"], let path = r["path"],
                let img = UIImage(contentsOfFile: path) {
                 icons[id] = img
+            }
+        case MobilecoreEventThumbnail:
+            if let r = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let id = (r["window_id"] as? NSNumber)?.uint32Value, let path = r["path"] as? String,
+               let img = UIImage(contentsOfFile: path) {
+                if id == 0xFFFF_FFFF {
+                    if !connection.host.hostID.isEmpty { wallpapers[connection.host.hostID] = img }
+                } else if id & 0x8000_0000 != 0 {
+                    if !connection.host.hostID.isEmpty { screenStills[connection.host.hostID] = img }
+                } else {
+                    thumbnails[id] = img
+                }
             }
         case MobilecoreEventFileProgress:
             noteUploadProgress(data)
@@ -295,22 +418,25 @@ final class AppModel: ObservableObject {
             if let list = try? dec.decode([NearbyHost].self, from: data) {
                 coreNearby = list
                 mergeNearby()
+                connectToOnlyComputer()
             }
         default:
             break
         }
     }
 
-    /// How the connection gets there: "P2P 直连", "局域网", "经网关", "经 <computer> 转接".
+    /// How the connection gets there: "Tailscale 直连", "P2P 直连", "局域网".
     func route(short: Bool = false) -> String {
         let c = connection
-        if c.p2p { return short ? "P2P" : "P2P 直连" }
-        if c.isRelay { return "经网关" }
-        if c.isUU { return short ? "UU" : "经 UU 远程" }
-        if c.isForwarded {
-            let via = nearby.first { $0.hostID == c.host.hostID && $0.source == "relay" }?.via
-            return via.map { short ? "经 \($0)" : "经 \($0) 转接" } ?? "经其他电脑转接"
+        if c.route == "wireguard" { return short ? "WireGuard" : "WireGuard 直连" }
+        if c.route == "tailnet" {
+            switch c.tailnetPath {
+            case "direct": return short ? "Tailscale" : "Tailscale 直连"
+            case "derp": return short ? "Tailscale 中继" : "经 Tailscale 中继（\(c.tailnetAddr)）"
+            default: return "Tailscale"
+            }
         }
+        if c.p2p { return short ? "P2P" : "P2P 直连" }
         return short ? "局域网" : "局域网直连"
     }
 
@@ -359,52 +485,59 @@ final class AppModel: ObservableObject {
 
     // MARK: - Connecting
 
-    func connect(endpoints: String, pin: String, name: String = "", hostID: String = "") {
+    /// The computer being dialed, before it says who it is: the list shows it under its name.
+    @Published var dialing: (id: String, name: String) = ("", "")
+
+    func connect(endpoints: String, name: String = "", hostID: String = "") {
         stopReconnecting()
+        dialing = (hostID, name)
         pendingEndpoints = endpoints
-        core?.connect(endpoints, pin: pin)
+        core?.connect(endpoints)
     }
 
     /// Switching from one computer to another from the 窗口 or 终端 tab (or a remote window): you
     /// stay on the tab you're on.
+    /// A computer tapped in the list: its whole desktop, connecting first when it isn't yet.
     func switchTo(_ c: Computer) {
-        guard c.id != connection.host.hostID else { return }
+        // The one already connected (or connecting) isn't dialed again: after a failure or a
+        // disconnect the last computer is still in `connection.host`, and tapping it must try again.
+        let live = connection.phase == .connected || connection.isConnecting
+        if live && c.id == connection.host.hostID {
+            if connection.phase == .connected, let s = snapshot,
+               let d = preferredDisplay(s.displays) {
+                streaming = .desktop(d)
+            } else {
+                openDesktopNext = true
+            }
+            return
+        }
         streaming = nil
         terminalPath = []
+        openDesktopNext = true
         connect(c)
     }
 
     func connect(_ c: Computer) {
-        connect(endpoints: endpoints(for: c), pin: "", name: c.name, hostID: c.id)
+        connect(endpoints: endpoints(for: c), name: c.name, hostID: c.id)
     }
 
-    /// Everywhere a computer might answer: nearby addresses first, then the saved ones, then the
-    /// account's gateway.
+    /// Why the last try failed, when it was this computer it tried.
+    func failure(_ c: Computer) -> String? {
+        let s = connection
+        guard s.phase == .failed, !s.errorMessage.isEmpty else { return nil }
+        let tried = (!s.host.hostID.isEmpty && s.host.hostID == c.id) ||
+            (!s.endpoint.isEmpty && endpoints(for: c).split(separator: ",").contains(Substring(s.endpoint)))
+        return tried ? s.errorMessage : nil
+    }
+
+    /// Everywhere a computer might answer: nearby addresses first, then the saved ones.
     private func endpoints(for c: Computer) -> String {
         var eps: [String] = []
         if let n = c.nearby { eps.append(contentsOf: n.endpoint.split(separator: ",").map(String.init)) }
         if let s = c.saved {
             for e in s.endpoints.split(separator: ",").map(String.init) where !eps.contains(e) { eps.append(e) }
         }
-        if c.onAccount, signedIn {
-            let relay = MobilecoreRelayEndpoint(accountGateway, c.id)
-            if !eps.contains(relay) { eps.append(relay) }
-        }
         return eps.joined(separator: ",")
-    }
-
-    /// Connects with a pairing link (a QR code or a deep link). False when text isn't one.
-    @discardableResult
-    func connect(link: String) -> Bool {
-        guard MobilecoreIsPairingLink(link), let core else { return false }
-        pendingEndpoints = MobilecoreLinkEndpoints(link)
-        return core.connectLink(link)
-    }
-
-    func submitPIN(_ pin: String, for prompt: PINPrompt) {
-        pinPrompt = nil
-        let eps = pendingEndpoints.isEmpty ? prompt.endpoint : pendingEndpoints
-        connect(endpoints: eps, pin: pin)
     }
 
     func disconnect() {
@@ -439,7 +572,7 @@ final class AppModel: ObservableObject {
             pendingEndpoints = s.endpoints
         }
         guard !pendingEndpoints.isEmpty else { return }
-        core?.connect(pendingEndpoints, pin: "")
+        core?.connect(pendingEndpoints)
     }
 
     private func stopReconnecting() {
@@ -447,6 +580,35 @@ final class AppModel: ObservableObject {
         reconnectTask = nil
         reconnectTries = 0
         reconnectHostID = ""
+    }
+
+    // MARK: - Straight to the desktop
+
+    /// Right after connecting to a computer, its whole desktop, not the list of its windows: unless
+    /// something else (a window put back, an app asked for) is opening, or it has no display.
+    private func openDesktopIfNew(_ s: StateSnapshot) {
+        guard openDesktopNext, connection.phase == .connected else { return }
+        openDesktopNext = false
+        guard streaming == nil, pendingApp == nil,
+              let d = preferredDisplay(s.displays) else { return }
+        streaming = .desktop(d)
+    }
+
+    /// Just opened and not connected (never connected anywhere, or the last computer isn't there):
+    /// connect by itself when exactly one of the person's computers is online, as there is nothing
+    /// to choose.
+    private func connectToOnlyComputer() {
+        guard active, !autoPicked, Date().timeIntervalSince(activeSince) < 20 else { return }
+        switch connection.phase {
+        case .connected, .connecting: return
+        case .failed where connection.errorCode != MobilecoreErrCodeNetwork && connection.errorCode != MobilecoreErrCodeLost:
+            return // refused: not a computer that isn't there
+        default: break
+        }
+        let online = nearby.filter { $0.hasGUI }
+        guard online.count == 1, let only = online.first else { return }
+        autoPicked = true
+        connect(endpoints: only.endpoint, name: only.name, hostID: only.hostID)
     }
 
     // MARK: - The window last open
@@ -524,6 +686,36 @@ final class AppModel: ObservableObject {
         loadUnlockSettings()
     }
 
+    // MARK: - SSH servers
+
+    func loadSSHHosts() {
+        guard let json = core?.sshHostsJSON(), let data = json.data(using: .utf8),
+              let list = try? JSONDecoder().decode([SSHHost].self, from: data) else { return }
+        sshHosts = list
+    }
+
+    /// Adds or changes a server; the core's message (in Chinese) when it can't.
+    func saveSSHHost(_ h: SSHHost) -> String? {
+        guard let core else { return "核心未启动" }
+        let obj: [String: Any] = ["id": h.id, "name": h.name, "addr": h.addr, "port": h.port, "user": h.user, "auth": h.auth]
+        guard let data = try? JSONSerialization.data(withJSONObject: obj), let json = String(data: data, encoding: .utf8) else {
+            return "保存失败"
+        }
+        var err: NSError?
+        _ = core.saveSSHHost(json, error: &err)
+        if let err { return err.localizedDescription }
+        loadSSHHosts()
+        return nil
+    }
+
+    func removeSSHHost(_ h: SSHHost) {
+        core?.removeSSHHost(h.id)
+        loadSSHHosts()
+    }
+
+    /// This phone's key, as a line for a server's ~/.ssh/authorized_keys.
+    var sshPublicKey: String { core?.sshPublicKey() ?? "" }
+
     // MARK: - Terminals
 
     /// Starts a terminal on the computer (a shell, or an AI CLI by its app ID) and opens it.
@@ -553,7 +745,7 @@ final class AppModel: ObservableObject {
             return
         }
         // Already connecting (just opened, reconnecting to the last computer): see who answers.
-        if connection.phase == .connecting { return }
+        if connection.isConnecting { return }
         streaming = nil
         let all = computers.mine + computers.nearbyOnly
         if let c = all.first(where: { $0.id == link.hostID }) {
@@ -655,6 +847,81 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The windows that get a still on the windows page: every app window but the terminals'.
+    static func thumbnailWindows(_ s: StateSnapshot) -> [UInt32] {
+        s.apps.filter { $0.category != "terminal" }.flatMap { $0.windows.map(\.windowID) }
+    }
+
+    /// Shows the stills kept from last time for windows that have none yet, and forgets the ones of
+    /// windows that closed.
+    private func loadThumbnails(for s: StateSnapshot) {
+        guard let core else { return }
+        let ids = Set(Self.thumbnailWindows(s))
+        if thumbnails.keys.contains(where: { !ids.contains($0) }) {
+            thumbnails = thumbnails.filter { ids.contains($0.key) }
+        }
+        for id in ids where thumbnails[id] == nil {
+            let path = core.thumbnailPath(Int64(id))
+            if !path.isEmpty, let img = UIImage(contentsOfFile: path) { thumbnails[id] = img }
+        }
+    }
+
+    /// The still of a computer's screen kept from last time, read once.
+    func loadScreenStill(_ hostID: String) {
+        guard let core else { return }
+        if screenStills[hostID] == nil {
+            let path = core.screenStillPath(hostID)
+            if !path.isEmpty, let img = UIImage(contentsOfFile: path) { screenStills[hostID] = img }
+        }
+        if wallpapers[hostID] == nil {
+            let wp = core.wallpaperPath(hostID)
+            if !wp.isEmpty, let img = UIImage(contentsOfFile: wp) { wallpapers[hostID] = img }
+        }
+    }
+
+    /// Asks the connected computer for a fresh still of its main screen, for the computers list.
+    func requestScreenStill() {
+        guard let core, let s = snapshot, connection.phase == .connected,
+              let d = s.displays.first(where: \.main) ?? s.displays.first else { return }
+        core.requestThumbnails("\(d.displayID),\(UInt32.max)", maxWidth: 640)
+    }
+
+    /// Asks the computer for fresh stills of its windows; not more than once every few seconds.
+    func requestThumbnails(force: Bool = false) {
+        guard !stillApps.isEmpty, let core, let s = snapshot, connection.phase == .connected else { return }
+        guard force || Date().timeIntervalSince(thumbnailsAskedAt) > 5 else { return }
+        // Only the apps picked to show stills, and of those the rows on screen (the first dozen
+        // before any has shown); the computer leaves out stills that haven't changed since it last sent them.
+        let all = s.apps.filter { stillApps.contains($0.id) }.flatMap { $0.windows.map(\.windowID) }
+        let ids = visibleThumbnailRows.isEmpty ? Array(all.prefix(12)) : all.filter { visibleThumbnailRows.contains($0) }
+        guard !ids.isEmpty else { return }
+        thumbnailsAskedAt = Date()
+        core.requestThumbnails(ids.map(String.init).joined(separator: ","), maxWidth: 360)
+    }
+
+    /// A window row scrolled into view (true) or out of it. One that comes in with no still yet
+    /// gets its own right away.
+    func thumbnailRow(_ id: UInt32, app: String, visible: Bool) {
+        if !visible { visibleThumbnailRows.remove(id); return }
+        visibleThumbnailRows.insert(id)
+        guard stillApps.contains(app), thumbnails[id] == nil, let core, connection.phase == .connected else { return }
+        core.requestThumbnails(String(id), maxWidth: 360)
+    }
+
+    /// The apps whose windows show a still in the windows list. None by default, to save data;
+    /// each is added from its row's menu.
+    @Published private(set) var stillApps: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "stillApps") ?? [])
+
+    /// Shows or hides the stills of an app's windows; a newly shown one gets fresh stills at once.
+    func setStills(_ on: Bool, for app: String) {
+        if on { stillApps.insert(app) } else { stillApps.remove(app) }
+        UserDefaults.standard.set(Array(stillApps), forKey: "stillApps")
+        if on { requestThumbnails(force: true) }
+    }
+
+    /// How long the windows page waits between fresh stills: longer on cellular or a hotspot.
+    var thumbnailInterval: Duration { NetworkWatch.shared.metered ? .seconds(60) : .seconds(15) }
+
     /// The other computers to switch to, for the menu at the top of the windows page.
     var otherComputers: [Computer] {
         let lists = computers
@@ -667,12 +934,33 @@ final class AppModel: ObservableObject {
         guard !s.host.hostID.isEmpty else { return }
         var eps = pendingEndpoints.split(separator: ",").map(String.init)
         if !s.endpoint.isEmpty, !eps.contains(s.endpoint) { eps.insert(s.endpoint, at: 0) }
-        eps.removeAll { $0.hasPrefix("127.0.0.1:") } // a UU tunnel's port lasts only as long as the app
+        eps.removeAll { $0.hasPrefix("127.0.0.1:") } // a loopback port (an old UU tunnel) never lasts
         let entry = SavedComputer(hostID: s.host.hostID, name: s.host.hostname.isEmpty ? "电脑" : s.host.hostname,
                                   endpoints: eps.joined(separator: ","), lastConnected: Date())
         saved.removeAll { $0.hostID == entry.hostID }
         saved.append(entry)
+        saved = Self.collapseReplaced(saved)
         persistSaved()
+    }
+
+    /// Drops remembered computers that a newer entry replaced: the same computer name at the same
+    /// address under a new ID means the computer's identity was reset (or a test copy ran), and the
+    /// old ID will never answer again. An old entry with no usable address left (only a loopback
+    /// port, from the UU tunnels of old) goes the same way. Two different computers that share a
+    /// name keep their own addresses, so both stay.
+    static func collapseReplaced(_ list: [SavedComputer]) -> [SavedComputer] {
+        func addresses(_ s: SavedComputer) -> Set<String> {
+            Set(s.endpoints.split(separator: ",").map(String.init).filter { !$0.hasPrefix("127.0.0.1:") && !$0.isEmpty })
+        }
+        var kept: [SavedComputer] = []
+        for s in list.sorted(by: { $0.lastConnected > $1.lastConnected }) {
+            let mine = addresses(s)
+            let replaced = kept.contains { newer in
+                newer.name == s.name && (mine.isEmpty || !mine.isDisjoint(with: addresses(newer)))
+            }
+            if !replaced { kept.append(s) }
+        }
+        return kept
     }
 
     func forget(_ c: Computer) {
@@ -686,30 +974,21 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// The computers to list: remembered ones and the account's, then the ones only found nearby.
+    /// The computers to list: remembered ones, then the ones only found nearby (LAN, Tailscale).
     var computers: (mine: [Computer], nearbyOnly: [Computer]) {
         var byID: [String: Computer] = [:]
         for s in saved {
-            byID[s.hostID] = Computer(id: s.hostID, name: s.name, reach: .offline, onAccount: false, saved: s)
-        }
-        if signedIn, let account {
-            for d in account.devices where !d.isSelf && !d.isPhone {
-                var c = byID[d.deviceID] ?? Computer(id: d.deviceID, name: d.deviceName, reach: .offline, onAccount: true)
-                c.onAccount = true
-                if !d.deviceName.isEmpty { c.name = d.deviceName }
-                if d.online { c.reach = .gateway }
-                byID[d.deviceID] = c
-            }
+            byID[s.hostID] = Computer(id: s.hostID, name: s.name, reach: .offline, saved: s)
         }
         var nearbyOnly: [Computer] = []
         for n in nearby {
-            let reach: Computer.Reach = n.source == "tailscale" ? .tailscale : n.source == "relay" ? .relay : n.source == "uu" ? .uu : .lan
+            let reach: Computer.Reach = n.source == "tailscale" ? .tailscale : .lan
             if var c = byID[n.hostID] {
                 c.nearby = n
                 c.reach = reach
                 byID[n.hostID] = c
             } else {
-                nearbyOnly.append(Computer(id: n.hostID, name: n.name, reach: reach, onAccount: false, nearby: n))
+                nearbyOnly.append(Computer(id: n.hostID, name: n.name, reach: reach, nearby: n))
             }
         }
         let mine = byID.values.sorted { a, b in
@@ -719,94 +998,12 @@ final class AppModel: ObservableObject {
         return (mine, nearbyOnly)
     }
 
-    // MARK: - Account
-
-    func signIn(gateway: String, username: String, password: String, signUp: Bool) async -> String? {
-        guard let core else { return "核心未启动" }
-        let gw = gateway.trimmingCharacters(in: .whitespacesAndNewlines)
-        let result: Result<SignInResponse, Error> = await Task.detached {
-            do {
-                var err: NSError?
-                let json = core.sign(in: gw, username: username, password: password, signUp: signUp, error: &err)
-                if let err { return .failure(err) }
-                return .success(try JSONDecoder().decode(SignInResponse.self, from: Data(json.utf8)))
-            } catch {
-                return .failure(error)
-            }
-        }.value
-        switch result {
-        case .success(let r):
-            accountGateway = gw
-            accountUser = r.username
-            accountToken = r.token
-            Keychain.set("accountToken", r.token)
-            account = nil
-            refreshAccount()
-            return nil
-        case .failure(let e):
-            return e.localizedDescription
-        }
-    }
-
-    func signOut() {
-        let gw = accountGateway, tok = accountToken
-        accountToken = ""
-        account = nil
-        Keychain.set("accountToken", nil)
-        if let core {
-            Task.detached { core.signOut(gw, token: tok) }
-        }
-    }
-
-    func refreshAccountIfStale() {
-        if let at = accountFetchedAt, Date().timeIntervalSince(at) < 30 { return }
-        refreshAccount()
-    }
-
-    func refreshAccount() {
-        guard signedIn, !accountLoading, let core else { return }
-        let gw = accountGateway, tok = accountToken
-        accountLoading = true
-        Task {
-            let result: Result<AccountInfo, Error> = await Task.detached {
-                do {
-                    var err: NSError?
-                    let json = core.fetchAccount(gw, token: tok, error: &err)
-                    if let err { return .failure(err) }
-                    return .success(try JSONDecoder().decode(AccountInfo.self, from: Data(json.utf8)))
-                } catch {
-                    return .failure(error)
-                }
-            }.value
-            accountLoading = false
-            accountFetchedAt = Date()
-            guard tok == accountToken else { return }
-            switch result {
-            case .success(let info):
-                account = info
-                accountError = nil
-            case .failure(let e):
-                if e.localizedDescription == MobilecoreErrNotSignedIn {
-                    signOut()
-                    accountError = "登录已失效（可能在别的设备上移除了本机），请重新登录"
-                } else {
-                    accountError = e.localizedDescription
-                }
-            }
-        }
-    }
-
-    func removeFromAccount(_ d: AccountDevice) {
-        guard let core else { return }
-        let gw = accountGateway, tok = accountToken
-        Task {
-            let err: String? = await Task.detached {
-                do { try core.removeAccountDevice(gw, token: tok, deviceID: d.deviceID); return nil } catch { return error.localizedDescription }
-            }.value
-            if let err { accountError = err }
-            refreshAccount()
-        }
-    }
-
     var deviceID: String { core?.deviceID() ?? "" }
+
+    /// The AnyRemote account sign-in of old versions, kept in the Keychain: gone with the account.
+    private static func forgetOldAccount() {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                kSecAttrService as String: "net.0oq.anyremote.native"]
+        SecItemDelete(q as CFDictionary)
+    }
 }

@@ -115,9 +115,9 @@ func (a *App) renderHandheldConsole(c *ui.Context, winInfo protocol.WindowInfo, 
 
 		// Row 1: Action Capsules (1-Tap Keyboard + 2x Zoom + High-Frequency AI Shortcuts)
 		ui.ScrollHorizontal(c).FillWidth().Gap(6).Shrink(0).Children(func() {
-			kbdLbl := "弹起键盘"
+			kbdLbl := tr("弹起键盘")
 			if kbdOpen {
-				kbdLbl = "收起键盘"
+				kbdLbl = tr("收起键盘")
 			}
 			if pillActionBtn(c.Key("hc-kbd"), kbdLbl, kbdOpen) {
 				if kbdOpen {
@@ -129,9 +129,9 @@ func (a *App) renderHandheldConsole(c *ui.Context, winInfo protocol.WindowInfo, 
 
 			// 1-tap 2x Zoom around crosshair
 			zoomActive := a.zoomState.Scale > 1.05
-			zLbl := "2× 放大"
+			zLbl := tr("2× 放大")
 			if zoomActive {
-				zLbl = fmt.Sprintf("%.1f× 还原", a.zoomState.Scale)
+				zLbl = fmt.Sprintf(tr("%.1f× 还原"), a.zoomState.Scale)
 			}
 			if pillActionBtn(c.Key("hc-zoom"), zLbl, zoomActive) {
 				if zoomActive {
@@ -149,7 +149,7 @@ func (a *App) renderHandheldConsole(c *ui.Context, winInfo protocol.WindowInfo, 
 			sendCombo("⌘⏎", "enter", "cmd")
 			sendCombo("⌘K", "k", "cmd")
 			sendCombo("Esc", "escape")
-			if pillActionBtn(c.Key("hc-paste"), "⌘V 粘贴", false) && !a.settings.ViewOnly && a.conn != nil {
+			if pillActionBtn(c.Key("hc-paste"), tr("⌘V 粘贴"), false) && !a.settings.ViewOnly && a.conn != nil {
 				if a.settings.AutoClipboardSync {
 					if clip := c.ReadClipboard(); clip != "" {
 						_ = a.conn.SyncClipboard(clip)
@@ -168,13 +168,13 @@ func (a *App) renderHandheldConsole(c *ui.Context, winInfo protocol.WindowInfo, 
 
 				// Left 82%: Ergonomic Thumb Trackpad (clean open center — zero icon colliding with live cursor dot!)
 				tpad := ui.Box(c.Key("hc-thumb-pad")).Grow(1).Basis(0).FillHeight().Radius(16).Clip().
-					Background(t.Background).Border(1, t.Border).Label("触控板")
+					Background(t.Background).Border(1, t.Border).Label(tr("触控板"))
 				padBounds := tpad.Bounds()
 
 				tpad.Children(func() {
-					hint := "触控板 · 滑动移鼠 · 轻点左键"
+					hint := tr("触控板 · 滑动移鼠 · 轻点左键")
 					if a.dragLocked {
-						hint = "拖拽锁定中 · 滑动框选或移动窗口"
+						hint = tr("拖拽锁定中 · 滑动框选或移动窗口")
 					}
 					ui.Row(c).Absolute().Left(12).Bottom(10).Gap(5).AlignItems(ui.Center).IgnoreInput(true).Children(func() {
 						ui.Text(c, hint).FontSize(10.5).TextColor(t.TextMuted.Alpha(0.55)).SingleLine()
@@ -236,14 +236,14 @@ func (a *App) renderHandheldConsole(c *ui.Context, winInfo protocol.WindowInfo, 
 				// Right 56pt: Dedicated One-Thumb Vertical Scroll Strip!
 				strip := ui.Column(c.Key("hc-scroll-strip")).Width(56).Shrink(0).FillHeight().Radius(16).
 					Background(t.Background).Border(1, t.Border).AlignItems(ui.Center).Justify(ui.SpaceBetween).
-					Padding(12, 4).Label("滚轮滑槽")
+					Padding(12, 4).Label(tr("滚轮滑槽"))
 				strip.Children(func() {
 					sf(c, "chevron.up", svgChevronUp, 11).Color(t.TextMuted.Alpha(0.55)).IgnoreInput(true)
 					ui.Column(c).Center().Gap(4).IgnoreInput(true).Children(func() {
 						for i := 0; i < 2; i++ {
 							ui.Box(c).Width(14).Height(1.5).Radius(1).Background(t.TextMuted.Alpha(0.22))
 						}
-						ui.Text(c, "滚轮").FontSize(10).Bold().TextColor(t.TextMuted.Alpha(0.75))
+						ui.Text(c, tr("滚轮")).FontSize(10).Bold().TextColor(t.TextMuted.Alpha(0.75))
 						for i := 0; i < 2; i++ {
 							ui.Box(c).Width(14).Height(1.5).Radius(1).Background(t.TextMuted.Alpha(0.22))
 						}
@@ -294,7 +294,7 @@ func (a *App) renderHandheldConsole(c *ui.Context, winInfo protocol.WindowInfo, 
 			// Row 3: Four Tactile Micro-Switch Mouse Buttons (40pt tall, easy blind thumb press!)
 			if !a.settings.ViewOnly {
 				ui.Row(c).FillWidth().Height(40).Shrink(0).Gap(7).Children(func() {
-					if tactileMouseBtn(c.Key("vm-left"), "左键单击", false, 1.0) && a.conn != nil {
+					if tactileMouseBtn(c.Key("vm-left"), tr("左键单击"), false, 1.0) && a.conn != nil {
 						if a.dragLocked {
 							a.dragLocked = false
 							_ = a.conn.SendInput(protocol.InputEvent{WindowID: windowID, Kind: protocol.InputMouseUp, RX: a.cursorRX, RY: a.cursorRY, Button: 0, ClickCount: 1})
@@ -304,9 +304,9 @@ func (a *App) renderHandheldConsole(c *ui.Context, winInfo protocol.WindowInfo, 
 						}
 					}
 
-					dragLbl := "按住拖拽"
+					dragLbl := tr("按住拖拽")
 					if a.dragLocked {
-						dragLbl = "拖拽中 ●"
+						dragLbl = tr("拖拽中 ●")
 					}
 					if tactileMouseBtn(c.Key("vm-draglock"), dragLbl, a.dragLocked, 1.15) && a.conn != nil {
 						a.dragLocked = !a.dragLocked
@@ -317,14 +317,14 @@ func (a *App) renderHandheldConsole(c *ui.Context, winInfo protocol.WindowInfo, 
 						}
 					}
 
-					if tactileMouseBtn(c.Key("vm-dbl"), "双击", false, 0.72) && a.conn != nil {
+					if tactileMouseBtn(c.Key("vm-dbl"), tr("双击"), false, 0.72) && a.conn != nil {
 						for i := 1; i <= 2; i++ {
 							_ = a.conn.SendInput(protocol.InputEvent{WindowID: windowID, Kind: protocol.InputMouseDown, RX: a.cursorRX, RY: a.cursorRY, Button: 0, ClickCount: i})
 							_ = a.conn.SendInput(protocol.InputEvent{WindowID: windowID, Kind: protocol.InputMouseUp, RX: a.cursorRX, RY: a.cursorRY, Button: 0, ClickCount: i})
 						}
 					}
 
-					if tactileMouseBtn(c.Key("vm-right"), "右键菜单", false, 0.9) && a.conn != nil {
+					if tactileMouseBtn(c.Key("vm-right"), tr("右键菜单"), false, 0.9) && a.conn != nil {
 						_ = a.conn.SendInput(protocol.InputEvent{WindowID: windowID, Kind: protocol.InputMouseDown, RX: a.cursorRX, RY: a.cursorRY, Button: 1, ClickCount: 1})
 						_ = a.conn.SendInput(protocol.InputEvent{WindowID: windowID, Kind: protocol.InputMouseUp, RX: a.cursorRX, RY: a.cursorRY, Button: 1, ClickCount: 1})
 					}
@@ -336,7 +336,7 @@ func (a *App) renderHandheldConsole(c *ui.Context, winInfo protocol.WindowInfo, 
 		ui.Row(c).FillWidth().Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			in := ui.TextInput(c.Key(a.inputKey("hc-ime-in")), &a.imeDraft).
 				Radius(18).
-				Placeholder("点此弹起键盘，语音或打字至电脑光标…").ReturnKey(ui.ReturnSend).Grow(1).
+				Placeholder(tr("点此弹起键盘，语音或打字至电脑光标…")).ReturnKey(ui.ReturnSend).Grow(1).
 				OnTextKey(func(k ui.TextKey) bool {
 					if k.Key == ui.KeyBackspace && k.Mods == 0 && k.Text() == "" {
 						a.SendRemoteShortcut(windowID, "backspace")
@@ -373,13 +373,13 @@ func (a *App) renderHandheldConsole(c *ui.Context, winInfo protocol.WindowInfo, 
 				sendBtn.Background(t.AccentHover)
 			}
 			sendBtn.Children(func() {
-				ui.Text(c, "发送 ⌘⏎").FontSize(12.5).Bold().TextColor(t.AccentText).SingleLine()
+				ui.Text(c, tr("发送 ⌘⏎")).FontSize(12.5).Bold().TextColor(t.AccentText).SingleLine()
 			})
 			if sendBtn.Clicked() {
 				send(protocol.SubmitCmdEnter)
 			}
 			if kbdOpen {
-				if ui.Button(c.Key("hc-ime-hide"), "收起").Shrink(0).Clicked() {
+				if ui.Button(c.Key("hc-ime-hide"), tr("收起")).Shrink(0).Clicked() {
 					a.dismissKeyboard()
 				}
 			}
@@ -402,9 +402,9 @@ func (a *App) renderCompactFullScreenDock(c *ui.Context, winInfo protocol.Window
 		Background(t.Surface).Shrink(0).Children(func() {
 
 		ui.ScrollHorizontal(c).FillWidth().Gap(6).Children(func() {
-			kbdLbl := "弹起键盘"
+			kbdLbl := tr("弹起键盘")
 			if a.showTouchDock && kbdOpen {
-				kbdLbl = "收起键盘"
+				kbdLbl = tr("收起键盘")
 			}
 			if pillActionBtn(c.Key("cfd-kbd"), kbdLbl, a.showTouchDock && kbdOpen) {
 				if !a.showTouchDock {
@@ -419,19 +419,19 @@ func (a *App) renderCompactFullScreenDock(c *ui.Context, winInfo protocol.Window
 			}
 
 			if a.portraitReflowActive {
-				if pillActionBtn(c.Key("cfd-exit-reflow"), "还原宽屏窗口", true) {
+				if pillActionBtn(c.Key("cfd-exit-reflow"), tr("还原宽屏窗口"), true) {
 					a.disablePortraitReflowAndRestore()
 					a.settings.TrackpadMode = true
 				}
 			} else {
-				if pillActionBtn(c.Key("cfd-enter-reflow"), "竖屏满屏", false) {
+				if pillActionBtn(c.Key("cfd-enter-reflow"), tr("竖屏满屏"), false) {
 					a.enablePortraitReflow(winInfo)
 				}
 			}
 
-			tpLbl := "切触控板"
+			tpLbl := tr("切触控板")
 			if a.settings.TrackpadMode {
-				tpLbl = "切直触滑屏"
+				tpLbl = tr("切直触滑屏")
 			}
 			if pillActionBtn(c.Key("cfd-tpmode"), tpLbl, a.settings.TrackpadMode) {
 				a.settings.TrackpadMode = !a.settings.TrackpadMode
@@ -459,7 +459,7 @@ func (a *App) renderCompactFullScreenDock(c *ui.Context, winInfo protocol.Window
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				in := ui.TextInput(c.Key(a.inputKey("cfd-ime")), &a.imeDraft).
 					Radius(18).
-					Placeholder("输入或听写内容发送至电脑…").ReturnKey(ui.ReturnSend).Grow(1).
+					Placeholder(tr("输入或听写内容发送至电脑…")).ReturnKey(ui.ReturnSend).Grow(1).
 					OnTextKey(func(k ui.TextKey) bool {
 						if k.Key == ui.KeyBackspace && k.Mods == 0 && k.Text() == "" {
 							a.SendRemoteShortcut(windowID, "backspace")
@@ -496,7 +496,7 @@ func (a *App) renderCompactFullScreenDock(c *ui.Context, winInfo protocol.Window
 					sendBtn.Background(t.AccentHover)
 				}
 				sendBtn.Children(func() {
-					ui.Text(c, "发送 ⌘⏎").FontSize(12.5).Bold().TextColor(t.AccentText).SingleLine()
+					ui.Text(c, tr("发送 ⌘⏎")).FontSize(12.5).Bold().TextColor(t.AccentText).SingleLine()
 				})
 				if sendBtn.Clicked() {
 					send(protocol.SubmitCmdEnter)
@@ -551,52 +551,52 @@ func (a *App) renderMobileStreamSheet(c *ui.Context, winInfo protocol.WindowInfo
 	t := c.Theme()
 	mobile.Sheet(c, &a.mobileSheetOpen, mobile.SheetOptions{
 		Detents: []float32{0.66, 0.92},
-		Label:   "控制面板",
+		Label:   tr("控制面板"),
 	}, func() {
 		ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().Padding(10, 16, 26, 16).Gap(16).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Text(c, "远程控制面板").FontSize(16).Bold().Grow(1)
+					ui.Text(c, tr("远程控制面板")).FontSize(16).Bold().Grow(1)
 					if a.portraitReflowActive || a.snapshot.Host.ResizedWindows > 0 {
-						if ui.PrimaryButton(c.Key("ms-restore-exit"), "还原窗口并退出").Clicked() {
+						if ui.PrimaryButton(c.Key("ms-restore-exit"), tr("还原窗口并退出")).Clicked() {
 							a.mobileSheetOpen = false
 							a.RestoreAllRemoteWindows()
 							a.leaveStreamToBrowser()
-							c.Toast("已还原电脑窗口并退出")
+							c.Toast(tr("已还原电脑窗口并退出"))
 						}
 					}
-					if ui.Button(c, "完成").Clicked() {
+					if ui.Button(c, tr("完成")).Clicked() {
 						a.mobileSheetOpen = false
 					}
 				})
 
 				// 1. Mobile Landscape-to-Portrait Mode Switcher
 				ui.Column(c).FillWidth().Gap(6).Children(func() {
-					ui.Text(c, "电脑横屏转手机竖屏方案").FontSize(12).Bold().TextColor(t.TextMuted)
+					ui.Text(c, tr("电脑横屏转手机竖屏方案")).FontSize(12).Bold().TextColor(t.TextMuted)
 					modeIdx := int(a.settings.PortraitMode)
 					if modeIdx < 0 || modeIdx > 3 {
 						modeIdx = 1
 					}
-					if ui.Segmented(c.Key("ms-layout"), &modeIdx, "竖屏重排", "等高分栏", "掌机触控", "90°满屏").Changed() {
-						a.SetPortraitConvertMode(PortraitConvertMode(modeIdx))
+					if i := macSelect(c, "ms-layout", []string{tr("竖屏重排"), tr("等高分栏"), tr("掌机触控"), tr("90°满屏")}, modeIdx, 0); i >= 0 {
+						a.SetPortraitConvertMode(PortraitConvertMode(i))
 					}
 				})
 
 				// 2. Stream Quality Preset
 				ui.Column(c).FillWidth().Gap(6).Children(func() {
-					ui.Text(c, "画质与弱网档位").FontSize(12).Bold().TextColor(t.TextMuted)
+					ui.Text(c, tr("画质与弱网档位")).FontSize(12).Bold().TextColor(t.TextMuted)
 					qIdx := int(a.settings.Preset)
 					if qIdx > 4 {
 						qIdx = 0
 					}
-					if ui.Segmented(c.Key("ms-qpreset"), &qIdx, "自动", "流畅", "均衡", "原画", "省流").Changed() {
-						a.SetPreset(qualityPreset(qIdx))
+					if i := macSelect(c, "ms-qpreset", []string{tr("自动"), tr("流畅"), tr("均衡"), tr("原画"), tr("省流")}, qIdx, 0); i >= 0 {
+						a.SetPreset(qualityPreset(i))
 					}
 				})
 
 				// 3. Common Desktop Shortcuts Grid (4x2 thumb buttons)
 				ui.Column(c).FillWidth().Gap(6).Children(func() {
-					ui.Text(c, "发送电脑快捷键").FontSize(12).Bold().TextColor(t.TextMuted)
+					ui.Text(c, tr("发送电脑快捷键")).FontSize(12).Bold().TextColor(t.TextMuted)
 					shortcuts := [][4]struct {
 						lbl  string
 						key  string
@@ -639,14 +639,14 @@ func (a *App) renderMobileStreamSheet(c *ui.Context, winInfo protocol.WindowInfo
 						ui.Row(c).FillWidth().Padding(11, 14).Gap(10).AlignItems(ui.Center).Children(func() {
 							sf(c, "lock.open", svgUnlock, 16).Color(t.Accent)
 							ui.Column(c).Grow(1).Gap(2).Children(func() {
-								lbl := "唤醒远端 Mac 屏幕"
+								lbl := tr("唤醒远端 Mac 屏幕")
 								if a.snapshot.Host.ScreenLocked {
-									lbl = "唤醒并自动解锁远端 Mac"
+									lbl = tr("唤醒并自动解锁远端 Mac")
 								}
 								ui.Text(c, lbl).FontSize(13).Bold()
-								ui.Text(c, "使用本机加密保存的密码点亮并解锁 Mac").FontSize(11).TextColor(t.TextMuted)
+								ui.Text(c, tr("使用本机加密保存的密码点亮并解锁 Mac")).FontSize(11).TextColor(t.TextMuted)
 							})
-							if ui.PrimaryButton(c.Key("ms-ulk-btn"), "解锁").Clicked() {
+							if ui.PrimaryButton(c.Key("ms-ulk-btn"), tr("解锁")).Clicked() {
 								a.mobileSheetOpen = false
 								a.TriggerSavedUnlockNow()
 							}
@@ -654,19 +654,19 @@ func (a *App) renderMobileStreamSheet(c *ui.Context, winInfo protocol.WindowInfo
 					})
 				}
 				groupedCard(c, func() {
-					a.prefSwitchRow(c, "ms-viewonly", "仅观看防误触模式", "锁定触屏输入，仅实时监看远端任务进度", &a.settings.ViewOnly, true)
+					a.prefSwitchRow(c, "ms-viewonly", tr("仅观看防误触模式"), tr("锁定触屏输入，仅实时监看远端任务进度"), &a.settings.ViewOnly, true)
 					ui.Divider(c)
-					a.prefSwitchRow(c, "ms-rcursor", "显示远端系统光标", "在视频画面内合成显示电脑端真实鼠标指针", &a.settings.ShowRemoteCursor, true)
+					a.prefSwitchRow(c, "ms-rcursor", tr("显示远端系统光标"), tr("在视频画面内合成显示电脑端真实鼠标指针"), &a.settings.ShowRemoteCursor, true)
 					ui.Divider(c)
-					a.prefSwitchRow(c, "ms-hud", "显示左上角实时网络 HUD", "查看 WebRTC/TCP 通道、FPS、延迟与实时码率", &a.settings.ShowStatsHUD, false)
+					a.prefSwitchRow(c, "ms-hud", tr("显示左上角实时网络 HUD"), tr("查看 WebRTC/TCP 通道、FPS、延迟与实时码率"), &a.settings.ShowStatsHUD, false)
 					ui.Divider(c)
 					ui.Row(c).FillWidth().Padding(11, 14).Gap(10).AlignItems(ui.Center).Children(func() {
 						ui.Column(c).Grow(1).Gap(2).Children(func() {
-							ui.Text(c, "强制 WebSocket TCP 穿透").FontSize(13).Bold()
-							ui.Text(c, "移动网络或热点 UDP 受限时开启").FontSize(11).TextColor(t.TextMuted)
+							ui.Text(c, tr("强制 WebSocket TCP 穿透")).FontSize(13).Bold()
+							ui.Text(c, tr("移动网络或热点 UDP 受限时开启")).FontSize(11).TextColor(t.TextMuted)
 						})
 						ft := a.settings.ForceTCP
-						if ui.Switch(c.Key("ms-ftcp"), &ft).Changed() {
+						if macSwitch(c.Key("ms-ftcp"), &ft).Changed() {
 							a.SetForceTCP(ft)
 						}
 					})
@@ -686,9 +686,9 @@ func (a *App) renderMobileTerminalBar(c *ui.Context, bottomSafe float32) {
 	ui.Divider(c)
 	ui.Column(c).FillWidth().Padding(8, 10, 8, 10).Gap(8).Background(t.Surface).Shrink(0).Children(func() {
 		ui.ScrollHorizontal(c).FillWidth().Gap(6).Children(func() {
-			kbdLbl := "弹起键盘"
+			kbdLbl := tr("弹起键盘")
 			if kbdOpen {
-				kbdLbl = "收起键盘"
+				kbdLbl = tr("收起键盘")
 			}
 			if pillActionBtn(c.Key("mtk-kbd"), kbdLbl, kbdOpen) {
 				if kbdOpen {
@@ -718,7 +718,7 @@ func (a *App) renderMobileTerminalBar(c *ui.Context, bottomSafe float32) {
 			in := ui.TextInput(c.Key(a.inputKey("mterm-in")), &a.termDraft).
 				Radius(18).
 				Autocorrect(false).Capitalize(ui.CapitalizeNone).
-				Placeholder("输入终端命令或听写后执行…").ReturnKey(ui.ReturnSend).Grow(1).
+				Placeholder(tr("输入终端命令或听写后执行…")).ReturnKey(ui.ReturnSend).Grow(1).
 				OnTextKey(func(k ui.TextKey) bool {
 					if k.Key == ui.KeyBackspace && k.Mods == 0 && k.Text() == "" && a.termConn != nil {
 						_, _ = a.termConn.Write([]byte{0x7f})
@@ -742,7 +742,7 @@ func (a *App) renderMobileTerminalBar(c *ui.Context, bottomSafe float32) {
 				runBtn.Background(t.AccentHover)
 			}
 			runBtn.Children(func() {
-				ui.Text(c, "执行").FontSize(12.5).Bold().TextColor(t.AccentText).SingleLine()
+				ui.Text(c, tr("执行")).FontSize(12.5).Bold().TextColor(t.AccentText).SingleLine()
 			})
 			if runBtn.Clicked() {
 				execCmd()

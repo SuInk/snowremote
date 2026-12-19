@@ -1,0 +1,158 @@
+package com.anyremote.app.stream
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaCodec
+import android.media.MediaCodecList
+import android.media.MediaFormat
+import android.util.Log
+import android.view.Surface
+import mobilecore.FrameSink
+
+/// Takes a window's pictures from the core and puts them on a surface: HEVC and H.264 through the
+/// phone's hardware decoder, JPEG (older computers) as bitmaps. Called on the core's goroutine.
+class VideoDecoder(
+    private val onSize: (width: Int, height: Int) -> Unit,
+    private val onJpeg: (Bitmap) -> Unit,
+    private val onBroken: () -> Unit, // a picture couldn't be decoded: ask for a keyframe
+) : FrameSink {
+    private val lock = Object()
+    private var surface: Surface? = null
+    private var codec: MediaCodec? = null
+    private var mime = ""
+    private var width = 0
+    private var height = 0
+    private var drain: Thread? = null
+    private var pts = 0L
+
+    fun attach(s: Surface?) {
+        synchronized(lock) {
+            if (s === surface) return
+            release()
+            surface = s
+        }
+        onBroken() // a fresh surface needs a keyframe to start from
+    }
+
+    fun close() = synchronized(lock) {
+        release()
+        surface = null
+    }
+
+    override fun onFrame(windowID: Long, codecId: Long, w: Long, h: Long, seq: Long, data: ByteArray) {
+        when (codecId.toInt()) {
+            CODEC_JPEG -> BitmapFactory.decodeByteArray(data, 0, data.size)?.let {
+                onSize(it.width, it.height)
+                onJpeg(it)
+            }
+            CODEC_H264, CODEC_HEVC -> decode(if (codecId.toInt() == CODEC_HEVC) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC, w.toInt(), h.toInt(), data)
+        }
+    }
+
+    private fun decode(m: String, w: Int, h: Int, data: ByteArray) {
+        synchronized(lock) {
+            val s = surface ?: return
+            if (codec == null || m != mime || w != width || h != height) {
+                release()
+                try {
+                    val fmt = MediaFormat.createVideoFormat(m, w, h).apply {
+                        setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                        setInteger(MediaFormat.KEY_PRIORITY, 0)
+                    }
+                    val c = MediaCodec.createDecoderByType(m)
+                    c.configure(fmt, s, null, 0)
+                    c.start()
+                    codec = c
+                    mime = m
+                    width = w
+                    height = h
+                    startDrain(c)
+                    Log.i(TAG, "decoder ${c.name} for $m ${w}x$h")
+                    onSize(w, h)
+                } catch (e: Exception) {
+                    Log.w(TAG, "decoder for $m ${w}x$h: $e")
+                    release()
+                    return
+                }
+            }
+            val c = codec ?: return
+            try {
+                val i = c.dequeueInputBuffer(20_000)
+                if (i < 0) {
+                    onBroken() // the decoder is behind: skip to the next keyframe
+                    return
+                }
+                val buf = c.getInputBuffer(i) ?: return
+                buf.clear()
+                if (data.size > buf.capacity()) {
+                    c.queueInputBuffer(i, 0, 0, 0, 0)
+                    onBroken()
+                    return
+                }
+                buf.put(data)
+                pts += 16_666
+                c.queueInputBuffer(i, 0, data.size, pts, 0)
+            } catch (e: Exception) {
+                Log.w(TAG, "queue: $e")
+                release()
+                onBroken()
+            }
+        }
+    }
+
+    /// Shows each picture as soon as it's decoded.
+    private fun startDrain(c: MediaCodec) {
+        drain = Thread {
+            val info = MediaCodec.BufferInfo()
+            while (!Thread.currentThread().isInterrupted) {
+                val o = try {
+                    c.dequeueOutputBuffer(info, 50_000)
+                } catch (_: Exception) {
+                    break
+                }
+                if (o >= 0) {
+                    try {
+                        c.releaseOutputBuffer(o, true)
+                    } catch (_: Exception) {
+                        break
+                    }
+                } else if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    val f = c.outputFormat
+                    val cw = f.getInteger(MediaFormat.KEY_WIDTH)
+                    val ch = f.getInteger(MediaFormat.KEY_HEIGHT)
+                    if (cw > 0 && ch > 0 && (cw != width || ch != height)) onSize(width, height)
+                }
+            }
+        }.apply {
+            name = "anyremote-video"
+            start()
+        }
+    }
+
+    private fun release() {
+        drain?.interrupt()
+        drain = null
+        codec?.let {
+            try { it.stop() } catch (_: Exception) {}
+            try { it.release() } catch (_: Exception) {}
+        }
+        codec = null
+        mime = ""
+        width = 0
+        height = 0
+    }
+
+    companion object {
+        private const val TAG = "AnyRemoteVideo"
+        const val CODEC_JPEG = 1
+        const val CODEC_H264 = 2
+        const val CODEC_HEVC = 4
+
+        /// The video to ask the computer for: HEVC where the phone decodes it in hardware, else H.264.
+        fun preferredCodec(): String {
+            val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+            val hevc = list.codecInfos.any { !it.isEncoder && it.supportedTypes.any { t -> t.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, true) } }
+            return if (hevc && !android.os.Build.HARDWARE.contains("ranchu")) "hevc" else "h264"
+        }
+    }
+}

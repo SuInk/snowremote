@@ -28,6 +28,48 @@ type StreamOptions struct {
 	Quality    int // 1..100
 	ShowCursor bool
 	Codec      uint8 // protocol.CodecHEVC or CodecH264 for video; anything else is JPEG pictures
+	// FitWidth and FitHeight, for a whole display, are the viewing device's screen in points: the
+	// display is shown through a virtual screen of that shape (PhoneScreenSize). Zero: as it is.
+	FitWidth  int
+	FitHeight int
+}
+
+// DisplayFitter is a StreamController of a whole display that can change the shape of the virtual
+// screen it shows the display through (StreamOptions.FitWidth), as the device turns.
+// PrivacyCurtain is a Provider that can cover the computer's own screens, leaving the covering
+// out of whole-display streams (隐私屏保).
+type PrivacyCurtain interface {
+	SetPrivacyCurtain(on bool)
+}
+
+type DisplayFitter interface {
+	SetDisplayFit(width, height int)
+}
+
+// Phone-shaped screens are this many points across their short side: narrow enough to have the
+// phone's shape, wide enough for the Mac's menu bar and most apps' smallest windows.
+const (
+	phoneScreenShort = 600
+	phoneScreenLong  = 1600 // at most, so a very tall shape stays within the virtual screen's pixels
+)
+
+// PhoneScreenSize is the virtual screen, in points, for a device whose screen is width × height
+// points: the device's shape, its short side phoneScreenShort points, both sides even. Zero for a
+// size that isn't one.
+func PhoneScreenSize(width, height int) (int, int) {
+	if width <= 0 || height <= 0 {
+		return 0, 0
+	}
+	short, long := width, height
+	if short > long {
+		short, long = long, short
+	}
+	l := int(float64(phoneScreenShort)*float64(long)/float64(short) + 0.5)
+	l = min(phoneScreenLong, max(phoneScreenShort, l)) &^ 1
+	if width <= height {
+		return phoneScreenShort, l
+	}
+	return l, phoneScreenShort
 }
 
 // CapturedFrame holds an encoded window frame captured from an individual app window.
@@ -92,6 +134,13 @@ type AIStatusInspector interface {
 }
 
 // Provider abstracts OS-specific window enumeration, per-window capture, clipboard, and input injection.
+// PowerController is a Provider that can lock, sleep, restart or shut down the computer
+// (protocol.Power* actions).
+type PowerController interface {
+	PowerActions() []string
+	Power(action string) error
+}
+
 type Provider interface {
 	Permissions() PermissionStatus
 	RequestPermissions()
@@ -108,4 +157,18 @@ type Provider interface {
 	WriteClipboard(text string) error
 	StartWindowStream(ctx context.Context, opts StreamOptions, onFrame func(CapturedFrame)) (StreamController, error)
 	Close() error
+}
+
+// AudioPacket is one packet of the computer's sound: a raw AAC-LC access unit.
+type AudioPacket struct {
+	SampleRate  int
+	Channels    int
+	TimestampUs uint64
+	Data        []byte
+}
+
+// AudioCapturer is a Provider that can send the computer's sound (what its speakers play, less
+// AnyRemote's own). StartAudio calls onPacket until ctx ends.
+type AudioCapturer interface {
+	StartAudio(ctx context.Context, onPacket func(AudioPacket)) error
 }

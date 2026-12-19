@@ -1,0 +1,204 @@
+package uiapp
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
+	"github.com/egoist/mygo/plugins/updater/native"
+	"github.com/egoist/mygo/ui"
+)
+
+// updatesOn is whether the updater plugin is used: only the desktop apps
+// update themselves, from the signed builds of the latest GitHub release of
+// SuInk/anyremote-releases (updates in mygo.json, published by make
+// release-mac), through the mirror on dl.0oq.net first (update_mirror.go).
+var updatesOn atomic.Bool
+
+// UseUpdater turns on updates for the desktop apps. Call it before the app
+// runs.
+func UseUpdater() {
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
+		return
+	}
+	mygo.Use(native.Plugin)
+	updatesOn.Store(true)
+	if feed := os.Getenv("ANYREMOTE_UPDATE_FEED"); feed != "" {
+		log.Printf("updates: reading the feed %s instead of updates.url", feed)
+		mygo.Updater.SetSource(feedDir(feed))
+		return
+	}
+	mygo.Updater.SetSource(newMirrorSource())
+}
+
+// feedDir is a feed directory other than the configured one, an http(s) URL or a
+// folder, from ANYREMOTE_UPDATE_FEED: a release built by make release-mac
+// can be tried on this Mac before it is published. Files are found by the
+// base name of the manifest's URLs. The updater still checks them against
+// the key built into the app, so it installs only updates signed with it.
+type feedDir string
+
+func (d feedDir) Manifest(ctx context.Context, _ bool) (io.ReadCloser, error) {
+	return d.Open(ctx, "update-"+runtime.GOOS+"-"+runtime.GOARCH+".json")
+}
+
+func (d feedDir) Open(ctx context.Context, rawURL string) (io.ReadCloser, error) {
+	name := path.Base(rawURL)
+	base := string(d)
+	if !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
+		return os.Open(filepath.Join(base, name))
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(base, "/")+"/"+name, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, fmt.Errorf("GET %s: %s", req.URL, resp.Status)
+	}
+	return resp.Body, nil
+}
+
+// InstallUpdateNow installs a newer version without the update window and
+// relaunches into it: AnyRemote -install-update, e.g. through
+// `open -a AnyRemote --args -install-update` over SSH on a Mac that is only
+// reached remotely. It does nothing when the app is up to date.
+func InstallUpdateNow(ctx context.Context) error {
+	if !updatesOn.Load() || !mygo.Updater.Enabled() {
+		return mygo.ErrUpdatesDisabled
+	}
+	up, err := mygo.Updater.Check(ctx)
+	if err != nil {
+		return err
+	}
+	if up == nil {
+		log.Printf("updates: %s is the newest version", shownVersion())
+		return nil
+	}
+	log.Printf("updates: installing %s over %s", up.Version, shownVersion())
+	last := time.Now()
+	err = up.Install(ctx, func(done, total int64) {
+		if time.Since(last) > 2*time.Second || done == total {
+			last = time.Now()
+			log.Printf("updates: downloaded %d of %d bytes", done, total)
+		}
+	})
+	if err != nil {
+		return err
+	}
+	mygo.App.Relaunch(relaunchArgs(os.Args[1:], shownVersion())...)
+	return nil
+}
+
+// relaunchArgs are the arguments of the app relaunched into an update: those
+// it started with but -install-update, which would install again, and any
+// earlier -updated-from, with -updated-from=from.
+func relaunchArgs(args []string, from string) []string {
+	out := make([]string, 0, len(args)+1)
+	for _, a := range args {
+		name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if strings.HasPrefix(a, "-") && (name == "install-update" || name == "updated-from") {
+			continue
+		}
+		out = append(out, a)
+	}
+	return append(out, "-updated-from="+from)
+}
+
+// updateMenuItem is the menu's "检查更新…", hidden without updates.
+func updateMenuItem() *mygo.MenuItem {
+	if !updatesOn.Load() {
+		return &mygo.MenuItem{Label: tr("检查更新…"), Hidden: true}
+	}
+	return updater.MenuItem()
+}
+
+// shownVersion is the version the app was built as.
+func shownVersion() string {
+	if v := mygo.App.Version(); v != "" {
+		return v
+	}
+	return appVersion
+}
+
+// renderMacGeneralPrefs is the top of the 通用 tab: the language and updates.
+func (a *App) renderMacGeneralPrefs(c *ui.Context) {
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		sectionHeader(c, tr("语言"), "")
+		groupedCard(c, func() {
+			macSettingRow(c, tr("语言"), "", func() {
+				chosen := chosenLanguage()
+				sel := 0
+				labels := make([]string, len(languageChoices))
+				for i, tag := range languageChoices {
+					labels[i] = languageChoiceLabel(tag)
+					if tag == chosen {
+						sel = i
+					}
+				}
+				if i := macSelect(c, "pref-lang", labels, sel, 140); i >= 0 && i != sel {
+					chooseLanguage(languageChoices[i])
+				}
+			})
+		})
+	})
+
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		sectionHeader(c, tr("更新"), "")
+		groupedCard(c, func() {
+			if !updatesOn.Load() || !mygo.Updater.Enabled() {
+				macSettingRow(c, fmt.Sprintf(tr("版本 %s"), shownVersion()), tr("开发版本不会自动更新"), nil)
+				return
+			}
+			a.watchUpdates()
+			sub := tr("从未检查")
+			if v := updater.AvailableVersion(); v != "" {
+				sub = fmt.Sprintf(tr("有新版本 %s"), v)
+			} else if last := updater.LastCheck(); !last.IsZero() {
+				sub = tr("已是最新版本") + " · " + fmt.Sprintf(tr("上次检查：%s"), formatRelativeTime(last.Unix()))
+			}
+			macSettingRow(c, fmt.Sprintf(tr("版本 %s"), shownVersion()), sub, func() {
+				if macButton(c.Key("pref-update-check"), tr("检查更新…"), updater.AvailableVersion() != "").Clicked() {
+					updater.CheckForUpdates()
+				}
+			})
+			macRowDivider(c)
+			macSettingRow(c, tr("自动检查更新"), tr("AnyRemote 会在后台检查更新，有新版本时提醒你。"), func() {
+				on := updater.AutomaticChecks()
+				if macSwitch(c.Key("pref-update-auto"), &on).Label(tr("自动检查更新")).Changed() {
+					updater.SetAutomaticChecks(on)
+				}
+			})
+		})
+	})
+}
+
+// watchUpdates draws the settings again when a check finishes.
+func (a *App) watchUpdates() {
+	if a.updatesWatched {
+		return
+	}
+	a.updatesWatched = true
+	updater.OnChange(func() { a.runUI(func() {}) })
+	// Relative times ("3 分钟前") move on while the page stays open.
+	go func() {
+		for range time.Tick(time.Minute) {
+			a.runUI(func() {})
+		}
+	}()
+}

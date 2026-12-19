@@ -12,18 +12,19 @@ struct TerminalsView: View {
             Group {
                 if let snap = model.snapshot, model.connection.phase == .connected {
                     sessions(snap)
-                        .safeAreaInset(edge: .top, spacing: 0) { ComputerStrip() }
                 } else {
-                    NotConnectedView()
+                    // No computer picked: the computers, one tap from their terminals.
+                    ComputerList(embedded: true, title: "终端")
                 }
             }
             .navigationTitle("终端")
+            .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: TermSession.self) { s in
                 TerminalScreen(session: s)
             }
             .toolbar {
                 if model.connection.phase == .connected {
-                    ToolbarItem(placement: .principal) { HostMenu(host: model.connection.host) }
+                    ToolbarItem(placement: .principal) { ComputerCapsule(host: model.connection.host) }
                     ToolbarItem(placement: .topBarTrailing) { NewTerminalMenu() }
                 }
             }
@@ -147,6 +148,20 @@ struct TerminalScreen: View {
     }
 }
 
+extension TerminalView {
+    /// The app's terminal: SwiftTerm with its key bar, white on black, Option as Meta. Shared by the
+    /// computer's terminals and SSH servers.
+    static func anyRemote(delegate: TerminalViewDelegate) -> TerminalView {
+        let font = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        let tv = TerminalView(frame: .zero, font: font)
+        tv.nativeBackgroundColor = .black
+        tv.nativeForegroundColor = UIColor(white: 0.92, alpha: 1)
+        tv.optionAsMetaKey = true
+        tv.terminalDelegate = delegate
+        return tv
+    }
+}
+
 private struct TerminalHost: UIViewRepresentable {
     let session: TermSession
     let core: MobilecoreCore?
@@ -154,12 +169,7 @@ private struct TerminalHost: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(core: core) }
 
     func makeUIView(context: Context) -> TerminalView {
-        let font = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-        let tv = TerminalView(frame: .zero, font: font)
-        tv.nativeBackgroundColor = .black
-        tv.nativeForegroundColor = UIColor(white: 0.92, alpha: 1)
-        tv.optionAsMetaKey = true
-        tv.terminalDelegate = context.coordinator
+        let tv = TerminalView.anyRemote(delegate: context.coordinator)
         context.coordinator.view = tv
         let t = tv.getTerminal()
         context.coordinator.open(session.sessionID, cols: max(t.cols, 20), rows: max(t.rows, 5))

@@ -3,6 +3,7 @@ package mobilecore
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -52,28 +53,13 @@ func (r *recorder) last() StateEvent {
 	return r.states[len(r.states)-1]
 }
 
-func TestLinks(t *testing.T) {
-	link := "anyremote://pair?host=192.168.1.2:7890,100.64.0.2:7890&id=abc&name=Mac&code=7KQXM29F&relay=wss://relay.example.dev"
-	if !IsPairingLink(link) {
-		t.Fatal("pairing link not recognized")
-	}
-	if IsPairingLink("https://example.com") {
-		t.Fatal("web link taken for a pairing link")
-	}
-	got := LinkEndpoints(link)
-	want := "192.168.1.2:7890,100.64.0.2:7890," + clientconn.FormatRelayEndpoint("wss://relay.example.dev", "abc")
-	if got != want {
-		t.Fatalf("LinkEndpoints = %q, want %q", got, want)
-	}
-}
-
 func TestClassify(t *testing.T) {
 	cases := map[error]string{
-		clientconn.ErrSelfConnect:         ErrCodeSelf,
-		clientconn.ErrPINRequired:         ErrCodePINRequired,
-		clientconn.ErrHandshakeSealed:     ErrCodePINWrong,
-		errors.New("invalid pairing PIN"): ErrCodePINWrong,
-		errors.New("dial tcp: no route"):  ErrCodeNetwork,
+		clientconn.ErrSelfConnect:                 ErrCodeSelf,
+		clientconn.ErrPINRequired:                 ErrCodeNotOnTailnet,
+		&clientconn.ErrPairingDenied{Reason: "x"}: ErrCodeNotOnTailnet,
+		errors.New("只有登录同一 Tailscale 账号的设备能连接这台电脑"): ErrCodeNotOnTailnet,
+		errors.New("dial tcp: no route"):            ErrCodeNetwork,
 	}
 	for err, want := range cases {
 		if code, msg := classify(err); code != want || msg == "" {
@@ -91,7 +77,7 @@ func TestConnectFailsAndDisconnectGoesIdle(t *testing.T) {
 	if c.DeviceID() == "" {
 		t.Fatal("no device ID")
 	}
-	c.Connect("127.0.0.1:1", "") // nothing listens there
+	c.Connect("127.0.0.1:1") // nothing listens there
 	deadline := time.Now().Add(10 * time.Second)
 	for r.last().Phase != PhaseFailed && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
@@ -119,5 +105,26 @@ func TestForwardPortNeedsAConnection(t *testing.T) {
 	}
 	if got := c.ForwardsJSON(); got != "[]" {
 		t.Fatalf("forwards: %s", got)
+	}
+}
+
+// trustOn has a test host trust the core's device, as one on its account would: the core itself sends
+// no pairing code.
+func trustOn(t *testing.T, c *Core, endpoint, code string) {
+	t.Helper()
+	cli, _, err := clientconn.Connect(clientconn.ConnectOptions{Endpoint: endpoint, PIN: code, Store: c.store, ForceTCP: true})
+	if err != nil {
+		t.Fatalf("trust %s: %v", endpoint, err)
+	}
+	_ = cli.Close()
+}
+
+func TestUntriedPrefersOverlay(t *testing.T) {
+	isTS := func(ep string) bool { return strings.HasPrefix(ep, "100.") }
+	if got := untried([]string{"192.168.3.75:7890", "100.126.190.86:7890"}, isTS); got != "100.126.190.86:7890" {
+		t.Fatalf("away from home: got %s, want the Tailscale address", got)
+	}
+	if got := untried([]string{"192.168.3.75:7890", "10.0.0.2:7890"}, isTS); got != "192.168.3.75:7890" {
+		t.Fatalf("no Tailscale address: got %s, want the first", got)
 	}
 }

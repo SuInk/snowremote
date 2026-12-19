@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"anyremote/internal/protocol"
+	"anyremote/internal/tailnet"
+	"anyremote/internal/wgnet"
 )
 
 const (
@@ -30,8 +32,11 @@ type BeaconPacket struct {
 type DiscoveredHost struct {
 	Host     protocol.HostInfo `json:"host"`
 	Endpoint string            `json:"endpoint"` // host:port
-	Source   string            `json:"source"`   // "lan", "tailscale", "manual"
-	LastSeen time.Time         `json:"last_seen"`
+	// Others are more addresses of the same computer found the same way (each of its Tailscale
+	// nodes: the system app's and AnyRemote's own), to try alongside Endpoint.
+	Others   []string  `json:"others,omitempty"`
+	Source   string    `json:"source"` // "lan", "tailscale", "manual"
+	LastSeen time.Time `json:"last_seen"`
 }
 
 // LocalIPv4Addresses returns non-loopback IPv4 addresses (including Tailscale 100.x.y.z).
@@ -137,21 +142,64 @@ func StartAdvertiser(ctx context.Context, infoProvider func() protocol.HostInfo)
 type Scanner struct {
 	mu    sync.RWMutex
 	hosts map[string]DiscoveredHost // keyed by HostID
+	// bySource is what each way of finding a computer (local network, Tailscale) found last, so
+	// that one doesn't wipe out the other's addresses: away from home only Tailscale's work.
+	bySource map[string]map[string]DiscoveredHost // HostID → source → entry
 }
 
 func NewScanner() *Scanner {
 	return &Scanner{
-		hosts: make(map[string]DiscoveredHost),
+		hosts:    make(map[string]DiscoveredHost),
+		bySource: make(map[string]map[string]DiscoveredHost),
 	}
+}
+
+// staleAfter is how long an address found once stays listed without being found again.
+const staleAfter = 30 * time.Second
+
+// merged is one entry for a computer from what every source found lately: the local network's
+// addresses first (the quickest at home), then Tailscale's.
+func merged(srcs map[string]DiscoveredHost, now time.Time) (DiscoveredHost, bool) {
+	var out DiscoveredHost
+	var addrs []string
+	seen := map[string]bool{}
+	ok := false
+	for _, src := range []string{"lan", "manual", "tailscale"} {
+		h, has := srcs[src]
+		if !has || (src != "manual" && now.Sub(h.LastSeen) > staleAfter) {
+			continue
+		}
+		if !ok {
+			out, ok = h, true
+		}
+		if h.LastSeen.After(out.LastSeen) {
+			out.LastSeen = h.LastSeen
+			out.Host = h.Host // the newest description of the computer
+		}
+		for _, a := range append([]string{h.Endpoint}, h.Others...) {
+			if a != "" && !seen[a] {
+				seen[a] = true
+				addrs = append(addrs, a)
+			}
+		}
+	}
+	if !ok {
+		return out, false
+	}
+	out.Endpoint, out.Others = addrs[0], addrs[1:]
+	return out, true
 }
 
 func (s *Scanner) List() []DiscoveredHost {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	cutoff := time.Now().Add(-30 * time.Second)
+	now := time.Now()
 	out := make([]DiscoveredHost, 0, len(s.hosts))
-	for _, h := range s.hosts {
-		if h.Source == "manual" || h.LastSeen.After(cutoff) {
+	for id, h := range s.hosts {
+		// Again with the time now: an address not found lately (the home network, once away) drops.
+		if m, ok := merged(s.bySource[id], now); ok {
+			out = append(out, m)
+		} else if h.Source == "manual" {
 			out = append(out, h)
 		}
 	}
@@ -165,7 +213,17 @@ func (s *Scanner) Upsert(h DiscoveredHost) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	h.LastSeen = time.Now()
-	s.hosts[h.Host.HostID] = h
+	srcs := s.bySource[h.Host.HostID]
+	if srcs == nil {
+		srcs = map[string]DiscoveredHost{}
+		s.bySource[h.Host.HostID] = srcs
+	}
+	srcs[h.Source] = h
+	if m, ok := merged(srcs, h.LastSeen); ok {
+		s.hosts[h.Host.HostID] = m
+	} else {
+		s.hosts[h.Host.HostID] = h
+	}
 }
 
 func (s *Scanner) Start(ctx context.Context, defaultPort int) {
@@ -232,17 +290,64 @@ func (s *Scanner) pollTailscaleAndLoopback(ctx context.Context, defaultPort int)
 				Source:   "lan",
 			})
 		}
-		for _, ip := range tailscalePeerIPs() {
-			ep := fmt.Sprintf("%s:%d", ip, defaultPort)
-			if info, err := ProbeHTTPInfo(ctx, ep); err == nil {
-				s.Upsert(DiscoveredHost{
-					Host:     info,
-					Endpoint: ep,
-					Source:   "tailscale",
-				})
-			}
+		// Every peer at once: one that doesn't answer mustn't hold up the rest. Away from home the
+		// first packets to a peer may go through a Tailscale relay far away, so each gets seconds,
+		// not the moment a computer on the local network needs.
+		ips := tailnetPeerIPs()
+		found := make([]*protocol.HostInfo, len(ips))
+		var wg sync.WaitGroup
+		for i, ip := range ips {
+			wg.Add(1)
+			go func(i int, ip string) {
+				defer wg.Done()
+				if info, err := probeHTTPInfo(ctx, fmt.Sprintf("%s:%d", ip, defaultPort), overlayProbeTimeout); err == nil {
+					found[i] = &info
+				}
+			}(i, ip)
+		}
+		wg.Wait()
+		for _, h := range groupByHost(ips, found, defaultPort, tailnet.PeerPath) {
+			s.Upsert(h)
 		}
 	}
+	// The built-in node coming up (or its peers changing) is a reason to look again at once,
+	// not at the next tick.
+	kick := make(chan struct{}, 1)
+	var mu sync.Mutex
+	lastPeers := ""
+	unwatch := tailnet.Watch(func(st tailnet.Status) {
+		mu.Lock()
+		defer mu.Unlock()
+		peers := ""
+		if st.State == tailnet.StateRunning {
+			peers = strings.Join(tailnet.OnlinePeerIPs(), ",")
+		}
+		if peers != lastPeers {
+			lastPeers = peers
+			select {
+			case kick <- struct{}{}:
+			default:
+			}
+		}
+	})
+	defer unwatch()
+	lastWG := ""
+	unwatchWG := wgnet.Watch(func(st wgnet.Status) {
+		mu.Lock()
+		defer mu.Unlock()
+		peers := ""
+		if st.State == wgnet.StateRunning {
+			peers = strings.Join(wgnet.PeerHosts(), ",")
+		}
+		if peers != lastWG {
+			lastWG = peers
+			select {
+			case kick <- struct{}{}:
+			default:
+			}
+		}
+	})
+	defer unwatchWG()
 	probe()
 	ticker := time.NewTicker(8 * time.Second)
 	defer ticker.Stop()
@@ -252,13 +357,60 @@ func (s *Scanner) pollTailscaleAndLoopback(ctx context.Context, defaultPort int)
 			return
 		case <-ticker.C:
 			probe()
+		case <-kick:
+			probe()
+			ticker.Reset(8 * time.Second)
 		}
 	}
 }
 
+// overlayProbeTimeout is how long a computer on Tailscale or WireGuard gets to answer: over a phone
+// network the first contact may go through a relay on another continent.
+const overlayProbeTimeout = 8 * time.Second
+
+// groupByHost makes one entry per computer from the answers to probing ips (found[i] answered for
+// ips[i]): every address that reached it, one on a direct path first, then AnyRemote's own node
+// (found last in ips) before the system Tailscale app's.
+func groupByHost(ips []string, found []*protocol.HostInfo, port int, path func(ip string) (string, string)) []DiscoveredHost {
+	type entry struct {
+		info  protocol.HostInfo
+		addrs []string
+	}
+	var order []string
+	byID := map[string]*entry{}
+	for i := len(ips) - 1; i >= 0; i-- {
+		info := found[i]
+		if info == nil || info.HostID == "" {
+			continue
+		}
+		e := byID[info.HostID]
+		if e == nil {
+			e = &entry{info: *info}
+			byID[info.HostID] = e
+			order = append(order, info.HostID)
+		}
+		ep := fmt.Sprintf("%s:%d", ips[i], port)
+		if p, _ := path(ips[i]); p == "direct" {
+			e.addrs = append([]string{ep}, e.addrs...)
+		} else {
+			e.addrs = append(e.addrs, ep)
+		}
+	}
+	out := make([]DiscoveredHost, 0, len(order))
+	for _, id := range order {
+		e := byID[id]
+		out = append(out, DiscoveredHost{Host: e.info, Endpoint: e.addrs[0], Others: e.addrs[1:], Source: "tailscale"})
+	}
+	return out
+}
+
 // ProbeHTTPInfo queries GET http://<endpoint>/api/v1/info to verify a host.
 func ProbeHTTPInfo(ctx context.Context, endpoint string) (protocol.HostInfo, error) {
-	cctx, cancel := context.WithTimeout(ctx, 900*time.Millisecond)
+	return probeHTTPInfo(ctx, endpoint, 900*time.Millisecond)
+}
+
+func probeHTTPInfo(ctx context.Context, endpoint string, timeout time.Duration) (protocol.HostInfo, error) {
+	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	url := endpoint
 	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
@@ -268,7 +420,7 @@ func ProbeHTTPInfo(ctx context.Context, endpoint string) (protocol.HostInfo, err
 	if err != nil {
 		return protocol.HostInfo{}, err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := tailnet.HTTPClient.Do(req)
 	if err != nil {
 		return protocol.HostInfo{}, err
 	}
@@ -281,6 +433,22 @@ func ProbeHTTPInfo(ctx context.Context, endpoint string) (protocol.HostInfo, err
 		return protocol.HostInfo{}, err
 	}
 	return info, nil
+}
+
+// tailnetPeerIPs lists the peers of the Tailscale app and of the in-process Tailscale node
+// (internal/tailnet), each address once. A computer running both answers on each; the built-in
+// node's address comes last, so its probe is the one a computer is listed under (Upsert keeps the
+// last), as the way AnyRemote itself runs.
+func tailnetPeerIPs() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, ip := range append(append(tailscalePeerIPs(), tailnet.OnlinePeerIPs()...), wgnet.PeerHosts()...) {
+		if !seen[ip] {
+			seen[ip] = true
+			out = append(out, ip)
+		}
+	}
+	return out
 }
 
 func tailscalePeerIPs() []string {

@@ -39,8 +39,15 @@ var (
 	svgMore         = fallbackSVG(`<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>`)
 	svgShare        = fallbackSVG(`<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" x2="15.42" y1="13.51" y2="17.49"/><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"/>`)
 	svgChevronDown  = fallbackSVG(`<path d="m6 9 6 6 6-6"/>`)
+	svgCheck        = fallbackSVG(`<path d="M20 6 9 17l-5-5"/>`)
 	svgChevronUp    = fallbackSVG(`<path d="m18 15-6-6-6 6"/>`)
 	svgChevronRight = fallbackSVG(`<path d="m9 18 6-6-6-6"/>`)
+	svgChevronLeft  = fallbackSVG(`<path d="m15 18-6-6 6-6"/>`)
+	svgChat         = fallbackSVG(`<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>`)
+	svgArrows       = fallbackSVG(`<path d="M3 7h14"/><path d="m14 4 3 3-3 3"/><path d="M21 17H7"/><path d="m10 14-3 3 3 3"/>`)
+	svgPaperclip    = fallbackSVG(`<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>`)
+	svgClipboard    = fallbackSVG(`<rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>`)
+	svgUpload       = fallbackSVG(`<path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M20 15v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-4"/>`)
 	svgPhone        = fallbackSVG(`<rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/>`)
 	svgSliders      = fallbackSVG(`<line x1="4" x2="20" y1="21" y2="21"/><line x1="4" x2="20" y1="14" y2="14"/><line x1="4" x2="20" y1="7" y2="7"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="14" r="2"/><circle cx="10" cy="21" r="2"/>`)
 	svgLock         = fallbackSVG(`<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>`)
@@ -138,7 +145,7 @@ func toolbarBackButton(c *ui.Context, label string) bool {
 // navigation bars. The label stays for accessibility and tests.
 func toolbarBackIcon(c *ui.Context) bool {
 	t := c.Theme()
-	b := ui.ButtonBase(c).Size(34, 30).Radius(6).Shrink(0).Center().Label("返回")
+	b := ui.ButtonBase(c).Size(34, 30).Radius(6).Shrink(0).Center().Label(tr("返回"))
 	if b.Hovered() {
 		b.Background(t.SurfaceHover)
 	}
@@ -182,7 +189,7 @@ func statusDot(c *ui.Context, col ui.Color) {
 func groupedCard(c *ui.Context, fn func()) {
 	t := c.Theme()
 	if macStyle {
-		ui.Column(c).FillWidth().Radius(10).Clip().Background(macGroupFill(t)).Border(0.5, macHairline(t)).Children(fn)
+		ui.Column(c).FillWidth().Radius(12).Clip().Background(macGroupFill(t)).Children(fn)
 		return
 	}
 	ui.Column(c).FillWidth().Radius(18).Clip().

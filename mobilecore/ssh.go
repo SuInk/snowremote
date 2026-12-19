@@ -1,0 +1,336 @@
+package mobilecore
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+
+	"anyremote/internal/sshconn"
+)
+
+// SSH: terminals on servers that don't run AnyRemote. The phone signs in with a key of its own
+// (SSHPublicKey, for the server's authorized_keys) or a password; a server's key is trusted once
+// the user has checked its fingerprint. One SSH terminal is open at a time, beside the computer's.
+
+// SSHHost is a server as the apps see it.
+type sshHostJSON struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Addr   string `json:"addr"`
+	Port   int    `json:"port"`
+	User   string `json:"user"`
+	Auth   string `json:"auth"`   // "key" or "password"
+	Label  string `json:"label"`  // the name, or user@addr
+	Target string `json:"target"` // user@addr[:port]
+	Kind   string `json:"kind"`   // "ssh", "vnc" or "rdp"
+}
+
+func toJSONHost(h sshconn.Host) sshHostJSON {
+	return sshHostJSON{ID: h.ID, Name: h.Name, Addr: h.Addr, Port: h.Port, User: h.User, Auth: h.Auth, Label: h.Label(), Target: h.Target(), Kind: h.Proto()}
+}
+
+func (c *Core) sshStore() (*sshconn.Store, error) {
+	c.sshMu.Lock()
+	defer c.sshMu.Unlock()
+	if c.sshSt != nil {
+		return c.sshSt, nil
+	}
+	st, err := sshconn.Open(c.sshDir)
+	if err != nil {
+		return nil, err
+	}
+	c.sshSt = st
+	return st, nil
+}
+
+// SSHHostsJSON is the servers added, by name: [{id, name, addr, port, user, auth, label, target}].
+func (c *Core) SSHHostsJSON() string {
+	out := []sshHostJSON{}
+	if st, err := c.sshStore(); err == nil {
+		for _, h := range st.Hosts() {
+			out = append(out, toJSONHost(h))
+		}
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
+}
+
+// SaveSSHHost adds a server, or changes the one with the same id, from {id?, name, addr, port,
+// user, auth}; it returns the server as kept, as SSHHostsJSON has it.
+func (c *Core) SaveSSHHost(hostJSON string) (string, error) {
+	var in sshHostJSON
+	if err := json.Unmarshal([]byte(hostJSON), &in); err != nil {
+		return "", err
+	}
+	st, err := c.sshStore()
+	if err != nil {
+		return "", err
+	}
+	h, err := st.Save(sshconn.Host{ID: in.ID, Name: in.Name, Addr: in.Addr, Port: in.Port, User: in.User, Auth: in.Auth, Kind: in.Kind})
+	if err != nil {
+		switch {
+		case in.Addr == "":
+			return "", errors.New("填一下服务器地址")
+		case in.User == "":
+			return "", errors.New("填一下用户名")
+		}
+		return "", err
+	}
+	b, _ := json.Marshal(toJSONHost(h))
+	return string(b), nil
+}
+
+// RemoveSSHHost forgets a server.
+func (c *Core) RemoveSSHHost(id string) {
+	if st, err := c.sshStore(); err == nil {
+		_ = st.Remove(id)
+	}
+}
+
+// ForgetSSHHostKey drops the trusted key of a server whose key changed on purpose (reinstalled);
+// the next OpenSSH asks about its fingerprint again.
+func (c *Core) ForgetSSHHostKey(id string) {
+	st, err := c.sshStore()
+	if err != nil {
+		return
+	}
+	if h, ok := st.Host(id); ok {
+		_ = st.Forget(h)
+	}
+}
+
+// SSHPublicKey is this phone's key as a line for a server's ~/.ssh/authorized_keys.
+func (c *Core) SSHPublicKey() string {
+	st, err := c.sshStore()
+	if err != nil {
+		return ""
+	}
+	line, _ := st.PublicKey("anyremote@" + c.deviceName)
+	return line
+}
+
+// SSHResult is what OpenSSH returns: ok, or a code the app acts on with its message:
+//   - "need-password": the server signs in with a password; ask it and open again.
+//   - "auth": the server refused the key or the password.
+//   - "unknown-host": first time; show fingerprint, and if the user accepts, open again with it as trust.
+//   - "host-changed": the server's key isn't the one trusted before (fingerprint is the new one); offer
+//     ForgetSSHHostKey only after a clear warning.
+//   - "error": anything else (no such host, refused, timed out…).
+type sshResult struct {
+	OK          bool   `json:"ok"`
+	Code        string `json:"code,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	Message     string `json:"message,omitempty"`
+}
+
+// OpenSSH connects to the server id and opens a shell on a cols × rows terminal, closing the SSH
+// terminal open before; what it prints goes to sink. password is for a password server (or "":
+// the one remembered, if any), remember keeps it once it signs in, trust the fingerprint the user
+// accepted. It blocks until connected or refused (call it off the main thread) and returns an
+// SSHResult as JSON.
+func (c *Core) OpenSSH(id, password, trust string, remember bool, cols, rows int, sink TermSink) string {
+	res := func(r sshResult) string { b, _ := json.Marshal(r); return string(b) }
+	st, err := c.sshStore()
+	if err != nil {
+		return res(sshResult{Code: "error", Message: err.Error()})
+	}
+	h, ok := st.Host(id)
+	if !ok {
+		return res(sshResult{Code: "error", Message: "没有这台服务器"})
+	}
+	c.CloseSSH()
+	c.sshMu.Lock()
+	c.sshGen++
+	gen := c.sshGen
+	c.sshMu.Unlock()
+	s, err := st.Dial(context.Background(), h, sshconn.Options{Password: password, Trust: trust, Remember: remember, Cols: cols, Rows: rows})
+	if err != nil {
+		var unknown *sshconn.UnknownHostError
+		var changed *sshconn.HostKeyChangedError
+		switch {
+		case errors.Is(err, sshconn.ErrNeedPassword):
+			return res(sshResult{Code: "need-password", Message: "输入 " + h.Target() + " 的密码"})
+		case errors.Is(err, sshconn.ErrAuth):
+			msg := "服务器没有接受这台手机的密钥：把公钥加到服务器的 ~/.ssh/authorized_keys，或在「凭证」里添加它认的密钥"
+			if h.Auth == "password" {
+				msg = "密码不对"
+			}
+			return res(sshResult{Code: "auth", Message: msg})
+		case errors.As(err, &unknown):
+			return res(sshResult{Code: "unknown-host", Fingerprint: unknown.Fingerprint, Message: "第一次连接这台服务器，核对一下它的指纹"})
+		case errors.As(err, &changed):
+			return res(sshResult{Code: "host-changed", Fingerprint: changed.Now, Message: "这台服务器的指纹变了。如果你没有重装过它，可能有人在中间冒充，不要继续"})
+		}
+		return res(sshResult{Code: "error", Message: "连不上 " + h.Target() + "：" + err.Error()})
+	}
+	c.sshMu.Lock()
+	if c.sshGen != gen {
+		// Closed, or another server opened, while this one was connecting.
+		c.sshMu.Unlock()
+		_ = s.Close()
+		return res(sshResult{Code: "error", Message: "已取消"})
+	}
+	c.sshS = s
+	c.sshMu.Unlock()
+	go func() {
+		buf := make([]byte, 32*1024)
+		for {
+			n, err := s.Read(buf)
+			if n > 0 && sink != nil {
+				sink.OnOutput(append([]byte(nil), buf[:n]...))
+			}
+			if err != nil {
+				if sink != nil {
+					sink.OnClosed()
+				}
+				c.sshMu.Lock()
+				if c.sshS == s {
+					c.sshS = nil
+				}
+				c.sshMu.Unlock()
+				return
+			}
+		}
+	}()
+	return res(sshResult{OK: true})
+}
+
+func (c *Core) ssh() *sshconn.Session {
+	c.sshMu.Lock()
+	defer c.sshMu.Unlock()
+	return c.sshS
+}
+
+// SSHWrite types into the SSH terminal.
+func (c *Core) SSHWrite(data []byte) {
+	if s := c.ssh(); s != nil {
+		_, _ = s.Write(data)
+	}
+}
+
+// SSHResize tells the SSH terminal its size in characters.
+func (c *Core) SSHResize(cols, rows int) {
+	if s := c.ssh(); s != nil {
+		_ = s.Resize(cols, rows)
+	}
+}
+
+// CloseSSH ends the SSH terminal, and drops one still connecting.
+func (c *Core) CloseSSH() {
+	c.sshMu.Lock()
+	s := c.sshS
+	c.sshS = nil
+	c.sshGen++
+	c.sshMu.Unlock()
+	if s != nil {
+		_ = s.Close()
+	}
+}
+
+// SSHStatsJSON reads the usage of the open SSH terminal's server (sshconn.Stats), over the same
+// connection. It blocks for a round trip: call it off the main thread. CPU and network rates
+// come from the change since the call before.
+func (c *Core) SSHStatsJSON() string {
+	s := c.ssh()
+	if s == nil {
+		return `{"ok":false,"error":"没有打开的 SSH 终端","cpu":-1}`
+	}
+	raw, _ := json.Marshal(s.Stats())
+	return string(raw)
+}
+
+// MARK: - Credentials (the 凭证 page)
+
+// SSHKeysJSON is the keys this phone signs in with: its own first, then those added:
+// [{id, name, type, fingerprint, public_key, added}]. The own key's id is "device".
+func (c *Core) SSHKeysJSON() string {
+	out := []sshconn.Key{}
+	if st, err := c.sshStore(); err == nil {
+		out = append(out, st.Keys()...)
+		for i := range out {
+			if out[i].ID == sshconn.DeviceKeyID {
+				out[i].PublicKey += " anyremote@" + strings.Join(strings.Fields(c.deviceName), "-")
+			}
+		}
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
+}
+
+// AddSSHKey keeps a private key (OpenSSH or PEM text, pasted or from a file) to sign in with;
+// passphrase opens a locked one. It returns the key as SSHKeysJSON has it.
+func (c *Core) AddSSHKey(name, privateKey, passphrase string) (string, error) {
+	st, err := c.sshStore()
+	if err != nil {
+		return "", err
+	}
+	k, err := st.AddKey(name, privateKey, passphrase)
+	switch {
+	case errors.Is(err, sshconn.ErrKeyBad):
+		return "", errors.New("这不是私钥：粘贴以 -----BEGIN 开头的整段内容")
+	case errors.Is(err, sshconn.ErrKeyPassphrase):
+		return "", errors.New("这把密钥有密码保护，填一下它的密码")
+	case errors.Is(err, sshconn.ErrKeyPassphraseWrong):
+		return "", errors.New("密钥的密码不对")
+	case err != nil && strings.Contains(err.Error(), "already added"):
+		return "", errors.New("这把密钥已经添加过了")
+	case err != nil && strings.Contains(err.Error(), "own key"):
+		return "", errors.New("这就是这台手机自己的密钥")
+	case err != nil:
+		return "", err
+	}
+	b, _ := json.Marshal(k)
+	return string(b), nil
+}
+
+// RemoveSSHKey forgets an added key (not the phone's own).
+func (c *Core) RemoveSSHKey(id string) {
+	if st, err := c.sshStore(); err == nil && id != sshconn.DeviceKeyID {
+		_ = st.RemoveKey(id)
+	}
+}
+
+// SSHPasswordsJSON is the servers whose password is remembered: [{id, label, target}].
+func (c *Core) SSHPasswordsJSON() string {
+	type row struct {
+		ID     string `json:"id"`
+		Label  string `json:"label"`
+		Target string `json:"target"`
+	}
+	out := []row{}
+	if st, err := c.sshStore(); err == nil {
+		for _, h := range st.Hosts() {
+			if _, ok := st.Password(h.ID); ok {
+				out = append(out, row{h.ID, h.Label(), h.Target()})
+			}
+		}
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
+}
+
+// SetSSHPassword remembers a server's password; "" forgets it.
+func (c *Core) SetSSHPassword(id, password string) {
+	if st, err := c.sshStore(); err == nil {
+		_ = st.SetPassword(id, password)
+	}
+}
+
+// SSHKnownJSON is the servers whose keys this phone trusts: [{server, fingerprint}].
+func (c *Core) SSHKnownJSON() string {
+	out := []sshconn.Known{}
+	if st, err := c.sshStore(); err == nil {
+		out = append(out, st.KnownServers()...)
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
+}
+
+// ForgetSSHKnown drops the trusted key of the server at host:port; the next connection asks
+// about its fingerprint again.
+func (c *Core) ForgetSSHKnown(server string) {
+	if st, err := c.sshStore(); err == nil {
+		_ = st.ForgetServer(server)
+	}
+}

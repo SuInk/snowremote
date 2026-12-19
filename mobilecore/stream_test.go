@@ -102,7 +102,9 @@ func TestStreamFramesAndInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Connect(fmt.Sprintf("127.0.0.1:%d", srv.Port()), "13572468")
+	ep := fmt.Sprintf("127.0.0.1:%d", srv.Port())
+	trustOn(t, c, ep, "13572468")
+	c.Connect(ep)
 	deadline := time.Now().Add(10 * time.Second)
 	for r.last().Phase != PhaseConnected && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
@@ -193,7 +195,9 @@ func TestTerminalRoundTrip(t *testing.T) {
 	}
 	snaps := make(chan protocol.StateSnapshot, 16)
 	r.onSnapshot = func(s protocol.StateSnapshot) { snaps <- s }
-	c.Connect(fmt.Sprintf("127.0.0.1:%d", srv.Port()), "24680135")
+	ep := fmt.Sprintf("127.0.0.1:%d", srv.Port())
+	trustOn(t, c, ep, "24680135")
+	c.Connect(ep)
 	deadline := time.Now().Add(15 * time.Second)
 	for r.last().Phase != PhaseConnected && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
@@ -304,7 +308,9 @@ func TestUnlockManualAndAuto(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Connect(fmt.Sprintf("127.0.0.1:%d", srv.Port()), "97531246")
+	ep := fmt.Sprintf("127.0.0.1:%d", srv.Port())
+	trustOn(t, c, ep, "97531246")
+	c.Connect(ep)
 	deadline := time.Now().Add(15 * time.Second)
 	for r.last().Phase != PhaseConnected && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)

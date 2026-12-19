@@ -1,0 +1,288 @@
+package uiapp
+
+import (
+	"os"
+	"os/exec"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/permissionflow"
+	"github.com/egoist/mygo/ui"
+
+	"anyremote/internal/platform"
+	"anyremote/internal/tailnet"
+)
+
+// MARK: - Settings
+//
+// A Mac lets in the devices on its Tailscale account (and the ones paired before): there is no switch
+// to share it. Settings is one page, 这台 Mac: Tailscale first, then one card saying whether other
+// devices can control it (and the permission it still needs), two switches (开机时打开, 保持唤醒);
+// 高级 folds away SSH servers, language, updates and the rest.
+// 清晰度 and the clipboard are in a remote window's ⋯ menu, where they're changed while connected.
+
+// keepHostUp starts this computer's host again when it isn't running (the port was taken at launch,
+// say), so nothing has to be switched on for other devices to come in.
+func (a *App) keepHostUp() {
+	a.hostKeep = true
+	go func() {
+		for range time.Tick(15 * time.Second) {
+			a.runUI(func() {
+				if a.hostKeep && a.localHost == nil {
+					a.startEmbeddedHost()
+				}
+			})
+		}
+	}()
+}
+
+// applyKeepAwake keeps this Mac from sleeping on its own while it is plugged in (caffeinate -s), so
+// other devices can reach it; the display still sleeps. It ends with the app.
+func (a *App) applyKeepAwake() {
+	if a.simulateMobile {
+		return
+	}
+	want := !a.settings.KeepAwakeOff
+	if runtime.GOOS == "windows" {
+		// SetThreadExecutionState, held by a thread of this process: it ends with the app.
+		platform.KeepSystemAwake(want)
+		return
+	}
+	if runtime.GOOS == "linux" {
+		if want == (a.awakeCmd != nil) {
+			return
+		}
+		if !want {
+			_ = a.awakeCmd.Process.Kill()
+			_ = a.awakeCmd.Wait()
+			a.awakeCmd = nil
+			return
+		}
+		// systemd-inhibit holds a sleep lock while its child runs; the child is this app's pid
+		// waiter, so the lock ends with the app.
+		if path, err := exec.LookPath("systemd-inhibit"); err == nil {
+			cmd := exec.Command(path, "--what=sleep:idle", "--who=AnyRemote", "--why="+tr("保持唤醒"), "--mode=block",
+				"sh", "-c", "while kill -0 "+strconv.Itoa(os.Getpid())+" 2>/dev/null; do sleep 5; done")
+			if cmd.Start() == nil {
+				a.awakeCmd = cmd
+			}
+		}
+		return
+	}
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	if want == (a.awakeCmd != nil) {
+		return
+	}
+	if !want {
+		_ = a.awakeCmd.Process.Kill()
+		_ = a.awakeCmd.Wait()
+		a.awakeCmd = nil
+		return
+	}
+	cmd := exec.Command("/usr/bin/caffeinate", "-s", "-w", strconv.Itoa(os.Getpid()))
+	if cmd.Start() == nil {
+		a.awakeCmd = cmd
+	}
+}
+
+// renderMacThisMacPrefs is 设置 › 这台 Mac: Tailscale, then whether other devices can come in, said
+// in one card, then the switches; everything else folds away under 高级.
+func (a *App) renderMacThisMacPrefs(c *ui.Context) {
+	t := c.Theme()
+	ui.Text(c, tr("设置")).FontSize(26).FontWeight(700).Padding(0, 2)
+	a.renderMacStatusCard(c)
+	a.renderTailnetSection(c)
+	a.renderWireGuardSection(c)
+	if isDesktopOS() && !a.simulateMobile {
+		ui.Column(c).FillWidth().Gap(8).Children(func() {
+			sectionHeader(c, thisComputerName(), "")
+			a.renderMacSwitches(c)
+		})
+	}
+	a.renderMacAdvanced(c)
+	ui.Text(c, "AnyRemote "+shownVersion()).FontSize(11.5).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
+}
+
+// renderMacSwitches is 开机时打开 and 保持唤醒.
+func (a *App) renderMacSwitches(c *ui.Context) {
+	groupedCard(c, func() {
+		macSettingRow(c, tr("开机时打开"), openAtLoginHint(), func() {
+			on := a.openAtLogin()
+			if macSwitch(c.Key("gen-login"), &on).Label(tr("开机时打开")).Changed() {
+				if a.win != nil { // a real app, not a test
+					if err := mygo.App.SetOpenAtLogin(on); err != nil {
+						c.Toast(err.Error())
+					}
+				}
+				a.loginItem = &on
+			}
+		})
+		macRowDivider(c)
+		macSettingRow(c, tr("保持唤醒"), tr("接着电源时不自动睡眠，免得连不上；屏幕照常关闭。"), func() {
+			on := !a.settings.KeepAwakeOff
+			if macSwitch(c.Key("gen-awake"), &on).Label(tr("保持唤醒")).Changed() {
+				a.settings.KeepAwakeOff = !on
+				a.saveSettings()
+				a.applyKeepAwake()
+			}
+		})
+	})
+}
+
+// renderMacStatusCard is the top of 设置 › 这台 Mac: one line on whether other devices can control
+// this Mac, and the one thing to do when they can't (grant a permission, sign in to Tailscale).
+func (a *App) renderMacStatusCard(c *ui.Context) {
+	t := c.Theme()
+	sub, col := a.selfStatus(c)
+	missing := a.hostPermsMissing()
+	title, sym, ic := tr("其他设备可以控制这台 Mac"), "checkmark.circle.fill", svgCheck
+	switch {
+	case a.localHost == nil && a.localHostErr != "":
+		title, sym, ic = tr("这台 Mac 现在不能被连接"), "exclamationmark.triangle.fill", svgShield
+	case a.localHost == nil:
+		title, sym, ic = tr("正在启动…"), "clock", svgShield
+	case len(missing) > 0:
+		title, sym, ic = tr("还差系统权限"), "exclamationmark.triangle.fill", svgShield
+		sub, col = tr("打开后，其他设备才能看到和操作这台 Mac：")+strings.Join(missing, tr("、")), t.Warning
+	case !tailnet.Running():
+		title, sym, ic = tr("还没登录 Tailscale"), "person.crop.circle", svgUser
+	}
+	groupedCard(c, func() {
+		ui.Row(c.Key("mac-status")).FillWidth().MinHeight(56).Padding(10, 12).Gap(12).AlignItems(ui.Center).Children(func() {
+			sf(c, sym, ic, 22).Color(col)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, title).FontSize(13.5).FontWeight(600)
+				ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted)
+			})
+			switch {
+			case len(missing) > 0:
+				if macButton(c.Key("mac-status-perm"), tr("去开启…"), true).Clicked() {
+					if a.permScreenOK {
+						a.triggerPermissionGuide(permissionflow.Accessibility)
+					} else {
+						a.triggerPermissionGuide(permissionflow.ScreenRecording)
+					}
+				}
+			case !tailnet.Running() && a.localHost != nil:
+				if macButton(c.Key("mac-status-signin"), tr("登录…"), true).Clicked() {
+					a.tailnetLogin(c)
+				}
+			}
+		})
+	})
+	// Granted, yet macOS still says no: the reset and restart are here, out of the way.
+	if len(missing) > 0 && a.foldHeaderClosed(c, "perm-trouble", tr("开了还是不行？")) {
+		groupedCard(c, func() { a.renderMacPermSummary(c) })
+	}
+}
+
+// openAtLogin asks macOS once whether AnyRemote opens at login; the switch keeps it after that.
+func (a *App) openAtLogin() bool {
+	if a.loginItem == nil {
+		on := false
+		if a.win != nil { // a real app, not a test
+			on = mygo.App.OpenAtLogin()
+		}
+		a.loginItem = &on
+	}
+	return *a.loginItem
+}
+
+// renderMacAdvanced is 高级, folded at the foot of 设置 › 这台 Mac: this Mac's addresses, SSH servers,
+// the passwords kept for unlocking, the language and updates.
+func (a *App) renderMacAdvanced(c *ui.Context) {
+	t := c.Theme()
+	ui.Column(c).FillWidth().Gap(10).Children(func() {
+		if !a.foldHeaderClosed(c, "prefs-advanced", tr("高级")) {
+			return
+		}
+		if a.localHost != nil {
+			groupedCard(c, func() { a.renderMacAddrRow(c) })
+		}
+		ui.Column(c).FillWidth().Gap(8).Children(func() {
+			sectionHeader(c, tr("SSH 服务器"), "")
+			groupedCard(c, func() {
+				hosts := a.sshHosts()
+				for i, h := range hosts {
+					h := h
+					if i > 0 {
+						macRowDivider(c)
+					}
+					sub := "SSH · " + h.Target()
+					if a.sshOpen(h.ID) {
+						sub = tr("已连接") + " · " + h.Target()
+					}
+					macSettingRow(c, h.Label(), sub, func() {
+						if macButton(c.Key("adv-ssh-open-"+h.ID), tr("打开"), false).Clicked() {
+							a.openSSH(h.ID)
+						}
+						if macButton(c.Key("adv-ssh-edit-"+h.ID), tr("编辑…"), false).Clicked() {
+							a.editSSH(h.ID)
+						}
+					})
+				}
+				if len(hosts) > 0 {
+					macRowDivider(c)
+				}
+				macSettingRow(c, tr("添加 SSH 服务器"), tr("没装 AnyRemote 的服务器，用 SSH 打开它的终端。"), func() {
+					if macButton(c.Key("adv-ssh-add"), tr("添加…"), false).Clicked() {
+						a.editSSH("")
+					}
+				})
+			})
+		})
+		if len(a.authStore.ListSavedUnlockHosts()) > 0 {
+			a.renderSavedUnlockVaultSection(c)
+		}
+		a.renderMacGeneralPrefs(c)
+		_ = t
+	})
+}
+
+// foldHeaderClosed is a heading that starts folded ("› 高级"); it reports whether it is open.
+func (a *App) foldHeaderClosed(c *ui.Context, key, title string) bool {
+	t := c.Theme()
+	open := a.sideFolded["open:"+key]
+	b := ui.ButtonBase(c.Key("fold-"+key)).AlignSelf(ui.Start).Padding(2, 2).Gap(6).AlignItems(ui.Center).Label(title).FocusRing(false)
+	b.Children(func() {
+		chev, ic := "chevron.right", svgChevronRight
+		if open {
+			chev, ic = "chevron.down", svgChevronDown
+		}
+		sf(c, chev, ic, 10).Color(t.TextMuted)
+		ui.Text(c, title).FontSize(13).FontWeight(600)
+	})
+	if b.Clicked() {
+		a.toggleFold("open:" + key)
+		open = !open
+	}
+	return open
+}
+
+func isDesktopOS() bool {
+	switch runtime.GOOS {
+	case "darwin", "windows", "linux":
+		return true
+	}
+	return false
+}
+
+// thisComputerName is 这台 Mac on a Mac, 这台电脑 elsewhere.
+func thisComputerName() string {
+	if runtime.GOOS == "darwin" {
+		return tr("这台 Mac")
+	}
+	return tr("这台电脑")
+}
+
+func openAtLoginHint() string {
+	if runtime.GOOS == "darwin" {
+		return tr("登录这台 Mac 时自动打开 AnyRemote。")
+	}
+	return tr("登录这台电脑时自动打开 AnyRemote。")
+}

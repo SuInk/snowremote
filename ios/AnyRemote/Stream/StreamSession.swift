@@ -7,6 +7,7 @@ import QuartzCore
 import Mobilecore
 import SwiftUI
 import UIKit
+import Network
 
 /// How a landscape computer window fits a portrait phone.
 enum PortraitMode: String, CaseIterable, Identifiable {
@@ -38,6 +39,13 @@ enum PortraitMode: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The name in the menu: for a whole screen, reflow makes the screen itself phone-shaped.
+    func title(desktop: Bool) -> String { desktop && self == .reflow ? "手机比例" : title }
+
+    func detail(desktop: Bool) -> String {
+        desktop && self == .reflow ? "电脑屏幕临时变成手机的形状，看得更大，退出时自动还原" : detail
+    }
+
     var detail: String {
         switch self {
         case .reflow: return "把电脑上的窗口调成手机比例，退出时自动还原"
@@ -50,15 +58,25 @@ enum PortraitMode: String, CaseIterable, Identifiable {
 }
 
 enum StreamQuality: String, CaseIterable, Identifiable {
-    case auto, saver, hd
+    case auto, hd, smooth, saver // "hd" is 最清晰: the raw value it had as 高清, so saved choices carry over
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .auto: return "自动"
+        case .hd: return "最清晰"
+        case .smooth: return "流畅"
         case .saver: return "省流量"
-        case .hd: return "高清"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .auto: return "Wi‑Fi 下最清晰，用流量时省着用"
+        case .hd: return "彩色小字也不发虚，流量最多"
+        case .smooth: return "优先保证不卡"
+        case .saver: return "画面粗一些，流量最少"
         }
     }
 
@@ -66,9 +84,47 @@ enum StreamQuality: String, CaseIterable, Identifiable {
     var params: (Int, Int, Int, Bool) {
         switch self {
         case .auto: return (60, 2880, 84, true)
-        case .saver: return (15, 1280, 52, false)
         case .hd: return (60, 3840, 90, false)
+        case .smooth: return (60, 1920, 72, true)
+        case .saver: return (15, 1280, 52, false)
         }
+    }
+
+    /// Whether to ask for full colour detail (HEVC 4:4:4, sharp coloured text): always at 最清晰;
+    /// on 自动 when the phone isn't on a metered network and the computer is reached directly.
+    func fullColour(direct: Bool) -> Bool {
+        switch self {
+        case .hd: return true
+        case .auto: return direct && !NetworkWatch.shared.metered
+        case .smooth, .saver: return false
+        }
+    }
+
+    /// The old 彩色文字更清晰 switch, folded into 画质: if it was on, 最清晰.
+    static func migrateFullChroma() {
+        let d = UserDefaults.standard
+        guard d.object(forKey: "fullChroma") != nil else { return }
+        if d.bool(forKey: "fullChroma"), (d.string(forKey: "streamQuality") ?? "auto") == "auto" {
+            d.set(StreamQuality.hd.rawValue, forKey: "streamQuality")
+        }
+        d.removeObject(forKey: "fullChroma")
+    }
+}
+
+/// Whether the phone is on a metered network (cellular, a personal hotspot).
+final class NetworkWatch {
+    static let shared = NetworkWatch()
+    private let monitor = NWPathMonitor()
+    private let lock = NSLock()
+    private var _metered = false
+    var metered: Bool { lock.lock(); defer { lock.unlock() }; return _metered }
+
+    private init() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard let self else { return }
+            self.lock.lock(); self._metered = path.isExpensive || path.isConstrained; self.lock.unlock()
+        }
+        monitor.start(queue: DispatchQueue(label: "anyremote.network-watch"))
     }
 }
 
@@ -248,13 +304,6 @@ struct Picture {
         keep = nil
     }
 
-    /// A picture already on a surface (a UU Remote desktop's frame); keep holds it while it shows.
-    init(surface: IOSurface, keep: AnyObject) {
-        contents = surface
-        size = CGSize(width: surface.width, height: surface.height)
-        self.keep = keep
-    }
-
     init?(_ buffer: CVPixelBuffer) {
         guard let surface = CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue() else { return nil }
         contents = surface
@@ -266,7 +315,7 @@ struct Picture {
 /// Receives the Go core's pictures on its goroutine and decodes them off the main thread: JPEG
 /// (only the newest matters) or H.264 video (every picture, in order).
 private final class FrameReceiver: NSObject, MobilecoreFrameSinkProtocol {
-    private let queue = DispatchQueue(label: "dev.suink.anyremote.decode", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "net.0oq.anyremote.decode", qos: .userInteractive)
     private var busy = false
     private let lock = NSLock()
     private let decoder = H264Decoder()
@@ -370,6 +419,16 @@ final class StreamSession: ObservableObject {
     var viewport: CGSize = .zero {
         didSet {
             guard mode == .reflow, running, viewport.width > 0 else { return }
+            if target.isDesktop {
+                // The computer's phone-shaped screen follows: made on the first measure, turned
+                // with the phone.
+                guard oldValue.width > 0 else { pushSettings(restart: true); return }
+                let before = oldValue.height / oldValue.width, after = viewport.height / viewport.width
+                // Even a sliver matters: the shape is filled edge to edge, so a mismatch shows as
+                // cut-off sides.
+                if abs(after - before) / before > 0.005 { pushSettings(restart: false) }
+                return
+            }
             guard oldValue.width > 0 else { reflow(); return } // the first measure: reshape to it
             let before = oldValue.height / oldValue.width, after = viewport.height / viewport.width
             if abs(after - before) / before > 0.03 { reflow() } // e.g. the shortcut bar changed height
@@ -377,8 +436,22 @@ final class StreamSession: ObservableObject {
     }
     /// The phone's keyboard is up for typing to the computer.
     @Published var keyboardUp = false
-    /// The trackpad's cursor, relative to the window (handheld mode).
+    /// The trackpad's cursor, relative to the window (handheld mode, and the whole desktop's mouse).
     @Published var cursor = CGPoint(x: 0.5, y: 0.5)
+    /// The whole desktop is worked like a trackpad (鼠标): a finger moves a cursor drawn on the
+    /// picture, a tap clicks where it is. Off: a tap clicks where the finger is.
+    @Published var pointer: Bool {
+        didSet { UserDefaults.standard.set(pointer, forKey: "desktopPointer") }
+    }
+
+    /// 隐私屏保: the computer's own screens go black while this phone watches its whole desktop.
+    /// On unless turned off.
+    @Published var privacy: Bool = UserDefaults.standard.object(forKey: "desktopPrivacy") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(privacy, forKey: "desktopPrivacy")
+            if running { pushSettings(restart: false) }
+        }
+    }
 
     private weak var model: AppModel?
     private let receiver = FrameReceiver()
@@ -394,10 +467,17 @@ final class StreamSession: ObservableObject {
         self.target = target
         self.model = model
         self.alongside = alongside
+        let d = UserDefaults.standard
+        if d.object(forKey: "desktopDefaults2") == nil {
+            // The whole desktop now starts phone-shaped and worked with a mouse.
+            d.set(true, forKey: "desktopDefaults2")
+            d.removeObject(forKey: "desktopMode")
+            d.removeObject(forKey: "desktopPointer")
+        }
+        pointer = target.isDesktop && (d.object(forKey: "desktopPointer") as? Bool ?? true)
         if target.isDesktop {
-            // A whole screen can't be reflowed: by default all of it, as wide as the phone.
-            let saved = PortraitMode(rawValue: UserDefaults.standard.string(forKey: "desktopMode") ?? "") ?? .fitWidth
-            mode = saved == .reflow ? .fitWidth : saved
+            // By default the screen itself is made phone-shaped (手机比例).
+            mode = PortraitMode(rawValue: d.string(forKey: "desktopMode") ?? "") ?? .reflow
         } else {
             mode = PortraitMode(rawValue: UserDefaults.standard.string(forKey: "portraitMode") ?? "") ?? .columns
         }
@@ -406,8 +486,8 @@ final class StreamSession: ObservableObject {
         receiver.onNeedKeyframe = { [weak model] in model?.core?.requestWindowKeyframe(wid) }
         receiver.onCantDecode = { [weak self] in
             DispatchQueue.main.async {
-                guard let self, self.codec == "hevc444" else { return }
-                self.codec = "hevc" // this phone can't decode full colour: plain HEVC instead
+                guard let self, self.sentCodec == "hevc444", !self.cantFullColour else { return }
+                self.cantFullColour = true // this phone can't decode full colour: plain HEVC instead
                 if self.running { self.pushSettings(restart: true) }
             }
         }
@@ -434,11 +514,14 @@ final class StreamSession: ObservableObject {
     }
 
     func start() {
+        // Not in front (opened in the background, or put away before it got here): no picture,
+        // and no privacy curtain on the computer for nobody to look at. It starts on coming back.
+        guard UIApplication.shared.applicationState != .background else { return }
         running = true
         core?.setWindowSink(windowID, s: receiver)
         pushSettings(restart: true)
         // Reflow waits for the picture area's size when it isn't known yet (viewport's didSet).
-        if mode == .reflow, viewport.width > 0 { reflow() }
+        if mode == .reflow, viewport.width > 0, !target.isDesktop { reflow() }
     }
 
     func stop() {
@@ -484,12 +567,35 @@ final class StreamSession: ObservableObject {
         return max(640, Int((px / 64).rounded(.up)) * 64)
     }
 
-    /// The video asked for: full colour detail (sharper coloured text) when set in 我的.
-    private var codec = UserDefaults.standard.bool(forKey: "fullChroma") ? "hevc444" : "hevc"
+    /// This phone failed to decode full colour once: plain HEVC from then on.
+    private var cantFullColour = false
+    /// The video last asked for.
+    private var sentCodec = ""
+
+    /// The video to ask for: full colour detail (sharper coloured text) when 画质 calls for it.
+    private var codec: String {
+        guard !cantFullColour, let c = model?.connection else { return "hevc" }
+        return quality.fullColour(direct: !c.throughRelay) ? "hevc444" : "hevc"
+    }
+
+    /// The picture area a whole screen is shaped like (手机比例), in points; zero: the screen as it is.
+    private var displayFit: (Int, Int) {
+        guard target.isDesktop, mode == .reflow, viewport.width > 0, viewport.height > 0 else { return (0, 0) }
+        return (Int(viewport.width.rounded()), Int(viewport.height.rounded()))
+    }
 
     private func pushSettings(restart: Bool) {
+        var restart = restart
         var (fps, w, q, adaptive) = quality.params
-        core?.setStreamCodec(codec)
+        let (fitW, fitH) = displayFit
+        core?.setDisplayFit(fitW, height: fitH)
+        core?.setPrivacy(privacy)
+        let codec = self.codec
+        if codec != sentCodec {
+            core?.setStreamCodec(codec)
+            if running, !sentCodec.isEmpty { restart = true } // a different video only comes with a new stream
+            sentCodec = codec
+        }
         if shownWidth > 0 { w = min(w, widthCap(for: shownWidth)) }
         sentWidthCap = w
         if restart {
@@ -504,6 +610,12 @@ final class StreamSession: ObservableObject {
     }
 
     private func applyMode(from old: PortraitMode) {
+        if target.isDesktop {
+            // 手机比例 on or off: the computer makes or drops its phone-shaped screen with a new stream.
+            if (mode == .reflow) != (old == .reflow), running { pushSettings(restart: true) }
+            if mode == .handheld { cursor = CGPoint(x: 0.5, y: 0.5) }
+            return
+        }
         if mode == .reflow {
             if viewport.width > 0 { reflow() }
         } else if old == .reflow, resized {

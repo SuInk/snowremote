@@ -95,6 +95,12 @@ func (c *clientConn) handleFileChunk(ch protocol.FileChunk) {
 			return
 		}
 		dir, err := uploadDir()
+		if ch.Dir != "" {
+			dir, err = expandHome(ch.Dir), nil
+			if st, serr := os.Stat(dir); serr != nil || !st.IsDir() {
+				err = errors.New("没有这个文件夹")
+			}
+		}
 		if err != nil {
 			c.uploads.mu.Unlock()
 			fail("电脑上建不了下载文件夹：" + err.Error())

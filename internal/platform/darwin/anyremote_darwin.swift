@@ -9,10 +9,12 @@ import ImageIO
 import UniformTypeIdentifiers
 import Metal
 import IOKit.pwr_mgt
+import Carbon.HIToolbox
 import OpenDirectory
 import dnssd
 import VideoToolbox
 import CoreVideo
+import AVFoundation
 
 // MARK: - Data Models (Matches internal/protocol JSON layout)
 
@@ -314,6 +316,28 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
     private var lastPixelBuffer: CVPixelBuffer?
     private var forceKeyframe = false
     private var fps = 60
+    /// A whole display shown through the phone-shaped screen (PhoneScreen): the screen captured
+    /// instead of the display itself, which mirrors it meanwhile.
+    var captureDisplay: CGDirectDisplayID?
+    /// The whole display captured, to leave the privacy curtain out of it as that comes and goes.
+    private var scDisplay: SCDisplay?
+
+    /// Leaves the privacy curtain's windows (PrivacyCurtain) out of a whole display's picture: the
+    /// Mac's own screen is covered, the device watching sees what is under it.
+    func refreshCurtain() {
+        lock.lock()
+        let s = stream, d = scDisplay
+        lock.unlock()
+        guard let s, let d else { return }
+        let ids = PrivacyCurtain.shared.windowIDs
+        SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { content, _ in
+            let curtain = content?.windows.filter { ids.contains($0.windowID) } ?? []
+            let me = content?.applications.first { $0.processID == getpid() }
+            s.updateContentFilter(displayFilter(d, selfApp: me, curtain: curtain)) { err in
+                if let err { setLastError("privacy curtain: \(err.localizedDescription)") }
+            }
+        }
+    }
 
     init(windowID: UInt32, maxWidth: Int, quality: Int, showCursor: Bool, h264: Bool = false, hevc: Bool = false, fullChroma: Bool = false) {
         self.windowID = windowID
@@ -436,25 +460,36 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         let contentSem = DispatchSemaphore(value: 0)
         var targetWindow: SCWindow?
         var targetDisplay: SCDisplay?
+        var curtain: [SCWindow] = []
+        var selfApp: SCRunningApplication?
         var contentError: Error?
-        let displayID = displayIDOfStream(self.windowID)
+        let displayID = captureDisplay ?? displayIDOfStream(self.windowID)
+        let curtainIDs = PrivacyCurtain.shared.windowIDs
 
-        SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { [weak self] content, err in
-            contentError = err
-            if let self = self, let content = content {
-                if let displayID {
-                    targetDisplay = content.displays.first(where: { $0.displayID == displayID })
-                } else {
-                    targetWindow = content.windows.first(where: { $0.windowID == self.windowID })
+        // A display that just stopped mirroring the phone-shaped screen (or the screen just made)
+        // takes ScreenCaptureKit a moment to list: ask again for a little while.
+        for attempt in 0..<(displayID != nil ? 12 : 1) {
+            if attempt > 0 { Thread.sleep(forTimeInterval: 0.25) }
+            SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { [weak self] content, err in
+                contentError = err
+                if let self = self, let content = content {
+                    if let displayID {
+                        targetDisplay = content.displays.first(where: { $0.displayID == displayID })
+                        curtain = content.windows.filter { curtainIDs.contains($0.windowID) }
+                        selfApp = content.applications.first { $0.processID == getpid() }
+                    } else {
+                        targetWindow = content.windows.first(where: { $0.windowID == self.windowID })
+                    }
                 }
+                contentSem.signal()
             }
-            contentSem.signal()
-        }
 
-        // Allow up to 15s in case macOS displays the native ScreenCaptureKit "Allow" prompt for the user to click!
-        if contentSem.wait(timeout: .now() + 15.0) == .timedOut {
-            setLastError("SCShareableContent timed out")
-            return false
+            // Allow up to 15s in case macOS displays the native ScreenCaptureKit "Allow" prompt for the user to click!
+            if contentSem.wait(timeout: .now() + 15.0) == .timedOut {
+                setLastError("SCShareableContent timed out")
+                return false
+            }
+            if contentError != nil || displayID == nil || targetDisplay != nil { break }
         }
         if let err = contentError {
             setLastError("SCShareableContent error: \(err.localizedDescription)")
@@ -469,8 +504,11 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
                 setLastError("Display #\(displayID) not found in SCShareableContent")
                 return false
             }
-            filter = SCContentFilter(display: display, excludingWindows: [])
+            filter = displayFilter(display, selfApp: selfApp, curtain: curtain)
             frame = CGDisplayBounds(displayID)
+            self.lock.lock()
+            self.scDisplay = display
+            self.lock.unlock()
         } else {
             guard let target = targetWindow else {
                 setLastError("Window #\(self.windowID) not found in SCShareableContent")
@@ -547,13 +585,23 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         self.fps = min(60, max(10, maxFPS))
         let s = self.stream
         // Refresh live window bounds if resized
-        if let live = findWindowBoundsAndPID(windowID: self.windowID) {
+        if let shown = captureDisplay, CGDisplayBounds(shown).width > 0 {
+            self.targetWindowFrame = CGDisplayBounds(shown)
+        } else if let live = findWindowBoundsAndPID(windowID: self.windowID) {
             self.targetWindowFrame = live.bounds
         }
         let cfg = buildConfig(frame: self.targetWindowFrame, fps: maxFPS, maxW: self.maxWidth, cursor: self.showCursor)
         lock.unlock()
 
         s?.updateConfiguration(cfg, completionHandler: nil)
+    }
+
+    /// The phone-shaped screen took a new shape: capture it at its new size.
+    func refit() {
+        lock.lock()
+        let f = fps, w = maxWidth, q = Int(quality * 100), c = showCursor
+        lock.unlock()
+        update(maxFPS: f, maxWidth: w, quality: q, showCursor: c)
     }
 
     func stop() {
@@ -565,8 +613,10 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         stopped = true
         let s = stream
         stream = nil
+        let phone = captureDisplay != nil
         lock.unlock()
         s?.stopCapture(completionHandler: nil)
+        if phone { PhoneScreen.shared.release() }
         encodeQueue.async { [encoder] in encoder.invalidate() }
     }
 
@@ -622,9 +672,691 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
     }
 }
 
+/// 隐私屏保: black over the Mac's screens while a device watches its whole desktop, so people by
+/// the Mac don't see what is done from the phone. The windows let clicks through, and display
+/// streams leave them out of their picture (refreshCurtain); they go with this process.
+/// A display's modes by their number, through SkyLight: CGDisplayCopyAllDisplayModes lists only
+/// modes like the current one, so a Retina mode can't be found again from a plain one.
+enum DisplayLink {
+    private typealias CurrentFn = @convention(c) (UInt32, UnsafeMutablePointer<Int32>) -> Int32
+    private typealias CountFn = @convention(c) (UInt32, UnsafeMutablePointer<Int32>) -> Int32
+    private typealias DescFn = @convention(c) (UInt32, Int32, UnsafeMutableRawPointer, Int32) -> Int32
+    private typealias ConfigureFn = @convention(c) (CGDisplayConfigRef?, UInt32, Int32) -> Int32
+
+    private static let sky = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW)
+    private static func fn<T>(_ name: String, _: T.Type) -> T? {
+        guard let sky, let p = dlsym(sky, name) else { return nil }
+        return unsafeBitCast(p, to: T.self)
+    }
+
+    static func currentMode(_ d: CGDirectDisplayID) -> Int32 {
+        guard let get = fn("CGSGetCurrentDisplayMode", CurrentFn.self) else { return -1 }
+        var m: Int32 = -1
+        return get(d, &m) == 0 ? m : -1
+    }
+
+    /// Width, height and scale of mode number i.
+    private static func describe(_ d: CGDirectDisplayID, _ i: Int32) -> (UInt32, UInt32, Float)? {
+        guard let desc = fn("CGSGetDisplayModeDescriptionOfLength", DescFn.self) else { return nil }
+        let buf = UnsafeMutableRawPointer.allocate(byteCount: 212, alignment: 8)
+        defer { buf.deallocate() }
+        memset(buf, 0, 212)
+        guard desc(d, i, buf, 212) == 0 else { return nil }
+        return (buf.load(fromByteOffset: 8, as: UInt32.self), buf.load(fromByteOffset: 12, as: UInt32.self),
+                buf.load(fromByteOffset: 0xD0, as: Float.self))
+    }
+
+    private static func set(_ d: CGDirectDisplayID, _ i: Int32) -> Bool {
+        guard let configure = fn("CGSConfigureDisplayMode", ConfigureFn.self) else { return false }
+        var cfg: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&cfg) == .success else { return false }
+        guard configure(cfg, d, i) == 0 else {
+            CGCancelDisplayConfiguration(cfg)
+            return false
+        }
+        return CGCompleteDisplayConfiguration(cfg, .forSession) == .success
+    }
+
+    /// Switches d to a plain mode of the same size and back to mode, then checks it is back.
+    static func renegotiate(_ d: CGDirectDisplayID, mode: Int32) {
+        guard let want = describe(d, mode),
+              let count = fn("CGSGetNumberOfDisplayModes", CountFn.self) else { return }
+        var n: Int32 = 0
+        _ = count(d, &n)
+        var other: Int32 = -1
+        for i in 0..<n where i != mode {
+            if let m = describe(d, i), m.0 == want.0, m.1 == want.1, m.2 != want.2 {
+                other = i
+                break
+            }
+        }
+        guard other >= 0, set(d, other) else { return }
+        Thread.sleep(forTimeInterval: 1.5)
+        for _ in 0..<3 {
+            if set(d, mode) {
+                Thread.sleep(forTimeInterval: 1)
+                if currentMode(d) == mode { return }
+            }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        NSLog("AnyRemote: display %u did not go back to mode %d", d, mode)
+    }
+}
+
+/// Marks the keys a remote device types, so that the curtain's Esc is the one pressed at this Mac.
+let remoteKeyMark: Int64 = 0x4152_4b59 // "ARKY"
+
+final class PrivacyCurtain: @unchecked Sendable {
+    static let shared = PrivacyCurtain()
+
+    private var windows: [NSWindow] = []
+    private var wanted = false
+    /// Esc at this Mac took the curtain away: it stays away until the stream that wanted it ends.
+    private var dismissed = false
+    private var keyMonitors: [Any] = []
+    var wantedNow: Bool { wanted }
+    var dismissedNow: Bool { dismissed }
+    func dismissNow() {
+        dismissed = true
+        rebuild()
+    }
+    private var observer: NSObjectProtocol?
+    private let idsLock = NSLock()
+    private var ids: Set<UInt32> = []
+
+    var windowIDs: Set<UInt32> {
+        idsLock.lock()
+        defer { idsLock.unlock() }
+        return ids
+    }
+
+    func set(_ on: Bool) {
+        DispatchQueue.main.async { self.apply(on) }
+    }
+
+    private func apply(_ on: Bool) {
+        guard on != wanted else { return }
+        wanted = on
+        if !on { dismissed = false }
+        if on, observer == nil {
+            // The phone-shaped screen comes, turns and goes: cover the screens as they are then.
+            observer = NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+            ) { [weak self] _ in self?.rebuild() }
+        } else if !on, let o = observer {
+            NotificationCenter.default.removeObserver(o)
+            observer = nil
+        }
+        rebuild()
+    }
+
+    private func rebuild() {
+        for w in windows {
+            w.orderOut(nil)
+            w.close()
+        }
+        windows = []
+        watchEsc(wanted && !dismissed)
+        if wanted && !dismissed {
+            for screen in NSScreen.screens {
+                let w = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+                w.isReleasedWhenClosed = false
+                w.level = .screenSaver
+                w.backgroundColor = .black
+                w.isOpaque = true
+                w.hasShadow = false
+                w.ignoresMouseEvents = true
+                w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+                w.backgroundColor = CurtainView.blue
+                w.contentView = CurtainView(frame: NSRect(origin: .zero, size: screen.frame.size))
+                w.setFrame(screen.frame, display: true)
+                w.orderFrontRegardless()
+                windows.append(w)
+            }
+        }
+        idsLock.lock()
+        ids = Set(windows.map { UInt32($0.windowNumber) })
+        idsLock.unlock()
+        // The streams of whole displays take the new windows out of their pictures, once
+        // ScreenCaptureKit lists them.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) {
+            sessionsLock.lock()
+            let all = Array(sessions.values)
+            sessionsLock.unlock()
+            for s in all { s.refreshCurtain() }
+        }
+    }
+
+    /// Esc pressed at this Mac (not typed from the phone) takes the curtain away: whoever is at the
+    /// computer can always get their screen back.
+    private func watchEsc(_ on: Bool) {
+        escHotKey(on)
+        if !on {
+            for m in keyMonitors { NSEvent.removeMonitor(m) }
+            keyMonitors = []
+            return
+        }
+        guard keyMonitors.isEmpty else { return }
+        let handle: (NSEvent) -> Void = { [weak self] e in
+            guard e.keyCode == 53, // Esc
+                  e.cgEvent?.getIntegerValueField(.eventSourceUserData) != remoteKeyMark else { return }
+            DispatchQueue.main.async {
+                guard let self, self.wanted, !self.dismissed else { return }
+                self.dismissed = true
+                self.rebuild()
+            }
+        }
+        if !AXIsProcessTrusted() {
+            NSLog("AnyRemote: privacy curtain: not trusted for Accessibility, Esc comes through the hot key alone")
+        }
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: handle) { keyMonitors.append(g) }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { e in handle(e); return e }) {
+            keyMonitors.append(l)
+        }
+    }
+}
+
+extension PrivacyCurtain {
+    /// Esc as a system hot key while the curtain is up: it needs no Accessibility or Input
+    /// Monitoring permission, so the person at the Mac can always take the curtain away, even when
+    /// the key monitors above get nothing (a rebuilt app whose old grant no longer matches).
+    fileprivate func escHotKey(_ on: Bool) {
+        curtainHotKey.lock.lock()
+        defer { curtainHotKey.lock.unlock() }
+        curtainHotKey.wanted = on
+        curtainHotKey.sync()
+    }
+
+    /// Esc pressed at this Mac, through the hot key.
+    fileprivate func escPressedHere() {
+        DispatchQueue.main.async {
+            guard self.wantedNow, !self.dismissedNow else { return }
+            self.dismissNow()
+        }
+    }
+}
+
+/// The curtain's Esc hot key. A remote Esc is posted with it let go for a moment, or the hot key
+/// would swallow the key the phone meant for an app.
+final class CurtainHotKey: @unchecked Sendable {
+    let lock = NSLock()
+    var wanted = false
+    var pausedUntil = Date.distantPast
+    private var ref: EventHotKeyRef?
+    private var handlerInstalled = false
+
+    /// Registers or unregisters as wanted and not paused. Called with lock held.
+    func sync() {
+        let on = wanted && Date() >= pausedUntil
+        if on, ref == nil {
+            if !handlerInstalled {
+                var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+                InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
+                    PrivacyCurtain.shared.escPressedHere()
+                    return noErr
+                }, 1, &spec, nil, nil)
+                handlerInstalled = true
+            }
+            var r: EventHotKeyRef?
+            let id = EventHotKeyID(signature: OSType(0x4152_4553), id: 1) // "ARES"
+            if RegisterEventHotKey(UInt32(kVK_Escape), 0, id, GetApplicationEventTarget(), 0, &r) == noErr {
+                ref = r
+            } else {
+                NSLog("AnyRemote: privacy curtain: Esc hot key not registered")
+            }
+        } else if !on, let r = ref {
+            UnregisterEventHotKey(r)
+            ref = nil
+        }
+    }
+
+    /// Lets go of the hot key around a remote Esc.
+    func passRemoteEsc(_ post: () -> Void) {
+        let run = {
+            self.lock.lock()
+            self.pausedUntil = Date().addingTimeInterval(0.25)
+            self.sync()
+            self.lock.unlock()
+        }
+        if Thread.isMainThread { run() } else { DispatchQueue.main.sync(execute: run) }
+        post()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            self.lock.lock()
+            self.sync()
+            self.lock.unlock()
+        }
+    }
+}
+
+let curtainHotKey = CurtainHotKey()
+
+/// What a whole display's picture shows: everything but this app's own windows, the privacy
+/// curtain among them (listing the curtain's windows alone is not enough: ScreenCaptureKit may
+/// not have them yet).
+func displayFilter(_ d: SCDisplay, selfApp: SCRunningApplication?, curtain: [SCWindow]) -> SCContentFilter {
+    if let selfApp {
+        return SCContentFilter(display: d, excludingApplications: [selfApp], exceptingWindows: [])
+    }
+    return SCContentFilter(display: d, excludingWindows: curtain)
+}
+
+/// What the privacy curtain shows: a blue "updating" screen, which asks nobody anything and
+/// explains why the computer can't be used for now.
+final class CurtainView: NSView {
+    static let blue = NSColor(srgbRed: 0, green: 0.47, blue: 0.84, alpha: 1)
+    private let spinner = DotsSpinner()
+    private let title = NSTextField(labelWithString: "")
+    private let detail = NSTextField(labelWithString: "请不要关闭计算机，这可能需要一些时间。")
+    private var timer: Timer?
+    private var percent = 0
+    private static var shared = 0 // the same number on every screen, kept between curtains
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = Self.blue.cgColor
+        for l in [title, detail] {
+            l.textColor = .white
+            l.alignment = .center
+            l.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(l)
+        }
+        title.font = .systemFont(ofSize: 26, weight: .light)
+        detail.font = .systemFont(ofSize: 20, weight: .light)
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(spinner)
+        NSLayoutConstraint.activate([
+            spinner.centerXAnchor.constraint(equalTo: centerXAnchor),
+            spinner.bottomAnchor.constraint(equalTo: centerYAnchor, constant: -30),
+            spinner.widthAnchor.constraint(equalToConstant: 64),
+            spinner.heightAnchor.constraint(equalToConstant: 64),
+            title.centerXAnchor.constraint(equalTo: centerXAnchor),
+            title.topAnchor.constraint(equalTo: centerYAnchor, constant: 10),
+            detail.centerXAnchor.constraint(equalTo: centerXAnchor),
+            detail.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 12),
+        ])
+        percent = Self.shared
+        showPercent()
+        // Creeps up and stops short of the end, as such screens do.
+        timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if Self.shared < 99 && Int.random(in: 0..<3) > 0 { Self.shared += 1 }
+            self.percent = Self.shared
+            self.showPercent()
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { timer?.invalidate() }
+    }
+
+    private func showPercent() {
+        title.stringValue = "正在进行更新 \(percent)%"
+    }
+}
+
+/// White dots chasing round a circle.
+final class DotsSpinner: NSView {
+    private var phase: CGFloat = 0
+    private var timer: Timer?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.phase += 0.09
+            self.needsDisplay = true
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { timer?.invalidate() }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let c = CGPoint(x: bounds.midX, y: bounds.midY)
+        let r = min(bounds.width, bounds.height) / 2 - 4
+        NSColor.white.setFill()
+        for i in 0..<5 {
+            // Each dot a little behind the one before, quick at the bottom, slow at the top.
+            var a = phase - CGFloat(i) * 0.42
+            a += 0.6 * sin(a)
+            let p = CGPoint(x: c.x + r * cos(.pi / 2 - a), y: c.y + r * sin(.pi / 2 - a))
+            NSBezierPath(ovalIn: NSRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6)).fill()
+        }
+    }
+}
+
+@_cdecl("ar_set_privacy_curtain")
+public func ar_set_privacy_curtain(_ on: Int32) {
+    PrivacyCurtain.shared.set(on != 0)
+}
+
 private let sessionsLock = NSLock()
 private var sessions: [UInt64: WindowStreamSession] = [:]
 private var nextSessionHandle: UInt64 = 1
+
+// MARK: - Phone-shaped screen
+
+/// A virtual screen shaped like the phone watching (CGVirtualDisplay, private in CoreGraphics), at
+/// twice its points in pixels like a Retina screen, that the watched display mirrors while the
+/// stream runs: the whole desktop then has the phone's shape instead of showing as a thin strip.
+///
+/// It goes away by itself with this process (WindowServer removes a process's virtual screens, and
+/// the mirroring is set up for this app only), so neither a crash nor a quit leaves the Mac's
+/// screens changed. A stream that stops lets it go a moment later, so a stream started again
+/// straight after (a reconnect, a new setting) keeps it rather than rearranging the screen twice.
+///
+/// The process that makes a virtual screen can't see its display modes (CGDisplayCopyAllDisplayModes
+/// is empty there), and the screen starts at one pixel a point: the app starts a copy of itself
+/// (ar_display_mode_helper) to switch it to the two-pixels-a-point mode.
+final class PhoneScreen: @unchecked Sendable {
+    static let shared = PhoneScreen()
+
+    private let lock = NSLock()
+    private let queue = DispatchQueue(label: "anyremote.phone-screen")
+    private var display: NSObject?            // the CGVirtualDisplay
+    private(set) var virtualID: CGDirectDisplayID = 0
+    private var physicalID: CGDirectDisplayID = 0
+    private var size = (w: 0, h: 0)           // points
+    private var users = 0
+    private var generation = 0                // bumped by every acquire, to call off a pending release
+    private var savedFrames: [UInt32: CGRect] = [:] // the display's windows before: macOS doesn't put back all of them
+    private var savedMode: Int32 = -1 // the display's own mode before, to bring its picture back sharp
+
+    /// Pixels the screen can have on either side, so both of a phone's shapes fit, upright and turned.
+    private static let maxPixels = 3200
+
+    /// The phone-shaped screen for the display physical, w × h points, made if need be; its ID, or
+    /// nil when it can't be had (the stream then shows the display as it is).
+    func acquire(physical: CGDirectDisplayID, w: Int, h: Int) -> CGDirectDisplayID? {
+        lock.lock()
+        defer { lock.unlock() }
+        generation += 1
+        if display != nil {
+            if physicalID == physical {
+                users += 1
+                if size != (w, h) && !reshapeLocked(w: w, h: h) {
+                    users -= 1
+                    return nil
+                }
+                return virtualID
+            }
+            guard users == 0 else { return nil } // another display has it
+            teardownLocked()
+        }
+        guard makeLocked(physical: physical, w: w, h: h) else {
+            teardownLocked()
+            return nil
+        }
+        users = 1
+        return virtualID
+    }
+
+    /// Gives the screen its new shape (the phone turned).
+    func reshape(w: Int, h: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard display != nil else { return false }
+        return size == (w, h) || reshapeLocked(w: w, h: h)
+    }
+
+    /// One stream is done with the screen: it goes once none uses it, after a moment.
+    func release() {
+        lock.lock()
+        users = max(0, users - 1)
+        let gen = generation
+        let idle = users == 0
+        lock.unlock()
+        guard idle else { return }
+        queue.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            if self.users == 0 && self.generation == gen { self.teardownLocked() }
+            self.lock.unlock()
+        }
+    }
+
+    /// The display physical is about to be streamed as it is: a screen left over from a stream
+    /// that just ended goes now, so the display isn't mirrored into it any more.
+    func dropIdle(for physical: CGDirectDisplayID) {
+        lock.lock()
+        defer { lock.unlock() }
+        if display != nil && users == 0 && (physicalID == physical || virtualID == physical) { teardownLocked() }
+    }
+
+    func isVirtual(_ id: CGDirectDisplayID) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return display != nil && id == virtualID
+    }
+
+    // MARK: Making and unmaking
+
+    private func makeLocked(physical: CGDirectDisplayID, w: Int, h: Int) -> Bool {
+        guard let descClass = NSClassFromString("CGVirtualDisplayDescriptor") as? NSObject.Type,
+              let displayClass = NSClassFromString("CGVirtualDisplay") else {
+            setLastError("CGVirtualDisplay not available")
+            return false
+        }
+        let desc = descClass.init()
+        desc.setValue(queue, forKey: "queue")
+        desc.setValue("AnyRemote 手机屏", forKey: "name")
+        desc.setValue(NSNumber(value: UInt32(Self.maxPixels)), forKey: "maxPixelsWide")
+        desc.setValue(NSNumber(value: UInt32(Self.maxPixels)), forKey: "maxPixelsHigh")
+        // About a phone's density, 460 pixels an inch: what the Mac takes the screen's size for.
+        let mm = Double(Self.maxPixels) / 460.0 * 25.4
+        desc.setValue(NSValue(size: NSSize(width: mm, height: mm)), forKey: "sizeInMillimeters")
+        desc.setValue(NSNumber(value: UInt32(0xA7E0)), forKey: "vendorID")
+        desc.setValue(NSNumber(value: UInt32(0x0001)), forKey: "productID")
+        desc.setValue(NSNumber(value: UInt32(0x0001)), forKey: "serialNum")
+
+        // [[CGVirtualDisplay alloc] initWithDescriptor:desc]
+        typealias InitFn = @convention(c) (UnsafeMutableRawPointer, Selector, AnyObject) -> UnsafeMutableRawPointer?
+        let initSel = NSSelectorFromString("initWithDescriptor:")
+        guard let allocated = (displayClass as AnyObject).perform(NSSelectorFromString("alloc")),
+              let initIMP = class_getMethodImplementation(displayClass, initSel) else { return false }
+        let raw = allocated.toOpaque() // owned (+1): init takes it over
+        guard let made = unsafeBitCast(initIMP, to: InitFn.self)(raw, initSel, desc) else {
+            setLastError("CGVirtualDisplay could not be made")
+            return false
+        }
+        let vd = Unmanaged<NSObject>.fromOpaque(made).takeRetainedValue()
+        guard let id = (vd.value(forKey: "displayID") as? NSNumber)?.uint32Value, id != 0 else {
+            setLastError("CGVirtualDisplay has no display ID")
+            return false
+        }
+        display = vd
+        virtualID = id
+        physicalID = physical
+        savedFrames = Self.windowFrames(on: CGDisplayBounds(physical))
+        savedMode = DisplayLink.currentMode(physical)
+        guard reshapeLocked(w: w, h: h) else { return false }
+
+        // The display shows what the phone-shaped screen shows. For this app only: undone when it quits.
+        var cfg: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&cfg) == .success else { return false }
+        if CGConfigureDisplayMirrorOfDisplay(cfg, physical, id) != .success {
+            CGCancelDisplayConfiguration(cfg)
+            setLastError("could not mirror display \(physical)")
+            return false
+        }
+        guard CGCompleteDisplayConfiguration(cfg, .forAppOnly) == .success else {
+            setLastError("could not mirror display \(physical)")
+            return false
+        }
+        return waitForBounds(w: w, h: h)
+    }
+
+    /// Offers the modes of a w × h point screen and switches to the Retina one.
+    private func reshapeLocked(w: Int, h: Int) -> Bool {
+        let modes = [Self.mode(w * 2, h * 2), Self.mode(w, h)].compactMap { $0 }
+        guard let vd = display, modes.count == 2,
+              let settingsClass = NSClassFromString("CGVirtualDisplaySettings") as? NSObject.Type else { return false }
+        let settings = settingsClass.init()
+        settings.setValue(modes, forKey: "modes")
+        settings.setValue(NSNumber(value: UInt32(1)), forKey: "hiDPI")
+        typealias ApplyFn = @convention(c) (AnyObject, Selector, AnyObject) -> Bool
+        let applySel = NSSelectorFromString("applySettings:")
+        guard let imp = class_getMethodImplementation(type(of: vd), applySel),
+              unsafeBitCast(imp, to: ApplyFn.self)(vd, applySel, settings) else {
+            setLastError("CGVirtualDisplay refused its modes")
+            return false
+        }
+        guard switchToRetina(w: w) else { return false }
+        size = (w, h)
+        return waitForBounds(w: w, h: h)
+    }
+
+    /// A CGVirtualDisplayMode of w × h at 60 Hz.
+    private static func mode(_ w: Int, _ h: Int) -> NSObject? {
+        guard let cls = NSClassFromString("CGVirtualDisplayMode") else { return nil }
+        typealias InitFn = @convention(c) (UnsafeMutableRawPointer, Selector, UInt, UInt, Double) -> UnsafeMutableRawPointer?
+        let sel = NSSelectorFromString("initWithWidth:height:refreshRate:")
+        guard let allocated = (cls as AnyObject).perform(NSSelectorFromString("alloc")),
+              let imp = class_getMethodImplementation(cls, sel),
+              let made = unsafeBitCast(imp, to: InitFn.self)(allocated.toOpaque(), sel, UInt(w), UInt(h), 60) else { return nil }
+        return Unmanaged<NSObject>.fromOpaque(made).takeRetainedValue()
+    }
+
+    /// Has a copy of the app switch the screen to w points at two pixels each.
+    private func switchToRetina(w: Int) -> Bool {
+        guard let exe = Bundle.main.executablePath ?? CommandLine.arguments.first else { return false }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: exe)
+        p.arguments = [displayModeHelperFlag, "\(virtualID)", "\(w)", "\(w * 2)"]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch {
+            setLastError("display mode helper: \(error.localizedDescription)")
+            return false
+        }
+        let done = DispatchSemaphore(value: 0)
+        p.terminationHandler = { _ in done.signal() }
+        if p.isRunning && done.wait(timeout: .now() + 8) == .timedOut {
+            p.terminate()
+            setLastError("display mode helper timed out")
+            return false
+        }
+        guard p.terminationStatus == 0 else {
+            setLastError("display mode helper failed (\(p.terminationStatus))")
+            return false
+        }
+        return true
+    }
+
+    /// Waits for the screen to take its new size, which a moment after the switch is what the
+    /// stream will capture.
+    private func waitForBounds(w: Int, h: Int) -> Bool {
+        for _ in 0..<40 {
+            let b = CGDisplayBounds(virtualID)
+            if Int(b.width) == w && Int(b.height) == h { return true }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        setLastError("phone screen did not take \(w)×\(h)")
+        return false
+    }
+
+    private func teardownLocked() {
+        guard display != nil else { return }
+        if physicalID != 0 {
+            var cfg: CGDisplayConfigRef?
+            if CGBeginDisplayConfiguration(&cfg) == .success {
+                if CGConfigureDisplayMirrorOfDisplay(cfg, physicalID, kCGNullDirectDisplay) == .success {
+                    CGCompleteDisplayConfiguration(cfg, .forAppOnly)
+                } else {
+                    CGCancelDisplayConfiguration(cfg)
+                }
+            }
+        }
+        display = nil // WindowServer takes the screen away
+        // Wait for the display to be its own again, so a stream of it can start straight after.
+        for _ in 0..<40 where physicalID != 0 && CGDisplayMirrorsDisplay(physicalID) != kCGNullDirectDisplay {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        // Back from showing the phone's screen, a monitor sometimes keeps a blurry signal while the
+        // picture itself is sharp (screenshots look fine): another mode and back makes the Mac and
+        // the monitor agree on the signal again.
+        if physicalID != 0 && savedMode >= 0 {
+            DisplayLink.renegotiate(physicalID, mode: savedMode)
+        }
+        savedMode = -1
+        virtualID = 0
+        physicalID = 0
+        size = (0, 0)
+        users = 0
+        // macOS puts most windows back where they were; one it squeezed onto the phone's screen
+        // sometimes stays squeezed. Give those their place back, once the screen has settled.
+        let frames = savedFrames
+        savedFrames = [:]
+        if !frames.isEmpty {
+            Thread.sleep(forTimeInterval: 0.6)
+            Self.restore(frames)
+        }
+    }
+
+    /// The ordinary windows showing on the display with bounds display, by window number.
+    private static func windowFrames(on display: CGRect) -> [UInt32: CGRect] {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        var out: [UInt32: CGRect] = [:]
+        for w in list where (w[kCGWindowLayer as String] as? Int) == 0 {
+            guard let num = w[kCGWindowNumber as String] as? UInt32,
+                  let dict = w[kCGWindowBounds as String] as? NSDictionary,
+                  let b = CGRect(dictionaryRepresentation: dict as CFDictionary),
+                  b.intersects(display) else { continue }
+            out[num] = b
+        }
+        return out
+    }
+
+    /// Moves and sizes each window that isn't where frames has it back there.
+    private static func restore(_ frames: [UInt32: CGRect]) {
+        for (id, want) in frames {
+            guard let now = findWindowBoundsAndPID(windowID: id), now.pid > 0 else { continue } // closed meanwhile
+            let b = now.bounds
+            if abs(b.minX - want.minX) < 2 && abs(b.minY - want.minY) < 2 && abs(b.width - want.width) < 2 && abs(b.height - want.height) < 2 { continue }
+            guard let axWin = matchAXWindow(appElem: AXUIElementCreateApplication(now.pid), targetBounds: b) else { continue }
+            var pos = want.origin, size = want.size
+            guard let p = AXValueCreate(.cgPoint, &pos), let sz = AXValueCreate(.cgSize, &size) else { continue }
+            // Position first so the size fits on the screen, then once more in case the size moved it.
+            AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, p)
+            AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, sz)
+            AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, p)
+        }
+    }
+}
+
+/// The argument that starts the app as the helper switching a virtual screen's mode.
+let displayModeHelperFlag = "--anyremote-display-mode"
+
+/// Switches the display to the mode w points wide at pw pixels, from a process other than the one
+/// that made the display (which can't see its modes): the app started again with
+/// displayModeHelperFlag. 0 when switched; 1 when the mode never showed up; 2 when the switch failed.
+@_cdecl("ar_display_mode_helper")
+public func ar_display_mode_helper(_ displayID: UInt32, _ w: Int32, _ pw: Int32) -> Int32 {
+    var mode: CGDisplayMode?
+    for _ in 0..<60 { // the screen's modes show up a moment after it is made
+        let opts = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue] as CFDictionary
+        let all = (CGDisplayCopyAllDisplayModes(displayID, opts) as? [CGDisplayMode]) ?? []
+        mode = all.first { $0.width == Int(w) && $0.pixelWidth == Int(pw) }
+        if mode != nil { break }
+        Thread.sleep(forTimeInterval: 0.1)
+    }
+    guard let mode else { return 1 }
+    var cfg: CGDisplayConfigRef?
+    guard CGBeginDisplayConfiguration(&cfg) == .success else { return 2 }
+    guard CGConfigureDisplayWithDisplayMode(cfg, displayID, mode, nil) == .success else {
+        CGCancelDisplayConfiguration(cfg)
+        return 2
+    }
+    // For the session, not this helper only, which quits straight away. It belongs to the virtual
+    // screen alone, so it goes with it.
+    return CGCompleteDisplayConfiguration(cfg, .forSession) == .success ? 0 : 2
+}
 
 // MARK: - Window Lookup, Focus & Full Virtual Key Mapping
 
@@ -836,11 +1568,14 @@ private func postKeyEvent(pid: pid_t, toPIDOnly: Bool, code: CGKeyCode, down: Bo
     let src = CGEventSource(stateID: .hidSystemState)
     guard let ke = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: down) else { return }
     ke.flags = flags
+    ke.setIntegerValueField(.eventSourceUserData, value: remoteKeyMark)
     if down && isRepeat {
         ke.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
     }
     if toPIDOnly && pid > 0 {
         ke.postToPid(pid)
+    } else if code == 53 && down {
+        curtainHotKey.passRemoteEsc { ke.post(tap: .cghidEventTap) }
     } else {
         ke.post(tap: .cghidEventTap)
     }
@@ -968,6 +1703,8 @@ private func postLockScreenTap(src: CGEventSource?, code: CGKeyCode, flags: CGEv
        let up = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: false) {
         down.flags = flags
         up.flags = flags
+        down.setIntegerValueField(.eventSourceUserData, value: remoteKeyMark)
+        up.setIntegerValueField(.eventSourceUserData, value: remoteKeyMark)
         down.post(tap: .cghidEventTap)
         usleep(8_000)
         up.post(tap: .cghidEventTap)
@@ -1231,7 +1968,10 @@ public func ar_list_displays_json() -> UnsafeMutablePointer<CChar>? {
         }
     }
     let main = CGMainDisplayID()
-    let out: [[String: Any]] = ids.prefix(Int(count)).map { id in
+    // The phone-shaped screen is how a display is shown, not a display of its own; a display
+    // mirroring another shows the same picture, so only the one it mirrors is listed.
+    let out: [[String: Any]] = ids.prefix(Int(count))
+        .filter { !PhoneScreen.shared.isVirtual($0) && CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay }.map { id in
         let b = CGDisplayBounds(id)
         return [
             "display_id": Int(id | displayStreamFlag),
@@ -1508,6 +2248,7 @@ public func ar_inject_input_json(_ cJson: UnsafePointer<CChar>?) -> Int32 {
 
 @_cdecl("ar_stream_start")
 public func ar_stream_start(_ windowID: UInt32, _ maxFPS: Int32, _ maxWidth: Int32, _ quality: Int32, _ showCursor: Int32) -> UInt64 {
+    if let d = displayIDOfStream(windowID) { PhoneScreen.shared.dropIdle(for: d) }
     let sess = WindowStreamSession(windowID: windowID, maxWidth: Int(maxWidth), quality: Int(quality), showCursor: showCursor != 0)
     guard sess.start(maxFPS: Int(maxFPS)) else {
         return 0
@@ -1525,9 +2266,28 @@ public func ar_stream_start(_ windowID: UInt32, _ maxFPS: Int32, _ maxWidth: Int
 /// pictures with ar_stream_poll_h264, whose outCodec says which.
 @_cdecl("ar_stream_start2")
 public func ar_stream_start2(_ windowID: UInt32, _ maxFPS: Int32, _ maxWidth: Int32, _ quality: Int32, _ showCursor: Int32, _ codec: Int32) -> UInt64 {
+    ar_stream_start3(windowID, maxFPS, maxWidth, quality, showCursor, codec, 0, 0)
+}
+
+/// Like ar_stream_start2, and a whole display with fitW × fitH (points, both over 0) is shown
+/// through a phone-shaped screen of that size (PhoneScreen); when there can't be one, the display
+/// as it is. ar_stream_phone_screen tells which.
+@_cdecl("ar_stream_start3")
+public func ar_stream_start3(_ windowID: UInt32, _ maxFPS: Int32, _ maxWidth: Int32, _ quality: Int32, _ showCursor: Int32, _ codec: Int32,
+                             _ fitW: Int32, _ fitH: Int32) -> UInt64 {
+    var shown: CGDirectDisplayID?
+    if let d = displayIDOfStream(windowID) {
+        if fitW > 0 && fitH > 0 {
+            shown = PhoneScreen.shared.acquire(physical: d, w: Int(fitW), h: Int(fitH))
+        } else {
+            PhoneScreen.shared.dropIdle(for: d)
+        }
+    }
     let sess = WindowStreamSession(windowID: windowID, maxWidth: Int(maxWidth), quality: Int(quality), showCursor: showCursor != 0,
                                    h264: codec == 2, hevc: codec == 4 || codec == 5, fullChroma: codec == 5)
+    sess.captureDisplay = shown
     guard sess.start(maxFPS: Int(maxFPS)) else {
+        if shown != nil { PhoneScreen.shared.release() }
         return 0
     }
     sessionsLock.lock()
@@ -1634,6 +2394,28 @@ public func ar_stream_update(_ handle: UInt64, _ maxFPS: Int32, _ maxWidth: Int3
     let sess = sessions[handle]
     sessionsLock.unlock()
     sess?.update(maxFPS: Int(maxFPS), maxWidth: Int(maxWidth), quality: Int(quality), showCursor: showCursor != 0)
+}
+
+/// Whether the stream shows its display through the phone-shaped screen: 1 when it does.
+@_cdecl("ar_stream_phone_screen")
+public func ar_stream_phone_screen(_ handle: UInt64) -> Int32 {
+    sessionsLock.lock()
+    let sess = sessions[handle]
+    sessionsLock.unlock()
+    return sess?.captureDisplay != nil ? 1 : 0
+}
+
+/// Gives the stream's phone-shaped screen a new size, w × h points (the phone turned): 1 when it
+/// took it, 0 when the stream has none or the screen refused.
+@_cdecl("ar_stream_fit")
+public func ar_stream_fit(_ handle: UInt64, _ w: Int32, _ h: Int32) -> Int32 {
+    sessionsLock.lock()
+    let sess = sessions[handle]
+    sessionsLock.unlock()
+    guard let sess, sess.captureDisplay != nil, w > 0, h > 0 else { return 0 }
+    guard PhoneScreen.shared.reshape(w: Int(w), h: Int(h)) else { return 0 }
+    sess.refit()
+    return 1
 }
 
 @_cdecl("ar_stream_stop")
@@ -1866,6 +2648,65 @@ public func ar_app_icon(_ path: UnsafePointer<CChar>?, _ size: Int32, _ outLen: 
 
 // MARK: - Window thumbnails
 
+/// The main screen's desktop picture, scaled to at most maxWidth pixels wide, as JPEG: from the
+/// picture's file, or, for wallpapers with no plain file (aerials, colors), a capture of the
+/// desktop alone with no windows on it.
+private func wallpaperJPEG(
+    maxWidth: Int,
+    _ outWidth: UnsafeMutablePointer<UInt32>?,
+    _ outHeight: UnsafeMutablePointer<UInt32>?,
+    _ outLen: UnsafeMutablePointer<Int32>?
+) -> UnsafeMutableRawPointer? {
+    var image: CGImage?
+    let screen: NSScreen? = Thread.isMainThread ? NSScreen.screens.first : DispatchQueue.main.sync { NSScreen.screens.first }
+    if let screen, let url = NSWorkspace.shared.desktopImageURL(for: screen),
+       let src = CGImageSourceCreateWithURL(url as CFURL, nil) {
+        image = CGImageSourceCreateThumbnailAtIndex(src, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(64, maxWidth),
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ] as CFDictionary)
+    }
+    if image == nil, #available(macOS 14.0, *) {
+        // The desktop's own windows only (the wallpaper and its agent), on the main display.
+        let sem = DispatchSemaphore(value: 0)
+        var display: SCDisplay?
+        var desk: [SCWindow] = []
+        SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { content, _ in
+            display = content?.displays.first(where: { $0.displayID == CGMainDisplayID() })
+            desk = content?.windows.filter {
+                let b = $0.owningApplication?.bundleIdentifier ?? ""
+                return b == "com.apple.wallpaper.agent" || (b == "com.apple.dock" && ($0.title ?? "").hasPrefix("Wallpaper"))
+            } ?? []
+            sem.signal()
+        }
+        if sem.wait(timeout: .now() + 3.0) == .timedOut { return nil }
+        if let d = display, !desk.isEmpty {
+            let cfg = SCStreamConfiguration()
+            let scale = min(1.0, Double(max(64, maxWidth)) / Double(d.width * 2))
+            cfg.width = max(32, Int(Double(d.width * 2) * scale))
+            cfg.height = max(24, Int(Double(d.height * 2) * scale))
+            cfg.showsCursor = false
+            let shot = DispatchSemaphore(value: 0)
+            SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: d, including: desk), configuration: cfg) { img, _ in
+                image = img
+                shot.signal()
+            }
+            if shot.wait(timeout: .now() + 3.0) == .timedOut { return nil }
+        }
+    }
+    guard let cg = image else { return nil }
+    let data = NSMutableData()
+    guard let dest = CGImageDestinationCreateWithData(data as CFMutableData, "public.jpeg" as CFString, 1, nil) else { return nil }
+    CGImageDestinationAddImage(dest, cg, [kCGImageDestinationLossyCompressionQuality: 0.72] as CFDictionary)
+    guard CGImageDestinationFinalize(dest), data.length > 0, let buf = malloc(data.length) else { return nil }
+    memcpy(buf, data.bytes, data.length)
+    outWidth?.pointee = UInt32(cg.width)
+    outHeight?.pointee = UInt32(cg.height)
+    outLen?.pointee = Int32(data.length)
+    return buf
+}
+
 /// Captures one still image of a window, scaled to at most maxWidth pixels wide, as JPEG. Returns a
 /// malloc'd buffer (free with ar_free_buffer) and its size, or nil when the window cannot be captured.
 @_cdecl("ar_window_thumbnail")
@@ -1876,22 +2717,47 @@ public func ar_window_thumbnail(
     _ outHeight: UnsafeMutablePointer<UInt32>?,
     _ outLen: UnsafeMutablePointer<Int32>?
 ) -> UnsafeMutableRawPointer? {
+    if windowID == 0xFFFF_FFFF { // the main screen's desktop picture
+        return wallpaperJPEG(maxWidth: Int(maxWidth), outWidth, outHeight, outLen)
+    }
     guard #available(macOS 14.0, *) else {
         setLastError("window thumbnails need macOS 14")
         return nil
     }
     let contentSem = DispatchSemaphore(value: 0)
     var target: SCWindow?
+    var screen: SCDisplay?
+    let displayID = displayIDOfStream(windowID) // a whole display: the computers list's still
+    let curtainIDs = PrivacyCurtain.shared.windowIDs
+    var curtain: [SCWindow] = []
+    var selfApp: SCRunningApplication?
     SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { content, _ in
-        target = content?.windows.first(where: { $0.windowID == windowID })
+        if let displayID {
+            screen = content?.displays.first(where: { $0.displayID == displayID })
+            curtain = content?.windows.filter { curtainIDs.contains($0.windowID) } ?? []
+            selfApp = content?.applications.first { $0.processID == getpid() }
+        } else {
+            target = content?.windows.first(where: { $0.windowID == windowID })
+        }
         contentSem.signal()
     }
     if contentSem.wait(timeout: .now() + 3.0) == .timedOut { return nil }
-    guard let win = target, win.frame.width > 0, win.frame.height > 0 else { return nil }
+    let filter: SCContentFilter
+    let frame: CGRect
+    if let d = screen {
+        filter = displayFilter(d, selfApp: selfApp, curtain: curtain)
+        frame = CGRect(x: 0, y: 0, width: d.width, height: d.height)
+    } else if let win = target {
+        filter = SCContentFilter(desktopIndependentWindow: win)
+        frame = win.frame
+    } else {
+        return nil
+    }
+    guard frame.width > 0, frame.height > 0 else { return nil }
 
     let cfg = SCStreamConfiguration()
-    let natW = Double(win.frame.width) * 2.0
-    let natH = Double(win.frame.height) * 2.0
+    let natW = Double(frame.width) * 2.0
+    let natH = Double(frame.height) * 2.0
     let scale = min(1.0, Double(max(64, maxWidth)) / natW)
     cfg.width = max(32, Int(natW * scale))
     cfg.height = max(24, Int(natH * scale))
@@ -1900,7 +2766,7 @@ public func ar_window_thumbnail(
 
     let shotSem = DispatchSemaphore(value: 0)
     var image: CGImage?
-    SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: win), configuration: cfg) { img, _ in
+    SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) { img, _ in
         image = img
         shotSem.signal()
     }
@@ -1915,5 +2781,225 @@ public func ar_window_thumbnail(
     outWidth?.pointee = UInt32(cg.width)
     outHeight?.pointee = UInt32(cg.height)
     outLen?.pointee = Int32(data.length)
+    return buf
+}
+
+// MARK: - Power (电源)
+
+/// Locks the screen at once, as Control-Command-Q does: 0 when done.
+@_cdecl("ar_lock_screen")
+public func ar_lock_screen() -> Int32 {
+    guard let h = dlopen("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login", RTLD_LAZY),
+          let sym = dlsym(h, "SACLockScreenImmediate") else {
+        setLastError("this macOS has no SACLockScreenImmediate")
+        return -1
+    }
+    typealias Lock = @convention(c) () -> Int32
+    return unsafeBitCast(sym, to: Lock.self)()
+}
+
+// MARK: - The computer's sound (远程声音)
+
+
+/// Captures what the Mac plays (less AnyRemote's own sound) with ScreenCaptureKit and encodes it
+/// as AAC-LC, 48 kHz stereo. Packets wait in a short queue for ar_audio_poll; when nobody takes
+/// them the oldest go, so the sound never falls behind.
+final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    static let sampleRate = 48000.0
+    static let channels: AVAudioChannelCount = 2
+    private var stream: SCStream?
+    private let queue = DispatchQueue(label: "anyremote.audio")
+    private var converter: AVAudioConverter?
+    private var pcmFormat: AVAudioFormat?
+    private let aacFormat: AVAudioFormat
+    private let lock = NSLock()
+    private var packets: [(ts: UInt64, data: Data)] = []
+    // PCM not yet encoded: the encoder takes 1024 frames a packet.
+    private var pending: AVAudioPCMBuffer?
+
+    override init() {
+        var asbd = AudioStreamBasicDescription(mSampleRate: AudioCapture.sampleRate, mFormatID: kAudioFormatMPEG4AAC,
+                                               mFormatFlags: 0, mBytesPerPacket: 0, mFramesPerPacket: 1024,
+                                               mBytesPerFrame: 0, mChannelsPerFrame: UInt32(AudioCapture.channels),
+                                               mBitsPerChannel: 0, mReserved: 0)
+        aacFormat = AVAudioFormat(streamDescription: &asbd)!
+        super.init()
+    }
+
+    func start() -> Bool {
+        let sem = DispatchSemaphore(value: 0)
+        var content: SCShareableContent?
+        var err: Error?
+        SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { c, e in
+            content = c; err = e; sem.signal()
+        }
+        guard sem.wait(timeout: .now() + 5) == .success, let content, let display = content.displays.first else {
+            setLastError("no display to capture sound from: \(err?.localizedDescription ?? "timed out")")
+            return false
+        }
+        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let cfg = SCStreamConfiguration()
+        cfg.capturesAudio = true
+        cfg.excludesCurrentProcessAudio = true
+        cfg.sampleRate = Int(AudioCapture.sampleRate)
+        cfg.channelCount = Int(AudioCapture.channels)
+        // The picture isn't wanted: as small and rare as ScreenCaptureKit allows.
+        cfg.width = 2
+        cfg.height = 2
+        cfg.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+        cfg.queueDepth = 3
+        let s = SCStream(filter: filter, configuration: cfg, delegate: self)
+        do {
+            try s.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
+            try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        } catch {
+            setLastError("audio output: \(error.localizedDescription)")
+            return false
+        }
+        var startErr: Error?
+        let started = DispatchSemaphore(value: 0)
+        s.startCapture { e in startErr = e; started.signal() }
+        guard started.wait(timeout: .now() + 5) == .success else {
+            setLastError("audio capture timed out")
+            return false
+        }
+        if let startErr {
+            setLastError("audio capture failed: \(startErr.localizedDescription)")
+            return false
+        }
+        stream = s
+        return true
+    }
+
+    func stop() {
+        stream?.stopCapture { _ in }
+        stream = nil
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        setLastError("audio capture stopped: \(error.localizedDescription)")
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .audio, sb.isValid, let fd = CMSampleBufferGetFormatDescription(sb),
+              let asbdPtr = CMAudioFormatDescriptionGetStreamBasicDescription(fd) else { return }
+        let frames = AVAudioFrameCount(CMSampleBufferGetNumSamples(sb))
+        guard frames > 0 else { return }
+        var asbd = asbdPtr.pointee
+        guard let inFormat = AVAudioFormat(streamDescription: &asbd) else { return }
+        if pcmFormat == nil || pcmFormat! != inFormat {
+            pcmFormat = inFormat
+            converter = AVAudioConverter(from: inFormat, to: aacFormat)
+            converter?.bitRate = 128_000
+            pending = nil
+        }
+        guard let buf = AVAudioPCMBuffer(pcmFormat: inFormat, frameCapacity: frames) else { return }
+        buf.frameLength = frames
+        let st = CMSampleBufferCopyPCMDataIntoAudioBufferList(sb, at: 0, frameCount: Int32(frames), into: buf.mutableAudioBufferList)
+        guard st == noErr else { return }
+        append(buf)
+        encodeWhole()
+    }
+
+    private func append(_ buf: AVAudioPCMBuffer) {
+        guard let fmt = pcmFormat else { return }
+        let have = pending?.frameLength ?? 0
+        guard let joined = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: have + buf.frameLength) else { return }
+        for src in [pending, buf].compactMap({ $0 }) {
+            copyFrames(src, into: joined)
+        }
+        pending = joined
+    }
+
+    private func copyFrames(_ src: AVAudioPCMBuffer, into dst: AVAudioPCMBuffer, from: AVAudioFrameCount = 0, count: AVAudioFrameCount? = nil) {
+        let n = count ?? (src.frameLength - from)
+        let srcList = UnsafeMutableAudioBufferListPointer(src.mutableAudioBufferList)
+        let dstList = UnsafeMutableAudioBufferListPointer(dst.mutableAudioBufferList)
+        let bpf = Int(src.format.streamDescription.pointee.mBytesPerFrame)
+        for i in 0..<min(srcList.count, dstList.count) {
+            guard let s = srcList[i].mData, let d = dstList[i].mData else { continue }
+            memcpy(d + Int(dst.frameLength) * bpf, s + Int(from) * bpf, Int(n) * bpf)
+            dstList[i].mDataByteSize = UInt32((Int(dst.frameLength) + Int(n)) * bpf)
+        }
+        dst.frameLength += n
+    }
+
+    /// Encodes every whole 1024 frames waiting; the rest waits for more.
+    private func encodeWhole() {
+        guard let conv = converter, let fmt = pcmFormat, let all = pending else { return }
+        var used: AVAudioFrameCount = 0
+        while all.frameLength - used >= 1024 {
+            guard let chunk = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 1024) else { return }
+            copyFrames(all, into: chunk, from: used, count: 1024)
+            used += 1024
+            let out = AVAudioCompressedBuffer(format: aacFormat, packetCapacity: 4, maximumPacketSize: conv.maximumOutputPacketSize)
+            var fed = false
+            var cerr: NSError?
+            let status = conv.convert(to: out, error: &cerr) { _, outStatus in
+                if fed { outStatus.pointee = .noDataNow; return nil }
+                fed = true
+                outStatus.pointee = .haveData
+                return chunk
+            }
+            if status == .error { continue }
+            let ts = UInt64(Date().timeIntervalSince1970 * 1_000_000)
+            for i in 0..<Int(out.packetCount) {
+                guard let desc = out.packetDescriptions?[i] else { continue }
+                let data = Data(bytes: out.data + Int(desc.mStartOffset), count: Int(desc.mDataByteSize))
+                lock.lock()
+                packets.append((ts, data))
+                if packets.count > 50 { packets.removeFirst(packets.count - 50) } // ~1 s
+                lock.unlock()
+            }
+        }
+        if used > 0 {
+            let rest = all.frameLength - used
+            if let left = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: max(rest, 1)) {
+                if rest > 0 { copyFrames(all, into: left, from: used, count: rest) }
+                pending = left
+            }
+        }
+    }
+
+    func next() -> (ts: UInt64, data: Data)? {
+        lock.lock(); defer { lock.unlock() }
+        return packets.isEmpty ? nil : packets.removeFirst()
+    }
+}
+
+private var audioCaptures: [UInt64: AudioCapture] = [:]
+private var nextAudioHandle: UInt64 = 1
+private let audioLock = NSLock()
+
+/// Starts capturing the Mac's sound; 0 when it can't (ar_last_error says why).
+@_cdecl("ar_audio_start")
+public func ar_audio_start() -> UInt64 {
+    let cap = AudioCapture()
+    guard cap.start() else { return 0 }
+    audioLock.lock(); defer { audioLock.unlock() }
+    let h = nextAudioHandle
+    nextAudioHandle &+= 1
+    audioCaptures[h] = cap
+    return h
+}
+
+@_cdecl("ar_audio_stop")
+public func ar_audio_stop(_ handle: UInt64) {
+    audioLock.lock()
+    let cap = audioCaptures.removeValue(forKey: handle)
+    audioLock.unlock()
+    cap?.stop()
+}
+
+/// The next AAC packet (malloc'd, free with ar_free_buffer), or nil when none waits.
+@_cdecl("ar_audio_poll")
+public func ar_audio_poll(_ handle: UInt64, _ outTsUs: UnsafeMutablePointer<UInt64>?, _ outLen: UnsafeMutablePointer<Int32>?) -> UnsafeMutableRawPointer? {
+    audioLock.lock()
+    let cap = audioCaptures[handle]
+    audioLock.unlock()
+    guard let cap, let pk = cap.next(), pk.data.count > 0, let buf = malloc(pk.data.count) else { return nil }
+    pk.data.copyBytes(to: buf.assumingMemoryBound(to: UInt8.self), count: pk.data.count)
+    outTsUs?.pointee = pk.ts
+    outLen?.pointee = Int32(pk.data.count)
     return buf
 }

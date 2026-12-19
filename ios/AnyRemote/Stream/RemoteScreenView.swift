@@ -25,6 +25,12 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     /// The window's size in points on the computer, to turn finger movement into scroll distance.
     var windowPoints: CGSize = CGSize(width: 1440, height: 900)
     var cursor: CGPoint? { didSet { layoutCursor() } }
+    /// Worked like a trackpad (the whole desktop's 鼠标): one finger moves the cursor, a tap clicks
+    /// at it, two fingers scroll, a long press right-clicks or, moved, drags from the cursor.
+    var pointer = false
+    var onCursor: ((CGPoint) -> Void)?
+    var onPointerTap: ((Int) -> Void)?
+    private let twoTap = UITapGestureRecognizer()
     /// The phone's keyboard is up: the space left is wide and short, so the picture fills the width
     /// and shows the part last tapped (an input box, usually) instead of shrinking to fit.
     var keyboardUp = false {
@@ -117,9 +123,11 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         // Reflow shaped the window like this screen, so fill it. If the window still came out a
         // different shape (an app with a minimum width, a window taller than the computer's screen
         // allows), show all of it rather than cut its sides off.
-        if mode == .reflow {
-            let fill = max(bounds.width / w, bounds.height / h)
-            if abs((w / h) / (bounds.width / bounds.height) - 1) < 0.06 { scale = fill }
+        if mode == .reflow, !keyboardUp, abs((w / h) / (bounds.width / bounds.height) - 1) < 0.03 {
+            // The computer's screen has this shape to within a few points (whole points, even
+            // sizes, the video's own rounding): stretch it the last bit, so it is all there and
+            // the screen is full, rather than cut a sliver off or leave a thin bar.
+            return bounds
         }
         if keyboardUp { scale = max(scale, bounds.width / w) } // fill the width above the keyboard
         let size = CGSize(width: w * scale, height: h * scale)
@@ -239,7 +247,9 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         twoFingerPan.minimumNumberOfTouches = 2
         twoFingerPan.addTarget(self, action: #selector(handleTwoFingerPan(_:)))
         pinch.addTarget(self, action: #selector(handlePinch(_:)))
-        for g in [tap, press, pan, twoFingerPan, pinch] as [UIGestureRecognizer] {
+        twoTap.numberOfTouchesRequired = 2
+        twoTap.addTarget(self, action: #selector(handleTwoTap(_:)))
+        for g in [tap, press, pan, twoFingerPan, pinch, twoTap] as [UIGestureRecognizer] {
             g.delegate = self
             addGestureRecognizer(g)
         }
@@ -250,11 +260,37 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     }
 
     override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        if g === twoTap { return pointer }
         if g === pinch || g === twoFingerPan { return true }
         return interactive
     }
 
+    /// The cursor moved by a finger's move on the picture, as on a trackpad.
+    private func moveCursor(by t: CGPoint, velocity v: CGPoint) {
+        guard var c = cursor else { return }
+        let r = shownRect()
+        guard r.width > 0, r.height > 0 else { return }
+        let accel = 1 + min(2.5, hypot(v.x, v.y) / 900)
+        let k = 1.3 * accel / max(zoom, 1)
+        let (dx, dy) = rotated ? (t.y, -t.x) : (t.x, t.y)
+        let (w, h) = rotated ? (r.height, r.width) : (r.width, r.height)
+        c.x = min(1, max(0, c.x + dx * k / w))
+        c.y = min(1, max(0, c.y + dy * k / h))
+        cursor = c
+        onCursor?(c)
+    }
+
+    @objc private func handleTwoTap(_ g: UITapGestureRecognizer) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        onPointerTap?(1)
+    }
+
     @objc private func handleTap(_ g: UITapGestureRecognizer) {
+        if pointer {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            onPointerTap?(0)
+            return
+        }
         let loc = g.location(in: self)
         let r = shownRect()
         if r.height > 0 { lastTapFraction = min(1, max(0, (loc.y - r.minY) / r.height)) }
@@ -266,6 +302,32 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
 
     @objc private func handlePress(_ g: UILongPressGestureRecognizer) {
         let loc = g.location(in: self)
+        if pointer, let c = cursor {
+            switch g.state {
+            case .began:
+                pressStart = loc
+                dragging = false
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            case .changed:
+                guard let start = pressStart else { return }
+                if !dragging, hypot(loc.x - start.x, loc.y - start.y) > 8 {
+                    dragging = true
+                    onDragBegin?(c)
+                }
+                if dragging {
+                    moveCursor(by: CGPoint(x: loc.x - start.x, y: loc.y - start.y), velocity: .zero)
+                    pressStart = loc
+                    if let c = cursor { onDragMove?(c) }
+                }
+            case .ended, .cancelled, .failed:
+                if dragging { onDragEnd?(c) } else if g.state == .ended { onPointerTap?(1) }
+                dragging = false
+                pressStart = nil
+            default:
+                break
+            }
+            return
+        }
         switch g.state {
         case .began:
             pressStart = loc
@@ -302,6 +364,10 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     @objc private func handlePan(_ g: UIPanGestureRecognizer) {
         let t = g.translation(in: self)
         g.setTranslation(.zero, in: self)
+        if pointer {
+            if g.state == .changed { moveCursor(by: t, velocity: g.velocity(in: self)) }
+            return
+        }
         switch g.state {
         case .began:
             panAxis = .undecided
@@ -335,6 +401,13 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         keyboardAnchor = nil // the user is placing the picture now
         let t = g.translation(in: self)
         g.setTranslation(.zero, in: self)
+        if pointer, zoom <= 1.01, let c = cursor {
+            // Not zoomed in: two fingers scroll where the cursor is, as on a trackpad.
+            let k = Double(windowPointsPerScreenPoint())
+            let (dx, dy) = rotated ? (Double(t.y), Double(-t.x)) : (Double(t.x), Double(t.y))
+            onScroll?(c, dx * k, dy * k)
+            return
+        }
         offset.x += t.x
         offset.y += t.y
         CATransaction.begin()
@@ -379,6 +452,11 @@ struct RemoteScreen: UIViewRepresentable {
         v.onScroll = { s.scroll(at: $0, dx: $1, dy: $2) }
         v.onViewport = { size in DispatchQueue.main.async { s.viewport = size } }
         v.onShownWidth = { w in s.shownWidth = w }
+        v.onCursor = { c in
+            s.cursor = c
+            s.mouseMove(to: c)
+        }
+        v.onPointerTap = { button in s.click(at: s.cursor, button: button) }
         return v
     }
 
@@ -386,7 +464,9 @@ struct RemoteScreen: UIViewRepresentable {
         v.mode = session.mode
         let w = session.liveWindow.bounds
         if w.width > 0, w.height > 0 { v.windowPoints = CGSize(width: w.width, height: w.height) }
-        v.cursor = session.mode == .handheld ? session.cursor : nil
+        let pointer = session.pointer && session.mode != .handheld
+        v.pointer = pointer
+        v.cursor = session.mode == .handheld || pointer ? session.cursor : nil
         v.keyboardUp = session.keyboardUp
     }
 }

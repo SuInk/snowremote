@@ -8,6 +8,7 @@ import (
 	"image/jpeg"
 	"math"
 	"net"
+	"os/exec"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -24,7 +25,7 @@ import (
 	"anyremote/internal/discovery"
 	"anyremote/internal/host"
 	"anyremote/internal/protocol"
-	"anyremote/internal/relay"
+	"anyremote/internal/sshconn"
 )
 
 const (
@@ -46,8 +47,10 @@ const (
 	navHostSharing
 	navPreferences
 	navDevices
-	navGateway
-	navAccount
+	navSSH      // a server's SSH terminal (ssh_ui.go)
+	navChat     // texts, pictures, files and clipboards to and from the computer (mac_chat.go)
+	navPorts    // the computer's ports carried to this one (mac_ports.go)
+	navSSHCreds // the keys and passwords SSH signs in with (ssh_creds_ui.go)
 )
 
 // App holds the pure mobile-first UI state of AnyRemote:
@@ -55,10 +58,26 @@ const (
 // - 1-Tap Portrait Full-Screen Reflow (auto-resizes remote AI/IDE windows to phone screen & restores on exit)
 // - Native iOS 4-Tab Navigation (窗口 · 终端 · 设备 · 设置)
 type App struct {
+	tn                   tailnetUI                    // tailnet_ui.go: the app's own Tailscale node
+	wg                   wireguardUI                  // wireguard_ui.go: the app's own WireGuard network
 	aiLast               map[string]protocol.AIStatus // what each AI window/terminal was doing at the last snapshot
 	aiUnseen             map[string]bool              // finished while not open here: shown as 待回复
-	relayed              []relayedHost                // computers reached through another one
 	showOfflineComputers bool
+	sideFolded           map[string]bool // sidebar sections folded away, by key
+	sideHidden           bool            // the Mac sidebar is collapsed (⌘\)
+	deviceSel            string          // the Mac sidebar's chosen device: self, pc:<id>, ph:<id> (mac_devices.go)
+	deviceSearch         string          // the Mac sidebar's search field
+	updatesWatched       bool
+	menuFollowsLanguage  bool
+	addOpen              bool                // the Mac 添加电脑 dialog
+	sshSt                *sshconn.Store      // ssh_ui.go
+	sshTerms             map[string]*sshTerm // by server ID
+	sshActive            string              // the server navSSH shows
+	sshForm              sshForm
+	sshPassword          string
+	sshRemember          bool       // the password prompt's 记住密码
+	sshKeyF              sshKeyForm // the 凭证 page's 添加密钥 form
+	hostAddrOpen         bool       // 本机地址 opened out on the Mac host page
 
 	configDir string // where ui_settings.json lives; "" for the default config directory
 	desktop   bool   // this frame uses the sidebar layout (see desktop_ui.go)
@@ -95,34 +114,33 @@ type App struct {
 	localHostCancel     context.CancelFunc
 	localHostOn         bool
 	localHostErr        string
+	hostKeep            bool      // start the host again when it isn't running (security_ui.go)
+	awakeCmd            *exec.Cmd // caffeinate, while 保持唤醒
+	loginItem           *bool     // 开机时打开, once asked
 	perms               permState
 	permScreenOK        bool
 	permAccessOK        bool
 	awaitingScreenGrant bool
 	autoOpenWinID       uint32
+	termAwait           map[string]bool // the sessions there were when a new terminal was asked for
+	termAwaitAt         time.Time
 
 	// Remote Connection & Seamless Auto-Reconnect State
 	discovered       []discovery.DiscoveredHost
 	endpointInput    string
-	uu               uuUI // UU Remote account and its ways to AnyRemote computers (uu_ui.go)
-	pinInput         string
 	desiredEndpoint  string
-	desiredPIN       string
 	reconnecting     bool
 	reconnectAttempt int
 	reconnectSeq     uint64
-	needPINPrompt    bool
-	pinPromptHost    string // hostname of the computer asking for a pairing code
-	pinPromptErr     string // why the last code was refused
-	manualOpen       bool   // the 输入地址 card on the 电脑 page
-	scanSheetOpen    bool
-	addSheetOpen     bool            // 添加电脑: 扫码连接 or 输入地址
 	pendingToast     string          // shown on the next frame, for work that ends off the UI thread
-	scanning         bool            // the native QR scanner is up
 	winRefresh       ui.RefreshState // pull to refresh on the phone windows page
 	winRefreshAt     time.Time
 	connecting       bool
+	connectingSince  time.Time // when connecting began: the full-page wait shows only past a moment
 	errorBanner      string
+	failedEP         string // the address the last try failed at, so its computer's row says why
+	failedMsg        string
+	failShown        bool // a row showed failedMsg this frame
 	conn             *clientconn.Client
 	rtcConnected     bool
 	rttMs            int64
@@ -172,20 +190,12 @@ type App struct {
 
 	thumbState // window thumbnails on the windows page (thumbnails_ui.go)
 
-	accountState // sign-in form and the account's devices (account_ui.go)
+	peekState          // the other computers' windows on the desktop 窗口 page (remote_apps.go)
+	desktopStreamState // a window open on the desktop, taking the mouse and keys (desktop_stream.go)
+	macChatState       // 聊天 (mac_chat.go)
+	macPortsState      // 端口转发 (mac_ports.go)
 
 	hostPageVisible atomic.Bool // read by the timer goroutine
-
-	// Pairing QR code of this Mac, made once per pairing link
-	qrBitmap    *ui.Bitmap
-	qrBitmapURL string
-
-	// Connect gateway, as the phone sees it
-	gatewayHosts     []relay.HostStatus
-	gatewayErr       string
-	gatewayLoading   bool
-	gatewayFetchedAt time.Time
-	gatewayEditing   bool
 
 	// Remote Mac Auto-Unlock & Encrypted Password Vault State
 	unlockPasswordDraft   string
@@ -203,8 +213,6 @@ type Options struct {
 	SimulateMobile     bool
 	ConfigDir          string
 	InitialEndpoint    string
-	InitialPIN         string
-	InitialHostID      string
 	AutoOpenWindowID   uint32
 }
 
@@ -222,9 +230,6 @@ func New(opts Options) (*App, error) {
 	isRemoteOnly := opts.SimulateMobile || runtime.GOOS == "ios" || runtime.GOOS == "android"
 
 	cfg := loadUserSettings(opts.ConfigDir)
-	if cfg.RelayHostID == "" && opts.InitialHostID != "" {
-		cfg.RelayHostID = opts.InitialHostID
-	}
 	// Default to Handheld Trackpad Console for comfortable 1-thumb mobile control
 	cfg.TrackpadMode = true
 
@@ -248,7 +253,6 @@ func New(opts Options) (*App, error) {
 		iconCache:         make(map[string]*ui.Bitmap),
 		iconLoading:       make(map[string]bool),
 		endpointInput:     ep,
-		pinInput:          opts.InitialPIN,
 		autoOpenWinID:     opts.AutoOpenWindowID,
 		frameSlot:         make(chan protocol.VideoFrame, 1),
 		cursorRX:          0.5,
@@ -257,8 +261,17 @@ func New(opts Options) (*App, error) {
 		unlockSaveChecked: true,
 	}
 
+	if a.settings.TailnetOn && tailnetAutoStart {
+		a.startTailnet()
+	}
+	if a.settings.WireGuardOn && tailnetAutoStart {
+		a.startWireGuard()
+	}
+
 	if opts.AutoStartLocalHost && !isRemoteOnly {
 		a.startEmbeddedHost()
+		a.keepHostUp()
+		a.applyKeepAwake()
 	}
 
 	go a.frameDecodeWorker()
@@ -272,19 +285,19 @@ func (a *App) saveSettings() {
 func (a *App) presetParams() (fps, maxW, qual int, adaptive bool, shortLabel, detail string) {
 	switch a.settings.Preset {
 	case qualityTurbo60:
-		return 60, 1680, 74, false, "流畅 60FPS", "60 FPS · 1680px · Q74（低延迟高频交互）"
+		return 60, 1680, 74, false, tr("流畅 60FPS"), tr("60 FPS · 1680px · Q74（低延迟高频交互）")
 	case qualityHD60:
-		return 60, 3840, 90, false, "高清", "60 FPS · Retina 原始分辨率 · Q90"
+		return 60, 3840, 90, false, tr("高清"), tr("60 FPS · Retina 原始分辨率 · Q90")
 	case qualityRetina:
-		return 60, 3200, 92, false, "Retina 原画", "60 FPS · 3200px · Q92（无损代码细节）"
+		return 60, 3200, 92, false, tr("Retina 原画"), tr("60 FPS · 3200px · Q92（无损代码细节）")
 	case qualityDataSaver:
-		return 15, 1280, 52, false, "省流模式", "15 FPS · 1280px · Q52（移动热点极省流量）"
+		return 15, 1280, 52, false, tr("省流模式"), tr("15 FPS · 1280px · Q52（移动热点极省流量）")
 	case qualityCustom:
 		return a.settings.CustomFPS, a.settings.CustomMaxWidth, a.settings.CustomQuality, false,
-			fmt.Sprintf("自定义 %dFPS", a.settings.CustomFPS),
-			fmt.Sprintf("%d FPS · %dpx · Q%d（手动指定参数）", a.settings.CustomFPS, a.settings.CustomMaxWidth, a.settings.CustomQuality)
+			fmt.Sprintf(tr("自定义 %dFPS"), a.settings.CustomFPS),
+			fmt.Sprintf(tr("%d FPS · %dpx · Q%d（手动指定参数）"), a.settings.CustomFPS, a.settings.CustomMaxWidth, a.settings.CustomQuality)
 	default:
-		return 60, 2880, 84, true, "自动", "按网络自动调整（局域网下为 Retina 原始分辨率）"
+		return 60, 2880, 84, true, tr("自动"), tr("按网络自动调整（局域网下为 Retina 原始分辨率）")
 	}
 }
 
@@ -310,16 +323,13 @@ func (a *App) OpenPreferences() {
 	a.page = navPreferences
 }
 
-func (a *App) OpenHostSharing() {
-	if a.mode == modeWindowStream {
-		a.leaveStreamToBrowser()
-	}
-	a.page = navDevices
-}
-
 func (a *App) OpenConnectModal() {
 	if a.mode == modeWindowStream {
 		a.leaveStreamToBrowser()
+	}
+	if a.desktop {
+		a.addOpen = true
+		return
 	}
 	a.page = navDevices
 }
@@ -418,13 +428,8 @@ func (a *App) AttachWindow(win *mygo.Window) {
 	a.refreshPermissionsUI()
 
 	if runtime.GOOS != "ios" && runtime.GOOS != "android" && a.endpointInput != "" && a.conn == nil && !a.connecting {
-		a.connectToEndpoint(a.endpointInput, a.pinInput)
-	} else if runtime.GOOS == "ios" && a.endpointInput != "" && a.pinInput != "" && a.conn == nil && !a.connecting {
-		a.autoConnectMobileCandidates(a.endpointInput, a.pinInput)
+		a.connectToEndpoint(a.endpointInput)
 	}
-
-	go a.watchRelays(a.scanCtx)
-	go a.watchUU(a.scanCtx)
 
 	go func() {
 		discTick := time.NewTicker(2 * time.Second)
@@ -461,10 +466,16 @@ func (a *App) AttachWindow(win *mygo.Window) {
 }
 
 func (a *App) cleanup() {
+	a.hostKeep = false
 	a.OnAppSuspendOrExit()
 	a.scanStop()
+	a.stopAllPeeks()
+	a.stopAllForwards()
 	a.disconnectRemote()
 	a.stopEmbeddedHost()
+	for _, t := range a.sshTerms {
+		a.closeSSHTerm(t)
+	}
 }
 
 // OnAppSuspendOrExit immediately restores any mobile-resized Mac desktop windows when the iPhone app
@@ -561,10 +572,9 @@ func (a *App) startEmbeddedHost() {
 	}
 	srv, err := host.NewServer(host.Config{
 		Port:       protocol.DefaultPort,
-		ICEServers: []string{"stun:stun.l.google.com:19302"},
+		ConfigDir:  a.configDir, // the app's own identity: client and host are one device
+		ICEServers: protocol.DefaultSTUN(),
 		Advertise:  true,
-		RelayURL:   a.hostRelayURL(),
-		RelayToken: a.settings.RelayToken,
 	})
 	if err != nil {
 		a.localHostErr = err.Error()
@@ -573,7 +583,7 @@ func (a *App) startEmbeddedHost() {
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := srv.Start(ctx); err != nil {
 		cancel()
-		a.localHostErr = fmt.Sprintf("端口 %d 已被占用", protocol.DefaultPort)
+		a.localHostErr = fmt.Sprintf(tr("端口 %d 已被占用"), protocol.DefaultPort)
 		return
 	}
 	a.localHost = srv
@@ -581,7 +591,6 @@ func (a *App) startEmbeddedHost() {
 	a.localHostCancel = cancel
 	a.localHostOn = true
 	a.localHostErr = ""
-	a.applyAccountToHost()
 }
 
 func (a *App) stopEmbeddedHost() {
@@ -650,21 +659,36 @@ drained:
 		a.hasSvc = true
 	}
 
-	c.OnShortcut(ui.Cmd, ui.KeyK, func() {
-		a.OpenConnectModal()
-	})
+	// While a window is open on the desktop its keys go to it (desktop_stream.go): ⌘K and the like
+	// mean something there, so only ⌘, stays the app's.
+	if !(a.desktop && a.mode == modeWindowStream) {
+		c.OnShortcut(ui.Cmd, ui.KeyK, func() {
+			a.OpenConnectModal()
+		})
+		c.OnShortcut(ui.Cmd, ui.KeyBackslash, func() {
+			a.sideHidden = !a.sideHidden
+		})
+		c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyM, func() {
+			a.CycleMobilePreview()
+		})
+	}
 	c.OnShortcut(ui.Cmd, ui.KeyComma, func() {
 		a.OpenPreferences()
 	})
-	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyM, func() {
-		a.CycleMobilePreview()
-	})
+
+	a.reapPeeks()
 
 	winW, winH := c.Size()
 	_, rightSafe, bottomSafe, leftSafe := c.SafeArea()
 	kbdOpen := bottomSafe > 100
 	bar := c.TitleBar()
-	c.Root().Background(t.Background)
+	// On a desktop window with the sidebar material, the sidebar is left clear for it to show.
+	clear := c.Vibrancy() && a.desktopLayout(winW)
+	if clear {
+		c.Root().Background(ui.Transparent)
+	} else {
+		c.Root().Background(t.Background)
+	}
 
 	leftPad := max(float32(14), leftSafe+12)
 	if bar.Left > 0 {
@@ -672,7 +696,11 @@ drained:
 	}
 	rightInset := max(bar.Right, rightSafe)
 
-	ui.Column(c).Fill().Background(t.Background).Children(func() {
+	rootBg := t.Background
+	if clear {
+		rootBg = ui.Transparent
+	}
+	ui.Column(c).Fill().Background(rootBg).Children(func() {
 		blurSink := ui.Box(c.Key("__blur_sink__")).Absolute().Left(0).Top(0).Size(0, 0).Focusable().FocusRing(false)
 		if a.kbdFocusTarget == "__blur__" {
 			blurSink.Focus()
@@ -680,7 +708,7 @@ drained:
 		}
 
 		desk := a.desktopLayout(winW)
-		a.desktop = desk && a.mode != modeWindowStream
+		a.desktop = desk // a window open shows beside the sidebar too (desktop_stream.go)
 		macStyle = a.desktop
 		if a.desktop {
 			a.renderDesktopShell(c, winW, winH, rightInset, bottomSafe)
@@ -720,27 +748,20 @@ drained:
 			c.Toast(a.pendingToast)
 			a.pendingToast = ""
 		}
-		a.renderAddSheet(c)
-		a.renderScanSheet(c)
 	})
 }
 
 // renderBanners shows the unlock, error and new-popup strips under the top bar.
 func (a *App) renderBanners(c *ui.Context) {
 	t := c.Theme()
+	a.renderHostPermAlert(c)
 	a.renderTopUnlockBanners(c)
 
 	if a.errorBanner != "" {
 		ui.Row(c).FillWidth().Padding(8, 14).Gap(8).AlignItems(ui.Center).
 			Background(t.Surface).Children(func() {
 			ui.Text(c, a.errorBanner).FontSize(12).TextColor(t.Danger).Grow(1)
-			if a.needPINPrompt {
-				if ui.Button(c, "去配对").Clicked() {
-					a.page = navDevices
-					a.errorBanner = ""
-				}
-			}
-			if toolbarIconButton(c.Key("close-err"), "xmark", svgClose, "关闭", false).Clicked() {
+			if toolbarIconButton(c.Key("close-err"), "xmark", svgClose, tr("关闭"), false).Clicked() {
 				a.errorBanner = ""
 			}
 		})
@@ -752,12 +773,12 @@ func (a *App) renderBanners(c *ui.Context) {
 		ui.Row(c).FillWidth().Padding(8, 14).Gap(8).AlignItems(ui.Center).
 			Background(t.Surface).Children(func() {
 			sf(c, "macwindow.on.rectangle", svgWindow, 14).Color(t.Accent)
-			ui.Textf(c, "新弹窗：%s", pop.Title).FontSize(12).Grow(1).SingleLine()
-			if ui.PrimaryButton(c, "切换").Clicked() {
+			ui.Textf(c, tr("新弹窗：%s"), pop.Title).FontSize(12).Grow(1).SingleLine()
+			if ui.PrimaryButton(c, tr("切换")).Clicked() {
 				a.popupCandidate = nil
 				a.openWindowStream(pop, false)
 			}
-			if toolbarIconButton(c.Key("close-pop"), "xmark", svgClose, "忽略", false).Clicked() {
+			if toolbarIconButton(c.Key("close-pop"), "xmark", svgClose, tr("忽略"), false).Clicked() {
 				a.popupCandidate = nil
 			}
 		})
@@ -768,19 +789,38 @@ func (a *App) renderBanners(c *ui.Context) {
 
 // renderPage renders the current page's content.
 func (a *App) renderPage(c *ui.Context) {
+	if a.desktop {
+		switch {
+		case a.page == navSSH:
+			a.renderSSHPage(c)
+			return
+		case a.page == navSSHCreds:
+			a.renderSSHCredsPage(c)
+			return
+		case a.onComputerPage() && a.conn == nil && !a.reconnecting && a.connecting:
+			a.renderMacConnecting(c)
+			return
+		case a.page == navDevices,
+			a.onComputerPage() && a.conn == nil && !a.reconnecting:
+			a.renderMacAllDevices(c)
+			return
+		case a.page == navChat:
+			a.renderMacChat(c)
+			return
+		case a.page == navPorts:
+			a.renderMacPorts(c)
+			return
+		}
+	}
 	switch a.page {
 	case navDevices:
 		a.renderMobileDevicesPage(c)
 	case navHostSharing:
 		a.renderHostSharingPage(c)
-	case navGateway:
-		a.renderGatewayPage(c)
 	case navTerminals:
 		a.renderTerminalView(c)
 	case navPreferences:
 		a.renderPreferencesPage(c)
-	case navAccount:
-		a.renderAccountPage(c)
 	default:
 		a.renderMobileWindowsHome(c)
 	}
@@ -790,7 +830,9 @@ func (a *App) renderMobileTopBar(c *ui.Context, winW, winH, leftPad, rightInset,
 	t := c.Theme()
 	kbdOpen := bottomSafe > 100
 	barH := float32(TitleBarHeight)
-	if winW > winH && winH < 480 {
+	if a.desktop {
+		barH = desktopBarH // level with the traffic lights in the sidebar
+	} else if winW > winH && winH < 480 {
 		barH = 40
 	}
 
@@ -801,15 +843,15 @@ func (a *App) renderMobileTopBar(c *ui.Context, winW, winH, leftPad, rightInset,
 		// Active Remote Window Session Top Bar
 		if a.mode == modeWindowStream && a.activeWindow != nil && (a.conn != nil || a.reconnecting) {
 			winInfo := *a.activeWindow
-			backLbl := "返回"
+			backLbl := tr("返回")
 			if a.portraitReflowActive || a.snapshot.Host.ResizedWindows > 0 {
-				backLbl = "返回并还原"
+				backLbl = tr("返回并还原")
 			}
 			if toolbarBackButton(c, backLbl) {
 				wasReflow := a.portraitReflowActive || a.snapshot.Host.ResizedWindows > 0
 				a.leaveStreamToBrowser()
 				if wasReflow {
-					c.Toast("已自动还原电脑窗口尺寸")
+					c.Toast(tr("已自动还原电脑窗口尺寸"))
 				}
 			}
 
@@ -817,13 +859,13 @@ func (a *App) renderMobileTopBar(c *ui.Context, winW, winH, leftPad, rightInset,
 				ui.Text(c, winInfo.AppName).FontSize(13.5).Bold().Shrink(1).MinWidth(0).SingleLine()
 				if a.settings.ViewOnly {
 					ui.Box(c).Padding(2, 5).Radius(4).Shrink(0).Background(t.Warning.Alpha(0.16)).Children(func() {
-						ui.Text(c, "仅观看").FontSize(10).Bold().TextColor(t.Warning).SingleLine()
+						ui.Text(c, tr("仅观看")).FontSize(10).Bold().TextColor(t.Warning).SingleLine()
 					})
 				}
 			})
 
 			if !a.settings.ViewOnly {
-				if toolbarIconButton(c.Key("tb-mkbd"), "keyboard", svgKeyboard, "弹起/收起手机键盘", kbdOpen || a.showTouchDock).Clicked() {
+				if toolbarIconButton(c.Key("tb-mkbd"), "keyboard", svgKeyboard, tr("弹起/收起手机键盘"), kbdOpen || a.showTouchDock).Clicked() {
 					a.toggleStreamKeyboard(winW, winH, bottomSafe)
 				}
 			}
@@ -832,11 +874,14 @@ func (a *App) renderMobileTopBar(c *ui.Context, winW, winH, leftPad, rightInset,
 			if a.rtcConnected && !a.settings.ForceTCP {
 				protoTag = "P2P"
 			}
+			if a.conn != nil && a.conn.Route() == "tailnet" {
+				protoTag = "Tailscale"
+			}
 			toolbarMenuButton(c.Key("tb-mnet"), "wifi", svgNetwork, fmt.Sprintf("%s %dms", protoTag, a.rttMs), false, func(m *ui.Menu) {
 				a.buildNetworkMenu(m)
 			})
 
-			if toolbarIconButton(c.Key("tb-msheet"), "slider.horizontal.3", svgSliders, "控制面板", a.mobileSheetOpen).Clicked() {
+			if toolbarIconButton(c.Key("tb-msheet"), "slider.horizontal.3", svgSliders, tr("控制面板"), a.mobileSheetOpen).Clicked() {
 				a.mobileSheetOpen = !a.mobileSheetOpen
 			}
 			return
@@ -845,19 +890,19 @@ func (a *App) renderMobileTopBar(c *ui.Context, winW, winH, leftPad, rightInset,
 		// Standard Mobile Top Bar: Connected Host Pill on Left + Contextual Action on Right
 		switch a.page {
 		case navTerminals:
-			ui.Text(c, "持久终端").FontSize(16).Bold()
+			ui.Text(c, tr("持久终端")).FontSize(16).Bold()
 			ui.Spacer(c)
 			if a.conn != nil {
-				if toolbarIconButton(c.Key("m-term-kbd"), "keyboard", svgKeyboard, "弹起/收起键盘", kbdOpen).Clicked() {
+				if toolbarIconButton(c.Key("m-term-kbd"), "keyboard", svgKeyboard, tr("弹起/收起键盘"), kbdOpen).Clicked() {
 					if kbdOpen {
 						a.dismissKeyboard()
 					} else {
 						a.requestInputFocus("mterm")
 					}
 				}
-				ui.PopoverMenuButton(c.Key("m-newterm"), "新建", func(m *ui.Menu) {
-					if m.Item("系统默认 Shell").Chosen() {
-						a.createAndOpenTerm("shell", "终端")
+				ui.PopoverMenuButton(c.Key("m-newterm"), tr("新建"), func(m *ui.Menu) {
+					if m.Item(tr("系统默认 Shell")).Chosen() {
+						a.createAndOpenTerm("shell", tr("终端"))
 					}
 					for _, app := range a.snapshot.Apps {
 						if !app.InstalledCLI || app.Category == protocol.CategoryTerminal {
@@ -877,9 +922,9 @@ func (a *App) renderMobileTopBar(c *ui.Context, winW, winH, leftPad, rightInset,
 					a.page = navWindows
 				}
 			}
-			ui.Text(c, "电脑").FontSize(15).Bold()
+			ui.Text(c, tr("电脑")).FontSize(15).Bold()
 			ui.Spacer(c)
-			if !a.desktop && toolbarIconButton(c.Key("m-prefs-dev"), "gearshape", svgGear, "偏好设置", false).Clicked() {
+			if !a.desktop && toolbarIconButton(c.Key("m-prefs-dev"), "gearshape", svgGear, tr("偏好设置"), false).Clicked() {
 				a.page = navPreferences
 			}
 
@@ -887,48 +932,24 @@ func (a *App) renderMobileTopBar(c *ui.Context, winW, winH, leftPad, rightInset,
 			if !a.desktop && toolbarBackIcon(c) {
 				a.page = navDevices
 			}
-			ui.Text(c, "本机被控").FontSize(15).Bold()
+			ui.Text(c, tr("本机被控")).FontSize(15).Bold()
 			ui.Spacer(c)
-
-		case navGateway:
-			if !a.desktop && toolbarBackIcon(c) {
-				a.page = navPreferences
-			}
-			ui.Text(c, "Connect 网关").FontSize(15).Bold()
-			ui.Spacer(c)
-			if a.settings.RelayURL != "" {
-				if toolbarIconButton(c.Key("gw-ref"), "arrow.clockwise", svgRefresh, "刷新", a.gatewayLoading).Clicked() {
-					a.refreshGateway()
-				}
-			}
 
 		case navPreferences:
 			if !a.desktop && toolbarBackIcon(c) {
 				a.page = navDevices
 			}
-			ui.Text(c, "偏好设置").FontSize(15).Bold()
+			ui.Text(c, tr("偏好设置")).FontSize(15).Bold()
 			ui.Spacer(c)
-
-		case navAccount:
-			if !a.desktop && toolbarBackIcon(c) {
-				a.page = navPreferences
-			}
-			ui.Text(c, "账号").FontSize(15).Bold()
-			ui.Spacer(c)
-			if a.signedIn() {
-				if toolbarIconButton(c.Key("acct-ref"), "arrow.clockwise", svgRefresh, "刷新", a.acctLoading).Clicked() {
-					a.refreshAccount()
-				}
-			}
 
 		default:
 			// Tappable Host Switcher Pill at top-left!
-			hostName := "点击连接电脑"
+			hostName := tr("点击连接电脑")
 			dotCol := t.TextMuted
 			if a.conn != nil {
 				dotCol = t.Success
 				if a.isControllingLocalMac() {
-					hostName = "此 Mac"
+					hostName = tr("此 Mac")
 				} else if a.snapshot.Host.Hostname != "" {
 					hostName = a.snapshot.Host.Hostname
 				} else {
@@ -936,12 +957,12 @@ func (a *App) renderMobileTopBar(c *ui.Context, winW, winH, leftPad, rightInset,
 				}
 			} else if a.reconnecting {
 				dotCol = t.Warning
-				hostName = "重连中…"
+				hostName = tr("重连中…")
 			}
 
 			if a.desktop {
 				// The sidebar shows the computer; the bar names the page.
-				title := map[navPage]string{navWindows: "窗口"}[a.page] // the new conversation needs no title
+				title := map[navPage]string{navWindows: tr("窗口")}[a.page] // the new conversation needs no title
 				ui.Text(c, title).FontSize(15).Bold()
 				hostName = ""
 			}
@@ -964,16 +985,16 @@ func (a *App) renderMobileTopBar(c *ui.Context, winW, winH, leftPad, rightInset,
 			ui.Spacer(c)
 
 			if a.localHost != nil && !a.desktop {
-				if toolbarIconButton(c.Key("m-host-page"), "iphone.and.arrow.forward", svgPhone, "让手机连到这台电脑", false).Clicked() {
+				if toolbarIconButton(c.Key("m-host-page"), "iphone.and.arrow.forward", svgPhone, tr("让手机连到这台电脑"), false).Clicked() {
 					a.page = navHostSharing
 				}
 			}
 			if a.conn != nil && (!a.desktop || a.page == navWindows) {
-				if toolbarIconButton(c.Key("m-ref"), "arrow.clockwise", svgRefresh, "刷新", false).Clicked() {
+				if toolbarIconButton(c.Key("m-ref"), "arrow.clockwise", svgRefresh, tr("刷新"), false).Clicked() {
 					_ = a.conn.RefreshState()
 				}
 			}
-			if !a.desktop && toolbarIconButton(c.Key("m-prefs"), "gearshape", svgGear, "偏好设置", false).Clicked() {
+			if !a.desktop && toolbarIconButton(c.Key("m-prefs"), "gearshape", svgGear, tr("偏好设置"), false).Clicked() {
 				a.page = navPreferences
 			}
 		}
@@ -1012,39 +1033,37 @@ func (a *App) renderMobileWindowsHome(c *ui.Context) {
 			}
 
 			if a.conn == nil {
-				ui.Column(c).FillWidth().Padding(64, 16).Center().Gap(12).Children(func() {
-					sf(c, "laptopcomputer.and.iphone", svgLaptop, 36).Color(t.TextMuted)
-					msg := "尚未连接电脑主机"
-					if a.connecting {
-						msg = "正在连接电脑主机…"
-					}
-					ui.Text(c, msg).FontSize(14).Bold().TextColor(t.TextMuted)
-					if !a.connecting {
-						if ui.PrimaryButton(c, "前往选择电脑").Clicked() {
-							a.page = navDevices
-						}
-					}
-				})
+				// No computer picked: the computers, one click from their windows.
+				if a.connecting {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Spinner(c).Size(14, 14)
+						ui.Text(c, tr("正在连接…")).FontSize(13).TextColor(t.TextMuted)
+					})
+				}
+				a.renderComputersSection(c)
 				return
 			}
 
 			// Search: always on desktop; on a phone only once the list is long or a search is on.
-			if a.desktop || a.totalOpenWindows() > 8 || a.searchQuery != "" {
-				ui.SearchField(c, &a.searchQuery).Placeholder("搜索电脑上的应用或窗口…").FillWidth()
+			// (On desktop it sits in the toolbar.)
+			if !a.desktop && (a.totalOpenWindows() > 8 || a.searchQuery != "") {
+				ui.SearchField(c, &a.searchQuery).Placeholder(tr("搜索电脑上的应用或窗口…")).FillWidth()
 			}
 
 			// 1-Tap Restore All Resized Windows Banner (whenever any Mac window is in mobile portrait dimensions)
-			if a.hasAnyShrunkRemoteWindows() {
+			if a.desktop && a.hasAnyShrunkRemoteWindows() {
+				a.renderMacRestoreBanner(c)
+			} else if a.hasAnyShrunkRemoteWindows() {
 				ui.Row(c.Key("winhome-restore-all")).FillWidth().Padding(11, 14).Gap(10).Radius(12).AlignItems(ui.Center).
 					Background(t.Accent.Alpha(0.12)).Border(1, t.Accent.Alpha(0.38)).Children(func() {
 					sf(c, "arrow.up.left.and.arrow.down.right", svgFit, 16).Color(t.Accent)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, "检测到电脑窗口处于手机竖屏尺寸").FontSize(13).Bold().SingleLine()
-						ui.Text(c, "一键恢复为电脑端原始宽屏窗口大小").FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+						ui.Text(c, tr("检测到电脑窗口处于手机竖屏尺寸")).FontSize(13).Bold().SingleLine()
+						ui.Text(c, tr("一键恢复为电脑端原始宽屏窗口大小")).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 					})
-					if ui.PrimaryButton(c.Key("btn-restore-all-wins"), "一键还原").Shrink(0).Clicked() {
+					if ui.PrimaryButton(c.Key("btn-restore-all-wins"), tr("一键还原")).Shrink(0).Clicked() {
 						a.RestoreAllRemoteWindows()
-						c.Toast("已还原全部电脑窗口尺寸")
+						c.Toast(tr("已还原全部电脑窗口尺寸"))
 					}
 				})
 			}
@@ -1058,13 +1077,13 @@ func (a *App) renderMobileWindowsHome(c *ui.Context) {
 			if runtime.GOOS == "darwin" && a.isControllingLocalMac() && (!a.permScreenOK || !a.permAccessOK) {
 				groupedCard(c, func() {
 					if !a.permScreenOK {
-						a.renderPermStatusRow(c, screenRecordingTitle(), "点下方窗口将直接弹系统授权框", a.permScreenOK, permissionflow.ScreenRecording, true)
+						a.renderPermStatusRow(c, screenRecordingTitle(), tr("点下方窗口将直接弹系统授权框"), a.permScreenOK, permissionflow.ScreenRecording, true)
 					}
 					if !a.permScreenOK && !a.permAccessOK {
 						ui.Divider(c)
 					}
 					if !a.permAccessOK {
-						a.renderPermStatusRow(c, accessibilityTitle(), "开启后允许触控点击与打字", a.permAccessOK, permissionflow.Accessibility, false)
+						a.renderPermStatusRow(c, accessibilityTitle(), tr("开启后允许触控点击与打字"), a.permAccessOK, permissionflow.Accessibility, false)
 					}
 				})
 			}
@@ -1110,26 +1129,16 @@ func (a *App) renderMobileWindowsHome(c *ui.Context) {
 			}
 
 			if a.desktop {
-				// Open AI windows as tiles; installed AI apps without a window as a compact row to start them.
-				var open, idle []appWinItem
-				for _, it := range kept {
-					if it.idle {
-						idle = append(idle, it)
-					} else {
-						open = append(open, it)
-					}
-				}
-				a.renderDesktopWindowGrid(c, "AI 编程", open)
-				a.renderDesktopIdleApps(c, idle)
-				a.renderDesktopWindowGrid(c, "其他窗口", others)
+				// A section per computer, with the apps on the page; the rest under 其他窗口.
+				a.renderDesktopWindowsHome(c, q)
 				return
 			}
-			a.renderWindowSection(c, "AI 编程", kept)
-			a.renderWindowSection(c, "其他窗口", others)
+			a.renderWindowSection(c, tr("AI 编程"), kept)
+			a.renderWindowSection(c, tr("其他窗口"), others)
 			if len(kept) == 0 && len(others) == 0 {
-				msg := "电脑上没有打开的窗口"
+				msg := tr("电脑上没有打开的窗口")
 				if q != "" {
-					msg = "没有匹配的应用或窗口"
+					msg = tr("没有匹配的应用或窗口")
 				}
 				ui.Text(c, msg).FontSize(13).TextColor(t.TextMuted).Padding(8, 16)
 			}
@@ -1141,9 +1150,9 @@ func (a *App) renderMobileWindowsHome(c *ui.Context) {
 func (a *App) hostDisplayName() string {
 	switch {
 	case a.conn == nil:
-		return "未连接电脑"
+		return tr("未连接电脑")
 	case a.isControllingLocalMac():
-		return "此 Mac"
+		return tr("此 Mac")
 	case a.snapshot.Host.Hostname != "":
 		return a.snapshot.Host.Hostname
 	}
@@ -1155,18 +1164,18 @@ func (a *App) hostDisplayName() string {
 func (a *App) renderWindowsLargeTitle(c *ui.Context) {
 	t := c.Theme()
 	ui.Column(c).FillWidth().Gap(6).Padding(4, 4, 0, 4).Children(func() {
-		ui.Text(c, "窗口").FontSize(32).Bold()
-		state, dot := "未连接", t.TextMuted
+		ui.Text(c, tr("窗口")).FontSize(32).Bold()
+		state, dot := tr("未连接"), t.TextMuted
 		switch {
 		case a.conn != nil:
-			state, dot = "已连接", t.Success
+			state, dot = tr("已连接"), t.Success
 		case a.reconnecting:
-			state, dot = "重连中…", t.Warning
+			state, dot = tr("重连中…"), t.Warning
 		case a.connecting:
-			state, dot = "连接中…", t.Warning
+			state, dot = tr("连接中…"), t.Warning
 		}
 		ui.Row(c).FillWidth().Children(func() {
-			host := ui.ButtonBase(c.Key("win-host")).AlignItems(ui.Center).Shrink(1).MinWidth(0).Label("切换电脑")
+			host := ui.ButtonBase(c.Key("win-host")).AlignItems(ui.Center).Shrink(1).MinWidth(0).Label(tr("切换电脑"))
 			host.Children(func() {
 				ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
 					sf(c, "laptopcomputer", svgLaptop, 15).Color(t.Accent)
@@ -1217,15 +1226,15 @@ func (a *App) renderWindowRow(c *ui.Context, item appWinItem) {
 	}
 	sub := ""
 	if item.idle {
-		sub = "点按进入 CLI 终端"
+		sub = tr("点按进入 CLI 终端")
 		if item.app.InstalledGUI {
-			sub = "未打开 · 点按在电脑上启动"
+			sub = tr("未打开 · 点按在电脑上启动")
 		}
 		row.ContextMenu(func(m *ui.Menu) {
-			if item.app.InstalledGUI && m.Item("在电脑上启动").Chosen() && a.conn != nil {
+			if item.app.InstalledGUI && m.Item(tr("在电脑上启动")).Chosen() && a.conn != nil {
 				_ = a.conn.LaunchApp(item.app.ID, "")
 			}
-			if item.app.InstalledCLI && m.Item("进入 CLI 终端").Chosen() {
+			if item.app.InstalledCLI && m.Item(tr("进入 CLI 终端")).Chosen() {
 				a.createAndOpenTerm(item.app.ID, item.app.Name)
 			}
 		})
@@ -1239,15 +1248,15 @@ func (a *App) renderWindowRow(c *ui.Context, item appWinItem) {
 			// Untitled (the host may lack Screen Recording): number them so they can be told apart.
 			for i, w := range item.app.Windows {
 				if w.WindowID == win.WindowID {
-					sub = fmt.Sprintf("窗口 %d", i+1)
+					sub = fmt.Sprintf(tr("窗口 %d"), i+1)
 				}
 			}
 		}
 		tag := ""
 		if win.Minimized {
-			tag = "已最小化"
+			tag = tr("已最小化")
 		} else if win.Focused {
-			tag = "前台"
+			tag = tr("前台")
 		}
 		switch {
 		case tag == "":
@@ -1280,7 +1289,7 @@ func (a *App) renderWindowRow(c *ui.Context, item appWinItem) {
 		a.openWindowStreamWithMode(*item.win, a.settings.PortraitMode)
 	case item.app.InstalledGUI && a.conn != nil:
 		_ = a.conn.LaunchApp(item.app.ID, "")
-		c.Toast("正在电脑上启动 " + item.app.Name)
+		c.Toast(tr("正在电脑上启动 ") + item.app.Name)
 	case item.app.InstalledCLI:
 		a.createAndOpenTerm(item.app.ID, item.app.Name)
 	}
@@ -1322,10 +1331,10 @@ func (a *App) renderStreamStudio(c *ui.Context, winW, winH, bottomSafe float32) 
 						lbl string
 						m   PortraitConvertMode
 					}{
-						{"竖屏重排", ConvertPortraitReflow},
-						{"等高分栏", ConvertColumnSlice},
-						{"掌机半屏", ConvertHandheldSplit},
-						{"90°满屏", ConvertRotate90},
+						{tr("竖屏重排"), ConvertPortraitReflow},
+						{tr("等高分栏"), ConvertColumnSlice},
+						{tr("掌机半屏"), ConvertHandheldSplit},
+						{tr("90°满屏"), ConvertRotate90},
 					}
 					for _, item := range modes {
 						item := item
@@ -1377,14 +1386,14 @@ func (a *App) renderStreamStudio(c *ui.Context, winW, winH, bottomSafe float32) 
 						ui.Column(c).FillWidth().Padding(20).Gap(12).Radius(14).Center().
 							Background(t.Surface).Border(1, t.Border).Children(func() {
 							sf(c, "exclamationmark.shield", svgShield, 26).Color(t.Warning)
-							ui.Textf(c, "需要「%s」权限", screenRecordingTitle()).FontSize(14.5).Bold()
-							ui.Text(c, "请在系统设置中开启 AnyRemote 开关后点「重启进入」。").
+							ui.Textf(c, tr("需要「%s」权限"), screenRecordingTitle()).FontSize(14.5).Bold()
+							ui.Text(c, tr("请在系统设置中开启 AnyRemote 开关后点「重启进入」。")).
 								FontSize(12.5).TextColor(t.TextMuted).TextAlign(ui.Center)
 							ui.Row(c).Gap(8).Children(func() {
-								if ui.Button(c, "系统设置…").Clicked() {
+								if ui.Button(c, tr("系统设置…")).Clicked() {
 									a.triggerPermissionGuide(permissionflow.ScreenRecording)
 								}
-								if ui.PrimaryButton(c, "重启进入").Clicked() {
+								if ui.PrimaryButton(c, tr("重启进入")).Clicked() {
 									a.relaunchSelf(winInfo.WindowID)
 								}
 							})
@@ -1399,7 +1408,7 @@ func (a *App) renderStreamStudio(c *ui.Context, winW, winH, bottomSafe float32) 
 				} else {
 					ui.Column(c).Fill().Center().Gap(10).Children(func() {
 						ui.Spinner(c)
-						ui.Text(c, "正在接收电脑窗口画面…").FontSize(12.5).TextColor(ui.RGB(180, 180, 185))
+						ui.Text(c, tr("正在接收电脑窗口画面…")).FontSize(12.5).TextColor(ui.RGB(180, 180, 185))
 					})
 				}
 			} else if isPortrait && pmode == ConvertColumnSlice {
@@ -1431,7 +1440,7 @@ func (a *App) renderStreamStudio(c *ui.Context, winW, winH, bottomSafe float32) 
 				ui.Row(c).Absolute().Right(10).Top(10).Padding(6, 10).Radius(8).Gap(6).AlignItems(ui.Center).
 					Background(t.Surface).Border(1, t.Border).Children(func() {
 					ui.Spinner(c)
-					ui.Text(c, "重连中…").FontSize(11.5)
+					ui.Text(c, tr("重连中…")).FontSize(11.5)
 				})
 			}
 		})
@@ -1484,9 +1493,9 @@ func (a *App) renderColumnSliceViewport(c *ui.Context, windowID uint32) {
 					lbl string
 					pos float32
 				}{
-					{"◀ 左栏", 0.0},
-					{"中栏", 0.5},
-					{"右栏 ▶", 1.0},
+					{tr("◀ 左栏"), 0.0},
+					{tr("中栏"), 0.5},
+					{tr("右栏 ▶"), 1.0},
 				}
 				for _, col := range cols {
 					col := col
@@ -1766,6 +1775,20 @@ func (a *App) ensureDefaultTerminal() {
 	if a.conn == nil || a.termWidget != nil || a.termConn != nil {
 		return
 	}
+	if a.termAwait != nil {
+		// A terminal was just asked for: open it once the computer lists it, not an older one.
+		for _, s := range a.snapshot.Sessions {
+			if !a.termAwait[s.SessionID] {
+				a.termAwait = nil
+				a.attachRemoteTerm(s.SessionID, s.Title)
+				return
+			}
+		}
+		if time.Since(a.termAwaitAt) < 5*time.Second {
+			return
+		}
+		a.termAwait = nil
+	}
 	if len(a.snapshot.Sessions) > 0 {
 		s := a.snapshot.Sessions[len(a.snapshot.Sessions)-1]
 		a.attachRemoteTerm(s.SessionID, s.Title)
@@ -1773,7 +1796,7 @@ func (a *App) ensureDefaultTerminal() {
 	}
 	if !a.autoSpawnedTerm {
 		a.autoSpawnedTerm = true
-		a.createAndOpenTerm("shell", "终端")
+		a.createAndOpenTerm("shell", tr("终端"))
 	}
 }
 
@@ -1781,9 +1804,17 @@ func (a *App) renderTerminalView(c *ui.Context) {
 	t := c.Theme()
 	_, _, bottomSafe, _ := c.SafeArea()
 	if a.conn == nil && !a.reconnecting {
-		ui.Column(c).Grow(1).Basis(0).FillWidth().Center().Gap(10).Children(func() {
-			sf(c, "terminal", svgTerminal, 30).Color(t.TextMuted)
-			ui.Text(c, "先在「电脑」页连上一台电脑").FontSize(13.5).TextColor(t.TextMuted)
+		// No computer picked: the computers, one click from their terminals.
+		ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
+			ui.Column(c).FillWidth().Padding(14, 16, 28, 16).Gap(16).Children(func() {
+				if a.connecting {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Spinner(c).Size(14, 14)
+						ui.Text(c, tr("正在连接…")).FontSize(13).TextColor(t.TextMuted)
+					})
+				}
+				a.renderComputersSection(c)
+			})
 		})
 		return
 	}
@@ -1813,7 +1844,7 @@ func (a *App) renderTerminalView(c *ui.Context) {
 					}
 				})
 				if a.activeTermID != "" && a.conn != nil {
-					if toolbarIconButton(c.Key("kill-cur-term"), "xmark", svgClose, "关闭当前终端会话", false).Clicked() {
+					if toolbarIconButton(c.Key("kill-cur-term"), "xmark", svgClose, tr("关闭当前终端会话"), false).Clicked() {
 						id := a.activeTermID
 						a.closeActiveTermWidget()
 						_ = a.conn.KillTerm(id)
@@ -1835,7 +1866,7 @@ func (a *App) renderTerminalView(c *ui.Context) {
 				tapArea.Children(func() {
 					out := a.termFallbackLog
 					if out == "" {
-						out = "$ (已连接远端持久终端，轻触屏幕或下方输入框弹起键盘)\n"
+						out = tr("$ (已连接远端持久终端，轻触屏幕或下方输入框弹起键盘)\n")
 					}
 					ui.Text(c, out).FontSize(12).TextColor(ui.RGB(228, 232, 240)).Selectable()
 				})
@@ -1854,32 +1885,33 @@ func (a *App) renderTerminalView(c *ui.Context) {
 
 // MARK: - Connection & Session Actions
 
-func (a *App) connectToEndpoint(endpoint, pin string) {
+func (a *App) connectToEndpoint(endpoint string) {
 	if a.isOwnEndpoint(endpoint) {
-		a.errorBanner = "这是本机自己，不能连接并控制本机"
+		a.errorBanner = tr("这是本机自己，不能连接并控制本机")
 		a.page = navDevices
 		return
 	}
 	a.disconnectRemote()
 	a.desiredEndpoint = endpoint
-	a.desiredPIN = pin
 	a.connecting = true
+	a.connectingSince = time.Now()
+	if a.win != nil {
+		time.AfterFunc(connectQuiet, func() { a.runUI(func() {}) }) // a frame to show the wait
+	}
 	a.errorBanner = ""
+	a.failedEP, a.failedMsg = "", ""
 	a.autoSpawnedTerm = false
 	a.reconnectSeq++
 	seq := a.reconnectSeq
-	a.dialEndpointAsync(endpoint, pin, false, seq)
+	a.dialEndpointAsync(endpoint, false, seq)
 }
 
-// isOwnEndpoint reports whether an endpoint is this device's own host: a loopback address, or this
-// device's ID on a gateway. The host refuses such a connection too; this skips the round trip.
+// isOwnEndpoint reports whether an endpoint is this device's own host: a loopback address. The host
+// refuses such a connection too; this skips the round trip.
 func (a *App) isOwnEndpoint(endpoint string) bool {
 	ep := strings.TrimSpace(endpoint)
 	if ep == "" {
 		return false
-	}
-	if id := clientconn.RelayHostID(ep); id != "" {
-		return id == a.authStore.Identity().DeviceID
 	}
 	hostPart := ep
 	if i := strings.Index(hostPart, "://"); i >= 0 {
@@ -1899,67 +1931,13 @@ func (a *App) isOwnEndpoint(endpoint string) bool {
 	return false
 }
 
-// autoConnectMobileCandidates races comma-separated candidate host endpoints (Wi-Fi LAN, USB-C NCM link, Tailscale)
-// so an iPhone connects immediately over whichever network route reaches the Mac first.
-func (a *App) autoConnectMobileCandidates(rawEndpoints, pin string) {
-	parts := strings.Split(rawEndpoints, ",")
-	var cands []string
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p != "" {
-			cands = append(cands, p)
-		}
-	}
-	if len(cands) == 0 {
-		return
-	}
-	a.endpointInput = cands[0]
-	if len(cands) == 1 {
-		a.connectToEndpoint(cands[0], pin)
-		return
-	}
-	a.connecting = true
-	go func() {
-		winnerCh := make(chan string, len(cands))
-		for _, ep := range cands {
-			ep := ep
-			go func() {
-				conn, err := net.DialTimeout("tcp", ep, 1500*time.Millisecond)
-				if err == nil {
-					_ = conn.Close()
-					winnerCh <- ep
-				} else {
-					winnerCh <- ""
-				}
-			}()
-		}
-		chosen := ""
-		for range cands {
-			res := <-winnerCh
-			if res != "" && chosen == "" {
-				chosen = res
-				break
-			}
-		}
-		if chosen == "" {
-			chosen = cands[0]
-		}
-		a.runUI(func() {
-			a.endpointInput = chosen
-			a.selectedHostID = chosen
-			a.connectToEndpoint(chosen, pin)
-		})
-	}()
-}
-
-func (a *App) dialEndpointAsync(endpoint, pin string, isAutoResume bool, seq uint64) {
+func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) {
 	forceTCP := a.settings.ForceTCP
 	go func() {
 		cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
 			Endpoint:   endpoint,
-			PIN:        pin,
 			Store:      a.authStore,
-			ICEServers: []string{"stun:stun.l.google.com:19302"},
+			ICEServers: protocol.DefaultSTUN(),
 			ForceTCP:   forceTCP,
 			Callbacks: clientconn.Callbacks{
 				OnSnapshot: func(s protocol.StateSnapshot) {
@@ -2008,6 +1986,7 @@ func (a *App) dialEndpointAsync(endpoint, pin string, isAutoResume bool, seq uin
 				},
 				OnClipboard: func(text string) {
 					a.runUI(func() {
+						a.noteRemoteClipboard(text) // 聊天 shows it (mac_chat.go)
 						if a.settings.AutoClipboardSync && a.hasSvc && text != "" {
 							a.services.WriteClipboard(text)
 						}
@@ -2070,22 +2049,17 @@ func (a *App) dialEndpointAsync(endpoint, pin string, isAutoResume bool, seq uin
 					// Not something a retry fixes: this endpoint is this device's own host.
 					a.reconnecting = false
 					a.desiredEndpoint = ""
-					a.errorBanner = "这是本机自己，不能连接并控制本机"
+					a.errorBanner = tr("这是本机自己，不能连接并控制本机")
 					a.page = navDevices
 					return
 				}
-				if errors.Is(err, clientconn.ErrPINRequired) {
+				var denied *clientconn.ErrPairingDenied
+				if errors.Is(err, clientconn.ErrPINRequired) || errors.As(err, &denied) {
+					// The computer doesn't take this device: it is on another Tailscale account, and unpaired.
 					a.reconnecting = false
-					a.needPINPrompt = true
-					a.pinPromptHost = snap.Host.Hostname
-					a.pinPromptErr = ""
-					a.page = navDevices
-					return
-				}
-				if msg := pairingErrorMessage(err); msg != "" {
-					a.reconnecting = false
-					a.needPINPrompt = true
-					a.pinPromptErr = msg
+					a.desiredEndpoint = ""
+					a.failedEP = endpoint
+					a.failedMsg = tr("这台电脑没有接受连接：两台设备要登录同一个 Tailscale 账号")
 					a.page = navDevices
 					return
 				}
@@ -2094,7 +2068,12 @@ func (a *App) dialEndpointAsync(endpoint, pin string, isAutoResume bool, seq uin
 					a.scheduleAutoReconnect(seq)
 					return
 				}
-				a.errorBanner = "无法连接电脑：" + err.Error()
+				// Said on the computer's own row (or under the list), not in a strip at the top.
+				a.failedEP = endpoint
+				a.failedMsg = clientconn.DescribeDialError(err)
+				if a.failedMsg == "" {
+					a.failedMsg = tr("无法连接电脑：") + err.Error()
+				}
 				return
 			}
 
@@ -2102,7 +2081,6 @@ func (a *App) dialEndpointAsync(endpoint, pin string, isAutoResume bool, seq uin
 			a.snapshot = snap
 			a.reconnecting = false
 			a.reconnectAttempt = 0
-			a.needPINPrompt = false
 			a.unlockInProgress = false
 			a.unlockFailedThisLock = false
 			a.errorBanner = ""
@@ -2134,7 +2112,7 @@ func (a *App) dialEndpointAsync(endpoint, pin string, isAutoResume bool, seq uin
 				for _, app := range snap.Apps {
 					for _, w := range app.Windows {
 						if w.WindowID == targetID {
-							a.openWindowStream(w, false)
+							a.openWindowForLayout(w)
 							return
 						}
 					}
@@ -2151,7 +2129,6 @@ func (a *App) scheduleAutoReconnect(seq uint64) {
 		delay = 4 * time.Second
 	}
 	ep := a.desiredEndpoint
-	pin := a.desiredPIN
 	go func() {
 		select {
 		case <-a.scanCtx.Done():
@@ -2161,7 +2138,7 @@ func (a *App) scheduleAutoReconnect(seq uint64) {
 				if !a.reconnecting || seq != a.reconnectSeq || ep == "" {
 					return
 				}
-				a.dialEndpointAsync(ep, pin, true, seq)
+				a.dialEndpointAsync(ep, true, seq)
 			})
 		}
 	}()
@@ -2231,10 +2208,10 @@ func (a *App) frameDecodeWorker() {
 func (a *App) disconnectRemote() {
 	a.disablePortraitReflowAndRestore()
 	a.desiredEndpoint = ""
-	a.desiredPIN = ""
 	a.reconnecting = false
 	a.reconnectSeq++
 	a.closeActiveTermWidget()
+	a.releaseDesktopInput()
 	if a.conn != nil {
 		_ = a.conn.StopWindowStream()
 		c := a.conn
@@ -2272,6 +2249,7 @@ func (a *App) openWindowStreamWithMode(win protocol.WindowInfo, mode PortraitCon
 	a.lastAutoFitW, a.lastAutoFitH = 0, 0
 	a.colPan = 0.35 // Start centered on main editor column in ColumnSlice mode
 	a.zoomState.Reset()
+	a.openedDesktopStream()
 	a.mode = modeWindowStream
 
 	a.settings.PortraitMode = mode
@@ -2303,6 +2281,7 @@ func (a *App) pushStreamSettings() {
 
 func (a *App) leaveStreamToBrowser() {
 	if a.mode == modeWindowStream {
+		a.releaseDesktopInput()
 		if a.conn != nil {
 			if a.dragLocked && a.activeWindow != nil {
 				_ = a.conn.SendInput(protocol.InputEvent{
@@ -2335,6 +2314,11 @@ func (a *App) createAndOpenTerm(presetID, name string) {
 	a.closeActiveTermWidget()
 	a.page = navTerminals
 	a.mode = modeBrowser
+	a.termAwait = map[string]bool{}
+	for _, s := range a.snapshot.Sessions {
+		a.termAwait[s.SessionID] = true
+	}
+	a.termAwaitAt = time.Now()
 	_ = a.conn.CreateTerm(protocol.TermCreateRequest{
 		PresetID: presetID,
 		Title:    name,
@@ -2355,9 +2339,13 @@ func (a *App) attachRemoteTerm(sessionID, title string) {
 		a.errorBanner = err.Error()
 		return
 	}
+	th := terminal.DarkTheme()
+	if a.desktop {
+		th.Background = termCardBg // the screen sits flush on the page's dark card (mac_terminal.go)
+	}
 	tWidget, err := terminal.New(terminal.Options{
 		Conn:        rc,
-		DarkTheme:   terminal.DarkTheme(),
+		DarkTheme:   th,
 		OptionAsAlt: true,
 	})
 	a.activeTermID = sessionID

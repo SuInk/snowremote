@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 )
 
 const (
@@ -49,9 +50,18 @@ const (
 	MsgKeyframeRequest    MessageType = "keyframe_request"
 	MsgFileChunk          MessageType = "file_chunk"
 	MsgFileResult         MessageType = "file_result"
+	// The computer's files (文件传输): a client lists a folder and reads a file in pieces; each
+	// answer carries the request's RequestID.
+	MsgFileList       MessageType = "file_list"        // FileListRequest, client to host
+	MsgFileListResult MessageType = "file_list_result" // FileList, host to client
+	MsgFileRead       MessageType = "file_read"        // FileReadRequest, client to host
+	MsgFileReadResult MessageType = "file_read_result" // FileReadResult, host to client
 	MsgClipboardSync      MessageType = "clipboard_sync"
 	MsgUnlockHost         MessageType = "unlock_host"
 	MsgUnlockHostResult   MessageType = "unlock_host_result"
+	// 电源: lock, sleep, restart or shut down the computer (PowerRequest); the answer is a PowerResult with the request's RequestID.
+	MsgPower       MessageType = "power"
+	MsgPowerResult MessageType = "power_result"
 
 	// Headless CLI / Persistent PTY Sessions
 	MsgTermCreate MessageType = "term_create"
@@ -74,6 +84,11 @@ const (
 	MsgPortData   MessageType = "port_data"   // PortData, both ways
 	MsgPortAck    MessageType = "port_ack"    // PortAck, both ways: bytes the other side may send again
 	MsgPortClose  MessageType = "port_close"  // PortClose, both ways
+
+	// The computer's sound (远程声音): a client asks for it, and the host sends AAC packets as
+	// binary frames with Codec CodecAAC until asked to stop or the client leaves.
+	MsgAudioStart MessageType = "audio_start" // no payload, client to host
+	MsgAudioStop  MessageType = "audio_stop"  // no payload, client to host
 )
 
 // Envelope wraps JSON control messages over WebSocket or WebRTC control DataChannel.
@@ -101,22 +116,27 @@ func NewEnvelope(msgType MessageType, reqID string, payload any) (Envelope, erro
 
 // HostInfo describes the remote machine's capabilities and OS permission state.
 type HostInfo struct {
-	HostID                 string   `json:"host_id"`
-	Hostname               string   `json:"hostname"`
-	OS                     string   `json:"os"`
-	Arch                   string   `json:"arch"`
-	Version                string   `json:"version"`
-	HasGUI                 bool     `json:"has_gui"`
-	ScreenRecordingGranted bool     `json:"screen_recording_granted"`
-	AccessibilityGranted   bool     `json:"accessibility_granted"`
-	ScreenLocked           bool     `json:"screen_locked"`
-	CanUnlock              bool     `json:"can_unlock"`
-	LoginUser              string   `json:"login_user,omitempty"`
-	UnlockPublicKey        string   `json:"unlock_public_key,omitempty"`
-	UnlockEscrow           bool     `json:"unlock_escrow,omitempty"` // keeps unlock passwords itself (Keep / EscrowKey)
-	ResizedWindows         int      `json:"resized_windows,omitempty"`
-	Addresses              []string `json:"addresses,omitempty"`
-	Port                   int      `json:"port"`
+	HostID                 string `json:"host_id"`
+	Hostname               string `json:"hostname"`
+	OS                     string `json:"os"`
+	Arch                   string `json:"arch"`
+	Version                string `json:"version"`
+	HasGUI                 bool   `json:"has_gui"`
+	ScreenRecordingGranted bool   `json:"screen_recording_granted"`
+	AccessibilityGranted   bool   `json:"accessibility_granted"`
+	ScreenLocked           bool   `json:"screen_locked"`
+	CanUnlock              bool   `json:"can_unlock"`
+	LoginUser              string `json:"login_user,omitempty"`
+	UnlockPublicKey        string `json:"unlock_public_key,omitempty"`
+	// UnlockPQPublicKey is the computer's ML-KEM-768 key, mixed in next to UnlockPublicKey when a client
+	// seals an unlock password (auth.EncryptUnlockPassword). Absent from older computers.
+	UnlockPQPublicKey string   `json:"unlock_pq_public_key,omitempty"`
+	UnlockEscrow      bool     `json:"unlock_escrow,omitempty"` // keeps unlock passwords itself (Keep / EscrowKey)
+	ResizedWindows    int      `json:"resized_windows,omitempty"`
+	Addresses         []string `json:"addresses,omitempty"`
+	Port              int      `json:"port"`
+	// Power lists the PowerRequest actions the computer can do.
+	Power []string `json:"power,omitempty"`
 }
 
 type Rect struct {
@@ -208,6 +228,11 @@ type StateSnapshot struct {
 // DisplayStreamFlag marks a window ID that stands for a whole display (DisplayInfo.DisplayID).
 const DisplayStreamFlag uint32 = 0x80000000
 
+// WallpaperStillID asks GetThumbnails for the main screen's desktop picture, with no windows on
+// it: what the phone shows for the computer while it's offline. Computers that can't give one
+// skip it.
+const WallpaperStillID uint32 = 0xFFFFFFFF
+
 // IsDisplayStream reports whether a window ID is a whole display.
 func IsDisplayStream(windowID uint32) bool { return windowID&DisplayStreamFlag != 0 }
 
@@ -230,6 +255,10 @@ type HelloRequest struct {
 	// PQKexPublicKey is the client's ML-KEM-768 encapsulation key; the channel is post-quantum when
 	// the host answers with PQCiphertext.
 	PQKexPublicKey string `json:"pq_kex_public_key,omitempty"`
+
+	// AskApproval asks a computer that doesn't trust this device yet to ask the person at it instead of
+	// wanting a pairing code. HelloChallenge.Approval says whether it will.
+	AskApproval bool `json:"ask_approval,omitempty"`
 }
 
 type HelloChallenge struct {
@@ -244,7 +273,21 @@ type HelloChallenge struct {
 	PQCiphertext string `json:"pq_ciphertext,omitempty"`
 	// HostSignature is the host's Ed25519 signature over the securechan transcript hash.
 	HostSignature string `json:"host_signature"`
+	// Approval answers HelloRequest.AskApproval: the computer will ask the person at it (who sees the
+	// same auth.ApprovalCode the device shows) after HelloAuth, so no code goes into the channel key.
+	// The HelloAck can take as long as that person does, up to PairingApprovalTimeout.
+	Approval bool `json:"approval,omitempty"`
 }
+
+// PairingApprovalTimeout is how long a computer waits for its person to allow a device.
+const PairingApprovalTimeout = 2 * time.Minute
+
+// ErrCodeNotOnTailnet is the error a computer answers a device that is not on its Tailscale account.
+const ErrCodeNotOnTailnet = "not_on_tailnet"
+
+// ErrCodePairingDenied is the error a computer answers when its person refused the device (or didn't
+// answer in time).
+const ErrCodePairingDenied = "pairing_denied"
 
 // Every message after HelloChallenge, HelloAuth included, travels sealed by securechan.
 
@@ -266,6 +309,13 @@ type ICEServer struct {
 	URLs       []string `json:"urls"`
 	Username   string   `json:"username,omitempty"`
 	Credential string   `json:"credential,omitempty"`
+}
+
+// DefaultSTUN lists the public STUN servers both ends try after their gateway's own, so WebRTC can
+// find each side's public address and connect directly. Several, because none is reachable
+// everywhere: Google's is often blocked in mainland China, where Xiaomi's answers quickly.
+func DefaultSTUN() []string {
+	return []string{"stun:stun.miwifi.com:3478", "stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"}
 }
 
 // SafeICEServers keeps what a client may take from the computer it connects to: stun:, turn: and
@@ -431,13 +481,16 @@ type ClipboardPayload struct {
 	Text string `json:"text"`
 }
 
-// UnlockHostRequest carries an X25519+AES-256-GCM end-to-end encrypted macOS account password
-// from the controlling client to wake and unlock the remote Mac lock screen.
+// UnlockHostRequest carries a macOS account password sealed end to end for the computer (X25519, plus
+// ML-KEM-768 when the computer offers it, then AES-256-GCM) from the controlling client to wake and
+// unlock the remote Mac lock screen.
 type UnlockHostRequest struct {
 	EphemeralPubKey string `json:"ephemeral_pub_key,omitempty"`
-	Nonce           string `json:"nonce,omitempty"`
-	Ciphertext      string `json:"ciphertext,omitempty"`
-	VerifyOnly      bool   `json:"verify_only,omitempty"`
+	// PQCiphertext is the ML-KEM-768 ciphertext when the password was sealed with the hybrid; empty for X25519 alone.
+	PQCiphertext string `json:"pq_ciphertext,omitempty"`
+	Nonce        string `json:"nonce,omitempty"`
+	Ciphertext   string `json:"ciphertext,omitempty"`
+	VerifyOnly   bool   `json:"verify_only,omitempty"`
 	// Keep asks the computer to keep the password (sealed) for this device and answer with the key
 	// that opens it (UnlockHostResult.EscrowKey); see auth/unlock_escrow.go.
 	Keep bool `json:"keep,omitempty"`
@@ -471,6 +524,32 @@ type StartWindowStreamRequest struct {
 	// Add keeps the device's other window streams going (split screen); otherwise this one
 	// replaces them.
 	Add bool `json:"add,omitempty"`
+	// FitWidth and FitHeight, for a whole display (IsDisplayStream), are the device's screen in
+	// points: the computer shows the display through a virtual screen of that shape, as sharp as
+	// a Retina one, for as long as the stream runs. Zero keeps the display as it is. A computer
+	// that can't make one streams the display as it is.
+	FitWidth  int `json:"fit_width,omitempty"`
+	FitHeight int `json:"fit_height,omitempty"`
+	// Privacy, for a whole display, covers the computer's own screens while the stream runs (隐私
+	// 屏保): people by the computer don't see what is done from the device, which still does.
+	Privacy bool `json:"privacy,omitempty"`
+}
+
+// WithFit is the request with FitWidth and FitHeight set when it is for a whole display; a
+// window's stream has none.
+func (r StartWindowStreamRequest) WithFit(width, height int) StartWindowStreamRequest {
+	if IsDisplayStream(r.WindowID) && width > 0 && height > 0 {
+		r.FitWidth, r.FitHeight = width, height
+	} else {
+		r.FitWidth, r.FitHeight = 0, 0
+	}
+	return r
+}
+
+// WithPrivacy is the request asking for the privacy curtain when it is for a whole display.
+func (r StartWindowStreamRequest) WithPrivacy(on bool) StartWindowStreamRequest {
+	r.Privacy = on && IsDisplayStream(r.WindowID)
+	return r
 }
 
 // StopWindowStreamRequest stops one window's stream (a pane closed); no window ID stops all.
@@ -490,6 +569,49 @@ type FileChunk struct {
 	Final    bool   `json:"final"`
 	Paste    bool   `json:"paste,omitempty"`
 	WindowID uint32 `json:"window_id,omitempty"`
+	// Dir, on the first chunk, saves the file in that folder of the computer instead of
+	// ~/Downloads/AnyRemote (sent from the phone's file browser).
+	Dir string `json:"dir,omitempty"`
+}
+
+// FileListRequest asks for a folder's contents; an empty Path or "~" is the home folder.
+type FileListRequest struct {
+	Path string `json:"path"`
+}
+
+// FileEntry is one item in a folder.
+type FileEntry struct {
+	Name    string `json:"name"`
+	Dir     bool   `json:"dir,omitempty"`
+	Size    int64  `json:"size"`
+	ModTime int64  `json:"mod_time"` // unix seconds
+	Hidden  bool   `json:"hidden,omitempty"`
+}
+
+// FileList is a folder's contents, folders first, then by name.
+type FileList struct {
+	Path    string      `json:"path"`             // absolute
+	Parent  string      `json:"parent,omitempty"` // empty at the root
+	Home    string      `json:"home,omitempty"`
+	Entries []FileEntry `json:"entries"`
+	Error   string      `json:"error,omitempty"`
+}
+
+// FileReadRequest asks for up to Length bytes of a file from Offset.
+type FileReadRequest struct {
+	Path   string `json:"path"`
+	Offset int64  `json:"offset"`
+	Length int    `json:"length"`
+}
+
+// FileReadResult is a piece of a file; EOF when it reaches the end.
+type FileReadResult struct {
+	Path   string `json:"path"`
+	Offset int64  `json:"offset"`
+	Size   int64  `json:"size"`
+	Data   []byte `json:"data"`
+	EOF    bool   `json:"eof,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 // FileResult answers a file's last chunk: where it was saved, and whether it was pasted.
@@ -652,7 +774,14 @@ const (
 	CodecHEVC    uint8 = 4
 	// CodecHEVC444 is only asked for (HEVC with full colour detail); frames come as CodecHEVC.
 	CodecHEVC444 uint8 = 5
+	// CodecAAC is the computer's sound, not a picture: one raw AAC-LC access unit (1024 samples a
+	// channel, no ADTS header) in a frame whose Width is the sample rate, Height the channel count
+	// and WindowID 0. It gets no FrameAck and doesn't count towards the picture's pacing.
+	CodecAAC uint8 = 6
 )
+
+// IsAudio says whether a binary frame carries the computer's sound.
+func IsAudio(codec uint8) bool { return codec == CodecAAC }
 
 // IsVideo says whether codec is a video codec (each picture builds on the last), not still pictures.
 func IsVideo(codec uint8) bool { return codec == CodecH264 || codec == CodecHEVC }
@@ -713,4 +842,26 @@ func DecodeVideoFrame(buf []byte) (VideoFrame, error) {
 		FrameSeq:    binary.BigEndian.Uint32(buf[25:29]),
 		Data:        buf[FrameHeaderBytes:],
 	}, nil
+}
+
+// PowerRequest's actions.
+const (
+	PowerLock         = "lock"          // lock the screen
+	PowerDisplaySleep = "display_sleep" // turn the screens off
+	PowerSleep        = "sleep"         // put the computer to sleep
+	PowerRestart      = "restart"
+	PowerShutdown     = "shutdown"
+	PowerLogout       = "logout"
+)
+
+// PowerRequest asks the computer to do a power action.
+type PowerRequest struct {
+	Action string `json:"action"`
+}
+
+// PowerResult answers a PowerRequest.
+type PowerResult struct {
+	Action string `json:"action"`
+	OK     bool   `json:"ok"`
+	Error  string `json:"error,omitempty"`
 }

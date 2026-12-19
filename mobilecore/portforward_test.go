@@ -37,7 +37,9 @@ func TestForwardPortThroughCore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Connect(fmt.Sprintf("127.0.0.1:%d", srv.Port()), "11223344")
+	ep := fmt.Sprintf("127.0.0.1:%d", srv.Port())
+	trustOn(t, c, ep, "11223344")
+	c.Connect(ep)
 	deadline := time.Now().Add(15 * time.Second)
 	for r.last().Phase != PhaseConnected && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)

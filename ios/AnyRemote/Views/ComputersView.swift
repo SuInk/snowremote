@@ -1,155 +1,259 @@
+import PhotosUI
 import SwiftUI
 
+/// The 电脑 panel: the connected computer, the computers found on the LAN and the tailnet, the
+/// remembered ones that are offline, and SSH servers to add. Opened from the capsule atop 窗口 and 终端.
 struct ComputersView: View {
-    @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var uu: UURemoteService
-    @State private var scanning = false
-    @State private var addingByAddress = false
-    @State private var showOffline = false
-
     var body: some View {
         NavigationStack {
+            ComputerList(embedded: false)
+        }
+        .presentationDetents([.fraction(0.75), .large])
+        .presentationDragIndicator(.visible)
+        .modelPrompts(when: true)
+    }
+}
+
+/// The computers to pick from: in the 电脑 panel, and on 窗口 while no computer is picked. Before
+/// the built-in Tailscale node is on a tailnet, a card on top that signs in to it.
+struct ComputerList: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var showOffline = true
+    @State private var showOnline = true
+    @State private var addingSSH = false
+    @State private var refreshing = false
+
+    /// Looks for computers afresh; the spinner turns for a moment so the tap is seen.
+    private func refresh() async {
+        refreshing = true
+        model.refreshComputers()
+        try? await Task.sleep(for: .seconds(1.2))
+        refreshing = false
+    }
+    /// Shown in a tab's page rather than the panel: no close button, the tab's title.
+    var embedded: Bool
+    /// The tab's title when embedded.
+    var title = "窗口"
+
+    var body: some View { list }
+
+    private var list: some View {
+        Group {
             let lists = model.computers
-            let current = model.connection.phase == .connected || model.connection.phase == .connecting
-                ? model.connection.host.hostID : ""
-            let all = (lists.mine + lists.nearbyOnly).filter { $0.id != current } // the current one has its own section
-            let online = all.filter { $0.reach != .offline }
+            let active = model.connection.phase == .connected || model.connection.isConnecting
+            let current = active ? (model.connection.host.hostID.isEmpty ? model.dialing.id : model.connection.host.hostID) : ""
+            let all = (lists.mine + lists.nearbyOnly).filter { $0.id != current } // the current one has its own row
+            // One list: the ones this phone connected to before first, then new ones.
+            let online = all.filter { $0.reach != .offline && $0.saved != nil } + all.filter { $0.reach != .offline && $0.saved == nil }
             let offline = all.filter { $0.reach == .offline }
                 .sorted { ($0.saved?.lastConnected ?? .distantPast) > ($1.saved?.lastConnected ?? .distantPast) }
             // Names shown more than once get a short ID, to tell the computers apart.
-            let names = Dictionary(grouping: all + [], by: \.name).filter { $0.value.count > 1 }.keys
+            let names = Dictionary(grouping: all, by: \.name).filter { $0.value.count > 1 }.keys
             List {
-                if model.connection.phase == .connected || model.connection.phase == .connecting {
-                    Section("当前连接") {
-                        CurrentConnectionRow()
-                    }
+                // Not signed in to Tailscale: computers on this Wi-Fi still show up; signing in
+                // reaches them from anywhere.
+                if model.tailnetNeedsLogin {
+                    Section { TailnetSignInCard().cardRow() }
                 }
-
                 Section {
-                    ForEach(online) { c in
-                        ComputerRow(computer: c, showID: names.contains(c.name))
+                  if showOnline {
+                    if active {
+                        CurrentConnectionRow().cardRow()
                     }
-                    if online.isEmpty {
+                    ForEach(online) { c in
+                        ComputerRow(computer: c, showID: names.contains(c.name)).cardRow()
+                    }
+                    if online.isEmpty, !active {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
-                            Text("正在找同一网络、Tailscale 和账号里的电脑…").foregroundStyle(Color.secondary)
+                            Text("正在查找电脑…").foregroundStyle(Color.secondary)
                         }
+                        .cardRow()
                     }
+                  }
                 } header: {
-                    Text("在线")
-                } footer: {
-                    if !model.signedIn {
-                        Button("登录账号，同一账号的电脑不用配对码，异地也能连") { model.tab = .me }
-                            .font(.footnote)
-                    }
+                    FoldHeader(title: "在线 \(online.count + (active ? 1 : 0))", open: $showOnline)
                 }
+
+                SSHServersSection(adding: $addingSSH)
 
                 if !offline.isEmpty {
                     Section {
-                        DisclosureGroup(isExpanded: $showOffline) {
+                        if showOffline {
                             ForEach(offline) { c in
-                                ComputerRow(computer: c, showID: names.contains(c.name))
+                                ComputerRow(computer: c, showID: names.contains(c.name)).cardRow()
                             }
-                        } label: {
-                            Text("离线的电脑（\(offline.count) 台）").foregroundStyle(Color.secondary)
                         }
-                    } footer: {
-                        if showOffline { Text("左滑可以忘记不再用的电脑。") }
+                    } header: {
+                        FoldHeader(title: "离线 \(offline.count)", open: $showOffline)
                     }
                 }
 
-                UURemoteSection(account: uu.account)
-
+                // A failure no row owns.
                 if model.connection.phase == .failed, !model.connection.errorMessage.isEmpty,
-                   model.pinPrompt == nil {
+                   !(lists.mine + lists.nearbyOnly).contains(where: { model.failure($0) != nil }) {
                     Section {
                         Label(model.connection.errorMessage, systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
                     }
                 }
             }
-            .navigationTitle("电脑")
-            .refreshable {
-                model.refreshAccount()
-                try? await Task.sleep(for: .milliseconds(600))
-            }
+            // Plain: a grouped or sidebar list rounds each row its own (large) way over the cards.
+            .listStyle(.plain)
+            .refreshable { await refresh() }
+            .listRowSpacing(10)
+            .scrollContentBackground(.hidden)
+            .background(Color(uiColor: .systemGroupedBackground))
+            .navigationTitle(embedded ? title : "电脑")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if !embedded {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button { model.showComputers = false } label: { Image(systemName: "xmark") }
+                            .accessibilityLabel("关闭")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task { await refresh() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .rotationEffect(.degrees(refreshing ? 360 : 0))
+                            .animation(refreshing ? .linear(duration: 0.8).repeatForever(autoreverses: false) : .default, value: refreshing)
+                    }
+                    .disabled(refreshing)
+                    .accessibilityLabel("刷新")
+                }
+                ToolbarItem(placement: .confirmationAction) {
                     Menu {
-                        Button {
-                            scanning = true
-                        } label: {
-                            Label("扫码连接", systemImage: "qrcode.viewfinder")
-                        }
-                        Button {
-                            addingByAddress = true
-                        } label: {
-                            Label("输入地址", systemImage: "keyboard")
-                        }
+                        Button { addingSSH = true } label: { Label("添加 SSH 服务器", systemImage: "terminal") }
                     } label: {
                         Image(systemName: "plus")
                     }
-                    .accessibilityLabel("添加电脑")
+                    .accessibilityLabel("添加 SSH 服务器")
                 }
             }
-            .fullScreenCover(isPresented: $scanning) {
-                QRScannerView { code in
-                    if !model.connect(link: code) {
-                        model.alert = "这不是 AnyRemote 的配对二维码。请扫电脑上「本机被控」页的二维码。"
-                    }
-                }
-            }
-            .sheet(isPresented: $addingByAddress) {
-                AddByAddressView()
+            .sheet(isPresented: $addingSSH) {
+                SSHHostEditor(host: SSHHost())
             }
         }
     }
 }
 
+/// The connected computer, marked, with its screen: tap to go into its whole desktop. While
+/// connecting, a way to stop.
 private struct CurrentConnectionRow: View {
     @EnvironmentObject private var model: AppModel
+    @State private var photos: [PhotosPickerItem] = []
+    @State private var pickingPhotos = false
+    @State private var confirmingPower: PowerAction?
+    @State private var pickingFiles = false
 
     var body: some View {
         let s = model.connection
-        HStack(spacing: 14) {
-            Image(systemName: "laptopcomputer")
-                .font(.title2)
-                .foregroundStyle(.tint)
-                .frame(width: 36)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(s.host.hostname.isEmpty ? "电脑" : s.host.hostname)
-                    .font(.headline)
-                if s.phase == .connecting {
-                    Text("正在连接…").font(.subheadline).foregroundStyle(Color.secondary)
-                } else {
-                    HStack(spacing: 6) {
-                        Circle().fill(.green).frame(width: 7, height: 7)
-                        Text(statusText(s)).font(.subheadline).foregroundStyle(Color.secondary)
-                    }
+        Group {
+            if s.isConnecting {
+                // Its 取消 must stay a button of its own.
+                HStack(spacing: 14) {
+                    ScreenThumb(image: model.screenStills[s.host.hostID.isEmpty ? model.dialing.id : s.host.hostID],
+                                badge: .init(text: "连接中", color: .orange))
+                    row(s).padding(.trailing, 16)
                 }
-            }
-            Spacer()
-            if s.phase == .connecting {
-                ProgressView()
+                .deviceCard()
+            } else {
+                Button { open(s) } label: { content(s) }
+                    .buttonStyle(.plain)
             }
         }
-        .padding(.vertical, 4)
+        .onAppear {
+            model.loadScreenStill(s.host.hostID)
+            model.requestScreenStill()
+        }
         .swipeActions {
             Button("断开", role: .destructive) { model.disconnect() }
         }
+        // Long press: straight to what the computer is used for, without going through its desktop.
         .contextMenu {
-            Button("刷新") { model.refreshState() }
-            Button("断开", role: .destructive) { model.disconnect() }
+            if s.phase == .connected {
+                Button { open(s) } label: { Label("桌面", systemImage: "display") }
+                Button { model.tab = .windows } label: { Label("窗口", systemImage: "macwindow.on.rectangle") }
+                Button { model.tab = .terminals } label: { Label("终端", systemImage: "apple.terminal") }
+                Menu {
+                    Button { pickingPhotos = true } label: { Label("照片或视频", systemImage: "photo.on.rectangle") }
+                    Button { pickingFiles = true } label: { Label("文件", systemImage: "doc") }
+                } label: {
+                    Label("传文件", systemImage: "doc.on.doc")
+                }
+                PowerMenu(host: s.host, confirming: $confirmingPower)
+                Divider()
+            }
+            Button { model.refreshState() } label: { Label("刷新", systemImage: "arrow.clockwise") }
+            Button(role: .destructive) { model.disconnect() } label: { Label("断开", systemImage: "xmark.circle") }
         }
-        if s.phase == .connected {
-            Button("断开连接", role: .destructive) { model.disconnect() }
-        } else {
-            Button("取消", role: .cancel) { model.disconnect() }
+        .powerConfirmation($confirmingPower, host: s.host.hostname, model: model)
+        .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
+        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { model.send(files: urls, pasteInto: nil) }
+        }
+        .onChange(of: photos) { _, items in
+            guard !items.isEmpty else { return }
+            photos = []
+            Task {
+                var urls: [URL] = []
+                for item in items {
+                    if let f = try? await item.loadTransferable(type: PickedFile.self) { urls.append(f.url) }
+                }
+                model.send(files: urls, pasteInto: nil)
+            }
         }
     }
 
+    private func open(_ s: ConnectionState) {
+            if s.phase == .connected, let c = model.computers.mine.first(where: { $0.id == s.host.hostID })
+                ?? model.computers.nearbyOnly.first(where: { $0.id == s.host.hostID }) {
+                model.switchTo(c)
+            } else if s.phase == .connected, let snap = model.snapshot,
+                      let d = model.preferredDisplay(snap.displays) {
+                model.streaming = .desktop(d)
+            }
+    }
+
+    private func content(_ s: ConnectionState) -> some View {
+            HStack(spacing: 14) {
+                ScreenThumb(image: model.screenStills[s.host.hostID], badge: .init(text: "已连接", color: .green))
+                row(s)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color(uiColor: .tertiaryLabel))
+                    .padding(.trailing, 16)
+            }
+            .deviceCard()
+    }
+
+    private func row(_ s: ConnectionState) -> some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(!s.host.hostname.isEmpty ? s.host.hostname : (model.dialing.name.isEmpty ? "电脑" : model.dialing.name))
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Color.primary)
+                if s.phase == .connecting {
+                    Text("正在连接…").font(.subheadline).foregroundStyle(Color.secondary)
+                } else {
+                    Text(statusText(s)).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            if s.isConnecting {
+                ProgressView()
+                Button("取消") { model.disconnect() }
+                    .buttonStyle(.borderless)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
     private func statusText(_ s: ConnectionState) -> String {
-        var parts = ["已连接", model.route()]
+        var parts = [model.route()]
         if let ms = model.rttMs { parts.append("\(ms) ms") }
         return parts.joined(separator: " · ")
     }
@@ -166,23 +270,34 @@ private struct ComputerRow: View {
 
     var body: some View {
         Button {
-            model.connect(computer)
+            model.switchTo(computer)
         } label: {
             HStack(spacing: 14) {
-                ZStack(alignment: .bottomTrailing) {
-                    Image(systemName: computer.nearby.map { !$0.hasGUI } == true ? "server.rack" : "laptopcomputer")
-                        .font(.title3)
-                        .foregroundStyle(computer.reach == .offline ? Color.secondary : Color.accentColor)
-                        .frame(width: 36, height: 28)
-                    Circle()
-                        .fill(dotColor)
-                        .frame(width: 9, height: 9)
-                        .overlay(Circle().stroke(Color(uiColor: .secondarySystemGroupedBackground), lineWidth: 2))
-                        .offset(x: 2, y: 2)
-                }
-                VStack(alignment: .leading, spacing: 3) {
+                ScreenThumb(image: computer.reach == .offline ? model.wallpapers[computer.id] ?? model.screenStills[computer.id] : model.screenStills[computer.id],
+                            badge: badge, dim: computer.reach == .offline,
+                            server: computer.nearby.map { !$0.hasGUI } == true)
+                row
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color(uiColor: .tertiaryLabel))
+                    .padding(.trailing, 16)
+            }
+            .deviceCard()
+        }
+        .onAppear { model.loadScreenStill(computer.id) }
+        .swipeActions {
+            if computer.saved != nil {
+                Button("忘记", role: .destructive) { model.forget(computer) }
+            }
+        }
+    }
+
+    private var row: some View {
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
-                        Text(computer.name).font(.body.weight(.medium)).foregroundStyle(Color.primary).lineLimit(1)
+                        Text(computer.name).font(.body.weight(.semibold))
+                            .foregroundStyle(computer.reach == .offline ? Color.secondary : Color.primary).lineLimit(1)
                         if showID {
                             Text(String(computer.id.prefix(4)).uppercased())
                                 .font(.caption2.monospaced().weight(.semibold))
@@ -191,19 +306,21 @@ private struct ComputerRow: View {
                                 .background(Color.secondary.opacity(0.15), in: Capsule())
                         }
                     }
-                    Text(subtitle).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
+                    if let failed = model.failure(computer) {
+                        Text(failed).font(.subheadline).foregroundStyle(.red).lineLimit(2)
+                    } else {
+                        Text(subtitle).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 0)
-                if isCurrent {
-                    Image(systemName: "checkmark").foregroundStyle(.tint)
-                }
             }
-        }
-        .disabled(isCurrent)
-        .swipeActions {
-            if computer.saved != nil {
-                Button("忘记", role: .destructive) { model.forget(computer) }
-            }
+    }
+
+    private var badge: ScreenThumb.Badge? {
+        switch computer.reach {
+        case .lan: return .init(text: "局域网", color: .green)
+        case .tailscale: return .init(text: "在线", color: .green)
+        case .offline: return nil
         }
     }
 
@@ -211,9 +328,6 @@ private struct ComputerRow: View {
         switch computer.reach {
         case .lan: return .green
         case .tailscale: return .teal
-        case .relay: return .purple
-        case .uu: return .orange
-        case .gateway: return .blue
         case .offline: return Color(uiColor: .systemGray3)
         }
     }
@@ -223,9 +337,6 @@ private struct ComputerRow: View {
         switch computer.reach {
         case .lan: parts.append("局域网")
         case .tailscale: parts.append("Tailscale")
-        case .relay: parts.append("经 \(computer.nearby?.via ?? "其他电脑") 转接")
-        case .uu: parts.append("经 UU 远程")
-        case .gateway: parts.append("经网关")
         case .offline:
             if let s = computer.saved {
                 parts.append("上次连接 " + s.lastConnected.formatted(.relative(presentation: .named)))
@@ -233,130 +344,95 @@ private struct ComputerRow: View {
                 parts.append("离线")
             }
         }
-        if computer.saved == nil, !computer.onAccount, computer.reach != .offline {
-            parts.append("新电脑 · 点按配对")
-        } else if computer.onAccount {
-            parts.append("同一账号")
-        }
         if let n = computer.nearby, !n.hasGUI { parts.append("仅终端") }
         return parts.joined(separator: " · ")
     }
 }
 
-/// Connects by typing an address, with the pairing code the first time.
-struct AddByAddressView: View {
-    @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
-    @State private var address = ""
-    @State private var code = ""
+
+/// A computer's screen as last seen, small, with where it is in a corner: the list's picture of it.
+struct ScreenThumb: View {
+    struct Badge {
+        var text: String
+        var color: Color
+    }
+
+    var image: UIImage?
+    var badge: Badge?
+    var dim = false
+    var server = false
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("192.168.1.10:7890", text: $address)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                } header: {
-                    Text("地址")
-                } footer: {
-                    Text("在电脑上打开 AnyRemote，「本机被控」页会显示地址。可以填多个，用逗号隔开。")
-                }
-                Section {
-                    TextField("XXXX-XXXX", text: $code)
-                        .font(.system(.body, design: .monospaced))
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                } header: {
-                    Text("配对码")
-                } footer: {
-                    Text("第一次连接需要。字母不区分大小写，配对成功后这台手机以后不用再输。")
+        ZStack(alignment: .topLeading) {
+            Group {
+                if let image {
+                    Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
+                } else {
+                    LinearGradient(colors: [Color(red: 0.25, green: 0.45, blue: 0.85), Color(red: 0.45, green: 0.3, blue: 0.8)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                        .overlay(
+                            Image(systemName: server ? "server.rack" : "laptopcomputer")
+                                .font(.system(size: 22, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.85))
+                        )
                 }
             }
-            .navigationTitle("输入地址")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+            .frame(width: 150, height: 86)
+            .clipped()
+            .saturation(dim ? 0 : 1)
+            .opacity(dim ? 0.55 : 1)
+            if let badge {
+                HStack(spacing: 4) {
+                    Circle().fill(badge.color).frame(width: 6, height: 6)
+                    Text(badge.text).font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("连接") {
-                        model.connect(endpoints: address, pin: code)
-                        dismiss()
-                    }
-                    .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(.black.opacity(0.55), in: Capsule())
+                .padding(5)
             }
         }
-        .presentationDetents([.medium, .large])
+        .frame(width: 150, height: 86)
     }
 }
 
-/// Asks for the pairing code a computer shows, when it doesn't know this phone yet.
-struct PINPromptView: View {
-    @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
-    let prompt: PINPrompt
-    @State private var code = ""
-    @State private var scanning = false
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("XXXX-XXXX", text: $code)
-                        .font(.system(.title3, design: .monospaced))
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                        .focused($focused)
-                        .onSubmit(submit)
-                } header: {
-                    Text("配对码")
-                } footer: {
-                    Text(prompt.message)
-                }
-
-                Section {
-                    Button {
-                        scanning = true
-                    } label: {
-                        Label("扫电脑上的二维码", systemImage: "qrcode.viewfinder")
-                    }
-                } footer: {
-                    Text("第一次连接一台电脑，即使在同一个局域网里，也要输入它显示的配对码或扫它的二维码。")
-                }
-            }
-            .fullScreenCover(isPresented: $scanning) {
-                QRScannerView { link in
-                    dismiss()
-                    if !model.connect(link: link) {
-                        model.alert = "这不是 AnyRemote 的配对二维码。请扫电脑上「本机被控」页的二维码。"
-                    }
-                }
-            }
-            .navigationTitle(prompt.hostName.isEmpty ? "连接电脑" : "连接 \(prompt.hostName)")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") {
-                        model.disconnect() // back to idle, without the refusal
-                        dismiss()
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("连接", action: submit)
-                        .disabled(code.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-            }
-            .onAppear { focused = true }
-        }
-        .presentationDetents([.medium])
+extension View {
+    /// A list row that is its own card: no inset, separator or cell background of the list's.
+    func cardRow() -> some View {
+        listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
     }
 
-    private func submit() {
-        model.submitPIN(code, for: prompt)
-        dismiss()
+    /// A computer's card: its screen flush on the left, the rest on a rounded tile.
+    func deviceCard() -> some View {
+        background(Color(uiColor: .secondarySystemGroupedBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+
+/// A section's title that folds it: the count, and a chevron that turns.
+private struct FoldHeader: View {
+    let title: String
+    @Binding var open: Bool
+
+    var body: some View {
+        Button {
+            withAnimation(.snappy) { open.toggle() }
+        } label: {
+            HStack {
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
+                Spacer()
+                Image(systemName: "chevron.down")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.secondary)
+                    .rotationEffect(.degrees(open ? 0 : -90))
+            }
+            .padding(.horizontal, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
