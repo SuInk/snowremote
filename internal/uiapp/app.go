@@ -65,6 +65,8 @@ type App struct {
 	showOfflineComputers bool
 	sideFolded           map[string]bool // sidebar sections folded away, by key
 	sideHidden           bool            // the Mac sidebar is collapsed (⌘\)
+	deviceSel            string          // the Mac sidebar's chosen device: self, pc:<id>, ph:<id> (mac_devices.go)
+	deviceSearch         string          // the Mac sidebar's search field
 	updatesWatched       bool
 	menuFollowsLanguage  bool
 	addOpen              bool                // the Mac 添加电脑 dialog
