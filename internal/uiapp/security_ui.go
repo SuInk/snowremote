@@ -100,11 +100,7 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 	sub := map[string]string{"creds": tr("凭证"), "connlog": tr("连接记录"), "tailscale": "Tailscale",
 		"wireguard": "WireGuard", "advanced": tr("高级")}
 	if name, ok := sub[a.prefsSub]; ok {
-		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			if macLink(c, "prefs-back", "‹ "+tr("设置")) {
-				a.prefsSub = ""
-			}
-		})
+		// The sidebar lists 设置's pages while it is open, so no back link here.
 		ui.Text(c, name).FontSize(26).FontWeight(700).Padding(0, 2)
 		switch a.prefsSub {
 		case "creds":

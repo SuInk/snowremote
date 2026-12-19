@@ -156,6 +156,10 @@ func (a *App) chooseDevice(d sideDevice) {
 // renderSidebarDevices is the search field and the device list, the connected computer's places under it.
 func (a *App) renderSidebarDevices(c *ui.Context) {
 	t := c.Theme()
+	if a.page == navPreferences && a.mode != modeWindowStream {
+		a.renderSidebarSettings(c) // 设置's categories in place of the devices, as in System Settings
+		return
+	}
 	q := strings.ToLower(strings.TrimSpace(a.deviceSearch))
 	devices := a.desktopDevices()
 	ui.Column(c).FillWidth().Gap(2).Children(func() {

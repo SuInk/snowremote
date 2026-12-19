@@ -308,6 +308,35 @@ func (a *App) renderSidebarPlaces(c *ui.Context) {
 	})
 }
 
+// renderSidebarSettings is 设置's categories in the sidebar while 设置 is open, as in System
+// Settings: each opens its page; 我的设备 goes back to the devices.
+func (a *App) renderSidebarSettings(c *ui.Context) {
+	ui.Column(c).FillWidth().Gap(1).Children(func() {
+		if a.sidePlace(c, "side-back", "chevron.left", svgChevronLeft, tr("我的设备"), false, nil) {
+			a.page = navDevices
+			a.prefsSub = ""
+		}
+		ui.Box(c).Height(8)
+		for _, it := range []struct {
+			key, sym string
+			ic       *ui.SVG
+			label    string
+		}{
+			{"", "gearshape", svgGear, tr("设置")},
+			{"tailscale", "network", svgNetwork, "Tailscale"},
+			{"wireguard", "lock.shield", svgShield, "WireGuard"},
+			{"creds", "key", svgKey, tr("凭证")},
+			{"connlog", "list.bullet", svgList, tr("连接记录")},
+			{"advanced", "slider.horizontal.3", svgSliders, tr("高级")},
+		} {
+			it := it
+			if a.sidePlace(c, "side-pref-"+firstNonEmpty(it.key, "home"), it.sym, it.ic, it.label, a.prefsSub == it.key, nil) {
+				a.prefsSub = it.key
+			}
+		}
+	})
+}
+
 // renderSidebarAI is the connected computer's AI apps, each window with what it is doing.
 func (a *App) renderSidebarAI(c *ui.Context) {
 	if a.conn == nil {
