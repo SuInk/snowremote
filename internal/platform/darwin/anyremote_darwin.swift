@@ -3003,3 +3003,147 @@ public func ar_audio_poll(_ handle: UInt64, _ outTsUs: UnsafeMutablePointer<UInt
     outLen?.pointee = Int32(pk.data.count)
     return buf
 }
+
+// MARK: - Playing another computer's sound (远程声音, the Mac as the client)
+
+/// Plays raw AAC-LC packets from the computer being controlled, decoded to PCM through a short
+/// jitter buffer. Sound that falls behind is dropped rather than played late, so it stays with the
+/// picture. The same as the iPhone app's AudioPlayer, without an audio session.
+final class AudioPlayback: @unchecked Sendable {
+    static let shared = AudioPlayback()
+    private let queue = DispatchQueue(label: "anyremote.audio.play")
+    private let engine = AVAudioEngine()
+    private let node = AVAudioPlayerNode()
+    private var converter: AVAudioConverter?
+    private var aacFormat: AVAudioFormat?
+    private var pcmFormat: AVAudioFormat?
+    private var running = false
+    private var queued = 0
+    private var priming = true
+    private var draining = false
+    private(set) var decoded: Int64 = 0
+    private let primeCount = 3
+    private let maxQueued = 8
+    private let drainTo = 4
+
+    init() { engine.attach(node) }
+
+    func start() {
+        queue.async { [self] in
+            guard !running else { return }
+            running = true
+            priming = true
+            queued = 0
+        }
+    }
+
+    func stop() {
+        queue.async { [self] in
+            guard running else { return }
+            running = false
+            node.stop()
+            engine.stop()
+            queued = 0
+        }
+    }
+
+    func stats() -> (Int64, Int32, Bool) {
+        queue.sync { (decoded, Int32(queued), node.isPlaying) }
+    }
+
+    func push(sampleRate: Int, channels: Int, packet: Data) {
+        queue.async { [self] in play(sampleRate: sampleRate, channels: channels, packet: packet) }
+    }
+
+    private func setUp(sampleRate: Double, channels: AVAudioChannelCount) -> Bool {
+        var asbd = AudioStreamBasicDescription(mSampleRate: sampleRate, mFormatID: kAudioFormatMPEG4AAC,
+                                               mFormatFlags: 0, mBytesPerPacket: 0, mFramesPerPacket: 1024,
+                                               mBytesPerFrame: 0, mChannelsPerFrame: channels,
+                                               mBitsPerChannel: 0, mReserved: 0)
+        guard let aac = AVAudioFormat(streamDescription: &asbd),
+              let pcm = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: channels),
+              let conv = AVAudioConverter(from: aac, to: pcm) else { return false }
+        node.stop()
+        engine.stop()
+        engine.disconnectNodeOutput(node)
+        engine.connect(node, to: engine.mainMixerNode, format: pcm)
+        aacFormat = aac
+        pcmFormat = pcm
+        converter = conv
+        queued = 0
+        priming = true
+        return true
+    }
+
+    private func play(sampleRate: Int, channels: Int, packet: Data) {
+        guard running, sampleRate > 0, channels > 0, !packet.isEmpty else { return }
+        if pcmFormat?.sampleRate != Double(sampleRate) || pcmFormat?.channelCount != AVAudioChannelCount(channels) {
+            guard setUp(sampleRate: Double(sampleRate), channels: AVAudioChannelCount(channels)) else { return }
+        }
+        guard let conv = converter, let aac = aacFormat, let pcm = pcmFormat else { return }
+        if queued >= maxQueued { draining = true }
+        if draining {
+            if queued > drainTo { return }
+            draining = false
+        }
+        let input = AVAudioCompressedBuffer(format: aac, packetCapacity: 1, maximumPacketSize: packet.count)
+        packet.withUnsafeBytes { raw in
+            if let base = raw.baseAddress { input.data.copyMemory(from: base, byteCount: packet.count) }
+        }
+        input.byteLength = UInt32(packet.count)
+        input.packetCount = 1
+        input.packetDescriptions?.pointee = AudioStreamPacketDescription(mStartOffset: 0, mVariableFramesInPacket: 0,
+                                                                         mDataByteSize: UInt32(packet.count))
+        guard let out = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: 1024) else { return }
+        var fed = false
+        var err: NSError?
+        let status = conv.convert(to: out, error: &err) { _, st in
+            if fed { st.pointee = .noDataNow; return nil }
+            fed = true
+            st.pointee = .haveData
+            return input
+        }
+        guard status != .error, out.frameLength > 0 else { return }
+        if !engine.isRunning {
+            do { try engine.start() } catch { return }
+        }
+        decoded += 1
+        queued += 1
+        node.scheduleBuffer(out, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            guard let self else { return }
+            self.queue.async {
+                self.queued = max(0, self.queued - 1)
+                if self.queued == 0, self.running {
+                    self.node.pause() // ran dry: gather a few packets again before playing on
+                    self.priming = true
+                }
+            }
+        }
+        if priming, queued >= primeCount {
+            priming = false
+            node.play()
+        }
+    }
+}
+
+@_cdecl("ar_audio_play_start")
+public func ar_audio_play_start() { AudioPlayback.shared.start() }
+
+@_cdecl("ar_audio_play_stop")
+public func ar_audio_play_stop() { AudioPlayback.shared.stop() }
+
+/// One AAC-LC packet of the other computer's sound; the bytes are copied.
+@_cdecl("ar_audio_play_push")
+public func ar_audio_play_push(_ sampleRate: Int32, _ channels: Int32, _ data: UnsafeRawPointer?, _ len: Int32) {
+    guard let data, len > 0 else { return }
+    AudioPlayback.shared.push(sampleRate: Int(sampleRate), channels: Int(channels), packet: Data(bytes: data, count: Int(len)))
+}
+
+/// Packets decoded so far, buffers waiting, and whether it is playing (1) or not (0).
+@_cdecl("ar_audio_play_stats")
+public func ar_audio_play_stats(_ outQueued: UnsafeMutablePointer<Int32>?, _ outPlaying: UnsafeMutablePointer<Int32>?) -> Int64 {
+    let (d, q, p) = AudioPlayback.shared.stats()
+    outQueued?.pointee = q
+    outPlaying?.pointee = p ? 1 : 0
+    return d
+}

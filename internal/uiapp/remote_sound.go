@@ -1,0 +1,37 @@
+package uiapp
+
+import "anyremote/internal/platform"
+
+// 远程声音 on the Mac: the other computer's sound plays while one of its windows or its desktop is
+// shown, unless turned off in the window's ⋯ menu.
+
+// wantSound says whether the other computer's sound should play now.
+func (a *App) wantSound() bool {
+	return !a.settings.SoundOff && a.conn != nil && a.mode == modeWindowStream && a.activeWindow != nil &&
+		(a.localSoundOK || !a.isControllingLocalMac()) && platform.CanPlayAudio() // its own sound would come back round
+}
+
+// syncAudio starts or stops the sound to match wantSound, asking a new connection again.
+func (a *App) syncAudio() {
+	want := a.wantSound()
+	if want {
+		if a.audioConn != a.conn {
+			if a.audioConn != nil {
+				_ = a.audioConn.StopAudio()
+			}
+			a.audioConn = a.conn
+			platform.SetAudioPlayback(true)
+			a.audioPlaying.Store(true)
+			_ = a.conn.StartAudio()
+		}
+		return
+	}
+	if a.audioConn != nil || a.audioPlaying.Load() {
+		if a.audioConn != nil && a.audioConn == a.conn {
+			_ = a.audioConn.StopAudio()
+		}
+		a.audioConn = nil
+		a.audioPlaying.Store(false)
+		platform.SetAudioPlayback(false)
+	}
+}

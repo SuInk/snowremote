@@ -49,6 +49,8 @@ type UserSettings struct {
 	ScaleMode        scaleMode           `json:"scale_mode"`
 	AutoFitRemoteWin bool                `json:"auto_fit_remote_win"`
 	ShowStatsHUD     bool                `json:"show_stats_hud"`
+	// SoundOff: don't play the other computer's sound (远程声音), which is on by default.
+	SoundOff bool `json:"sound_off,omitempty"`
 
 	// Pointer, Keyboard & Clipboard
 	ViewOnly          bool    `json:"view_only"`
