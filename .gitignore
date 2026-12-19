@@ -10,6 +10,7 @@ build/
 *.app
 *.ipa
 *.dmg
+resources/darwin/
 
 # OS & editor files
 .DS_Store
