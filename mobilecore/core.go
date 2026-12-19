@@ -1175,7 +1175,7 @@ func (c *Core) ScreenStillPath(hostID string) string {
 	best, bestT := "", time.Time{}
 	for _, e := range ents {
 		id, err := strconv.ParseUint(strings.TrimSuffix(e.Name(), ".jpg"), 10, 32)
-		if err != nil || !protocol.IsDisplayStream(uint32(id)) || !strings.HasSuffix(e.Name(), ".jpg") {
+		if err != nil || uint32(id) == protocol.WallpaperStillID || !protocol.IsDisplayStream(uint32(id)) || !strings.HasSuffix(e.Name(), ".jpg") {
 			continue
 		}
 		if fi, err := e.Info(); err == nil && fi.ModTime().After(bestT) {
@@ -1183,6 +1183,19 @@ func (c *Core) ScreenStillPath(hostID string) string {
 		}
 	}
 	return best
+}
+
+// WallpaperPath is the desktop picture of a computer kept from when it was last connected, for
+// the computers list while it's offline; "" when there is none.
+func (c *Core) WallpaperPath(hostID string) string {
+	if hostID == "" || strings.ContainsAny(hostID, `/\.`) {
+		return ""
+	}
+	p := filepath.Join(filepath.Dir(c.iconDir), "thumbs", hostID, strconv.FormatUint(uint64(protocol.WallpaperStillID), 10)+".jpg")
+	if _, err := os.Stat(p); err != nil {
+		return ""
+	}
+	return p
 }
 
 func (c *Core) saveThumbnail(th protocol.WindowThumbnail) {

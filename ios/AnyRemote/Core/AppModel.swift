@@ -98,6 +98,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var icons: [String: UIImage] = [:]
     /// The last still of each computer's whole screen, by host ID: the computers list's pictures.
     @Published private(set) var screenStills: [String: UIImage] = [:]
+    /// Each computer's desktop picture, kept from when it was last connected: shown while it's offline.
+    @Published private(set) var wallpapers: [String: UIImage] = [:]
     /// The last still of each of the connected computer's windows, by window ID.
     @Published private(set) var thumbnails: [UInt32: UIImage] = [:]
     private var thumbnailsAskedAt = Date.distantPast
@@ -313,7 +315,9 @@ final class AppModel: ObservableObject {
             if let r = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let id = (r["window_id"] as? NSNumber)?.uint32Value, let path = r["path"] as? String,
                let img = UIImage(contentsOfFile: path) {
-                if id & 0x8000_0000 != 0 {
+                if id == 0xFFFF_FFFF {
+                    if !connection.host.hostID.isEmpty { wallpapers[connection.host.hostID] = img }
+                } else if id & 0x8000_0000 != 0 {
                     if !connection.host.hostID.isEmpty { screenStills[connection.host.hostID] = img }
                 } else {
                     thumbnails[id] = img
@@ -785,25 +789,31 @@ final class AppModel: ObservableObject {
 
     /// The still of a computer's screen kept from last time, read once.
     func loadScreenStill(_ hostID: String) {
-        guard screenStills[hostID] == nil, let core else { return }
-        let path = core.screenStillPath(hostID)
-        if !path.isEmpty, let img = UIImage(contentsOfFile: path) { screenStills[hostID] = img }
+        guard let core else { return }
+        if screenStills[hostID] == nil {
+            let path = core.screenStillPath(hostID)
+            if !path.isEmpty, let img = UIImage(contentsOfFile: path) { screenStills[hostID] = img }
+        }
+        if wallpapers[hostID] == nil {
+            let wp = core.wallpaperPath(hostID)
+            if !wp.isEmpty, let img = UIImage(contentsOfFile: wp) { wallpapers[hostID] = img }
+        }
     }
 
     /// Asks the connected computer for a fresh still of its main screen, for the computers list.
     func requestScreenStill() {
         guard let core, let s = snapshot, connection.phase == .connected,
               let d = s.displays.first(where: \.main) ?? s.displays.first else { return }
-        core.requestThumbnails(String(d.displayID), maxWidth: 640)
+        core.requestThumbnails("\(d.displayID),\(UInt32.max)", maxWidth: 640)
     }
 
     /// Asks the computer for fresh stills of its windows; not more than once every few seconds.
     func requestThumbnails(force: Bool = false) {
-        guard let core, let s = snapshot, connection.phase == .connected else { return }
+        guard !stillApps.isEmpty, let core, let s = snapshot, connection.phase == .connected else { return }
         guard force || Date().timeIntervalSince(thumbnailsAskedAt) > 5 else { return }
-        // Only the rows on screen (the first dozen before any has shown); the computer leaves out
-        // stills that haven't changed since it last sent them.
-        let all = Self.thumbnailWindows(s)
+        // Only the apps picked to show stills, and of those the rows on screen (the first dozen
+        // before any has shown); the computer leaves out stills that haven't changed since it last sent them.
+        let all = s.apps.filter { stillApps.contains($0.id) }.flatMap { $0.windows.map(\.windowID) }
         let ids = visibleThumbnailRows.isEmpty ? Array(all.prefix(12)) : all.filter { visibleThumbnailRows.contains($0) }
         guard !ids.isEmpty else { return }
         thumbnailsAskedAt = Date()
@@ -812,11 +822,22 @@ final class AppModel: ObservableObject {
 
     /// A window row scrolled into view (true) or out of it. One that comes in with no still yet
     /// gets its own right away.
-    func thumbnailRow(_ id: UInt32, visible: Bool) {
+    func thumbnailRow(_ id: UInt32, app: String, visible: Bool) {
         if !visible { visibleThumbnailRows.remove(id); return }
         visibleThumbnailRows.insert(id)
-        guard thumbnails[id] == nil, let core, connection.phase == .connected else { return }
+        guard stillApps.contains(app), thumbnails[id] == nil, let core, connection.phase == .connected else { return }
         core.requestThumbnails(String(id), maxWidth: 360)
+    }
+
+    /// The apps whose windows show a still in the windows list. None by default, to save data;
+    /// each is added from its row's menu.
+    @Published private(set) var stillApps: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "stillApps") ?? [])
+
+    /// Shows or hides the stills of an app's windows; a newly shown one gets fresh stills at once.
+    func setStills(_ on: Bool, for app: String) {
+        if on { stillApps.insert(app) } else { stillApps.remove(app) }
+        UserDefaults.standard.set(Array(stillApps), forKey: "stillApps")
+        if on { requestThumbnails(force: true) }
     }
 
     /// How long the windows page waits between fresh stills: longer on cellular or a hotspot.

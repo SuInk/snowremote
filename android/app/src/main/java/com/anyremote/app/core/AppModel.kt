@@ -29,6 +29,9 @@ import java.io.File
 
 /// The app's state: the connection to one computer, what it has open, and the computers to pick
 /// from. The Go core does the work; this keeps what the screens show, on the main thread.
+/** The window ID that asks for the computer's desktop picture (protocol.WallpaperStillID). */
+const val WALLPAPER_ID = 0xFFFF_FFFFL
+
 class AppModel(app: Application) : AndroidViewModel(app) {
     enum class Tab { WINDOWS, TERMINALS, DEVICES, SETTINGS }
 
@@ -197,6 +200,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             Mobilecore.EventSnapshot -> {
                 val s = runCatching { json.decodeFromString(StateSnapshot.serializer(), payload) }.getOrNull() ?: return
                 noteAIStatus(s)
+                // The first picture of a connection: ask for the desktop picture, shown while it's offline.
+                if (snapshot == null) core?.requestThumbnails(WALLPAPER_ID.toString(), 640)
                 snapshot = s
                 openCreated(s)
                 loadIcons(s)
@@ -466,8 +471,20 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** The apps whose windows show a still in the windows list. None by default, to save data; each is added from its row's menu. */
+    var stillApps by mutableStateOf(prefs.getStringSet("stillApps", emptySet())!!.toSet())
+        private set
+
+    /** Shows or hides the stills of an app's windows; a newly shown one gets fresh stills at once. */
+    fun setStills(on: Boolean, app: String) {
+        stillApps = if (on) stillApps + app else stillApps - app
+        prefs.edit().putStringSet("stillApps", stillApps).apply()
+        if (on) requestThumbnails(force = true)
+    }
+
     /// Asks the computer for fresh stills of its windows; not more than once every few seconds.
     fun requestThumbnails(force: Boolean = false) {
+        if (stillApps.isEmpty()) return
         val core = core ?: return
         val s = snapshot ?: return
         if (!connection.connected) return
@@ -475,7 +492,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (!force && now - thumbnailsAskedAt < 5000) return
         // Only the rows on screen (the first dozen before any has shown); the computer leaves out
         // stills that haven't changed since it last sent them.
-        val all = thumbnailWindows(s)
+        val all = s.apps.filter { it.id in stillApps }.flatMap { a -> a.windows.map { it.windowId } }
         val ids = if (visibleThumbnailRows.isEmpty()) all.take(12) else all.filter { it in visibleThumbnailRows }
         if (ids.isEmpty()) return
         thumbnailsAskedAt = now
@@ -485,11 +502,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val visibleThumbnailRows = mutableSetOf<Long>()
 
     /** A window row came on screen (true) or left it. One that comes with no still yet gets its own right away. */
-    fun thumbnailRow(id: Long, visible: Boolean) {
+    fun thumbnailRow(id: Long, app: String, visible: Boolean) {
         if (!visible) { visibleThumbnailRows.remove(id); return }
         visibleThumbnailRows.add(id)
         val core = core ?: return
-        if (thumbnails[id] == null && connection.connected) core.requestThumbnails(id.toString(), 360)
+        if (app in stillApps && thumbnails[id] == null && connection.connected) core.requestThumbnails(id.toString(), 360)
     }
 
     /** How long the windows page waits between fresh stills: longer on cellular or a hotspot. */

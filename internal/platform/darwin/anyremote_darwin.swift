@@ -2645,6 +2645,65 @@ public func ar_app_icon(_ path: UnsafePointer<CChar>?, _ size: Int32, _ outLen: 
 
 // MARK: - Window thumbnails
 
+/// The main screen's desktop picture, scaled to at most maxWidth pixels wide, as JPEG: from the
+/// picture's file, or, for wallpapers with no plain file (aerials, colors), a capture of the
+/// desktop alone with no windows on it.
+private func wallpaperJPEG(
+    maxWidth: Int,
+    _ outWidth: UnsafeMutablePointer<UInt32>?,
+    _ outHeight: UnsafeMutablePointer<UInt32>?,
+    _ outLen: UnsafeMutablePointer<Int32>?
+) -> UnsafeMutableRawPointer? {
+    var image: CGImage?
+    let screen: NSScreen? = Thread.isMainThread ? NSScreen.screens.first : DispatchQueue.main.sync { NSScreen.screens.first }
+    if let screen, let url = NSWorkspace.shared.desktopImageURL(for: screen),
+       let src = CGImageSourceCreateWithURL(url as CFURL, nil) {
+        image = CGImageSourceCreateThumbnailAtIndex(src, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(64, maxWidth),
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ] as CFDictionary)
+    }
+    if image == nil, #available(macOS 14.0, *) {
+        // The desktop's own windows only (the wallpaper and its agent), on the main display.
+        let sem = DispatchSemaphore(value: 0)
+        var display: SCDisplay?
+        var desk: [SCWindow] = []
+        SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { content, _ in
+            display = content?.displays.first(where: { $0.displayID == CGMainDisplayID() })
+            desk = content?.windows.filter {
+                let b = $0.owningApplication?.bundleIdentifier ?? ""
+                return b == "com.apple.wallpaper.agent" || (b == "com.apple.dock" && ($0.title ?? "").hasPrefix("Wallpaper"))
+            } ?? []
+            sem.signal()
+        }
+        if sem.wait(timeout: .now() + 3.0) == .timedOut { return nil }
+        if let d = display, !desk.isEmpty {
+            let cfg = SCStreamConfiguration()
+            let scale = min(1.0, Double(max(64, maxWidth)) / Double(d.width * 2))
+            cfg.width = max(32, Int(Double(d.width * 2) * scale))
+            cfg.height = max(24, Int(Double(d.height * 2) * scale))
+            cfg.showsCursor = false
+            let shot = DispatchSemaphore(value: 0)
+            SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: d, including: desk), configuration: cfg) { img, _ in
+                image = img
+                shot.signal()
+            }
+            if shot.wait(timeout: .now() + 3.0) == .timedOut { return nil }
+        }
+    }
+    guard let cg = image else { return nil }
+    let data = NSMutableData()
+    guard let dest = CGImageDestinationCreateWithData(data as CFMutableData, "public.jpeg" as CFString, 1, nil) else { return nil }
+    CGImageDestinationAddImage(dest, cg, [kCGImageDestinationLossyCompressionQuality: 0.72] as CFDictionary)
+    guard CGImageDestinationFinalize(dest), data.length > 0, let buf = malloc(data.length) else { return nil }
+    memcpy(buf, data.bytes, data.length)
+    outWidth?.pointee = UInt32(cg.width)
+    outHeight?.pointee = UInt32(cg.height)
+    outLen?.pointee = Int32(data.length)
+    return buf
+}
+
 /// Captures one still image of a window, scaled to at most maxWidth pixels wide, as JPEG. Returns a
 /// malloc'd buffer (free with ar_free_buffer) and its size, or nil when the window cannot be captured.
 @_cdecl("ar_window_thumbnail")
@@ -2655,6 +2714,9 @@ public func ar_window_thumbnail(
     _ outHeight: UnsafeMutablePointer<UInt32>?,
     _ outLen: UnsafeMutablePointer<Int32>?
 ) -> UnsafeMutableRawPointer? {
+    if windowID == 0xFFFF_FFFF { // the main screen's desktop picture
+        return wallpaperJPEG(maxWidth: Int(maxWidth), outWidth, outHeight, outLen)
+    }
     guard #available(macOS 14.0, *) else {
         setLastError("window thumbnails need macOS 14")
         return nil

@@ -105,6 +105,8 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
+            // Not signed in to Tailscale: computers on this Wi-Fi still show up; signing in reaches them from anywhere.
+            if (model.tailnet.needsLogin) TailnetSignInCard(model.tailnet)
             // The one connected but not found nearby right now still leads the list.
             val current = if (currentId.isNotEmpty() && online.none { it.id == currentId }) {
                 listOf(Computer(currentId, c.host.hostname, Computer.Reach.LAN))
@@ -160,7 +162,7 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String) {
     val conn = model.connection
     val events = model.streamEvents
     LaunchedEffect(c.id) { events.loadStill(c.id) }
-    val still = events.screenStills[c.id]
+    val still = if (c.reach == Computer.Reach.OFFLINE && !isCurrent) events.wallpapers[c.id] ?: events.screenStills[c.id] else events.screenStills[c.id]
     // The connected one goes into its whole desktop; any other is switched to.
     val tap = {
         val main = model.snapshot?.displays?.let { d -> d.firstOrNull { it.main } ?: d.firstOrNull() }

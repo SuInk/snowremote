@@ -36,6 +36,8 @@ class StreamEvents private constructor(private val model: AppModel) {
     var textBoxClicked by mutableStateOf(0L to 0)
         private set
     val screenStills = mutableStateMapOf<String, Bitmap>()
+    /** Each computer's desktop picture from when it was last connected: shown while it's offline. */
+    val wallpapers = mutableStateMapOf<String, Bitmap>()
 
     init {
         model.onEvent(Mobilecore.EventStreamStats) { payload ->
@@ -54,7 +56,9 @@ class StreamEvents private constructor(private val model: AppModel) {
             val id = runCatching { o["window_id"]?.jsonPrimitive?.long }.getOrNull() ?: return@onEvent
             val path = o["path"]?.jsonPrimitive?.content ?: return@onEvent
             val host = model.connection.host.hostId
-            if (id and 0x8000_0000L != 0L && host.isNotEmpty()) {
+            if (id == com.anyremote.app.core.WALLPAPER_ID && host.isNotEmpty()) {
+                BitmapFactory.decodeFile(path)?.let { wallpapers[host] = it }
+            } else if (id and 0x8000_0000L != 0L && host.isNotEmpty()) {
                 BitmapFactory.decodeFile(path)?.let { screenStills[host] = it }
             }
         }
@@ -62,9 +66,16 @@ class StreamEvents private constructor(private val model: AppModel) {
 
     /// The computer's last whole-screen still, loaded from disk the first time it's asked for.
     fun loadStill(hostId: String) {
-        if (hostId.isEmpty() || screenStills.containsKey(hostId)) return
-        val path = model.core?.screenStillPath(hostId) ?: return
-        if (path.isNotEmpty()) BitmapFactory.decodeFile(path)?.let { screenStills[hostId] = it }
+        if (hostId.isEmpty()) return
+        val core = model.core ?: return
+        if (!screenStills.containsKey(hostId)) {
+            val path = core.screenStillPath(hostId)
+            if (path.isNotEmpty()) BitmapFactory.decodeFile(path)?.let { screenStills[hostId] = it }
+        }
+        if (!wallpapers.containsKey(hostId)) {
+            val path = core.wallpaperPath(hostId)
+            if (path.isNotEmpty()) BitmapFactory.decodeFile(path)?.let { wallpapers[hostId] = it }
+        }
     }
 
     companion object {

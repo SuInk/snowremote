@@ -212,6 +212,11 @@ type StateSnapshot struct {
 // DisplayStreamFlag marks a window ID that stands for a whole display (DisplayInfo.DisplayID).
 const DisplayStreamFlag uint32 = 0x80000000
 
+// WallpaperStillID asks GetThumbnails for the main screen's desktop picture, with no windows on
+// it: what the phone shows for the computer while it's offline. Computers that can't give one
+// skip it.
+const WallpaperStillID uint32 = 0xFFFFFFFF
+
 // IsDisplayStream reports whether a window ID is a whole display.
 func IsDisplayStream(windowID uint32) bool { return windowID&DisplayStreamFlag != 0 }
 
