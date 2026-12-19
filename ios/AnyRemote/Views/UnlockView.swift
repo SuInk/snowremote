@@ -139,7 +139,7 @@ struct UnlockSettingsSection: View {
             } header: {
                 Text("解锁 \(model.connection.host.hostname)")
             } footer: {
-                Text("电脑锁屏时，手机可以帮它解锁。密码加密存在电脑上，这台手机只留打开它的钥匙；在电脑上改了登录密码后，需要重新输入一次。")
+                Text("电脑锁屏时用它解锁。密码加密存在电脑上；改了登录密码要重新输入。")
             }
             .confirmationDialog("删除后不能自动解锁这台电脑了。", isPresented: $confirmForget, titleVisibility: .visible) {
                 Button("删除保存的密码", role: .destructive) { model.forgetUnlock() }

@@ -131,21 +131,39 @@ fun TailnetSignInCard(tn: TailnetModel) {
 
 /// 设置 › Tailscale: the built-in node, its sign-in, the devices online and the control server.
 @Composable
-fun TailnetGroup(tn: TailnetModel) {
+fun TailnetGroup(tn: TailnetModel, account: Boolean) {
     val ctx = LocalContext.current
     val st = tn.status
     var editing by remember { mutableStateOf(false) }
     Group("Tailscale") {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        ) {
-            Text("内置 Tailscale", modifier = Modifier.weight(1f))
-            Switch(checked = tn.on, onCheckedChange = { tn.turn(it) })
-        }
-        if (tn.on) {
-            Divider()
-            when (st.state) {
+        if (!account) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                Text("内置 Tailscale", modifier = Modifier.weight(1f))
+                Switch(checked = tn.on, onCheckedChange = { tn.turn(it) })
+            }
+            if (tn.on && st.running) {
+                for (p in st.onlinePeers) {
+                    Divider()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(p.ips.firstOrNull().orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text(pathText(p), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        } else {
+            if (!tn.on) {
+                Text("内置 Tailscale 已关闭，到「网络」里打开。", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
+            } else when (st.state) {
                 "running" -> Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -167,28 +185,12 @@ fun TailnetGroup(tn: TailnetModel) {
                     Text("正在启动…", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            if (st.running) {
-                for (p in st.onlinePeers) {
-                    Divider()
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(p.ips.firstOrNull().orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Text(pathText(p), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
             Divider()
             Row2("控制服务器", tn.controlURL.ifEmpty { "Tailscale 官方" }) { editing = true }
         }
     }
     Text(
-        "不用另装 Tailscale，也不用 VPN 权限：登录你的 Tailscale 账号（个人免费套餐就够），同一账号里的电脑会自动出现，不用配对。连接时先试局域网，再试 Tailscale。",
+        if (account) "个人免费套餐就够。" else "不用另装 Tailscale，也不用 VPN 权限。同一账号的电脑自动出现，先试局域网再试 Tailscale。",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp),
     )

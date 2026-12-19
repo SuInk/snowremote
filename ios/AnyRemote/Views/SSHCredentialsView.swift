@@ -94,6 +94,8 @@ struct SSHCredentialsView: View {
 
     var body: some View {
         List {
+            UnlockSettingsSection()
+
             Section {
                 ForEach(creds.keys) { k in
                     NavigationLink {
@@ -113,7 +115,7 @@ struct SSHCredentialsView: View {
                     Label("添加密钥", systemImage: "plus")
                 }
             } header: {
-                Text("密钥")
+                Text("SSH 密钥")
             } footer: {
                 Text("连接用密钥登录的服务器时，这些密钥都会试一遍。把这台手机的公钥加到服务器的 ~/.ssh/authorized_keys，或添加服务器已经认的私钥。")
             }
@@ -160,7 +162,7 @@ struct SSHCredentialsView: View {
                 Text("第一次连接时核对过指纹的服务器。忘记后，下次连接会重新让你核对。")
             }
         }
-        .navigationTitle("SSH 凭证")
+        .navigationTitle("凭证")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { creds.load() }
         .sheet(isPresented: $adding) {

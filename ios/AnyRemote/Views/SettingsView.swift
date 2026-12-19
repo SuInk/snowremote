@@ -1,11 +1,9 @@
 import SwiftUI
 
-/// 设置: Tailscale first (how computers are found and reached), unlocking, 通用 (how windows show),
-/// and 关于 last.
+/// 设置: four rows — 账号, 网络, 凭证, 通用 — with the details one level down, and the version in
+/// small print at the bottom.
 struct MeView: View {
     @EnvironmentObject private var model: AppModel
-    @AppStorage("portraitMode") private var portraitMode = PortraitMode.columns.rawValue
-    @AppStorage("streamQuality") private var streamQuality = StreamQuality.auto.rawValue
     @State private var wgEditing = false
     @State private var wgDraft = ""
 
@@ -14,46 +12,39 @@ struct MeView: View {
     var body: some View {
         NavigationStack {
             List {
-                TailnetSection()
-
-                WireGuardSection(editing: $wgEditing, draft: $wgDraft)
-
-                UnlockSettingsSection()
-
                 Section {
+                    NavigationLink {
+                        AccountSettingsView()
+                    } label: {
+                        LabeledContent {
+                            Text(accountStatus)
+                        } label: {
+                            Label("账号", systemImage: "person.crop.circle")
+                        }
+                    }
+                    NavigationLink {
+                        NetworkSettingsView(wgEditing: $wgEditing, wgDraft: $wgDraft)
+                    } label: {
+                        LabeledContent {
+                            Text(networkStatus)
+                        } label: {
+                            Label("网络", systemImage: "network")
+                        }
+                    }
                     NavigationLink {
                         SSHCredentialsView(core: model.core)
                     } label: {
-                        Label("SSH 凭证", systemImage: "key")
+                        Label("凭证", systemImage: "key")
                     }
-                } footer: {
-                    Text("登录服务器用的密钥、记住的密码和信任的服务器。")
-                }
-
-                Section {
-                    Picker(selection: $portraitMode) {
-                        ForEach(PortraitMode.allCases) { m in Text(m.title).tag(m.rawValue) }
-                    } label: {
-                        Label("默认显示方式", systemImage: "rectangle.portrait")
-                    }
-                    Picker(selection: $streamQuality) {
-                        ForEach(StreamQuality.allCases) { q in Text(q.title).tag(q.rawValue) }
-                    } label: {
-                        Label("画质", systemImage: "sparkles.tv")
-                    }
-                } header: {
-                    Text("通用")
-                } footer: {
-                    Text("连上电脑后，也能在窗口右上角切换。")
-                }
-
-                Section {
                     NavigationLink {
-                        AboutView()
+                        GeneralSettingsView()
                     } label: {
-                        Label("关于 AnyRemote", systemImage: "info.circle")
+                        Label("通用", systemImage: "gearshape")
                     }
-                    LabeledContent("版本", value: Self.version)
+                } footer: {
+                    Text("AnyRemote \(Self.version)")
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 24)
                 }
             }
             .navigationTitle("设置")
@@ -62,8 +53,81 @@ struct MeView: View {
             }
         }
     }
+
+    private var accountStatus: String {
+        model.tailnet.running ? "Tailscale 已登录" : "未登录"
+    }
+
+    private var networkStatus: String {
+        let wg = model.wireguard
+        let ts = model.tailnet.running
+        if wg.running {
+            let ip = wg.addresses?.first.map { String($0.split(separator: "/").first ?? "") } ?? ""
+            return ts ? "Tailscale · WireGuard" : "WireGuard · \(ip)"
+        }
+        return ts ? "Tailscale 已连上" : "仅局域网"
+    }
 }
 
+/// 设置 › 账号: the Tailscale sign-in and its control server. (The AnyRemote account goes here too.)
+struct AccountSettingsView: View {
+    var body: some View {
+        List {
+            TailnetSection(part: .account)
+        }
+        .navigationTitle("账号")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// 设置 › 网络: the built-in Tailscale and WireGuard networks.
+struct NetworkSettingsView: View {
+    @Binding var wgEditing: Bool
+    @Binding var wgDraft: String
+
+    var body: some View {
+        List {
+            TailnetSection(part: .network)
+            WireGuardSection(editing: $wgEditing, draft: $wgDraft)
+        }
+        .navigationTitle("网络")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// 设置 › 通用: how windows show, the picture quality, and 关于.
+struct GeneralSettingsView: View {
+    @AppStorage("portraitMode") private var portraitMode = PortraitMode.columns.rawValue
+    @AppStorage("streamQuality") private var streamQuality = StreamQuality.auto.rawValue
+
+    var body: some View {
+        List {
+            Section {
+                Picker(selection: $portraitMode) {
+                    ForEach(PortraitMode.allCases) { m in Text(m.title).tag(m.rawValue) }
+                } label: {
+                    Label("默认显示方式", systemImage: "rectangle.portrait")
+                }
+                Picker(selection: $streamQuality) {
+                    ForEach(StreamQuality.allCases) { q in Text(q.title).tag(q.rawValue) }
+                } label: {
+                    Label("画质", systemImage: "sparkles.tv")
+                }
+            } footer: {
+                Text("连上电脑后，也能在窗口右上角切换。")
+            }
+            Section {
+                NavigationLink {
+                    AboutView()
+                } label: {
+                    Label("关于 AnyRemote", systemImage: "info.circle")
+                }
+            }
+        }
+        .navigationTitle("通用")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
 /// 设置 › 关于: the version, this phone's ID, and how the connection is kept private.
 struct AboutView: View {
     @EnvironmentObject private var model: AppModel

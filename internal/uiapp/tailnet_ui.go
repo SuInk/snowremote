@@ -58,30 +58,55 @@ func (a *App) startTailnet() {
 	}()
 }
 
-func (a *App) renderTailnetSection(c *ui.Context) {
-	t := c.Theme()
+// part is "account" (the sign-in and the control server), "network" (the switch and the devices
+// online), or "" for all of it.
+func (a *App) renderTailnetSection(c *ui.Context, part string) {
+	showNet, showAcct := part != "account", part != "network"
 	st := a.tn.status
 	a.followTailnetLogin(c, st)
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		sectionHeader(c, "Tailscale", "")
 		groupedCard(c, func() {
-			macSettingRow(c, tr("内置 Tailscale"), tr("不用另装 Tailscale：同一 Tailscale 账号的设备直接点对点连这台 Mac。"), func() {
-				on := a.settings.TailnetOn
-				if macSwitch(c.Key("tailnet-sw"), &on).Label(tr("内置 Tailscale")).Changed() {
-					a.settings.TailnetOn = on
-					a.saveSettings()
-					if on {
-						a.startTailnet()
-					} else {
-						a.tn.wantLogin = false
-						go tailnet.Stop()
+			if showNet {
+				macSettingRow(c, tr("内置 Tailscale"), tr("不用另装 Tailscale，同一账号的设备直接点对点连这台 Mac。"), func() {
+					on := a.settings.TailnetOn
+					if macSwitch(c.Key("tailnet-sw"), &on).Label(tr("内置 Tailscale")).Changed() {
+						a.settings.TailnetOn = on
+						a.saveSettings()
+						if on {
+							a.startTailnet()
+						} else {
+							a.tn.wantLogin = false
+							go tailnet.Stop()
+						}
 					}
-				}
-			})
-			if !a.settings.TailnetOn {
+				})
+			}
+			if !showAcct {
 				return
 			}
-			macRowDivider(c)
+			if !a.settings.TailnetOn {
+				if !showNet {
+					macSettingRow(c, tr("内置 Tailscale 已关闭"), tr("到「网络」里打开。"), nil)
+				}
+				return
+			}
+			if showNet {
+				macRowDivider(c)
+			}
+			a.renderTailnetAccountRows(c, st)
+		})
+		if showNet && a.settings.TailnetOn && st.State == tailnet.StateRunning {
+			a.renderTailnetPeers(c, st)
+		}
+	})
+}
+
+// renderTailnetAccountRows is the sign-in state with 登录/退出登录, and the control server.
+func (a *App) renderTailnetAccountRows(c *ui.Context, st tailnet.Status) {
+	t := c.Theme()
+	{
+		{
 			title, sub, col := tr("正在启动…"), "", t.Warning
 			switch st.State {
 			case tailnet.StateRunning:
@@ -174,11 +199,8 @@ func (a *App) renderTailnetSection(c *ui.Context) {
 					}
 				})
 			}
-		})
-		if a.settings.TailnetOn && st.State == tailnet.StateRunning {
-			a.renderTailnetPeers(c, st)
 		}
-	})
+	}
 }
 
 // renderTailnetPeers lists the devices online on the tailnet: the name and its Tailscale address,

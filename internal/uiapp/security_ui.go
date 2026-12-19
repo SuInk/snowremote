@@ -14,14 +14,15 @@ import (
 
 	"anyremote/internal/platform"
 	"anyremote/internal/tailnet"
+	"anyremote/internal/wgnet"
 )
 
 // MARK: - Settings
 //
 // A Mac lets in the devices on its Tailscale account (and the ones paired before): there is no switch
-// to share it. Settings is one page, 这台 Mac: Tailscale first, then one card saying whether other
-// devices can control it (and the permission it still needs), two switches (开机时打开, 保持唤醒);
-// 高级 folds away SSH servers, language, updates and the rest.
+// to share it. Settings is one card saying whether other devices can control it (and the permission it
+// still needs), then four rows — 账号, 网络, 凭证, 通用 — each opening its page; 通用 has the two
+// switches (开机时打开, 保持唤醒) and 高级 (SSH servers, language, updates and the rest).
 // 清晰度 and the clipboard are in a remote window's ⋯ menu, where they're changed while connected.
 
 // keepHostUp starts this computer's host again when it isn't running (the port was taken at launch,
@@ -94,17 +95,83 @@ func (a *App) applyKeepAwake() {
 // in one card, then the switches; everything else folds away under 高级.
 func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 	t := c.Theme()
+	sub := map[string]string{"account": tr("账号"), "network": tr("网络"), "creds": tr("凭证"), "general": tr("通用")}
+	if name, ok := sub[a.prefsSub]; ok {
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+			if macLink(c, "prefs-back", "‹ "+tr("设置")) {
+				a.prefsSub = ""
+			}
+		})
+		ui.Text(c, name).FontSize(26).FontWeight(700).Padding(0, 2)
+		switch a.prefsSub {
+		case "account":
+			a.renderTailnetSection(c, "account")
+		case "network":
+			a.renderTailnetSection(c, "network")
+			a.renderWireGuardSection(c)
+		case "creds":
+			groupedCard(c, func() {
+				macSettingRow(c, tr("SSH 密钥和密码"), tr("登录服务器用的密钥、记住的密码和信任的服务器。"), func() {
+					if macButton(c.Key("prefs-ssh-creds"), tr("打开…"), false).Clicked() {
+						a.openSSHCreds()
+					}
+				})
+			})
+			if len(a.authStore.ListSavedUnlockHosts()) > 0 {
+				a.renderSavedUnlockVaultSection(c)
+			}
+		case "general":
+			if isDesktopOS() && !a.simulateMobile {
+				ui.Column(c).FillWidth().Gap(8).Children(func() {
+					sectionHeader(c, thisComputerName(), "")
+					a.renderMacSwitches(c)
+				})
+			}
+			a.renderMacAdvanced(c)
+		}
+		return
+	}
 	ui.Text(c, tr("设置")).FontSize(26).FontWeight(700).Padding(0, 2)
 	a.renderMacStatusCard(c)
-	a.renderTailnetSection(c)
-	a.renderWireGuardSection(c)
-	if isDesktopOS() && !a.simulateMobile {
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			sectionHeader(c, thisComputerName(), "")
-			a.renderMacSwitches(c)
-		})
+	acct, netw := tr("未登录"), tr("仅局域网")
+	if tailnet.Running() {
+		acct, netw = tr("Tailscale 已登录"), tr("Tailscale 已连上")
 	}
-	a.renderMacAdvanced(c)
+	if wg := wgnet.Current(); wg.State == wgnet.StateRunning {
+		netw = "WireGuard"
+		if len(wg.Addresses) > 0 {
+			netw += " · " + strings.Split(wg.Addresses[0], "/")[0]
+		}
+		if tailnet.Running() {
+			netw = "Tailscale · WireGuard"
+		}
+	}
+	groupedCard(c, func() {
+		rows := []struct{ key, title, value string }{
+			{"account", tr("账号"), acct},
+			{"network", tr("网络"), netw},
+			{"creds", tr("凭证"), ""},
+			{"general", tr("通用"), ""},
+		}
+		for i, r := range rows {
+			r := r
+			if i > 0 {
+				macRowDivider(c)
+			}
+			b := ui.ButtonBase(c.Key("prefs-row-"+r.key)).FillWidth().MinHeight(44).Padding(8, 12).Gap(12).
+				AlignItems(ui.Center).Label(r.title).FocusRing(false)
+			b.Children(func() {
+				ui.Text(c, r.title).FontSize(13).Grow(1)
+				if r.value != "" {
+					ui.Text(c, r.value).FontSize(12.5).TextColor(t.TextMuted)
+				}
+				sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted)
+			})
+			if b.Clicked() {
+				a.prefsSub = r.key
+			}
+		}
+	})
 	ui.Text(c, "AnyRemote "+shownVersion()).FontSize(11.5).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
 }
 

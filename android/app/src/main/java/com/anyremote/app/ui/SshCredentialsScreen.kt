@@ -79,26 +79,10 @@ private val credJson = Json { ignoreUnknownKeys = true }
 private fun <T> decodeList(s: String, ser: kotlinx.serialization.KSerializer<T>): List<T> =
     runCatching { credJson.decodeFromString(ListSerializer(ser), s) }.getOrDefault(emptyList())
 
-/// The row in 设置 that opens the credentials page.
-@Composable
-fun SshCredentialsEntry(model: AppModel) {
-    var open by remember { mutableStateOf(false) }
-    Group("SSH") { Row2("SSH 凭证", "›", onClick = { open = true }) }
-    Text(
-        "登录服务器用的密钥、记住的密码和信任的服务器。",
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp),
-    )
-    if (open) {
-        Dialog(onDismissRequest = { open = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            SshCredentialsScreen(model.core) { open = false }
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SshCredentialsScreen(core: Core?, onClose: () -> Unit) {
+internal fun SshCredentialsScreen(model: AppModel, onClose: () -> Unit) {
+    val core = model.core
     var keys by remember { mutableStateOf<List<SshKeyInfo>>(emptyList()) }
     var passwords by remember { mutableStateOf<List<SshSavedPassword>>(emptyList()) }
     var known by remember { mutableStateOf<List<SshKnownServer>>(emptyList()) }
@@ -121,7 +105,7 @@ private fun SshCredentialsScreen(core: Core?, onClose: () -> Unit) {
 
     Scaffold(topBar = {
         CenterAlignedTopAppBar(
-            title = { Text(detail?.name ?: "SSH 凭证", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            title = { Text(detail?.name ?: "凭证", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { TextButton(onClick = { if (detail != null) detail = null else onClose() }) { Text("返回") } },
         )
     }) { inner ->
@@ -132,8 +116,9 @@ private fun SshCredentialsScreen(core: Core?, onClose: () -> Unit) {
             return@Scaffold
         }
         LazyColumn(contentPadding = pad, modifier = Modifier.fillMaxSize()) {
+            item { UnlockSettingsSection(model) }
             item {
-                Group("密钥") {
+                Group("SSH 密钥") {
                     keys.forEachIndexed { i, k ->
                         if (i > 0) Divider()
                         Row(

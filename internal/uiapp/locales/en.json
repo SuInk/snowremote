@@ -932,5 +932,15 @@
   "共享与权限": "Sharing & Permissions",
   "查看屏幕": "View Screen",
   "打开终端": "Open Terminal",
-  "搜索": "Search"
+  "搜索": "Search",
+  "凭证": "Credentials",
+  "SSH 密钥和密码": "SSH keys and passwords",
+  "登录服务器用的密钥、记住的密码和信任的服务器。": "Keys for signing in to servers, saved passwords and trusted servers.",
+  "仅局域网": "Local network only",
+  "Tailscale 已登录": "Signed in to Tailscale",
+  "Tailscale 已连上": "Tailscale connected",
+  "不用另装 Tailscale，同一账号的设备直接点对点连这台 Mac。": "No separate Tailscale needed: devices on the same account connect to this Mac directly.",
+  "内置 Tailscale 已关闭": "Built-in Tailscale is off",
+  "到「网络」里打开。": "Turn it on in Network.",
+  "已复制": "Copied"
 }

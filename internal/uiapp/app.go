@@ -85,13 +85,15 @@ type App struct {
 	win            *mygo.Window
 	pendingUI      chan func()
 	simulateMobile bool
-	services       ui.Services
-	hasSvc         bool
-	authStore      *auth.Store
-	scanner        *discovery.Scanner
-	scanCtx        context.Context
-	scanStop       context.CancelFunc
-	settings       UserSettings
+	// prefsSub is the 设置 page open one level down: "", "account", "network", "creds" or "general".
+	prefsSub  string
+	services  ui.Services
+	hasSvc    bool
+	authStore *auth.Store
+	scanner   *discovery.Scanner
+	scanCtx   context.Context
+	scanStop  context.CancelFunc
+	settings  UserSettings
 
 	// Navigation & Mobile Layout State
 	mobilePreviewMode    int

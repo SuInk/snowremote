@@ -148,7 +148,7 @@ struct WireGuardSection: View {
         } header: {
             Text("WireGuard")
         } footer: {
-            Text("用你自己的 WireGuard 网络连电脑，不用装 WireGuard，也不用 VPN 权限。电脑上也打开内置 WireGuard，并把这部手机加到它的配置里，就不用配对码。")
+            Text("不用装 WireGuard，也不用 VPN 权限。把这部手机加到电脑的配置里，就不用配对码。")
         }
         .onAppear { on = model.wireguardOn }
     }
@@ -162,13 +162,20 @@ struct WireGuardSection: View {
     @ViewBuilder private func statusRow(_ st: WireGuardStatus) -> some View {
         switch st.state {
         case "running":
-            VStack(alignment: .leading, spacing: 2) {
-                Label("已连上 · \(st.addresses?.first ?? "")", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-                if let key = st.publicKey {
-                    Text("这部手机的公钥 \(key)").font(.caption.monospaced()).foregroundStyle(.secondary)
-                        .textSelection(.enabled)
+            Label("已连上 · \(st.addresses?.first ?? "")", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+            if let key = st.publicKey {
+                Button {
+                    UIPasteboard.general.string = key
+                } label: {
+                    LabeledContent("本机公钥") {
+                        HStack(spacing: 4) {
+                            Text(key.prefix(10) + "…").font(.footnote.monospaced())
+                            Image(systemName: "doc.on.doc").font(.footnote)
+                        }
+                    }
                 }
+                .tint(.primary)
             }
         case "error":
             Text(st.error ?? "出错了").foregroundStyle(.red).font(.footnote)

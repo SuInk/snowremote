@@ -34,6 +34,7 @@ func TestSSHServerFromSidebar(t *testing.T) {
 		t.Fatalf("server on 我的设备; texts: %v", tt.Texts())
 	}
 	a.page = navPreferences
+	a.prefsSub = "general"
 	tt.Frame()
 	if err := tt.Click("高级"); err != nil {
 		t.Fatal(err)
