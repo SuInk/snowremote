@@ -361,7 +361,15 @@ final class AppModel: ObservableObject {
             }
         }
         let me = deviceID
+        let before = Set(nearby.map(\.hostID))
         nearby = byID.values.filter { $0.hostID != me }.sorted { $0.name < $1.name }
+        // The computer a try failed on has just shown up: that failure is old news.
+        if connection.phase == .failed {
+            let failedOn = [connection.host.hostID, dialing.id].filter { !$0.isEmpty }
+            if failedOn.contains(where: { id in !before.contains(id) && nearby.contains(where: { $0.hostID == id }) }) {
+                failureCleared = true
+            }
+        }
     }
 
     // MARK: - Events
@@ -379,6 +387,7 @@ final class AppModel: ObservableObject {
             guard let s = try? dec.decode(ConnectionState.self, from: data) else { return }
             let was = connection.phase
             connection = s
+            failureCleared = false
             switch s.phase {
             case .connected:
                 remember(s)
@@ -575,10 +584,14 @@ final class AppModel: ObservableObject {
     }
 
     /// Why the last try failed, when it was this computer it tried.
+    /// Set when the computer a try failed on turns up again, so its row stops showing the failure.
+    @Published private(set) var failureCleared = false
+
     func failure(_ c: Computer) -> String? {
         let s = connection
-        guard s.phase == .failed, !s.errorMessage.isEmpty else { return nil }
+        guard s.phase == .failed, !s.errorMessage.isEmpty, !failureCleared else { return nil }
         let tried = (!s.host.hostID.isEmpty && s.host.hostID == c.id) ||
+            (!dialing.id.isEmpty && dialing.id == c.id) ||
             (!s.endpoint.isEmpty && endpoints(for: c).split(separator: ",").contains(Substring(s.endpoint)))
         return tried ? s.errorMessage : nil
     }
