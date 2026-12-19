@@ -162,6 +162,13 @@ private struct CurrentConnectionRow: View {
     @State private var pickingPhotos = false
     @State private var confirmingPower: PowerAction?
     @State private var pickingFiles = false
+    @State private var editing = false
+    @State private var draft = ""
+
+    private func shownName(_ s: ConnectionState) -> String {
+        if let n = model.computerNames[s.host.hostID] { return n }
+        return !s.host.hostname.isEmpty ? s.host.hostname : (model.dialing.name.isEmpty ? "电脑" : model.dialing.name)
+    }
 
     var body: some View {
         let s = model.connection
@@ -183,8 +190,18 @@ private struct CurrentConnectionRow: View {
             model.loadScreenStill(s.host.hostID)
             model.requestScreenStill()
         }
-        .swipeActions {
-            Button("断开", role: .destructive) { model.disconnect() }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive) { model.disconnect() } label: { Label("断开", systemImage: "xmark.circle") }
+            if !s.host.hostID.isEmpty {
+                Button { draft = shownName(s); editing = true } label: { Label("编辑", systemImage: "pencil") }.tint(.gray)
+            }
+        }
+        .alert("编辑电脑", isPresented: $editing) {
+            TextField("名字", text: $draft)
+            Button("保存") { model.rename(id: model.connection.host.hostID, to: draft) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("只改这台手机上显示的名字，留空就用电脑自己的名字。")
         }
         // Long press: straight to what the computer is used for, without going through its desktop.
         .contextMenu {
@@ -247,7 +264,7 @@ private struct CurrentConnectionRow: View {
     private func row(_ s: ConnectionState) -> some View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(!s.host.hostname.isEmpty ? s.host.hostname : (model.dialing.name.isEmpty ? "电脑" : model.dialing.name))
+                Text(shownName(s))
                     .font(.body.weight(.semibold))
                     .foregroundStyle(Color.primary)
                 if s.phase == .connecting {

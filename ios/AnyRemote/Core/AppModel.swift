@@ -1134,9 +1134,11 @@ final class AppModel: ObservableObject {
     }
 
     /// Gives a computer a name on this phone; "" goes back to the computer's own.
-    func rename(_ c: Computer, to name: String) {
+    func rename(_ c: Computer, to name: String) { rename(id: c.id, to: name) }
+
+    func rename(id: String, to name: String) {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        computerNames[c.id] = n.isEmpty ? nil : n
+        computerNames[id] = n.isEmpty ? nil : n
         UserDefaults.standard.set(computerNames, forKey: "computerNames")
     }
 
