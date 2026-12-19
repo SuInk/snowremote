@@ -157,6 +157,10 @@ func (a *App) buildDesktopStreamMenu(m *ui.Menu, win protocol.WindowInfo) {
 		a.settings.ViewOnly = !a.settings.ViewOnly
 		a.saveSettings()
 	}
+	if m.Item(tr("播放电脑的声音")).Checked(!a.settings.SoundOff).Chosen() {
+		a.settings.SoundOff = !a.settings.SoundOff
+		a.saveSettings()
+	}
 	if m.Item(tr("显示远端鼠标指针")).Checked(a.settings.ShowRemoteCursor).Chosen() {
 		a.settings.ShowRemoteCursor = !a.settings.ShowRemoteCursor
 		a.saveSettings()

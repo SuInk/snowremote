@@ -24,6 +24,7 @@ import (
 	"anyremote/internal/clientconn"
 	"anyremote/internal/discovery"
 	"anyremote/internal/host"
+	"anyremote/internal/platform"
 	"anyremote/internal/protocol"
 	"anyremote/internal/sshconn"
 )
@@ -152,6 +153,8 @@ type App struct {
 	failedMsg        string
 	failShown        bool // a row showed failedMsg this frame
 	conn             *clientconn.Client
+	audioConn        *clientconn.Client // the connection sound was last asked of (远程声音)
+	localSoundOK     bool               // tests: play sound from this Mac's own host too
 	rtcConnected     bool
 	rttMs            int64
 	snapshot         protocol.StateSnapshot
@@ -162,6 +165,7 @@ type App struct {
 	streamBitmap      *ui.Bitmap
 	streamPermBlocked bool
 	frameSlot         chan protocol.VideoFrame
+	audioPlaying      atomic.Bool // the other computer's sound is being played (远程声音)
 	frameCount        uint64
 	lastFPS           int
 	fpsCounter        int
@@ -662,6 +666,7 @@ func (a *App) View(c *ui.Context) {
 		}
 	}
 drained:
+	a.syncAudio()
 
 	t := appleMobileTheme(c.Theme())
 	c.SetTheme(t)
@@ -1983,6 +1988,11 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 							a.attachRemoteTerm(last.SessionID, last.Title)
 						}
 					})
+				},
+				OnAudio: func(vf protocol.VideoFrame) {
+					if a.audioPlaying.Load() {
+						platform.PlayAudioPacket(int(vf.Width), int(vf.Height), vf.Data)
+					}
 				},
 				OnVideoFrame: func(vf protocol.VideoFrame) {
 					select {
