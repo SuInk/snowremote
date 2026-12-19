@@ -9,12 +9,13 @@ struct WindowsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var query = ""
     @State private var searching = false
+    @State private var adding = false
 
     var body: some View {
         NavigationStack {
             Group {
                 if let snap = model.snapshot, model.connection.phase == .connected {
-                    WindowList(snapshot: snap, query: query)
+                    WindowList(snapshot: snap, query: query, adding: $adding)
                         .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索应用或窗口标题")
                         .refreshable {
                             model.refreshState()
@@ -46,10 +47,84 @@ struct WindowsView: View {
                         Button { searching.toggle() } label: { Image(systemName: "magnifyingglass") }
                             .accessibilityLabel("搜索窗口")
                     }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { adding = true } label: { Image(systemName: "plus") }
+                            .accessibilityLabel("添加窗口")
+                    }
                     if !snap.displays.isEmpty {
                         ToolbarItem(placement: .topBarTrailing) { DesktopButton(displays: snap.displays) }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// The apps put on 窗口, per computer: the page shows only their windows (and any window that
+/// needs you). Kept as JSON, {hostID: [app id]}, so @AppStorage redraws every view that reads it.
+enum PinnedApps {
+    static let key = "windowsPinnedApps"
+
+    static func decode(_ raw: String) -> [String: [String]] {
+        (try? JSONDecoder().decode([String: [String]].self, from: Data(raw.utf8))) ?? [:]
+    }
+
+    static func ids(_ raw: String, host: String) -> Set<String> { Set(decode(raw)[host] ?? []) }
+
+    static func toggle(_ raw: inout String, host: String, app: String) {
+        var all = decode(raw)
+        var list = all[host] ?? []
+        if let i = list.firstIndex(of: app) { list.remove(at: i) } else { list.append(app) }
+        all[host] = list
+        raw = (try? String(data: JSONEncoder().encode(all), encoding: .utf8)) ?? raw
+    }
+}
+
+/// 窗口 › +: every app with a window open on the computer, a tick on the ones on the page.
+private struct AddWindowsSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(PinnedApps.key) private var pinnedRaw = "{}"
+    let snapshot: StateSnapshot
+
+    var body: some View {
+        let host = snapshot.host.hostID
+        let pinned = PinnedApps.ids(pinnedRaw, host: host)
+        let apps = snapshot.apps.filter { $0.category != "terminal" && !$0.windows.isEmpty }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(apps) { app in
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            PinnedApps.toggle(&pinnedRaw, host: host, app: app.id)
+                        } label: {
+                            HStack(spacing: 12) {
+                                AppIconView(app: app, size: 30)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(app.name).foregroundStyle(.primary)
+                                    Text(app.windows.count == 1 ? (app.windows[0].title.isEmpty ? "1 个窗口" : app.windows[0].title) : "\(app.windows.count) 个窗口")
+                                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer()
+                                Image(systemName: pinned.contains(app.id) ? "checkmark.circle.fill" : "plus.circle")
+                                    .font(.title3)
+                                    .foregroundStyle(pinned.contains(app.id) ? Color.accentColor : Color.secondary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .contentShape(Rectangle())
+                        .accessibilityLabel(pinned.contains(app.id) ? "从窗口页移除 \(app.name)" : "添加 \(app.name)")
+                    }
+                } footer: {
+                    Text("加过的应用，它的窗口会一直留在窗口页上；应用关掉后再打开也还在。")
+                }
+            }
+            .navigationTitle("添加窗口")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
         }
     }
@@ -71,6 +146,8 @@ private struct WindowList: View {
     let snapshot: StateSnapshot
     let query: String
     @AppStorage("windowSort") private var sort: WindowSort = .recent
+    @AppStorage(PinnedApps.key) private var pinnedRaw = "{}"
+    @Binding var adding: Bool
 
     var body: some View {
         let q = query.trimmingCharacters(in: .whitespaces)
@@ -86,7 +163,9 @@ private struct WindowList: View {
         let calmAgents = agents.filter { model.status(of: $0)?.needsYou != true && match($0.title, "终端") }
         let urgentIDs = Set(urgentWins.map(\.1.windowID))
 
-        var groups: [AppGroup] = apps.compactMap { app in
+        // Only the apps put on the page; a search looks through all of them.
+        let pinned = PinnedApps.ids(pinnedRaw, host: snapshot.host.hostID)
+        var groups: [AppGroup] = apps.filter { !q.isEmpty || pinned.contains($0.id) }.compactMap { app in
             let ws = app.windows.filter { !urgentIDs.contains($0.windowID) && match(app.name, $0.title) }
             return ws.isEmpty ? nil : AppGroup(app: app, windows: ws)
         }
@@ -147,6 +226,20 @@ private struct WindowList: View {
                 }
             }
 
+            if !nothingOpen && q.isEmpty && groups.isEmpty && calmAgents.isEmpty {
+                Section {
+                    ContentUnavailableView {
+                        Label("还没有添加窗口", systemImage: "macwindow.badge.plus")
+                    } description: {
+                        Text("把常用的应用加到这里，点一下就能打开它的窗口")
+                    } actions: {
+                        Button("添加窗口") { adding = true }
+                            .glassProminentButtonStyle()
+                    }
+                    .listRowBackground(Color.clear)
+                }
+            }
+
             if nothingOpen && q.isEmpty {
                 Section {
                     ContentUnavailableView {
@@ -172,6 +265,7 @@ private struct WindowList: View {
             }
         }
         .listStyle(.insetGrouped)
+        .sheet(isPresented: $adding) { AddWindowsSheet(snapshot: snapshot) }
     }
 }
 
@@ -260,10 +354,21 @@ private struct WindowActions: View {
     @EnvironmentObject private var model: AppModel
     let app: AppEntry
     let window: WindowInfo
+    @AppStorage(PinnedApps.key) private var pinnedRaw = "{}"
 
     var body: some View {
         let w = window
+        let host = model.snapshot?.host.hostID ?? ""
         Button { model.streaming = StreamTarget(app: app, window: w) } label: { Label("打开", systemImage: "arrow.up.forward.app") }
+        if PinnedApps.ids(pinnedRaw, host: host).contains(app.id) {
+            Button(role: .destructive) { PinnedApps.toggle(&pinnedRaw, host: host, app: app.id) } label: {
+                Label("从窗口页移除", systemImage: "minus.circle")
+            }
+        } else {
+            Button { PinnedApps.toggle(&pinnedRaw, host: host, app: app.id) } label: {
+                Label("添加到窗口页", systemImage: "plus.circle")
+            }
+        }
         Button { model.focus(w) } label: { Label("在电脑上置于最前", systemImage: "macwindow.on.rectangle") }
         if w.resized {
             Button { model.restore(w) } label: { Label("还原窗口尺寸", systemImage: "arrow.uturn.backward") }
