@@ -1173,99 +1173,122 @@ private struct SignInHome: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
-                Text("登录")
-                    .font(.largeTitle.weight(.bold))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 8)
                 ZStack {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .fill(Color(red: 0.07, green: 0.07, blue: 0.08))
                     Image("LaunchLogo").resizable().scaledToFit()
                 }
-                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
-                .frame(width: 92, height: 92)
+                .frame(width: 60, height: 60)
                 .accessibilityHidden(true)
-                .padding(.top, 36)
-                .padding(.bottom, 48)
+                .padding(.top, 12)
 
-                if ways.isEmpty, model.accountProvidersState == .failed {
-                    VStack(spacing: 14) {
-                        Text("连不上账号服务")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        Button {
-                            Task { await model.retryAccountProviders() }
-                        } label: {
-                            Text("重试").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
-                        }
-                        .glassButtonStyle()
-                        .buttonBorderShape(.roundedRectangle(radius: 14))
-                    }
-                } else if ways.isEmpty {
-                    // The buttons' places while the service is asked which ways it takes.
+                Text("连接你的电脑")
+                    .font(.title2.weight(.bold))
+                    .padding(.top, 16)
+                Text("手机和电脑登录同一个 Tailscale 账号，\n在外面也能直接连上")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 6)
+
+                // Tailscale: what reaches the computer from anywhere, so the one big button.
+                Button {
+                    Task { _ = await model.signIn(with: .tailscale) }
+                } label: {
                     HStack(spacing: 10) {
-                        ForEach(0..<4, id: \.self) { _ in
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(Color(.tertiarySystemFill))
-                                .frame(height: 56)
-                        }
+                        Image(systemName: model.tailnet.running ? "checkmark.circle.fill" : "circle.grid.3x3.fill")
+                        Text(model.tailnet.running ? "Tailscale 已连接" : "用 Tailscale 登录")
                     }
-                    .overlay { ProgressView() }
-                    .accessibilityLabel("正在加载登录方式")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 54)
                 }
-                // One row: each way an icon button, its name for VoiceOver.
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.roundedRectangle(radius: 16))
+                .tint(.primary)
+                .foregroundStyle(Color(.systemBackground))
+                .disabled(model.tailnet.running)
+                .padding(.top, 24)
+
                 HStack(spacing: 10) {
-                    ForEach(ways, id: \.0) { way in
-                        Button { go(way.0) } label: {
-                            Group {
-                                if model.oauthBusy == way.0 { ProgressView() } else { icon(way.0).scaleEffect(1.25) }
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 56)
+                    Rectangle().fill(Color(.separator)).frame(height: 0.5)
+                    Text("或者用 AnyRemote 账号同步电脑列表")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                    Rectangle().fill(Color(.separator)).frame(height: 0.5)
+                }
+                .padding(.top, 26)
+
+                Group {
+                    if ways.isEmpty, model.accountProvidersState == .failed {
+                        Button("连不上账号服务，重试") {
+                            Task { await model.retryAccountProviders() }
                         }
-                        .glassButtonStyle()
-                        .buttonBorderShape(.roundedRectangle(radius: 14))
-                        .accessibilityLabel("使用 \(way.1) 登录")
+                        .font(.subheadline)
+                        .frame(minHeight: 76)
+                    } else if ways.isEmpty {
+                        ProgressView()
+                            .frame(minHeight: 76)
+                            .accessibilityLabel("正在加载登录方式")
+                    } else {
+                        HStack(alignment: .top, spacing: 0) {
+                            ForEach(ways, id: \.0) { way in
+                                Button { go(way.0) } label: {
+                                    VStack(spacing: 7) {
+                                        ZStack {
+                                            Circle().fill(way.0 == .apple ? Color.primary : Color(.secondarySystemGroupedBackground))
+                                            if model.oauthBusy == way.0 { ProgressView() } else {
+                                                icon(way.0)
+                                                    .foregroundStyle(way.0 == .apple ? Color(.systemBackground) : Color.primary)
+                                                    .scaleEffect(1.2)
+                                            }
+                                        }
+                                        .frame(width: 54, height: 54)
+                                        .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
+                                        Text(way.0 == .passkey ? "通行密钥" : way.1)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("使用 \(way.1) 登录")
+                            }
+                        }
+                        .disabled(model.accountBusy || model.oauthBusy != nil)
                     }
                 }
-                .disabled(model.accountBusy || model.oauthBusy != nil)
+                .padding(.top, 14)
 
                 if let err = model.accountError {
                     Text(err)
                         .font(.footnote)
                         .foregroundStyle(.red)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, 12)
                 }
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("第三方服务")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.leading, 4)
-                    VStack(spacing: 0) {
-                        ThirdPartyRows(standalone: true)
-                    }
-                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    Text("不用 AnyRemote 账号也行：同一个 Tailscale 账号或 WireGuard 网络里的电脑，连接时不用配对码。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 4)
+                NavigationLink {
+                    WireGuardSettingsView()
+                } label: {
+                    Text("使用自己的 WireGuard 网络")
+                        .font(.subheadline)
                 }
-                .padding(.top, 32)
+                .padding(.top, 26)
 
-                HStack(spacing: 6) {
+                HStack(spacing: 4) {
+                    Text("继续即表示同意")
                     if let terms = URL(string: AppModel.accountService + "/terms") {
                         Link("服务条款", destination: terms)
                     }
-                    Text("·")
+                    Text("和")
                     if let privacy = URL(string: AppModel.accountService + "/privacy") {
                         Link("隐私政策", destination: privacy)
                     }
                 }
                 .font(.caption)
-                .tint(Color(.tertiaryLabel))
                 .foregroundStyle(Color(.tertiaryLabel))
-                .padding(.top, 48)
+                .padding(.top, 36)
                 .padding(.bottom, 16)
             }
             .padding(.horizontal, 24)
