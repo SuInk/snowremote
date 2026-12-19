@@ -81,6 +81,11 @@ const (
 	MsgPortData   MessageType = "port_data"   // PortData, both ways
 	MsgPortAck    MessageType = "port_ack"    // PortAck, both ways: bytes the other side may send again
 	MsgPortClose  MessageType = "port_close"  // PortClose, both ways
+
+	// The computer's sound (远程声音): a client asks for it, and the host sends AAC packets as
+	// binary frames with Codec CodecAAC until asked to stop or the client leaves.
+	MsgAudioStart MessageType = "audio_start" // no payload, client to host
+	MsgAudioStop  MessageType = "audio_stop"  // no payload, client to host
 )
 
 // Envelope wraps JSON control messages over WebSocket or WebRTC control DataChannel.
@@ -217,6 +222,11 @@ type StateSnapshot struct {
 
 // DisplayStreamFlag marks a window ID that stands for a whole display (DisplayInfo.DisplayID).
 const DisplayStreamFlag uint32 = 0x80000000
+
+// WallpaperStillID asks GetThumbnails for the main screen's desktop picture, with no windows on
+// it: what the phone shows for the computer while it's offline. Computers that can't give one
+// skip it.
+const WallpaperStillID uint32 = 0xFFFFFFFF
 
 // IsDisplayStream reports whether a window ID is a whole display.
 func IsDisplayStream(windowID uint32) bool { return windowID&DisplayStreamFlag != 0 }
@@ -759,7 +769,14 @@ const (
 	CodecHEVC    uint8 = 4
 	// CodecHEVC444 is only asked for (HEVC with full colour detail); frames come as CodecHEVC.
 	CodecHEVC444 uint8 = 5
+	// CodecAAC is the computer's sound, not a picture: one raw AAC-LC access unit (1024 samples a
+	// channel, no ADTS header) in a frame whose Width is the sample rate, Height the channel count
+	// and WindowID 0. It gets no FrameAck and doesn't count towards the picture's pacing.
+	CodecAAC uint8 = 6
 )
+
+// IsAudio says whether a binary frame carries the computer's sound.
+func IsAudio(codec uint8) bool { return codec == CodecAAC }
 
 // IsVideo says whether codec is a video codec (each picture builds on the last), not still pictures.
 func IsVideo(codec uint8) bool { return codec == CodecH264 || codec == CodecHEVC }

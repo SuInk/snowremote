@@ -200,8 +200,10 @@ private struct AppRow: View {
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Still(image: model.thumbnails[w.windowID], dimmed: w.minimized) {
-                    AppIconView(app: app, size: 20)
+                if model.stillApps.contains(app.id) {
+                    Still(image: model.thumbnails[w.windowID], dimmed: w.minimized) {
+                        AppIconView(app: app, size: 20)
+                    }
                 }
             }
             .opacity(w.minimized ? 0.55 : 1)
@@ -209,8 +211,8 @@ private struct AppRow: View {
         }
         .buttonStyle(.plain)
         .contextMenu { WindowActions(app: app, window: w) }
-        .onAppear { model.thumbnailRow(w.windowID, visible: true) }
-        .onDisappear { model.thumbnailRow(w.windowID, visible: false) }
+        .onAppear { model.thumbnailRow(w.windowID, app: app.id, visible: true) }
+        .onDisappear { model.thumbnailRow(w.windowID, app: app.id, visible: false) }
         .accessibilityLabel([app.name, subtitle, w.minimized ? "已最小化" : "", status?.text ?? ""].filter { !$0.isEmpty }.joined(separator: "，"))
     }
 
@@ -272,6 +274,12 @@ private struct WindowActions: View {
             }
         } label: {
             Label("调整窗口尺寸", systemImage: "arrow.up.left.and.arrow.down.right")
+        }
+        if app.category != "terminal" {
+            let on = model.stillApps.contains(app.id)
+            Button { model.setStills(!on, for: app.id) } label: {
+                Label(on ? "不显示缩略图" : "显示缩略图", systemImage: on ? "photo.badge.minus" : "photo")
+            }
         }
         if app.installedCLI && app.category != "terminal" {
             Button { model.createTerminal(preset: app.id, title: app.name) } label: {

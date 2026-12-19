@@ -791,6 +791,7 @@ type clientConn struct {
 	ctrlOut       chan []byte
 	frameOut      chan protocol.VideoFrame
 	h264Out       chan protocol.VideoFrame // H.264 pictures, every one in order
+	audioOut      chan protocol.VideoFrame // sound packets for the WebSocket, the oldest dropped when full
 	frameSeq      atomic.Uint32
 	inFlightWS    atomic.Int32
 	lastWSFrameAt atomic.Int64 // UnixMilli of last WS binary frame write
@@ -810,6 +811,10 @@ type clientConn struct {
 	uploads   uploads                            // files being received
 	termSize  map[string]func(cols, rows uint16) // this device's size, for each attached terminal
 	ports     *portfwd.Mux                       // TCP connections the device forwards to this computer's loopback
+
+	audioMu     sync.Mutex
+	audioCancel context.CancelFunc // the computer's sound is going to this device
+	audioSeq    atomic.Uint32
 
 	rtcMu     sync.Mutex
 	rtc       *transport.Peer
@@ -832,6 +837,7 @@ func (s *Server) serveWSConn(ws *websocket.Conn) {
 		ctrlOut:   make(chan []byte, 256),
 		frameOut:  make(chan protocol.VideoFrame, 1),
 		h264Out:   make(chan protocol.VideoFrame, 64),
+		audioOut:  make(chan protocol.VideoFrame, 24),
 		abr:       newAdaptiveController(true),
 		termUnsub: make(map[string]func()),
 		termSize:  make(map[string]func(cols, rows uint16)),
@@ -1112,6 +1118,11 @@ func (c *clientConn) asyncWriterLoop() {
 				c.close()
 				return
 			}
+		case vf := <-c.audioOut:
+			if c.writeRawSync(websocket.BinaryMessage, protocol.EncodeVideoFrame(vf)) != nil {
+				c.close()
+				return
+			}
 		case vf := <-c.frameOut:
 			if !c.canSendWSFrame() {
 				// Re-park latest frame if slot is still empty so retryTick sends it once ACK arrives
@@ -1175,6 +1186,12 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 		if json.Unmarshal(env.Payload, &req) == nil {
 			go c.readFile(req, env.RequestID)
 		}
+
+	case protocol.MsgAudioStart:
+		c.startAudio(env.RequestID)
+
+	case protocol.MsgAudioStop:
+		c.stopAudio()
 
 	case protocol.MsgKeyframeRequest:
 		var req protocol.KeyframeRequest
@@ -2072,6 +2089,7 @@ func (c *clientConn) close() {
 		close(c.closed)
 		_ = c.ws.Close()
 		c.stopStream()
+		c.stopAudio()
 		c.closeUploads()
 		c.ports.Close()
 		c.srv.restoreWindowsOwnedBy(c)

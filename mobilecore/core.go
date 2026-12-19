@@ -124,6 +124,12 @@ type FrameSink interface {
 	OnFrame(windowID int64, codec, width, height int, seq int64, data []byte)
 }
 
+// AudioSink takes the computer's sound (SetAudio), on a goroutine of the core's own: one raw
+// AAC-LC access unit a call (1024 samples a channel, no ADTS header).
+type AudioSink interface {
+	OnAudio(sampleRate, channels int, data []byte)
+}
+
 // Core is one device's connection to a computer, with its identity.
 type Core struct {
 	// pin is a pairing code sent when connecting (SetPIN), for a computer started with -pin.
@@ -154,6 +160,11 @@ type Core struct {
 	sinks  map[uint32]FrameSink     // each window's own, when several show at once
 	frames chan protocol.VideoFrame // holds the newest picture for the sink
 	video  chan protocol.VideoFrame // H.264 pictures, every one in order
+
+	audioMu   sync.Mutex
+	audioOn   bool // the computer's sound is wanted, on this connection and the next ones
+	audioSink AudioSink
+	audio     chan protocol.VideoFrame
 
 	fwd forwards // ports on this phone carried to ports on a computer (portforward.go)
 
@@ -188,7 +199,9 @@ func NewCore(configDir, deviceName string, listener Listener) (*Core, error) {
 	store.SetDeviceName(deviceName)
 	c := &Core{store: store, iconDir: filepath.Join(configDir, "icons"), listener: listener, deviceName: deviceName,
 		sshDir: filepath.Join(configDir, "ssh"), tailnetDir: filepath.Join(configDir, "tailnet"),
-		state: StateEvent{Phase: PhaseIdle}, frames: make(chan protocol.VideoFrame, 1), video: make(chan protocol.VideoFrame, 120)}
+		state: StateEvent{Phase: PhaseIdle}, frames: make(chan protocol.VideoFrame, 1), video: make(chan protocol.VideoFrame, 120),
+		audio: make(chan protocol.VideoFrame, 32)}
+	go c.pumpAudio()
 	go c.pumpFrames(c.frames)
 	go c.pumpFrames(c.video)
 	return c, nil
@@ -359,6 +372,11 @@ func (c *Core) dial(seq uint64, endpoint, fallback string) {
 					c.offerFrame(vf)
 				}
 			},
+			OnAudio: func(vf protocol.VideoFrame) {
+				if c.current(seq) {
+					c.offerAudio(vf)
+				}
+			},
 			OnTermExit: func(n protocol.TermExitNotice) {
 				if c.current(seq) {
 					c.emit(EventTermExit, n)
@@ -450,6 +468,11 @@ func (c *Core) dial(seq uint64, endpoint, fallback string) {
 		_ = c.term.Rebind(cli) // the open terminal carries on over the new connection
 	}
 	c.termMu.Unlock()
+	c.audioMu.Lock()
+	if c.audioOn {
+		_ = cli.StartAudio() // sound was on: it carries on over the new connection
+	}
+	c.audioMu.Unlock()
 	c.unlockMu.Lock()
 	c.unlockBusy, c.unlockFailedLock = false, false
 	c.unlockMu.Unlock()
@@ -1175,7 +1198,7 @@ func (c *Core) ScreenStillPath(hostID string) string {
 	best, bestT := "", time.Time{}
 	for _, e := range ents {
 		id, err := strconv.ParseUint(strings.TrimSuffix(e.Name(), ".jpg"), 10, 32)
-		if err != nil || !protocol.IsDisplayStream(uint32(id)) || !strings.HasSuffix(e.Name(), ".jpg") {
+		if err != nil || uint32(id) == protocol.WallpaperStillID || !protocol.IsDisplayStream(uint32(id)) || !strings.HasSuffix(e.Name(), ".jpg") {
 			continue
 		}
 		if fi, err := e.Info(); err == nil && fi.ModTime().After(bestT) {
@@ -1183,6 +1206,19 @@ func (c *Core) ScreenStillPath(hostID string) string {
 		}
 	}
 	return best
+}
+
+// WallpaperPath is the desktop picture of a computer kept from when it was last connected, for
+// the computers list while it's offline; "" when there is none.
+func (c *Core) WallpaperPath(hostID string) string {
+	if hostID == "" || strings.ContainsAny(hostID, `/\.`) {
+		return ""
+	}
+	p := filepath.Join(filepath.Dir(c.iconDir), "thumbs", hostID, strconv.FormatUint(uint64(protocol.WallpaperStillID), 10)+".jpg")
+	if _, err := os.Stat(p); err != nil {
+		return ""
+	}
+	return p
 }
 
 func (c *Core) saveThumbnail(th protocol.WindowThumbnail) {
@@ -1304,6 +1340,65 @@ func (c *Core) SendFile(uploadID, path, name string, windowID int64, paste bool)
 	}
 	b, _ := json.Marshal(res)
 	return string(b), nil
+}
+
+// SetAudioSink sets (or, with nil, clears) where the computer's sound goes.
+func (c *Core) SetAudioSink(s AudioSink) {
+	c.audioMu.Lock()
+	c.audioSink = s
+	c.audioMu.Unlock()
+}
+
+// SetAudio turns the computer's sound (远程声音) on or off. It stays as set across reconnects.
+func (c *Core) SetAudio(on bool) {
+	c.audioMu.Lock()
+	c.audioOn = on
+	c.audioMu.Unlock()
+	cli := c.client()
+	if cli == nil {
+		return
+	}
+	if on {
+		_ = cli.StartAudio()
+	} else {
+		_ = cli.StopAudio()
+	}
+}
+
+// AudioOn says whether the computer's sound is asked for.
+func (c *Core) AudioOn() bool {
+	c.audioMu.Lock()
+	defer c.audioMu.Unlock()
+	return c.audioOn
+}
+
+// offerAudio queues a sound packet for the sink, dropping the oldest when the sink is behind.
+func (c *Core) offerAudio(vf protocol.VideoFrame) {
+	vf.Data = append([]byte(nil), vf.Data...)
+	select {
+	case c.audio <- vf:
+		return
+	default:
+	}
+	select {
+	case <-c.audio:
+	default:
+	}
+	select {
+	case c.audio <- vf:
+	default:
+	}
+}
+
+func (c *Core) pumpAudio() {
+	for vf := range c.audio {
+		c.audioMu.Lock()
+		s, on := c.audioSink, c.audioOn
+		c.audioMu.Unlock()
+		if s != nil && on {
+			s.OnAudio(int(vf.Width), int(vf.Height), vf.Data)
+		}
+	}
 }
 
 // SetPIN sets a pairing code to send when connecting, "" for none: for a computer started with
