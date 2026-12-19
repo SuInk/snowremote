@@ -70,7 +70,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 远程声音: the computer's sound plays while its whole desktop is shown (not single windows).
+    /// 远程声音: the computer's sound plays while one of its windows or its desktop is shown.
     /// On unless turned off.
     @Published var soundOn: Bool = UserDefaults.standard.object(forKey: "remoteSound") as? Bool ?? true {
         didSet {
@@ -82,7 +82,7 @@ final class AppModel: ObservableObject {
     private var audioWanted = false
 
     private func syncAudio() {
-        let want = soundOn && streaming?.isDesktop == true
+        let want = soundOn && streaming != nil
         guard want != audioWanted else { return }
         audioWanted = want
         if want {
