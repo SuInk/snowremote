@@ -979,5 +979,11 @@
   "还没有设备连过这台 Mac": "No device has connected to this Mac yet",
   "手机或别的电脑连上后，会在这里留下记录。": "When a phone or another computer connects, it shows up here.",
   "最近连过这台 Mac 的设备，最新的在前。": "Devices that connected to this Mac lately, newest first.",
-  "清除记录": "Clear history"
+  "清除记录": "Clear history",
+  "远程连接": "Remote connection",
+  "自己的 WireGuard 网络": "Your own WireGuard network",
+  "远程控制": "Remote control",
+  "看别的电脑时，把它的声音也放出来。": "Plays the other computer's sound while you look at it.",
+  "未开启": "Off",
+  "已连接 · %d 台在线": "Connected · %d online"
 }

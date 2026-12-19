@@ -34,11 +34,8 @@ func TestSSHServerFromSidebar(t *testing.T) {
 		t.Fatalf("server on 我的设备; texts: %v", tt.Texts())
 	}
 	a.page = navPreferences
-	a.prefsSub = "general"
+	a.prefsSub = "advanced"
 	tt.Frame()
-	if err := tt.Click("高级"); err != nil {
-		t.Fatal(err)
-	}
 	if !pump(t, tt, 2*time.Second, func() bool { return tt.HasText("nas") && tt.HasText("SSH 服务器") }) {
 		t.Fatalf("server not listed; texts: %v", tt.Texts())
 	}
