@@ -364,6 +364,7 @@ func (s *Server) HostInfo() protocol.HostInfo {
 	resizedCount := len(s.origWindows)
 	s.winRestoreMu.Unlock()
 
+	wake, wakeReady := wakeTargets()
 	return protocol.HostInfo{
 		HostID:                 s.auth.Identity().DeviceID,
 		Hostname:               hostname,
@@ -383,6 +384,8 @@ func (s *Server) HostInfo() protocol.HostInfo {
 		Addresses:              discovery.LocalIPv4Addresses(),
 		Port:                   s.cfg.Port,
 		Power:                  s.powerActions(),
+		Wake:                   wake,
+		WakeReady:              wakeReady,
 	}
 }
 
@@ -1406,6 +1409,12 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 		var ch protocol.FileChunk
 		if json.Unmarshal(env.Payload, &ch) == nil {
 			c.handleFileChunk(ch)
+		}
+
+	case protocol.MsgWake:
+		var req protocol.WakeRequest
+		if json.Unmarshal(env.Payload, &req) == nil {
+			go c.wake(req, env.RequestID)
 		}
 
 	case protocol.MsgPower:

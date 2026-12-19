@@ -1035,8 +1035,12 @@ final class AppModel: ObservableObject {
         var eps = pendingEndpoints.split(separator: ",").map(String.init)
         if !s.endpoint.isEmpty, !eps.contains(s.endpoint) { eps.insert(s.endpoint, at: 0) }
         eps.removeAll { $0.hasPrefix("127.0.0.1:") } // a loopback port (an old UU tunnel) never lasts
-        let entry = SavedComputer(hostID: s.host.hostID, name: s.host.hostname.isEmpty ? "电脑" : s.host.hostname,
+        let before = saved.first { $0.hostID == s.host.hostID }
+        var entry = SavedComputer(hostID: s.host.hostID, name: s.host.hostname.isEmpty ? "电脑" : s.host.hostname,
                                   endpoints: eps.joined(separator: ","), lastConnected: Date())
+        // How to wake it: what it says now, else what it said before (an older computer says nothing).
+        entry.wake = s.host.wake.isEmpty ? before?.wake : s.host.wake
+        entry.wakeReady = s.host.wake.isEmpty ? before?.wakeReady : s.host.wakeReady
         saved.removeAll { $0.hostID == entry.hostID }
         saved.append(entry)
         saved = Self.collapseReplaced(saved)
@@ -1061,6 +1065,49 @@ final class AppModel: ObservableObject {
             if !replaced { kept.append(s) }
         }
         return kept
+    }
+
+    // MARK: - 远程唤醒
+
+    /// Computers being woken, and since when: their rows say so for a while.
+    @Published private(set) var waking: [String: Date] = [:]
+
+    func canWake(_ c: Computer) -> Bool { c.reach == .offline && !(c.saved?.wake ?? []).isEmpty }
+
+    /// Wakes a computer that sleeps or is off: this phone sends the packets on its own network, and a
+    /// computer that is on sends them on its network; then it is tried a few times as it comes up.
+    func wake(_ c: Computer) {
+        guard let core, let targets = c.saved?.wake, !targets.isEmpty,
+              let json = try? String(data: JSONEncoder().encode(targets), encoding: .utf8) else { return }
+        let lists = computers
+        let relays = (lists.mine + lists.nearbyOnly)
+            .filter { $0.id != c.id && $0.reach != .offline }
+            .map { endpoints(for: $0) }
+            .filter { !$0.isEmpty }
+            .joined(separator: ";")
+        waking[c.id] = Date()
+        let id = c.id
+        Task {
+            let result: (String?, String?) = await Task.detached {
+                var err: NSError?
+                let out = core.wake(id, targetsJSON: json, relays: relays, error: &err)
+                return (err == nil ? out : nil, err?.localizedDescription)
+            }.value
+            if let msg = result.1 {
+                waking[id] = nil
+                alert = "唤醒失败：\(msg)"
+                return
+            }
+            // A Mac takes some seconds to wake, a PC that was off longer: try it as it comes up.
+            for delay in [12, 20, 30, 40] {
+                try? await Task.sleep(for: .seconds(delay))
+                guard waking[id] != nil else { return }
+                if connection.phase == .connected && connection.host.hostID == id { break }
+                if connection.isConnecting { continue }
+                if let now = (computers.mine + computers.nearbyOnly).first(where: { $0.id == id }) { connect(now) }
+            }
+            waking[id] = nil
+        }
     }
 
     func forget(_ c: Computer) {
