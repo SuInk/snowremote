@@ -7,7 +7,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"anyremote/internal/tailnet"
 )
 
 // MARK: - 登录首页
@@ -74,7 +73,7 @@ func (a *App) signInWays(c *ui.Context) []signInWay {
 	}
 	// Tailscale is not the AnyRemote account but the other one a computer takes: the built-in node
 	// signs in on Tailscale's own page. Offered once the service has answered, so it never stands alone.
-	if len(ways) > 0 && !tailnet.Running() {
+	if len(ways) > 0 && !a.tailnetSignedIn() {
 		ways = append(ways, signInWay{"oauth-tailscale", "Tailscale", func(c *ui.Context, size float32) {
 			sf(c, "network", svgNetwork, size).Color(t.Text)
 		}, func() {

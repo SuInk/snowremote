@@ -25,8 +25,8 @@ func (a *App) accountSummary() (title, sub, icon string) {
 		if way := a.accountSignInWay(); way != "" {
 			sub = fmt.Sprintf(tr("通过 %s 登录"), way)
 		}
-	case tailnet.Running():
-		title = firstNonEmpty(tailnet.Login(), tailnet.Current().Tailnet, "Tailscale")
+	case a.tailnetSignedIn():
+		title = firstNonEmpty(a.tailnetName(), tailnet.Current().Tailnet, "Tailscale")
 		sub, icon = tr("通过 Tailscale 登录"), "network"
 	default:
 		sub = tr("登录后同步电脑列表")
@@ -44,14 +44,14 @@ func (a *App) renderAccountGroup(c *ui.Context) {
 		if way := a.accountSignInWay(); way != "" {
 			sub = fmt.Sprintf(tr("通过 %s 登录"), way)
 		}
-	case tailnet.Running():
-		title = firstNonEmpty(tailnet.Login(), tailnet.Current().Tailnet, "Tailscale")
+	case a.tailnetSignedIn():
+		title = firstNonEmpty(a.tailnetName(), tailnet.Current().Tailnet, "Tailscale")
 		sub = tr("通过 Tailscale 登录")
 	}
 	groupedCard(c, func() {
 		ui.Row(c).FillWidth().MinHeight(52).Padding(8, 12).Gap(12).AlignItems(ui.Center).Children(func() {
 			icon := "person.crop.circle.fill"
-			if !a.signedIn() && tailnet.Running() {
+			if !a.signedIn() && a.tailnetSignedIn() {
 				icon = "network"
 			}
 			sf(c, icon, svgUser, 28).Color(t.Accent)
@@ -66,7 +66,7 @@ func (a *App) renderAccountGroup(c *ui.Context) {
 				if macButton(c.Key("acct-row"), tr("管理…"), false).Clicked() {
 					a.openSignIn()
 				}
-			case tailnet.Running():
+			case a.tailnetSignedIn():
 			default:
 				if macButton(c.Key("acct-row"), tr("登录…"), true).Clicked() {
 					a.openSignIn()

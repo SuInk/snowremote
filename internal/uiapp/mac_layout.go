@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"anyremote/internal/protocol"
-	"anyremote/internal/tailnet"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -242,7 +241,7 @@ func (a *App) selfStatus(c *ui.Context) (string, ui.Color) {
 		return tr("正在启动…"), t.TextMuted
 	case len(a.hostPermsMissing()) > 0:
 		return tr("需要授权，其他设备才能看到和操作这台电脑"), t.Danger
-	case !tailnet.Running():
+	case !a.tailnetSignedIn():
 		return tr("登录 Tailscale 后，同一账号的设备可以控制这台电脑"), t.TextMuted
 	}
 	if n := len(a.localHost.ActiveClients()); n > 0 {

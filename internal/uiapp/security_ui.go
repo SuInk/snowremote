@@ -279,7 +279,7 @@ func (a *App) renderMacStatusCard(c *ui.Context) {
 	case len(missing) > 0:
 		title, sym, ic = tr("还差系统权限"), "exclamationmark.triangle.fill", svgShield
 		sub, col = tr("打开后，其他设备才能看到和操作这台 Mac：")+strings.Join(missing, tr("、")), t.Warning
-	case !tailnet.Running():
+	case !a.tailnetSignedIn():
 		title, sym, ic = tr("还没登录 Tailscale"), "person.crop.circle", svgUser
 	}
 	groupedCard(c, func() {
@@ -298,7 +298,7 @@ func (a *App) renderMacStatusCard(c *ui.Context) {
 						a.triggerPermissionGuide(permissionflow.ScreenRecording)
 					}
 				}
-			case !tailnet.Running() && a.localHost != nil:
+			case !a.tailnetSignedIn() && a.localHost != nil:
 				if macButton(c.Key("mac-status-signin"), tr("登录…"), true).Clicked() {
 					a.tailnetLogin(c)
 				}

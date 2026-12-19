@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/protocol"
-	"anyremote/internal/tailnet"
 )
 
 // thisMacLabel names this computer on the sidebar row that lets a phone in.
@@ -207,7 +206,7 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 			}
 		})
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			if !tailnet.Running() && !a.signedIn() && macLink(c, "add-tailnet", tr("登录，连接你的其他电脑")) {
+			if !a.tailnetSignedIn() && !a.signedIn() && macLink(c, "add-tailnet", tr("登录，连接你的其他电脑")) {
 				a.openSignIn()
 			}
 			ui.Spacer(c)

@@ -327,3 +327,32 @@ func (a *App) tailnetRouteLabel() string {
 	}
 	return "Tailscale"
 }
+
+// tailnetSignedIn: the built-in node is on the tailnet, or is starting with an account it was signed in
+// to before, so the app doesn't look signed out for the seconds it takes to start.
+func (a *App) tailnetSignedIn() bool {
+	st := tailnet.Current()
+	if st.State == tailnet.StateRunning {
+		if l := tailnet.Login(); l != "" && l != a.settings.TailnetLogin {
+			a.settings.TailnetLogin = l
+			a.saveSettings()
+		}
+		return true
+	}
+	if a.settings.TailnetLogin == "" || !a.settings.TailnetOn {
+		return false
+	}
+	switch st.State {
+	case tailnet.StateStarting, tailnet.StateOff, "":
+		return true
+	case tailnet.StateNeedsLogin:
+		a.settings.TailnetLogin = "" // signed out on Tailscale's side: show 登录 from now on
+		a.saveSettings()
+	}
+	return false
+}
+
+// tailnetName is the Tailscale account's name: the node's, else the one remembered.
+func (a *App) tailnetName() string {
+	return firstNonEmpty(tailnet.Login(), a.settings.TailnetLogin)
+}

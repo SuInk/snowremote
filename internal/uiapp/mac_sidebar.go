@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/protocol"
-	"anyremote/internal/tailnet"
 )
 
 // MARK: - Desktop sidebar
@@ -442,13 +441,13 @@ func countAppWindows(items []appWinItem, appID string) int {
 // every way, Tailscale among them) and 设置.
 func (a *App) renderSidebarFoot(c *ui.Context) {
 	t := c.Theme()
-	running := tailnet.Running()
+	running := a.tailnetSignedIn()
 	name, dot := tr("登录"), t.TextMuted
 	switch {
 	case a.signedIn():
 		name, dot = firstNonEmpty(a.accountName(), a.settings.AccountUser, "AnyRemote"), t.Success
 	case running:
-		name, dot = firstNonEmpty(tailnet.Login(), "Tailscale"), t.Success
+		name, dot = firstNonEmpty(a.tailnetName(), "Tailscale"), t.Success
 	}
 	ui.Row(c).FillWidth().Padding(6, sideInset, 10, sideInset).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
 		b := ui.ButtonBase(c.Key("side-tailnet")).Grow(1).MinWidth(0).Height(34).Padding(0, 8).Radius(8).Gap(9).
