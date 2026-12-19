@@ -10,6 +10,7 @@ struct WindowsView: View {
     @State private var query = ""
     @State private var searching = false
     @State private var adding = false
+    @AppStorage(PinnedApps.key) private var pinnedRaw = "[]"
 
     var body: some View {
         NavigationStack {
@@ -31,8 +32,14 @@ struct WindowsView: View {
                         }
                         .onChange(of: searching) { _, on in if !on { query = "" } }
                 } else {
-                    // No computer picked: the computers, one tap from their windows.
-                    ComputerList(embedded: true)
+                    // No computer picked: windows added from any computer (a tap connects), else
+                    // the computers, one tap from their windows.
+                    if PinnedApps.decode(pinnedRaw).isEmpty {
+                        ComputerList(embedded: true)
+                    } else {
+                        List { OtherComputersPinned(except: nil) }
+                            .listStyle(.insetGrouped)
+                    }
                 }
             }
             .navigationTitle("窗口")
@@ -60,23 +67,77 @@ struct WindowsView: View {
     }
 }
 
-/// The apps put on 窗口, per computer: the page shows only their windows (and any window that
-/// needs you). Kept as JSON, {hostID: [app id]}, so @AppStorage redraws every view that reads it.
+/// The apps put on 窗口, from every computer: [RemoteAppLink] as JSON, so @AppStorage redraws
+/// every view that reads it. The connected computer's show live; the others' open by connecting.
 enum PinnedApps {
-    static let key = "windowsPinnedApps"
+    static let key = "windowsPinned"
 
-    static func decode(_ raw: String) -> [String: [String]] {
-        (try? JSONDecoder().decode([String: [String]].self, from: Data(raw.utf8))) ?? [:]
+    static func decode(_ raw: String) -> [RemoteAppLink] {
+        (try? JSONDecoder().decode([RemoteAppLink].self, from: Data(raw.utf8))) ?? []
     }
 
-    static func ids(_ raw: String, host: String) -> Set<String> { Set(decode(raw)[host] ?? []) }
+    static func ids(_ raw: String, host: String) -> Set<String> {
+        Set(decode(raw).filter { $0.hostID == host }.map(\.appID))
+    }
 
-    static func toggle(_ raw: inout String, host: String, app: String) {
+    static func toggle(_ raw: inout String, host: HostInfo, app: AppEntry) {
         var all = decode(raw)
-        var list = all[host] ?? []
-        if let i = list.firstIndex(of: app) { list.remove(at: i) } else { list.append(app) }
-        all[host] = list
+        if let i = all.firstIndex(where: { $0.hostID == host.hostID && $0.appID == app.id }) {
+            all.remove(at: i)
+        } else {
+            all.append(RemoteAppLink(hostID: host.hostID, hostName: host.hostname.isEmpty ? "电脑" : host.hostname,
+                                     appID: app.id, appName: app.name))
+        }
         raw = (try? String(data: JSONEncoder().encode(all), encoding: .utf8)) ?? raw
+    }
+
+    static func remove(_ raw: inout String, _ link: RemoteAppLink) {
+        let all = decode(raw).filter { $0.id != link.id }
+        raw = (try? String(data: JSONEncoder().encode(all), encoding: .utf8)) ?? raw
+    }
+}
+
+/// Apps added from other computers (or from every computer, while none is connected): one
+/// section per computer; a tap connects to it and opens the app.
+private struct OtherComputersPinned: View {
+    @EnvironmentObject private var model: AppModel
+    @AppStorage(PinnedApps.key) private var pinnedRaw = "[]"
+    let except: String?
+
+    var body: some View {
+        let links = PinnedApps.decode(pinnedRaw).filter { $0.hostID != except }
+        let hosts = links.reduce(into: [String]()) { if !$0.contains($1.hostID) { $0.append($1.hostID) } }
+        ForEach(hosts, id: \.self) { host in
+            let mine = links.filter { $0.hostID == host }
+            let name = model.saved.first(where: { $0.hostID == host })?.name ?? mine.first?.hostName ?? "电脑"
+            Section {
+                ForEach(mine) { link in
+                    Button { model.open(app: link) } label: {
+                        HStack(spacing: 12) {
+                            Group {
+                                if let img = model.icons[link.appID] {
+                                    Image(uiImage: img).resizable().interpolation(.high)
+                                } else {
+                                    AppMonogram(name: link.appName)
+                                }
+                            }
+                            .frame(width: 34, height: 34)
+                            Text(link.appName).font(.body.weight(.semibold)).foregroundStyle(.primary)
+                            Spacer()
+                            Image(systemName: "arrow.up.forward.app").foregroundStyle(.secondary)
+                        }
+                    }
+                    .contextMenu {
+                        Button(role: .destructive) { PinnedApps.remove(&pinnedRaw, link) } label: {
+                            Label("从窗口页移除", systemImage: "minus.circle")
+                        }
+                    }
+                    .accessibilityLabel("在 \(name) 上打开 \(link.appName)")
+                }
+            } header: {
+                Label(name, systemImage: "laptopcomputer")
+            }
+        }
     }
 }
 
@@ -84,7 +145,7 @@ enum PinnedApps {
 private struct AddWindowsSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    @AppStorage(PinnedApps.key) private var pinnedRaw = "{}"
+    @AppStorage(PinnedApps.key) private var pinnedRaw = "[]"
     let snapshot: StateSnapshot
 
     var body: some View {
@@ -98,7 +159,7 @@ private struct AddWindowsSheet: View {
                     ForEach(apps) { app in
                         Button {
                             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            PinnedApps.toggle(&pinnedRaw, host: host, app: app.id)
+                            PinnedApps.toggle(&pinnedRaw, host: snapshot.host, app: app)
                         } label: {
                             HStack(spacing: 12) {
                                 AppIconView(app: app, size: 30)
@@ -146,7 +207,7 @@ private struct WindowList: View {
     let snapshot: StateSnapshot
     let query: String
     @AppStorage("windowSort") private var sort: WindowSort = .recent
-    @AppStorage(PinnedApps.key) private var pinnedRaw = "{}"
+    @AppStorage(PinnedApps.key) private var pinnedRaw = "[]"
     @Binding var adding: Bool
 
     var body: some View {
@@ -226,7 +287,9 @@ private struct WindowList: View {
                 }
             }
 
-            if !nothingOpen && q.isEmpty && groups.isEmpty && calmAgents.isEmpty {
+            if q.isEmpty { OtherComputersPinned(except: snapshot.host.hostID) }
+
+            if !nothingOpen && q.isEmpty && groups.isEmpty && calmAgents.isEmpty && PinnedApps.decode(pinnedRaw).isEmpty {
                 Section {
                     ContentUnavailableView {
                         Label("还没有添加窗口", systemImage: "macwindow.badge.plus")
@@ -354,18 +417,19 @@ private struct WindowActions: View {
     @EnvironmentObject private var model: AppModel
     let app: AppEntry
     let window: WindowInfo
-    @AppStorage(PinnedApps.key) private var pinnedRaw = "{}"
+    @AppStorage(PinnedApps.key) private var pinnedRaw = "[]"
 
     var body: some View {
         let w = window
-        let host = model.snapshot?.host.hostID ?? ""
+        let hostInfo = model.snapshot?.host
+        let host = hostInfo?.hostID ?? ""
         Button { model.streaming = StreamTarget(app: app, window: w) } label: { Label("打开", systemImage: "arrow.up.forward.app") }
         if PinnedApps.ids(pinnedRaw, host: host).contains(app.id) {
-            Button(role: .destructive) { PinnedApps.toggle(&pinnedRaw, host: host, app: app.id) } label: {
+            Button(role: .destructive) { if let h = hostInfo { PinnedApps.toggle(&pinnedRaw, host: h, app: app) } } label: {
                 Label("从窗口页移除", systemImage: "minus.circle")
             }
         } else {
-            Button { PinnedApps.toggle(&pinnedRaw, host: host, app: app.id) } label: {
+            Button { if let h = hostInfo { PinnedApps.toggle(&pinnedRaw, host: h, app: app) } } label: {
                 Label("添加到窗口页", systemImage: "plus.circle")
             }
         }
