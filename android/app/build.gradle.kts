@@ -15,13 +15,15 @@ android {
         applicationId = "com.anyremote.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        // scripts/build-android.sh release sets these from the version in mygo.json.
+        versionCode = providers.gradleProperty("anyremote.versionCode").orNull?.toInt() ?: 2
+        versionName = providers.gradleProperty("anyremote.versionName").orNull ?: "0.2.0"
     }
 
     // The release key lives outside the repo, in ~/Library/Application Support/AnyRemote-signing
     // (signing.properties names the keystore; its password is in the login keychain under
-    // passwordKeychain). Without it, release builds fall back to the debug key.
+    // passwordKeychain). Without it, release builds fall back to the debug key; the releases that
+    // scripts/build-android.sh release makes refuse that (it checks the APK's signer).
     val signingDir = File(System.getProperty("user.home"), "Library/Application Support/AnyRemote-signing")
     val signingProps = File(signingDir, "signing.properties")
     if (signingProps.isFile) {
