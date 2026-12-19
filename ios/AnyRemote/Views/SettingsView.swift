@@ -164,83 +164,78 @@ struct WireGuardSettingsView: View {
     }
 }
 
-/// 登录 › 第三方服务: Tailscale and WireGuard, the networks besides the AnyRemote account that let
-/// this phone reach the computers without a pairing code; with where each stands.
-struct ThirdPartySection: View {
+
+/// 账号页的第一组: Tailscale, what reaches the computers from anywhere. Signed in, how many are
+/// online (its page one tap away); not, one prominent button to sign in.
+struct TailscaleFirstSection: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        let st = model.tailnet
+        Section {
+            if st.running {
+                NavigationLink {
+                    TailscaleSettingsView()
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.title2)
+                            .foregroundStyle(.green)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Tailscale 已连接").font(.headline)
+                            Text("\(st.tailnet ?? st.login ?? "") · \(st.onlinePeers.count) 台设备在线")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            } else {
+                Button {
+                    Task { _ = await model.signIn(with: .tailscale) }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "circle.grid.3x3.fill")
+                        Text("用 Tailscale 登录")
+                    }
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.roundedRectangle(radius: 14))
+                .tint(.primary)
+                .foregroundStyle(Color(.systemBackground))
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
+        } header: {
+            Text("远程连接")
+        } footer: {
+            Text(st.running ? "同一个 Tailscale 账号里的电脑，在外面也能直接连上，不用配对码。"
+                            : "手机和电脑登录同一个 Tailscale 账号，在外面也能直接连上。")
+        }
+    }
+}
+
+/// WireGuard, for people with their own network: one quiet row near the bottom.
+struct WireGuardLinkSection: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
         Section {
-            ThirdPartyRows()
-        } header: {
-            Text("第三方服务")
-        } footer: {
-            Text("同一个 Tailscale 账号或 WireGuard 网络里的电脑，连接时也不用配对码。")
-        }
-    }
-}
-
-/// A button style chosen at run time.
-struct AnyButtonStyle: PrimitiveButtonStyle {
-    private let make: (Configuration) -> AnyView
-    init<S: PrimitiveButtonStyle>(_ style: S) { make = { AnyView(style.makeBody(configuration: $0)) } }
-    func makeBody(configuration: Configuration) -> some View { make(configuration) }
-}
-
-struct ThirdPartyRows: View {
-    @EnvironmentObject private var model: AppModel
-    /// Outside a List (the sign-in page): rows draw their own chevron and line between them.
-    var standalone = false
-
-    var body: some View {
-        row("Tailscale", "network", tailscale) { TailscaleSettingsView() }
-        if standalone { Divider().padding(.leading, 52) }
-        row("WireGuard", "lock.shield", wireguard) { WireGuardSettingsView() }
-    }
-
-    private func row<D: View>(_ title: String, _ symbol: String, _ value: String, @ViewBuilder to: () -> D) -> some View {
-        NavigationLink {
-            to()
-        } label: {
-            HStack {
+            NavigationLink {
+                WireGuardSettingsView()
+            } label: {
                 LabeledContent {
-                    Text(value)
+                    Text(model.wireguardOn ? "已开启" : "未开启")
                 } label: {
-                    Label(title, systemImage: symbol)
-                }
-                if standalone {
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Color(.tertiaryLabel))
+                    Label("自己的 WireGuard 网络", systemImage: "lock.shield")
                 }
             }
-            .padding(.horizontal, standalone ? 16 : 0)
-            .frame(minHeight: standalone ? 50 : 0)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(standalone ? AnyButtonStyle(.plain) : AnyButtonStyle(.automatic))
-    }
-
-    private var wireguard: String {
-        let w = model.wireguard
-        if w.running {
-            let n = (w.peers ?? []).filter(\.online).count
-            return n > 0 ? "已连接 · \(n) 台在线" : "已连接"
-        }
-        if w.error != nil { return "出错了" }
-        return model.wireguardOn ? "正在连接" : "未开启"
-    }
-
-    private var tailscale: String {
-        let t = model.tailnet
-        if t.running {
-            let n = t.onlinePeers.count
-            return n > 0 ? "已连接 · \(n) 台在线" : "已连接"
-        }
-        if t.login == nil { return "未登录" }
-        return t.error != nil ? "出错了" : "未连接"
     }
 }
+
 
 /// Signed in with Tailscale only: who, and signing out.
 private struct TailscaleAccountView: View {
@@ -253,7 +248,8 @@ private struct TailscaleAccountView: View {
                 if let t = model.tailnet.tailnet { LabeledContent("Tailnet", value: t) }
                 LabeledContent("登录方式", value: "Tailscale")
             }
-            ThirdPartySection()
+            TailscaleFirstSection()
+            WireGuardLinkSection()
             Section {
                 Button("退出登录", role: .destructive) { model.tailnetLogout() }
             }
@@ -361,9 +357,9 @@ private struct SignedInView: View {
         Form {
             ProfileSection()
 
-            SignInMethodsSection()
+            TailscaleFirstSection()
 
-            ThirdPartySection()
+            SignInMethodsSection()
 
             if !model.approvals.isEmpty {
                 Section("请求加入") {
@@ -417,6 +413,8 @@ private struct SignedInView: View {
             } footer: {
                 Text("所有设备都丢了、或者忘了密码时，只能靠恢复码找回账号。生成新的后，旧的就不能用了。")
             }
+
+            WireGuardLinkSection()
 
             Section {
                 Button("退出登录", role: .destructive) { confirmSignOut = true }
