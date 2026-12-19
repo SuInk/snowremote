@@ -1,12 +1,15 @@
 import PhotosUI
 import SwiftUI
 
-/// 设置: the one account row, then two rows — 凭证 and 通用 — with the details one level down (the
-/// built-in Tailscale node is under 通用 › 高级), and the version in small print at the bottom.
+/// 设置: the account, then the settings used most — how windows show, the picture, the sound — on
+/// the page itself; how this phone reaches the computers (Tailscale) with where it stands; then
+/// 凭证, 高级 and 关于 one level down, and the version in small print at the bottom.
 struct MeView: View {
     @EnvironmentObject private var model: AppModel
     @State private var wgEditing = false
     @State private var wgDraft = ""
+    @AppStorage("portraitMode") private var portraitMode = PortraitMode.columns.rawValue
+    @AppStorage("streamQuality") private var streamQuality = StreamQuality.auto.rawValue
 
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
@@ -16,15 +19,56 @@ struct MeView: View {
                 AccountsSection()
 
                 Section {
+                    Picker(selection: $portraitMode) {
+                        ForEach(PortraitMode.allCases) { m in Text(m.title).tag(m.rawValue) }
+                    } label: {
+                        Label("默认显示方式", systemImage: "rectangle.portrait")
+                    }
+                    Picker(selection: $streamQuality) {
+                        ForEach(StreamQuality.allCases) { q in Text(q.title).tag(q.rawValue) }
+                    } label: {
+                        Label("画质", systemImage: "sparkles.tv")
+                    }
+                    Toggle(isOn: $model.soundOn) {
+                        Label("播放电脑的声音", systemImage: "speaker.wave.2")
+                    }
+                } header: {
+                    Text("远程控制")
+                } footer: {
+                    Text("连上电脑后，也能在画面底部的「显示」里随时切换。")
+                }
+
+                Section {
+                    NavigationLink {
+                        AdvancedSettingsView(wgEditing: $wgEditing, wgDraft: $wgDraft)
+                    } label: {
+                        LabeledContent {
+                            Text(tailnetSummary)
+                        } label: {
+                            Label("Tailscale", systemImage: "network")
+                        }
+                    }
+                    LabeledContent {
+                        Text("\(model.saved.count) 台")
+                    } label: {
+                        Label("记住的电脑", systemImage: "desktopcomputer")
+                    }
+                } header: {
+                    Text("网络")
+                } footer: {
+                    Text("在外面时，手机经 Tailscale 连家里的电脑。不想要的电脑可以在「电脑」页左滑忘记。")
+                }
+
+                Section {
                     NavigationLink {
                         SSHCredentialsView(core: model.core)
                     } label: {
                         Label("凭证", systemImage: "key")
                     }
                     NavigationLink {
-                        GeneralSettingsView(wgEditing: $wgEditing, wgDraft: $wgDraft)
+                        AboutView()
                     } label: {
-                        Label("通用", systemImage: "gearshape")
+                        Label("关于 AnyRemote", systemImage: "info.circle")
                     }
                 } footer: {
                     Text("AnyRemote \(Self.version)")
@@ -38,6 +82,17 @@ struct MeView: View {
                 WireGuardEditor(text: $wgDraft)
             }
         }
+    }
+
+    /// Where Tailscale stands, in a word or two.
+    private var tailnetSummary: String {
+        let t = model.tailnet
+        if t.running {
+            let n = t.onlinePeers.count
+            return n > 0 ? "已连接 · \(n) 台在线" : "已连接"
+        }
+        if t.error != nil { return "出错了" }
+        return t.login == nil ? "未登录" : "未连接"
     }
 }
 
@@ -99,7 +154,7 @@ struct AdvancedSettingsView: View {
             TailnetSection()
             WireGuardSection(editing: $wgEditing, draft: $wgDraft)
         }
-            .navigationTitle("高级")
+            .navigationTitle("Tailscale 与 WireGuard")
             .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -119,47 +174,6 @@ private struct TailscaleAccountView: View {
                 Button("退出登录", role: .destructive) { model.tailnetLogout() }
             }
         }
-    }
-}
-
-/// 设置 › 通用: how windows show, the picture quality, 高级 and 关于.
-struct GeneralSettingsView: View {
-    @Binding var wgEditing: Bool
-    @Binding var wgDraft: String
-    @AppStorage("portraitMode") private var portraitMode = PortraitMode.columns.rawValue
-    @AppStorage("streamQuality") private var streamQuality = StreamQuality.auto.rawValue
-
-    var body: some View {
-        List {
-            Section {
-                Picker(selection: $portraitMode) {
-                    ForEach(PortraitMode.allCases) { m in Text(m.title).tag(m.rawValue) }
-                } label: {
-                    Label("默认显示方式", systemImage: "rectangle.portrait")
-                }
-                Picker(selection: $streamQuality) {
-                    ForEach(StreamQuality.allCases) { q in Text(q.title).tag(q.rawValue) }
-                } label: {
-                    Label("画质", systemImage: "sparkles.tv")
-                }
-            } footer: {
-                Text("连上电脑后，也能在窗口右上角切换。")
-            }
-            Section {
-                NavigationLink {
-                    AdvancedSettingsView(wgEditing: $wgEditing, wgDraft: $wgDraft)
-                } label: {
-                    Label("高级", systemImage: "slider.horizontal.3")
-                }
-                NavigationLink {
-                    AboutView()
-                } label: {
-                    Label("关于 AnyRemote", systemImage: "info.circle")
-                }
-            }
-        }
-        .navigationTitle("通用")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
