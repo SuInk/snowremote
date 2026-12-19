@@ -123,8 +123,8 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 		return
 	}
 	ui.Text(c, tr("设置")).FontSize(26).FontWeight(700).Padding(0, 2)
-	a.renderMacStatusCard(c)
 	a.renderAccountGroup(c)
+	a.renderMacStatusCard(c)
 
 	navRows := func(keyPrefix string, rows []struct{ key, title, value string }) {
 		groupedCard(c, func() {

@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"strings"
 	"fmt"
 
 	"github.com/egoist/mygo/ui"
@@ -93,7 +94,7 @@ func (a *App) renderSidebarCard(c *ui.Context, barH float32) {
 			}
 		})
 		ui.Box(c).FillWidth().Padding(2, sideInset+2, 4, sideInset+2).Shrink(0).Children(func() {
-			ui.SearchField(c.Key("side-search"), &a.deviceSearch).Placeholder(tr("搜索")).FillWidth().Height(30)
+			ui.SearchField(c.Key("side-search"), &a.deviceSearch).Placeholder(a.sideSearchHint()).FillWidth().Height(30)
 		})
 		ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().Padding(12, sideInset, 12, sideInset).Children(func() {
@@ -311,30 +312,70 @@ func (a *App) renderSidebarPlaces(c *ui.Context) {
 // renderSidebarSettings is 设置's categories in the sidebar while 设置 is open, as in System
 // Settings: each opens its page; 我的设备 goes back to the devices.
 func (a *App) renderSidebarSettings(c *ui.Context) {
+	t := c.Theme()
+	q := strings.ToLower(strings.TrimSpace(a.deviceSearch))
 	ui.Column(c).FillWidth().Gap(1).Children(func() {
 		if a.sidePlace(c, "side-back", "chevron.left", svgChevronLeft, tr("我的设备"), false, nil) {
 			a.page = navDevices
 			a.prefsSub = ""
+			a.deviceSearch = ""
 		}
-		ui.Box(c).Height(8)
+		ui.Box(c).Height(6)
+		// The account first, as in Claude's settings: the picture, the name and how it signed in.
+		if q == "" {
+			title, sub, icon := a.accountSummary()
+			b := ui.ButtonBase(c.Key("side-account")).FillWidth().Height(52).Padding(0, 10).Radius(10).Gap(10).
+				AlignItems(ui.Center).Label(title).FocusRing(false)
+			sideFill(c, b, false)
+			b.Children(func() {
+				sf(c, icon, svgUser, 30).Color(macAccent(t))
+				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+					ui.Text(c, title).FontSize(13).FontWeight(600).SingleLine()
+					if sub != "" {
+						ui.Text(c, sub).FontSize(11).TextColor(t.TextMuted).SingleLine()
+					}
+				})
+			})
+			if b.Clicked() {
+				a.openSignIn()
+			}
+			ui.Box(c).Height(6)
+		}
+		shown := 0
 		for _, it := range []struct {
 			key, sym string
 			ic       *ui.SVG
 			label    string
+			words    string
 		}{
-			{"", "gearshape", svgGear, tr("设置")},
-			{"tailscale", "network", svgNetwork, "Tailscale"},
-			{"wireguard", "lock.shield", svgShield, "WireGuard"},
-			{"creds", "key", svgKey, tr("凭证")},
-			{"connlog", "list.bullet", svgList, tr("连接记录")},
-			{"advanced", "slider.horizontal.3", svgSliders, tr("高级")},
+			{"", "gearshape", svgGear, tr("通用"), tr("开机时打开 保持唤醒 通知 剪贴板 声音")},
+			{"tailscale", "network", svgNetwork, "Tailscale", tr("远程连接 控制服务器")},
+			{"wireguard", "lock.shield", svgShield, "WireGuard", tr("远程连接 自己的网络")},
+			{"creds", "key", svgKey, tr("凭证"), tr("密钥 密码 SSH")},
+			{"connlog", "list.bullet", svgList, tr("连接记录"), ""},
+			{"advanced", "slider.horizontal.3", svgSliders, tr("高级"), tr("本机地址 SSH 服务器 语言 更新")},
 		} {
 			it := it
+			if q != "" && !strings.Contains(strings.ToLower(it.label+" "+it.words), q) {
+				continue
+			}
+			shown++
 			if a.sidePlace(c, "side-pref-"+firstNonEmpty(it.key, "home"), it.sym, it.ic, it.label, a.prefsSub == it.key, nil) {
 				a.prefsSub = it.key
 			}
 		}
+		if shown == 0 {
+			ui.Text(c, tr("没有符合的设置")).FontSize(12.5).TextColor(t.TextMuted).Padding(6, 10)
+		}
 	})
+}
+
+// sideSearchHint is the sidebar search field's placeholder: 搜索设置 while 设置 is open.
+func (a *App) sideSearchHint() string {
+	if a.page == navPreferences && a.mode != modeWindowStream {
+		return tr("搜索设置")
+	}
+	return tr("搜索")
 }
 
 // renderSidebarAI is the connected computer's AI apps, each window with what it is doing.

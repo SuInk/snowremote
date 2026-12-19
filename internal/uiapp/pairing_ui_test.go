@@ -246,7 +246,7 @@ func TestPreferencesAreFew(t *testing.T) {
 	// the switches used most on the page, then 凭证, 连接记录, 高级; no pairing code or gateway.
 	if !pump(t, tt, 2*time.Second, func() bool {
 		return tt.HasText("登录…") && tt.HasText("远程连接") && tt.HasText("Tailscale") && !tt.HasText("内置 Tailscale") &&
-			tt.HasText("凭证") && !tt.HasText("通用") && tt.HasText("保持唤醒") && tt.HasText("播放电脑的声音")
+			tt.HasText("凭证") && tt.HasText("保持唤醒") && tt.HasText("播放电脑的声音")
 	}) {
 		t.Fatalf("preferences; texts: %v", tt.Texts())
 	}

@@ -985,5 +985,13 @@
   "远程控制": "Remote control",
   "看别的电脑时，把它的声音也放出来。": "Plays the other computer's sound while you look at it.",
   "未开启": "Off",
-  "已连接 · %d 台在线": "Connected · %d online"
+  "已连接 · %d 台在线": "Connected · %d online",
+  "开机时打开 保持唤醒 通知 剪贴板 声音": "launch login awake notify clipboard sound",
+  "远程连接 控制服务器": "remote connection control server",
+  "远程连接 自己的网络": "remote connection own network",
+  "密钥 密码 SSH": "keys passwords SSH",
+  "本机地址 SSH 服务器 语言 更新": "address SSH servers language updates",
+  "没有符合的设置": "No matching settings",
+  "搜索设置": "Search settings",
+  "登录后同步电脑列表": "Sign in to sync your computers"
 }

@@ -42,16 +42,14 @@ func pcKey(sc sideComputer) string {
 	return "pc:" + sc.ep
 }
 
-// desktopDevices is every device, in the list's order: this Mac, the computers, the servers, the phones.
+// desktopDevices is every device that can be controlled from here, in order: this Mac, the computers.
 func (a *App) desktopDevices() []sideDevice {
 	out := []sideDevice{{key: "self", kind: devSelf, name: hostDisplayName()}}
 	for _, sc := range a.sidebarComputers() {
 		out = append(out, sideDevice{key: pcKey(sc), kind: devPC, name: sc.name, pc: sc})
 	}
-	// SSH servers stay under 设置 › 高级 and the ⌃ switcher, not in the device list.
-	for _, p := range a.myPhones() {
-		out = append(out, sideDevice{key: "ph:" + p.id, kind: devPhone, name: p.name, phone: p})
-	}
+	// Only what can be controlled from here: SSH servers stay under 设置 › 高级 and the ⌃ switcher,
+	// and the phones (they control this Mac, not the other way round) are in 设置 › 连接记录.
 	return out
 }
 

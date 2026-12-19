@@ -15,6 +15,25 @@ import (
 // the way it signed in: the AnyRemote account, else Tailscale. The built-in node's switch and control
 // server are under 高级.
 
+// accountSummary is the account as one line: its name, how it signed in, and its symbol.
+func (a *App) accountSummary() (title, sub, icon string) {
+	title, icon = tr("登录"), "person.crop.circle.fill"
+	switch {
+	case a.signedIn():
+		title = firstNonEmpty(a.accountName(), a.settings.AccountUser, tr("已登录"))
+		sub = tr("AnyRemote 账号")
+		if way := a.accountSignInWay(); way != "" {
+			sub = fmt.Sprintf(tr("通过 %s 登录"), way)
+		}
+	case tailnet.Running():
+		title = firstNonEmpty(tailnet.Login(), tailnet.Current().Tailnet, "Tailscale")
+		sub, icon = tr("通过 Tailscale 登录"), "network"
+	default:
+		sub = tr("登录后同步电脑列表")
+	}
+	return
+}
+
 func (a *App) renderAccountGroup(c *ui.Context) {
 	t := c.Theme()
 	title, sub := tr("登录"), ""
