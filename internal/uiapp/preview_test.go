@@ -154,9 +154,13 @@ func TestVisualSnapshotPreview(t *testing.T) {
 		for _, pg := range []struct {
 			name string
 			page navPage
-		}{{"windows", navWindows}, {"devices", navDevices}, {"sharing", navHostSharing}, {"prefs", navPreferences}} {
+		}{{"windows", navWindows}, {"devices", navDevices}, {"dev-mini", navDevices}, {"sharing", navHostSharing}, {"prefs", navPreferences}} {
 			app.page = pg.page
+			app.deviceSel = map[string]string{"dev-mini": "pc:99a1cc02", "devices": "self"}[pg.name]
 			saveAt(outDesktop+"-"+pg.name+".png", ui.LightTheme(), 1200, 780)
+			if pg.name == "dev-mini" {
+				saveAt(outDesktop+"-"+pg.name+"-dark.png", ui.DarkTheme(), 1200, 780)
+			}
 		}
 		app.page = navWindows
 	}

@@ -925,5 +925,12 @@
   "保存并连接": "Save and Connect",
   "WireGuard 对端": "WireGuard peers",
   "没握手": "No handshake",
-  "%s前": "%s ago"
+  "%s前": "%s ago",
+  "已连接 · ": "Connected · ",
+  "没有符合的设备": "No matching devices",
+  "查看窗口": "Show Windows",
+  "共享与权限": "Sharing & Permissions",
+  "查看屏幕": "View Screen",
+  "打开终端": "Open Terminal",
+  "搜索": "Search"
 }

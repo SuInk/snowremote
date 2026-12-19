@@ -122,7 +122,9 @@ func (a *App) renderMacTopBar(c *ui.Context, rightInset float32) {
 			case a.page == navPreferences:
 				// The page heads itself, in line with its content.
 			default:
-				title(tr("我的设备"), "")
+				d := a.chosenDevice()
+				sub, _ := a.deviceStatus(c, d)
+				title(d.name, sub)
 			}
 			ui.Spacer(c)
 			switch {
@@ -223,117 +225,9 @@ func (a *App) foldHeader(c *ui.Context, key, title string, n int, trailing func(
 	return !folded
 }
 
-// renderMacAllDevices is 我的设备: this computer, the others found nearby or on the tailnet, and the
-// phones, in one list. A click on a computer connects to it.
+// renderMacAllDevices is 我的设备: the device chosen in the sidebar, large (mac_devices.go).
 func (a *App) renderMacAllDevices(c *ui.Context) {
-	t := c.Theme()
-	online := a.sidebarComputers()
-	macPage(c, func() {
-		if a.failedMsg != "" && a.conn == nil && !a.connecting {
-			ui.Row(c).FillWidth().Padding(10, 14).Gap(10).Radius(10).AlignItems(ui.Center).Background(t.Danger.Alpha(0.1)).Children(func() {
-				ui.Text(c, a.failedMsg).FontSize(12.5).TextColor(t.Danger).Grow(1).MinWidth(0)
-			})
-		}
-		a.renderTailnetLoginCard(c)
-
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
-			// removable is a paired device's id and name: a right click offers to forget it.
-			var removable [2]string
-			menu := func(e ui.Element) {
-				id, name := removable[0], removable[1]
-				removable = [2]string{}
-				if id == "" {
-					return
-				}
-				e.ContextMenu(func(m *ui.Menu) {
-					if m.Item(tr("移除配对")).Danger().Chosen() && a.localHost != nil {
-						a.localHost.RemoveTrustedPeer(id)
-						c.Toast(tr("已移除 ") + name)
-					}
-				})
-			}
-			card := func(key string, body func(hovered bool), click func()) {
-				if click == nil {
-					menu(ui.Row(c.Key(key)).FillWidth().MinHeight(52).Padding(8, 14).Gap(12).Radius(10).
-						AlignItems(ui.Center).Background(macGroupFill(t)).Children(func() { body(false) }))
-					return
-				}
-				b := ui.ButtonBase(c.Key(key)).FillWidth().MinHeight(52).Padding(8, 14).Gap(12).Radius(10).
-					AlignItems(ui.Center).FocusRing(false)
-				menu(b)
-				bg := macGroupFill(t)
-				if b.Hovered() {
-					bg = t.Text.Alpha(0.075)
-				}
-				b.Background(bg)
-				b.Children(func() { body(b.Hovered()) })
-				if b.Clicked() {
-					click()
-				}
-			}
-			text := func(name, sub string, col ui.Color, self bool) {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, name).FontSize(13.5).FontWeight(500).SingleLine().Shrink(1).MinWidth(0)
-						if self {
-							ui.Box(c).Padding(1, 5).Radius(4).Background(macAccent(t).Alpha(0.14)).Children(func() {
-								ui.Text(c, tr("本机")).FontSize(10.5).FontWeight(600).TextColor(macAccent(t))
-							})
-						}
-					})
-					ui.Text(c, sub).FontSize(11.5).TextColor(col).SingleLine()
-				})
-			}
-
-			// This computer: whether other devices can come in.
-			card("all-self", func(bool) {
-				computerBadge(c, false, a.localHost != nil, 30)
-				sub, col := a.selfStatus(c)
-				text(hostDisplayName(), sub, col, true)
-			}, nil)
-
-			row := func(sc sideComputer, reachable bool) {
-				// Keyed by the computer, not its address: a row whose key changed between the press
-				// and the release lost the click.
-				key := sc.id
-				if key == "" {
-					key = sc.ep
-				}
-				card("all-pc-"+key, func(hovered bool) {
-					computerBadge(c, sc.server, reachable, 30)
-					status, col := a.computerStatus(c, sc, reachable)
-					text(sc.name, status, col, false)
-					switch {
-					case a.connecting && a.desiredEndpoint == sc.ep:
-						ui.Spinner(c).Size(14, 14)
-					case a.sideConnected(sc) || (reachable && hovered):
-						label := tr("连接")
-						if a.sideConnected(sc) {
-							label = tr("打开")
-						}
-						ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(macAccent(t))
-						sf(c, "arrow.right", svgChevronRight, 11).Color(macAccent(t))
-					}
-				}, func() { a.openComputer(sc, reachable) })
-			}
-			for _, sc := range online {
-				row(sc, true)
-			}
-
-			for _, p := range a.myPhones() {
-				p := p
-				if p.paired {
-					removable = [2]string{p.id, p.name}
-				}
-				card("all-ph-"+p.id, func(bool) {
-					ui.Box(c).Size(30, 30).Shrink(0).Center().Children(func() {
-						sf(c, "iphone", svgPhone, 20).Color(t.Text.Alpha(0.75))
-					})
-					text(p.name, p.status, p.col(t), false)
-				}, nil)
-			}
-		})
-	})
+	a.renderMacDeviceDetail(c)
 }
 
 // selfStatus is this computer's line in 我的设备.
