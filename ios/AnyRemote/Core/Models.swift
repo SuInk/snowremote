@@ -17,6 +17,10 @@ struct HostInfo: Codable, Equatable {
     var resizedWindows: Int = 0
     /// The power actions the computer can do (PowerAction raw values).
     var power: [String] = []
+    /// How to wake it over its network when it sleeps or is off (远程唤醒).
+    var wake: [WakeTarget] = []
+    /// It is set to wake for network access.
+    var wakeReady = false
 
     enum CodingKeys: String, CodingKey {
         case hostID = "host_id", hostname, os
@@ -26,7 +30,8 @@ struct HostInfo: Codable, Equatable {
         case screenLocked = "screen_locked"
         case canUnlock = "can_unlock", loginUser = "login_user"
         case resizedWindows = "resized_windows"
-        case power
+        case power, wake
+        case wakeReady = "wake_ready"
     }
 
     init() {}
@@ -37,6 +42,8 @@ struct HostInfo: Codable, Equatable {
         hostname = try c.decodeIfPresent(String.self, forKey: .hostname) ?? ""
         os = try c.decodeIfPresent(String.self, forKey: .os) ?? ""
         power = try c.decodeIfPresent([String].self, forKey: .power) ?? []
+        wake = try c.decodeIfPresent([WakeTarget].self, forKey: .wake) ?? []
+        wakeReady = try c.decodeIfPresent(Bool.self, forKey: .wakeReady) ?? false
         hasGUI = try c.decodeIfPresent(Bool.self, forKey: .hasGUI) ?? false
         screenRecordingGranted = try c.decodeIfPresent(Bool.self, forKey: .screenRecordingGranted) ?? false
         accessibilityGranted = try c.decodeIfPresent(Bool.self, forKey: .accessibilityGranted) ?? false
@@ -540,11 +547,21 @@ struct PendingApproval: Codable, Identifiable, Equatable {
 }
 
 /// A computer this phone connected to, remembered so it can reconnect without a code.
+/// One network interface to send Wake-on-LAN packets to (protocol.WakeTarget).
+struct WakeTarget: Codable, Equatable {
+    var mac: String
+    var broadcast: String?
+    var wired: Bool?
+}
+
 struct SavedComputer: Codable, Identifiable, Equatable {
     var hostID: String
     var name: String
     var endpoints: String // comma-separated, raced
     var lastConnected: Date
+    /// How to wake it (远程唤醒), as it said when last connected.
+    var wake: [WakeTarget]? = nil
+    var wakeReady: Bool? = nil
 
     var id: String { hostID }
 }

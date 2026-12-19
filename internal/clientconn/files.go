@@ -168,3 +168,23 @@ func (c *Client) DownloadFile(ctx context.Context, path string, w io.Writer, pro
 func (c *Client) SendFileTo(uploadID, name, dir string, r io.Reader, size int64) (protocol.FileResult, error) {
 	return c.sendFile(uploadID, name, dir, r, size, 0, false)
 }
+
+// Wake asks the computer to send Wake-on-LAN packets on its network for another computer there
+// (远程唤醒): the packets that went out.
+func (c *Client) Wake(targets []protocol.WakeTarget) (int, error) {
+	var res protocol.WakeResult
+	ch, forget, err := c.ask(protocol.MsgWake, protocol.WakeRequest{Targets: targets})
+	if err != nil {
+		return 0, err
+	}
+	defer forget()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := c.await(ctx, ch, &res); err != nil {
+		return 0, err
+	}
+	if res.Error != "" {
+		return res.Sent, errors.New(res.Error)
+	}
+	return res.Sent, nil
+}

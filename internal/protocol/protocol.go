@@ -66,6 +66,11 @@ const (
 	MsgPower       MessageType = "power"
 	MsgPowerResult MessageType = "power_result"
 
+	// 远程唤醒: a client asks a computer that is on to send Wake-on-LAN packets on its own network,
+	// for another computer there that is asleep or off.
+	MsgWake       MessageType = "wake"        // WakeRequest, client to host
+	MsgWakeResult MessageType = "wake_result" // WakeResult, host to client
+
 	// Headless CLI / Persistent PTY Sessions
 	MsgTermCreate MessageType = "term_create"
 	MsgTermAttach MessageType = "term_attach"
@@ -140,6 +145,17 @@ type HostInfo struct {
 	Port              int      `json:"port"`
 	// Power lists the PowerRequest actions the computer can do.
 	Power []string `json:"power,omitempty"`
+	// Wake is how to wake the computer over its network when it sleeps or is off: one entry a
+	// wired or Wi-Fi interface. WakeReady says the computer is set to wake for network access.
+	Wake      []WakeTarget `json:"wake,omitempty"`
+	WakeReady bool         `json:"wake_ready,omitempty"`
+}
+
+// WakeTarget is one network interface to send Wake-on-LAN packets to.
+type WakeTarget struct {
+	MAC       string `json:"mac"`                 // aa:bb:cc:dd:ee:ff
+	Broadcast string `json:"broadcast,omitempty"` // the interface's network's IPv4 broadcast address
+	Wired     bool   `json:"wired,omitempty"`     // Ethernet (Wi-Fi wakes only through a sleep proxy)
 }
 
 type Rect struct {
@@ -884,6 +900,17 @@ type PowerRequest struct {
 }
 
 // PowerResult answers a PowerRequest.
+// WakeRequest asks the host to send Wake-on-LAN packets for another computer on its network.
+type WakeRequest struct {
+	Targets []WakeTarget `json:"targets"`
+}
+
+// WakeResult says how many packets went out.
+type WakeResult struct {
+	Sent  int    `json:"sent"`
+	Error string `json:"error,omitempty"`
+}
+
 type PowerResult struct {
 	Action string `json:"action"`
 	OK     bool   `json:"ok"`

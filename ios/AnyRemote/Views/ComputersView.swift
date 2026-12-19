@@ -302,6 +302,17 @@ private struct ComputerRow: View {
             if computer.saved != nil {
                 Button("忘记", role: .destructive) { model.forget(computer) }
             }
+            if model.canWake(computer) {
+                Button("唤醒") { model.wake(computer) }.tint(.orange)
+            }
+        }
+        .contextMenu {
+            if model.canWake(computer) {
+                Button { model.wake(computer) } label: { Label("唤醒", systemImage: "power") }
+            }
+            if computer.saved != nil {
+                Button(role: .destructive) { model.forget(computer) } label: { Label("忘记", systemImage: "trash") }
+            }
         }
     }
 
@@ -319,7 +330,14 @@ private struct ComputerRow: View {
                                 .background(Color.secondary.opacity(0.15), in: Capsule())
                         }
                     }
-                    if let failed = model.failure(computer) {
+                    if computer.reach == .offline, model.waking[computer.id] != nil {
+                        HStack(spacing: 4) {
+                            ProgressView().controlSize(.mini)
+                            Text("正在唤醒…").lineLimit(1)
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondary)
+                    } else if let failed = model.failure(computer) {
                         // One quiet line: why the last try failed, without the "连不上：" every one starts with.
                         HStack(spacing: 4) {
                             Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
