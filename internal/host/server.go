@@ -1165,6 +1165,17 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 			c.handleFileChunk(ch)
 		}
 
+	case protocol.MsgFileList:
+		var req protocol.FileListRequest
+		_ = json.Unmarshal(env.Payload, &req)
+		go c.listFiles(req, env.RequestID)
+
+	case protocol.MsgFileRead:
+		var req protocol.FileReadRequest
+		if json.Unmarshal(env.Payload, &req) == nil {
+			go c.readFile(req, env.RequestID)
+		}
+
 	case protocol.MsgKeyframeRequest:
 		var req protocol.KeyframeRequest
 		_ = json.Unmarshal(env.Payload, &req)

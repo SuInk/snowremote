@@ -50,6 +50,10 @@ final class AppModel: ObservableObject {
     @Published var unlockSheet = false
     /// The port forwarding sheet is up.
     @Published var portForwardSheet = false
+    /// The computer's files (电脑文件) sheet is up.
+    @Published var filesSheet = false
+    /// Downloads and uploads of the file browser, by id: how far along (0–1).
+    @Published var transferProgress: [String: Double] = [:]
 
     /// The window shown full screen, if any.
     @Published var streaming: StreamTarget? {
@@ -158,6 +162,15 @@ final class AppModel: ObservableObject {
         startWireGuardIfOn()
         // `-startTab settings` on the launch command line (devicectl, Xcode): open on 设置.
         if UserDefaults.standard.string(forKey: "startTab") == "settings" { tab = .me }
+        #if DEBUG
+        // Tests only: connect straight to a computer and show its desktop (simctl launch with
+        // SIMCTL_CHILD_ANYREMOTE_TEST_CONNECT=host:port).
+        if let ep = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_CONNECT"], !ep.isEmpty {
+            openDesktopNext = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_FILES"] == nil
+            filesSheet = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_FILES"] != nil
+            connect(endpoints: ep)
+        }
+        #endif
         if core == nil {
             alert = "启动失败：" + (err?.localizedDescription ?? "无法创建本机身份")
         }
