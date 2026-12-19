@@ -54,11 +54,20 @@ final class AppModel: ObservableObject {
     @Published private(set) var accountBusy = false
     @Published var accountError: String?
     /// The web sign-ins the account service has on (fetched when the sign-in screen shows).
-    @Published private(set) var accountProviders = AccountProviders()
+    /// Shown at once: the last answer kept on the phone, else the four ways the service has had on;
+    /// the fresh answer follows.
+    @Published private(set) var accountProviders = AppModel.keptProviders()
+        ?? AccountProviders(github: true, google: true, apple: true, passkey: true)
     /// Whether accountProviders came from the service yet: the sign-in page waits for it rather than
     /// falling back to the password form.
     enum ProvidersState { case loading, loaded, failed }
-    @Published private(set) var accountProvidersState = ProvidersState.loading
+    @Published private(set) var accountProvidersState = ProvidersState.loaded
+    private static let providersKey = "accountProvidersJSON"
+    private static func keptProviders() -> AccountProviders? {
+        guard let s = UserDefaults.standard.string(forKey: providersKey) else { return nil }
+        return try? json(s, as: AccountProviders.self)
+    }
+    private var providersAt: Date?
     /// The web sign-in out in the browser now, if any.
     @Published private(set) var oauthBusy: OAuthProvider?
     private let webAuth = WebAuth()
@@ -1226,15 +1235,18 @@ final class AppModel: ObservableObject {
 
     /// Which web sign-ins the account service has on; none when it can't be asked.
     func fetchAccountProviders() async {
+        if let at = providersAt, Date().timeIntervalSince(at) < 300 { return }
         let service = Self.accountService
         let r = await accountCall { core in
             var err: NSError?
             let s = core.accountProvidersJSON(service, error: &err)
             if let err { throw err }
-            return try Self.json(s, as: AccountProviders.self)
+            return (try Self.json(s, as: AccountProviders.self), s)
         }
         switch r {
-        case .success(let p):
+        case .success(let (p, raw)):
+            providersAt = Date()
+            UserDefaults.standard.set(raw, forKey: Self.providersKey)
             accountProviders = p
             accountProvidersState = .loaded
         case .failure:
