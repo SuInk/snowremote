@@ -955,7 +955,6 @@
   "查看屏幕": "View Screen",
   "打开终端": "Open Terminal",
   "搜索": "Search",
-  "凭证": "Credentials",
   "SSH 密钥和密码": "SSH keys and passwords",
   "登录服务器用的密钥、记住的密码和信任的服务器。": "Keys for signing in to servers, saved passwords and trusted servers.",
   "密钥和密码": "Keys and passwords",
@@ -966,5 +965,19 @@
   "不用另装 Tailscale，同一账号的设备直接点对点连这台 Mac。": "No separate Tailscale needed: devices on the same account connect to this Mac directly.",
   "内置 Tailscale 已关闭": "Built-in Tailscale is off",
   "到「网络」里打开。": "Turn it on in Network.",
-  "已复制": "Copied"
+  "已复制": "Copied",
+  "连接记录": "Connection history",
+  "有设备连上时通知": "Notify when a device connects",
+  "手机或别的电脑连上这台 Mac 时，在通知中心提示一下。": "Show a notification when a phone or another computer connects to this Mac.",
+  "互联网": "Internet",
+  "%s 连上了这台 Mac": "%s connected to this Mac",
+  "通过 %s · %s": "Via %s · %s",
+  "正在连接": "Connected now",
+  "不到 1 分钟": "Under a minute",
+  "%d 小时 %d 分钟": "%d h %d min",
+  "这台 Mac 还没开始接受连接。": "This Mac isn't accepting connections yet.",
+  "还没有设备连过这台 Mac": "No device has connected to this Mac yet",
+  "手机或别的电脑连上后，会在这里留下记录。": "When a phone or another computer connects, it shows up here.",
+  "最近连过这台 Mac 的设备，最新的在前。": "Devices that connected to this Mac lately, newest first.",
+  "清除记录": "Clear history"
 }

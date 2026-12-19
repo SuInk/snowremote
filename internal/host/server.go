@@ -79,6 +79,7 @@ type Server struct {
 
 	clientsMu sync.Mutex
 	clients   map[*clientConn]struct{}
+	connLog   *connLog
 
 	aiMu     sync.Mutex
 	aiStatus map[uint32]protocol.AIStatus // what each AI app window is doing, by window ID
@@ -307,6 +308,7 @@ func NewServer(cfg Config) (*Server, error) {
 			EnableCompression: true,
 		},
 		clients:     make(map[*clientConn]struct{}),
+		connLog:     newConnLog(cfg.ConfigDir),
 		origWindows: make(map[uint32]savedWindowBounds),
 	}
 	s.pty = ptymgr.NewManager(func(sessionID string, exitCode int) {
@@ -961,7 +963,8 @@ type clientConn struct {
 	deviceID    string
 	deviceName  string
 	devicePub   string
-	viaAccount  bool // let in because the device is on this host's account, not by pairing
+	logRec      *ConnRecord // its stay in the connection log
+	viaAccount  bool        // let in because the device is on this host's account, not by pairing
 	connectedAt time.Time
 	closed      chan struct{}
 	closeOne    sync.Once
@@ -1279,6 +1282,7 @@ func (c *clientConn) performHandshake() bool {
 	c.connectedAt = time.Now()
 	c.authed = true
 	c.srv.clientsMu.Unlock()
+	c.logRec = c.srv.connLog.begin(hello.DeviceID, hello.DeviceName, c.ws.RemoteAddr().String())
 	ackEnv, _ := protocol.NewEnvelope(protocol.MsgHelloAck, authEnv.RequestID, protocol.HelloAck{
 		Trusted:    true,
 		Snapshot:   c.srv.Snapshot(),
@@ -2346,6 +2350,9 @@ func (c *clientConn) writeRawSync(msgType int, data []byte) error {
 func (c *clientConn) close() {
 	c.closeOne.Do(func() {
 		close(c.closed)
+		if c.logRec != nil {
+			c.srv.connLog.end(c.logRec)
+		}
 		_ = c.ws.Close()
 		c.stopStream()
 		c.stopAudio()

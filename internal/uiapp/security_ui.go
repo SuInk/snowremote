@@ -94,7 +94,7 @@ func (a *App) applyKeepAwake() {
 // one sign-in row, then two rows — 凭证 and 通用 — that open their pages; Tailscale is under 通用 › 高级.
 func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 	t := c.Theme()
-	sub := map[string]string{"creds": tr("凭证"), "general": tr("通用")}
+	sub := map[string]string{"creds": tr("凭证"), "general": tr("通用"), "connlog": tr("连接记录")}
 	if name, ok := sub[a.prefsSub]; ok {
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 			if macLink(c, "prefs-back", "‹ "+tr("设置")) {
@@ -111,6 +111,8 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 					}
 				})
 			})
+		case "connlog":
+			a.renderConnectionLog(c)
 		case "general":
 			if isDesktopOS() && !a.simulateMobile {
 				ui.Column(c).FillWidth().Gap(8).Children(func() {
@@ -129,6 +131,7 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 		rows := []struct{ key, title, value string }{
 			{"creds", tr("凭证"), ""},
 			{"general", tr("通用"), ""},
+			{"connlog", tr("连接记录"), a.connLogSummary()},
 		}
 		for i, r := range rows {
 			r := r
@@ -173,6 +176,14 @@ func (a *App) renderMacSwitches(c *ui.Context) {
 				a.settings.KeepAwakeOff = !on
 				a.saveSettings()
 				a.applyKeepAwake()
+			}
+		})
+		macRowDivider(c)
+		macSettingRow(c, tr("有设备连上时通知"), tr("手机或别的电脑连上这台 Mac 时，在通知中心提示一下。"), func() {
+			on := !a.settings.ConnectNotifyOff
+			if macSwitch(c.Key("gen-notify"), &on).Label(tr("有设备连上时通知")).Changed() {
+				a.settings.ConnectNotifyOff = !on
+				a.saveSettings()
 			}
 		})
 		macRowDivider(c)

@@ -602,6 +602,7 @@ func (a *App) startEmbeddedHost() {
 	srv.SetAccess(!a.settings.AccountControlOff, false)
 	srv.SetAccountOnly(true)
 	srv.SetClipboardSharing(!a.settings.ClipboardShareOff)
+	srv.OnDeviceConnected(a.noteDeviceConnected)
 	a.localHost = srv
 	a.localHostCtx = ctx
 	a.localHostCancel = cancel
