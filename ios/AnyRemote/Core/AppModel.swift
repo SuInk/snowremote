@@ -233,6 +233,19 @@ final class AppModel: ObservableObject {
 
     // MARK: - Lifecycle
 
+    /// The refresh on the computers page: looks for computers afresh, and updates the connected
+    /// one's state and screen still.
+    func refreshComputers() {
+        core?.stopDiscovery()
+        bonjour.stop()
+        core?.startDiscovery()
+        bonjour.start()
+        if connection.phase == .connected {
+            refreshState()
+            requestScreenStill()
+        }
+    }
+
     /// Starts looking for computers and reconnects to the last one, at launch and on returning to
     /// the foreground.
     func becameActive() {
