@@ -4,8 +4,15 @@
 #
 #   scripts/build-android.sh            # build, install and launch on the one device adb sees
 #   scripts/build-android.sh build      # only build the APK
-#   scripts/build-android.sh release    # the release APK, signed with the release key, as dist/anyremote.apk
+#   scripts/build-android.sh release [OUT.apk]  # the release APK, signed with the release key and
+#                                               # versioned as mygo.json, as OUT.apk (dist/anyremote.apk)
+#   scripts/build-android.sh release-check      # only check that the release key is usable
 #   ANDROID_SERIAL=emulator-5554 scripts/build-android.sh   # pick a device when several are attached
+#
+# The release key stays out of the repository, in ~/Library/Application Support/AnyRemote-signing:
+# signing.properties names the keystore (storeFile), the key (keyAlias) and the login keychain item
+# with its password (passwordKeychain), as android/app/build.gradle.kts reads them. Phones only take
+# an update of the app signed with the same key: back that folder up.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -22,13 +29,50 @@ export PATH="$ROOT_DIR/.toolchains/go/bin:$(go env GOPATH 2>/dev/null || echo "$
 
 MODE="${1:-run}"
 AAR="$ROOT_DIR/android/app/libs/mobilecore.aar"
+KEYTOOL="${JAVA_HOME:+$JAVA_HOME/bin/}keytool"
+SIGNING_PROPS="$HOME/Library/Application Support/AnyRemote-signing/signing.properties"
+
+# release_key sets KEYSTORE, KEY_ALIAS and the SHA-256 of the release key's certificate
+# (RELEASE_CERT), or says what is missing and fails: a release is never signed with the debug key.
+release_key() {
+  if [[ ! -f "$SIGNING_PROPS" ]]; then
+    echo "No Android release key: $SIGNING_PROPS is missing (see the top of scripts/build-android.sh)." >&2
+    return 1
+  fi
+  prop() { sed -n "s/^$1=//p" "$SIGNING_PROPS" | tail -1; }
+  KEYSTORE="$(prop storeFile)"
+  KEY_ALIAS="$(prop keyAlias)"
+  local item pass
+  item="$(prop passwordKeychain)"
+  [[ -f "$KEYSTORE" ]] || { echo "No Android keystore at $KEYSTORE (signing.properties storeFile)." >&2; return 1; }
+  if ! pass="$(security find-generic-password -s "$item" -w 2>/dev/null)"; then
+    echo "No password for the Android release key in the login keychain (item \"$item\")." >&2
+    return 1
+  fi
+  # A wrong password or alias fails here, not after a long build.
+  if ! RELEASE_CERT="$(KS_PASS="$pass" "$KEYTOOL" -exportcert -keystore "$KEYSTORE" -storepass:env KS_PASS \
+      -alias "$KEY_ALIAS" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)" ||
+      [[ "$RELEASE_CERT" == "$(shasum -a 256 </dev/null | cut -d' ' -f1)" ]]; then
+    echo "Cannot open the key \"$KEY_ALIAS\" in $KEYSTORE: wrong password or alias?" >&2
+    return 1
+  fi
+}
+
+case "$MODE" in
+  release-check)
+    release_key
+    echo "Android release key: $KEYSTORE ($KEY_ALIAS)"
+    exit 0
+    ;;
+  release) release_key ;;
+esac
 
 if ! command -v gomobile >/dev/null; then
   go install golang.org/x/mobile/cmd/gomobile@latest
 fi
 
-# Rebuild the core when any Go file changed since the last build.
-if [[ ! -f "$AAR" ]] || [[ -n "$(find mobilecore internal -name '*.go' -newer "$AAR" -print -quit)" ]]; then
+# Rebuild the core when any Go file changed since the last build, and always for a release.
+if [[ "$MODE" == release ]] || [[ ! -f "$AAR" ]] || [[ -n "$(find mobilecore internal -name '*.go' -newer "$AAR" -print -quit)" ]]; then
   echo "== 打包 Go 核心 (gomobile, Android)…"
   mkdir -p "$(dirname "$AAR")"
   gomobile bind -target=android/arm64,android/amd64 -androidapi 26 -ldflags="-s -w -checklinkname=0" -o "$AAR" ./mobilecore
@@ -39,11 +83,43 @@ GRADLE="$ROOT_DIR/android/gradlew"
 [[ -x "$GRADLE" ]] || GRADLE="$(command -v gradle || echo "$HOME/.local/opt/gradle-8.14.3/bin/gradle")"
 
 if [[ "$MODE" == "release" ]]; then
-  echo "== 编译发布版 (Gradle)…"
-  (cd android && "$GRADLE" --quiet assembleRelease)
-  mkdir -p "$ROOT_DIR/dist"
-  cp "$ROOT_DIR/android/app/build/outputs/apk/release/app-release.apk" "$ROOT_DIR/dist/anyremote.apk"
-  echo "APK: $ROOT_DIR/dist/anyremote.apk"
+  # The version of mygo.json, as the Mac app's: 1.2.3 is versionCode 1002003, which only grows.
+  VERSION="$(python3 -c 'import json;print(json.load(open("mygo.json"))["version"])')"
+  VERSION_CODE="$(python3 -c 'import re,sys
+m=re.fullmatch(r"(\d+)\.(\d+)\.(\d+)",sys.argv[1])
+if not m: sys.exit("mygo.json: version %r is not MAJOR.MINOR.PATCH" % sys.argv[1])
+a,b,c=map(int,m.groups()); print(a*1000000+b*1000+c)' "$VERSION")"
+  OUT_DIR="$ROOT_DIR/android/app/build/outputs/apk/release"
+  rm -rf "$OUT_DIR"
+  echo "== 编译发布版 $VERSION ($VERSION_CODE, Gradle)…"
+  # No daemon: Gradle reads the key's password, which should not stay in a process that outlives the build.
+  (cd android && "$GRADLE" --quiet --no-daemon assembleRelease \
+    -Panyremote.versionName="$VERSION" -Panyremote.versionCode="$VERSION_CODE")
+  APK="$OUT_DIR/app-release.apk"
+  [[ -f "$APK" ]] || { echo "Gradle made no signed APK in $OUT_DIR: $(ls "$OUT_DIR" 2>/dev/null | tr '\n' ' ')" >&2; exit 1; }
+
+  # Check what phones will check: signed with the release key (not the debug one), as this app.
+  BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+  if ! CERTS="$("$BUILD_TOOLS/apksigner" verify --print-certs "$APK" 2>&1)"; then
+    echo "$APK does not verify: $CERTS" >&2
+    exit 1
+  fi
+  GOT="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<<"$CERTS")"
+  if [[ "$GOT" != "$RELEASE_CERT" ]]; then
+    echo "$APK is not signed with the release key:" >&2
+    echo "$CERTS" >&2
+    exit 1
+  fi
+  # sed reads it all: head would leave aapt2 writing into a closed pipe (pipefail).
+  BADGING="$("$BUILD_TOOLS/aapt2" dump badging "$APK" | sed -n 1p)"
+  if [[ "$BADGING" != *"name='com.anyremote.app'"* || "$BADGING" != *"versionCode='$VERSION_CODE'"* || "$BADGING" != *"versionName='$VERSION'"* ]]; then
+    echo "$APK is not com.anyremote.app $VERSION ($VERSION_CODE): $BADGING" >&2
+    exit 1
+  fi
+  DEST="${2:-$ROOT_DIR/dist/anyremote.apk}"
+  mkdir -p "$(dirname "$DEST")"
+  cp "$APK" "$DEST"
+  echo "APK: $DEST (com.anyremote.app $VERSION, $VERSION_CODE, signed by $(sed -n 's/^Signer #1 certificate DN: //p' <<<"$CERTS"))"
   exit 0
 fi
 
