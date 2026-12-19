@@ -421,12 +421,11 @@ final class StreamSession: ObservableObject {
             guard mode == .reflow, running, viewport.width > 0 else { return }
             if target.isDesktop {
                 // The computer's phone-shaped screen follows: made on the first measure, turned
-                // with the phone.
+                // with the phone. Only a new width reshapes it (turning the phone, split view):
+                // the bars below the picture coming and going (切换, 显示…) change just the height,
+                // and reshaping the computer's screen for that made it jump while picking a window.
                 guard oldValue.width > 0 else { pushSettings(restart: true); return }
-                let before = oldValue.height / oldValue.width, after = viewport.height / viewport.width
-                // Even a sliver matters: the shape is filled edge to edge, so a mismatch shows as
-                // cut-off sides.
-                if abs(after - before) / before > 0.005 { pushSettings(restart: false) }
+                if abs(viewport.width - oldValue.width) > 1 { pushSettings(restart: false) }
                 return
             }
             guard oldValue.width > 0 else { reflow(); return } // the first measure: reshape to it
