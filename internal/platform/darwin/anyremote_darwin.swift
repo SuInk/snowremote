@@ -1967,8 +1967,10 @@ public func ar_list_displays_json() -> UnsafeMutablePointer<CChar>? {
         }
     }
     let main = CGMainDisplayID()
-    // The phone-shaped screen is how a display is shown, not a display of its own.
-    let out: [[String: Any]] = ids.prefix(Int(count)).filter { !PhoneScreen.shared.isVirtual($0) }.map { id in
+    // The phone-shaped screen is how a display is shown, not a display of its own; a display
+    // mirroring another shows the same picture, so only the one it mirrors is listed.
+    let out: [[String: Any]] = ids.prefix(Int(count))
+        .filter { !PhoneScreen.shared.isVirtual($0) && CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay }.map { id in
         let b = CGDisplayBounds(id)
         return [
             "display_id": Int(id | displayStreamFlag),

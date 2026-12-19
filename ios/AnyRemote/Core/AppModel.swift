@@ -66,7 +66,34 @@ final class AppModel: ObservableObject {
                 noteRecent(t)
             }
             saveLastOpen()
+            if let t = streaming, t.isDesktop {
+                lastDisplay[connection.host.hostID] = t.window.windowID
+            }
         }
+    }
+
+    /// The display last watched on each computer, by host ID: the whole desktop opens on it.
+    private var lastDisplay: [String: UInt32] {
+        get { (UserDefaults.standard.dictionary(forKey: "lastDisplay") as? [String: Int] ?? [:]).mapValues { UInt32($0) } }
+        set { UserDefaults.standard.set(newValue.mapValues { Int($0) }, forKey: "lastDisplay") }
+    }
+
+    /// The computer's screens to choose from (a hook for screens that aren't the person's own).
+    func screens(_ displays: [DisplayInfo]) -> [DisplayInfo] { displays }
+
+    /// The display the whole desktop opens on: the one last watched on this computer, else the
+    /// main one.
+    func preferredDisplay(_ displays: [DisplayInfo]) -> DisplayInfo? {
+        let list = screens(displays)
+        if let id = lastDisplay[connection.host.hostID], let d = list.first(where: { $0.displayID == id }) { return d }
+        return list.first(where: \.main) ?? list.first
+    }
+
+    /// A display's name for buttons: numbered when there are several, and when two share a name.
+    func displayLabel(_ d: DisplayInfo, in displays: [DisplayInfo]) -> String {
+        let list = screens(displays)
+        guard list.count > 1, let i = list.firstIndex(of: d) else { return d.name }
+        return "\(i + 1) · \(d.name)" + (d.main ? "（主）" : "")
     }
     /// An app asked for from a quick action, link or Shortcut, to open once its computer is
     /// connected and lists a window of it; when it was asked for, and whether it was launched.
@@ -158,6 +185,14 @@ final class AppModel: ObservableObject {
         startWireGuardIfOn()
         // `-startTab settings` on the launch command line (devicectl, Xcode): open on 设置.
         if UserDefaults.standard.string(forKey: "startTab") == "settings" { tab = .me }
+        #if DEBUG
+        // Tests only: connect straight to a computer and show its desktop (simctl launch with
+        // SIMCTL_CHILD_ANYREMOTE_TEST_CONNECT=host:port).
+        if let ep = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_CONNECT"], !ep.isEmpty {
+            openDesktopNext = true
+            connect(endpoints: ep)
+        }
+        #endif
         if core == nil {
             alert = "启动失败：" + (err?.localizedDescription ?? "无法创建本机身份")
         }
@@ -421,7 +456,7 @@ final class AppModel: ObservableObject {
         let live = connection.phase == .connected || connection.isConnecting
         if live && c.id == connection.host.hostID {
             if connection.phase == .connected, let s = snapshot,
-               let d = s.displays.first(where: \.main) ?? s.displays.first {
+               let d = preferredDisplay(s.displays) {
                 streaming = .desktop(d)
             } else {
                 openDesktopNext = true
@@ -507,7 +542,7 @@ final class AppModel: ObservableObject {
         guard openDesktopNext, connection.phase == .connected else { return }
         openDesktopNext = false
         guard streaming == nil, pendingApp == nil,
-              let d = s.displays.first(where: \.main) ?? s.displays.first else { return }
+              let d = preferredDisplay(s.displays) else { return }
         streaming = .desktop(d)
     }
 
