@@ -595,6 +595,8 @@ private struct StreamControls<Split: View, Back: View>: View {
         ForEach(StreamQuality.allCases) { q in
             chip(q.title, selected: session.quality == q) { session.quality = q }
         }
+        Divider().frame(height: 22).overlay(Color.white.opacity(0.2))
+        chip(model.soundOn ? "声音 开" : "声音 关", selected: model.soundOn) { model.soundOn.toggle() }
         if session.target.isDesktop {
             Divider().frame(height: 22).overlay(Color.white.opacity(0.2))
             chip(session.privacy ? "隐私屏保 开" : "隐私屏保 关", selected: session.privacy) { session.privacy.toggle() }

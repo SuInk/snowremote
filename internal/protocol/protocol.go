@@ -50,6 +50,12 @@ const (
 	MsgKeyframeRequest    MessageType = "keyframe_request"
 	MsgFileChunk          MessageType = "file_chunk"
 	MsgFileResult         MessageType = "file_result"
+	// The computer's files (文件传输): a client lists a folder and reads a file in pieces; each
+	// answer carries the request's RequestID.
+	MsgFileList       MessageType = "file_list"        // FileListRequest, client to host
+	MsgFileListResult MessageType = "file_list_result" // FileList, host to client
+	MsgFileRead       MessageType = "file_read"        // FileReadRequest, client to host
+	MsgFileReadResult MessageType = "file_read_result" // FileReadResult, host to client
 	MsgClipboardSync      MessageType = "clipboard_sync"
 	MsgUnlockHost         MessageType = "unlock_host"
 	MsgUnlockHostResult   MessageType = "unlock_host_result"
@@ -75,6 +81,11 @@ const (
 	MsgPortData   MessageType = "port_data"   // PortData, both ways
 	MsgPortAck    MessageType = "port_ack"    // PortAck, both ways: bytes the other side may send again
 	MsgPortClose  MessageType = "port_close"  // PortClose, both ways
+
+	// The computer's sound (远程声音): a client asks for it, and the host sends AAC packets as
+	// binary frames with Codec CodecAAC until asked to stop or the client leaves.
+	MsgAudioStart MessageType = "audio_start" // no payload, client to host
+	MsgAudioStop  MessageType = "audio_stop"  // no payload, client to host
 )
 
 // Envelope wraps JSON control messages over WebSocket or WebRTC control DataChannel.
@@ -211,6 +222,11 @@ type StateSnapshot struct {
 
 // DisplayStreamFlag marks a window ID that stands for a whole display (DisplayInfo.DisplayID).
 const DisplayStreamFlag uint32 = 0x80000000
+
+// WallpaperStillID asks GetThumbnails for the main screen's desktop picture, with no windows on
+// it: what the phone shows for the computer while it's offline. Computers that can't give one
+// skip it.
+const WallpaperStillID uint32 = 0xFFFFFFFF
 
 // IsDisplayStream reports whether a window ID is a whole display.
 func IsDisplayStream(windowID uint32) bool { return windowID&DisplayStreamFlag != 0 }
@@ -548,6 +564,49 @@ type FileChunk struct {
 	Final    bool   `json:"final"`
 	Paste    bool   `json:"paste,omitempty"`
 	WindowID uint32 `json:"window_id,omitempty"`
+	// Dir, on the first chunk, saves the file in that folder of the computer instead of
+	// ~/Downloads/AnyRemote (sent from the phone's file browser).
+	Dir string `json:"dir,omitempty"`
+}
+
+// FileListRequest asks for a folder's contents; an empty Path or "~" is the home folder.
+type FileListRequest struct {
+	Path string `json:"path"`
+}
+
+// FileEntry is one item in a folder.
+type FileEntry struct {
+	Name    string `json:"name"`
+	Dir     bool   `json:"dir,omitempty"`
+	Size    int64  `json:"size"`
+	ModTime int64  `json:"mod_time"` // unix seconds
+	Hidden  bool   `json:"hidden,omitempty"`
+}
+
+// FileList is a folder's contents, folders first, then by name.
+type FileList struct {
+	Path    string      `json:"path"`             // absolute
+	Parent  string      `json:"parent,omitempty"` // empty at the root
+	Home    string      `json:"home,omitempty"`
+	Entries []FileEntry `json:"entries"`
+	Error   string      `json:"error,omitempty"`
+}
+
+// FileReadRequest asks for up to Length bytes of a file from Offset.
+type FileReadRequest struct {
+	Path   string `json:"path"`
+	Offset int64  `json:"offset"`
+	Length int    `json:"length"`
+}
+
+// FileReadResult is a piece of a file; EOF when it reaches the end.
+type FileReadResult struct {
+	Path   string `json:"path"`
+	Offset int64  `json:"offset"`
+	Size   int64  `json:"size"`
+	Data   []byte `json:"data"`
+	EOF    bool   `json:"eof,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 // FileResult answers a file's last chunk: where it was saved, and whether it was pasted.
@@ -710,7 +769,14 @@ const (
 	CodecHEVC    uint8 = 4
 	// CodecHEVC444 is only asked for (HEVC with full colour detail); frames come as CodecHEVC.
 	CodecHEVC444 uint8 = 5
+	// CodecAAC is the computer's sound, not a picture: one raw AAC-LC access unit (1024 samples a
+	// channel, no ADTS header) in a frame whose Width is the sample rate, Height the channel count
+	// and WindowID 0. It gets no FrameAck and doesn't count towards the picture's pacing.
+	CodecAAC uint8 = 6
 )
+
+// IsAudio says whether a binary frame carries the computer's sound.
+func IsAudio(codec uint8) bool { return codec == CodecAAC }
 
 // IsVideo says whether codec is a video codec (each picture builds on the last), not still pictures.
 func IsVideo(codec uint8) bool { return codec == CodecH264 || codec == CodecHEVC }

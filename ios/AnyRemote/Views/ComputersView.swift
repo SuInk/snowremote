@@ -15,7 +15,7 @@ struct ComputersView: View {
 }
 
 /// The computers to pick from: in the 电脑 panel, and on 窗口 while no computer is picked. Before
-/// the built-in Tailscale node is on a tailnet, the welcome that signs in to it instead.
+/// the built-in Tailscale node is on a tailnet, a card on top that signs in to it.
 struct ComputerList: View {
     @EnvironmentObject private var model: AppModel
     @State private var showOffline = true
@@ -26,24 +26,7 @@ struct ComputerList: View {
     /// The tab's title when embedded.
     var title = "窗口"
 
-    var body: some View {
-        let live = model.connection.phase == .connected || model.connection.isConnecting
-        if model.tailnetNeedsLogin, !live {
-            TailnetWelcome()
-                .navigationTitle(embedded ? title : "电脑")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    if !embedded {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button { model.showComputers = false } label: { Image(systemName: "xmark") }
-                                .accessibilityLabel("关闭")
-                        }
-                    }
-                }
-        } else {
-            list
-        }
-    }
+    var body: some View { list }
 
     private var list: some View {
         Group {
@@ -58,6 +41,11 @@ struct ComputerList: View {
             // Names shown more than once get a short ID, to tell the computers apart.
             let names = Dictionary(grouping: all, by: \.name).filter { $0.value.count > 1 }.keys
             List {
+                // Not signed in to Tailscale: computers on this Wi-Fi still show up; signing in
+                // reaches them from anywhere.
+                if model.tailnetNeedsLogin {
+                    Section { TailnetSignInCard().cardRow() }
+                }
                 Section {
                   if showOnline {
                     if active {
@@ -261,7 +249,8 @@ private struct ComputerRow: View {
             model.switchTo(computer)
         } label: {
             HStack(spacing: 14) {
-                ScreenThumb(image: model.screenStills[computer.id], badge: badge, dim: computer.reach == .offline,
+                ScreenThumb(image: computer.reach == .offline ? model.wallpapers[computer.id] ?? model.screenStills[computer.id] : model.screenStills[computer.id],
+                            badge: badge, dim: computer.reach == .offline,
                             server: computer.nearby.map { !$0.hasGUI } == true)
                 row
                 Image(systemName: "chevron.right")

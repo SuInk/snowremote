@@ -39,6 +39,7 @@ const (
 type Callbacks struct {
 	OnSnapshot     func(protocol.StateSnapshot)
 	OnVideoFrame   func(protocol.VideoFrame)
+	OnAudio        func(protocol.VideoFrame) // the computer's sound: CodecAAC packets (StartAudio)
 	OnPopup        func(protocol.WindowPopupNotice)
 	OnThumbnail    func(protocol.WindowThumbnail)
 	OnAppIcon      func(protocol.AppIcon)
@@ -85,6 +86,8 @@ type Client struct {
 	ports    *portfwd.Mux  // TCP connections carried to ports on the computer
 	fileMu   sync.Mutex
 	fileWait map[string]chan protocol.FileResult // uploads waiting for the computer's answer
+	reqWait  map[string]chan protocol.Envelope   // requests (files.go) waiting for their answer, by RequestID
+	reqSeq   atomic.Uint64
 
 	forceTCP atomic.Bool
 	// viaTailnet: the connection went through the in-process Tailscale node. WireGuard already makes
@@ -567,6 +570,10 @@ const fileChunkSize = 256 * 1024
 // SendFile sends a file to the computer, which saves it in ~/Downloads/AnyRemote and, with paste,
 // pastes it into windowID. It returns once the computer has it.
 func (c *Client) SendFile(uploadID, name string, r io.Reader, size int64, windowID uint32, paste bool) (protocol.FileResult, error) {
+	return c.sendFile(uploadID, name, "", r, size, windowID, paste)
+}
+
+func (c *Client) sendFile(uploadID, name, dir string, r io.Reader, size int64, windowID uint32, paste bool) (protocol.FileResult, error) {
 	wait := make(chan protocol.FileResult, 1)
 	c.fileMu.Lock()
 	if c.fileWait == nil {
@@ -589,6 +596,9 @@ func (c *Client) SendFile(uploadID, name string, r io.Reader, size int64, window
 		}
 		final := off+int64(n) >= size || n < len(buf)
 		chunk := protocol.FileChunk{UploadID: uploadID, Name: name, Size: size, Offset: off, Data: buf[:n], Final: final}
+		if off == 0 {
+			chunk.Dir = dir
+		}
 		if final {
 			chunk.Paste, chunk.WindowID = paste, windowID
 		}
@@ -617,6 +627,11 @@ func (c *Client) SendFile(uploadID, name string, r io.Reader, size int64, window
 }
 
 // RequestKeyframe asks for a keyframe of windowID (0: every window) after a picture was lost.
+// StartAudio asks the computer for its sound, which comes to Callbacks.OnAudio; StopAudio stops it.
+func (c *Client) StartAudio() error { return c.sendControl(protocol.MsgAudioStart, nil) }
+
+func (c *Client) StopAudio() error { return c.sendControl(protocol.MsgAudioStop, nil) }
+
 func (c *Client) RequestKeyframe(windowID uint32) error {
 	return c.sendControl(protocol.MsgKeyframeRequest, protocol.KeyframeRequest{WindowID: windowID})
 }
@@ -886,6 +901,12 @@ func (c *Client) Close() error {
 }
 
 func (c *Client) acknowledgeAndDeliverFrame(vf protocol.VideoFrame) {
+	if protocol.IsAudio(vf.Codec) { // sound isn't paced by acks
+		if c.cb.OnAudio != nil {
+			c.cb.OnAudio(vf)
+		}
+		return
+	}
 	// Immediately send lightweight FrameAck so Host paces TCP in-flight window & runs ABR!
 	_ = c.sendControl(protocol.MsgFrameAck, protocol.FrameAckPayload{
 		WindowID:   vf.WindowID,
@@ -1043,6 +1064,9 @@ func (c *Client) readLoop() {
 		}
 		var env protocol.Envelope
 		if json.Unmarshal(raw, &env) != nil {
+			continue
+		}
+		if c.deliverAnswer(env) {
 			continue
 		}
 		switch env.Type {

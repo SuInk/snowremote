@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -98,6 +99,34 @@ fun TailnetWelcome(tn: TailnetModel) {
         }
     }
     if (editing) ControlServerDialog(tn, "填你的 Headscale 地址，再点「登录 Tailscale」；留空用 Tailscale 官方。") { editing = false }
+}
+
+/// Atop the computers list while not on a tailnet: what signing in adds, and the button.
+@Composable
+fun TailnetSignInCard(tn: TailnetModel) {
+    val ctx = LocalContext.current
+    val st = tn.status
+    var tapped by remember { mutableStateOf(false) }
+    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+        Column(Modifier.padding(16.dp)) {
+            Text("登录 Tailscale，人在外面也能连", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "第一次连电脑，要登录和电脑同一个 Tailscale 账号。连过一次后，在同一 Wi-Fi 下不登录也能连；登录了，人在外面也能连。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (st.state == "error") {
+                Spacer(Modifier.height(6.dp))
+                Text(st.error ?: "Tailscale 启动失败", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = { tapped = true; tn.login(ctx) }, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                if (tapped && (st.state == "starting" || st.state == "off")) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                } else Text("登录 Tailscale", fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
 }
 
 /// 设置 › Tailscale: the built-in node, its sign-in, the devices online and the control server.
