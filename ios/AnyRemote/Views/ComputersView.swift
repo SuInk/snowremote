@@ -76,16 +76,11 @@ struct ComputerList: View {
                     ForEach(online) { c in
                         ComputerRow(computer: c, showID: names.contains(c.name)).cardRow()
                     }
-                    if online.isEmpty, !active {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text("正在查找电脑…").foregroundStyle(Color.secondary)
-                        }
-                        .cardRow()
-                    }
                   }
                 } header: {
-                    FoldHeader(title: "在线 \(online.count + (active ? 1 : 0))", open: $showOnline)
+                    // Still looking: a small spinner by the title, not a row of its own.
+                    FoldHeader(title: online.isEmpty && !active ? "正在查找附近的电脑" : "在线 \(online.count + (active ? 1 : 0))",
+                               open: $showOnline, busy: online.isEmpty && !active)
                 }
 
                 SSHServersSection(adding: $addingSSH)
@@ -103,11 +98,18 @@ struct ComputerList: View {
                 }
 
                 // A failure no row owns.
-                if model.connection.phase == .failed, !model.connection.errorMessage.isEmpty,
+                if model.connection.phase == .failed, !model.connection.errorMessage.isEmpty, !model.failureCleared,
                    !(lists.mine + lists.nearbyOnly).contains(where: { model.failure($0) != nil }) {
                     Section {
-                        Label(model.connection.errorMessage, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
+                        // Quiet, like a row's own failure line: no card, no orange text.
+                        HStack(spacing: 6) {
+                            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                            Text(ComputerRow.shortFailure(model.connection.errorMessage)).foregroundStyle(Color.secondary)
+                        }
+                        .font(.footnote)
+                        .padding(.horizontal, 4)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                     }
                 }
             }
@@ -446,6 +448,7 @@ extension View {
 private struct FoldHeader: View {
     let title: String
     @Binding var open: Bool
+    var busy = false
 
     var body: some View {
         Button {
@@ -453,6 +456,7 @@ private struct FoldHeader: View {
         } label: {
             HStack {
                 Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
+                if busy { ProgressView().controlSize(.mini) }
                 Spacer()
                 Image(systemName: "chevron.down")
                     .font(.footnote.weight(.semibold))
