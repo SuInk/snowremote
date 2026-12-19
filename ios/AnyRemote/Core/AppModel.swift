@@ -881,6 +881,11 @@ final class AppModel: ObservableObject {
     func forget(_ c: Computer) {
         saved.removeAll { $0.hostID == c.id }
         persistSaved()
+        // Its last failed try is no news once it's forgotten: no leftover error under the list.
+        if connection.phase == .failed, connection.host.hostID == c.id {
+            stopReconnecting()
+            core?.disconnect()
+        }
     }
 
     private func persistSaved() {
