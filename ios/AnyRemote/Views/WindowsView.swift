@@ -34,7 +34,7 @@ struct WindowsView: View {
                 } else {
                     // No computer picked: windows added from any computer (a tap connects), else
                     // the computers, one tap from their windows.
-                    if PinnedApps.decode(pinnedRaw).isEmpty {
+                    if model.computers.mine.isEmpty {
                         ComputerList(embedded: true)
                     } else {
                         List { OtherComputersPinned(except: nil) }
@@ -97,19 +97,17 @@ enum PinnedApps {
     }
 }
 
-/// Apps added from other computers (or from every computer, while none is connected): one
-/// section per computer; a tap connects to it and opens the app.
+/// Every other computer (or every computer, while none is connected) as a section with the apps
+/// added on it; a tap connects to that computer and opens the app, 添加应用 connects to it.
 private struct OtherComputersPinned: View {
     @EnvironmentObject private var model: AppModel
     @AppStorage(PinnedApps.key) private var pinnedRaw = "[]"
     let except: String?
 
     var body: some View {
-        let links = PinnedApps.decode(pinnedRaw).filter { $0.hostID != except }
-        let hosts = links.reduce(into: [String]()) { if !$0.contains($1.hostID) { $0.append($1.hostID) } }
-        ForEach(hosts, id: \.self) { host in
-            let mine = links.filter { $0.hostID == host }
-            let name = model.saved.first(where: { $0.hostID == host })?.name ?? mine.first?.hostName ?? "电脑"
+        let links = PinnedApps.decode(pinnedRaw)
+        ForEach(model.computers.mine.filter { $0.id != except }) { c in
+            let mine = links.filter { $0.hostID == c.id }
             Section {
                 ForEach(mine) { link in
                     Button { model.open(app: link) } label: {
@@ -124,7 +122,6 @@ private struct OtherComputersPinned: View {
                             .frame(width: 34, height: 34)
                             Text(link.appName).font(.body.weight(.semibold)).foregroundStyle(.primary)
                             Spacer()
-                            Image(systemName: "arrow.up.forward.app").foregroundStyle(.secondary)
                         }
                     }
                     .contextMenu {
@@ -132,12 +129,34 @@ private struct OtherComputersPinned: View {
                             Label("从窗口页移除", systemImage: "minus.circle")
                         }
                     }
-                    .accessibilityLabel("在 \(name) 上打开 \(link.appName)")
+                    .accessibilityLabel("在 \(c.name) 上打开 \(link.appName)")
                 }
+                Button { model.connect(c) } label: {
+                    Label(mine.isEmpty ? "连上后添加应用" : "连上它", systemImage: "plus.circle")
+                }
+                .disabled(c.reach == .offline)
+                .foregroundStyle(c.reach == .offline ? Color.secondary : Color.accentColor)
             } header: {
-                Label(name, systemImage: "laptopcomputer")
+                ComputerHeader(name: c.name, state: c.reach == .offline ? "离线" : "在线", on: c.reach != .offline)
             }
         }
+    }
+}
+
+/// A computer's section header on 窗口: a dot, its name, and whether it is reachable.
+struct ComputerHeader: View {
+    let name: String
+    let state: String
+    let on: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle().fill(on ? Color.green : Color(.tertiaryLabel)).frame(width: 7, height: 7)
+            Image(systemName: "laptopcomputer")
+            Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+            Text(state)
+        }
+        .textCase(nil)
     }
 }
 
@@ -258,7 +277,7 @@ private struct WindowList: View {
                 }
             }
 
-            if !groups.isEmpty || !calmAgents.isEmpty {
+            if q.isEmpty || !groups.isEmpty || !calmAgents.isEmpty {
                 Section {
                     ForEach(groups) { g in
                         AppRow(app: g.app, window: g.windows[0], showStatus: true)
@@ -267,9 +286,10 @@ private struct WindowList: View {
                         }
                     }
                     ForEach(calmAgents) { TerminalAgentRow(session: $0) }
+                    Button { adding = true } label: { Label("添加应用", systemImage: "plus.circle") }
                 } header: {
                     HStack {
-                        Text("窗口")
+                        ComputerHeader(name: snapshot.host.hostname.isEmpty ? "这台电脑" : snapshot.host.hostname, state: "已连接", on: true)
                         Spacer()
                         Menu {
                             Picker("排序", selection: $sort) {
@@ -288,20 +308,6 @@ private struct WindowList: View {
             }
 
             if q.isEmpty { OtherComputersPinned(except: snapshot.host.hostID) }
-
-            if !nothingOpen && q.isEmpty && groups.isEmpty && calmAgents.isEmpty && PinnedApps.decode(pinnedRaw).isEmpty {
-                Section {
-                    ContentUnavailableView {
-                        Label("还没有添加窗口", systemImage: "macwindow.badge.plus")
-                    } description: {
-                        Text("把常用的应用加到这里，点一下就能打开它的窗口")
-                    } actions: {
-                        Button("添加窗口") { adding = true }
-                            .glassProminentButtonStyle()
-                    }
-                    .listRowBackground(Color.clear)
-                }
-            }
 
             if nothingOpen && q.isEmpty {
                 Section {
