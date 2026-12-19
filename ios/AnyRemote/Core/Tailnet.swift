@@ -131,7 +131,7 @@ extension AppModel {
     }
 }
 
-/// 设置 › Tailscale: the built-in node, its sign-in, the devices online and the control server.
+/// 设置 › 账号 › Tailscale: the built-in node, its sign-in, the devices online and the control server.
 struct TailnetSection: View {
     @EnvironmentObject private var model: AppModel
     @State private var on = false

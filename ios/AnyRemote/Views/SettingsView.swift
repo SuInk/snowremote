@@ -1,12 +1,10 @@
 import PhotosUI
 import SwiftUI
 
-/// 设置: the one account row first, then unlocking, SSH, 通用 (how windows show), 高级 (the built-in
-/// Tailscale node), and 关于 last.
+/// 设置: the one account row, then two rows — 凭证 and 通用 — with the details one level down (the
+/// built-in Tailscale node is under 通用 › 高级), and the version in small print at the bottom.
 struct MeView: View {
     @EnvironmentObject private var model: AppModel
-    @AppStorage("portraitMode") private var portraitMode = PortraitMode.columns.rawValue
-    @AppStorage("streamQuality") private var streamQuality = StreamQuality.auto.rawValue
     @State private var wgEditing = false
     @State private var wgDraft = ""
 
@@ -23,42 +21,15 @@ struct MeView: View {
                     } label: {
                         Label("凭证", systemImage: "key")
                     }
-                } footer: {
-                    Text("电脑的登录密码（用来解锁），以及 SSH 的密钥、记住的密码和信任的服务器。")
-                }
-
-                Section {
-                    Picker(selection: $portraitMode) {
-                        ForEach(PortraitMode.allCases) { m in Text(m.title).tag(m.rawValue) }
-                    } label: {
-                        Label("默认显示方式", systemImage: "rectangle.portrait")
-                    }
-                    Picker(selection: $streamQuality) {
-                        ForEach(StreamQuality.allCases) { q in Text(q.title).tag(q.rawValue) }
-                    } label: {
-                        Label("画质", systemImage: "sparkles.tv")
-                    }
-                } header: {
-                    Text("通用")
-                } footer: {
-                    Text("连上电脑后，也能在窗口右上角切换。")
-                }
-
-                Section {
                     NavigationLink {
-                        AdvancedSettingsView(wgEditing: $wgEditing, wgDraft: $wgDraft)
+                        GeneralSettingsView(wgEditing: $wgEditing, wgDraft: $wgDraft)
                     } label: {
-                        Label("高级", systemImage: "slider.horizontal.3")
+                        Label("通用", systemImage: "gearshape")
                     }
-                }
-
-                Section {
-                    NavigationLink {
-                        AboutView()
-                    } label: {
-                        Label("关于 AnyRemote", systemImage: "info.circle")
-                    }
-                    LabeledContent("版本", value: Self.version)
+                } footer: {
+                    Text("AnyRemote \(Self.version)")
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 24)
                 }
             }
             .navigationTitle("设置")
@@ -148,6 +119,47 @@ private struct TailscaleAccountView: View {
                 Button("退出登录", role: .destructive) { model.tailnetLogout() }
             }
         }
+    }
+}
+
+/// 设置 › 通用: how windows show, the picture quality, 高级 and 关于.
+struct GeneralSettingsView: View {
+    @Binding var wgEditing: Bool
+    @Binding var wgDraft: String
+    @AppStorage("portraitMode") private var portraitMode = PortraitMode.columns.rawValue
+    @AppStorage("streamQuality") private var streamQuality = StreamQuality.auto.rawValue
+
+    var body: some View {
+        List {
+            Section {
+                Picker(selection: $portraitMode) {
+                    ForEach(PortraitMode.allCases) { m in Text(m.title).tag(m.rawValue) }
+                } label: {
+                    Label("默认显示方式", systemImage: "rectangle.portrait")
+                }
+                Picker(selection: $streamQuality) {
+                    ForEach(StreamQuality.allCases) { q in Text(q.title).tag(q.rawValue) }
+                } label: {
+                    Label("画质", systemImage: "sparkles.tv")
+                }
+            } footer: {
+                Text("连上电脑后，也能在窗口右上角切换。")
+            }
+            Section {
+                NavigationLink {
+                    AdvancedSettingsView(wgEditing: $wgEditing, wgDraft: $wgDraft)
+                } label: {
+                    Label("高级", systemImage: "slider.horizontal.3")
+                }
+                NavigationLink {
+                    AboutView()
+                } label: {
+                    Label("关于 AnyRemote", systemImage: "info.circle")
+                }
+            }
+        }
+        .navigationTitle("通用")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

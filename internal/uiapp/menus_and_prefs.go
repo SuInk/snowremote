@@ -444,7 +444,7 @@ func (a *App) renderPreferencesBody(c *ui.Context) {
 					a.renderMacThisMacPrefs(c)
 					return
 				}
-				a.renderTailnetSection(c)
+				a.renderTailnetSection(c, "")
 				a.renderWireGuardSection(c)
 
 				ui.Column(c).FillWidth().Gap(8).Children(func() {

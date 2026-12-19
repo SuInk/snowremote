@@ -19,9 +19,9 @@ import (
 // MARK: - Settings
 //
 // A Mac lets in the devices on its Tailscale account (and the ones paired before): there is no switch
-// to share it. Settings is one page, 这台 Mac: Tailscale first, then one card saying whether other
-// devices can control it (and the permission it still needs), two switches (开机时打开, 保持唤醒);
-// 高级 folds away SSH servers, language, updates and the rest.
+// to share it. Settings is one card saying whether other devices can control it (and the permission it
+// still needs), then three rows — 账号 (Tailscale and WireGuard), 凭证, 通用 — each opening its page; 通用 has the two
+// switches (开机时打开, 保持唤醒) and 高级 (SSH servers, language, updates and the rest).
 // 清晰度 and the clipboard are in a remote window's ⋯ menu, where they're changed while connected.
 
 // keepHostUp starts this computer's host again when it isn't running (the port was taken at launch,
@@ -90,20 +90,65 @@ func (a *App) applyKeepAwake() {
 	}
 }
 
-// renderMacThisMacPrefs is 设置 › 这台 Mac: Tailscale, then whether other devices can come in, said
-// in one card, then the switches; everything else folds away under 高级.
+// renderMacThisMacPrefs is 设置 › 这台 Mac: whether other devices can come in, said in one card, the
+// one sign-in row, then two rows — 凭证 and 通用 — that open their pages; Tailscale is under 通用 › 高级.
 func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 	t := c.Theme()
+	sub := map[string]string{"creds": tr("凭证"), "general": tr("通用")}
+	if name, ok := sub[a.prefsSub]; ok {
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+			if macLink(c, "prefs-back", "‹ "+tr("设置")) {
+				a.prefsSub = ""
+			}
+		})
+		ui.Text(c, name).FontSize(26).FontWeight(700).Padding(0, 2)
+		switch a.prefsSub {
+		case "creds":
+			groupedCard(c, func() {
+				macSettingRow(c, tr("密钥和密码"), tr("登录服务器用的密钥、记住的密码、信任的服务器，和解锁电脑用的登录密码。"), func() {
+					if macButton(c.Key("prefs-ssh-creds"), tr("打开…"), false).Clicked() {
+						a.openSSHCreds()
+					}
+				})
+			})
+		case "general":
+			if isDesktopOS() && !a.simulateMobile {
+				ui.Column(c).FillWidth().Gap(8).Children(func() {
+					sectionHeader(c, thisComputerName(), "")
+					a.renderMacSwitches(c)
+				})
+			}
+			a.renderMacAdvanced(c)
+		}
+		return
+	}
 	ui.Text(c, tr("设置")).FontSize(26).FontWeight(700).Padding(0, 2)
 	a.renderMacStatusCard(c)
 	a.renderAccountGroup(c)
-	if isDesktopOS() && !a.simulateMobile {
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			sectionHeader(c, thisComputerName(), "")
-			a.renderMacSwitches(c)
-		})
-	}
-	a.renderMacAdvanced(c)
+	groupedCard(c, func() {
+		rows := []struct{ key, title, value string }{
+			{"creds", tr("凭证"), ""},
+			{"general", tr("通用"), ""},
+		}
+		for i, r := range rows {
+			r := r
+			if i > 0 {
+				macRowDivider(c)
+			}
+			b := ui.ButtonBase(c.Key("prefs-row-"+r.key)).FillWidth().MinHeight(44).Padding(8, 12).Gap(12).
+				AlignItems(ui.Center).Label(r.title).FocusRing(false)
+			b.Children(func() {
+				ui.Text(c, r.title).FontSize(13).Grow(1)
+				if r.value != "" {
+					ui.Text(c, r.value).FontSize(12.5).TextColor(t.TextMuted)
+				}
+				sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted)
+			})
+			if b.Clicked() {
+				a.prefsSub = r.key
+			}
+		}
+	})
 	ui.Text(c, "AnyRemote "+shownVersion()).FontSize(11.5).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
 }
 
@@ -211,7 +256,7 @@ func (a *App) renderMacAdvanced(c *ui.Context) {
 		if !a.foldHeaderClosed(c, "prefs-advanced", tr("高级")) {
 			return
 		}
-		a.renderTailnetSection(c)
+		a.renderTailnetSection(c, "")
 		a.renderWireGuardSection(c)
 		if a.localHost != nil {
 			groupedCard(c, func() { a.renderMacAddrRow(c) })

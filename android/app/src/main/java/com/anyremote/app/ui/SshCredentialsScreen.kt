@@ -81,26 +81,9 @@ private val credJson = Json { ignoreUnknownKeys = true }
 private fun <T> decodeList(s: String, ser: kotlinx.serialization.KSerializer<T>): List<T> =
     runCatching { credJson.decodeFromString(ListSerializer(ser), s) }.getOrDefault(emptyList())
 
-/// The row in 设置 that opens the credentials page.
-@Composable
-fun SshCredentialsEntry(model: AppModel) {
-    var open by remember { mutableStateOf(false) }
-    Group("") { Row2("凭证", "›", onClick = { open = true }) }
-    Text(
-        "电脑的登录密码（用来解锁），以及 SSH 的密钥、记住的密码和信任的服务器。",
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp),
-    )
-    if (open) {
-        Dialog(onDismissRequest = { open = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            SshCredentialsScreen(model) { open = false }
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SshCredentialsScreen(model: AppModel, onClose: () -> Unit) {
+internal fun SshCredentialsScreen(model: AppModel, onClose: () -> Unit) {
     val core = model.core
     var keys by remember { mutableStateOf<List<SshKeyInfo>>(emptyList()) }
     var passwords by remember { mutableStateOf<List<SshSavedPassword>>(emptyList()) }
@@ -137,7 +120,7 @@ private fun SshCredentialsScreen(model: AppModel, onClose: () -> Unit) {
         LazyColumn(contentPadding = pad, modifier = Modifier.fillMaxSize()) {
             item { UnlockPasswordsGroup(model) { onClose() } }
             item {
-                Group("密钥") {
+                Group("SSH 密钥") {
                     keys.forEachIndexed { i, k ->
                         if (i > 0) Divider()
                         Row(

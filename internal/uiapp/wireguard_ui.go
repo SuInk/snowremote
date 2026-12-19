@@ -146,7 +146,16 @@ func (a *App) renderWireGuardSection(c *ui.Context) {
 			})
 			if st.State == wgnet.StateRunning && st.PublicKey != "" {
 				macRowDivider(c)
-				macSettingRow(c, tr("这台 Mac 的公钥"), st.PublicKey, func() {})
+				key := st.PublicKey
+				if len(key) > 12 {
+					key = key[:12] + "…"
+				}
+				macSettingRow(c, tr("这台 Mac 的公钥"), key, func() {
+					if macButton(c.Key("wg-copy-key"), tr("复制"), false).Clicked() {
+						c.WriteClipboard(st.PublicKey)
+						c.Toast(tr("已复制"))
+					}
+				})
 			}
 			if a.wg.editing {
 				macRowDivider(c)

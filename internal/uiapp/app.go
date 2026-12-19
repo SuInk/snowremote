@@ -93,13 +93,15 @@ type App struct {
 	win            *mygo.Window
 	pendingUI      chan func()
 	simulateMobile bool
-	services       ui.Services
-	hasSvc         bool
-	authStore      *auth.Store
-	scanner        *discovery.Scanner
-	scanCtx        context.Context
-	scanStop       context.CancelFunc
-	settings       UserSettings
+	// prefsSub is the 设置 page open one level down: "", "account", "creds" or "general".
+	prefsSub  string
+	services  ui.Services
+	hasSvc    bool
+	authStore *auth.Store
+	scanner   *discovery.Scanner
+	scanCtx   context.Context
+	scanStop  context.CancelFunc
+	settings  UserSettings
 
 	// Navigation & Mobile Layout State
 	mobilePreviewMode    int
@@ -241,11 +243,8 @@ func New(opts Options) (*App, error) {
 	// Default to Handheld Trackpad Console for comfortable 1-thumb mobile control
 	cfg.TrackpadMode = true
 
-	// The app opens on the computer's windows; conversations are one click away in the sidebar.
-	initPage := navWindows
-	if isRemoteOnly || ep == "" {
-		initPage = navDevices
-	}
+	// The app opens on the list of computers (我的设备); a computer's windows are one click away.
+	initPage := navDevices
 
 	a := &App{
 		pendingUI:         make(chan func(), 256),

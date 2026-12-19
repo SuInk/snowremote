@@ -115,7 +115,7 @@ struct SSHCredentialsView: View {
                     Label("添加密钥", systemImage: "plus")
                 }
             } header: {
-                Text("密钥")
+                Text("SSH 密钥")
             } footer: {
                 Text("连接用密钥登录的服务器时，这些密钥都会试一遍。把这台手机的公钥加到服务器的 ~/.ssh/authorized_keys，或添加服务器已经认的私钥。")
             }

@@ -220,6 +220,8 @@ final class AppModel: ObservableObject {
     private var reconnectTask: Task<Void, Never>?
     /// The window last shown, put back after the app was closed in the background (once).
     private var restoreLastOpen = true
+    /// The window being put back at launch: shown full screen, but the tabs stay on 电脑.
+    private var restoringLastOpen = false
     /// A computer was just tapped in the list: show its whole desktop once its first state comes,
     /// unless a window is opened by then. (Connecting by itself at launch stays on the list.)
     private var openDesktopNext = false
@@ -691,6 +693,7 @@ final class AppModel: ObservableObject {
         if let last = saved.max(by: { $0.lastConnected < $1.lastConnected }), last.hostID != link.hostID {
             return // another computer was used since
         }
+        restoringLastOpen = true
         open(app: link)
     }
 
@@ -856,7 +859,8 @@ final class AppModel: ObservableObject {
         let wins = app.windows.sorted { ($0.focused ? 0 : $0.minimized ? 2 : 1) < ($1.focused ? 0 : $1.minimized ? 2 : 1) }
         if let w = wins.first {
             pendingApp = nil
-            tab = .windows
+            if !restoringLastOpen { tab = .windows } // at launch the app opens on 电脑
+            restoringLastOpen = false
             streaming = StreamTarget(app: app, window: w)
             return
         }

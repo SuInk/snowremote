@@ -139,7 +139,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             reconnectJob = null
             redial(reconnectHostId)
         } else {
-            saved.maxByOrNull { it.lastConnected }?.let { connect(it.endpoints) }
+            // Connecting by itself: the app stays on 电脑.
+            saved.maxByOrNull { it.lastConnected }?.let { autoConnecting = true; connect(it.endpoints) }
         }
     }
 
@@ -196,7 +197,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                         remember(s)
                         val reconnected = reconnectTries > 0 && s.host.hostId == reconnectHostId
                         stopReconnecting()
-                        if (was != ConnectionState.PHASE_CONNECTED && !reconnected) {
+                        val auto = autoConnecting
+                        autoConnecting = false
+                        if (was != ConnectionState.PHASE_CONNECTED && !reconnected && !auto) {
                             // Picked from 设备 (or 设置): on to its windows.
                             if (tab == Tab.SETTINGS || tab == Tab.DEVICES) tab = Tab.WINDOWS
                         }
@@ -313,6 +316,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     // region Connecting
 
+    /// The connection under way was started by the app itself (at launch), not by a tap.
+    private var autoConnecting = false
+
     fun connect(endpoints: String) {
         stopReconnecting()
         pendingEndpoints = endpoints
@@ -322,6 +328,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// Switching computers from the panel: the one already connected (or connecting) is skipped;
     /// after a failure tapping it again tries again.
     fun switchTo(c: Computer) {
+        autoConnecting = false
         if (connection.live && c.id == connection.host.hostId) {
             tab = Tab.WINDOWS
             return
