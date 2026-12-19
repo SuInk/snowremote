@@ -113,6 +113,11 @@ final class AppModel: ObservableObject {
 
     /// 远程声音: the computer's sound plays while one of its windows or its desktop is shown.
     /// On unless turned off.
+    /// 设置 › 远程控制 › 打开时自动连接: connect by itself to the last computer (or the only one
+    /// online) and reopen the window last open. Off by default: the person picks.
+    @Published var autoConnect: Bool = UserDefaults.standard.bool(forKey: "autoConnect") {
+        didSet { UserDefaults.standard.set(autoConnect, forKey: "autoConnect") }
+    }
     @Published var soundOn: Bool = UserDefaults.standard.object(forKey: "remoteSound") as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(soundOn, forKey: "remoteSound")
@@ -324,8 +329,9 @@ final class AppModel: ObservableObject {
                 reconnectTask?.cancel()
                 reconnectTask = nil
                 redial(reconnectHostID)
+            } else if autoConnect, let last = saved.max(by: { $0.lastConnected < $1.lastConnected }) {
+                connect(endpoints: last.endpoints, name: last.name, hostID: last.hostID)
             }
-            // No connecting by itself to the last computer: the person picks one.
         }
     }
 
@@ -675,8 +681,7 @@ final class AppModel: ObservableObject {
     /// connect by itself when exactly one of the person's computers is online, as there is nothing
     /// to choose.
     private func connectToOnlyComputer() {
-        return // the person picks the computer, even when only one is online
-        guard active, !autoPicked, Date().timeIntervalSince(activeSince) < 20 else { return }
+        guard autoConnect, active, !autoPicked, Date().timeIntervalSince(activeSince) < 20 else { return }
         switch connection.phase {
         case .connected, .connecting: return
         case .failed where connection.errorCode != MobilecoreErrCodeNetwork && connection.errorCode != MobilecoreErrCodeLost:
@@ -708,8 +713,7 @@ final class AppModel: ObservableObject {
     /// At launch: the window that was open when the app was last put away (and closed by the
     /// system since), if that was in the last half hour.
     private func reopenLastWindow() {
-        return // nothing opens by itself: the person picks the computer and the window
-        guard restoreLastOpen else { return }
+        guard autoConnect, restoreLastOpen else { return }
         restoreLastOpen = false
         guard streaming == nil, pendingApp == nil,
               let data = UserDefaults.standard.data(forKey: "lastOpen"),

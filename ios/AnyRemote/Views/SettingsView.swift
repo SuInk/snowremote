@@ -30,10 +30,13 @@ struct MeView: View {
                     Toggle(isOn: $model.soundOn) {
                         Label("播放电脑的声音", systemImage: "speaker.wave.2")
                     }
+                    Toggle(isOn: $model.autoConnect) {
+                        Label("打开时自动连接", systemImage: "bolt.horizontal")
+                    }
                 } header: {
                     Text("远程控制")
                 } footer: {
-                    Text("连上电脑后，也能在画面底部的「显示」里随时切换。")
+                    Text("自动连接：打开 App 时连上上次那台电脑，并回到半小时内开着的窗口。显示方式和画质连上后也能在画面底部的「显示」里换。")
                 }
 
                 Section {

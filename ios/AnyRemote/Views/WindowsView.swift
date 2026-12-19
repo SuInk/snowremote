@@ -72,6 +72,26 @@ enum PinnedApps {
         raw = (try? String(data: JSONEncoder().encode(all), encoding: .utf8)) ?? raw
     }
 
+    /// The apps added on a computer, in their order.
+    static func order(_ raw: String, host: String) -> [String] {
+        decode(raw).filter { $0.hostID == host }.map(\.appID)
+    }
+
+    /// Moves apps of one computer as a list showing ids did; the other computers' keep their places.
+    static func move(_ raw: inout String, host: String, ids: [String], from: IndexSet, to: Int) {
+        var shown = ids
+        shown.move(fromOffsets: from, toOffset: to)
+        var all = decode(raw)
+        let mine = all.filter { $0.hostID == host }
+        let rank = Dictionary(uniqueKeysWithValues: shown.enumerated().map { ($1, $0) })
+        let sorted = mine.sorted { (rank[$0.appID] ?? .max) < (rank[$1.appID] ?? .max) }
+        var k = 0
+        for i in all.indices where all[i].hostID == host {
+            all[i] = sorted[k]; k += 1
+        }
+        raw = (try? String(data: JSONEncoder().encode(all), encoding: .utf8)) ?? raw
+    }
+
     static func remove(_ raw: inout String, _ link: RemoteAppLink) {
         let all = decode(raw).filter { $0.id != link.id }
         raw = (try? String(data: JSONEncoder().encode(all), encoding: .utf8)) ?? raw
@@ -192,7 +212,7 @@ private struct AddWindowsSheet: View {
 }
 
 private enum WindowSort: String, CaseIterable {
-    case recent = "按最近", name = "按应用名"
+    case manual = "手动排序", recent = "按最近", name = "按应用名"
 }
 
 /// One app's open windows, as shown in the list (terminal and need-you windows left out).
@@ -206,7 +226,7 @@ private struct WindowList: View {
     @EnvironmentObject private var model: AppModel
     let snapshot: StateSnapshot
     let query: String
-    @AppStorage("windowSort") private var sort: WindowSort = .recent
+    @AppStorage("windowOrder") private var sort: WindowSort = .manual
     @AppStorage(PinnedApps.key) private var pinnedRaw = "[]"
     @Binding var adding: Bool
 
@@ -215,13 +235,11 @@ private struct WindowList: View {
         func match(_ s: String...) -> Bool { q.isEmpty || s.contains { $0.localizedCaseInsensitiveContains(q) } }
 
         let apps = snapshot.apps.filter { $0.category != "terminal" }
-        // Need you: AI windows waiting for a yes/no or a reply, and terminal agents likewise.
+        // Need you: AI windows waiting for a yes/no or a reply.
         let urgentWins: [(AppEntry, WindowInfo)] = apps.flatMap { app in
             app.windows.filter { model.status(of: $0)?.needsYou == true }.map { (app, $0) }
         }.filter { match($0.0.name, $0.1.title) }
-        let agents = snapshot.sessions.filter { $0.running && $0.aiStatus != nil }
-        let urgentAgents = agents.filter { model.status(of: $0)?.needsYou == true && match($0.title, "终端") }
-        let calmAgents = agents.filter { model.status(of: $0)?.needsYou != true && match($0.title, "终端") }
+        // Terminals, AI ones too, are on 终端: this page is the apps' windows only.
         let urgentIDs = Set(urgentWins.map(\.1.windowID))
 
         // Only the apps put on the page; a search looks through all of them.
@@ -230,12 +248,18 @@ private struct WindowList: View {
             let ws = app.windows.filter { !urgentIDs.contains($0.windowID) && match(app.name, $0.title) }
             return ws.isEmpty ? nil : AppGroup(app: app, windows: ws)
         }
-        if sort == .name {
+        switch sort {
+        case .name:
             groups.sort { $0.app.name.localizedStandardCompare($1.app.name) == .orderedAscending }
+        case .manual:
+            // In the order they were added, or dragged into; ones found by a search but not added last.
+            let order = PinnedApps.order(pinnedRaw, host: snapshot.host.hostID)
+            groups.sort { (order.firstIndex(of: $0.app.id) ?? .max) < (order.firstIndex(of: $1.app.id) ?? .max) }
+        case .recent: break
         }
         // AI apps on the computer that aren't open, for the empty state.
         let idle = snapshot.apps.filter { $0.isAICoding && $0.windows.isEmpty && ($0.installedGUI || $0.installedCLI) }
-        let nothingOpen = snapshot.apps.allSatisfy { $0.windows.isEmpty || $0.category == "terminal" } && agents.isEmpty
+        let nothingOpen = snapshot.apps.allSatisfy { $0.windows.isEmpty || $0.category == "terminal" } 
 
         return List {
             if snapshot.host.screenLocked || PermissionBanner.needed(snapshot.host) {
@@ -249,24 +273,30 @@ private struct WindowList: View {
                 .listRowBackground(Color.clear)
             }
 
-            if !urgentWins.isEmpty || !urgentAgents.isEmpty {
+            if !urgentWins.isEmpty {
                 Section("等你处理") {
                     ForEach(urgentWins, id: \.1.windowID) { app, w in
                         AppRow(app: app, window: w, showStatus: true)
                     }
-                    ForEach(urgentAgents) { TerminalAgentRow(session: $0) }
                 }
             }
 
-            if q.isEmpty || !groups.isEmpty || !calmAgents.isEmpty {
+            if q.isEmpty || !groups.isEmpty {
                 Section {
                     ForEach(groups) { g in
-                        AppRow(app: g.app, window: g.windows[0], showStatus: true)
-                        ForEach(g.windows.dropFirst()) { w in
-                            SubWindowRow(app: g.app, window: w, index: g.app.windows.firstIndex(where: { $0.windowID == w.windowID }) ?? 0)
+                        VStack(spacing: 0) {
+                            AppRow(app: g.app, window: g.windows[0], showStatus: true)
+                            ForEach(g.windows.dropFirst()) { w in
+                                Divider().padding(.leading, 46)
+                                SubWindowRow(app: g.app, window: w, index: g.app.windows.firstIndex(where: { $0.windowID == w.windowID }) ?? 0)
+                                    .padding(.vertical, 8)
+                            }
                         }
                     }
-                    ForEach(calmAgents) { TerminalAgentRow(session: $0) }
+                    // 手动排序: long press and drag an app to its place.
+                    .onMove(perform: sort == .manual && q.isEmpty ? { from, to in
+                        PinnedApps.move(&pinnedRaw, host: snapshot.host.hostID, ids: groups.map(\.app.id), from: from, to: to)
+                    } : nil)
                     Button { adding = true } label: { Label("添加应用", systemImage: "plus.circle") }
                 } header: {
                     HStack {
@@ -298,7 +328,7 @@ private struct WindowList: View {
                         ForEach(idle) { IdleAIRow(app: $0) }
                     }
                 }
-            } else if !q.isEmpty && groups.isEmpty && urgentWins.isEmpty && agents.filter({ match($0.title, "终端") }).isEmpty {
+            } else if !q.isEmpty && groups.isEmpty && urgentWins.isEmpty {
                 ContentUnavailableView.search(text: q)
                     .listRowBackground(Color.clear)
             }

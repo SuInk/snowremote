@@ -3,103 +3,159 @@ import SwiftTerm
 import SwiftUI
 import UIKit
 
-/// The computer's terminal sessions: open one, start one, end one.
+/// 终端, like 窗口: what waits for you on top, then each computer with its terminals and 新建终端
+/// (the connected one live, the others one tap from connecting), then the SSH servers.
 struct TerminalsView: View {
     @EnvironmentObject private var model: AppModel
+    @State private var query = ""
+    @State private var newOn = false
+    @State private var addingSSH = false
 
     var body: some View {
         NavigationStack(path: $model.terminalPath) {
-            Group {
-                if let snap = model.snapshot, model.connection.phase == .connected {
-                    sessions(snap)
-                } else {
-                    // No computer picked: the computers, one tap from their terminals.
-                    ComputerList(embedded: true, title: "终端")
+            list
+                .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索终端或服务器")
+                .navigationTitle("终端")
+                .navigationBarTitleDisplayMode(.inline)
+                .navigationDestination(for: TermSession.self) { s in
+                    TerminalScreen(session: s)
                 }
-            }
-            .navigationTitle("终端")
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(for: TermSession.self) { s in
-                TerminalScreen(session: s)
-            }
-            .toolbar {
-                if model.connection.phase == .connected {
-                    ToolbarItem(placement: .topBarTrailing) { NewTerminalMenu() }
-                }
-            }
+                .sheet(isPresented: $newOn) { NewTerminalSheet() }
+                .sheet(isPresented: $addingSSH) { SSHHostEditor(host: SSHHost()) }
         }
     }
 
-    @ViewBuilder
-    private func sessions(_ snap: StateSnapshot) -> some View {
-        if snap.sessions.isEmpty {
-            ContentUnavailableView {
-                Label("还没有终端", systemImage: "apple.terminal")
-            } description: {
-                Text("终端在电脑上一直运行，手机断开后再连上还能接着用。")
-            } actions: {
-                NewTerminalMenu(prominent: true)
+    private var connected: StateSnapshot? {
+        model.connection.phase == .connected ? model.snapshot : nil
+    }
+
+    private func match(_ s: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        return q.isEmpty || s.localizedCaseInsensitiveContains(q)
+    }
+
+    private var list: some View {
+        let snap = connected
+        let sessions = (snap?.sessions ?? []).filter { $0.running && match($0.title.isEmpty ? "终端" : $0.title) }
+        let urgent = sessions.filter { model.status(of: $0)?.needsYou == true }
+        let calm = sessions.filter { model.status(of: $0)?.needsYou != true }
+        let here = snap?.host.hostID ?? ""
+        let others = model.computers.mine.filter { $0.id != here && match($0.name) }
+        return List {
+            if !urgent.isEmpty {
+                Section("等你处理") {
+                    ForEach(urgent) { SessionRow(session: $0) }
+                }
             }
-        } else {
-            List {
-                ForEach(snap.sessions) { s in
-                    NavigationLink(value: s) {
-                        HStack(spacing: 12) {
-                            Image(systemName: "apple.terminal")
-                                .font(.title3)
-                                .foregroundStyle(s.running ? Color.accentColor : Color.secondary)
-                                .frame(width: 32)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(s.title.isEmpty ? "终端" : s.title).foregroundStyle(Color.primary)
-                                Text(s.running ? (s.clients > 1 ? "运行中 · \(s.clients) 台设备在用" : "运行中") : "已结束")
-                                    .font(.subheadline).foregroundStyle(Color.secondary)
-                            }
-                            Spacer(minLength: 0)
-                            if let st = model.status(of: s) {
-                                AIStatusBadge(status: st)
-                            }
-                        }
-                    }
-                    .swipeActions {
-                        Button("结束", role: .destructive) { model.killTerminal(s) }
-                    }
-                    .contextMenu {
-                        Button(role: .destructive) { model.killTerminal(s) } label: { Label("结束这个终端", systemImage: "xmark.circle") }
+            if let snap {
+                Section {
+                    ForEach(calm) { SessionRow(session: $0) }
+                    Button { newOn = true } label: { Label("新建终端", systemImage: "plus.circle") }
+                } header: {
+                    ComputerHeader(name: model.computerNames[here] ?? (snap.host.hostname.isEmpty ? "这台电脑" : snap.host.hostname),
+                                   state: "已连接", on: true)
+                } footer: {
+                    if sessions.isEmpty {
+                        Text("终端在电脑上一直运行，手机断开后再连上还能接着用。")
                     }
                 }
             }
-            .refreshable {
-                model.refreshState()
-                try? await Task.sleep(for: .milliseconds(400))
+            ForEach(others) { c in
+                Section {
+                    if c.reach != .offline {
+                        Button { model.switchTo(c) } label: { Label("连上它，新建或接着用终端", systemImage: "bolt.horizontal") }
+                    } else if model.canWake(c) {
+                        Button { model.wake(c) } label: { Label("唤醒", systemImage: "power") }
+                    } else {
+                        Label("电脑离线", systemImage: "moon.zzz").foregroundStyle(.secondary)
+                    }
+                } header: {
+                    ComputerHeader(name: c.name, state: c.reach == .offline ? "离线" : "在线", on: c.reach != .offline)
+                }
             }
+            SSHServersSection(adding: $addingSSH)
+            Section {
+                Button { addingSSH = true } label: { Label("添加 SSH 服务器", systemImage: "server.rack") }
+            } footer: {
+                Text("没装 AnyRemote 的服务器，用 SSH 打开它的终端。")
+            }
+        }
+        .listStyle(.insetGrouped)
+        .refreshable {
+            model.refreshState()
+            try? await Task.sleep(for: .milliseconds(400))
         }
     }
 }
 
-/// Starts a shell, or an AI coding CLI the computer has.
-private struct NewTerminalMenu: View {
+/// One of the connected computer's terminals: what runs in it, and what an AI in it is doing.
+private struct SessionRow: View {
     @EnvironmentObject private var model: AppModel
-    var prominent = false
+    let session: TermSession
 
     var body: some View {
-        Menu {
-            Button { model.createTerminal(preset: "shell", title: "终端") } label: { Label("终端（Shell）", systemImage: "apple.terminal") }
-            let clis = (model.snapshot?.apps ?? []).filter { $0.installedCLI && $0.category != "terminal" }
-            if !clis.isEmpty {
-                Section("AI 编程") {
-                    ForEach(clis) { app in
-                        Button { model.createTerminal(preset: app.id, title: app.name) } label: { Text(app.name) }
+        let s = session
+        NavigationLink(value: s) {
+            HStack(spacing: 12) {
+                Image(systemName: "apple.terminal")
+                    .font(.title3)
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(s.title.isEmpty ? "终端" : s.title).foregroundStyle(Color.primary)
+                    Text(s.clients > 1 ? "运行中 · \(s.clients) 台设备在用" : "运行中")
+                        .font(.subheadline).foregroundStyle(Color.secondary)
+                }
+                Spacer(minLength: 0)
+                if let st = model.status(of: s) {
+                    AIStatusBadge(status: st)
+                }
+            }
+        }
+        .swipeActions {
+            Button("结束", role: .destructive) { model.killTerminal(s) }
+        }
+        .contextMenu {
+            Button(role: .destructive) { model.killTerminal(s) } label: { Label("结束这个终端", systemImage: "xmark.circle") }
+        }
+    }
+}
+
+/// 新建终端: a shell, or one of the AI coding tools the computer has, in a half sheet.
+private struct NewTerminalSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let host = model.snapshot?.host.hostname ?? ""
+        let clis = (model.snapshot?.apps ?? []).filter { $0.installedCLI && $0.category != "terminal" }
+        NavigationStack {
+            List {
+                Section {
+                    Button { start("shell", "终端") } label: {
+                        Label("终端（Shell）", systemImage: "apple.terminal")
+                    }
+                }
+                if !clis.isEmpty {
+                    Section("直接开始") {
+                        ForEach(clis) { app in
+                            Button { start(app.id, app.name) } label: { Label(app.name, systemImage: "sparkles") }
+                        }
                     }
                 }
             }
-        } label: {
-            if prominent {
-                Label("新建终端", systemImage: "plus")
-            } else {
-                Image(systemName: "plus")
+            .navigationTitle(host.isEmpty ? "新建终端" : "在 \(host) 上新建终端")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
             }
         }
-        .accessibilityLabel("新建终端")
+        .presentationDetents([.medium])
+    }
+
+    private func start(_ preset: String, _ title: String) {
+        model.createTerminal(preset: preset, title: title)
+        dismiss()
     }
 }
 
