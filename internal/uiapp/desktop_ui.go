@@ -201,8 +201,9 @@ func (a *App) sidebarRow(c *ui.Context, it sidebarItem) {
 // sideComputer is a computer the sidebar lists.
 type sideComputer struct {
 	id, name, ep string
-	via          string // how it is reached: 附近 or Tailscale
-	server       bool   // no screen to show: terminals only
+	eps          []string // all known addresses (LAN first, then Tailscale/WireGuard) for racing
+	via          string   // how it is reached: 附近 or Tailscale
+	server       bool     // no screen to show: terminals only
 }
 
 // sidebarComputers gathers the computers to list: those found on the local network and on the
@@ -224,7 +225,13 @@ func (a *App) sidebarComputers() (online []sideComputer) {
 		case "tailscale":
 			via = "Tailscale"
 		}
-		online = append(online, sideComputer{id: dh.Host.HostID, name: dh.Host.Hostname, ep: dh.Endpoint, via: via, server: !dh.Host.HasGUI})
+		allEps := make([]string, 0, 1+len(dh.Others))
+		for _, candidate := range append([]string{dh.Endpoint}, dh.Others...) {
+			if candidate != "" && candidate != localEP {
+				allEps = append(allEps, candidate)
+			}
+		}
+		online = append(online, sideComputer{id: dh.Host.HostID, name: dh.Host.Hostname, ep: dh.Endpoint, eps: allEps, via: via, server: !dh.Host.HasGUI})
 	}
 	// Found nearby and on the tailnet in no fixed order: by name, so rows keep their places.
 	sort.SliceStable(online, func(i, j int) bool {
@@ -363,6 +370,19 @@ func bestRoutes(found []discovery.DiscoveredHost) []discovery.DiscoveredHost {
 		}
 		return 2
 	}
+	mergeAddrs := func(dst, extra discovery.DiscoveredHost) discovery.DiscoveredHost {
+		seen := map[string]bool{dst.Endpoint: true}
+		for _, a := range dst.Others {
+			seen[a] = true
+		}
+		for _, a := range append([]string{extra.Endpoint}, extra.Others...) {
+			if a != "" && !seen[a] {
+				seen[a] = true
+				dst.Others = append(dst.Others, a)
+			}
+		}
+		return dst
+	}
 	best := map[string]int{}
 	var out []discovery.DiscoveredHost
 	for _, dh := range found {
@@ -373,7 +393,9 @@ func bestRoutes(found []discovery.DiscoveredHost) []discovery.DiscoveredHost {
 		}
 		if i, ok := best[id]; ok {
 			if rank(dh.Source) < rank(out[i].Source) {
-				out[i] = dh
+				out[i] = mergeAddrs(dh, out[i])
+			} else {
+				out[i] = mergeAddrs(out[i], dh)
 			}
 			continue
 		}

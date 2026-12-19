@@ -305,7 +305,7 @@ func NewServer(cfg Config) (*Server, error) {
 		plat:    plat,
 		upgrader: websocket.Upgrader{
 			CheckOrigin:       func(r *http.Request) bool { return true },
-			EnableCompression: true,
+			EnableCompression: false, // every post-challenge frame is AEAD-encrypted (incompressible)
 		},
 		clients:     make(map[*clientConn]struct{}),
 		connLog:     newConnLog(cfg.ConfigDir),
@@ -317,6 +317,7 @@ func NewServer(cfg Config) (*Server, error) {
 			ExitCode:  exitCode,
 		})
 	})
+	warmWakeTargets()
 	return s, nil
 }
 
@@ -582,7 +583,11 @@ func (s *Server) Start(ctx context.Context) error {
 		if err := discovery.StartAdvertiser(ctx, s.HostInfo); err != nil {
 			log.Printf("[anyremoted] UDP LAN advertiser notice: %v", err)
 		}
-		s.startBonjour()
+		go func() {
+			if ctx.Err() == nil {
+				s.startBonjour()
+			}
+		}()
 	}
 
 	go func() {
@@ -590,13 +595,18 @@ func (s *Server) Start(ctx context.Context) error {
 		_ = s.Shutdown()
 	}()
 
-	if s.plat.LockStatus().CanUnlock {
-		go s.watchLockStateLoop(ctx)
-	}
+	go func() {
+		if ctx.Err() != nil {
+			return
+		}
+		if s.plat.LockStatus().CanUnlock {
+			go s.watchLockStateLoop(ctx)
+		}
+		if perms := s.plat.Permissions(); perms.HasGUI && perms.Accessibility {
+			s.RestoreWindows(0)
+		}
+	}()
 	go s.watchAIStatusLoop(ctx)
-	if s.plat.Permissions().HasGUI && s.plat.Permissions().Accessibility {
-		go s.RestoreWindows(0)
-	}
 
 	go func() {
 		if err := s.httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
@@ -1195,7 +1205,7 @@ func (c *clientConn) performHandshake() bool {
 		RequiresPIN: !trusted && !approval,
 		Approval:    approval,
 		// Only what the client needs before the channel is up; the full HostInfo comes sealed in the ack.
-		Host:          publicHostInfo(c.srv.HostInfo()),
+		Host:          c.srv.fastPublicHostInfo(),
 		HostPublicKey: tr.HostPublicKey,
 		KexPublicKey:  tr.HostKex,
 		PQCiphertext:  tr.HostPQCipher,
@@ -1295,6 +1305,20 @@ func (c *clientConn) performHandshake() bool {
 // travel before the end-to-end channel is up, so a relay gateway sees them.
 func publicHostInfo(h protocol.HostInfo) protocol.HostInfo {
 	return protocol.HostInfo{HostID: h.HostID, Hostname: h.Hostname, OS: h.OS, Version: h.Version}
+}
+
+// fastPublicHostInfo builds publicHostInfo without querying ScreenCaptureKit, lock state, or Wake-on-LAN.
+func (s *Server) fastPublicHostInfo() protocol.HostInfo {
+	hostname, _ := os.Hostname()
+	if hostname == "" {
+		hostname = s.auth.Identity().DeviceName
+	}
+	return protocol.HostInfo{
+		HostID:   s.auth.Identity().DeviceID,
+		Hostname: hostname,
+		OS:       runtime.GOOS,
+		Version:  protocol.ProtocolVersion,
+	}
 }
 
 // readMessage reads the next WebSocket message and, once the channel is up, opens it. A message that

@@ -99,7 +99,7 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null) {
                 ways.isEmpty() && acct.providersFailed -> {
                     Text("连不上账号服务", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(14.dp))
-                    OutlinedButton(onClick = { acct.loadProviders() }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("重试") }
+                    OutlinedButton(onClick = { acct.loadProviders(force = true) }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("重试") }
                     Spacer(Modifier.height(10.dp))
                     // Tailscale needs no account service.
                     BigWay(SignInWay("tailscale", "Tailscale", { Icon(Icons.Outlined.Hub, null, tint = tint, modifier = Modifier.size(20.dp)) }) { tn.login(ctx) }, false, true)

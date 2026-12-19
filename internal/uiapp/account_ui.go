@@ -106,6 +106,9 @@ func (a *App) setupAccount() {
 			a.settings.AccountUser = sv.Username
 		}
 	}
+	if !a.signedIn() && tailnetAutoStart && a.settings.SignInProviders == nil {
+		a.loadProviders() // warm sign-in ways in the background so opening 登录 shows buttons at once
+	}
 	go a.keepAccountFresh()
 }
 

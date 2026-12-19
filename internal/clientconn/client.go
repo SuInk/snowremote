@@ -127,6 +127,12 @@ type ConnectOptions struct {
 	// OnApproval is told the four digits to show while the computer's person decides (the computer
 	// shows the same ones), and which computer it is. Called from the connecting goroutine.
 	OnApproval func(code string, host protocol.HostInfo)
+	// PreDialedConn, when set, is an already-established TCP socket to Endpoint (e.g. from
+	// RaceEndpoints), consumed once on the initial attempt to avoid a second TCP handshake RTT.
+	PreDialedConn       net.Conn
+	PreDialedViaTailnet bool
+	// DialTimeout overrides clientHandshakeTimeout for the TCP/WebSocket dial when > 0.
+	DialTimeout time.Duration
 }
 
 // ErrPairingDenied means the person at the computer refused this device, or didn't answer in time.
@@ -174,7 +180,11 @@ type chainWanted struct {
 func (e *chainWanted) Error() string { return ErrPINRequired.Error() }
 
 func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
-	cli, snap, err := connect(opts, nil)
+	pre := opts.PreDialedConn
+	preVia := opts.PreDialedViaTailnet
+	opts.PreDialedConn = nil
+	opts.PreDialedViaTailnet = false
+	cli, snap, err := connect(opts, nil, pre, preVia)
 	var cw *chainWanted
 	if !errors.As(err, &cw) {
 		return cli, snap, err
@@ -183,7 +193,7 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 	if len(tail) == 0 || len(tail) > protocol.MaxChainTail {
 		return nil, protocol.StateSnapshot{Host: cw.host}, ErrPINRequired
 	}
-	cli, snap, err = connect(opts, tail)
+	cli, snap, err = connect(opts, tail, nil, false)
 	if errors.As(err, &cw) {
 		err = ErrPINRequired
 	}
@@ -191,21 +201,37 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 }
 
 // connect makes one connection; tail is the account chain records the computer asked for, if any.
-func connect(opts ConnectOptions, tail []devicechain.Record) (*Client, protocol.StateSnapshot, error) {
+func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, preViaTailnet bool) (*Client, protocol.StateSnapshot, error) {
+	defer func() {
+		if preConn != nil {
+			_ = preConn.Close()
+		}
+	}()
 	ep, wsURL := normalizeClientWSURL(opts.Endpoint)
+
+	dialTimeout := clientHandshakeTimeout
+	if opts.DialTimeout > 0 {
+		dialTimeout = opts.DialTimeout
+	}
 
 	// A tailnet address goes through the in-process Tailscale node when it runs (internal/tailnet).
 	var viaTailnet atomic.Bool
 	dialer := websocket.Dialer{
 		NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			ctx, cancel := context.WithTimeout(ctx, clientHandshakeTimeout)
+			if preConn != nil {
+				c := preConn
+				preConn = nil
+				viaTailnet.Store(preViaTailnet)
+				return c, nil
+			}
+			ctx, cancel := context.WithTimeout(ctx, dialTimeout)
 			defer cancel()
 			conn, viaNode, err := tailnet.Dial(ctx, network, addr)
 			viaTailnet.Store(viaNode)
 			return conn, err
 		},
-		HandshakeTimeout:  clientHandshakeTimeout,
-		EnableCompression: true,
+		HandshakeTimeout:  dialTimeout,
+		EnableCompression: false, // every post-challenge frame is AEAD-encrypted (incompressible)
 	}
 	id := opts.Store.Identity()
 	ws, _, err := dialer.Dial(wsURL, nil)

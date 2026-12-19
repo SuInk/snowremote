@@ -145,12 +145,46 @@ type Scanner struct {
 	// bySource is what each way of finding a computer (local network, Tailscale) found last, so
 	// that one doesn't wipe out the other's addresses: away from home only Tailscale's work.
 	bySource map[string]map[string]DiscoveredHost // HostID → source → entry
+
+	subMu  sync.Mutex
+	subs   map[int]chan struct{}
+	nextID int
 }
 
 func NewScanner() *Scanner {
 	return &Scanner{
 		hosts:    make(map[string]DiscoveredHost),
 		bySource: make(map[string]map[string]DiscoveredHost),
+		subs:     make(map[int]chan struct{}),
+	}
+}
+
+// Subscribe returns a channel signaled whenever a host is added or refreshed; call stop when done.
+func (s *Scanner) Subscribe() (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	s.subMu.Lock()
+	if s.subs == nil {
+		s.subs = make(map[int]chan struct{})
+	}
+	id := s.nextID
+	s.nextID++
+	s.subs[id] = ch
+	s.subMu.Unlock()
+	return ch, func() {
+		s.subMu.Lock()
+		delete(s.subs, id)
+		s.subMu.Unlock()
+	}
+}
+
+func (s *Scanner) notify() {
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+	for _, ch := range s.subs {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -224,6 +258,7 @@ func (s *Scanner) Upsert(h DiscoveredHost) {
 	} else {
 		s.hosts[h.Host.HostID] = h
 	}
+	s.notify()
 }
 
 func (s *Scanner) Start(ctx context.Context, defaultPort int) {
@@ -281,33 +316,84 @@ func (s *Scanner) listenAndQueryLAN(ctx context.Context) {
 }
 
 func (s *Scanner) pollTailscaleAndLoopback(ctx context.Context, defaultPort int) {
+	var inFlightMu sync.Mutex
+	inFlight := map[string]bool{}
+	recentInfo := map[string]protocol.HostInfo{}
+	recentAt := map[string]time.Time{}
+
 	probe := func() {
-		// Always probe localhost so local testing/control works immediately even when Wi-Fi blocks broadcast.
-		if info, err := ProbeHTTPInfo(ctx, fmt.Sprintf("127.0.0.1:%d", defaultPort)); err == nil {
-			s.Upsert(DiscoveredHost{
-				Host:     info,
-				Endpoint: fmt.Sprintf("127.0.0.1:%d", defaultPort),
-				Source:   "lan",
-			})
+		// Probe localhost in parallel so neither localhost nor Tailscale waits on the other.
+		loopEP := fmt.Sprintf("127.0.0.1:%d", defaultPort)
+		inFlightMu.Lock()
+		loopBusy := inFlight[loopEP]
+		if !loopBusy {
+			inFlight[loopEP] = true
 		}
-		// Every peer at once: one that doesn't answer mustn't hold up the rest. Away from home the
-		// first packets to a peer may go through a Tailscale relay far away, so each gets seconds,
-		// not the moment a computer on the local network needs.
-		ips := tailnetPeerIPs()
-		found := make([]*protocol.HostInfo, len(ips))
-		var wg sync.WaitGroup
-		for i, ip := range ips {
-			wg.Add(1)
-			go func(i int, ip string) {
-				defer wg.Done()
-				if info, err := probeHTTPInfo(ctx, fmt.Sprintf("%s:%d", ip, defaultPort), overlayProbeTimeout); err == nil {
-					found[i] = &info
+		inFlightMu.Unlock()
+		if !loopBusy {
+			go func() {
+				defer func() {
+					inFlightMu.Lock()
+					delete(inFlight, loopEP)
+					inFlightMu.Unlock()
+				}()
+				if info, err := ProbeHTTPInfo(ctx, loopEP); err == nil {
+					s.Upsert(DiscoveredHost{
+						Host:     info,
+						Endpoint: loopEP,
+						Source:   "lan",
+					})
 				}
-			}(i, ip)
+			}()
 		}
-		wg.Wait()
-		for _, h := range groupByHost(ips, found, defaultPort, tailnet.PeerPath) {
-			s.Upsert(h)
+
+		// Probe every online Tailscale / WireGuard peer concurrently and publish each answering
+		// computer immediately — never wait for unrelated non-AnyRemote peers to time out (8s).
+		ips := tailnetPeerIPs()
+		if len(ips) == 0 {
+			return
+		}
+		publishIPs := func(changedID string) {
+			inFlightMu.Lock()
+			now := time.Now()
+			found := make([]*protocol.HostInfo, len(ips))
+			for i, ip := range ips {
+				if at, ok := recentAt[ip]; ok && now.Sub(at) <= staleAfter {
+					cp := recentInfo[ip]
+					found[i] = &cp
+				}
+			}
+			inFlightMu.Unlock()
+			for _, h := range groupByHost(ips, found, defaultPort, tailnet.PeerPath) {
+				if changedID == "" || h.Host.HostID == changedID {
+					s.Upsert(h)
+				}
+			}
+		}
+		for _, ip := range ips {
+			inFlightMu.Lock()
+			if inFlight[ip] {
+				inFlightMu.Unlock()
+				continue
+			}
+			inFlight[ip] = true
+			inFlightMu.Unlock()
+			go func(ip string) {
+				defer func() {
+					inFlightMu.Lock()
+					delete(inFlight, ip)
+					inFlightMu.Unlock()
+				}()
+				info, err := probeHTTPInfo(ctx, fmt.Sprintf("%s:%d", ip, defaultPort), overlayProbeTimeout)
+				if err != nil {
+					return
+				}
+				inFlightMu.Lock()
+				recentInfo[ip] = info
+				recentAt[ip] = time.Now()
+				inFlightMu.Unlock()
+				publishIPs(info.HostID)
+			}(ip)
 		}
 	}
 	// The built-in node coming up (or its peers changing) is a reason to look again at once,
@@ -451,23 +537,33 @@ func tailnetPeerIPs() []string {
 	return out
 }
 
+var (
+	tailscaleBinOnce sync.Once
+	tailscaleBinPath string
+)
+
 func tailscalePeerIPs() []string {
-	bins := []string{
-		"tailscale",
-		"/usr/local/bin/tailscale",
-		"/opt/homebrew/bin/tailscale",
-		"/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+	if ips, ok := tailnet.SystemOnlinePeerIPs(); ok {
+		return ips
 	}
-	var raw []byte
-	var err error
-	for _, b := range bins {
-		cmd := exec.Command(b, "status", "--json")
-		raw, err = cmd.Output()
-		if err == nil && len(raw) > 0 {
-			break
+	tailscaleBinOnce.Do(func() {
+		for _, b := range []string{
+			"tailscale",
+			"/usr/local/bin/tailscale",
+			"/opt/homebrew/bin/tailscale",
+			"/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+		} {
+			if p, err := exec.LookPath(b); err == nil {
+				tailscaleBinPath = p
+				return
+			}
 		}
+	})
+	if tailscaleBinPath == "" {
+		return nil
 	}
-	if len(raw) == 0 {
+	raw, err := exec.Command(tailscaleBinPath, "status", "--json").Output()
+	if err != nil || len(raw) == 0 {
 		return nil
 	}
 	var parsed struct {

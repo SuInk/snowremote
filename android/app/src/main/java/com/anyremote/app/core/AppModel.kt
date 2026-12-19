@@ -14,9 +14,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
@@ -238,13 +240,25 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 val o = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return
                 val id = o["app_id"]?.jsonPrimitive?.content ?: return
                 val path = o["path"]?.jsonPrimitive?.content ?: return
-                BitmapFactory.decodeFile(path)?.let { icons[id] = it }
+                val hostId = connection.host.hostId
+                viewModelScope.launch(Dispatchers.IO) {
+                    val bmp = BitmapFactory.decodeFile(path) ?: return@launch
+                    withContext(Dispatchers.Main) {
+                        if (connection.host.hostId == hostId) icons[id] = bmp
+                    }
+                }
             }
             Mobilecore.EventThumbnail -> {
                 val o = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return
                 val id = o["window_id"]?.jsonPrimitive?.long ?: return
                 val path = o["path"]?.jsonPrimitive?.content ?: return
-                BitmapFactory.decodeFile(path)?.let { thumbnails[id] = it }
+                val hostId = connection.host.hostId
+                viewModelScope.launch(Dispatchers.IO) {
+                    val bmp = BitmapFactory.decodeFile(path) ?: return@launch
+                    withContext(Dispatchers.Main) {
+                        if (id == WALLPAPER_ID || connection.host.hostId == hostId) thumbnails[id] = bmp
+                    }
+                }
             }
             Mobilecore.EventRTT -> {
                 rttMs = runCatching { json.parseToJsonElement(payload).jsonObject["ms"]?.jsonPrimitive?.int }.getOrNull()
@@ -477,14 +491,26 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadIcons(s: StateSnapshot) {
         val core = core ?: return
-        val missing = mutableListOf<String>()
-        for (app in s.apps) {
-            if (icons.containsKey(app.id)) continue
-            val path = core.iconPath(app.id)
-            val bmp = if (path.isNotEmpty()) BitmapFactory.decodeFile(path) else null
-            if (bmp != null) icons[app.id] = bmp else missing.add(app.id)
+        val hostId = s.host.hostId
+        val toCheck = s.apps.map { it.id }.filter { !icons.containsKey(it) }
+        if (toCheck.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val loaded = mutableMapOf<String, Bitmap>()
+            val missing = mutableListOf<String>()
+            for (id in toCheck) {
+                val path = core.iconPath(id)
+                val bmp = if (path.isNotEmpty()) BitmapFactory.decodeFile(path) else null
+                if (bmp != null) loaded[id] = bmp else missing.add(id)
+            }
+            if (missing.isNotEmpty()) core.requestAppIcons(missing.joinToString(","))
+            if (loaded.isNotEmpty()) {
+                withContext(Dispatchers.Main) {
+                    if (connection.host.hostId == hostId) {
+                        for ((id, bmp) in loaded) if (!icons.containsKey(id)) icons[id] = bmp
+                    }
+                }
+            }
         }
-        if (missing.isNotEmpty()) core.requestAppIcons(missing.joinToString(","))
     }
 
     /// The windows that get a still: every app window but the terminals'.
@@ -493,12 +519,24 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadThumbnails(s: StateSnapshot) {
         val core = core ?: return
+        val hostId = s.host.hostId
         val ids = thumbnailWindows(s).toSet()
-        thumbnails.keys.filter { it !in ids }.forEach { thumbnails.remove(it) }
-        for (id in ids) {
-            if (thumbnails.containsKey(id)) continue
-            val path = core.thumbnailPath(id)
-            if (path.isNotEmpty()) BitmapFactory.decodeFile(path)?.let { thumbnails[id] = it }
+        thumbnails.keys.filter { it != WALLPAPER_ID && it !in ids }.forEach { thumbnails.remove(it) }
+        val toLoad = ids.filter { !thumbnails.containsKey(it) }
+        if (toLoad.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val loaded = mutableMapOf<Long, Bitmap>()
+            for (id in toLoad) {
+                val path = core.thumbnailPath(id)
+                if (path.isNotEmpty()) BitmapFactory.decodeFile(path)?.let { loaded[id] = it }
+            }
+            if (loaded.isNotEmpty()) {
+                withContext(Dispatchers.Main) {
+                    if (connection.host.hostId == hostId) {
+                        for ((id, bmp) in loaded) if (!thumbnails.containsKey(id)) thumbnails[id] = bmp
+                    }
+                }
+            }
         }
     }
 

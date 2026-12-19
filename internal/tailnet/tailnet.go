@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"os"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -287,15 +288,18 @@ func (n *node) watch(ctx context.Context, srv *tsnet.Server) {
 		if ctx.Err() != nil {
 			return
 		}
-		wait := 300 * time.Millisecond // while starting or signing in: soon
+		wait := 100 * time.Millisecond // while starting: notice Running right away
 		if err == nil {
 			s := convert(st)
 			n.mu.Lock()
 			s.ControlURL = n.cfg.ControlURL
 			n.mu.Unlock()
 			n.set(s)
-			if s.State == StateRunning {
+			switch s.State {
+			case StateRunning:
 				wait = 10 * time.Second
+			case StateNeedsLogin:
+				wait = 300 * time.Millisecond
 			}
 		}
 		select {
@@ -392,6 +396,37 @@ func OnlinePeerIPs() []string {
 		}
 	}
 	return out
+}
+
+// SystemOnlinePeerIPs lists one IPv4 tailnet address of each online peer known to the machine's
+// own Tailscale daemon via its LocalAPI socket (no subprocess fork).
+func SystemOnlinePeerIPs() ([]string, bool) {
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
+		return nil, true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
+	defer cancel()
+	st, err := systemClient.Status(ctx)
+	if err != nil || st == nil {
+		return nil, false
+	}
+	if st.BackendState != "Running" {
+		return nil, true
+	}
+	var out []string
+	for _, p := range st.Peer {
+		if !p.Online {
+			continue
+		}
+		for _, ip := range p.TailscaleIPs {
+			s := ip.String()
+			if strings.Contains(s, ".") {
+				out = append(out, s)
+				break
+			}
+		}
+	}
+	return out, true
 }
 
 // Serve serves h on the node at port whenever it runs; the returned func stops that.
@@ -520,6 +555,13 @@ func Hostname(name string) string {
 // the Tailscale app on this machine when that is on the tailnet. ok is false when neither knows the
 // address (not a tailnet address, or no Tailscale running).
 func Owner(ctx context.Context, remoteAddr string) (login string, same, ok bool) {
+	host := remoteAddr
+	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		host = h
+	}
+	if !IsTailnetHost(host) {
+		return "", false, false
+	}
 	n.mu.Lock()
 	srv := n.srv
 	n.mu.Unlock()
@@ -529,6 +571,9 @@ func Owner(ctx context.Context, remoteAddr string) (login string, same, ok bool)
 				return login, same, ok
 			}
 		}
+	}
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
+		return "", false, false
 	}
 	return ownerVia(ctx, systemClient, remoteAddr)
 }

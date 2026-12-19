@@ -154,14 +154,19 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
     val pending: Boolean get() = signedIn && status?.let { !it.active } == true
     private var poll: Job? = null
     private var foreground = false
+    private var providersAt = 0L
 
     init {
+        prefs.getString("signInProviders", null)?.let { raw ->
+            providers = runCatching { json.decodeFromString(SignInProviders.serializer(), raw) }.getOrNull()
+        }
         SessionVault.load(prefs)?.let { raw ->
             if (core != null && runCatching { core!!.accountRestore(raw) }.isSuccess) {
                 signedIn = true
                 username = prefs.getString(KEY_USER, "") ?: ""
             }
         }
+        if (!signedIn) loadProviders()
     }
 
     /// The core sends the sign-in whenever it changes (a refresh token works once): keep the newest.
@@ -244,13 +249,19 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         startPolling()
     }
 
-    fun loadProviders() {
+    fun loadProviders(force: Boolean = false) {
         val c = core ?: return
+        val now = System.currentTimeMillis()
+        if (!force && providers != null && providersAt > 0 && now - providersAt < 300_000L) return
         providersFailed = false
         scope.launch {
             io { c.accountProvidersJSON(ACCOUNT_SERVICE) }
-                .mapCatching { json.decodeFromString(SignInProviders.serializer(), it) }
-                .onSuccess { providers = it }
+                .mapCatching { raw -> json.decodeFromString(SignInProviders.serializer(), raw) to raw }
+                .onSuccess { (p, raw) ->
+                    providers = p
+                    providersAt = System.currentTimeMillis()
+                    prefs.edit().putString("signInProviders", raw).apply()
+                }
                 .onFailure { if (providers == null) providersFailed = true }
         }
     }

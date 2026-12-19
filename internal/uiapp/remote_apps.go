@@ -181,7 +181,11 @@ func (a *App) startPeek(sc sideComputer) {
 	a.peekGen++
 	p := &peekHost{id: sc.id, name: sc.name, ep: sc.ep, gen: a.peekGen}
 	a.peeks[sc.id] = p
-	id, gen, ep := sc.id, p.gen, sc.ep
+	id, gen := sc.id, p.gen
+	eps := sc.eps
+	if len(eps) == 0 {
+		eps = []string{sc.ep}
+	}
 	go func() {
 		fail := func(untrusted bool) {
 			a.runUI(func() {
@@ -191,10 +195,17 @@ func (a *App) startPeek(sc sideComputer) {
 				}
 			})
 		}
+		ep, preConn, preVia := clientconn.RaceEndpoints(a.scanCtx, eps)
+		if ep == "" {
+			fail(false)
+			return
+		}
 		cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
-			Endpoint: ep,
-			Store:    a.authStore,
-			ForceTCP: true, // stills and lists only: no need for the UDP path
+			Endpoint:            ep,
+			Store:               a.authStore,
+			ForceTCP:            true, // stills and lists only: no need for the UDP path
+			PreDialedConn:       preConn,
+			PreDialedViaTailnet: preVia,
 			Callbacks: clientconn.Callbacks{
 				OnSnapshot: func(s protocol.StateSnapshot) {
 					a.runUI(func() {

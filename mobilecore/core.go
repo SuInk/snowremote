@@ -144,12 +144,13 @@ type Core struct {
 	listener   Listener
 	deviceName string
 
-	mu       sync.Mutex
-	cli      *clientconn.Client
-	seq      uint64 // bumped by every Connect and Disconnect; stale dials drop their result
-	state    StateEvent
-	scanner  *discovery.Scanner
-	scanStop context.CancelFunc
+	mu         sync.Mutex
+	cli        *clientconn.Client
+	seq        uint64 // bumped by every Connect and Disconnect; stale dials drop their result
+	dialCancel context.CancelFunc
+	state      StateEvent
+	scanner    *discovery.Scanner
+	scanStop   context.CancelFunc
 
 	unlockMu         sync.Mutex
 	unlockBusy       bool      // a password was sent and its answer hasn't come
@@ -249,47 +250,25 @@ func (c *Core) StateJSON() string {
 // separated by commas that race (the first to answer wins). It answers at once; the outcome comes as
 // state events. A computer not on the account refuses (ErrCodeNotOnAccount).
 func (c *Core) Connect(endpoints string) {
-	cands := splitList(endpoints)
+	cands := clientconn.DedupeEndpoints(splitList(endpoints))
 	if len(cands) == 0 {
 		c.setState(StateEvent{Phase: PhaseFailed, ErrorCode: ErrCodeNetwork, ErrorMessage: "没有可用的地址"})
 		return
 	}
-	seq := c.begin()
+	seq, ctx := c.begin()
 	c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: cands[0]})
 	go func() {
-		// Back in front after the app was put away, the Tailscale node takes a few seconds to be
-		// on the tailnet again: a computer reached only that way (away from home) waits for it
-		// rather than failing at once.
-		// The local network first, at once: at home the computer answers there in a moment,
-		// without waiting for Tailscale.
-		ep := ""
-		if c.wantsTailnet(cands) && !tailnet.Running() {
-			var local []string
-			for _, x := range cands {
-				if host, _, err := net.SplitHostPort(x); (err != nil || !tailnet.IsTailnetHost(host)) && !wgnet.Usable(x) {
-					local = append(local, x)
-				}
+		// Happy-Eyeballs race across LAN and Tailscale/WireGuard candidates, keeping the winning
+		// TCP connection open so WebSocket + E2EE handshake starts immediately with no second dial.
+		ep, preConn, preVia := clientconn.RaceEndpoints(ctx, cands)
+		if !c.current(seq) {
+			if preConn != nil {
+				_ = preConn.Close()
 			}
-			if len(local) > 0 {
-				ep = raceOnly(local)
-			}
-			if ep == "" {
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-				tailnet.WaitRunning(ctx)
-				cancel()
-			}
-			if !c.current(seq) {
-				return
-			}
-		}
-		if ep == "" {
-			ep = cands[0]
-			if len(cands) > 1 {
-				ep = race(cands, "")
-			}
+			return
 		}
 		log.Printf("[mobilecore] connect %v: trying %s", cands, ep)
-		c.dial(seq, ep, tailnetFallback(cands, ep))
+		c.dial(seq, ep, tailnetFallback(cands, ep), preConn, preVia)
 	}()
 }
 
@@ -297,9 +276,14 @@ func (c *Core) Connect(endpoints string) {
 func (c *Core) Disconnect() {
 	c.mu.Lock()
 	c.seq++
+	cancel := c.dialCancel
+	c.dialCancel = nil
 	cli := c.cli
 	c.cli = nil
 	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 	if cli != nil {
 		_ = cli.Close()
 	}
@@ -307,37 +291,29 @@ func (c *Core) Disconnect() {
 }
 
 // begin starts a new connection attempt, closing the one before.
-func (c *Core) begin() uint64 {
+func (c *Core) begin() (uint64, context.Context) {
+	ctx, cancel := context.WithCancel(context.Background())
 	c.mu.Lock()
 	c.seq++
 	seq := c.seq
+	oldCancel := c.dialCancel
+	c.dialCancel = cancel
 	cli := c.cli
 	c.cli = nil
 	c.mu.Unlock()
+	if oldCancel != nil {
+		oldCancel()
+	}
 	if cli != nil {
 		_ = cli.Close()
 	}
-	return seq
+	return seq, ctx
 }
 
 func (c *Core) current(seq uint64) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.seq == seq
-}
-
-// wantsTailnet: some candidate is a Tailscale address and this app's node is on (starting or
-// running), so waiting for it can help.
-func (c *Core) wantsTailnet(cands []string) bool {
-	if st := tailnet.Current().State; st != tailnet.StateStarting && st != tailnet.StateRunning {
-		return false
-	}
-	for _, ep := range cands {
-		if host, _, err := net.SplitHostPort(ep); err == nil && tailnet.IsTailnetHost(host) {
-			return true
-		}
-	}
-	return false
 }
 
 // tailnetFallback is a Tailscale address among cands to try when ep, on the local network, refuses
@@ -355,13 +331,15 @@ func tailnetFallback(cands []string, ep string) string {
 	return ""
 }
 
-func (c *Core) dial(seq uint64, endpoint, fallback string) {
+func (c *Core) dial(seq uint64, endpoint, fallback string, preConn net.Conn, preVia bool) {
 	var cli *clientconn.Client
 	cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
-		Endpoint:   endpoint,
-		Store:      c.store,
-		PIN:        c.pinCode(),
-		ICEServers: stunServers,
+		Endpoint:            endpoint,
+		Store:               c.store,
+		PIN:                 c.pinCode(),
+		ICEServers:          stunServers,
+		PreDialedConn:       preConn,
+		PreDialedViaTailnet: preVia,
 		Callbacks: clientconn.Callbacks{
 			OnSnapshot: func(s protocol.StateSnapshot) {
 				if c.current(seq) {
@@ -467,7 +445,7 @@ func (c *Core) dial(seq uint64, endpoint, fallback string) {
 		// (the phone is away from that network): Tailscale is tried next.
 		if (code == ErrCodeNotOnAccount || code == ErrCodeNetwork) && fallback != "" && c.current(seq) {
 			log.Printf("[mobilecore] trying %s over Tailscale", fallback)
-			c.dial(seq, fallback, "")
+			c.dial(seq, fallback, "", nil, false)
 			return
 		}
 		c.setState(StateEvent{Phase: PhaseFailed, Endpoint: endpoint, Host: snap.Host, ErrorCode: code, ErrorMessage: msg})
@@ -514,72 +492,9 @@ func classify(err error) (code, message string) {
 	return ErrCodeNetwork, "无法连接电脑：" + msg
 }
 
-// raceOnly is the first of cands to answer, or "" when none does.
-func raceOnly(cands []string) string {
-	won := make(chan string, len(cands))
-	for _, ep := range cands {
-		go func(ep string) {
-			ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
-			defer cancel()
-			var d net.Dialer
-			conn, err := d.DialContext(ctx, "tcp", ep)
-			if err != nil {
-				won <- ""
-				return
-			}
-			_ = conn.Close()
-			won <- ep
-		}(ep)
-	}
-	for range cands {
-		if ep := <-won; ep != "" {
-			return ep
-		}
-	}
-	return ""
-}
-
 // overlay: ep is reached through one of this app's own networks (Tailscale or WireGuard), where a
 // computer knows the phone is the user's own.
 func overlay(ep string) bool { return tailnet.Usable(ep) || wgnet.Usable(ep) }
-
-// race dials each candidate and returns the first that answers; fallback (or the first
-// candidate) when none does.
-func race(cands []string, fallback string) string {
-	won := make(chan string, len(cands))
-	for _, ep := range cands {
-		go func(ep string) {
-			addr := ep
-			if overlay(ep) {
-				// Through this app's Tailscale node: right after the local network has had its chance.
-				time.Sleep(400 * time.Millisecond)
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-			if overlay(addr) {
-				// Finding the other device over the tailnet can take a moment the first time, longer
-				// over a phone network.
-				ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
-			}
-			conn, _, err := tailnet.Dial(ctx, "tcp", addr)
-			cancel()
-			if err != nil {
-				won <- ""
-				return
-			}
-			_ = conn.Close()
-			won <- ep
-		}(ep)
-	}
-	for range cands {
-		if ep := <-won; ep != "" {
-			return ep
-		}
-	}
-	if fallback != "" {
-		return fallback
-	}
-	return untried(cands, overlay)
-}
 
 // untried is the address to dial when no candidate answered a quick probe: one on this app's own
 // network (Tailscale or WireGuard) first. Away from home the computer's local address can't answer,
@@ -1296,8 +1211,10 @@ func (c *Core) StartDiscovery() {
 	sc.Start(ctx, protocol.DefaultPort)
 	self := c.DeviceID()
 	go func() {
+		changes, unsub := sc.Subscribe()
+		defer unsub()
 		last := ""
-		t := time.NewTicker(time.Second)
+		t := time.NewTicker(time.Second) // also prunes stale entries every second
 		defer t.Stop()
 		for {
 			var list []NearbyHost
@@ -1321,6 +1238,7 @@ func (c *Core) StartDiscovery() {
 			select {
 			case <-ctx.Done():
 				return
+			case <-changes:
 			case <-t.C:
 			}
 		}

@@ -210,6 +210,13 @@ final class AppModel: ObservableObject {
     private var thumbnailsAskedAt = Date.distantPast
     /// The window rows on screen in the windows list: only their stills are asked for.
     private var visibleThumbnailRows = Set<UInt32>()
+    private var loadingStills = Set<String>()
+    private static let imageQueue = DispatchQueue(label: "dev.anyremote.images", qos: .userInitiated, attributes: .concurrent)
+
+    nonisolated private static func decodeImage(at path: String) -> UIImage? {
+        guard !path.isEmpty, let img = UIImage(contentsOfFile: path) else { return nil }
+        return img.preparingForDisplay() ?? img
+    }
 
     @AppStorage("accountUser") var accountUser = ""
     /// Servers added for SSH terminals.
@@ -271,6 +278,7 @@ final class AppModel: ObservableObject {
            let list = try? JSONDecoder().decode([SavedComputer].self, from: data) {
             saved = Self.collapseReplaced(list)
             if saved.count != list.count { persistSaved() }
+            for item in saved { loadScreenStill(item.hostID) }
         }
         loadSSHHosts()
         startTailnetIfOn()
@@ -450,11 +458,11 @@ final class AppModel: ObservableObject {
                 snapshot = s
                 if first { requestScreenStill() }
                 loadUnlockSettings()
-                loadIcons(for: s)
-                loadThumbnails(for: s)
                 openPendingTerminal(in: s)
                 openPendingApp(in: s)
                 openDesktopIfNew(s)
+                loadIcons(for: s)
+                loadThumbnails(for: s)
             }
         case MobilecoreEventUnlock:
             if let u = try? dec.decode(UnlockStatus.self, from: data) {
@@ -463,20 +471,32 @@ final class AppModel: ObservableObject {
                 loadUnlockSettings()
             }
         case MobilecoreEventAppIcon:
-            if let r = try? dec.decode([String: String].self, from: data), let id = r["app_id"], let path = r["path"],
-               let img = UIImage(contentsOfFile: path) {
-                icons[id] = img
+            if let r = try? dec.decode([String: String].self, from: data), let id = r["app_id"], let path = r["path"] {
+                let hostID = connection.host.hostID
+                Self.imageQueue.async { [weak self] in
+                    guard let img = Self.decodeImage(at: path) else { return }
+                    DispatchQueue.main.async {
+                        guard let self, self.connection.host.hostID == hostID else { return }
+                        self.icons[id] = img
+                    }
+                }
             }
         case MobilecoreEventThumbnail:
             if let r = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let id = (r["window_id"] as? NSNumber)?.uint32Value, let path = r["path"] as? String,
-               let img = UIImage(contentsOfFile: path) {
-                if id == 0xFFFF_FFFF {
-                    if !connection.host.hostID.isEmpty { wallpapers[connection.host.hostID] = img }
-                } else if id & 0x8000_0000 != 0 {
-                    if !connection.host.hostID.isEmpty { screenStills[connection.host.hostID] = img }
-                } else {
-                    thumbnails[id] = img
+               let id = (r["window_id"] as? NSNumber)?.uint32Value, let path = r["path"] as? String {
+                let hostID = connection.host.hostID
+                Self.imageQueue.async { [weak self] in
+                    guard let img = Self.decodeImage(at: path) else { return }
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        if id == 0xFFFF_FFFF {
+                            if !hostID.isEmpty { self.wallpapers[hostID] = img }
+                        } else if id & 0x8000_0000 != 0 {
+                            if !hostID.isEmpty { self.screenStills[hostID] = img }
+                        } else if self.connection.host.hostID == hostID {
+                            self.thumbnails[id] = img
+                        }
+                    }
                 }
             }
         case MobilecoreEventFileProgress:
@@ -950,17 +970,30 @@ final class AppModel: ObservableObject {
     /// Shows the icons saved for this computer and asks it for the ones missing.
     private func loadIcons(for s: StateSnapshot) {
         guard let core else { return }
-        var missing: [String] = []
-        for app in s.apps where icons[app.id] == nil {
-            let path = core.iconPath(app.id)
-            if !path.isEmpty, let img = UIImage(contentsOfFile: path) {
-                icons[app.id] = img
-            } else {
-                missing.append(app.id)
+        let hostID = s.host.hostID
+        let appsToCheck = s.apps.map(\.id).filter { icons[$0] == nil }
+        guard !appsToCheck.isEmpty else { return }
+        Self.imageQueue.async { [weak self] in
+            var loaded: [String: UIImage] = [:]
+            var missing: [String] = []
+            for id in appsToCheck {
+                let path = core.iconPath(id)
+                if let img = Self.decodeImage(at: path) {
+                    loaded[id] = img
+                } else {
+                    missing.append(id)
+                }
             }
-        }
-        if !missing.isEmpty {
-            core.requestAppIcons(missing.joined(separator: ","))
+            if !missing.isEmpty {
+                core.requestAppIcons(missing.joined(separator: ","))
+            }
+            guard !loaded.isEmpty else { return }
+            DispatchQueue.main.async {
+                guard let self, self.connection.host.hostID == hostID else { return }
+                for (id, img) in loaded where self.icons[id] == nil {
+                    self.icons[id] = img
+                }
+            }
         }
     }
 
@@ -973,26 +1006,47 @@ final class AppModel: ObservableObject {
     /// windows that closed.
     private func loadThumbnails(for s: StateSnapshot) {
         guard let core else { return }
+        let hostID = s.host.hostID
         let ids = Set(Self.thumbnailWindows(s))
         if thumbnails.keys.contains(where: { !ids.contains($0) }) {
             thumbnails = thumbnails.filter { ids.contains($0.key) }
         }
-        for id in ids where thumbnails[id] == nil {
-            let path = core.thumbnailPath(Int64(id))
-            if !path.isEmpty, let img = UIImage(contentsOfFile: path) { thumbnails[id] = img }
+        let toLoad = ids.filter { thumbnails[$0] == nil }
+        guard !toLoad.isEmpty else { return }
+        Self.imageQueue.async { [weak self] in
+            var loaded: [UInt32: UIImage] = [:]
+            for id in toLoad {
+                let path = core.thumbnailPath(Int64(id))
+                if let img = Self.decodeImage(at: path) {
+                    loaded[id] = img
+                }
+            }
+            guard !loaded.isEmpty else { return }
+            DispatchQueue.main.async {
+                guard let self, self.connection.host.hostID == hostID else { return }
+                for (id, img) in loaded where self.thumbnails[id] == nil {
+                    self.thumbnails[id] = img
+                }
+            }
         }
     }
 
-    /// The still of a computer's screen kept from last time, read once.
+    /// The still of a computer's screen kept from last time, read once off the main thread.
     func loadScreenStill(_ hostID: String) {
-        guard let core else { return }
-        if screenStills[hostID] == nil {
-            let path = core.screenStillPath(hostID)
-            if !path.isEmpty, let img = UIImage(contentsOfFile: path) { screenStills[hostID] = img }
-        }
-        if wallpapers[hostID] == nil {
-            let wp = core.wallpaperPath(hostID)
-            if !wp.isEmpty, let img = UIImage(contentsOfFile: wp) { wallpapers[hostID] = img }
+        guard !hostID.isEmpty, let core else { return }
+        let needStill = screenStills[hostID] == nil
+        let needWall = wallpapers[hostID] == nil
+        guard (needStill || needWall), !loadingStills.contains(hostID) else { return }
+        loadingStills.insert(hostID)
+        Self.imageQueue.async { [weak self] in
+            let still = needStill ? Self.decodeImage(at: core.screenStillPath(hostID)) : nil
+            let wall = needWall ? Self.decodeImage(at: core.wallpaperPath(hostID)) : nil
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.loadingStills.remove(hostID)
+                if let still, self.screenStills[hostID] == nil { self.screenStills[hostID] = still }
+                if let wall, self.wallpapers[hostID] == nil { self.wallpapers[hostID] = wall }
+            }
         }
     }
 

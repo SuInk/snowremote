@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -182,37 +183,70 @@ func BuiltinPresets() []PresetSpec {
 type Registry struct {
 	presets []PresetSpec
 
-	mu       sync.Mutex
-	resolved []resolvedPreset // what's installed, looked up at most every resolveTTL
-	at       time.Time
+	mu         sync.Mutex
+	resolved   []resolvedPreset // what's installed, looked up at most every resolveTTL
+	at         time.Time
+	refreshing bool
+	ready      chan struct{}
 }
 
 type resolvedPreset struct {
 	appPath, bundleID, cliPath string
 }
 
-// resolveTTL: looking for installed apps runs a process per app, so it isn't done on every snapshot.
+// resolveTTL: looking for installed apps touches the filesystem, so it refreshes in the background.
 const resolveTTL = 30 * time.Second
 
 func (r *Registry) installed() []resolvedPreset {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.resolved != nil && time.Since(r.at) < resolveTTL {
-		return r.resolved
+	if r.resolved != nil {
+		res := r.resolved
+		if time.Since(r.at) >= resolveTTL && !r.refreshing {
+			r.refreshing = true
+			go r.refresh()
+		}
+		r.mu.Unlock()
+		return res
 	}
+	if !r.refreshing {
+		r.refreshing = true
+		r.ready = make(chan struct{})
+		go r.refresh()
+	}
+	wait := r.ready
+	r.mu.Unlock()
+	if wait != nil {
+		<-wait
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.resolved
+}
+
+func (r *Registry) refresh() {
 	out := make([]resolvedPreset, len(r.presets))
 	for i, p := range r.presets {
 		appPath, bundleID := resolveGUIApp(p)
 		out[i] = resolvedPreset{appPath: appPath, bundleID: bundleID, cliPath: resolveCLI(p.CLICandidates)}
 	}
+	r.mu.Lock()
 	r.resolved, r.at = out, time.Now()
-	return out
+	r.refreshing = false
+	if r.ready != nil {
+		close(r.ready)
+		r.ready = nil
+	}
+	r.mu.Unlock()
 }
 
 func NewRegistry() *Registry {
-	return &Registry{
-		presets: BuiltinPresets(),
+	r := &Registry{
+		presets:    BuiltinPresets(),
+		refreshing: true,
+		ready:      make(chan struct{}),
 	}
+	go r.refresh()
+	return r
 }
 
 // Snapshot builds the complete AppEntry list combining first-class presets and active GUI windows.
@@ -373,6 +407,68 @@ func (r *Registry) LaunchGUIApp(req protocol.LaunchAppRequest) error {
 	return exec.Command(req.AppID, req.Args...).Start()
 }
 
+type cachedBundleID struct {
+	modTime  time.Time
+	bundleID string
+}
+
+var (
+	bundleIDMu    sync.Mutex
+	bundleIDCache = map[string]cachedBundleID{}
+)
+
+func readMacBundleID(appPath string) string {
+	infoPath := filepath.Join(appPath, "Contents", "Info.plist")
+	st, err := os.Stat(infoPath)
+	if err != nil {
+		return ""
+	}
+	bundleIDMu.Lock()
+	if c, ok := bundleIDCache[infoPath]; ok && c.modTime.Equal(st.ModTime()) {
+		bundleIDMu.Unlock()
+		return c.bundleID
+	}
+	bundleIDMu.Unlock()
+
+	var bid string
+	if raw, err := os.ReadFile(infoPath); err == nil && bytes.Contains(raw, []byte("CFBundleIdentifier")) && !bytes.HasPrefix(raw, []byte("bplist")) {
+		bid = extractXMLPlistString(string(raw), "CFBundleIdentifier")
+	}
+	if bid == "" {
+		if out, err := exec.Command("defaults", "read", filepath.Join(appPath, "Contents", "Info"), "CFBundleIdentifier").Output(); err == nil {
+			bid = strings.TrimSpace(string(out))
+		}
+	}
+
+	bundleIDMu.Lock()
+	bundleIDCache[infoPath] = cachedBundleID{modTime: st.ModTime(), bundleID: bid}
+	bundleIDMu.Unlock()
+	return bid
+}
+
+func extractXMLPlistString(xml, key string) string {
+	needle := "<key>" + key + "</key>"
+	i := strings.Index(xml, needle)
+	if i < 0 {
+		return ""
+	}
+	rest := xml[i+len(needle):]
+	openTag := strings.Index(rest, "<string>")
+	if openTag < 0 {
+		return ""
+	}
+	// Make sure another <key> wasn't crossed before <string>.
+	if nextKey := strings.Index(rest, "<key>"); nextKey >= 0 && nextKey < openTag {
+		return ""
+	}
+	rest = rest[openTag+len("<string>"):]
+	closeTag := strings.Index(rest, "</string>")
+	if closeTag < 0 {
+		return ""
+	}
+	return strings.TrimSpace(rest[:closeTag])
+}
+
 func resolveGUIApp(p PresetSpec) (appPath string, bundleID string) {
 	if len(p.BundleIDs) > 0 {
 		bundleID = p.BundleIDs[0]
@@ -380,12 +476,8 @@ func resolveGUIApp(p PresetSpec) (appPath string, bundleID string) {
 	if runtime.GOOS == "darwin" {
 		for _, candidate := range p.MacAppPaths {
 			if st, err := os.Stat(candidate); err == nil && st.IsDir() {
-				// Verify bundle identifier if Info.plist is readable
-				if out, err := exec.Command("defaults", "read", filepath.Join(candidate, "Contents", "Info"), "CFBundleIdentifier").Output(); err == nil {
-					bid := strings.TrimSpace(string(out))
-					if bid != "" {
-						bundleID = bid
-					}
+				if bid := readMacBundleID(candidate); bid != "" {
+					bundleID = bid
 				}
 				return candidate, bundleID
 			}

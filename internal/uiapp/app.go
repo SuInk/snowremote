@@ -27,6 +27,8 @@ import (
 	"anyremote/internal/platform"
 	"anyremote/internal/protocol"
 	"anyremote/internal/sshconn"
+	"anyremote/internal/tailnet"
+	"anyremote/internal/wgnet"
 )
 
 const (
@@ -147,6 +149,8 @@ type App struct {
 	discovered       []discovery.DiscoveredHost
 	endpointInput    string
 	desiredEndpoint  string
+	desiredEndpoints []string
+	dialCancel       context.CancelFunc
 	reconnecting     bool
 	reconnectAttempt int
 	reconnectSeq     uint64
@@ -452,6 +456,7 @@ func (a *App) AttachWindow(win *mygo.Window) {
 			mygo.App.Quit()
 		}
 	})
+	a.discovered = a.scanner.List()
 	a.refreshPermissionsUI()
 
 	if runtime.GOOS != "ios" && runtime.GOOS != "android" && a.endpointInput != "" && a.conn == nil && !a.connecting {
@@ -459,6 +464,8 @@ func (a *App) AttachWindow(win *mygo.Window) {
 	}
 
 	go func() {
+		scanChanges, scanUnsub := a.scanner.Subscribe()
+		defer scanUnsub()
 		discTick := time.NewTicker(2 * time.Second)
 		defer discTick.Stop()
 		secTick := time.NewTicker(time.Second)
@@ -469,6 +476,12 @@ func (a *App) AttachWindow(win *mygo.Window) {
 			defer permTick.Stop()
 			permCh = permTick.C
 		}
+		syncDiscovered := func() {
+			list := a.scanner.List()
+			a.runUI(func() {
+				a.discovered = list
+			})
+		}
 		for {
 			select {
 			case <-a.scanCtx.Done():
@@ -478,11 +491,10 @@ func (a *App) AttachWindow(win *mygo.Window) {
 				if a.hostPageVisible.Load() {
 					a.runUI(func() {})
 				}
+			case <-scanChanges:
+				syncDiscovered()
 			case <-discTick.C:
-				list := a.scanner.List()
-				a.runUI(func() {
-					a.discovered = list
-				})
+				syncDiscovered()
 			case <-permCh:
 				a.runUI(func() {
 					a.refreshPermissionsUI()
@@ -1929,6 +1941,15 @@ func (a *App) renderTerminalView(c *ui.Context) {
 // MARK: - Connection & Session Actions
 
 func (a *App) connectToEndpoint(endpoint string) {
+	a.connectToEndpoints(strings.Split(endpoint, ","))
+}
+
+func (a *App) connectToEndpoints(rawCands []string) {
+	cands := clientconn.DedupeEndpoints(rawCands)
+	if len(cands) == 0 {
+		return
+	}
+	endpoint := cands[0]
 	if a.isOwnEndpoint(endpoint) {
 		a.errorBanner = tr("这是本机自己，不能连接并控制本机")
 		a.page = navDevices
@@ -1936,6 +1957,7 @@ func (a *App) connectToEndpoint(endpoint string) {
 	}
 	a.disconnectRemote()
 	a.desiredEndpoint = endpoint
+	a.desiredEndpoints = cands
 	a.connecting = true
 	a.connectingSince = time.Now()
 	if a.win != nil {
@@ -1974,15 +1996,48 @@ func (a *App) isOwnEndpoint(endpoint string) bool {
 	return false
 }
 
+func overlayFallback(cands []string, tried string) string {
+	isOv := func(ep string) bool {
+		addr, ok := clientconn.DialAddr(ep)
+		return ok && (tailnet.Usable(addr) || wgnet.Usable(addr))
+	}
+	if isOv(tried) {
+		return ""
+	}
+	for _, c := range cands {
+		if c != tried && isOv(c) {
+			return c
+		}
+	}
+	return ""
+}
+
 func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) {
 	forceTCP := a.settings.ForceTCP
+	cands := append([]string(nil), a.desiredEndpoints...)
+	if len(cands) == 0 && endpoint != "" {
+		cands = []string{endpoint}
+	}
+	if a.dialCancel != nil {
+		a.dialCancel()
+	}
+	dialCtx, dialCancel := context.WithCancel(a.scanCtx)
+	a.dialCancel = dialCancel
+	rowEP := endpoint
 	go func() {
-		cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
-			Endpoint:   endpoint,
-			Store:      a.authStore,
-			ICEServers: protocol.DefaultSTUN(),
-			ForceTCP:   forceTCP,
-			Callbacks: clientconn.Callbacks{
+		defer dialCancel()
+		ep, preConn, preVia := clientconn.RaceEndpoints(dialCtx, cands)
+		if dialCtx.Err() != nil {
+			if preConn != nil {
+				_ = preConn.Close()
+			}
+			return
+		}
+		if ep == "" {
+			ep = endpoint
+		}
+		makeCallbacks := func() clientconn.Callbacks {
+			return clientconn.Callbacks{
 				OnSnapshot: func(s protocol.StateSnapshot) {
 					a.runUI(func() {
 						wasLocked := a.snapshot.Host.ScreenLocked
@@ -2084,8 +2139,28 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 						}
 					})
 				},
-			},
+			}
+		}
+		cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
+			Endpoint:            ep,
+			Store:               a.authStore,
+			ICEServers:          protocol.DefaultSTUN(),
+			ForceTCP:            forceTCP,
+			PreDialedConn:       preConn,
+			PreDialedViaTailnet: preVia,
+			Callbacks:           makeCallbacks(),
 		})
+		if err != nil && !errors.Is(err, clientconn.ErrSelfConnect) && dialCtx.Err() == nil {
+			if fb := overlayFallback(cands, ep); fb != "" {
+				cli, snap, err = clientconn.Connect(clientconn.ConnectOptions{
+					Endpoint:   fb,
+					Store:      a.authStore,
+					ICEServers: protocol.DefaultSTUN(),
+					ForceTCP:   forceTCP,
+					Callbacks:  makeCallbacks(),
+				})
+			}
+		}
 
 		a.runUI(func() {
 			if seq != a.reconnectSeq {
@@ -2100,6 +2175,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					// Not something a retry fixes: this endpoint is this device's own host.
 					a.reconnecting = false
 					a.desiredEndpoint = ""
+					a.desiredEndpoints = nil
 					a.errorBanner = tr("这是本机自己，不能连接并控制本机")
 					a.page = navDevices
 					return
@@ -2109,7 +2185,8 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					// The computer doesn't take this device: it is on another Tailscale account, and unpaired.
 					a.reconnecting = false
 					a.desiredEndpoint = ""
-					a.failedEP = endpoint
+					a.desiredEndpoints = nil
+					a.failedEP = rowEP
 					a.failedMsg = tr("这台电脑没有接受连接：两台设备要登录同一个 Tailscale 账号")
 					a.page = navDevices
 					return
@@ -2120,7 +2197,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					return
 				}
 				// Said on the computer's own row (or under the list), not in a strip at the top.
-				a.failedEP = endpoint
+				a.failedEP = rowEP
 				a.failedMsg = clientconn.DescribeDialError(err)
 				if a.failedMsg == "" {
 					a.failedMsg = tr("无法连接电脑：") + err.Error()
@@ -2268,8 +2345,13 @@ func (a *App) frameDecodeWorker() {
 }
 
 func (a *App) disconnectRemote() {
+	if a.dialCancel != nil {
+		a.dialCancel()
+		a.dialCancel = nil
+	}
 	a.disablePortraitReflowAndRestore()
 	a.desiredEndpoint = ""
+	a.desiredEndpoints = nil
 	a.reconnecting = false
 	a.reconnectSeq++
 	a.closeActiveTermWidget()

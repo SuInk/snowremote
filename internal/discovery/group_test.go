@@ -67,3 +67,15 @@ func TestScannerKeepsLANAndTailscaleAddresses(t *testing.T) {
 		t.Fatalf("away from home: %+v", l)
 	}
 }
+
+func TestScannerSubscribeFiresImmediately(t *testing.T) {
+	s := NewScanner()
+	ch, unsub := s.Subscribe()
+	defer unsub()
+	s.Upsert(DiscoveredHost{Host: protocol.HostInfo{HostID: "h1", Hostname: "mac"}, Endpoint: "192.168.1.10:7890", Source: "lan"})
+	select {
+	case <-ch:
+	case <-time.After(100 * time.Millisecond):
+		t.Fatal("Subscribe did not notify on Upsert")
+	}
+}

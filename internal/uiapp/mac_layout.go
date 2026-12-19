@@ -73,7 +73,11 @@ func (a *App) openComputer(sc sideComputer, reachable bool) {
 	case reachable && !(a.connecting && a.desiredEndpoint == sc.ep):
 		a.selectedHostID = sc.ep
 		a.endpointInput = sc.ep
-		a.connectToEndpoint(sc.ep)
+		if len(sc.eps) > 1 {
+			a.connectToEndpoints(sc.eps)
+		} else {
+			a.connectToEndpoint(sc.ep)
+		}
 		if a.page != navTerminals {
 			a.page = navWindows
 		}

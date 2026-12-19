@@ -49,17 +49,18 @@ func (c *Core) Wake(hostID, targetsJSON, relays string) (string, error) {
 		relayErr = err
 	}
 	if rep.Relayed == 0 {
+		var allEps []string
 		for _, group := range strings.Split(relays, ";") {
-			eps := splitEndpoints(group)
-			if len(eps) == 0 {
-				continue
-			}
-			n, name, err := c.wakeVia(eps, hostID, targets)
+			allEps = append(allEps, splitEndpoints(group)...)
+		}
+		allEps = clientconn.DedupeEndpoints(allEps)
+		if len(allEps) > 0 {
+			n, name, err := c.wakeVia(allEps, hostID, targets)
 			if err == nil && n > 0 {
 				rep.Relayed, rep.Via = n, name
-				break
+			} else {
+				relayErr = err
 			}
-			relayErr = err
 		}
 	}
 	wg.Wait()
@@ -97,7 +98,12 @@ func (c *Core) wakeVia(eps []string, wakeHostID string, targets []protocol.WakeT
 	ch := make(chan got, len(eps))
 	for _, ep := range eps {
 		go func(ep string) {
-			cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{Endpoint: ep, Store: c.store, ForceTCP: true})
+			cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
+				Endpoint:    ep,
+				Store:       c.store,
+				ForceTCP:    true,
+				DialTimeout: 4 * time.Second,
+			})
 			if err == nil && snap.Host.HostID == wakeHostID {
 				_ = cli.Close() // the one to wake: it can't wake itself
 				cli, err = nil, errors.New("要唤醒的电脑自己不能帮忙")
