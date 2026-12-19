@@ -584,6 +584,7 @@ func (a *App) startEmbeddedHost() {
 		a.localHostErr = fmt.Sprintf(tr("端口 %d 已被占用"), protocol.DefaultPort)
 		return
 	}
+	srv.SetClipboardSharing(!a.settings.ClipboardShareOff)
 	a.localHost = srv
 	a.localHostCtx = ctx
 	a.localHostCancel = cancel

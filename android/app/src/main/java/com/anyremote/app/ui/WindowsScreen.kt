@@ -171,6 +171,8 @@ fun WindowsScreen(model: AppModel) {
             // A file from the share sheet on its way to the computer.
             model.files.upload?.let {
                 com.anyremote.app.stream.UploadCapsule(it, Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 16.dp, end = 16.dp))
+            } ?: model.clipboard.notice?.let {
+                com.anyremote.app.stream.ClipCapsule(it, Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 16.dp, end = 16.dp))
             }
         }
     }

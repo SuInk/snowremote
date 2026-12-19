@@ -44,6 +44,7 @@ const (
 	EventTextFocus    = "text_focus"    // protocol.TextFocus: a click landed in a text box, or didn't
 	EventStreamStats  = "stream_stats"  // protocol.StreamStats: how the picture is doing, once a second
 	EventFileProgress = "file_progress" // {"upload_id","sent","total"}: a file on its way to the computer
+	EventClipboard    = "clipboard"     // {"text"}: what the computer copied, for this device's clipboard
 )
 
 // Listener hears the core's events.
@@ -377,6 +378,11 @@ func (c *Core) dial(seq uint64, endpoint, fallback string) {
 			OnTextFocus: func(t protocol.TextFocus) {
 				if c.current(seq) {
 					c.emit(EventTextFocus, t)
+				}
+			},
+			OnClipboard: func(text string) {
+				if c.current(seq) {
+					c.emit(EventClipboard, map[string]string{"text": text})
 				}
 			},
 			OnAppIcon: func(ic protocol.AppIcon) {
@@ -1205,6 +1211,22 @@ func (c *Core) saveThumbnail(th protocol.WindowThumbnail) {
 }
 
 // LaunchApp starts an app on the computer.
+// SendClipboard puts text copied on this device on the computer's clipboard.
+func (c *Core) SendClipboard(text string) error {
+	cli := c.client()
+	if cli == nil {
+		return errors.New("没有连接电脑")
+	}
+	return cli.SyncClipboard(text)
+}
+
+// RequestClipboard asks for what is copied on the computer; it comes as EventClipboard.
+func (c *Core) RequestClipboard() {
+	if cli := c.client(); cli != nil {
+		_ = cli.RequestClipboard()
+	}
+}
+
 func (c *Core) LaunchApp(appID string) {
 	if cli := c.client(); cli != nil {
 		_ = cli.LaunchApp(appID, "")

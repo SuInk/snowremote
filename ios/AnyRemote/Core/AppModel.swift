@@ -83,6 +83,15 @@ final class AppModel: ObservableObject {
 
     /// A file on its way to the computer (the progress capsule), and files shared in from other apps.
     @Published var upload: Upload?
+    /// A short line on the clipboard shared with the computer (Clipboard.swift); clears itself.
+    @Published var clipNotice: String? {
+        didSet {
+            guard let n = clipNotice else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                if self?.clipNotice == n { self?.clipNotice = nil }
+            }
+        }
+    }
     var currentUploadID = ""
     @Published var incomingFiles: [URL]?
 
@@ -175,7 +184,10 @@ final class AppModel: ObservableObject {
         bonjour.start()
         reopenLastWindow()
         switch connection.phase {
-        case .connected, .connecting:
+        case .connected:
+            requestComputerClipboard() // what was copied on the computer while away
+            return
+        case .connecting:
             return
         case .failed where connection.errorCode != MobilecoreErrCodeLost && reconnectTries == 0:
             return // a refusal, which a retry won't fix
@@ -251,6 +263,7 @@ final class AppModel: ObservableObject {
             switch s.phase {
             case .connected:
                 remember(s)
+                if was != .connected { requestComputerClipboard() }
                 let reconnected = reconnectTries > 0 && s.host.hostID == reconnectHostID
                 stopReconnecting()
                 // Back after a drop: stay where you were (the window open, the same tab).
@@ -321,6 +334,8 @@ final class AppModel: ObservableObject {
             }
         case MobilecoreEventFileProgress:
             noteUploadProgress(data)
+        case MobilecoreEventClipboard:
+            computerClipboard(data)
         case MobilecoreEventStreamStats:
             // A still picture sends nothing: keep showing the last second that had frames.
             if let st = try? dec.decode(StreamStats.self, from: data), st.fps > 0 { streamStats = st }

@@ -108,7 +108,7 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 	ui.Text(c, "AnyRemote "+shownVersion()).FontSize(11.5).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
 }
 
-// renderMacSwitches is 开机时打开 and 保持唤醒.
+// renderMacSwitches is 开机时打开, 保持唤醒 and 共享剪贴板.
 func (a *App) renderMacSwitches(c *ui.Context) {
 	groupedCard(c, func() {
 		macSettingRow(c, tr("开机时打开"), openAtLoginHint(), func() {
@@ -129,6 +129,17 @@ func (a *App) renderMacSwitches(c *ui.Context) {
 				a.settings.KeepAwakeOff = !on
 				a.saveSettings()
 				a.applyKeepAwake()
+			}
+		})
+		macRowDivider(c)
+		macSettingRow(c, tr("共享剪贴板"), tr("已连接的手机可以拿到这台 Mac 复制的文字，也可以把文字粘贴过来。"), func() {
+			on := !a.settings.ClipboardShareOff
+			if macSwitch(c.Key("gen-clip"), &on).Label(tr("共享剪贴板")).Changed() {
+				a.settings.ClipboardShareOff = !on
+				a.saveSettings()
+				if a.localHost != nil {
+					a.localHost.SetClipboardSharing(on)
+				}
 			}
 		})
 	})

@@ -62,6 +62,8 @@ type Server struct {
 	plat    platform.Provider
 	httpSrv *http.Server
 	privacy privacyState // 隐私屏保: setPrivacy
+	// clipOff: the computer's clipboard isn't shared with devices (SetClipboardSharing).
+	clipOff atomic.Bool
 	// stopTailnet stops serving on the in-process Tailscale node (internal/tailnet), if any.
 	stopTailnet func()
 
@@ -154,6 +156,12 @@ func NewServer(cfg Config) (*Server, error) {
 	})
 	return s, nil
 }
+
+// SetClipboardSharing turns the sharing of this computer's clipboard with devices on (the default) or off.
+func (s *Server) SetClipboardSharing(on bool) { s.clipOff.Store(!on) }
+
+// ClipboardSharing reports whether this computer's clipboard is shared with devices.
+func (s *Server) ClipboardSharing() bool { return !s.clipOff.Load() }
 
 func (s *Server) PIN() string {
 	return s.auth.PIN()
@@ -1328,8 +1336,20 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 
 	case protocol.MsgClipboardSync:
 		var cp protocol.ClipboardPayload
-		if json.Unmarshal(env.Payload, &cp) == nil && cp.Text != "" {
+		if json.Unmarshal(env.Payload, &cp) == nil && cp.Text != "" && len(cp.Text) <= protocol.MaxClipboardText && c.srv.ClipboardSharing() {
 			_ = c.srv.plat.WriteClipboard(cp.Text)
+		}
+
+	case protocol.MsgClipboardGet:
+		// What is copied now, asked for as the device comes back to the front (never logged).
+		out := protocol.ClipboardPayload{Off: !c.srv.ClipboardSharing()}
+		if !out.Off {
+			if txt, _, ok := c.srv.plat.ReadClipboard(-1); ok && len(txt) <= protocol.MaxClipboardText {
+				out.Text = txt
+			}
+		}
+		if e, err := protocol.NewEnvelope(protocol.MsgClipboardSync, env.RequestID, out); err == nil {
+			_ = c.sendEnvelope(e)
 		}
 
 	case protocol.MsgUnlockHost:
@@ -1872,7 +1892,7 @@ func (c *clientConn) watchAppPopupsAndClipboard(ctx context.Context, targetWinID
 		case <-ticker.C:
 			if txt, nextChange, changed := c.srv.plat.ReadClipboard(lastClipChange); changed {
 				lastClipChange = nextChange
-				if txt != "" {
+				if txt != "" && len(txt) <= protocol.MaxClipboardText && c.srv.ClipboardSharing() {
 					cpEnv, _ := protocol.NewEnvelope(protocol.MsgClipboardSync, "", protocol.ClipboardPayload{Text: txt})
 					_ = c.sendEnvelope(cpEnv)
 				}

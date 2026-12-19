@@ -616,6 +616,12 @@ func (c *Client) SendFile(uploadID, name string, r io.Reader, size int64, window
 	}
 }
 
+// RequestClipboard asks for what is copied on the computer now; it arrives through OnClipboard
+// (nothing arrives when it is empty, too large, or the computer doesn't share its clipboard).
+func (c *Client) RequestClipboard() error {
+	return c.sendControl(protocol.MsgClipboardGet, struct{}{})
+}
+
 // RequestKeyframe asks for a keyframe of windowID (0: every window) after a picture was lost.
 func (c *Client) RequestKeyframe(windowID uint32) error {
 	return c.sendControl(protocol.MsgKeyframeRequest, protocol.KeyframeRequest{WindowID: windowID})
@@ -624,6 +630,9 @@ func (c *Client) RequestKeyframe(windowID uint32) error {
 func (c *Client) SyncClipboard(text string) error {
 	if text == "" {
 		return nil
+	}
+	if len(text) > protocol.MaxClipboardText {
+		return errors.New("复制的内容太大")
 	}
 	return c.sendControl(protocol.MsgClipboardSync, protocol.ClipboardPayload{Text: text})
 }
@@ -1060,7 +1069,7 @@ func (c *Client) readLoop() {
 			}
 		case protocol.MsgClipboardSync:
 			var cp protocol.ClipboardPayload
-			if json.Unmarshal(env.Payload, &cp) == nil && cp.Text != "" && c.cb.OnClipboard != nil {
+			if json.Unmarshal(env.Payload, &cp) == nil && cp.Text != "" && len(cp.Text) <= protocol.MaxClipboardText && c.cb.OnClipboard != nil {
 				c.cb.OnClipboard(cp.Text)
 			}
 		case protocol.MsgStateSnapshot:

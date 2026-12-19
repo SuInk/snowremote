@@ -55,8 +55,10 @@ struct StreamView: View {
         }
         .overlay(alignment: .top) {
             if let up = model.upload { UploadCapsule(upload: up).padding(.top, 52) }
+            else if let n = model.clipNotice { ClipCapsule(text: n).padding(.top, 52) }
         }
         .animation(.spring(response: 0.35), value: model.upload)
+        .animation(.spring(response: 0.35), value: model.clipNotice)
         .background(Color.black)
         .preferredColorScheme(.dark) // the phone's own status bar above the picture, light on black
         .sheet(isPresented: $model.unlockSheet) { UnlockSheet() }
@@ -622,6 +624,8 @@ private struct StreamControls<Split: View, Back: View>: View {
 
     @ViewBuilder
     private var keyChips: some View {
+        // The phone's copied text, onto the computer's clipboard and pasted into the window.
+        PasteToComputerButton { active.key("v", modifiers: ["cmd"]) }
         ForEach(keys.indices, id: \.self) { i in
             let k = keys[i]
             chip(k.0) { active.key(k.1, modifiers: k.2) }
