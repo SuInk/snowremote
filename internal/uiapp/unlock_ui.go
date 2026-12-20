@@ -173,6 +173,10 @@ func (a *App) renderRemoteLockCard(c *ui.Context, keyPrefix string) {
 	t := c.Theme()
 	h := a.snapshot.Host
 	autoUnlock, saved := a.authStore.GetUnlockMeta(h.HostID)
+	if macStyle {
+		a.renderMacLockCard(c, keyPrefix, autoUnlock, saved)
+		return
+	}
 
 	ui.Column(c.Key(keyPrefix+"-card")).FillWidth().Padding(16).Gap(12).Radius(14).
 		Background(t.Surface).Border(1, t.Warning.Alpha(0.45)).Children(func() {
@@ -252,6 +256,76 @@ func (a *App) renderRemoteLockCard(c *ui.Context, keyPrefix string) {
 				Disabled(a.unlockPasswordDraft == "").Clicked() {
 				a.SubmitUnlockWithDraft(false)
 			}
+		})
+	})
+}
+
+// renderMacLockCard is the locked-Mac card in the app's own grouped style: one quiet row that
+// says so, and the password on the same line with a capsule button, rather than a yellow box.
+func (a *App) renderMacLockCard(c *ui.Context, keyPrefix string, autoUnlock, saved bool) {
+	t := c.Theme()
+	h := a.snapshot.Host
+	groupedCard(c, func() {
+		ui.Row(c.Key(keyPrefix+"-card")).FillWidth().MinHeight(52).Padding(10, 12).Gap(12).AlignItems(ui.Center).Children(func() {
+			sf(c, "lock.fill", svgLock, 16).Color(t.Text.Alpha(0.7))
+			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+				title := tr("已锁屏")
+				if h.Hostname != "" {
+					title = fmt.Sprintf(tr("%s 已锁屏"), h.Hostname)
+				}
+				ui.Text(c, title).FontSize(13).FontWeight(500).SingleLine()
+				sub := tr("输入登录密码，点亮屏幕并解锁")
+				if h.LoginUser != "" {
+					sub = fmt.Sprintf(tr("输入 %s 的登录密码，点亮屏幕并解锁"), h.LoginUser)
+				}
+				if a.unlockBannerIsErr && a.unlockBannerMsg != "" {
+					ui.Text(c, a.unlockBannerMsg).FontSize(11.5).TextColor(t.Danger).SingleLine()
+				} else {
+					ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+				}
+			})
+			switch {
+			case a.unlockInProgress:
+				ui.Spinner(c).Size(14, 14)
+				ui.Text(c, tr("正在解锁…")).FontSize(12).TextColor(t.TextMuted)
+			case saved && !a.unlockEditorOpen:
+				if macLink(c, keyPrefix+"-chg", tr("修改密码")) {
+					a.unlockEditorOpen = true
+				}
+				if macButton(c.Key(keyPrefix+"-oneclick"), tr("解锁"), true).Clicked() {
+					a.TriggerSavedUnlockNow()
+				}
+			default:
+				in := ui.TextInput(c.Key(keyPrefix+"-pwd"), &a.unlockPasswordDraft).
+					Password().Placeholder(tr("登录密码")).ReturnKey(ui.ReturnDone).Width(200)
+				if in.Submitted() && a.unlockPasswordDraft != "" {
+					a.SubmitUnlockWithDraft(false)
+				}
+				if saved && a.unlockEditorOpen && macLink(c, keyPrefix+"-cancel", tr("取消")) {
+					a.unlockEditorOpen = false
+					a.unlockPasswordDraft = ""
+				}
+				if macButton(c.Key(keyPrefix+"-submit"), tr("解锁"), true).Disabled(a.unlockPasswordDraft == "").Clicked() {
+					a.SubmitUnlockWithDraft(false)
+				}
+			}
+		})
+		macRowDivider(c)
+		ui.Row(c).FillWidth().MinHeight(40).Padding(6, 12).Gap(12).AlignItems(ui.Center).Children(func() {
+			if saved && !a.unlockEditorOpen {
+				ui.Text(c, tr("锁屏时自动解锁")).FontSize(12.5).Grow(1)
+				au := autoUnlock
+				if macSwitch(c.Key(keyPrefix+"-autosw"), &au).Label(tr("锁屏时自动解锁")).Changed() {
+					_ = a.authStore.SetAutoUnlock(h.HostID, au)
+					if au {
+						a.unlockFailedThisLock = false
+						a.TriggerSavedUnlockNow()
+					}
+				}
+				return
+			}
+			ui.Text(c, tr("记住密码，下次锁屏自动解锁")).FontSize(12.5).Grow(1)
+			macSwitch(c.Key(keyPrefix+"-save"), &a.unlockSaveChecked).Label(tr("记住密码，下次锁屏自动解锁"))
 		})
 	})
 }

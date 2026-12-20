@@ -1008,5 +1008,12 @@
   "没装 AnyRemote 的服务器": "A server without AnyRemote",
   "进入桌面": "Enter Desktop",
   "返回我的设备": "Back to My Devices",
-  "主窗口": "Main window"
+  "主窗口": "Main window",
+  "%s 已锁屏": "%s is locked",
+  "输入登录密码，点亮屏幕并解锁": "Enter the login password to wake and unlock it",
+  "输入 %s 的登录密码，点亮屏幕并解锁": "Enter %s's login password to wake and unlock it",
+  "正在解锁…": "Unlocking…",
+  "登录密码": "Login password",
+  "锁屏时自动解锁": "Unlock automatically when locked",
+  "记住密码，下次锁屏自动解锁": "Remember the password and unlock automatically next time"
 }
