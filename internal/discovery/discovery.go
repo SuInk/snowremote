@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os/exec"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -291,7 +292,7 @@ func (s *Scanner) listenAndQueryLAN(ctx context.Context) {
 				}
 				s.Upsert(DiscoveredHost{
 					Host:     pkt.Host,
-					Endpoint: fmt.Sprintf("%s:%d", remote.IP.String(), port),
+					Endpoint: net.JoinHostPort(remote.IP.String(), strconv.Itoa(port)),
 					Source:   "lan",
 				})
 			}
@@ -384,7 +385,7 @@ func (s *Scanner) pollTailscaleAndLoopback(ctx context.Context, defaultPort int)
 					delete(inFlight, ip)
 					inFlightMu.Unlock()
 				}()
-				info, err := probeHTTPInfo(ctx, fmt.Sprintf("%s:%d", ip, defaultPort), overlayProbeTimeout)
+				info, err := probeHTTPInfo(ctx, net.JoinHostPort(ip, strconv.Itoa(defaultPort)), overlayProbeTimeout)
 				if err != nil {
 					return
 				}
@@ -475,7 +476,7 @@ func groupByHost(ips []string, found []*protocol.HostInfo, port int, path func(i
 			byID[info.HostID] = e
 			order = append(order, info.HostID)
 		}
-		ep := fmt.Sprintf("%s:%d", ips[i], port)
+		ep := net.JoinHostPort(ips[i], strconv.Itoa(port))
 		if p, _ := path(ips[i]); p == "direct" {
 			e.addrs = append([]string{ep}, e.addrs...)
 		} else {

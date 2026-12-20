@@ -93,8 +93,9 @@ type Client struct {
 	powerWait map[string]chan protocol.PowerResult // power requests waiting, by action
 
 	forceTCP atomic.Bool
-	// viaTailnet: the connection went through the in-process Tailscale node. WireGuard already makes
-	// that path direct and sealed, so it stays on it (no WebRTC upgrade) and says so in Route.
+	// viaTailnet: the signaling WebSocket went through the in-process Tailscale/WireGuard node.
+	// WebRTC still upgrades media to direct physical OS UDP (excluding tunnel/CGNAT virtual IPs) so
+	// native IPv6 / domestic STUN can bypass DERP relays and user-space TCP head-of-line blocking.
 	viaTailnet  bool
 	streamCodec atomic.Value  // string: "h264" or ""
 	privacy     atomic.Bool   // whole displays: cover the computer's screens (SetPrivacy)
@@ -1049,7 +1050,7 @@ func (c *Client) rtcSupervisor() {
 	tk := time.NewTicker(rtcTick)
 	defer tk.Stop()
 	for {
-		if !c.forceTCP.Load() && !c.viaTailnet && c.rtcDue(time.Now()) {
+		if !c.forceTCP.Load() && c.rtcDue(time.Now()) {
 			c.startWebRTCUpgrade()
 		}
 		select {
@@ -1097,6 +1098,7 @@ func (c *Client) kickRTC() {
 func (c *Client) startWebRTCUpgrade() {
 	var peer *transport.Peer // set under rtcMu once made; the callbacks read it under rtcMu
 	made, offer, err := transport.NewOfferPeer(c.iceServers, transport.PeerCallbacks{
+		HoldTrickle: true,
 		OnFrame: func(vf protocol.VideoFrame) {
 			c.acknowledgeAndDeliverFrame(vf)
 		},
@@ -1144,6 +1146,7 @@ func (c *Client) startWebRTCUpgrade() {
 	}
 	offer.Sealed = c.sec != nil // ask for sealed data channels (see protocol.WebRTCSDPPayload)
 	_ = c.sendControl(protocol.MsgWebRTCOffer, offer)
+	peer.StartTrickle()
 }
 
 func (c *Client) readLoop() {

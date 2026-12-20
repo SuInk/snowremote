@@ -283,7 +283,7 @@ func NewServer(cfg Config) (*Server, error) {
 		cfg.Port = protocol.DefaultPort
 	}
 	if cfg.ListenAddr == "" {
-		cfg.ListenAddr = fmt.Sprintf("0.0.0.0:%d", cfg.Port)
+		cfg.ListenAddr = fmt.Sprintf(":%d", cfg.Port)
 	}
 	store, err := auth.LoadOrCreateStore(cfg.ConfigDir, cfg.FixedPIN)
 	if err != nil {
@@ -2304,7 +2304,8 @@ func (c *clientConn) handleWebRTCOffer(offer protocol.WebRTCSDPPayload, reqID st
 	}
 
 	peer, ans, err := transport.NewAnswerPeer(offer, c.srv.iceServers(), transport.PeerCallbacks{
-		OnInput: c.injectInput,
+		HoldTrickle: true,
+		OnInput:     c.injectInput,
 		OnCandidate: func(cand protocol.WebRTCCandidatePayload) {
 			env, _ := protocol.NewEnvelope(protocol.MsgWebRTCCandidate, "", cand)
 			_ = c.sendEnvelope(env)
@@ -2325,6 +2326,7 @@ func (c *clientConn) handleWebRTCOffer(offer protocol.WebRTCSDPPayload, reqID st
 
 	ansEnv, _ := protocol.NewEnvelope(protocol.MsgWebRTCAnswer, reqID, ans)
 	_ = c.sendEnvelope(ansEnv)
+	peer.StartTrickle()
 }
 
 func (c *clientConn) sendError(reqID, code, msg string) {

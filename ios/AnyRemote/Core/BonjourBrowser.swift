@@ -42,7 +42,8 @@ final class BonjourBrowser {
             guard !addrs.isEmpty else { continue }
             var name = d["name"] ?? ""
             if name.isEmpty, case let .service(service, _, _, _) = r.endpoint { name = service }
-            byID[id] = NearbyHost(hostID: id, name: name, endpoint: addrs.map { "\($0):\(port)" }.joined(separator: ","),
+            let eps = addrs.map { $0.contains(":") ? "[\($0)]:\(port)" : "\($0):\(port)" }
+            byID[id] = NearbyHost(hostID: id, name: name, endpoint: eps.joined(separator: ","),
                                   source: "lan", hasGUI: d["gui"] != "0")
         }
         let list = byID.values.sorted { $0.name < $1.name }

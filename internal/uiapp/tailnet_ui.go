@@ -325,7 +325,13 @@ func (a *App) tailnetRouteLabel() string {
 	case "direct":
 		return tr("Tailscale 直连") + " · " + addr
 	case "derp":
+		if a.rtcConnected && !a.settings.ForceTCP {
+			return tr("直连")
+		}
 		return tr("经 Tailscale 中继") + " · " + addr
+	}
+	if a.rtcConnected && !a.settings.ForceTCP {
+		return tr("直连")
 	}
 	return "Tailscale"
 }

@@ -10,11 +10,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"log"
 	"net"
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
@@ -39,6 +41,9 @@ type Config struct {
 	Hostname string
 	// ControlURL is a self-hosted control server (Headscale); "" is Tailscale's own.
 	ControlURL string
+	// Port is the preferred UDP port for WireGuard / magicsock NAT hole-punching; 0 picks a
+	// deterministic per-Dir port so router UPnP mappings and peer-cached endpoints survive restarts.
+	Port uint16
 }
 
 // State is where the node stands.
@@ -128,10 +133,15 @@ func Start(cfg Config) error {
 	if os.Getenv("TS_LOGS_DIR") == "" {
 		os.Setenv("TS_LOGS_DIR", cfg.Dir)
 	}
+	udpPort := cfg.Port
+	if udpPort == 0 {
+		udpPort = pickUDPPort(cfg.Dir)
+	}
 	srv := &tsnet.Server{
 		Dir:        cfg.Dir,
 		Hostname:   cfg.Hostname,
 		ControlURL: cfg.ControlURL,
+		Port:       udpPort,
 		Logf:       func(string, ...any) {},
 		UserLogf:   func(format string, a ...any) { log.Printf("[tailnet] "+format, a...) },
 	}
@@ -298,6 +308,14 @@ func (n *node) watch(ctx context.Context, srv *tsnet.Server) {
 			switch s.State {
 			case StateRunning:
 				wait = 10 * time.Second
+				// While any active peer is still relayed over DERP, poll faster so magicsock's
+				// upgrade to a direct UDP hole-punch is reflected promptly in route selection & UI.
+				for _, p := range s.Peers {
+					if p.Path == "derp" {
+						wait = 1500 * time.Millisecond
+						break
+					}
+				}
 			case StateNeedsLogin:
 				wait = 300 * time.Millisecond
 			}
@@ -623,4 +641,22 @@ func Login() string {
 		return u.LoginName
 	}
 	return ""
+}
+
+// pickUDPPort chooses a deterministic UDP port in [41642..42649] for dir (avoiding system
+// tailscaled's 41641) so router UPnP/NAT-PMP mappings and peer-cached endpoints survive restarts.
+// If the preferred port is currently bound by another process, it probes nearby ports or falls back to 0.
+func pickUDPPort(dir string) uint16 {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(filepath.Clean(dir)))
+	base := uint16(41642 + (h.Sum32() % 1000))
+	for step := uint16(0); step < 8; step++ {
+		cand := base + step
+		pc, err := net.ListenPacket("udp", fmt.Sprintf(":%d", cand))
+		if err == nil {
+			_ = pc.Close()
+			return cand
+		}
+	}
+	return 0
 }
