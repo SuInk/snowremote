@@ -136,6 +136,7 @@ type App struct {
 	awaitingScreenGrant bool
 	autoOpenWinID       uint32
 	viewer              bool // this process is a viewer (viewer.go)
+	hostOffAsk          bool // 设置: the 关闭控制 question is open
 	viewerShown         bool // its picture has been opened
 	viewerQuitting      bool
 	viewerAppID         string          // the app whose icon it wears

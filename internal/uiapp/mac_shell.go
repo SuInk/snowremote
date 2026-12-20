@@ -150,6 +150,9 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.signInOpen {
 		a.renderMacSignInDialog(c)
 	}
+	if a.hostOffAsk {
+		a.renderHostOffSheet(c)
+	}
 }
 
 func (a *App) renderMacAddDialog(c *ui.Context) {

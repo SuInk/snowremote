@@ -368,9 +368,6 @@ func (a *App) renderMacDeviceDetail(c *ui.Context) {
 					a.maybeRequestScreenPeek()
 				}
 				screen = a.screenPeekFor(d.pc.ep)
-			case devSelf:
-				a.maybeRequestSelfPeek()
-				screen = a.screenPeek["self"]
 			}
 			deviceArt(c, d, dim, screen, a.deviceArtScale(c))
 			ui.Box(c).Height(30)

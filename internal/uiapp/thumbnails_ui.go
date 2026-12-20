@@ -32,7 +32,6 @@ type thumbState struct {
 	// connected, its desktop picture otherwise; the device page draws it in the laptop.
 	screenPeek map[string]*ui.Bitmap
 	peekAt     time.Time
-	selfPeekAt time.Time
 	thumbs     map[uint32]*ui.Bitmap
 	thumbAt    time.Time       // when the last batch was asked for
 	thumbSeen  map[uint32]bool // windows the last batch covered
@@ -94,35 +93,6 @@ func (a *App) screenPeekFor(key string) *ui.Bitmap {
 	}
 	a.screenPeek[key] = bmp // nil too: don't read again
 	return bmp
-}
-
-// maybeRequestSelfPeek takes a still of this Mac's own screen for its device page, every few
-// seconds while it shows.
-func (a *App) maybeRequestSelfPeek() {
-	if a.localHost == nil || time.Since(a.selfPeekAt) < thumbRefresh {
-		return
-	}
-	a.selfPeekAt = time.Now()
-	srv := a.localHost
-	go func() {
-		data := srv.ScreenStill(960)
-		if len(data) == 0 {
-			return
-		}
-		img, err := jpeg.Decode(bytes.NewReader(data))
-		if err != nil {
-			return
-		}
-		bmp := ui.NewBitmap(img)
-		a.runUI(func() {
-			if a.screenPeek == nil {
-				a.screenPeek = map[string]*ui.Bitmap{}
-			}
-			a.screenPeek["self"] = bmp
-		})
-		time.Sleep(thumbRefresh + 100*time.Millisecond)
-		a.runUI(func() {})
-	}()
 }
 
 // maybeRequestScreenPeek asks the connected computer for a still of its main screen, every few
