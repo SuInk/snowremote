@@ -305,28 +305,26 @@ func deviceArt(c *ui.Context, d sideDevice, dim bool, screen *ui.Bitmap, k float
 			})
 		})
 	default:
-		ui.Column(c).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(360*k, 230*k).Radius(16*k, 16*k, 6*k, 6*k).Padding(9*k).Background(frame).Shadow(0, 18, 40, 0, shadow).Children(func() {
-				inner := ui.Column(c).Fill().Radius(8*k, 8*k, 2*k, 2*k).Clip().Padding(16, 18).Gap(4)
-				if server {
-					inner.Background(ui.Hex("#141416")).Children(func() {
-						ui.Text(c, "$ ssh "+d.name).FontSize(13).TextColor(ui.RGB(120, 220, 140)).SingleLine()
-						ui.Text(c, "▍").FontSize(13).TextColor(ui.RGB(120, 220, 140))
-					})
-				} else if screen != nil && !dim {
-					inner.Padding(0).Background(ui.RGB(0, 0, 0)).Children(func() {
-						ui.Image(c, screen).Fill().Fit(ui.Cover).Label(tr("屏幕预览"))
-					})
-				} else {
-					inner.Gradient(from, to, 180)
-				}
-			})
-			ui.Box(c).Size(430*k, 14*k).Radius(2*k, 2*k, 10*k, 10*k).Gradient(ui.Hex("#D6D6DA"), ui.Hex("#A1A1A6"), 180).Children(func() {
-				ui.Row(c).Fill().Justify(ui.Center).Children(func() {
-					ui.Box(c).Size(70*k, 5*k).Radius(0, 0, 4*k, 4*k).Background(ui.RGBA(0, 0, 0, 0.12))
+		// No laptop shell: the screen itself, rounded, with a soft shadow, as UU 远程 shows it.
+		box := ui.Box(c).Size(420*k, 262*k).Radius(12).Clip().Shadow(0, 12, 36, 0, shadow).Margin(0, 0, 8, 0)
+		switch {
+		case server:
+			box.Padding(16, 18).Background(ui.Hex("#141416")).Children(func() {
+				ui.Column(c).Gap(4).Children(func() {
+					ui.Text(c, "$ ssh "+d.name).FontSize(13).TextColor(ui.RGB(120, 220, 140)).SingleLine()
+					ui.Text(c, "▍").FontSize(13).TextColor(ui.RGB(120, 220, 140))
 				})
 			})
-		})
+		case screen != nil && !dim:
+			box.Background(ui.RGB(0, 0, 0)).Children(func() {
+				ui.Image(c, screen).Fill().Fit(ui.Cover).Label(tr("屏幕预览"))
+			})
+		default:
+			// No still yet: a quiet block the same size, not a blue placeholder.
+			box.Background(t.Text.Alpha(0.06)).Center().Children(func() {
+				sf(c, "display", svgDisplay, 36*k/1.5).Color(t.Text.Alpha(0.22))
+			})
+		}
 	}
 }
 
@@ -454,6 +452,6 @@ func (a *App) deviceArtScale(c *ui.Context) float32 {
 	if !a.sideHidden {
 		w -= sidebarWidth
 	}
-	k := min((w-96)/430, (h-300)/244)
+	k := min((w-96)/420, (h-290)/262)
 	return max(1, min(k, 3.2))
 }
