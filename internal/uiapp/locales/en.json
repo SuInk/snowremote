@@ -995,10 +995,13 @@
   "搜索设置": "Search settings",
   "登录后同步电脑列表": "Sign in to sync your computers",
   "整个桌面": "Whole desktop",
-  "画面 %d×%d · 显示 %d pt 宽": "Picture %d×%d · shown %d pt wide",
   "显示帧率、分辨率、延迟": "Show frame rate, size and delay",
   "其他设备不能控制这台 Mac": "Other devices can't control this Mac",
   "已关闭。这台 Mac 仍然可以去连别的电脑。": "Off. This Mac can still connect to other computers.",
   "允许其他设备控制这台 Mac": "Let other devices control this Mac",
-  "屏幕预览": "Screen preview"
+  "屏幕预览": "Screen preview",
+  "%s %dfps %dms · %d×%d→%dpt · %.1fMbps": "%s %dfps %dms · %d×%d→%dpt · %.1fMbps",
+  "关闭后，其他设备不能控制这台 Mac": "Turn off control of this Mac?",
+  "手机和其他电脑会断开，在你重新打开之前都连不上这台 Mac。这台 Mac 仍然可以去连别的电脑。": "Phones and other computers are disconnected and can't connect to this Mac until you turn it back on. This Mac can still connect to other computers.",
+  "关闭控制": "Turn Off"
 }

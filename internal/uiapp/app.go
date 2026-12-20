@@ -31,6 +31,8 @@ import (
 
 const (
 	TitleBarHeight = 46
+	// ViewerBarHeight is a viewer's bar (viewer.go): as slim as the traffic lights allow.
+	ViewerBarHeight = 34
 )
 
 type activeMode int

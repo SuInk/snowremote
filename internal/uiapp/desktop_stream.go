@@ -68,10 +68,14 @@ func (a *App) openDisplay(d protocol.DisplayInfo) {
 func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 	t := c.Theme()
 	win := *a.activeWindow
-	ui.Box(c).FillWidth().Height(desktopBarH).Shrink(0).DragWindow().Children(func() {
+	barH := float32(desktopBarH)
+	if a.viewer {
+		barH = ViewerBarHeight // a window of its own: a slim bar, the picture gets the rest
+	}
+	ui.Box(c).FillWidth().Height(barH).Shrink(0).DragWindow().Children(func() {
 		ui.Row(c).FillWidth().FillHeight().Padding(0, rightInset+12, 0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 			if a.viewer {
-				ui.Box(c).Width(64).Shrink(0) // the traffic lights
+				ui.Box(c).Width(60).Shrink(0) // the traffic lights
 			} else if a.sideHidden {
 				ui.Box(c).Width(56).Shrink(0) // the traffic lights
 				if sideToggleButton(c, "side-show", tr("展开侧栏")).Clicked() {
@@ -340,14 +344,12 @@ func (a *App) renderStreamStats(c *ui.Context, w, h float32) {
 		k := min(w/float32(a.lastFrameW), h/float32(a.lastFrameH))
 		shown = int(float32(a.lastFrameW) * k)
 	}
-	ui.Column(c).Absolute().Left(12).Top(12).Padding(7, 10).Radius(8).Gap(3).
-		Background(ui.RGBA(18, 18, 20, 0.84)).Border(1, ui.RGBA(255, 255, 255, 0.14)).Children(func() {
-		line := func(f string, v ...any) {
-			ui.Textf(c, f, v...).Font("monospace").FontSize(11).TextColor(ui.RGB(235, 235, 240)).SingleLine()
-		}
-		line("%s · %d fps · %d ms", ch, a.lastFPS, a.rttMs)
-		line(tr("画面 %d×%d · 显示 %d pt 宽"), a.lastFrameW, a.lastFrameH, shown)
-		line("%.1f Mbps", float64(a.bitrateKBps)*8/1024)
+	// One small line in the bottom right corner, where remote apps rarely put anything.
+	ui.Row(c).Absolute().Right(8).Bottom(8).Padding(2, 7).Radius(5).
+		Background(ui.RGBA(18, 18, 20, 0.6)).Children(func() {
+		ui.Textf(c, tr("%s %dfps %dms · %d×%d→%dpt · %.1fMbps"), ch, a.lastFPS, a.rttMs,
+			a.lastFrameW, a.lastFrameH, shown, float64(a.bitrateKBps)*8/1024).
+			Font("monospace").FontSize(9.5).TextColor(ui.RGBA(235, 235, 240, 0.9)).SingleLine()
 	})
 }
 

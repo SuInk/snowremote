@@ -72,8 +72,11 @@ func main() {
 		state.InstallAppMenuBar()
 		// A desktop window with a sidebar; narrowed below 720 points it turns into the phone layout.
 		w, h := 1120, 760
+		barH, lights := uiapp.TitleBarHeight, &mygo.Point{X: 20, Y: 20}
 		if *viewer {
 			w, h = 1280, 820 // a remote window: the picture, no sidebar
+			// A slim bar, the traffic lights centered in it.
+			barH, lights = uiapp.ViewerBarHeight, &mygo.Point{X: 12, Y: 10}
 		}
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:          "AnyRemote",
@@ -82,9 +85,9 @@ func main() {
 			MinWidth:       360,
 			MinHeight:      360,
 			TitleBarStyle:  mygo.TitleBarHidden,
-			TitleBarHeight: uiapp.TitleBarHeight,
+			TitleBarHeight: barH,
 			// Inset from the corner, within the sidebar, as macOS 26's apps with a sidebar place them.
-			TrafficLightPosition: &mygo.Point{X: 20, Y: 20},
+			TrafficLightPosition: lights,
 			// The sidebar shows the desktop through the system's frosted material.
 			Vibrancy:        mygo.VibrancySidebar,
 			BackgroundColor: "light-dark(#ffffff, #141416)",

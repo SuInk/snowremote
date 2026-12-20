@@ -308,12 +308,10 @@ func (a *App) renderMacStatusCard(c *ui.Context) {
 			}
 			on := !a.settings.HostOff
 			if macSwitch(c.Key("mac-status-sw"), &on).Label(tr("允许其他设备控制这台 Mac")).Changed() {
-				a.settings.HostOff = !on
-				a.saveSettings()
 				if on {
-					a.startEmbeddedHost()
+					a.setHostOff(false)
 				} else {
-					a.stopEmbeddedHost()
+					a.confirmHostOff()
 				}
 			}
 		})
@@ -322,6 +320,39 @@ func (a *App) renderMacStatusCard(c *ui.Context) {
 	if len(missing) > 0 && a.foldHeaderClosed(c, "perm-trouble", tr("开了还是不行？")) {
 		groupedCard(c, func() { a.renderMacPermSummary(c) })
 	}
+}
+
+// setHostOff stops or starts other devices controlling this Mac, and keeps it.
+func (a *App) setHostOff(off bool) {
+	a.settings.HostOff = off
+	a.saveSettings()
+	if off {
+		a.stopEmbeddedHost()
+	} else {
+		a.startEmbeddedHost()
+	}
+}
+
+// confirmHostOff asks first: off, every phone and computer loses this Mac until it's on again.
+func (a *App) confirmHostOff() {
+	win := a.win
+	if win == nil { // a test: no dialogs
+		a.setHostOff(true)
+		return
+	}
+	go func() {
+		r, err := mygo.Dialog.Message(mygo.MessageOptions{
+			Parent: win, Type: mygo.MessageWarning,
+			Message:            tr("关闭后，其他设备不能控制这台 Mac"),
+			Detail:             tr("手机和其他电脑会断开，在你重新打开之前都连不上这台 Mac。这台 Mac 仍然可以去连别的电脑。"),
+			Buttons:            []string{tr("关闭控制"), tr("取消")},
+			CancelButton:       1,
+			DestructiveButtons: []int{0},
+		})
+		if err == nil && r.Button == 0 {
+			a.runUI(func() { a.setHostOff(true) })
+		}
+	}()
 }
 
 // openAtLogin asks macOS once whether AnyRemote opens at login; the switch keeps it after that.
