@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
 	"image/jpeg"
 	"math"
 	"net"
@@ -176,6 +177,8 @@ type App struct {
 	streamBitmap      *ui.Bitmap
 	streamPermBlocked bool
 	frameSlot         chan protocol.VideoFrame
+	videoQ            chan protocol.VideoFrame // HEVC/H.264 pictures: every one, in order
+	lastKeyReq        time.Time
 	audioPlaying      atomic.Bool // the other computer's sound is being played (远程声音)
 	frameCount        uint64
 	lastFPS           int
@@ -282,6 +285,7 @@ func New(opts Options) (*App, error) {
 		viewer:            opts.Viewer,
 		sideHidden:        opts.Viewer,
 		frameSlot:         make(chan protocol.VideoFrame, 1),
+		videoQ:            make(chan protocol.VideoFrame, 48),
 		cursorRX:          0.5,
 		cursorRY:          0.5,
 		fpsTick:           time.Now(),
@@ -303,6 +307,7 @@ func New(opts Options) (*App, error) {
 	}
 
 	go a.frameDecodeWorker()
+	go a.videoDecodeWorker()
 	return a, nil
 }
 
@@ -2067,6 +2072,10 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					}
 				},
 				OnVideoFrame: func(vf protocol.VideoFrame) {
+					if protocol.IsVideo(vf.Codec) {
+						a.queueVideo(vf)
+						return
+					}
 					select {
 					case a.frameSlot <- vf:
 					default:
@@ -2205,6 +2214,10 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				return
 			}
 
+			if platform.CanDecodeVideo() {
+				// Video, not JPEG pictures: a twentieth of the bytes, so the frame rate holds.
+				cli.SetStreamCodec("hevc")
+			}
 			a.conn = cli
 			a.snapshot = snap
 			a.reconnecting = false
@@ -2326,19 +2339,95 @@ func (a *App) frameDecodeWorker() {
 				} else {
 					a.streamBitmap.Update(img)
 				}
-				a.lastFrameW = w
-				a.lastFrameH = h
-				a.frameCount++
-				a.fpsCounter++
-				a.bytesCounter += frameBytes
-				if elapsed := time.Since(a.fpsTick); elapsed >= time.Second {
-					sec := elapsed.Seconds()
-					a.lastFPS = int(math.Round(float64(a.fpsCounter) / sec))
-					a.bitrateKBps = int(math.Round(float64(a.bytesCounter) / 1024.0 / sec))
-					a.fpsCounter = 0
-					a.bytesCounter = 0
-					a.fpsTick = time.Now()
+				a.noteFrame(w, h, frameBytes)
+			})
+		}
+	}
+}
+
+// noteFrame counts a shown picture for the numbers (fps, bitrate).
+func (a *App) noteFrame(w, h, frameBytes int) {
+	a.lastFrameW = w
+	a.lastFrameH = h
+	a.frameCount++
+	a.fpsCounter++
+	a.bytesCounter += frameBytes
+	if elapsed := time.Since(a.fpsTick); elapsed >= time.Second {
+		sec := elapsed.Seconds()
+		a.lastFPS = int(math.Round(float64(a.fpsCounter) / sec))
+		a.bitrateKBps = int(math.Round(float64(a.bytesCounter) / 1024.0 / sec))
+		a.fpsCounter = 0
+		a.bytesCounter = 0
+		a.fpsTick = time.Now()
+	}
+}
+
+// queueVideo keeps every video picture in order; when the decoder falls behind it drops them
+// all and asks for a keyframe, rather than show pictures built on missing ones.
+func (a *App) queueVideo(vf protocol.VideoFrame) {
+	select {
+	case a.videoQ <- vf:
+		return
+	default:
+	}
+	for {
+		select {
+		case <-a.videoQ:
+			continue
+		default:
+		}
+		break
+	}
+	a.askKeyframe(vf.WindowID)
+}
+
+func (a *App) askKeyframe(windowID uint32) {
+	if time.Since(a.lastKeyReq) < 400*time.Millisecond {
+		return
+	}
+	a.lastKeyReq = time.Now()
+	if c := a.conn; c != nil {
+		go func() { _ = c.RequestKeyframe(windowID) }()
+	}
+}
+
+// videoDecodeWorker decodes video pictures with VideoToolbox and shows them as NV12, which the
+// GPU converts as it draws: no JPEG decode, no RGBA conversion.
+func (a *App) videoDecodeWorker() {
+	var pics [4]platform.VideoPicture // the shown one must stay put until the next is shown
+	next := 0
+	for {
+		select {
+		case <-a.scanCtx.Done():
+			return
+		case vf := <-a.videoQ:
+			pic := &pics[next]
+			switch platform.DecodeVideo(vf.Data, vf.Codec != protocol.CodecH264, pic) {
+			case -1:
+				a.askKeyframe(vf.WindowID)
+				continue
+			case 0:
+				continue
+			}
+			next = (next + 1) % len(pics)
+			img := &ui.YUVImage{Format: ui.NV12, Width: pic.W, Height: pic.H,
+				Planes: [3][]byte{pic.Y, pic.UV}, Strides: [3]int{pic.YStride, pic.UVStride}, Matrix: ui.BT709}
+			if !pic.BT709 {
+				img.Matrix = ui.BT601
+			}
+			n := len(vf.Data)
+			a.runUI(func() {
+				if a.activeWindow == nil || a.activeWindow.WindowID != vf.WindowID {
+					return
 				}
+				a.streamPermBlocked = false
+				a.permScreenOK = true
+				a.errorBanner = ""
+				if a.streamBitmap == nil {
+					a.streamBitmap = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 2, 2)))
+				}
+				a.streamBitmap.UpdateYUV(img)
+				a.noteFrame(img.Width, img.Height, n)
 			})
 		}
 	}

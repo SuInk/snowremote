@@ -3147,3 +3147,186 @@ public func ar_audio_play_stats(_ outQueued: UnsafeMutablePointer<Int32>?, _ out
     outPlaying?.pointee = p ? 1 : 0
     return d
 }
+
+// MARK: - Video decoding (the Mac app showing another computer's HEVC/H.264 stream)
+
+/// Decodes a window stream's pictures with VideoToolbox into NV12 (4:2:0, video range), which
+/// the app's GPU shows without converting: far fewer bytes per picture than JPEG's, so the
+/// stream keeps its frame rate on networks JPEG would choke.
+private final class ARVideoDecoder {
+    private var session: VTDecompressionSession?
+    private var format: CMVideoFormatDescription?
+    private var vps = Data(), sps = Data(), pps = Data()
+    private var hevc = false
+
+    func reset() {
+        if let s = session { VTDecompressionSessionInvalidate(s) }
+        session = nil
+        format = nil
+    }
+
+    private static func nalUnits(_ b: UnsafeBufferPointer<UInt8>) -> [Data] {
+        var units: [Data] = []
+        var i = 0, start = -1
+        while i + 2 < b.count {
+            if b[i] == 0, b[i + 1] == 0, b[i + 2] == 1 {
+                if start >= 0 {
+                    var end = i
+                    if end > start, b[end - 1] == 0 { end -= 1 }
+                    units.append(Data(b[start..<end]))
+                }
+                i += 3
+                start = i
+                continue
+            }
+            i += 1
+        }
+        if start >= 0, start < b.count { units.append(Data(b[start...])) }
+        return units
+    }
+
+    private func makeSession() -> Bool {
+        reset()
+        var fmt: CMVideoFormatDescription?
+        let sets = (hevc ? [vps, sps, pps] : [sps, pps]).map { [UInt8]($0) }
+        var keep: [UnsafeMutablePointer<UInt8>] = []
+        var ptrs: [UnsafePointer<UInt8>] = []
+        for d in sets {
+            let m = UnsafeMutablePointer<UInt8>.allocate(capacity: max(d.count, 1))
+            m.initialize(from: d, count: d.count)
+            keep.append(m)
+            ptrs.append(UnsafePointer(m))
+        }
+        defer { keep.forEach { $0.deallocate() } }
+        let sizes = sets.map(\.count)
+        let st: OSStatus
+        if hevc {
+            st = CMVideoFormatDescriptionCreateFromHEVCParameterSets(allocator: nil, parameterSetCount: ptrs.count,
+                parameterSetPointers: ptrs, parameterSetSizes: sizes, nalUnitHeaderLength: 4, extensions: nil,
+                formatDescriptionOut: &fmt)
+        } else {
+            st = CMVideoFormatDescriptionCreateFromH264ParameterSets(allocator: nil, parameterSetCount: ptrs.count,
+                parameterSetPointers: ptrs, parameterSetSizes: sizes, nalUnitHeaderLength: 4, formatDescriptionOut: &fmt)
+        }
+        guard st == noErr, let fmt else { return false }
+        let attrs = [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange] as CFDictionary
+        var s: VTDecompressionSession?
+        guard VTDecompressionSessionCreate(allocator: nil, formatDescription: fmt, decoderSpecification: nil,
+                                           imageBufferAttributes: attrs, outputCallback: nil,
+                                           decompressionSessionOut: &s) == noErr, let s else { return false }
+        VTSessionSetProperty(s, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
+        session = s
+        format = fmt
+        return true
+    }
+
+    /// 1: a picture, copied into y/uv; 0: nothing to show; -1: failed (ask for a keyframe);
+    /// -2: y/uv too small (info holds the size).
+    func decode(_ b: UnsafeBufferPointer<UInt8>, hevc isHEVC: Bool, y: UnsafeMutablePointer<UInt8>, yCap: Int,
+                uv: UnsafeMutablePointer<UInt8>, uvCap: Int, info: UnsafeMutablePointer<Int32>) -> Int32 {
+        if isHEVC != hevc {
+            hevc = isHEVC
+            reset()
+            vps = Data(); sps = Data(); pps = Data()
+        }
+        var frame: [Data] = []
+        var newVPS: Data?, newSPS: Data?, newPPS: Data?
+        for n in Self.nalUnits(b) where !n.isEmpty {
+            let h = n[n.startIndex]
+            if hevc {
+                switch (h >> 1) & 0x3f {
+                case 32: newVPS = n
+                case 33: newSPS = n
+                case 34: newPPS = n
+                case 0...31: frame.append(n)
+                default: break
+                }
+            } else {
+                switch h & 0x1f {
+                case 7: newSPS = n
+                case 8: newPPS = n
+                case 1, 5: frame.append(n)
+                default: break
+                }
+            }
+        }
+        if let newSPS, let newPPS, (!hevc || newVPS != nil),
+           newSPS != sps || newPPS != pps || (newVPS ?? Data()) != vps || session == nil {
+            sps = newSPS; pps = newPPS; vps = newVPS ?? Data()
+            guard makeSession() else { return -1 }
+        }
+        guard let session, let format else { return -1 }
+        if frame.isEmpty { return 0 }
+        var avcc = Data()
+        for n in frame {
+            var len = UInt32(n.count).bigEndian
+            avcc.append(Data(bytes: &len, count: 4))
+            avcc.append(n)
+        }
+        var block: CMBlockBuffer?
+        guard CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: avcc.count,
+                blockAllocator: nil, customBlockSource: nil, offsetToData: 0, dataLength: avcc.count, flags: 0,
+                blockBufferOut: &block) == noErr, let block else { return -1 }
+        guard avcc.withUnsafeBytes({ CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block,
+                offsetIntoDestination: 0, dataLength: avcc.count) }) == noErr else { return -1 }
+        var sample: CMSampleBuffer?
+        var size = avcc.count
+        guard CMSampleBufferCreateReady(allocator: nil, dataBuffer: block, formatDescription: format, sampleCount: 1,
+                sampleTimingEntryCount: 0, sampleTimingArray: nil, sampleSizeEntryCount: 1, sampleSizeArray: &size,
+                sampleBufferOut: &sample) == noErr, let sample else { return -1 }
+        var image: CVPixelBuffer?
+        var failed = false
+        let st = VTDecompressionSessionDecodeFrame(session, sampleBuffer: sample, flags: [], infoFlagsOut: nil) { status, _, buffer, _, _ in
+            if status == noErr, let buffer { image = buffer } else { failed = true }
+        }
+        VTDecompressionSessionWaitForAsynchronousFrames(session)
+        if st != noErr || failed {
+            if st == kVTInvalidSessionErr { reset() }
+            return -1
+        }
+        guard let image, CVPixelBufferGetPlaneCount(image) >= 2 else { return 0 }
+        let w = CVPixelBufferGetWidth(image), h = CVPixelBufferGetHeight(image)
+        let cw = (w + 1) / 2, ch = (h + 1) / 2
+        info[0] = Int32(w); info[1] = Int32(h); info[2] = Int32(w); info[3] = Int32(2 * cw)
+        var matrix: Int32 = 1 // BT.709, as screen video is
+        if let m = CVBufferCopyAttachment(image, kCVImageBufferYCbCrMatrixKey, nil) as? String,
+           m == (kCVImageBufferYCbCrMatrix_ITU_R_601_4 as String) {
+            matrix = 0
+        }
+        info[4] = 0
+        info[5] = matrix
+        if yCap < w * h || uvCap < 2 * cw * ch { return -2 }
+        CVPixelBufferLockBaseAddress(image, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
+        if let src = CVPixelBufferGetBaseAddressOfPlane(image, 0) {
+            let stride = CVPixelBufferGetBytesPerRowOfPlane(image, 0)
+            for r in 0..<h { memcpy(y + r * w, src + r * stride, w) }
+        }
+        if let src = CVPixelBufferGetBaseAddressOfPlane(image, 1) {
+            let stride = CVPixelBufferGetBytesPerRowOfPlane(image, 1)
+            for r in 0..<ch { memcpy(uv + r * 2 * cw, src + r * stride, 2 * cw) }
+        }
+        return 1
+    }
+}
+
+private let arVideoDecoder = ARVideoDecoder()
+private let arVideoDecoderLock = NSLock()
+
+@_cdecl("ar_vdec_decode")
+public func ar_vdec_decode(_ data: UnsafePointer<UInt8>, _ n: Int32, _ hevc: Int32,
+                           _ y: UnsafeMutablePointer<UInt8>, _ yCap: Int32,
+                           _ uv: UnsafeMutablePointer<UInt8>, _ uvCap: Int32,
+                           _ info: UnsafeMutablePointer<Int32>) -> Int32 {
+    arVideoDecoderLock.lock()
+    defer { arVideoDecoderLock.unlock() }
+    return arVideoDecoder.decode(UnsafeBufferPointer(start: data, count: Int(n)), hevc: hevc != 0,
+                                 y: y, yCap: Int(yCap), uv: uv, uvCap: Int(uvCap), info: info)
+}
+
+@_cdecl("ar_vdec_reset")
+public func ar_vdec_reset() {
+    arVideoDecoderLock.lock()
+    defer { arVideoDecoderLock.unlock() }
+    arVideoDecoder.reset()
+}
