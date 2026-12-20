@@ -1292,7 +1292,9 @@ func (c *clientConn) performHandshake() bool {
 	c.connectedAt = time.Now()
 	c.authed = true
 	c.srv.clientsMu.Unlock()
-	c.logRec = c.srv.connLog.begin(hello.DeviceID, hello.DeviceName, c.ws.RemoteAddr().String())
+	if !hello.Peek { // a device page's screen still: not a visit worth logging or telling
+		c.logRec = c.srv.connLog.begin(hello.DeviceID, hello.DeviceName, c.ws.RemoteAddr().String())
+	}
 	ackEnv, _ := protocol.NewEnvelope(protocol.MsgHelloAck, authEnv.RequestID, protocol.HelloAck{
 		Trusted:    true,
 		Snapshot:   c.srv.Snapshot(),

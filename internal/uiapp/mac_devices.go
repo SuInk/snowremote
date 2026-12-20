@@ -367,6 +367,8 @@ func (a *App) renderMacDeviceDetail(c *ui.Context) {
 			case devPC:
 				if a.sideConnected(d.pc) {
 					a.maybeRequestScreenPeek()
+				} else if !(a.connecting && a.desiredEndpoint == d.pc.ep) {
+					a.maybeRemotePeek(d.pc)
 				}
 				screen = a.screenPeekFor(d.pc.ep)
 			}
@@ -539,7 +541,14 @@ func (a *App) renderDeviceCard(c *ui.Context, d sideDevice, screen *ui.Bitmap) {
 				if hover {
 					shade = 0.44
 				}
-				ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(w * 0.6 * 0.40).
+				if (a.peekLocked[d.pc.ep] && !connected) || (connected && a.snapshot.Host.ScreenLocked) {
+					ui.Row(c).Absolute().Left(14).Top(14).Height(26).Padding(0, 10).Radius(999).Gap(6).AlignItems(ui.Center).
+						Background(ui.RGBA(22, 23, 28, 0.62)).Children(func() {
+						sf(c, "lock.fill", svgLock, 11).Color(ui.RGB(255, 255, 255))
+						ui.Text(c, tr("已锁屏")).FontSize(12).FontWeight(500).TextColor(ui.RGB(255, 255, 255)).SingleLine()
+					})
+				}
+				ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(w*0.6*0.40).
 					Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, shade), 180)
 				pillBg := ui.RGBA(22, 23, 28, 0.78)
 				if hover {
@@ -627,7 +636,7 @@ func (a *App) renderDeviceCard(c *ui.Context, d sideDevice, screen *ui.Bitmap) {
 				if i > 0 {
 					ui.Box(c).Width(0.5).Height(20).Background(t.Text.Alpha(0.12))
 				}
-				b := ui.ButtonBase(c.Key("dev-card-"+it.key)).Grow(1).Basis(0).FillHeight().Gap(7).Center().Label(it.label).FocusRing(false)
+				b := ui.ButtonBase(c.Key("dev-card-" + it.key)).Grow(1).Basis(0).FillHeight().Gap(7).Center().Label(it.label).FocusRing(false)
 				if b.Hovered() {
 					b.Background(t.Text.Alpha(0.045))
 				}

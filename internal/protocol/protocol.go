@@ -286,6 +286,9 @@ type HelloRequest struct {
 	// AskApproval asks a computer that doesn't trust this device yet to ask the person at it instead of
 	// wanting a pairing code. HelloChallenge.Approval says whether it will.
 	AskApproval bool `json:"ask_approval,omitempty"`
+	// Peek marks a short connection that only fetches a screen still for the app's device page:
+	// the computer keeps it out of 连接记录 and doesn't tell its person a device connected.
+	Peek bool `json:"peek,omitempty"`
 }
 
 // MaxChainTail is the most chain records a hello may bring.

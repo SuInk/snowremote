@@ -131,6 +131,8 @@ type ConnectOptions struct {
 	// RaceEndpoints), consumed once on the initial attempt to avoid a second TCP handshake RTT.
 	PreDialedConn       net.Conn
 	PreDialedViaTailnet bool
+	// Peek: a short connection for a screen still only (protocol.Hello.Peek).
+	Peek bool
 	// DialTimeout overrides clientHandshakeTimeout for the TCP/WebSocket dial when > 0.
 	DialTimeout time.Duration
 }
@@ -256,6 +258,7 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		ChainHead:      chainHead,
 		ChainTail:      tail,
 		AskApproval:    opts.AskApproval && strings.TrimSpace(opts.PIN) == "",
+		Peek:           opts.Peek,
 	})
 	if err := writeJSONEnvelope(ws, nil, helloEnv); err != nil {
 		_ = ws.Close()
