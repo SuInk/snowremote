@@ -272,7 +272,9 @@ func (a *App) tailnetLogin(c *ui.Context) {
 func (a *App) renderTailnetLoginCard(c *ui.Context) {
 	st := tailnet.Current()
 	a.followTailnetLogin(c, st)
-	if st.State == tailnet.StateRunning || a.signedIn() {
+	// tailnetSignedIn, not the node's state: while the node starts, a login it remembers counts, so
+	// the card doesn't flash at every launch.
+	if a.tailnetSignedIn() || a.signedIn() {
 		return
 	}
 	t := c.Theme()
