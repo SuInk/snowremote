@@ -364,11 +364,15 @@ func (a *App) renderMacDeviceDetail(c *ui.Context) {
 			}
 			dim := d.kind == devPhone && !d.phone.on
 			var screen *ui.Bitmap
-			if d.kind == devPC {
+			switch d.kind {
+			case devPC:
 				if a.sideConnected(d.pc) {
 					a.maybeRequestScreenPeek()
 				}
-				screen = a.screenPeek[d.pc.ep]
+				screen = a.screenPeekFor(d.pc.ep)
+			case devSelf:
+				a.maybeRequestSelfPeek()
+				screen = a.screenPeek["self"]
 			}
 			deviceArt(c, d, dim, screen)
 			ui.Box(c).Height(30)

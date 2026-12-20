@@ -391,6 +391,29 @@ func (s *Server) HostInfo() protocol.HostInfo {
 	}
 }
 
+// ScreenStill is a JPEG of this computer's main screen, maxWidth pixels wide at most: what the
+// app's own device page shows for this computer. Its desktop picture when the screen can't be
+// captured.
+func (s *Server) ScreenStill(maxWidth int) []byte {
+	var ds []protocol.DisplayInfo
+	if dl, ok := s.plat.(platform.DisplayLister); ok {
+		ds, _ = dl.ListDisplays()
+	}
+	if len(ds) > 0 {
+		id := ds[0].DisplayID
+		for _, d := range ds {
+			if d.Main {
+				id = d.DisplayID
+			}
+		}
+		if data, _, _, err := s.plat.WindowThumbnail(id, maxWidth); err == nil && len(data) > 0 {
+			return data
+		}
+	}
+	data, _, _, _ := s.plat.WindowThumbnail(protocol.WallpaperStillID, maxWidth)
+	return data
+}
+
 func (s *Server) Snapshot() protocol.StateSnapshot {
 	wins, _ := s.plat.ListWindows()
 	s.winRestoreMu.Lock()

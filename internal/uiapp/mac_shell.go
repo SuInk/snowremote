@@ -158,10 +158,14 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 		localEP := fmt.Sprintf("127.0.0.1:%d", protocol.DefaultPort)
 		selfID := a.authStore.Identity().DeviceID
 		n := 0
-		ui.Column(c).FillWidth().Gap(2).Children(func() {
+		// As 设置 shows things: a grouped card of rows, soft capsule buttons.
+		groupedCard(c, func() {
 			for _, dh := range a.discovered {
 				if dh.Endpoint == localEP || dh.Host.HostID == selfID || (a.localHost != nil && dh.Host.HostID == a.localHost.HostInfo().HostID) {
 					continue
+				}
+				if n > 0 {
+					macRowDivider(c)
 				}
 				n++
 				dh := dh
@@ -173,23 +177,37 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 				if f := a.failureAt(dh.Endpoint); f != "" {
 					via = f
 				}
-				ui.Row(c.Key("add-"+dh.Endpoint)).FillWidth().MinHeight(46).Padding(4, 8).Gap(12).Radius(8).AlignItems(ui.Center).Children(func() {
-					sf(c, "laptopcomputer", svgLaptop, 18).Color(t.Text.Alpha(0.85))
+				busy := a.connecting && a.desiredEndpoint == dh.Endpoint
+				row := ui.ButtonBase(c.Key("add-"+dh.Endpoint)).FillWidth().MinHeight(52).Padding(8, 12).Gap(12).
+					AlignItems(ui.Center).Label(dh.Host.Hostname).FocusRing(false)
+				if row.Hovered() {
+					row.Background(t.Text.Alpha(0.04))
+				}
+				row.Children(func() {
+					ui.Box(c).Size(32, 32).Radius(16).Shrink(0).Center().Background(t.Accent.Alpha(0.12)).Children(func() {
+						sf(c, "laptopcomputer", svgLaptop, 16).Color(t.Accent)
+					})
 					ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-						ui.Text(c, dh.Host.Hostname).FontSize(13).SingleLine()
+						ui.Text(c, dh.Host.Hostname).FontSize(13).FontWeight(500).SingleLine()
 						ui.Text(c, via).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 					})
-					if a.connecting && a.desiredEndpoint == dh.Endpoint {
+					if busy {
 						ui.Spinner(c).Size(14, 14)
-					} else if macButton(c.Key("add-go-"+dh.Endpoint), tr("连接"), n == 1).Clicked() {
-						a.addOpen = false
-						a.selectedHostID = dh.Endpoint
-						a.connectToEndpoint(dh.Endpoint)
-						a.page = navWindows
+					} else {
+						softCapsule(c, tr("连接"))
 					}
 				})
+				if row.Clicked() && !busy {
+					a.addOpen = false
+					a.selectedHostID = dh.Endpoint
+					a.connectToEndpoint(dh.Endpoint)
+					a.page = navWindows
+				}
 			}
-			ui.Row(c).Padding(6, 8).Gap(8).AlignItems(ui.Center).Children(func() {
+			if n > 0 {
+				macRowDivider(c)
+			}
+			ui.Row(c).FillWidth().MinHeight(40).Padding(8, 12).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Spinner(c).Size(12, 12)
 				msg := tr("还在找…")
 				if n == 0 {
@@ -198,10 +216,21 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 				ui.Text(c, msg).FontSize(12).TextColor(t.TextMuted)
 			})
 		})
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			sf(c, "terminal", svgTerminal, 13).Color(t.TextMuted)
-			ui.Text(c, tr("没装 AnyRemote 的服务器？")).FontSize(12.5).TextColor(t.TextMuted).Margin(0, 0, 0, 6)
-			if macLink(c, "add-ssh", tr("用 SSH 连接…")) {
+		groupedCard(c, func() {
+			b := ui.ButtonBase(c.Key("add-ssh")).FillWidth().MinHeight(44).Padding(8, 12).Gap(12).
+				AlignItems(ui.Center).Label(tr("用 SSH 连接服务器")).FocusRing(false)
+			if b.Hovered() {
+				b.Background(t.Text.Alpha(0.04))
+			}
+			b.Children(func() {
+				sf(c, "terminal", svgTerminal, 15).Color(t.Text.Alpha(0.75))
+				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+					ui.Text(c, tr("用 SSH 连接服务器")).FontSize(13)
+					ui.Text(c, tr("没装 AnyRemote 的服务器")).FontSize(11.5).TextColor(t.TextMuted)
+				})
+				sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted)
+			})
+			if b.Clicked() {
 				a.editSSH("")
 			}
 		})
@@ -210,9 +239,18 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 				a.openSignIn()
 			}
 			ui.Spacer(c)
-			if macButton(c.Key("add-cancel"), tr("取消"), false).Clicked() {
+			if deviceAction(c, "add-cancel", "xmark", svgClose, tr("取消"), false) {
 				a.addOpen = false
 			}
 		})
+	})
+}
+
+// softCapsule is a small capsule label inside a clickable row: the row is the button, this says
+// what it does, in the app's soft fill rather than black.
+func softCapsule(c *ui.Context, label string) {
+	t := c.Theme()
+	ui.Box(c).Height(26).Padding(0, 12).Radius(999).Shrink(0).Center().Background(t.Text.Alpha(0.07)).Children(func() {
+		ui.Text(c, label).FontSize(12.5).FontWeight(500).SingleLine()
 	})
 }
