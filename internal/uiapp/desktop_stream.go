@@ -40,6 +40,7 @@ type desktopStreamState struct {
 	pendingUnlockKeep bool      // remember-password flag captured alongside pendingUnlockPwd
 	unlockSheetOpen   bool      // sheet to pre-save or update unlock password while remote Mac is unlocked
 	vaultEditHostID   string    // inline password editor row expanded in 设置 › 凭证 › 电脑登录密码
+	viewerFrameFitted bool      // viewer window has been sized to the live decoded frame's exact aspect ratio
 }
 
 // chosenDisplay returns the display selected on the device card, falling back to the main display.
@@ -165,26 +166,63 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 			}
 			ui.Spacer(c)
 			label := a.connectedRoute()
-			if !a.sideHidden {
+			if !a.sideHidden && !a.viewer {
 				label = a.hostDisplayName() + " · " + label
 			}
-			ui.Text(c, label).FontSize(11.5).TextColor(t.TextMuted).
-				FontFeatures("tnum").SingleLine().Shrink(1).MinWidth(0)
-			if !a.viewer {
-				ui.PopoverMenuButton(c.Key("ds-switch"), tr("切换窗口"), func(m *ui.Menu) { a.buildDesktopSwitchMenu(m, win) })
+			// Clickable live route & latency pill (replaces the cryptic speedometer HUD icon!).
+			hudOn := a.settings.ShowStatsHUD
+			hudPill := ui.ButtonBase(c.Key("ds-hud")).Height(24).Padding(0, 9).Radius(999).Gap(5).Shrink(0).
+				AlignItems(ui.Center).Label(label).Tooltip(tr("点击显示/隐藏画面左上角帧率与码率详情")).FocusRing(false)
+			hudBg := t.Text.Alpha(0.05)
+			if hudOn {
+				hudBg = macAccent(t).Alpha(0.16)
+			} else if hudPill.Hovered() {
+				hudBg = t.Text.Alpha(0.09)
 			}
-			if toolbarIconButton(c.Key("ds-hud"), "gauge.with.dots.needle.33percent", svgGauge, tr("显示帧率、分辨率、延迟"), a.settings.ShowStatsHUD).Clicked() {
+			hudPill.Background(hudBg)
+			hudPill.Children(func() {
+				dotCol := t.Success
+				if a.reconnecting {
+					dotCol = t.Warning
+				}
+				ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(dotCol)
+				txtCol := t.TextMuted
+				if hudOn {
+					txtCol = t.Text
+				}
+				ui.Text(c, label).FontSize(11.5).FontWeight(map[bool]int{true: 600, false: 400}[hudOn]).
+					TextColor(txtCol).FontFeatures("tnum").SingleLine()
+			})
+			if hudPill.Clicked() {
 				a.settings.ShowStatsHUD = !a.settings.ShowStatsHUD
 				a.saveSettings()
 			}
-			if toolbarIconButton(c.Key("ds-clip"), "doc.on.clipboard", svgClipboard, tr("把本机剪贴板发到电脑"), false).Clicked() {
-				a.PushClipboardToRemote()
-				c.Toast(tr("已把本机剪贴板发到电脑"))
+
+			if !a.viewer {
+				ui.PopoverMenuButton(c.Key("ds-switch"), tr("切换窗口"), func(m *ui.Menu) { a.buildDesktopSwitchMenu(m, win) })
 			}
-			if toolbarIconButton(c.Key("ds-send"), "square.and.arrow.up", svgUpload, tr("发送文件到电脑"), false).Clicked() {
+
+			barPill := func(key, sym string, ic *ui.SVG, text string, active bool) ui.Element {
+				b := ui.ButtonBase(c.Key(key)).Height(24).Padding(0, 9).Radius(6).Gap(5).Shrink(0).
+					AlignItems(ui.Center).Label(text).FocusRing(false)
+				bg := t.Text.Alpha(0.06)
+				if active {
+					bg = macAccent(t).Alpha(0.16)
+				} else if b.Hovered() {
+					bg = t.Text.Alpha(0.10)
+				}
+				b.Background(bg).Border(0.5, t.Text.Alpha(0.10))
+				b.Children(func() {
+					sf(c, sym, ic, 12).Color(t.Text.Alpha(0.82))
+					ui.Text(c, text).FontSize(12).FontWeight(500).TextColor(t.Text.Alpha(0.9)).SingleLine()
+				})
+				return b
+			}
+
+			if barPill("ds-send", "square.and.arrow.up", svgUpload, tr("传文件"), false).Clicked() {
 				a.pickAndSendFiles()
 			}
-			if !a.viewer && toolbarIconButton(c.Key("ds-chat"), "bubble.left.and.text.bubble.right", svgChat, tr("聊天"), a.chatUnread > 0).Clicked() {
+			if !a.viewer && barPill("ds-chat", "bubble.left.and.text.bubble.right", svgChat, tr("聊天"), a.chatUnread > 0).Clicked() {
 				a.leaveStreamToBrowser()
 				a.page = navChat
 				return
@@ -192,7 +230,7 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 			toolbarMenuButton(c, "keyboard", svgKeyboard, tr("快捷键"), false, func(m *ui.Menu) {
 				a.buildShortcutsMenu(m, win)
 			})
-			more := ui.ButtonBase(c.Key("ds-more")).Size(28, 28).Radius(6).Center().Label(tr("更多")).FocusRing(false)
+			more := ui.ButtonBase(c.Key("ds-more")).Size(26, 24).Radius(6).Center().Label(tr("更多")).FocusRing(false)
 			if more.Hovered() {
 				more.Background(t.Text.Alpha(0.07))
 			}
@@ -271,6 +309,16 @@ func (a *App) buildDesktopStreamMenu(m *ui.Menu, win protocol.WindowInfo) {
 		a.settings.ShowRemoteCursor = !a.settings.ShowRemoteCursor
 		a.saveSettings()
 		a.pushStreamSettings()
+	}
+	if m.Item(tr("显示帧率、分辨率、延迟")).Checked(a.settings.ShowStatsHUD).Chosen() {
+		a.settings.ShowStatsHUD = !a.settings.ShowStatsHUD
+		a.saveSettings()
+	}
+	if a.viewer && a.win != nil && a.streamBitmap != nil {
+		if m.Item(tr("贴合画面比例（消除黑边）")).Chosen() {
+			fw, fh := a.streamBitmap.Size()
+			a.fitViewerWindow(float64(fw), float64(fh), false)
+		}
 	}
 	m.Submenu(tr("画质"), func(sub *ui.Menu) {
 		presets := []struct {

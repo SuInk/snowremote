@@ -1096,5 +1096,8 @@
   "输入账户「%s」的登录密码。密码加密封存在那台 Mac 上，本机只留开启它的密钥。": "Enter the login password for “%s”. Sealed encrypted on that Mac; this Mac keeps only the key.",
   "免密自动解锁": "Automatic Unlock",
   "输入登录密码…": "Enter login password…",
-  "正在校验…": "Verifying…"
+  "正在校验…": "Verifying…",
+  "点击显示/隐藏画面左上角帧率与码率详情": "Click to show or hide frame rate and bitrate overlay",
+  "传文件": "Send Files",
+  "贴合画面比例（消除黑边）": "Fit Window to Aspect Ratio"
 }
