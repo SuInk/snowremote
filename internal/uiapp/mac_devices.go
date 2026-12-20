@@ -284,7 +284,7 @@ func (a *App) buildDeviceMenu(m *ui.Menu, d sideDevice) {
 }
 
 // deviceArt draws a device large: a phone, a laptop, or a server's terminal.
-func deviceArt(c *ui.Context, d sideDevice, dim bool, screen *ui.Bitmap) {
+func deviceArt(c *ui.Context, d sideDevice, dim bool, screen *ui.Bitmap, k float32) {
 	t := c.Theme()
 	frame := ui.Hex("#1d1d1f")
 	from, to := ui.Hex("#2F7FD0"), ui.Hex("#5DB2F2")
@@ -306,8 +306,8 @@ func deviceArt(c *ui.Context, d sideDevice, dim bool, screen *ui.Bitmap) {
 		})
 	default:
 		ui.Column(c).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(360, 230).Radius(16, 16, 6, 6).Padding(9).Background(frame).Shadow(0, 18, 40, 0, shadow).Children(func() {
-				inner := ui.Column(c).Fill().Radius(8, 8, 2, 2).Clip().Padding(16, 18).Gap(4)
+			ui.Box(c).Size(360*k, 230*k).Radius(16*k, 16*k, 6*k, 6*k).Padding(9*k).Background(frame).Shadow(0, 18, 40, 0, shadow).Children(func() {
+				inner := ui.Column(c).Fill().Radius(8*k, 8*k, 2*k, 2*k).Clip().Padding(16, 18).Gap(4)
 				if server {
 					inner.Background(ui.Hex("#141416")).Children(func() {
 						ui.Text(c, "$ ssh "+d.name).FontSize(13).TextColor(ui.RGB(120, 220, 140)).SingleLine()
@@ -321,9 +321,9 @@ func deviceArt(c *ui.Context, d sideDevice, dim bool, screen *ui.Bitmap) {
 					inner.Gradient(from, to, 180)
 				}
 			})
-			ui.Box(c).Size(430, 14).Radius(2, 2, 10, 10).Gradient(ui.Hex("#D6D6DA"), ui.Hex("#A1A1A6"), 180).Children(func() {
+			ui.Box(c).Size(430*k, 14*k).Radius(2*k, 2*k, 10*k, 10*k).Gradient(ui.Hex("#D6D6DA"), ui.Hex("#A1A1A6"), 180).Children(func() {
 				ui.Row(c).Fill().Justify(ui.Center).Children(func() {
-					ui.Box(c).Size(70, 5).Radius(0, 0, 4, 4).Background(ui.RGBA(0, 0, 0, 0.12))
+					ui.Box(c).Size(70*k, 5*k).Radius(0, 0, 4*k, 4*k).Background(ui.RGBA(0, 0, 0, 0.12))
 				})
 			})
 		})
@@ -374,7 +374,7 @@ func (a *App) renderMacDeviceDetail(c *ui.Context) {
 				a.maybeRequestSelfPeek()
 				screen = a.screenPeek["self"]
 			}
-			deviceArt(c, d, dim, screen)
+			deviceArt(c, d, dim, screen, a.deviceArtScale(c))
 			ui.Box(c).Height(30)
 			ui.Text(c, d.name).FontSize(24).FontWeight(600).SingleLine()
 			ui.Box(c).Height(4)
@@ -445,4 +445,15 @@ func (a *App) renderDeviceActions(c *ui.Context, d sideDevice) {
 			a.deviceSel = "self"
 		}
 	}
+}
+
+// deviceArtScale grows the laptop to nearly fill the main area, as UU 远程 shows a screen:
+// the room left beside the sidebar, less the title, name and buttons under it.
+func (a *App) deviceArtScale(c *ui.Context) float32 {
+	w, h := c.Size()
+	if !a.sideHidden {
+		w -= sidebarWidth
+	}
+	k := min((w-96)/430, (h-300)/244)
+	return max(1, min(k, 3.2))
 }
