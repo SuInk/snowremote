@@ -32,8 +32,11 @@ func UseUpdater() {
 	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
 		return
 	}
-	mygo.Use(native.Plugin)
+	// The update window's own checks (with 自动安装 off): every 30 minutes, as the automatic ones.
+	mygo.Use(native.New(updater.Options{Interval: autoCheckEvery}))
 	updatesOn.Store(true)
+	loadUpdatePrefs()
+	mygo.App.WhenReady(startAutoUpdates)
 	if feed := os.Getenv("ANYREMOTE_UPDATE_FEED"); feed != "" {
 		log.Printf("updates: reading the feed %s instead of updates.url", feed)
 		mygo.Updater.SetSource(feedDir(feed))
@@ -90,19 +93,9 @@ func InstallUpdateNow(ctx context.Context) error {
 		log.Printf("updates: %s is the newest version", shownVersion())
 		return nil
 	}
-	log.Printf("updates: installing %s over %s", up.Version, shownVersion())
-	last := time.Now()
-	err = up.Install(ctx, func(done, total int64) {
-		if time.Since(last) > 2*time.Second || done == total {
-			last = time.Now()
-			log.Printf("updates: downloaded %d of %d bytes", done, total)
-		}
-	})
-	if err != nil {
-		return err
-	}
-	mygo.App.Relaunch(relaunchArgs(os.Args[1:], shownVersion())...)
-	return nil
+	autoRunning.Lock()
+	defer autoRunning.Unlock()
+	return installAndRelaunch(ctx, up, false)
 }
 
 // relaunchArgs are the arguments of the app relaunched into an update: those
@@ -177,13 +170,38 @@ func (a *App) renderMacGeneralPrefs(c *ui.Context) {
 					updater.CheckForUpdates()
 				}
 			})
+			prefs := currentUpdatePrefs()
 			macRowDivider(c)
-			macSettingRow(c, tr("自动检查更新"), tr("AnyRemote 会在后台检查更新，有新版本时提醒你。"), func() {
-				on := updater.AutomaticChecks()
-				if macSwitch(c.Key("pref-update-auto"), &on).Label(tr("自动检查更新")).Changed() {
-					updater.SetAutomaticChecks(on)
+			macSettingRow(c, tr("更新通道"), tr("测试版每次改动后都会发布，更早拿到新功能，也可能不稳定。"), func() {
+				sel := 0
+				if prefs.Channel == channelCanary {
+					sel = 1
+				}
+				if i := macSelect(c, "pref-update-channel", []string{tr("正式版"), tr("测试版")}, sel, 140); i >= 0 && i != sel {
+					setUpdatePrefs(func(p *updatePrefs) {
+						p.Channel = channelStable
+						if i == 1 {
+							p.Channel = channelCanary
+						}
+					})
 				}
 			})
+			macRowDivider(c)
+			macSettingRow(c, tr("自动安装更新"), tr("每 30 分钟检查一次，在后台下载好，等没有远控时自动安装并重启。新版本启动不正常会自动退回旧版本。"), func() {
+				on := !prefs.ManualInstall
+				if macSwitch(c.Key("pref-update-install"), &on).Label(tr("自动安装更新")).Changed() {
+					setUpdatePrefs(func(p *updatePrefs) { p.ManualInstall = !on })
+				}
+			})
+			if prefs.ManualInstall {
+				macRowDivider(c)
+				macSettingRow(c, tr("自动检查更新"), tr("AnyRemote 会在后台检查更新，有新版本时提醒你。"), func() {
+					on := updater.AutomaticChecks()
+					if macSwitch(c.Key("pref-update-auto"), &on).Label(tr("自动检查更新")).Changed() {
+						updater.SetAutomaticChecks(on)
+					}
+				})
+			}
 		})
 	})
 }

@@ -455,6 +455,9 @@ func (a *App) toggleStreamKeyboard(winW, winH, bottomSafe float32) {
 
 func (a *App) AttachWindow(win *mygo.Window) {
 	a.win = win
+	if !a.viewer {
+		updateBusy = a.remoteBusy
+	}
 	win.OnClosed(func() {
 		a.cleanup()
 		if a.viewer {
@@ -2729,4 +2732,24 @@ func clamp01(v float64) float64 {
 		return 1
 	}
 	return v
+}
+
+// remoteBusy reports whether the app is in use for remote control: someone
+// controls this Mac, it shows another computer or its terminal, or a viewer
+// window is open. An automatic update waits for it to end.
+func (a *App) remoteBusy() bool {
+	if a.localHost != nil && len(a.localHost.ActiveClients()) > 0 {
+		return true
+	}
+	busy := make(chan bool, 1)
+	a.runUI(func() { busy <- a.conn != nil || a.termConn != nil })
+	select {
+	case b := <-busy:
+		if b {
+			return true
+		}
+	case <-time.After(5 * time.Second):
+		return true // the UI didn't answer: don't relaunch under it
+	}
+	return viewerProcessRunning()
 }

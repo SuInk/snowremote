@@ -122,3 +122,40 @@ func TestMirrorSourceStall(t *testing.T) {
 		t.Fatalf("gave up after %v", d)
 	}
 }
+
+// The 测试版 channel reads the canary release's manifest, from the mirror first.
+func TestMirrorSourceCanary(t *testing.T) {
+	manifest := "update-" + runtime.GOOS + "-" + runtime.GOARCH + ".json"
+	mirrorUp := true
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if mirrorUp && r.URL.Path == "/anyremote/canary/"+manifest {
+			io.WriteString(w, "mirror canary")
+			return
+		}
+		http.Error(w, "no", http.StatusBadGateway)
+	}))
+	defer mirror.Close()
+	github := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/SuInk/anyremote-releases/releases/download/canary/"+manifest {
+			io.WriteString(w, "github canary")
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer github.Close()
+	s := newMirrorSource()
+	s.mirror = mirror.URL + "/anyremote"
+	s.release = github.URL + "/SuInk/anyremote-releases/releases/"
+	for _, want := range []string{"mirror canary", "github canary"} {
+		r, err := s.Manifest(context.Background(), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(r)
+		r.Close()
+		if string(b) != want {
+			t.Fatalf("got %q, want %q", b, want)
+		}
+		mirrorUp = false
+	}
+}

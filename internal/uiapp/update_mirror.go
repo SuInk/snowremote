@@ -47,11 +47,20 @@ func newMirrorSource() *mirrorSource {
 	}
 }
 
-// Manifest reads the latest release's manifest of this platform.
-func (s *mirrorSource) Manifest(ctx context.Context, _ bool) (io.ReadCloser, error) {
+// Manifest reads the latest release's manifest of this platform; for the
+// 测试版 channel (pre), that of the release tagged canary, whose manifest
+// scripts/release-mac.sh replaces with that of every release it publishes,
+// test build or not: it names the newest one of either.
+func (s *mirrorSource) Manifest(ctx context.Context, pre bool) (io.ReadCloser, error) {
 	name := "update-" + runtime.GOOS + "-" + runtime.GOARCH + ".json"
+	if pre {
+		return s.first(ctx, s.mirror+"/"+canaryTag+"/"+name, s.release+"download/"+canaryTag+"/"+name)
+	}
 	return s.first(ctx, s.mirror+"/latest/"+name, s.release+"latest/download/"+name)
 }
+
+// canaryTag is the release whose manifest the 测试版 channel reads.
+const canaryTag = "canary"
 
 // Open reads a file the manifest names: https://github.com/SuInk/anyremote-releases/releases/download/<tag>/<name>,
 // which the mirror serves as <mirror>/download/<tag>/<name>.
