@@ -1005,5 +1005,6 @@
   "手机和其他电脑会断开，在你重新打开之前都连不上这台 Mac。这台 Mac 仍然可以去连别的电脑。": "Phones and other computers are disconnected and can't connect to this Mac until you turn it back on. This Mac can still connect to other computers.",
   "关闭控制": "Turn Off",
   "用 SSH 连接服务器": "Connect a server with SSH",
-  "没装 AnyRemote 的服务器": "A server without AnyRemote"
+  "没装 AnyRemote 的服务器": "A server without AnyRemote",
+  "进入桌面": "Enter Desktop"
 }

@@ -369,6 +369,10 @@ func (a *App) renderMacDeviceDetail(c *ui.Context) {
 				}
 				screen = a.screenPeekFor(d.pc.ep)
 			}
+			if d.kind == devPC && !d.pc.server {
+				a.renderDeviceCard(c, d, screen)
+				return
+			}
 			deviceArt(c, d, dim, screen, a.deviceArtScale(c))
 			ui.Box(c).Height(30)
 			ui.Text(c, d.name).FontSize(24).FontWeight(600).SingleLine()
@@ -451,4 +455,116 @@ func (a *App) deviceArtScale(c *ui.Context) float32 {
 	}
 	k := min((w-96)/420, (h-290)/262)
 	return max(1, min(k, 3.2))
+}
+
+// renderDeviceCard is a computer as UU 远程 shows one: its screen as a large card, 进入桌面 on
+// it, and a strip of the other things to do joined to its foot; name and state above.
+func (a *App) renderDeviceCard(c *ui.Context, d sideDevice, screen *ui.Bitmap) {
+	t := c.Theme()
+	k := a.deviceArtScale(c)
+	w := 420 * k
+	connected := a.sideConnected(d.pc)
+	connecting := a.connecting && a.desiredEndpoint == d.pc.ep
+	// open goes to a page of this computer, connecting first when it isn't.
+	open := func(page navPage, desktop bool) {
+		a.deviceSel = d.key
+		if connected {
+			if desktop && len(a.snapshot.Displays) > 0 {
+				a.openDesktop()
+				return
+			}
+			a.page = page
+			return
+		}
+		a.openComputer(d.pc, true)
+		a.page = page
+		a.wantDesktop = desktop
+	}
+	shadow := ui.RGBA(0, 0, 0, 0.14)
+	if t.Dark {
+		shadow = ui.RGBA(0, 0, 0, 0.5)
+	}
+	ui.Column(c).Width(w).Radius(14).Clip().Border(0.5, t.Text.Alpha(0.1)).Shadow(0, 14, 40, 0, shadow).Children(func() {
+		label := tr("进入桌面")
+		if connecting {
+			label = tr("正在连接…")
+		}
+		pic := ui.ButtonBase(c.Key("dev-card-pic")).Width(w).Height(w * 0.6).Label(label).FocusRing(false)
+		hover := pic.Hovered()
+		pic.Children(func() {
+			ui.Box(c).Fill().Background(t.Text.Alpha(0.06)).Children(func() {
+				if screen != nil {
+					ui.Image(c, screen).Fill().Fit(ui.Cover).Label(tr("屏幕预览"))
+				} else {
+					ui.Box(c).Fill().Center().Children(func() {
+						sf(c, "display", svgDisplay, 24*k).Color(t.Text.Alpha(0.22))
+					})
+				}
+			})
+			shade := float32(0.28)
+			if hover {
+				shade = 0.42
+			}
+			ui.Row(c).Absolute().Left(0).Right(0).Bottom(0).Height(w * 0.6 * 0.42).Justify(ui.Center).AlignItems(ui.Center).Gap(10).
+				Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, shade), 180).Children(func() {
+				if connecting {
+					ui.Spinner(c).Size(18, 18)
+				}
+				ui.Text(c, label).FontSize(22).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
+				if !connecting {
+					sf(c, "arrow.right", svgChevronRight, 18).Color(ui.RGB(255, 255, 255))
+				}
+			})
+		})
+		if pic.Clicked() && !connecting {
+			open(navWindows, true)
+		}
+		bar := ui.Hex("#FFFFFF")
+		if t.Dark {
+			bar = ui.Hex("#2A2A2D")
+		}
+		ui.Row(c).FillWidth().Height(56).Background(bar).AlignItems(ui.Center).Children(func() {
+			items := []struct {
+				key, sym string
+				ic       *ui.SVG
+				label    string
+				page     navPage
+			}{
+				{"win", "macwindow", svgWindow, tr("窗口"), navWindows},
+				{"term", "apple.terminal", svgTerminal, tr("终端"), navTerminals},
+				{"chat", "bubble.left.and.text.bubble.right", svgChat, tr("聊天"), navChat},
+				{"ports", "arrow.left.arrow.right", svgArrows, tr("端口转发"), navPorts},
+			}
+			for i, it := range items {
+				it := it
+				if i > 0 {
+					ui.Box(c).Width(0.5).Height(22).Background(t.Text.Alpha(0.14))
+				}
+				b := ui.ButtonBase(c.Key("dev-card-"+it.key)).Grow(1).Basis(0).FillHeight().Gap(8).Center().Label(it.label).FocusRing(false)
+				if b.Hovered() {
+					b.Background(t.Text.Alpha(0.04))
+				}
+				b.Children(func() {
+					sf(c, it.sym, it.ic, 17).Color(t.Text.Alpha(0.8))
+					ui.Text(c, it.label).FontSize(14).FontWeight(500).SingleLine()
+				})
+				if b.Clicked() && !connecting {
+					open(it.page, false)
+				}
+			}
+			if connected {
+				ui.Box(c).Width(0.5).Height(22).Background(t.Text.Alpha(0.14))
+				b := ui.ButtonBase(c.Key("dev-card-disc")).Width(56).FillHeight().Center().Label(tr("断开")).FocusRing(false)
+				if b.Hovered() {
+					b.Background(t.Text.Alpha(0.04))
+				}
+				b.Children(func() { sf(c, "xmark", svgClose, 15).Color(t.Text.Alpha(0.7)) })
+				if b.Clicked() {
+					a.disconnectRemote()
+					a.deviceSel = d.key
+					a.page = navDevices
+				}
+			}
+		})
+	})
 }
