@@ -105,7 +105,9 @@ func (a *App) shown(key string, st protocol.AIStatus) aiShown {
 	return aiNone
 }
 
-func (a *App) windowShown(w protocol.WindowInfo) aiShown { return a.shown(windowKey(w.WindowID), w.AIStatus) }
+func (a *App) windowShown(w protocol.WindowInfo) aiShown {
+	return a.shown(windowKey(w.WindowID), w.AIStatus)
+}
 func (a *App) termShown(t protocol.TermSessionInfo) aiShown {
 	return a.shown(termKey(t.SessionID), t.AIStatus)
 }

@@ -993,5 +993,6 @@
   "本机地址 SSH 服务器 语言 更新": "address SSH servers language updates",
   "没有符合的设置": "No matching settings",
   "搜索设置": "Search settings",
-  "登录后同步电脑列表": "Sign in to sync your computers"
+  "登录后同步电脑列表": "Sign in to sync your computers",
+  "整个桌面": "Whole desktop"
 }

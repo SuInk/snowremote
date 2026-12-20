@@ -66,9 +66,9 @@ type UserSettings struct {
 
 	// The app's own Tailscale node (tailnet_ui.go): on (the default), and a self-hosted control server
 	// (Headscale), "" for Tailscale's own. No omitempty on TailnetOn: off must be saved, as on is the default.
-	TailnetOn         bool   `json:"tailnet_on"`
+	TailnetOn bool `json:"tailnet_on"`
 	// TailnetLogin is the Tailscale account last signed in on the built-in node, shown while it starts.
-	TailnetLogin string `json:"tailnet_login,omitempty"`
+	TailnetLogin      string `json:"tailnet_login,omitempty"`
 	TailnetControlURL string `json:"tailnet_control_url,omitempty"`
 	// WireGuardOn: join the WireGuard network in wireguard.conf (wireguard_ui.go).
 	WireGuardOn bool `json:"wireguard_on,omitempty"`

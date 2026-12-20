@@ -2121,6 +2121,9 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			if !isAutoResume && a.page == navDevices {
 				a.page = navWindows
 			}
+			if a.wantDesktop {
+				a.openDesktop()
+			}
 
 			if isAutoResume {
 				if a.mode == modeWindowStream && a.activeWindow != nil {

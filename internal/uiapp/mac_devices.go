@@ -386,14 +386,17 @@ func (a *App) renderDeviceActions(c *ui.Context, d sideDevice) {
 		connecting := a.connecting && a.desiredEndpoint == d.pc.ep
 		switch {
 		case a.sideConnected(d.pc):
-			sym, ic, label := "macwindow.on.rectangle", svgWindow, tr("查看屏幕")
+			sym, ic, label := "play.display", svgDisplay, tr("查看屏幕")
 			if d.pc.server {
 				sym, ic, label = "apple.terminal", svgTerminal, tr("打开终端")
 			}
 			if deviceAction(c, "dev-act-open", sym, ic, label, false) {
-				if d.pc.server {
+				switch {
+				case d.pc.server:
 					a.page = navTerminals
-				} else {
+				case len(a.snapshot.Displays) > 0:
+					a.openDesktop()
+				default:
 					a.page = navWindows
 				}
 			}
@@ -415,6 +418,8 @@ func (a *App) renderDeviceActions(c *ui.Context, d sideDevice) {
 				a.openComputer(d.pc, true)
 				if d.pc.server {
 					a.page = navTerminals
+				} else {
+					a.wantDesktop = true // 查看屏幕: the whole desktop once it's connected
 				}
 			}
 		}

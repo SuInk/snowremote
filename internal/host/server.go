@@ -1352,6 +1352,7 @@ func (c *clientConn) asyncWriterLoop() {
 			c.lastWSFrameAt.Store(time.Now().UnixMilli())
 			c.statFrames.Add(1)
 			c.statBytes.Add(int64(len(vf.Data)))
+			c.abr.NoteFrame(len(vf.Data))
 			c.statDirect.Store(0)
 			if c.writeRawSync(websocket.BinaryMessage, protocol.EncodeVideoFrame(vf)) != nil {
 				c.close()
@@ -1375,6 +1376,7 @@ func (c *clientConn) asyncWriterLoop() {
 			c.lastWSFrameAt.Store(time.Now().UnixMilli())
 			c.statFrames.Add(1)
 			c.statBytes.Add(int64(len(vf.Data)))
+			c.abr.NoteFrame(len(vf.Data))
 			c.statDirect.Store(0)
 			if c.writeRawSync(websocket.BinaryMessage, protocol.EncodeVideoFrame(vf)) != nil {
 				c.close()
@@ -1919,6 +1921,7 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 			if peer.SendVideoFrame(vf) == nil {
 				c.statFrames.Add(1)
 				c.statBytes.Add(int64(len(vf.Data)))
+				c.abr.NoteFrame(len(vf.Data))
 				c.statDirect.Store(1)
 				return
 			}
@@ -1987,6 +1990,7 @@ func (c *clientConn) sendH264(ws *winStream, cf platform.CapturedFrame) {
 			ws.needKey.Store(false)
 			c.statFrames.Add(1)
 			c.statBytes.Add(int64(len(vf.Data)))
+			c.abr.NoteFrame(len(vf.Data))
 			c.statDirect.Store(1)
 			return
 		case transport.ErrFrameSkipped:

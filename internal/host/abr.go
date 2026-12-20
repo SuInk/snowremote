@@ -36,7 +36,21 @@ type adaptiveController struct {
 	smoothedRTTMs  float64
 	lastTierChange time.Time
 	goodStreak     int
-	maxWidthCap    int // the phone shows the picture this many pixels wide at most: no point sending more
+	maxWidthCap    int     // the phone shows the picture this many pixels wide at most: no point sending more
+	frameBytes     float64 // a frame's usual size: what is waiting to go is judged in frames, not bytes
+}
+
+// NoteFrame tells the controller how big a frame that went out was. JPEG pictures (the Mac and
+// Windows clients) run to a few hundred KB each where video frames are tens: a fixed byte limit on
+// what is still waiting would call one picture congestion and drop a LAN to 1440 px.
+func (a *adaptiveController) NoteFrame(n int) {
+	a.mu.Lock()
+	if a.frameBytes == 0 {
+		a.frameBytes = float64(n)
+	} else {
+		a.frameBytes = 0.9*a.frameBytes + 0.1*float64(n)
+	}
+	a.mu.Unlock()
 }
 
 // SetMaxWidthCap limits every tier's width to what the phone can show (0: no limit).
@@ -103,15 +117,22 @@ func (a *adaptiveController) ObserveAck(deliveryMs float64, sctpBufferedBytes ui
 		a.smoothedRTTMs = 0.72*a.smoothedRTTMs + 0.28*deliveryMs
 	}
 
+	// The byte limits are for frames of up to 32 KB (video); bigger frames scale them, so it takes
+	// about the same number of frames waiting to step down.
+	scale := 1.0
+	if a.frameBytes > 32*1024 {
+		scale = a.frameBytes / (32 * 1024)
+	}
+	buf := float64(sctpBufferedBytes) / scale
 	desired := len(abrLadder) - 1
 	switch {
-	case a.smoothedRTTMs > 320 || sctpBufferedBytes > 512*1024:
+	case a.smoothedRTTMs > 320 || buf > 512*1024:
 		desired = 0
-	case a.smoothedRTTMs > 150 || sctpBufferedBytes > 220*1024:
+	case a.smoothedRTTMs > 150 || buf > 220*1024:
 		desired = 1
-	case a.smoothedRTTMs > 70 || sctpBufferedBytes > 128*1024:
+	case a.smoothedRTTMs > 70 || buf > 128*1024:
 		desired = 2
-	case a.smoothedRTTMs > 30 || sctpBufferedBytes > 64*1024:
+	case a.smoothedRTTMs > 30 || buf > 64*1024:
 		desired = 3
 	}
 

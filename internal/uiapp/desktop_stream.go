@@ -19,13 +19,39 @@ import (
 
 // desktopStreamState lives on App.
 type desktopStreamState struct {
-	dsFocus    bool    // give the picture the keyboard on the next frame
-	dsButton   int     // the mouse button held over the picture, plus one; 0 when none
-	dsClicks   int     // the click count of that press
-	dsLastRX   float64 // the last place sent, so a still pointer sends nothing
-	dsLastRY   float64
-	dsKeysDown map[string]bool // keys sent down and not yet up
-	dsCompose  string          // the input method's composition, shown over the picture
+	dsFocus     bool    // give the picture the keyboard on the next frame
+	dsButton    int     // the mouse button held over the picture, plus one; 0 when none
+	dsClicks    int     // the click count of that press
+	dsLastRX    float64 // the last place sent, so a still pointer sends nothing
+	dsLastRY    float64
+	dsKeysDown  map[string]bool // keys sent down and not yet up
+	dsCompose   string          // the input method's composition, shown over the picture
+	wantDesktop bool            // 查看屏幕 was pressed before the computer was connected
+}
+
+// openDesktop shows the computer's main screen whole, beside the sidebar, as a window is shown: the
+// host streams a display, and takes input for it, under its DisplayID.
+func (a *App) openDesktop() {
+	a.wantDesktop = false
+	ds := a.snapshot.Displays
+	if a.conn == nil || len(ds) == 0 {
+		return
+	}
+	d := ds[0]
+	for _, x := range ds {
+		if x.Main {
+			d = x
+			break
+		}
+	}
+	a.leaveStreamIfOpen()
+	a.openWindowStreamWithMode(protocol.WindowInfo{
+		WindowID: d.DisplayID,
+		AppID:    "desktop",
+		AppName:  tr("整个桌面"),
+		Title:    d.Name,
+		Bounds:   d.Bounds,
+	}, ConvertColumnSlice)
 }
 
 // renderDesktopStreamBar is the main area's bar while a window is open: back, the window, and what

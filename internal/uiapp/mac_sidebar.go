@@ -1,8 +1,8 @@
 package uiapp
 
 import (
-	"strings"
 	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -278,6 +278,12 @@ func (a *App) renderSidebarPlaces(c *ui.Context) {
 				a.page = navDevices
 			}
 			return
+		}
+		if len(a.snapshot.Displays) > 0 {
+			onDesk := a.mode == modeWindowStream && a.activeWindow != nil && protocol.IsDisplayStream(a.activeWindow.WindowID)
+			if a.sidePlace(c, "side-desktop", "display", svgDisplay, tr("整个桌面"), onDesk, nil) && !onDesk {
+				a.openDesktop()
+			}
 		}
 		if a.sidePlace(c, "side-windows", "macwindow.on.rectangle", svgWindow, tr("窗口"), onPage(navWindows), nil) {
 			a.page = navWindows
