@@ -41,6 +41,12 @@ struct TerminalsView: View {
         let calm = sessions.filter { model.status(of: $0)?.needsYou != true }
         let here = snap?.host.hostID ?? ""
         let others = model.computers.mine.filter { $0.id != here && match($0.name) }
+        let actionable = others.filter { $0.reach != .offline || model.canWake($0) }
+        let sleeping = others.filter { $0.reach == .offline && !model.canWake($0) }
+        let dupNames = Set(Dictionary(grouping: others, by: \.name).filter { $0.value.count > 1 }.keys)
+        func displayName(_ c: Computer) -> String {
+            dupNames.contains(c.name) ? "\(c.name) · \(c.id.prefix(4))" : c.name
+        }
         return List {
             if !urgent.isEmpty {
                 Section("等你处理") {
@@ -60,20 +66,35 @@ struct TerminalsView: View {
                     }
                 }
             }
-            ForEach(others) { c in
+            ForEach(actionable) { c in
                 Section {
                     if c.reach != .offline {
                         Button { model.switchTo(c) } label: { Label("连上它，新建或接着用终端", systemImage: "bolt.horizontal") }
-                    } else if model.canWake(c) {
-                        Button { model.wake(c) } label: { Label("唤醒", systemImage: "power") }
                     } else {
-                        Label("电脑离线", systemImage: "moon.zzz").foregroundStyle(.secondary)
+                        Button { model.wake(c) } label: { Label("唤醒电脑", systemImage: "power") }
                     }
                 } header: {
-                    ComputerHeader(name: c.name, state: c.reach == .offline ? "离线" : "在线", on: c.reach != .offline)
+                    ComputerHeader(name: displayName(c), state: c.reach == .offline ? "离线" : "在线", on: c.reach != .offline)
                 }
             }
             SSHServersSection(adding: $addingSSH)
+            if !sleeping.isEmpty {
+                Section("离线电脑") {
+                    ForEach(sleeping) { c in
+                        HStack(spacing: 12) {
+                            Image(systemName: "laptopcomputer")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 24)
+                            Text(displayName(c))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Image(systemName: "moon.zzz")
+                                .font(.footnote)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                }
+            }
             Section {
                 Button { addingSSH = true } label: { Label("添加 SSH 服务器", systemImage: "server.rack") }
             } footer: {

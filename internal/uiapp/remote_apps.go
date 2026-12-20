@@ -520,17 +520,44 @@ func (a *App) renderHomeGrid(c *ui.Context, hc homeComputer, items []appWinItem,
 	})
 }
 
+// cleanWindowTitle trims whitespace and invisible directional marks macOS puts around English names in CJK locales.
+func cleanWindowTitle(s string) string {
+	return strings.TrimFunc(s, func(r rune) bool {
+		return r <= ' ' || r == '\u00a0' || r == '\u200e' || r == '\u200f' ||
+			(r >= '\u202a' && r <= '\u202e') || (r >= '\u2066' && r <= '\u2069') || r == '\ufeff'
+	})
+}
+
+// homeWindowSubtitle picks a clean subtitle for a window tile without repeating app.Name twice.
+func homeWindowSubtitle(app protocol.AppEntry, win protocol.WindowInfo) string {
+	if win.Minimized {
+		return tr("已最小化")
+	}
+	title := cleanWindowTitle(win.Title)
+	if title != "" && !strings.EqualFold(title, cleanWindowTitle(app.Name)) {
+		return title
+	}
+	if len(app.Windows) > 1 {
+		for i, w := range app.Windows {
+			if w.WindowID == win.WindowID {
+				return fmt.Sprintf(tr("窗口 %d"), i+1)
+			}
+		}
+	}
+	if win.Bounds.Width > 0 && win.Bounds.Height > 0 {
+		return fmt.Sprintf("%.0f × %.0f", win.Bounds.Width, win.Bounds.Height)
+	}
+	return tr("主窗口")
+}
+
 // renderHomeTile is a window's tile: its still on top, then its app and title. The window in
 // front on the computer is ringed in the accent; a click opens the window here.
 func (a *App) renderHomeTile(c *ui.Context, hc homeComputer, it appWinItem, small bool) {
 	t := c.Theme()
 	win, app := *it.win, it.app
-	label := win.Title
-	if label == "" {
-		label = app.Name
-	}
+	sub := homeWindowSubtitle(app, win)
 	tile := ui.ButtonBase(c.Key(fmt.Sprintf("htile-%s-%d", hc.id, win.WindowID))).Grow(1).Basis(0).MinWidth(0).
-		AlignItems(ui.Stretch).Label(app.Name + " " + label).FocusRing(false)
+		AlignItems(ui.Stretch).Label(app.Name + " " + sub).FocusRing(false)
 	tile.ContextMenu(func(m *ui.Menu) { a.buildHomeTileMenu(m, hc, app, win) })
 	thumbs := a.thumbs
 	if hc.peek != nil {
@@ -540,16 +567,17 @@ func (a *App) renderHomeTile(c *ui.Context, hc homeComputer, it appWinItem, smal
 	if small {
 		h = 120
 	}
-	ring := ui.Transparent
+	borderW := float32(1)
+	ring := t.Text.Alpha(0.08)
 	switch {
 	case win.Focused && hc.main && !small:
-		ring = macAccent(t)
+		borderW, ring = 2, macAccent(t)
 	case tile.Hovered():
-		ring = t.Text.Alpha(0.18)
+		borderW, ring = 1.5, t.Text.Alpha(0.22)
 	}
 	tile.Children(func() {
 		ui.Column(c).FillWidth().Gap(small8(small)).Children(func() {
-			shot := ui.Box(c).FillWidth().Height(h).Radius(10).Clip().Background(secondaryFill(t)).Border(2, ring)
+			shot := ui.Box(c).FillWidth().Height(h).Radius(10).Clip().Background(secondaryFill(t)).Border(borderW, ring)
 			shot.Children(func() {
 				switch bmp := thumbs[win.WindowID]; {
 				case win.Minimized:
@@ -565,11 +593,7 @@ func (a *App) renderHomeTile(c *ui.Context, hc homeComputer, it appWinItem, smal
 			if small {
 				ui.Column(c).FillWidth().Gap(2).Padding(0, 2).Children(func() {
 					ui.Text(c, app.Name).FontSize(13).FontWeight(500).SingleLine()
-					sub := label
-					if win.Minimized {
-						sub = tr("已最小化")
-					}
-					ui.Text(c, sub).FontSize(11).TextColor(t.TextMuted).SingleLine()
+					ui.Text(c, sub).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
 				})
 				return
 			}
@@ -577,7 +601,7 @@ func (a *App) renderHomeTile(c *ui.Context, hc homeComputer, it appWinItem, smal
 				a.renderAppIcon(c, app, 22)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 					ui.Text(c, app.Name).FontSize(13).FontWeight(500).SingleLine()
-					ui.Text(c, label).FontSize(11).TextColor(t.TextMuted).SingleLine()
+					ui.Text(c, sub).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
 				})
 				if hc.main {
 					aiBadge(c, a.windowShown(win))

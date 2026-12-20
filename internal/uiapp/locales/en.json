@@ -1006,5 +1006,7 @@
   "关闭控制": "Turn Off",
   "用 SSH 连接服务器": "Connect a server with SSH",
   "没装 AnyRemote 的服务器": "A server without AnyRemote",
-  "进入桌面": "Enter Desktop"
+  "进入桌面": "Enter Desktop",
+  "返回我的设备": "Back to My Devices",
+  "主窗口": "Main window"
 }

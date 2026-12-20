@@ -163,7 +163,7 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 		n := 0
 		// As 设置 shows things: a grouped card of rows, soft capsule buttons.
 		groupedCard(c, func() {
-			for _, dh := range a.discovered {
+			for _, dh := range bestRoutes(a.discovered) {
 				if dh.Endpoint == localEP || dh.Host.HostID == selfID || (a.localHost != nil && dh.Host.HostID == a.localHost.HostInfo().HostID) {
 					continue
 				}
@@ -181,7 +181,8 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 					via = f
 				}
 				busy := a.connecting && a.desiredEndpoint == dh.Endpoint
-				row := ui.ButtonBase(c.Key("add-"+dh.Endpoint)).FillWidth().MinHeight(52).Padding(8, 12).Gap(12).
+				rowKey := firstNonEmpty(dh.Host.HostID, dh.Endpoint) + "-" + dh.Endpoint
+				row := ui.ButtonBase(c.Key("add-"+rowKey)).FillWidth().MinHeight(52).Padding(8, 12).Gap(12).
 					AlignItems(ui.Center).Label(dh.Host.Hostname).FocusRing(false)
 				if row.Hovered() {
 					row.Background(t.Text.Alpha(0.04))
@@ -203,7 +204,7 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 				if row.Clicked() && !busy {
 					a.addOpen = false
 					a.selectedHostID = dh.Endpoint
-					a.connectToEndpoint(dh.Endpoint)
+					a.connectToEndpoints(append([]string{dh.Endpoint}, dh.Others...))
 					a.page = navWindows
 				}
 			}

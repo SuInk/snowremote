@@ -34,7 +34,11 @@ struct WindowsView: View {
                 } else {
                     // No computer picked: windows added from any computer (a tap connects), else
                     // the computers, one tap from their windows.
-                    if model.computers.mine.isEmpty {
+                    let links = PinnedApps.decode(pinnedRaw)
+                    let shown = model.computers.mine.filter { c in
+                        c.reach != .offline || model.canWake(c) || links.contains(where: { $0.hostID == c.id })
+                    }
+                    if shown.isEmpty {
                         ComputerList(embedded: true)
                     } else {
                         List { OtherComputersPinned(except: nil) }
@@ -107,8 +111,13 @@ private struct OtherComputersPinned: View {
 
     var body: some View {
         let links = PinnedApps.decode(pinnedRaw)
-        ForEach(model.computers.mine.filter { $0.id != except }) { c in
+        let candidates = model.computers.mine.filter { c in
+            c.id != except && (c.reach != .offline || model.canWake(c) || links.contains(where: { $0.hostID == c.id }))
+        }
+        let dupNames = Set(Dictionary(grouping: candidates, by: \.name).filter { $0.value.count > 1 }.keys)
+        ForEach(candidates) { c in
             let mine = links.filter { $0.hostID == c.id }
+            let headerName = dupNames.contains(c.name) ? "\(c.name) · \(c.id.prefix(4))" : c.name
             Section {
                 ForEach(mine) { link in
                     Button { model.open(app: link) } label: {
@@ -121,10 +130,14 @@ private struct OtherComputersPinned: View {
                                 }
                             }
                             .frame(width: 34, height: 34)
-                            Text(link.appName).font(.body.weight(.semibold)).foregroundStyle(.primary)
+                            .opacity(c.reach == .offline ? 0.55 : 1)
+                            Text(link.appName)
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(c.reach == .offline ? .secondary : .primary)
                             Spacer()
                         }
                     }
+                    .disabled(c.reach == .offline && !model.canWake(c))
                     .contextMenu {
                         Button(role: .destructive) { PinnedApps.remove(&pinnedRaw, link) } label: {
                             Label("从窗口页移除", systemImage: "minus.circle")
@@ -132,13 +145,17 @@ private struct OtherComputersPinned: View {
                     }
                     .accessibilityLabel("在 \(c.name) 上打开 \(link.appName)")
                 }
-                Button { model.connect(c) } label: {
-                    Label(mine.isEmpty ? "连上后添加应用" : "连上它", systemImage: "plus.circle")
+                if c.reach != .offline {
+                    Button { model.connect(c) } label: {
+                        Label(mine.isEmpty ? "连上后添加应用" : "连上它", systemImage: "plus.circle")
+                    }
+                } else if model.canWake(c) {
+                    Button { model.wake(c) } label: {
+                        Label("唤醒电脑", systemImage: "power")
+                    }
                 }
-                .disabled(c.reach == .offline)
-                .foregroundStyle(c.reach == .offline ? Color.secondary : Color.accentColor)
             } header: {
-                ComputerHeader(name: c.name, state: c.reach == .offline ? "离线" : "在线", on: c.reach != .offline)
+                ComputerHeader(name: headerName, state: c.reach == .offline ? "离线" : "在线", on: c.reach != .offline)
             }
         }
     }
@@ -154,8 +171,13 @@ struct ComputerHeader: View {
         HStack(spacing: 6) {
             Circle().fill(on ? Color.green : Color(.tertiaryLabel)).frame(width: 7, height: 7)
             Image(systemName: "laptopcomputer")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+            Spacer()
             Text(state)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(on ? Color.green : .secondary)
         }
         .textCase(nil)
     }

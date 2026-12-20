@@ -259,13 +259,14 @@ func (a *App) nearbyRow(c *ui.Context, dh discovery.DiscoveredHost) {
 	if msg := a.failureAt(dh.Endpoint); msg != "" {
 		sub, failed = msg, true
 	}
-	a.deviceRowFail(c, "mdev-"+dh.Endpoint, sym, ic, dh.Host.Hostname, sub, failed, func() {
+	rowKey := firstNonEmpty(dh.Host.HostID, dh.Endpoint) + "-" + dh.Endpoint
+	a.deviceRowFail(c, "mdev-"+rowKey, sym, ic, dh.Host.Hostname, sub, failed, func() {
 		if isConn {
 			ui.Text(c, tr("已连接")).FontSize(13).Bold().TextColor(t.Success)
-		} else if pillButton(c.Key("mconn-"+dh.Endpoint), tr("连接"), false, 32).Clicked() {
+		} else if pillButton(c.Key("mconn-"+rowKey), tr("连接"), false, 32).Clicked() {
 			a.selectedHostID = dh.Endpoint
 			a.endpointInput = dh.Endpoint
-			a.connectToEndpoint(dh.Endpoint)
+			a.connectToEndpoints(append([]string{dh.Endpoint}, dh.Others...))
 		}
 	})
 }

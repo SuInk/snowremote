@@ -419,11 +419,7 @@ func (a *App) renderSidebarAI(c *ui.Context) {
 				ui.Box(c).Size(18, 18).Shrink(0).Center().Children(func() { a.renderAppIcon(c, app, 16) })
 				ui.Text(c, label).FontSize(13).TextColor(t.Text.Alpha(0.92)).Grow(1).MinWidth(0).SingleLine()
 				if st := a.windowShown(win); st != aiNone && st != aiIdle {
-					col := t.TextMuted
-					if st == aiApproval {
-						col = t.Warning
-					}
-					ui.Text(c, st.text()).FontSize(11).TextColor(col).Shrink(0).SingleLine()
+					ui.Text(c, st.text()).FontSize(11).FontWeight(500).TextColor(st.color(t)).Shrink(0).SingleLine()
 				}
 			})
 			if b.Clicked() {
@@ -447,6 +443,21 @@ func countAppWindows(items []appWinItem, appID string) int {
 // every way, Tailscale among them) and 设置.
 func (a *App) renderSidebarFoot(c *ui.Context) {
 	t := c.Theme()
+	if a.page == navPreferences && a.mode != modeWindowStream {
+		// 设置 already shows the account card at the top of the sidebar: keep the foot quiet.
+		ui.Row(c).FillWidth().Padding(6, sideInset+6, 10, sideInset+8).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "AnyRemote "+shownVersion()).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
+			gear := ui.ButtonBase(c.Key("side-prefs")).Size(30, 30).Radius(8).Shrink(0).Center().Label(tr("设置")).Tooltip(tr("返回我的设备")).FocusRing(false)
+			sideFill(c, gear, true)
+			gear.Children(func() { sf(c, "gearshape", svgGear, 15).Color(macAccent(t)) })
+			if gear.Clicked() {
+				a.page = navDevices
+				a.prefsSub = ""
+				a.deviceSearch = ""
+			}
+		})
+		return
+	}
 	running := a.tailnetSignedIn()
 	name, dot := tr("登录"), t.TextMuted
 	switch {

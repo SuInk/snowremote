@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -354,9 +355,9 @@ func (a *App) renderMacDeviceDetail(c *ui.Context) {
 	d := a.chosenDevice()
 	status, col := a.deviceStatus(c, d)
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().MinHeight(620).AlignItems(ui.Center).Justify(ui.Center).Padding(24, 32, 48, 32).Gap(0).Children(func() {
+		ui.Column(c).FillWidth().MinHeight(620).AlignItems(ui.Center).Justify(ui.Center).Padding(24, 32, 40, 32).Gap(0).Children(func() {
 			if a.failedMsg != "" && a.conn == nil && !a.connecting && d.kind == devPC {
-				ui.Row(c).MaxWidth(520).Padding(10, 14).Margin(0, 0, 24, 0).Radius(10).AlignItems(ui.Center).Background(t.Danger.Alpha(0.1)).Children(func() {
+				ui.Row(c).MaxWidth(520).Padding(10, 14).Margin(0, 0, 20, 0).Radius(10).AlignItems(ui.Center).Background(t.Danger.Alpha(0.1)).Children(func() {
 					ui.Text(c, a.failedMsg).FontSize(12.5).TextColor(t.Danger).MinWidth(0)
 				})
 			}
@@ -373,8 +374,12 @@ func (a *App) renderMacDeviceDetail(c *ui.Context) {
 				a.renderDeviceCard(c, d, screen)
 				return
 			}
+			if d.kind == devSelf {
+				a.renderSelfDeviceHero(c, d, status, col)
+				return
+			}
 			deviceArt(c, d, dim, screen, a.deviceArtScale(c))
-			ui.Box(c).Height(30)
+			ui.Box(c).Height(26)
 			ui.Text(c, d.name).FontSize(24).FontWeight(600).SingleLine()
 			ui.Box(c).Height(4)
 			ui.Text(c, status).FontSize(14).TextColor(col).FontFeatures("tnum").MaxWidth(480).TextAlign(ui.Center)
@@ -382,10 +387,42 @@ func (a *App) renderMacDeviceDetail(c *ui.Context) {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				a.renderDeviceActions(c, d)
 			})
-			if d.kind == devSelf {
-				ui.Column(c).Width(520).Margin(32, 0, 0, 0).Children(func() { a.renderTailnetLoginCard(c) })
-			}
 		})
+	})
+}
+
+// renderSelfDeviceHero renders this Mac's own device page cleanly without a giant blank screen box,
+// keeping its status, quick settings action, and sign-in card balanced and fully visible.
+func (a *App) renderSelfDeviceHero(c *ui.Context, d sideDevice, status string, col ui.Color) {
+	t := c.Theme()
+	tileBg := ui.Hex("#FFFFFF")
+	ringBg := t.Background
+	shadow := ui.RGBA(0, 0, 0, 0.08)
+	if t.Dark {
+		tileBg = ui.Hex("#242529")
+		shadow = ui.RGBA(0, 0, 0, 0.38)
+	}
+	ui.Box(c).Size(84, 84).Children(func() {
+		ui.Box(c).Fill().Radius(22).Center().Background(tileBg).
+			Border(0.5, t.Text.Alpha(0.10)).Shadow(0, 8, 24, 0, shadow).Children(func() {
+			sf(c, "laptopcomputer", svgLaptop, 38).Color(macAccent(t))
+		})
+		dot := col
+		if a.settings.HostOff {
+			dot = t.TextMuted
+		}
+		ui.Box(c).Absolute().Right(-2).Bottom(-2).Size(18, 18).Radius(9).Background(dot).Border(3, ringBg)
+	})
+	ui.Box(c).Height(20)
+	ui.Text(c, d.name).FontSize(24).FontWeight(600).SingleLine()
+	ui.Box(c).Height(6)
+	ui.Text(c, status).FontSize(13.5).LineHeight(1.4).TextColor(col).FontFeatures("tnum").MaxWidth(460).TextAlign(ui.Center)
+	ui.Box(c).Height(20)
+	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+		a.renderDeviceActions(c, d)
+	})
+	ui.Column(c).Width(480).Margin(28, 0, 0, 0).Children(func() {
+		a.renderTailnetLoginCard(c)
 	})
 }
 
@@ -480,11 +517,13 @@ func (a *App) renderDeviceCard(c *ui.Context, d sideDevice, screen *ui.Bitmap) {
 		a.page = page
 		a.wantDesktop = desktop
 	}
-	shadow := ui.RGBA(0, 0, 0, 0.14)
+	shadow := ui.RGBA(0, 0, 0, 0.12)
+	canvasBg := ui.Hex("#F3F4F7")
 	if t.Dark {
 		shadow = ui.RGBA(0, 0, 0, 0.5)
+		canvasBg = ui.Hex("#1D1E23")
 	}
-	ui.Column(c).Width(w).Radius(14).Clip().Border(0.5, t.Text.Alpha(0.1)).Shadow(0, 14, 40, 0, shadow).Children(func() {
+	ui.Column(c).Width(w).Radius(16).Clip().Border(0.5, t.Text.Alpha(0.11)).Shadow(0, 14, 40, 0, shadow).Children(func() {
 		label := tr("进入桌面")
 		if connecting {
 			label = tr("正在连接…")
@@ -492,73 +531,130 @@ func (a *App) renderDeviceCard(c *ui.Context, d sideDevice, screen *ui.Bitmap) {
 		pic := ui.ButtonBase(c.Key("dev-card-pic")).Width(w).Height(w * 0.6).Label(label).FocusRing(false)
 		hover := pic.Hovered()
 		pic.Children(func() {
-			ui.Box(c).Fill().Background(t.Text.Alpha(0.06)).Children(func() {
-				if screen != nil {
+			if screen != nil {
+				ui.Box(c).Fill().Background(ui.Hex("#101114")).Children(func() {
 					ui.Image(c, screen).Fill().Fit(ui.Cover).Label(tr("屏幕预览"))
-				} else {
-					ui.Box(c).Fill().Center().Children(func() {
-						sf(c, "display", svgDisplay, 24*k).Color(t.Text.Alpha(0.22))
+				})
+				shade := float32(0.32)
+				if hover {
+					shade = 0.44
+				}
+				ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(w * 0.6 * 0.40).
+					Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, shade), 180)
+				pillBg := ui.RGBA(22, 23, 28, 0.78)
+				if hover {
+					pillBg = macAccent(t)
+				}
+				ui.Row(c).Absolute().Left(0).Right(0).Bottom(24).Justify(ui.Center).Children(func() {
+					ui.Row(c).Height(42).Padding(0, 22).Radius(999).Gap(9).AlignItems(ui.Center).
+						Background(pillBg).Border(0.5, ui.RGBA(255, 255, 255, 0.22)).
+						Shadow(0, 6, 18, 0, ui.RGBA(0, 0, 0, 0.28)).Children(func() {
+						if connecting {
+							ui.Spinner(c).Size(15, 15)
+						} else {
+							sf(c, "play.display", svgDisplay, 16).Color(ui.RGB(255, 255, 255))
+						}
+						ui.Text(c, label).FontSize(15).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
+						if !connecting {
+							sf(c, "arrow.right", svgChevronRight, 12).Color(ui.RGBA(255, 255, 255, 0.9))
+						}
 					})
-				}
-			})
-			shade := float32(0.28)
-			if hover {
-				shade = 0.42
+				})
+			} else {
+				ui.Column(c).Fill().Background(canvasBg).AlignItems(ui.Center).Justify(ui.Center).Gap(18).Children(func() {
+					iconTile := t.Text.Alpha(0.05)
+					if t.Dark {
+						iconTile = ui.RGBA(255, 255, 255, 0.06)
+					}
+					ui.Box(c).Size(68, 68).Radius(18).Center().Background(iconTile).Border(0.5, t.Text.Alpha(0.07)).Children(func() {
+						sf(c, "display", svgDisplay, 30).Color(t.Text.Alpha(0.32))
+					})
+					pillBg := macAccent(t)
+					if hover {
+						pillBg = macAccent(t).Alpha(0.88)
+					}
+					if connecting {
+						pillBg = t.Text.Alpha(0.10)
+					}
+					txtCol := ui.RGB(255, 255, 255)
+					if connecting {
+						txtCol = t.Text
+					}
+					ui.Row(c).Height(40).Padding(0, 22).Radius(999).Gap(8).AlignItems(ui.Center).
+						Background(pillBg).Shadow(0, 4, 14, 0, macAccent(t).Alpha(map[bool]float32{true: 0, false: 0.24}[connecting])).Children(func() {
+						if connecting {
+							ui.Spinner(c).Size(15, 15)
+						} else {
+							sf(c, "play.display", svgDisplay, 15).Color(txtCol)
+						}
+						ui.Text(c, label).FontSize(14.5).FontWeight(600).TextColor(txtCol).SingleLine()
+						if !connecting {
+							sf(c, "arrow.right", svgChevronRight, 11.5).Color(ui.RGBA(255, 255, 255, 0.9))
+						}
+					})
+				})
 			}
-			ui.Row(c).Absolute().Left(0).Right(0).Bottom(0).Height(w * 0.6 * 0.42).Justify(ui.Center).AlignItems(ui.Center).Gap(10).
-				Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, shade), 180).Children(func() {
-				if connecting {
-					ui.Spinner(c).Size(18, 18)
-				}
-				ui.Text(c, label).FontSize(22).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
-				if !connecting {
-					sf(c, "arrow.right", svgChevronRight, 18).Color(ui.RGB(255, 255, 255))
-				}
-			})
 		})
 		if pic.Clicked() && !connecting {
 			open(navWindows, true)
 		}
+		ui.Box(c).FillWidth().Height(0.5).Background(t.Text.Alpha(0.09))
 		bar := ui.Hex("#FFFFFF")
 		if t.Dark {
-			bar = ui.Hex("#2A2A2D")
+			bar = ui.Hex("#26272B")
 		}
-		ui.Row(c).FillWidth().Height(56).Background(bar).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Height(54).Background(bar).AlignItems(ui.Center).Children(func() {
 			items := []struct {
 				key, sym string
 				ic       *ui.SVG
 				label    string
 				page     navPage
+				badge    string
+				dot      bool
 			}{
-				{"win", "macwindow", svgWindow, tr("窗口"), navWindows},
-				{"term", "apple.terminal", svgTerminal, tr("终端"), navTerminals},
-				{"chat", "bubble.left.and.text.bubble.right", svgChat, tr("聊天"), navChat},
-				{"ports", "arrow.left.arrow.right", svgArrows, tr("端口转发"), navPorts},
+				{"win", "macwindow", svgWindow, tr("窗口"), navWindows, "", false},
+				{"term", "apple.terminal", svgTerminal, tr("终端"), navTerminals, "", false},
+				{"chat", "bubble.left.and.text.bubble.right", svgChat, tr("聊天"), navChat, "", connected && a.chatUnread > 0},
+				{"ports", "arrow.left.arrow.right", svgArrows, tr("端口转发"), navPorts, func() string {
+					if connected && a.forwardCount() > 0 {
+						return strconv.Itoa(a.forwardCount())
+					}
+					return ""
+				}(), false},
 			}
 			for i, it := range items {
 				it := it
 				if i > 0 {
-					ui.Box(c).Width(0.5).Height(22).Background(t.Text.Alpha(0.14))
+					ui.Box(c).Width(0.5).Height(20).Background(t.Text.Alpha(0.12))
 				}
-				b := ui.ButtonBase(c.Key("dev-card-"+it.key)).Grow(1).Basis(0).FillHeight().Gap(8).Center().Label(it.label).FocusRing(false)
+				b := ui.ButtonBase(c.Key("dev-card-"+it.key)).Grow(1).Basis(0).FillHeight().Gap(7).Center().Label(it.label).FocusRing(false)
 				if b.Hovered() {
-					b.Background(t.Text.Alpha(0.04))
+					b.Background(t.Text.Alpha(0.045))
 				}
 				b.Children(func() {
-					sf(c, it.sym, it.ic, 17).Color(t.Text.Alpha(0.8))
-					ui.Text(c, it.label).FontSize(14).FontWeight(500).SingleLine()
+					sf(c, it.sym, it.ic, 16).Color(t.Text.Alpha(0.78))
+					ui.Text(c, it.label).FontSize(13.5).FontWeight(500).SingleLine()
+					if it.dot {
+						ui.Box(c).Size(6, 6).Radius(3).Background(macAccent(t))
+					} else if it.badge != "" {
+						ui.Box(c).Padding(1, 6).Radius(999).Background(t.Text.Alpha(0.08)).Children(func() {
+							ui.Text(c, it.badge).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+						})
+					}
 				})
 				if b.Clicked() && !connecting {
 					open(it.page, false)
 				}
 			}
 			if connected {
-				ui.Box(c).Width(0.5).Height(22).Background(t.Text.Alpha(0.14))
-				b := ui.ButtonBase(c.Key("dev-card-disc")).Width(56).FillHeight().Center().Label(tr("断开")).FocusRing(false)
+				ui.Box(c).Width(0.5).Height(20).Background(t.Text.Alpha(0.12))
+				b := ui.ButtonBase(c.Key("dev-card-disc")).Width(54).FillHeight().Center().Label(tr("断开")).Tooltip(tr("断开连接")).FocusRing(false)
+				discCol := t.Text.Alpha(0.6)
 				if b.Hovered() {
-					b.Background(t.Text.Alpha(0.04))
+					b.Background(t.Danger.Alpha(0.08))
+					discCol = t.Danger
 				}
-				b.Children(func() { sf(c, "xmark", svgClose, 15).Color(t.Text.Alpha(0.7)) })
+				b.Children(func() { sf(c, "xmark", svgClose, 14).Color(discCol) })
 				if b.Clicked() {
 					a.disconnectRemote()
 					a.deviceSel = d.key

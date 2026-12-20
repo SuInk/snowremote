@@ -1124,14 +1124,36 @@ final class AppModel: ObservableObject {
     /// port, from the UU tunnels of old) goes the same way. Two different computers that share a name keep their own
     /// addresses, so both stay.
     static func collapseReplaced(_ list: [SavedComputer]) -> [SavedComputer] {
-        func addresses(_ s: SavedComputer) -> Set<String> {
-            Set(s.endpoints.split(separator: ",").map(String.init).filter { !$0.hasPrefix("127.0.0.1:") && !$0.isEmpty })
+        func hostOnly(_ ep: Substring) -> String? {
+            let s = ep.trimmingCharacters(in: .whitespaces)
+            guard !s.isEmpty else { return nil }
+            let host: String
+            if s.hasPrefix("["), let end = s.firstIndex(of: "]") {
+                host = String(s[s.index(after: s.startIndex)..<end])
+            } else if let colon = s.lastIndex(of: ":"), s.firstIndex(of: ":") == colon {
+                host = String(s[..<colon])
+            } else {
+                host = s
+            }
+            if host == "127.0.0.1" || host == "::1" || host.caseInsensitiveCompare("localhost") == .orderedSame {
+                return nil
+            }
+            return host.lowercased()
+        }
+        func hosts(_ s: SavedComputer) -> Set<String> {
+            Set(s.endpoints.split(separator: ",").compactMap(hostOnly))
+        }
+        func macs(_ s: SavedComputer) -> Set<String> {
+            Set((s.wake ?? []).map { $0.mac.lowercased() }.filter { !$0.isEmpty })
         }
         var kept: [SavedComputer] = []
         for s in list.sorted(by: { $0.lastConnected > $1.lastConnected }) {
-            let mine = addresses(s)
+            let mine = hosts(s)
+            let myMACs = macs(s)
             let replaced = kept.contains { newer in
-                newer.name == s.name && (mine.isEmpty || !mine.isDisjoint(with: addresses(newer)))
+                guard newer.name == s.name else { return false }
+                if !myMACs.isEmpty && !myMACs.isDisjoint(with: macs(newer)) { return true }
+                return mine.isEmpty || !mine.isDisjoint(with: hosts(newer))
             }
             if !replaced { kept.append(s) }
         }

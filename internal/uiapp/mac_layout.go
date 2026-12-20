@@ -128,8 +128,12 @@ func (a *App) renderMacTopBar(c *ui.Context, rightInset float32) {
 				title(tr("账号"), "")
 			default:
 				d := a.chosenDevice()
-				sub, _ := a.deviceStatus(c, d)
-				title(d.name, sub)
+				if d.kind == devSelf && !a.sideHidden {
+					// This Mac's own hero page already shows its name and status centered.
+				} else {
+					sub, _ := a.deviceStatus(c, d)
+					title(d.name, sub)
+				}
 			}
 			ui.Spacer(c)
 			switch {
