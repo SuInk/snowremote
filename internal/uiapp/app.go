@@ -2233,7 +2233,17 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			a.unlockFailedThisLock = false
 			a.errorBanner = ""
 			a.refreshPermissionsUI()
-			a.maybeAutoUnlockRemoteHost(snap.Host)
+			if a.pendingUnlockPwd != "" {
+				pwd, keep := a.pendingUnlockPwd, a.pendingUnlockKeep
+				a.pendingUnlockPwd = ""
+				if snap.Host.ScreenLocked && snap.Host.CanUnlock {
+					a.unlockSaveChecked = keep
+					a.unlockPasswordDraft = pwd
+					a.SubmitUnlockWithDraft(false)
+				}
+			} else {
+				a.maybeAutoUnlockRemoteHost(snap.Host)
+			}
 			stayOnDevice := a.wantStayOnDevice
 			a.wantStayOnDevice = false
 			if !isAutoResume && a.page == navDevices && !stayOnDevice {

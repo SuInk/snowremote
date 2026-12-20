@@ -1079,5 +1079,22 @@
   "这台 Mac · 仅局域网": "This Mac · LAN only",
   "这台 Mac · 可被连接": "This Mac · reachable",
   "将文件拖入上方画面可直接发到远端": "Drop files onto the preview above to send them",
-  "快捷键 ⌘1–⌘9 快速切换在线电脑": "Press ⌘1–⌘9 to switch online computers"
+  "快捷键 ⌘1–⌘9 快速切换在线电脑": "Press ⌘1–⌘9 to switch online computers",
+  "输入那台 Mac 的登录密码…": "Enter that Mac's login password…",
+  "显示密码": "Show password",
+  "验证并保存": "Verify & Save",
+  "密码经端到端加密发给那台 Mac 校验并加密封存，本机只保留开启它的密钥。": "Sent end-to-end encrypted to that Mac to verify and seal; this Mac keeps only the key to open it.",
+  "设置免密解锁…": "Set Up Auto-Unlock…",
+  "修改解锁密码…": "Change Unlock Password…",
+  "已保存登录密码 · 按回车或点击即可解锁": "Login password saved · press Return or click to unlock",
+  "正在连接并自动解锁…": "Connecting and unlocking…",
+  "解锁并进入": "Unlock & Enter",
+  "输入登录密码 · 按回车直接解锁进入桌面": "Enter login password · press Return to unlock and enter desktop",
+  "账户 %s · 按回车加密解锁并进入桌面": "Account %s · press Return to unlock and enter desktop",
+  "正在连接并发送加密解锁指令…": "Connecting and sending encrypted unlock…",
+  "密码经端到端加密发给那台 Mac 校验并加密封存，本机只留开启它的密钥。之后锁屏时会自动点亮并解锁。": "Sent end-to-end encrypted to that Mac to verify and seal; this Mac keeps only the key. Wakes and unlocks automatically next time.",
+  "输入账户「%s」的登录密码。密码加密封存在那台 Mac 上，本机只留开启它的密钥。": "Enter the login password for “%s”. Sealed encrypted on that Mac; this Mac keeps only the key.",
+  "免密自动解锁": "Automatic Unlock",
+  "输入登录密码…": "Enter login password…",
+  "正在校验…": "Verifying…"
 }

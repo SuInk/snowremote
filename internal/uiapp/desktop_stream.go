@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -29,8 +30,16 @@ type desktopStreamState struct {
 	wantDesktop       bool            // 查看屏幕 / 进入桌面 was pressed before the computer was connected or unlocked
 	wantFullscreen    bool            // 全屏 was pressed with 进入桌面
 	wantStayOnDevice  bool            // keep navDevices after connecting from the desktop device dashboard
-	selectedDisplayID uint32          // display chosen on the device preview card (0 = main display)
-	rttHistory        []int64         // recent RTT samples (ms) for the connection quality sparkline
+	selectedDisplayID uint32  // display chosen on the device preview card (0 = main display)
+	rttHistory        []int64 // recent RTT samples (ms) for the connection quality sparkline
+
+	// Silky password & unlock flow state
+	unlockShowPwd     bool      // reveal password characters while typing
+	unlockErrAt       time.Time // timestamp of last wrong-password failure (drives macOS horizontal shake)
+	pendingUnlockPwd  string    // password typed before TCP/WS handshake completed, sent right on connect
+	pendingUnlockKeep bool      // remember-password flag captured alongside pendingUnlockPwd
+	unlockSheetOpen   bool      // sheet to pre-save or update unlock password while remote Mac is unlocked
+	vaultEditHostID   string    // inline password editor row expanded in 设置 › 凭证 › 电脑登录密码
 }
 
 // chosenDisplay returns the display selected on the device card, falling back to the main display.
@@ -346,16 +355,19 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 						a.triggerPermissionGuide(permissionflow.ScreenRecording)
 					}
 				})
-			case a.snapshot.Host.ScreenLocked:
-				ui.Column(c).Fill().Center().Padding(20).Children(func() {
-					ui.Column(c).FillWidth().MaxWidth(420).Children(func() { a.renderRemoteLockCard(c, "ds-ulk") })
-				})
+			case a.snapshot.Host.ScreenLocked && !a.settings.ViewOnly:
+				a.renderStreamLockedOverlay(c)
 			default:
 				ui.Column(c).Fill().Center().Gap(10).Children(func() {
 					ui.Spinner(c)
 					ui.Text(c, tr("正在接收电脑窗口画面…")).FontSize(12.5).TextColor(ui.RGB(180, 180, 185))
 				})
 			}
+			return
+		}
+		if a.snapshot.Host.ScreenLocked && !a.settings.ViewOnly {
+			ui.Image(c, a.streamBitmap).Fit(ui.Contain).Fill().Blur(16)
+			a.renderStreamLockedOverlay(c)
 			return
 		}
 		ui.Image(c, a.streamBitmap).Fit(ui.Contain).Fill()

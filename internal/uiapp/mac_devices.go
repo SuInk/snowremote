@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -767,7 +768,12 @@ func headerActionBtn(c *ui.Context, key, sym string, ic *ui.SVG, label string, d
 	} else if b.Hovered() {
 		bg = t.Text.Alpha(0.095)
 	}
-	b.Background(bg).Border(0.5, border)
+	b.Background(b.AnimateColor("hdr-bg", bg, ui.Animation{Duration: 110 * time.Millisecond})).Border(0.5, border)
+	pose := ui.Pose{}
+	if b.Pressed() {
+		pose.Scale = 0.97
+	}
+	b.AnimatePose(pose, ui.Snappy)
 	b.Children(func() {
 		if sym != "" && ic != nil {
 			sf(c, sym, ic, 12.5).Color(fg)
@@ -821,7 +827,7 @@ func (a *App) renderDashboardHeader(c *ui.Context, d sideDevice, connected, conn
 					openSubpage(navChat)
 				}
 			}
-			if connected && len(a.snapshot.Host.Power) > 0 {
+			if connected && (len(a.snapshot.Host.Power) > 0 || a.snapshot.Host.CanUnlock) {
 				pBtn := ui.ButtonBase(c.Key("dev-hdr-power")).Height(30).Padding(0, 10).Radius(8).Gap(5).Shrink(0).
 					AlignItems(ui.Center).Label(tr("电源")).FocusRing(false)
 				pBg := t.Text.Alpha(0.055)
@@ -831,7 +837,7 @@ func (a *App) renderDashboardHeader(c *ui.Context, d sideDevice, connected, conn
 				if pBtn.Hovered() {
 					pBg = t.Text.Alpha(0.095)
 				}
-				pBtn.Background(pBg).Border(0.5, t.Text.Alpha(0.10))
+				pBtn.Background(pBtn.AnimateColor("pwr-bg", pBg, ui.Animation{Duration: 110 * time.Millisecond})).Border(0.5, t.Text.Alpha(0.10))
 				pBtn.Children(func() {
 					sf(c, "power", svgPower, 12).Color(t.Text.Alpha(0.85))
 					ui.Text(c, tr("电源")).FontSize(12.5).FontWeight(500).TextColor(t.Text.Alpha(0.88)).SingleLine()
@@ -840,6 +846,23 @@ func (a *App) renderDashboardHeader(c *ui.Context, d sideDevice, connected, conn
 				pBtn.PopoverMenuButton(func(m *ui.Menu) {
 					acts := a.snapshot.Host.Power
 					has := func(act string) bool { return slices.Contains(acts, act) }
+					if a.snapshot.Host.CanUnlock {
+						_, saved := a.authStore.GetUnlockMeta(a.snapshot.Host.HostID)
+						ulkLbl := tr("设置免密解锁…")
+						if saved {
+							ulkLbl = tr("修改解锁密码…")
+						}
+						if m.Item(ulkLbl).Chosen() {
+							a.unlockPasswordDraft = ""
+							a.unlockSaveChecked = true
+							a.unlockShowPwd = false
+							a.unlockBannerMsg = ""
+							a.unlockSheetOpen = true
+						}
+						if len(acts) > 0 {
+							m.Separator()
+						}
+					}
 					if has(protocol.PowerLock) && m.Item(tr("锁定屏幕")).Chosen() {
 						a.runRemotePower(c, protocol.PowerLock, tr("已锁定远端屏幕"))
 					}
@@ -860,7 +883,7 @@ func (a *App) renderDashboardHeader(c *ui.Context, d sideDevice, connected, conn
 					}
 				}, ui.PopoverMenuButtonOptions{
 					At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd,
-					Panel: func(p ui.Element) { p.Width(164).Radius(10) },
+					Panel: func(p ui.Element) { p.Width(176).Radius(10) },
 					Item:  func(it ui.Element) { it.Radius(6) },
 				})
 			}
@@ -938,25 +961,39 @@ func (a *App) renderDesktopPreviewStage(
 		if files := stage.DroppedFiles(); len(files) > 0 {
 			a.sendFilesToWindow(c, files, 0)
 		}
+		a.renderUnlockSetupSheet(c)
 	}
 	stage.Children(func() {
-		if screen != nil {
-			ui.Image(c, screen).Fill().Fit(ui.Cover).Label(tr("屏幕预览"))
-		} else if !locked {
-			ui.Column(c).Fill().Center().Gap(12).Children(func() {
-				tile := t.Text.Alpha(0.05)
-				if t.Dark {
-					tile = ui.RGBA(255, 255, 255, 0.06)
-				}
-				ui.Box(c).Size(64, 64).Radius(18).Center().Background(tile).Border(0.5, t.Text.Alpha(0.08)).Children(func() {
-					sf(c, "display", svgDisplay, 28).Color(t.Text.Alpha(0.32))
-				})
-			})
-		}
-
 		if locked {
+			if screen != nil {
+				ui.Image(c, screen).Fill().Fit(ui.Cover).Blur(14).Label(tr("屏幕预览"))
+			} else {
+				ui.Box(c).Fill().Gradient(ui.Hex("#18223A"), ui.Hex("#0D111E"), 160)
+			}
 			a.renderLockedPreviewOverlay(c, d, connected, connecting, openDesktopMode)
 			return
+		}
+
+		// Unlocked: clicking anywhere on the preview canvas itself enters the desktop smoothly.
+		backdrop := ui.ButtonBase(c.Key("dev-preview-canvas-hit")).Fill().FocusRing(false).Label(tr("进入桌面"))
+		canvasHover := backdrop.Hovered()
+		backdrop.Children(func() {
+			if screen != nil {
+				ui.Image(c, screen).Fill().Fit(ui.Cover).Label(tr("屏幕预览"))
+			} else {
+				ui.Column(c).Fill().Center().Gap(12).Children(func() {
+					tile := t.Text.Alpha(0.05)
+					if t.Dark {
+						tile = ui.RGBA(255, 255, 255, 0.06)
+					}
+					ui.Box(c).Size(64, 64).Radius(18).Center().Background(tile).Border(0.5, t.Text.Alpha(0.08)).Children(func() {
+						sf(c, "display", svgDisplay, 28).Color(t.Text.Alpha(0.32))
+					})
+				})
+			}
+		})
+		if backdrop.Clicked() && !connecting {
+			openDesktopMode(false, false)
 		}
 
 		// Top-left live status badge over preview.
@@ -1021,10 +1058,18 @@ func (a *App) renderDesktopPreviewStage(
 			primary := ui.ButtonBase(c.Key("dev-card-enter")).Height(40).Padding(0, 22).Radius(999).Gap(8).
 				AlignItems(ui.Center).Label(enterLabel).FocusRing(false)
 			pBg := macAccent(t)
-			if primary.Hovered() && !connecting {
-				pBg = ui.Hex("#2190FF")
+			if (primary.Hovered() || canvasHover) && !connecting {
+				pBg = ui.Hex("#2694FF")
 			}
-			primary.Background(pBg).Shadow(0, 6, 20, 0, macAccent(t).Alpha(0.42))
+			primary.Background(primary.AnimateColor("enter-bg", pBg, ui.Animation{Duration: 120 * time.Millisecond})).
+				Shadow(0, 6, 20, 0, macAccent(t).Alpha(0.42))
+			pPose := ui.Pose{}
+			if primary.Pressed() {
+				pPose.Scale = 0.96
+			} else if canvasHover && !connecting {
+				pPose.Scale = 1.02
+			}
+			primary.AnimatePose(pPose, ui.Snappy)
 			primary.Children(func() {
 				if connecting {
 					ui.Spinner(c).Size(14, 14)
@@ -1083,179 +1128,451 @@ func (a *App) renderLockedPreviewOverlay(
 	connected, connecting bool,
 	openDesktopMode func(viewOnly, fullscreen bool),
 ) {
+	hostID := d.pc.id
+	loginUser := a.peekUser[d.pc.ep]
+	if connected {
+		hostID = firstNonEmpty(a.snapshot.Host.HostID, hostID)
+		loginUser = firstNonEmpty(a.snapshot.Host.LoginUser, loginUser)
+	}
+	a.renderMacLockOverlayBody(c, "dev-lock", d.name, hostID, loginUser, connected, connecting, func(pwd string) {
+		if connected {
+			a.wantDesktop = true
+			a.wantFullscreen = false
+			if pwd != "" {
+				a.unlockPasswordDraft = pwd
+				a.SubmitUnlockWithDraft(false)
+			} else {
+				a.TriggerSavedUnlockNow()
+			}
+			return
+		}
+		// One-step connect + unlock + enter desktop: no second click or UI jump!
+		if pwd != "" {
+			a.pendingUnlockPwd = pwd
+			a.pendingUnlockKeep = a.unlockSaveChecked
+			a.unlockPasswordDraft = ""
+		}
+		openDesktopMode(false, false)
+	}, func() {
+		openDesktopMode(true, false)
+	})
+}
+
+// renderStreamLockedOverlay draws the same native macOS frosted lock capsule directly over an open
+// remote desktop/window stream whenever the remote Mac locks mid-session.
+func (a *App) renderStreamLockedOverlay(c *ui.Context) {
+	h := a.snapshot.Host
+	name := firstNonEmpty(h.Hostname, a.hostDisplayName())
+	a.renderMacLockOverlayBody(c, "ds-lock", name, h.HostID, h.LoginUser, true, false, func(pwd string) {
+		if pwd != "" {
+			a.unlockPasswordDraft = pwd
+			a.SubmitUnlockWithDraft(false)
+		} else {
+			a.TriggerSavedUnlockNow()
+		}
+	}, func() {
+		a.settings.ViewOnly = true
+		a.saveSettings()
+	})
+}
+
+// renderMacLockOverlayBody is the unified macOS Sonoma/Sequoia frosted lock screen overlay:
+// auto-focused capsule input, inline circular → submit button, eye reveal toggle, wrong-password
+// horizontal shake animation, and one-keystroke Return unlocking.
+func (a *App) renderMacLockOverlayBody(
+	c *ui.Context,
+	keyPrefix, hostName, hostID, loginUser string,
+	connected, connecting bool,
+	onSubmit func(pwd string),
+	onViewOnly func(),
+) {
 	t := c.Theme()
-	ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).Background(ui.RGBA(12, 15, 24, 0.74))
+	accent := ui.Hex("#0A84FF")
+	ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).Background(ui.RGBA(10, 14, 24, 0.56))
 
-	ui.Column(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).Padding(24).AlignItems(ui.Center).Justify(ui.Center).Gap(10).Children(func() {
-		ui.Box(c).Size(54, 54).Radius(27).Center().
-			Background(ui.RGBA(255, 255, 255, 0.12)).Border(1, ui.RGBA(255, 255, 255, 0.18)).Children(func() {
-			sf(c, "lock.fill", svgLock, 22).Color(ui.RGB(255, 255, 255))
+	autoUnlock, saved := false, false
+	if hostID != "" && a.authStore != nil {
+		autoUnlock, saved = a.authStore.GetUnlockMeta(hostID)
+	}
+	busy := connecting || a.unlockInProgress
+
+	// Damped horizontal shake for 440ms when an unlock password fails, matching macOS Lock Screen.
+	shakeX := float32(0)
+	recentErr := false
+	if !a.unlockErrAt.IsZero() {
+		dt := time.Since(a.unlockErrAt).Seconds()
+		if dt < 0.44 {
+			shakeX = float32(math.Sin(dt*44) * math.Exp(-dt*6.5) * 12)
+			c.AnimationFrame()
+		}
+		recentErr = dt < 3.5
+	}
+
+	ui.Column(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).Padding(24).
+		AlignItems(ui.Center).Justify(ui.Center).Gap(10).Children(func() {
+		// Frosted circular lock / user avatar badge.
+		ui.Box(c).Size(56, 56).Radius(28).Center().
+			Background(ui.RGBA(255, 255, 255, 0.14)).
+			Border(1, ui.RGBA(255, 255, 255, 0.22)).
+			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.30)).Children(func() {
+			if busy {
+				ui.Spinner(c).Size(20, 20)
+			} else {
+				sf(c, "lock.fill", svgLock, 22).Color(ui.RGB(255, 255, 255))
+			}
 		})
-		ui.Text(c, fmt.Sprintf(tr("%s 已锁屏"), d.name)).FontSize(17.5).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
 
-		if !connected {
-			ui.Text(c, tr("端到端加密传输登录密码 · 解锁后直接进入桌面")).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.70)).SingleLine()
-			ui.Row(c).Gap(10).Margin(4, 0, 0, 0).AlignItems(ui.Center).Children(func() {
-				lbl := tr("解锁并进入 →")
-				if connecting {
-					lbl = tr("正在连接…")
-				}
-				btn := ui.ButtonBase(c.Key("dev-lock-conn")).Height(40).Padding(0, 22).Radius(999).Gap(8).
-					AlignItems(ui.Center).Background(macAccent(t)).Shadow(0, 6, 20, 0, macAccent(t).Alpha(0.42)).
-					Label(lbl).FocusRing(false)
-				btn.Children(func() {
-					if connecting {
-						ui.Spinner(c).Size(14, 14)
-					}
-					ui.Text(c, lbl).FontSize(14).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
-				})
-				if btn.Clicked() && !connecting {
-					openDesktopMode(false, false)
-				}
-				vo := ui.ButtonBase(c.Key("dev-lock-vo-pre")).Height(40).Padding(0, 18).Radius(999).Center().
-					Background(ui.RGBA(255, 255, 255, 0.14)).Border(0.5, ui.RGBA(255, 255, 255, 0.20)).
-					Label(tr("仅观看")).FocusRing(false)
-				vo.Children(func() {
-					ui.Text(c, tr("仅观看")).FontSize(13).FontWeight(500).TextColor(ui.RGB(255, 255, 255)).SingleLine()
-				})
-				if vo.Clicked() && !connecting {
-					openDesktopMode(true, false)
-				}
-			})
-			return
-		}
+		ui.Text(c, fmt.Sprintf(tr("%s 已锁屏"), hostName)).
+			FontSize(18).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
 
-		h := a.snapshot.Host
-		autoUnlock, saved := a.authStore.GetUnlockMeta(h.HostID)
-
-		if a.unlockInProgress {
-			ui.Row(c).Gap(8).Padding(8, 0).AlignItems(ui.Center).Children(func() {
-				ui.Spinner(c).Size(15, 15)
-				ui.Text(c, tr("正在唤醒并解锁远端 Mac…")).FontSize(13).TextColor(ui.RGBA(255, 255, 255, 0.85)).SingleLine()
-			})
-			return
-		}
-
+		// Mode A: Password already saved — 1-click or Return to unlock & enter immediately.
 		if saved && !a.unlockEditorOpen {
-			ui.Text(c, tr("已保存登录密码 · 端到端加密发送")).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine()
-			ui.Row(c).Gap(10).Margin(4, 0, 0, 0).AlignItems(ui.Center).Children(func() {
-				ulk := ui.ButtonBase(c.Key("dev-lock-saved-go")).Height(40).Padding(0, 24).Radius(999).Gap(8).
-					AlignItems(ui.Center).Background(macAccent(t)).Shadow(0, 6, 20, 0, macAccent(t).Alpha(0.45)).
-					Label(tr("解锁并进入 →")).FocusRing(false)
-				ulk.Children(func() {
-					ui.Text(c, tr("解锁并进入 →")).FontSize(14).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
-				})
-				if ulk.Clicked() {
-					a.wantDesktop = true
-					a.wantFullscreen = false
-					a.TriggerSavedUnlockNow()
+			sub := tr("已保存登录密码 · 按回车或点击即可解锁")
+			if busy {
+				if connecting {
+					sub = tr("正在连接并自动解锁…")
+				} else {
+					sub = tr("正在唤醒并解锁远端 Mac…")
 				}
-				vo := ui.ButtonBase(c.Key("dev-lock-saved-vo")).Height(40).Padding(0, 18).Radius(999).Center().
-					Background(ui.RGBA(255, 255, 255, 0.14)).Border(0.5, ui.RGBA(255, 255, 255, 0.20)).
-					Label(tr("仅观看")).FocusRing(false)
-				vo.Children(func() {
-					ui.Text(c, tr("仅观看")).FontSize(13).FontWeight(500).TextColor(ui.RGB(255, 255, 255)).SingleLine()
-				})
-				if vo.Clicked() {
-					openDesktopMode(true, false)
+			}
+			ui.Text(c, sub).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine()
+
+			if !busy {
+				c.OnShortcut(0, ui.KeyEnter, func() { onSubmit("") })
+			}
+
+			ulk := ui.ButtonBase(c.Key(keyPrefix + "-saved-go")).Height(42).Padding(0, 26).Radius(999).Gap(8).
+				Margin(4, 0, 2, 0).AlignItems(ui.Center).Label(tr("解锁并进入 →")).FocusRing(false)
+			btnBg := accent
+			if ulk.Hovered() && !busy {
+				btnBg = ui.Hex("#2997FF")
+			}
+			if busy {
+				btnBg = ui.RGBA(255, 255, 255, 0.16)
+			}
+			ulk.Background(ulk.AnimateColor("ulk-bg", btnBg, ui.Animation{Duration: 120 * time.Millisecond})).
+				Shadow(0, 6, 22, 0, accent.Alpha(map[bool]float32{true: 0, false: 0.45}[busy]))
+			pose := ui.Pose{}
+			if ulk.Pressed() && !busy {
+				pose.Scale = 0.96
+			}
+			ulk.AnimatePose(pose, ui.Snappy)
+			ulk.Children(func() {
+				if busy {
+					ui.Spinner(c).Size(14, 14)
+					ui.Text(c, tr("正在解锁…")).FontSize(13.5).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
+				} else {
+					sf(c, "lock.open.fill", svgUnlock, 14).Color(ui.RGB(255, 255, 255))
+					ui.Text(c, tr("解锁并进入")).FontSize(14).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
+					sf(c, "arrow.right", svgArrowRight, 13).Color(ui.RGBA(255, 255, 255, 0.92))
 				}
 			})
-			ui.Row(c).Gap(12).Margin(4, 0, 0, 0).AlignItems(ui.Center).Children(func() {
-				au := autoUnlock
-				chk := ui.ButtonBase(c.Key("dev-lock-auto-chk")).Padding(3, 6).Radius(6).Gap(6).AlignItems(ui.Center).
-					Label(tr("下次锁屏时自动解锁")).FocusRing(false)
-				chk.Children(func() {
-					boxBg := ui.RGBA(255, 255, 255, 0.14)
-					if au {
-						boxBg = macAccent(t)
+			if ulk.Clicked() && !busy {
+				onSubmit("")
+			}
+
+			ui.Row(c).Gap(10).Margin(2, 0, 0, 0).AlignItems(ui.Center).Children(func() {
+				if hostID != "" {
+					au := autoUnlock
+					chk := ui.ButtonBase(c.Key(keyPrefix + "-auto-chk")).Padding(4, 8).Radius(999).Gap(6).
+						AlignItems(ui.Center).Label(tr("下次锁屏时自动解锁")).FocusRing(false)
+					if chk.Hovered() {
+						chk.Background(ui.RGBA(255, 255, 255, 0.08))
 					}
-					ui.Box(c).Size(15, 15).Radius(4).Center().Background(boxBg).Border(0.5, ui.RGBA(255, 255, 255, 0.3)).Children(func() {
+					chk.Children(func() {
+						boxBg := ui.RGBA(255, 255, 255, 0.16)
 						if au {
-							sf(c, "checkmark", svgCheck, 10).Color(ui.RGB(255, 255, 255))
+							boxBg = accent
 						}
+						ui.Box(c).Size(14, 14).Radius(4).Center().Background(boxBg).Border(0.5, ui.RGBA(255, 255, 255, 0.32)).Children(func() {
+							if au {
+								sf(c, "checkmark", svgCheck, 9.5).Color(ui.RGB(255, 255, 255))
+							}
+						})
+						ui.Text(c, tr("自动解锁")).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, 0.78)).SingleLine()
 					})
-					ui.Text(c, tr("下次锁屏时自动解锁")).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, 0.75)).SingleLine()
-				})
-				if chk.Clicked() {
-					_ = a.authStore.SetAutoUnlock(h.HostID, !au)
+					if chk.Clicked() {
+						_ = a.authStore.SetAutoUnlock(hostID, !au)
+					}
 				}
-				edit := ui.ButtonBase(c.Key("dev-lock-edit")).Padding(3, 6).Radius(6).Label(tr("修改密码")).FocusRing(false)
+				edit := ui.ButtonBase(c.Key(keyPrefix + "-edit")).Padding(4, 8).Radius(999).Label(tr("修改密码")).FocusRing(false)
+				if edit.Hovered() {
+					edit.Background(ui.RGBA(255, 255, 255, 0.08))
+				}
 				edit.Children(func() {
-					ui.Text(c, tr("修改密码")).FontSize(11.5).TextColor(ui.Hex("#6CB4FF")).SingleLine()
+					ui.Text(c, tr("修改密码")).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, 0.78)).SingleLine()
 				})
 				if edit.Clicked() {
 					a.unlockEditorOpen = true
+					a.unlockPasswordDraft = ""
+					a.unlockBannerMsg = ""
+				}
+				if onViewOnly != nil {
+					vo := ui.ButtonBase(c.Key(keyPrefix + "-saved-vo")).Padding(4, 8).Radius(999).Label(tr("仅观看")).FocusRing(false)
+					if vo.Hovered() {
+						vo.Background(ui.RGBA(255, 255, 255, 0.08))
+					}
+					vo.Children(func() {
+						ui.Text(c, tr("仅观看")).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, 0.78)).SingleLine()
+					})
+					if vo.Clicked() && !busy {
+						onViewOnly()
+					}
 				}
 			})
 			return
 		}
 
-		// Inline password entry when no password is saved yet (or editing).
-		sub := tr("输入远端系统登录密码 · 端到端加密发送")
-		if h.LoginUser != "" {
-			sub = fmt.Sprintf(tr("输入「%s」的登录密码 · 端到端加密发送"), h.LoginUser)
+		// Mode B: Native macOS Lock-Screen Frosted Password Capsule (works before or after connecting!).
+		if saved && a.unlockEditorOpen {
+			c.OnShortcut(0, ui.KeyEscape, func() {
+				a.unlockEditorOpen = false
+				a.unlockPasswordDraft = ""
+				a.unlockShowPwd = false
+			})
 		}
-		ui.Text(c, sub).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine()
+
 		if a.unlockBannerIsErr && a.unlockBannerMsg != "" {
-			ui.Text(c, a.unlockBannerMsg).FontSize(12).TextColor(ui.Hex("#FF8A80")).MaxWidth(360).TextAlign(ui.Center)
+			ui.Row(c).Padding(3, 10).Radius(999).Background(ui.RGBA(255, 69, 58, 0.22)).
+				Border(0.5, ui.RGBA(255, 105, 97, 0.42)).Children(func() {
+				ui.Text(c, a.unlockBannerMsg).FontSize(11.5).FontWeight(500).TextColor(ui.Hex("#FF9F96")).SingleLine()
+			})
+		} else {
+			sub := tr("输入登录密码 · 按回车直接解锁进入桌面")
+			if loginUser != "" {
+				sub = fmt.Sprintf(tr("账户 %s · 按回车加密解锁并进入桌面"), loginUser)
+			}
+			if busy {
+				if connecting {
+					sub = tr("正在连接并发送加密解锁指令…")
+				} else {
+					sub = tr("正在唤醒并解锁远端 Mac…")
+				}
+			}
+			ui.Text(c, sub).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine()
 		}
-		ui.Column(c).Width(280).Gap(8).Margin(4, 0, 0, 0).Children(func() {
-			in := ui.TextInput(c.Key("dev-lock-pwd"), &a.unlockPasswordDraft).
-				Password().Placeholder(tr("输入密码…")).ReturnKey(ui.ReturnDone).FillWidth().Height(34).Radius(8).
-				Background(ui.RGBA(255, 255, 255, 0.14)).TextColor(ui.RGB(255, 255, 255))
-			if in.Submitted() && a.unlockPasswordDraft != "" {
-				a.wantDesktop = true
-				a.SubmitUnlockWithDraft(false)
+
+		// The pill capsule itself (shakes horizontally on wrong password).
+		hasText := len(a.unlockPasswordDraft) > 0
+		submitted := false
+
+		capsuleWrap := ui.Box(c.Key(keyPrefix + "-cap-wrap")).Margin(4, 0, 2, 0)
+		if shakeX != 0 {
+			capsuleWrap.AnimatePose(ui.Pose{X: shakeX}, ui.Animation{Duration: 16 * time.Millisecond})
+		}
+		capsuleWrap.Children(func() {
+			capRow := ui.Row(c.Key(keyPrefix + "-capsule")).Width(296).Height(42).Padding(0, 6, 0, 16).
+				Radius(21).Gap(4).AlignItems(ui.Center)
+			focused := capRow.FocusWithin()
+			capBg := ui.RGBA(255, 255, 255, 0.14)
+			capBorder := ui.RGBA(255, 255, 255, 0.24)
+			if focused {
+				capBg = ui.RGBA(255, 255, 255, 0.20)
+				capBorder = ui.Hex("#4DA3FF")
 			}
+			if recentErr && a.unlockBannerIsErr {
+				capBorder = ui.Hex("#FF6961")
+			}
+			capRow.Background(capRow.AnimateColor("cap-bg", capBg, ui.Animation{Duration: 120 * time.Millisecond})).
+				Border(1.5, capRow.AnimateColor("cap-bd", capBorder, ui.Animation{Duration: 120 * time.Millisecond})).
+				Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.28))
+
+			capRow.Children(func() {
+				in := ui.TextInput(c.Key(keyPrefix+"-pwd"), &a.unlockPasswordDraft).
+					Placeholder(tr("输入密码…")).
+					PlaceholderColor(ui.RGBA(255, 255, 255, 0.46)).
+					TextColor(ui.RGB(255, 255, 255)).
+					FontSize(14).
+					Autocorrect(false).
+					Capitalize(ui.CapitalizeNone).
+					ReturnKey(ui.ReturnDone).
+					Background(ui.Transparent).
+					Border(0, ui.Transparent).
+					FocusRing(false).
+					Grow(1).MinWidth(0).Height(38)
+				if !a.unlockShowPwd {
+					in.Password()
+				}
+				in.AutoFocus()
+				if in.Submitted() && hasText && !busy {
+					submitted = true
+				}
+
+				// Show / hide password eye button inside the capsule (keeps focus on the input!).
+				if hasText && !busy {
+					eye := ui.ButtonBase(c.Key(keyPrefix + "-eye")).Size(28, 28).Radius(14).Shrink(0).Center().
+						KeepFocus().FocusRing(false).Label(tr("显示密码"))
+					if eye.Hovered() {
+						eye.Background(ui.RGBA(255, 255, 255, 0.12))
+					}
+					eye.Children(func() {
+						if a.unlockShowPwd {
+							sf(c, "eye.slash", svgEyeSlash, 13).Color(ui.RGBA(255, 255, 255, 0.78))
+						} else {
+							sf(c, "eye", svgEye, 13).Color(ui.RGBA(255, 255, 255, 0.68))
+						}
+					})
+					if eye.Clicked() {
+						a.unlockShowPwd = !a.unlockShowPwd
+					}
+				}
+
+				// Inline circular → submit button (lights up blue as soon as 1+ chars are typed!).
+				goBtn := ui.ButtonBase(c.Key(keyPrefix + "-go")).Size(30, 30).Radius(15).Shrink(0).Center().
+					KeepFocus().FocusRing(false).Label(tr("解锁并进入 →"))
+				goBg := ui.RGBA(255, 255, 255, 0.12)
+				arrowCol := ui.RGBA(255, 255, 255, 0.42)
+				if busy {
+					goBg = accent
+				} else if hasText {
+					goBg = accent
+					if goBtn.Hovered() {
+						goBg = ui.Hex("#2997FF")
+					}
+					arrowCol = ui.RGB(255, 255, 255)
+				}
+				goBtn.Background(goBtn.AnimateColor("go-bg", goBg, ui.Animation{Duration: 120 * time.Millisecond}))
+				gPose := ui.Pose{}
+				if goBtn.Pressed() && hasText && !busy {
+					gPose.Scale = 0.90
+				}
+				goBtn.AnimatePose(gPose, ui.Snappy)
+				goBtn.Children(func() {
+					if busy {
+						ui.Spinner(c).Size(14, 14)
+					} else {
+						sf(c, "arrow.right", svgArrowRight, 13.5).Color(arrowCol)
+					}
+				})
+				if goBtn.Clicked() && hasText && !busy {
+					submitted = true
+				}
+			})
 		})
+
+		if submitted {
+			pwd := a.unlockPasswordDraft
+			a.unlockBannerIsErr = false
+			a.unlockBannerMsg = ""
+			onSubmit(pwd)
+		}
+
+		// Quiet bottom option strip: 记住并自动解锁 · 仅观看 · (取消)
 		ui.Row(c).Gap(10).Margin(2, 0, 0, 0).AlignItems(ui.Center).Children(func() {
-			ulk := ui.ButtonBase(c.Key("dev-lock-submit")).Height(38).Padding(0, 20).Radius(999).Center().
-				Background(macAccent(t)).Label(tr("解锁并进入 →")).FocusRing(false)
-			ulk.Children(func() {
-				ui.Text(c, tr("解锁并进入 →")).FontSize(13.5).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
-			})
-			if ulk.Clicked() && a.unlockPasswordDraft != "" {
-				a.wantDesktop = true
-				a.SubmitUnlockWithDraft(false)
+			chk := ui.ButtonBase(c.Key(keyPrefix + "-save-chk")).Padding(4, 8).Radius(999).Gap(6).
+				KeepFocus().AlignItems(ui.Center).Label(tr("下次锁屏时自动解锁")).FocusRing(false)
+			if chk.Hovered() {
+				chk.Background(ui.RGBA(255, 255, 255, 0.08))
 			}
-			vo := ui.ButtonBase(c.Key("dev-lock-pwd-vo")).Height(38).Padding(0, 16).Radius(999).Center().
-				Background(ui.RGBA(255, 255, 255, 0.14)).Border(0.5, ui.RGBA(255, 255, 255, 0.20)).
-				Label(tr("仅观看")).FocusRing(false)
-			vo.Children(func() {
-				ui.Text(c, tr("仅观看")).FontSize(13).FontWeight(500).TextColor(ui.RGB(255, 255, 255)).SingleLine()
+			chk.Children(func() {
+				boxBg := ui.RGBA(255, 255, 255, 0.16)
+				if a.unlockSaveChecked {
+					boxBg = accent
+				}
+				ui.Box(c).Size(14, 14).Radius(4).Center().Background(boxBg).Border(0.5, ui.RGBA(255, 255, 255, 0.32)).Children(func() {
+					if a.unlockSaveChecked {
+						sf(c, "checkmark", svgCheck, 9.5).Color(ui.RGB(255, 255, 255))
+					}
+				})
+				ui.Text(c, tr("下次锁屏时自动解锁")).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, 0.78)).SingleLine()
 			})
-			if vo.Clicked() {
-				openDesktopMode(true, false)
+			if chk.Clicked() {
+				a.unlockSaveChecked = !a.unlockSaveChecked
 			}
+
+			if onViewOnly != nil {
+				vo := ui.ButtonBase(c.Key(keyPrefix + "-pwd-vo")).Padding(4, 8).Radius(999).
+					Label(tr("仅观看")).FocusRing(false)
+				if vo.Hovered() {
+					vo.Background(ui.RGBA(255, 255, 255, 0.08))
+				}
+				vo.Children(func() {
+					ui.Text(c, tr("仅观看")).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, 0.78)).SingleLine()
+				})
+				if vo.Clicked() && !busy {
+					onViewOnly()
+				}
+			}
+
 			if saved && a.unlockEditorOpen {
-				cancel := ui.ButtonBase(c.Key("dev-lock-cancel")).Height(38).Padding(0, 12).Radius(999).Center().
+				cancel := ui.ButtonBase(c.Key(keyPrefix + "-cancel")).Padding(4, 8).Radius(999).
 					Label(tr("取消")).FocusRing(false)
+				if cancel.Hovered() {
+					cancel.Background(ui.RGBA(255, 255, 255, 0.08))
+				}
 				cancel.Children(func() {
-					ui.Text(c, tr("取消")).FontSize(12.5).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine()
+					ui.Text(c, tr("取消")).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine()
 				})
 				if cancel.Clicked() {
 					a.unlockEditorOpen = false
 					a.unlockPasswordDraft = ""
+					a.unlockShowPwd = false
 				}
 			}
 		})
-		chk := ui.ButtonBase(c.Key("dev-lock-save-chk")).Padding(3, 6).Radius(6).Gap(6).Margin(2, 0, 0, 0).
-			AlignItems(ui.Center).Label(tr("下次锁屏时自动解锁")).FocusRing(false)
-		chk.Children(func() {
-			boxBg := ui.RGBA(255, 255, 255, 0.14)
-			if a.unlockSaveChecked {
-				boxBg = macAccent(t)
+	})
+	_ = t
+}
+
+// renderUnlockSetupSheet lets the user pre-save or update the remote Mac's login password from
+// 电源 ▾ › 设置免密解锁… even while the remote Mac is unlocked.
+func (a *App) renderUnlockSetupSheet(c *ui.Context) {
+	if !a.unlockSheetOpen || a.conn == nil {
+		return
+	}
+	t := c.Theme()
+	h := a.snapshot.Host
+	note := tr("密码经端到端加密发给那台 Mac 校验并加密封存，本机只留开启它的密钥。之后锁屏时会自动点亮并解锁。")
+	if h.LoginUser != "" {
+		note = fmt.Sprintf(tr("输入账户「%s」的登录密码。密码加密封存在那台 Mac 上，本机只留开启它的密钥。"), h.LoginUser)
+	}
+	macDialog(c, &a.unlockSheetOpen, tr("免密自动解锁"), note, func() {
+		if a.unlockBannerIsErr && a.unlockBannerMsg != "" {
+			ui.Text(c, a.unlockBannerMsg).FontSize(12).TextColor(t.Danger)
+		}
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			in := macField(c, ui.TextInput(c.Key("sheet-ulk-pwd"), &a.unlockPasswordDraft).
+				Placeholder(tr("输入登录密码…")).Autocorrect(false).Capitalize(ui.CapitalizeNone).
+				ReturnKey(ui.ReturnDone)).Height(32).Grow(1)
+			if !a.unlockShowPwd {
+				in.Password()
 			}
-			ui.Box(c).Size(15, 15).Radius(4).Center().Background(boxBg).Border(0.5, ui.RGBA(255, 255, 255, 0.3)).Children(func() {
-				if a.unlockSaveChecked {
-					sf(c, "checkmark", svgCheck, 10).Color(ui.RGB(255, 255, 255))
+			in.AutoFocus()
+			eye := ui.ButtonBase(c.Key("sheet-ulk-eye")).Size(30, 30).Radius(6).Center().
+				KeepFocus().FocusRing(false).Label(tr("显示密码"))
+			if eye.Hovered() {
+				eye.Background(t.Text.Alpha(0.06))
+			}
+			eye.Children(func() {
+				if a.unlockShowPwd {
+					sf(c, "eye.slash", svgEyeSlash, 14).Color(t.TextMuted)
+				} else {
+					sf(c, "eye", svgEye, 14).Color(t.TextMuted)
 				}
 			})
-			ui.Text(c, tr("下次锁屏时自动解锁")).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, 0.75)).SingleLine()
+			if eye.Clicked() {
+				a.unlockShowPwd = !a.unlockShowPwd
+			}
+			if in.Submitted() && a.unlockPasswordDraft != "" && !a.unlockInProgress {
+				a.unlockSaveChecked = true
+				a.SubmitUnlockWithDraft(true)
+			}
 		})
-		if chk.Clicked() {
-			a.unlockSaveChecked = !a.unlockSaveChecked
-		}
+		ui.Row(c).FillWidth().Gap(8).Margin(6, 0, 0, 0).AlignItems(ui.Center).Children(func() {
+			ui.Spacer(c)
+			if macButton(c.Key("sheet-ulk-cancel"), tr("取消"), false).Clicked() {
+				a.unlockSheetOpen = false
+				a.unlockPasswordDraft = ""
+			}
+			lbl := tr("验证并保存")
+			if a.unlockInProgress {
+				lbl = tr("正在校验…")
+			}
+			if macButton(c.Key("sheet-ulk-ok"), lbl, true).Disabled(a.unlockPasswordDraft == "" || a.unlockInProgress).Clicked() {
+				a.unlockSaveChecked = true
+				a.SubmitUnlockWithDraft(true)
+			}
+		})
 	})
 }
 

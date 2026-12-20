@@ -36,6 +36,7 @@ type thumbState struct {
 	peekAt       time.Time
 	remotePeekAt map[string]time.Time
 	peekLocked   map[string]bool
+	peekUser     map[string]string
 	thumbs       map[uint32]*ui.Bitmap
 	thumbAt      time.Time       // when the last batch was asked for
 	thumbSeen    map[uint32]bool // windows the last batch covered
@@ -150,11 +151,18 @@ func (a *App) maybeRemotePeek(pc sideComputer) {
 		}
 		defer cli.Close()
 		locked := snap.Host.ScreenLocked
+		user := snap.Host.LoginUser
 		a.runUI(func() {
 			if a.peekLocked == nil {
 				a.peekLocked = map[string]bool{}
 			}
+			if a.peekUser == nil {
+				a.peekUser = map[string]string{}
+			}
 			a.peekLocked[key] = locked
+			if user != "" {
+				a.peekUser[key] = user
+			}
 		})
 		var ids []uint32
 		for _, d := range snap.Displays {
