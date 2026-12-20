@@ -2113,6 +2113,10 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				OnRTT: func(rttMs int64) {
 					a.runUI(func() {
 						a.rttMs = rttMs
+						a.rttHistory = append(a.rttHistory, rttMs)
+						if len(a.rttHistory) > 18 {
+							a.rttHistory = a.rttHistory[len(a.rttHistory)-18:]
+						}
 					})
 				},
 				OnRTCState: func(connected bool) {
@@ -2230,11 +2234,18 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			a.errorBanner = ""
 			a.refreshPermissionsUI()
 			a.maybeAutoUnlockRemoteHost(snap.Host)
-			if !isAutoResume && a.page == navDevices {
+			stayOnDevice := a.wantStayOnDevice
+			a.wantStayOnDevice = false
+			if !isAutoResume && a.page == navDevices && !stayOnDevice {
 				a.page = navWindows
 			}
 			if a.wantDesktop {
-				a.openDesktop()
+				if snap.Host.ScreenLocked && !a.settings.ViewOnly {
+					// Stay on the device lock overlay until auto-unlock or password entry unlocks it.
+					a.page = navDevices
+				} else {
+					a.openChosenDesktop(a.settings.ViewOnly, a.wantFullscreen)
+				}
 			}
 
 			if isAutoResume {

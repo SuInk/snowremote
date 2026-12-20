@@ -193,13 +193,8 @@ func (a *App) maybeRequestScreenPeek() {
 	}
 	a.peekAt = time.Now()
 	var ids []uint32
-	for _, d := range a.snapshot.Displays {
-		if d.Main {
-			ids = append(ids, d.DisplayID)
-		}
-	}
-	if len(ids) == 0 && len(a.snapshot.Displays) > 0 {
-		ids = append(ids, a.snapshot.Displays[0].DisplayID)
+	if d, ok := a.chosenDisplay(); ok {
+		ids = append(ids, d.DisplayID)
 	}
 	if a.snapshot.Host.ScreenLocked {
 		ids = []uint32{protocol.WallpaperStillID}

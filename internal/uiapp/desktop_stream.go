@@ -19,30 +19,73 @@ import (
 
 // desktopStreamState lives on App.
 type desktopStreamState struct {
-	dsFocus     bool    // give the picture the keyboard on the next frame
-	dsButton    int     // the mouse button held over the picture, plus one; 0 when none
-	dsClicks    int     // the click count of that press
-	dsLastRX    float64 // the last place sent, so a still pointer sends nothing
-	dsLastRY    float64
-	dsKeysDown  map[string]bool // keys sent down and not yet up
-	dsCompose   string          // the input method's composition, shown over the picture
-	wantDesktop bool            // 查看屏幕 was pressed before the computer was connected
+	dsFocus           bool    // give the picture the keyboard on the next frame
+	dsButton          int     // the mouse button held over the picture, plus one; 0 when none
+	dsClicks          int     // the click count of that press
+	dsLastRX          float64 // the last place sent, so a still pointer sends nothing
+	dsLastRY          float64
+	dsKeysDown        map[string]bool // keys sent down and not yet up
+	dsCompose         string          // the input method's composition, shown over the picture
+	wantDesktop       bool            // 查看屏幕 / 进入桌面 was pressed before the computer was connected or unlocked
+	wantFullscreen    bool            // 全屏 was pressed with 进入桌面
+	wantStayOnDevice  bool            // keep navDevices after connecting from the desktop device dashboard
+	selectedDisplayID uint32          // display chosen on the device preview card (0 = main display)
+	rttHistory        []int64         // recent RTT samples (ms) for the connection quality sparkline
 }
 
-// openDesktop shows the computer's main screen whole, beside the sidebar, as a window is shown: the
-// host streams a display, and takes input for it, under its DisplayID.
-func (a *App) openDesktop() {
-	a.wantDesktop = false
+// chosenDisplay returns the display selected on the device card, falling back to the main display.
+func (a *App) chosenDisplay() (protocol.DisplayInfo, bool) {
 	ds := a.snapshot.Displays
-	if a.conn == nil || len(ds) == 0 {
-		return
+	if len(ds) == 0 {
+		return protocol.DisplayInfo{}, false
 	}
-	d := ds[0]
+	if a.selectedDisplayID != 0 {
+		for _, x := range ds {
+			if x.DisplayID == a.selectedDisplayID {
+				return x, true
+			}
+		}
+	}
 	for _, x := range ds {
 		if x.Main {
-			d = x
-			break
+			return x, true
 		}
+	}
+	return ds[0], true
+}
+
+// openDesktop shows the computer's chosen (or main) screen whole, beside the sidebar.
+func (a *App) openDesktop() {
+	a.openChosenDesktop(a.settings.ViewOnly, false)
+}
+
+// openChosenDesktop opens the chosen display with explicit view-only and fullscreen preferences.
+func (a *App) openChosenDesktop(viewOnly, fullscreen bool) {
+	a.wantDesktop = false
+	a.wantFullscreen = false
+	if a.settings.ViewOnly != viewOnly {
+		a.settings.ViewOnly = viewOnly
+		a.saveSettings()
+	}
+	d, ok := a.chosenDisplay()
+	if a.conn == nil || !ok {
+		return
+	}
+	if fullscreen {
+		// Open inline in this window and enter native macOS fullscreen with the sidebar tucked away.
+		a.sideHidden = true
+		a.leaveStreamIfOpen()
+		a.openWindowStreamWithMode(protocol.WindowInfo{
+			WindowID: d.DisplayID,
+			AppID:    "desktop",
+			AppName:  tr("整个桌面"),
+			Title:    d.Name,
+			Bounds:   d.Bounds,
+		}, ConvertColumnSlice)
+		if a.win != nil && !a.win.IsFullScreen() {
+			a.win.ToggleFullScreen()
+		}
+		return
 	}
 	a.openDisplay(d)
 }
@@ -131,6 +174,11 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 			}
 			if toolbarIconButton(c.Key("ds-send"), "square.and.arrow.up", svgUpload, tr("发送文件到电脑"), false).Clicked() {
 				a.pickAndSendFiles()
+			}
+			if !a.viewer && toolbarIconButton(c.Key("ds-chat"), "bubble.left.and.text.bubble.right", svgChat, tr("聊天"), a.chatUnread > 0).Clicked() {
+				a.leaveStreamToBrowser()
+				a.page = navChat
+				return
 			}
 			toolbarMenuButton(c, "keyboard", svgKeyboard, tr("快捷键"), false, func(m *ui.Menu) {
 				a.buildShortcutsMenu(m, win)

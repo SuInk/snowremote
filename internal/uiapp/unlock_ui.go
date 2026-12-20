@@ -106,6 +106,10 @@ func (a *App) handleUnlockResult(res protocol.UnlockHostResult) {
 
 	if !res.ScreenLocked && a.conn != nil {
 		_ = a.conn.RefreshState()
+		if a.wantDesktop {
+			a.openChosenDesktop(false, a.wantFullscreen)
+			return
+		}
 		if a.mode == modeWindowStream && a.activeWindow != nil {
 			fps, maxW, qual, adaptive, _, _ := a.presetParams()
 			_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, maxW, qual, a.effectiveShowCursor(), adaptive)
