@@ -30,6 +30,7 @@ var (
 	svgClose        = fallbackSVG(`<path d="M18 6 6 18"/><path d="m6 6 12 12"/>`)
 	svgDisplay      = fallbackSVG(`<rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/>`)
 	svgCursor       = fallbackSVG(`<path d="m4 4 7.07 17 2.51-7.39L21 11.07z"/>`)
+	svgGauge        = fallbackSVG(`<path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>`)
 	svgBolt         = fallbackSVG(`<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>`)
 	svgNetwork      = fallbackSVG(`<path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" x2="12.01" y1="20" y2="20"/>`)
 	svgGrid         = fallbackSVG(`<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>`)

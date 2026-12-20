@@ -272,6 +272,9 @@ func (a *App) renderMacStatusCard(c *ui.Context) {
 	missing := a.hostPermsMissing()
 	title, sym, ic := tr("其他设备可以控制这台 Mac"), "checkmark.circle.fill", svgCheck
 	switch {
+	case a.settings.HostOff:
+		title, sym, ic = tr("其他设备不能控制这台 Mac"), "pause.circle.fill", svgShield
+		sub, col = tr("已关闭。这台 Mac 仍然可以去连别的电脑。"), t.TextMuted
 	case a.localHost == nil && a.localHostErr != "":
 		title, sym, ic = tr("这台 Mac 现在不能被连接"), "exclamationmark.triangle.fill", svgShield
 	case a.localHost == nil:
@@ -298,9 +301,19 @@ func (a *App) renderMacStatusCard(c *ui.Context) {
 						a.triggerPermissionGuide(permissionflow.ScreenRecording)
 					}
 				}
-			case !a.tailnetSignedIn() && a.localHost != nil:
+			case !a.tailnetSignedIn() && a.localHost != nil && !a.settings.HostOff:
 				if macButton(c.Key("mac-status-signin"), tr("登录…"), true).Clicked() {
 					a.tailnetLogin(c)
+				}
+			}
+			on := !a.settings.HostOff
+			if macSwitch(c.Key("mac-status-sw"), &on).Label(tr("允许其他设备控制这台 Mac")).Changed() {
+				a.settings.HostOff = !on
+				a.saveSettings()
+				if on {
+					a.startEmbeddedHost()
+				} else {
+					a.stopEmbeddedHost()
 				}
 			}
 		})

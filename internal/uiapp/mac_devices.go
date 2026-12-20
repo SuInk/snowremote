@@ -284,7 +284,7 @@ func (a *App) buildDeviceMenu(m *ui.Menu, d sideDevice) {
 }
 
 // deviceArt draws a device large: a phone, a laptop, or a server's terminal.
-func deviceArt(c *ui.Context, d sideDevice, dim bool) {
+func deviceArt(c *ui.Context, d sideDevice, dim bool, screen *ui.Bitmap) {
 	t := c.Theme()
 	frame := ui.Hex("#1d1d1f")
 	from, to := ui.Hex("#2F7FD0"), ui.Hex("#5DB2F2")
@@ -312,6 +312,10 @@ func deviceArt(c *ui.Context, d sideDevice, dim bool) {
 					inner.Background(ui.Hex("#141416")).Children(func() {
 						ui.Text(c, "$ ssh "+d.name).FontSize(13).TextColor(ui.RGB(120, 220, 140)).SingleLine()
 						ui.Text(c, "▍").FontSize(13).TextColor(ui.RGB(120, 220, 140))
+					})
+				} else if screen != nil && !dim {
+					inner.Padding(0).Background(ui.RGB(0, 0, 0)).Children(func() {
+						ui.Image(c, screen).Fill().Fit(ui.Cover).Label(tr("屏幕预览"))
 					})
 				} else {
 					inner.Gradient(from, to, 180)
@@ -359,7 +363,14 @@ func (a *App) renderMacDeviceDetail(c *ui.Context) {
 				})
 			}
 			dim := d.kind == devPhone && !d.phone.on
-			deviceArt(c, d, dim)
+			var screen *ui.Bitmap
+			if d.kind == devPC {
+				if a.sideConnected(d.pc) {
+					a.maybeRequestScreenPeek()
+				}
+				screen = a.screenPeek[d.pc.ep]
+			}
+			deviceArt(c, d, dim, screen)
 			ui.Box(c).Height(30)
 			ui.Text(c, d.name).FontSize(24).FontWeight(600).SingleLine()
 			ui.Box(c).Height(4)

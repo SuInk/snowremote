@@ -994,5 +994,11 @@
   "没有符合的设置": "No matching settings",
   "搜索设置": "Search settings",
   "登录后同步电脑列表": "Sign in to sync your computers",
-  "整个桌面": "Whole desktop"
+  "整个桌面": "Whole desktop",
+  "画面 %d×%d · 显示 %d pt 宽": "Picture %d×%d · shown %d pt wide",
+  "显示帧率、分辨率、延迟": "Show frame rate, size and delay",
+  "其他设备不能控制这台 Mac": "Other devices can't control this Mac",
+  "已关闭。这台 Mac 仍然可以去连别的电脑。": "Off. This Mac can still connect to other computers.",
+  "允许其他设备控制这台 Mac": "Let other devices control this Mac",
+  "屏幕预览": "Screen preview"
 }

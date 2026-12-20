@@ -27,13 +27,17 @@ func main() {
 		autoWin     = flag.Uint("auto-window", 0, "Optional window ID to auto-open on connect after permission restart")
 		installUp   = flag.Bool("install-update", false, "Install a newer version, if there is one, and relaunch into it")
 		updatedFrom = flag.String("updated-from", "", "The version an update relaunched from (set by the updater)")
+		viewer      = flag.Bool("viewer", false, "Show one remote window (-auto-window) of -connect in a window of its own, with its own Dock icon")
 	)
 	flag.Parse()
 	uiapp.UseAppLanguage()
-	uiapp.UseUpdater()
+	if !*viewer {
+		uiapp.UseUpdater()
+	}
 
 	state, err := uiapp.New(uiapp.Options{
-		AutoStartLocalHost: !*noLocalHost,
+		AutoStartLocalHost: !*noLocalHost && !*viewer,
+		Viewer:             *viewer,
 		InitialEndpoint:    *endpoint,
 		AutoOpenWindowID:   uint32(*autoWin),
 	})
@@ -56,7 +60,7 @@ func main() {
 	}
 
 	mygo.App.WhenReady(func() {
-		if *installUp {
+		if *installUp && !*viewer {
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 				defer cancel()
@@ -67,10 +71,14 @@ func main() {
 		}
 		state.InstallAppMenuBar()
 		// A desktop window with a sidebar; narrowed below 720 points it turns into the phone layout.
+		w, h := 1120, 760
+		if *viewer {
+			w, h = 1280, 820 // a remote window: the picture, no sidebar
+		}
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:          "AnyRemote",
-			Width:          1120,
-			Height:         760,
+			Width:          w,
+			Height:         h,
 			MinWidth:       360,
 			MinHeight:      360,
 			TitleBarStyle:  mygo.TitleBarHidden,

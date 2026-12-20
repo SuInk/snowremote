@@ -22,9 +22,13 @@ const (
 
 // thumbState is the app's thumbnail cache; it lives on App.
 type thumbState struct {
-	thumbs    map[uint32]*ui.Bitmap
-	thumbAt   time.Time       // when the last batch was asked for
-	thumbSeen map[uint32]bool // windows the last batch covered
+	// screenPeek is each computer's screen as last seen, by endpoint: its main display while
+	// connected, its desktop picture otherwise; the device page draws it in the laptop.
+	screenPeek map[string]*ui.Bitmap
+	peekAt     time.Time
+	thumbs     map[uint32]*ui.Bitmap
+	thumbAt    time.Time       // when the last batch was asked for
+	thumbSeen  map[uint32]bool // windows the last batch covered
 }
 
 // onThumbnail decodes a still off the UI thread and stores it.
@@ -39,7 +43,46 @@ func (a *App) onThumbnail(th protocol.WindowThumbnail) {
 			a.thumbs = map[uint32]*ui.Bitmap{}
 		}
 		a.thumbs[th.WindowID] = bmp
+		if (protocol.IsDisplayStream(th.WindowID) || th.WindowID == protocol.WallpaperStillID) && a.conn != nil {
+			if a.screenPeek == nil {
+				a.screenPeek = map[string]*ui.Bitmap{}
+			}
+			ep := a.conn.Endpoint()
+			// The screen as it is beats the desktop picture: the picture only fills in.
+			if th.WindowID != protocol.WallpaperStillID || a.screenPeek[ep] == nil {
+				a.screenPeek[ep] = bmp
+			}
+		}
 	})
+}
+
+// maybeRequestScreenPeek asks the connected computer for a still of its main screen, every few
+// seconds while its page shows; the desktop picture too, the first time, in case the screen
+// can't be captured.
+func (a *App) maybeRequestScreenPeek() {
+	if a.conn == nil || time.Since(a.peekAt) < thumbRefresh {
+		return
+	}
+	a.peekAt = time.Now()
+	var ids []uint32
+	for _, d := range a.snapshot.Displays {
+		if d.Main {
+			ids = append(ids, d.DisplayID)
+		}
+	}
+	if len(ids) == 0 && len(a.snapshot.Displays) > 0 {
+		ids = append(ids, a.snapshot.Displays[0].DisplayID)
+	}
+	if a.screenPeek[a.conn.Endpoint()] == nil {
+		ids = append(ids, protocol.WallpaperStillID)
+	}
+	if len(ids) > 0 {
+		_ = a.conn.GetThumbnails(ids, 960)
+	}
+	go func() {
+		time.Sleep(thumbRefresh + 100*time.Millisecond)
+		a.runUI(func() {})
+	}()
 }
 
 // maybeRequestThumbnails asks for stills of the open windows when they are due. It is called while the

@@ -81,6 +81,9 @@ type UserSettings struct {
 	// Who may control this computer: devices on its AnyRemote account or its Tailscale account. The
 	// zero value is the default (they come in).
 	AccountControlOff bool `json:"account_control_off,omitempty"`
+	// HostOff: other devices can't control this computer (设置 › 这台 Mac's switch), kept across
+	// launches. It can still connect to others.
+	HostOff bool `json:"host_off,omitempty"`
 
 	// The AnyRemote account (account_ui.go): the devices on it trust each other without pairing codes.
 	// The sign-in itself is in the Keychain, not here.
@@ -165,7 +168,7 @@ func loadUserSettings(dir string) UserSettings {
 	// These knobs left the settings page; with no way to change them back, use the defaults.
 	d := defaultUserSettings()
 	cfg.CustomFPS, cfg.CustomMaxWidth, cfg.CustomQuality = d.CustomFPS, d.CustomMaxWidth, d.CustomQuality
-	cfg.ScaleMode, cfg.AutoFitRemoteWin, cfg.ShowStatsHUD = d.ScaleMode, d.AutoFitRemoteWin, d.ShowStatsHUD
+	cfg.ScaleMode, cfg.AutoFitRemoteWin = d.ScaleMode, d.AutoFitRemoteWin // ShowStatsHUD is the picture bar's 性能 switch again
 	cfg.InvertScroll, cfg.ScrollSpeed, cfg.ShowRemoteCursor = d.InvertScroll, d.ScrollSpeed, d.ShowRemoteCursor
 	if cfg.Preset == qualityCustom {
 		cfg.Preset = qualityAuto

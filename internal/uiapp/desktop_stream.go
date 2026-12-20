@@ -44,6 +44,15 @@ func (a *App) openDesktop() {
 			break
 		}
 	}
+	a.openDisplay(d)
+}
+
+// openDisplay shows one of the computer's screens whole.
+func (a *App) openDisplay(d protocol.DisplayInfo) {
+	if a.viewerSpawns() {
+		a.spawnViewer(protocol.WindowInfo{WindowID: d.DisplayID})
+		return
+	}
 	a.leaveStreamIfOpen()
 	a.openWindowStreamWithMode(protocol.WindowInfo{
 		WindowID: d.DisplayID,
@@ -61,22 +70,26 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 	win := *a.activeWindow
 	ui.Box(c).FillWidth().Height(desktopBarH).Shrink(0).DragWindow().Children(func() {
 		ui.Row(c).FillWidth().FillHeight().Padding(0, rightInset+12, 0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-			if a.sideHidden {
+			if a.viewer {
+				ui.Box(c).Width(64).Shrink(0) // the traffic lights
+			} else if a.sideHidden {
 				ui.Box(c).Width(56).Shrink(0) // the traffic lights
 				if sideToggleButton(c, "side-show", tr("展开侧栏")).Clicked() {
 					a.sideHidden = false
 				}
 			}
-			back := ui.ButtonBase(c.Key("ds-back")).Size(28, 28).Radius(6).Center().Label(tr("返回窗口列表")).Tooltip(tr("返回窗口列表")).FocusRing(false)
-			if back.Hovered() {
-				back.Background(t.Text.Alpha(0.07))
+			if !a.viewer { // a viewer is closed, not left
+				back := ui.ButtonBase(c.Key("ds-back")).Size(28, 28).Radius(6).Center().Label(tr("返回窗口列表")).Tooltip(tr("返回窗口列表")).FocusRing(false)
+				if back.Hovered() {
+					back.Background(t.Text.Alpha(0.07))
+				}
+				back.Children(func() { sf(c, "chevron.left", svgBack, 14).Color(t.Text) })
+				if back.Clicked() {
+					a.leaveStreamToBrowser()
+					return
+				}
 			}
-			back.Children(func() { sf(c, "chevron.left", svgBack, 14).Color(t.Text) })
-			if back.Clicked() {
-				a.leaveStreamToBrowser()
-				return
-			}
-			if a.sideHidden {
+			if a.sideHidden && !a.viewer {
 				// The sidebar's switcher is out of sight: the same menu, from the bar.
 				a.computerCapsule(c)
 				ui.Box(c).Width(0.5).Height(18).Shrink(0).Background(t.Text.Alpha(0.12))
@@ -101,7 +114,13 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 			}
 			ui.Text(c, label).FontSize(11.5).TextColor(t.TextMuted).
 				FontFeatures("tnum").SingleLine().Shrink(1).MinWidth(0)
-			ui.PopoverMenuButton(c.Key("ds-switch"), tr("切换窗口"), func(m *ui.Menu) { a.buildDesktopSwitchMenu(m, win) })
+			if !a.viewer {
+				ui.PopoverMenuButton(c.Key("ds-switch"), tr("切换窗口"), func(m *ui.Menu) { a.buildDesktopSwitchMenu(m, win) })
+			}
+			if toolbarIconButton(c.Key("ds-hud"), "gauge.with.dots.needle.33percent", svgGauge, tr("显示帧率、分辨率、延迟"), a.settings.ShowStatsHUD).Clicked() {
+				a.settings.ShowStatsHUD = !a.settings.ShowStatsHUD
+				a.saveSettings()
+			}
 			if toolbarIconButton(c.Key("ds-clip"), "doc.on.clipboard", svgClipboard, tr("把本机剪贴板发到电脑"), false).Clicked() {
 				a.PushClipboardToRemote()
 				c.Toast(tr("已把本机剪贴板发到电脑"))
@@ -288,6 +307,9 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 			return
 		}
 		ui.Image(c, a.streamBitmap).Fit(ui.Contain).Fill()
+		if a.settings.ShowStatsHUD {
+			a.renderStreamStats(c, b.W, b.H)
+		}
 		if a.dsCompose != "" {
 			ui.Row(c).Absolute().Left(16).Bottom(16).Padding(6, 10).Radius(8).
 				Background(ui.RGBA(18, 18, 20, 0.88)).Border(1, ui.RGBA(255, 255, 255, 0.16)).Children(func() {
@@ -301,6 +323,31 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 				ui.Text(c, tr("重连中…")).FontSize(11.5)
 			})
 		}
+	})
+}
+
+// renderStreamStats is the picture's numbers over its top left corner: the way it comes, the frame's
+// size and how big it shows here, frames a second, the delay and the data rate.
+func (a *App) renderStreamStats(c *ui.Context, w, h float32) {
+	ch := "TCP"
+	if a.rtcConnected && !a.settings.ForceTCP {
+		ch = "P2P"
+	}
+	// Drawn contained in w×h points: on a Retina screen a point is two pixels, so a frame twice as
+	// wide as shown is sharp.
+	shown := 0
+	if a.lastFrameW > 0 && a.lastFrameH > 0 {
+		k := min(w/float32(a.lastFrameW), h/float32(a.lastFrameH))
+		shown = int(float32(a.lastFrameW) * k)
+	}
+	ui.Column(c).Absolute().Left(12).Top(12).Padding(7, 10).Radius(8).Gap(3).
+		Background(ui.RGBA(18, 18, 20, 0.84)).Border(1, ui.RGBA(255, 255, 255, 0.14)).Children(func() {
+		line := func(f string, v ...any) {
+			ui.Textf(c, f, v...).Font("monospace").FontSize(11).TextColor(ui.RGB(235, 235, 240)).SingleLine()
+		}
+		line("%s · %d fps · %d ms", ch, a.lastFPS, a.rttMs)
+		line(tr("画面 %d×%d · 显示 %d pt 宽"), a.lastFrameW, a.lastFrameH, shown)
+		line("%.1f Mbps", float64(a.bitrateKBps)*8/1024)
 	})
 }
 

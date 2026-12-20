@@ -133,6 +133,10 @@ type App struct {
 	permAccessOK        bool
 	awaitingScreenGrant bool
 	autoOpenWinID       uint32
+	viewer              bool // this process is a viewer (viewer.go)
+	viewerShown         bool // its picture has been opened
+	viewerQuitting      bool
+	viewerAppID         string          // the app whose icon it wears
 	termAwait           map[string]bool // the sessions there were when a new terminal was asked for
 	termAwaitAt         time.Time
 
@@ -228,6 +232,9 @@ type Options struct {
 	ConfigDir          string
 	InitialEndpoint    string
 	AutoOpenWindowID   uint32
+	// Viewer starts the app as one remote window's own window (viewer.go): no sidebar, its own
+	// Dock icon, gone when closed.
+	Viewer bool
 }
 
 func New(opts Options) (*App, error) {
@@ -265,6 +272,8 @@ func New(opts Options) (*App, error) {
 		iconLoading:       make(map[string]bool),
 		endpointInput:     ep,
 		autoOpenWinID:     opts.AutoOpenWindowID,
+		viewer:            opts.Viewer,
+		sideHidden:        opts.Viewer,
 		frameSlot:         make(chan protocol.VideoFrame, 1),
 		cursorRX:          0.5,
 		cursorRY:          0.5,
@@ -280,7 +289,7 @@ func New(opts Options) (*App, error) {
 		a.startWireGuard()
 	}
 
-	if opts.AutoStartLocalHost && !isRemoteOnly {
+	if opts.AutoStartLocalHost && !isRemoteOnly && !a.settings.HostOff {
 		a.startEmbeddedHost()
 		a.keepHostUp()
 		a.applyKeepAwake()
@@ -436,6 +445,9 @@ func (a *App) AttachWindow(win *mygo.Window) {
 	a.win = win
 	win.OnClosed(func() {
 		a.cleanup()
+		if a.viewer {
+			mygo.App.Quit()
+		}
 	})
 	a.refreshPermissionsUI()
 
@@ -667,6 +679,7 @@ func (a *App) View(c *ui.Context) {
 		}
 	}
 drained:
+	a.viewerFrame()
 	a.syncAudio()
 
 	t := appleMobileTheme(c.Theme())
@@ -2010,6 +2023,9 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					}
 				},
 				OnThumbnail: a.onThumbnail,
+				OnAppIcon: func(ic protocol.AppIcon) {
+					a.runUI(func() { a.onViewerIcon(ic) })
+				},
 				OnPopup: func(notice protocol.WindowPopupNotice) {
 					a.runUI(func() {
 						cp := notice.PopupWindow
@@ -2141,6 +2157,14 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				return
 			}
 
+			if a.autoOpenWinID > 0 && a.viewer {
+				targetID := a.autoOpenWinID
+				a.autoOpenWinID = 0
+				if !a.viewerOpenTarget(snap, targetID) {
+					a.viewerShown = true // nothing to show: the viewer goes
+				}
+				return
+			}
 			if a.autoOpenWinID > 0 {
 				targetID := a.autoOpenWinID
 				a.autoOpenWinID = 0
@@ -2270,6 +2294,10 @@ func (a *App) openWindowStream(win protocol.WindowInfo, startPortraitReflow bool
 
 func (a *App) openWindowStreamWithMode(win protocol.WindowInfo, mode PortraitConvertMode) {
 	if a.conn == nil {
+		return
+	}
+	if a.viewerSpawns() {
+		a.spawnViewer(win)
 		return
 	}
 	delete(a.aiUnseen, windowKey(win.WindowID))
