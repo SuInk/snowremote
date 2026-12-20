@@ -196,6 +196,7 @@ func ensureDarwinDylib() (string, error) {
 		"-framework", "VideoToolbox",
 		"-framework", "CoreVideo",
 		"-framework", "AVFoundation",
+		"-framework", "Accelerate",
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("compile macOS Swift ScreenCaptureKit bridge failed: %w\n%s", err, string(out))

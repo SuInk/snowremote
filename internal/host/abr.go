@@ -156,9 +156,16 @@ func (a *adaptiveController) ObserveAck(deliveryMs float64, sctpBufferedBytes ui
 	}
 
 	if desired > a.tier {
-		// Upgrade cautiously after sustained low latency (avoid oscillation on jittery links)
+		// Step up quickly on ultra-low-latency LAN (<20ms) so Retina Tier 4 engages within ~0.5s,
+		// while upgrading cautiously over WAN links to avoid oscillation.
 		a.goodStreak++
-		if a.goodStreak >= 12 && now.Sub(a.lastTierChange) >= 2500*time.Millisecond {
+		needStreak := 12
+		cooldown := 2500 * time.Millisecond
+		if a.smoothedRTTMs < 20 && buf < 32*1024 && a.tier >= abrStartTier {
+			needStreak = 4
+			cooldown = 500 * time.Millisecond
+		}
+		if a.goodStreak >= needStreak && now.Sub(a.lastTierChange) >= cooldown {
 			a.tier++
 			a.goodStreak = 0
 			a.lastTierChange = now

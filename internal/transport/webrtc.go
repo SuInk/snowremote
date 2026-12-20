@@ -230,14 +230,11 @@ func NewOfferPeer(iceServers []protocol.ICEServer, cb PeerCallbacks) (*Peer, pro
 	}
 	p.bindPeerEvents()
 
-	orderedFalse := false
-	// Bounded partial reliability: unordered + up to 2 fast SCTP retransmits!
-	// Survives 10-15% weak-network UDP packet loss on multi-chunk frames without head-of-line blocking!
-	maxRetransmits := uint16(2)
-	framesDC, err := pc.CreateDataChannel("frames", &webrtc.DataChannelInit{
-		Ordered:        &orderedFalse,
-		MaxRetransmits: &maxRetransmits,
-	})
+	// Ordered, reliable SCTP delivery for video frames: HEVC/H.264 P-frames depend strictly on the
+	// preceding frame in order. Unordered or partially-reliable delivery reassembles 1-chunk P-frames
+	// ahead of multi-chunk P-frames (or drops single chunks), corrupting reference frames and causing
+	// periodic 400ms keyframe recovery freezes. Sender-side BufferedAmount backpressure bounds latency.
+	framesDC, err := pc.CreateDataChannel("frames", nil)
 	if err != nil {
 		_ = pc.Close()
 		return nil, protocol.WebRTCSDPPayload{}, err
@@ -251,6 +248,7 @@ func NewOfferPeer(iceServers []protocol.ICEServer, cb PeerCallbacks) (*Peer, pro
 	}
 	p.attachInputDC(inputDC)
 
+	orderedFalse := false
 	noRetransmits := uint16(0)
 	audioDC, err := pc.CreateDataChannel("audio", &webrtc.DataChannelInit{
 		Ordered:        &orderedFalse,
@@ -428,12 +426,11 @@ func (p *Peer) TrySendVideoFrame(vf protocol.VideoFrame) error {
 	if dc == nil || dc.ReadyState() != webrtc.DataChannelStateOpen {
 		return errors.New("webrtc frames channel not open")
 	}
-	// Skip a frame while the last one is still mostly queued: a newer one follows, and a queue of
-	// old frames is what makes the picture lag behind. H.264 pictures are small except keyframes,
-	// so they may queue more before one is skipped (which costs a keyframe).
+	// Skip a frame while the last one is still queued so video bursts never build a deep SCTP
+	// backlog ahead of interactive mouse/keyboard messages sharing the PeerConnection.
 	limit := uint64(160 * 1024)
 	if protocol.IsVideo(vf.Codec) {
-		limit = 1536 * 1024
+		limit = 512 * 1024
 	}
 	if dc.BufferedAmount() > limit {
 		return ErrFrameSkipped

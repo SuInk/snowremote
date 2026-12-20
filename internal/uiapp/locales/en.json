@@ -1099,5 +1099,9 @@
   "正在校验…": "Verifying…",
   "点击显示/隐藏画面左上角帧率与码率详情": "Click to show or hide frame rate and bitrate overlay",
   "传文件": "Send Files",
-  "贴合画面比例（消除黑边）": "Fit Window to Aspect Ratio"
+  "贴合画面比例（消除黑边）": "Fit Window to Aspect Ratio",
+  "60 FPS · 1920px · Q76（低延迟高频交互）": "60 FPS · 1920px · Q76 (low-latency smooth interaction)",
+  "60 FPS · 4K Retina · HEVC 4:4:4 全彩": "60 FPS · 4K Retina · HEVC 4:4:4 full color",
+  "60 FPS · 5K 原生像素 · HEVC 4:4:4 无损文字细节": "60 FPS · 5K native pixels · HEVC 4:4:4 sharp text",
+  "按网络自动调整（局域网下为 Retina 原画 + 4:4:4 全彩）": "Adapts to network (Retina native + 4:4:4 full color on LAN)"
 }

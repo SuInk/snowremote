@@ -907,7 +907,8 @@ func (c *Client) inputCoalesceWorker() {
 			for {
 				c.inputMu.Lock()
 				var batch []protocol.InputEvent
-				if len(c.urgentInputs) > 0 {
+				hasDiscrete := len(c.urgentInputs) > 0
+				if hasDiscrete {
 					batch = append(batch, c.urgentInputs...)
 					c.urgentInputs = c.urgentInputs[:0]
 				}
@@ -929,12 +930,15 @@ func (c *Client) inputCoalesceWorker() {
 					c.deliverSingleInput(ev)
 				}
 
-				// Under weak high-RTT networks, pace pure pointer move bursts slightly so uplink stays uncongested
-				rtt := c.rttMs.Load()
-				if rtt > 140 {
-					time.Sleep(24 * time.Millisecond)
-				} else if rtt > 60 {
-					time.Sleep(10 * time.Millisecond)
+				// Never stall discrete clicks/keys or direct WebRTC P2P control; only lightly pace
+				// pure pointer-move bursts when falling back to high-RTT TCP relay links.
+				if !hasDiscrete && (c.forceTCP.Load() || !c.IsRTCConnected()) {
+					rtt := c.rttMs.Load()
+					if rtt > 180 {
+						time.Sleep(16 * time.Millisecond)
+					} else if rtt > 110 {
+						time.Sleep(8 * time.Millisecond)
+					}
 				}
 			}
 		}
