@@ -1,4 +1,10 @@
 {
+  "允许局域网设备请求连接": "Let local devices ask to connect",
+  "同一局域网里没登录你账号的手机可以请求控制这台电脑，每台第一次都要你在这里点允许。关闭后，这样连上的设备会断开。": "Phones on the same network that aren't on your account can ask to control this computer. You allow each one here the first time. Turning this off disconnects them.",
+  "允许“%s”控制这台电脑吗？": "Let “%s” control this computer?",
+  "它在同一个局域网里，但不在你的账号上。允许后，它能看到并操作这台电脑，以后不再询问。": "It is on the same network but not on your account. Once allowed, it can see and operate this computer, and won't ask again.",
+  "先核对：手机上显示的也是这四个数字": "Check first: the phone shows these same four digits",
+  "不允许": "Don't Allow",
   " · %d 台电脑在线": " · %d computers online",
   " · 仅终端": " · Terminal only",
   " · 在线": " · Online",
@@ -1150,6 +1156,6 @@
   "关闭窗口后留在菜单栏": "Stay in the menu bar when the window closes",
   "关闭窗口只是收起来，其他设备仍能控制这台 Mac。要完全退出，点菜单栏图标里的退出。": "Closing the window only puts it away; other devices can still control this Mac. To quit, use Quit in the menu bar icon.",
   "开机时打开 菜单栏 关闭 语言 更新 版本": "open at login menu bar close language updates version",
-  "被控制 权限 保持唤醒 通知 剪贴板 本机地址": "controlled permissions keep awake notifications clipboard address",
+  "被控制 权限 保持唤醒 通知 剪贴板 局域网 本机地址": "controlled permissions keep awake notifications clipboard address local network",
   "远程控制 声音 SSH 服务器": "remote control sound SSH servers"
 }

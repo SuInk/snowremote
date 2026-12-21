@@ -143,7 +143,8 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
                     Text("附近还没找到电脑", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "确认电脑上开着 AnyRemote、登录了同一个 AnyRemote 账号或 Tailscale 账号。",
+                        if (model.offAccounts) "确认手机和电脑在同一个局域网，并在电脑的 AnyRemote 设置里打开「允许局域网设备请求连接」。"
+                        else "确认电脑上开着 AnyRemote、登录了同一个 AnyRemote 账号或 Tailscale 账号。",
                         color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                     )
                 }
@@ -154,6 +155,7 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
             if (orphan) {
                 Text(c.errorMessage, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp, top = 8.dp))
             }
+            if (model.offAccounts) TextButton(onClick = { model.skipSignIn(false) }) { Text("登录后，在外面也能连") }
             // Servers without AnyRemote, over SSH: only on 设备.
             if (servers) ServersSection(model)
             Spacer(Modifier.height(16.dp))
@@ -221,6 +223,7 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String) {
                 val failed = model.failure(c)
                 val sub = when {
                     failed != null -> failed
+                    isCurrent && conn.approvalCode.isNotEmpty() -> "在电脑上点允许，核对数字 ${conn.approvalCode}"
                     isCurrent && conn.connecting -> "正在连接…"
                     isCurrent -> "已连接 · " + model.route()
                     else -> c.reachText
@@ -262,7 +265,8 @@ private fun NewComputerRow(model: AppModel, c: Computer) {
         Column(Modifier.weight(1f)) {
             Text(c.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val failed = model.failure(c)
-            Text(failed ?: c.reachText, style = MaterialTheme.typography.bodySmall, color = if (failed != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            val code = if (model.connection.host.hostId == c.id) model.connection.approvalCode else ""
+            Text(failed ?: if (code.isNotEmpty()) "在电脑上点允许，核对数字 $code" else c.reachText, style = MaterialTheme.typography.bodySmall, color = if (failed != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         }
         FilledTonalButton(onClick = { model.switchTo(c) }) { Text("连接") }
     }

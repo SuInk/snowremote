@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"anyremote/internal/accountsession"
@@ -81,6 +82,9 @@ type StateEvent struct {
 	P2P          bool              `json:"p2p"`
 	ErrorCode    string            `json:"error_code,omitempty"`
 	ErrorMessage string            `json:"error_message,omitempty"`
+	// ApprovalCode, while connecting: the computer is asking its person to let this device in and shows
+	// these same four digits.
+	ApprovalCode string `json:"approval_code,omitempty"`
 	// Route is "tailnet" when the connection goes through this app's own Tailscale node; then
 	// TailnetPath says how WireGuard carries it: "direct" (device to device, at TailnetAddr) or
 	// "derp" (through Tailscale's relay in region TailnetAddr), "" until it knows.
@@ -139,7 +143,10 @@ type AudioSink interface {
 // Core is one device's connection to a computer, with its identity.
 type Core struct {
 	// pin is a pairing code sent when connecting (SetPIN), for a computer started with -pin.
-	pin        string
+	pin string
+	// askToConnect is SetAskToConnect's.
+	askToConnect atomic.Bool
+
 	store      *auth.Store
 	iconDir    string // where app icons are saved, a folder per computer
 	listener   Listener
@@ -271,7 +278,7 @@ func (c *Core) Connect(endpoints string) {
 			return
 		}
 		log.Printf("[mobilecore] connect %v: trying %s", cands, ep)
-		c.dial(seq, ep, tailnetFallback(cands, ep), preConn, preVia)
+		c.dial(ctx, seq, ep, tailnetFallback(cands, ep), preConn, preVia)
 	}()
 }
 
@@ -334,9 +341,23 @@ func tailnetFallback(cands []string, ep string) string {
 	return ""
 }
 
-func (c *Core) dial(seq uint64, endpoint, fallback string, preConn net.Conn, preVia bool) {
+// SetAskToConnect says whether connections made from now on may have a computer that doesn't know this
+// device ask its person to let it in. On only for one the user picked: never for one the app makes by
+// itself, which would put a question on a screen nobody here is thinking of.
+func (c *Core) SetAskToConnect(on bool) { c.askToConnect.Store(on) }
+
+func (c *Core) dial(ctx context.Context, seq uint64, endpoint, fallback string, preConn net.Conn, preVia bool) {
 	var cli *clientconn.Client
+	// With a Tailscale address left to try, that comes first: the computer may know the device there.
+	ask := c.askToConnect.Load() && fallback == "" && !overlay(endpoint)
 	cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
+		Context:     ctx,
+		AskApproval: ask,
+		OnApproval: func(code string, h protocol.HostInfo) {
+			if c.current(seq) {
+				c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: endpoint, Host: h, ApprovalCode: code})
+			}
+		},
 		Endpoint:            endpoint,
 		Store:               c.store,
 		PIN:                 c.pinCode(),
@@ -443,11 +464,15 @@ func (c *Core) dial(seq uint64, endpoint, fallback string, preConn net.Conn, pre
 	if err != nil {
 		log.Printf("[mobilecore] connect %s: %v", endpoint, err)
 		code, msg := classify(err)
+		var denied *clientconn.ErrPairingDenied
+		if ask && code == ErrCodeNotOnAccount && !errors.As(err, &denied) {
+			msg = "登录同一账号，或在电脑设置里打开「允许局域网设备请求连接」"
+		}
 		// Refused by the computer (the phone is on none of its accounts), or not reached at all
 		// (the phone is away from that network): Tailscale is tried next.
 		if (code == ErrCodeNotOnAccount || code == ErrCodeNetwork) && fallback != "" && c.current(seq) {
 			log.Printf("[mobilecore] trying %s over Tailscale", fallback)
-			c.dial(seq, fallback, "", nil, false)
+			c.dial(ctx, seq, fallback, "", nil, false)
 			return
 		}
 		c.setState(StateEvent{Phase: PhaseFailed, Endpoint: endpoint, Host: snap.Host, ErrorCode: code, ErrorMessage: msg})
@@ -483,10 +508,12 @@ func classify(err error) (code, message string) {
 	switch {
 	case errors.Is(err, clientconn.ErrSelfConnect):
 		return ErrCodeSelf, "这是本机自己，不能连接并控制本机"
-	case errors.Is(err, clientconn.ErrPINRequired), errors.As(err, &denied), strings.Contains(msg, "Tailscale"), strings.Contains(msg, "同一账号"), strings.Contains(msg, "AnyRemote 账号"):
+	case errors.As(err, &denied) && denied.Reason != "":
+		return ErrCodeNotOnAccount, denied.Reason
+	case errors.Is(err, clientconn.ErrPINRequired), strings.Contains(msg, "Tailscale"), strings.Contains(msg, "同一账号"), strings.Contains(msg, "AnyRemote 账号"):
 		// It wants a pairing code (an older computer), asks its person, or lets in only devices on its
 		// AnyRemote account or its Tailscale account.
-		return ErrCodeNotOnAccount, "这台电脑不在你的 AnyRemote 账号里，没登录你的 Tailscale 账号，这部手机也不在它的 WireGuard 配置里"
+		return ErrCodeNotOnAccount, "这部手机和电脑不在同一账号，电脑没让它连"
 	}
 	if plain := clientconn.DescribeDialError(err); plain != "" {
 		return ErrCodeNetwork, plain

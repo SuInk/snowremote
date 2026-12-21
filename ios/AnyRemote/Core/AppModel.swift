@@ -239,6 +239,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var sshHosts: [SSHHost] = []
     /// Signed in on this phone (it may still be waiting for another device to let it in).
     @Published private(set) var signedIn = false
+    /// 先不登录 was tapped on the sign-in page: the computers show, for this network only.
+    @Published var signInSkipped = UserDefaults.standard.bool(forKey: "signInSkipped") {
+        didSet { UserDefaults.standard.set(signInSkipped, forKey: "signInSkipped") }
+    }
 
     let core: MobilecoreCore?
     private let listener = CoreListener()
@@ -615,11 +619,13 @@ final class AppModel: ObservableObject {
     /// The computer being dialed, before it says who it is: the list shows it under its name.
     @Published var dialing: (id: String, name: String) = ("", "")
 
-    func connect(endpoints: String, name: String = "", hostID: String = "", auto: Bool = false) {
+    /// ask: a computer that doesn't know this phone may ask its person to let it in. Only for one tapped.
+    func connect(endpoints: String, name: String = "", hostID: String = "", auto: Bool = false, ask: Bool = false) {
         stopReconnecting()
         autoDialed = auto
         dialing = (hostID, name)
         pendingEndpoints = endpoints
+        core?.setAskToConnect(ask)
         core?.connect(endpoints)
     }
 
@@ -642,11 +648,11 @@ final class AppModel: ObservableObject {
         streaming = nil
         terminalPath = []
         openDesktopNext = true
-        connect(c)
+        connect(c, ask: true)
     }
 
-    func connect(_ c: Computer) {
-        connect(endpoints: endpoints(for: c), name: c.name, hostID: c.id)
+    func connect(_ c: Computer, ask: Bool = false) {
+        connect(endpoints: endpoints(for: c), name: c.name, hostID: c.id, ask: ask)
     }
 
     /// Why the last try failed, when it was this computer it tried.
@@ -712,6 +718,7 @@ final class AppModel: ObservableObject {
             pendingEndpoints = s.endpoints
         }
         guard !pendingEndpoints.isEmpty else { return }
+        core?.setAskToConnect(false)
         core?.connect(pendingEndpoints)
     }
 

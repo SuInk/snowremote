@@ -149,8 +149,9 @@ type App struct {
 	viewer         bool          // this process is a viewer (viewer.go)
 	removeAsk      deviceRemoval // 我的设备: what the 移除 question is about
 	removeAskOpen  bool
-	hostOffAsk     bool // 设置: the 关闭控制 question is open
-	viewerShown    bool // its picture has been opened
+	lanAsk         *lanAsk // a device on the local network asking to connect (lan_ask_ui.go)
+	hostOffAsk     bool    // 设置: the 关闭控制 question is open
+	viewerShown    bool    // its picture has been opened
 	viewerQuitting bool
 	viewerAppID    string          // the app whose icon it wears
 	termAwait      map[string]bool // the sessions there were when a new terminal was asked for
@@ -719,6 +720,8 @@ func (a *App) startEmbeddedHost() {
 	// Devices on this computer's AnyRemote account, or on its Tailscale account: no pairing code, no asking.
 	srv.SetAccess(!a.settings.AccountControlOff, false)
 	srv.SetAccountOnly(true)
+	srv.SetPairingApprover(a.askLANDevice)
+	srv.SetLANAsking(a.settings.LANAskOn)
 	srv.SetClipboardSharing(!a.settings.ClipboardShareOff)
 	srv.OnDeviceConnected(a.noteDeviceConnected)
 	a.localHost = srv

@@ -97,6 +97,8 @@ data class ConnectionState(
     val p2p: Boolean = false,
     @SerialName("error_code") val errorCode: String = "",
     @SerialName("error_message") val errorMessage: String = "",
+    /// While connecting: the computer is asking its person to let this phone in, showing these digits too.
+    @SerialName("approval_code") val approvalCode: String = "",
     /// "tailnet" when the connection goes through this app's own Tailscale node.
     val route: String = "",
     /// Through the tailnet: "direct" or "derp" (Tailscale's relay, in region tailnetAddr).

@@ -49,6 +49,8 @@ type TrustedPeer struct {
 	DeviceName string `json:"device_name"`
 	PublicKey  string `json:"public_key"`
 	PairedAt   int64  `json:"paired_at"`
+	// Allowed: the person at this computer let it in when it asked, rather than its account or a code.
+	Allowed bool `json:"allowed,omitempty"`
 }
 
 // Store manages local device identity, the one-time pairing code, trusted peers, and encrypted remote unlock credentials.
@@ -394,8 +396,32 @@ func (s *Store) TrustApproved(deviceID, deviceName, pubKeyB64 string) error {
 	return s.trustLocked(deviceID, deviceName, pubKeyB64)
 }
 
+// TrustAllowed is TrustApproved for a device the person at this computer let in when it asked, which
+// IsAllowedPeer then knows.
+func (s *Store) TrustAllowed(deviceID, deviceName, pubKeyB64 string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.trustLocked(deviceID, deviceName, pubKeyB64); err != nil {
+		return err
+	}
+	p := s.peers[deviceID]
+	p.Allowed = true
+	s.peers[deviceID] = p
+	return s.savePeersLocked()
+}
+
+// IsAllowedPeer reports whether a device was let in by the person at this computer (TrustAllowed).
+func (s *Store) IsAllowedPeer(deviceID, pubKeyB64 string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	peer, ok := s.peers[deviceID]
+	return ok && peer.Allowed && peer.PublicKey == pubKeyB64
+}
+
 func (s *Store) trustLocked(deviceID, deviceName, pubKeyB64 string) error {
+	was := s.peers[deviceID]
 	s.peers[deviceID] = TrustedPeer{
+		Allowed:    was.Allowed && was.PublicKey == pubKeyB64,
 		DeviceID:   deviceID,
 		DeviceName: deviceName,
 		PublicKey:  pubKeyB64,

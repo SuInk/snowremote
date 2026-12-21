@@ -36,9 +36,9 @@ struct ComputerList: View {
 
     var body: some View {
         let live = model.connection.phase == .connected || model.connection.isConnecting
-        if model.tailnetNeedsLogin, !model.signedIn, !live {
+        if offAccounts, !model.signInSkipped, !live {
             // On neither account yet: the one sign-in page, with Tailscale as one of its ways.
-            SignInForm()
+            SignInForm(skip: { model.signInSkipped = true })
                 .navigationTitle(embedded ? title : "电脑")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -53,6 +53,9 @@ struct ComputerList: View {
             list
         }
     }
+
+    /// On neither the AnyRemote account nor Tailscale, and no computer known yet.
+    private var offAccounts: Bool { model.tailnetNeedsLogin && !model.signedIn }
 
     private var list: some View {
         Group {
@@ -86,6 +89,17 @@ struct ComputerList: View {
                     // Still looking: a small spinner by the title, not a row of its own.
                     FoldHeader(title: "我的设备 \(count)", open: $showComputers,
                                busy: !active && !all.contains { $0.reach != .offline })
+                }
+
+                if offAccounts {
+                    Section {
+                        Button { model.signInSkipped = false } label: {
+                            Text("登录后，在外面也能连").font(.footnote).foregroundStyle(Color.accentColor)
+                        }
+                        .padding(.horizontal, 4)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                    }
                 }
 
                 SSHServersSection(adding: $addingSSH)
@@ -256,7 +270,10 @@ private struct CurrentConnectionRow: View {
                 Text(shownName(s))
                     .font(.body.weight(.semibold))
                     .foregroundStyle(Color.primary)
-                if s.phase == .connecting {
+                if s.phase == .connecting, !s.approvalCode.isEmpty {
+                    Text("请在电脑上点允许").font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
+                    Text(s.approvalCode).font(.title3.monospacedDigit().weight(.semibold)).foregroundStyle(Color.primary)
+                } else if s.phase == .connecting {
                     Text("正在连接…").font(.subheadline).foregroundStyle(Color.secondary)
                 } else {
                     Text(statusText(s)).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
@@ -264,7 +281,7 @@ private struct CurrentConnectionRow: View {
             }
             Spacer(minLength: 0)
             if s.isConnecting {
-                ProgressView()
+                if s.approvalCode.isEmpty { ProgressView() }
                 Button("取消") { model.disconnect() }
                     .buttonStyle(.borderless)
             }
@@ -360,7 +377,7 @@ private struct ComputerRow: View {
                         // One quiet line: why the last try failed, without the "连不上：" every one starts with.
                         HStack(spacing: 4) {
                             Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
-                            Text(Self.shortFailure(failed)).lineLimit(1).minimumScaleFactor(0.85)
+                            Text(Self.shortFailure(failed)).lineLimit(3).minimumScaleFactor(0.85)
                         }
                         .font(.footnote)
                         .foregroundStyle(Color.secondary)

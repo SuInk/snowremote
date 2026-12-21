@@ -53,8 +53,8 @@ fun Root(model: AppModel) {
     val ssh = model.ssh.session
     val desk = model.ssh.desktop
     // Never over computers this phone already knows: signing in is under 设置 then.
-    if (model.saved.isEmpty() && model.tailnet.needsLogin && !model.account.signedIn && ssh == null && desk == null) {
-        SignInScreen(model) // on neither account yet: the computers come from one of them
+    if (model.offAccounts && !model.signInSkipped && !model.connection.live && ssh == null && desk == null) {
+        SignInScreen(model, skip = { model.skipSignIn(true) }) // on neither account yet: the computers come from one of them
     } else if (model.terminal != null) {
         AnyRemoteTheme(dark = true) { RemoteTerminalScreen(model, model.terminal!!) }
     } else if (desk != null) {

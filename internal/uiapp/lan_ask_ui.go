@@ -1,0 +1,90 @@
+package uiapp
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"anyremote/internal/host"
+)
+
+// MARK: - A device on the local network asks to connect
+//
+// With 允许局域网设备请求连接 on, a phone on none of this computer's accounts may ask to control it from
+// the same network. The window comes forward with the question and the four digits the phone shows too.
+
+// lanAsk is the question on screen.
+type lanAsk struct {
+	name, code string
+	answer     chan bool // buffered: the first answer counts
+	open       bool
+}
+
+func (q *lanAsk) say(ok bool) {
+	select {
+	case q.answer <- ok:
+	default:
+	}
+}
+
+// askLANDevice asks the person here whether to let a device in (host.PairingApprover, called by the host).
+func (a *App) askLANDevice(ctx context.Context, req host.PairingRequest) bool {
+	q := &lanAsk{name: askerName(req.DeviceName), code: req.Code, answer: make(chan bool, 1), open: true}
+	a.runUI(func() {
+		a.lanAsk = q
+		a.bringForward()
+	})
+	defer a.runUI(func() {
+		if a.lanAsk == q {
+			a.lanAsk = nil
+		}
+	})
+	select {
+	case ok := <-q.answer:
+		return ok
+	case <-ctx.Done(): // nobody answered, or the phone stopped waiting
+		return false
+	}
+}
+
+// askerName is the name a device gives itself, on one short line: a stranger wrote it.
+func askerName(n string) string {
+	n = strings.Join(strings.Fields(n), " ")
+	if n == "" {
+		return tr("未命名设备")
+	}
+	if r := []rune(n); len(r) > 32 {
+		return string(r[:32]) + "…"
+	}
+	return n
+}
+
+func (a *App) renderLANAskSheet(c *ui.Context) {
+	q := a.lanAsk
+	if !q.open { // closed with Esc or a click beside it
+		q.say(false)
+		a.lanAsk = nil
+		return
+	}
+	t := c.Theme()
+	macDialog(c, &q.open, fmt.Sprintf(tr("允许“%s”控制这台电脑吗？"), q.name),
+		tr("它在同一个局域网里，但不在你的账号上。允许后，它能看到并操作这台电脑，以后不再询问。"), func() {
+			ui.Column(c).FillWidth().Gap(6).Padding(6, 0).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, q.code).FontSize(34).FontWeight(600)
+				ui.Text(c, tr("先核对：手机上显示的也是这四个数字")).FontSize(12.5).TextColor(t.TextMuted)
+			})
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Spacer(c)
+				if macButton(c.Key("lanask-no"), tr("不允许"), false).Clicked() {
+					q.say(false)
+					a.lanAsk = nil
+				}
+				if macButton(c.Key("lanask-yes"), tr("允许"), true).Clicked() {
+					q.say(true)
+					a.lanAsk = nil
+				}
+			})
+		})
+}

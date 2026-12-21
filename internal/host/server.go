@@ -96,8 +96,12 @@ type Server struct {
 	// accountOnly lets in only devices on this computer's account: no pairing code, no asking, and
 	// devices paired by code before are not let in either (SetAccountOnly).
 	accountOnly bool
-	pairAsking  bool                 // one request on screen at a time
-	pairDenied  map[string]time.Time // devices refused lately, which aren't asked about again for a while
+	// lanAsking lets devices on the local network ask the person here even so, and lets in the ones
+	// allowed that way (SetLANAsking).
+	lanAsking     bool
+	pairAsking    bool                 // one request on screen at a time
+	pairDenied    map[string]time.Time // devices refused lately, which aren't asked about again for a while
+	lanLastDenied time.Time            // the last refusal: then no unknown device may ask for a while
 	// tailnetPeers are devices let in for being on this computer's Tailscale account (by device ID,
 	// their public key): as good as the AnyRemote account, also when only account devices may come in.
 	tailnetPeers map[string]string
@@ -172,6 +176,23 @@ func (s *Server) SetAccountOnly(on bool) {
 	s.SetAccess(account, pairing)
 }
 
+// SetLANAsking lets devices on this computer's local network that aren't on its account ask the person
+// here to let them in (SetPairingApprover), also when only account devices may come in otherwise. Off
+// (the default), nobody asks, and the devices let in that way are dropped until it is on again.
+func (s *Server) SetLANAsking(on bool) {
+	s.pairMu.Lock()
+	s.lanAsking = on
+	account, pairing := !s.accountOff, !s.pairingOff
+	s.pairMu.Unlock()
+	s.SetAccess(account, pairing)
+}
+
+func (s *Server) isLANAsking() bool {
+	s.pairMu.Lock()
+	defer s.pairMu.Unlock()
+	return s.lanAsking
+}
+
 func (s *Server) access() (account, pairing bool) {
 	s.pairMu.Lock()
 	defer s.pairMu.Unlock()
@@ -188,6 +209,9 @@ func (s *Server) isAccountOnly() bool {
 // paired themselves; account-only, only the account's devices.
 func (s *Server) trustedNow(deviceID, pub string) bool {
 	account, _ := s.access()
+	if s.isLANAsking() && s.auth.IsAllowedPeer(deviceID, pub) {
+		return true
+	}
 	if s.isAccountOnly() {
 		return account && (s.auth.IsAccountPeer(deviceID, pub) || s.isTailnetPeer(deviceID, pub))
 	}
@@ -202,18 +226,31 @@ func (s *Server) mayStay(deviceID, pub string) bool {
 	return s.trustedNow(deviceID, pub)
 }
 
-// canAskPairing reports whether a device's request may go to the person at this computer.
-func (s *Server) canAskPairing(deviceID string) bool {
+// canAskPairing reports whether a device's request, from the address remote, may go to the person at
+// this computer; wait is true when it may, but not so soon after a refusal.
+func (s *Server) canAskPairing(deviceID, remote string) (ok, wait bool) {
 	s.pairMu.Lock()
 	defer s.pairMu.Unlock()
-	if s.approver == nil || s.pairingOff || s.accountOnly || s.auth.PairingLocked() {
-		return false
+	if s.approver == nil || s.auth.PairingLocked() {
+		return false, false
 	}
-	return time.Since(s.pairDenied[deviceID]) > pairingDeniedCooldown
+	if !s.pairingOff && !s.accountOnly {
+		return time.Since(s.pairDenied[deviceID]) > pairingDeniedCooldown, false // the code is left to it
+	}
+	if !s.lanAsking || !onLAN(remote) {
+		return false, false
+	}
+	// Refusing one device quiets them all: a new device ID costs nothing to make up.
+	wait = time.Since(s.lanLastDenied) <= pairingDeniedCooldown
+	return !wait, wait
 }
 
-// askPairing shows one request at a time and waits for the answer.
-func (s *Server) askPairing(req PairingRequest) (bool, string) {
+// approvalPingEvery is how often a device waiting to be allowed is checked to still be there.
+const approvalPingEvery = 2 * time.Second
+
+// askPairing shows one request at a time and waits for the answer. alive reports whether the device is
+// still waiting; the question goes away when it isn't.
+func (s *Server) askPairing(req PairingRequest, alive func() bool) (bool, string) {
 	s.pairMu.Lock()
 	fn := s.approver
 	if fn == nil {
@@ -228,13 +265,34 @@ func (s *Server) askPairing(req PairingRequest) (bool, string) {
 	s.pairMu.Unlock()
 
 	ctx, cancel := context.WithTimeout(context.Background(), protocol.PairingApprovalTimeout)
+	var gone atomic.Bool
+	go func() {
+		t := time.NewTicker(approvalPingEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if !alive() {
+					gone.Store(true)
+					cancel()
+					return
+				}
+			}
+		}
+	}()
 	ok := fn(ctx, req)
 	timedOut := ctx.Err() != nil
 	cancel()
+	if gone.Load() {
+		ok = false
+	}
 
 	s.pairMu.Lock()
 	s.pairAsking = false
-	if !ok {
+	if !ok && !gone.Load() {
+		s.lanLastDenied = time.Now()
 		if s.pairDenied == nil {
 			s.pairDenied = map[string]time.Time{}
 		}
@@ -1181,11 +1239,18 @@ func (c *clientConn) performHandshake() bool {
 	// Anyone else only with the fixed pairing code a headless computer was started with, or by asking
 	// the person at this computer (when it can ask).
 	_, pairing := c.srv.access()
-	askable := hello.AskApproval && c.srv.canAskPairing(hello.DeviceID)
+	askable, askLater := false, false
+	if hello.AskApproval && !hello.Peek && !trusted {
+		askable, askLater = c.srv.canAskPairing(hello.DeviceID, c.remoteAddr())
+	}
 	// A device further along the account chain than this computer gets the challenge anyway: it
 	// connects again with the records this computer is missing (ChainWanted below).
 	behind := len(hello.ChainTail) == 0 && c.srv.auth.ChainWants(hello.ChainSeq, hello.ChainHead)
-	if !trusted && !behind && !(pairing && (c.srv.cfg.FixedPIN != "" || askable)) {
+	if !trusted && !behind && !askable && !(pairing && c.srv.cfg.FixedPIN != "") {
+		if askLater {
+			c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "电脑上刚拒绝过连接请求，过半分钟再试")
+			return false
+		}
 		log.Printf("[anyremoted] refused %s from %s (%s): not on this computer's accounts or WireGuard network", hello.DeviceName, c.remoteAddr(), who)
 		c.sendSyncError(env.RequestID, "auth_failed", "这台电脑只让同一 AnyRemote 账号、同一 Tailscale 账号或它 WireGuard 网络里的设备连接")
 		return false
@@ -1199,7 +1264,7 @@ func (c *clientConn) performHandshake() bool {
 		chainSeq, _ = c.srv.auth.AccountChainHead()
 	}
 	// A device asking to be allowed (no code) gets a channel without one when someone can answer here.
-	approval := !trusted && hello.AskApproval && c.srv.canAskPairing(hello.DeviceID)
+	approval := !trusted && askable
 	pairingCode := ""
 	if !trusted && !approval {
 		pairingCode = c.srv.auth.CurrentPairingCode()
@@ -1276,12 +1341,14 @@ func (c *clientConn) performHandshake() bool {
 			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
 			return false
 		}
-		ok, why := c.srv.askPairing(PairingRequest{DeviceID: hello.DeviceID, DeviceName: hello.DeviceName, Code: auth.ApprovalCode(tr.Hash())})
+		ok, why := c.srv.askPairing(PairingRequest{DeviceID: hello.DeviceID, DeviceName: hello.DeviceName, Code: auth.ApprovalCode(tr.Hash())}, func() bool {
+			return c.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(time.Second)) == nil
+		})
 		if !ok {
 			c.sendSyncError(authEnv.RequestID, protocol.ErrCodePairingDenied, why)
 			return false
 		}
-		if err := c.srv.auth.TrustApproved(hello.DeviceID, hello.DeviceName, hello.PublicKey); err != nil {
+		if err := c.srv.auth.TrustAllowed(hello.DeviceID, hello.DeviceName, hello.PublicKey); err != nil {
 			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
 			return false
 		}

@@ -84,6 +84,9 @@ type UserSettings struct {
 	// Who may control this computer: devices on its AnyRemote account or its Tailscale account. The
 	// zero value is the default (they come in).
 	AccountControlOff bool `json:"account_control_off,omitempty"`
+	// LANAskOn: devices on the local network that are on none of this computer's accounts may ask to
+	// connect, and the person here allows each once (lan_ask_ui.go). Off unless turned on.
+	LANAskOn bool `json:"lan_ask_on,omitempty"`
 	// HostOff: other devices can't control this computer (设置 › 这台 Mac's switch), kept across
 	// launches. It can still connect to others.
 	HostOff bool `json:"host_off,omitempty"`

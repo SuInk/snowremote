@@ -306,8 +306,8 @@ func (a *App) renderStartupSwitches(c *ui.Context) {
 	})
 }
 
-// renderHostSwitches is what this Mac does for the devices controlling it: 保持唤醒, 通知 and
-// 共享剪贴板.
+// renderHostSwitches is what this Mac does for the devices controlling it: 保持唤醒, 通知,
+// 共享剪贴板 and 允许局域网设备请求连接.
 func (a *App) renderHostSwitches(c *ui.Context) {
 	groupedCard(c, func() {
 		macSettingRow(c, tr("保持唤醒"), tr("接着电源时不自动睡眠，免得连不上；屏幕照常关闭。"), func() {
@@ -334,6 +334,17 @@ func (a *App) renderHostSwitches(c *ui.Context) {
 				a.saveSettings()
 				if a.localHost != nil {
 					a.localHost.SetClipboardSharing(on)
+				}
+			}
+		})
+		macRowDivider(c)
+		macSettingRow(c, tr("允许局域网设备请求连接"), tr("同一局域网里没登录你账号的手机可以请求控制这台电脑，每台第一次都要你在这里点允许。关闭后，这样连上的设备会断开。"), func() {
+			on := a.settings.LANAskOn
+			if macSwitch(c.Key("gen-lanask"), &on).Label(tr("允许局域网设备请求连接")).Changed() {
+				a.settings.LANAskOn = on
+				a.saveSettings()
+				if a.localHost != nil {
+					a.localHost.SetLANAsking(on)
 				}
 			}
 		})

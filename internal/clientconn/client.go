@@ -131,6 +131,8 @@ type ConnectOptions struct {
 	// OnApproval is told the four digits to show while the computer's person decides (the computer
 	// shows the same ones), and which computer it is. Called from the connecting goroutine.
 	OnApproval func(code string, host protocol.HostInfo)
+	// Context, when set, ends the handshake as it ends, also while the computer's person decides.
+	Context context.Context
 	// PreDialedConn, when set, is an already-established TCP socket to Endpoint (e.g. from
 	// RaceEndpoints), consumed once on the initial attempt to avoid a second TCP handshake RTT.
 	PreDialedConn       net.Conn
@@ -245,6 +247,10 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		return nil, protocol.StateSnapshot{}, err
 	}
 
+	if opts.Context != nil {
+		defer context.AfterFunc(opts.Context, func() { _ = ws.Close() })()
+	}
+
 	eph, err := securechan.NewEphemeral()
 	if err != nil {
 		_ = ws.Close()
@@ -286,6 +292,9 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		_ = ws.Close()
 		if epErr.Code == protocol.ErrCodeSelfConnect {
 			return nil, protocol.StateSnapshot{}, ErrSelfConnect
+		}
+		if epErr.Code == protocol.ErrCodePairingDenied {
+			return nil, protocol.StateSnapshot{}, &ErrPairingDenied{Reason: epErr.Message}
 		}
 		return nil, protocol.StateSnapshot{}, fmt.Errorf("%s", epErr.Message)
 	}

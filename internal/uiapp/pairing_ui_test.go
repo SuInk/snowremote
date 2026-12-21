@@ -267,7 +267,7 @@ func TestPreferencesAreFew(t *testing.T) {
 		row, file string
 		want      []string
 	}{
-		{thisComputerName(), "desktop_prefs_host.png", []string{"保持唤醒", "共享剪贴板", "本机地址"}},
+		{thisComputerName(), "desktop_prefs_host.png", []string{"保持唤醒", "共享剪贴板", "允许局域网设备请求连接", "本机地址"}},
 		{"控制别的电脑", "desktop_prefs_control.png", []string{"播放电脑的声音", "添加 SSH 服务器"}},
 		{"Tailscale", "desktop_prefs_tailscale.png", []string{"内置 Tailscale"}},
 		{"WireGuard", "desktop_prefs_wireguard.png", []string{"内置 WireGuard"}},

@@ -704,6 +704,8 @@ struct SignInForm: View {
     /// "verify" or "reset": the link went to sentTo.
     @State private var sent: String?
     @State private var sentTo = ""
+    /// 先不登录, where the page stands in place of the computers; nil where it was opened to sign in.
+    var skip: (() -> Void)?
     /// Past the home page (the big buttons), on the password form.
     @State private var more = false
 
@@ -751,7 +753,7 @@ struct SignInForm: View {
     var body: some View {
         Group {
             if home {
-                SignInHome(ways: ways)
+                SignInHome(ways: ways, skip: skip)
             } else {
                 Form {
                     if let sent {
@@ -1170,6 +1172,7 @@ private struct SignInHistorySection: View {
 private struct SignInHome: View {
     @EnvironmentObject private var model: AppModel
     let ways: [(OAuthProvider, String)]
+    var skip: (() -> Void)?
 
     var body: some View {
         ScrollView {
@@ -1276,6 +1279,14 @@ private struct SignInHome: View {
                         .font(.subheadline)
                 }
                 .padding(.top, 26)
+
+                if let skip {
+                    Button("先不登录，只用局域网", action: skip)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(minHeight: 44)
+                        .padding(.top, 6)
+                }
 
                 HStack(spacing: 4) {
                     Text("继续即表示同意")

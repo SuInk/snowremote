@@ -95,11 +95,13 @@ class MainActivity : ComponentActivity() {
 
     /// Debug builds only, for testing without a Tailscale sign-in:
     ///   adb shell am start -n com.anyremote.app/.ui.MainActivity --es testPin <code> --es testHost <host:port>
-    /// against a computer started with `anyremoted -pin <code>`.
+    /// against a computer started with `anyremoted -pin <code>`. An empty testPin asks the person at the
+    /// computer instead, as tapping it does.
     private fun testConnect(intent: Intent?) {
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return
         val pin = intent?.getStringExtra("testPin") ?: return
         val host = intent.getStringExtra("testHost") ?: return
+        if (pin.isEmpty()) return model.connect(host, ask = true)
         model.core?.setPIN(pin)
         model.tailnet.skipLogin = true
         model.connect(host)
