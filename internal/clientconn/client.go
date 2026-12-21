@@ -912,6 +912,11 @@ func (c *Client) GetAppIcons(appIDs []string, size int) error {
 	return c.sendControl(protocol.MsgGetAppIcons, protocol.GetAppIconsRequest{AppIDs: appIDs, Size: size})
 }
 
+// StopStreamsAway stops all streams as the app goes to the background, likely to be back soon.
+func (c *Client) StopStreamsAway() error {
+	return c.sendControl(protocol.MsgStopWindowStream, protocol.StopWindowStreamRequest{Away: true})
+}
+
 func (c *Client) StopWindowStream() error {
 	return c.sendControl(protocol.MsgStopWindowStream, nil)
 }

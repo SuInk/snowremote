@@ -1058,6 +1058,14 @@ func (c *Core) StopStream() {
 	}
 }
 
+// StopStreamAway stops the picture as the app goes to the background: the computer keeps its
+// phone-shaped screen a while longer, for coming back to.
+func (c *Core) StopStreamAway() {
+	if cli := c.client(); cli != nil {
+		_ = cli.StopStreamsAway()
+	}
+}
+
 // SendInput sends a click, scroll, key or text to the computer: a protocol.InputEvent as JSON,
 // with coordinates relative to the window (0–1).
 func (c *Core) SendInput(eventJSON string) {

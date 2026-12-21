@@ -49,6 +49,12 @@ type PhoneScreenReadier interface {
 	PhoneScreenReady(windowID uint32) bool
 }
 
+// PhoneScreenAwayer is a Provider that keeps a display's phone-shaped screen for longer when the
+// device watching it only went to its background, so that coming back is quick.
+type PhoneScreenAwayer interface {
+	PhoneScreenAway()
+}
+
 type DisplayFitter interface {
 	SetDisplayFit(width, height int, exact bool)
 }

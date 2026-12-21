@@ -56,6 +56,7 @@ type darwinProvider struct {
 	streamStart3        func(windowID uint32, maxFPS, maxWidth, quality, showCursor, codec, fitW, fitH int32) uint64
 	streamPhoneScreen   func(handle uint64) int32
 	phoneScreenReady    func(windowID uint32) int32
+	phoneScreenAway     func()
 	streamFit           func(handle uint64, w, h int32) int32
 	streamPollH264      func(handle uint64, outSeq *uint64, outW *uint32, outH *uint32, outTs *uint64, outKey *int32, outCodec *int32, outLen *int32) uintptr
 	streamKeyframe      func(handle uint64)
@@ -118,6 +119,7 @@ func NewProvider() (Provider, error) {
 	purego.RegisterLibFunc(&p.setPrivacyCurtain, cachedLib, "ar_set_privacy_curtain")
 	purego.RegisterLibFunc(&p.streamPhoneScreen, cachedLib, "ar_stream_phone_screen")
 	purego.RegisterLibFunc(&p.phoneScreenReady, cachedLib, "ar_phone_screen_ready")
+	purego.RegisterLibFunc(&p.phoneScreenAway, cachedLib, "ar_phone_screen_away")
 	purego.RegisterLibFunc(&p.streamFit, cachedLib, "ar_stream_fit")
 	purego.RegisterLibFunc(&p.writeClipboardFiles, cachedLib, "ar_write_clipboard_files")
 	purego.RegisterLibFunc(&p.streamPollH264, cachedLib, "ar_stream_poll_h264")
@@ -492,6 +494,9 @@ func (p *darwinProvider) PhoneScreenReady(windowID uint32) bool {
 	return p.phoneScreenReady(windowID) == 1
 }
 
+// PhoneScreenAway keeps the phone-shaped screen a while longer once its stream ends.
+func (p *darwinProvider) PhoneScreenAway() { p.phoneScreenAway() }
+
 // SetPrivacyCurtain covers this Mac's screens, or uncovers them (隐私屏保).
 func (p *darwinProvider) SetPrivacyCurtain(on bool) {
 	var v int32
@@ -665,18 +670,13 @@ func (p *darwinProvider) takeLastError() string {
 // screen can't do (internal/platform/darwin, PhoneScreen). Otherwise it returns at once. Mains
 // call it first thing.
 func RunHelper(args []string) {
-	if (len(args) != 5 && len(args) != 6) || args[1] != displayModeHelperFlag {
+	if len(args) != 7 || args[1] != displayModeHelperFlag {
 		return
 	}
 	var id, mirrorPhysical uint32
-	var w, pw int32
-	if _, err := fmt.Sscan(args[2]+" "+args[3]+" "+args[4], &id, &w, &pw); err != nil {
+	var w, pw, h int32
+	if _, err := fmt.Sscan(strings.Join(args[2:], " "), &id, &w, &pw, &mirrorPhysical, &h); err != nil {
 		os.Exit(5)
-	}
-	if len(args) == 6 {
-		if _, err := fmt.Sscan(args[5], &mirrorPhysical); err != nil {
-			os.Exit(5)
-		}
 	}
 	dylibPath, err := ensureDarwinDylib()
 	if err != nil {
@@ -686,9 +686,9 @@ func RunHelper(args []string) {
 	if err != nil {
 		os.Exit(4)
 	}
-	var helper func(id uint32, w, pw int32, mirrorPhysical uint32) int32
+	var helper func(id uint32, w, pw int32, mirrorPhysical uint32, h int32) int32
 	purego.RegisterLibFunc(&helper, lib, "ar_display_mode_helper")
-	os.Exit(int(helper(id, w, pw, mirrorPhysical)))
+	os.Exit(int(helper(id, w, pw, mirrorPhysical, h)))
 }
 
 // displayModeHelperFlag starts the app as RunHelper's display mode switcher (the Swift side's

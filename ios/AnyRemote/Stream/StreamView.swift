@@ -143,7 +143,7 @@ struct StreamView: View {
     private func pane(_ s: StreamSession, isActive: Bool) -> some View {
         ZStack(alignment: .topTrailing) {
             RemoteScreen(session: s)
-            if !s.hasPicture {
+            if !s.hasPicture || model.connection.phase != .connected { // no old picture passing for a live one
                 waiting
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background { if s.target.isDesktop { backdrop } }
@@ -277,7 +277,7 @@ struct StreamView: View {
                     .font(.footnote).foregroundStyle(Color.secondary).multilineTextAlignment(.center)
             } else {
                 ProgressView().controlSize(.large)
-                Text("正在接收画面…")
+                Text(model.connection.phase == .connected ? "正在接收画面…" : "正在重新连接…")
             }
         }
         .foregroundStyle(Color.white)

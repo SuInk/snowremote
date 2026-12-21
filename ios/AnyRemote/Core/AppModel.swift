@@ -357,9 +357,12 @@ final class AppModel: ObservableObject {
             && reconnectTries == 0 && !autoDialed:
             return // a refusal, which a retry won't fix
         default:
-            if reconnectTries > 0, !reconnectHostID.isEmpty {
+            // Dropped while in use. The news of it often comes just before the app counts as in front,
+            // when nothing is tried yet: at once now.
+            if !reconnectHostID.isEmpty {
                 reconnectTask?.cancel()
                 reconnectTask = nil
+                reconnectTries = 1 // the short waits again, should this try fail
                 redial(reconnectHostID)
             } else if autoConnect, let last = saved.max(by: { $0.lastConnected < $1.lastConnected }), !last.endpoints.isEmpty {
                 connect(endpoints: last.endpoints, name: last.name, hostID: last.hostID, auto: true)
@@ -392,7 +395,7 @@ final class AppModel: ObservableObject {
         if streaming != nil || connection.phase == .connected { stayAwake() }
         // No picture while nobody looks: the computer lifts its privacy curtain. Asked here, not
         // only by the stream's own screen (which may not be showing).
-        if streaming != nil, let core { Task.detached { core.stopStream() } }
+        if streaming != nil, let core { Task.detached { core.stopStreamAway() } }
         reconnectTask?.cancel() // tried again on coming back
         reconnectTask = nil
         onTopCheck?.cancel()

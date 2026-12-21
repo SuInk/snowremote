@@ -142,9 +142,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 reconnectTries == 0 && !autoConnecting
             ) return // a refusal, which a retry won't fix
         }
-        if (reconnectTries > 0 && reconnectHostId.isNotEmpty()) {
+        // Dropped while in use. The news of it can come while the app isn't in front, when nothing is
+        // tried yet: at once now.
+        if (reconnectHostId.isNotEmpty()) {
             reconnectJob?.cancel()
             reconnectJob = null
+            reconnectTries = 1 // the short waits again, should this try fail
             redial(reconnectHostId)
         } else {
             // Connecting by itself: the app stays on 电脑.

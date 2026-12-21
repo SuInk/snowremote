@@ -616,6 +616,8 @@ func (r StartWindowStreamRequest) WithPrivacy(on bool) StartWindowStreamRequest 
 // StopWindowStreamRequest stops one window's stream (a pane closed); no window ID stops all.
 type StopWindowStreamRequest struct {
 	WindowID uint32 `json:"window_id,omitempty"`
+	// Away: the device's app went to the background, and will likely be back soon.
+	Away bool `json:"away,omitempty"`
 }
 
 // FileChunk is part of a file the phone sends the computer, in order. The computer saves it in
