@@ -83,10 +83,13 @@ func main() {
 		if runtime.GOOS != "darwin" {
 			lights = nil
 		}
+		w, h, x, y := fitWindow(w, h, mygo.Screen.PrimaryDisplay().WorkArea)
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:          "AnyRemote",
 			Width:          w,
 			Height:         h,
+			X:              x,
+			Y:              y,
 			MinWidth:       360,
 			MinHeight:      360,
 			TitleBarStyle:  mygo.TitleBarHidden,
@@ -107,4 +110,16 @@ func main() {
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// fitWindow shrinks a new window that is larger than the work area of the screen, such as a
+// laptop's at 150%, and places it within that area: centered as usual, its title bar would be
+// off the screen. x and y are 0, which centers the window, when it fits.
+func fitWindow(w, h int, area mygo.Rectangle) (fw, fh, x, y int) {
+	const margin = 16
+	if area.Width <= 0 || area.Height <= 0 || (w+2*margin <= area.Width && h+2*margin <= area.Height) {
+		return w, h, 0, 0
+	}
+	fw, fh = min(w, area.Width-2*margin), min(h, area.Height-2*margin)
+	return fw, fh, area.X + (area.Width-fw)/2, area.Y + (area.Height-fh)/2
 }
