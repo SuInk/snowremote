@@ -1042,7 +1042,7 @@
   "无图形桌面 · 终端会话在远端持续保活": "Headless server · terminal sessions stay alive on the host",
   "在线预览": "Live preview",
   "实时 · %d fps": "Live · %d fps",
-  "已连接 · 实时预览": "Connected · Live",
+  "实时预览": "Live",
   "显示器 %d": "Display %d",
   "端到端加密传输登录密码 · 解锁后直接进入桌面": "Login password sent end-to-end encrypted · enters desktop right after unlock",
   "解锁并进入 →": "Unlock & Enter →",

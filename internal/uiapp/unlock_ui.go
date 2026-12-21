@@ -21,6 +21,7 @@ func (a *App) SubmitUnlockWithDraft(verifyIfUnlocked bool) {
 	verifyOnly := verifyIfUnlocked && !h.ScreenLocked
 	a.unlockPasswordDraft = ""
 	a.unlockInProgress = true
+	a.unlockVerifyOnly = verifyOnly
 	a.unlockFailedThisLock = false
 	a.unlockBannerIsErr = false
 	if verifyOnly {
@@ -49,6 +50,7 @@ func (a *App) TriggerSavedUnlockNow() {
 		return
 	}
 	a.unlockInProgress = true
+	a.unlockVerifyOnly = false
 	a.unlockFailedThisLock = false
 	a.unlockBannerIsErr = false
 	a.unlockBannerMsg = tr("正在点亮屏幕并自动输入密码解锁 Mac…")
@@ -76,6 +78,7 @@ func (a *App) maybeAutoUnlockRemoteHost(host protocol.HostInfo) {
 	}
 	a.unlockLastAutoAttempt = time.Now()
 	a.unlockInProgress = true
+	a.unlockVerifyOnly = false
 	a.unlockBannerIsErr = false
 	a.unlockBannerMsg = tr("检测到远端 Mac 已锁屏，正在自动唤醒并解锁…")
 	if _, err := a.conn.UnlockSaved(false); err != nil {
@@ -106,7 +109,11 @@ func (a *App) handleUnlockResult(res protocol.UnlockHostResult) {
 	a.vaultEditHostID = ""
 	a.unlockShowPwd = false
 	a.unlockBannerIsErr = false
-	a.unlockBannerMsg = res.Message
+	// The desktop showing is what says it unlocked; only a saved password has nothing to show for it.
+	a.unlockBannerMsg = ""
+	if a.unlockVerifyOnly {
+		a.pendingToast = res.Message
+	}
 
 	if !res.ScreenLocked && a.conn != nil {
 		_ = a.conn.RefreshState()
@@ -150,7 +157,9 @@ func (a *App) renderTopUnlockBanners(c *ui.Context) {
 		ui.Divider(c)
 	}
 
-	if a.unlockBannerMsg != "" && !a.unlockInProgress {
+	// The Mac's device page says it on its lock overlay or in the password sheet, so its layout stays put.
+	onDevicePage := a.desktop && a.mode != modeWindowStream && a.page == navDevices
+	if a.unlockBannerMsg != "" && !a.unlockInProgress && !onDevicePage {
 		col := t.Success
 		if a.unlockBannerIsErr {
 			col = t.Danger
