@@ -259,10 +259,37 @@ func (a *App) chooseDevice(d sideDevice) {
 	a.leaveStreamIfOpen()
 }
 
-// renderSidebarDevices renders the redesigned device-only sidebar:
-//  1. 我的设备 (online computers with subtle outline selection and ⌘1–⌘9 badges)
-//  2. 进行中 (active AI coding windows & running terminal sessions)
-//  3. 离线 (offline computers on the account)
+// showingAllDevices reports whether the main area is showing the 全部设备 overview list.
+func (a *App) showingAllDevices() bool {
+	if a.mode == modeWindowStream {
+		return false
+	}
+	if a.deviceSel == "all" {
+		return true
+	}
+	return a.deviceSel == "" && len(a.sidebarComputers()) == 0
+}
+
+// renderAllDevicesIcon draws the 2×2 two-tone blue circle grid icon for 全部设备.
+func renderAllDevicesIcon(c *ui.Context, accent ui.Color) {
+	soft := accent.Alpha(0.42)
+	ui.Column(c).Size(18, 18).Shrink(0).Center().Gap(2.5).Children(func() {
+		ui.Row(c).Gap(2.5).Children(func() {
+			ui.Box(c).Size(6.5, 6.5).Radius(3.25).Background(accent)
+			ui.Box(c).Size(6.5, 6.5).Radius(3.25).Background(soft)
+		})
+		ui.Row(c).Gap(2.5).Children(func() {
+			ui.Box(c).Size(6.5, 6.5).Radius(3.25).Background(soft)
+			ui.Box(c).Size(6.5, 6.5).Radius(3.25).Background(accent)
+		})
+	})
+}
+
+// renderSidebarDevices renders the redesigned device sidebar:
+//  1. 全部设备 (top overview item listing this Mac, all computers, and all phones)
+//  2. 我的设备 (online remote computers only — no self row here — with ⌘1–⌘9 badges)
+//  3. 进行中 (manually added windows & running terminal sessions)
+//  4. 离线 (offline remote computers on the account)
 func (a *App) renderSidebarDevices(c *ui.Context) {
 	t := c.Theme()
 	if a.page == navPreferences && a.mode != modeWindowStream {
@@ -272,8 +299,29 @@ func (a *App) renderSidebarDevices(c *ui.Context) {
 	q := strings.ToLower(strings.TrimSpace(a.deviceSearch))
 	online := a.sidebarComputers()
 	offline := a.offlineSidebarComputers(online)
+	accent := macAccent(t)
 
 	ui.Column(c).FillWidth().Gap(2).Children(func() {
+		// Top entry: 全部设备 (shows this Mac + all computers + all phones in the main area).
+		allSelected := a.page == navDevices && a.showingAllDevices()
+		allBtn := ui.ButtonBase(c.Key("side-all-devices")).FillWidth().Height(36).Padding(0, 10).Radius(9).Gap(9).
+			AlignItems(ui.Center).Label(tr("全部设备")).Selected(allSelected).FocusRing(false)
+		sideFill(c, allBtn, allSelected)
+		allBtn.Children(func() {
+			renderAllDevicesIcon(c, accent)
+			weight := 500
+			if allSelected {
+				weight = 600
+			}
+			ui.Text(c, tr("全部设备")).FontSize(13.5).FontWeight(weight).TextColor(t.Text).Grow(1).SingleLine()
+		})
+		if allBtn.Clicked() {
+			a.deviceSel = "all"
+			a.page = navDevices
+			a.leaveStreamIfOpen()
+		}
+
+		ui.Box(c).Height(8)
 		ui.Row(c).FillWidth().Padding(0, 10, 6, 10).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tr("我的设备")).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).SingleLine()
 			ui.Spacer(c)
@@ -283,11 +331,6 @@ func (a *App) renderSidebarDevices(c *ui.Context) {
 		})
 
 		shown := 0
-		selfDev := sideDevice{key: "self", kind: devSelf, name: hostDisplayName()}
-		if q == "" || strings.Contains(strings.ToLower(selfDev.name), q) {
-			shown++
-			a.renderDeviceRow(c, selfDev, 0)
-		}
 		for i, sc := range online {
 			d := sideDevice{key: pcKey(sc), kind: devPC, name: sc.name, pc: sc}
 			if q != "" && !strings.Contains(strings.ToLower(d.name), q) {
@@ -299,13 +342,6 @@ func (a *App) renderSidebarDevices(c *ui.Context) {
 				shortcut = i + 1
 			}
 			a.renderDeviceRow(c, d, shortcut)
-		}
-		for _, p := range a.myPhones() {
-			if q != "" && !strings.Contains(strings.ToLower(p.name), q) {
-				continue
-			}
-			shown++
-			a.renderDeviceRow(c, sideDevice{key: "phone:" + firstNonEmpty(p.id, p.name), kind: devPhone, name: p.name, phone: p}, 0)
 		}
 
 		a.renderSidebarInProgress(c, q)
@@ -330,7 +366,11 @@ func (a *App) renderSidebarDevices(c *ui.Context) {
 		}
 
 		if shown == 0 {
-			ui.Text(c, tr("没有符合的设备")).FontSize(12.5).TextColor(t.TextMuted).Padding(6, 10)
+			msg := tr("暂无其他在线电脑")
+			if q != "" {
+				msg = tr("没有符合的设备")
+			}
+			ui.Text(c, msg).FontSize(12).TextColor(t.TextMuted).Padding(4, 10)
 		}
 	})
 }
@@ -344,6 +384,8 @@ func (a *App) renderDeviceRow(c *ui.Context, d sideDevice, shortcut int) {
 	case a.mode == modeWindowStream:
 	case d.kind == devSSH:
 		selected = a.page == navSSH && a.sshActive == d.ssh.ID
+	case a.showingAllDevices():
+		selected = false
 	default:
 		selected = (a.page == navDevices || a.onComputerPage()) && a.chosenDevice().key == d.key
 	}
@@ -467,8 +509,12 @@ func deviceAction(c *ui.Context, key, sym string, ic *ui.SVG, label string, busy
 	return b.Clicked() && !busy
 }
 
-// renderMacDeviceDetail renders the chosen device in the main area.
+// renderMacDeviceDetail renders the chosen device (or the 全部设备 overview) in the main area.
 func (a *App) renderMacDeviceDetail(c *ui.Context) {
+	if a.showingAllDevices() {
+		a.renderAllDevicesOverview(c)
+		return
+	}
 	d := a.chosenDevice()
 	if d.kind == devPC {
 		if a.sideConnected(d.pc) {
@@ -524,6 +570,212 @@ func (a *App) renderOfflineDeviceHero(c *ui.Context, d sideDevice, status string
 	ui.Box(c).Height(8)
 	ui.Text(c, tr("在那台电脑上打开 AnyRemote 并保持在线后，即可从这里直接进入桌面或终端。")).
 		FontSize(12.5).TextColor(t.TextMuted).MaxWidth(420).TextAlign(ui.Center).LineHeight(1.45)
+}
+
+// renderAllDevicesOverview renders the 全部设备 list in the main area: this Mac, every online and
+// offline computer, and every phone (account, Tailscale, paired, or connected).
+func (a *App) renderAllDevicesOverview(c *ui.Context) {
+	t := c.Theme()
+	accent := macAccent(t)
+	q := strings.ToLower(strings.TrimSpace(a.deviceSearch))
+	online := a.sidebarComputers()
+	offline := a.offlineSidebarComputers(online)
+	phones := a.myPhones()
+
+	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
+		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(16, 28, 36, 28).Children(func() {
+			ui.Column(c).FillWidth().MaxWidth(640).Gap(18).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+					ui.Text(c, tr("全部设备")).FontSize(22).FontWeight(650).SingleLine()
+					ui.Spacer(c)
+					addBtn := ui.ButtonBase(c.Key("all-add-pc")).Height(30).Padding(0, 12).Radius(8).Gap(6).
+						AlignItems(ui.Center).Label(tr("添加电脑")).FocusRing(false)
+					bg := t.Text.Alpha(0.06)
+					if addBtn.Hovered() {
+						bg = t.Text.Alpha(0.10)
+					}
+					addBtn.Background(bg)
+					addBtn.Children(func() {
+						sf(c, "plus", svgPlus, 12).Color(t.Text.Alpha(0.82))
+						ui.Text(c, tr("添加电脑")).FontSize(12.5).FontWeight(500).SingleLine()
+					})
+					if addBtn.Clicked() {
+						a.addOpen = true
+					}
+				})
+
+				// 1. Computers (this Mac + online + offline)
+				ui.Column(c).FillWidth().Gap(8).Children(func() {
+					sectionHeader(c, tr("电脑"), strconv.Itoa(1+len(online)+len(offline)))
+					groupedCard(c, func() {
+						rowIdx := 0
+						// This Mac
+						selfName := hostDisplayName()
+						if q == "" || strings.Contains(strings.ToLower(selfName+" "+tr("这台 Mac")), q) {
+							selfStatus, selfCol := a.selfStatus(c)
+							b := ui.ButtonBase(c.Key("all-dev-self")).FillWidth().MinHeight(54).Padding(8, 14).Gap(12).
+								AlignItems(ui.Center).Label(selfName).FocusRing(false)
+							if b.Hovered() {
+								b.Background(t.Text.Alpha(0.04))
+							}
+							b.Children(func() {
+								ui.Box(c).Size(34, 34).Radius(9).Shrink(0).Center().Background(accent.Alpha(0.14)).Children(func() {
+									sf(c, "laptopcomputer", svgLaptop, 17).Color(accent)
+								})
+								ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+									ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+										ui.Text(c, selfName).FontSize(13.5).FontWeight(600).SingleLine().Shrink(1).MinWidth(0)
+										ui.Box(c).Padding(1, 6).Radius(5).Shrink(0).Background(accent.Alpha(0.14)).Children(func() {
+											ui.Text(c, tr("这台 Mac")).FontSize(10.5).FontWeight(600).TextColor(accent).SingleLine()
+										})
+									})
+									ui.Text(c, selfStatus).FontSize(11.5).TextColor(selfCol).SingleLine()
+								})
+								sf(c, "chevron.right", svgChevronRight, 11).Color(t.TextMuted)
+							})
+							if b.Clicked() {
+								a.page = navPreferences
+							}
+							rowIdx++
+						}
+
+						// Online remote computers
+						for _, sc := range online {
+							sc := sc
+							if q != "" && !strings.Contains(strings.ToLower(sc.name), q) {
+								continue
+							}
+							if rowIdx > 0 {
+								macRowDivider(c)
+							}
+							rowIdx++
+							d := sideDevice{key: pcKey(sc), kind: devPC, name: sc.name, pc: sc}
+							sub, dotCol := a.deviceRowMeta(c, d)
+							sym, ic := deviceSymbol(d)
+							b := ui.ButtonBase(c.Key("all-dev-" + d.key)).FillWidth().MinHeight(54).Padding(8, 14).Gap(12).
+								AlignItems(ui.Center).Label(sc.name).FocusRing(false)
+							if b.Hovered() {
+								b.Background(t.Text.Alpha(0.04))
+							}
+							b.ContextMenu(func(m *ui.Menu) { a.buildDeviceMenu(m, d) })
+							b.Children(func() {
+								ui.Box(c).Size(34, 34).Radius(9).Shrink(0).Center().Background(t.Text.Alpha(0.06)).Children(func() {
+									sf(c, sym, ic, 17).Color(t.Text.Alpha(0.8))
+								})
+								ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+									ui.Text(c, sc.name).FontSize(13.5).FontWeight(600).SingleLine()
+									ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+										ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(dotCol)
+										ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
+									})
+								})
+								sf(c, "chevron.right", svgChevronRight, 11).Color(t.TextMuted)
+							})
+							if b.Clicked() {
+								a.chooseDevice(d)
+							}
+						}
+
+						// Offline computers
+						for _, off := range offline {
+							off := off
+							name := firstNonEmpty(off.DeviceName, off.DeviceID)
+							if q != "" && !strings.Contains(strings.ToLower(name), q) {
+								continue
+							}
+							if rowIdx > 0 {
+								macRowDivider(c)
+							}
+							rowIdx++
+							d := sideDevice{key: "off:" + off.DeviceID, kind: devOffline, name: name, offline: off}
+							sub, _ := a.deviceStatus(c, d)
+							b := ui.ButtonBase(c.Key("all-dev-" + d.key)).FillWidth().MinHeight(54).Padding(8, 14).Gap(12).
+								AlignItems(ui.Center).Label(name).FocusRing(false)
+							if b.Hovered() {
+								b.Background(t.Text.Alpha(0.04))
+							}
+							if off.DeviceID != "" {
+								b.ContextMenu(func(m *ui.Menu) {
+									if m.Item(tr("从账号移除…")).Danger().Chosen() {
+										a.confirmRemoveDevice(off.DeviceID, name)
+									}
+								})
+							}
+							b.Children(func() {
+								ui.Box(c).Size(34, 34).Radius(9).Shrink(0).Center().Background(t.Text.Alpha(0.04)).Children(func() {
+									sf(c, "laptopcomputer", svgLaptop, 17).Color(t.Text.Alpha(0.38))
+								})
+								ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+									ui.Text(c, name).FontSize(13.5).FontWeight(500).TextColor(t.Text.Alpha(0.62)).SingleLine()
+									ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+								})
+							})
+							if b.Clicked() {
+								a.chooseDevice(d)
+							}
+						}
+					})
+				})
+
+				// 2. Phones & tablets (account, Tailscale, paired, or currently connected)
+				var phoneList []myPhone
+				for _, p := range phones {
+					if q != "" && !strings.Contains(strings.ToLower(p.name), q) {
+						continue
+					}
+					phoneList = append(phoneList, p)
+				}
+				if len(phoneList) > 0 {
+					ui.Column(c).FillWidth().Gap(8).Children(func() {
+						sectionHeader(c, tr("手机"), strconv.Itoa(len(phoneList)))
+						groupedCard(c, func() {
+							for i, p := range phoneList {
+								p := p
+								if i > 0 {
+									macRowDivider(c)
+								}
+								row := ui.Row(c.Key("all-phone-"+firstNonEmpty(p.id, p.name))).FillWidth().MinHeight(52).Padding(8, 14).Gap(12).
+									AlignItems(ui.Center)
+								if p.paired && a.localHost != nil {
+									row.ContextMenu(func(m *ui.Menu) {
+										if m.Item(tr("移除配对")).Danger().Chosen() {
+											a.localHost.RemoveTrustedPeer(p.id)
+										}
+									})
+								} else if a.onAccount(p.id) {
+									row.ContextMenu(func(m *ui.Menu) {
+										if m.Item(tr("从账号移除…")).Danger().Chosen() {
+											a.confirmRemoveDevice(p.id, p.name)
+										}
+									})
+								}
+								row.Children(func() {
+									glyphCol := t.Text.Alpha(0.72)
+									if p.on {
+										glyphCol = accent
+									}
+									ui.Box(c).Size(34, 34).Radius(9).Shrink(0).Center().Background(t.Text.Alpha(0.06)).Children(func() {
+										sf(c, "iphone", svgPhone, 17).Color(glyphCol)
+									})
+									ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+										ui.Text(c, p.name).FontSize(13.5).FontWeight(600).SingleLine()
+										ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+											if p.on {
+												ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(t.Success)
+											}
+											ui.Text(c, firstNonEmpty(p.status, tr("手机"))).FontSize(11.5).TextColor(p.col(t)).SingleLine()
+										})
+									})
+								})
+							}
+						})
+					})
+				}
+
+				a.renderTailnetLoginCard(c)
+			})
+		})
+	})
 }
 
 // renderSelfDeviceHero renders this Mac's own device page cleanly without a giant blank screen box,

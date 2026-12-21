@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"anyremote/internal/protocol"
+	"anyremote/internal/tailnet"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -394,6 +395,26 @@ func (a *App) myPhones() []myPhone {
 				sub += " · " + ago
 			}
 			add(d.DeviceID, firstNonEmpty(d.DeviceName, tr("手机")), sub, false)
+		}
+	}
+	if st := tailnet.Current(); len(st.Peers) > 0 {
+		for _, p := range st.Peers {
+			osLow := strings.ToLower(strings.TrimSpace(p.OS))
+			if osLow != "ios" && osLow != "ipados" && osLow != "android" && !isPhoneName(p.Name) {
+				continue
+			}
+			id := "ts:" + p.Name
+			if len(p.IPs) > 0 {
+				id = "ts:" + p.IPs[0]
+			}
+			sub := tr("离线") + " · Tailscale"
+			if p.Online {
+				sub = tr("在线") + " · Tailscale"
+			}
+			add(id, p.Name, sub, false)
+			if p.Online && len(out) > 0 && out[len(out)-1].id == id {
+				out[len(out)-1].on = true
+			}
 		}
 	}
 	if a.localHost != nil {
