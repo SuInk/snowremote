@@ -1,17 +1,9 @@
-//go:build ios || js || windows
+//go:build ios || js
 
 package ptymgr
 
-import (
-	"errors"
-	"os"
-	"os/exec"
-)
+import "errors"
 
-func ptySetsize(_ *os.File, _, _ uint16) error {
-	return nil
-}
-
-func ptyStartWithSize(_ *exec.Cmd, _, _ uint16) (*os.File, error) {
+func ptyStart(cmdPath string, args []string, cwd string, env []string, cols, rows uint16) (ptyBackend, error) {
 	return nil, errors.New("local PTY host is not supported on mobile/web client targets")
 }

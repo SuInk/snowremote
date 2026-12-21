@@ -7,6 +7,9 @@
   "license": "LicenseRef-SuInk-Limited-Redistribution",
   "main": "./cmd/anyremote",
   "icon": "resources/icon.png",
+  "resourcesExclude": [
+    "macos.entitlements"
+  ],
   "out": "dist",
   "urlSchemes": [
     "anyremote"

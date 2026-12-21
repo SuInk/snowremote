@@ -2,21 +2,25 @@ package catalog
 
 import "testing"
 
-func TestExtractXMLPlistString(t *testing.T) {
-	xml := `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>CFBundleName</key>
-	<string>AnyRemote</string>
-	<key>CFBundleIdentifier</key>
-	<string>com.google.antigravity</string>
-</dict>
-</plist>`
-	if got := extractXMLPlistString(xml, "CFBundleIdentifier"); got != "com.google.antigravity" {
-		t.Fatalf("got %q, want com.google.antigravity", got)
+func TestBuiltinPresetsAndSystemShell(t *testing.T) {
+	r := NewRegistry()
+	if sh := r.ResolveCLICommand("shell"); sh == "" {
+		t.Fatal("expected ResolveCLICommand(\"shell\") to find a system shell")
 	}
-	if got := extractXMLPlistString(xml, "MissingKey"); got != "" {
-		t.Fatalf("expected empty for missing key, got %q", got)
+	snap := r.Snapshot(nil)
+	if len(snap) == 0 {
+		t.Fatal("expected non-empty preset snapshot")
+	}
+	foundShell := false
+	for _, e := range snap {
+		if e.ID == "shell" {
+			foundShell = true
+			if !e.InstalledCLI {
+				t.Errorf("expected shell preset InstalledCLI=true, got CLIPath=%q", e.CLIPath)
+			}
+		}
+	}
+	if !foundShell {
+		t.Fatal("missing shell preset in snapshot")
 	}
 }

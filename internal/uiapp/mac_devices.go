@@ -183,7 +183,7 @@ func (a *App) deviceRowMeta(c *ui.Context, d sideDevice) (string, ui.Color) {
 		if a.deviceConnected(d) {
 			return tr("已连接"), t.Success
 		}
-		return tr("这台 Mac"), t.Success
+		return thisComputerName(), t.Success
 	case devPC:
 		locked := a.isDeviceLocked(d)
 		if a.connecting && a.desiredEndpoint == d.pc.ep {
@@ -576,7 +576,7 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 						rowIdx := 0
 						// This Mac
 						selfName := hostDisplayName()
-						if q == "" || strings.Contains(strings.ToLower(selfName+" "+tr("这台 Mac")), q) {
+						if q == "" || strings.Contains(strings.ToLower(selfName+" "+thisComputerName()), q) {
 							selfStatus, selfCol := a.selfStatus(c)
 							b := ui.ButtonBase(c.Key("all-dev-self")).FillWidth().MinHeight(54).Padding(8, 14).Gap(12).
 								AlignItems(ui.Center).Label(selfName).FocusRing(false)
@@ -591,7 +591,7 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 									ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 										ui.Text(c, selfName).FontSize(13.5).FontWeight(600).SingleLine().Shrink(1).MinWidth(0)
 										ui.Box(c).Padding(1, 6).Radius(5).Shrink(0).Background(accent.Alpha(0.14)).Children(func() {
-											ui.Text(c, tr("这台 Mac")).FontSize(10.5).FontWeight(600).TextColor(accent).SingleLine()
+											ui.Text(c, thisComputerName()).FontSize(10.5).FontWeight(600).TextColor(accent).SingleLine()
 										})
 									})
 									ui.Text(c, selfStatus).FontSize(11.5).TextColor(selfCol).SingleLine()

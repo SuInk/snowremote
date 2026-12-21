@@ -1110,5 +1110,15 @@
   "添加窗口…": "Add Window…",
   "1:1 原始大小（最清晰）": "1:1 Original Size (Sharpest)",
   "暂无其他在线电脑": "No other computers online",
-  "画面像素：%d×%d → 窗口 %d×%d": "Pixels: %d×%d → Window %d×%d"
+  "画面像素：%d×%d → 窗口 %d×%d": "Pixels: %d×%d → Window %d×%d",
+  "全部设备": "All Devices",
+  "本机、全部电脑与配对手机": "This computer, all computers and paired phones",
+  "在线电脑": "Online computers",
+  "离线电脑": "Offline computers",
+  "手机": "Phones",
+  "启动出错": "error",
+  "启动中": "starting",
+  "需授权": "needs permission",
+  "%d 台已连": "%d connected",
+  "可被连接": "reachable"
 }

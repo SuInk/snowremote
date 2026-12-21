@@ -3,16 +3,55 @@
 package ptymgr
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 
 	"github.com/creack/pty"
 )
 
-func ptySetsize(f *os.File, cols, rows uint16) error {
-	return pty.Setsize(f, &pty.Winsize{Cols: cols, Rows: rows})
+type unixPTY struct {
+	cmd  *exec.Cmd
+	ptmx *os.File
 }
 
-func ptyStartWithSize(cmd *exec.Cmd, cols, rows uint16) (*os.File, error) {
-	return pty.StartWithSize(cmd, &pty.Winsize{Cols: cols, Rows: rows})
+func ptyStart(cmdPath string, args []string, cwd string, env []string, cols, rows uint16) (ptyBackend, error) {
+	cmd := exec.Command(cmdPath, args...)
+	cmd.Dir = cwd
+	cmd.Env = env
+	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: cols, Rows: rows})
+	if err != nil {
+		return nil, err
+	}
+	return &unixPTY{cmd: cmd, ptmx: ptmx}, nil
+}
+
+func (u *unixPTY) Read(p []byte) (int, error)  { return u.ptmx.Read(p) }
+func (u *unixPTY) Write(p []byte) (int, error) { return u.ptmx.Write(p) }
+
+func (u *unixPTY) Resize(cols, rows uint16) error {
+	return pty.Setsize(u.ptmx, &pty.Winsize{Cols: cols, Rows: rows})
+}
+
+func (u *unixPTY) Wait() int {
+	if err := u.cmd.Wait(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return exitErr.ExitCode()
+		}
+		return -1
+	}
+	return 0
+}
+
+func (u *unixPTY) Kill() error {
+	_ = u.ptmx.Close()
+	if u.cmd != nil && u.cmd.Process != nil {
+		return u.cmd.Process.Kill()
+	}
+	return nil
+}
+
+func (u *unixPTY) Close() error {
+	return u.ptmx.Close()
 }
