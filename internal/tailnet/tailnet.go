@@ -28,6 +28,7 @@ import (
 	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/envknob"
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
 
 	"anyremote/internal/wgnet"
@@ -158,6 +159,7 @@ func Start(cfg Config) error {
 	n.mu.Unlock()
 	n.set(Status{State: StateStarting, ControlURL: cfg.ControlURL})
 	go n.watch(ctx, srv)
+	go keepNetmap(ctx, cfg.Dir)
 	return nil
 }
 
@@ -527,6 +529,7 @@ func Dial(ctx context.Context, network, addr string) (conn net.Conn, viaNode boo
 		if srv != nil {
 			// Over a phone network the first packets may go through a relay far away.
 			cctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+			findPath(cctx, srv, addr)
 			c, err := srv.Dial(cctx, network, addr)
 			cancel()
 			if err == nil {
@@ -537,6 +540,35 @@ func Dial(ctx context.Context, network, addr string) (conn net.Conn, viaNode boo
 	}
 	c, err := dialer.DialContext(ctx, network, addr)
 	return c, false, err
+}
+
+// pathWait is how long findPath waits for the peer: once the relay is connected, it answers there
+// too, so a peer that is online takes less.
+const pathWait = time.Second
+
+// findPath waits until the peer at addr answers a path-finding ping, unless it is already reached
+// directly. A connection's first packet is the WireGuard handshake; sent before there is a path it
+// goes to a relay that may not be connected yet, and once lost it is sent again only after 5
+// seconds. Whatever comes of it, the caller dials.
+func findPath(ctx context.Context, srv *tsnet.Server, addr string) {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return
+	}
+	if path, _ := PeerPath(ip.String()); path == "direct" {
+		return
+	}
+	lc, err := srv.LocalClient()
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, pathWait)
+	defer cancel()
+	_, _ = lc.Ping(ctx, ip, tailcfg.PingDisco)
 }
 
 // DialContext is Dial without saying which way it went, for http.Transport and the like.
