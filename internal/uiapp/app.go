@@ -141,15 +141,20 @@ type App struct {
 	permAccessOK        bool
 	awaitingScreenGrant bool
 	autoOpenWinID       uint32
-	viewer              bool          // this process is a viewer (viewer.go)
-	removeAsk           deviceRemoval // 我的设备: what the 移除 question is about
-	removeAskOpen       bool
-	hostOffAsk          bool // 设置: the 关闭控制 question is open
-	viewerShown         bool // its picture has been opened
-	viewerQuitting      bool
-	viewerAppID         string          // the app whose icon it wears
-	termAwait           map[string]bool // the sessions there were when a new terminal was asked for
-	termAwaitAt         time.Time
+	tray                *mygo.Tray // the menu bar icon (tray.go)
+	trayIcon            trayIcon
+	traySig             string // its menu, to tell a change
+	trayFailed          bool
+
+	viewer         bool          // this process is a viewer (viewer.go)
+	removeAsk      deviceRemoval // 我的设备: what the 移除 question is about
+	removeAskOpen  bool
+	hostOffAsk     bool // 设置: the 关闭控制 question is open
+	viewerShown    bool // its picture has been opened
+	viewerQuitting bool
+	viewerAppID    string          // the app whose icon it wears
+	termAwait      map[string]bool // the sessions there were when a new terminal was asked for
+	termAwaitAt    time.Time
 
 	// Remote Connection & Seamless Auto-Reconnect State
 	discovered       []discovery.DiscoveredHost
@@ -580,6 +585,7 @@ func (a *App) AttachWindow(win *mygo.Window) {
 			case <-permCh:
 				a.runUI(func() {
 					a.refreshPermissionsUI()
+					a.syncTray()
 				})
 			}
 		}
