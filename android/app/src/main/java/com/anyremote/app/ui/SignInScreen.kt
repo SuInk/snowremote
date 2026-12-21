@@ -50,10 +50,10 @@ private class SignInWay(val key: String, val name: String, val icon: @Composable
 /// The one sign-in page, the same as the iPhone's and the Mac's: the app's icon, up to three large
 /// buttons (GitHub, Google, Apple, as the account service takes them), the other ways as a row of small
 /// icons (Passkey, Discord, Vercel, and Tailscale, the other account a computer takes), and 服务条款 ·
-/// 隐私政策 at the foot. No fields and no explanations. Shown first while this phone is on neither
-/// account, and from 设置 › 账号.
+/// 隐私政策 at the foot. No fields and no explanations. Opened from the line under
+/// the computers and from 设置 › 账号.
 @Composable
-fun SignInScreen(model: AppModel, skip: (() -> Unit)? = null, close: (() -> Unit)? = null) {
+fun SignInScreen(model: AppModel, close: (() -> Unit)? = null) {
     val acct = model.account
     val tn = model.tailnet
     val ctx = LocalContext.current
@@ -134,11 +134,7 @@ fun SignInScreen(model: AppModel, skip: (() -> Unit)? = null, close: (() -> Unit
                 Spacer(Modifier.height(12.dp))
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth())
             }
-            Spacer(Modifier.height(if (skip != null) 24.dp else 48.dp))
-            if (skip != null) {
-                TextButton(onClick = skip) { Text("先不登录，只用局域网", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                Spacer(Modifier.height(16.dp))
-            }
+            Spacer(Modifier.height(48.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { uri.openUri("$ACCOUNT_SERVICE/terms") }) { Text("服务条款", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline) }
                 Text("·", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)

@@ -343,15 +343,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// The connection under way was started by the app itself (at launch), not by a tap.
     private var autoConnecting = false
 
-    /// 先不登录 was tapped on the sign-in page: the computers show, for this network only.
-    var signInSkipped by mutableStateOf(prefs.getBoolean("signInSkipped", false))
-        private set
-    fun skipSignIn(on: Boolean) {
-        signInSkipped = on
-        prefs.edit().putBoolean("signInSkipped", on).apply()
-    }
-    /// On neither the AnyRemote account nor Tailscale, and no computer known yet.
-    val offAccounts: Boolean get() = saved.isEmpty() && tailnet.needsLogin && !account.signedIn
+    /// On neither the AnyRemote account nor Tailscale: only computers on this network show.
+    val offAccounts: Boolean get() = tailnet.needsLogin && !account.signedIn
 
     /// ask: a computer that doesn't know this phone may ask its person to let it in. Only for one tapped.
     fun connect(endpoints: String, auto: Boolean = false, ask: Boolean = false) {

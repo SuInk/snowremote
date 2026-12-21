@@ -721,7 +721,7 @@ func (a *App) startEmbeddedHost() {
 	srv.SetAccess(!a.settings.AccountControlOff, false)
 	srv.SetAccountOnly(true)
 	srv.SetPairingApprover(a.askLANDevice)
-	srv.SetLANAsking(a.settings.LANAskOn)
+	srv.SetLANAsking(!a.settings.LANAskOff)
 	srv.SetClipboardSharing(!a.settings.ClipboardShareOff)
 	srv.OnDeviceConnected(a.noteDeviceConnected)
 	a.localHost = srv

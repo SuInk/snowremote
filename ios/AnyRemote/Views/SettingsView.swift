@@ -91,20 +91,7 @@ struct AccountsSection: View {
                 }
             }
         }
-        .sheet(isPresented: $signingIn) {
-            NavigationStack {
-                SignInForm()
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("关闭") { signingIn = false }
-                        }
-                    }
-            }
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
-        }
-        .onChange(of: model.signedIn) { _, on in if on { signingIn = false } }
-        .onChange(of: model.tailnet.running) { _, on in if on { signingIn = false } }
+        .signInSheet($signingIn)
     }
 
     private var rowLabel: some View {
@@ -704,8 +691,6 @@ struct SignInForm: View {
     /// "verify" or "reset": the link went to sentTo.
     @State private var sent: String?
     @State private var sentTo = ""
-    /// 先不登录, where the page stands in place of the computers; nil where it was opened to sign in.
-    var skip: (() -> Void)?
     /// Past the home page (the big buttons), on the password form.
     @State private var more = false
 
@@ -753,7 +738,7 @@ struct SignInForm: View {
     var body: some View {
         Group {
             if home {
-                SignInHome(ways: ways, skip: skip)
+                SignInHome(ways: ways)
             } else {
                 Form {
                     if let sent {
@@ -1166,13 +1151,40 @@ private struct SignInHistorySection: View {
     }
 }
 
+/// The ways to sign in, in a sheet that closes once signed in: from 设置 and under the computers.
+private struct SignInSheet: ViewModifier {
+    @EnvironmentObject private var model: AppModel
+    @Binding var shown: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $shown) {
+                NavigationStack {
+                    SignInForm()
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("关闭") { shown = false }
+                            }
+                        }
+                }
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
+            .onChange(of: model.signedIn) { _, on in if on { shown = false } }
+            .onChange(of: model.tailnet.running) { _, on in if on { shown = false } }
+    }
+}
+
+extension View {
+    func signInSheet(_ shown: Binding<Bool>) -> some View { modifier(SignInSheet(shown: shown)) }
+}
+
 /// The sign-in's first page: no fields, the app's icon, up to three large buttons, the other ways as a
 /// row of small icon buttons, and the service's terms at the foot. No email or password: those ways are
 /// off in the app (the form behind still shows when the service takes no other way).
 private struct SignInHome: View {
     @EnvironmentObject private var model: AppModel
     let ways: [(OAuthProvider, String)]
-    var skip: (() -> Void)?
 
     var body: some View {
         ScrollView {
@@ -1279,14 +1291,6 @@ private struct SignInHome: View {
                         .font(.subheadline)
                 }
                 .padding(.top, 26)
-
-                if let skip {
-                    Button("先不登录，只用局域网", action: skip)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .frame(minHeight: 44)
-                        .padding(.top, 6)
-                }
 
                 HStack(spacing: 4) {
                     Text("继续即表示同意")

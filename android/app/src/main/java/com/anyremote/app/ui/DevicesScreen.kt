@@ -59,6 +59,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.Computer
 import com.anyremote.app.core.ConnectionState
@@ -121,6 +123,11 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
     val (mine, nearbyOnly) = model.computers
     val c = model.connection
     val currentId = if (c.live) c.host.hostId else ""
+    var signingIn by remember { mutableStateOf(false) }
+    if (signingIn) {
+        val close = { model.account.error = null; signingIn = false }
+        Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) { SignInScreen(model, close) }
+    }
     Column(
         modifier
             .fillMaxSize()
@@ -143,7 +150,7 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
                     Text("附近还没找到电脑", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        if (model.offAccounts) "确认手机和电脑在同一个局域网，并在电脑的 AnyRemote 设置里打开「允许局域网设备请求连接」。"
+                        if (model.offAccounts) "手机和电脑连同一个 Wi-Fi，电脑上开着 AnyRemote，就会出现在这里。"
                         else "确认电脑上开着 AnyRemote、登录了同一个 AnyRemote 账号或 Tailscale 账号。",
                         color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                     )
@@ -155,7 +162,7 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
             if (orphan) {
                 Text(c.errorMessage, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp, top = 8.dp))
             }
-            if (model.offAccounts) TextButton(onClick = { model.skipSignIn(false) }) { Text("登录后，在外面也能连") }
+            if (model.offAccounts) TextButton(onClick = { signingIn = true }) { Text("登录，在外面也能连") }
             // Servers without AnyRemote, over SSH: only on 设备.
             if (servers) ServersSection(model)
             Spacer(Modifier.height(16.dp))

@@ -15,12 +15,13 @@ struct ComputersView: View {
 }
 
 /// The computers to pick from: in the 电脑 panel, and on 窗口 while no computer is picked. While
-/// this phone is on neither the AnyRemote account nor Tailscale, the sign-in page instead.
+/// this phone is on neither the AnyRemote account nor Tailscale, a line under them to sign in.
 struct ComputerList: View {
     @EnvironmentObject private var model: AppModel
     @State private var showComputers = true
     @State private var addingSSH = false
     @State private var refreshing = false
+    @State private var signingIn = false
 
     /// Looks for computers afresh; the spinner turns for a moment so the tap is seen.
     private func refresh() async {
@@ -34,30 +35,10 @@ struct ComputerList: View {
     /// The tab's title when embedded.
     var title = "窗口"
 
-    var body: some View {
-        let live = model.connection.phase == .connected || model.connection.isConnecting
-        if offAccounts, !model.signInSkipped, !live {
-            // On neither account yet: the one sign-in page, with Tailscale as one of its ways.
-            SignInForm(skip: { model.signInSkipped = true })
-                .navigationTitle(embedded ? title : "电脑")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    if !embedded {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button { model.showComputers = false } label: { Image(systemName: "xmark") }
-                                .accessibilityLabel("关闭")
-                        }
-                    }
-                }
-        } else {
-            list
-        }
-    }
-
-    /// On neither the AnyRemote account nor Tailscale, and no computer known yet.
+    /// On neither the AnyRemote account nor Tailscale: only computers on this network show.
     private var offAccounts: Bool { model.tailnetNeedsLogin && !model.signedIn }
 
-    private var list: some View {
+    var body: some View {
         Group {
             let lists = model.computers
             let active = model.connection.phase == .connected || model.connection.isConnecting
@@ -93,8 +74,15 @@ struct ComputerList: View {
 
                 if offAccounts {
                     Section {
-                        Button { model.signInSkipped = false } label: {
-                            Text("登录后，在外面也能连").font(.footnote).foregroundStyle(Color.accentColor)
+                        if all.isEmpty && !unlisted {
+                            Text("手机和电脑连同一个 Wi-Fi，电脑上开着 AnyRemote，就会出现在这里。")
+                                .font(.footnote).foregroundStyle(Color.secondary)
+                                .padding(.horizontal, 4)
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                        }
+                        Button { signingIn = true } label: {
+                            Text("登录，在外面也能连").font(.footnote).foregroundStyle(Color.accentColor)
                         }
                         .padding(.horizontal, 4)
                         .listRowBackground(Color.clear)
@@ -154,6 +142,7 @@ struct ComputerList: View {
                     .accessibilityLabel("添加 SSH 服务器")
                 }
             }
+            .signInSheet($signingIn)
             .sheet(isPresented: $addingSSH) {
                 SSHHostEditor(host: SSHHost())
             }

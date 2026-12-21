@@ -101,6 +101,8 @@ type Server struct {
 	lanAsking     bool
 	pairAsking    bool                 // one request on screen at a time
 	pairDenied    map[string]time.Time // devices refused lately, which aren't asked about again for a while
+	approvalWait  time.Duration        // how long a question waits for its answer
+	lanCheck      func(string) bool    // onLAN
 	lanLastDenied time.Time            // the last refusal: then no unknown device may ask for a while
 	// tailnetPeers are devices let in for being on this computer's Tailscale account (by device ID,
 	// their public key): as good as the AnyRemote account, also when only account devices may come in.
@@ -237,7 +239,7 @@ func (s *Server) canAskPairing(deviceID, remote string) (ok, wait bool) {
 	if !s.pairingOff && !s.accountOnly {
 		return time.Since(s.pairDenied[deviceID]) > pairingDeniedCooldown, false // the code is left to it
 	}
-	if !s.lanAsking || !onLAN(remote) {
+	if !s.lanAsking || !s.lanCheck(remote) {
 		return false, false
 	}
 	// Refusing one device quiets them all: a new device ID costs nothing to make up.
@@ -264,7 +266,7 @@ func (s *Server) askPairing(req PairingRequest, alive func() bool) (bool, string
 	s.pairAsking = true
 	s.pairMu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), protocol.PairingApprovalTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), s.approvalWait)
 	var gone atomic.Bool
 	go func() {
 		t := time.NewTicker(approvalPingEvery)
@@ -357,10 +359,12 @@ func NewServer(cfg Config) (*Server, error) {
 
 	cat := catalog.NewRegistry()
 	s := &Server{
-		cfg:     cfg,
-		auth:    store,
-		catalog: cat,
-		plat:    plat,
+		approvalWait: protocol.PairingApprovalTimeout,
+		lanCheck:     onLAN,
+		cfg:          cfg,
+		auth:         store,
+		catalog:      cat,
+		plat:         plat,
 		upgrader: websocket.Upgrader{
 			CheckOrigin:       func(r *http.Request) bool { return true },
 			EnableCompression: false, // every post-challenge frame is AEAD-encrypted (incompressible)

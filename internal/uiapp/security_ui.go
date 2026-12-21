@@ -339,9 +339,9 @@ func (a *App) renderHostSwitches(c *ui.Context) {
 		})
 		macRowDivider(c)
 		macSettingRow(c, tr("允许局域网设备请求连接"), tr("同一局域网里没登录你账号的手机可以请求控制这台电脑，每台第一次都要你在这里点允许。关闭后，这样连上的设备会断开。"), func() {
-			on := a.settings.LANAskOn
+			on := !a.settings.LANAskOff
 			if macSwitch(c.Key("gen-lanask"), &on).Label(tr("允许局域网设备请求连接")).Changed() {
-				a.settings.LANAskOn = on
+				a.settings.LANAskOff = !on
 				a.saveSettings()
 				if a.localHost != nil {
 					a.localHost.SetLANAsking(on)

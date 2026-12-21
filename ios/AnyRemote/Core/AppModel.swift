@@ -239,10 +239,6 @@ final class AppModel: ObservableObject {
     @Published private(set) var sshHosts: [SSHHost] = []
     /// Signed in on this phone (it may still be waiting for another device to let it in).
     @Published private(set) var signedIn = false
-    /// 先不登录 was tapped on the sign-in page: the computers show, for this network only.
-    @Published var signInSkipped = UserDefaults.standard.bool(forKey: "signInSkipped") {
-        didSet { UserDefaults.standard.set(signInSkipped, forKey: "signInSkipped") }
-    }
 
     let core: MobilecoreCore?
     private let listener = CoreListener()
