@@ -338,7 +338,6 @@ func (a *App) confirmHostOff() { a.hostOffAsk = true }
 
 // renderHostOffSheet is that question, in the app's own sheet like 添加电脑.
 func (a *App) renderHostOffSheet(c *ui.Context) {
-	t := c.Theme()
 	macDialog(c, &a.hostOffAsk, tr("关闭后，其他设备不能控制这台 Mac"),
 		tr("手机和其他电脑会断开，在你重新打开之前都连不上这台 Mac。这台 Mac 仍然可以去连别的电脑。"), func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
@@ -346,15 +345,7 @@ func (a *App) renderHostOffSheet(c *ui.Context) {
 				if macButton(c.Key("hostoff-cancel"), tr("取消"), false).Clicked() {
 					a.hostOffAsk = false
 				}
-				b := ui.ButtonBase(c.Key("hostoff-go")).Height(32).Padding(0, 16).Radius(999).Center().Label(tr("关闭控制")).FocusRing(false)
-				bg := t.Danger
-				if b.Hovered() {
-					bg = t.Danger.Alpha(0.85)
-				}
-				b.Background(bg).Children(func() {
-					ui.Text(c, tr("关闭控制")).FontSize(13).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
-				})
-				if b.Clicked() {
+				if dangerButton(c, "hostoff-go", tr("关闭控制")) {
 					a.hostOffAsk = false
 					a.setHostOff(true)
 				}

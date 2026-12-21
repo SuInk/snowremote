@@ -153,6 +153,9 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.hostOffAsk {
 		a.renderHostOffSheet(c)
 	}
+	if a.removeAskOpen {
+		a.renderRemoveDeviceSheet(c)
+	}
 }
 
 func (a *App) renderMacAddDialog(c *ui.Context) {
@@ -204,8 +207,10 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 				if row.Clicked() && !busy {
 					a.addOpen = false
 					a.selectedHostID = dh.Endpoint
+					a.deviceSel = "pc:" + dh.Host.HostID
+					a.wantStayOnDevice = true
 					a.connectToEndpoints(append([]string{dh.Endpoint}, dh.Others...))
-					a.page = navWindows
+					a.page = navDevices
 				}
 			}
 			if n > 0 {

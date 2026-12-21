@@ -72,6 +72,9 @@ type App struct {
 	showOfflineComputers bool
 	sideFolded           map[string]bool // sidebar sections folded away, by key
 	sideHidden           bool            // the Mac sidebar is collapsed (⌘\)
+	sideDragging         bool            // its edge is being dragged (mac_side_resize.go)
+	sideDragTo           float32         // where the pointer has dragged it
+	sideDragFrom         float32         // the width kept before the drag
 	deviceSel            string          // the Mac sidebar's chosen device: self, pc:<id>, ph:<id> (mac_devices.go)
 	deviceSearch         string          // the Mac sidebar's search field
 	updatesWatched       bool
@@ -138,7 +141,9 @@ type App struct {
 	permAccessOK        bool
 	awaitingScreenGrant bool
 	autoOpenWinID       uint32
-	viewer              bool // this process is a viewer (viewer.go)
+	viewer              bool          // this process is a viewer (viewer.go)
+	removeAsk           deviceRemoval // 我的设备: what the 移除 question is about
+	removeAskOpen       bool
 	hostOffAsk          bool // 设置: the 关闭控制 question is open
 	viewerShown         bool // its picture has been opened
 	viewerQuitting      bool
