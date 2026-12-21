@@ -1501,6 +1501,10 @@ final class PhoneScreen: @unchecked Sendable {
             guard let now = findWindowBoundsAndPID(windowID: id), now.pid > 0 else { continue } // closed meanwhile
             let b = now.bounds
             if abs(b.minX - want.minX) < 2 && abs(b.minY - want.minY) < 2 && abs(b.width - want.width) < 2 && abs(b.height - want.height) < 2 { continue }
+            if now.pid == getpid() {
+                restoreOwn(id, want)
+                continue
+            }
             guard let axWin = matchAXWindow(appElem: AXUIElementCreateApplication(now.pid), targetBounds: b) else { continue }
             var pos = want.origin, size = want.size
             guard let p = AXValueCreate(.cgPoint, &pos), let sz = AXValueCreate(.cgSize, &size) else { continue }
@@ -1508,6 +1512,17 @@ final class PhoneScreen: @unchecked Sendable {
             AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, p)
             AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, sz)
             AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, p)
+        }
+    }
+
+    /// The same for a window of this app. Accessibility changes one's own windows on the calling
+    /// thread, and AppKit ends the process when that isn't the main one.
+    private static func restoreOwn(_ id: UInt32, _ want: CGRect) {
+        DispatchQueue.main.async {
+            guard let win = NSApplication.shared.window(withWindowNumber: Int(id)),
+                  let top = NSScreen.screens.first?.frame.maxY else { return }
+            // From the top down, as windows are listed, to AppKit's from the bottom up.
+            win.setFrame(NSRect(x: want.minX, y: top - want.maxY, width: want.width, height: want.height), display: true)
         }
     }
 }
