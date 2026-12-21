@@ -2748,6 +2748,57 @@ private func axFrame(_ el: AXUIElement) -> CGRect? {
     return CGRect(origin: pt, size: sz)
 }
 
+/// The text box the focused element f is, or is in.
+private func textBox(around f: AXUIElement) -> AXUIElement? {
+    var el = f
+    // A contenteditable box can report focus on a line inside it: walk up to the box itself.
+    var box: AXUIElement?
+    for _ in 0..<4 {
+        let role = axString(el, kAXRoleAttribute as String) ?? ""
+        if textRoles.contains(role) { box = el; break }
+        if box == nil, isTextBox(el) { box = el }
+        var parent: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, kAXParentAttribute as CFString, &parent) == .success,
+              let p = parent, CFGetTypeID(p) == AXUIElementGetTypeID() else { break }
+        el = p as! AXUIElement
+    }
+    return box
+}
+
+/// Whether typing into windowID (or a whole display: whatever is in front) goes into a text box
+/// now: 1 yes, 0 no, 2 it's a password box, -1 can't tell.
+@_cdecl("ar_typing_target")
+public func ar_typing_target(_ windowID: UInt32) -> Int32 {
+    guard AXIsProcessTrusted() else { return -1 }
+    let pid: pid_t
+    var bounds: CGRect?
+    if displayIDOfStream(windowID) != nil {
+        guard let front = NSWorkspace.shared.frontmostApplication else { return -1 }
+        pid = front.processIdentifier
+    } else {
+        guard let info = findWindowBoundsAndPID(windowID: windowID), info.pid > 0 else { return -1 }
+        pid = info.pid
+        bounds = info.bounds
+    }
+    if isVSCodeFamily(pid) { return -1 }
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.3)
+    enableAppAX(pid, app)
+    var focused: CFTypeRef?
+    let err = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focused)
+    if err == .cannotComplete || err == .apiDisabled || err == .notImplemented { return -1 }
+    guard err == .success, let f = focused, CFGetTypeID(f) == AXUIElementGetTypeID() else { return 0 }
+    let el = f as! AXUIElement
+    if let bounds {
+        // The app may be typing in another of its windows.
+        guard let want = matchAXWindow(appElem: app, targetBounds: bounds) else { return -1 }
+        var win: CFTypeRef?
+        if AXUIElementCopyAttributeValue(el, kAXWindowAttribute as CFString, &win) == .success, let win, !CFEqual(win, want) { return 0 }
+    }
+    guard let box = textBox(around: el) else { return 0 }
+    return axString(box, kAXSubroleAttribute as String) == (kAXSecureTextFieldSubrole as String) ? 2 : 1
+}
+
 /// Whether the phone's click at (rx, ry) of windowID went into a text box: 1 yes, 0 no, -1 can't
 /// tell. The focused element must be a text box and the click inside it: many apps keep their
 /// input box focused while you click elsewhere.
@@ -2760,18 +2811,7 @@ public func ar_focused_text_input(_ windowID: UInt32, _ rx: Double, _ ry: Double
     var focused: CFTypeRef?
     guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
           let f = focused, CFGetTypeID(f) == AXUIElementGetTypeID() else { return 0 }
-    var el = f as! AXUIElement
-    // A contenteditable box can report focus on a line inside it: walk up to the box itself.
-    var box: AXUIElement?
-    for _ in 0..<4 {
-        let role = axString(el, kAXRoleAttribute as String) ?? ""
-        if textRoles.contains(role) { box = el; break }
-        if box == nil, isTextBox(el) { box = el }
-        var parent: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(el, kAXParentAttribute as CFString, &parent) == .success,
-              let p = parent, CFGetTypeID(p) == AXUIElementGetTypeID() else { break }
-        el = p as! AXUIElement
-    }
+    let box = textBox(around: f as! AXUIElement)
     guard let box, let frame = axFrame(box) else { return 0 }
     let pt = CGPoint(x: info.bounds.minX + info.bounds.width * rx, y: info.bounds.minY + info.bounds.height * ry)
     return frame.insetBy(dx: -6, dy: -6).contains(pt) ? 1 : 0

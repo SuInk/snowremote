@@ -10,6 +10,7 @@ package mobilecore
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -729,6 +730,52 @@ func (c *Core) TerminalWrite(data []byte) {
 	if rc != nil {
 		_, _ = rc.Write(data)
 	}
+}
+
+// SendVoice says a recording (the file at path, m4a) to the agent in a terminal, and says whether
+// the agent took it: false means it can't hear and wants SendVoiceText.
+func (c *Core) SendVoice(sessionID, path string) (bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	return c.sendVoice(protocol.AgentVoice{SessionID: sessionID, Audio: data, Format: "m4a"})
+}
+
+// SendVoiceText sends what was said, as text, to the agent in a terminal.
+func (c *Core) SendVoiceText(sessionID, text string) error {
+	_, err := c.sendVoice(protocol.AgentVoice{SessionID: sessionID, Text: text})
+	return err
+}
+
+// SendVoiceToWindow types what was said into the text box with the focus in a window or display, and
+// presses Enter when submit is set. It returns "sent" (Enter pressed), "typed", or "unsure": the
+// computer can't tell whether a text box has the focus and typed nothing; force types anyway.
+func (c *Core) SendVoiceToWindow(windowID int64, text string, submit, force bool) (string, error) {
+	res, err := c.voice(protocol.AgentVoice{WindowID: uint32(windowID), Text: text, Submit: submit, Force: force})
+	switch {
+	case err != nil:
+		return "", err
+	case res.Unsure:
+		return "unsure", nil
+	case res.Submitted:
+		return "sent", nil
+	}
+	return "typed", nil
+}
+
+func (c *Core) sendVoice(v protocol.AgentVoice) (bool, error) {
+	res, err := c.voice(v)
+	return res.OK, err
+}
+
+func (c *Core) voice(v protocol.AgentVoice) (protocol.AgentVoiceResult, error) {
+	cli := c.client()
+	if cli == nil {
+		return protocol.AgentVoiceResult{}, errors.New("还没有连接电脑")
+	}
+	v.ID = rand.Text()
+	return cli.SendAgentVoice(v)
 }
 
 // TerminalResize tells the open terminal its size in characters.

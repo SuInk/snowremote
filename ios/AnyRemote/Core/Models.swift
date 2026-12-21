@@ -21,6 +21,8 @@ struct HostInfo: Codable, Equatable {
     var wake: [WakeTarget] = []
     /// It is set to wake for network access.
     var wakeReady = false
+    /// It types speech into windows, into the text box with the focus.
+    var windowVoice = false
 
     enum CodingKeys: String, CodingKey {
         case hostID = "host_id", hostname, os
@@ -31,7 +33,7 @@ struct HostInfo: Codable, Equatable {
         case canUnlock = "can_unlock", loginUser = "login_user"
         case resizedWindows = "resized_windows"
         case power, wake
-        case wakeReady = "wake_ready"
+        case wakeReady = "wake_ready", windowVoice = "window_voice"
     }
 
     init() {}
@@ -44,6 +46,7 @@ struct HostInfo: Codable, Equatable {
         power = try c.decodeIfPresent([String].self, forKey: .power) ?? []
         wake = try c.decodeIfPresent([WakeTarget].self, forKey: .wake) ?? []
         wakeReady = try c.decodeIfPresent(Bool.self, forKey: .wakeReady) ?? false
+        windowVoice = try c.decodeIfPresent(Bool.self, forKey: .windowVoice) ?? false
         hasGUI = try c.decodeIfPresent(Bool.self, forKey: .hasGUI) ?? false
         screenRecordingGranted = try c.decodeIfPresent(Bool.self, forKey: .screenRecordingGranted) ?? false
         accessibilityGranted = try c.decodeIfPresent(Bool.self, forKey: .accessibilityGranted) ?? false
@@ -208,11 +211,15 @@ struct AppEntry: Codable, Identifiable, Equatable {
 }
 
 struct TermSession: Codable, Identifiable, Hashable {
+    /// How the agent in it takes speech: the recording, or only text. nil: no agent to speak to.
+    enum Voice: String { case audio, text }
+
     var sessionID: String
     var title: String
     var running: Bool
     var aiStatus: AIStatus? // an AI agent in the terminal: what it's doing, read from its screen
     var clients = 0 // devices attached to it right now (phones, iPads, the computer)
+    var voice: Voice?
 
     var id: String { sessionID }
 
@@ -221,7 +228,7 @@ struct TermSession: Codable, Identifiable, Hashable {
     func hash(into h: inout Hasher) { h.combine(sessionID) }
 
     enum CodingKeys: String, CodingKey {
-        case sessionID = "session_id", title, running, clients
+        case sessionID = "session_id", title, running, clients, voice
         case aiStatus = "ai_status"
     }
 
@@ -232,6 +239,7 @@ struct TermSession: Codable, Identifiable, Hashable {
         running = try c.decodeIfPresent(Bool.self, forKey: .running) ?? false
         aiStatus = AIStatus(rawValue: try c.decodeIfPresent(String.self, forKey: .aiStatus) ?? "")
         clients = try c.decodeIfPresent(Int.self, forKey: .clients) ?? 0
+        voice = Voice(rawValue: try c.decodeIfPresent(String.self, forKey: .voice) ?? "")
     }
 
     func encode(to encoder: Encoder) throws {

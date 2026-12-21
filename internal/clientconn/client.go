@@ -90,7 +90,8 @@ type Client struct {
 	fileWait  map[string]chan protocol.FileResult // uploads waiting for the computer's answer
 	reqWait   map[string]chan protocol.Envelope   // requests (files.go) waiting for their answer, by RequestID
 	reqSeq    atomic.Uint64
-	powerWait map[string]chan protocol.PowerResult // power requests waiting, by action
+	powerWait map[string]chan protocol.PowerResult      // power requests waiting, by action
+	voiceWait map[string]chan protocol.AgentVoiceResult // things said to agents waiting for their answer, by ID
 
 	forceTCP atomic.Bool
 	// viaTailnet: the signaling WebSocket went through the in-process Tailscale/WireGuard node.
@@ -715,6 +716,40 @@ func (c *Client) RequestClipboard() error {
 	return c.sendControl(protocol.MsgClipboardGet, struct{}{})
 }
 
+// SendAgentVoice says something to the agent in a terminal and waits until the computer has passed
+// it on. A result with NeedText wants the text instead of the recording.
+func (c *Client) SendAgentVoice(v protocol.AgentVoice) (protocol.AgentVoiceResult, error) {
+	if len(v.Audio) > protocol.MaxVoiceBytes {
+		return protocol.AgentVoiceResult{}, errors.New("录音太长，分几段说")
+	}
+	wait := make(chan protocol.AgentVoiceResult, 1)
+	c.fileMu.Lock()
+	if c.voiceWait == nil {
+		c.voiceWait = map[string]chan protocol.AgentVoiceResult{}
+	}
+	c.voiceWait[v.ID] = wait
+	c.fileMu.Unlock()
+	defer func() {
+		c.fileMu.Lock()
+		delete(c.voiceWait, v.ID)
+		c.fileMu.Unlock()
+	}()
+	if err := c.sendControl(protocol.MsgAgentVoice, v); err != nil {
+		return protocol.AgentVoiceResult{}, err
+	}
+	select {
+	case res := <-wait:
+		if !res.OK && !res.NeedText && !res.Unsure {
+			return res, errors.New(res.Error)
+		}
+		return res, nil
+	case <-c.closed:
+		return protocol.AgentVoiceResult{}, errors.New("连接断开了")
+	case <-time.After(60 * time.Second):
+		return protocol.AgentVoiceResult{}, errors.New("电脑没有回应")
+	}
+}
+
 // RequestKeyframe asks for a keyframe of windowID (0: every window) after a picture was lost.
 // Power asks the computer to lock, sleep, restart, shut down or log out (protocol.Power*), and
 // waits for its answer.
@@ -1275,6 +1310,17 @@ func (c *Client) readLoop() {
 				c.fileMu.Lock()
 				ch := c.powerWait[p.Action]
 				delete(c.powerWait, p.Action)
+				c.fileMu.Unlock()
+				if ch != nil {
+					ch <- p
+				}
+			}
+		case protocol.MsgAgentVoiceResult:
+			var p protocol.AgentVoiceResult
+			if json.Unmarshal(env.Payload, &p) == nil {
+				c.fileMu.Lock()
+				ch := c.voiceWait[p.ID]
+				delete(c.voiceWait, p.ID)
 				c.fileMu.Unlock()
 				if ch != nil {
 					ch <- p

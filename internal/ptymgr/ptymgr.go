@@ -102,6 +102,7 @@ type Session struct {
 	nextSubID uint64
 	done      chan struct{}
 	onExit    func(sessionID string, code int)
+	codex     *codexServer // Codex's app server behind the screen, which takes speech; nil without
 }
 
 func (s *Session) Info() protocol.TermSessionInfo {
@@ -109,6 +110,7 @@ func (s *Session) Info() protocol.TermSessionInfo {
 	cp := s.info
 	cp.Clients = len(s.subs)
 	tail := s.ring.Tail(8 * 1024)
+	codex := s.codex
 	s.mu.Unlock()
 	if cp.Running {
 		// An AI agent's session says what it's doing; a plain shell only when an agent runs in it.
@@ -117,6 +119,7 @@ func (s *Session) Info() protocol.TermSessionInfo {
 		if known || agent {
 			cp.AIStatus = st
 		}
+		cp.Voice = voiceMode(codex, agent)
 	}
 	return cp
 }
@@ -277,10 +280,15 @@ func (s *Session) readLoop() {
 		_ = s.ptmx.Close()
 		s.ptmx = nil
 	}
+	codex := s.codex
+	s.codex = nil
 	onExit := s.onExit
 	sid := s.info.SessionID
 	s.mu.Unlock()
 	close(s.done)
+	if codex != nil {
+		codex.Close()
+	}
 
 	if onExit != nil {
 		onExit(sid, exitCode)
@@ -335,12 +343,24 @@ func (m *Manager) Create(req protocol.TermCreateRequest, resolvedCommand string)
 		rows = 36
 	}
 
+	command := strings.TrimSpace(cmdPath + " " + strings.Join(args, " "))
+	var codex *codexServer
+	if req.PresetID == "codex" && resolvedCommand != "" && len(args) == 0 {
+		var err error
+		if codex, err = startCodexServer(cmdPath, cwd); err == nil {
+			args = []string{"--remote", "unix://" + codex.sock}
+		} // else it runs plainly, and speech goes to it as text
+	}
+
 	cmd := exec.Command(cmdPath, args...)
 	cmd.Dir = cwd
 	cmd.Env = enrichedEnv()
 
 	ptmx, err := ptyStartWithSize(cmd, cols, rows)
 	if err != nil {
+		if codex != nil {
+			codex.Close()
+		}
 		return nil, fmt.Errorf("start pty (%s): %w", cmdPath, err)
 	}
 
@@ -356,7 +376,7 @@ func (m *Manager) Create(req protocol.TermCreateRequest, resolvedCommand string)
 			SessionID: sid,
 			PresetID:  req.PresetID,
 			Title:     title,
-			Command:   strings.TrimSpace(cmdPath + " " + strings.Join(args, " ")),
+			Command:   command,
 			Cwd:       cwd,
 			Cols:      cols,
 			Rows:      rows,
@@ -369,6 +389,7 @@ func (m *Manager) Create(req protocol.TermCreateRequest, resolvedCommand string)
 		subs:   make(map[uint64]chan []byte),
 		done:   make(chan struct{}),
 		onExit: m.onExit,
+		codex:  codex,
 	}
 
 	m.mu.Lock()
