@@ -413,7 +413,7 @@ func (a *App) buildDeviceMenu(m *ui.Menu, d sideDevice) {
 	if d.kind == devPC {
 		if a.sideConnected(d.pc) {
 			if len(a.snapshot.Displays) > 0 && m.Item(tr("进入桌面")).Chosen() {
-				a.openChosenDesktop(false, false)
+				a.openChosenDesktop(false)
 			}
 			if m.Item(tr("打开终端")).Chosen() {
 				a.page = navTerminals
@@ -656,10 +656,10 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 		a.wantDesktop = false
 	}
 
-	openDesktopMode := func(viewOnly, fullscreen bool) {
+	openDesktopMode := func(viewOnly bool) {
 		a.deviceSel = d.key
 		if connected {
-			a.openChosenDesktop(viewOnly, fullscreen)
+			a.openChosenDesktop(viewOnly)
 			return
 		}
 		if a.settings.ViewOnly != viewOnly {
@@ -667,7 +667,6 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 			a.saveSettings()
 		}
 		a.wantDesktop = true
-		a.wantFullscreen = fullscreen
 		a.wantStayOnDevice = true
 		a.openComputer(d.pc, true)
 		a.page = navDevices
@@ -943,7 +942,7 @@ func (a *App) renderDesktopPreviewStage(
 	screen *ui.Bitmap,
 	w, h float32,
 	connected, connecting, locked bool,
-	openDesktopMode func(viewOnly, fullscreen bool),
+	openDesktopMode func(viewOnly bool),
 ) {
 	t := c.Theme()
 	shadow := ui.RGBA(0, 0, 0, 0.14)
@@ -993,7 +992,7 @@ func (a *App) renderDesktopPreviewStage(
 			}
 		})
 		if backdrop.Clicked() && !connecting {
-			openDesktopMode(false, false)
+			openDesktopMode(false)
 		}
 
 		// Top-left live status badge over preview.
@@ -1045,12 +1044,13 @@ func (a *App) renderDesktopPreviewStage(
 			})
 		}
 
-		// Bottom gradient action bar: 进入桌面 | 仅观看 | 全屏
+		// 进入桌面, alone and centred: 仅观看 is in the desktop window's ⋯ menu, full screen in the
+		// 显示 menu and the window's green button.
 		if screen != nil {
 			ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(96).
 				Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.62), 180)
 		}
-		ui.Row(c).Absolute().Left(0).Right(0).Bottom(18).Gap(10).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Absolute().Left(0).Right(0).Bottom(18).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
 			enterLabel := tr("进入桌面")
 			if connecting {
 				enterLabel = tr("正在连接…")
@@ -1079,45 +1079,8 @@ func (a *App) renderDesktopPreviewStage(
 				ui.Text(c, enterLabel).FontSize(14).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
 			})
 			if primary.Clicked() && !connecting {
-				openDesktopMode(false, false)
+				openDesktopMode(false)
 			}
-
-			secondaryPill := func(key, sym string, ic *ui.SVG, label string, onClick func()) {
-				sec := ui.ButtonBase(c.Key(key)).Height(40).Padding(0, 16).Radius(999).Gap(6).
-					AlignItems(ui.Center).Label(label).FocusRing(false)
-				bg := ui.RGBA(24, 26, 32, 0.76)
-				fg := ui.RGB(255, 255, 255)
-				border := ui.RGBA(255, 255, 255, 0.18)
-				if screen == nil && !t.Dark {
-					bg = ui.RGBA(255, 255, 255, 0.92)
-					fg = t.Text
-					border = t.Text.Alpha(0.14)
-				}
-				if sec.Hovered() {
-					if screen == nil && !t.Dark {
-						bg = ui.RGB(255, 255, 255)
-					} else {
-						bg = ui.RGBA(38, 42, 52, 0.88)
-					}
-				}
-				sec.Background(bg).Border(0.5, border)
-				sec.Children(func() {
-					if sym != "" && ic != nil {
-						sf(c, sym, ic, 13.5).Color(fg.Alpha(0.9))
-					}
-					ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(fg).SingleLine()
-				})
-				if sec.Clicked() && !connecting {
-					onClick()
-				}
-			}
-
-			secondaryPill("dev-card-viewonly", "eye", svgEye, tr("仅观看"), func() {
-				openDesktopMode(true, false)
-			})
-			secondaryPill("dev-card-fullscreen", "arrow.up.left.and.arrow.down.right", svgFullScreen, tr("全屏"), func() {
-				openDesktopMode(false, true)
-			})
 		})
 	})
 }
@@ -1126,7 +1089,7 @@ func (a *App) renderLockedPreviewOverlay(
 	c *ui.Context,
 	d sideDevice,
 	connected, connecting bool,
-	openDesktopMode func(viewOnly, fullscreen bool),
+	openDesktopMode func(viewOnly bool),
 ) {
 	hostID := d.pc.id
 	loginUser := a.peekUser[d.pc.ep]
@@ -1137,7 +1100,6 @@ func (a *App) renderLockedPreviewOverlay(
 	a.renderMacLockOverlayBody(c, "dev-lock", d.name, hostID, loginUser, connected, connecting, func(pwd string) {
 		if connected {
 			a.wantDesktop = true
-			a.wantFullscreen = false
 			if pwd != "" {
 				a.unlockPasswordDraft = pwd
 				a.SubmitUnlockWithDraft(false)
@@ -1152,9 +1114,9 @@ func (a *App) renderLockedPreviewOverlay(
 			a.pendingUnlockKeep = a.unlockSaveChecked
 			a.unlockPasswordDraft = ""
 		}
-		openDesktopMode(false, false)
+		openDesktopMode(false)
 	}, func() {
-		openDesktopMode(true, false)
+		openDesktopMode(true)
 	})
 }
 

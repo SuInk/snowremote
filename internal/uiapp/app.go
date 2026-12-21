@@ -2299,7 +2299,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					// Stay on the device lock overlay until auto-unlock or password entry unlocks it.
 					a.page = navDevices
 				} else {
-					a.openChosenDesktop(a.settings.ViewOnly, a.wantFullscreen)
+					a.openChosenDesktop(a.settings.ViewOnly)
 				}
 			}
 

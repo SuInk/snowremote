@@ -28,7 +28,6 @@ type desktopStreamState struct {
 	dsKeysDown        map[string]bool // keys sent down and not yet up
 	dsCompose         string          // the input method's composition, shown over the picture
 	wantDesktop       bool            // 查看屏幕 / 进入桌面 was pressed before the computer was connected or unlocked
-	wantFullscreen    bool            // 全屏 was pressed with 进入桌面
 	wantStayOnDevice  bool            // keep navDevices after connecting from the desktop device dashboard
 	selectedDisplayID uint32          // display chosen on the device preview card (0 = main display)
 	rttHistory        []int64         // recent RTT samples (ms) for the connection quality sparkline
@@ -66,35 +65,18 @@ func (a *App) chosenDisplay() (protocol.DisplayInfo, bool) {
 
 // openDesktop shows the computer's chosen (or main) screen whole, beside the sidebar.
 func (a *App) openDesktop() {
-	a.openChosenDesktop(a.settings.ViewOnly, false)
+	a.openChosenDesktop(a.settings.ViewOnly)
 }
 
-// openChosenDesktop opens the chosen display with explicit view-only and fullscreen preferences.
-func (a *App) openChosenDesktop(viewOnly, fullscreen bool) {
+// openChosenDesktop opens the chosen display with an explicit view-only preference.
+func (a *App) openChosenDesktop(viewOnly bool) {
 	a.wantDesktop = false
-	a.wantFullscreen = false
 	if a.settings.ViewOnly != viewOnly {
 		a.settings.ViewOnly = viewOnly
 		a.saveSettings()
 	}
 	d, ok := a.chosenDisplay()
 	if a.conn == nil || !ok {
-		return
-	}
-	if fullscreen {
-		// Open inline in this window and enter native macOS fullscreen with the sidebar tucked away.
-		a.sideHidden = true
-		a.leaveStreamIfOpen()
-		a.openWindowStreamWithMode(protocol.WindowInfo{
-			WindowID: d.DisplayID,
-			AppID:    "desktop",
-			AppName:  tr("整个桌面"),
-			Title:    d.Name,
-			Bounds:   d.Bounds,
-		}, ConvertColumnSlice)
-		if a.win != nil && !a.win.IsFullScreen() {
-			a.win.ToggleFullScreen()
-		}
 		return
 	}
 	a.openDisplay(d)
