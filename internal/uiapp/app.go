@@ -243,6 +243,7 @@ type App struct {
 	unlockSaveChecked     bool
 	unlockEditorOpen      bool
 	unlockInProgress      bool
+	unlockVerifyOnly      bool // the request in flight only checks and saves the password
 	unlockFailedThisLock  bool
 	unlockLastAutoAttempt time.Time
 	unlockBannerMsg       string
@@ -843,6 +844,10 @@ drained:
 		desk := a.desktopLayout(winW)
 		a.desktop = desk // a window open shows beside the sidebar too (desktop_stream.go)
 		macStyle = a.desktop
+		if a.pendingToast != "" {
+			c.Toast(a.pendingToast)
+			a.pendingToast = ""
+		}
 		if a.desktop {
 			a.renderDesktopShell(c, winW, winH, rightInset, bottomSafe)
 			return
@@ -874,10 +879,6 @@ drained:
 			}
 		})
 		a.renderMacDialogs(c)
-		if a.pendingToast != "" {
-			c.Toast(a.pendingToast)
-			a.pendingToast = ""
-		}
 	})
 }
 
