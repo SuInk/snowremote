@@ -131,10 +131,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     // The computer's own settings (编辑): what is set there is also changed there from here.
     val hostId = remember(target.windowId) { model.connection.host.hostId }
     val own = model.prefsOf(hostId)
-    val modeKey = if (isDesktop) "desktopMode" else "portraitMode"
     var mode by remember(target.windowId) {
-        val last = prefs.getString(modeKey, null)
-        mutableStateOf(if (isDesktop) PortraitMode.desktop(own.mode, last) else PortraitMode.of(last, PortraitMode.COLUMNS))
+        mutableStateOf(if (isDesktop) PortraitMode.desktop(own.mode) else PortraitMode.of(prefs.getString("portraitMode", null), PortraitMode.COLUMNS))
     }
     // 隐私屏保: the computer's own screens go black while this phone watches its whole desktop.
     var privacy by remember { mutableStateOf(own.privacy ?: prefs.getBoolean("desktopPrivacy", true)) }
@@ -265,12 +263,9 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                                     onClick = {
                                         modeMenu = false
                                         mode = m
-                                        if (isDesktop && (m == PortraitMode.REFLOW || own.mode == PortraitMode.REFLOW.name)) {
-                                            // 手机比例 takes seconds and rearranges the computer: from here it is only for
-                                            // this time. Opening that way every time is picked in 编辑, and stays until changed there.
-                                        } else if (isDesktop && own.mode != null) {
-                                            model.setPrefs(hostId, own.copy(mode = m.name))
-                                        } else prefs.edit().putString(modeKey, m.name).apply()
+                                        // Each computer keeps its own.
+                                        if (isDesktop) model.setPrefs(hostId, model.prefsOf(hostId).copy(mode = m.name))
+                                        else prefs.edit().putString("portraitMode", m.name).apply()
                                     },
                                 )
                             }
@@ -287,8 +282,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                                     onClick = {
                                         modeMenu = false
                                         privacy = !privacy
-                                        if (own.privacy != null) model.setPrefs(hostId, own.copy(privacy = privacy))
-                                        else prefs.edit().putBoolean("desktopPrivacy", privacy).apply()
+                                        model.setPrefs(hostId, model.prefsOf(hostId).copy(privacy = privacy))
                                     },
                                 )
                             }

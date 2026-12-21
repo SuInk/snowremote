@@ -1106,6 +1106,8 @@ final class PhoneScreen: @unchecked Sendable {
     private(set) var virtualID: CGDirectDisplayID = 0
     private var physicalID: CGDirectDisplayID = 0
     private var size = (w: 0, h: 0)           // points
+    private var asked = (w: 0, h: 0)          // the size last asked for: size, unless windows needed it wider
+    private var needWidth = 0                 // the widest window that won't go narrower than a phone's screen
     private var users = 0
     private var generation = 0                // bumped by every acquire, to call off a pending release
     private var savedFrames: [UInt32: CGRect] = [:] // the display's windows before: macOS doesn't put back all of them
@@ -1139,7 +1141,7 @@ final class PhoneScreen: @unchecked Sendable {
         if display != nil {
             if physicalID == physical {
                 users += 1
-                if size != (w, h) && !reshapeLocked(w: w, h: h) {
+                if !askLocked(w: w, h: h) {
                     users -= 1
                     return nil
                 }
@@ -1169,6 +1171,7 @@ final class PhoneScreen: @unchecked Sendable {
             }
         }
         users = 1
+        asked = (w, h)
         fillSoonLocked()
         keepMirrored()
         return virtualID
@@ -1179,9 +1182,17 @@ final class PhoneScreen: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard display != nil else { return false }
-        if size == (w, h) { return true }
-        guard reshapeLocked(w: w, h: h) else { return false }
+        if asked == (w, h) { return true }
+        guard askLocked(w: w, h: h) else { return false }
         fillSoonLocked()
+        return true
+    }
+
+    /// Gives the screen the shape w × h, wider when its windows were found to need that.
+    private func askLocked(w: Int, h: Int) -> Bool {
+        let want = phoneWidenedSize(w: w, h: h, need: needWidth)
+        guard size == want || reshapeLocked(w: want.w, h: want.h) else { return false }
+        asked = (w, h)
         return true
     }
 
@@ -1476,6 +1487,8 @@ final class PhoneScreen: @unchecked Sendable {
         physicalID = 0
         shownNow = nil
         size = (0, 0)
+        asked = (0, 0)
+        needWidth = 0
         users = 0
     }
 
@@ -1575,23 +1588,66 @@ final class PhoneScreen: @unchecked Sendable {
                 let bounds = CGDisplayBounds(id)
                 guard bounds.size == frame.size else { return } // turned meanwhile
                 for (num, now) in Self.windowFrames(on: bounds) {
-                    guard let want = was[num], let h = phoneFilledHeight(now: now, was: want, bottom: bounds.maxY - dock) else { continue }
+                    guard let want = was[num],
+                          let to = phoneFittedFrame(now: now, was: want, screen: bounds, bottom: bounds.maxY - dock) else { continue }
                     lock.lock()
                     let still = display != nil && fillToken == token
                     lock.unlock()
                     guard still else { return } // the display is its own again: its windows are being put back
-                    guard let info = findWindowBoundsAndPID(windowID: num), info.pid > 0 else { continue }
-                    if info.pid == getpid() { // not through Accessibility: see restoreOwn
-                        Self.restoreOwn(num, CGRect(x: info.bounds.minX, y: info.bounds.minY, width: info.bounds.width, height: h))
-                        continue
-                    }
-                    guard let axWin = matchAXWindow(appElem: AXUIElementCreateApplication(info.pid), targetBounds: info.bounds) else { continue }
-                    var size = CGSize(width: info.bounds.width, height: h)
-                    guard let sz = AXValueCreate(.cgSize, &size) else { continue }
-                    AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, sz)
+                    Self.place(num, to)
                 }
+                widen(token: token, was: was, bounds: bounds)
             }
         }
+    }
+
+    /// Some apps' windows won't go as narrow as a phone's screen, whose edge then cut them off. Once
+    /// they are as narrow as they go, the screen gets as wide as the widest, in the phone's shape
+    /// still: all of it shows, a little smaller. Only ever wider while the screen is up, so that it
+    /// doesn't jump back and forth.
+    private func widen(token: Int, was: [UInt32: CGRect], bounds: CGRect) {
+        Thread.sleep(forTimeInterval: 0.4) // apps take a moment to resize
+        let widest = Self.windowFrames(on: bounds).filter { was[$0.key] != nil }.map { $0.value.width }.max() ?? 0
+        lock.lock()
+        guard display != nil, users > 0, fillToken == token, Int(widest.rounded(.up)) > size.w + 2 else {
+            lock.unlock()
+            return
+        }
+        let want = phoneWidenedSize(w: asked.w, h: asked.h, need: Int(widest.rounded(.up)))
+        guard want.w > size.w else {
+            lock.unlock()
+            return
+        }
+        NSLog("AnyRemote: the phone's screen goes from %d to %d points wide for a window of %.0f", size.w, want.w, widest)
+        let old = size, id = virtualID
+        if reshapeLocked(w: want.w, h: want.h) {
+            needWidth = want.w
+            fillSoonLocked() // the windows made narrow get the new width
+        } else {
+            _ = reshapeLocked(w: old.w, h: old.h)
+        }
+        lock.unlock()
+        sessionsLock.lock()
+        let active = sessions.values.filter { $0.captureDisplay == id }
+        sessionsLock.unlock()
+        for s in active {
+            s.refit()
+            s.requestKeyframe()
+        }
+    }
+
+    /// Moves and sizes a window.
+    private static func place(_ num: UInt32, _ to: CGRect) {
+        guard let info = findWindowBoundsAndPID(windowID: num), info.pid > 0 else { return }
+        if info.pid == getpid() { // not through Accessibility: see restoreOwn
+            restoreOwn(num, to)
+            return
+        }
+        guard let axWin = matchAXWindow(appElem: AXUIElementCreateApplication(info.pid), targetBounds: info.bounds) else { return }
+        var size = to.size, pos = to.origin
+        guard let sz = AXValueCreate(.cgSize, &size), let p = AXValueCreate(.cgPoint, &pos) else { return }
+        if info.bounds.origin != to.origin { AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, p) }
+        AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, sz)
     }
 
     /// Moves and sizes each window that isn't where frames has it back there.
@@ -1633,6 +1689,31 @@ func phoneFilledHeight(now: CGRect, was: CGRect, bottom: CGFloat) -> CGFloat? {
     guard now.height < was.height - 2 else { return nil }
     let h = min(was.height, bottom - now.minY).rounded(.down)
     return h > now.height + 2 ? h : nil
+}
+
+/// Where a window at now on the phone's screen, was on the display before, goes: no wider than the
+/// screen and within its sides, as wide as it was when there is room, and filled down to bottom
+/// (phoneFilledHeight). Nil when it is there already.
+func phoneFittedFrame(now: CGRect, was: CGRect, screen: CGRect, bottom: CGFloat) -> CGRect? {
+    let w = min(was.width, screen.width)
+    let x = max(screen.minX, min(now.minX, screen.maxX - w))
+    let h = phoneFilledHeight(now: now, was: was, bottom: bottom)
+    if h == nil && abs(now.width - w) <= 2 && abs(now.minX - x) <= 2 { return nil }
+    return CGRect(x: x, y: now.minY, width: w, height: h ?? now.height)
+}
+
+/// The points an upright phone's screen is wide (platform.phoneScreenShort), and the most points a
+/// virtual screen has on a side at two pixels each.
+let phoneScreenWidth = 600, phoneScreenMostPoints = 1920
+
+/// A phone's upright screen of w × h points made need points wide in the same shape, as far as a
+/// virtual screen goes. Any other screen (turned, a resolution the user picked) stays as asked.
+func phoneWidenedSize(w: Int, h: Int, need: Int) -> (w: Int, h: Int) {
+    guard w == phoneScreenWidth, h > w, need > w else { return (w, h) }
+    let most = phoneScreenMostPoints * w / h
+    let ww = min((need + 1) & ~1, most & ~1)
+    guard ww > w else { return (w, h) }
+    return (ww, min(phoneScreenMostPoints, (h * ww / w + 1) & ~1))
 }
 
 /// The argument that starts the app as the helper switching a virtual screen's mode.

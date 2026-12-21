@@ -573,7 +573,12 @@ struct ComputerEditView: View {
     /// What the page opened with: only what was changed becomes the computer's own.
     @State private var before: (privacy: Bool, screen: String, quality: StreamQuality)?
 
-    private static let phone = "phone", native = "native"
+    @State private var customWidth = "1440"
+    @State private var customHeight = "900"
+
+    private static let phone = "phone", native = "native", custom = "custom"
+    /// What a side of a picked resolution can be: the Mac's virtual screen goes no further (platform.exactScreenMax).
+    private static let sides = 640...1920
     static let sizes = ["1280x720", "1280x800", "1440x900", "1600x1000", "1920x1080"]
 
     init(id: String, name: String) {
@@ -597,9 +602,22 @@ struct ComputerEditView: View {
                 }
                 Section {
                     Picker("桌面分辨率", selection: $screen) {
-                        Text("电脑原来的").tag(Self.native)
                         Text("手机比例").tag(Self.phone)
+                        Text("电脑原来的").tag(Self.native)
                         ForEach(Self.sizes, id: \.self) { Text($0.replacingOccurrences(of: "x", with: " × ")).tag($0) }
+                        Text("自定义").tag(Self.custom)
+                    }
+                    if screen == Self.custom {
+                        HStack {
+                            TextField("宽", text: $customWidth).accessibilityLabel("宽")
+                            Text("×").foregroundStyle(.secondary)
+                            TextField("高", text: $customHeight).accessibilityLabel("高")
+                        }
+                        .keyboardType(.numberPad)
+                        .multilineTextAlignment(.center)
+                        if customSize == nil {
+                            Text("宽和高都要在 \(String(Self.sides.lowerBound)) 到 \(String(Self.sides.upperBound)) 之间").font(.footnote).foregroundStyle(.red)
+                        }
                     }
                     Picker("画质", selection: $quality) {
                         ForEach(StreamQuality.allCases) { Text($0.title).tag($0) }
@@ -612,11 +630,20 @@ struct ComputerEditView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("保存") { save(); dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("保存") { save(); dismiss() }.disabled(screen == Self.custom && customSize == nil) }
             }
         }
         .onAppear(perform: load)
     }
+
+    /// The resolution typed in, "1500x1000", nil when it can't be had. Even sides, as the computer makes them.
+    private var customSize: String? {
+        guard let w = Int(customWidth), let h = Int(customHeight), Self.sides.contains(w), Self.sides.contains(h) else { return nil }
+        return "\(w & ~1)x\(h & ~1)"
+    }
+
+    /// The resolution picked, as it is kept: "phone", "native" or a size.
+    private var picked: String { screen == Self.custom ? customSize ?? Self.native : screen }
 
     private func load() {
         guard before == nil else { return }
@@ -626,6 +653,10 @@ struct ComputerEditView: View {
         screen = mode == .reflow ? Self.phone : p.screen ?? Self.native
         quality = StreamQuality(rawValue: p.quality ?? d.string(forKey: "streamQuality") ?? "") ?? .auto
         before = (privacy, screen, quality)
+        if let (w, h) = p.screenSize, mode != .reflow, !Self.sizes.contains(screen) {
+            (customWidth, customHeight) = (String(w), String(h))
+            screen = Self.custom
+        }
     }
 
     private func save() {
@@ -634,9 +665,9 @@ struct ComputerEditView: View {
         var p = model.prefs(id)
         if privacy != before.privacy { p.privacy = privacy }
         if quality != before.quality { p.quality = quality.rawValue }
-        if screen != before.screen {
-            p.screen = Self.sizes.contains(screen) ? screen : nil
-            if screen == Self.phone {
+        if picked != before.screen {
+            p.screen = picked == Self.phone || picked == Self.native ? nil : picked
+            if picked == Self.phone {
                 p.mode = PortraitMode.reflow.rawValue
             } else {
                 // A wide screen on an upright phone: all of it at once, unless another way was picked.
