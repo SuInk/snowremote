@@ -943,21 +943,6 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 					ui.Text(c, a.failedMsg).FontSize(12.5).TextColor(t.Danger).MinWidth(0)
 				})
 			}
-			if a.unlockBannerMsg != "" && !a.unlockInProgress && connected {
-				col := t.Success
-				if a.unlockBannerIsErr {
-					col = t.Danger
-				}
-				ui.Row(c).FillWidth().Padding(8, 12).Radius(9).Gap(8).AlignItems(ui.Center).Background(col.Alpha(0.10)).Children(func() {
-					ui.Text(c, a.unlockBannerMsg).FontSize(12).TextColor(col).Grow(1).MinWidth(0)
-					closeBtn := ui.ButtonBase(c.Key("dev-ulk-banner-x")).Size(22, 22).Radius(6).Center().Label(tr("关闭提示")).FocusRing(false)
-					closeBtn.Children(func() { sf(c, "xmark", svgClose, 11).Color(col) })
-					if closeBtn.Clicked() {
-						a.unlockBannerMsg = ""
-					}
-				})
-			}
-
 			// 2. Two-column workspace: True-aspect Desktop Preview on the left, 3 compact cards on the right.
 			ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Start).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -1247,7 +1232,7 @@ func (a *App) renderDesktopPreviewStage(
 			if a.lastFPS > 0 {
 				liveText = fmt.Sprintf(tr("实时 · %d fps"), int(a.lastFPS))
 			} else {
-				liveText = tr("已连接 · 实时预览")
+				liveText = tr("实时预览")
 			}
 		}
 		ui.Row(c).Absolute().Left(14).Top(14).Height(26).Padding(0, 10).Radius(8).Gap(6).AlignItems(ui.Center).
@@ -1443,7 +1428,11 @@ func (a *App) renderMacLockOverlayBody(
 					sub = tr("正在唤醒并解锁远端 Mac…")
 				}
 			}
-			ui.Text(c, sub).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine()
+			if a.unlockBannerIsErr && a.unlockBannerMsg != "" && !busy {
+				a.renderUnlockErrPill(c)
+			} else {
+				ui.Text(c, sub).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine()
+			}
 
 			if !busy {
 				c.OnShortcut(0, ui.KeyEnter, func() { onSubmit("") })
@@ -1541,10 +1530,7 @@ func (a *App) renderMacLockOverlayBody(
 		}
 
 		if a.unlockBannerIsErr && a.unlockBannerMsg != "" {
-			ui.Row(c).Padding(3, 10).Radius(999).Background(ui.RGBA(255, 69, 58, 0.22)).
-				Border(0.5, ui.RGBA(255, 105, 97, 0.42)).Children(func() {
-				ui.Text(c, a.unlockBannerMsg).FontSize(11.5).FontWeight(500).TextColor(ui.Hex("#FF9F96")).SingleLine()
-			})
+			a.renderUnlockErrPill(c)
 		} else {
 			sub := tr("输入登录密码 · 按回车直接解锁进入桌面")
 			if loginUser != "" {
@@ -1720,6 +1706,14 @@ func (a *App) renderMacLockOverlayBody(
 		})
 	})
 	_ = t
+}
+
+// renderUnlockErrPill says on the lock overlay why the last unlock failed.
+func (a *App) renderUnlockErrPill(c *ui.Context) {
+	ui.Row(c).Padding(3, 10).Radius(999).Background(ui.RGBA(255, 69, 58, 0.22)).
+		Border(0.5, ui.RGBA(255, 105, 97, 0.42)).Children(func() {
+		ui.Text(c, a.unlockBannerMsg).FontSize(11.5).FontWeight(500).TextColor(ui.Hex("#FF9F96")).SingleLine()
+	})
 }
 
 // renderUnlockSetupSheet lets the user pre-save or update the remote Mac's login password from
