@@ -1110,5 +1110,6 @@
   "按需新建终端或添加常用窗口": "Open a terminal or add a window shortcut",
   "添加窗口…": "Add Window…",
   "1:1 原始大小（最清晰）": "1:1 Original Size (Sharpest)",
-  "暂无其他在线电脑": "No other computers online"
+  "暂无其他在线电脑": "No other computers online",
+  "画面像素：%d×%d → 窗口 %d×%d": "Pixels: %d×%d → Window %d×%d"
 }

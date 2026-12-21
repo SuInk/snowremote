@@ -348,6 +348,23 @@ func (a *App) desiredStreamCodec() string {
 	return "hevc"
 }
 
+// effectiveStreamMaxW caps stream capture width to the exact physical pixel width of the local
+// stage in Auto / HD presets so 1x monitors (e.g. 2560×1440 @ 1x) receive 1:1 native pixels
+// instead of round-tripping through 2x upscale + CPU box-halving blur. Retina preset stays uncapped.
+func (a *App) effectiveStreamMaxW(presetMaxW int) int {
+	if !a.isDesktopClient() || a.stagePhysW < 640 {
+		return presetMaxW
+	}
+	switch a.settings.Preset {
+	case qualityRetina, qualityCustom:
+		return presetMaxW
+	default:
+		if a.stagePhysW < presetMaxW {
+			return a.stagePhysW
+		}
+		return presetMaxW
+	}
+}
 func (a *App) syncStreamCodec(cli *clientconn.Client) (codec string, changed bool) {
 	codec = a.desiredStreamCodec()
 	changed = codec != a.activeStreamCodec
@@ -2636,7 +2653,13 @@ func (a *App) openWindowStreamWithMode(win protocol.WindowInfo, mode PortraitCon
 	if a.snapshot.Host.ScreenLocked {
 		a.maybeAutoUnlockRemoteHost(a.snapshot.Host)
 	}
+	if a.viewer && !a.viewerShown {
+		a.viewerShown = true
+		a.viewerDressed(cp)
+	}
+	a.computeInitialStagePhysW(cp)
 	fps, maxW, qual, adaptive, _, _ := a.presetParams()
+	maxW = a.effectiveStreamMaxW(maxW)
 	platform.ResetVideoDecoder()
 	a.syncStreamCodec(a.conn)
 	_ = a.conn.FocusWindow(win.WindowID)
@@ -2648,6 +2671,7 @@ func (a *App) pushStreamSettings() {
 		return
 	}
 	fps, maxW, qual, adaptive, _, _ := a.presetParams()
+	maxW = a.effectiveStreamMaxW(maxW)
 	if _, codecChanged := a.syncStreamCodec(a.conn); codecChanged {
 		platform.ResetVideoDecoder()
 		_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, maxW, qual, a.effectiveShowCursor(), adaptive)

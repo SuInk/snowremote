@@ -2,8 +2,10 @@ package uiapp
 
 import (
 	"fmt"
+	"math"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/protocol"
@@ -41,6 +43,46 @@ type desktopStreamState struct {
 	unlockSheetOpen   bool      // sheet to pre-save or update unlock password while remote Mac is unlocked
 	vaultEditHostID   string    // inline password editor row expanded in 设置 › 凭证 › 电脑登录密码
 	viewerFrameFitted bool      // viewer window has been sized to the live decoded frame's exact aspect ratio
+	stagePhysW        int       // current physical pixel width of the stream stage on the local monitor
+	stagePhysH        int       // current physical pixel height of the stream stage on the local monitor
+	sentStagePhysW    int       // last stagePhysW pushed to the remote host
+	stageResizeSeq    uint64    // debounce generation for window-resize stream resolution updates
+}
+
+// localDisplayScale returns the physical pixel backing scale (1.0 on 1x QHD monitors, 2.0 on Retina)
+// of the monitor currently holding this AnyRemote window.
+func (a *App) localDisplayScale() float64 {
+	if a.win == nil {
+		return 2.0
+	}
+	sc := mygo.Screen.DisplayMatching(a.win.Bounds()).ScaleFactor
+	if sc < 1.0 {
+		return 1.0
+	}
+	return sc
+}
+
+// computeInitialStagePhysW estimates the exact physical pixel width of the stream stage right when
+// a window/desktop stream opens, avoiding a 1x -> 2x -> 1x round-trip blur on 1x monitors.
+func (a *App) computeInitialStagePhysW(win protocol.WindowInfo) int {
+	if a.win == nil {
+		return 0
+	}
+	sc := a.localDisplayScale()
+	cw, _ := a.win.ContentSize()
+	if !a.viewer && !a.sideHidden && a.desktop {
+		cw -= sidebarWidth
+	}
+	if cw < 320 && win.Bounds.Width >= 320 {
+		cw = int(math.Round(win.Bounds.Width))
+	}
+	if cw < 320 {
+		return 0
+	}
+	pw := (int(math.Round(float64(cw)*sc)) + 1) &^ 1
+	a.stagePhysW = pw
+	a.sentStagePhysW = pw
+	return pw
 }
 
 // chosenDisplay returns the display selected on the device card, falling back to the main display.
@@ -297,6 +339,13 @@ func (a *App) buildDesktopSwitchMenu(m *ui.Menu, cur protocol.WindowInfo) {
 
 // buildDesktopStreamMenu is the window's ⋯ menu.
 func (a *App) buildDesktopStreamMenu(m *ui.Menu, win protocol.WindowInfo) {
+	if a.streamBitmap != nil {
+		fw, fh := a.streamBitmap.Size()
+		if fw > 0 && fh > 0 && a.stagePhysW > 0 && a.stagePhysH > 0 {
+			m.Item(fmt.Sprintf(tr("画面像素：%d×%d → 窗口 %d×%d"), fw, fh, a.stagePhysW, a.stagePhysH)).Disabled(true)
+			m.Separator()
+		}
+	}
 	if m.Item(tr("仅观看（不操作）")).Checked(a.settings.ViewOnly).Chosen() {
 		a.settings.ViewOnly = !a.settings.ViewOnly
 		a.saveSettings()
@@ -384,6 +433,25 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 		a.dsFocus = false
 	}
 	b := stage.Bounds()
+	if a.win != nil && b.W >= 320 && b.H >= 200 {
+		sc := a.localDisplayScale()
+		pw := (int(math.Round(float64(b.W)*sc)) + 1) &^ 1
+		ph := (int(math.Round(float64(b.H)*sc)) + 1) &^ 1
+		a.stagePhysW, a.stagePhysH = pw, ph
+		if diff := pw - a.sentStagePhysW; (diff >= 6 || diff <= -6) && a.conn != nil {
+			a.sentStagePhysW = pw
+			a.stageResizeSeq++
+			seq := a.stageResizeSeq
+			go func() {
+				time.Sleep(180 * time.Millisecond)
+				a.runUI(func() {
+					if a.stageResizeSeq == seq && a.mode == modeWindowStream && a.conn != nil {
+						a.pushStreamSettings()
+					}
+				})
+			}()
+		}
+	}
 	if bmp := a.streamBitmap; bmp != nil && !a.settings.ViewOnly && a.conn != nil {
 		fw, fh := bmp.Size()
 		// The input method's candidates show by the pointer's last place.
