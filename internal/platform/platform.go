@@ -154,6 +154,22 @@ type FocusInspector interface {
 	TextInputAt(windowID uint32, rx, ry float64) (editable, known bool)
 }
 
+// TypingTarget is what typing into a window would go into.
+type TypingTarget int
+
+const (
+	TypingUnknown  TypingTarget = iota // the app doesn't say
+	TypingTextBox                      // a text box
+	TypingPassword                     // a password box
+	TypingNowhere                      // no text box has the focus: keys would be commands
+)
+
+// TypingInspector is a Provider that can tell where typing into a window (or a display: whatever
+// is in front) goes.
+type TypingInspector interface {
+	TypingTarget(windowID uint32) TypingTarget
+}
+
 // AIStatusInspector is a Provider that can tell what an AI app's window is doing.
 type AIStatusInspector interface {
 	AIStatus(windowID uint32) protocol.AIStatus

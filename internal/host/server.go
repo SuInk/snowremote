@@ -391,6 +391,7 @@ func (s *Server) HostInfo() protocol.HostInfo {
 		Addresses:              discovery.LocalIPv4Addresses(),
 		Port:                   s.cfg.Port,
 		Power:                  s.powerActions(),
+		WindowVoice:            true,
 		Wake:                   wake,
 		WakeReady:              wakeReady,
 	}
@@ -1645,21 +1646,15 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 
 	case protocol.MsgTermCreate:
 		var req protocol.TermCreateRequest
-		if json.Unmarshal(env.Payload, &req) != nil {
-			return
+		if json.Unmarshal(env.Payload, &req) == nil {
+			go c.createTerm(req, env.RequestID) // Codex takes a moment to start
 		}
-		resolved := ""
-		if req.PresetID != "" {
-			resolved = c.srv.catalog.ResolveCLICommand(req.PresetID)
+
+	case protocol.MsgAgentVoice:
+		var req protocol.AgentVoice
+		if json.Unmarshal(env.Payload, &req) == nil {
+			go c.agentVoice(req)
 		}
-		sess, err := c.srv.pty.Create(req, resolved)
-		if err != nil {
-			c.sendError(env.RequestID, "term_create_failed", err.Error())
-			return
-		}
-		snap, _ := protocol.NewEnvelope(protocol.MsgStateSnapshot, env.RequestID, c.srv.Snapshot())
-		_ = c.sendEnvelope(snap)
-		c.attachTerm(sess.Info().SessionID, req.Cols, req.Rows)
 
 	case protocol.MsgTermAttach:
 		var req protocol.TermAttachRequest

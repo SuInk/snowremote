@@ -34,7 +34,9 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>AnyRemote 不使用麦克风。连接 UU 远程电脑用到的通话组件会询问它，拒绝不影响使用。</string>
+	<string>用来对电脑上的 AI 和窗口说话。只在你点「说话」后录音。</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>用来把你说的话转成文字，发给电脑。</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_anyremote._tcp</string>

@@ -64,6 +64,7 @@ type darwinProvider struct {
 	windowThumbnail     func(windowID uint32, maxWidth int32, outW *uint32, outH *uint32, outLen *int32) uintptr
 	appIcon             func(path string, size int32, outLen *int32) uintptr
 	focusedTextInput    func(windowID uint32, rx, ry float64) int32
+	typingTarget        func(windowID uint32) int32 // nil: an older library
 	aiStatus            func(windowID uint32) int32
 	bonjourRegister     func(name, regtype string, port int32, txt string) int64
 	bonjourUnregister   func(handle int64)
@@ -125,6 +126,9 @@ func NewProvider() (Provider, error) {
 	purego.RegisterLibFunc(&p.windowThumbnail, cachedLib, "ar_window_thumbnail")
 	purego.RegisterLibFunc(&p.appIcon, cachedLib, "ar_app_icon")
 	purego.RegisterLibFunc(&p.focusedTextInput, cachedLib, "ar_focused_text_input")
+	if _, err := purego.Dlsym(cachedLib, "ar_typing_target"); err == nil {
+		purego.RegisterLibFunc(&p.typingTarget, cachedLib, "ar_typing_target")
+	}
 	purego.RegisterLibFunc(&p.aiStatus, cachedLib, "ar_ai_status")
 	purego.RegisterLibFunc(&p.bonjourRegister, cachedLib, "ar_bonjour_register")
 	purego.RegisterLibFunc(&p.bonjourUnregister, cachedLib, "ar_bonjour_unregister")
@@ -351,6 +355,22 @@ func (p *darwinProvider) TextInputAt(windowID uint32, rx, ry float64) (editable,
 		return false, true
 	}
 	return false, false
+}
+
+// TypingTarget says what typing into windowID would go into now.
+func (p *darwinProvider) TypingTarget(windowID uint32) TypingTarget {
+	if p.typingTarget == nil {
+		return TypingUnknown
+	}
+	switch p.typingTarget(windowID) {
+	case 1:
+		return TypingTextBox
+	case 0:
+		return TypingNowhere
+	case 2:
+		return TypingPassword
+	}
+	return TypingUnknown
 }
 
 // AIStatus reads what the AI app in windowID is doing from its buttons.

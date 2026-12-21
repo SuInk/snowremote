@@ -56,6 +56,11 @@ final class AudioPlayer: NSObject, MobilecoreAudioSinkProtocol, @unchecked Senda
         }
     }
 
+    /// Once what was asked before (a stop, and its giving up the audio session) is done.
+    func settled() async {
+        await withCheckedContinuation { c in queue.async { c.resume() } }
+    }
+
     // MobilecoreAudioSinkProtocol: called on a goroutine of the core's.
     func onAudio(_ sampleRate: Int, channels: Int, data: Data?) {
         guard let data, !data.isEmpty else { return }

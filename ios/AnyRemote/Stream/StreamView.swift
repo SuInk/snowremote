@@ -7,6 +7,7 @@ struct StreamView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var session: StreamSession
     @State private var typing = false
+    @StateObject private var voice = VoiceInput()
     /// A second window shown below the first (split screen), and whether it's the one being
     /// operated (keys, typing, files go to the active pane).
     @State private var split: StreamSession?
@@ -22,6 +23,13 @@ struct StreamView: View {
     }
 
     private var active: StreamSession { splitActive ? (split ?? session) : session }
+
+    /// Where speech goes. The AI chat apps get it sent, as their terminals do; anywhere else it is
+    /// only typed: it could be a message to someone, or code.
+    private var voiceTarget: VoiceInput.Target {
+        let t = active.target
+        return .window(t.window.windowID, submit: !t.isDesktop && ["claude", "codex"].contains(t.app.id))
+    }
 
     init(target: StreamTarget, model: AppModel) {
         _session = StateObject(wrappedValue: StreamSession(target: target, model: model))
@@ -45,11 +53,20 @@ struct StreamView: View {
             // Bottom, everything in one row (the panel above it shows the part picked): switching
             // apps, how it shows, the mouse, keys, split screen, files and typing. While typing, it
             // rides on the keyboard and every key goes straight to the computer.
-            StreamControls(session: session, active: active, typing: $typing, panel: $panel,
-                           status: connectionText, appLink: appLink, homeScreenHelp: $homeScreenHelp) {
-                splitMenu
-            } back: {
-                backButton
+            Group {
+                if voice.phase != .idle {
+                    // Speaking to the window, in the row's place and as tall: a picture that changed
+                    // height would have the computer reshape its window or screen.
+                    VoiceBar(voice: voice, target: voiceTarget) { active.key("enter") }
+                        .frame(height: controlRowHeight + 12)
+                } else {
+                    StreamControls(session: session, active: active, voice: voice, typing: $typing, panel: $panel,
+                                   status: connectionText, appLink: appLink, homeScreenHelp: $homeScreenHelp) {
+                        splitMenu
+                    } back: {
+                        backButton
+                    }
+                }
             }
             .background { DirectTyping(session: active, active: $typing).frame(width: 1, height: 1).opacity(0.01) }
         }
@@ -71,6 +88,7 @@ struct StreamView: View {
             session.start()
         }
         .onDisappear {
+            voice.cancel()
             split?.stop()
             session.stop()
         }
@@ -78,6 +96,7 @@ struct StreamView: View {
             active.keyboardUp = up
         }
         .onChange(of: splitActive) { _, _ in typing = false }
+        .onChange(of: active.target.id) { _, _ in voice.cancel() } // what was said was for the other window
         .onChange(of: model.textBoxClicked.count) { _, _ in
             // Tapped into a text box on the computer: bring up the keyboard to type into it.
             let w = model.textBoxClicked.window
@@ -99,6 +118,7 @@ struct StreamView: View {
             // Leaving the app gives the computer its window back; coming back takes it again.
             switch phase {
             case .background:
+                voice.cancelRecording()
                 split?.stop()
                 session.stop()
             case .active:
@@ -416,6 +436,7 @@ private struct StreamControls<Split: View, Back: View>: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var session: StreamSession
     @ObservedObject var active: StreamSession
+    @ObservedObject var voice: VoiceInput
     @Binding var typing: Bool
     @Binding var panel: StreamPanel?
     let status: String
@@ -476,6 +497,15 @@ private struct StreamControls<Split: View, Back: View>: View {
                 tab(.keys, "command", "按键").named("快捷键")
                 split.named("分屏")
                 AttachMenu(symbol: "paperclip") { model.send(files: $0, pasteInto: active.target.window.windowID) }.named("传文件")
+                if model.snapshot?.host.windowVoice == true {
+                    Button { voice.start(model) } label: {
+                        Image(systemName: "mic").font(.system(size: 16, weight: .semibold)).frame(width: 36, height: 36)
+                    }
+                    .glassButtonStyle()
+                    .buttonBorderShape(.circle)
+                    .accessibilityLabel("说话")
+                    .named("说话")
+                }
                 Button {
                     typing.toggle()
                 } label: {
