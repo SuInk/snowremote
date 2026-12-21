@@ -4,13 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"runtime"
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/account"
@@ -281,28 +279,6 @@ func (a *App) removeAccountDevice(deviceID string) {
 	a.accountCall(func() error { return a.acct.RemoveDevice(deviceID) }, func(error) { a.refreshAccount() })
 }
 
-// confirmRemoveDevice asks before taking a device out of the account (我的设备's right-click menu).
-func (a *App) confirmRemoveDevice(deviceID, name string) {
-	if a.win == nil { // a test: no dialog
-		a.removeAccountDevice(deviceID)
-		return
-	}
-	win := a.win
-	go func() {
-		r, err := mygo.Dialog.Message(mygo.MessageOptions{
-			Parent: win, Type: mygo.MessageWarning,
-			Message:            fmt.Sprintf(tr("把“%s”从账号移除？"), name),
-			Detail:             tr("那台设备会退出账号，不能再连接你的电脑。它重新登录就会再加入。"),
-			Buttons:            []string{tr("移除"), tr("取消")},
-			CancelButton:       1,
-			DestructiveButtons: []int{0},
-		})
-		if err == nil && r.Button == 0 {
-			a.runUI(func() { a.removeAccountDevice(deviceID) })
-		}
-	}()
-}
-
 // acctDevice is one of the account's devices, as the 电脑 list and the account page show it.
 type acctDevice struct {
 	DeviceID   string
@@ -324,12 +300,48 @@ func (d acctDevice) isComputer() bool {
 
 // accountDevices is the account's devices this device knows of: the chain's, with the service's names.
 func (a *App) accountDevices() []acctDevice {
-	if !a.accountActive() {
+	if a.accountActive() {
+		var out []acctDevice
+		for _, d := range a.acctStatus.Devices {
+			out = append(out, acctDevice{DeviceID: d.DeviceID, DeviceName: d.Name, Platform: d.Platform, LastSeen: d.LastSeen, IsSelf: d.IsSelf})
+		}
+		return out
+	}
+	if !a.signedIn() || a.acctStatus.DeviceStatus != "" || a.authStore == nil {
 		return nil
 	}
+	_, recs := a.authStore.AccountChain()
+	if len(recs) == 0 {
+		return nil
+	}
+	selfID := a.authStore.Identity().DeviceID
+	active := map[string]acctDevice{}
+	var order []string
+	for _, r := range recs {
+		switch r.Op {
+		case devicechain.OpGenesis, devicechain.OpAdd:
+			if r.DeviceID == "" {
+				continue
+			}
+			if _, ok := active[r.DeviceID]; !ok {
+				order = append(order, r.DeviceID)
+			}
+			active[r.DeviceID] = acctDevice{
+				DeviceID:   r.DeviceID,
+				DeviceName: r.DeviceName,
+				Platform:   r.Platform,
+				LastSeen:   r.TS,
+				IsSelf:     r.DeviceID == selfID,
+			}
+		case devicechain.OpRemove:
+			delete(active, r.DeviceID)
+		}
+	}
 	var out []acctDevice
-	for _, d := range a.acctStatus.Devices {
-		out = append(out, acctDevice{DeviceID: d.DeviceID, DeviceName: d.Name, Platform: d.Platform, LastSeen: d.LastSeen, IsSelf: d.IsSelf})
+	for _, id := range order {
+		if d, ok := active[id]; ok {
+			out = append(out, d)
+		}
 	}
 	return out
 }

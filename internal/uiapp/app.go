@@ -72,6 +72,9 @@ type App struct {
 	showOfflineComputers bool
 	sideFolded           map[string]bool // sidebar sections folded away, by key
 	sideHidden           bool            // the Mac sidebar is collapsed (⌘\)
+	sideDragging         bool            // its edge is being dragged (mac_side_resize.go)
+	sideDragTo           float32         // where the pointer has dragged it
+	sideDragFrom         float32         // the width kept before the drag
 	deviceSel            string          // the Mac sidebar's chosen device: self, pc:<id>, ph:<id> (mac_devices.go)
 	deviceSearch         string          // the Mac sidebar's search field
 	updatesWatched       bool
@@ -138,7 +141,9 @@ type App struct {
 	permAccessOK        bool
 	awaitingScreenGrant bool
 	autoOpenWinID       uint32
-	viewer              bool // this process is a viewer (viewer.go)
+	viewer              bool          // this process is a viewer (viewer.go)
+	removeAsk           deviceRemoval // 我的设备: what the 移除 question is about
+	removeAskOpen       bool
 	hostOffAsk          bool // 设置: the 关闭控制 question is open
 	viewerShown         bool // its picture has been opened
 	viewerQuitting      bool
@@ -348,6 +353,23 @@ func (a *App) desiredStreamCodec() string {
 	return "hevc"
 }
 
+// effectiveStreamMaxW caps stream capture width to the exact physical pixel width of the local
+// stage in Auto / HD presets so 1x monitors (e.g. 2560×1440 @ 1x) receive 1:1 native pixels
+// instead of round-tripping through 2x upscale + CPU box-halving blur. Retina preset stays uncapped.
+func (a *App) effectiveStreamMaxW(presetMaxW int) int {
+	if !a.isDesktopClient() || a.stagePhysW < 640 {
+		return presetMaxW
+	}
+	switch a.settings.Preset {
+	case qualityRetina, qualityCustom:
+		return presetMaxW
+	default:
+		if a.stagePhysW < presetMaxW {
+			return a.stagePhysW
+		}
+		return presetMaxW
+	}
+}
 func (a *App) syncStreamCodec(cli *clientconn.Client) (codec string, changed bool) {
 	codec = a.desiredStreamCodec()
 	changed = codec != a.activeStreamCodec
@@ -375,7 +397,11 @@ func (a *App) presetParams() (fps, maxW, qual int, adaptive bool, shortLabel, de
 			fmt.Sprintf(tr("%d FPS · %dpx · Q%d（手动指定参数）"), a.settings.CustomFPS, a.settings.CustomMaxWidth, a.settings.CustomQuality)
 	default:
 		if a.isDesktopClient() {
-			// Do not cap ABR Tier 4 at 2880px on desktop Macs: pass 3840px so Retina displays stream at native pixels.
+			// On LAN / low-latency links (<= 55ms), disable host-side AdaptiveABR and lock full native 5K Q96
+			// resolution so keyframe/scroll bursts never false-downgrade the remote host to 1440px/2048px.
+			if a.rttMs <= 55 {
+				return 60, 5120, 96, false, tr("自动"), tr("按网络自动调整（局域网下为 Retina 原画 + 4:4:4 全彩）")
+			}
 			return 60, 3840, 90, true, tr("自动"), tr("按网络自动调整（局域网下为 Retina 原画 + 4:4:4 全彩）")
 		}
 		return 60, 2880, 84, true, tr("自动"), tr("按网络自动调整（局域网下为 Retina 原始分辨率）")
@@ -2127,6 +2153,15 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 						a.queueVideo(vf)
 						return
 					}
+					if a.useRGBADecode.Load() {
+						// Older host did not recognize "hevc444" and fell back to JPEG: switch to "hevc".
+						a.runUI(func() {
+							if !a.cantFullColor {
+								a.cantFullColor = true
+								a.pushStreamSettings()
+							}
+						})
+					}
 					select {
 					case a.frameSlot <- vf:
 					default:
@@ -2160,10 +2195,16 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				},
 				OnRTT: func(rttMs int64) {
 					a.runUI(func() {
+						wasDirect := a.rttMs <= 55
 						a.rttMs = rttMs
 						a.rttHistory = append(a.rttHistory, rttMs)
 						if len(a.rttHistory) > 18 {
 							a.rttHistory = a.rttHistory[len(a.rttHistory)-18:]
+						}
+						// Hysteresis around 40ms / 75ms so qualityAuto smoothly toggles full-native vs ABR.
+						nowDirect := rttMs <= 40 || (wasDirect && rttMs <= 75)
+						if nowDirect != wasDirect && a.settings.Preset == qualityAuto && a.mode == modeWindowStream {
+							a.pushStreamSettings()
 						}
 					})
 				},
@@ -2299,7 +2340,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					// Stay on the device lock overlay until auto-unlock or password entry unlocks it.
 					a.page = navDevices
 				} else {
-					a.openChosenDesktop(a.settings.ViewOnly, a.wantFullscreen)
+					a.openChosenDesktop(a.settings.ViewOnly)
 				}
 			}
 
@@ -2617,7 +2658,13 @@ func (a *App) openWindowStreamWithMode(win protocol.WindowInfo, mode PortraitCon
 	if a.snapshot.Host.ScreenLocked {
 		a.maybeAutoUnlockRemoteHost(a.snapshot.Host)
 	}
+	if a.viewer && !a.viewerShown {
+		a.viewerShown = true
+		a.viewerDressed(cp)
+	}
+	a.computeInitialStagePhysW(cp)
 	fps, maxW, qual, adaptive, _, _ := a.presetParams()
+	maxW = a.effectiveStreamMaxW(maxW)
 	platform.ResetVideoDecoder()
 	a.syncStreamCodec(a.conn)
 	_ = a.conn.FocusWindow(win.WindowID)
@@ -2629,6 +2676,7 @@ func (a *App) pushStreamSettings() {
 		return
 	}
 	fps, maxW, qual, adaptive, _, _ := a.presetParams()
+	maxW = a.effectiveStreamMaxW(maxW)
 	if _, codecChanged := a.syncStreamCodec(a.conn); codecChanged {
 		platform.ResetVideoDecoder()
 		_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, maxW, qual, a.effectiveShowCursor(), adaptive)

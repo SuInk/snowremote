@@ -78,6 +78,9 @@ type UserSettings struct {
 	SignInProviders *account.Providers `json:"sign_in_providers,omitempty"`
 	BrowserLayout   string             `json:"browser_layout"` // "grid" or "list"
 
+	// SidebarWidth is the Mac sidebar's width as dragged; 0 is the usual one (mac_side_resize.go).
+	SidebarWidth float32 `json:"sidebar_width,omitempty"`
+
 	// Who may control this computer: devices on its AnyRemote account or its Tailscale account. The
 	// zero value is the default (they come in).
 	AccountControlOff bool `json:"account_control_off,omitempty"`
@@ -95,12 +98,24 @@ type UserSettings struct {
 	HomePinned []string `json:"home_pinned,omitempty"`
 	HomeHidden []string `json:"home_hidden,omitempty"`
 
+	// Manually added remote window shortcuts shown on the desktop device dashboard & sidebar.
+	PinnedWindows []PinnedWindow `json:"pinned_windows,omitempty"`
+
 	// 通用: keep this computer from sleeping on its own while plugged in, so it stays reachable.
 	KeepAwakeOff bool `json:"keep_awake_off,omitempty"`
 	// 通用: this Mac's clipboard is not shared with the devices connected to it (on by default).
 	ClipboardShareOff bool `json:"clipboard_share_off,omitempty"`
 	// 通用: no notification when a device connects to this Mac (on by default).
 	ConnectNotifyOff bool `json:"connect_notify_off,omitempty"`
+}
+
+// PinnedWindow is a remote window the user manually added as a shortcut on the desktop dashboard.
+type PinnedWindow struct {
+	HostID   string `json:"host_id,omitempty"`
+	WindowID uint32 `json:"window_id,omitempty"`
+	AppID    string `json:"app_id"`
+	AppName  string `json:"app_name,omitempty"`
+	Title    string `json:"title,omitempty"`
 }
 
 // appVersion is shown at the foot of the settings page; keep it in step with mygo.json.

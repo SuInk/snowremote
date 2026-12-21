@@ -86,10 +86,14 @@ func (a *App) offlineSidebarComputers(online []sideComputer) []acctDevice {
 // desktopDevices is every device controllable or inspectable from the desktop sidebar.
 func (a *App) desktopDevices() []sideDevice {
 	online := a.sidebarComputers()
-	out := make([]sideDevice, 0, 1+len(online))
+	phones := a.myPhones()
+	out := make([]sideDevice, 0, 1+len(online)+len(phones))
 	out = append(out, sideDevice{key: "self", kind: devSelf, name: hostDisplayName()})
 	for _, sc := range online {
 		out = append(out, sideDevice{key: pcKey(sc), kind: devPC, name: sc.name, pc: sc})
+	}
+	for _, p := range phones {
+		out = append(out, sideDevice{key: "phone:" + firstNonEmpty(p.id, p.name), kind: devPhone, name: p.name, phone: p})
 	}
 	for _, off := range a.offlineSidebarComputers(online) {
 		name := firstNonEmpty(off.DeviceName, off.DeviceID)
@@ -255,10 +259,23 @@ func (a *App) chooseDevice(d sideDevice) {
 	a.leaveStreamIfOpen()
 }
 
-// renderSidebarDevices renders the redesigned device-only sidebar:
-//  1. 我的设备 (online computers with subtle outline selection and ⌘1–⌘9 badges)
-//  2. 进行中 (active AI coding windows & running terminal sessions)
-//  3. 离线 (offline computers on the account)
+// showingAllDevices reports whether the main area is showing the 全部设备 overview list.
+func (a *App) showingAllDevices() bool {
+	if a.mode == modeWindowStream {
+		return false
+	}
+	if a.deviceSel == "all" {
+		return true
+	}
+	return a.deviceSel == "" && len(a.sidebarComputers()) == 0
+}
+
+// renderSidebarDevices renders the redesigned device sidebar:
+//  1. 我的设备 (online remote computers only — no self row here — with ⌘1–⌘9 badges)
+//  2. 进行中 (manually added windows & running terminal sessions)
+//  3. 离线 (offline remote computers on the account)
+//
+// (全部设备 sits pinned at the bottom of the sidebar above the account footer.)
 func (a *App) renderSidebarDevices(c *ui.Context) {
 	t := c.Theme()
 	if a.page == navPreferences && a.mode != modeWindowStream {
@@ -279,25 +296,17 @@ func (a *App) renderSidebarDevices(c *ui.Context) {
 		})
 
 		shown := 0
-		if len(online) == 0 {
-			selfDev := sideDevice{key: "self", kind: devSelf, name: hostDisplayName()}
-			if q == "" || strings.Contains(strings.ToLower(selfDev.name), q) {
-				shown++
-				a.renderDeviceRow(c, selfDev, 0)
+		for i, sc := range online {
+			d := sideDevice{key: pcKey(sc), kind: devPC, name: sc.name, pc: sc}
+			if q != "" && !strings.Contains(strings.ToLower(d.name), q) {
+				continue
 			}
-		} else {
-			for i, sc := range online {
-				d := sideDevice{key: pcKey(sc), kind: devPC, name: sc.name, pc: sc}
-				if q != "" && !strings.Contains(strings.ToLower(d.name), q) {
-					continue
-				}
-				shown++
-				shortcut := 0
-				if i < 9 {
-					shortcut = i + 1
-				}
-				a.renderDeviceRow(c, d, shortcut)
+			shown++
+			shortcut := 0
+			if i < 9 {
+				shortcut = i + 1
 			}
+			a.renderDeviceRow(c, d, shortcut)
 		}
 
 		a.renderSidebarInProgress(c, q)
@@ -322,7 +331,11 @@ func (a *App) renderSidebarDevices(c *ui.Context) {
 		}
 
 		if shown == 0 {
-			ui.Text(c, tr("没有符合的设备")).FontSize(12.5).TextColor(t.TextMuted).Padding(6, 10)
+			msg := tr("暂无其他在线电脑")
+			if q != "" {
+				msg = tr("没有符合的设备")
+			}
+			ui.Text(c, msg).FontSize(12).TextColor(t.TextMuted).Padding(4, 10)
 		}
 	})
 }
@@ -336,6 +349,8 @@ func (a *App) renderDeviceRow(c *ui.Context, d sideDevice, shortcut int) {
 	case a.mode == modeWindowStream:
 	case d.kind == devSSH:
 		selected = a.page == navSSH && a.sshActive == d.ssh.ID
+	case a.showingAllDevices():
+		selected = false
 	default:
 		selected = (a.page == navDevices || a.onComputerPage()) && a.chosenDevice().key == d.key
 	}
@@ -372,7 +387,8 @@ func (a *App) renderDeviceRow(c *ui.Context, d sideDevice, shortcut int) {
 		b.Background(t.Text.Alpha(0.045))
 	}
 
-	if d.kind == devPC || d.kind == devSelf {
+	_, removable := a.removalOf(d)
+	if d.kind == devPC || d.kind == devSelf || removable {
 		dd := d
 		b.ContextMenu(func(m *ui.Menu) { a.buildDeviceMenu(m, dd) })
 	}
@@ -413,13 +429,10 @@ func (a *App) buildDeviceMenu(m *ui.Menu, d sideDevice) {
 	if d.kind == devPC {
 		if a.sideConnected(d.pc) {
 			if len(a.snapshot.Displays) > 0 && m.Item(tr("进入桌面")).Chosen() {
-				a.openChosenDesktop(false, false)
+				a.openChosenDesktop(false)
 			}
 			if m.Item(tr("打开终端")).Chosen() {
 				a.page = navTerminals
-			}
-			if m.Item(tr("单个窗口")).Chosen() {
-				a.page = navWindows
 			}
 			m.Separator()
 			if m.Item(tr("断开连接")).Danger().Chosen() {
@@ -427,6 +440,7 @@ func (a *App) buildDeviceMenu(m *ui.Menu, d sideDevice) {
 				a.deviceSel = d.key
 				a.page = navDevices
 			}
+			a.removeMenuItem(m, d)
 			return
 		}
 		if m.Item(tr("连接")).Chosen() {
@@ -435,10 +449,25 @@ func (a *App) buildDeviceMenu(m *ui.Menu, d sideDevice) {
 			a.openComputer(d.pc, true)
 			a.page = navDevices
 		}
+		if _, ok := a.removalOf(d); ok {
+			m.Separator()
+		}
+		a.removeMenuItem(m, d)
+		return
+	}
+	if d.kind != devSelf {
+		a.removeMenuItem(m, d)
 		return
 	}
 	if m.Item(tr("设置")).Chosen() {
 		a.page = navPreferences
+	}
+}
+
+// removeMenuItem is 移除设备… on a row that can be removed.
+func (a *App) removeMenuItem(m *ui.Menu, d sideDevice) {
+	if _, ok := a.removalOf(d); ok && m.Item(tr("移除设备…")).Danger().Chosen() {
+		a.askRemoveDevice(d)
 	}
 }
 
@@ -462,8 +491,12 @@ func deviceAction(c *ui.Context, key, sym string, ic *ui.SVG, label string, busy
 	return b.Clicked() && !busy
 }
 
-// renderMacDeviceDetail renders the chosen device in the main area.
+// renderMacDeviceDetail renders the chosen device (or the 全部设备 overview) in the main area.
 func (a *App) renderMacDeviceDetail(c *ui.Context) {
+	if a.showingAllDevices() {
+		a.renderAllDevicesOverview(c)
+		return
+	}
 	d := a.chosenDevice()
 	if d.kind == devPC {
 		if a.sideConnected(d.pc) {
@@ -488,6 +521,18 @@ func (a *App) renderMacDeviceDetail(c *ui.Context) {
 				a.renderSelfDeviceHero(c, d, status, col)
 				return
 			}
+			if d.kind == devPhone {
+				t := c.Theme()
+				ui.Box(c).Size(84, 84).Radius(22).Center().Background(t.Text.Alpha(0.05)).Border(0.5, t.Text.Alpha(0.09)).Children(func() {
+					sf(c, "iphone", svgPhone, 36).Color(col)
+				})
+				ui.Box(c).Height(18)
+				ui.Text(c, d.name).FontSize(22).FontWeight(600).SingleLine()
+				ui.Box(c).Height(6)
+				ui.Text(c, firstNonEmpty(status, tr("手机"))).FontSize(13.5).TextColor(col).SingleLine()
+				a.renderRemoveDeviceAction(c, d)
+				return
+			}
 			if d.kind == devOffline {
 				a.renderOfflineDeviceHero(c, d, status)
 				return
@@ -508,6 +553,207 @@ func (a *App) renderOfflineDeviceHero(c *ui.Context, d sideDevice, status string
 	ui.Box(c).Height(8)
 	ui.Text(c, tr("在那台电脑上打开 AnyRemote 并保持在线后，即可从这里直接进入桌面或终端。")).
 		FontSize(12.5).TextColor(t.TextMuted).MaxWidth(420).TextAlign(ui.Center).LineHeight(1.45)
+	a.renderRemoveDeviceAction(c, d)
+}
+
+// renderAllDevicesOverview renders the 全部设备 list in the main area: this Mac, every online and
+// offline computer, and every phone (account, Tailscale, paired, or connected).
+func (a *App) renderAllDevicesOverview(c *ui.Context) {
+	t := c.Theme()
+	accent := macAccent(t)
+	q := strings.ToLower(strings.TrimSpace(a.deviceSearch))
+	online := a.sidebarComputers()
+	offline := a.offlineSidebarComputers(online)
+	phones := a.myPhones()
+
+	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
+		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(16, 28, 36, 28).Children(func() {
+			ui.Column(c).FillWidth().MaxWidth(640).Gap(18).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+					ui.Text(c, tr("全部设备")).FontSize(22).FontWeight(650).SingleLine()
+					ui.Spacer(c)
+					addBtn := ui.ButtonBase(c.Key("all-add-pc")).Height(30).Padding(0, 12).Radius(8).Gap(6).
+						AlignItems(ui.Center).Label(tr("添加电脑")).FocusRing(false)
+					bg := t.Text.Alpha(0.06)
+					if addBtn.Hovered() {
+						bg = t.Text.Alpha(0.10)
+					}
+					addBtn.Background(bg)
+					addBtn.Children(func() {
+						sf(c, "plus", svgPlus, 12).Color(t.Text.Alpha(0.82))
+						ui.Text(c, tr("添加电脑")).FontSize(12.5).FontWeight(500).SingleLine()
+					})
+					if addBtn.Clicked() {
+						a.addOpen = true
+					}
+				})
+
+				// 1. Computers (this Mac + online + offline)
+				ui.Column(c).FillWidth().Gap(8).Children(func() {
+					sectionHeader(c, tr("电脑"), strconv.Itoa(1+len(online)+len(offline)))
+					groupedCard(c, func() {
+						rowIdx := 0
+						// This Mac
+						selfName := hostDisplayName()
+						if q == "" || strings.Contains(strings.ToLower(selfName+" "+tr("这台 Mac")), q) {
+							selfStatus, selfCol := a.selfStatus(c)
+							b := ui.ButtonBase(c.Key("all-dev-self")).FillWidth().MinHeight(54).Padding(8, 14).Gap(12).
+								AlignItems(ui.Center).Label(selfName).FocusRing(false)
+							if b.Hovered() {
+								b.Background(t.Text.Alpha(0.04))
+							}
+							b.Children(func() {
+								ui.Box(c).Size(34, 34).Radius(9).Shrink(0).Center().Background(accent.Alpha(0.14)).Children(func() {
+									sf(c, "laptopcomputer", svgLaptop, 17).Color(accent)
+								})
+								ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+									ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+										ui.Text(c, selfName).FontSize(13.5).FontWeight(600).SingleLine().Shrink(1).MinWidth(0)
+										ui.Box(c).Padding(1, 6).Radius(5).Shrink(0).Background(accent.Alpha(0.14)).Children(func() {
+											ui.Text(c, tr("这台 Mac")).FontSize(10.5).FontWeight(600).TextColor(accent).SingleLine()
+										})
+									})
+									ui.Text(c, selfStatus).FontSize(11.5).TextColor(selfCol).SingleLine()
+								})
+								sf(c, "chevron.right", svgChevronRight, 11).Color(t.TextMuted)
+							})
+							if b.Clicked() {
+								a.page = navPreferences
+							}
+							rowIdx++
+						}
+
+						// Online remote computers
+						for _, sc := range online {
+							sc := sc
+							if q != "" && !strings.Contains(strings.ToLower(sc.name), q) {
+								continue
+							}
+							if rowIdx > 0 {
+								macRowDivider(c)
+							}
+							rowIdx++
+							d := sideDevice{key: pcKey(sc), kind: devPC, name: sc.name, pc: sc}
+							sub, dotCol := a.deviceRowMeta(c, d)
+							sym, ic := deviceSymbol(d)
+							b := ui.ButtonBase(c.Key("all-dev-"+d.key)).FillWidth().MinHeight(54).Padding(8, 14).Gap(12).
+								AlignItems(ui.Center).Label(sc.name).FocusRing(false)
+							if b.Hovered() {
+								b.Background(t.Text.Alpha(0.04))
+							}
+							b.ContextMenu(func(m *ui.Menu) { a.buildDeviceMenu(m, d) })
+							b.Children(func() {
+								ui.Box(c).Size(34, 34).Radius(9).Shrink(0).Center().Background(t.Text.Alpha(0.06)).Children(func() {
+									sf(c, sym, ic, 17).Color(t.Text.Alpha(0.8))
+								})
+								ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+									ui.Text(c, sc.name).FontSize(13.5).FontWeight(600).SingleLine()
+									ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+										ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(dotCol)
+										ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
+									})
+								})
+								sf(c, "chevron.right", svgChevronRight, 11).Color(t.TextMuted)
+							})
+							if b.Clicked() {
+								a.chooseDevice(d)
+							}
+						}
+
+						// Offline computers
+						for _, off := range offline {
+							off := off
+							name := firstNonEmpty(off.DeviceName, off.DeviceID)
+							if q != "" && !strings.Contains(strings.ToLower(name), q) {
+								continue
+							}
+							if rowIdx > 0 {
+								macRowDivider(c)
+							}
+							rowIdx++
+							d := sideDevice{key: "off:" + off.DeviceID, kind: devOffline, name: name, offline: off}
+							sub, _ := a.deviceStatus(c, d)
+							b := ui.ButtonBase(c.Key("all-dev-"+d.key)).FillWidth().MinHeight(54).Padding(8, 14).Gap(12).
+								AlignItems(ui.Center).Label(name).FocusRing(false)
+							if b.Hovered() {
+								b.Background(t.Text.Alpha(0.04))
+							}
+							if _, ok := a.removalOf(d); ok {
+								b.ContextMenu(func(m *ui.Menu) { a.buildDeviceMenu(m, d) })
+							}
+							b.Children(func() {
+								ui.Box(c).Size(34, 34).Radius(9).Shrink(0).Center().Background(t.Text.Alpha(0.04)).Children(func() {
+									sf(c, "laptopcomputer", svgLaptop, 17).Color(t.Text.Alpha(0.38))
+								})
+								ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+									ui.Text(c, name).FontSize(13.5).FontWeight(500).TextColor(t.Text.Alpha(0.62)).SingleLine()
+									ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+								})
+							})
+							if b.Clicked() {
+								a.chooseDevice(d)
+							}
+						}
+					})
+				})
+
+				// 2. Phones & tablets (account, Tailscale, paired, or currently connected)
+				var phoneList []myPhone
+				for _, p := range phones {
+					if q != "" && !strings.Contains(strings.ToLower(p.name), q) {
+						continue
+					}
+					phoneList = append(phoneList, p)
+				}
+				if len(phoneList) > 0 {
+					ui.Column(c).FillWidth().Gap(8).Children(func() {
+						sectionHeader(c, tr("手机"), strconv.Itoa(len(phoneList)))
+						groupedCard(c, func() {
+							for i, p := range phoneList {
+								p := p
+								if i > 0 {
+									macRowDivider(c)
+								}
+								d := sideDevice{key: "phone:" + firstNonEmpty(p.id, p.name), kind: devPhone, name: p.name, phone: p}
+								row := ui.ButtonBase(c.Key("all-"+d.key)).FillWidth().MinHeight(52).Padding(8, 14).Gap(12).
+									AlignItems(ui.Center).Label(p.name).FocusRing(false)
+								if row.Hovered() {
+									row.Background(t.Text.Alpha(0.04))
+								}
+								if _, ok := a.removalOf(d); ok {
+									row.ContextMenu(func(m *ui.Menu) { a.buildDeviceMenu(m, d) })
+								}
+								if row.Clicked() {
+									a.chooseDevice(d)
+								}
+								row.Children(func() {
+									glyphCol := t.Text.Alpha(0.72)
+									if p.on {
+										glyphCol = accent
+									}
+									ui.Box(c).Size(34, 34).Radius(9).Shrink(0).Center().Background(t.Text.Alpha(0.06)).Children(func() {
+										sf(c, "iphone", svgPhone, 17).Color(glyphCol)
+									})
+									ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+										ui.Text(c, p.name).FontSize(13.5).FontWeight(600).SingleLine()
+										ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+											if p.on {
+												ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(t.Success)
+											}
+											ui.Text(c, firstNonEmpty(p.status, tr("手机"))).FontSize(11.5).TextColor(p.col(t)).SingleLine()
+										})
+									})
+									sf(c, "chevron.right", svgChevronRight, 11).Color(t.TextMuted)
+								})
+							}
+						})
+					})
+				}
+
+				a.renderTailnetLoginCard(c)
+			})
+		})
+	})
 }
 
 // renderSelfDeviceHero renders this Mac's own device page cleanly without a giant blank screen box,
@@ -656,10 +902,10 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 		a.wantDesktop = false
 	}
 
-	openDesktopMode := func(viewOnly, fullscreen bool) {
+	openDesktopMode := func(viewOnly bool) {
 		a.deviceSel = d.key
 		if connected {
-			a.openChosenDesktop(viewOnly, fullscreen)
+			a.openChosenDesktop(viewOnly)
 			return
 		}
 		if a.settings.ViewOnly != viewOnly {
@@ -667,7 +913,6 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 			a.saveSettings()
 		}
 		a.wantDesktop = true
-		a.wantFullscreen = fullscreen
 		a.wantStayOnDevice = true
 		a.openComputer(d.pc, true)
 		a.page = navDevices
@@ -676,7 +921,7 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 	winW, winH := c.Size()
 	mainW := winW
 	if !a.sideHidden {
-		mainW -= sidebarWidth
+		mainW -= a.sideWidth(winW)
 	}
 	availLeftW := max(360, mainW-40-desktopRightRailW-16)
 	availH := max(260, winH-148)
@@ -943,7 +1188,7 @@ func (a *App) renderDesktopPreviewStage(
 	screen *ui.Bitmap,
 	w, h float32,
 	connected, connecting, locked bool,
-	openDesktopMode func(viewOnly, fullscreen bool),
+	openDesktopMode func(viewOnly bool),
 ) {
 	t := c.Theme()
 	shadow := ui.RGBA(0, 0, 0, 0.14)
@@ -993,7 +1238,7 @@ func (a *App) renderDesktopPreviewStage(
 			}
 		})
 		if backdrop.Clicked() && !connecting {
-			openDesktopMode(false, false)
+			openDesktopMode(false)
 		}
 
 		// Top-left live status badge over preview.
@@ -1045,12 +1290,13 @@ func (a *App) renderDesktopPreviewStage(
 			})
 		}
 
-		// Bottom gradient action bar: 进入桌面 | 仅观看 | 全屏
+		// 进入桌面, alone and centred: 仅观看 is in the desktop window's ⋯ menu, full screen in the
+		// 显示 menu and the window's green button.
 		if screen != nil {
 			ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(96).
 				Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.62), 180)
 		}
-		ui.Row(c).Absolute().Left(0).Right(0).Bottom(18).Gap(10).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Absolute().Left(0).Right(0).Bottom(18).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
 			enterLabel := tr("进入桌面")
 			if connecting {
 				enterLabel = tr("正在连接…")
@@ -1079,45 +1325,8 @@ func (a *App) renderDesktopPreviewStage(
 				ui.Text(c, enterLabel).FontSize(14).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
 			})
 			if primary.Clicked() && !connecting {
-				openDesktopMode(false, false)
+				openDesktopMode(false)
 			}
-
-			secondaryPill := func(key, sym string, ic *ui.SVG, label string, onClick func()) {
-				sec := ui.ButtonBase(c.Key(key)).Height(40).Padding(0, 16).Radius(999).Gap(6).
-					AlignItems(ui.Center).Label(label).FocusRing(false)
-				bg := ui.RGBA(24, 26, 32, 0.76)
-				fg := ui.RGB(255, 255, 255)
-				border := ui.RGBA(255, 255, 255, 0.18)
-				if screen == nil && !t.Dark {
-					bg = ui.RGBA(255, 255, 255, 0.92)
-					fg = t.Text
-					border = t.Text.Alpha(0.14)
-				}
-				if sec.Hovered() {
-					if screen == nil && !t.Dark {
-						bg = ui.RGB(255, 255, 255)
-					} else {
-						bg = ui.RGBA(38, 42, 52, 0.88)
-					}
-				}
-				sec.Background(bg).Border(0.5, border)
-				sec.Children(func() {
-					if sym != "" && ic != nil {
-						sf(c, sym, ic, 13.5).Color(fg.Alpha(0.9))
-					}
-					ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(fg).SingleLine()
-				})
-				if sec.Clicked() && !connecting {
-					onClick()
-				}
-			}
-
-			secondaryPill("dev-card-viewonly", "eye", svgEye, tr("仅观看"), func() {
-				openDesktopMode(true, false)
-			})
-			secondaryPill("dev-card-fullscreen", "arrow.up.left.and.arrow.down.right", svgFullScreen, tr("全屏"), func() {
-				openDesktopMode(false, true)
-			})
 		})
 	})
 }
@@ -1126,7 +1335,7 @@ func (a *App) renderLockedPreviewOverlay(
 	c *ui.Context,
 	d sideDevice,
 	connected, connecting bool,
-	openDesktopMode func(viewOnly, fullscreen bool),
+	openDesktopMode func(viewOnly bool),
 ) {
 	hostID := d.pc.id
 	loginUser := a.peekUser[d.pc.ep]
@@ -1137,7 +1346,6 @@ func (a *App) renderLockedPreviewOverlay(
 	a.renderMacLockOverlayBody(c, "dev-lock", d.name, hostID, loginUser, connected, connecting, func(pwd string) {
 		if connected {
 			a.wantDesktop = true
-			a.wantFullscreen = false
 			if pwd != "" {
 				a.unlockPasswordDraft = pwd
 				a.SubmitUnlockWithDraft(false)
@@ -1152,9 +1360,9 @@ func (a *App) renderLockedPreviewOverlay(
 			a.pendingUnlockKeep = a.unlockSaveChecked
 			a.unlockPasswordDraft = ""
 		}
-		openDesktopMode(false, false)
+		openDesktopMode(false)
 	}, func() {
-		openDesktopMode(true, false)
+		openDesktopMode(true)
 	})
 }
 
@@ -1615,6 +1823,114 @@ func railCard(c *ui.Context, children func()) {
 	ui.Column(c).FillWidth().Padding(8, 9).Radius(12).Background(bg).Border(0.5, border).Gap(2).Children(children)
 }
 
+func pinnedWindowMatches(pw PinnedWindow, hostID string, app protocol.AppEntry, win protocol.WindowInfo) bool {
+	if pw.HostID != "" && hostID != "" && pw.HostID != hostID {
+		return false
+	}
+	if pw.WindowID != 0 && pw.WindowID == win.WindowID {
+		return true
+	}
+	if pw.AppID == "" || pw.AppID != app.ID {
+		return false
+	}
+	t := cleanWindowTitle(win.Title)
+	return pw.Title == "" || pw.Title == t || len(app.Windows) == 1
+}
+
+func (a *App) isWindowPinned(hostID string, app protocol.AppEntry, win protocol.WindowInfo) bool {
+	for _, pw := range a.settings.PinnedWindows {
+		if pinnedWindowMatches(pw, hostID, app, win) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) togglePinnedWindow(hostID string, app protocol.AppEntry, win protocol.WindowInfo) {
+	kept := make([]PinnedWindow, 0, len(a.settings.PinnedWindows))
+	removed := false
+	for _, pw := range a.settings.PinnedWindows {
+		if pinnedWindowMatches(pw, hostID, app, win) {
+			removed = true
+			continue
+		}
+		kept = append(kept, pw)
+	}
+	if !removed {
+		kept = append(kept, PinnedWindow{
+			HostID:   hostID,
+			WindowID: win.WindowID,
+			AppID:    app.ID,
+			AppName:  app.Name,
+			Title:    cleanWindowTitle(win.Title),
+		})
+	}
+	a.settings.PinnedWindows = kept
+	a.saveSettings()
+}
+
+// pinnedOpenWindows returns only the currently open windows that the user manually added via + 添加窗口…
+func (a *App) pinnedOpenWindows(snap protocol.StateSnapshot) []appWinItem {
+	if len(a.settings.PinnedWindows) == 0 {
+		return nil
+	}
+	hostID := snap.Host.HostID
+	var out []appWinItem
+	for _, app := range snap.Apps {
+		if app.Category == protocol.CategoryTerminal {
+			continue
+		}
+		for _, w := range app.Windows {
+			if a.isWindowPinned(hostID, app, w) {
+				cp := w
+				out = append(out, appWinItem{app: app, win: &cp})
+			}
+		}
+	}
+	return out
+}
+
+func windowMenuLabel(app protocol.AppEntry, win protocol.WindowInfo) string {
+	clean := cleanWindowTitle(win.Title)
+	if clean != "" && !strings.EqualFold(clean, cleanWindowTitle(app.Name)) {
+		return app.Name + " — " + clean
+	}
+	return app.Name
+}
+
+func (a *App) buildAddWindowMenu(m *ui.Menu) {
+	hostID := a.snapshot.Host.HostID
+	var items []appWinItem
+	for _, cat := range []protocol.AppCategory{protocol.CategoryAICoding, protocol.CategoryGeneral} {
+		for _, app := range a.snapshot.Apps {
+			if app.Category != cat {
+				continue
+			}
+			for _, w := range app.Windows {
+				cp := w
+				items = append(items, appWinItem{app: app, win: &cp})
+			}
+		}
+	}
+	if len(items) == 0 {
+		m.Item(tr("电脑上当前没有打开的窗口")).Disabled(true)
+		return
+	}
+	lastAI := items[0].app.Category == protocol.CategoryAICoding
+	for i, it := range items {
+		win, app := *it.win, it.app
+		isAI := app.Category == protocol.CategoryAICoding
+		if i > 0 && lastAI && !isAI {
+			m.Separator()
+		}
+		lastAI = isAI
+		pinned := a.isWindowPinned(hostID, app, win)
+		if m.Item(windowMenuLabel(app, win)).Checked(pinned).Chosen() {
+			a.togglePinnedWindow(hostID, app, win)
+		}
+	}
+}
+
 func (a *App) renderSessionsRailCard(c *ui.Context, d sideDevice, connected, connecting bool, openSubpage func(navPage)) {
 	t := c.Theme()
 	railCard(c, func() {
@@ -1622,40 +1938,46 @@ func (a *App) renderSessionsRailCard(c *ui.Context, d sideDevice, connected, con
 
 		count := 0
 		if connected {
-			for _, app := range a.snapshot.Apps {
-				if app.Category != protocol.CategoryAICoding {
-					continue
+			hostID := a.snapshot.Host.HostID
+			pinnedWins := a.pinnedOpenWindows(a.snapshot)
+			for _, it := range pinnedWins {
+				count++
+				win, app := *it.win, it.app
+				label := app.Name
+				if clean := cleanWindowTitle(win.Title); clean != "" && !strings.EqualFold(clean, cleanWindowTitle(app.Name)) && countAppWindows(pinnedWins, app.ID) > 1 {
+					label = app.Name + " — " + clean
 				}
-				for _, w := range app.Windows {
-					if count >= 3 {
-						break
-					}
-					count++
-					win, app := w, app
-					label := app.Name
-					row := ui.ButtonBase(c.Key(fmt.Sprintf("rail-ai-%d", win.WindowID))).FillWidth().Height(34).Padding(0, 6).Radius(8).Gap(8).
-						AlignItems(ui.Center).Label(label).Tooltip(app.Name + " — " + win.Title).FocusRing(false)
-					if row.Hovered() {
-						row.Background(t.Text.Alpha(0.05))
-					}
-					row.Children(func() {
-						ui.Box(c).Size(20, 20).Shrink(0).Center().Children(func() { a.renderAppIcon(c, app, 18) })
-						ui.Text(c, label).FontSize(12.5).FontWeight(500).Grow(1).MinWidth(0).SingleLine()
-						if st := a.windowShown(win); st != aiNone && st != aiIdle {
-							col := st.color(t)
-							ui.Box(c).Padding(1.5, 6).Radius(6).Shrink(0).Background(col.Alpha(0.14)).Children(func() {
-								ui.Text(c, st.text()).FontSize(10.5).FontWeight(600).TextColor(col).SingleLine()
-							})
-						}
-						sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted)
-					})
-					if row.Clicked() {
+				row := ui.ButtonBase(c.Key(fmt.Sprintf("rail-pin-%d", win.WindowID))).FillWidth().Height(34).Padding(0, 6).Radius(8).Gap(8).
+					AlignItems(ui.Center).Label(label).Tooltip(windowMenuLabel(app, win)).FocusRing(false)
+				if row.Hovered() {
+					row.Background(t.Text.Alpha(0.05))
+				}
+				row.ContextMenu(func(m *ui.Menu) {
+					if m.Item(tr("打开窗口")).Chosen() {
 						a.openWindowStreamWithMode(win, ConvertColumnSlice)
 					}
+					m.Separator()
+					if m.Item(tr("移除快捷入口")).Danger().Chosen() {
+						a.togglePinnedWindow(hostID, app, win)
+					}
+				})
+				row.Children(func() {
+					ui.Box(c).Size(20, 20).Shrink(0).Center().Children(func() { a.renderAppIcon(c, app, 18) })
+					ui.Text(c, label).FontSize(12.5).FontWeight(500).Grow(1).MinWidth(0).SingleLine()
+					if st := a.windowShown(win); st != aiNone && st != aiIdle {
+						col := st.color(t)
+						ui.Box(c).Padding(1.5, 6).Radius(6).Shrink(0).Background(col.Alpha(0.14)).Children(func() {
+							ui.Text(c, st.text()).FontSize(10.5).FontWeight(600).TextColor(col).SingleLine()
+						})
+					}
+					sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted)
+				})
+				if row.Clicked() {
+					a.openWindowStreamWithMode(win, ConvertColumnSlice)
 				}
 			}
 			for _, s := range a.snapshot.Sessions {
-				if !s.Running || count >= 4 {
+				if !s.Running || count >= 6 {
 					continue
 				}
 				count++
@@ -1692,15 +2014,15 @@ func (a *App) renderSessionsRailCard(c *ui.Context, d sideDevice, connected, con
 		}
 
 		if count == 0 {
-			hint := tr("连上后显示 AI 与终端会话")
+			hint := tr("连上后可新建终端或添加窗口")
 			if connected {
-				hint = tr("暂无活跃 AI 或终端会话")
+				hint = tr("按需新建终端或添加常用窗口")
 			}
 			ui.Text(c, hint).FontSize(11.5).TextColor(t.TextMuted).Padding(4, 6)
 		}
 
 		ui.Box(c).FillWidth().Height(0.5).Margin(2, 6).Background(t.Text.Alpha(0.07))
-		newBtn := ui.ButtonBase(c.Key("rail-new-term")).FillWidth().Height(32).Padding(0, 6).Radius(8).Gap(7).
+		newBtn := ui.ButtonBase(c.Key("rail-new-term")).FillWidth().Height(31).Padding(0, 6).Radius(8).Gap(7).
 			AlignItems(ui.Center).Label(tr("新建终端")).FocusRing(false)
 		if newBtn.Hovered() {
 			newBtn.Background(t.Text.Alpha(0.05))
@@ -1720,18 +2042,26 @@ func (a *App) renderSessionsRailCard(c *ui.Context, d sideDevice, connected, con
 				openSubpage(navTerminals)
 			}
 		}
-	})
-}
 
-func (a *App) countRemoteWindows() int {
-	n := 0
-	for _, app := range a.snapshot.Apps {
-		if app.Category == protocol.CategoryTerminal {
-			continue
+		if !d.pc.server {
+			addWin := ui.ButtonBase(c.Key("rail-add-win")).FillWidth().Height(31).Padding(0, 6).Radius(8).Gap(7).
+				AlignItems(ui.Center).Label(tr("添加窗口…")).FocusRing(false)
+			if addWin.Hovered() {
+				addWin.Background(t.Text.Alpha(0.05))
+			}
+			addWin.Children(func() {
+				sf(c, "plus", svgPlus, 12).Color(t.TextMuted)
+				ui.Text(c, tr("添加窗口…")).FontSize(12.5).FontWeight(500).TextColor(t.Text.Alpha(0.85)).Grow(1).SingleLine()
+			})
+			if connected {
+				addWin.Menu(func(m *ui.Menu) { a.buildAddWindowMenu(m) })
+			} else if addWin.Clicked() && !connecting {
+				a.wantStayOnDevice = true
+				a.openComputer(d.pc, true)
+				a.page = navDevices
+			}
 		}
-		n += len(app.Windows)
-	}
-	return n
+	})
 }
 
 func (a *App) renderToolsRailCard(c *ui.Context, connected, connecting bool, openSubpage func(navPage)) {
@@ -1739,50 +2069,35 @@ func (a *App) renderToolsRailCard(c *ui.Context, connected, connecting bool, ope
 	railCard(c, func() {
 		ui.Text(c, tr("工具")).FontSize(12).FontWeight(600).TextColor(t.TextMuted).Padding(2, 6, 4, 6)
 
-		toolRow := func(key, sym string, ic *ui.SVG, label string, pg navPage, dimmed bool, trailing func()) {
+		toolRow := func(key, sym string, ic *ui.SVG, label string, pg navPage, trailing func()) {
 			b := ui.ButtonBase(c.Key("rail-tool-"+key)).FillWidth().Height(33).Padding(0, 6).Radius(8).Gap(8).
 				AlignItems(ui.Center).Label(label).FocusRing(false)
 			if b.Hovered() {
 				b.Background(t.Text.Alpha(0.05))
 			}
-			iconCol := t.Text.Alpha(0.75)
-			txtCol := t.Text.Alpha(0.92)
-			if dimmed {
-				iconCol = t.Text.Alpha(0.42)
-				txtCol = t.TextMuted
-			}
 			b.Children(func() {
 				ui.Box(c).Size(18, 18).Shrink(0).Center().Children(func() {
-					sf(c, sym, ic, 13.5).Color(iconCol)
+					sf(c, sym, ic, 13.5).Color(t.Text.Alpha(0.75))
 				})
-				ui.Text(c, label).FontSize(12.5).FontWeight(map[bool]int{true: 400, false: 500}[dimmed]).TextColor(txtCol).Grow(1).MinWidth(0).SingleLine()
+				ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(t.Text.Alpha(0.92)).Grow(1).MinWidth(0).SingleLine()
 				if trailing != nil {
 					trailing()
 				}
-				sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted.Alpha(map[bool]float32{true: 0.6, false: 1}[dimmed]))
+				sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted)
 			})
 			if b.Clicked() && !connecting {
 				openSubpage(pg)
 			}
 		}
 
-		toolRow("chat", "bubble.left.and.text.bubble.right", svgChat, tr("聊天"), navChat, false, func() {
+		toolRow("chat", "bubble.left.and.text.bubble.right", svgChat, tr("聊天"), navChat, func() {
 			if connected && a.chatUnread > 0 {
 				ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(t.Danger)
 			}
 		})
-		toolRow("ports", "arrow.left.arrow.right", svgArrows, tr("端口转发"), navPorts, false, func() {
+		toolRow("ports", "arrow.left.arrow.right", svgArrows, tr("端口转发"), navPorts, func() {
 			if connected && a.forwardCount() > 0 {
 				ui.Text(c, strconv.Itoa(a.forwardCount())).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
-			}
-		})
-		ui.Box(c).FillWidth().Height(0.5).Margin(2, 6).Background(t.Text.Alpha(0.06))
-		// De-emphasized single-window mode at the bottom of Tools.
-		toolRow("wins", "macwindow", svgWindow, tr("单个窗口"), navWindows, true, func() {
-			if connected {
-				if n := a.countRemoteWindows(); n > 0 {
-					ui.Text(c, strconv.Itoa(n)).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
-				}
 			}
 		})
 	})

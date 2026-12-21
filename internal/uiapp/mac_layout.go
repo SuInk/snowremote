@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"anyremote/internal/protocol"
+	"anyremote/internal/tailnet"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -64,22 +65,24 @@ func (a *App) computerStatus(c *ui.Context, sc sideComputer, reachable bool) (st
 
 // openComputer connects to a computer, or shows it when it is the connected one.
 func (a *App) openComputer(sc sideComputer, reachable bool) {
+	a.deviceSel = pcKey(sc)
 	switch {
 	case a.sideConnected(sc):
 		if !a.onComputerPage() {
-			a.page = navWindows
+			a.page = navDevices
 		}
 		a.leaveStreamIfOpen()
 	case reachable && !(a.connecting && a.desiredEndpoint == sc.ep):
 		a.selectedHostID = sc.ep
 		a.endpointInput = sc.ep
+		a.wantStayOnDevice = a.page != navTerminals
 		if len(sc.eps) > 1 {
 			a.connectToEndpoints(sc.eps)
 		} else {
 			a.connectToEndpoint(sc.ep)
 		}
 		if a.page != navTerminals {
-			a.page = navWindows
+			a.page = navDevices
 		}
 		a.leaveStreamIfOpen()
 	}
@@ -113,7 +116,12 @@ func (a *App) renderMacSubpageNav(c *ui.Context) {
 		{navTerminals, tr("终端")},
 		{navChat, tr("聊天")},
 		{navPorts, tr("端口转发")},
-		{navWindows, tr("窗口")},
+	}
+	if a.page == navWindows {
+		tabs = append(tabs, struct {
+			pg    navPage
+			label string
+		}{navWindows, tr("窗口")})
 	}
 	ui.Row(c).Height(28).Padding(2).Radius(8).Gap(2).Shrink(0).AlignItems(ui.Center).Background(t.Text.Alpha(0.055)).Children(func() {
 		for _, tb := range tabs {
@@ -354,6 +362,14 @@ func (a *App) myPhones() []myPhone {
 		seen[sc.id] = true
 		seenName[norm(sc.name)] = true
 	}
+	for _, d := range a.accountDevices() {
+		if d.IsSelf || d.isComputer() {
+			seen[d.DeviceID] = true
+			if d.DeviceName != "" {
+				seenName[norm(d.DeviceName)] = true
+			}
+		}
+	}
 	var out []myPhone
 	add := func(id, name, idle string, paired bool) {
 		if seen[id] || (name != "" && seenName[norm(name)]) {
@@ -371,6 +387,35 @@ func (a *App) myPhones() []myPhone {
 			p.status, p.on = tr("正在控制这台电脑"), true
 		}
 		out = append(out, p)
+	}
+	for _, d := range a.accountDevices() {
+		if !d.IsSelf && !d.isComputer() {
+			sub := tr("手机")
+			if ago := offlineAgoText(d.LastSeen); ago != "" {
+				sub += " · " + ago
+			}
+			add(d.DeviceID, firstNonEmpty(d.DeviceName, tr("手机")), sub, false)
+		}
+	}
+	if st := tailnet.Current(); len(st.Peers) > 0 {
+		for _, p := range st.Peers {
+			osLow := strings.ToLower(strings.TrimSpace(p.OS))
+			if osLow != "ios" && osLow != "ipados" && osLow != "android" && !isPhoneName(p.Name) {
+				continue
+			}
+			id := "ts:" + p.Name
+			if len(p.IPs) > 0 {
+				id = "ts:" + p.IPs[0]
+			}
+			sub := tr("离线") + " · Tailscale"
+			if p.Online {
+				sub = tr("在线") + " · Tailscale"
+			}
+			add(id, p.Name, sub, false)
+			if p.Online && len(out) > 0 && out[len(out)-1].id == id {
+				out[len(out)-1].on = true
+			}
+		}
 	}
 	if a.localHost != nil {
 		for _, p := range a.localHost.TrustedPeers() {

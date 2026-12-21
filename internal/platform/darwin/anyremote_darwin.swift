@@ -149,9 +149,17 @@ final class H264Encoder {
 
     private func makeSession(width: Int, height: Int) -> Bool {
         invalidate()
-        // Try HEVC (with low-latency rate control, then without), then H.264 the same way.
+        // For full-chroma HEVC 4:4:4 (high-clarity desktop mode), avoid FaceTime's strict per-frame
+        // EnableLowLatencyRateControl CBR cap (which cuts UI text keyframe quality in half on static
+        // screens); RealTime + AllowFrameReordering=false still encodes with 0-frame reordering delay!
         var tries: [(CMVideoCodecType, Bool)] = []
-        if preferHEVC { tries += [(kCMVideoCodecType_HEVC, true), (kCMVideoCodecType_HEVC, false)] }
+        if preferHEVC {
+            if fullChroma {
+                tries += [(kCMVideoCodecType_HEVC, false), (kCMVideoCodecType_HEVC, true)]
+            } else {
+                tries += [(kCMVideoCodecType_HEVC, true), (kCMVideoCodecType_HEVC, false)]
+            }
+        }
         tries += [(kCMVideoCodecType_H264, true), (kCMVideoCodecType_H264, false)]
         for (codec, lowLatency) in tries {
             var spec: [CFString: Any] = [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true]
@@ -178,6 +186,9 @@ final class H264Encoder {
             VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: 60 as CFNumber)
             VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: fps as CFNumber)
             VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: rate(isHEVC) as CFNumber)
+            if !lowLatency && fullChroma {
+                VTSessionSetProperty(s, key: kVTCompressionPropertyKey_Quality, value: 0.94 as CFNumber)
+            }
             VTCompressionSessionPrepareToEncodeFrames(s)
             session = s
             hevc = isHEVC
@@ -360,10 +371,36 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         super.init()
     }
 
+    private func nativeBackingScale(for frame: CGRect) -> Double {
+        let did: CGDirectDisplayID? = captureDisplay ?? displayIDOfStream(windowID)
+        if let did, let mode = CGDisplayCopyDisplayMode(did), mode.width > 0 {
+            return min(2.0, max(1.0, Double(mode.pixelWidth) / Double(mode.width)))
+        }
+        // Single window: match the display holding most of the window so 1x monitors stay 1x and Retina stays 2x.
+        var count: UInt32 = 0
+        if CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 {
+            var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+            if CGGetActiveDisplayList(count, &ids, &count) == .success {
+                var bestID: CGDirectDisplayID = 0
+                var bestArea: CGFloat = -1
+                for id in ids.prefix(Int(count)) {
+                    let inter = CGDisplayBounds(id).intersection(frame)
+                    let area = inter.isNull ? 0 : inter.width * inter.height
+                    if area > bestArea { bestArea = area; bestID = id }
+                }
+                if bestID != 0, let mode = CGDisplayCopyDisplayMode(bestID), mode.width > 0 {
+                    return min(2.0, max(1.0, Double(mode.pixelWidth) / Double(mode.width)))
+                }
+            }
+        }
+        return 2.0
+    }
+
     private func buildConfig(frame: CGRect, fps: Int, maxW: Int, cursor: Bool) -> SCStreamConfiguration {
         let cfg = SCStreamConfiguration()
-        let naturalW = max(240.0, Double(frame.width) * 2.0)
-        let naturalH = max(180.0, Double(frame.height) * 2.0)
+        let backing = nativeBackingScale(for: frame)
+        let naturalW = max(240.0, Double(frame.width) * backing)
+        let naturalH = max(180.0, Double(frame.height) * backing)
         var outW = Int(naturalW)
         var outH = Int(naturalH)
         if outW > maxW {
