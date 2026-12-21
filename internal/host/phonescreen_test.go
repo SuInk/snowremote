@@ -39,7 +39,7 @@ func (p *fitProvider) StartWindowStream(_ context.Context, opts platform.StreamO
 type fitCtrl struct{ p *fitProvider }
 
 func (fitCtrl) Update(platform.StreamOptions) {}
-func (c fitCtrl) SetDisplayFit(w, h int) {
+func (c fitCtrl) SetDisplayFit(w, h int, _ bool) {
 	c.p.mu.Lock()
 	c.p.fits = append(c.p.fits, [2]int{w, h})
 	c.p.mu.Unlock()

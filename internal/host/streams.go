@@ -12,13 +12,83 @@ import (
 type winStream struct {
 	winID      uint32
 	cancel     context.CancelFunc
-	ctrl       platform.StreamController
-	showCursor bool
+	ctrl       platform.StreamController // set once the capture runs, under streamMu: read it with control
+	showCursor atomic.Bool
 
 	seq        atomic.Uint32 // this window's frame numbers, so the device can spot one lost
 	needKey    atomic.Bool   // a video picture was lost: send nothing until a keyframe
 	lastKeyReq atomic.Int64  // when a keyframe was last asked for (unix ms)
 	lastHash   atomic.Uint64 // JPEG: the last picture, to skip an identical one
+}
+
+// control is the stream's controller, or nil while the capture is still starting.
+func (c *clientConn) control(ws *winStream) platform.StreamController {
+	if ws == nil {
+		return nil
+	}
+	c.streamMu.Lock()
+	defer c.streamMu.Unlock()
+	return ws.ctrl
+}
+
+// streamOp is one thing a device asked of its streams: starting, changing or stopping them.
+type streamOp struct {
+	run func()
+	// starts: it starts a stream; replaces: it ends every stream there was, so starts that are
+	// still waiting before it needn't be made at all.
+	starts, replaces bool
+}
+
+// queueStreamOp runs the device's stream requests one after another, in order, apart from its other
+// messages: a whole display's stream can take the computer seconds to start (its virtual screen),
+// and a connection that answered nothing meanwhile was taken for a lost one.
+func (c *clientConn) queueStreamOp(op streamOp) {
+	c.streamOpMu.Lock()
+	defer c.streamOpMu.Unlock()
+	if op.replaces {
+		kept := c.streamOps[:0]
+		for _, o := range c.streamOps {
+			if !o.starts {
+				kept = append(kept, o)
+			}
+		}
+		c.streamOps = kept
+	}
+	c.streamOps = append(c.streamOps, op)
+	if !c.streamOpBusy {
+		c.streamOpBusy = true
+		go c.runStreamOps()
+	}
+}
+
+func (c *clientConn) runStreamOps() {
+	for {
+		c.streamOpMu.Lock()
+		if len(c.streamOps) == 0 {
+			c.streamOpBusy = false
+			c.streamOpMu.Unlock()
+			return
+		}
+		op := c.streamOps[0]
+		c.streamOps = append([]streamOp(nil), c.streamOps[1:]...)
+		c.streamOpMu.Unlock()
+		if c.isClosed() {
+			continue // close stopped the streams
+		}
+		op.run()
+		if op.starts && c.isClosed() {
+			c.stopStream() // the device left while it started: close may have come too early to stop it
+		}
+	}
+}
+
+func (c *clientConn) isClosed() bool {
+	select {
+	case <-c.closed:
+		return true
+	default:
+		return false
+	}
 }
 
 // stream is the window's stream, or nil. Callers don't hold streamMu.

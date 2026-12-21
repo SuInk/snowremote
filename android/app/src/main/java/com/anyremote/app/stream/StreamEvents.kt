@@ -36,7 +36,7 @@ class StreamEvents private constructor(private val model: AppModel) {
     var textBoxClicked by mutableStateOf(0L to 0)
         private set
     val screenStills = mutableStateMapOf<String, Bitmap>()
-    /** Each computer's desktop picture from when it was last connected: shown while it's offline. */
+    /** Each computer's desktop picture from when it was last connected: the computers list's pictures. */
     val wallpapers = mutableStateMapOf<String, Bitmap>()
 
     init {
@@ -64,7 +64,10 @@ class StreamEvents private constructor(private val model: AppModel) {
         }
     }
 
-    /// The computer's last whole-screen still, loaded from disk the first time it's asked for.
+    /// A computer's picture in the computers list: its desktop picture, or, when it sends none, its screen.
+    fun cardPicture(hostId: String): Bitmap? = wallpapers[hostId] ?: screenStills[hostId]
+
+    /// The computer's desktop picture and last whole-screen still, loaded from disk the first time they're asked for.
     fun loadStill(hostId: String) {
         if (hostId.isEmpty()) return
         val core = model.core ?: return

@@ -44,13 +44,18 @@ extension AppModel {
     var tailnetLoggedIn: Bool { UserDefaults.standard.bool(forKey: Self.tailnetLoggedInKey) }
 
     /// The welcome (登录 Tailscale) instead of the computers: the node isn't on a tailnet, and isn't
-    /// just starting up after having been on one.
+    /// just starting up after having been on one. Never over computers this phone already knows:
+    /// signing in is under 设置 then.
     var tailnetNeedsLogin: Bool {
+        if !saved.isEmpty { return false }
         // The user's own WireGuard network finds and reaches computers too: no need for Tailscale.
         if wireguardOn && !wireguardConfig.isEmpty { return false }
         switch tailnet.state {
         case "running": return false
-        case "starting": return !(tailnetOn && tailnetLoggedIn)
+        // "off" is also how it stands at launch, before the node said anything.
+        case "off", "starting": return !(tailnetOn && tailnetLoggedIn)
+        // Without a page to sign in at yet, it may still be starting up.
+        case "needs_login": return !(tailnetOn && tailnetLoggedIn && (tailnet.authURL ?? "").isEmpty)
         default: return true
         }
     }
