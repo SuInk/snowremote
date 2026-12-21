@@ -718,8 +718,13 @@ enum DisplayLink {
         return CGCompleteDisplayConfiguration(cfg, .forSession) == .success
     }
 
-    /// Switches d to a plain mode of the same size and back to mode, then checks it is back.
-    static func renegotiate(_ d: CGDirectDisplayID, mode: Int32) {
+    /// Switches d to a plain mode of the same size and back to mode, then checks it is back. It takes
+    /// seconds: once hurry says so it only puts the mode back.
+    static func renegotiate(_ d: CGDirectDisplayID, mode: Int32, hurry: () -> Bool) {
+        func pause(_ seconds: Double) {
+            let end = Date().addingTimeInterval(seconds)
+            while Date() < end && !hurry() { Thread.sleep(forTimeInterval: 0.02) }
+        }
         guard let want = describe(d, mode),
               let count = fn("CGSGetNumberOfDisplayModes", CountFn.self) else { return }
         var n: Int32 = 0
@@ -731,11 +736,11 @@ enum DisplayLink {
                 break
             }
         }
-        guard other >= 0, set(d, other) else { return }
-        Thread.sleep(forTimeInterval: 1.5)
+        guard other >= 0, !hurry(), set(d, other) else { return }
+        pause(1.5)
         for _ in 0..<3 {
             if set(d, mode) {
-                Thread.sleep(forTimeInterval: 1)
+                pause(1)
                 if currentMode(d) == mode { return }
             }
             Thread.sleep(forTimeInterval: 0.5)
@@ -1069,8 +1074,23 @@ final class PhoneScreen: @unchecked Sendable {
     private var savedFrames: [UInt32: CGRect] = [:] // the display's windows before: macOS doesn't put back all of them
     private var savedMode: Int32 = -1 // the display's own mode before, to bring its picture back sharp
 
-    /// Pixels the screen can have on either side, so both of a phone's shapes fit, upright and turned.
-    private static let maxPixels = 3200
+    /// What a display given back still needs, done a little later and off the lock, so that a stream
+    /// started again meanwhile doesn't wait seconds for it: it takes these over instead.
+    private struct Settling {
+        let token: Int
+        var frames: [UInt32: CGRect]
+        let mode: Int32
+    }
+    private var settling: [CGDirectDisplayID: Settling] = [:]
+    private var settleToken = 0
+    private let settleQueue = DispatchQueue(label: "anyremote.phone-screen.settle")
+    private let modeLock = NSLock() // held while a display's mode is switched away and back; taken after lock, never before
+    private let calledOffLock = NSLock()
+    private var calledOff = Set<Int>() // tokens of settling that a new stream took over
+
+    /// Pixels the screen can have on either side, so both of a phone's shapes fit, upright and turned,
+    /// and 1920 points at two pixels each (platform.exactScreenMax).
+    private static let maxPixels = 3840
 
     /// The phone-shaped screen for the display physical, w × h points, made if need be; its ID, or
     /// nil when it can't be had (the stream then shows the display as it is).
@@ -1087,12 +1107,27 @@ final class PhoneScreen: @unchecked Sendable {
                 }
                 return virtualID
             }
-            guard users == 0 else { return nil } // another display has it
+            // Another display has it. Switching from that one, its stream is just about to end.
+            for _ in 0..<50 where users > 0 {
+                lock.unlock()
+                Thread.sleep(forTimeInterval: 0.02)
+                lock.lock()
+            }
+            guard users == 0 else {
+                setLastError("the phone screen shows another display")
+                return nil
+            }
             teardownLocked()
         }
-        guard makeLocked(physical: physical, w: w, h: h) else {
+        let began = Date()
+        if !makeLocked(physical: physical, w: w, h: h) {
             teardownLocked()
-            return nil
+            // Once more, unless that already took long: the Mac may have been busy with its screens.
+            guard Date().timeIntervalSince(began) < 7 else { return nil }
+            guard makeLocked(physical: physical, w: w, h: h) else {
+                teardownLocked()
+                return nil
+            }
         }
         users = 1
         return virtualID
@@ -1114,7 +1149,8 @@ final class PhoneScreen: @unchecked Sendable {
         let idle = users == 0
         lock.unlock()
         guard idle else { return }
-        queue.asyncAfter(deadline: .now() + 2) { [weak self] in
+        // Long enough that leaving the desktop and coming straight back finds it still there.
+        queue.asyncAfter(deadline: .now() + 5) { [weak self] in
             guard let self else { return }
             self.lock.lock()
             if self.users == 0 && self.generation == gen { self.teardownLocked() }
@@ -1130,15 +1166,66 @@ final class PhoneScreen: @unchecked Sendable {
         if display != nil && users == 0 && (physicalID == physical || virtualID == physical) { teardownLocked() }
     }
 
-    func isVirtual(_ id: CGDirectDisplayID) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return display != nil && id == virtualID
+    func isVirtual(_ id: CGDirectDisplayID) -> Bool { shownNow?.virtual == id }
+
+    /// The display being shown as a phone's screen, as it was before: macOS lists it as a mirror
+    /// of the phone's screen meanwhile, without a name or a place.
+    struct Shown {
+        let virtual, physical: CGDirectDisplayID
+        let name: String?
+        let bounds: CGRect
+        let main: Bool
+    }
+
+    private let shownLock = NSLock() // of its own: lock is held for seconds while a screen is made
+    private var shown: Shown?
+    var shownNow: Shown? {
+        get { shownLock.lock(); defer { shownLock.unlock() }; return shown }
+        set { shownLock.lock(); defer { shownLock.unlock() }; shown = newValue }
     }
 
     // MARK: Making and unmaking
 
+    // Each in an autorelease pool of its own: the threads that come here (Go's) have none that
+    // drains, and a reference left in one kept a screen alive for good after it was let go.
     private func makeLocked(physical: CGDirectDisplayID, w: Int, h: Int) -> Bool {
+        autoreleasepool { makePooled(physical: physical, w: w, h: h) }
+    }
+
+    private func reshapeLocked(w: Int, h: Int) -> Bool {
+        autoreleasepool { reshapePooled(w: w, h: h) }
+    }
+
+    private func teardownLocked() {
+        autoreleasepool { teardownPooled() }
+    }
+
+    private static let vendor: UInt32 = 0xA7E0
+
+    private static func onlineDisplays() -> [CGDirectDisplayID] {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 32)
+        var n: UInt32 = 0
+        guard CGGetOnlineDisplayList(UInt32(ids.count), &ids, &n) == .success else { return [] }
+        return Array(ids.prefix(Int(n)))
+    }
+
+    /// A serial number no phone screen there is now has (another AnyRemote's, or one still going
+    /// away): macOS doesn't bring up a second screen with the same one.
+    private static func freeSerial() -> UInt32 {
+        let taken = Set(onlineDisplays().filter { CGDisplayVendorNumber($0) == vendor }.map { CGDisplaySerialNumber($0) })
+        return (1...32).first { !taken.contains($0) } ?? 1
+    }
+
+    private func makePooled(physical: CGDirectDisplayID, w: Int, h: Int) -> Bool {
+        // What was left to do for the display is taken over, and its mode is its own again.
+        let before = settling.removeValue(forKey: physical)
+        if let before {
+            calledOffLock.lock()
+            calledOff.insert(before.token)
+            calledOffLock.unlock()
+            modeLock.lock()
+            modeLock.unlock()
+        }
         guard let descClass = NSClassFromString("CGVirtualDisplayDescriptor") as? NSObject.Type,
               let displayClass = NSClassFromString("CGVirtualDisplay") else {
             setLastError("CGVirtualDisplay not available")
@@ -1152,9 +1239,9 @@ final class PhoneScreen: @unchecked Sendable {
         // About a phone's density, 460 pixels an inch: what the Mac takes the screen's size for.
         let mm = Double(Self.maxPixels) / 460.0 * 25.4
         desc.setValue(NSValue(size: NSSize(width: mm, height: mm)), forKey: "sizeInMillimeters")
-        desc.setValue(NSNumber(value: UInt32(0xA7E0)), forKey: "vendorID")
+        desc.setValue(NSNumber(value: Self.vendor), forKey: "vendorID")
         desc.setValue(NSNumber(value: UInt32(0x0001)), forKey: "productID")
-        desc.setValue(NSNumber(value: UInt32(0x0001)), forKey: "serialNum")
+        desc.setValue(NSNumber(value: Self.freeSerial()), forKey: "serialNum")
 
         // [[CGVirtualDisplay alloc] initWithDescriptor:desc]
         typealias InitFn = @convention(c) (UnsafeMutableRawPointer, Selector, AnyObject) -> UnsafeMutableRawPointer?
@@ -1174,13 +1261,18 @@ final class PhoneScreen: @unchecked Sendable {
         display = vd
         virtualID = id
         physicalID = physical
-        savedFrames = Self.windowFrames(on: CGDisplayBounds(physical))
-        savedMode = DisplayLink.currentMode(physical)
+        shownNow = Shown(virtual: id, physical: physical, name: displayNames()[physical],
+                         bounds: CGDisplayBounds(physical), main: CGMainDisplayID() == physical)
+        savedFrames = before.flatMap { $0.frames.isEmpty ? nil : $0.frames } ?? Self.windowFrames(on: CGDisplayBounds(physical))
+        savedMode = before?.mode ?? DisplayLink.currentMode(physical)
         guard reshapeLocked(w: w, h: h) else { return false }
 
         // The display shows what the phone-shaped screen shows. For this app only: undone when it quits.
         var cfg: CGDisplayConfigRef?
-        guard CGBeginDisplayConfiguration(&cfg) == .success else { return false }
+        guard CGBeginDisplayConfiguration(&cfg) == .success else {
+            setLastError("could not begin mirroring display \(physical)")
+            return false
+        }
         if CGConfigureDisplayMirrorOfDisplay(cfg, physical, id) != .success {
             CGCancelDisplayConfiguration(cfg)
             setLastError("could not mirror display \(physical)")
@@ -1194,10 +1286,13 @@ final class PhoneScreen: @unchecked Sendable {
     }
 
     /// Offers the modes of a w × h point screen and switches to the Retina one.
-    private func reshapeLocked(w: Int, h: Int) -> Bool {
+    private func reshapePooled(w: Int, h: Int) -> Bool {
         let modes = [Self.mode(w * 2, h * 2), Self.mode(w, h)].compactMap { $0 }
         guard let vd = display, modes.count == 2,
-              let settingsClass = NSClassFromString("CGVirtualDisplaySettings") as? NSObject.Type else { return false }
+              let settingsClass = NSClassFromString("CGVirtualDisplaySettings") as? NSObject.Type else {
+            setLastError("phone screen: no modes to offer")
+            return false
+        }
         let settings = settingsClass.init()
         settings.setValue(modes, forKey: "modes")
         settings.setValue(NSNumber(value: UInt32(1)), forKey: "hiDPI")
@@ -1253,7 +1348,7 @@ final class PhoneScreen: @unchecked Sendable {
     /// Waits for the screen to take its new size, which a moment after the switch is what the
     /// stream will capture.
     private func waitForBounds(w: Int, h: Int) -> Bool {
-        for _ in 0..<40 {
+        for _ in 0..<120 { // usually well under a second, but two seconds and more on a busy Mac
             let b = CGDisplayBounds(virtualID)
             if Int(b.width) == w && Int(b.height) == h { return true }
             Thread.sleep(forTimeInterval: 0.05)
@@ -1262,7 +1357,7 @@ final class PhoneScreen: @unchecked Sendable {
         return false
     }
 
-    private func teardownLocked() {
+    private func teardownPooled() {
         guard display != nil else { return }
         if physicalID != 0 {
             var cfg: CGDisplayConfigRef?
@@ -1279,25 +1374,74 @@ final class PhoneScreen: @unchecked Sendable {
         for _ in 0..<40 where physicalID != 0 && CGDisplayMirrorsDisplay(physicalID) != kCGNullDirectDisplay {
             Thread.sleep(forTimeInterval: 0.05)
         }
-        // Back from showing the phone's screen, a monitor sometimes keeps a blurry signal while the
-        // picture itself is sharp (screenshots look fine): another mode and back makes the Mac and
-        // the monitor agree on the signal again.
-        if physicalID != 0 && savedMode >= 0 {
-            DisplayLink.renegotiate(physicalID, mode: savedMode)
+        // And for the screen to be gone, before another is made.
+        let gone = virtualID
+        for _ in 0..<20 where Self.onlineDisplays().contains(gone) { Thread.sleep(forTimeInterval: 0.05) }
+        if physicalID != 0 {
+            settleToken += 1
+            settling[physicalID] = Settling(token: settleToken, frames: savedFrames, mode: savedMode)
+            settle(physicalID, token: settleToken)
         }
         savedMode = -1
+        savedFrames = [:]
         virtualID = 0
         physicalID = 0
+        shownNow = nil
         size = (0, 0)
         users = 0
+    }
+
+    /// Finishes giving a display back, unless a stream takes it again first.
+    private func settle(_ physical: CGDirectDisplayID, token: Int) {
         // macOS puts most windows back where they were; one it squeezed onto the phone's screen
         // sometimes stays squeezed. Give those their place back, once the screen has settled.
-        let frames = savedFrames
-        savedFrames = [:]
-        if !frames.isEmpty {
-            Thread.sleep(forTimeInterval: 0.6)
-            Self.restore(frames)
+        settleQueue.asyncAfter(deadline: .now() + 0.6) { [self] in
+            lock.lock()
+            defer { lock.unlock() }
+            guard let s = settling[physical], s.token == token else { return }
+            Self.restore(s.frames)
+            settling[physical]?.frames = [:]
         }
+        settleQueue.asyncAfter(deadline: .now() + 5) { [self] in sharpen(physical, token: token) }
+    }
+
+    /// Back from showing the phone's screen, a monitor sometimes keeps a blurry signal while the
+    /// picture itself is sharp (screenshots look fine): another mode and back makes the Mac and
+    /// the monitor agree on the signal again.
+    private func sharpen(_ physical: CGDirectDisplayID, token: Int) {
+        // Not under a stream of the display as it is, which would show it: once that has ended.
+        sessionsLock.lock()
+        let watched = sessions.values.contains { $0.captureDisplay == nil && displayIDOfStream($0.windowID) == physical }
+        sessionsLock.unlock()
+        lock.lock()
+        let left = settling[physical]
+        lock.unlock()
+        guard let left, left.token == token else {
+            calledOffLock.lock()
+            calledOff.remove(token)
+            calledOffLock.unlock()
+            return
+        }
+        if watched {
+            settleQueue.asyncAfter(deadline: .now() + 5) { [self] in sharpen(physical, token: token) }
+            return
+        }
+        // Not under lock: a stream that wants the display holds that while it waits for modeLock.
+        modeLock.lock()
+        if left.mode >= 0 {
+            DisplayLink.renegotiate(physical, mode: left.mode) { [self] in
+                calledOffLock.lock()
+                defer { calledOffLock.unlock() }
+                return calledOff.contains(token)
+            }
+        }
+        modeLock.unlock()
+        calledOffLock.lock()
+        calledOff.remove(token)
+        calledOffLock.unlock()
+        lock.lock()
+        if settling[physical]?.token == token { settling[physical] = nil }
+        lock.unlock()
     }
 
     /// The ordinary windows showing on the display with bounds display, by window number.
@@ -1984,28 +2128,38 @@ public func ar_write_clipboard_files(_ cPaths: UnsafePointer<CChar>?) -> Int64 {
 
 /// The displays, as JSON: [{"display_id": <stream ID>, "name", "main", "bounds": {x,y,width,height}}].
 /// display_id is what ar_stream_start and ar_inject_input_json take for the whole display.
-@_cdecl("ar_list_displays_json")
-public func ar_list_displays_json() -> UnsafeMutablePointer<CChar>? {
-    var count: UInt32 = 0
-    guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return allocCString("[]") }
-    var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
-    guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return allocCString("[]") }
+private func displayNames() -> [CGDirectDisplayID: String] {
     var names: [CGDirectDisplayID: String] = [:]
     for screen in NSScreen.screens {
         if let n = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
             names[n.uint32Value] = screen.localizedName
         }
     }
+    return names
+}
+
+@_cdecl("ar_list_displays_json")
+public func ar_list_displays_json() -> UnsafeMutablePointer<CChar>? {
+    var count: UInt32 = 0
+    guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return allocCString("[]") }
+    var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+    guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return allocCString("[]") }
+    let names = displayNames()
     let main = CGMainDisplayID()
-    // The phone-shaped screen is how a display is shown, not a display of its own; a display
-    // mirroring another shows the same picture, so only the one it mirrors is listed.
-    let out: [[String: Any]] = ids.prefix(Int(count))
-        .filter { !PhoneScreen.shared.isVirtual($0) && CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay }.map { id in
-        let b = CGDisplayBounds(id)
+    let shown = PhoneScreen.shared.shownNow
+    // A display mirroring another shows the same picture, so only the one it mirrors is listed.
+    let own = ids.prefix(Int(count)).filter { CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay }
+    let out: [[String: Any]] = own.compactMap { listed in
+        // The phone-shaped screen is how a display is shown, not a display of its own: in its
+        // place, the display it stands for.
+        let stands = shown.flatMap { $0.virtual == listed ? $0 : nil }
+        if let stands, own.contains(stands.physical) { return nil }
+        let id = stands?.physical ?? listed
+        let b = stands?.bounds ?? CGDisplayBounds(id)
         return [
             "display_id": Int(id | displayStreamFlag),
-            "name": names[id] ?? (CGDisplayIsBuiltin(id) != 0 ? "内建显示器" : "显示器"),
-            "main": id == main,
+            "name": stands?.name ?? names[id] ?? (CGDisplayIsBuiltin(id) != 0 ? "内建显示器" : "显示器"),
+            "main": stands?.main ?? (id == main),
             "bounds": ["x": b.minX, "y": b.minY, "width": b.width, "height": b.height],
         ]
     }
@@ -2688,8 +2842,8 @@ private func wallpaperJPEG(
     _ outLen: UnsafeMutablePointer<Int32>?
 ) -> UnsafeMutableRawPointer? {
     var image: CGImage?
-    let screen: NSScreen? = Thread.isMainThread ? NSScreen.screens.first : DispatchQueue.main.sync { NSScreen.screens.first }
-    if let screen, let url = NSWorkspace.shared.desktopImageURL(for: screen),
+    // Not through the main queue: nothing runs it in anyremoted, and waiting on it would hang forever.
+    if let screen = NSScreen.screens.first, let url = NSWorkspace.shared.desktopImageURL(for: screen),
        let src = CGImageSourceCreateWithURL(url as CFURL, nil) {
         image = CGImageSourceCreateThumbnailAtIndex(src, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,

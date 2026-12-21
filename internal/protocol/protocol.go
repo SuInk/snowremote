@@ -573,6 +573,9 @@ type StartWindowStreamRequest struct {
 	// that can't make one streams the display as it is.
 	FitWidth  int `json:"fit_width,omitempty"`
 	FitHeight int `json:"fit_height,omitempty"`
+	// FitExact makes FitWidth × FitHeight the virtual screen's own size in points (a resolution
+	// picked by the user) rather than a device's shape. Older computers take it for a shape.
+	FitExact bool `json:"fit_exact,omitempty"`
 	// Privacy, for a whole display, covers the computer's own screens while the stream runs (隐私
 	// 屏保): people by the computer don't see what is done from the device, which still does.
 	Privacy bool `json:"privacy,omitempty"`
@@ -586,6 +589,12 @@ func (r StartWindowStreamRequest) WithFit(width, height int) StartWindowStreamRe
 	} else {
 		r.FitWidth, r.FitHeight = 0, 0
 	}
+	return r
+}
+
+// WithFitExact is the request with its fit, if it has one, as the screen's own size.
+func (r StartWindowStreamRequest) WithFitExact(on bool) StartWindowStreamRequest {
+	r.FitExact = on && r.FitWidth > 0
 	return r
 }
 

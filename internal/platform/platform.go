@@ -32,6 +32,7 @@ type StreamOptions struct {
 	// display is shown through a virtual screen of that shape (PhoneScreenSize). Zero: as it is.
 	FitWidth  int
 	FitHeight int
+	FitExact  bool // FitWidth × FitHeight is that screen's own size (ExactScreenSize)
 }
 
 // DisplayFitter is a StreamController of a whole display that can change the shape of the virtual
@@ -43,7 +44,7 @@ type PrivacyCurtain interface {
 }
 
 type DisplayFitter interface {
-	SetDisplayFit(width, height int)
+	SetDisplayFit(width, height int, exact bool)
 }
 
 // Phone-shaped screens are this many points across their short side: narrow enough to have the
@@ -70,6 +71,31 @@ func PhoneScreenSize(width, height int) (int, int) {
 		return phoneScreenShort, l
 	}
 	return l, phoneScreenShort
+}
+
+// Limits of a virtual screen of a size picked by the user, in points. The long one is half the
+// pixels a virtual screen can have (PhoneScreen.maxPixels), for two pixels a point.
+const (
+	exactScreenMin = 600
+	exactScreenMax = 1920
+)
+
+// ExactScreenSize is the virtual screen, in points, for a resolution picked by the user: that size,
+// within what the screen can be, both sides even. Zero for a size that isn't one.
+func ExactScreenSize(width, height int) (int, int) {
+	if width <= 0 || height <= 0 {
+		return 0, 0
+	}
+	side := func(v int) int { return min(exactScreenMax, max(exactScreenMin, v)) &^ 1 }
+	return side(width), side(height)
+}
+
+// FitScreenSize is the virtual screen for a fit: exactly that size, or a phone's of that shape.
+func FitScreenSize(width, height int, exact bool) (int, int) {
+	if exact {
+		return ExactScreenSize(width, height)
+	}
+	return PhoneScreenSize(width, height)
 }
 
 // CapturedFrame holds an encoded window frame captured from an individual app window.

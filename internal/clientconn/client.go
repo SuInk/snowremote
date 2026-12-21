@@ -99,6 +99,7 @@ type Client struct {
 	viaTailnet  bool
 	streamCodec atomic.Value  // string: "h264" or ""
 	privacy     atomic.Bool   // whole displays: cover the computer's screens (SetPrivacy)
+	fitExact    atomic.Bool   // displayFit is the very size, not a shape (SetDisplaySize)
 	displayFit  atomic.Uint64 // the screen whole displays are shaped to: width<<32 | height, points
 
 	// Smart Input Coalescer State
@@ -567,7 +568,7 @@ func (c *Client) StartWindowStreamAlongside(windowID uint32, maxFPS, maxWidth, q
 		PreferRTC:   !c.forceTCP.Load(),
 		Codec:       c.StreamCodec(),
 		Add:         true,
-	}.WithFit(c.DisplayFit()).WithPrivacy(c.privacy.Load()))
+	}.WithFit(c.DisplayFit()).WithFitExact(c.fitExact.Load()).WithPrivacy(c.privacy.Load()))
 }
 
 // StopOneWindowStream stops one window's stream, leaving the others.
@@ -585,7 +586,7 @@ func (c *Client) StartWindowStreamEx(windowID uint32, maxFPS, maxWidth, quality 
 		AdaptiveABR: adaptiveABR,
 		PreferRTC:   !c.forceTCP.Load(),
 		Codec:       c.StreamCodec(),
-	}.WithFit(c.DisplayFit()).WithPrivacy(c.privacy.Load()))
+	}.WithFit(c.DisplayFit()).WithFitExact(c.fitExact.Load()).WithPrivacy(c.privacy.Load()))
 }
 
 func (c *Client) UpdateWindowStream(windowID uint32, maxFPS, maxWidth, quality int, showCursor bool) error {
@@ -602,7 +603,7 @@ func (c *Client) UpdateWindowStreamEx(windowID uint32, maxFPS, maxWidth, quality
 		AdaptiveABR: adaptiveABR,
 		PreferRTC:   !c.forceTCP.Load(),
 		Codec:       c.StreamCodec(),
-	}.WithFit(c.DisplayFit()).WithPrivacy(c.privacy.Load()))
+	}.WithFit(c.DisplayFit()).WithFitExact(c.fitExact.Load()).WithPrivacy(c.privacy.Load()))
 }
 
 // SetStreamCodec picks how window streams come: "h264" for video, "" for JPEG pictures.
@@ -612,6 +613,18 @@ func (c *Client) SetStreamCodec(codec string) { c.streamCodec.Store(codec) }
 // device's), through a virtual screen on the computer; zero shows them as they are. It goes with
 // the next start or update of a display's stream.
 func (c *Client) SetDisplayFit(width, height int) {
+	c.fitExact.Store(false)
+	c.storeFit(width, height)
+}
+
+// SetDisplaySize asks for whole displays at width × height points exactly, a resolution the user
+// picked, in place of SetDisplayFit's shape.
+func (c *Client) SetDisplaySize(width, height int) {
+	c.fitExact.Store(true)
+	c.storeFit(width, height)
+}
+
+func (c *Client) storeFit(width, height int) {
 	if width <= 0 || height <= 0 {
 		c.displayFit.Store(0)
 		return

@@ -20,6 +20,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -125,6 +127,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// Starts looking for computers and reconnects to the last one, at launch and on coming back.
     fun becameActive() {
         active = true
+        offlineSince.clear() // nobody looked while the app was away
+        updateOnTop()
         tailnet.startIfOn()
         account.becameActive()
         startDiscovery()
@@ -134,7 +138,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 return
             }
             ConnectionState.PHASE_CONNECTING -> return
-            ConnectionState.PHASE_FAILED -> if (connection.errorCode != Mobilecore.ErrCodeLost && reconnectTries == 0) return
+            ConnectionState.PHASE_FAILED -> if (connection.errorCode != Mobilecore.ErrCodeLost && connection.errorCode != Mobilecore.ErrCodeNetwork &&
+                reconnectTries == 0 && !autoConnecting
+            ) return // a refusal, which a retry won't fix
         }
         if (reconnectTries > 0 && reconnectHostId.isNotEmpty()) {
             reconnectJob?.cancel()
@@ -142,7 +148,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             redial(reconnectHostId)
         } else {
             // Connecting by itself: the app stays on 电脑.
-            saved.maxByOrNull { it.lastConnected }?.let { autoConnecting = true; connect(it.endpoints) }
+            saved.maxByOrNull { it.lastConnected }?.takeIf { it.endpoints.isNotBlank() }?.let { connect(it.endpoints, auto = true) }
         }
     }
 
@@ -151,6 +157,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         account.wentToBackground()
         reconnectJob?.cancel()
         reconnectJob = null
+        onTopCheck?.cancel()
+        onTopCheck = null
         core?.stopDiscovery()
         multicast?.let { if (it.isHeld) it.release() }
         if ((snapshot?.host?.resizedWindows ?: 0) > 0) core?.restoreWindow(0)
@@ -194,6 +202,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 val s = runCatching { json.decodeFromString(ConnectionState.serializer(), payload) }.getOrNull() ?: return
                 val was = connection.phase
                 connection = s
+                updateOnTop()
                 when (s.phase) {
                     ConnectionState.PHASE_CONNECTED -> {
                         remember(s)
@@ -229,7 +238,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             Mobilecore.EventSnapshot -> {
                 val s = runCatching { json.decodeFromString(StateSnapshot.serializer(), payload) }.getOrNull() ?: return
                 noteAIStatus(s)
-                // The first picture of a connection: ask for the desktop picture, shown while it's offline.
+                // The first picture of a connection: ask for the desktop picture, for the computers list.
                 if (snapshot == null) core?.requestThumbnails(WALLPAPER_ID.toString(), 640)
                 snapshot = s
                 openCreated(s)
@@ -267,6 +276,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 val list = runCatching { json.decodeFromString(ListSerializer(NearbyHost.serializer()), payload) }.getOrNull() ?: return
                 val me = deviceId
                 nearby = list.filter { it.hostId != me }.sortedBy { it.name }
+                updateOnTop()
             }
         }
     }
@@ -333,8 +343,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// The connection under way was started by the app itself (at launch), not by a tap.
     private var autoConnecting = false
 
-    fun connect(endpoints: String) {
+    fun connect(endpoints: String, auto: Boolean = false) {
         stopReconnecting()
+        autoConnecting = auto
         pendingEndpoints = endpoints
         core?.connect(endpoints)
     }
@@ -351,8 +362,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         connect(endpoints(c))
     }
 
+    /// Nobody asked for the try that failed, or it is being tried again right now: nothing to report.
+    /// Tapping the computer tries again, and says why if it fails.
+    val quietFailure: Boolean get() = autoConnecting || reconnectTries in 1..6
+
     /// Why the last try failed, when it was this computer it tried.
     fun failure(c: Computer): String? {
+        if (quietFailure) return null
         val s = connection
         if (s.phase != ConnectionState.PHASE_FAILED || s.errorMessage.isEmpty()) return null
         val tried = (s.host.hostId.isNotEmpty() && s.host.hostId == c.id) ||
@@ -589,7 +605,93 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     // region Computers
 
-    /// Remembered computers (online first), then the ones only found nearby.
+    private var computerPrefs by mutableStateOf(
+        prefs.getString("computerPrefs", null)?.let {
+            runCatching { json.decodeFromString(MapSerializer(String.serializer(), ComputerPrefs.serializer()), it) }.getOrNull()
+        } ?: emptyMap(),
+    )
+
+    /// The settings of a computer's own, set in 编辑.
+    fun prefsOf(hostId: String): ComputerPrefs = computerPrefs[hostId] ?: ComputerPrefs()
+
+    fun setPrefs(hostId: String, p: ComputerPrefs) {
+        if (hostId.isEmpty()) return
+        computerPrefs = if (p == ComputerPrefs()) computerPrefs - hostId else computerPrefs + (hostId to p)
+        prefs.edit().putString("computerPrefs", json.encodeToString(MapSerializer(String.serializer(), ComputerPrefs.serializer()), computerPrefs)).apply()
+    }
+
+    private fun named(c: Computer): Computer = prefsOf(c.id).name?.let { c.copy(name = it) } ?: c
+
+    /// The computers' places in the list, by host ID. Only grows (and drops forgotten ones): connecting
+    /// to a computer never moves it, and one back online is where it was (the list puts those on top).
+    private var computerOrder: List<String> =
+        prefs.getString("computerOrder", null).orEmpty().split(",").filter { it.isNotEmpty() }
+
+    private fun keepOrder(ids: List<String>) {
+        computerOrder = ids
+        prefs.edit().putString("computerOrder", ids.joinToString(",")).apply()
+    }
+
+    /// The computers listed on top: the ones online, as kept from last time, so that the list opens
+    /// the way it was left. One found or connected goes up at once; one goes down only after it
+    /// stayed away a while, and trying to connect moves nothing.
+    var onTop by mutableStateOf(prefs.getString("computersOnTop", null).orEmpty().split(",").filter { it.isNotEmpty() }.toSet())
+        private set
+    private val offlineSince = mutableMapOf<String, Long>()
+
+    /// Those on top as they were found nearby: at launch they hold their places until found again.
+    private var seenNearby: Map<String, NearbyHost> = prefs.getString("seenNearby", null)
+        ?.let { runCatching { json.decodeFromString(ListSerializer(NearbyHost.serializer()), it) }.getOrNull() }
+        .orEmpty().associateBy { it.hostId }
+    private var onTopCheck: Job? = null
+
+    private fun updateOnTop() {
+        val online = nearby.map { it.hostId }.toMutableSet()
+        if (connection.connected && connection.host.hostId.isNotEmpty()) online += connection.host.hostId
+        val top = (onTop + online).toMutableSet()
+        val now = android.os.SystemClock.elapsedRealtime()
+        var next: Long? = null
+        offlineSince.keys.removeAll(online)
+        if (active) {
+            for (id in top - online) {
+                val due = offlineSince.getOrPut(id) { now } + 20_000
+                if (due <= now) {
+                    top -= id
+                    offlineSince -= id
+                } else {
+                    next = minOf(next ?: due, due)
+                }
+            }
+        }
+        if (top != onTop) {
+            onTop = top.toSet()
+            prefs.edit().putString("computersOnTop", top.sorted().joinToString(",")).apply()
+        }
+        val seen = seenNearby.filterKeys { it in top } + nearby.associateBy { it.hostId }
+        if (seen != seenNearby) {
+            seenNearby = seen
+            prefs.edit().putString("seenNearby", json.encodeToString(ListSerializer(NearbyHost.serializer()), seen.values.toList())).apply()
+        }
+        onTopCheck?.cancel()
+        onTopCheck = next?.let { due ->
+            viewModelScope.launch {
+                delay(due - now + 100)
+                updateOnTop()
+            }
+        }
+    }
+
+    /// Computers in their fixed places; ones never seen before go last, by name, and stay there.
+    fun inOrder(list: List<Computer>): List<Computer> {
+        val known = computerOrder.toSet()
+        val new = list.filter { it.id !in known }.sortedWith(compareBy({ it.name.lowercase() }, { it.id }))
+        if (new.isNotEmpty()) keepOrder(computerOrder + new.map { it.id })
+        val place = computerOrder.withIndex().associate { (i, id) -> id to i }
+        return list.sortedBy { place[it.id] ?: Int.MAX_VALUE }
+    }
+
+    /// Remembered computers and the account's, and apart from them the ones only found nearby; each
+    /// in its fixed place.
     val computers: Pair<List<Computer>, List<Computer>>
         get() {
             val byId = linkedMapOf<String, Computer>()
@@ -609,12 +711,18 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 if (known != null) byId[n.hostId] = known.copy(reach = reach, nearby = n)
                 else nearbyOnly.add(Computer(n.hostId, n.name, reach, nearby = n))
             }
-            val mine = byId.values.sortedWith(compareBy<Computer> { it.reach == Computer.Reach.OFFLINE }.thenBy { it.name.lowercase() })
-            return mine to nearbyOnly
+            val found = nearby.map { it.hostId }.toSet()
+            for (n in seenNearby.values) {
+                if (n.hostId in onTop && n.hostId !in byId && n.hostId !in found && n.hostId != deviceId)
+                    nearbyOnly.add(Computer(n.hostId, n.name, Computer.Reach.OFFLINE, nearby = n))
+            }
+            // Yours take their places before strangers' found in the same moment.
+            val mine = inOrder(byId.values.map(::named))
+            return mine to inOrder(nearbyOnly.map(::named))
         }
 
     /// A new computer nearby that hasn't been paired: a dot on the capsule.
-    val newNearby: Boolean get() = computers.second.isNotEmpty()
+    val newNearby: Boolean get() = computers.second.any { it.reach != Computer.Reach.OFFLINE }
 
     private fun remember(s: ConnectionState) {
         if (s.host.hostId.isEmpty()) return
@@ -629,6 +737,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun forget(c: Computer) {
         saved = saved.filter { it.hostId != c.id }
         persistSaved()
+        if (nearby.none { it.hostId == c.id }) {
+            onTop = onTop - c.id
+            seenNearby = seenNearby - c.id
+        }
+        keepOrder(computerOrder - c.id)
     }
 
     private fun persistSaved() {
