@@ -296,7 +296,7 @@ func New(opts Options) (*App, error) {
 	}
 
 	a.setupAccount()
-	if a.settings.TailnetOn && tailnetAutoStart {
+	if a.settings.TailnetOn && tailnetAutoStart && (!opts.Viewer || viewerNeedsTailnet(ep)) {
 		a.startTailnet()
 	}
 	if a.settings.WireGuardOn && tailnetAutoStart {

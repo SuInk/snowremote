@@ -30,8 +30,8 @@ type desktopStreamState struct {
 	wantDesktop       bool            // 查看屏幕 / 进入桌面 was pressed before the computer was connected or unlocked
 	wantFullscreen    bool            // 全屏 was pressed with 进入桌面
 	wantStayOnDevice  bool            // keep navDevices after connecting from the desktop device dashboard
-	selectedDisplayID uint32  // display chosen on the device preview card (0 = main display)
-	rttHistory        []int64 // recent RTT samples (ms) for the connection quality sparkline
+	selectedDisplayID uint32          // display chosen on the device preview card (0 = main display)
+	rttHistory        []int64         // recent RTT samples (ms) for the connection quality sparkline
 
 	// Silky password & unlock flow state
 	unlockShowPwd     bool      // reveal password characters while typing

@@ -6,6 +6,7 @@ import (
 	"image/png"
 	"log"
 	"math"
+	"net"
 	"os"
 	"os/exec"
 	"runtime"
@@ -16,6 +17,7 @@ import (
 	"golang.org/x/image/draw"
 
 	"anyremote/internal/protocol"
+	"anyremote/internal/tailnet"
 )
 
 // MARK: - A remote window in a window of its own
@@ -61,6 +63,24 @@ func (a *App) spawnViewer(win protocol.WindowInfo) {
 		log.Printf("viewer: %v", err)
 		a.errorBanner = err.Error()
 	}
+}
+
+// systemTailnet reports whether the Tailscale app on this Mac is connected; tests replace it.
+var systemTailnet = func() bool { ips, _ := tailnet.SystemOnlinePeerIPs(); return len(ips) > 0 }
+
+// viewerNeedsTailnet reports whether a viewer of ep must run the Tailscale node itself: only for an
+// address on the tailnet, without the Tailscale app to reach it. The main app runs the same node
+// with the same keys, and two at once take the connection from each other.
+func viewerNeedsTailnet(ep string) bool {
+	if i := strings.Index(ep, "://"); i >= 0 {
+		ep = ep[i+3:]
+	}
+	ep, _, _ = strings.Cut(ep, "/")
+	host, _, err := net.SplitHostPort(ep)
+	if err != nil {
+		host = ep
+	}
+	return tailnet.IsTailnetHost(host) && !systemTailnet()
 }
 
 // viewerFrame runs each frame in a viewer: it quits once its picture has been shown and closed.
