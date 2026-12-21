@@ -1,0 +1,41 @@
+import XCTest
+@testable import AnyRemote
+
+// The same cases as the Android app's ScreenDragTest.kt.
+final class ScreenDragTests: XCTestCase {
+    func testZoomedInSidewaysMovesThePicture() {
+        XCTAssertEqual(ScreenDrag.decide(along: 12, across: 0, wide: true, zoomed: true), .movePicture)
+        XCTAssertEqual(ScreenDrag.decide(along: -12, across: 5, wide: true, zoomed: true), .movePicture)
+    }
+
+    func testZoomedInUpAndDownScrollsWithoutDriftingSideways() {
+        XCTAssertEqual(ScreenDrag.decide(along: 0, across: 12, wide: true, zoomed: true), .scrollUpDown)
+        XCTAssertEqual(ScreenDrag.decide(along: 4, across: -12, wide: true, zoomed: true), .scrollUpDown)
+    }
+
+    func testASlantIsOneOrTheOther() {
+        XCTAssertEqual(ScreenDrag.decide(along: 10, across: 10, wide: true, zoomed: true), .scrollUpDown)
+        XCTAssertEqual(ScreenDrag.decide(along: 13, across: 10, wide: true, zoomed: true), .movePicture)
+    }
+
+    func testAPictureThatFitsScrollsTheComputerBothWays() {
+        XCTAssertEqual(ScreenDrag.decide(along: 12, across: 0, wide: false, zoomed: false), .scroll)
+        XCTAssertEqual(ScreenDrag.decide(along: 0, across: 12, wide: false, zoomed: false), .scroll)
+        // Pinched larger, but still no wider than the screen: nothing to move to.
+        XCTAssertEqual(ScreenDrag.decide(along: 12, across: 0, wide: false, zoomed: true), .scroll)
+    }
+
+    func testColumnsNotZoomedStayAsTheyWere() {
+        XCTAssertEqual(ScreenDrag.decide(along: 12, across: 0, wide: true, zoomed: false), .movePicture)
+        XCTAssertEqual(ScreenDrag.decide(along: 10, across: 10, wide: true, zoomed: false), .scroll)
+    }
+
+    func testStopsAtTheEdges() {
+        // 300 long on a screen from 0 to 100: it may start anywhere from -200 to 0.
+        XCTAssertEqual(ScreenDrag.held(-50, length: 300, from: 0, to: 100), -50)
+        XCTAssertEqual(ScreenDrag.held(40, length: 300, from: 0, to: 100), 0)
+        XCTAssertEqual(ScreenDrag.held(-260, length: 300, from: 0, to: 100), -200)
+        // No longer than the screen: in the middle.
+        XCTAssertEqual(ScreenDrag.held(35, length: 60, from: 0, to: 100), 20)
+    }
+}

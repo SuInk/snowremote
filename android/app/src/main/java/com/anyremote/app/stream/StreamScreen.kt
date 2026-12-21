@@ -609,7 +609,7 @@ private fun ColumnScope.StreamPane(
     }
 
     // Where the picture sits before zooming, in pixels: what each mode makes of the screen.
-    val base: IntSize = run {
+    val measured: IntSize = run {
         val vw = videoSize.width.takeIf { it > 0 } ?: 1600
         val vh = videoSize.height.takeIf { it > 0 } ?: 1000
         if (boxSize.width == 0 || boxSize.height == 0) return@run IntSize.Zero
@@ -624,16 +624,20 @@ private fun ColumnScope.StreamPane(
         }
         IntSize((vw * k).toInt(), (vh * k).toInt())
     }
+    // The gestures below keep running as the mode or the picture changes: they read this one, not
+    // the size there was at the first touch.
+    val base by rememberUpdatedState(measured)
 
     // Keeps the picture over the screen when it's bigger than it.
     fun clamp(o: Offset, s: Float): Offset {
-        val mx = maxOf(0f, (base.width * s - boxSize.width) / 2f)
-        val my = maxOf(0f, (base.height * s - boxSize.height) / 2f)
-        return Offset(o.x.coerceIn(-mx, mx), o.y.coerceIn(-my, my))
+        return Offset(
+            ScreenDrag.held(o.x, base.width * s, boxSize.width.toFloat()),
+            ScreenDrag.held(o.y, base.height * s, boxSize.height.toFloat()),
+        )
     }
 
     // A new mode or picture shape: start from the whole, columns from the left edge.
-    LaunchedEffect(mode, base) {
+    LaunchedEffect(mode, measured) {
         scale = 1f
         offset = if (mode == PortraitMode.COLUMNS) clamp(Offset(Float.MAX_VALUE, 0f), 1f) else Offset.Zero
     }
@@ -685,12 +689,13 @@ private fun ColumnScope.StreamPane(
                 )
             }
             .pointerInput(target.windowId) {
-                // One finger scrolls the computer's window; two pinch and move the picture.
+                // One finger scrolls the computer's window or, sideways, moves a picture wider than
+                // the screen (ScreenDrag); two pinch and move the picture.
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    var moved = 0f
-                    var scrolling = false
-                    var panning = false
+                    var from = down.position
+                    var drag: ScreenDrag? = null
+                    var pinched = false
                     while (true) {
                         val ev = awaitPointerEvent()
                         val pressed = ev.changes.filter { it.pressed }
@@ -702,31 +707,36 @@ private fun ColumnScope.StreamPane(
                             scale = ns
                             offset = clamp(offset + pan, ns)
                             ev.changes.forEach { it.consume() }
-                            scrolling = false
+                            drag = null
+                            pinched = true
                         } else {
                             val ch = pressed[0]
+                            if (pinched) { // one finger left of two: a drag of its own from here
+                                pinched = false
+                                from = ch.position
+                            }
+                            val total = ch.position - from
+                            if (drag == null && total.getDistance() > touchSlop) {
+                                drag = ScreenDrag.decide(
+                                    total.x, total.y,
+                                    wide = base.width * scale > boxSize.width + 1, zoomed = scale > 1.01f,
+                                )
+                            }
                             val d = ch.positionChange()
-                            moved += abs(d.x) + abs(d.y)
-                            if (!scrolling && !panning && moved > touchSlop) {
-                                // Sideways across a picture wider than the screen moves it;
-                                // anything else scrolls the window on the computer.
-                                val wide = base.width * scale > boxSize.width + 1
-                                val tall = base.height * scale > boxSize.height + 1
-                                val total = ch.position - down.position
-                                panning = (wide && abs(total.x) > abs(total.y) * 1.2f) || (scale > 1f && tall)
-                                scrolling = !panning
-                            }
-                            if (panning) {
-                                offset = clamp(offset + d, scale)
-                                ch.consume()
-                            }
-                            if (scrolling) {
-                                val at = relative(down.position) ?: Offset(0.5f, 0.5f)
-                                // Screen pixels to the window's points.
-                                val winH = (model.liveWindow(target.windowId)?.bounds?.height ?: target.bounds.height).toFloat()
-                                val ptsPerPx = if (base.height > 0 && winH > 0) winH / (base.height * scale) else 1f
-                                input.scroll(at, d.x * ptsPerPx, d.y * ptsPerPx)
-                                ch.consume()
+                            when (drag) {
+                                null -> {}
+                                ScreenDrag.MOVE_PICTURE -> {
+                                    offset = clamp(offset + Offset(d.x, 0f), scale)
+                                    ch.consume()
+                                }
+                                ScreenDrag.SCROLL, ScreenDrag.SCROLL_UP_DOWN -> {
+                                    val at = relative(from) ?: Offset(0.5f, 0.5f)
+                                    // Screen pixels to the window's points.
+                                    val winH = (model.liveWindow(target.windowId)?.bounds?.height ?: target.bounds.height).toFloat()
+                                    val ptsPerPx = if (base.height > 0 && winH > 0) winH / (base.height * scale) else 1f
+                                    input.scroll(at, if (drag == ScreenDrag.SCROLL) d.x * ptsPerPx else 0f, d.y * ptsPerPx)
+                                    ch.consume()
+                                }
                             }
                         }
                     }

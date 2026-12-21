@@ -5,9 +5,9 @@ import UIKit
 ///
 /// Touch, in every mode but handheld:
 ///   tap — click (quick repeats double- and triple-click); long press — right click;
-///   long press then move — drag (select text, move things); one finger — scroll the window
-///   (in columns mode a sideways swipe moves across the window instead); pinch — zoom;
-///   two fingers — move around a zoomed picture.
+///   long press then move — drag (select text, move things); one finger — scroll the window, or
+///   sideways, when the picture is wider than the screen, move across it (ScreenDrag); pinch —
+///   zoom; two fingers — move around a zoomed picture.
 /// In handheld mode the picture only shows; the trackpad below drives a cursor drawn here.
 final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     var mode: PortraitMode = .columns { didSet { if mode != oldValue { resetView() } } }
@@ -151,8 +151,8 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         }
         var x = base.midX - w / 2 + offset.x
         var y = base.midY - h / 2 + offset.y
-        if w > bounds.width { x = min(bounds.minX, max(bounds.maxX - w, x)) } else { x = bounds.midX - w / 2 }
-        if h > bounds.height { y = min(bounds.minY, max(bounds.maxY - h, y)) } else { y = bounds.midY - h / 2 }
+        x = ScreenDrag.held(x, length: w, from: bounds.minX, to: bounds.maxX)
+        y = ScreenDrag.held(y, length: h, from: bounds.minY, to: bounds.maxY)
         offset = CGPoint(x: x - (base.midX - w / 2), y: y - (base.midY - h / 2))
         return CGRect(x: x, y: y, width: w, height: h)
     }
@@ -357,30 +357,39 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    private enum PanAxis { case undecided, scroll, move }
-    private var panAxis = PanAxis.undecided
+    /// What this one-finger drag does, once it has gone far enough to tell.
+    private var drag: ScreenDrag?
     private var panAnchor: CGPoint?
+    /// How far the finger had gone when the drag was noticed: it tells the way, but moves nothing.
+    private var panSlop: CGPoint = .zero
 
     @objc private func handlePan(_ g: UIPanGestureRecognizer) {
-        let t = g.translation(in: self)
-        g.setTranslation(.zero, in: self)
+        var t = g.translation(in: self)
         if pointer {
+            g.setTranslation(.zero, in: self)
             if g.state == .changed { moveCursor(by: t, velocity: g.velocity(in: self)) }
             return
         }
         switch g.state {
-        case .began:
-            panAxis = .undecided
-            panAnchor = windowPoint(g.location(in: self))
-        case .changed:
-            if panAxis == .undecided {
-                // In columns mode a sideways swipe moves across the window; anything else scrolls it.
-                let wide = shownRect().width > bounds.width + 1
-                panAxis = (mode == .columns || mode == .reflow) && wide && abs(t.x) > abs(t.y) * 1.2 ? .move : .scroll
+        case .began, .changed:
+            if g.state == .began {
+                drag = nil
+                panAnchor = windowPoint(g.location(in: self))
+                panSlop = t
             }
-            if panAxis == .move {
+            if drag == nil {
+                // Which way it goes is told from its first few points, not from one shaky move.
+                guard hypot(t.x, t.y) >= 6 else { return }
+                let r = shownRect()
+                drag = rotated
+                    ? .decide(along: t.y, across: t.x, wide: r.height > bounds.height + 1, zoomed: zoom > 1.01)
+                    : .decide(along: t.x, across: t.y, wide: r.width > bounds.width + 1, zoomed: zoom > 1.01)
+                t = CGPoint(x: t.x - panSlop.x, y: t.y - panSlop.y)
+            }
+            g.setTranslation(.zero, in: self)
+            if drag == .movePicture {
                 keyboardAnchor = nil
-                offset.x += t.x
+                if rotated { offset.y += t.y } else { offset.x += t.x }
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
                 layoutImage()
@@ -389,10 +398,10 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
                 let k = Double(windowPointsPerScreenPoint())
                 // Content follows the finger, as on a phone; turned, the screen's axes swap.
                 let (dx, dy) = rotated ? (Double(t.y), Double(-t.x)) : (Double(t.x), Double(t.y))
-                onScroll?(at, dx * k, dy * k)
+                onScroll?(at, drag == .scroll ? dx * k : 0, dy * k)
             }
         default:
-            panAxis = .undecided
+            drag = nil
             panAnchor = nil
         }
     }
