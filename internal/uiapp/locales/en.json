@@ -780,7 +780,7 @@
   "%d年%d月%d日": "%d/%d/%d",
   "登录记录": "Sign-in history",
   "不认识的登录：移除那台设备，再修改密码。": "Don't recognize a sign-in? Remove that device, then change your password.",
-  "不认识的登录：在“我的设备”里右键移除那台设备，再修改密码。": "Don't recognize a sign-in? Right-click that device in My Devices to remove it, then change your password.",
+  "不认识的登录：在“全部设备”里右键移除那台设备，再修改密码。": "Don't recognize a sign-in? Right-click that device in All Devices to remove it, then change your password.",
   "显示全部 %d 条": "Show all %d",
   "登录后，你的其他电脑会出现在这里": "Sign in to see your other computers here",
   "连不上账号服务": "Can't reach the account service",
@@ -1113,6 +1113,10 @@
   "它和这台 Mac 的配对会作废，正在进行的控制会断开。以后要再连接，需要重新配对。": "Its pairing with this Mac ends, and so does any control in progress. To connect again, it has to be paired again.",
   "它会退出你的账号，不能再连接你的电脑。在那台设备上重新登录就会再加入。": "It is signed out of your account and can no longer connect to your computers. Signing in again on that device brings it back.",
   "移除“%s”？": "Remove “%s”?",
+  "同名的其他设备记录会一起移除。": " Other records with the same name go too.",
   "移除设备": "Remove Device",
-  "移除设备…": "Remove Device…"
+  "移除设备…": "Remove Device…",
+  "1:1 原始大小（最清晰）": "1:1 Original Size (Sharpest)",
+  "暂无其他在线电脑": "No other computers online",
+  "画面像素：%d×%d → 窗口 %d×%d": "Pixels: %d×%d → Window %d×%d"
 }

@@ -46,6 +46,7 @@ func TestRemovePairedPhone(t *testing.T) {
 	pairAs(t, srv, ep, "iPhone")
 	pairAs(t, srv, ep, "iPhone") // set up again after a reinstall
 	pairAs(t, srv, ep, "Pixel")
+	a.deviceSel = "all"
 	if !pump(t, tt, 3*time.Second, func() bool { return tt.HasText("iPhone") && tt.HasText("Pixel") }) {
 		t.Fatalf("phones not listed: %v", tt.Texts())
 	}
@@ -89,7 +90,7 @@ func TestRemovePairedPhone(t *testing.T) {
 	if p := srv.TrustedPeers(); len(p) != 1 || p[0].DeviceName != "Pixel" {
 		t.Fatalf("peers left: %+v", p)
 	}
-	if a.deviceSel != "" {
+	if !a.showingAllDevices() {
 		t.Fatalf("still on the removed device: %q", a.deviceSel)
 	}
 }

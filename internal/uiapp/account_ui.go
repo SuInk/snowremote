@@ -300,12 +300,48 @@ func (d acctDevice) isComputer() bool {
 
 // accountDevices is the account's devices this device knows of: the chain's, with the service's names.
 func (a *App) accountDevices() []acctDevice {
-	if !a.accountActive() {
+	if a.accountActive() {
+		var out []acctDevice
+		for _, d := range a.acctStatus.Devices {
+			out = append(out, acctDevice{DeviceID: d.DeviceID, DeviceName: d.Name, Platform: d.Platform, LastSeen: d.LastSeen, IsSelf: d.IsSelf})
+		}
+		return out
+	}
+	if !a.signedIn() || a.acctStatus.DeviceStatus != "" || a.authStore == nil {
 		return nil
 	}
+	_, recs := a.authStore.AccountChain()
+	if len(recs) == 0 {
+		return nil
+	}
+	selfID := a.authStore.Identity().DeviceID
+	active := map[string]acctDevice{}
+	var order []string
+	for _, r := range recs {
+		switch r.Op {
+		case devicechain.OpGenesis, devicechain.OpAdd:
+			if r.DeviceID == "" {
+				continue
+			}
+			if _, ok := active[r.DeviceID]; !ok {
+				order = append(order, r.DeviceID)
+			}
+			active[r.DeviceID] = acctDevice{
+				DeviceID:   r.DeviceID,
+				DeviceName: r.DeviceName,
+				Platform:   r.Platform,
+				LastSeen:   r.TS,
+				IsSelf:     r.DeviceID == selfID,
+			}
+		case devicechain.OpRemove:
+			delete(active, r.DeviceID)
+		}
+	}
 	var out []acctDevice
-	for _, d := range a.acctStatus.Devices {
-		out = append(out, acctDevice{DeviceID: d.DeviceID, DeviceName: d.Name, Platform: d.Platform, LastSeen: d.LastSeen, IsSelf: d.IsSelf})
+	for _, id := range order {
+		if d, ok := active[id]; ok {
+			out = append(out, d)
+		}
 	}
 	return out
 }

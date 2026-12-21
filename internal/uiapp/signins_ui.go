@@ -94,7 +94,7 @@ func (a *App) renderSignInHistory(c *ui.Context) {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(0, 4).Children(func() {
 			hint := tr("不认识的登录：移除那台设备，再修改密码。")
 			if macStyle {
-				hint = tr("不认识的登录：在“我的设备”里右键移除那台设备，再修改密码。")
+				hint = tr("不认识的登录：在“全部设备”里右键移除那台设备，再修改密码。")
 			}
 			ui.Text(c, hint).FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
 			if len(a.acctSignIns) > signInsShown {

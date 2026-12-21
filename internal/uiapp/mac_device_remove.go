@@ -14,9 +14,9 @@ import (
 
 // deviceRemoval is what removing a row of 我的设备 takes away.
 type deviceRemoval struct {
-	name    string
-	peers   []string // pairings with this Mac: every one the row stands for
-	account string   // its ID on the account, "" when it isn't on it
+	name     string
+	peers    []string // pairings with this Mac: every one the row stands for
+	accounts []string // the same of its IDs on the account
 }
 
 // removalOf is what removing d would undo; ok is false when nothing keeps d in the list but being
@@ -34,19 +34,24 @@ func (a *App) removalOf(d sideDevice) (r deviceRemoval, ok bool) {
 		return r, false
 	}
 	r.name = d.name
-	if a.onAccount(id) {
-		r.account = id
+	// A phone set up again has a new ID and one row (myPhones): the older ones go with it, or the row
+	// would come right back.
+	stands := func(otherID, otherName string) bool {
+		return otherID == id || d.kind == devPhone && otherName != "" && sameDeviceName(otherName, d.name)
+	}
+	for _, ad := range a.accountDevices() {
+		if !ad.IsSelf && (ad.DeviceID == id || !ad.isComputer() && stands(ad.DeviceID, ad.DeviceName)) {
+			r.accounts = append(r.accounts, ad.DeviceID)
+		}
 	}
 	if a.localHost != nil {
-		// A phone set up again has a new ID and one row (myPhones): its older pairings go with it, or
-		// the row would come right back.
 		for _, p := range a.localHost.TrustedPeers() {
-			if p.DeviceID == id || d.kind == devPhone && d.phone.paired && p.DeviceName != "" && sameDeviceName(p.DeviceName, d.name) {
+			if stands(p.DeviceID, p.DeviceName) {
 				r.peers = append(r.peers, p.DeviceID)
 			}
 		}
 	}
-	return r, r.account != "" || len(r.peers) > 0
+	return r, len(r.accounts) > 0 || len(r.peers) > 0
 }
 
 func sameDeviceName(x, y string) bool {
@@ -69,19 +74,28 @@ func (a *App) removeDevice(r deviceRemoval) {
 			a.localHost.DisconnectClient(id)
 		}
 	}
-	a.deviceSel = "" // its page is gone: the next device shows
-	if r.account == "" {
+	a.deviceSel = "all" // its page is gone: the list shows it went
+	if len(r.accounts) == 0 {
 		return
 	}
-	if a.connectedTo(r.account) {
-		a.disconnectRemote()
-		a.page = navDevices
+	for _, id := range r.accounts {
+		if a.connectedTo(id) {
+			a.disconnectRemote()
+			a.page = navDevices
+		}
 	}
 	if a.acctBusy { // accountCall would drop it without a word
 		a.errorBanner = tr("账号正忙，请稍后再移除")
 		return
 	}
-	a.accountCall(func() error { return a.acct.RemoveDevice(r.account) }, func(err error) {
+	a.accountCall(func() error {
+		for _, id := range r.accounts {
+			if err := a.acct.RemoveDevice(id); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, func(err error) {
 		if err != nil {
 			a.errorBanner = fmt.Sprintf(tr("没能把“%s”从账号移除：%s"), r.name, err.Error())
 		}
@@ -93,8 +107,11 @@ func (a *App) removeDevice(r deviceRemoval) {
 func (a *App) renderRemoveDeviceSheet(c *ui.Context) {
 	r := a.removeAsk
 	note := tr("它和这台 Mac 的配对会作废，正在进行的控制会断开。以后要再连接，需要重新配对。")
-	if r.account != "" {
+	if len(r.accounts) > 0 {
 		note = tr("它会退出你的账号，不能再连接你的电脑。在那台设备上重新登录就会再加入。")
+	}
+	if max(len(r.peers), len(r.accounts)) > 1 {
+		note += tr("同名的其他设备记录会一起移除。")
 	}
 	macDialog(c, &a.removeAskOpen, fmt.Sprintf(tr("移除“%s”？"), r.name), note, func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
