@@ -296,7 +296,7 @@ func New(opts Options) (*App, error) {
 	}
 
 	a.setupAccount()
-	if a.settings.TailnetOn && tailnetAutoStart {
+	if a.settings.TailnetOn && tailnetAutoStart && (!opts.Viewer || viewerNeedsTailnet(ep)) {
 		a.startTailnet()
 	}
 	if a.settings.WireGuardOn && tailnetAutoStart {
@@ -2335,7 +2335,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					// Stay on the device lock overlay until auto-unlock or password entry unlocks it.
 					a.page = navDevices
 				} else {
-					a.openChosenDesktop(a.settings.ViewOnly, a.wantFullscreen)
+					a.openChosenDesktop(a.settings.ViewOnly)
 				}
 			}
 

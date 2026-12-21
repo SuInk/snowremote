@@ -1,0 +1,143 @@
+package tailnet
+
+import (
+	"context"
+	"errors"
+	"log"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"tailscale.com/ipn/ipnext"
+	"tailscale.com/ipn/ipnlocal"
+	"tailscale.com/ipn/ipnlocal/netmapcache"
+	"tailscale.com/types/logger"
+)
+
+// The node keeps the last network map (this device, its peers, the relays) in its state directory,
+// so that the next start is on the tailnet without first waiting seconds for the control server.
+//
+// Tailscale reads such a cache at every start when there is one, but writes it only for tailnets
+// whose policy sets cache-network-maps, and removes it as soon as a map without that is in use, the
+// cached one included. So the node keeps a copy of its own (savedDir) and puts it where Tailscale
+// looks (cacheDir) at each start. The control server's map still replaces it as soon as it arrives.
+// Logout removes the directory, both included.
+
+const (
+	savedDir = "anyremote-netmap"
+	cacheDir = "netmap-cache"
+
+	netmapSaveRetry = time.Second      // until the control server's own map is there to save
+	netmapSaveEvery = 10 * time.Minute // then, for peers that come and go
+)
+
+// backends are the running nodes' backends by state directory: tsnet hands them only to extensions.
+var backends sync.Map // string → *ipnlocal.LocalBackend
+
+func init() {
+	ipnext.RegisterExtension(cacheExtName, func(_ logger.Logf, sb ipnext.SafeBackend) (ipnext.Extension, error) {
+		lb, ok := sb.(*ipnlocal.LocalBackend)
+		if !ok {
+			return nil, ipnext.SkipExtension
+		}
+		return &cacheExt{lb: lb}, nil
+	})
+}
+
+const cacheExtName = "anyremote-netmap-cache"
+
+type cacheExt struct{ lb *ipnlocal.LocalBackend }
+
+func (e *cacheExt) Name() string { return cacheExtName }
+
+// Init runs as the backend starts, before it reads the disco key and the saved map.
+func (e *cacheExt) Init(h ipnext.Host) error {
+	dir := e.lb.TailscaleVarRoot()
+	if dir == "" {
+		return nil
+	}
+	backends.Store(dir, e.lb)
+	if profile, _ := h.Profiles().CurrentProfileState(); profile.ID() != "" {
+		if err := restoreNetmap(filepath.Join(dir, ipnlocal.ProfileDataDir, string(profile.ID()))); err != nil {
+			log.Printf("[tailnet] saved network map: %v", err)
+		}
+	}
+	if conn, ok := e.lb.Sys().MagicSock.GetOK(); ok {
+		if k, err := discoKey(dir); err != nil {
+			log.Printf("[tailnet] disco key: %v", err)
+		} else if !setDiscoKey(conn, k) {
+			log.Printf("[tailnet] this version of Tailscale takes no disco key")
+		}
+	}
+	return nil
+}
+
+func (e *cacheExt) Shutdown() error {
+	backends.CompareAndDelete(e.lb.TailscaleVarRoot(), e.lb)
+	return nil
+}
+
+// restoreNetmap puts the saved map of the profile in dir, if any, where Tailscale reads it.
+func restoreNetmap(dir string) error {
+	saved := filepath.Join(dir, savedDir)
+	if _, err := os.Stat(saved); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	cache := filepath.Join(dir, cacheDir)
+	if err := os.RemoveAll(cache); err != nil {
+		return err
+	}
+	if err := os.CopyFS(cache, os.DirFS(saved)); err != nil {
+		_ = os.RemoveAll(cache) // half a map is worse than none
+		return err
+	}
+	return os.Chmod(cache, 0o700)
+}
+
+var errNoFreshNetmap = errors.New("tailnet: no network map from the control server yet")
+
+// saveNetmap writes the running node's network map for its next start.
+func saveNetmap(ctx context.Context, dir string) error {
+	v, ok := backends.Load(dir)
+	if !ok {
+		return errNoFreshNetmap
+	}
+	lb := v.(*ipnlocal.LocalBackend)
+	nm := lb.NetMapWithPeers()
+	if nm == nil || nm.Cached {
+		return errNoFreshNetmap
+	}
+	saved, err := lb.ProfileMkdirAll(lb.CurrentProfile().ID(), savedDir)
+	if err != nil {
+		return err
+	}
+	store, err := netmapcache.NewStore(ctx, saved)
+	if err != nil {
+		return err
+	}
+	cache := netmapcache.NewCache(store)
+	defer cache.Close(ctx)
+	return cache.Store(ctx, nm)
+}
+
+// keepNetmap saves the network map once the control server sent it, and now and then after.
+func keepNetmap(ctx context.Context, dir string) {
+	for {
+		wait := netmapSaveEvery
+		if err := saveNetmap(ctx, dir); err != nil {
+			wait = netmapSaveRetry
+			if !errors.Is(err, errNoFreshNetmap) {
+				wait = time.Minute
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
+}

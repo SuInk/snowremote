@@ -111,7 +111,7 @@ func (a *App) handleUnlockResult(res protocol.UnlockHostResult) {
 	if !res.ScreenLocked && a.conn != nil {
 		_ = a.conn.RefreshState()
 		if a.wantDesktop {
-			a.openChosenDesktop(false, a.wantFullscreen)
+			a.openChosenDesktop(false)
 			return
 		}
 		if a.mode == modeWindowStream && a.activeWindow != nil {

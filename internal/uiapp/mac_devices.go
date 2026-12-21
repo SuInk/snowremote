@@ -274,6 +274,7 @@ func (a *App) showingAllDevices() bool {
 //  1. 我的设备 (online remote computers only — no self row here — with ⌘1–⌘9 badges)
 //  2. 进行中 (manually added windows & running terminal sessions)
 //  3. 离线 (offline remote computers on the account)
+//
 // (全部设备 sits pinned at the bottom of the sidebar above the account footer.)
 func (a *App) renderSidebarDevices(c *ui.Context) {
 	t := c.Theme()
@@ -356,7 +357,7 @@ func (a *App) renderDeviceRow(c *ui.Context, d sideDevice, shortcut int) {
 	sub, dotCol := a.deviceRowMeta(c, d)
 	dimmed := d.kind == devOffline || (d.kind == devPhone && !d.phone.on)
 
-	b := ui.ButtonBase(c.Key("dev-" + d.key)).FillWidth().Height(50).Padding(0, 9, 0, 8).Radius(10).Gap(9).
+	b := ui.ButtonBase(c.Key("dev-"+d.key)).FillWidth().Height(50).Padding(0, 9, 0, 8).Radius(10).Gap(9).
 		AlignItems(ui.Center).Label(d.name).Selected(selected).FocusRing(false)
 
 	accent := macAccent(t)
@@ -427,7 +428,7 @@ func (a *App) buildDeviceMenu(m *ui.Menu, d sideDevice) {
 	if d.kind == devPC {
 		if a.sideConnected(d.pc) {
 			if len(a.snapshot.Displays) > 0 && m.Item(tr("进入桌面")).Chosen() {
-				a.openChosenDesktop(false, false)
+				a.openChosenDesktop(false)
 			}
 			if m.Item(tr("打开终端")).Chosen() {
 				a.page = navTerminals
@@ -616,7 +617,7 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 							d := sideDevice{key: pcKey(sc), kind: devPC, name: sc.name, pc: sc}
 							sub, dotCol := a.deviceRowMeta(c, d)
 							sym, ic := deviceSymbol(d)
-							b := ui.ButtonBase(c.Key("all-dev-" + d.key)).FillWidth().MinHeight(54).Padding(8, 14).Gap(12).
+							b := ui.ButtonBase(c.Key("all-dev-"+d.key)).FillWidth().MinHeight(54).Padding(8, 14).Gap(12).
 								AlignItems(ui.Center).Label(sc.name).FocusRing(false)
 							if b.Hovered() {
 								b.Background(t.Text.Alpha(0.04))
@@ -653,7 +654,7 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 							rowIdx++
 							d := sideDevice{key: "off:" + off.DeviceID, kind: devOffline, name: name, offline: off}
 							sub, _ := a.deviceStatus(c, d)
-							b := ui.ButtonBase(c.Key("all-dev-" + d.key)).FillWidth().MinHeight(54).Padding(8, 14).Gap(12).
+							b := ui.ButtonBase(c.Key("all-dev-"+d.key)).FillWidth().MinHeight(54).Padding(8, 14).Gap(12).
 								AlignItems(ui.Center).Label(name).FocusRing(false)
 							if b.Hovered() {
 								b.Background(t.Text.Alpha(0.04))
@@ -888,10 +889,10 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 		a.wantDesktop = false
 	}
 
-	openDesktopMode := func(viewOnly, fullscreen bool) {
+	openDesktopMode := func(viewOnly bool) {
 		a.deviceSel = d.key
 		if connected {
-			a.openChosenDesktop(viewOnly, fullscreen)
+			a.openChosenDesktop(viewOnly)
 			return
 		}
 		if a.settings.ViewOnly != viewOnly {
@@ -899,7 +900,6 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 			a.saveSettings()
 		}
 		a.wantDesktop = true
-		a.wantFullscreen = fullscreen
 		a.wantStayOnDevice = true
 		a.openComputer(d.pc, true)
 		a.page = navDevices
@@ -1019,114 +1019,114 @@ func (a *App) renderDashboardHeader(c *ui.Context, d sideDevice, connected, conn
 	t := c.Theme()
 	ui.Column(c).FillWidth().Gap(10).Children(func() {
 		ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
-			ui.Text(c, d.name).FontSize(20).FontWeight(600).SingleLine()
-			ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
-				switch {
-				case connected && a.reconnecting:
-					headerChip(c, t.Warning, "", nil, tr("正在重新连接…"), t.Warning)
-				case connected:
-					headerChip(c, t.Success, "", nil, tr("已连接"), t.Success)
-				case connecting:
-					headerChip(c, t.Warning, "", nil, tr("正在连接…"), t.Warning)
-				default:
-					headerChip(c, t.Success, "", nil, tr("在线"), t.Success)
-				}
-				headerChip(c, ui.Transparent, "", nil, a.computerRouteSummary(d, connected), t.TextMuted)
-				if connected && a.rttMs > 0 {
-					headerChip(c, ui.Transparent, "", nil, fmt.Sprintf("%d ms", a.rttMs), t.TextMuted)
-				}
-				if osLbl := a.computerOSLabel(d, connected); osLbl != "" {
-					headerChip(c, ui.Transparent, "", nil, osLbl, t.TextMuted)
-				}
-				switch {
-				case d.pc.server:
-					headerChip(c, ui.Transparent, "", nil, tr("仅终端"), t.TextMuted)
-				case locked:
-					headerChip(c, ui.Transparent, "lock.fill", svgLock, tr("已锁屏"), t.Warning)
-				case connected && len(a.snapshot.Displays) > 1:
-					headerChip(c, ui.Transparent, "", nil, fmt.Sprintf(tr("%d 台显示器"), len(a.snapshot.Displays)), t.TextMuted)
-				}
-			})
-		})
-
-		// Top-right action buttons: Send File, Power menu, and text Disconnect.
-		ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Children(func() {
-			if headerActionBtn(c, "dev-hdr-send", "square.and.arrow.up", svgUpload, tr("发送文件"), false).Clicked() && !connecting {
-				if connected {
-					a.pickAndSendFiles()
-				} else {
-					openSubpage(navChat)
-				}
-			}
-			if connected && (len(a.snapshot.Host.Power) > 0 || a.snapshot.Host.CanUnlock) {
-				pBtn := ui.ButtonBase(c.Key("dev-hdr-power")).Height(30).Padding(0, 10).Radius(8).Gap(5).Shrink(0).
-					AlignItems(ui.Center).Label(tr("电源")).FocusRing(false)
-				pBg := t.Text.Alpha(0.055)
-				if t.Dark {
-					pBg = ui.RGBA(255, 255, 255, 0.065)
-				}
-				if pBtn.Hovered() {
-					pBg = t.Text.Alpha(0.095)
-				}
-				pBtn.Background(pBtn.AnimateColor("pwr-bg", pBg, ui.Animation{Duration: 110 * time.Millisecond})).Border(0.5, t.Text.Alpha(0.10))
-				pBtn.Children(func() {
-					sf(c, "power", svgPower, 12).Color(t.Text.Alpha(0.85))
-					ui.Text(c, tr("电源")).FontSize(12.5).FontWeight(500).TextColor(t.Text.Alpha(0.88)).SingleLine()
-					sf(c, "chevron.down", svgChevronDown, 9.5).Color(t.TextMuted)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
+				ui.Text(c, d.name).FontSize(20).FontWeight(600).SingleLine()
+				ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+					switch {
+					case connected && a.reconnecting:
+						headerChip(c, t.Warning, "", nil, tr("正在重新连接…"), t.Warning)
+					case connected:
+						headerChip(c, t.Success, "", nil, tr("已连接"), t.Success)
+					case connecting:
+						headerChip(c, t.Warning, "", nil, tr("正在连接…"), t.Warning)
+					default:
+						headerChip(c, t.Success, "", nil, tr("在线"), t.Success)
+					}
+					headerChip(c, ui.Transparent, "", nil, a.computerRouteSummary(d, connected), t.TextMuted)
+					if connected && a.rttMs > 0 {
+						headerChip(c, ui.Transparent, "", nil, fmt.Sprintf("%d ms", a.rttMs), t.TextMuted)
+					}
+					if osLbl := a.computerOSLabel(d, connected); osLbl != "" {
+						headerChip(c, ui.Transparent, "", nil, osLbl, t.TextMuted)
+					}
+					switch {
+					case d.pc.server:
+						headerChip(c, ui.Transparent, "", nil, tr("仅终端"), t.TextMuted)
+					case locked:
+						headerChip(c, ui.Transparent, "lock.fill", svgLock, tr("已锁屏"), t.Warning)
+					case connected && len(a.snapshot.Displays) > 1:
+						headerChip(c, ui.Transparent, "", nil, fmt.Sprintf(tr("%d 台显示器"), len(a.snapshot.Displays)), t.TextMuted)
+					}
 				})
-				pBtn.PopoverMenuButton(func(m *ui.Menu) {
-					acts := a.snapshot.Host.Power
-					has := func(act string) bool { return slices.Contains(acts, act) }
-					if a.snapshot.Host.CanUnlock {
-						_, saved := a.authStore.GetUnlockMeta(a.snapshot.Host.HostID)
-						ulkLbl := tr("设置免密解锁…")
-						if saved {
-							ulkLbl = tr("修改解锁密码…")
+			})
+
+			// Top-right action buttons: Send File, Power menu, and text Disconnect.
+			ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Children(func() {
+				if headerActionBtn(c, "dev-hdr-send", "square.and.arrow.up", svgUpload, tr("发送文件"), false).Clicked() && !connecting {
+					if connected {
+						a.pickAndSendFiles()
+					} else {
+						openSubpage(navChat)
+					}
+				}
+				if connected && (len(a.snapshot.Host.Power) > 0 || a.snapshot.Host.CanUnlock) {
+					pBtn := ui.ButtonBase(c.Key("dev-hdr-power")).Height(30).Padding(0, 10).Radius(8).Gap(5).Shrink(0).
+						AlignItems(ui.Center).Label(tr("电源")).FocusRing(false)
+					pBg := t.Text.Alpha(0.055)
+					if t.Dark {
+						pBg = ui.RGBA(255, 255, 255, 0.065)
+					}
+					if pBtn.Hovered() {
+						pBg = t.Text.Alpha(0.095)
+					}
+					pBtn.Background(pBtn.AnimateColor("pwr-bg", pBg, ui.Animation{Duration: 110 * time.Millisecond})).Border(0.5, t.Text.Alpha(0.10))
+					pBtn.Children(func() {
+						sf(c, "power", svgPower, 12).Color(t.Text.Alpha(0.85))
+						ui.Text(c, tr("电源")).FontSize(12.5).FontWeight(500).TextColor(t.Text.Alpha(0.88)).SingleLine()
+						sf(c, "chevron.down", svgChevronDown, 9.5).Color(t.TextMuted)
+					})
+					pBtn.PopoverMenuButton(func(m *ui.Menu) {
+						acts := a.snapshot.Host.Power
+						has := func(act string) bool { return slices.Contains(acts, act) }
+						if a.snapshot.Host.CanUnlock {
+							_, saved := a.authStore.GetUnlockMeta(a.snapshot.Host.HostID)
+							ulkLbl := tr("设置免密解锁…")
+							if saved {
+								ulkLbl = tr("修改解锁密码…")
+							}
+							if m.Item(ulkLbl).Chosen() {
+								a.unlockPasswordDraft = ""
+								a.unlockSaveChecked = true
+								a.unlockShowPwd = false
+								a.unlockBannerMsg = ""
+								a.unlockSheetOpen = true
+							}
+							if len(acts) > 0 {
+								m.Separator()
+							}
 						}
-						if m.Item(ulkLbl).Chosen() {
-							a.unlockPasswordDraft = ""
-							a.unlockSaveChecked = true
-							a.unlockShowPwd = false
-							a.unlockBannerMsg = ""
-							a.unlockSheetOpen = true
+						if has(protocol.PowerLock) && m.Item(tr("锁定屏幕")).Chosen() {
+							a.runRemotePower(c, protocol.PowerLock, tr("已锁定远端屏幕"))
 						}
-						if len(acts) > 0 {
+						if has(protocol.PowerDisplaySleep) && m.Item(tr("关闭显示器")).Chosen() {
+							a.runRemotePower(c, protocol.PowerDisplaySleep, "")
+						}
+						if has(protocol.PowerSleep) && m.Item(tr("睡眠")).Chosen() {
+							a.runRemotePower(c, protocol.PowerSleep, "")
+						}
+						if has(protocol.PowerRestart) || has(protocol.PowerShutdown) {
 							m.Separator()
 						}
-					}
-					if has(protocol.PowerLock) && m.Item(tr("锁定屏幕")).Chosen() {
-						a.runRemotePower(c, protocol.PowerLock, tr("已锁定远端屏幕"))
-					}
-					if has(protocol.PowerDisplaySleep) && m.Item(tr("关闭显示器")).Chosen() {
-						a.runRemotePower(c, protocol.PowerDisplaySleep, "")
-					}
-					if has(protocol.PowerSleep) && m.Item(tr("睡眠")).Chosen() {
-						a.runRemotePower(c, protocol.PowerSleep, "")
-					}
-					if has(protocol.PowerRestart) || has(protocol.PowerShutdown) {
-						m.Separator()
-					}
-					if has(protocol.PowerRestart) && m.Item(tr("重启…")).Chosen() {
-						a.runRemotePower(c, protocol.PowerRestart, "")
-					}
-					if has(protocol.PowerShutdown) && m.Item(tr("关机…")).Danger().Chosen() {
-						a.runRemotePower(c, protocol.PowerShutdown, "")
-					}
-				}, ui.PopoverMenuButtonOptions{
-					At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd,
-					Panel: func(p ui.Element) { p.Width(176).Radius(10) },
-					Item:  func(it ui.Element) { it.Radius(6) },
-				})
-			}
-			if connected || connecting {
-				if headerActionBtn(c, "dev-hdr-disc", "", nil, tr("断开"), true).Clicked() {
-					a.disconnectRemote()
-					a.deviceSel = d.key
-					a.page = navDevices
+						if has(protocol.PowerRestart) && m.Item(tr("重启…")).Chosen() {
+							a.runRemotePower(c, protocol.PowerRestart, "")
+						}
+						if has(protocol.PowerShutdown) && m.Item(tr("关机…")).Danger().Chosen() {
+							a.runRemotePower(c, protocol.PowerShutdown, "")
+						}
+					}, ui.PopoverMenuButtonOptions{
+						At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd,
+						Panel: func(p ui.Element) { p.Width(176).Radius(10) },
+						Item:  func(it ui.Element) { it.Radius(6) },
+					})
 				}
-			}
-		})
+				if connected || connecting {
+					if headerActionBtn(c, "dev-hdr-disc", "", nil, tr("断开"), true).Clicked() {
+						a.disconnectRemote()
+						a.deviceSel = d.key
+						a.page = navDevices
+					}
+				}
+			})
 		})
 		ui.Box(c).FillWidth().Height(0.5).Background(t.Text.Alpha(0.08))
 	})
@@ -1175,7 +1175,7 @@ func (a *App) renderDesktopPreviewStage(
 	screen *ui.Bitmap,
 	w, h float32,
 	connected, connecting, locked bool,
-	openDesktopMode func(viewOnly, fullscreen bool),
+	openDesktopMode func(viewOnly bool),
 ) {
 	t := c.Theme()
 	shadow := ui.RGBA(0, 0, 0, 0.14)
@@ -1225,7 +1225,7 @@ func (a *App) renderDesktopPreviewStage(
 			}
 		})
 		if backdrop.Clicked() && !connecting {
-			openDesktopMode(false, false)
+			openDesktopMode(false)
 		}
 
 		// Top-left live status badge over preview.
@@ -1277,12 +1277,13 @@ func (a *App) renderDesktopPreviewStage(
 			})
 		}
 
-		// Bottom gradient action bar: 进入桌面 | 仅观看 | 全屏
+		// 进入桌面, alone and centred: 仅观看 is in the desktop window's ⋯ menu, full screen in the
+		// 显示 menu and the window's green button.
 		if screen != nil {
 			ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(96).
 				Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.62), 180)
 		}
-		ui.Row(c).Absolute().Left(0).Right(0).Bottom(18).Gap(10).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Absolute().Left(0).Right(0).Bottom(18).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
 			enterLabel := tr("进入桌面")
 			if connecting {
 				enterLabel = tr("正在连接…")
@@ -1311,45 +1312,8 @@ func (a *App) renderDesktopPreviewStage(
 				ui.Text(c, enterLabel).FontSize(14).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
 			})
 			if primary.Clicked() && !connecting {
-				openDesktopMode(false, false)
+				openDesktopMode(false)
 			}
-
-			secondaryPill := func(key, sym string, ic *ui.SVG, label string, onClick func()) {
-				sec := ui.ButtonBase(c.Key(key)).Height(40).Padding(0, 16).Radius(999).Gap(6).
-					AlignItems(ui.Center).Label(label).FocusRing(false)
-				bg := ui.RGBA(24, 26, 32, 0.76)
-				fg := ui.RGB(255, 255, 255)
-				border := ui.RGBA(255, 255, 255, 0.18)
-				if screen == nil && !t.Dark {
-					bg = ui.RGBA(255, 255, 255, 0.92)
-					fg = t.Text
-					border = t.Text.Alpha(0.14)
-				}
-				if sec.Hovered() {
-					if screen == nil && !t.Dark {
-						bg = ui.RGB(255, 255, 255)
-					} else {
-						bg = ui.RGBA(38, 42, 52, 0.88)
-					}
-				}
-				sec.Background(bg).Border(0.5, border)
-				sec.Children(func() {
-					if sym != "" && ic != nil {
-						sf(c, sym, ic, 13.5).Color(fg.Alpha(0.9))
-					}
-					ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(fg).SingleLine()
-				})
-				if sec.Clicked() && !connecting {
-					onClick()
-				}
-			}
-
-			secondaryPill("dev-card-viewonly", "eye", svgEye, tr("仅观看"), func() {
-				openDesktopMode(true, false)
-			})
-			secondaryPill("dev-card-fullscreen", "arrow.up.left.and.arrow.down.right", svgFullScreen, tr("全屏"), func() {
-				openDesktopMode(false, true)
-			})
 		})
 	})
 }
@@ -1358,7 +1322,7 @@ func (a *App) renderLockedPreviewOverlay(
 	c *ui.Context,
 	d sideDevice,
 	connected, connecting bool,
-	openDesktopMode func(viewOnly, fullscreen bool),
+	openDesktopMode func(viewOnly bool),
 ) {
 	hostID := d.pc.id
 	loginUser := a.peekUser[d.pc.ep]
@@ -1369,7 +1333,6 @@ func (a *App) renderLockedPreviewOverlay(
 	a.renderMacLockOverlayBody(c, "dev-lock", d.name, hostID, loginUser, connected, connecting, func(pwd string) {
 		if connected {
 			a.wantDesktop = true
-			a.wantFullscreen = false
 			if pwd != "" {
 				a.unlockPasswordDraft = pwd
 				a.SubmitUnlockWithDraft(false)
@@ -1384,9 +1347,9 @@ func (a *App) renderLockedPreviewOverlay(
 			a.pendingUnlockKeep = a.unlockSaveChecked
 			a.unlockPasswordDraft = ""
 		}
-		openDesktopMode(false, false)
+		openDesktopMode(false)
 	}, func() {
-		openDesktopMode(true, false)
+		openDesktopMode(true)
 	})
 }
 
@@ -1473,7 +1436,7 @@ func (a *App) renderMacLockOverlayBody(
 				c.OnShortcut(0, ui.KeyEnter, func() { onSubmit("") })
 			}
 
-			ulk := ui.ButtonBase(c.Key(keyPrefix + "-saved-go")).Height(42).Padding(0, 26).Radius(999).Gap(8).
+			ulk := ui.ButtonBase(c.Key(keyPrefix+"-saved-go")).Height(42).Padding(0, 26).Radius(999).Gap(8).
 				Margin(4, 0, 2, 0).AlignItems(ui.Center).Label(tr("解锁并进入 →")).FocusRing(false)
 			btnBg := accent
 			if ulk.Hovered() && !busy {
@@ -1506,7 +1469,7 @@ func (a *App) renderMacLockOverlayBody(
 			ui.Row(c).Gap(10).Margin(2, 0, 0, 0).AlignItems(ui.Center).Children(func() {
 				if hostID != "" {
 					au := autoUnlock
-					chk := ui.ButtonBase(c.Key(keyPrefix + "-auto-chk")).Padding(4, 8).Radius(999).Gap(6).
+					chk := ui.ButtonBase(c.Key(keyPrefix+"-auto-chk")).Padding(4, 8).Radius(999).Gap(6).
 						AlignItems(ui.Center).Label(tr("下次锁屏时自动解锁")).FocusRing(false)
 					if chk.Hovered() {
 						chk.Background(ui.RGBA(255, 255, 255, 0.08))
@@ -1527,7 +1490,7 @@ func (a *App) renderMacLockOverlayBody(
 						_ = a.authStore.SetAutoUnlock(hostID, !au)
 					}
 				}
-				edit := ui.ButtonBase(c.Key(keyPrefix + "-edit")).Padding(4, 8).Radius(999).Label(tr("修改密码")).FocusRing(false)
+				edit := ui.ButtonBase(c.Key(keyPrefix+"-edit")).Padding(4, 8).Radius(999).Label(tr("修改密码")).FocusRing(false)
 				if edit.Hovered() {
 					edit.Background(ui.RGBA(255, 255, 255, 0.08))
 				}
@@ -1540,7 +1503,7 @@ func (a *App) renderMacLockOverlayBody(
 					a.unlockBannerMsg = ""
 				}
 				if onViewOnly != nil {
-					vo := ui.ButtonBase(c.Key(keyPrefix + "-saved-vo")).Padding(4, 8).Radius(999).Label(tr("仅观看")).FocusRing(false)
+					vo := ui.ButtonBase(c.Key(keyPrefix+"-saved-vo")).Padding(4, 8).Radius(999).Label(tr("仅观看")).FocusRing(false)
 					if vo.Hovered() {
 						vo.Background(ui.RGBA(255, 255, 255, 0.08))
 					}
@@ -1588,12 +1551,12 @@ func (a *App) renderMacLockOverlayBody(
 		hasText := len(a.unlockPasswordDraft) > 0
 		submitted := false
 
-		capsuleWrap := ui.Box(c.Key(keyPrefix + "-cap-wrap")).Margin(4, 0, 2, 0)
+		capsuleWrap := ui.Box(c.Key(keyPrefix+"-cap-wrap")).Margin(4, 0, 2, 0)
 		if shakeX != 0 {
 			capsuleWrap.AnimatePose(ui.Pose{X: shakeX}, ui.Animation{Duration: 16 * time.Millisecond})
 		}
 		capsuleWrap.Children(func() {
-			capRow := ui.Row(c.Key(keyPrefix + "-capsule")).Width(296).Height(42).Padding(0, 6, 0, 16).
+			capRow := ui.Row(c.Key(keyPrefix+"-capsule")).Width(296).Height(42).Padding(0, 6, 0, 16).
 				Radius(21).Gap(4).AlignItems(ui.Center)
 			focused := capRow.FocusWithin()
 			capBg := ui.RGBA(255, 255, 255, 0.14)
@@ -1632,7 +1595,7 @@ func (a *App) renderMacLockOverlayBody(
 
 				// Show / hide password eye button inside the capsule (keeps focus on the input!).
 				if hasText && !busy {
-					eye := ui.ButtonBase(c.Key(keyPrefix + "-eye")).Size(28, 28).Radius(14).Shrink(0).Center().
+					eye := ui.ButtonBase(c.Key(keyPrefix+"-eye")).Size(28, 28).Radius(14).Shrink(0).Center().
 						KeepFocus().FocusRing(false).Label(tr("显示密码"))
 					if eye.Hovered() {
 						eye.Background(ui.RGBA(255, 255, 255, 0.12))
@@ -1650,7 +1613,7 @@ func (a *App) renderMacLockOverlayBody(
 				}
 
 				// Inline circular → submit button (lights up blue as soon as 1+ chars are typed!).
-				goBtn := ui.ButtonBase(c.Key(keyPrefix + "-go")).Size(30, 30).Radius(15).Shrink(0).Center().
+				goBtn := ui.ButtonBase(c.Key(keyPrefix+"-go")).Size(30, 30).Radius(15).Shrink(0).Center().
 					KeepFocus().FocusRing(false).Label(tr("解锁并进入 →"))
 				goBg := ui.RGBA(255, 255, 255, 0.12)
 				arrowCol := ui.RGBA(255, 255, 255, 0.42)
@@ -1691,7 +1654,7 @@ func (a *App) renderMacLockOverlayBody(
 
 		// Quiet bottom option strip: 记住并自动解锁 · 仅观看 · (取消)
 		ui.Row(c).Gap(10).Margin(2, 0, 0, 0).AlignItems(ui.Center).Children(func() {
-			chk := ui.ButtonBase(c.Key(keyPrefix + "-save-chk")).Padding(4, 8).Radius(999).Gap(6).
+			chk := ui.ButtonBase(c.Key(keyPrefix+"-save-chk")).Padding(4, 8).Radius(999).Gap(6).
 				KeepFocus().AlignItems(ui.Center).Label(tr("下次锁屏时自动解锁")).FocusRing(false)
 			if chk.Hovered() {
 				chk.Background(ui.RGBA(255, 255, 255, 0.08))
@@ -1713,7 +1676,7 @@ func (a *App) renderMacLockOverlayBody(
 			}
 
 			if onViewOnly != nil {
-				vo := ui.ButtonBase(c.Key(keyPrefix + "-pwd-vo")).Padding(4, 8).Radius(999).
+				vo := ui.ButtonBase(c.Key(keyPrefix+"-pwd-vo")).Padding(4, 8).Radius(999).
 					Label(tr("仅观看")).FocusRing(false)
 				if vo.Hovered() {
 					vo.Background(ui.RGBA(255, 255, 255, 0.08))
@@ -1727,7 +1690,7 @@ func (a *App) renderMacLockOverlayBody(
 			}
 
 			if saved && a.unlockEditorOpen {
-				cancel := ui.ButtonBase(c.Key(keyPrefix + "-cancel")).Padding(4, 8).Radius(999).
+				cancel := ui.ButtonBase(c.Key(keyPrefix+"-cancel")).Padding(4, 8).Radius(999).
 					Label(tr("取消")).FocusRing(false)
 				if cancel.Hovered() {
 					cancel.Background(ui.RGBA(255, 255, 255, 0.08))
@@ -2094,7 +2057,7 @@ func (a *App) renderToolsRailCard(c *ui.Context, connected, connecting bool, ope
 		ui.Text(c, tr("工具")).FontSize(12).FontWeight(600).TextColor(t.TextMuted).Padding(2, 6, 4, 6)
 
 		toolRow := func(key, sym string, ic *ui.SVG, label string, pg navPage, trailing func()) {
-			b := ui.ButtonBase(c.Key("rail-tool-" + key)).FillWidth().Height(33).Padding(0, 6).Radius(8).Gap(8).
+			b := ui.ButtonBase(c.Key("rail-tool-"+key)).FillWidth().Height(33).Padding(0, 6).Radius(8).Gap(8).
 				AlignItems(ui.Center).Label(label).FocusRing(false)
 			if b.Hovered() {
 				b.Background(t.Text.Alpha(0.05))
