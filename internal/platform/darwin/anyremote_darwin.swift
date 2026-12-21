@@ -1580,8 +1580,12 @@ final class PhoneScreen: @unchecked Sendable {
                     let still = display != nil && fillToken == token
                     lock.unlock()
                     guard still else { return } // the display is its own again: its windows are being put back
-                    guard let info = findWindowBoundsAndPID(windowID: num), info.pid > 0,
-                          let axWin = matchAXWindow(appElem: AXUIElementCreateApplication(info.pid), targetBounds: info.bounds) else { continue }
+                    guard let info = findWindowBoundsAndPID(windowID: num), info.pid > 0 else { continue }
+                    if info.pid == getpid() { // not through Accessibility: see restoreOwn
+                        Self.restoreOwn(num, CGRect(x: info.bounds.minX, y: info.bounds.minY, width: info.bounds.width, height: h))
+                        continue
+                    }
+                    guard let axWin = matchAXWindow(appElem: AXUIElementCreateApplication(info.pid), targetBounds: info.bounds) else { continue }
                     var size = CGSize(width: info.bounds.width, height: h)
                     guard let sz = AXValueCreate(.cgSize, &size) else { continue }
                     AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, sz)
