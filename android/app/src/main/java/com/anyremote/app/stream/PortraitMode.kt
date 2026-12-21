@@ -12,5 +12,11 @@ enum class PortraitMode(val title: String, val detail: String) {
 
     companion object {
         fun of(raw: String?, fallback: PortraitMode) = entries.firstOrNull { it.name == raw } ?: fallback
+
+        /// How a computer's whole desktop opens: its own way (编辑), else the last one used. The screen
+        /// as it is unless asked: that shows at once, a phone-shaped one (手机比例) takes seconds.
+        /// Phone-shaped kept from when it was the default doesn't count.
+        fun desktop(own: String?, last: String?): PortraitMode =
+            entries.firstOrNull { it.name == own } ?: of(last, FIT_WIDTH).takeIf { it != REFLOW } ?: FIT_WIDTH
     }
 }

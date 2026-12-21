@@ -133,11 +133,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     val own = model.prefsOf(hostId)
     val modeKey = if (isDesktop) "desktopMode" else "portraitMode"
     var mode by remember(target.windowId) {
-        if (prefs.getBoolean("desktopDefaults2", false).not()) {
-            // The whole desktop now starts phone-shaped (手机比例).
-            prefs.edit().putBoolean("desktopDefaults2", true).remove("desktopMode").apply()
-        }
-        mutableStateOf(PortraitMode.of((if (isDesktop) own.mode else null) ?: prefs.getString(modeKey, null), if (isDesktop) PortraitMode.REFLOW else PortraitMode.COLUMNS))
+        val last = prefs.getString(modeKey, null)
+        mutableStateOf(if (isDesktop) PortraitMode.desktop(own.mode, last) else PortraitMode.of(last, PortraitMode.COLUMNS))
     }
     // 隐私屏保: the computer's own screens go black while this phone watches its whole desktop.
     var privacy by remember { mutableStateOf(own.privacy ?: prefs.getBoolean("desktopPrivacy", true)) }
@@ -268,9 +265,11 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                                     onClick = {
                                         modeMenu = false
                                         mode = m
-                                        if (isDesktop && own.mode != null) {
-                                            // Phone-shaped takes the place of a size picked.
-                                            model.setPrefs(hostId, own.copy(mode = m.name, screen = if (m == PortraitMode.REFLOW) null else own.screen))
+                                        if (isDesktop && (m == PortraitMode.REFLOW || own.mode == PortraitMode.REFLOW.name)) {
+                                            // 手机比例 takes seconds and rearranges the computer: from here it is only for
+                                            // this time. Opening that way every time is picked in 编辑, and stays until changed there.
+                                        } else if (isDesktop && own.mode != null) {
+                                            model.setPrefs(hostId, own.copy(mode = m.name))
                                         } else prefs.edit().putString(modeKey, m.name).apply()
                                     },
                                 )

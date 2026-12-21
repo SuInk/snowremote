@@ -39,6 +39,15 @@ enum PortraitMode: String, CaseIterable, Identifiable {
         }
     }
 
+    /// How a computer's whole desktop opens: its own way (编辑), else the last one used. The screen
+    /// as it is unless asked: that shows at once, a phone-shaped one (手机比例) takes seconds.
+    static func desktop(_ own: ComputerPrefs) -> PortraitMode {
+        if let m = PortraitMode(rawValue: own.mode ?? "") { return m }
+        // Phone-shaped kept from when it was the default doesn't count.
+        guard let m = PortraitMode(rawValue: UserDefaults.standard.string(forKey: "desktopMode") ?? ""), m != .reflow else { return .fitWidth }
+        return m
+    }
+
     /// The name in the menu: for a whole screen, reflow makes the screen itself phone-shaped.
     func title(desktop: Bool) -> String { desktop && self == .reflow ? "手机比例" : title }
 
@@ -403,9 +412,11 @@ final class StreamSession: ObservableObject {
     @Published var mode: PortraitMode {
         didSet {
             guard mode != oldValue else { return }
-            if target.isDesktop, own.mode != nil {
+            if target.isDesktop, mode == .reflow || own.mode == PortraitMode.reflow.rawValue {
+                // 手机比例 takes seconds and rearranges the computer: from here it is only for this
+                // time. Opening that way every time is picked in 编辑, and stays until changed there.
+            } else if target.isDesktop, own.mode != nil {
                 own.mode = mode.rawValue
-                if mode == .reflow { own.screen = nil } // phone-shaped instead of the size picked
             } else {
                 UserDefaults.standard.set(mode.rawValue, forKey: target.isDesktop ? "desktopMode" : "portraitMode")
             }
@@ -482,15 +493,14 @@ final class StreamSession: ObservableObject {
         self.own = own
         let d = UserDefaults.standard
         if d.object(forKey: "desktopDefaults2") == nil {
-            // The whole desktop now starts phone-shaped and worked with a mouse.
+            // The whole desktop now starts worked with a mouse.
             d.set(true, forKey: "desktopDefaults2")
             d.removeObject(forKey: "desktopMode")
             d.removeObject(forKey: "desktopPointer")
         }
         pointer = target.isDesktop && (d.object(forKey: "desktopPointer") as? Bool ?? true)
         if target.isDesktop {
-            // By default the screen itself is made phone-shaped (手机比例).
-            mode = PortraitMode(rawValue: own.mode ?? d.string(forKey: "desktopMode") ?? "") ?? .reflow
+            mode = PortraitMode.desktop(own)
         } else {
             mode = PortraitMode(rawValue: UserDefaults.standard.string(forKey: "portraitMode") ?? "") ?? .columns
         }

@@ -542,15 +542,15 @@ struct ComputerEditView: View {
                 }
                 Section {
                     Picker("桌面分辨率", selection: $screen) {
-                        Text("手机比例").tag(Self.phone)
                         Text("电脑原来的").tag(Self.native)
+                        Text("手机比例").tag(Self.phone)
                         ForEach(Self.sizes, id: \.self) { Text($0.replacingOccurrences(of: "x", with: " × ")).tag($0) }
                     }
                     Picker("画质", selection: $quality) {
                         ForEach(StreamQuality.allCases) { Text($0.title).tag($0) }
                     }
                 } footer: {
-                    Text("分辨率只在看整个桌面时改，退出后自动还原。目前只支持 Mac，电脑上的 AnyRemote 也要是新版。")
+                    Text("“电脑原来的”打开最快；其他的要等几秒，电脑屏幕会黑一下，退出后自动还原。目前只支持 Mac，电脑上的 AnyRemote 也要是新版。")
                 }
             }
             .navigationTitle("编辑电脑")
@@ -567,7 +567,7 @@ struct ComputerEditView: View {
         guard before == nil else { return }
         let d = UserDefaults.standard, p = model.prefs(id)
         privacy = p.privacy ?? d.object(forKey: "desktopPrivacy") as? Bool ?? true
-        let mode = PortraitMode(rawValue: p.mode ?? d.string(forKey: "desktopMode") ?? "") ?? .reflow
+        let mode = PortraitMode.desktop(p)
         screen = mode == .reflow ? Self.phone : p.screen ?? Self.native
         quality = StreamQuality(rawValue: p.quality ?? d.string(forKey: "streamQuality") ?? "") ?? .auto
         before = (privacy, screen, quality)
@@ -585,8 +585,8 @@ struct ComputerEditView: View {
                 p.mode = PortraitMode.reflow.rawValue
             } else {
                 // A wide screen on an upright phone: all of it at once, unless another way was picked.
-                let was = p.mode ?? UserDefaults.standard.string(forKey: "desktopMode") ?? PortraitMode.reflow.rawValue
-                p.mode = was == PortraitMode.reflow.rawValue ? PortraitMode.fitWidth.rawValue : was
+                let was = PortraitMode.desktop(p)
+                p.mode = (was == .reflow ? .fitWidth : was).rawValue
             }
         }
         model.setPrefs(id, p)

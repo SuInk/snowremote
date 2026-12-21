@@ -275,7 +275,7 @@ private fun NewComputerRow(model: AppModel, c: Computer) {
 private fun ComputerEditSheet(model: AppModel, c: Computer, close: () -> Unit) {
     val prefs = LocalContext.current.getSharedPreferences("anyremote", android.content.Context.MODE_PRIVATE)
     val own = remember { model.prefsOf(c.id) }
-    val mode0 = remember { PortraitMode.of(own.mode ?: prefs.getString("desktopMode", null), PortraitMode.REFLOW) }
+    val mode0 = remember { PortraitMode.desktop(own.mode, prefs.getString("desktopMode", null)) }
     val privacy0 = remember { own.privacy ?: prefs.getBoolean("desktopPrivacy", true) }
     val screen0 = remember { if (mode0 == PortraitMode.REFLOW) "phone" else own.screen ?: "native" }
     var name by remember { mutableStateOf(c.name) }
@@ -318,8 +318,8 @@ private fun ComputerEditSheet(model: AppModel, c: Computer, close: () -> Unit) {
             }
             Spacer(Modifier.height(16.dp))
             Text("桌面分辨率")
-            Text("只在看整个桌面时改，退出后自动还原。目前只支持 Mac，电脑上的 AnyRemote 也要是新版。", style = MaterialTheme.typography.bodySmall, color = quiet)
-            (listOf("phone" to "手机比例", "native" to "电脑原来的") + sizes.map { it to it.replace("x", " × ") }).forEach { (v, label) ->
+            Text("“电脑原来的”打开最快；其他的要等几秒，电脑屏幕会黑一下，退出后自动还原。目前只支持 Mac，电脑上的 AnyRemote 也要是新版。", style = MaterialTheme.typography.bodySmall, color = quiet)
+            (listOf("native" to "电脑原来的", "phone" to "手机比例") + sizes.map { it to it.replace("x", " × ") }).forEach { (v, label) ->
                 Row(Modifier.fillMaxWidth().clickable { screen = v }, verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = screen == v, onClick = { screen = v })
                     Text(label)
