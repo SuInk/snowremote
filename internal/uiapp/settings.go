@@ -95,12 +95,24 @@ type UserSettings struct {
 	HomePinned []string `json:"home_pinned,omitempty"`
 	HomeHidden []string `json:"home_hidden,omitempty"`
 
+	// Manually added remote window shortcuts shown on the desktop device dashboard & sidebar.
+	PinnedWindows []PinnedWindow `json:"pinned_windows,omitempty"`
+
 	// 通用: keep this computer from sleeping on its own while plugged in, so it stays reachable.
 	KeepAwakeOff bool `json:"keep_awake_off,omitempty"`
 	// 通用: this Mac's clipboard is not shared with the devices connected to it (on by default).
 	ClipboardShareOff bool `json:"clipboard_share_off,omitempty"`
 	// 通用: no notification when a device connects to this Mac (on by default).
 	ConnectNotifyOff bool `json:"connect_notify_off,omitempty"`
+}
+
+// PinnedWindow is a remote window the user manually added as a shortcut on the desktop dashboard.
+type PinnedWindow struct {
+	HostID   string `json:"host_id,omitempty"`
+	WindowID uint32 `json:"window_id,omitempty"`
+	AppID    string `json:"app_id"`
+	AppName  string `json:"app_name,omitempty"`
+	Title    string `json:"title,omitempty"`
 }
 
 // appVersion is shown at the foot of the settings page; keep it in step with mygo.json.

@@ -64,22 +64,24 @@ func (a *App) computerStatus(c *ui.Context, sc sideComputer, reachable bool) (st
 
 // openComputer connects to a computer, or shows it when it is the connected one.
 func (a *App) openComputer(sc sideComputer, reachable bool) {
+	a.deviceSel = pcKey(sc)
 	switch {
 	case a.sideConnected(sc):
 		if !a.onComputerPage() {
-			a.page = navWindows
+			a.page = navDevices
 		}
 		a.leaveStreamIfOpen()
 	case reachable && !(a.connecting && a.desiredEndpoint == sc.ep):
 		a.selectedHostID = sc.ep
 		a.endpointInput = sc.ep
+		a.wantStayOnDevice = a.page != navTerminals
 		if len(sc.eps) > 1 {
 			a.connectToEndpoints(sc.eps)
 		} else {
 			a.connectToEndpoint(sc.ep)
 		}
 		if a.page != navTerminals {
-			a.page = navWindows
+			a.page = navDevices
 		}
 		a.leaveStreamIfOpen()
 	}
@@ -113,7 +115,12 @@ func (a *App) renderMacSubpageNav(c *ui.Context) {
 		{navTerminals, tr("终端")},
 		{navChat, tr("聊天")},
 		{navPorts, tr("端口转发")},
-		{navWindows, tr("窗口")},
+	}
+	if a.page == navWindows {
+		tabs = append(tabs, struct {
+			pg    navPage
+			label string
+		}{navWindows, tr("窗口")})
 	}
 	ui.Row(c).Height(28).Padding(2).Radius(8).Gap(2).Shrink(0).AlignItems(ui.Center).Background(t.Text.Alpha(0.055)).Children(func() {
 		for _, tb := range tabs {

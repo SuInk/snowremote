@@ -393,25 +393,20 @@ func (a *App) sideSearchHint() string {
 	return tr("搜索设备")
 }
 
-// renderSidebarInProgress lists active AI coding windows and running terminal sessions on the
-// connected computer under one unified 进行中 section so you can jump straight to live work.
+// renderSidebarInProgress lists only manually added windows and running terminal sessions on the
+// connected computer under 进行中 — keeping the sidebar quiet until the user chooses windows to pin.
 func (a *App) renderSidebarInProgress(c *ui.Context, q string) {
 	if a.conn == nil {
 		return
 	}
 	t := c.Theme()
-	var aiItems []appWinItem
-	for _, app := range a.snapshot.Apps {
-		if app.Category != protocol.CategoryAICoding {
+	hostID := a.snapshot.Host.HostID
+	var pinnedItems []appWinItem
+	for _, it := range a.pinnedOpenWindows(a.snapshot) {
+		if q != "" && !strings.Contains(strings.ToLower(it.app.Name+" "+it.win.Title), q) {
 			continue
 		}
-		for _, w := range app.Windows {
-			if q != "" && !strings.Contains(strings.ToLower(app.Name+" "+w.Title), q) {
-				continue
-			}
-			cp := w
-			aiItems = append(aiItems, appWinItem{app: app, win: &cp})
-		}
+		pinnedItems = append(pinnedItems, it)
 	}
 	var terms []protocol.TermSessionInfo
 	for _, s := range a.snapshot.Sessions {
@@ -424,22 +419,28 @@ func (a *App) renderSidebarInProgress(c *ui.Context, q string) {
 		}
 		terms = append(terms, s)
 	}
-	if len(aiItems) == 0 && len(terms) == 0 {
+	if len(pinnedItems) == 0 && len(terms) == 0 {
 		return
 	}
 	ui.Column(c).FillWidth().Gap(2).Padding(12, 0, 0, 0).Children(func() {
 		ui.Text(c, tr("进行中")).FontSize(11).FontWeight(600).TextColor(t.TextMuted).Padding(0, 10, 4, 10)
-		for _, it := range aiItems {
+		for _, it := range pinnedItems {
 			win, app := *it.win, it.app
 			label := app.Name
-			if clean := cleanWindowTitle(win.Title); clean != "" && !strings.EqualFold(clean, cleanWindowTitle(app.Name)) && countAppWindows(aiItems, app.ID) > 1 {
+			if clean := cleanWindowTitle(win.Title); clean != "" && !strings.EqualFold(clean, cleanWindowTitle(app.Name)) && countAppWindows(pinnedItems, app.ID) > 1 {
 				label = app.Name + " — " + clean
 			}
 			selected := a.mode == modeWindowStream && a.activeWindow != nil && a.activeWindow.WindowID == win.WindowID
 			b := ui.ButtonBase(c.Key(fmt.Sprintf("side-ai-%d", win.WindowID))).FillWidth().Height(32).Padding(0, 10).Radius(8).Gap(9).
-				AlignItems(ui.Center).Label(label).Tooltip(app.Name + " — " + win.Title).Selected(selected).FocusRing(false)
+				AlignItems(ui.Center).Label(label).Tooltip(windowMenuLabel(app, win)).Selected(selected).FocusRing(false)
 			sideFill(c, b, selected)
-			b.ContextMenu(func(m *ui.Menu) { a.buildWindowActionMenu(m, app, win) })
+			b.ContextMenu(func(m *ui.Menu) {
+				a.buildWindowActionMenu(m, app, win)
+				m.Separator()
+				if m.Item(tr("移除快捷入口")).Danger().Chosen() {
+					a.togglePinnedWindow(hostID, app, win)
+				}
+			})
 			b.Children(func() {
 				ui.Box(c).Size(18, 18).Shrink(0).Center().Children(func() { a.renderAppIcon(c, app, 17) })
 				ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(t.Text.Alpha(0.92)).Grow(1).MinWidth(0).SingleLine()

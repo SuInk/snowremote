@@ -426,9 +426,6 @@ func (a *App) buildDeviceMenu(m *ui.Menu, d sideDevice) {
 			if m.Item(tr("打开终端")).Chosen() {
 				a.page = navTerminals
 			}
-			if m.Item(tr("单个窗口")).Chosen() {
-				a.page = navWindows
-			}
 			m.Separator()
 			if m.Item(tr("断开连接")).Danger().Chosen() {
 				a.disconnectRemote()
@@ -1634,6 +1631,114 @@ func railCard(c *ui.Context, children func()) {
 	ui.Column(c).FillWidth().Padding(8, 9).Radius(12).Background(bg).Border(0.5, border).Gap(2).Children(children)
 }
 
+func pinnedWindowMatches(pw PinnedWindow, hostID string, app protocol.AppEntry, win protocol.WindowInfo) bool {
+	if pw.HostID != "" && hostID != "" && pw.HostID != hostID {
+		return false
+	}
+	if pw.WindowID != 0 && pw.WindowID == win.WindowID {
+		return true
+	}
+	if pw.AppID == "" || pw.AppID != app.ID {
+		return false
+	}
+	t := cleanWindowTitle(win.Title)
+	return pw.Title == "" || pw.Title == t || len(app.Windows) == 1
+}
+
+func (a *App) isWindowPinned(hostID string, app protocol.AppEntry, win protocol.WindowInfo) bool {
+	for _, pw := range a.settings.PinnedWindows {
+		if pinnedWindowMatches(pw, hostID, app, win) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) togglePinnedWindow(hostID string, app protocol.AppEntry, win protocol.WindowInfo) {
+	kept := make([]PinnedWindow, 0, len(a.settings.PinnedWindows))
+	removed := false
+	for _, pw := range a.settings.PinnedWindows {
+		if pinnedWindowMatches(pw, hostID, app, win) {
+			removed = true
+			continue
+		}
+		kept = append(kept, pw)
+	}
+	if !removed {
+		kept = append(kept, PinnedWindow{
+			HostID:   hostID,
+			WindowID: win.WindowID,
+			AppID:    app.ID,
+			AppName:  app.Name,
+			Title:    cleanWindowTitle(win.Title),
+		})
+	}
+	a.settings.PinnedWindows = kept
+	a.saveSettings()
+}
+
+// pinnedOpenWindows returns only the currently open windows that the user manually added via + 添加窗口…
+func (a *App) pinnedOpenWindows(snap protocol.StateSnapshot) []appWinItem {
+	if len(a.settings.PinnedWindows) == 0 {
+		return nil
+	}
+	hostID := snap.Host.HostID
+	var out []appWinItem
+	for _, app := range snap.Apps {
+		if app.Category == protocol.CategoryTerminal {
+			continue
+		}
+		for _, w := range app.Windows {
+			if a.isWindowPinned(hostID, app, w) {
+				cp := w
+				out = append(out, appWinItem{app: app, win: &cp})
+			}
+		}
+	}
+	return out
+}
+
+func windowMenuLabel(app protocol.AppEntry, win protocol.WindowInfo) string {
+	clean := cleanWindowTitle(win.Title)
+	if clean != "" && !strings.EqualFold(clean, cleanWindowTitle(app.Name)) {
+		return app.Name + " — " + clean
+	}
+	return app.Name
+}
+
+func (a *App) buildAddWindowMenu(m *ui.Menu) {
+	hostID := a.snapshot.Host.HostID
+	var items []appWinItem
+	for _, cat := range []protocol.AppCategory{protocol.CategoryAICoding, protocol.CategoryGeneral} {
+		for _, app := range a.snapshot.Apps {
+			if app.Category != cat {
+				continue
+			}
+			for _, w := range app.Windows {
+				cp := w
+				items = append(items, appWinItem{app: app, win: &cp})
+			}
+		}
+	}
+	if len(items) == 0 {
+		m.Item(tr("电脑上当前没有打开的窗口")).Disabled(true)
+		return
+	}
+	lastAI := items[0].app.Category == protocol.CategoryAICoding
+	for i, it := range items {
+		win, app := *it.win, it.app
+		isAI := app.Category == protocol.CategoryAICoding
+		if i > 0 && lastAI && !isAI {
+			m.Separator()
+		}
+		lastAI = isAI
+		pinned := a.isWindowPinned(hostID, app, win)
+		if m.Item(windowMenuLabel(app, win)).Checked(pinned).Chosen() {
+			a.togglePinnedWindow(hostID, app, win)
+		}
+	}
+}
+
 func (a *App) renderSessionsRailCard(c *ui.Context, d sideDevice, connected, connecting bool, openSubpage func(navPage)) {
 	t := c.Theme()
 	railCard(c, func() {
@@ -1641,40 +1746,46 @@ func (a *App) renderSessionsRailCard(c *ui.Context, d sideDevice, connected, con
 
 		count := 0
 		if connected {
-			for _, app := range a.snapshot.Apps {
-				if app.Category != protocol.CategoryAICoding {
-					continue
+			hostID := a.snapshot.Host.HostID
+			pinnedWins := a.pinnedOpenWindows(a.snapshot)
+			for _, it := range pinnedWins {
+				count++
+				win, app := *it.win, it.app
+				label := app.Name
+				if clean := cleanWindowTitle(win.Title); clean != "" && !strings.EqualFold(clean, cleanWindowTitle(app.Name)) && countAppWindows(pinnedWins, app.ID) > 1 {
+					label = app.Name + " — " + clean
 				}
-				for _, w := range app.Windows {
-					if count >= 3 {
-						break
-					}
-					count++
-					win, app := w, app
-					label := app.Name
-					row := ui.ButtonBase(c.Key(fmt.Sprintf("rail-ai-%d", win.WindowID))).FillWidth().Height(34).Padding(0, 6).Radius(8).Gap(8).
-						AlignItems(ui.Center).Label(label).Tooltip(app.Name + " — " + win.Title).FocusRing(false)
-					if row.Hovered() {
-						row.Background(t.Text.Alpha(0.05))
-					}
-					row.Children(func() {
-						ui.Box(c).Size(20, 20).Shrink(0).Center().Children(func() { a.renderAppIcon(c, app, 18) })
-						ui.Text(c, label).FontSize(12.5).FontWeight(500).Grow(1).MinWidth(0).SingleLine()
-						if st := a.windowShown(win); st != aiNone && st != aiIdle {
-							col := st.color(t)
-							ui.Box(c).Padding(1.5, 6).Radius(6).Shrink(0).Background(col.Alpha(0.14)).Children(func() {
-								ui.Text(c, st.text()).FontSize(10.5).FontWeight(600).TextColor(col).SingleLine()
-							})
-						}
-						sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted)
-					})
-					if row.Clicked() {
+				row := ui.ButtonBase(c.Key(fmt.Sprintf("rail-pin-%d", win.WindowID))).FillWidth().Height(34).Padding(0, 6).Radius(8).Gap(8).
+					AlignItems(ui.Center).Label(label).Tooltip(windowMenuLabel(app, win)).FocusRing(false)
+				if row.Hovered() {
+					row.Background(t.Text.Alpha(0.05))
+				}
+				row.ContextMenu(func(m *ui.Menu) {
+					if m.Item(tr("打开窗口")).Chosen() {
 						a.openWindowStreamWithMode(win, ConvertColumnSlice)
 					}
+					m.Separator()
+					if m.Item(tr("移除快捷入口")).Danger().Chosen() {
+						a.togglePinnedWindow(hostID, app, win)
+					}
+				})
+				row.Children(func() {
+					ui.Box(c).Size(20, 20).Shrink(0).Center().Children(func() { a.renderAppIcon(c, app, 18) })
+					ui.Text(c, label).FontSize(12.5).FontWeight(500).Grow(1).MinWidth(0).SingleLine()
+					if st := a.windowShown(win); st != aiNone && st != aiIdle {
+						col := st.color(t)
+						ui.Box(c).Padding(1.5, 6).Radius(6).Shrink(0).Background(col.Alpha(0.14)).Children(func() {
+							ui.Text(c, st.text()).FontSize(10.5).FontWeight(600).TextColor(col).SingleLine()
+						})
+					}
+					sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted)
+				})
+				if row.Clicked() {
+					a.openWindowStreamWithMode(win, ConvertColumnSlice)
 				}
 			}
 			for _, s := range a.snapshot.Sessions {
-				if !s.Running || count >= 4 {
+				if !s.Running || count >= 6 {
 					continue
 				}
 				count++
@@ -1711,15 +1822,15 @@ func (a *App) renderSessionsRailCard(c *ui.Context, d sideDevice, connected, con
 		}
 
 		if count == 0 {
-			hint := tr("连上后显示 AI 与终端会话")
+			hint := tr("连上后可新建终端或添加窗口")
 			if connected {
-				hint = tr("暂无活跃 AI 或终端会话")
+				hint = tr("按需新建终端或添加常用窗口")
 			}
 			ui.Text(c, hint).FontSize(11.5).TextColor(t.TextMuted).Padding(4, 6)
 		}
 
 		ui.Box(c).FillWidth().Height(0.5).Margin(2, 6).Background(t.Text.Alpha(0.07))
-		newBtn := ui.ButtonBase(c.Key("rail-new-term")).FillWidth().Height(32).Padding(0, 6).Radius(8).Gap(7).
+		newBtn := ui.ButtonBase(c.Key("rail-new-term")).FillWidth().Height(31).Padding(0, 6).Radius(8).Gap(7).
 			AlignItems(ui.Center).Label(tr("新建终端")).FocusRing(false)
 		if newBtn.Hovered() {
 			newBtn.Background(t.Text.Alpha(0.05))
@@ -1739,18 +1850,26 @@ func (a *App) renderSessionsRailCard(c *ui.Context, d sideDevice, connected, con
 				openSubpage(navTerminals)
 			}
 		}
-	})
-}
 
-func (a *App) countRemoteWindows() int {
-	n := 0
-	for _, app := range a.snapshot.Apps {
-		if app.Category == protocol.CategoryTerminal {
-			continue
+		if !d.pc.server {
+			addWin := ui.ButtonBase(c.Key("rail-add-win")).FillWidth().Height(31).Padding(0, 6).Radius(8).Gap(7).
+				AlignItems(ui.Center).Label(tr("添加窗口…")).FocusRing(false)
+			if addWin.Hovered() {
+				addWin.Background(t.Text.Alpha(0.05))
+			}
+			addWin.Children(func() {
+				sf(c, "plus", svgPlus, 12).Color(t.TextMuted)
+				ui.Text(c, tr("添加窗口…")).FontSize(12.5).FontWeight(500).TextColor(t.Text.Alpha(0.85)).Grow(1).SingleLine()
+			})
+			if connected {
+				addWin.Menu(func(m *ui.Menu) { a.buildAddWindowMenu(m) })
+			} else if addWin.Clicked() && !connecting {
+				a.wantStayOnDevice = true
+				a.openComputer(d.pc, true)
+				a.page = navDevices
+			}
 		}
-		n += len(app.Windows)
-	}
-	return n
+	})
 }
 
 func (a *App) renderToolsRailCard(c *ui.Context, connected, connecting bool, openSubpage func(navPage)) {
@@ -1758,50 +1877,35 @@ func (a *App) renderToolsRailCard(c *ui.Context, connected, connecting bool, ope
 	railCard(c, func() {
 		ui.Text(c, tr("工具")).FontSize(12).FontWeight(600).TextColor(t.TextMuted).Padding(2, 6, 4, 6)
 
-		toolRow := func(key, sym string, ic *ui.SVG, label string, pg navPage, dimmed bool, trailing func()) {
+		toolRow := func(key, sym string, ic *ui.SVG, label string, pg navPage, trailing func()) {
 			b := ui.ButtonBase(c.Key("rail-tool-" + key)).FillWidth().Height(33).Padding(0, 6).Radius(8).Gap(8).
 				AlignItems(ui.Center).Label(label).FocusRing(false)
 			if b.Hovered() {
 				b.Background(t.Text.Alpha(0.05))
 			}
-			iconCol := t.Text.Alpha(0.75)
-			txtCol := t.Text.Alpha(0.92)
-			if dimmed {
-				iconCol = t.Text.Alpha(0.42)
-				txtCol = t.TextMuted
-			}
 			b.Children(func() {
 				ui.Box(c).Size(18, 18).Shrink(0).Center().Children(func() {
-					sf(c, sym, ic, 13.5).Color(iconCol)
+					sf(c, sym, ic, 13.5).Color(t.Text.Alpha(0.75))
 				})
-				ui.Text(c, label).FontSize(12.5).FontWeight(map[bool]int{true: 400, false: 500}[dimmed]).TextColor(txtCol).Grow(1).MinWidth(0).SingleLine()
+				ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(t.Text.Alpha(0.92)).Grow(1).MinWidth(0).SingleLine()
 				if trailing != nil {
 					trailing()
 				}
-				sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted.Alpha(map[bool]float32{true: 0.6, false: 1}[dimmed]))
+				sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted)
 			})
 			if b.Clicked() && !connecting {
 				openSubpage(pg)
 			}
 		}
 
-		toolRow("chat", "bubble.left.and.text.bubble.right", svgChat, tr("聊天"), navChat, false, func() {
+		toolRow("chat", "bubble.left.and.text.bubble.right", svgChat, tr("聊天"), navChat, func() {
 			if connected && a.chatUnread > 0 {
 				ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(t.Danger)
 			}
 		})
-		toolRow("ports", "arrow.left.arrow.right", svgArrows, tr("端口转发"), navPorts, false, func() {
+		toolRow("ports", "arrow.left.arrow.right", svgArrows, tr("端口转发"), navPorts, func() {
 			if connected && a.forwardCount() > 0 {
 				ui.Text(c, strconv.Itoa(a.forwardCount())).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
-			}
-		})
-		ui.Box(c).FillWidth().Height(0.5).Margin(2, 6).Background(t.Text.Alpha(0.06))
-		// De-emphasized single-window mode at the bottom of Tools.
-		toolRow("wins", "macwindow", svgWindow, tr("单个窗口"), navWindows, true, func() {
-			if connected {
-				if n := a.countRemoteWindows(); n > 0 {
-					ui.Text(c, strconv.Itoa(n)).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
-				}
 			}
 		})
 	})

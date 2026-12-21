@@ -1103,5 +1103,10 @@
   "60 FPS · 1920px · Q76（低延迟高频交互）": "60 FPS · 1920px · Q76 (low-latency smooth interaction)",
   "60 FPS · 4K Retina · HEVC 4:4:4 全彩": "60 FPS · 4K Retina · HEVC 4:4:4 full color",
   "60 FPS · 5K 原生像素 · HEVC 4:4:4 无损文字细节": "60 FPS · 5K native pixels · HEVC 4:4:4 sharp text",
-  "按网络自动调整（局域网下为 Retina 原画 + 4:4:4 全彩）": "Adapts to network (Retina native + 4:4:4 full color on LAN)"
+  "按网络自动调整（局域网下为 Retina 原画 + 4:4:4 全彩）": "Adapts to network (Retina native + 4:4:4 full color on LAN)",
+  "电脑上当前没有打开的窗口": "No open windows on that computer",
+  "移除快捷入口": "Remove Shortcut",
+  "连上后可新建终端或添加窗口": "Connect to open terminals or add windows",
+  "按需新建终端或添加常用窗口": "Open a terminal or add a window shortcut",
+  "添加窗口…": "Add Window…"
 }
