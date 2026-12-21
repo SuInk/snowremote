@@ -17,6 +17,11 @@ import (
 // InjectInput plays the clients' mouse and keys through XTEST. Coordinates are as on the Mac: RX, RY
 // (0–1) of the window's inside, or of the whole screen for a display ID.
 func (p *linuxProvider) InjectInput(ev protocol.InputEvent) error {
+	if p.wl != nil {
+		p.inputMu.Lock()
+		defer p.inputMu.Unlock()
+		return p.wl.injectInput(ev)
+	}
 	x, err := p.session()
 	if err != nil {
 		return err

@@ -28,13 +28,22 @@ import (
 // with -viewer, connected to that computer, showing that one picture and nothing else. Closing it
 // ends the stream and the viewer with it.
 
-// viewerSpawns says whether this app opens remote windows in viewers: the Mac's main window does;
-// a viewer itself, the phone layout and other systems show them in place.
+// viewerSpawns says whether this app opens remote windows in viewers: any desktop main window does
+// when running as a real app window (not a viewer itself, phone layout, or headless go test).
 func (a *App) viewerSpawns() bool {
-	return runtime.GOOS == "darwin" && !a.viewer && a.desktop && a.conn != nil && viewerBundle() != ""
+	if a.viewer || !a.desktop || a.conn == nil || a.win == nil {
+		return false
+	}
+	if runtime.GOOS == "darwin" {
+		return viewerBundle() != ""
+	}
+	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
+		return viewerExecutable() != ""
+	}
+	return false
 }
 
-// viewerBundle is the .app this process runs from, or "" when it isn't one (go run, tests).
+// viewerBundle is the .app this process runs from on macOS, or "" when it isn't one (go run, tests).
 func viewerBundle() string {
 	exe, err := os.Executable()
 	if err != nil {
@@ -47,19 +56,39 @@ func viewerBundle() string {
 	return exe[:i+len(".app")]
 }
 
+// viewerExecutable is the binary path to spawn a viewer process on Windows and Linux (excluding go test binaries).
+func viewerExecutable() string {
+	exe, err := os.Executable()
+	if err != nil || exe == "" {
+		return ""
+	}
+	low := strings.ToLower(exe)
+	if strings.HasSuffix(low, ".test") || strings.HasSuffix(low, ".test.exe") {
+		return ""
+	}
+	return exe
+}
+
 // spawnViewer opens win (a window, or a display by its DisplayID) of the connected computer in a
-// viewer.
+// viewer window of its own.
 func (a *App) spawnViewer(win protocol.WindowInfo) {
 	ep := a.conn.Endpoint()
 	if ep == "" {
 		ep = a.desiredEndpoint
 	}
-	args := []string{"-n", "-a", viewerBundle(), "--args",
-		"-viewer", "-no-local-host",
-		"-connect", ep,
-		"-auto-window", strconv.FormatUint(uint64(win.WindowID), 10),
+	winArg := strconv.FormatUint(uint64(win.WindowID), 10)
+	viewerArgs := []string{"-viewer", "-no-local-host", "-connect", ep, "-auto-window", winArg}
+	if viewerNeedsTailnet(ep) {
+		// Need the embedded tailnet node if the system Tailscale app isn't routing tailnet addresses.
+		viewerArgs = []string{"-viewer", "-connect", ep, "-auto-window", winArg}
 	}
-	if err := exec.Command("open", args...).Start(); err != nil {
+	var cmd *exec.Cmd
+	if runtime.GOOS == "darwin" {
+		cmd = exec.Command("open", append([]string{"-n", "-a", viewerBundle(), "--args"}, viewerArgs...)...)
+	} else {
+		cmd = exec.Command(viewerExecutable(), viewerArgs...)
+	}
+	if err := cmd.Start(); err != nil {
 		log.Printf("viewer: %v", err)
 		a.errorBanner = err.Error()
 	}

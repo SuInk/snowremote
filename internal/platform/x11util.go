@@ -4,7 +4,13 @@ package platform
 // X keysyms, and the EWMH requests' data. They build everywhere so their tests run on any machine.
 
 import (
+	"bytes"
+	"errors"
 	"image"
+	"image/color"
+	"image/png"
+	"net/url"
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 )
@@ -433,4 +439,67 @@ func x11SpareKeycodes(table []uint32, per int, minKC byte, most int) []byte {
 		}
 	}
 	return out
+}
+
+// decodeNetWMIconPNG picks the best icon from EWMH _NET_WM_ICON ARGB32 cardinals and encodes PNG.
+func decodeNetWMIconPNG(cardinals []uint32, targetSize int) ([]byte, error) {
+	if targetSize <= 0 {
+		targetSize = 64
+	}
+	bestOff, bestW, bestH, bestScore := -1, 0, 0, 1<<30
+	for i := 0; i+2 <= len(cardinals); {
+		w, h := int(cardinals[i]), int(cardinals[i+1])
+		n := w * h
+		if w <= 0 || h <= 0 || w > 1024 || h > 1024 || i+2+n > len(cardinals) {
+			break
+		}
+		diff := w - targetSize
+		score := diff
+		if diff < 0 {
+			score = -diff * 4 // prefer downscaling over upscaling
+		}
+		if score < bestScore {
+			bestScore = score
+			bestOff, bestW, bestH = i+2, w, h
+		}
+		i += 2 + n
+	}
+	if bestOff < 0 {
+		return nil, errors.New("no valid _NET_WM_ICON frame")
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, bestW, bestH))
+	src := cardinals[bestOff : bestOff+bestW*bestH]
+	for y := 0; y < bestH; y++ {
+		for x := 0; x < bestW; x++ {
+			px := src[y*bestW+x]
+			img.SetNRGBA(x, y, color.NRGBA{
+				A: uint8(px >> 24),
+				R: uint8(px >> 16),
+				G: uint8(px >> 8),
+				B: uint8(px),
+			})
+		}
+	}
+	var out bytes.Buffer
+	if err := png.Encode(&out, img); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// formatLinuxFileURIList formats local absolute paths into freedesktop text/uri-list and gnome-copied-files payloads.
+func formatLinuxFileURIList(paths []string) (uriList string, gnomeCopied string) {
+	var uris []string
+	for _, p := range paths {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		u := url.URL{Scheme: "file", Path: filepath.ToSlash(p)}
+		uris = append(uris, u.String())
+	}
+	if len(uris) == 0 {
+		return "", ""
+	}
+	return strings.Join(uris, "\r\n") + "\r\n", "copy\n" + strings.Join(uris, "\n")
 }

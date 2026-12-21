@@ -50,6 +50,9 @@ func vdec() *vdecFuncs {
 	return vdecLib
 }
 
+// SetVideoFrameHint is a no-op on macOS where VideoToolbox parses SPS/VPS dimensions directly.
+func SetVideoFrameHint(w, h int) {}
+
 // CanDecodeVideo says whether this Mac can show HEVC/H.264 window streams.
 func CanDecodeVideo() bool { return vdec() != nil }
 

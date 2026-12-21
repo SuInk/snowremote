@@ -13,6 +13,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,6 +35,7 @@ const x11DisplayID = protocol.DisplayStreamFlag | 1
 type linuxProvider struct {
 	display string
 	reason  string // set when there is no X11 to use at all (Wayland, or no $DISPLAY)
+	wl      *waylandSession
 
 	mu       sync.Mutex
 	x        *x11Session
@@ -42,6 +44,13 @@ type linuxProvider struct {
 
 	inputMu                    sync.Mutex
 	scrollCarryX, scrollCarryY float64
+
+	sleepMu  sync.Mutex
+	sleepCmd *exec.Cmd
+
+	lockMu     sync.Mutex
+	lockCached ScreenLockStatus
+	lockAt     time.Time
 }
 
 // RunHelper returns at once: there are no helpers here.
@@ -55,6 +64,12 @@ func NewProvider() (Provider, error) {
 	wayland := os.Getenv("WAYLAND_DISPLAY")
 	p.reason = x11NoGUIReason(p.display, wayland)
 	if p.reason != "" {
+		if wl := probeWaylandSession(wayland); wl != nil {
+			p.wl = wl
+			p.reason = ""
+			log.Printf("Linux 图形: 已启用原生 Wayland 模式（%s，截图=%s，键鼠=%v）", wayland, wl.captureTool, wl.hasInput())
+			return p, nil
+		}
 		log.Printf("Linux 图形: %s", p.reason)
 		return p, nil
 	}
@@ -107,6 +122,9 @@ func (p *linuxProvider) session() (*x11Session, error) {
 }
 
 func (p *linuxProvider) Permissions() PermissionStatus {
+	if p.wl != nil {
+		return PermissionStatus{HasGUI: true, ScreenRecording: true, Accessibility: p.wl.hasInput()}
+	}
 	x, err := p.session()
 	if err != nil {
 		return PermissionStatus{}
@@ -116,15 +134,16 @@ func (p *linuxProvider) Permissions() PermissionStatus {
 
 func (p *linuxProvider) RequestPermissions() {}
 
-func (p *linuxProvider) LockStatus() ScreenLockStatus { return ScreenLockStatus{} }
+func (p *linuxProvider) LockStatus() ScreenLockStatus { return p.detectLockStatus() }
 
 func (p *linuxProvider) UnlockScreen(password string, verifyOnly bool) (bool, error) {
 	return false, errors.New("Linux 主机暂不支持远程解锁屏幕")
 }
 
-func (p *linuxProvider) SetPreventSleep(enable bool) error { return nil }
+func (p *linuxProvider) SetPreventSleep(enable bool) error { return p.setInhibitSleep(enable) }
 
 func (p *linuxProvider) Close() error {
+	_ = p.setInhibitSleep(false)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.x != nil {
@@ -135,6 +154,9 @@ func (p *linuxProvider) Close() error {
 }
 
 func (p *linuxProvider) ListWindows() ([]protocol.WindowInfo, error) {
+	if p.wl != nil {
+		return nil, nil
+	}
 	x, err := p.session()
 	if err != nil {
 		return nil, nil // a host with no screen has no windows; the terminal still works
@@ -143,16 +165,14 @@ func (p *linuxProvider) ListWindows() ([]protocol.WindowInfo, error) {
 }
 
 func (p *linuxProvider) ListDisplays() ([]protocol.DisplayInfo, error) {
+	if p.wl != nil {
+		return p.wl.listDisplays(), nil
+	}
 	x, err := p.session()
 	if err != nil {
 		return nil, nil
 	}
-	return []protocol.DisplayInfo{{
-		DisplayID: x11DisplayID,
-		Name:      "X11 屏幕 " + p.display,
-		Main:      true,
-		Bounds:    protocol.Rect{Width: float64(x.width), Height: float64(x.height)},
-	}}, nil
+	return x.listDisplays(p.display), nil
 }
 
 func (p *linuxProvider) FocusWindow(windowID uint32) error {
@@ -188,7 +208,7 @@ type x11Session struct {
 	height int
 	lay    pixelLayout
 
-	hasShm, hasXTest, hasXFixes bool
+	hasShm, hasXTest, hasXFixes, hasRandR bool
 
 	atomMu sync.Mutex
 	atoms  map[string]xproto.Atom
@@ -256,6 +276,7 @@ func openX11(display string) (*x11Session, error) {
 			s.hasXFixes = true
 		}
 	}
+	s.initRandR()
 	s.keymapDirty.Store(true)
 	go s.drainEvents()
 	if cl, err := openX11Clipboard(display, &s.dead); err != nil {
@@ -390,10 +411,11 @@ func (s *x11Session) windowRect(w xproto.Window) (x, y, width, height int, err e
 	return int(t.DstX), int(t.DstY), int(g.Width), int(g.Height), nil
 }
 
-// targetRect is what a window ID stands for on the screen: a window, or the whole screen.
+// targetRect is what a window ID stands for on the screen: a window, or the chosen monitor/screen.
 func (s *x11Session) targetRect(id uint32) (x, y, w, h int, err error) {
 	if id == 0 || protocol.IsDisplayStream(id) {
-		return 0, 0, s.width, s.height, nil
+		dx, dy, dw, dh := s.displayRect(id)
+		return dx, dy, dw, dh, nil
 	}
 	return s.windowRect(xproto.Window(id))
 }

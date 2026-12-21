@@ -11,7 +11,7 @@ func TestX11KeysymForRune(t *testing.T) {
 		want uint32
 	}{
 		{'a', 'a'}, {'Z', 'Z'}, {' ', ' '}, {'~', '~'},
-		{'é', 0xe9},              // Latin-1: itself
+		{'é', 0xe9},                // Latin-1: itself
 		{'中', 0x01000000 | 0x4e2d}, // Unicode keysym
 		{'😀', 0x01000000 | 0x1f600},
 		{'\n', xkReturn}, {'\t', xkTab},
@@ -209,5 +209,29 @@ func TestX11KeymapLookup(t *testing.T) {
 	}
 	if sp := x11SpareKeycodes(table, 2, 8, 1); len(sp) != 1 {
 		t.Fatalf("at most 1: %v", sp)
+	}
+}
+
+func TestDecodeNetWMIconAndFileURIList(t *testing.T) {
+	// Two icon frames: 2×2 and 4×4; asking for targetSize=4 should pick the 4×4 frame.
+	cards := []uint32{
+		2, 2, 0xff112233, 0xff112233, 0xff112233, 0xff112233,
+		4, 4,
+		0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff,
+		0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff,
+		0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff,
+		0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff,
+	}
+	pngBytes, err := decodeNetWMIconPNG(cards, 4)
+	if err != nil || len(pngBytes) < 16 || string(pngBytes[1:4]) != "PNG" {
+		t.Fatalf("decodeNetWMIconPNG failed: len=%d err=%v", len(pngBytes), err)
+	}
+
+	uriList, gnome := formatLinuxFileURIList([]string{"/home/user/My File.txt"})
+	if !strings.Contains(uriList, "file:///home/user/My%20File.txt\r\n") {
+		t.Fatalf("unexpected uriList: %q", uriList)
+	}
+	if !strings.HasPrefix(gnome, "copy\nfile:///home/user/My%20File.txt") {
+		t.Fatalf("unexpected gnomeCopied: %q", gnome)
 	}
 }

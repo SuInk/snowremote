@@ -3,7 +3,16 @@ package platform
 // Platform-independent parts of the Windows host (provider_windows.go): key names to virtual-key
 // codes and the modifiers to hold. They build everywhere so their tests run on any machine.
 
-import "strings"
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"image"
+	"image/color"
+	"image/png"
+	"strings"
+	"unicode/utf16"
+)
 
 // Windows virtual-key codes the host presses.
 const (
@@ -144,4 +153,72 @@ func winModifierVKs(mods []string) []uint16 {
 		}
 	}
 	return out
+}
+
+// encodeWinDropFiles builds a Win32 CF_HDROP DROPFILES structure (20-byte header + UTF-16 file list + double-NUL).
+func encodeWinDropFiles(paths []string) []byte {
+	var clean []string
+	for _, p := range paths {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			clean = append(clean, p)
+		}
+	}
+	if len(clean) == 0 {
+		return nil
+	}
+	var u16 []uint16
+	for _, p := range clean {
+		u16 = append(u16, utf16.Encode([]rune(p))...)
+		u16 = append(u16, 0)
+	}
+	u16 = append(u16, 0)
+
+	// DROPFILES: DWORD pFiles (20), POINT pt (8 bytes), BOOL fNC (4 bytes), BOOL fWide (4 bytes = 1).
+	buf := make([]byte, 20+len(u16)*2)
+	binary.LittleEndian.PutUint32(buf[0:4], 20)
+	binary.LittleEndian.PutUint32(buf[16:20], 1) // fWide = TRUE
+	for i, v := range u16 {
+		binary.LittleEndian.PutUint16(buf[20+i*2:], v)
+	}
+	return buf
+}
+
+// bgraIconToPNG encodes a premultiplied-BGRA DIB icon buffer of size×size into PNG.
+func bgraIconToPNG(bgra []byte, size int) ([]byte, error) {
+	if size <= 0 || len(bgra) < size*size*4 {
+		return nil, errors.New("invalid icon buffer")
+	}
+	hasAlpha := false
+	for i := 3; i < size*size*4; i += 4 {
+		if bgra[i] != 0 {
+			hasAlpha = true
+			break
+		}
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	for y := 0; y < size; y++ {
+		for x := 0; x < size; x++ {
+			off := (y*size + x) * 4
+			b, g, r, a := bgra[off], bgra[off+1], bgra[off+2], bgra[off+3]
+			if !hasAlpha {
+				if r == 0 && g == 0 && b == 0 {
+					a = 0
+				} else {
+					a = 255
+				}
+			} else if a > 0 && a < 255 {
+				// Un-premultiply GDI alpha so PNG colors don't darken on edges.
+				r = uint8(min(255, int(r)*255/int(a)))
+				g = uint8(min(255, int(g)*255/int(a)))
+				b = uint8(min(255, int(b)*255/int(a)))
+			}
+			img.SetNRGBA(x, y, color.NRGBA{R: r, G: g, B: b, A: a})
+		}
+	}
+	var out bytes.Buffer
+	if err := png.Encode(&out, img); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
 }

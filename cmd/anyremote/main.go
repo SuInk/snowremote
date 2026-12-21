@@ -5,6 +5,7 @@ import (
 	"flag"
 	"log"
 	"os"
+	"runtime"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -77,6 +78,9 @@ func main() {
 			w, h = 1280, 820 // a remote window: the picture, no sidebar
 			// A slim bar, the traffic lights centered in it.
 			barH, lights = uiapp.ViewerBarHeight, &mygo.Point{X: 12, Y: 10}
+		}
+		if runtime.GOOS != "darwin" {
+			lights = nil
 		}
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:          "AnyRemote",

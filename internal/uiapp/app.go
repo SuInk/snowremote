@@ -2134,6 +2134,7 @@ func (a *App) videoDecodeWorker() {
 			return
 		case vf := <-a.videoQ:
 			n := len(vf.Data)
+			platform.SetVideoFrameHint(int(vf.Width), int(vf.Height))
 			if a.useRGBADecode.Load() && vf.Codec != protocol.CodecH264 {
 				slot := &rgbas[next]
 				switch platform.DecodeVideoRGBA(vf.Data, true, slot) {
