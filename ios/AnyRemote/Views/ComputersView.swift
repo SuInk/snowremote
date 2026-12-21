@@ -23,6 +23,9 @@ struct ComputerList: View {
     @State private var refreshing = false
     @State private var signingIn = false
     @State private var failure: ConnectFailure?
+    /// 编辑 is shown by the list, not by the row: rows are made anew as computers come and go, which
+    /// threw away what was changed on the page.
+    @State private var editing: EditedComputer?
 
     /// Looks for computers afresh; the spinner turns for a moment so the tap is seen.
     private func refresh() async {
@@ -55,13 +58,13 @@ struct ComputerList: View {
                   if showComputers {
                     ForEach(all) { c in
                         if c.id == current {
-                            CurrentConnectionRow().cardRow()
+                            CurrentConnectionRow(editing: $editing).cardRow()
                         } else {
-                            ComputerRow(computer: c, showID: names.contains(c.name)).cardRow()
+                            ComputerRow(computer: c, showID: names.contains(c.name), editing: $editing).cardRow()
                         }
                     }
                     if unlisted {
-                        CurrentConnectionRow().cardRow()
+                        CurrentConnectionRow(editing: $editing).cardRow()
                     }
                   }
                 } header: {
@@ -114,6 +117,7 @@ struct ComputerList: View {
             // Plain: a grouped or sidebar list rounds each row its own (large) way over the cards.
             .listStyle(.plain)
             .refreshable { await refresh() }
+            .sheet(item: $editing) { ComputerEditView(id: $0.id, name: $0.name) }
             .listRowSpacing(10)
             .scrollContentBackground(.hidden)
             .background(Color(uiColor: .systemGroupedBackground))
@@ -162,7 +166,7 @@ private struct CurrentConnectionRow: View {
     @State private var pickingPhotos = false
     @State private var confirmingPower: PowerAction?
     @State private var pickingFiles = false
-    @State private var editing = false
+    @Binding var editing: EditedComputer?
 
     private func shownName(_ s: ConnectionState) -> String {
         if let n = model.computerNames[s.host.hostID] { return n }
@@ -192,10 +196,9 @@ private struct CurrentConnectionRow: View {
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(role: .destructive) { model.disconnect() } label: { Label("断开", systemImage: "xmark.circle") }
             if !s.host.hostID.isEmpty {
-                Button { editing = true } label: { Label("编辑", systemImage: "pencil") }.tint(.gray)
+                Button { editing = EditedComputer(id: s.host.hostID, name: shownName(s)) } label: { Label("编辑", systemImage: "pencil") }.tint(.gray)
             }
         }
-        .sheet(isPresented: $editing) { ComputerEditView(id: s.host.hostID, name: shownName(s)) }
         // Long press: straight to what the computer is used for, without going through its desktop.
         .contextMenu {
             if s.phase == .connected {
@@ -212,7 +215,7 @@ private struct CurrentConnectionRow: View {
                 Divider()
             }
             if !s.host.hostID.isEmpty {
-                Button { editing = true } label: { Label("编辑", systemImage: "pencil") }
+                Button { editing = EditedComputer(id: s.host.hostID, name: shownName(s)) } label: { Label("编辑", systemImage: "pencil") }
             }
             Button { model.refreshState() } label: { Label("刷新", systemImage: "arrow.clockwise") }
             Button(role: .destructive) { model.disconnect() } label: { Label("断开", systemImage: "xmark.circle") }
@@ -321,7 +324,7 @@ private struct ComputerRow: View {
             if computer.saved != nil {
                 Button { deleting = true } label: { Label("删除", systemImage: "trash") }.tint(.red)
             }
-            Button { editing = true } label: { Label("编辑", systemImage: "pencil") }.tint(.gray)
+            Button { editing = EditedComputer(id: computer.id, name: computer.name) } label: { Label("编辑", systemImage: "pencil") }.tint(.gray)
             if model.canWake(computer) {
                 Button("唤醒") { model.wake(computer) }.tint(.orange)
             }
@@ -335,7 +338,7 @@ private struct ComputerRow: View {
             if model.canWake(computer) {
                 Button { model.wake(computer) } label: { Label("唤醒", systemImage: "power") }
             }
-            Button { editing = true } label: { Label("编辑", systemImage: "pencil") }
+            Button { editing = EditedComputer(id: computer.id, name: computer.name) } label: { Label("编辑", systemImage: "pencil") }
             if computer.saved != nil {
                 Button(role: .destructive) { deleting = true } label: { Label("删除", systemImage: "trash") }
             }
@@ -346,12 +349,11 @@ private struct ComputerRow: View {
         } message: {
             Text(computer.onAccount ? "手机不再记住它。它还在你的账号里，所以仍会显示在列表中。" : "手机不再记住它，下次要重新连接。")
         }
-        .sheet(isPresented: $editing) { ComputerEditView(id: computer.id, name: computer.name) }
         .sheet(item: $failure) { f in FailureSheet(name: computer.name, failure: f) { model.switchTo(computer) } }
     }
     @State private var failure: ConnectFailure?
     @State private var deleting = false
-    @State private var editing = false
+    @Binding var editing: EditedComputer?
 
     private var row: some View {
             HStack(spacing: 14) {
@@ -558,6 +560,12 @@ private struct FoldHeader: View {
         }
         .buttonStyle(.plain)
     }
+}
+
+/// The computer whose 编辑 page is open, with its name as it was then.
+struct EditedComputer: Identifiable {
+    let id: String
+    let name: String
 }
 
 /// 编辑: a computer's name on this phone, and how its desktop is watched from here.

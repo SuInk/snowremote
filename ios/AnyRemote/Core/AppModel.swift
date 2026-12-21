@@ -338,6 +338,7 @@ final class AppModel: ObservableObject {
     /// the foreground.
     func becameActive() {
         active = true
+        endAwake()
         autoPicked = false
         activeSince = Date()
         offlineSince = [:] // nobody looked while the app was away
@@ -366,21 +367,32 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The time iOS gives to go on in the background, until it runs out or the app is back.
+    private var awakeTask = UIBackgroundTaskIdentifier.invalid
+
+    private func stayAwake() {
+        guard awakeTask == .invalid else { return }
+        awakeTask = UIApplication.shared.beginBackgroundTask(withName: "connection") { [weak self] in
+            MainActor.assumeIsolated { self?.endAwake() } // iOS ends an app that doesn't let go
+        }
+    }
+
+    private func endAwake() {
+        guard awakeTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(awakeTask)
+        awakeTask = .invalid
+    }
+
     func wentToBackground() {
         active = false
         accountPoll?.cancel()
+        // Going to another app for a moment shouldn't cost the connection: iOS puts the app to sleep
+        // within seconds unless asked for longer, and gives about half a minute at most. After that
+        // the connection is made again on coming back.
+        if streaming != nil || connection.phase == .connected { stayAwake() }
         // No picture while nobody looks: the computer lifts its privacy curtain. Asked here, not
-        // only by the stream's own screen (which may not be showing), with a moment granted to send
-        // it before the app is put to sleep.
-        if streaming != nil, let core {
-            var task = UIBackgroundTaskIdentifier.invalid
-            task = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(task) }
-            Task.detached {
-                core.stopStream()
-                try? await Task.sleep(for: .seconds(2))
-                await MainActor.run { UIApplication.shared.endBackgroundTask(task) }
-            }
-        }
+        // only by the stream's own screen (which may not be showing).
+        if streaming != nil, let core { Task.detached { core.stopStream() } }
         reconnectTask?.cancel() // tried again on coming back
         reconnectTask = nil
         onTopCheck?.cancel()
