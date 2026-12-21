@@ -52,6 +52,7 @@ var (
 	svgClipboard    = fallbackSVG(`<rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>`)
 	svgUpload       = fallbackSVG(`<path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M20 15v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-4"/>`)
 	svgPhone        = fallbackSVG(`<rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/>`)
+	svgDevices      = fallbackSVG(`<path d="M18 14V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8h11"/><path d="M2 15h12"/><rect width="6" height="10" x="16" y="10" rx="1.3"/><path d="M19 17.5h.01"/>`)
 	svgSliders      = fallbackSVG(`<line x1="4" x2="20" y1="21" y2="21"/><line x1="4" x2="20" y1="14" y2="14"/><line x1="4" x2="20" y1="7" y2="7"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="14" r="2"/><circle cx="10" cy="21" r="2"/>`)
 	svgLock         = fallbackSVG(`<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>`)
 	svgUnlock       = fallbackSVG(`<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>`)

@@ -100,6 +100,9 @@ func (a *App) renderSidebarCard(c *ui.Context, barH float32) {
 				a.renderSidebarDevices(c)
 			})
 		})
+		if !(a.page == navPreferences && a.mode != modeWindowStream) {
+			a.renderSidebarAllDevicesRow(c)
+		}
 		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Margin(0, sideInset+4).Background(t.Text.Alpha(0.07))
 		a.renderSidebarFoot(c)
 	}
@@ -547,6 +550,36 @@ func countAppWindows(items []appWinItem, appID string) int {
 	return n
 }
 
+// renderSidebarAllDevicesRow renders the bottom 全部设备 row right above the account footer divider.
+func (a *App) renderSidebarAllDevicesRow(c *ui.Context) {
+	t := c.Theme()
+	allSelected := a.page == navDevices && a.showingAllDevices()
+	total := len(a.desktopDevices())
+	ui.Box(c).FillWidth().Padding(4, sideInset, 6, sideInset).Shrink(0).Children(func() {
+		b := ui.ButtonBase(c.Key("side-all-devices")).FillWidth().Height(sideRowHeight).Padding(0, 10).Radius(8).Gap(9).
+			AlignItems(ui.Center).Label(tr("全部设备")).Selected(allSelected).FocusRing(false)
+		sideFill(c, b, allSelected)
+		b.Children(func() {
+			ui.Box(c).Size(18, 18).Shrink(0).Center().Children(func() {
+				sf(c, "macbook.and.iphone", svgDevices, 15.5).Color(sideTint(t, allSelected))
+			})
+			weight := 500
+			if allSelected {
+				weight = 600
+			}
+			ui.Text(c, tr("全部设备")).FontSize(13).FontWeight(weight).TextColor(t.Text.Alpha(0.92)).Grow(1).SingleLine()
+			if total > 0 {
+				ui.Text(c, fmt.Sprintf("%d", total)).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).Shrink(0).SingleLine()
+			}
+		})
+		if b.Clicked() {
+			a.deviceSel = "all"
+			a.page = navDevices
+			a.leaveStreamIfOpen()
+		}
+	})
+}
+
 // localMacFootStatus returns a compact one-line summary and status dot for this Mac in the sidebar footer.
 func (a *App) localMacFootStatus(c *ui.Context) (string, ui.Color) {
 	t := c.Theme()
@@ -596,7 +629,7 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 		name = firstNonEmpty(a.tailnetName(), "Tailscale")
 	}
 	sub, dot := a.localMacFootStatus(c)
-	selfSelected := a.page == navDevices && a.mode != modeWindowStream && a.chosenDevice().kind == devSelf && len(a.sidebarComputers()) > 0
+	selfSelected := a.page == navDevices && a.mode != modeWindowStream && !a.showingAllDevices() && a.chosenDevice().kind == devSelf
 	ui.Row(c).FillWidth().Padding(6, sideInset, 10, sideInset).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
 		b := ui.ButtonBase(c.Key("side-tailnet")).Grow(1).MinWidth(0).Height(44).Padding(0, 8).Radius(9).Gap(9).
 			AlignItems(ui.Center).Label(name + " " + sub).Tooltip("AnyRemote v" + shownVersion()).FocusRing(false)

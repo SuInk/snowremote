@@ -270,26 +270,11 @@ func (a *App) showingAllDevices() bool {
 	return a.deviceSel == "" && len(a.sidebarComputers()) == 0
 }
 
-// renderAllDevicesIcon draws the 2×2 two-tone blue circle grid icon for 全部设备.
-func renderAllDevicesIcon(c *ui.Context, accent ui.Color) {
-	soft := accent.Alpha(0.42)
-	ui.Column(c).Size(18, 18).Shrink(0).Center().Gap(2.5).Children(func() {
-		ui.Row(c).Gap(2.5).Children(func() {
-			ui.Box(c).Size(6.5, 6.5).Radius(3.25).Background(accent)
-			ui.Box(c).Size(6.5, 6.5).Radius(3.25).Background(soft)
-		})
-		ui.Row(c).Gap(2.5).Children(func() {
-			ui.Box(c).Size(6.5, 6.5).Radius(3.25).Background(soft)
-			ui.Box(c).Size(6.5, 6.5).Radius(3.25).Background(accent)
-		})
-	})
-}
-
 // renderSidebarDevices renders the redesigned device sidebar:
-//  1. 全部设备 (top overview item listing this Mac, all computers, and all phones)
-//  2. 我的设备 (online remote computers only — no self row here — with ⌘1–⌘9 badges)
-//  3. 进行中 (manually added windows & running terminal sessions)
-//  4. 离线 (offline remote computers on the account)
+//  1. 我的设备 (online remote computers only — no self row here — with ⌘1–⌘9 badges)
+//  2. 进行中 (manually added windows & running terminal sessions)
+//  3. 离线 (offline remote computers on the account)
+// (全部设备 sits pinned at the bottom of the sidebar above the account footer.)
 func (a *App) renderSidebarDevices(c *ui.Context) {
 	t := c.Theme()
 	if a.page == navPreferences && a.mode != modeWindowStream {
@@ -299,29 +284,8 @@ func (a *App) renderSidebarDevices(c *ui.Context) {
 	q := strings.ToLower(strings.TrimSpace(a.deviceSearch))
 	online := a.sidebarComputers()
 	offline := a.offlineSidebarComputers(online)
-	accent := macAccent(t)
 
 	ui.Column(c).FillWidth().Gap(2).Children(func() {
-		// Top entry: 全部设备 (shows this Mac + all computers + all phones in the main area).
-		allSelected := a.page == navDevices && a.showingAllDevices()
-		allBtn := ui.ButtonBase(c.Key("side-all-devices")).FillWidth().Height(36).Padding(0, 10).Radius(9).Gap(9).
-			AlignItems(ui.Center).Label(tr("全部设备")).Selected(allSelected).FocusRing(false)
-		sideFill(c, allBtn, allSelected)
-		allBtn.Children(func() {
-			renderAllDevicesIcon(c, accent)
-			weight := 500
-			if allSelected {
-				weight = 600
-			}
-			ui.Text(c, tr("全部设备")).FontSize(13.5).FontWeight(weight).TextColor(t.Text).Grow(1).SingleLine()
-		})
-		if allBtn.Clicked() {
-			a.deviceSel = "all"
-			a.page = navDevices
-			a.leaveStreamIfOpen()
-		}
-
-		ui.Box(c).Height(8)
 		ui.Row(c).FillWidth().Padding(0, 10, 6, 10).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tr("我的设备")).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).SingleLine()
 			ui.Spacer(c)
