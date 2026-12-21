@@ -92,6 +92,7 @@ func (a *App) handleUnlockResult(res protocol.UnlockHostResult) {
 		a.unlockFailedThisLock = true
 		a.unlockBannerIsErr = true
 		a.unlockBannerMsg = res.Message
+		a.unlockErrAt = time.Now()
 		if strings.Contains(res.Message, "密码不正确") && a.snapshot.Host.HostID != "" {
 			_ = a.authStore.SetAutoUnlock(a.snapshot.Host.HostID, false)
 			a.unlockEditorOpen = true
@@ -101,11 +102,18 @@ func (a *App) handleUnlockResult(res protocol.UnlockHostResult) {
 
 	a.unlockFailedThisLock = false
 	a.unlockEditorOpen = false
+	a.unlockSheetOpen = false
+	a.vaultEditHostID = ""
+	a.unlockShowPwd = false
 	a.unlockBannerIsErr = false
 	a.unlockBannerMsg = res.Message
 
 	if !res.ScreenLocked && a.conn != nil {
 		_ = a.conn.RefreshState()
+		if a.wantDesktop {
+			a.openChosenDesktop(false, a.wantFullscreen)
+			return
+		}
 		if a.mode == modeWindowStream && a.activeWindow != nil {
 			fps, maxW, qual, adaptive, _, _ := a.presetParams()
 			_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, maxW, qual, a.effectiveShowCursor(), adaptive)
@@ -521,17 +529,65 @@ func (a *App) renderSavedUnlockVaultSection(c *ui.Context) {
 						if e.saved {
 							lbl = tr("修改…")
 						}
-						if ui.Button(c.Key("vault-edit-"+e.id), lbl).Clicked() {
-							a.unlockEditorOpen = true
+						if a.vaultEditHostID == e.id {
+							if ui.Button(c.Key("vault-cancel-"+e.id), tr("取消")).Clicked() {
+								a.vaultEditHostID = ""
+								a.unlockPasswordDraft = ""
+							}
+						} else if ui.Button(c.Key("vault-edit-"+e.id), lbl).Clicked() {
+							a.vaultEditHostID = e.id
+							a.unlockPasswordDraft = ""
 							a.unlockSaveChecked = true
-							a.page = navDevices
+							a.unlockBannerMsg = ""
 						}
 					}
 					if e.saved && ui.Button(c.Key("vault-del-"+e.id), tr("删除")).Clicked() {
 						_ = a.authStore.DeleteUnlockCredential(e.id)
+						if a.vaultEditHostID == e.id {
+							a.vaultEditHostID = ""
+						}
 						c.Toast(tr("已删除保存的密码"))
 					}
 				})
+				if here && a.vaultEditHostID == e.id {
+					ui.Column(c.Key("vault-inline-"+e.id)).FillWidth().Padding(4, 14, 12, 42).Gap(6).Children(func() {
+						if a.unlockBannerIsErr && a.unlockBannerMsg != "" {
+							ui.Text(c, a.unlockBannerMsg).FontSize(11.5).TextColor(t.Danger)
+						}
+						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+							in := macField(c, ui.TextInput(c.Key("vault-pwd-"+e.id), &a.unlockPasswordDraft).
+								Placeholder(tr("输入那台 Mac 的登录密码…")).Autocorrect(false).Capitalize(ui.CapitalizeNone).
+								ReturnKey(ui.ReturnDone)).Height(30).Grow(1)
+							if !a.unlockShowPwd {
+								in.Password()
+							}
+							in.AutoFocus()
+							eye := ui.ButtonBase(c.Key("vault-eye-"+e.id)).Size(28, 28).Radius(6).Center().
+								Label(tr("显示密码")).FocusRing(false)
+							if eye.Hovered() {
+								eye.Background(t.Text.Alpha(0.06))
+							}
+							eye.Children(func() {
+								if a.unlockShowPwd {
+									sf(c, "eye.slash", svgEyeSlash, 13.5).Color(t.TextMuted)
+								} else {
+									sf(c, "eye", svgEye, 13.5).Color(t.TextMuted)
+								}
+							})
+							if eye.Clicked() {
+								a.unlockShowPwd = !a.unlockShowPwd
+							}
+							saveBtn := macButton(c.Key("vault-submit-"+e.id), tr("验证并保存"), true).
+								Disabled(a.unlockPasswordDraft == "" || a.unlockInProgress)
+							if (saveBtn.Clicked() || in.Submitted()) && a.unlockPasswordDraft != "" && !a.unlockInProgress {
+								a.unlockSaveChecked = true
+								a.SubmitUnlockWithDraft(true)
+							}
+						})
+						ui.Text(c, tr("密码经端到端加密发给那台 Mac 校验并加密封存，本机只保留开启它的密钥。")).
+							FontSize(11).TextColor(t.TextMuted)
+					})
+				}
 			}
 		})
 		ui.Text(c, tr("电脑锁屏时用它帮电脑解锁。密码加密存在那台电脑上，这台 Mac 只留打开它的钥匙。")).FontSize(12).LineHeight(1.45).TextColor(t.TextMuted)

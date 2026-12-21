@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -19,30 +20,82 @@ import (
 
 // desktopStreamState lives on App.
 type desktopStreamState struct {
-	dsFocus     bool    // give the picture the keyboard on the next frame
-	dsButton    int     // the mouse button held over the picture, plus one; 0 when none
-	dsClicks    int     // the click count of that press
-	dsLastRX    float64 // the last place sent, so a still pointer sends nothing
-	dsLastRY    float64
-	dsKeysDown  map[string]bool // keys sent down and not yet up
-	dsCompose   string          // the input method's composition, shown over the picture
-	wantDesktop bool            // 查看屏幕 was pressed before the computer was connected
+	dsFocus           bool    // give the picture the keyboard on the next frame
+	dsButton          int     // the mouse button held over the picture, plus one; 0 when none
+	dsClicks          int     // the click count of that press
+	dsLastRX          float64 // the last place sent, so a still pointer sends nothing
+	dsLastRY          float64
+	dsKeysDown        map[string]bool // keys sent down and not yet up
+	dsCompose         string          // the input method's composition, shown over the picture
+	wantDesktop       bool            // 查看屏幕 / 进入桌面 was pressed before the computer was connected or unlocked
+	wantFullscreen    bool            // 全屏 was pressed with 进入桌面
+	wantStayOnDevice  bool            // keep navDevices after connecting from the desktop device dashboard
+	selectedDisplayID uint32  // display chosen on the device preview card (0 = main display)
+	rttHistory        []int64 // recent RTT samples (ms) for the connection quality sparkline
+
+	// Silky password & unlock flow state
+	unlockShowPwd     bool      // reveal password characters while typing
+	unlockErrAt       time.Time // timestamp of last wrong-password failure (drives macOS horizontal shake)
+	pendingUnlockPwd  string    // password typed before TCP/WS handshake completed, sent right on connect
+	pendingUnlockKeep bool      // remember-password flag captured alongside pendingUnlockPwd
+	unlockSheetOpen   bool      // sheet to pre-save or update unlock password while remote Mac is unlocked
+	vaultEditHostID   string    // inline password editor row expanded in 设置 › 凭证 › 电脑登录密码
+	viewerFrameFitted bool      // viewer window has been sized to the live decoded frame's exact aspect ratio
 }
 
-// openDesktop shows the computer's main screen whole, beside the sidebar, as a window is shown: the
-// host streams a display, and takes input for it, under its DisplayID.
-func (a *App) openDesktop() {
-	a.wantDesktop = false
+// chosenDisplay returns the display selected on the device card, falling back to the main display.
+func (a *App) chosenDisplay() (protocol.DisplayInfo, bool) {
 	ds := a.snapshot.Displays
-	if a.conn == nil || len(ds) == 0 {
-		return
+	if len(ds) == 0 {
+		return protocol.DisplayInfo{}, false
 	}
-	d := ds[0]
+	if a.selectedDisplayID != 0 {
+		for _, x := range ds {
+			if x.DisplayID == a.selectedDisplayID {
+				return x, true
+			}
+		}
+	}
 	for _, x := range ds {
 		if x.Main {
-			d = x
-			break
+			return x, true
 		}
+	}
+	return ds[0], true
+}
+
+// openDesktop shows the computer's chosen (or main) screen whole, beside the sidebar.
+func (a *App) openDesktop() {
+	a.openChosenDesktop(a.settings.ViewOnly, false)
+}
+
+// openChosenDesktop opens the chosen display with explicit view-only and fullscreen preferences.
+func (a *App) openChosenDesktop(viewOnly, fullscreen bool) {
+	a.wantDesktop = false
+	a.wantFullscreen = false
+	if a.settings.ViewOnly != viewOnly {
+		a.settings.ViewOnly = viewOnly
+		a.saveSettings()
+	}
+	d, ok := a.chosenDisplay()
+	if a.conn == nil || !ok {
+		return
+	}
+	if fullscreen {
+		// Open inline in this window and enter native macOS fullscreen with the sidebar tucked away.
+		a.sideHidden = true
+		a.leaveStreamIfOpen()
+		a.openWindowStreamWithMode(protocol.WindowInfo{
+			WindowID: d.DisplayID,
+			AppID:    "desktop",
+			AppName:  tr("整个桌面"),
+			Title:    d.Name,
+			Bounds:   d.Bounds,
+		}, ConvertColumnSlice)
+		if a.win != nil && !a.win.IsFullScreen() {
+			a.win.ToggleFullScreen()
+		}
+		return
 	}
 	a.openDisplay(d)
 }
@@ -113,29 +166,71 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 			}
 			ui.Spacer(c)
 			label := a.connectedRoute()
-			if !a.sideHidden {
+			if !a.sideHidden && !a.viewer {
 				label = a.hostDisplayName() + " · " + label
 			}
-			ui.Text(c, label).FontSize(11.5).TextColor(t.TextMuted).
-				FontFeatures("tnum").SingleLine().Shrink(1).MinWidth(0)
-			if !a.viewer {
-				ui.PopoverMenuButton(c.Key("ds-switch"), tr("切换窗口"), func(m *ui.Menu) { a.buildDesktopSwitchMenu(m, win) })
+			// Clickable live route & latency pill (replaces the cryptic speedometer HUD icon!).
+			hudOn := a.settings.ShowStatsHUD
+			hudPill := ui.ButtonBase(c.Key("ds-hud")).Height(24).Padding(0, 9).Radius(999).Gap(5).Shrink(0).
+				AlignItems(ui.Center).Label(label).Tooltip(tr("点击显示/隐藏画面左上角帧率与码率详情")).FocusRing(false)
+			hudBg := t.Text.Alpha(0.05)
+			if hudOn {
+				hudBg = macAccent(t).Alpha(0.16)
+			} else if hudPill.Hovered() {
+				hudBg = t.Text.Alpha(0.09)
 			}
-			if toolbarIconButton(c.Key("ds-hud"), "gauge.with.dots.needle.33percent", svgGauge, tr("显示帧率、分辨率、延迟"), a.settings.ShowStatsHUD).Clicked() {
+			hudPill.Background(hudBg)
+			hudPill.Children(func() {
+				dotCol := t.Success
+				if a.reconnecting {
+					dotCol = t.Warning
+				}
+				ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(dotCol)
+				txtCol := t.TextMuted
+				if hudOn {
+					txtCol = t.Text
+				}
+				ui.Text(c, label).FontSize(11.5).FontWeight(map[bool]int{true: 600, false: 400}[hudOn]).
+					TextColor(txtCol).FontFeatures("tnum").SingleLine()
+			})
+			if hudPill.Clicked() {
 				a.settings.ShowStatsHUD = !a.settings.ShowStatsHUD
 				a.saveSettings()
 			}
-			if toolbarIconButton(c.Key("ds-clip"), "doc.on.clipboard", svgClipboard, tr("把本机剪贴板发到电脑"), false).Clicked() {
-				a.PushClipboardToRemote()
-				c.Toast(tr("已把本机剪贴板发到电脑"))
+
+			if !a.viewer {
+				ui.PopoverMenuButton(c.Key("ds-switch"), tr("切换窗口"), func(m *ui.Menu) { a.buildDesktopSwitchMenu(m, win) })
 			}
-			if toolbarIconButton(c.Key("ds-send"), "square.and.arrow.up", svgUpload, tr("发送文件到电脑"), false).Clicked() {
+
+			barPill := func(key, sym string, ic *ui.SVG, text string, active bool) ui.Element {
+				b := ui.ButtonBase(c.Key(key)).Height(24).Padding(0, 9).Radius(6).Gap(5).Shrink(0).
+					AlignItems(ui.Center).Label(text).FocusRing(false)
+				bg := t.Text.Alpha(0.06)
+				if active {
+					bg = macAccent(t).Alpha(0.16)
+				} else if b.Hovered() {
+					bg = t.Text.Alpha(0.10)
+				}
+				b.Background(bg).Border(0.5, t.Text.Alpha(0.10))
+				b.Children(func() {
+					sf(c, sym, ic, 12).Color(t.Text.Alpha(0.82))
+					ui.Text(c, text).FontSize(12).FontWeight(500).TextColor(t.Text.Alpha(0.9)).SingleLine()
+				})
+				return b
+			}
+
+			if barPill("ds-send", "square.and.arrow.up", svgUpload, tr("传文件"), false).Clicked() {
 				a.pickAndSendFiles()
+			}
+			if !a.viewer && barPill("ds-chat", "bubble.left.and.text.bubble.right", svgChat, tr("聊天"), a.chatUnread > 0).Clicked() {
+				a.leaveStreamToBrowser()
+				a.page = navChat
+				return
 			}
 			toolbarMenuButton(c, "keyboard", svgKeyboard, tr("快捷键"), false, func(m *ui.Menu) {
 				a.buildShortcutsMenu(m, win)
 			})
-			more := ui.ButtonBase(c.Key("ds-more")).Size(28, 28).Radius(6).Center().Label(tr("更多")).FocusRing(false)
+			more := ui.ButtonBase(c.Key("ds-more")).Size(26, 24).Radius(6).Center().Label(tr("更多")).FocusRing(false)
 			if more.Hovered() {
 				more.Background(t.Text.Alpha(0.07))
 			}
@@ -214,6 +309,16 @@ func (a *App) buildDesktopStreamMenu(m *ui.Menu, win protocol.WindowInfo) {
 		a.settings.ShowRemoteCursor = !a.settings.ShowRemoteCursor
 		a.saveSettings()
 		a.pushStreamSettings()
+	}
+	if m.Item(tr("显示帧率、分辨率、延迟")).Checked(a.settings.ShowStatsHUD).Chosen() {
+		a.settings.ShowStatsHUD = !a.settings.ShowStatsHUD
+		a.saveSettings()
+	}
+	if a.viewer && a.win != nil && a.streamBitmap != nil {
+		if m.Item(tr("贴合画面比例（消除黑边）")).Chosen() {
+			fw, fh := a.streamBitmap.Size()
+			a.fitViewerWindow(float64(fw), float64(fh), false)
+		}
 	}
 	m.Submenu(tr("画质"), func(sub *ui.Menu) {
 		presets := []struct {
@@ -298,16 +403,19 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 						a.triggerPermissionGuide(permissionflow.ScreenRecording)
 					}
 				})
-			case a.snapshot.Host.ScreenLocked:
-				ui.Column(c).Fill().Center().Padding(20).Children(func() {
-					ui.Column(c).FillWidth().MaxWidth(420).Children(func() { a.renderRemoteLockCard(c, "ds-ulk") })
-				})
+			case a.snapshot.Host.ScreenLocked && !a.settings.ViewOnly:
+				a.renderStreamLockedOverlay(c)
 			default:
 				ui.Column(c).Fill().Center().Gap(10).Children(func() {
 					ui.Spinner(c)
 					ui.Text(c, tr("正在接收电脑窗口画面…")).FontSize(12.5).TextColor(ui.RGB(180, 180, 185))
 				})
 			}
+			return
+		}
+		if a.snapshot.Host.ScreenLocked && !a.settings.ViewOnly {
+			ui.Image(c, a.streamBitmap).Fit(ui.Contain).Fill().Blur(16)
+			a.renderStreamLockedOverlay(c)
 			return
 		}
 		ui.Image(c, a.streamBitmap).Fit(ui.Contain).Fill()

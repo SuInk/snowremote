@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/png"
 	"log"
+	"math"
 	"os"
 	"os/exec"
 	"runtime"
@@ -72,6 +73,13 @@ func (a *App) viewerFrame() {
 			a.viewerShown = true
 			a.viewerDressed(*a.activeWindow)
 		}
+		if !a.viewerFrameFitted && a.streamBitmap != nil {
+			fw, fh := a.streamBitmap.Size()
+			if fw > 0 && fh > 0 {
+				a.viewerFrameFitted = true
+				a.fitViewerWindow(float64(fw), float64(fh), true)
+			}
+		}
 		return
 	}
 	if a.viewerShown && !a.viewerQuitting {
@@ -90,6 +98,9 @@ func (a *App) viewerDressed(win protocol.WindowInfo) {
 	title += " · " + a.hostDisplayName()
 	if a.win != nil {
 		a.win.SetTitle(title)
+		if win.Bounds.Width > 0 && win.Bounds.Height > 0 {
+			a.fitViewerWindow(win.Bounds.Width, win.Bounds.Height, true)
+		}
 	}
 	if protocol.IsDisplayStream(win.WindowID) {
 		return // the whole desktop keeps AnyRemote's icon
@@ -135,6 +146,50 @@ func withAnyRemoteBadge(icon []byte) []byte {
 		return icon
 	}
 	return buf.Bytes()
+}
+
+// fitViewerWindow sizes the standalone viewer window so its stage (window height minus
+// ViewerBarHeight) matches the remote frame's exact aspect ratio (fw:fh), eliminating top/bottom
+// black letterbox bands between the toolbar and the remote screen.
+func (a *App) fitViewerWindow(fw, fh float64, center bool) {
+	if a.win == nil || fw <= 0 || fh <= 0 || a.win.IsFullScreen() {
+		return
+	}
+	aspect := fw / fh
+	if aspect < 0.4 || aspect > 4.0 {
+		return
+	}
+	wa := mygo.Screen.DisplayMatching(a.win.Bounds()).WorkArea
+	maxW, maxH := 1400.0, 860.0
+	if wa.Width > 300 && wa.Height > 300 {
+		maxW = float64(wa.Width) - 40
+		maxH = float64(wa.Height) - float64(ViewerBarHeight) - 28
+	}
+	var stageW, stageH float64
+	if !center {
+		// Snap current user-chosen width to exact frame aspect ratio.
+		cw, _ := a.win.ContentSize()
+		if cw > 360 {
+			stageW = min(maxW, float64(cw))
+			stageH = math.Round(stageW / aspect)
+			if stageH > maxH {
+				stageH = math.Floor(maxH)
+				stageW = math.Round(stageH * aspect)
+			}
+			a.win.SetContentSize(int(stageW), int(stageH)+ViewerBarHeight)
+			return
+		}
+	}
+	stageW = min(maxW*0.92, max(1080, fw))
+	stageH = math.Round(stageW / aspect)
+	if stageH > maxH*0.92 {
+		stageH = math.Floor(maxH * 0.92)
+		stageW = math.Round(stageH * aspect)
+	}
+	a.win.SetContentSize(int(stageW), int(stageH)+ViewerBarHeight)
+	if center {
+		a.win.Center()
+	}
 }
 
 // viewerOpenTarget opens what the viewer was started for once the computer is connected: a window

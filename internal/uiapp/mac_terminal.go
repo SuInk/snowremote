@@ -30,9 +30,21 @@ func (a *App) renderMacTerminals(c *ui.Context, rightInset float32) {
 	ui.Row(c).Grow(1).Basis(0).FillWidth().Children(func() {
 		// The sessions.
 		ui.Column(c).Width(termListWidth).Shrink(0).FillHeight().Children(func() {
-			ui.Row(c).FillWidth().Height(desktopBarH).Shrink(0).Padding(0, 12, 0, 16).Gap(8).AlignItems(ui.Center).DragWindow().Children(func() {
+			ui.Row(c).FillWidth().Height(desktopBarH).Shrink(0).Padding(0, 12, 0, 12).Gap(6).AlignItems(ui.Center).DragWindow().Children(func() {
 				if a.sideHidden {
 					a.renderHiddenSideControls(c)
+				}
+				back := ui.ButtonBase(c.Key("term-back-dev")).Size(26, 26).Radius(6).Shrink(0).Center().
+					Label(tr("返回我的设备")).Tooltip(tr("返回我的设备")).FocusRing(false)
+				if back.Hovered() {
+					back.Background(t.Text.Alpha(0.07))
+				}
+				back.Children(func() { sf(c, "chevron.left", svgBack, 13).Color(t.Text.Alpha(0.85)) })
+				if back.Clicked() {
+					if a.conn != nil && a.snapshot.Host.HostID != "" {
+						a.deviceSel = "pc:" + a.snapshot.Host.HostID
+					}
+					a.page = navDevices
 				}
 				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 					ui.Text(c, tr("终端")).FontSize(15).FontWeight(600).SingleLine()

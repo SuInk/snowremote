@@ -85,6 +85,67 @@ func (a *App) openComputer(sc sideComputer, reachable bool) {
 	}
 }
 
+// renderMacSubpageNav draws a compact back button and quick subpage switcher on connected subpages
+// (窗口 / 终端 / 聊天 / 端口转发) now that the sidebar focuses purely on devices and active sessions.
+func (a *App) renderMacSubpageNav(c *ui.Context) {
+	t := c.Theme()
+	back := ui.ButtonBase(c.Key("top-back-dev")).Height(28).Padding(0, 9, 0, 7).Radius(7).Gap(4).Shrink(0).
+		AlignItems(ui.Center).Label(tr("返回我的设备")).Tooltip(tr("返回我的设备")).FocusRing(false)
+	if back.Hovered() {
+		back.Background(t.Text.Alpha(0.07))
+	}
+	back.Children(func() {
+		sf(c, "chevron.left", svgBack, 13).Color(t.Text.Alpha(0.85))
+		ui.Text(c, a.hostDisplayName()).FontSize(12.5).FontWeight(500).TextColor(t.Text.Alpha(0.85)).SingleLine()
+	})
+	if back.Clicked() {
+		if a.conn != nil && a.snapshot.Host.HostID != "" {
+			a.deviceSel = "pc:" + a.snapshot.Host.HostID
+		}
+		a.page = navDevices
+		return
+	}
+	ui.Box(c).Width(0.5).Height(16).Shrink(0).Background(t.Text.Alpha(0.12))
+	tabs := []struct {
+		pg    navPage
+		label string
+	}{
+		{navTerminals, tr("终端")},
+		{navChat, tr("聊天")},
+		{navPorts, tr("端口转发")},
+		{navWindows, tr("窗口")},
+	}
+	ui.Row(c).Height(28).Padding(2).Radius(8).Gap(2).Shrink(0).AlignItems(ui.Center).Background(t.Text.Alpha(0.055)).Children(func() {
+		for _, tb := range tabs {
+			tb := tb
+			active := a.page == tb.pg
+			b := ui.ButtonBase(c.Key(fmt.Sprintf("top-sub-%d", tb.pg))).Height(24).Padding(0, 10).Radius(6).Center().
+				Label(tb.label).Selected(active).FocusRing(false)
+			if active {
+				bg := ui.RGB(255, 255, 255)
+				if t.Dark {
+					bg = ui.RGBA(255, 255, 255, 0.14)
+				}
+				b.Background(bg)
+			} else if b.Hovered() {
+				b.Background(t.Text.Alpha(0.05))
+			}
+			b.Children(func() {
+				weight := 400
+				col := t.TextMuted
+				if active {
+					weight = 600
+					col = t.Text
+				}
+				ui.Text(c, tb.label).FontSize(12).FontWeight(weight).TextColor(col).SingleLine()
+			})
+			if b.Clicked() {
+				a.page = tb.pg
+			}
+		}
+	})
+}
+
 // renderMacTopBar is the strip level with the traffic lights: the page's name, with the computer and
 // how it is reached under it on a computer's page; the page's actions on the right. With the sidebar
 // hidden, the computer capsule switches computers from here.
@@ -92,6 +153,12 @@ func (a *App) renderMacTopBar(c *ui.Context, rightInset float32) {
 	t := c.Theme()
 	onComputer := a.onComputerPage()
 	connected := a.conn != nil && onComputer
+	// On the redesigned device dashboard (navDevices) with the sidebar visible, the dashboard draws
+	// its own spacious header with chips and actions; leave only a slim window-drag strip at the top.
+	if a.page == navDevices && !a.sideHidden {
+		ui.Box(c).FillWidth().Height(14).Shrink(0).DragWindow()
+		return
+	}
 	ui.Box(c).FillWidth().Height(desktopBarH).Shrink(0).DragWindow().Children(func() {
 		ui.Row(c).FillWidth().FillHeight().Padding(0, rightInset+12, 0, 20).Gap(10).AlignItems(ui.Center).Children(func() {
 			if a.sideHidden {
@@ -106,14 +173,13 @@ func (a *App) renderMacTopBar(c *ui.Context, rightInset float32) {
 				})
 			}
 			pageName := map[navPage]string{navWindows: tr("窗口"), navTerminals: tr("终端"), navChat: tr("聊天"), navPorts: tr("端口转发")}
-			// The capsule names the computer while the sidebar is hidden; the subtitle needn't again.
 			who := a.hostDisplayName() + " · "
 			if a.sideHidden {
 				who = ""
 			}
 			switch {
 			case connected:
-				title(pageName[a.page], who+a.connectedRoute())
+				a.renderMacSubpageNav(c)
 			case a.reconnecting && onComputer:
 				title(pageName[a.page], who+tr("正在重新连接…"))
 			case a.page == navSSH:

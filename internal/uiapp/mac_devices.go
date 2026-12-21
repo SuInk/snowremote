@@ -1,21 +1,30 @@
 package uiapp
 
 import (
+	"fmt"
+	"math"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"anyremote/internal/platform"
+	"anyremote/internal/protocol"
 	"anyremote/internal/sshconn"
+	"anyremote/internal/tailnet"
 )
 
-// MARK: - Devices, as Xcode's Devices window lists them
+// MARK: - Redesigned Desktop Devices Dashboard
 //
-// The sidebar is a searchable list of every device: this Mac, the computers found nearby or on the
-// tailnet, and the phones. A row is a round tile, the name and how it is now; the
-// chosen row is filled with the accent. The connected computer's places (窗口, 终端, 聊天, 端口转发)
-// and its AI apps hang under its row. The main area shows the chosen device large, with its name,
-// how it is, and the one thing to do with it: 查看屏幕, 打开终端 or 连接.
+// The sidebar focuses cleanly on devices (online computers with ⌘1–⌘9 badges, an in-progress
+// section for live AI coding & terminal sessions, and offline account computers), while merging
+// this Mac's sharing status into the account footer.
+// The main area gives each remote computer a spacious true-aspect desktop preview (with inline
+// encrypted unlock when locked, or multi-display & fullscreen actions when live) alongside a
+// right rail of Sessions (会话), Tools (工具, with single-window mode de-emphasized), and
+// Connection quality (连接).
 
 type deviceKind int
 
@@ -24,16 +33,18 @@ const (
 	devPC
 	devSSH
 	devPhone
+	devOffline
 )
 
 // sideDevice is one row of the device list.
 type sideDevice struct {
-	key   string
-	kind  deviceKind
-	name  string
-	pc    sideComputer
-	ssh   sshconn.Host
-	phone myPhone
+	key     string
+	kind    deviceKind
+	name    string
+	pc      sideComputer
+	ssh     sshconn.Host
+	phone   myPhone
+	offline acctDevice
 }
 
 func pcKey(sc sideComputer) string {
@@ -43,28 +54,68 @@ func pcKey(sc sideComputer) string {
 	return "pc:" + sc.ep
 }
 
-// desktopDevices is every device that can be controlled from here, in order: this Mac, the computers.
-func (a *App) desktopDevices() []sideDevice {
-	out := []sideDevice{{key: "self", kind: devSelf, name: hostDisplayName()}}
-	for _, sc := range a.sidebarComputers() {
-		out = append(out, sideDevice{key: pcKey(sc), kind: devPC, name: sc.name, pc: sc})
+// offlineSidebarComputers returns computers on the signed-in account that are not currently online.
+func (a *App) offlineSidebarComputers(online []sideComputer) []acctDevice {
+	onlineIDs := make(map[string]bool, len(online))
+	onlineNames := make(map[string]bool, len(online))
+	norm := func(s string) string { return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s), ".local")) }
+	for _, sc := range online {
+		if sc.id != "" {
+			onlineIDs[sc.id] = true
+		}
+		if sc.name != "" {
+			onlineNames[norm(sc.name)] = true
+		}
 	}
-	// Only what can be controlled from here: SSH servers stay under 设置 › 高级 and the ⌃ switcher,
-	// and the phones (they control this Mac, not the other way round) are in 设置 › 连接记录.
+	var out []acctDevice
+	for _, d := range a.accountDevices() {
+		if d.IsSelf || !d.isComputer() {
+			continue
+		}
+		if onlineIDs[d.DeviceID] || (d.DeviceName != "" && onlineNames[norm(d.DeviceName)]) {
+			continue
+		}
+		if ep, _ := a.accountDeviceEndpoint(d); ep != "" {
+			continue
+		}
+		out = append(out, d)
+	}
 	return out
 }
 
-// chosenDevice is the device the main area shows: the one chosen, else the connected computer, else
-// this Mac.
+// desktopDevices is every device controllable or inspectable from the desktop sidebar.
+func (a *App) desktopDevices() []sideDevice {
+	online := a.sidebarComputers()
+	out := make([]sideDevice, 0, 1+len(online))
+	out = append(out, sideDevice{key: "self", kind: devSelf, name: hostDisplayName()})
+	for _, sc := range online {
+		out = append(out, sideDevice{key: pcKey(sc), kind: devPC, name: sc.name, pc: sc})
+	}
+	for _, off := range a.offlineSidebarComputers(online) {
+		name := firstNonEmpty(off.DeviceName, off.DeviceID)
+		out = append(out, sideDevice{key: "off:" + off.DeviceID, kind: devOffline, name: name, offline: off})
+	}
+	return out
+}
+
+// chosenDevice is the device the main area shows: the explicitly selected one, else the connected
+// computer, else the first online remote computer, else this Mac.
 func (a *App) chosenDevice() sideDevice {
 	list := a.desktopDevices()
-	for _, d := range list {
-		if d.key == a.deviceSel {
-			return d
+	if a.deviceSel != "" {
+		for _, d := range list {
+			if d.key == a.deviceSel {
+				return d
+			}
 		}
 	}
 	for _, d := range list {
 		if d.kind == devPC && a.sideConnected(d.pc) {
+			return d
+		}
+	}
+	for _, d := range list {
+		if d.kind == devPC {
 			return d
 		}
 	}
@@ -80,6 +131,16 @@ func (a *App) deviceConnected(d sideDevice) bool {
 		return a.conn != nil && a.isControllingLocalMac()
 	}
 	return false
+}
+
+func (a *App) isDeviceLocked(d sideDevice) bool {
+	if d.kind != devPC || d.pc.server {
+		return false
+	}
+	if a.sideConnected(d.pc) && a.conn != nil {
+		return a.snapshot.Host.ScreenLocked
+	}
+	return a.peekLocked[d.pc.ep]
 }
 
 // deviceStatus is a device's line under its name, and its color.
@@ -99,36 +160,78 @@ func (a *App) deviceStatus(c *ui.Context, d sideDevice) (string, ui.Color) {
 			return tr("已连接 · ") + a.connectedRoute(), t.Success
 		}
 		return a.computerStatus(c, d.pc, true)
+	case devOffline:
+		if ago := offlineAgoText(d.offline.LastSeen); ago != "" {
+			return tr("离线 · ") + ago, t.TextMuted
+		}
+		return tr("离线"), t.TextMuted
 	case devSSH:
 		return "SSH · " + d.ssh.Addr, t.TextMuted
 	}
 	return d.phone.status, d.phone.col(t)
 }
 
-// deviceShortStatus is the row's second line: shorter than the page's.
-func (a *App) deviceShortStatus(c *ui.Context, d sideDevice) string {
+// deviceRowMeta returns the sidebar row's status dot color and concise one-line subtitle.
+func (a *App) deviceRowMeta(c *ui.Context, d sideDevice) (string, ui.Color) {
+	t := c.Theme()
 	switch d.kind {
 	case devSelf:
 		if a.deviceConnected(d) {
-			return tr("已连接")
+			return tr("已连接"), t.Success
 		}
-		return tr("这台 Mac")
+		return tr("这台 Mac"), t.Success
 	case devPC:
+		locked := a.isDeviceLocked(d)
+		if a.connecting && a.desiredEndpoint == d.pc.ep {
+			return tr("正在连接…"), t.Warning
+		}
 		if a.sideConnected(d.pc) && a.conn != nil {
-			return a.connectedRoute()
+			if a.reconnecting {
+				return tr("正在重新连接…"), t.Warning
+			}
+			route := a.connectedRoute()
+			if locked {
+				return tr("已锁屏") + " · " + route, t.Warning
+			}
+			return route, t.Success
 		}
-		s, _ := a.computerStatusText(d.pc, true)
-		if s == "" {
-			s = tr("在线")
+		if fail := a.failureAt(d.pc.ep); fail != "" {
+			return fail, t.Danger
 		}
-		return s
+		via := firstNonEmpty(d.pc.via, tr("附近"))
+		if locked {
+			return tr("已锁屏") + " · " + via, t.Warning
+		}
+		if d.pc.server {
+			return via + " · " + tr("仅终端"), t.Success
+		}
+		return tr("在线 · ") + via, t.Success
+	case devOffline:
+		if ago := offlineAgoText(d.offline.LastSeen); ago != "" {
+			return ago, t.TextMuted
+		}
+		return tr("离线"), t.TextMuted
 	case devSSH:
-		return "SSH"
+		return "SSH", t.TextMuted
 	}
-	if d.phone.status == "" {
-		return tr("手机")
+	return firstNonEmpty(d.phone.status, tr("手机")), d.phone.col(t)
+}
+
+func offlineAgoText(ts int64) string {
+	if ts <= 0 {
+		return ""
 	}
-	return d.phone.status
+	d := time.Since(time.Unix(ts, 0))
+	switch {
+	case d < time.Minute:
+		return tr("刚刚")
+	case d < time.Hour:
+		return fmt.Sprintf(tr("%d 分钟前"), max(1, int(d.Minutes())))
+	case d < 24*time.Hour:
+		return fmt.Sprintf(tr("%d 小时前"), max(1, int(d.Hours())))
+	default:
+		return fmt.Sprintf(tr("%d 天前"), max(1, int(d.Hours()/24)))
+	}
 }
 
 func deviceSymbol(d sideDevice) (string, *ui.SVG) {
@@ -152,40 +255,81 @@ func (a *App) chooseDevice(d sideDevice) {
 	a.leaveStreamIfOpen()
 }
 
-// renderSidebarDevices is the search field and the device list, the connected computer's places under it.
+// renderSidebarDevices renders the redesigned device-only sidebar:
+//  1. 我的设备 (online computers with subtle outline selection and ⌘1–⌘9 badges)
+//  2. 进行中 (active AI coding windows & running terminal sessions)
+//  3. 离线 (offline computers on the account)
 func (a *App) renderSidebarDevices(c *ui.Context) {
 	t := c.Theme()
 	if a.page == navPreferences && a.mode != modeWindowStream {
-		a.renderSidebarSettings(c) // 设置's categories in place of the devices, as in System Settings
+		a.renderSidebarSettings(c)
 		return
 	}
 	q := strings.ToLower(strings.TrimSpace(a.deviceSearch))
-	devices := a.desktopDevices()
+	online := a.sidebarComputers()
+	offline := a.offlineSidebarComputers(online)
+
 	ui.Column(c).FillWidth().Gap(2).Children(func() {
-		ui.Text(c, tr("我的设备")).FontSize(12).FontWeight(600).TextColor(t.TextMuted).Padding(0, 10, 6, 10)
-		shown := 0
-		for _, d := range devices {
-			if q != "" && !strings.Contains(strings.ToLower(d.name), q) {
-				continue
+		ui.Row(c).FillWidth().Padding(0, 10, 6, 10).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, tr("我的设备")).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).SingleLine()
+			ui.Spacer(c)
+			if len(online) > 0 {
+				ui.Text(c, fmt.Sprintf(tr("在线 · %d"), len(online))).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
 			}
-			shown++
-			a.renderDeviceRow(c, d)
-			if a.deviceConnected(d) || (d.kind == devPC && a.sideConnected(d.pc) && a.reconnecting) {
-				ui.Column(c).FillWidth().Gap(1).Padding(2, 0, 6, 22).Children(func() {
-					a.renderSidebarPlaces(c)
-					ui.Box(c).Height(10)
-					a.renderSidebarAI(c)
-				})
+		})
+
+		shown := 0
+		if len(online) == 0 {
+			selfDev := sideDevice{key: "self", kind: devSelf, name: hostDisplayName()}
+			if q == "" || strings.Contains(strings.ToLower(selfDev.name), q) {
+				shown++
+				a.renderDeviceRow(c, selfDev, 0)
+			}
+		} else {
+			for i, sc := range online {
+				d := sideDevice{key: pcKey(sc), kind: devPC, name: sc.name, pc: sc}
+				if q != "" && !strings.Contains(strings.ToLower(d.name), q) {
+					continue
+				}
+				shown++
+				shortcut := 0
+				if i < 9 {
+					shortcut = i + 1
+				}
+				a.renderDeviceRow(c, d, shortcut)
 			}
 		}
+
+		a.renderSidebarInProgress(c, q)
+
+		var offMatches []sideDevice
+		for _, off := range offline {
+			name := firstNonEmpty(off.DeviceName, off.DeviceID)
+			if q != "" && !strings.Contains(strings.ToLower(name), q) {
+				continue
+			}
+			offMatches = append(offMatches, sideDevice{key: "off:" + off.DeviceID, kind: devOffline, name: name, offline: off})
+		}
+		if len(offMatches) > 0 {
+			ui.Column(c).FillWidth().Gap(2).Padding(12, 0, 0, 0).Children(func() {
+				ui.Text(c, fmt.Sprintf(tr("离线 · %d"), len(offMatches))).FontSize(11).FontWeight(600).FontFeatures("tnum").
+					TextColor(t.TextMuted).Padding(0, 10, 4, 10)
+				for _, d := range offMatches {
+					shown++
+					a.renderDeviceRow(c, d, 0)
+				}
+			})
+		}
+
 		if shown == 0 {
 			ui.Text(c, tr("没有符合的设备")).FontSize(12.5).TextColor(t.TextMuted).Padding(6, 10)
 		}
 	})
 }
 
-// renderDeviceRow is one device: a round tile, the name, how it is. Filled with the accent while chosen.
-func (a *App) renderDeviceRow(c *ui.Context, d sideDevice) {
+// renderDeviceRow draws one computer in the sidebar with a soft translucent outline when selected
+// (replacing the heavy solid-blue block) and an inline status dot + optional ⌘N shortcut badge.
+func (a *App) renderDeviceRow(c *ui.Context, d sideDevice, shortcut int) {
 	t := c.Theme()
 	selected := false
 	switch {
@@ -193,65 +337,70 @@ func (a *App) renderDeviceRow(c *ui.Context, d sideDevice) {
 	case d.kind == devSSH:
 		selected = a.page == navSSH && a.sshActive == d.ssh.ID
 	default:
-		selected = a.page == navDevices && a.chosenDevice().key == d.key
+		selected = (a.page == navDevices || a.onComputerPage()) && a.chosenDevice().key == d.key
 	}
-	sub := a.deviceShortStatus(c, d)
-	b := ui.ButtonBase(c.Key("dev-"+d.key)).FillWidth().Height(52).Padding(0, 10, 0, 8).Radius(10).Gap(10).
+	sub, dotCol := a.deviceRowMeta(c, d)
+	dimmed := d.kind == devOffline || (d.kind == devPhone && !d.phone.on)
+
+	b := ui.ButtonBase(c.Key("dev-" + d.key)).FillWidth().Height(50).Padding(0, 9, 0, 8).Radius(10).Gap(9).
 		AlignItems(ui.Center).Label(d.name).Selected(selected).FocusRing(false)
-	nameCol, subCol := t.Text, t.TextMuted
-	tile, glyph := ui.RGB(255, 255, 255), macAccent(t)
-	if t.Dark {
-		tile = ui.RGBA(255, 255, 255, 0.12)
+
+	accent := macAccent(t)
+	tileBg := t.Text.Alpha(0.06)
+	glyphCol := t.Text.Alpha(0.72)
+	nameCol := t.Text
+	subCol := t.TextMuted
+	if dimmed && !selected {
+		nameCol = t.Text.Alpha(0.58)
+		subCol = t.TextMuted.Alpha(0.72)
+		glyphCol = t.Text.Alpha(0.38)
+		tileBg = t.Text.Alpha(0.035)
 	}
 	switch {
 	case selected:
-		b.Background(macAccent(t))
-		nameCol, subCol = ui.RGB(255, 255, 255), ui.RGBA(255, 255, 255, 0.82)
-		tile, glyph = ui.RGBA(255, 255, 255, 0.22), ui.RGB(255, 255, 255)
+		fillAlpha, borderAlpha := float32(0.11), float32(0.36)
+		if t.Dark {
+			fillAlpha, borderAlpha = 0.16, 0.44
+		}
+		b.Background(accent.Alpha(fillAlpha)).Border(1, accent.Alpha(borderAlpha))
+		tileBg = accent.Alpha(0.20)
+		glyphCol = accent
+		if t.Dark {
+			glyphCol = ui.Hex("#6CB4FF")
+		}
 	case b.Hovered():
 		b.Background(t.Text.Alpha(0.045))
 	}
-	reachable := !(d.kind == devPhone && !d.phone.on) || selected
-	if !reachable && !selected {
-		glyph = t.Text.Alpha(0.45)
-	}
+
 	if d.kind == devPC || d.kind == devSelf {
 		dd := d
 		b.ContextMenu(func(m *ui.Menu) { a.buildDeviceMenu(m, dd) })
 	}
-	if d.kind == devPhone && d.phone.paired {
-		p := d.phone
-		b.ContextMenu(func(m *ui.Menu) {
-			if m.Item(tr("移除配对")).Danger().Chosen() && a.localHost != nil {
-				a.localHost.RemoveTrustedPeer(p.id)
-				c.Toast(tr("已移除 ") + p.name)
-			}
-		})
-	}
 	b.Children(func() {
-		ui.Box(c).Size(36, 36).Shrink(0).Children(func() {
-			ui.Box(c).Fill().Radius(18).Center().Background(tile).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, map[bool]float32{true: 0, false: 0.08}[selected || t.Dark])).Children(func() {
-				sym, ic := deviceSymbol(d)
-				sf(c, sym, ic, 20).Color(glyph)
+		ui.Box(c).Size(34, 34).Radius(8).Shrink(0).Center().Background(tileBg).Children(func() {
+			sym, ic := deviceSymbol(d)
+			sf(c, sym, ic, 17).Color(glyphCol)
+		})
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Text(c, d.name).FontSize(13).FontWeight(600).TextColor(nameCol).SingleLine()
+			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+				if d.kind != devOffline {
+					ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(dotCol)
+				}
+				ui.Text(c, sub).FontSize(11).TextColor(subCol).FontFeatures("tnum").SingleLine().Shrink(1).MinWidth(0)
 			})
-			if a.deviceConnected(d) {
-				ring := sidebarBg(t)
-				if selected {
-					ring = macAccent(t)
-				}
-				dot := t.Success
-				if a.reconnecting {
-					dot = t.Warning
-				}
-				ui.Box(c).Absolute().Right(-1).Bottom(-1).Size(11, 11).Radius(5.5).Background(dot).Border(2, ring)
-			}
 		})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, d.name).FontSize(13.5).FontWeight(600).TextColor(nameCol).SingleLine()
-			ui.Text(c, sub).FontSize(11.5).TextColor(subCol).FontFeatures("tnum").SingleLine()
-		})
-		if d.kind == devPC && a.connecting && a.desiredEndpoint == d.pc.ep {
+		switch {
+		case d.kind == devPC && a.connecting && a.desiredEndpoint == d.pc.ep:
 			ui.Spinner(c).Size(12, 12)
+		case shortcut > 0:
+			badgeBg := t.Text.Alpha(0.06)
+			if selected {
+				badgeBg = accent.Alpha(0.18)
+			}
+			ui.Box(c).Height(19).Padding(0, 5.5).Radius(5).Shrink(0).Center().Background(badgeBg).Children(func() {
+				ui.Text(c, fmt.Sprintf("⌘%d", shortcut)).FontSize(10).FontWeight(500).FontFeatures("tnum").TextColor(subCol).SingleLine()
+			})
 		}
 	})
 	if b.Clicked() {
@@ -263,9 +412,16 @@ func (a *App) renderDeviceRow(c *ui.Context, d sideDevice) {
 func (a *App) buildDeviceMenu(m *ui.Menu, d sideDevice) {
 	if d.kind == devPC {
 		if a.sideConnected(d.pc) {
-			if m.Item(tr("查看窗口")).Chosen() {
-				a.openComputer(d.pc, true)
+			if len(a.snapshot.Displays) > 0 && m.Item(tr("进入桌面")).Chosen() {
+				a.openChosenDesktop(false, false)
 			}
+			if m.Item(tr("打开终端")).Chosen() {
+				a.page = navTerminals
+			}
+			if m.Item(tr("单个窗口")).Chosen() {
+				a.page = navWindows
+			}
+			m.Separator()
 			if m.Item(tr("断开连接")).Danger().Chosen() {
 				a.disconnectRemote()
 				a.deviceSel = d.key
@@ -275,7 +431,9 @@ func (a *App) buildDeviceMenu(m *ui.Menu, d sideDevice) {
 		}
 		if m.Item(tr("连接")).Chosen() {
 			a.deviceSel = d.key
+			a.wantStayOnDevice = true
 			a.openComputer(d.pc, true)
+			a.page = navDevices
 		}
 		return
 	}
@@ -284,52 +442,7 @@ func (a *App) buildDeviceMenu(m *ui.Menu, d sideDevice) {
 	}
 }
 
-// deviceArt draws a device large: a phone, a laptop, or a server's terminal.
-func deviceArt(c *ui.Context, d sideDevice, dim bool, screen *ui.Bitmap, k float32) {
-	t := c.Theme()
-	frame := ui.Hex("#1d1d1f")
-	from, to := ui.Hex("#2F7FD0"), ui.Hex("#5DB2F2")
-	if dim {
-		from, to = ui.Hex("#8E8E93"), ui.Hex("#C7C7CC")
-	}
-	shadow := ui.RGBA(0, 0, 0, 0.18)
-	if t.Dark {
-		frame = ui.Hex("#3A3A3C")
-		shadow = ui.RGBA(0, 0, 0, 0.5)
-	}
-	server := d.kind == devSSH || (d.kind == devPC && d.pc.server)
-	switch {
-	case d.kind == devPhone:
-		ui.Box(c).Size(176, 360).Radius(34).Padding(7).Background(frame).Shadow(0, 18, 40, 0, shadow).Children(func() {
-			ui.Column(c).Fill().Radius(28).Clip().Gradient(from, to, 180).AlignItems(ui.Center).Padding(12, 0).Children(func() {
-				ui.Box(c).Size(58, 17).Radius(9).Background(ui.RGB(0, 0, 0))
-			})
-		})
-	default:
-		// No laptop shell: the screen itself, rounded, with a soft shadow, as UU 远程 shows it.
-		box := ui.Box(c).Size(420*k, 262*k).Radius(12).Clip().Shadow(0, 12, 36, 0, shadow).Margin(0, 0, 8, 0)
-		switch {
-		case server:
-			box.Padding(16, 18).Background(ui.Hex("#141416")).Children(func() {
-				ui.Column(c).Gap(4).Children(func() {
-					ui.Text(c, "$ ssh "+d.name).FontSize(13).TextColor(ui.RGB(120, 220, 140)).SingleLine()
-					ui.Text(c, "▍").FontSize(13).TextColor(ui.RGB(120, 220, 140))
-				})
-			})
-		case screen != nil && !dim:
-			box.Background(ui.RGB(0, 0, 0)).Children(func() {
-				ui.Image(c, screen).Fill().Fit(ui.Cover).Label(tr("屏幕预览"))
-			})
-		default:
-			// No still yet: a quiet block the same size, not a blue placeholder.
-			box.Background(t.Text.Alpha(0.06)).Center().Children(func() {
-				sf(c, "display", svgDisplay, 36*k/1.5).Color(t.Text.Alpha(0.22))
-			})
-		}
-	}
-}
-
-// deviceAction is the soft capsule button under a device: 查看屏幕, 打开终端, 连接.
+// deviceAction is a soft capsule action button on non-PC hero views (such as 这台 Mac).
 func deviceAction(c *ui.Context, key, sym string, ic *ui.SVG, label string, busy bool) bool {
 	t := c.Theme()
 	b := ui.ButtonBase(c.Key(key)).Height(38).Padding(0, 20, 0, 16).Radius(999).Gap(8).Center().Shrink(0).Label(label).FocusRing(false)
@@ -349,48 +462,52 @@ func deviceAction(c *ui.Context, key, sym string, ic *ui.SVG, label string, busy
 	return b.Clicked() && !busy
 }
 
-// renderMacDeviceDetail is the chosen device, large, in the middle of the main area.
+// renderMacDeviceDetail renders the chosen device in the main area.
 func (a *App) renderMacDeviceDetail(c *ui.Context) {
-	t := c.Theme()
 	d := a.chosenDevice()
+	if d.kind == devPC {
+		if a.sideConnected(d.pc) {
+			a.maybeRequestScreenPeek()
+		} else if !(a.connecting && a.desiredEndpoint == d.pc.ep) {
+			a.maybeRemotePeek(d.pc)
+		}
+		screen := a.screenPeekFor(d.pc.ep)
+		if a.sideConnected(d.pc) && a.selectedDisplayID != 0 {
+			if bmp := a.thumbs[a.selectedDisplayID]; bmp != nil {
+				screen = bmp
+			}
+		}
+		a.renderMacComputerDashboard(c, d, screen)
+		return
+	}
+
 	status, col := a.deviceStatus(c, d)
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().MinHeight(620).AlignItems(ui.Center).Justify(ui.Center).Padding(24, 32, 40, 32).Gap(0).Children(func() {
-			if a.failedMsg != "" && a.conn == nil && !a.connecting && d.kind == devPC {
-				ui.Row(c).MaxWidth(520).Padding(10, 14).Margin(0, 0, 20, 0).Radius(10).AlignItems(ui.Center).Background(t.Danger.Alpha(0.1)).Children(func() {
-					ui.Text(c, a.failedMsg).FontSize(12.5).TextColor(t.Danger).MinWidth(0)
-				})
-			}
-			dim := d.kind == devPhone && !d.phone.on
-			var screen *ui.Bitmap
-			switch d.kind {
-			case devPC:
-				if a.sideConnected(d.pc) {
-					a.maybeRequestScreenPeek()
-				} else if !(a.connecting && a.desiredEndpoint == d.pc.ep) {
-					a.maybeRemotePeek(d.pc)
-				}
-				screen = a.screenPeekFor(d.pc.ep)
-			}
-			if d.kind == devPC && !d.pc.server {
-				a.renderDeviceCard(c, d, screen)
-				return
-			}
 			if d.kind == devSelf {
 				a.renderSelfDeviceHero(c, d, status, col)
 				return
 			}
-			deviceArt(c, d, dim, screen, a.deviceArtScale(c))
-			ui.Box(c).Height(26)
-			ui.Text(c, d.name).FontSize(24).FontWeight(600).SingleLine()
-			ui.Box(c).Height(4)
-			ui.Text(c, status).FontSize(14).TextColor(col).FontFeatures("tnum").MaxWidth(480).TextAlign(ui.Center)
-			ui.Box(c).Height(22)
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				a.renderDeviceActions(c, d)
-			})
+			if d.kind == devOffline {
+				a.renderOfflineDeviceHero(c, d, status)
+				return
+			}
 		})
 	})
+}
+
+func (a *App) renderOfflineDeviceHero(c *ui.Context, d sideDevice, status string) {
+	t := c.Theme()
+	ui.Box(c).Size(84, 84).Radius(22).Center().Background(t.Text.Alpha(0.05)).Border(0.5, t.Text.Alpha(0.09)).Children(func() {
+		sf(c, "laptopcomputer", svgLaptop, 36).Color(t.Text.Alpha(0.32))
+	})
+	ui.Box(c).Height(18)
+	ui.Text(c, d.name).FontSize(22).FontWeight(600).SingleLine()
+	ui.Box(c).Height(6)
+	ui.Text(c, status).FontSize(13.5).TextColor(t.TextMuted).SingleLine()
+	ui.Box(c).Height(8)
+	ui.Text(c, tr("在那台电脑上打开 AnyRemote 并保持在线后，即可从这里直接进入桌面或终端。")).
+		FontSize(12.5).TextColor(t.TextMuted).MaxWidth(420).TextAlign(ui.Center).LineHeight(1.45)
 }
 
 // renderSelfDeviceHero renders this Mac's own device page cleanly without a giant blank screen box,
@@ -421,255 +538,1374 @@ func (a *App) renderSelfDeviceHero(c *ui.Context, d sideDevice, status string, c
 	ui.Text(c, status).FontSize(13.5).LineHeight(1.4).TextColor(col).FontFeatures("tnum").MaxWidth(460).TextAlign(ui.Center)
 	ui.Box(c).Height(20)
 	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-		a.renderDeviceActions(c, d)
+		if deviceAction(c, "dev-act-prefs", "gearshape", svgGear, tr("共享与权限"), false) {
+			a.page = navPreferences
+		}
 	})
 	ui.Column(c).Width(480).Margin(28, 0, 0, 0).Children(func() {
 		a.renderTailnetLoginCard(c)
 	})
 }
 
-// renderDeviceActions is what can be done to the chosen device.
-func (a *App) renderDeviceActions(c *ui.Context, d sideDevice) {
-	switch d.kind {
-	case devSelf:
-		if deviceAction(c, "dev-act-prefs", "gearshape", svgGear, tr("共享与权限"), false) {
-			a.page = navPreferences
-		}
-	case devPC:
-		connecting := a.connecting && a.desiredEndpoint == d.pc.ep
-		switch {
-		case a.sideConnected(d.pc):
-			sym, ic, label := "play.display", svgDisplay, tr("查看屏幕")
-			if d.pc.server {
-				sym, ic, label = "apple.terminal", svgTerminal, tr("打开终端")
+// MARK: - Computer Dashboard (Header + True-Aspect Preview + Right Rail)
+
+const desktopRightRailW = 234
+
+func (a *App) remoteScreenAspect(connected bool, screen *ui.Bitmap) float32 {
+	if connected {
+		if disp, ok := a.chosenDisplay(); ok && disp.Bounds.Width > 0 && disp.Bounds.Height > 0 {
+			r := float32(disp.Bounds.Width / disp.Bounds.Height)
+			if r >= 1.25 && r <= 2.4 {
+				return r
 			}
-			if deviceAction(c, "dev-act-open", sym, ic, label, false) {
-				switch {
-				case d.pc.server:
-					a.page = navTerminals
-				case len(a.snapshot.Displays) > 0:
-					a.openDesktop()
-				default:
-					a.page = navWindows
-				}
-			}
-			if deviceAction(c, "dev-act-disc", "xmark", svgClose, tr("断开"), false) {
-				a.disconnectRemote()
-				a.deviceSel = d.key
-				a.page = navDevices
-			}
-		default:
-			label := tr("查看屏幕")
-			if d.pc.server {
-				label = tr("打开终端")
-			}
-			if connecting {
-				label = tr("正在连接…")
-			}
-			if deviceAction(c, "dev-act-conn", "play.display", svgDisplay, label, connecting) {
-				a.deviceSel = d.key
-				a.openComputer(d.pc, true)
-				if d.pc.server {
-					a.page = navTerminals
-				} else {
-					a.wantDesktop = true // 查看屏幕: the whole desktop once it's connected
-				}
-			}
-		}
-	case devPhone:
-		if d.phone.paired && deviceAction(c, "dev-act-unpair", "minus.circle", svgClose, tr("移除配对"), false) && a.localHost != nil {
-			a.localHost.RemoveTrustedPeer(d.phone.id)
-			c.Toast(tr("已移除 ") + d.phone.name)
-			a.deviceSel = "self"
 		}
 	}
-}
-
-// deviceArtScale grows the laptop to nearly fill the main area, as UU 远程 shows a screen:
-// the room left beside the sidebar, less the title, name and buttons under it.
-func (a *App) deviceArtScale(c *ui.Context) float32 {
-	w, h := c.Size()
-	if !a.sideHidden {
-		w -= sidebarWidth
+	if screen != nil {
+		w, h := screen.Size()
+		if w > 0 && h > 0 {
+			r := float32(w) / float32(h)
+			if r >= 1.25 && r <= 2.4 {
+				return r
+			}
+		}
 	}
-	k := min((w-96)/420, (h-290)/262)
-	return max(1, min(k, 3.2))
+	return 1.6 // standard 16:10 Mac display
 }
 
-// renderDeviceCard is a computer as UU 远程 shows one: its screen as a large card, 进入桌面 on
-// it, and a strip of the other things to do joined to its foot; name and state above.
-func (a *App) renderDeviceCard(c *ui.Context, d sideDevice, screen *ui.Bitmap) {
-	t := c.Theme()
-	k := a.deviceArtScale(c)
-	w := 420 * k
-	connected := a.sideConnected(d.pc)
-	connecting := a.connecting && a.desiredEndpoint == d.pc.ep
-	// open goes to a page of this computer, connecting first when it isn't.
-	open := func(page navPage, desktop bool) {
-		a.deviceSel = d.key
-		if connected {
-			if desktop && len(a.snapshot.Displays) > 0 {
-				a.openDesktop()
+func (a *App) computerRouteSummary(d sideDevice, connected bool) string {
+	if connected && a.conn != nil {
+		if ts := a.tailnetRouteLabel(); ts != "" {
+			if idx := strings.Index(ts, " · "); idx > 0 {
+				return ts[:idx]
+			}
+			return ts
+		}
+		if a.rtcConnected && !a.settings.ForceTCP {
+			if d.pc.via == "Tailscale" {
+				return tr("Tailscale 直连")
+			}
+			return tr("局域网直连")
+		}
+		if d.pc.via != "" {
+			return d.pc.via
+		}
+		return "TCP"
+	}
+	return firstNonEmpty(d.pc.via, tr("附近"))
+}
+
+func (a *App) computerOSLabel(d sideDevice, connected bool) string {
+	osName := ""
+	if connected {
+		osName = a.snapshot.Host.OS
+	} else {
+		for _, dh := range a.discovered {
+			if (d.pc.id != "" && dh.Host.HostID == d.pc.id) || dh.Endpoint == d.pc.ep {
+				osName = dh.Host.OS
+				break
+			}
+		}
+	}
+	switch strings.ToLower(osName) {
+	case "darwin":
+		return "macOS"
+	case "linux":
+		return "Linux"
+	case "windows":
+		return "Windows"
+	}
+	return ""
+}
+
+func (a *App) runRemotePower(c *ui.Context, action, doneToast string) {
+	cli := a.conn
+	if cli == nil {
+		return
+	}
+	go func() {
+		err := cli.Power(action)
+		a.runUI(func() {
+			if err != nil {
+				a.errorBanner = err.Error()
 				return
 			}
-			a.page = page
+			if action == protocol.PowerLock {
+				a.snapshot.Host.ScreenLocked = true
+			}
+			if doneToast != "" {
+				_ = doneToast
+			}
+		})
+	}()
+}
+
+func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui.Bitmap) {
+	t := c.Theme()
+	connected := a.sideConnected(d.pc) && a.conn != nil
+	connecting := a.connecting && a.desiredEndpoint == d.pc.ep
+	locked := a.isDeviceLocked(d)
+
+	openSubpage := func(pg navPage) {
+		a.deviceSel = d.key
+		if connected {
+			a.page = pg
 			return
 		}
 		a.openComputer(d.pc, true)
-		a.page = page
-		a.wantDesktop = desktop
+		a.page = pg
+		a.wantDesktop = false
 	}
-	shadow := ui.RGBA(0, 0, 0, 0.12)
-	canvasBg := ui.Hex("#F3F4F7")
-	if t.Dark {
-		shadow = ui.RGBA(0, 0, 0, 0.5)
-		canvasBg = ui.Hex("#1D1E23")
-	}
-	ui.Column(c).Width(w).Radius(16).Clip().Border(0.5, t.Text.Alpha(0.11)).Shadow(0, 14, 40, 0, shadow).Children(func() {
-		label := tr("进入桌面")
-		if connecting {
-			label = tr("正在连接…")
+
+	openDesktopMode := func(viewOnly, fullscreen bool) {
+		a.deviceSel = d.key
+		if connected {
+			a.openChosenDesktop(viewOnly, fullscreen)
+			return
 		}
-		pic := ui.ButtonBase(c.Key("dev-card-pic")).Width(w).Height(w * 0.6).Label(label).FocusRing(false)
-		hover := pic.Hovered()
-		pic.Children(func() {
-			if screen != nil {
-				ui.Box(c).Fill().Background(ui.Hex("#101114")).Children(func() {
-					ui.Image(c, screen).Fill().Fit(ui.Cover).Label(tr("屏幕预览"))
-				})
-				shade := float32(0.32)
-				if hover {
-					shade = 0.44
-				}
-				if (a.peekLocked[d.pc.ep] && !connected) || (connected && a.snapshot.Host.ScreenLocked) {
-					ui.Row(c).Absolute().Left(14).Top(14).Height(26).Padding(0, 10).Radius(999).Gap(6).AlignItems(ui.Center).
-						Background(ui.RGBA(22, 23, 28, 0.62)).Children(func() {
-						sf(c, "lock.fill", svgLock, 11).Color(ui.RGB(255, 255, 255))
-						ui.Text(c, tr("已锁屏")).FontSize(12).FontWeight(500).TextColor(ui.RGB(255, 255, 255)).SingleLine()
-					})
-				}
-				ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(w*0.6*0.40).
-					Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, shade), 180)
-				pillBg := ui.RGBA(22, 23, 28, 0.78)
-				if hover {
-					pillBg = macAccent(t)
-				}
-				ui.Row(c).Absolute().Left(0).Right(0).Bottom(24).Justify(ui.Center).Children(func() {
-					ui.Row(c).Height(42).Padding(0, 22).Radius(999).Gap(9).AlignItems(ui.Center).
-						Background(pillBg).Border(0.5, ui.RGBA(255, 255, 255, 0.22)).
-						Shadow(0, 6, 18, 0, ui.RGBA(0, 0, 0, 0.28)).Children(func() {
-						if connecting {
-							ui.Spinner(c).Size(15, 15)
-						} else {
-							sf(c, "play.display", svgDisplay, 16).Color(ui.RGB(255, 255, 255))
-						}
-						ui.Text(c, label).FontSize(15).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
-						if !connecting {
-							sf(c, "arrow.right", svgChevronRight, 12).Color(ui.RGBA(255, 255, 255, 0.9))
-						}
-					})
-				})
-			} else {
-				ui.Column(c).Fill().Background(canvasBg).AlignItems(ui.Center).Justify(ui.Center).Gap(18).Children(func() {
-					iconTile := t.Text.Alpha(0.05)
-					if t.Dark {
-						iconTile = ui.RGBA(255, 255, 255, 0.06)
-					}
-					ui.Box(c).Size(68, 68).Radius(18).Center().Background(iconTile).Border(0.5, t.Text.Alpha(0.07)).Children(func() {
-						sf(c, "display", svgDisplay, 30).Color(t.Text.Alpha(0.32))
-					})
-					pillBg := macAccent(t)
-					if hover {
-						pillBg = macAccent(t).Alpha(0.88)
-					}
-					if connecting {
-						pillBg = t.Text.Alpha(0.10)
-					}
-					txtCol := ui.RGB(255, 255, 255)
-					if connecting {
-						txtCol = t.Text
-					}
-					ui.Row(c).Height(40).Padding(0, 22).Radius(999).Gap(8).AlignItems(ui.Center).
-						Background(pillBg).Shadow(0, 4, 14, 0, macAccent(t).Alpha(map[bool]float32{true: 0, false: 0.24}[connecting])).Children(func() {
-						if connecting {
-							ui.Spinner(c).Size(15, 15)
-						} else {
-							sf(c, "play.display", svgDisplay, 15).Color(txtCol)
-						}
-						ui.Text(c, label).FontSize(14.5).FontWeight(600).TextColor(txtCol).SingleLine()
-						if !connecting {
-							sf(c, "arrow.right", svgChevronRight, 11.5).Color(ui.RGBA(255, 255, 255, 0.9))
-						}
-					})
+		if a.settings.ViewOnly != viewOnly {
+			a.settings.ViewOnly = viewOnly
+			a.saveSettings()
+		}
+		a.wantDesktop = true
+		a.wantFullscreen = fullscreen
+		a.wantStayOnDevice = true
+		a.openComputer(d.pc, true)
+		a.page = navDevices
+	}
+
+	winW, winH := c.Size()
+	mainW := winW
+	if !a.sideHidden {
+		mainW -= sidebarWidth
+	}
+	availLeftW := max(360, mainW-40-desktopRightRailW-16)
+	availH := max(260, winH-148)
+	aspect := a.remoteScreenAspect(connected, screen)
+	previewW := availLeftW
+	previewH := previewW / aspect
+	if previewH > availH {
+		previewH = availH
+		previewW = previewH * aspect
+	}
+
+	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
+		ui.Column(c).FillWidth().Padding(6, 20, 20, 20).Gap(14).Children(func() {
+			// 1. Header: Device title + status chips on the left; Send File / Power / text Disconnect on the right.
+			a.renderDashboardHeader(c, d, connected, connecting, locked, openSubpage)
+
+			if a.failedMsg != "" && !connected && !connecting {
+				ui.Row(c).FillWidth().Padding(9, 14).Radius(10).AlignItems(ui.Center).Background(t.Danger.Alpha(0.10)).Children(func() {
+					ui.Text(c, a.failedMsg).FontSize(12.5).TextColor(t.Danger).MinWidth(0)
 				})
 			}
+			if a.unlockBannerMsg != "" && !a.unlockInProgress && connected {
+				col := t.Success
+				if a.unlockBannerIsErr {
+					col = t.Danger
+				}
+				ui.Row(c).FillWidth().Padding(8, 12).Radius(9).Gap(8).AlignItems(ui.Center).Background(col.Alpha(0.10)).Children(func() {
+					ui.Text(c, a.unlockBannerMsg).FontSize(12).TextColor(col).Grow(1).MinWidth(0)
+					closeBtn := ui.ButtonBase(c.Key("dev-ulk-banner-x")).Size(22, 22).Radius(6).Center().Label(tr("关闭提示")).FocusRing(false)
+					closeBtn.Children(func() { sf(c, "xmark", svgClose, 11).Color(col) })
+					if closeBtn.Clicked() {
+						a.unlockBannerMsg = ""
+					}
+				})
+			}
+
+			// 2. Two-column workspace: True-aspect Desktop Preview on the left, 3 compact cards on the right.
+			ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Start).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(10).AlignItems(ui.Center).Children(func() {
+					if d.pc.server {
+						a.renderServerPreviewCard(c, d, previewW, previewH, connected, connecting, openSubpage)
+					} else {
+						a.renderDesktopPreviewStage(c, d, screen, previewW, previewH, connected, connecting, locked, openDesktopMode)
+					}
+					a.renderPreviewFootStrip(c, previewW, connected)
+				})
+				ui.Column(c).Width(desktopRightRailW).Shrink(0).Gap(10).Children(func() {
+					a.renderSessionsRailCard(c, d, connected, connecting, openSubpage)
+					a.renderToolsRailCard(c, connected, connecting, openSubpage)
+					a.renderConnectionRailCard(c, d, connected)
+				})
+			})
 		})
-		if pic.Clicked() && !connecting {
-			open(navWindows, true)
+	})
+}
+
+func headerChip(c *ui.Context, dot ui.Color, sym string, ic *ui.SVG, text string, textCol ui.Color) {
+	t := c.Theme()
+	bg := t.Text.Alpha(0.055)
+	if t.Dark {
+		bg = ui.RGBA(255, 255, 255, 0.065)
+	}
+	ui.Row(c).Height(22).Padding(0, 8.5).Radius(6).Gap(5).Shrink(0).AlignItems(ui.Center).Background(bg).Children(func() {
+		if dot != ui.Transparent {
+			ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(dot)
+		} else if sym != "" && ic != nil {
+			sf(c, sym, ic, 10.5).Color(textCol)
 		}
-		ui.Box(c).FillWidth().Height(0.5).Background(t.Text.Alpha(0.09))
-		bar := ui.Hex("#FFFFFF")
-		if t.Dark {
-			bar = ui.Hex("#26272B")
+		ui.Text(c, text).FontSize(11.5).FontWeight(500).FontFeatures("tnum").TextColor(textCol).SingleLine()
+	})
+}
+
+func headerActionBtn(c *ui.Context, key, sym string, ic *ui.SVG, label string, danger bool) ui.Element {
+	t := c.Theme()
+	b := ui.ButtonBase(c.Key(key)).Height(30).Padding(0, 11).Radius(8).Gap(6).Shrink(0).
+		AlignItems(ui.Center).Label(label).FocusRing(false)
+	bg := t.Text.Alpha(0.055)
+	fg := t.Text.Alpha(0.88)
+	border := t.Text.Alpha(0.10)
+	if t.Dark {
+		bg = ui.RGBA(255, 255, 255, 0.065)
+	}
+	if danger {
+		fg = t.Danger
+		if b.Hovered() {
+			bg = t.Danger.Alpha(0.15)
+			border = t.Danger.Alpha(0.32)
 		}
-		ui.Row(c).FillWidth().Height(54).Background(bar).AlignItems(ui.Center).Children(func() {
-			items := []struct {
-				key, sym string
-				ic       *ui.SVG
-				label    string
-				page     navPage
-				badge    string
-				dot      bool
-			}{
-				{"win", "macwindow", svgWindow, tr("窗口"), navWindows, "", false},
-				{"term", "apple.terminal", svgTerminal, tr("终端"), navTerminals, "", false},
-				{"chat", "bubble.left.and.text.bubble.right", svgChat, tr("聊天"), navChat, "", connected && a.chatUnread > 0},
-				{"ports", "arrow.left.arrow.right", svgArrows, tr("端口转发"), navPorts, func() string {
-					if connected && a.forwardCount() > 0 {
-						return strconv.Itoa(a.forwardCount())
-					}
-					return ""
-				}(), false},
+	} else if b.Hovered() {
+		bg = t.Text.Alpha(0.095)
+	}
+	b.Background(b.AnimateColor("hdr-bg", bg, ui.Animation{Duration: 110 * time.Millisecond})).Border(0.5, border)
+	pose := ui.Pose{}
+	if b.Pressed() {
+		pose.Scale = 0.97
+	}
+	b.AnimatePose(pose, ui.Snappy)
+	b.Children(func() {
+		if sym != "" && ic != nil {
+			sf(c, sym, ic, 12.5).Color(fg)
+		}
+		ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(fg).SingleLine()
+	})
+	return b
+}
+
+func (a *App) renderDashboardHeader(c *ui.Context, d sideDevice, connected, connecting, locked bool, openSubpage func(navPage)) {
+	t := c.Theme()
+	ui.Column(c).FillWidth().Gap(10).Children(func() {
+		ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
+			ui.Text(c, d.name).FontSize(20).FontWeight(600).SingleLine()
+			ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+				switch {
+				case connected && a.reconnecting:
+					headerChip(c, t.Warning, "", nil, tr("正在重新连接…"), t.Warning)
+				case connected:
+					headerChip(c, t.Success, "", nil, tr("已连接"), t.Success)
+				case connecting:
+					headerChip(c, t.Warning, "", nil, tr("正在连接…"), t.Warning)
+				default:
+					headerChip(c, t.Success, "", nil, tr("在线"), t.Success)
+				}
+				headerChip(c, ui.Transparent, "", nil, a.computerRouteSummary(d, connected), t.TextMuted)
+				if connected && a.rttMs > 0 {
+					headerChip(c, ui.Transparent, "", nil, fmt.Sprintf("%d ms", a.rttMs), t.TextMuted)
+				}
+				if osLbl := a.computerOSLabel(d, connected); osLbl != "" {
+					headerChip(c, ui.Transparent, "", nil, osLbl, t.TextMuted)
+				}
+				switch {
+				case d.pc.server:
+					headerChip(c, ui.Transparent, "", nil, tr("仅终端"), t.TextMuted)
+				case locked:
+					headerChip(c, ui.Transparent, "lock.fill", svgLock, tr("已锁屏"), t.Warning)
+				case connected && len(a.snapshot.Displays) > 1:
+					headerChip(c, ui.Transparent, "", nil, fmt.Sprintf(tr("%d 台显示器"), len(a.snapshot.Displays)), t.TextMuted)
+				}
+			})
+		})
+
+		// Top-right action buttons: Send File, Power menu, and text Disconnect.
+		ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Children(func() {
+			if headerActionBtn(c, "dev-hdr-send", "square.and.arrow.up", svgUpload, tr("发送文件"), false).Clicked() && !connecting {
+				if connected {
+					a.pickAndSendFiles()
+				} else {
+					openSubpage(navChat)
+				}
 			}
-			for i, it := range items {
-				it := it
-				if i > 0 {
-					ui.Box(c).Width(0.5).Height(20).Background(t.Text.Alpha(0.12))
+			if connected && (len(a.snapshot.Host.Power) > 0 || a.snapshot.Host.CanUnlock) {
+				pBtn := ui.ButtonBase(c.Key("dev-hdr-power")).Height(30).Padding(0, 10).Radius(8).Gap(5).Shrink(0).
+					AlignItems(ui.Center).Label(tr("电源")).FocusRing(false)
+				pBg := t.Text.Alpha(0.055)
+				if t.Dark {
+					pBg = ui.RGBA(255, 255, 255, 0.065)
 				}
-				b := ui.ButtonBase(c.Key("dev-card-" + it.key)).Grow(1).Basis(0).FillHeight().Gap(7).Center().Label(it.label).FocusRing(false)
-				if b.Hovered() {
-					b.Background(t.Text.Alpha(0.045))
+				if pBtn.Hovered() {
+					pBg = t.Text.Alpha(0.095)
 				}
-				b.Children(func() {
-					sf(c, it.sym, it.ic, 16).Color(t.Text.Alpha(0.78))
-					ui.Text(c, it.label).FontSize(13.5).FontWeight(500).SingleLine()
-					if it.dot {
-						ui.Box(c).Size(6, 6).Radius(3).Background(macAccent(t))
-					} else if it.badge != "" {
-						ui.Box(c).Padding(1, 6).Radius(999).Background(t.Text.Alpha(0.08)).Children(func() {
-							ui.Text(c, it.badge).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
-						})
-					}
+				pBtn.Background(pBtn.AnimateColor("pwr-bg", pBg, ui.Animation{Duration: 110 * time.Millisecond})).Border(0.5, t.Text.Alpha(0.10))
+				pBtn.Children(func() {
+					sf(c, "power", svgPower, 12).Color(t.Text.Alpha(0.85))
+					ui.Text(c, tr("电源")).FontSize(12.5).FontWeight(500).TextColor(t.Text.Alpha(0.88)).SingleLine()
+					sf(c, "chevron.down", svgChevronDown, 9.5).Color(t.TextMuted)
 				})
-				if b.Clicked() && !connecting {
-					open(it.page, false)
-				}
+				pBtn.PopoverMenuButton(func(m *ui.Menu) {
+					acts := a.snapshot.Host.Power
+					has := func(act string) bool { return slices.Contains(acts, act) }
+					if a.snapshot.Host.CanUnlock {
+						_, saved := a.authStore.GetUnlockMeta(a.snapshot.Host.HostID)
+						ulkLbl := tr("设置免密解锁…")
+						if saved {
+							ulkLbl = tr("修改解锁密码…")
+						}
+						if m.Item(ulkLbl).Chosen() {
+							a.unlockPasswordDraft = ""
+							a.unlockSaveChecked = true
+							a.unlockShowPwd = false
+							a.unlockBannerMsg = ""
+							a.unlockSheetOpen = true
+						}
+						if len(acts) > 0 {
+							m.Separator()
+						}
+					}
+					if has(protocol.PowerLock) && m.Item(tr("锁定屏幕")).Chosen() {
+						a.runRemotePower(c, protocol.PowerLock, tr("已锁定远端屏幕"))
+					}
+					if has(protocol.PowerDisplaySleep) && m.Item(tr("关闭显示器")).Chosen() {
+						a.runRemotePower(c, protocol.PowerDisplaySleep, "")
+					}
+					if has(protocol.PowerSleep) && m.Item(tr("睡眠")).Chosen() {
+						a.runRemotePower(c, protocol.PowerSleep, "")
+					}
+					if has(protocol.PowerRestart) || has(protocol.PowerShutdown) {
+						m.Separator()
+					}
+					if has(protocol.PowerRestart) && m.Item(tr("重启…")).Chosen() {
+						a.runRemotePower(c, protocol.PowerRestart, "")
+					}
+					if has(protocol.PowerShutdown) && m.Item(tr("关机…")).Danger().Chosen() {
+						a.runRemotePower(c, protocol.PowerShutdown, "")
+					}
+				}, ui.PopoverMenuButtonOptions{
+					At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd,
+					Panel: func(p ui.Element) { p.Width(176).Radius(10) },
+					Item:  func(it ui.Element) { it.Radius(6) },
+				})
 			}
-			if connected {
-				ui.Box(c).Width(0.5).Height(20).Background(t.Text.Alpha(0.12))
-				b := ui.ButtonBase(c.Key("dev-card-disc")).Width(54).FillHeight().Center().Label(tr("断开")).Tooltip(tr("断开连接")).FocusRing(false)
-				discCol := t.Text.Alpha(0.6)
-				if b.Hovered() {
-					b.Background(t.Danger.Alpha(0.08))
-					discCol = t.Danger
-				}
-				b.Children(func() { sf(c, "xmark", svgClose, 14).Color(discCol) })
-				if b.Clicked() {
+			if connected || connecting {
+				if headerActionBtn(c, "dev-hdr-disc", "", nil, tr("断开"), true).Clicked() {
 					a.disconnectRemote()
 					a.deviceSel = d.key
 					a.page = navDevices
 				}
 			}
 		})
+		})
+		ui.Box(c).FillWidth().Height(0.5).Background(t.Text.Alpha(0.08))
+	})
+}
+
+func (a *App) renderServerPreviewCard(c *ui.Context, d sideDevice, w, h float32, connected, connecting bool, openSubpage func(navPage)) {
+	t := c.Theme()
+	shadow := ui.RGBA(0, 0, 0, 0.22)
+	if t.Dark {
+		shadow = ui.RGBA(0, 0, 0, 0.5)
+	}
+	ui.Box(c).Size(w, h).Radius(16).Clip().Background(ui.Hex("#121316")).
+		Border(0.5, t.Text.Alpha(0.12)).Shadow(0, 14, 38, 0, shadow).Children(func() {
+		ui.Column(c).Fill().Padding(22, 24).Children(func() {
+			ui.Column(c).Gap(6).Children(func() {
+				ui.Text(c, "$ anyremote shell "+d.name).FontSize(13.5).TextColor(ui.Hex("#7FD69B")).SingleLine()
+				ui.Text(c, tr("无图形桌面 · 终端会话在远端持续保活")).FontSize(12).TextColor(ui.RGBA(235, 235, 245, 0.55)).SingleLine()
+			})
+			ui.Spacer(c)
+			ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
+				lbl := tr("打开终端")
+				if connecting {
+					lbl = tr("正在连接…")
+				}
+				btn := ui.ButtonBase(c.Key("srv-open-term")).Height(40).Padding(0, 22).Radius(999).Gap(8).
+					AlignItems(ui.Center).Background(macAccent(t)).Label(lbl).FocusRing(false)
+				btn.Children(func() {
+					if connecting {
+						ui.Spinner(c).Size(14, 14)
+					} else {
+						sf(c, "apple.terminal", svgTerminal, 15).Color(ui.RGB(255, 255, 255))
+					}
+					ui.Text(c, lbl).FontSize(14).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
+				})
+				if btn.Clicked() && !connecting {
+					openSubpage(navTerminals)
+				}
+			})
+		})
+	})
+}
+
+func (a *App) renderDesktopPreviewStage(
+	c *ui.Context,
+	d sideDevice,
+	screen *ui.Bitmap,
+	w, h float32,
+	connected, connecting, locked bool,
+	openDesktopMode func(viewOnly, fullscreen bool),
+) {
+	t := c.Theme()
+	shadow := ui.RGBA(0, 0, 0, 0.14)
+	canvasBg := ui.Hex("#ECAE00")
+	if t.Dark {
+		shadow = ui.RGBA(0, 0, 0, 0.48)
+		canvasBg = ui.Hex("#171920")
+	} else {
+		canvasBg = ui.Hex("#EEF0F5")
+	}
+
+	stage := ui.Box(c.Key("dev-preview-stage")).Size(w, h).Radius(16).Clip().Background(canvasBg).
+		Border(0.5, t.Text.Alpha(0.12)).Shadow(0, 14, 40, 0, shadow)
+	if connected {
+		if files := stage.DroppedFiles(); len(files) > 0 {
+			a.sendFilesToWindow(c, files, 0)
+		}
+		a.renderUnlockSetupSheet(c)
+	}
+	stage.Children(func() {
+		if locked {
+			if screen != nil {
+				ui.Image(c, screen).Fill().Fit(ui.Cover).Blur(14).Label(tr("屏幕预览"))
+			} else {
+				ui.Box(c).Fill().Gradient(ui.Hex("#18223A"), ui.Hex("#0D111E"), 160)
+			}
+			a.renderLockedPreviewOverlay(c, d, connected, connecting, openDesktopMode)
+			return
+		}
+
+		// Unlocked: clicking anywhere on the preview canvas itself enters the desktop smoothly.
+		backdrop := ui.ButtonBase(c.Key("dev-preview-canvas-hit")).Fill().FocusRing(false).Label(tr("进入桌面"))
+		canvasHover := backdrop.Hovered()
+		backdrop.Children(func() {
+			if screen != nil {
+				ui.Image(c, screen).Fill().Fit(ui.Cover).Label(tr("屏幕预览"))
+			} else {
+				ui.Column(c).Fill().Center().Gap(12).Children(func() {
+					tile := t.Text.Alpha(0.05)
+					if t.Dark {
+						tile = ui.RGBA(255, 255, 255, 0.06)
+					}
+					ui.Box(c).Size(64, 64).Radius(18).Center().Background(tile).Border(0.5, t.Text.Alpha(0.08)).Children(func() {
+						sf(c, "display", svgDisplay, 28).Color(t.Text.Alpha(0.32))
+					})
+				})
+			}
+		})
+		if backdrop.Clicked() && !connecting {
+			openDesktopMode(false, false)
+		}
+
+		// Top-left live status badge over preview.
+		liveText := tr("在线预览")
+		if connected {
+			if a.lastFPS > 0 {
+				liveText = fmt.Sprintf(tr("实时 · %d fps"), int(a.lastFPS))
+			} else {
+				liveText = tr("已连接 · 实时预览")
+			}
+		}
+		ui.Row(c).Absolute().Left(14).Top(14).Height(26).Padding(0, 10).Radius(8).Gap(6).AlignItems(ui.Center).
+			Background(ui.RGBA(18, 20, 26, 0.68)).Border(0.5, ui.RGBA(255, 255, 255, 0.14)).Children(func() {
+			ui.Box(c).Size(6, 6).Radius(3).Background(ui.Hex("#32D74B"))
+			ui.Text(c, liveText).FontSize(11.5).FontWeight(500).FontFeatures("tnum").TextColor(ui.RGB(255, 255, 255)).SingleLine()
+		})
+
+		// Top-right multi-display segmented control when connected to a multi-monitor Mac.
+		if connected && len(a.snapshot.Displays) > 1 {
+			curDisp, _ := a.chosenDisplay()
+			ui.Row(c).Absolute().Right(14).Top(14).Height(28).Padding(2).Radius(8).Gap(2).AlignItems(ui.Center).
+				Background(ui.RGBA(18, 20, 26, 0.70)).Border(0.5, ui.RGBA(255, 255, 255, 0.14)).Children(func() {
+				for idx, disp := range a.snapshot.Displays {
+					disp := disp
+					active := disp.DisplayID == curDisp.DisplayID
+					lbl := fmt.Sprintf(tr("显示器 %d"), idx+1)
+					seg := ui.ButtonBase(c.Key(fmt.Sprintf("dev-disp-%d", disp.DisplayID))).Height(24).Padding(0, 10).Radius(6).
+						Center().Label(lbl).Selected(active).FocusRing(false)
+					if active {
+						seg.Background(ui.RGBA(255, 255, 255, 0.22))
+					} else if seg.Hovered() {
+						seg.Background(ui.RGBA(255, 255, 255, 0.10))
+					}
+					seg.Children(func() {
+						col := ui.RGBA(255, 255, 255, 0.72)
+						weight := 400
+						if active {
+							col = ui.RGB(255, 255, 255)
+							weight = 600
+						}
+						ui.Text(c, lbl).FontSize(11.5).FontWeight(weight).FontFeatures("tnum").TextColor(col).SingleLine()
+					})
+					if seg.Clicked() && !active {
+						a.selectedDisplayID = disp.DisplayID
+						a.peekAt = time.Time{}
+						a.maybeRequestScreenPeek()
+					}
+				}
+			})
+		}
+
+		// Bottom gradient action bar: 进入桌面 | 仅观看 | 全屏
+		if screen != nil {
+			ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(96).
+				Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.62), 180)
+		}
+		ui.Row(c).Absolute().Left(0).Right(0).Bottom(18).Gap(10).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+			enterLabel := tr("进入桌面")
+			if connecting {
+				enterLabel = tr("正在连接…")
+			}
+			primary := ui.ButtonBase(c.Key("dev-card-enter")).Height(40).Padding(0, 22).Radius(999).Gap(8).
+				AlignItems(ui.Center).Label(enterLabel).FocusRing(false)
+			pBg := macAccent(t)
+			if (primary.Hovered() || canvasHover) && !connecting {
+				pBg = ui.Hex("#2694FF")
+			}
+			primary.Background(primary.AnimateColor("enter-bg", pBg, ui.Animation{Duration: 120 * time.Millisecond})).
+				Shadow(0, 6, 20, 0, macAccent(t).Alpha(0.42))
+			pPose := ui.Pose{}
+			if primary.Pressed() {
+				pPose.Scale = 0.96
+			} else if canvasHover && !connecting {
+				pPose.Scale = 1.02
+			}
+			primary.AnimatePose(pPose, ui.Snappy)
+			primary.Children(func() {
+				if connecting {
+					ui.Spinner(c).Size(14, 14)
+				} else {
+					sf(c, "play.display", svgDisplay, 15).Color(ui.RGB(255, 255, 255))
+				}
+				ui.Text(c, enterLabel).FontSize(14).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
+			})
+			if primary.Clicked() && !connecting {
+				openDesktopMode(false, false)
+			}
+
+			secondaryPill := func(key, sym string, ic *ui.SVG, label string, onClick func()) {
+				sec := ui.ButtonBase(c.Key(key)).Height(40).Padding(0, 16).Radius(999).Gap(6).
+					AlignItems(ui.Center).Label(label).FocusRing(false)
+				bg := ui.RGBA(24, 26, 32, 0.76)
+				fg := ui.RGB(255, 255, 255)
+				border := ui.RGBA(255, 255, 255, 0.18)
+				if screen == nil && !t.Dark {
+					bg = ui.RGBA(255, 255, 255, 0.92)
+					fg = t.Text
+					border = t.Text.Alpha(0.14)
+				}
+				if sec.Hovered() {
+					if screen == nil && !t.Dark {
+						bg = ui.RGB(255, 255, 255)
+					} else {
+						bg = ui.RGBA(38, 42, 52, 0.88)
+					}
+				}
+				sec.Background(bg).Border(0.5, border)
+				sec.Children(func() {
+					if sym != "" && ic != nil {
+						sf(c, sym, ic, 13.5).Color(fg.Alpha(0.9))
+					}
+					ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(fg).SingleLine()
+				})
+				if sec.Clicked() && !connecting {
+					onClick()
+				}
+			}
+
+			secondaryPill("dev-card-viewonly", "eye", svgEye, tr("仅观看"), func() {
+				openDesktopMode(true, false)
+			})
+			secondaryPill("dev-card-fullscreen", "arrow.up.left.and.arrow.down.right", svgFullScreen, tr("全屏"), func() {
+				openDesktopMode(false, true)
+			})
+		})
+	})
+}
+
+func (a *App) renderLockedPreviewOverlay(
+	c *ui.Context,
+	d sideDevice,
+	connected, connecting bool,
+	openDesktopMode func(viewOnly, fullscreen bool),
+) {
+	hostID := d.pc.id
+	loginUser := a.peekUser[d.pc.ep]
+	if connected {
+		hostID = firstNonEmpty(a.snapshot.Host.HostID, hostID)
+		loginUser = firstNonEmpty(a.snapshot.Host.LoginUser, loginUser)
+	}
+	a.renderMacLockOverlayBody(c, "dev-lock", d.name, hostID, loginUser, connected, connecting, func(pwd string) {
+		if connected {
+			a.wantDesktop = true
+			a.wantFullscreen = false
+			if pwd != "" {
+				a.unlockPasswordDraft = pwd
+				a.SubmitUnlockWithDraft(false)
+			} else {
+				a.TriggerSavedUnlockNow()
+			}
+			return
+		}
+		// One-step connect + unlock + enter desktop: no second click or UI jump!
+		if pwd != "" {
+			a.pendingUnlockPwd = pwd
+			a.pendingUnlockKeep = a.unlockSaveChecked
+			a.unlockPasswordDraft = ""
+		}
+		openDesktopMode(false, false)
+	}, func() {
+		openDesktopMode(true, false)
+	})
+}
+
+// renderStreamLockedOverlay draws the same native macOS frosted lock capsule directly over an open
+// remote desktop/window stream whenever the remote Mac locks mid-session.
+func (a *App) renderStreamLockedOverlay(c *ui.Context) {
+	h := a.snapshot.Host
+	name := firstNonEmpty(h.Hostname, a.hostDisplayName())
+	a.renderMacLockOverlayBody(c, "ds-lock", name, h.HostID, h.LoginUser, true, false, func(pwd string) {
+		if pwd != "" {
+			a.unlockPasswordDraft = pwd
+			a.SubmitUnlockWithDraft(false)
+		} else {
+			a.TriggerSavedUnlockNow()
+		}
+	}, func() {
+		a.settings.ViewOnly = true
+		a.saveSettings()
+	})
+}
+
+// renderMacLockOverlayBody is the unified macOS Sonoma/Sequoia frosted lock screen overlay:
+// auto-focused capsule input, inline circular → submit button, eye reveal toggle, wrong-password
+// horizontal shake animation, and one-keystroke Return unlocking.
+func (a *App) renderMacLockOverlayBody(
+	c *ui.Context,
+	keyPrefix, hostName, hostID, loginUser string,
+	connected, connecting bool,
+	onSubmit func(pwd string),
+	onViewOnly func(),
+) {
+	t := c.Theme()
+	accent := ui.Hex("#0A84FF")
+	ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).Background(ui.RGBA(10, 14, 24, 0.56))
+
+	autoUnlock, saved := false, false
+	if hostID != "" && a.authStore != nil {
+		autoUnlock, saved = a.authStore.GetUnlockMeta(hostID)
+	}
+	busy := connecting || a.unlockInProgress
+
+	// Damped horizontal shake for 440ms when an unlock password fails, matching macOS Lock Screen.
+	shakeX := float32(0)
+	recentErr := false
+	if !a.unlockErrAt.IsZero() {
+		dt := time.Since(a.unlockErrAt).Seconds()
+		if dt < 0.44 {
+			shakeX = float32(math.Sin(dt*44) * math.Exp(-dt*6.5) * 12)
+			c.AnimationFrame()
+		}
+		recentErr = dt < 3.5
+	}
+
+	ui.Column(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).Padding(24).
+		AlignItems(ui.Center).Justify(ui.Center).Gap(10).Children(func() {
+		// Frosted circular lock / user avatar badge.
+		ui.Box(c).Size(56, 56).Radius(28).Center().
+			Background(ui.RGBA(255, 255, 255, 0.14)).
+			Border(1, ui.RGBA(255, 255, 255, 0.22)).
+			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.30)).Children(func() {
+			if busy {
+				ui.Spinner(c).Size(20, 20)
+			} else {
+				sf(c, "lock.fill", svgLock, 22).Color(ui.RGB(255, 255, 255))
+			}
+		})
+
+		ui.Text(c, fmt.Sprintf(tr("%s 已锁屏"), hostName)).
+			FontSize(18).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
+
+		// Mode A: Password already saved — 1-click or Return to unlock & enter immediately.
+		if saved && !a.unlockEditorOpen {
+			sub := tr("已保存登录密码 · 按回车或点击即可解锁")
+			if busy {
+				if connecting {
+					sub = tr("正在连接并自动解锁…")
+				} else {
+					sub = tr("正在唤醒并解锁远端 Mac…")
+				}
+			}
+			ui.Text(c, sub).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine()
+
+			if !busy {
+				c.OnShortcut(0, ui.KeyEnter, func() { onSubmit("") })
+			}
+
+			ulk := ui.ButtonBase(c.Key(keyPrefix + "-saved-go")).Height(42).Padding(0, 26).Radius(999).Gap(8).
+				Margin(4, 0, 2, 0).AlignItems(ui.Center).Label(tr("解锁并进入 →")).FocusRing(false)
+			btnBg := accent
+			if ulk.Hovered() && !busy {
+				btnBg = ui.Hex("#2997FF")
+			}
+			if busy {
+				btnBg = ui.RGBA(255, 255, 255, 0.16)
+			}
+			ulk.Background(ulk.AnimateColor("ulk-bg", btnBg, ui.Animation{Duration: 120 * time.Millisecond})).
+				Shadow(0, 6, 22, 0, accent.Alpha(map[bool]float32{true: 0, false: 0.45}[busy]))
+			pose := ui.Pose{}
+			if ulk.Pressed() && !busy {
+				pose.Scale = 0.96
+			}
+			ulk.AnimatePose(pose, ui.Snappy)
+			ulk.Children(func() {
+				if busy {
+					ui.Spinner(c).Size(14, 14)
+					ui.Text(c, tr("正在解锁…")).FontSize(13.5).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
+				} else {
+					sf(c, "lock.open.fill", svgUnlock, 14).Color(ui.RGB(255, 255, 255))
+					ui.Text(c, tr("解锁并进入")).FontSize(14).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
+					sf(c, "arrow.right", svgArrowRight, 13).Color(ui.RGBA(255, 255, 255, 0.92))
+				}
+			})
+			if ulk.Clicked() && !busy {
+				onSubmit("")
+			}
+
+			ui.Row(c).Gap(10).Margin(2, 0, 0, 0).AlignItems(ui.Center).Children(func() {
+				if hostID != "" {
+					au := autoUnlock
+					chk := ui.ButtonBase(c.Key(keyPrefix + "-auto-chk")).Padding(4, 8).Radius(999).Gap(6).
+						AlignItems(ui.Center).Label(tr("下次锁屏时自动解锁")).FocusRing(false)
+					if chk.Hovered() {
+						chk.Background(ui.RGBA(255, 255, 255, 0.08))
+					}
+					chk.Children(func() {
+						boxBg := ui.RGBA(255, 255, 255, 0.16)
+						if au {
+							boxBg = accent
+						}
+						ui.Box(c).Size(14, 14).Radius(4).Center().Background(boxBg).Border(0.5, ui.RGBA(255, 255, 255, 0.32)).Children(func() {
+							if au {
+								sf(c, "checkmark", svgCheck, 9.5).Color(ui.RGB(255, 255, 255))
+							}
+						})
+						ui.Text(c, tr("自动解锁")).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, 0.78)).SingleLine()
+					})
+					if chk.Clicked() {
+						_ = a.authStore.SetAutoUnlock(hostID, !au)
+					}
+				}
+				edit := ui.ButtonBase(c.Key(keyPrefix + "-edit")).Padding(4, 8).Radius(999).Label(tr("修改密码")).FocusRing(false)
+				if edit.Hovered() {
+					edit.Background(ui.RGBA(255, 255, 255, 0.08))
+				}
+				edit.Children(func() {
+					ui.Text(c, tr("修改密码")).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, 0.78)).SingleLine()
+				})
+				if edit.Clicked() {
+					a.unlockEditorOpen = true
+					a.unlockPasswordDraft = ""
+					a.unlockBannerMsg = ""
+				}
+				if onViewOnly != nil {
+					vo := ui.ButtonBase(c.Key(keyPrefix + "-saved-vo")).Padding(4, 8).Radius(999).Label(tr("仅观看")).FocusRing(false)
+					if vo.Hovered() {
+						vo.Background(ui.RGBA(255, 255, 255, 0.08))
+					}
+					vo.Children(func() {
+						ui.Text(c, tr("仅观看")).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, 0.78)).SingleLine()
+					})
+					if vo.Clicked() && !busy {
+						onViewOnly()
+					}
+				}
+			})
+			return
+		}
+
+		// Mode B: Native macOS Lock-Screen Frosted Password Capsule (works before or after connecting!).
+		if saved && a.unlockEditorOpen {
+			c.OnShortcut(0, ui.KeyEscape, func() {
+				a.unlockEditorOpen = false
+				a.unlockPasswordDraft = ""
+				a.unlockShowPwd = false
+			})
+		}
+
+		if a.unlockBannerIsErr && a.unlockBannerMsg != "" {
+			ui.Row(c).Padding(3, 10).Radius(999).Background(ui.RGBA(255, 69, 58, 0.22)).
+				Border(0.5, ui.RGBA(255, 105, 97, 0.42)).Children(func() {
+				ui.Text(c, a.unlockBannerMsg).FontSize(11.5).FontWeight(500).TextColor(ui.Hex("#FF9F96")).SingleLine()
+			})
+		} else {
+			sub := tr("输入登录密码 · 按回车直接解锁进入桌面")
+			if loginUser != "" {
+				sub = fmt.Sprintf(tr("账户 %s · 按回车加密解锁并进入桌面"), loginUser)
+			}
+			if busy {
+				if connecting {
+					sub = tr("正在连接并发送加密解锁指令…")
+				} else {
+					sub = tr("正在唤醒并解锁远端 Mac…")
+				}
+			}
+			ui.Text(c, sub).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine()
+		}
+
+		// The pill capsule itself (shakes horizontally on wrong password).
+		hasText := len(a.unlockPasswordDraft) > 0
+		submitted := false
+
+		capsuleWrap := ui.Box(c.Key(keyPrefix + "-cap-wrap")).Margin(4, 0, 2, 0)
+		if shakeX != 0 {
+			capsuleWrap.AnimatePose(ui.Pose{X: shakeX}, ui.Animation{Duration: 16 * time.Millisecond})
+		}
+		capsuleWrap.Children(func() {
+			capRow := ui.Row(c.Key(keyPrefix + "-capsule")).Width(296).Height(42).Padding(0, 6, 0, 16).
+				Radius(21).Gap(4).AlignItems(ui.Center)
+			focused := capRow.FocusWithin()
+			capBg := ui.RGBA(255, 255, 255, 0.14)
+			capBorder := ui.RGBA(255, 255, 255, 0.24)
+			if focused {
+				capBg = ui.RGBA(255, 255, 255, 0.20)
+				capBorder = ui.Hex("#4DA3FF")
+			}
+			if recentErr && a.unlockBannerIsErr {
+				capBorder = ui.Hex("#FF6961")
+			}
+			capRow.Background(capRow.AnimateColor("cap-bg", capBg, ui.Animation{Duration: 120 * time.Millisecond})).
+				Border(1.5, capRow.AnimateColor("cap-bd", capBorder, ui.Animation{Duration: 120 * time.Millisecond})).
+				Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.28))
+
+			capRow.Children(func() {
+				in := ui.TextInput(c.Key(keyPrefix+"-pwd"), &a.unlockPasswordDraft).
+					Placeholder(tr("输入密码…")).
+					PlaceholderColor(ui.RGBA(255, 255, 255, 0.46)).
+					TextColor(ui.RGB(255, 255, 255)).
+					FontSize(14).
+					Autocorrect(false).
+					Capitalize(ui.CapitalizeNone).
+					ReturnKey(ui.ReturnDone).
+					Background(ui.Transparent).
+					Border(0, ui.Transparent).
+					FocusRing(false).
+					Grow(1).MinWidth(0).Height(38)
+				if !a.unlockShowPwd {
+					in.Password()
+				}
+				in.AutoFocus()
+				if in.Submitted() && hasText && !busy {
+					submitted = true
+				}
+
+				// Show / hide password eye button inside the capsule (keeps focus on the input!).
+				if hasText && !busy {
+					eye := ui.ButtonBase(c.Key(keyPrefix + "-eye")).Size(28, 28).Radius(14).Shrink(0).Center().
+						KeepFocus().FocusRing(false).Label(tr("显示密码"))
+					if eye.Hovered() {
+						eye.Background(ui.RGBA(255, 255, 255, 0.12))
+					}
+					eye.Children(func() {
+						if a.unlockShowPwd {
+							sf(c, "eye.slash", svgEyeSlash, 13).Color(ui.RGBA(255, 255, 255, 0.78))
+						} else {
+							sf(c, "eye", svgEye, 13).Color(ui.RGBA(255, 255, 255, 0.68))
+						}
+					})
+					if eye.Clicked() {
+						a.unlockShowPwd = !a.unlockShowPwd
+					}
+				}
+
+				// Inline circular → submit button (lights up blue as soon as 1+ chars are typed!).
+				goBtn := ui.ButtonBase(c.Key(keyPrefix + "-go")).Size(30, 30).Radius(15).Shrink(0).Center().
+					KeepFocus().FocusRing(false).Label(tr("解锁并进入 →"))
+				goBg := ui.RGBA(255, 255, 255, 0.12)
+				arrowCol := ui.RGBA(255, 255, 255, 0.42)
+				if busy {
+					goBg = accent
+				} else if hasText {
+					goBg = accent
+					if goBtn.Hovered() {
+						goBg = ui.Hex("#2997FF")
+					}
+					arrowCol = ui.RGB(255, 255, 255)
+				}
+				goBtn.Background(goBtn.AnimateColor("go-bg", goBg, ui.Animation{Duration: 120 * time.Millisecond}))
+				gPose := ui.Pose{}
+				if goBtn.Pressed() && hasText && !busy {
+					gPose.Scale = 0.90
+				}
+				goBtn.AnimatePose(gPose, ui.Snappy)
+				goBtn.Children(func() {
+					if busy {
+						ui.Spinner(c).Size(14, 14)
+					} else {
+						sf(c, "arrow.right", svgArrowRight, 13.5).Color(arrowCol)
+					}
+				})
+				if goBtn.Clicked() && hasText && !busy {
+					submitted = true
+				}
+			})
+		})
+
+		if submitted {
+			pwd := a.unlockPasswordDraft
+			a.unlockBannerIsErr = false
+			a.unlockBannerMsg = ""
+			onSubmit(pwd)
+		}
+
+		// Quiet bottom option strip: 记住并自动解锁 · 仅观看 · (取消)
+		ui.Row(c).Gap(10).Margin(2, 0, 0, 0).AlignItems(ui.Center).Children(func() {
+			chk := ui.ButtonBase(c.Key(keyPrefix + "-save-chk")).Padding(4, 8).Radius(999).Gap(6).
+				KeepFocus().AlignItems(ui.Center).Label(tr("下次锁屏时自动解锁")).FocusRing(false)
+			if chk.Hovered() {
+				chk.Background(ui.RGBA(255, 255, 255, 0.08))
+			}
+			chk.Children(func() {
+				boxBg := ui.RGBA(255, 255, 255, 0.16)
+				if a.unlockSaveChecked {
+					boxBg = accent
+				}
+				ui.Box(c).Size(14, 14).Radius(4).Center().Background(boxBg).Border(0.5, ui.RGBA(255, 255, 255, 0.32)).Children(func() {
+					if a.unlockSaveChecked {
+						sf(c, "checkmark", svgCheck, 9.5).Color(ui.RGB(255, 255, 255))
+					}
+				})
+				ui.Text(c, tr("下次锁屏时自动解锁")).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, 0.78)).SingleLine()
+			})
+			if chk.Clicked() {
+				a.unlockSaveChecked = !a.unlockSaveChecked
+			}
+
+			if onViewOnly != nil {
+				vo := ui.ButtonBase(c.Key(keyPrefix + "-pwd-vo")).Padding(4, 8).Radius(999).
+					Label(tr("仅观看")).FocusRing(false)
+				if vo.Hovered() {
+					vo.Background(ui.RGBA(255, 255, 255, 0.08))
+				}
+				vo.Children(func() {
+					ui.Text(c, tr("仅观看")).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, 0.78)).SingleLine()
+				})
+				if vo.Clicked() && !busy {
+					onViewOnly()
+				}
+			}
+
+			if saved && a.unlockEditorOpen {
+				cancel := ui.ButtonBase(c.Key(keyPrefix + "-cancel")).Padding(4, 8).Radius(999).
+					Label(tr("取消")).FocusRing(false)
+				if cancel.Hovered() {
+					cancel.Background(ui.RGBA(255, 255, 255, 0.08))
+				}
+				cancel.Children(func() {
+					ui.Text(c, tr("取消")).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine()
+				})
+				if cancel.Clicked() {
+					a.unlockEditorOpen = false
+					a.unlockPasswordDraft = ""
+					a.unlockShowPwd = false
+				}
+			}
+		})
+	})
+	_ = t
+}
+
+// renderUnlockSetupSheet lets the user pre-save or update the remote Mac's login password from
+// 电源 ▾ › 设置免密解锁… even while the remote Mac is unlocked.
+func (a *App) renderUnlockSetupSheet(c *ui.Context) {
+	if !a.unlockSheetOpen || a.conn == nil {
+		return
+	}
+	t := c.Theme()
+	h := a.snapshot.Host
+	note := tr("密码经端到端加密发给那台 Mac 校验并加密封存，本机只留开启它的密钥。之后锁屏时会自动点亮并解锁。")
+	if h.LoginUser != "" {
+		note = fmt.Sprintf(tr("输入账户「%s」的登录密码。密码加密封存在那台 Mac 上，本机只留开启它的密钥。"), h.LoginUser)
+	}
+	macDialog(c, &a.unlockSheetOpen, tr("免密自动解锁"), note, func() {
+		if a.unlockBannerIsErr && a.unlockBannerMsg != "" {
+			ui.Text(c, a.unlockBannerMsg).FontSize(12).TextColor(t.Danger)
+		}
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			in := macField(c, ui.TextInput(c.Key("sheet-ulk-pwd"), &a.unlockPasswordDraft).
+				Placeholder(tr("输入登录密码…")).Autocorrect(false).Capitalize(ui.CapitalizeNone).
+				ReturnKey(ui.ReturnDone)).Height(32).Grow(1)
+			if !a.unlockShowPwd {
+				in.Password()
+			}
+			in.AutoFocus()
+			eye := ui.ButtonBase(c.Key("sheet-ulk-eye")).Size(30, 30).Radius(6).Center().
+				KeepFocus().FocusRing(false).Label(tr("显示密码"))
+			if eye.Hovered() {
+				eye.Background(t.Text.Alpha(0.06))
+			}
+			eye.Children(func() {
+				if a.unlockShowPwd {
+					sf(c, "eye.slash", svgEyeSlash, 14).Color(t.TextMuted)
+				} else {
+					sf(c, "eye", svgEye, 14).Color(t.TextMuted)
+				}
+			})
+			if eye.Clicked() {
+				a.unlockShowPwd = !a.unlockShowPwd
+			}
+			if in.Submitted() && a.unlockPasswordDraft != "" && !a.unlockInProgress {
+				a.unlockSaveChecked = true
+				a.SubmitUnlockWithDraft(true)
+			}
+		})
+		ui.Row(c).FillWidth().Gap(8).Margin(6, 0, 0, 0).AlignItems(ui.Center).Children(func() {
+			ui.Spacer(c)
+			if macButton(c.Key("sheet-ulk-cancel"), tr("取消"), false).Clicked() {
+				a.unlockSheetOpen = false
+				a.unlockPasswordDraft = ""
+			}
+			lbl := tr("验证并保存")
+			if a.unlockInProgress {
+				lbl = tr("正在校验…")
+			}
+			if macButton(c.Key("sheet-ulk-ok"), lbl, true).Disabled(a.unlockPasswordDraft == "" || a.unlockInProgress).Clicked() {
+				a.unlockSaveChecked = true
+				a.SubmitUnlockWithDraft(true)
+			}
+		})
+	})
+}
+
+func (a *App) renderPreviewFootStrip(c *ui.Context, w float32, connected bool) {
+	t := c.Theme()
+	ui.Row(c).Width(w).Padding(4, 6).Gap(10).AlignItems(ui.Center).Children(func() {
+		if connected {
+			sf(c, "square.and.arrow.up", svgUpload, 11.5).Color(t.TextMuted)
+			ui.Text(c, tr("将文件拖入上方画面可直接发到远端")).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+			ui.Spacer(c)
+			clipBtn := ui.ButtonBase(c.Key("dev-foot-clip")).Padding(3, 8).Radius(6).Gap(5).
+				AlignItems(ui.Center).Label(tr("发送剪贴板")).FocusRing(false)
+			if clipBtn.Hovered() {
+				clipBtn.Background(t.Text.Alpha(0.06))
+			}
+			clipBtn.Children(func() {
+				sf(c, "doc.on.clipboard", svgClipboard, 11).Color(t.TextMuted)
+				ui.Text(c, tr("发送剪贴板")).FontSize(11.5).TextColor(t.Text.Alpha(0.78)).SingleLine()
+			})
+			if clipBtn.Clicked() {
+				a.PushClipboardToRemote()
+				c.Toast(tr("已把本机剪贴板发到电脑"))
+			}
+		} else {
+			ui.Text(c, tr("快捷键 ⌘1–⌘9 快速切换在线电脑")).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+		}
+	})
+}
+
+// MARK: - Right Rail Cards (会话 / 工具 / 连接)
+
+func railCard(c *ui.Context, children func()) {
+	t := c.Theme()
+	bg := ui.Hex("#FFFFFF")
+	border := ui.RGBA(0, 0, 0, 0.08)
+	if t.Dark {
+		bg = ui.RGBA(255, 255, 255, 0.042)
+		border = ui.RGBA(255, 255, 255, 0.08)
+	}
+	ui.Column(c).FillWidth().Padding(8, 9).Radius(12).Background(bg).Border(0.5, border).Gap(2).Children(children)
+}
+
+func (a *App) renderSessionsRailCard(c *ui.Context, d sideDevice, connected, connecting bool, openSubpage func(navPage)) {
+	t := c.Theme()
+	railCard(c, func() {
+		ui.Text(c, tr("会话")).FontSize(12).FontWeight(600).TextColor(t.TextMuted).Padding(2, 6, 4, 6)
+
+		count := 0
+		if connected {
+			for _, app := range a.snapshot.Apps {
+				if app.Category != protocol.CategoryAICoding {
+					continue
+				}
+				for _, w := range app.Windows {
+					if count >= 3 {
+						break
+					}
+					count++
+					win, app := w, app
+					label := app.Name
+					row := ui.ButtonBase(c.Key(fmt.Sprintf("rail-ai-%d", win.WindowID))).FillWidth().Height(34).Padding(0, 6).Radius(8).Gap(8).
+						AlignItems(ui.Center).Label(label).Tooltip(app.Name + " — " + win.Title).FocusRing(false)
+					if row.Hovered() {
+						row.Background(t.Text.Alpha(0.05))
+					}
+					row.Children(func() {
+						ui.Box(c).Size(20, 20).Shrink(0).Center().Children(func() { a.renderAppIcon(c, app, 18) })
+						ui.Text(c, label).FontSize(12.5).FontWeight(500).Grow(1).MinWidth(0).SingleLine()
+						if st := a.windowShown(win); st != aiNone && st != aiIdle {
+							col := st.color(t)
+							ui.Box(c).Padding(1.5, 6).Radius(6).Shrink(0).Background(col.Alpha(0.14)).Children(func() {
+								ui.Text(c, st.text()).FontSize(10.5).FontWeight(600).TextColor(col).SingleLine()
+							})
+						}
+						sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted)
+					})
+					if row.Clicked() {
+						a.openWindowStreamWithMode(win, ConvertColumnSlice)
+					}
+				}
+			}
+			for _, s := range a.snapshot.Sessions {
+				if !s.Running || count >= 4 {
+					continue
+				}
+				count++
+				s := s
+				title := firstNonEmpty(s.Title, s.Command, tr("终端"))
+				label := title
+				if cwd := shortHomePath(s.Cwd); cwd != "" && !strings.Contains(label, cwd) {
+					label = title + " · " + cwd
+				}
+				row := ui.ButtonBase(c.Key("rail-term-"+s.SessionID)).FillWidth().Height(34).Padding(0, 6).Radius(8).Gap(8).
+					AlignItems(ui.Center).Label(label).Tooltip(label).FocusRing(false)
+				if row.Hovered() {
+					row.Background(t.Text.Alpha(0.05))
+				}
+				row.Children(func() {
+					ui.Box(c).Size(20, 20).Radius(5).Shrink(0).Center().Background(t.Text.Alpha(0.07)).Children(func() {
+						sf(c, "apple.terminal", svgTerminal, 12).Color(t.Text.Alpha(0.8))
+					})
+					ui.Text(c, label).FontSize(12.5).FontWeight(500).Grow(1).MinWidth(0).SingleLine()
+					st := a.termShown(s)
+					if st != aiNone && st != aiIdle {
+						col := st.color(t)
+						ui.Box(c).Padding(1.5, 6).Radius(6).Shrink(0).Background(col.Alpha(0.14)).Children(func() {
+							ui.Text(c, st.text()).FontSize(10.5).FontWeight(600).TextColor(col).SingleLine()
+						})
+					}
+					sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted)
+				})
+				if row.Clicked() {
+					a.page = navTerminals
+					a.attachRemoteTerm(s.SessionID, title)
+				}
+			}
+		}
+
+		if count == 0 {
+			hint := tr("连上后显示 AI 与终端会话")
+			if connected {
+				hint = tr("暂无活跃 AI 或终端会话")
+			}
+			ui.Text(c, hint).FontSize(11.5).TextColor(t.TextMuted).Padding(4, 6)
+		}
+
+		ui.Box(c).FillWidth().Height(0.5).Margin(2, 6).Background(t.Text.Alpha(0.07))
+		newBtn := ui.ButtonBase(c.Key("rail-new-term")).FillWidth().Height(32).Padding(0, 6).Radius(8).Gap(7).
+			AlignItems(ui.Center).Label(tr("新建终端")).FocusRing(false)
+		if newBtn.Hovered() {
+			newBtn.Background(t.Text.Alpha(0.05))
+		}
+		newBtn.Children(func() {
+			sf(c, "plus", svgPlus, 12).Color(t.TextMuted)
+			ui.Text(c, tr("新建终端")).FontSize(12.5).FontWeight(500).TextColor(t.Text.Alpha(0.85)).Grow(1).SingleLine()
+			if connected && len(a.snapshot.Sessions) > 0 {
+				ui.Text(c, strconv.Itoa(len(a.snapshot.Sessions))).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+			}
+		})
+		if newBtn.Clicked() && !connecting {
+			if connected {
+				a.page = navTerminals
+				a.createAndOpenTerm("shell", tr("终端"))
+			} else {
+				openSubpage(navTerminals)
+			}
+		}
+	})
+}
+
+func (a *App) countRemoteWindows() int {
+	n := 0
+	for _, app := range a.snapshot.Apps {
+		if app.Category == protocol.CategoryTerminal {
+			continue
+		}
+		n += len(app.Windows)
+	}
+	return n
+}
+
+func (a *App) renderToolsRailCard(c *ui.Context, connected, connecting bool, openSubpage func(navPage)) {
+	t := c.Theme()
+	railCard(c, func() {
+		ui.Text(c, tr("工具")).FontSize(12).FontWeight(600).TextColor(t.TextMuted).Padding(2, 6, 4, 6)
+
+		toolRow := func(key, sym string, ic *ui.SVG, label string, pg navPage, dimmed bool, trailing func()) {
+			b := ui.ButtonBase(c.Key("rail-tool-" + key)).FillWidth().Height(33).Padding(0, 6).Radius(8).Gap(8).
+				AlignItems(ui.Center).Label(label).FocusRing(false)
+			if b.Hovered() {
+				b.Background(t.Text.Alpha(0.05))
+			}
+			iconCol := t.Text.Alpha(0.75)
+			txtCol := t.Text.Alpha(0.92)
+			if dimmed {
+				iconCol = t.Text.Alpha(0.42)
+				txtCol = t.TextMuted
+			}
+			b.Children(func() {
+				ui.Box(c).Size(18, 18).Shrink(0).Center().Children(func() {
+					sf(c, sym, ic, 13.5).Color(iconCol)
+				})
+				ui.Text(c, label).FontSize(12.5).FontWeight(map[bool]int{true: 400, false: 500}[dimmed]).TextColor(txtCol).Grow(1).MinWidth(0).SingleLine()
+				if trailing != nil {
+					trailing()
+				}
+				sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted.Alpha(map[bool]float32{true: 0.6, false: 1}[dimmed]))
+			})
+			if b.Clicked() && !connecting {
+				openSubpage(pg)
+			}
+		}
+
+		toolRow("chat", "bubble.left.and.text.bubble.right", svgChat, tr("聊天"), navChat, false, func() {
+			if connected && a.chatUnread > 0 {
+				ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(t.Danger)
+			}
+		})
+		toolRow("ports", "arrow.left.arrow.right", svgArrows, tr("端口转发"), navPorts, false, func() {
+			if connected && a.forwardCount() > 0 {
+				ui.Text(c, strconv.Itoa(a.forwardCount())).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+			}
+		})
+		ui.Box(c).FillWidth().Height(0.5).Margin(2, 6).Background(t.Text.Alpha(0.06))
+		// De-emphasized single-window mode at the bottom of Tools.
+		toolRow("wins", "macwindow", svgWindow, tr("单个窗口"), navWindows, true, func() {
+			if connected {
+				if n := a.countRemoteWindows(); n > 0 {
+					ui.Text(c, strconv.Itoa(n)).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+				}
+			}
+		})
+	})
+}
+
+func (a *App) renderConnectionRailCard(c *ui.Context, d sideDevice, connected bool) {
+	t := c.Theme()
+	railCard(c, func() {
+		grade, gradeCol := tr("待连接"), t.TextMuted
+		if connected {
+			switch {
+			case a.rttMs <= 35:
+				grade, gradeCol = tr("优"), t.Success
+			case a.rttMs <= 110:
+				grade, gradeCol = tr("良"), macAccent(t)
+			default:
+				grade, gradeCol = tr("弱"), t.Warning
+			}
+		}
+		ui.Row(c).FillWidth().Padding(2, 6, 4, 6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, tr("连接")).FontSize(12).FontWeight(600).TextColor(t.TextMuted).SingleLine()
+			ui.Spacer(c)
+			ui.Box(c).Padding(1, 6).Radius(5).Background(gradeCol.Alpha(0.14)).Children(func() {
+				ui.Text(c, grade).FontSize(10.5).FontWeight(600).TextColor(gradeCol).SingleLine()
+			})
+			ui.Box(c).Width(8)
+			a.renderLatencySparkline(c, connected)
+		})
+
+		routeVal := a.computerRouteSummary(d, connected)
+		if connected && a.rtcConnected && !a.settings.ForceTCP && !strings.Contains(routeVal, "P2P") && a.conn.Route() != "tailnet" {
+			routeVal += " P2P"
+		}
+		rttVal := "—"
+		if connected && a.rttMs > 0 {
+			rttVal = fmt.Sprintf("%d ms", a.rttMs)
+		} else if connected {
+			rttVal = "< 1 ms"
+		}
+		codecLbl := "JPEG"
+		if platform.CanDecodeVideo() {
+			codecLbl = "HEVC"
+		}
+		if connected && a.conn != nil && a.conn.StreamCodec() != "" {
+			codecLbl = strings.ToUpper(a.conn.StreamCodec())
+		}
+		qualVal := a.presetShortLabel() + " · " + codecLbl
+		encVal := tr("端到端 · PQ")
+		if connected && a.conn != nil && a.conn.Route() == "tailnet" {
+			if host, _, err := splitHost(a.conn.Endpoint()); err == nil {
+				if p, _ := tailnet.PeerPath(host); p == "direct" {
+					encVal = "WireGuard · PQ"
+				}
+			}
+		}
+
+		kv := func(k, v string) {
+			ui.Row(c).FillWidth().Padding(2.5, 6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, k).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+				ui.Spacer(c)
+				ui.Text(c, v).FontSize(11.5).FontWeight(500).FontFeatures("tnum").TextColor(t.Text.Alpha(0.9)).SingleLine()
+			})
+		}
+		kv(tr("路径"), routeVal)
+		kv(tr("延迟"), rttVal)
+		kv(tr("画质"), qualVal)
+		kv(tr("加密"), encVal)
+	})
+}
+
+func splitHost(ep string) (string, string, error) {
+	for i := len(ep) - 1; i >= 0; i-- {
+		if ep[i] == ':' {
+			return strings.Trim(ep[:i], "[]"), ep[i+1:], nil
+		}
+	}
+	return ep, "", nil
+}
+
+func (a *App) presetShortLabel() string {
+	switch a.settings.Preset {
+	case qualityTurbo60:
+		return tr("流畅")
+	case qualityHD60:
+		return tr("高清")
+	case qualityRetina:
+		return "Retina"
+	case qualityDataSaver:
+		return tr("省流")
+	}
+	return tr("自动")
+}
+
+func (a *App) renderLatencySparkline(c *ui.Context, connected bool) {
+	t := c.Theme()
+	const bars = 12
+	samples := make([]int64, bars)
+	if connected {
+		base := max(int64(4), a.rttMs)
+		for i := range samples {
+			samples[i] = base
+		}
+		if len(a.rttHistory) > 0 {
+			start := max(0, len(a.rttHistory)-bars)
+			tail := a.rttHistory[start:]
+			copy(samples[bars-len(tail):], tail)
+		}
+	}
+	ui.Row(c).Height(16).Gap(2).AlignItems(ui.End).Children(func() {
+		for i, v := range samples {
+			h := float32(4)
+			col := t.Text.Alpha(0.16)
+			if connected {
+				// Vary slightly on initial flat samples so the bar meter reads naturally as a sparkline.
+				jitter := float32((i*5+3)%4) * 1.1
+				norm := min(float32(16), max(5, float32(v)*0.22+5+jitter))
+				h = norm
+				col = t.Success
+				if v > 90 {
+					col = t.Warning
+				}
+			}
+			ui.Box(c).Size(2.5, h).Radius(1.2).Background(col)
+		}
 	})
 }

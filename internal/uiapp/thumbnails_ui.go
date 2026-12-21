@@ -36,6 +36,7 @@ type thumbState struct {
 	peekAt       time.Time
 	remotePeekAt map[string]time.Time
 	peekLocked   map[string]bool
+	peekUser     map[string]string
 	thumbs       map[uint32]*ui.Bitmap
 	thumbAt      time.Time       // when the last batch was asked for
 	thumbSeen    map[uint32]bool // windows the last batch covered
@@ -150,11 +151,18 @@ func (a *App) maybeRemotePeek(pc sideComputer) {
 		}
 		defer cli.Close()
 		locked := snap.Host.ScreenLocked
+		user := snap.Host.LoginUser
 		a.runUI(func() {
 			if a.peekLocked == nil {
 				a.peekLocked = map[string]bool{}
 			}
+			if a.peekUser == nil {
+				a.peekUser = map[string]string{}
+			}
 			a.peekLocked[key] = locked
+			if user != "" {
+				a.peekUser[key] = user
+			}
 		})
 		var ids []uint32
 		for _, d := range snap.Displays {
@@ -193,13 +201,8 @@ func (a *App) maybeRequestScreenPeek() {
 	}
 	a.peekAt = time.Now()
 	var ids []uint32
-	for _, d := range a.snapshot.Displays {
-		if d.Main {
-			ids = append(ids, d.DisplayID)
-		}
-	}
-	if len(ids) == 0 && len(a.snapshot.Displays) > 0 {
-		ids = append(ids, a.snapshot.Displays[0].DisplayID)
+	if d, ok := a.chosenDisplay(); ok {
+		ids = append(ids, d.DisplayID)
 	}
 	if a.snapshot.Host.ScreenLocked {
 		ids = []uint32{protocol.WallpaperStillID}

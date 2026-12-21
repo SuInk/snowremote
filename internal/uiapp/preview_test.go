@@ -53,15 +53,21 @@ func TestVisualSnapshotPreview(t *testing.T) {
 		app.snapshot = protocol.StateSnapshot{
 			Host: protocol.HostInfo{
 				HostID:    "f73613e6",
-				Hostname:  "MacBook Pro",
+				Hostname:  "miku.local",
 				OS:        "darwin",
 				Arch:      "arm64",
 				HasGUI:    true,
+				CanUnlock: true,
+				Power:     []string{protocol.PowerLock, protocol.PowerDisplaySleep, protocol.PowerSleep, protocol.PowerRestart, protocol.PowerShutdown},
 				Addresses: []string{"192.168.8.27", "100.71.61.107"},
+			},
+			Displays: []protocol.DisplayInfo{
+				{DisplayID: protocol.DisplayStreamFlag | 1, Name: "Built-in Retina Display", Main: true, Bounds: protocol.Rect{Width: 1728, Height: 1080}},
+				{DisplayID: protocol.DisplayStreamFlag | 2, Name: "Studio Display", Bounds: protocol.Rect{Width: 2560, Height: 1440}},
 			},
 			Apps: reg.Snapshot(wins),
 			Sessions: []protocol.TermSessionInfo{
-				{SessionID: "s1", Title: "zsh — anyremote"},
+				{SessionID: "s1", Title: "zsh", Cwd: "/Users/plan/anyremote"},
 			},
 		}
 	}
@@ -151,17 +157,35 @@ func TestVisualSnapshotPreview(t *testing.T) {
 			defer f.Close()
 			_ = png.Encode(f, img)
 		}
+		// Mock night-sky desktop wallpaper preview for visual inspection of the device dashboard.
+		wallImg := ui.Render(func(c *ui.Context) {
+			ui.Box(c).Fill().Gradient(ui.Hex("#162352"), ui.Hex("#0B112B"), 180).Children(func() {
+				ui.Box(c).Absolute().Right(180).Top(32).Size(44, 44).Radius(22).Background(ui.Hex("#FFF6D1"))
+				ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(140).Gradient(ui.RGBA(20, 38, 84, 0), ui.Hex("#090E22"), 180)
+			})
+		}, 960, 600, 1.0)
+		app.screenPeek = map[string]*ui.Bitmap{"": ui.NewBitmap(wallImg), "100.71.61.108:7890": ui.NewBitmap(wallImg)}
+		app.settings.TailnetLogin = "SuInk@github"
+		app.chatUnread = 1
+
 		for _, pg := range []struct {
 			name string
 			page navPage
-		}{{"windows", navWindows}, {"devices", navDevices}, {"dev-mini", navDevices}, {"sharing", navHostSharing}, {"prefs", navPreferences}} {
+		}{{"windows", navWindows}, {"devices", navDevices}, {"dev-live", navDevices}, {"dev-locked", navDevices}, {"dev-mini", navDevices}, {"sharing", navHostSharing}, {"prefs", navPreferences}} {
 			app.page = pg.page
-			app.deviceSel = map[string]string{"dev-mini": "pc:99a1cc02", "devices": "self"}[pg.name]
+			app.snapshot.Host.ScreenLocked = pg.name == "dev-locked"
+			app.deviceSel = map[string]string{
+				"dev-live":   "pc:f73613e6",
+				"dev-locked": "pc:f73613e6",
+				"dev-mini":   "pc:99a1cc02",
+				"devices":    "self",
+			}[pg.name]
 			saveAt(outDesktop+"-"+pg.name+".png", ui.LightTheme(), 1200, 780)
-			if pg.name == "dev-mini" {
+			if pg.name == "dev-mini" || pg.name == "dev-live" || pg.name == "dev-locked" {
 				saveAt(outDesktop+"-"+pg.name+"-dark.png", ui.DarkTheme(), 1200, 780)
 			}
 		}
+		app.snapshot.Host.ScreenLocked = false
 		app.page = navWindows
 	}
 

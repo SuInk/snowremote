@@ -178,6 +178,9 @@ type App struct {
 	streamPermBlocked bool
 	frameSlot         chan protocol.VideoFrame
 	videoQ            chan protocol.VideoFrame // HEVC/H.264 pictures: every one, in order
+	activeStreamCodec string                   // codec currently requested on conn ("hevc444", "hevc", "")
+	cantFullColor     bool                     // host or local hardware failed HEVC 4:4:4; fall back to 4:2:0
+	useRGBADecode     atomic.Bool              // decode HEVC 4:4:4 directly to 32-bit RGBA to preserve colored UI text
 	lastKeyReq        time.Time
 	audioPlaying      atomic.Bool // the other computer's sound is being played (远程声音)
 	frameCount        uint64
@@ -315,14 +318,55 @@ func (a *App) saveSettings() {
 	saveUserSettings(a.configDir, a.settings)
 }
 
+func (a *App) isDesktopClient() bool {
+	return !a.simulateMobile && runtime.GOOS != "ios" && runtime.GOOS != "android"
+}
+
+func (a *App) wantFullColorVideo() bool {
+	if !a.isDesktopClient() || a.cantFullColor || !platform.CanDecodeVideoRGBA() {
+		return false
+	}
+	switch a.settings.Preset {
+	case qualityTurbo60, qualityDataSaver:
+		return false
+	case qualityHD60, qualityRetina:
+		return true
+	case qualityCustom:
+		return a.settings.CustomQuality >= 85
+	default: // qualityAuto: full 4:4:4 chroma on LAN / low-latency links (<85ms)
+		return a.rttMs <= 85
+	}
+}
+
+func (a *App) desiredStreamCodec() string {
+	if !platform.CanDecodeVideo() {
+		return ""
+	}
+	if a.wantFullColorVideo() {
+		return "hevc444"
+	}
+	return "hevc"
+}
+
+func (a *App) syncStreamCodec(cli *clientconn.Client) (codec string, changed bool) {
+	codec = a.desiredStreamCodec()
+	changed = codec != a.activeStreamCodec
+	a.activeStreamCodec = codec
+	a.useRGBADecode.Store(codec == "hevc444")
+	if cli != nil {
+		cli.SetStreamCodec(codec)
+	}
+	return codec, changed
+}
+
 func (a *App) presetParams() (fps, maxW, qual int, adaptive bool, shortLabel, detail string) {
 	switch a.settings.Preset {
 	case qualityTurbo60:
-		return 60, 1680, 74, false, tr("流畅 60FPS"), tr("60 FPS · 1680px · Q74（低延迟高频交互）")
+		return 60, 1920, 76, false, tr("流畅 60FPS"), tr("60 FPS · 1920px · Q76（低延迟高频交互）")
 	case qualityHD60:
-		return 60, 3840, 90, false, tr("高清"), tr("60 FPS · Retina 原始分辨率 · Q90")
+		return 60, 3840, 92, false, tr("高清"), tr("60 FPS · 4K Retina · HEVC 4:4:4 全彩")
 	case qualityRetina:
-		return 60, 3200, 92, false, tr("Retina 原画"), tr("60 FPS · 3200px · Q92（无损代码细节）")
+		return 60, 5120, 96, false, tr("Retina 原画"), tr("60 FPS · 5K 原生像素 · HEVC 4:4:4 无损文字细节")
 	case qualityDataSaver:
 		return 15, 1280, 52, false, tr("省流模式"), tr("15 FPS · 1280px · Q52（移动热点极省流量）")
 	case qualityCustom:
@@ -330,6 +374,10 @@ func (a *App) presetParams() (fps, maxW, qual int, adaptive bool, shortLabel, de
 			fmt.Sprintf(tr("自定义 %dFPS"), a.settings.CustomFPS),
 			fmt.Sprintf(tr("%d FPS · %dpx · Q%d（手动指定参数）"), a.settings.CustomFPS, a.settings.CustomMaxWidth, a.settings.CustomQuality)
 	default:
+		if a.isDesktopClient() {
+			// Do not cap ABR Tier 4 at 2880px on desktop Macs: pass 3840px so Retina displays stream at native pixels.
+			return 60, 3840, 90, true, tr("自动"), tr("按网络自动调整（局域网下为 Retina 原画 + 4:4:4 全彩）")
+		}
 		return 60, 2880, 84, true, tr("自动"), tr("按网络自动调整（局域网下为 Retina 原始分辨率）")
 	}
 }
@@ -2113,6 +2161,10 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				OnRTT: func(rttMs int64) {
 					a.runUI(func() {
 						a.rttMs = rttMs
+						a.rttHistory = append(a.rttHistory, rttMs)
+						if len(a.rttHistory) > 18 {
+							a.rttHistory = a.rttHistory[len(a.rttHistory)-18:]
+						}
 					})
 				},
 				OnRTCState: func(connected bool) {
@@ -2217,10 +2269,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				return
 			}
 
-			if platform.CanDecodeVideo() {
-				// Video, not JPEG pictures: a twentieth of the bytes, so the frame rate holds.
-				cli.SetStreamCodec("hevc")
-			}
+			a.syncStreamCodec(cli)
 			a.conn = cli
 			a.snapshot = snap
 			a.reconnecting = false
@@ -2229,18 +2278,37 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			a.unlockFailedThisLock = false
 			a.errorBanner = ""
 			a.refreshPermissionsUI()
-			a.maybeAutoUnlockRemoteHost(snap.Host)
-			if !isAutoResume && a.page == navDevices {
+			if a.pendingUnlockPwd != "" {
+				pwd, keep := a.pendingUnlockPwd, a.pendingUnlockKeep
+				a.pendingUnlockPwd = ""
+				if snap.Host.ScreenLocked && snap.Host.CanUnlock {
+					a.unlockSaveChecked = keep
+					a.unlockPasswordDraft = pwd
+					a.SubmitUnlockWithDraft(false)
+				}
+			} else {
+				a.maybeAutoUnlockRemoteHost(snap.Host)
+			}
+			stayOnDevice := a.wantStayOnDevice
+			a.wantStayOnDevice = false
+			if !isAutoResume && a.page == navDevices && !stayOnDevice {
 				a.page = navWindows
 			}
 			if a.wantDesktop {
-				a.openDesktop()
+				if snap.Host.ScreenLocked && !a.settings.ViewOnly {
+					// Stay on the device lock overlay until auto-unlock or password entry unlocks it.
+					a.page = navDevices
+				} else {
+					a.openChosenDesktop(a.settings.ViewOnly, a.wantFullscreen)
+				}
 			}
 
 			if isAutoResume {
 				if a.mode == modeWindowStream && a.activeWindow != nil {
 					resumedWin := resolveMatchingWindow(snap, *a.activeWindow)
 					a.activeWindow = &resumedWin
+					platform.ResetVideoDecoder()
+					a.syncStreamCodec(cli)
 					fps, maxW, qual, adaptive, _, _ := a.presetParams()
 					_ = cli.StartWindowStreamEx(resumedWin.WindowID, fps, maxW, qual, a.effectiveShowCursor(), adaptive)
 				}
@@ -2394,16 +2462,60 @@ func (a *App) askKeyframe(windowID uint32) {
 	}
 }
 
-// videoDecodeWorker decodes video pictures with VideoToolbox and shows them as NV12, which the
-// GPU converts as it draws: no JPEG decode, no RGBA conversion.
+// videoDecodeWorker decodes video pictures with VideoToolbox:
+// - Full-chroma 32-bit RGBA when HEVC 4:4:4 is active (razor-sharp colored UI text & code);
+// - Zero-copy GPU NV12 when 4:2:0 video is active (流畅 / 省流 / H.264).
 func (a *App) videoDecodeWorker() {
-	var pics [4]platform.VideoPicture // the shown one must stay put until the next is shown
+	var pics [4]platform.VideoPicture
+	var rgbas [4]*image.RGBA
 	next := 0
+	rgbaFailStreak := 0
 	for {
 		select {
 		case <-a.scanCtx.Done():
 			return
 		case vf := <-a.videoQ:
+			n := len(vf.Data)
+			if a.useRGBADecode.Load() && vf.Codec != protocol.CodecH264 {
+				slot := &rgbas[next]
+				switch platform.DecodeVideoRGBA(vf.Data, true, slot) {
+				case -1:
+					rgbaFailStreak++
+					if rgbaFailStreak >= 4 {
+						rgbaFailStreak = 0
+						a.runUI(func() {
+							if !a.cantFullColor {
+								a.cantFullColor = true
+								a.pushStreamSettings()
+							}
+						})
+					}
+					a.askKeyframe(vf.WindowID)
+					continue
+				case 0:
+					continue
+				}
+				rgbaFailStreak = 0
+				rgba := *slot
+				next = (next + 1) % len(rgbas)
+				w, h := rgba.Rect.Dx(), rgba.Rect.Dy()
+				a.runUI(func() {
+					if a.activeWindow == nil || a.activeWindow.WindowID != vf.WindowID {
+						return
+					}
+					a.streamPermBlocked = false
+					a.permScreenOK = true
+					a.errorBanner = ""
+					if a.streamBitmap == nil {
+						a.streamBitmap = ui.NewBitmap(rgba)
+					} else {
+						a.streamBitmap.Update(rgba)
+					}
+					a.noteFrame(w, h, n)
+				})
+				continue
+			}
+
 			pic := &pics[next]
 			switch platform.DecodeVideo(vf.Data, vf.Codec != protocol.CodecH264, pic) {
 			case -1:
@@ -2418,7 +2530,6 @@ func (a *App) videoDecodeWorker() {
 			if !pic.BT709 {
 				img.Matrix = ui.BT601
 			}
-			n := len(vf.Data)
 			a.runUI(func() {
 				if a.activeWindow == nil || a.activeWindow.WindowID != vf.WindowID {
 					return
@@ -2507,6 +2618,8 @@ func (a *App) openWindowStreamWithMode(win protocol.WindowInfo, mode PortraitCon
 		a.maybeAutoUnlockRemoteHost(a.snapshot.Host)
 	}
 	fps, maxW, qual, adaptive, _, _ := a.presetParams()
+	platform.ResetVideoDecoder()
+	a.syncStreamCodec(a.conn)
 	_ = a.conn.FocusWindow(win.WindowID)
 	_ = a.conn.StartWindowStreamEx(win.WindowID, fps, maxW, qual, a.effectiveShowCursor(), adaptive)
 }
@@ -2516,6 +2629,11 @@ func (a *App) pushStreamSettings() {
 		return
 	}
 	fps, maxW, qual, adaptive, _, _ := a.presetParams()
+	if _, codecChanged := a.syncStreamCodec(a.conn); codecChanged {
+		platform.ResetVideoDecoder()
+		_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, maxW, qual, a.effectiveShowCursor(), adaptive)
+		return
+	}
 	_ = a.conn.UpdateWindowStreamEx(a.activeWindow.WindowID, fps, maxW, qual, a.effectiveShowCursor(), adaptive)
 }
 

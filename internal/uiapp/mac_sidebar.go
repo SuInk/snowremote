@@ -158,8 +158,8 @@ func (a *App) switchTargets() []sideComputer {
 	return a.sidebarComputers()
 }
 
-// registerComputerShortcuts makes ⌃1–⌃9 switch to the computer at that place in the menu. While a
-// window is open its keys are its own, so they aren't taken then.
+// registerComputerShortcuts makes ⌘1–⌘9 (and ⌃1–⌃9) switch to the computer at that place in the
+// sidebar. While a remote window/desktop stream is open its keys are its own, so they aren't taken then.
 func (a *App) registerComputerShortcuts(c *ui.Context) {
 	if a.mode == modeWindowStream {
 		return
@@ -167,11 +167,21 @@ func (a *App) registerComputerShortcuts(c *ui.Context) {
 	keys := []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7, ui.Key8, ui.Key9}
 	for i, k := range keys {
 		i := i
-		c.OnShortcut(ui.Ctrl, k, func() {
+		switchTo := func() {
 			if list := a.switchTargets(); i < len(list) {
-				a.openComputer(list[i], true)
+				sc := list[i]
+				a.deviceSel = pcKey(sc)
+				a.page = navDevices
+				a.leaveStreamIfOpen()
+				if !a.sideConnected(sc) {
+					a.wantStayOnDevice = true
+					a.openComputer(sc, true)
+					a.page = navDevices
+				}
 			}
-		})
+		}
+		c.OnShortcut(ui.Ctrl, k, switchTo)
+		c.OnShortcut(ui.Cmd, k, switchTo)
 	}
 }
 
@@ -380,7 +390,104 @@ func (a *App) sideSearchHint() string {
 	if a.page == navPreferences && a.mode != modeWindowStream {
 		return tr("搜索设置")
 	}
-	return tr("搜索")
+	return tr("搜索设备")
+}
+
+// renderSidebarInProgress lists active AI coding windows and running terminal sessions on the
+// connected computer under one unified 进行中 section so you can jump straight to live work.
+func (a *App) renderSidebarInProgress(c *ui.Context, q string) {
+	if a.conn == nil {
+		return
+	}
+	t := c.Theme()
+	var aiItems []appWinItem
+	for _, app := range a.snapshot.Apps {
+		if app.Category != protocol.CategoryAICoding {
+			continue
+		}
+		for _, w := range app.Windows {
+			if q != "" && !strings.Contains(strings.ToLower(app.Name+" "+w.Title), q) {
+				continue
+			}
+			cp := w
+			aiItems = append(aiItems, appWinItem{app: app, win: &cp})
+		}
+	}
+	var terms []protocol.TermSessionInfo
+	for _, s := range a.snapshot.Sessions {
+		if !s.Running {
+			continue
+		}
+		title := firstNonEmpty(s.Title, s.Command, "shell")
+		if q != "" && !strings.Contains(strings.ToLower(title+" "+s.Cwd), q) {
+			continue
+		}
+		terms = append(terms, s)
+	}
+	if len(aiItems) == 0 && len(terms) == 0 {
+		return
+	}
+	ui.Column(c).FillWidth().Gap(2).Padding(12, 0, 0, 0).Children(func() {
+		ui.Text(c, tr("进行中")).FontSize(11).FontWeight(600).TextColor(t.TextMuted).Padding(0, 10, 4, 10)
+		for _, it := range aiItems {
+			win, app := *it.win, it.app
+			label := app.Name
+			if clean := cleanWindowTitle(win.Title); clean != "" && !strings.EqualFold(clean, cleanWindowTitle(app.Name)) && countAppWindows(aiItems, app.ID) > 1 {
+				label = app.Name + " — " + clean
+			}
+			selected := a.mode == modeWindowStream && a.activeWindow != nil && a.activeWindow.WindowID == win.WindowID
+			b := ui.ButtonBase(c.Key(fmt.Sprintf("side-ai-%d", win.WindowID))).FillWidth().Height(32).Padding(0, 10).Radius(8).Gap(9).
+				AlignItems(ui.Center).Label(label).Tooltip(app.Name + " — " + win.Title).Selected(selected).FocusRing(false)
+			sideFill(c, b, selected)
+			b.ContextMenu(func(m *ui.Menu) { a.buildWindowActionMenu(m, app, win) })
+			b.Children(func() {
+				ui.Box(c).Size(18, 18).Shrink(0).Center().Children(func() { a.renderAppIcon(c, app, 17) })
+				ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(t.Text.Alpha(0.92)).Grow(1).MinWidth(0).SingleLine()
+				if st := a.windowShown(win); st != aiNone && st != aiIdle {
+					col := st.color(t)
+					ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+						if st == aiWorking {
+							ui.Box(c).Size(5, 5).Radius(2.5).Background(col)
+						}
+						ui.Text(c, st.text()).FontSize(11).FontWeight(500).TextColor(col).SingleLine()
+					})
+				}
+			})
+			if b.Clicked() {
+				a.openWindowStreamWithMode(win, ConvertColumnSlice)
+			}
+		}
+		for _, s := range terms {
+			s := s
+			title := firstNonEmpty(s.Title, s.Command, tr("终端"))
+			label := title
+			if cwd := shortHomePath(s.Cwd); cwd != "" && !strings.Contains(label, cwd) {
+				label = title + " · " + cwd
+			}
+			selected := a.page == navTerminals && a.activeTermID == s.SessionID && a.mode != modeWindowStream
+			b := ui.ButtonBase(c.Key("side-ip-term-"+s.SessionID)).FillWidth().Height(32).Padding(0, 10).Radius(8).Gap(9).
+				AlignItems(ui.Center).Label(label).Tooltip(label).Selected(selected).FocusRing(false)
+			sideFill(c, b, selected)
+			b.Children(func() {
+				ui.Box(c).Size(18, 18).Radius(5).Shrink(0).Center().Background(t.Text.Alpha(0.08)).Children(func() {
+					sf(c, "apple.terminal", svgTerminal, 11.5).Color(t.Text.Alpha(0.8))
+				})
+				ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(t.Text.Alpha(0.92)).Grow(1).MinWidth(0).SingleLine()
+				st := a.termShown(s)
+				switch {
+				case st != aiNone && st != aiIdle:
+					ui.Text(c, st.text()).FontSize(11).FontWeight(500).TextColor(st.color(t)).Shrink(0).SingleLine()
+				default:
+					ui.Text(c, tr("运行中")).FontSize(11).TextColor(t.TextMuted).Shrink(0).SingleLine()
+				}
+			})
+			if b.Clicked() {
+				a.leaveStreamIfOpen()
+				a.page = navTerminals
+				a.attachRemoteTerm(s.SessionID, title)
+			}
+		}
+	})
 }
 
 // renderSidebarAI is the connected computer's AI apps, each window with what it is doing.
@@ -439,12 +546,32 @@ func countAppWindows(items []appWinItem, appID string) int {
 	return n
 }
 
-// renderSidebarFoot is the account (signed in as whom, or 登录, which opens the sign-in page with
-// every way, Tailscale among them) and 设置.
+// localMacFootStatus returns a compact one-line summary and status dot for this Mac in the sidebar footer.
+func (a *App) localMacFootStatus(c *ui.Context) (string, ui.Color) {
+	t := c.Theme()
+	switch {
+	case a.settings.HostOff:
+		return tr("这台 Mac · 未开启"), t.TextMuted
+	case a.localHost == nil && a.localHostErr != "":
+		return tr("这台 Mac · 启动出错"), t.Danger
+	case a.localHost == nil:
+		return tr("这台 Mac · 启动中"), t.TextMuted
+	case len(a.hostPermsMissing()) > 0:
+		return tr("这台 Mac · 需授权"), t.Warning
+	case !a.tailnetSignedIn() && !a.signedIn():
+		return tr("这台 Mac · 仅局域网"), t.TextMuted
+	}
+	if n := len(a.localHost.ActiveClients()); n > 0 {
+		return fmt.Sprintf(tr("这台 Mac · %d 台已连"), n), t.Success
+	}
+	return tr("这台 Mac · 可被连接"), t.Success
+}
+
+// renderSidebarFoot merges the signed-in account and this Mac's sharing status at the bottom of the
+// sidebar, with 设置 alongside it, so 这台 Mac no longer takes a separate row in the computer list.
 func (a *App) renderSidebarFoot(c *ui.Context) {
 	t := c.Theme()
 	if a.page == navPreferences && a.mode != modeWindowStream {
-		// 设置 already shows the account card at the top of the sidebar: keep the foot quiet.
 		ui.Row(c).FillWidth().Padding(6, sideInset+6, 10, sideInset+8).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "AnyRemote "+shownVersion()).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
 			gear := ui.ButtonBase(c.Key("side-prefs")).Size(30, 30).Radius(8).Shrink(0).Center().Label(tr("设置")).Tooltip(tr("返回我的设备")).FocusRing(false)
@@ -459,29 +586,51 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 		return
 	}
 	running := a.tailnetSignedIn()
-	name, dot := tr("登录"), t.TextMuted
+	signed := a.signedIn() || running
+	name := tr("登录")
 	switch {
 	case a.signedIn():
-		name, dot = firstNonEmpty(a.accountName(), a.settings.AccountUser, "AnyRemote"), t.Success
+		name = firstNonEmpty(a.accountName(), a.settings.AccountUser, "AnyRemote")
 	case running:
-		name, dot = firstNonEmpty(a.tailnetName(), "Tailscale"), t.Success
+		name = firstNonEmpty(a.tailnetName(), "Tailscale")
 	}
+	sub, dot := a.localMacFootStatus(c)
+	selfSelected := a.page == navDevices && a.mode != modeWindowStream && a.chosenDevice().kind == devSelf && len(a.sidebarComputers()) > 0
 	ui.Row(c).FillWidth().Padding(6, sideInset, 10, sideInset).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
-		b := ui.ButtonBase(c.Key("side-tailnet")).Grow(1).MinWidth(0).Height(34).Padding(0, 8).Radius(8).Gap(9).
-			AlignItems(ui.Center).Label(name).Tooltip("AnyRemote v" + shownVersion()).FocusRing(false)
-		sideFill(c, b, false)
+		b := ui.ButtonBase(c.Key("side-tailnet")).Grow(1).MinWidth(0).Height(44).Padding(0, 8).Radius(9).Gap(9).
+			AlignItems(ui.Center).Label(name + " " + sub).Tooltip("AnyRemote v" + shownVersion()).FocusRing(false)
+		sideFill(c, b, selfSelected)
 		b.Children(func() {
-			ui.Box(c).Size(24, 24).Shrink(0).Center().Children(func() {
-				sf(c, "person.crop.circle", svgUser, 15).Color(t.Text.Alpha(0.7))
+			if signed {
+				initial := "A"
+				for _, r := range strings.TrimSpace(name) {
+					initial = strings.ToUpper(string(r))
+					break
+				}
+				ui.Box(c).Size(28, 28).Radius(14).Shrink(0).Center().
+					Gradient(ui.Hex("#5E5CE6"), ui.Hex("#0A84FF"), 135).Children(func() {
+					ui.Text(c, initial).FontSize(12.5).FontWeight(700).TextColor(ui.RGB(255, 255, 255)).SingleLine()
+				})
+			} else {
+				ui.Box(c).Size(28, 28).Radius(14).Shrink(0).Center().Background(t.Text.Alpha(0.07)).Children(func() {
+					sf(c, "person.crop.circle", svgUser, 16).Color(t.Text.Alpha(0.72))
+				})
+			}
+			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+				ui.Text(c, name).FontSize(12.5).FontWeight(600).TextColor(t.Text.Alpha(0.94)).SingleLine()
+				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(dot)
+					ui.Text(c, sub).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+				})
 			})
-			ui.Text(c, name).FontSize(13).FontWeight(500).TextColor(t.Text.Alpha(0.9)).SingleLine().Grow(1).MinWidth(0)
-			ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(dot)
 		})
 		if b.Clicked() {
-			if a.signedIn() || running {
-				a.page, a.prefsTab = navPreferences, 1
-			} else {
+			if !signed && a.chosenDevice().kind == devSelf {
 				a.openSignIn()
+			} else {
+				a.deviceSel = "self"
+				a.page = navDevices
+				a.leaveStreamIfOpen()
 			}
 		}
 		gear := ui.ButtonBase(c.Key("side-prefs")).Size(30, 30).Radius(8).Shrink(0).Center().Label(tr("设置")).Tooltip(tr("设置") + " ⌘,").FocusRing(false)

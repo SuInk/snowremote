@@ -15,6 +15,7 @@ import dnssd
 import VideoToolbox
 import CoreVideo
 import AVFoundation
+import Accelerate
 
 // MARK: - Data Models (Matches internal/protocol JSON layout)
 
@@ -141,9 +142,9 @@ final class H264Encoder {
     /// Bits per second for a picture of this size at this quality (1–100) and frame rate.
     static func bitrate(width: Int, height: Int, quality: Int, fps: Int) -> Int {
         let q = Double(min(100, max(20, quality)))
-        let bpp = 0.012 + (q - 20) / 80 * 0.06 // bits per pixel per frame
+        let bpp = 0.014 + (q - 20) / 80 * 0.086 // bits per pixel per frame (up to 0.10 bpp for crisp Retina UI text)
         let bps = Double(width * height) * Double(min(60, max(10, fps))) * bpp
-        return Int(min(24_000_000, max(800_000, bps)))
+        return Int(min(48_000_000, max(800_000, bps)))
     }
 
     private func makeSession(width: Int, height: Int) -> Bool {
@@ -187,10 +188,10 @@ final class H264Encoder {
         return false
     }
 
-    /// HEVC needs about 70% of H.264's bits for the same picture; full colour about 30% more.
+    /// HEVC needs ~80% of H.264's bits for sharp UI text; full colour (4:4:4) uses the full budget.
     private func rate(_ isHEVC: Bool) -> Int {
         guard isHEVC else { return bitrate }
-        return fullChroma ? bitrate * 9 / 10 : bitrate * 7 / 10
+        return fullChroma ? bitrate : bitrate * 4 / 5
     }
 
     func configure(bitrate: Int, fps: Int) {
@@ -1368,14 +1369,36 @@ func displayIDOfStream(_ id: UInt32) -> CGDirectDisplayID? {
     id & displayStreamFlag != 0 ? CGDirectDisplayID(id & ~displayStreamFlag) : nil
 }
 
-private func findWindowBoundsAndPID(windowID: UInt32) -> (bounds: CGRect, pid: pid_t)? {
+private let cachedWinBoundsLock = NSLock()
+private var cachedWinBoundsID: UInt32 = 0
+private var cachedWinBoundsRect: CGRect = .zero
+private var cachedWinBoundsPID: pid_t = 0
+private var cachedWinBoundsAt: CFAbsoluteTime = 0
+private let sharedHIDEventSource = CGEventSource(stateID: .hidSystemState)
+
+private func findWindowBoundsAndPID(windowID: UInt32, needPID: Bool = true) -> (bounds: CGRect, pid: pid_t)? {
     if let did = displayIDOfStream(windowID) {
-        // A whole display: its bounds in global points, and whatever app is in front on it.
+        // A whole display: its bounds in global points. Skip AppKit NSWorkspace lookup on high-rate
+        // pointer moves/drags where PID is unused.
         let b = CGDisplayBounds(did)
         guard b.width > 0 else { return nil }
+        if !needPID {
+            return (b, 0)
+        }
         return (b, NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)
     }
-    guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+    let now = CFAbsoluteTimeGetCurrent()
+    if !needPID {
+        cachedWinBoundsLock.lock()
+        if cachedWinBoundsID == windowID && (now - cachedWinBoundsAt) < 0.05 && cachedWinBoundsRect.width > 0 {
+            let hit = (cachedWinBoundsRect, cachedWinBoundsPID)
+            cachedWinBoundsLock.unlock()
+            return hit
+        }
+        cachedWinBoundsLock.unlock()
+    }
+    // Query only the target window (O(1)) instead of .optionAll across hundreds of system windows!
+    guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]] else {
         return nil
     }
     for entry in list {
@@ -1384,6 +1407,12 @@ private func findWindowBoundsAndPID(windowID: UInt32) -> (bounds: CGRect, pid: p
         if let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary {
             var rect = CGRect.zero
             if CGRectMakeWithDictionaryRepresentation(boundsDict, &rect) {
+                cachedWinBoundsLock.lock()
+                cachedWinBoundsID = windowID
+                cachedWinBoundsRect = rect
+                cachedWinBoundsPID = pid
+                cachedWinBoundsAt = now
+                cachedWinBoundsLock.unlock()
                 return (rect, pid)
             }
         }
@@ -2141,7 +2170,8 @@ public func ar_inject_input_json(_ cJson: UnsafePointer<CChar>?) -> Int32 {
         return -2
     }
 
-    guard let winInfo = findWindowBoundsAndPID(windowID: ev.window_id) else {
+    let needPID = ev.kind != "mouse_move" && ev.kind != "mouse_drag" && ev.kind != "mouse_up" && ev.kind != "mouse_scroll"
+    guard let winInfo = findWindowBoundsAndPID(windowID: ev.window_id, needPID: needPID) else {
         return -3
     }
 
@@ -2157,7 +2187,7 @@ public func ar_inject_input_json(_ cJson: UnsafePointer<CChar>?) -> Int32 {
         y: winInfo.bounds.origin.y + CGFloat(ry) * winInfo.bounds.size.height
     )
 
-    let src = CGEventSource(stateID: .hidSystemState)
+    let src = sharedHIDEventSource ?? CGEventSource(stateID: .hidSystemState)
     let flags = cgFlags(from: ev.modifiers)
     let btnNum = ev.button ?? 0
     let cgBtn: CGMouseButton = (btnNum == 1) ? .right : ((btnNum == 2) ? .center : .left)
@@ -3158,11 +3188,14 @@ private final class ARVideoDecoder {
     private var format: CMVideoFormatDescription?
     private var vps = Data(), sps = Data(), pps = Data()
     private var hevc = false
+    private var bgra = false
+    private var pendingImage: CVPixelBuffer?
 
     func reset() {
         if let s = session { VTDecompressionSessionInvalidate(s) }
         session = nil
         format = nil
+        pendingImage = nil
     }
 
     private static func nalUnits(_ b: UnsafeBufferPointer<UInt8>) -> [Data] {
@@ -3209,7 +3242,8 @@ private final class ARVideoDecoder {
                 parameterSetPointers: ptrs, parameterSetSizes: sizes, nalUnitHeaderLength: 4, formatDescriptionOut: &fmt)
         }
         guard st == noErr, let fmt else { return false }
-        let attrs = [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange] as CFDictionary
+        let pixFmt = bgra ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        let attrs = [kCVPixelBufferPixelFormatTypeKey: pixFmt] as CFDictionary
         var s: VTDecompressionSession?
         guard VTDecompressionSessionCreate(allocator: nil, formatDescription: fmt, decoderSpecification: nil,
                                            imageBufferAttributes: attrs, outputCallback: nil,
@@ -3220,14 +3254,25 @@ private final class ARVideoDecoder {
         return true
     }
 
-    /// 1: a picture, copied into y/uv; 0: nothing to show; -1: failed (ask for a keyframe);
-    /// -2: y/uv too small (info holds the size).
-    func decode(_ b: UnsafeBufferPointer<UInt8>, hevc isHEVC: Bool, y: UnsafeMutablePointer<UInt8>, yCap: Int,
-                uv: UnsafeMutablePointer<UInt8>, uvCap: Int, info: UnsafeMutablePointer<Int32>) -> Int32 {
-        if isHEVC != hevc {
+    private func decodeBuffer(_ b: UnsafeBufferPointer<UInt8>, hevc isHEVC: Bool, wantBGRA: Bool) -> (status: Int32, image: CVPixelBuffer?) {
+        if b.isEmpty {
+            if let img = pendingImage {
+                pendingImage = nil
+                return (1, img)
+            }
+            return (0, nil)
+        }
+        pendingImage = nil
+        if isHEVC != hevc || wantBGRA != bgra {
+            let modeOnly = isHEVC == hevc && wantBGRA != bgra
             hevc = isHEVC
+            bgra = wantBGRA
             reset()
-            vps = Data(); sps = Data(); pps = Data()
+            if !modeOnly {
+                vps = Data(); sps = Data(); pps = Data()
+            } else if !sps.isEmpty && !pps.isEmpty && (!hevc || !vps.isEmpty) {
+                guard makeSession() else { return (-1, nil) }
+            }
         }
         var frame: [Data] = []
         var newVPS: Data?, newSPS: Data?, newPPS: Data?
@@ -3253,10 +3298,10 @@ private final class ARVideoDecoder {
         if let newSPS, let newPPS, (!hevc || newVPS != nil),
            newSPS != sps || newPPS != pps || (newVPS ?? Data()) != vps || session == nil {
             sps = newSPS; pps = newPPS; vps = newVPS ?? Data()
-            guard makeSession() else { return -1 }
+            guard makeSession() else { return (-1, nil) }
         }
-        guard let session, let format else { return -1 }
-        if frame.isEmpty { return 0 }
+        guard let session, let format else { return (-1, nil) }
+        if frame.isEmpty { return (0, nil) }
         var avcc = Data()
         for n in frame {
             var len = UInt32(n.count).bigEndian
@@ -3266,14 +3311,14 @@ private final class ARVideoDecoder {
         var block: CMBlockBuffer?
         guard CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: avcc.count,
                 blockAllocator: nil, customBlockSource: nil, offsetToData: 0, dataLength: avcc.count, flags: 0,
-                blockBufferOut: &block) == noErr, let block else { return -1 }
+                blockBufferOut: &block) == noErr, let block else { return (-1, nil) }
         guard avcc.withUnsafeBytes({ CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block,
-                offsetIntoDestination: 0, dataLength: avcc.count) }) == noErr else { return -1 }
+                offsetIntoDestination: 0, dataLength: avcc.count) }) == noErr else { return (-1, nil) }
         var sample: CMSampleBuffer?
         var size = avcc.count
         guard CMSampleBufferCreateReady(allocator: nil, dataBuffer: block, formatDescription: format, sampleCount: 1,
                 sampleTimingEntryCount: 0, sampleTimingArray: nil, sampleSizeEntryCount: 1, sampleSizeArray: &size,
-                sampleBufferOut: &sample) == noErr, let sample else { return -1 }
+                sampleBufferOut: &sample) == noErr, let sample else { return (-1, nil) }
         var image: CVPixelBuffer?
         var failed = false
         let st = VTDecompressionSessionDecodeFrame(session, sampleBuffer: sample, flags: [], infoFlagsOut: nil) { status, _, buffer, _, _ in
@@ -3282,9 +3327,19 @@ private final class ARVideoDecoder {
         VTDecompressionSessionWaitForAsynchronousFrames(session)
         if st != noErr || failed {
             if st == kVTInvalidSessionErr { reset() }
-            return -1
+            return (-1, nil)
         }
-        guard let image, CVPixelBufferGetPlaneCount(image) >= 2 else { return 0 }
+        guard let image else { return (0, nil) }
+        return (1, image)
+    }
+
+    /// 1: a picture, copied into y/uv; 0: nothing to show; -1: failed (ask for a keyframe);
+    /// -2: y/uv too small (info holds the size; call again with n=0 to copy the retained frame).
+    func decode(_ b: UnsafeBufferPointer<UInt8>, hevc isHEVC: Bool, y: UnsafeMutablePointer<UInt8>, yCap: Int,
+                uv: UnsafeMutablePointer<UInt8>, uvCap: Int, info: UnsafeMutablePointer<Int32>) -> Int32 {
+        let (st, image) = decodeBuffer(b, hevc: isHEVC, wantBGRA: false)
+        guard st == 1, let image else { return st }
+        guard CVPixelBufferGetPlaneCount(image) >= 2 else { return 0 }
         let w = CVPixelBufferGetWidth(image), h = CVPixelBufferGetHeight(image)
         let cw = (w + 1) / 2, ch = (h + 1) / 2
         info[0] = Int32(w); info[1] = Int32(h); info[2] = Int32(w); info[3] = Int32(2 * cw)
@@ -3295,7 +3350,10 @@ private final class ARVideoDecoder {
         }
         info[4] = 0
         info[5] = matrix
-        if yCap < w * h || uvCap < 2 * cw * ch { return -2 }
+        if yCap < w * h || uvCap < 2 * cw * ch {
+            pendingImage = image
+            return -2
+        }
         CVPixelBufferLockBaseAddress(image, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
         if let src = CVPixelBufferGetBaseAddressOfPlane(image, 0) {
@@ -3308,20 +3366,68 @@ private final class ARVideoDecoder {
         }
         return 1
     }
+
+    /// Full-chroma 4:4:4 RGBA decode path: preserves crisp colored Retina UI text and code syntax
+    /// highlighting without 4:2:0 chroma subsampling blur.
+    func decodeRGBA(_ b: UnsafeBufferPointer<UInt8>, hevc isHEVC: Bool,
+                    rgba: UnsafeMutablePointer<UInt8>, rgbaCap: Int,
+                    info: UnsafeMutablePointer<Int32>) -> Int32 {
+        let (st, image) = decodeBuffer(b, hevc: isHEVC, wantBGRA: true)
+        guard st == 1, let image else { return st }
+        let w = CVPixelBufferGetWidth(image), h = CVPixelBufferGetHeight(image)
+        info[0] = Int32(w)
+        info[1] = Int32(h)
+        if rgbaCap < w * h * 4 {
+            pendingImage = image
+            return -2
+        }
+        CVPixelBufferLockBaseAddress(image, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(image) else { return -1 }
+        var srcBuf = vImage_Buffer(
+            data: base,
+            height: vImagePixelCount(h),
+            width: vImagePixelCount(w),
+            rowBytes: CVPixelBufferGetBytesPerRow(image)
+        )
+        var dstBuf = vImage_Buffer(
+            data: rgba,
+            height: vImagePixelCount(h),
+            width: vImagePixelCount(w),
+            rowBytes: w * 4
+        )
+        let permuteBGRAtoRGBA: [UInt8] = [2, 1, 0, 3]
+        guard vImagePermuteChannels_ARGB8888(&srcBuf, &dstBuf, permuteBGRAtoRGBA, vImage_Flags(kvImageNoFlags)) == kvImageNoError else {
+            return -1
+        }
+        return 1
+    }
 }
 
 private let arVideoDecoder = ARVideoDecoder()
 private let arVideoDecoderLock = NSLock()
 
 @_cdecl("ar_vdec_decode")
-public func ar_vdec_decode(_ data: UnsafePointer<UInt8>, _ n: Int32, _ hevc: Int32,
+public func ar_vdec_decode(_ data: UnsafePointer<UInt8>?, _ n: Int32, _ hevc: Int32,
                            _ y: UnsafeMutablePointer<UInt8>, _ yCap: Int32,
                            _ uv: UnsafeMutablePointer<UInt8>, _ uvCap: Int32,
                            _ info: UnsafeMutablePointer<Int32>) -> Int32 {
     arVideoDecoderLock.lock()
     defer { arVideoDecoderLock.unlock() }
-    return arVideoDecoder.decode(UnsafeBufferPointer(start: data, count: Int(n)), hevc: hevc != 0,
+    let buf = (data != nil && n > 0) ? UnsafeBufferPointer(start: data, count: Int(n)) : UnsafeBufferPointer(start: nil, count: 0)
+    return arVideoDecoder.decode(buf, hevc: hevc != 0,
                                  y: y, yCap: Int(yCap), uv: uv, uvCap: Int(uvCap), info: info)
+}
+
+@_cdecl("ar_vdec_decode_rgba")
+public func ar_vdec_decode_rgba(_ data: UnsafePointer<UInt8>?, _ n: Int32, _ hevc: Int32,
+                                _ rgba: UnsafeMutablePointer<UInt8>, _ rgbaCap: Int32,
+                                _ info: UnsafeMutablePointer<Int32>) -> Int32 {
+    arVideoDecoderLock.lock()
+    defer { arVideoDecoderLock.unlock() }
+    let buf = (data != nil && n > 0) ? UnsafeBufferPointer(start: data, count: Int(n)) : UnsafeBufferPointer(start: nil, count: 0)
+    return arVideoDecoder.decodeRGBA(buf, hevc: hevc != 0,
+                                     rgba: rgba, rgbaCap: Int(rgbaCap), info: info)
 }
 
 @_cdecl("ar_vdec_reset")

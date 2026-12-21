@@ -359,7 +359,7 @@ func (a *App) renderSSHPage(c *ui.Context) {
 				}
 				in := macField(c, ui.TextInput(c.Key("ssh-pw-"+h.ID), &a.sshPassword).Password().
 					Autocorrect(false).Capitalize(ui.CapitalizeNone).Placeholder(tr("密码")).Label(tr("密码"))).Height(30).FillWidth()
-				in.Focus()
+				in.AutoFocus()
 				note(tr("勾上「记住密码」，下次就不用再输；记住的密码可以在「凭证」里忘记。"))
 				buttons(func() {
 					macSwitch(c.Key("ssh-pw-remember"), &a.sshRemember).Label(tr("记住密码"))
