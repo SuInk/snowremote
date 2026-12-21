@@ -354,6 +354,14 @@ func (a *App) myPhones() []myPhone {
 		seen[sc.id] = true
 		seenName[norm(sc.name)] = true
 	}
+	for _, d := range a.accountDevices() {
+		if d.IsSelf || d.isComputer() {
+			seen[d.DeviceID] = true
+			if d.DeviceName != "" {
+				seenName[norm(d.DeviceName)] = true
+			}
+		}
+	}
 	var out []myPhone
 	add := func(id, name, idle string, paired bool) {
 		if seen[id] || (name != "" && seenName[norm(name)]) {
@@ -371,6 +379,15 @@ func (a *App) myPhones() []myPhone {
 			p.status, p.on = tr("正在控制这台电脑"), true
 		}
 		out = append(out, p)
+	}
+	for _, d := range a.accountDevices() {
+		if !d.IsSelf && !d.isComputer() {
+			sub := tr("手机")
+			if ago := offlineAgoText(d.LastSeen); ago != "" {
+				sub += " · " + ago
+			}
+			add(d.DeviceID, firstNonEmpty(d.DeviceName, tr("手机")), sub, false)
+		}
 	}
 	if a.localHost != nil {
 		for _, p := range a.localHost.TrustedPeers() {

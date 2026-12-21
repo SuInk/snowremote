@@ -86,10 +86,14 @@ func (a *App) offlineSidebarComputers(online []sideComputer) []acctDevice {
 // desktopDevices is every device controllable or inspectable from the desktop sidebar.
 func (a *App) desktopDevices() []sideDevice {
 	online := a.sidebarComputers()
-	out := make([]sideDevice, 0, 1+len(online))
+	phones := a.myPhones()
+	out := make([]sideDevice, 0, 1+len(online)+len(phones))
 	out = append(out, sideDevice{key: "self", kind: devSelf, name: hostDisplayName()})
 	for _, sc := range online {
 		out = append(out, sideDevice{key: pcKey(sc), kind: devPC, name: sc.name, pc: sc})
+	}
+	for _, p := range phones {
+		out = append(out, sideDevice{key: "phone:" + firstNonEmpty(p.id, p.name), kind: devPhone, name: p.name, phone: p})
 	}
 	for _, off := range a.offlineSidebarComputers(online) {
 		name := firstNonEmpty(off.DeviceName, off.DeviceID)
@@ -279,25 +283,29 @@ func (a *App) renderSidebarDevices(c *ui.Context) {
 		})
 
 		shown := 0
-		if len(online) == 0 {
-			selfDev := sideDevice{key: "self", kind: devSelf, name: hostDisplayName()}
-			if q == "" || strings.Contains(strings.ToLower(selfDev.name), q) {
-				shown++
-				a.renderDeviceRow(c, selfDev, 0)
+		selfDev := sideDevice{key: "self", kind: devSelf, name: hostDisplayName()}
+		if q == "" || strings.Contains(strings.ToLower(selfDev.name), q) {
+			shown++
+			a.renderDeviceRow(c, selfDev, 0)
+		}
+		for i, sc := range online {
+			d := sideDevice{key: pcKey(sc), kind: devPC, name: sc.name, pc: sc}
+			if q != "" && !strings.Contains(strings.ToLower(d.name), q) {
+				continue
 			}
-		} else {
-			for i, sc := range online {
-				d := sideDevice{key: pcKey(sc), kind: devPC, name: sc.name, pc: sc}
-				if q != "" && !strings.Contains(strings.ToLower(d.name), q) {
-					continue
-				}
-				shown++
-				shortcut := 0
-				if i < 9 {
-					shortcut = i + 1
-				}
-				a.renderDeviceRow(c, d, shortcut)
+			shown++
+			shortcut := 0
+			if i < 9 {
+				shortcut = i + 1
 			}
+			a.renderDeviceRow(c, d, shortcut)
+		}
+		for _, p := range a.myPhones() {
+			if q != "" && !strings.Contains(strings.ToLower(p.name), q) {
+				continue
+			}
+			shown++
+			a.renderDeviceRow(c, sideDevice{key: "phone:" + firstNonEmpty(p.id, p.name), kind: devPhone, name: p.name, phone: p}, 0)
 		}
 
 		a.renderSidebarInProgress(c, q)
@@ -486,6 +494,17 @@ func (a *App) renderMacDeviceDetail(c *ui.Context) {
 		ui.Column(c).FillWidth().MinHeight(620).AlignItems(ui.Center).Justify(ui.Center).Padding(24, 32, 40, 32).Gap(0).Children(func() {
 			if d.kind == devSelf {
 				a.renderSelfDeviceHero(c, d, status, col)
+				return
+			}
+			if d.kind == devPhone {
+				t := c.Theme()
+				ui.Box(c).Size(84, 84).Radius(22).Center().Background(t.Text.Alpha(0.05)).Border(0.5, t.Text.Alpha(0.09)).Children(func() {
+					sf(c, "iphone", svgPhone, 36).Color(col)
+				})
+				ui.Box(c).Height(18)
+				ui.Text(c, d.name).FontSize(22).FontWeight(600).SingleLine()
+				ui.Box(c).Height(6)
+				ui.Text(c, firstNonEmpty(status, tr("手机"))).FontSize(13.5).TextColor(col).SingleLine()
 				return
 			}
 			if d.kind == devOffline {
