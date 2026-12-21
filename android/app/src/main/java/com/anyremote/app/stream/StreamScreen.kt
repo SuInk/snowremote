@@ -128,16 +128,19 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     val focus = remember { FocusRequester() }
     val prefs = context.getSharedPreferences("anyremote", Context.MODE_PRIVATE)
     val isDesktop = target.appId.isEmpty()
+    // The computer's own settings (编辑): what is set there is also changed there from here.
+    val hostId = remember(target.windowId) { model.connection.host.hostId }
+    val own = model.prefsOf(hostId)
     val modeKey = if (isDesktop) "desktopMode" else "portraitMode"
     var mode by remember(target.windowId) {
         if (prefs.getBoolean("desktopDefaults2", false).not()) {
             // The whole desktop now starts phone-shaped (手机比例).
             prefs.edit().putBoolean("desktopDefaults2", true).remove("desktopMode").apply()
         }
-        mutableStateOf(PortraitMode.of(prefs.getString(modeKey, null), if (isDesktop) PortraitMode.REFLOW else PortraitMode.COLUMNS))
+        mutableStateOf(PortraitMode.of((if (isDesktop) own.mode else null) ?: prefs.getString(modeKey, null), if (isDesktop) PortraitMode.REFLOW else PortraitMode.COLUMNS))
     }
     // 隐私屏保: the computer's own screens go black while this phone watches its whole desktop.
-    var privacy by remember { mutableStateOf(prefs.getBoolean("desktopPrivacy", true)) }
+    var privacy by remember { mutableStateOf(own.privacy ?: prefs.getBoolean("desktopPrivacy", true)) }
     var modeMenu by remember { mutableStateOf(false) }
     var splitMenu by remember { mutableStateOf(false) }
     var moreMenu by remember { mutableStateOf(false) }
@@ -265,7 +268,10 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                                     onClick = {
                                         modeMenu = false
                                         mode = m
-                                        prefs.edit().putString(modeKey, m.name).apply()
+                                        if (isDesktop && own.mode != null) {
+                                            // Phone-shaped takes the place of a size picked.
+                                            model.setPrefs(hostId, own.copy(mode = m.name, screen = if (m == PortraitMode.REFLOW) null else own.screen))
+                                        } else prefs.edit().putString(modeKey, m.name).apply()
                                     },
                                 )
                             }
@@ -282,7 +288,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                                     onClick = {
                                         modeMenu = false
                                         privacy = !privacy
-                                        prefs.edit().putBoolean("desktopPrivacy", privacy).apply()
+                                        if (own.privacy != null) model.setPrefs(hostId, own.copy(privacy = privacy))
+                                        else prefs.edit().putBoolean("desktopPrivacy", privacy).apply()
                                     },
                                 )
                             }
@@ -477,7 +484,6 @@ private fun ColumnScope.StreamPane(
     var resized by remember(target.windowId) { mutableStateOf(false) }
     val currentMode by rememberUpdatedState(mode)
     val currentPrivacy by rememberUpdatedState(privacy)
-    val currentViewport by rememberUpdatedState(viewport)
     val activate by rememberUpdatedState(onActivate)
 
     val decoder = remember(target.windowId) {
@@ -491,9 +497,11 @@ private fun ColumnScope.StreamPane(
     /// Hands the settings to the core: the phone-shaped screen asked for (手机比例 on the whole
     /// desktop, in points), 隐私屏保, then a new stream or the running one's new settings.
     fun push(restart: Boolean) {
-        val vp = currentViewport
+        val vp = viewport // the state itself: a copy is a frame behind at the first measure
         val fit = isDesktop && currentMode == PortraitMode.REFLOW && vp.width > 0 && vp.height > 0
-        if (fit) core?.setDisplayFit(Math.round(vp.width / density.density).toLong(), Math.round(vp.height / density.density).toLong())
+        val size = if (isDesktop && currentMode != PortraitMode.REFLOW) model.prefsOf(model.connection.host.hostId).screenSize else null
+        if (size != null) core?.setDisplaySize(size.first, size.second)
+        else if (fit) core?.setDisplayFit(Math.round(vp.width / density.density).toLong(), Math.round(vp.height / density.density).toLong())
         else core?.setDisplayFit(0L, 0L)
         core?.setPrivacy(isDesktop && currentPrivacy)
         if (!restart) {
@@ -509,7 +517,9 @@ private fun ColumnScope.StreamPane(
     DisposableEffect(target.windowId) {
         core?.setWindowSink(target.windowId, decoder)
         core?.setStreamCodec(VideoDecoder.preferredCodec())
-        push(restart = true)
+        // 手机比例 on the whole desktop: the first measure of the picture area starts the stream (below).
+        // Asked for before that, the computer would show the screen as it is, then start all over.
+        if (!isDesktop || currentMode != PortraitMode.REFLOW || viewport.width > 0) push(restart = true)
         onDispose {
             core?.setWindowSink(target.windowId, null)
             if (alongside) {
@@ -554,7 +564,10 @@ private fun ColumnScope.StreamPane(
             if (!reflow || viewport.width <= 0) return@LaunchedEffect
             val old = sent
             sent = viewport
-            if (old.width <= 0) { push(restart = true); return@LaunchedEffect } // the first measure
+            if (old.width <= 0) { // the first measure
+                if (!toggled) push(restart = true) // turned on just now: that started it already
+                return@LaunchedEffect
+            }
             val before = old.height.toFloat() / old.width
             val after = viewport.height.toFloat() / viewport.width
             // Even a sliver matters: the shape is filled edge to edge.

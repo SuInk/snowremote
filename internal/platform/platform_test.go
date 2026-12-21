@@ -92,3 +92,21 @@ func TestPhoneScreenSize(t *testing.T) {
 		}
 	}
 }
+
+func TestFitScreenSizeExact(t *testing.T) {
+	for _, c := range []struct{ w, h, ww, wh int }{
+		{1440, 900, 1440, 900},
+		{1920, 1080, 1920, 1080},
+		{1281, 721, 1280, 720},   // even sides
+		{3840, 2160, 1920, 1920}, // no more than the virtual screen has
+		{320, 200, 600, 600},
+		{0, 900, 0, 0},
+	} {
+		if w, h := FitScreenSize(c.w, c.h, true); w != c.ww || h != c.wh {
+			t.Errorf("FitScreenSize(%d, %d, true) = %d×%d, want %d×%d", c.w, c.h, w, h, c.ww, c.wh)
+		}
+	}
+	if w, h := FitScreenSize(393, 852, false); w != 600 || h != 1300 {
+		t.Errorf("a phone's shape = %d×%d", w, h)
+	}
+}

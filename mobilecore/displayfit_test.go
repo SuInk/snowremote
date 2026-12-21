@@ -23,7 +23,7 @@ type fitMac struct {
 type fitStream struct{ m *fitMac }
 
 func (fitStream) Update(platform.StreamOptions) {}
-func (s fitStream) SetDisplayFit(w, h int) {
+func (s fitStream) SetDisplayFit(w, h int, _ bool) {
 	s.m.mu.Lock()
 	s.m.fits = append(s.m.fits, [2]int{w, h})
 	s.m.mu.Unlock()
@@ -93,5 +93,17 @@ func TestDisplayFitGoesWithTheStream(t *testing.T) {
 	c.StartStream(display, 30, 1280, 70, false)
 	if !mac.seen(func() bool { return len(mac.starts) == 2 && mac.starts[1].FitWidth == 0 }) {
 		t.Fatalf("as it is: %+v", mac.starts)
+	}
+	c.SetDisplaySize(1440, 900)
+	c.StartStream(display, 30, 1280, 70, false)
+	if !mac.seen(func() bool {
+		return len(mac.starts) == 3 && mac.starts[2].FitWidth == 1440 && mac.starts[2].FitHeight == 900 && mac.starts[2].FitExact
+	}) {
+		t.Fatalf("a picked size: %+v", mac.starts)
+	}
+	c.SetDisplayFit(393, 800)
+	c.StartStream(display, 30, 1280, 70, false)
+	if !mac.seen(func() bool { return len(mac.starts) == 4 && mac.starts[3].FitWidth == 393 && !mac.starts[3].FitExact }) {
+		t.Fatalf("a shape again: %+v", mac.starts)
 	}
 }

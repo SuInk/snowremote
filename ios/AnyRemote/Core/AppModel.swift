@@ -44,6 +44,8 @@ final class AppModel: ObservableObject {
     private let bonjour = BonjourBrowser()
     @Published private(set) var saved: [SavedComputer] = []
     /// Names given to computers on this phone (电脑 › 左滑 › 编辑), by host ID.
+    @Published private(set) var computerPrefs: [String: ComputerPrefs] =
+        UserDefaults.standard.data(forKey: "computerPrefs").flatMap { try? JSONDecoder().decode([String: ComputerPrefs].self, from: $0) } ?? [:]
     @Published private(set) var computerNames: [String: String] =
         UserDefaults.standard.dictionary(forKey: "computerNames") as? [String: String] ?? [:]
     /// The AnyRemote account: this phone's standing on it, the devices on it, devices asking to join.
@@ -201,9 +203,9 @@ final class AppModel: ObservableObject {
     private var pendingTerminal: (title: String, after: Set<String>)?
     /// Icons of the connected computer's apps, by app ID.
     @Published private(set) var icons: [String: UIImage] = [:]
-    /// The last still of each computer's whole screen, by host ID: the computers list's pictures.
+    /// The last still of each computer's whole screen, by host ID: shown for one that sends no desktop picture.
     @Published private(set) var screenStills: [String: UIImage] = [:]
-    /// Each computer's desktop picture, kept from when it was last connected: shown while it's offline.
+    /// Each computer's desktop picture, kept from when it was last connected: the computers list's pictures.
     @Published private(set) var wallpapers: [String: UIImage] = [:]
     /// The last still of each of the connected computer's windows, by window ID.
     @Published private(set) var thumbnails: [UInt32: UIImage] = [:]
@@ -280,6 +282,7 @@ final class AppModel: ObservableObject {
             if saved.count != list.count { persistSaved() }
             for item in saved { loadScreenStill(item.hostID) }
         }
+        for id in seenNearby.keys { loadScreenStill(id) }
         loadSSHHosts()
         startTailnetIfOn()
         startWireGuardIfOn()
@@ -320,6 +323,8 @@ final class AppModel: ObservableObject {
         active = true
         autoPicked = false
         activeSince = Date()
+        offlineSince = [:] // nobody looked while the app was away
+        updateOnTop()
         core?.startDiscovery()
         bonjour.start()
         startAccountPolling()
@@ -330,15 +335,16 @@ final class AppModel: ObservableObject {
             return
         case .connecting:
             return
-        case .failed where connection.errorCode != MobilecoreErrCodeLost && reconnectTries == 0:
+        case .failed where ![MobilecoreErrCodeLost, MobilecoreErrCodeNetwork].contains(connection.errorCode)
+            && reconnectTries == 0 && !autoDialed:
             return // a refusal, which a retry won't fix
         default:
             if reconnectTries > 0, !reconnectHostID.isEmpty {
                 reconnectTask?.cancel()
                 reconnectTask = nil
                 redial(reconnectHostID)
-            } else if autoConnect, let last = saved.max(by: { $0.lastConnected < $1.lastConnected }) {
-                connect(endpoints: last.endpoints, name: last.name, hostID: last.hostID)
+            } else if autoConnect, let last = saved.max(by: { $0.lastConnected < $1.lastConnected }), !last.endpoints.isEmpty {
+                connect(endpoints: last.endpoints, name: last.name, hostID: last.hostID, auto: true)
             }
         }
     }
@@ -360,6 +366,8 @@ final class AppModel: ObservableObject {
         }
         reconnectTask?.cancel() // tried again on coming back
         reconnectTask = nil
+        onTopCheck?.cancel()
+        onTopCheck = nil
         core?.stopDiscovery()
         bonjour.stop()
         // Forwarded ports listen on this phone's loopback, where other apps could reach them: they
@@ -388,6 +396,7 @@ final class AppModel: ObservableObject {
         let me = deviceID
         let before = Set(nearby.map(\.hostID))
         nearby = byID.values.filter { $0.hostID != me }.sorted { $0.name < $1.name }
+        updateOnTop()
         // The computer a try failed on has just shown up: that failure is old news.
         if connection.phase == .failed {
             let failedOn = [connection.host.hostID, dialing.id].filter { !$0.isEmpty }
@@ -413,8 +422,10 @@ final class AppModel: ObservableObject {
             let was = connection.phase
             connection = s
             failureCleared = false
+            updateOnTop()
             switch s.phase {
             case .connected:
+                autoDialed = false
                 remember(s)
                 if was != .connected { requestComputerClipboard() }
                 let reconnected = reconnectTries > 0 && s.host.hostID == reconnectHostID
@@ -587,8 +598,9 @@ final class AppModel: ObservableObject {
     /// The computer being dialed, before it says who it is: the list shows it under its name.
     @Published var dialing: (id: String, name: String) = ("", "")
 
-    func connect(endpoints: String, name: String = "", hostID: String = "") {
+    func connect(endpoints: String, name: String = "", hostID: String = "", auto: Bool = false) {
         stopReconnecting()
+        autoDialed = auto
         dialing = (hostID, name)
         pendingEndpoints = endpoints
         core?.connect(endpoints)
@@ -624,7 +636,15 @@ final class AppModel: ObservableObject {
     /// Set when the computer a try failed on turns up again, so its row stops showing the failure.
     @Published private(set) var failureCleared = false
 
+    /// The try under way, or the last one, was the app's own (at launch, on coming back), not a tap.
+    private var autoDialed = false
+
+    /// Nobody asked for the try that failed, or it is being tried again right now: nothing to report.
+    /// Tapping the computer tries again, and says why if it fails.
+    var quietFailure: Bool { autoDialed || (1...6).contains(reconnectTries) }
+
     func failure(_ c: Computer) -> String? {
+        if quietFailure { return nil }
         let s = connection
         guard s.phase == .failed, !s.errorMessage.isEmpty, !failureCleared else { return nil }
         let tried = (!s.host.hostID.isEmpty && s.host.hostID == c.id) ||
@@ -711,7 +731,7 @@ final class AppModel: ObservableObject {
         let online = nearby.filter { $0.hasGUI }
         guard online.count == 1, let only = online.first else { return }
         autoPicked = true
-        connect(endpoints: only.endpoint, name: only.name, hostID: only.hostID)
+        connect(endpoints: only.endpoint, name: only.name, hostID: only.hostID, auto: true)
     }
 
     // MARK: - The window last open
@@ -1031,6 +1051,11 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// A computer's picture in the computers list: its desktop picture, or, when it sends none, its screen.
+    func cardPicture(_ hostID: String) -> UIImage? {
+        wallpapers[hostID] ?? screenStills[hostID]
+    }
+
     /// The still of a computer's screen kept from last time, read once off the main thread.
     func loadScreenStill(_ hostID: String) {
         guard !hostID.isEmpty, let core else { return }
@@ -1050,7 +1075,8 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Asks the connected computer for a fresh still of its main screen, for the computers list.
+    /// Asks the connected computer for a fresh still of its main screen and its desktop picture, for the
+    /// computers list. The screen goes first: an older anyremoted hangs on the desktop picture.
     func requestScreenStill() {
         guard let core, let s = snapshot, connection.phase == .connected,
               let d = s.displays.first(where: \.main) ?? s.displays.first else { return }
@@ -1206,6 +1232,12 @@ final class AppModel: ObservableObject {
     func forget(_ c: Computer) {
         saved.removeAll { $0.hostID == c.id }
         persistSaved()
+        if !nearby.contains(where: { $0.hostID == c.id }) {
+            onTop.remove(c.id)
+            seenNearby[c.id] = nil
+        }
+        computerOrder.removeAll { $0 == c.id }
+        UserDefaults.standard.set(computerOrder, forKey: "computerOrder")
         // Its last failed try is no news once it's forgotten: no leftover error under the list.
         if connection.phase == .failed, connection.host.hostID == c.id {
             stopReconnecting()
@@ -1228,7 +1260,87 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// The computers to list: remembered ones and the account's, then the ones only found nearby.
+    /// The settings of a computer's own, set in 编辑; what isn't set follows the app's.
+    func prefs(_ hostID: String) -> ComputerPrefs { computerPrefs[hostID] ?? ComputerPrefs() }
+
+    func setPrefs(_ hostID: String, _ p: ComputerPrefs) {
+        guard !hostID.isEmpty else { return }
+        computerPrefs[hostID] = p == ComputerPrefs() ? nil : p
+        UserDefaults.standard.set(try? JSONEncoder().encode(computerPrefs), forKey: "computerPrefs")
+    }
+
+    /// The computers' places in the list, by host ID. Only grows (and drops forgotten ones): connecting
+    /// to a computer never moves it, and one back online is where it was (the list puts those on top).
+    private var computerOrder = UserDefaults.standard.stringArray(forKey: "computerOrder") ?? []
+
+    /// Computers in their fixed places; ones never seen before go last, by name, and stay there.
+    func inOrder(_ list: [Computer]) -> [Computer] {
+        let known = Set(computerOrder)
+        let new = list.filter { !known.contains($0.id) }.sorted {
+            let c = $0.name.localizedStandardCompare($1.name)
+            return c == .orderedSame ? $0.id < $1.id : c == .orderedAscending
+        }
+        if !new.isEmpty {
+            computerOrder += new.map(\.id)
+            UserDefaults.standard.set(computerOrder, forKey: "computerOrder")
+        }
+        let place = Dictionary(computerOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
+        return list.sorted { place[$0.id, default: .max] < place[$1.id, default: .max] }
+    }
+
+    /// The computers listed on top: the ones online, as kept from last time, so that the list opens
+    /// the way it was left. One found or connected goes up at once; one goes down only after it
+    /// stayed away a while, and trying to connect moves nothing.
+    @Published private(set) var onTop = Set(UserDefaults.standard.stringArray(forKey: "computersOnTop") ?? [])
+    /// Since when those on top aren't there, and the next look at them.
+    private var offlineSince: [String: Date] = [:]
+    private var onTopCheck: Task<Void, Never>?
+    private static let offlineGrace: TimeInterval = 20
+    /// Those on top as they were found nearby: at launch they hold their places until found again.
+    private var seenNearby: [String: NearbyHost] = UserDefaults.standard.data(forKey: "seenNearby")
+        .flatMap { try? JSONDecoder().decode([String: NearbyHost].self, from: $0) } ?? [:]
+
+    private func updateOnTop() {
+        var online = Set(nearby.map(\.hostID))
+        if connection.phase == .connected, !connection.host.hostID.isEmpty { online.insert(connection.host.hostID) }
+        var top = onTop.union(online)
+        let now = Date()
+        var next: Date?
+        for id in online { offlineSince[id] = nil }
+        if active {
+            for id in top.subtracting(online) {
+                let since = offlineSince[id] ?? now
+                offlineSince[id] = since
+                let due = since.addingTimeInterval(Self.offlineGrace)
+                if due <= now {
+                    top.remove(id)
+                    offlineSince[id] = nil
+                } else {
+                    next = min(next ?? due, due)
+                }
+            }
+        }
+        if top != onTop {
+            onTop = top
+            UserDefaults.standard.set(top.sorted(), forKey: "computersOnTop")
+        }
+        var seen = seenNearby.filter { top.contains($0.key) }
+        for n in nearby { seen[n.hostID] = n }
+        if seen != seenNearby {
+            seenNearby = seen
+            UserDefaults.standard.set(try? JSONEncoder().encode(seen), forKey: "seenNearby")
+        }
+        onTopCheck?.cancel()
+        onTopCheck = next.map { due in
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(max(0.1, due.timeIntervalSinceNow + 0.1)))
+                if !Task.isCancelled { self?.updateOnTop() }
+            }
+        }
+    }
+
+    /// The computers to list, each in its fixed place: remembered ones and the account's, and apart
+    /// from them the ones only found nearby.
     var computers: (mine: [Computer], nearbyOnly: [Computer]) {
         var byID: [String: Computer] = [:]
         for s in saved {
@@ -1253,17 +1365,19 @@ final class AppModel: ObservableObject {
                 nearbyOnly.append(Computer(id: n.hostID, name: n.name, reach: reach, onAccount: false, nearby: n))
             }
         }
+        let found = Set(nearby.map(\.hostID))
+        for n in seenNearby.values where onTop.contains(n.hostID) && byID[n.hostID] == nil && !found.contains(n.hostID) && n.hostID != deviceID {
+            nearbyOnly.append(Computer(id: n.hostID, name: n.name, reach: .offline, onAccount: false, nearby: n))
+        }
         for (id, var c) in byID {
             if let n = computerNames[id] { c.name = n; byID[id] = c }
         }
         for i in nearbyOnly.indices {
             if let n = computerNames[nearbyOnly[i].id] { nearbyOnly[i].name = n }
         }
-        let mine = byID.values.sorted { a, b in
-            if (a.reach == .offline) != (b.reach == .offline) { return b.reach == .offline }
-            return a.name.localizedStandardCompare(b.name) == .orderedAscending
-        }
-        return (mine, nearbyOnly)
+        // Yours take their places before strangers' found in the same moment.
+        let mine = inOrder(Array(byID.values))
+        return (mine, inOrder(nearbyOnly))
     }
 
     // MARK: - Account

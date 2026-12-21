@@ -97,11 +97,15 @@ func (a *App) applyKeepAwake() {
 // switches used most (这台 Mac, 远程控制) on the page itself, and 凭证, 连接记录, 高级.
 func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 	t := c.Theme()
-	sub := map[string]string{"creds": tr("凭证"), "connlog": tr("连接记录"), "tailscale": "Tailscale",
-		"wireguard": "WireGuard", "advanced": tr("高级")}
-	if name, ok := sub[a.prefsSub]; ok {
-		// The sidebar lists 设置's pages while it is open, so no back link here.
-		ui.Text(c, name).FontSize(26).FontWeight(700).Padding(0, 2)
+	// The sidebar lists 设置's pages while it is open, so no back link here; the phone layout has its
+	// title and back in the bar.
+	title := func(name string) {
+		if a.desktop {
+			ui.Text(c, name).FontSize(26).FontWeight(700).Padding(0, 2)
+		}
+	}
+	if name, ok := prefsSubTitles()[a.prefsSub]; ok {
+		title(name)
 		switch a.prefsSub {
 		case "creds":
 			groupedCard(c, func() {
@@ -122,9 +126,23 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 		}
 		return
 	}
-	ui.Text(c, tr("设置")).FontSize(26).FontWeight(700).Padding(0, 2)
+	title(tr("设置"))
 	a.renderAccountGroup(c)
 	a.renderMacStatusCard(c)
+	if !a.desktop && a.localHost != nil {
+		groupedCard(c, func() {
+			b := ui.ButtonBase(c.Key("prefs-phones")).FillWidth().MinHeight(44).Padding(8, 12).Gap(12).
+				AlignItems(ui.Center).Label(tr("手机和当前连接")).FocusRing(false)
+			b.Children(func() {
+				ui.Text(c, tr("手机和当前连接")).FontSize(13).Grow(1)
+				ui.Text(c, fmt.Sprint(len(a.myPhones()))).FontSize(12.5).TextColor(t.TextMuted)
+				sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted)
+			})
+			if b.Clicked() {
+				a.page = navHostSharing
+			}
+		})
+	}
 
 	navRows := func(keyPrefix string, rows []struct{ key, title, value string }) {
 		groupedCard(c, func() {
@@ -176,6 +194,23 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 					a.syncAudio()
 				}
 			})
+			if a.desktop {
+				return // in a remote window's ⋯ menu there
+			}
+			macRowDivider(c)
+			macSettingRow(c, tr("画质"), "", func() {
+				presets, sel := []qualityPreset{qualityAuto, qualityDataSaver, qualityHD60}, 0
+				for i, p := range presets {
+					if a.settings.Preset == p {
+						sel = i
+					}
+				}
+				if i := macSelect(c, "pref-quality", []string{tr("自动"), tr("省流量"), tr("高清")}, sel, 120); i >= 0 {
+					a.settings.Preset = presets[i]
+					a.saveSettings()
+					a.pushStreamSettings()
+				}
+			})
 		})
 	})
 
@@ -185,6 +220,12 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 		{"advanced", tr("高级"), ""},
 	})
 	ui.Text(c, "AnyRemote "+shownVersion()).FontSize(11.5).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
+}
+
+// prefsSubTitles names 设置's own pages, by prefsSub.
+func prefsSubTitles() map[string]string {
+	return map[string]string{"creds": tr("凭证"), "connlog": tr("连接记录"), "tailscale": "Tailscale",
+		"wireguard": "WireGuard", "advanced": tr("高级")}
 }
 
 // tailscaleSummary is the Tailscale row's value on 设置: 已连接 · N 台在线, 未登录 or 未开启.

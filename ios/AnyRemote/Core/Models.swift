@@ -566,6 +566,23 @@ struct SavedComputer: Codable, Identifiable, Equatable {
     var id: String { hostID }
 }
 
+/// A computer's own settings on this phone (编辑); nil follows what the app uses for all of them.
+struct ComputerPrefs: Codable, Equatable {
+    /// 隐私屏保 while watching its whole desktop.
+    var privacy: Bool?
+    /// How its whole desktop fits the phone (PortraitMode); with `screen`, never 手机比例.
+    var mode: String?
+    /// Its desktop's resolution while watched, "1440x900" in points; nil: phone-shaped or its own, by mode.
+    var screen: String?
+    /// 画质 (StreamQuality).
+    var quality: String?
+
+    var screenSize: (Int, Int)? {
+        let p = (screen ?? "").split(separator: "x").compactMap { Int($0) }
+        return p.count == 2 ? (p[0], p[1]) : nil
+    }
+}
+
 /// What this phone keeps for unlocking the connected computer (mobilecore.UnlockSettings).
 struct UnlockSettings: Codable, Equatable {
     var canUnlock = false

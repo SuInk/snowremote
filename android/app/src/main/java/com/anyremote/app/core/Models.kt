@@ -136,6 +136,22 @@ data class SavedComputer(
     val lastConnected: Long,
 )
 
+/// A computer's own settings on this phone (编辑); null follows what the app uses for all of them.
+@Serializable
+data class ComputerPrefs(
+    /// Its name on this phone.
+    val name: String? = null,
+    /// 隐私屏保 while watching its whole desktop.
+    val privacy: Boolean? = null,
+    /// How its whole desktop fits the phone (PortraitMode); with screen, never 手机比例.
+    val mode: String? = null,
+    /// Its desktop's resolution while watched, "1440x900" in points; null: phone-shaped or its own, by mode.
+    val screen: String? = null,
+) {
+    val screenSize: Pair<Long, Long>?
+        get() = screen?.split("x")?.mapNotNull { it.toLongOrNull() }?.takeIf { it.size == 2 }?.let { it[0] to it[1] }
+}
+
 /// Drops remembered computers that a newer entry replaced: the same computer name at the same
 /// address under a new ID means the computer's identity was reset (or a test copy ran), and the old
 /// ID will never answer again. An old entry with no usable address left (only a UU tunnel's loopback

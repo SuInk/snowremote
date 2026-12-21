@@ -117,7 +117,8 @@ class VideoDecoder(
                         break
                     }
                 } else if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    val f = c.outputFormat
+                    // Stopped meanwhile, for a picture of another size: that one has its own thread.
+                    val f = try { c.outputFormat } catch (_: Exception) { break }
                     val cw = f.getInteger(MediaFormat.KEY_WIDTH)
                     val ch = f.getInteger(MediaFormat.KEY_HEIGHT)
                     if (cw > 0 && ch > 0 && (cw != width || ch != height)) onSize(width, height)

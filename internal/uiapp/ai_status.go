@@ -113,7 +113,9 @@ func (a *App) termShown(t protocol.TermSessionInfo) aiShown {
 }
 
 // needingYou counts windows and terminals waiting for a yes/no or a look.
-func (a *App) needingYou() int {
+func (a *App) needingYou() int { return a.windowsNeedingYou() + a.termsNeedingYou() }
+
+func (a *App) windowsNeedingYou() int {
 	n := 0
 	for _, app := range a.snapshot.Apps {
 		for _, w := range app.Windows {
@@ -122,6 +124,11 @@ func (a *App) needingYou() int {
 			}
 		}
 	}
+	return n
+}
+
+func (a *App) termsNeedingYou() int {
+	n := 0
 	for _, t := range a.snapshot.Sessions {
 		if a.termShown(t).needsYou() {
 			n++

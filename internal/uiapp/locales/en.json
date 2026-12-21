@@ -1118,5 +1118,19 @@
   "移除设备…": "Remove Device…",
   "1:1 原始大小（最清晰）": "1:1 Original Size (Sharpest)",
   "暂无其他在线电脑": "No other computers online",
-  "画面像素：%d×%d → 窗口 %d×%d": "Pixels: %d×%d → Window %d×%d"
+  "画面像素：%d×%d → 窗口 %d×%d": "Pixels: %d×%d → Window %d×%d",
+  "搜索应用或窗口标题": "Search apps or window titles",
+  "移除…": "Remove…",
+  "添加到窗口页": "Add to Windows",
+  "结束这个终端": "End This Terminal",
+  "连接中": "Connecting",
+  "手机和当前连接": "Phones and Connections",
+  "从窗口页移除": "Remove from Windows",
+  "等你处理": "Needs You",
+  "连上它": "Connect",
+  "离线 %d": "Offline %d",
+  "终端在电脑上一直运行，断开后再连上还能接着用。": "Terminals keep running on the computer. Disconnect, reconnect, and pick up where you left off.",
+  "在线 %d": "Online %d",
+  "添加应用": "Add App",
+  "连上它，新建或接着用终端": "Connect to open or resume a terminal"
 }

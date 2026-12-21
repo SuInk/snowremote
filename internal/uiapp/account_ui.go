@@ -466,7 +466,7 @@ func (a *App) accountDeviceRow(c *ui.Context, d acctDevice, manage bool) {
 // openSignIn asks to sign in: a Mac shows the form as a sheet over the page it is on, a phone goes
 // to 账号.
 func (a *App) openSignIn() {
-	if !a.desktop || a.signedIn() {
+	if a.signedIn() {
 		a.openAccountPage()
 		return
 	}
