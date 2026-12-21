@@ -349,10 +349,10 @@ type ICEServer struct {
 }
 
 // DefaultSTUN lists low-latency public STUN servers both ends try after their gateway's own, so
-// WebRTC can discover public endpoints and punch NAT fast both in mainland China (Xiaomi, Tencent)
+// WebRTC can discover public endpoints and punch NAT fast both in mainland China (Mango TV, Xiaomi)
 // and globally / dual-stack IPv6 (Cloudflare) without stalling on unreachable Google STUN.
 func DefaultSTUN() []string {
-	return []string{"stun:stun.miwifi.com:3478", "stun:stun.qq.com:3478", "stun:stun.cloudflare.com:3478"}
+	return []string{"stun:stun.hitv.com:3478", "stun:stun.miwifi.com:3478", "stun:stun.cloudflare.com:3478"}
 }
 
 // SafeICEServers keeps what a client may take from the computer it connects to: stun:, turn: and

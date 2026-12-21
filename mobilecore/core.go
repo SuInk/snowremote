@@ -151,6 +151,7 @@ type Core struct {
 	state      StateEvent
 	scanner    *discovery.Scanner
 	scanStop   context.CancelFunc
+	scanLeft   time.Time // when StopDiscovery was last called (resume.go)
 
 	unlockMu         sync.Mutex
 	unlockBusy       bool      // a password was sent and its answer hasn't come
@@ -1213,11 +1214,15 @@ func (c *Core) StartDiscovery() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	c.scanStop = cancel
+	left := c.scanLeft
 	if c.scanner == nil {
 		c.scanner = discovery.NewScanner()
 	}
 	sc := c.scanner
 	c.mu.Unlock()
+	if wasAway(left, time.Now()) {
+		c.resumed()
+	}
 	sc.Start(ctx, protocol.DefaultPort)
 	self := c.DeviceID()
 	go func() {
@@ -1260,6 +1265,7 @@ func (c *Core) StopDiscovery() {
 	c.mu.Lock()
 	stop := c.scanStop
 	c.scanStop = nil
+	c.scanLeft = time.Now()
 	c.mu.Unlock()
 	if stop != nil {
 		stop()

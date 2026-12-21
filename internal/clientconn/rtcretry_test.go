@@ -69,3 +69,24 @@ func TestRTCSupervisorStopsWithClient(t *testing.T) {
 		t.Fatal("supervisor still running after close")
 	}
 }
+
+// Back from the background, the direct path is offered anew at once, though the last one hasn't
+// been given up yet; then the usual waits apply.
+func TestRestartDirectIsDueAtOnce(t *testing.T) {
+	c := &Client{rtcKick: make(chan struct{}, 1)}
+	now := time.Unix(1_000_000, 0)
+	c.rtcDue(now)
+	peer, _, err := transport.NewOfferPeer(nil, transport.PeerCallbacks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	c.rtc, c.rtcAt = peer, now
+	c.RestartDirect()
+	if !c.rtcDue(now.Add(time.Second)) {
+		t.Fatal("not due at once")
+	}
+	if c.rtcDue(now.Add(2 * time.Second)) {
+		t.Fatal("offered twice")
+	}
+}
