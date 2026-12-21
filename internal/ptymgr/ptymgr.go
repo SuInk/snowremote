@@ -90,12 +90,19 @@ func (r *ringBuffer) Snapshot() []byte {
 	return out
 }
 
+// ptyBackend abstracts Unix PTYs and Windows ConPTY pseudo-consoles.
+type ptyBackend interface {
+	io.ReadWriteCloser
+	Resize(cols, rows uint16) error
+	Wait() int
+	Kill() error
+}
+
 // Session represents a persistent pseudo-terminal session decoupled from network connections.
 type Session struct {
 	mu        sync.Mutex
 	info      protocol.TermSessionInfo
-	cmd       *exec.Cmd
-	ptmx      *os.File
+	pty       ptyBackend
 	ring      *ringBuffer
 	subs      map[uint64]chan []byte
 	sizes     map[uint64][2]uint16 // each attached device's screen, cols × rows
@@ -126,13 +133,13 @@ func (s *Session) Info() protocol.TermSessionInfo {
 
 func (s *Session) WriteInput(data []byte) error {
 	s.mu.Lock()
-	ptmx := s.ptmx
+	pty := s.pty
 	running := s.info.Running
 	s.mu.Unlock()
-	if !running || ptmx == nil {
+	if !running || pty == nil {
 		return errors.New("terminal session is not running")
 	}
-	_, err := ptmx.Write(data)
+	_, err := pty.Write(data)
 	return err
 }
 
@@ -144,10 +151,10 @@ func (s *Session) Resize(cols, rows uint16) error {
 	defer s.mu.Unlock()
 	s.info.Cols = cols
 	s.info.Rows = rows
-	if s.ptmx == nil || !s.info.Running {
+	if s.pty == nil || !s.info.Running {
 		return nil
 	}
-	return ptySetsize(s.ptmx, cols, rows)
+	return s.pty.Resize(cols, rows)
 }
 
 // Subscribe attaches a client, atomically returning the buffered scrollback and a live channel.
@@ -216,14 +223,10 @@ func (s *Session) fitToDevices() {
 
 func (s *Session) Kill() error {
 	s.mu.Lock()
-	cmd := s.cmd
-	ptmx := s.ptmx
+	pty := s.pty
 	s.mu.Unlock()
-	if ptmx != nil {
-		_ = ptmx.Close()
-	}
-	if cmd != nil && cmd.Process != nil {
-		return cmd.Process.Kill()
+	if pty != nil {
+		return pty.Kill()
 	}
 	return nil
 }
@@ -231,7 +234,7 @@ func (s *Session) Kill() error {
 func (s *Session) readLoop() {
 	buf := make([]byte, 16*1024)
 	for {
-		n, err := s.ptmx.Read(buf)
+		n, err := s.pty.Read(buf)
 		if n > 0 {
 			chunk := make([]byte, n)
 			copy(chunk, buf[:n])
@@ -256,29 +259,18 @@ func (s *Session) readLoop() {
 			s.mu.Unlock()
 		}
 		if err != nil {
-			if !errors.Is(err, io.EOF) {
-				// PTY closed on exit.
-			}
 			break
 		}
 	}
 
-	exitCode := 0
-	if err := s.cmd.Wait(); err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			exitCode = exitErr.ExitCode()
-		} else {
-			exitCode = -1
-		}
-	}
+	exitCode := s.pty.Wait()
 
 	s.mu.Lock()
 	s.info.Running = false
 	s.info.ExitCode = exitCode
-	if s.ptmx != nil {
-		_ = s.ptmx.Close()
-		s.ptmx = nil
+	if s.pty != nil {
+		_ = s.pty.Close()
+		s.pty = nil
 	}
 	codex := s.codex
 	s.codex = nil
@@ -311,18 +303,13 @@ func NewManager(onExit func(sessionID string, exitCode int)) *Manager {
 }
 
 func (m *Manager) Create(req protocol.TermCreateRequest, resolvedCommand string) (*Session, error) {
-	if runtime.GOOS == "windows" {
-		return nil, errors.New("ConPTY adapter pending on windows; Unix PTY active")
-	}
-
 	cmdPath := resolvedCommand
 	args := req.Args
 	if cmdPath == "" {
 		cmdPath = req.Command
 	}
 	if cmdPath == "" {
-		cmdPath = defaultUserShell()
-		args = []string{"-l"}
+		cmdPath, args = defaultUserShellArgs()
 	}
 
 	cwd := req.Cwd
@@ -352,11 +339,7 @@ func (m *Manager) Create(req protocol.TermCreateRequest, resolvedCommand string)
 		} // else it runs plainly, and speech goes to it as text
 	}
 
-	cmd := exec.Command(cmdPath, args...)
-	cmd.Dir = cwd
-	cmd.Env = enrichedEnv()
-
-	ptmx, err := ptyStartWithSize(cmd, cols, rows)
+	backend, err := ptyStart(cmdPath, args, cwd, enrichedEnv(), cols, rows)
 	if err != nil {
 		if codex != nil {
 			codex.Close()
@@ -383,8 +366,7 @@ func (m *Manager) Create(req protocol.TermCreateRequest, resolvedCommand string)
 			Running:   true,
 			CreatedAt: time.Now().Unix(),
 		},
-		cmd:    cmd,
-		ptmx:   ptmx,
+		pty:    backend,
 		ring:   newRingBuffer(defaultRingCapacity),
 		subs:   make(map[uint64]chan []byte),
 		done:   make(chan struct{}),
@@ -446,41 +428,90 @@ func (m *Manager) CloseAll() {
 	}
 }
 
+func defaultUserShellArgs() (string, []string) {
+	if runtime.GOOS == "windows" {
+		for _, sh := range []string{"pwsh.exe", "powershell.exe"} {
+			if lp, err := exec.LookPath(sh); err == nil && lp != "" {
+				return lp, []string{"-NoLogo"}
+			}
+		}
+		if cs := os.Getenv("COMSPEC"); cs != "" {
+			return cs, nil
+		}
+		return "cmd.exe", nil
+	}
+	return defaultUserShell(), []string{"-l"}
+}
+
 func defaultUserShell() string {
 	if sh := os.Getenv("SHELL"); sh != "" {
 		return sh
 	}
-	if _, err := os.Stat("/bin/zsh"); err == nil {
-		return "/bin/zsh"
+	for _, sh := range []string{"/bin/zsh", "/usr/bin/zsh", "/bin/bash", "/usr/bin/bash"} {
+		if _, err := os.Stat(sh); err == nil {
+			return sh
+		}
 	}
-	return "/bin/bash"
+	return "/bin/sh"
 }
 
 func enrichedEnv() []string {
 	home, _ := os.UserHomeDir()
-	extraPaths := []string{
-		"/opt/homebrew/bin",
-		"/usr/local/bin",
-		filepath.Join(home, ".local", "bin"),
-		filepath.Join(home, ".npm-global", "bin"),
-		"/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin",
-		"/Applications/Codex.app/Contents/Resources/codex-cli/bin",
-		"/Applications/Antigravity.app/Contents/Resources/app/bin",
-		"/Users/plan/Documents/Codex/tools/git-2.56.0/bin",
+	var extraPaths []string
+	if runtime.GOOS == "windows" {
+		appData := os.Getenv("APPDATA")
+		localAppData := os.Getenv("LOCALAPPDATA")
+		extraPaths = []string{
+			filepath.Join(home, ".local", "bin"),
+			filepath.Join(home, ".claude", "local"),
+			filepath.Join(home, ".bun", "bin"),
+			filepath.Join(home, ".cargo", "bin"),
+			filepath.Join(home, "go", "bin"),
+			filepath.Join(home, ".volta", "bin"),
+		}
+		if appData != "" {
+			extraPaths = append(extraPaths, filepath.Join(appData, "npm"))
+		}
+		if localAppData != "" {
+			extraPaths = append(extraPaths,
+				filepath.Join(localAppData, "Programs", "cursor", "resources", "app", "bin"),
+				filepath.Join(localAppData, "Programs", "Microsoft VS Code", "bin"),
+				filepath.Join(localAppData, "Programs", "Antigravity", "resources", "app", "bin"),
+				filepath.Join(localAppData, "Programs", "Windsurf", "resources", "app", "bin"),
+			)
+		}
+	} else {
+		extraPaths = []string{
+			"/opt/homebrew/bin",
+			"/usr/local/bin",
+			filepath.Join(home, ".local", "bin"),
+			filepath.Join(home, ".npm-global", "bin"),
+			filepath.Join(home, ".bun", "bin"),
+			filepath.Join(home, ".cargo", "bin"),
+			filepath.Join(home, "go", "bin"),
+			"/snap/bin",
+			"/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin",
+			"/Applications/Codex.app/Contents/Resources/codex-cli/bin",
+			"/Applications/Antigravity.app/Contents/Resources/app/bin",
+		}
 	}
-	curPath := os.Getenv("PATH")
-	pathParts := append(extraPaths, curPath)
 
 	envMap := map[string]string{}
+	pathKey := "PATH"
 	for _, kv := range os.Environ() {
 		if k, v, ok := strings.Cut(kv, "="); ok {
+			if strings.EqualFold(k, "PATH") {
+				pathKey = k
+			}
 			envMap[k] = v
 		}
 	}
-	envMap["PATH"] = strings.Join(pathParts, string(os.PathListSeparator))
+	curPath := envMap[pathKey]
+	pathParts := append(extraPaths, curPath)
+	envMap[pathKey] = strings.Join(pathParts, string(os.PathListSeparator))
 	envMap["TERM"] = "xterm-256color"
 	envMap["COLORTERM"] = "truecolor"
-	if envMap["LANG"] == "" {
+	if runtime.GOOS != "windows" && envMap["LANG"] == "" {
 		envMap["LANG"] = "en_US.UTF-8"
 	}
 
@@ -488,5 +519,35 @@ func enrichedEnv() []string {
 	for k, v := range envMap {
 		out = append(out, k+"="+v)
 	}
+	sort.Strings(out)
 	return out
+}
+
+// encodeUTF16EnvBlock builds a double-NUL-terminated UTF-16 environment block for Windows CreateProcessW.
+func encodeUTF16EnvBlock(env []string) []uint16 {
+	sorted := make([]string, 0, len(env))
+	for _, kv := range env {
+		if kv != "" && !strings.ContainsRune(kv, 0) {
+			sorted = append(sorted, kv)
+		}
+	}
+	sort.Slice(sorted, func(i, j int) bool {
+		ki, _, _ := strings.Cut(sorted[i], "=")
+		kj, _, _ := strings.Cut(sorted[j], "=")
+		return strings.ToUpper(ki) < strings.ToUpper(kj)
+	})
+	var block []uint16
+	for _, kv := range sorted {
+		for _, r := range kv {
+			if r <= 0xFFFF {
+				block = append(block, uint16(r))
+			} else {
+				r -= 0x10000
+				block = append(block, 0xD800+uint16((r>>10)&0x3FF), 0xDC00+uint16(r&0x3FF))
+			}
+		}
+		block = append(block, 0)
+	}
+	block = append(block, 0)
+	return block
 }

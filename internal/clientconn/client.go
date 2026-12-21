@@ -84,6 +84,7 @@ type Client struct {
 	rtcAt     time.Time     // when the current peer was offered
 	rtcUp     bool          // it has connected at some point
 	rtcRetry  time.Duration // how long a peer that hasn't connected gets before the next try
+	rtcAnew   bool          // make a new one whatever the current one says (RestartDirect)
 	rtcKick   chan struct{} // wakes the supervisor: the direct path just dropped
 	ports     *portfwd.Mux  // TCP connections carried to ports on the computer
 	fileMu    sync.Mutex
@@ -1118,6 +1119,10 @@ func (c *Client) rtcSupervisor() {
 func (c *Client) rtcDue(now time.Time) bool {
 	c.rtcMu.Lock()
 	defer c.rtcMu.Unlock()
+	if c.rtcAnew {
+		c.rtcAnew, c.rtcRetry = false, rtcFirstRetry
+		return true
+	}
 	if c.rtc != nil && c.rtc.IsConnected() {
 		c.rtcRetry = 0
 		return false

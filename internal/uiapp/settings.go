@@ -107,6 +107,8 @@ type UserSettings struct {
 	ClipboardShareOff bool `json:"clipboard_share_off,omitempty"`
 	// 通用: no notification when a device connects to this Mac (on by default).
 	ConnectNotifyOff bool `json:"connect_notify_off,omitempty"`
+	// 通用: closing the window quits the app, instead of leaving it in the menu bar (Mac).
+	QuitOnClose bool `json:"quit_on_close,omitempty"`
 }
 
 // PinnedWindow is a remote window the user manually added as a shortcut on the desktop dashboard.

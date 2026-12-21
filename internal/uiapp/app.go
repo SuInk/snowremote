@@ -102,7 +102,7 @@ type App struct {
 	win            *mygo.Window
 	pendingUI      chan func()
 	simulateMobile bool
-	// prefsSub is the 设置 page open one level down: "", "account", "creds" or "general".
+	// prefsSub is the 设置 page open, a key of prefsSubTitles; "" is the first one.
 	prefsSub  string
 	services  ui.Services
 	hasSvc    bool
@@ -141,15 +141,20 @@ type App struct {
 	permAccessOK        bool
 	awaitingScreenGrant bool
 	autoOpenWinID       uint32
-	viewer              bool          // this process is a viewer (viewer.go)
-	removeAsk           deviceRemoval // 我的设备: what the 移除 question is about
-	removeAskOpen       bool
-	hostOffAsk          bool // 设置: the 关闭控制 question is open
-	viewerShown         bool // its picture has been opened
-	viewerQuitting      bool
-	viewerAppID         string          // the app whose icon it wears
-	termAwait           map[string]bool // the sessions there were when a new terminal was asked for
-	termAwaitAt         time.Time
+	tray                *mygo.Tray // the menu bar icon (tray.go)
+	trayIcon            trayIcon
+	traySig             string // its menu, to tell a change
+	trayFailed          bool
+
+	viewer         bool          // this process is a viewer (viewer.go)
+	removeAsk      deviceRemoval // 我的设备: what the 移除 question is about
+	removeAskOpen  bool
+	hostOffAsk     bool // 设置: the 关闭控制 question is open
+	viewerShown    bool // its picture has been opened
+	viewerQuitting bool
+	viewerAppID    string          // the app whose icon it wears
+	termAwait      map[string]bool // the sessions there were when a new terminal was asked for
+	termAwaitAt    time.Time
 
 	// Remote Connection & Seamless Auto-Reconnect State
 	discovered       []discovery.DiscoveredHost
@@ -538,6 +543,9 @@ func (a *App) AttachWindow(win *mygo.Window) {
 			mygo.App.Quit()
 		}
 	})
+	if !a.viewer {
+		a.stayInMenuBar(win)
+	}
 	a.discovered = a.scanner.List()
 	a.refreshPermissionsUI()
 
@@ -580,6 +588,7 @@ func (a *App) AttachWindow(win *mygo.Window) {
 			case <-permCh:
 				a.runUI(func() {
 					a.refreshPermissionsUI()
+					a.syncTray()
 				})
 			}
 		}
@@ -768,6 +777,10 @@ func (a *App) View(c *ui.Context) {
 		}
 	}
 drained:
+	if windowHidden.Load() {
+		ui.Box(c) // put away in the menu bar: nothing to draw, nor pictures to fetch for it
+		return
+	}
 	a.viewerFrame()
 	a.syncAudio()
 
@@ -2128,6 +2141,7 @@ func (a *App) videoDecodeWorker() {
 			return
 		case vf := <-a.videoQ:
 			n := len(vf.Data)
+			platform.SetVideoFrameHint(int(vf.Width), int(vf.Height))
 			if a.useRGBADecode.Load() && vf.Codec != protocol.CodecH264 {
 				slot := &rgbas[next]
 				switch platform.DecodeVideoRGBA(vf.Data, true, slot) {

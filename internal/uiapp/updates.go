@@ -99,13 +99,13 @@ func InstallUpdateNow(ctx context.Context) error {
 }
 
 // relaunchArgs are the arguments of the app relaunched into an update: those
-// it started with but -install-update, which would install again, and any
-// earlier -updated-from, with -updated-from=from.
+// it started with but -install-update, which would install again, -hidden
+// and any earlier -updated-from, with -updated-from=from.
 func relaunchArgs(args []string, from string) []string {
 	out := make([]string, 0, len(args)+1)
 	for _, a := range args {
 		name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")
-		if strings.HasPrefix(a, "-") && (name == "install-update" || name == "updated-from") {
+		if strings.HasPrefix(a, "-") && (name == "install-update" || name == "updated-from" || name == "hidden") {
 			continue
 		}
 		out = append(out, a)

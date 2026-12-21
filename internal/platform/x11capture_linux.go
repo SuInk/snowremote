@@ -172,12 +172,16 @@ func (s *x11Session) jpegOf(pix []byte, w, h, maxW, quality int) ([]byte, int, i
 var pictureSeed = maphash.MakeSeed()
 
 func (p *linuxProvider) WindowThumbnail(windowID uint32, maxWidth int) ([]byte, int, int, error) {
+	if maxWidth <= 0 {
+		maxWidth = 480
+	}
+	if p.wl != nil {
+		data, w, h, _, err := p.wl.captureJPEG(maxWidth, 70)
+		return data, w, h, err
+	}
 	x, err := p.session()
 	if err != nil {
 		return nil, 0, 0, err
-	}
-	if maxWidth <= 0 {
-		maxWidth = 480
 	}
 	g := &x11Grabber{s: x} // one picture: no shared segment
 	pix, w, h, _, err := x.shot(g, windowID, false)
@@ -227,6 +231,9 @@ func (c *x11StreamCtrl) get() StreamOptions {
 // frames say which they are. The phone-shaped screen (FitWidth) isn't made here: the screen is
 // streamed as it is.
 func (p *linuxProvider) StartWindowStream(ctx context.Context, opts StreamOptions, onFrame func(CapturedFrame)) (StreamController, error) {
+	if p.wl != nil {
+		return p.wl.startStream(ctx, opts, onFrame)
+	}
 	x, err := p.session()
 	if err != nil {
 		return nil, err

@@ -17,3 +17,20 @@ func TestWinVKForName(t *testing.T) {
 		t.Errorf("mods = %v", mods)
 	}
 }
+
+func TestEncodeWinDropFilesAndIconPNG(t *testing.T) {
+	raw := encodeWinDropFiles([]string{`C:\Users\plan\a.txt`, `D:\b.png`})
+	if len(raw) <= 24 || raw[0] != 20 || raw[16] != 1 {
+		t.Fatalf("unexpected DROPFILES header: %v", raw[:min(20, len(raw))])
+	}
+	if raw[len(raw)-1] != 0 || raw[len(raw)-2] != 0 || raw[len(raw)-3] != 0 || raw[len(raw)-4] != 0 {
+		t.Fatalf("expected UTF-16 double-NUL suffix, got %v", raw[len(raw)-4:])
+	}
+
+	pix := make([]byte, 4*4*4)
+	pix[0], pix[1], pix[2], pix[3] = 255, 128, 64, 255
+	pngBytes, err := bgraIconToPNG(pix, 4)
+	if err != nil || len(pngBytes) < 16 || string(pngBytes[1:4]) != "PNG" {
+		t.Fatalf("bgraIconToPNG failed: len=%d err=%v", len(pngBytes), err)
+	}
+}

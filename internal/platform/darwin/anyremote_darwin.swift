@@ -1109,6 +1109,7 @@ final class PhoneScreen: @unchecked Sendable {
     private var users = 0
     private var generation = 0                // bumped by every acquire, to call off a pending release
     private var savedFrames: [UInt32: CGRect] = [:] // the display's windows before: macOS doesn't put back all of them
+    private var fillToken = 0 // the screen's shape last taken: calls off filling an earlier one
     private var savedMode: Int32 = -1 // the display's own mode before, to bring its picture back sharp
 
     /// What a display given back still needs, done a little later and off the lock, so that a stream
@@ -1142,6 +1143,7 @@ final class PhoneScreen: @unchecked Sendable {
                     users -= 1
                     return nil
                 }
+                fillSoonLocked()
                 return virtualID
             }
             // Another display has it. Switching from that one, its stream is just about to end.
@@ -1167,6 +1169,7 @@ final class PhoneScreen: @unchecked Sendable {
             }
         }
         users = 1
+        fillSoonLocked()
         return virtualID
     }
 
@@ -1175,7 +1178,10 @@ final class PhoneScreen: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard display != nil else { return false }
-        return size == (w, h) || reshapeLocked(w: w, h: h)
+        if size == (w, h) { return true }
+        guard reshapeLocked(w: w, h: h) else { return false }
+        fillSoonLocked()
+        return true
     }
 
     /// One stream is done with the screen: it goes once none uses it, after a moment.
@@ -1495,12 +1501,60 @@ final class PhoneScreen: @unchecked Sendable {
         return out
     }
 
+    // MARK: Filling the phone's screen
+
+    /// macOS squeezes the windows onto the phone's screen while the Dock still has the height it had
+    /// on the display, and only then makes the Dock smaller, which leaves a strip of desktop between
+    /// them. Once the Dock has settled, the squeezed windows get that strip.
+    private func fillSoonLocked() {
+        fillToken += 1
+        let token = fillToken
+        for delay in [1.0, 3.0] { // the second for a busy Mac, whose Dock takes longer
+            settleQueue.asyncAfter(deadline: .now() + delay) { [self] in fill(token: token) }
+        }
+    }
+
+    private func fill(token: Int) {
+        lock.lock()
+        let current = display != nil && fillToken == token
+        let id = virtualID, was = savedFrames
+        lock.unlock()
+        guard current, AXIsProcessTrusted() else { return }
+        // AppKit's screens are the main thread's. The headless host has no main run loop: it goes without.
+        DispatchQueue.main.async { [self] in
+            guard let screen = NSScreen.screens.first(where: {
+                ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id
+            }) else { return }
+            let frame = screen.frame, dock = screen.visibleFrame.minY - frame.minY
+            settleQueue.async { [self] in
+                let bounds = CGDisplayBounds(id)
+                guard bounds.size == frame.size else { return } // turned meanwhile
+                for (num, now) in Self.windowFrames(on: bounds) {
+                    guard let want = was[num], let h = phoneFilledHeight(now: now, was: want, bottom: bounds.maxY - dock) else { continue }
+                    lock.lock()
+                    let still = display != nil && fillToken == token
+                    lock.unlock()
+                    guard still else { return } // the display is its own again: its windows are being put back
+                    guard let info = findWindowBoundsAndPID(windowID: num), info.pid > 0,
+                          let axWin = matchAXWindow(appElem: AXUIElementCreateApplication(info.pid), targetBounds: info.bounds) else { continue }
+                    var size = CGSize(width: info.bounds.width, height: h)
+                    guard let sz = AXValueCreate(.cgSize, &size) else { continue }
+                    AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, sz)
+                }
+            }
+        }
+    }
+
     /// Moves and sizes each window that isn't where frames has it back there.
     private static func restore(_ frames: [UInt32: CGRect]) {
         for (id, want) in frames {
             guard let now = findWindowBoundsAndPID(windowID: id), now.pid > 0 else { continue } // closed meanwhile
             let b = now.bounds
             if abs(b.minX - want.minX) < 2 && abs(b.minY - want.minY) < 2 && abs(b.width - want.width) < 2 && abs(b.height - want.height) < 2 { continue }
+            if now.pid == getpid() {
+                restoreOwn(id, want)
+                continue
+            }
             guard let axWin = matchAXWindow(appElem: AXUIElementCreateApplication(now.pid), targetBounds: b) else { continue }
             var pos = want.origin, size = want.size
             guard let p = AXValueCreate(.cgPoint, &pos), let sz = AXValueCreate(.cgSize, &size) else { continue }
@@ -1510,6 +1564,26 @@ final class PhoneScreen: @unchecked Sendable {
             AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, p)
         }
     }
+
+    /// The same for a window of this app. Accessibility changes one's own windows on the calling
+    /// thread, and AppKit ends the process when that isn't the main one.
+    private static func restoreOwn(_ id: UInt32, _ want: CGRect) {
+        DispatchQueue.main.async {
+            guard let win = NSApplication.shared.window(withWindowNumber: Int(id)),
+                  let top = NSScreen.screens.first?.frame.maxY else { return }
+            // From the top down, as windows are listed, to AppKit's from the bottom up.
+            win.setFrame(NSRect(x: want.minX, y: top - want.maxY, width: want.width, height: want.height), display: true)
+        }
+    }
+}
+
+/// The height for a window at now on the phone's screen, was on the display before, with the Dock's
+/// top (or the screen's end) at bottom: down to there, at most as tall as it was. Nil for a window
+/// that isn't shorter than it was, or that has no room below.
+func phoneFilledHeight(now: CGRect, was: CGRect, bottom: CGFloat) -> CGFloat? {
+    guard now.height < was.height - 2 else { return nil }
+    let h = min(was.height, bottom - now.minY).rounded(.down)
+    return h > now.height + 2 ? h : nil
 }
 
 /// The argument that starts the app as the helper switching a virtual screen's mode.

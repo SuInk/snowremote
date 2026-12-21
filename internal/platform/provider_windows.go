@@ -108,7 +108,7 @@ func (p *winProvider) Permissions() PermissionStatus {
 
 func (p *winProvider) RequestPermissions() {}
 
-func (p *winProvider) LockStatus() ScreenLockStatus { return ScreenLockStatus{} }
+func (p *winProvider) LockStatus() ScreenLockStatus { return winLockStatus() }
 
 func (p *winProvider) UnlockScreen(password string, verifyOnly bool) (bool, error) {
 	return false, errors.New("Windows 主机暂不支持远程解锁屏幕")
@@ -177,9 +177,12 @@ func virtualScreen() (x, y, w, h int) {
 	return m(76), m(77), m(78), m(79) // SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN
 }
 
-// targetRect is a window's rectangle, or the whole desktop's for 0 or a display ID.
+// targetRect is a window's rectangle, or the chosen display's (or whole desktop's) for 0 or a display ID.
 func targetRect(id uint32) (x, y, w, h int, err error) {
 	if id == 0 || protocol.IsDisplayStream(id) {
+		if dx, dy, dw, dh, ok := displayRect(id); ok {
+			return dx, dy, dw, dh, nil
+		}
 		x, y, w, h = virtualScreen()
 		return x, y, w, h, nil
 	}
@@ -274,13 +277,7 @@ func (p *winProvider) ListWindows() ([]protocol.WindowInfo, error) {
 }
 
 func (p *winProvider) ListDisplays() ([]protocol.DisplayInfo, error) {
-	x, y, w, h := virtualScreen()
-	return []protocol.DisplayInfo{{
-		DisplayID: winDisplayID,
-		Name:      "整个桌面",
-		Main:      true,
-		Bounds:    protocol.Rect{X: float64(x), Y: float64(y), Width: float64(w), Height: float64(h)},
-	}}, nil
+	return enumWinDisplays(), nil
 }
 
 func validWindow(id uint32) (windows.HWND, error) {
@@ -330,8 +327,8 @@ func (p *winProvider) ResizeWindow(windowID uint32, width, height float64) error
 // ---- pictures ----
 
 // grab is a w×h picture (BGRX, w*4 bytes a row) of a window (PrintWindow, which draws it even when
-// covered) or of the desktop from (x, y).
-func grab(id uint32, x, y, w, h int) ([]byte, error) {
+// covered) or of the desktop from (x, y), optionally compositing the live cursor onto displays.
+func grab(id uint32, x, y, w, h int, showCursor bool) ([]byte, error) {
 	if w <= 0 || h <= 0 {
 		return nil, errors.New("窗口没有大小")
 	}
@@ -363,7 +360,8 @@ func grab(id uint32, x, y, w, h int) ([]byte, error) {
 	old, _, _ := pSelectObject.Call(mem, bmp)
 	defer pSelectObject.Call(mem, old)
 	ok := uintptr(0)
-	if id != 0 && !protocol.IsDisplayStream(id) {
+	isDisplay := id == 0 || protocol.IsDisplayStream(id)
+	if !isDisplay {
 		ok, _, _ = pPrintWindow.Call(uintptr(id), mem, 2) // PW_RENDERFULLCONTENT
 	}
 	if ok == 0 {
@@ -373,6 +371,9 @@ func grab(id uint32, x, y, w, h int) ([]byte, error) {
 	if ok == 0 {
 		return nil, errors.New("截图失败")
 	}
+	if showCursor && isDisplay {
+		drawWinCursor(mem, x, y)
+	}
 	pix := make([]byte, w*h*4)
 	copy(pix, unsafe.Slice((*byte)(bits), len(pix)))
 	return pix, nil
@@ -380,12 +381,12 @@ func grab(id uint32, x, y, w, h int) ([]byte, error) {
 
 var winLayout = pixelLayout{2, 1, 0}
 
-func shot(id uint32) (pix []byte, w, h int, sum uint64, err error) {
+func shot(id uint32, showCursor bool) (pix []byte, w, h int, sum uint64, err error) {
 	x, y, w, h, err := targetRect(id)
 	if err != nil {
 		return nil, 0, 0, 0, err
 	}
-	if pix, err = grab(id, x, y, w, h); err != nil {
+	if pix, err = grab(id, x, y, w, h, showCursor); err != nil {
 		return nil, 0, 0, 0, err
 	}
 	return pix, w, h, maphash.Bytes(pictureSeed, pix), nil
@@ -407,7 +408,7 @@ func (p *winProvider) WindowThumbnail(windowID uint32, maxWidth int) ([]byte, in
 	if maxWidth <= 0 {
 		maxWidth = 480
 	}
-	pix, w, h, _, err := shot(windowID)
+	pix, w, h, _, err := shot(windowID, false)
 	if err != nil {
 		return nil, 0, 0, err
 	}
@@ -462,7 +463,7 @@ func (p *winProvider) StartWindowStream(ctx context.Context, opts StreamOptions,
 		for {
 			o := ctrl.get()
 			start := time.Now()
-			pix, w, h, sum, err := shot(opts.WindowID)
+			pix, w, h, sum, err := shot(opts.WindowID, o.ShowCursor)
 			var data []byte
 			if err == nil && (sum != lastSum || time.Since(lastSent) >= 2*time.Second) {
 				data, w, h, err = jpegOf(pix, w, h, o.MaxWidth, o.Quality)

@@ -5,6 +5,7 @@ import (
 	"flag"
 	"log"
 	"os"
+	"runtime"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -27,6 +28,7 @@ func main() {
 		autoWin     = flag.Uint("auto-window", 0, "Optional window ID to auto-open on connect after permission restart")
 		installUp   = flag.Bool("install-update", false, "Install a newer version, if there is one, and relaunch into it")
 		updatedFrom = flag.String("updated-from", "", "The version an update relaunched from (set by the updater)")
+		hidden      = flag.Bool("hidden", false, "Start without showing the window (an update installed while the app was only in the menu bar)")
 		viewer      = flag.Bool("viewer", false, "Show one remote window (-auto-window) of -connect in a window of its own, with its own Dock icon")
 	)
 	flag.Parse()
@@ -78,6 +80,9 @@ func main() {
 			// A slim bar, the traffic lights centered in it.
 			barH, lights = uiapp.ViewerBarHeight, &mygo.Point{X: 12, Y: 10}
 		}
+		if runtime.GOOS != "darwin" {
+			lights = nil
+		}
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:          "AnyRemote",
 			Width:          w,
@@ -94,6 +99,9 @@ func main() {
 			Content:         ui.View(state.View),
 		})
 		state.AttachWindow(win)
+		if *hidden && !*viewer {
+			state.StartHidden()
+		}
 	})
 
 	if err := mygo.App.Run(); err != nil {
