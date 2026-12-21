@@ -89,14 +89,6 @@ func macField(c *ui.Context, in ui.Element) ui.Element {
 	return in.Height(26).Radius(6).Background(bg).Border(0.5, macHairline(t)).FontSize(13)
 }
 
-// macKV is a System Settings row: label on the left, value or controls on the right.
-func macKV(c *ui.Context, label string, trailing func()) {
-	ui.Row(c).FillWidth().MinHeight(40).Padding(6, 12).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).FontSize(13).Grow(1).MinWidth(0).SingleLine()
-		trailing()
-	})
-}
-
 // macDivider separates rows inside a group.
 func macDivider(c *ui.Context) {
 	ui.Box(c).FillWidth().Height(0.5).Margin(0, 12).Background(macHairline(c.Theme()))

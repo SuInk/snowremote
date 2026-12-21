@@ -133,7 +133,8 @@ func macSheet(c *ui.Context, open *bool, w float32, body func()) {
 		if !t.Dark {
 			bg = ui.Hex("#FFFFFF")
 		}
-		panel.Width(w).Padding(20, 20, 18, 20).Gap(14).Radius(14).Background(bg).
+		winW, _ := c.Size()
+		panel.Width(min(w, winW-32)).Padding(20, 20, 18, 20).Gap(14).Radius(14).Background(bg).
 			Border(0.5, t.Text.Alpha(0.12)).Shadow(0, 24, 60, 0, ui.RGBA(0, 0, 0, 0.45))
 		body()
 	})
@@ -167,7 +168,7 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 		// As 设置 shows things: a grouped card of rows, soft capsule buttons.
 		groupedCard(c, func() {
 			for _, dh := range bestRoutes(a.discovered) {
-				if dh.Endpoint == localEP || dh.Host.HostID == selfID || (a.localHost != nil && dh.Host.HostID == a.localHost.HostInfo().HostID) {
+				if dh.Endpoint == localEP || dh.Host.HostID == selfID || (a.localHost != nil && dh.Host.HostID == a.localHost.HostID()) {
 					continue
 				}
 				if n > 0 {

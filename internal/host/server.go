@@ -356,6 +356,10 @@ func (s *Server) RequestPermissions() {
 	s.plat.RequestPermissions()
 }
 
+// HostID is HostInfo's HostID alone, without asking the system about permissions and the lock: cheap
+// enough for every frame of a UI.
+func (s *Server) HostID() string { return s.auth.Identity().DeviceID }
+
 func (s *Server) HostInfo() protocol.HostInfo {
 	perms := s.plat.Permissions()
 	lock := s.plat.LockStatus()

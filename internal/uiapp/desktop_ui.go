@@ -214,7 +214,7 @@ func (a *App) sidebarComputers() (online []sideComputer) {
 	selfID := a.authStore.Identity().DeviceID
 	seen := map[string]bool{selfID: true}
 	if a.localHost != nil {
-		seen[a.localHost.HostInfo().HostID] = true
+		seen[a.localHost.HostID()] = true
 	}
 	for _, dh := range bestRoutes(a.discovered) {
 		if dh.Endpoint == localEP || seen[dh.Host.HostID] {

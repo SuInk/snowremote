@@ -101,6 +101,13 @@ func TestSettingsHoldTailscale(t *testing.T) {
 	tt := ui.NewTesterWith(a.View, 412, 868, ui.TesterOptions{})
 	tt.SetScale(2)
 	tt.SetInsets(50, 0, 28, 0)
+	if !pump(t, tt, 2*time.Second, func() bool { return tt.HasText("设置") && tt.HasText("Tailscale") }) {
+		t.Fatalf("settings page; texts: %v", tt.Texts())
+	}
+	snap(t, tt, "prefs.png")
+	if err := tt.Click("Tailscale"); err != nil {
+		t.Fatal(err)
+	}
 	if !pump(t, tt, 2*time.Second, func() bool { return tt.HasText("内置 Tailscale") }) {
 		t.Fatalf("settings page; texts: %v", tt.Texts())
 	}
@@ -109,7 +116,7 @@ func TestSettingsHoldTailscale(t *testing.T) {
 			t.Errorf("settings still offer %q", gone)
 		}
 	}
-	snap(t, tt, "prefs.png")
+	snap(t, tt, "prefs_tailscale.png")
 }
 
 func TestDevicesPageOffersSignIn(t *testing.T) {
