@@ -55,6 +55,7 @@ type darwinProvider struct {
 	setPrivacyCurtain   func(on int32)
 	streamStart3        func(windowID uint32, maxFPS, maxWidth, quality, showCursor, codec, fitW, fitH int32) uint64
 	streamPhoneScreen   func(handle uint64) int32
+	phoneScreenReady    func(windowID uint32) int32
 	streamFit           func(handle uint64, w, h int32) int32
 	streamPollH264      func(handle uint64, outSeq *uint64, outW *uint32, outH *uint32, outTs *uint64, outKey *int32, outCodec *int32, outLen *int32) uintptr
 	streamKeyframe      func(handle uint64)
@@ -115,6 +116,7 @@ func NewProvider() (Provider, error) {
 	purego.RegisterLibFunc(&p.streamStart3, cachedLib, "ar_stream_start3")
 	purego.RegisterLibFunc(&p.setPrivacyCurtain, cachedLib, "ar_set_privacy_curtain")
 	purego.RegisterLibFunc(&p.streamPhoneScreen, cachedLib, "ar_stream_phone_screen")
+	purego.RegisterLibFunc(&p.phoneScreenReady, cachedLib, "ar_phone_screen_ready")
 	purego.RegisterLibFunc(&p.streamFit, cachedLib, "ar_stream_fit")
 	purego.RegisterLibFunc(&p.writeClipboardFiles, cachedLib, "ar_write_clipboard_files")
 	purego.RegisterLibFunc(&p.streamPollH264, cachedLib, "ar_stream_poll_h264")
@@ -141,7 +143,7 @@ func ensureDarwinDylib() (string, error) {
 		}
 		for _, c := range candidates {
 			if _, err := os.Stat(c); err == nil {
-				if h, err := purego.Dlopen(c, purego.RTLD_NOW|purego.RTLD_LOCAL); err == nil {
+				if h, err := purego.Dlopen(c, purego.RTLD_LAZY|purego.RTLD_LOCAL); err == nil {
 					if _, symErr := purego.Dlsym(h, "ar_unlock_screen"); symErr == nil {
 						return c, nil
 					}
@@ -465,6 +467,11 @@ func (c *darwinStreamCtrl) SetDisplayFit(width, height int, exact bool) {
 	}
 }
 
+// PhoneScreenReady reports whether a display's phone-shaped screen is there already.
+func (p *darwinProvider) PhoneScreenReady(windowID uint32) bool {
+	return p.phoneScreenReady(windowID) == 1
+}
+
 // SetPrivacyCurtain covers this Mac's screens, or uncovers them (隐私屏保).
 func (p *darwinProvider) SetPrivacyCurtain(on bool) {
 	var v int32
@@ -638,20 +645,30 @@ func (p *darwinProvider) takeLastError() string {
 // screen can't do (internal/platform/darwin, PhoneScreen). Otherwise it returns at once. Mains
 // call it first thing.
 func RunHelper(args []string) {
-	if len(args) != 5 || args[1] != displayModeHelperFlag {
+	if (len(args) != 5 && len(args) != 6) || args[1] != displayModeHelperFlag {
 		return
 	}
-	var id uint32
+	var id, mirrorPhysical uint32
 	var w, pw int32
 	if _, err := fmt.Sscan(args[2]+" "+args[3]+" "+args[4], &id, &w, &pw); err != nil {
-		os.Exit(3)
+		os.Exit(5)
 	}
-	if _, err := NewProvider(); err != nil {
+	if len(args) == 6 {
+		if _, err := fmt.Sscan(args[5], &mirrorPhysical); err != nil {
+			os.Exit(5)
+		}
+	}
+	dylibPath, err := ensureDarwinDylib()
+	if err != nil {
 		os.Exit(4)
 	}
-	var helper func(id uint32, w, pw int32) int32
-	purego.RegisterLibFunc(&helper, cachedLib, "ar_display_mode_helper")
-	os.Exit(int(helper(id, w, pw)))
+	lib, err := purego.Dlopen(dylibPath, purego.RTLD_LAZY|purego.RTLD_LOCAL)
+	if err != nil {
+		os.Exit(4)
+	}
+	var helper func(id uint32, w, pw int32, mirrorPhysical uint32) int32
+	purego.RegisterLibFunc(&helper, lib, "ar_display_mode_helper")
+	os.Exit(int(helper(id, w, pw, mirrorPhysical)))
 }
 
 // displayModeHelperFlag starts the app as RunHelper's display mode switcher (the Swift side's

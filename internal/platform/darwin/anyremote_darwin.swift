@@ -506,8 +506,8 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
 
         // A display that just stopped mirroring the phone-shaped screen (or the screen just made)
         // takes ScreenCaptureKit a moment to list: ask again for a little while.
-        for attempt in 0..<(displayID != nil ? 12 : 1) {
-            if attempt > 0 { Thread.sleep(forTimeInterval: 0.25) }
+        for attempt in 0..<(displayID != nil ? 60 : 1) {
+            if attempt > 0 { Thread.sleep(forTimeInterval: 0.05) }
             SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { [weak self] content, err in
                 contentError = err
                 if let self = self, let content = content {
@@ -1170,6 +1170,7 @@ final class PhoneScreen: @unchecked Sendable {
         }
         users = 1
         fillSoonLocked()
+        keepMirrored()
         return virtualID
     }
 
@@ -1235,8 +1236,8 @@ final class PhoneScreen: @unchecked Sendable {
         autoreleasepool { makePooled(physical: physical, w: w, h: h) }
     }
 
-    private func reshapeLocked(w: Int, h: Int) -> Bool {
-        autoreleasepool { reshapePooled(w: w, h: h) }
+    private func reshapeLocked(w: Int, h: Int, mirrorPhysical: CGDirectDisplayID = 0, mirrored: UnsafeMutablePointer<Bool>? = nil) -> Bool {
+        autoreleasepool { reshapePooled(w: w, h: h, mirrorPhysical: mirrorPhysical, mirrored: mirrored) }
     }
 
     private func teardownLocked() {
@@ -1308,28 +1309,70 @@ final class PhoneScreen: @unchecked Sendable {
                          bounds: CGDisplayBounds(physical), main: CGMainDisplayID() == physical)
         savedFrames = before.flatMap { $0.frames.isEmpty ? nil : $0.frames } ?? Self.windowFrames(on: CGDisplayBounds(physical))
         savedMode = before?.mode ?? DisplayLink.currentMode(physical)
-        guard reshapeLocked(w: w, h: h) else { return false }
+        var mirrored = false
+        guard reshapeLocked(w: w, h: h, mirrorPhysical: physical, mirrored: &mirrored) else { return false }
+        if mirrored { return true }
 
-        // The display shows what the phone-shaped screen shows. For this app only: undone when it quits.
-        var cfg: CGDisplayConfigRef?
-        guard CGBeginDisplayConfiguration(&cfg) == .success else {
-            setLastError("could not begin mirroring display \(physical)")
-            return false
-        }
-        if CGConfigureDisplayMirrorOfDisplay(cfg, physical, id) != .success {
-            CGCancelDisplayConfiguration(cfg)
-            setLastError("could not mirror display \(physical)")
-            return false
-        }
-        guard CGCompleteDisplayConfiguration(cfg, .forAppOnly) == .success else {
-            setLastError("could not mirror display \(physical)")
-            return false
-        }
-        return waitForBounds(w: w, h: h)
+        return mirrorLocked()
     }
 
-    /// Offers the modes of a w × h point screen and switches to the Retina one.
-    private func reshapePooled(w: Int, h: Int) -> Bool {
+    /// Makes the display show what the phone-shaped screen shows.
+    private func mirrorLocked() -> Bool {
+        // Committed for the session so WindowServer's post-hotplug settling doesn't revert an
+        // app-only overlay; teardownPooled unmirrors with .forSession, and if this process dies
+        // WindowServer destroys the virtual display which unmirrors physicalID automatically.
+        var cfg: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&cfg) == .success else {
+            setLastError("could not begin mirroring display \(physicalID)")
+            return false
+        }
+        if CGConfigureDisplayMirrorOfDisplay(cfg, physicalID, virtualID) != .success {
+            CGCancelDisplayConfiguration(cfg)
+            setLastError("could not mirror display \(physicalID)")
+            return false
+        }
+        guard CGCompleteDisplayConfiguration(cfg, .forSession) == .success else {
+            setLastError("could not mirror display \(physicalID)")
+            return false
+        }
+        return waitForBounds(w: size.0, h: size.1)
+    }
+
+    /// The display was once seen to stop mirroring a second or so after it began, which leaves the
+    /// phone an empty screen beside it: looks after it, and mirrors again.
+    private func keepMirrored() {
+        let id = virtualID
+        for delay in [0.3, 0.7, 1.5, 3.0] {
+            settleQueue.asyncAfter(deadline: .now() + delay) { [self] in
+                _ = Self.onlineDisplays()
+                lock.lock()
+                let needRepair = display != nil && virtualID == id && users > 0 && CGDisplayMirrorsDisplay(physicalID) != id
+                var repaired = false
+                if needRepair {
+                    NSLog("AnyRemote: display %u stopped showing the phone's screen, once more", physicalID)
+                    repaired = mirrorLocked()
+                    if repaired { fillSoonLocked() }
+                }
+                lock.unlock()
+                if repaired {
+                    sessionsLock.lock()
+                    let active = sessions.values.filter { $0.captureDisplay == id }
+                    sessionsLock.unlock()
+                    for s in active { s.requestKeyframe() }
+                }
+            }
+        }
+    }
+
+    private enum HelperResult {
+        case done     // mode switched (and mirrored when mirrorPhysical != 0)
+        case modeOnly // mode switched, caller must mirror separately
+        case failed
+    }
+
+    /// Offers the modes of a w × h point screen and switches to the Retina one (optionally
+    /// mirroring mirrorPhysical onto it in the same atomic display configuration transaction).
+    private func reshapePooled(w: Int, h: Int, mirrorPhysical: CGDirectDisplayID = 0, mirrored: UnsafeMutablePointer<Bool>? = nil) -> Bool {
         let modes = [Self.mode(w * 2, h * 2), Self.mode(w, h)].compactMap { $0 }
         guard let vd = display, modes.count == 2,
               let settingsClass = NSClassFromString("CGVirtualDisplaySettings") as? NSObject.Type else {
@@ -1346,7 +1389,9 @@ final class PhoneScreen: @unchecked Sendable {
             setLastError("CGVirtualDisplay refused its modes")
             return false
         }
-        guard switchToRetina(w: w) else { return false }
+        let res = switchToRetina(w: w, mirrorPhysical: mirrorPhysical)
+        guard res != .failed else { return false }
+        mirrored?.pointee = (mirrorPhysical != 0 && res == .done)
         size = (w, h)
         return waitForBounds(w: w, h: h)
     }
@@ -1362,39 +1407,39 @@ final class PhoneScreen: @unchecked Sendable {
         return Unmanaged<NSObject>.fromOpaque(made).takeRetainedValue()
     }
 
-    /// Has a copy of the app switch the screen to w points at two pixels each.
-    private func switchToRetina(w: Int) -> Bool {
-        guard let exe = Bundle.main.executablePath ?? CommandLine.arguments.first else { return false }
+    /// Has a copy of the app switch the screen to w points at two pixels each (and optionally
+    /// mirror mirrorPhysical onto it in the same transaction).
+    private func switchToRetina(w: Int, mirrorPhysical: CGDirectDisplayID = 0) -> HelperResult {
+        guard let exe = Bundle.main.executablePath ?? CommandLine.arguments.first else { return .failed }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: exe)
-        p.arguments = [displayModeHelperFlag, "\(virtualID)", "\(w)", "\(w * 2)"]
+        p.arguments = [displayModeHelperFlag, "\(virtualID)", "\(w)", "\(w * 2)", "\(mirrorPhysical)"]
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         do { try p.run() } catch {
             setLastError("display mode helper: \(error.localizedDescription)")
-            return false
+            return .failed
         }
         let done = DispatchSemaphore(value: 0)
         p.terminationHandler = { _ in done.signal() }
         if p.isRunning && done.wait(timeout: .now() + 8) == .timedOut {
             p.terminate()
             setLastError("display mode helper timed out")
-            return false
+            return .failed
         }
-        guard p.terminationStatus == 0 else {
-            setLastError("display mode helper failed (\(p.terminationStatus))")
-            return false
-        }
-        return true
+        if p.terminationStatus == 0 { return .done }
+        if p.terminationStatus == 3 { return .modeOnly }
+        setLastError("display mode helper failed (\(p.terminationStatus))")
+        return .failed
     }
 
     /// Waits for the screen to take its new size, which a moment after the switch is what the
     /// stream will capture.
     private func waitForBounds(w: Int, h: Int) -> Bool {
-        for _ in 0..<120 { // usually well under a second, but two seconds and more on a busy Mac
+        for _ in 0..<300 { // usually well under a second, up to 6s on a busy Mac
             let b = CGDisplayBounds(virtualID)
             if Int(b.width) == w && Int(b.height) == h { return true }
-            Thread.sleep(forTimeInterval: 0.05)
+            Thread.sleep(forTimeInterval: 0.02)
         }
         setLastError("phone screen did not take \(w)×\(h)")
         return false
@@ -1406,7 +1451,7 @@ final class PhoneScreen: @unchecked Sendable {
             var cfg: CGDisplayConfigRef?
             if CGBeginDisplayConfiguration(&cfg) == .success {
                 if CGConfigureDisplayMirrorOfDisplay(cfg, physicalID, kCGNullDirectDisplay) == .success {
-                    CGCompleteDisplayConfiguration(cfg, .forAppOnly)
+                    CGCompleteDisplayConfiguration(cfg, .forSession)
                 } else {
                     CGCancelDisplayConfiguration(cfg)
                 }
@@ -1591,16 +1636,19 @@ let displayModeHelperFlag = "--anyremote-display-mode"
 
 /// Switches the display to the mode w points wide at pw pixels, from a process other than the one
 /// that made the display (which can't see its modes): the app started again with
-/// displayModeHelperFlag. 0 when switched; 1 when the mode never showed up; 2 when the switch failed.
+/// displayModeHelperFlag. When mirrorPhysicalID != 0, mirrors that physical display onto displayID
+/// in the same atomic .forSession transaction.
+/// Returns 0 when switched (and mirrored if asked); 1 when the mode never showed up; 2 on failure;
+/// 3 when mode switched but combined mirroring was rejected (caller should mirror separately).
 @_cdecl("ar_display_mode_helper")
-public func ar_display_mode_helper(_ displayID: UInt32, _ w: Int32, _ pw: Int32) -> Int32 {
+public func ar_display_mode_helper(_ displayID: UInt32, _ w: Int32, _ pw: Int32, _ mirrorPhysicalID: UInt32) -> Int32 {
     var mode: CGDisplayMode?
-    for _ in 0..<60 { // the screen's modes show up a moment after it is made
+    for _ in 0..<300 { // the screen's modes show up a moment after it is made (up to 6s)
         let opts = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue] as CFDictionary
         let all = (CGDisplayCopyAllDisplayModes(displayID, opts) as? [CGDisplayMode]) ?? []
         mode = all.first { $0.width == Int(w) && $0.pixelWidth == Int(pw) }
         if mode != nil { break }
-        Thread.sleep(forTimeInterval: 0.1)
+        Thread.sleep(forTimeInterval: 0.02)
     }
     guard let mode else { return 1 }
     var cfg: CGDisplayConfigRef?
@@ -1608,6 +1656,21 @@ public func ar_display_mode_helper(_ displayID: UInt32, _ w: Int32, _ pw: Int32)
     guard CGConfigureDisplayWithDisplayMode(cfg, displayID, mode, nil) == .success else {
         CGCancelDisplayConfiguration(cfg)
         return 2
+    }
+    if mirrorPhysicalID != 0 {
+        if CGConfigureDisplayMirrorOfDisplay(cfg, mirrorPhysicalID, displayID) == .success {
+            if CGCompleteDisplayConfiguration(cfg, .forSession) == .success {
+                return 0
+            }
+            var modeOnly: CGDisplayConfigRef?
+            guard CGBeginDisplayConfiguration(&modeOnly) == .success else { return 2 }
+            guard CGConfigureDisplayWithDisplayMode(modeOnly, displayID, mode, nil) == .success else {
+                CGCancelDisplayConfiguration(modeOnly)
+                return 2
+            }
+            return CGCompleteDisplayConfiguration(modeOnly, .forSession) == .success ? 3 : 2
+        }
+        return CGCompleteDisplayConfiguration(cfg, .forSession) == .success ? 3 : 2
     }
     // For the session, not this helper only, which quits straight away. It belongs to the virtual
     // screen alone, so it goes with it.
@@ -2591,6 +2654,14 @@ public func ar_stream_start3(_ windowID: UInt32, _ maxFPS: Int32, _ maxWidth: In
     sessions[handle] = sess
     sessionsLock.unlock()
     return handle
+}
+
+/// 1 when a stream of this whole display through a phone-shaped screen can start at once: the screen
+/// is still there from before. Otherwise it is made first, which takes the Mac seconds.
+@_cdecl("ar_phone_screen_ready")
+public func ar_phone_screen_ready(_ windowID: UInt32) -> Int32 {
+    guard let d = displayIDOfStream(windowID) else { return 0 }
+    return PhoneScreen.shared.shownNow?.physical == d ? 1 : 0
 }
 
 /// The next H.264 picture of an H.264 stream, oldest first; outKey is 1 for a keyframe.

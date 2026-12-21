@@ -1933,7 +1933,7 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	case "h264":
 		initOpts.Codec = protocol.CodecH264
 	}
-	ctrl, err := c.srv.plat.StartWindowStream(ctx, initOpts, func(cf platform.CapturedFrame) {
+	onFrame := func(cf platform.CapturedFrame) {
 		if protocol.IsVideo(cf.Codec) {
 			c.sendH264(ws, cf)
 			return
@@ -1983,7 +1983,8 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 			default:
 			}
 		}
-	})
+	}
+	ctrl, err := c.startCapture(ctx, ws, initOpts, onFrame)
 	if err != nil {
 		cancel()
 		c.streamMu.Lock()
@@ -2004,6 +2005,55 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	if first {
 		go c.sendStreamStats(ctx)
 	}
+}
+
+// firstPictureWait is how long the picture of a display as it is may keep its phone-shaped screen waiting.
+const firstPictureWait = 1500 * time.Millisecond
+
+// startCapture starts the capture of a stream. Making a display's phone-shaped screen takes a Mac
+// seconds, so the phone first gets one picture of the display as it is to look at. Strictly one after
+// the other: while the Mac rearranges its screens no picture gets out, and with a capture of the
+// display still running the display was seen to stop mirroring the phone's screen.
+func (c *clientConn) startCapture(ctx context.Context, ws *winStream, opts platform.StreamOptions, onFrame func(platform.CapturedFrame)) (platform.StreamController, error) {
+	r, ok := c.srv.plat.(platform.PhoneScreenReadier)
+	if !ok || opts.FitWidth <= 0 || opts.FitHeight <= 0 || r.PhoneScreenReady(opts.WindowID) {
+		return c.srv.plat.StartWindowStream(ctx, opts, onFrame)
+	}
+	var mu sync.Mutex // guards over: none of the old pictures after the new
+	over := false
+	shown := make(chan struct{}, 1)
+	plainCtx, stopPlain := context.WithCancel(ctx)
+	defer stopPlain()
+	plain := opts
+	plain.FitWidth, plain.FitHeight, plain.FitExact = 0, 0, false
+	if _, err := c.srv.plat.StartWindowStream(plainCtx, plain, func(cf platform.CapturedFrame) {
+		mu.Lock()
+		defer mu.Unlock()
+		if over {
+			return
+		}
+		onFrame(cf)
+		select {
+		case shown <- struct{}{}:
+		default:
+		}
+	}); err == nil {
+		select {
+		case <-shown:
+		case <-time.After(firstPictureWait):
+		case <-ctx.Done():
+		}
+		mu.Lock()
+		over = true
+		mu.Unlock()
+		stopPlain()
+		time.Sleep(150 * time.Millisecond) // the capture ends a moment after
+	}
+	if c.isClosed() || ctx.Err() != nil {
+		return nil, errors.New("the stream was stopped")
+	}
+	ws.needKey.Store(true) // the new shape begins with a keyframe
+	return c.srv.plat.StartWindowStream(ctx, opts, onFrame)
 }
 
 // sendH264 sends one video picture. None may be skipped quietly, since each builds on the last:

@@ -43,6 +43,12 @@ type PrivacyCurtain interface {
 	SetPrivacyCurtain(on bool)
 }
 
+// PhoneScreenReadier is a Provider that tells whether the phone-shaped screen of a display (a stream
+// with FitWidth and FitHeight) is there already. When it isn't, starting such a stream takes seconds.
+type PhoneScreenReadier interface {
+	PhoneScreenReady(windowID uint32) bool
+}
+
 type DisplayFitter interface {
 	SetDisplayFit(width, height int, exact bool)
 }
