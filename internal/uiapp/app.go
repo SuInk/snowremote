@@ -102,7 +102,7 @@ type App struct {
 	win            *mygo.Window
 	pendingUI      chan func()
 	simulateMobile bool
-	// prefsSub is the 设置 page open one level down: "", "account", "creds" or "general".
+	// prefsSub is the 设置 page open, a key of prefsSubTitles; "" is the first one.
 	prefsSub  string
 	services  ui.Services
 	hasSvc    bool
@@ -543,6 +543,9 @@ func (a *App) AttachWindow(win *mygo.Window) {
 			mygo.App.Quit()
 		}
 	})
+	if !a.viewer {
+		a.stayInMenuBar(win)
+	}
 	a.discovered = a.scanner.List()
 	a.refreshPermissionsUI()
 
@@ -774,6 +777,10 @@ func (a *App) View(c *ui.Context) {
 		}
 	}
 drained:
+	if windowHidden.Load() {
+		ui.Box(c) // put away in the menu bar: nothing to draw, nor pictures to fetch for it
+		return
+	}
 	a.viewerFrame()
 	a.syncAudio()
 

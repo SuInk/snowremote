@@ -13,7 +13,7 @@ import (
 )
 
 func TestRelaunchArgs(t *testing.T) {
-	got := relaunchArgs([]string{"-no-local-host", "-install-update", "--install-update=true", "-updated-from=1.0.0", "-connect", "mac:7890"}, "1.0.1")
+	got := relaunchArgs([]string{"-no-local-host", "-install-update", "--install-update=true", "-updated-from=1.0.0", "-hidden", "-connect", "mac:7890"}, "1.0.1")
 	want := []string{"-no-local-host", "-connect", "mac:7890", "-updated-from=1.0.1"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("relaunchArgs = %q, want %q", got, want)

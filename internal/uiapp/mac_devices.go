@@ -460,7 +460,7 @@ func (a *App) buildDeviceMenu(m *ui.Menu, d sideDevice) {
 		return
 	}
 	if m.Item(tr("设置")).Chosen() {
-		a.page = navPreferences
+		a.page, a.prefsSub = navPreferences, "host"
 	}
 }
 
@@ -618,7 +618,7 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 								sf(c, "chevron.right", svgChevronRight, 11).Color(t.TextMuted)
 							})
 							if b.Clicked() {
-								a.page = navPreferences
+								a.page, a.prefsSub = navPreferences, "host"
 							}
 							rowIdx++
 						}
@@ -785,7 +785,7 @@ func (a *App) renderSelfDeviceHero(c *ui.Context, d sideDevice, status string, c
 	ui.Box(c).Height(20)
 	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 		if deviceAction(c, "dev-act-prefs", "gearshape", svgGear, tr("共享与权限"), false) {
-			a.page = navPreferences
+			a.page, a.prefsSub = navPreferences, "host"
 		}
 	})
 	ui.Column(c).Width(480).Margin(28, 0, 0, 0).Children(func() {

@@ -255,7 +255,11 @@ func installAndRelaunch(ctx context.Context, up *mygo.Update, waitIdle bool) err
 		}
 	}
 	log.Printf("updates: relaunching into %s", up.Version)
-	mygo.App.Relaunch(relaunchArgs(os.Args[1:], from)...)
+	args := relaunchArgs(os.Args[1:], from)
+	if windowHidden.Load() {
+		args = append(args, "-hidden") // an update doesn't bring the window back up
+	}
+	mygo.App.Relaunch(args...)
 	return nil
 }
 

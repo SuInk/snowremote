@@ -1144,5 +1144,12 @@
   "添加应用": "Add App",
   "连上它，新建或接着用终端": "Connect to open or resume a terminal",
   "断开 %s": "Disconnect %s",
-  "打开 AnyRemote": "Open AnyRemote"
+  "打开 AnyRemote": "Open AnyRemote",
+  "启动和关闭": "Opening and closing",
+  "控制别的电脑": "Controlling other computers",
+  "关闭窗口后留在菜单栏": "Stay in the menu bar when the window closes",
+  "关闭窗口只是收起来，其他设备仍能控制这台 Mac。要完全退出，点菜单栏图标里的退出。": "Closing the window only puts it away; other devices can still control this Mac. To quit, use Quit in the menu bar icon.",
+  "开机时打开 菜单栏 关闭 语言 更新 版本": "open at login menu bar close language updates version",
+  "被控制 权限 保持唤醒 通知 剪贴板 本机地址": "controlled permissions keep awake notifications clipboard address",
+  "远程控制 声音 SSH 服务器": "remote control sound SSH servers"
 }
