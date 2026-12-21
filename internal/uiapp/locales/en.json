@@ -1132,5 +1132,7 @@
   "终端在电脑上一直运行，断开后再连上还能接着用。": "Terminals keep running on the computer. Disconnect, reconnect, and pick up where you left off.",
   "在线 %d": "Online %d",
   "添加应用": "Add App",
-  "连上它，新建或接着用终端": "Connect to open or resume a terminal"
+  "连上它，新建或接着用终端": "Connect to open or resume a terminal",
+  "断开 %s": "Disconnect %s",
+  "打开 AnyRemote": "Open AnyRemote"
 }
