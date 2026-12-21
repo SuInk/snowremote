@@ -186,7 +186,7 @@ func autoUpdateOnce() {
 	}
 	defer autoRunning.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	up, err := mygo.Updater.Check(ctx)
+	up, err := checkForUpdate(ctx)
 	cancel()
 	if err != nil {
 		log.Printf("updates: %v", err)

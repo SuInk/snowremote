@@ -36,6 +36,7 @@ func UseUpdater() {
 	mygo.Use(native.New(updater.Options{Interval: autoCheckEvery}))
 	updatesOn.Store(true)
 	loadUpdatePrefs()
+	loadUpdateCheck()
 	mygo.App.WhenReady(startAutoUpdates)
 	if feed := os.Getenv("ANYREMOTE_UPDATE_FEED"); feed != "" {
 		log.Printf("updates: reading the feed %s instead of updates.url", feed)
@@ -85,7 +86,7 @@ func InstallUpdateNow(ctx context.Context) error {
 	if !updatesOn.Load() || !mygo.Updater.Enabled() {
 		return mygo.ErrUpdatesDisabled
 	}
-	up, err := mygo.Updater.Check(ctx)
+	up, err := checkForUpdate(ctx)
 	if err != nil {
 		return err
 	}
@@ -160,13 +161,14 @@ func (a *App) renderMacGeneralPrefs(c *ui.Context) {
 			}
 			a.watchUpdates()
 			sub := tr("从未检查")
-			if v := updater.AvailableVersion(); v != "" {
-				sub = fmt.Sprintf(tr("有新版本 %s"), v)
-			} else if last := updater.LastCheck(); !last.IsZero() {
+			newer, last := updateStatus()
+			if newer != "" {
+				sub = fmt.Sprintf(tr("有新版本 %s"), newer)
+			} else if !last.IsZero() {
 				sub = tr("已是最新版本") + " · " + fmt.Sprintf(tr("上次检查：%s"), formatRelativeTime(last.Unix()))
 			}
 			macSettingRow(c, fmt.Sprintf(tr("版本 %s"), shownVersion()), sub, func() {
-				if macButton(c.Key("pref-update-check"), tr("检查更新…"), updater.AvailableVersion() != "").Clicked() {
+				if macButton(c.Key("pref-update-check"), tr("检查更新…"), newer != "").Clicked() {
 					updater.CheckForUpdates()
 				}
 			})
@@ -212,7 +214,11 @@ func (a *App) watchUpdates() {
 		return
 	}
 	a.updatesWatched = true
-	updater.OnChange(func() { a.runUI(func() {}) })
+	redraw := func() { a.runUI(func() {}) }
+	updater.OnChange(redraw)
+	checkMu.Lock()
+	checkNotify = redraw
+	checkMu.Unlock()
 	// Relative times ("3 分钟前") move on while the page stays open.
 	go func() {
 		for range time.Tick(time.Minute) {

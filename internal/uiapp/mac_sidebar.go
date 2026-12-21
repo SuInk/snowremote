@@ -735,7 +735,7 @@ func (a *App) buildAccountMenu(m *ui.Menu, name string) {
 	}), tr("语言"), "globe", svgNetwork)
 	if updatesOn.Load() && mygo.Updater.Enabled() {
 		it := item(m.Item(tr("检查更新…")), tr("检查更新…"), "arrow.triangle.2.circlepath", svgRefresh)
-		if v := updater.AvailableVersion(); v != "" {
+		if v, _ := updateStatus(); v != "" {
 			it.Trailing(v)
 		}
 		if it.Chosen() {
