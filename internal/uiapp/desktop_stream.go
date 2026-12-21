@@ -315,6 +315,11 @@ func (a *App) buildDesktopStreamMenu(m *ui.Menu, win protocol.WindowInfo) {
 		a.saveSettings()
 	}
 	if a.viewer && a.win != nil && a.streamBitmap != nil {
+		if win.Bounds.Width > 0 && win.Bounds.Height > 0 {
+			if m.Item(tr("1:1 原始大小（最清晰）")).Chosen() {
+				a.fitViewerWindow(win.Bounds.Width, win.Bounds.Height, true)
+			}
+		}
 		if m.Item(tr("贴合画面比例（消除黑边）")).Chosen() {
 			fw, fh := a.streamBitmap.Size()
 			a.fitViewerWindow(float64(fw), float64(fh), false)

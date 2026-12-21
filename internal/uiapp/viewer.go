@@ -77,7 +77,8 @@ func (a *App) viewerFrame() {
 			fw, fh := a.streamBitmap.Size()
 			if fw > 0 && fh > 0 {
 				a.viewerFrameFitted = true
-				a.fitViewerWindow(float64(fw), float64(fh), true)
+				// Preserve the initial 1:1 point width from win.Bounds and only snap height to frame aspect!
+				a.fitViewerWindow(float64(fw), float64(fh), false)
 			}
 		}
 		return
@@ -180,10 +181,17 @@ func (a *App) fitViewerWindow(fw, fh float64, center bool) {
 			return
 		}
 	}
-	stageW = min(maxW*0.92, max(1080, fw))
+	// Initial open (or explicit 1:1 reset): keep exact 1:1 remote logical point dimensions whenever
+	// they fit on the local monitor so 2x captured pixels downsample by an exact 2:1 integer ratio
+	// on 1x external monitors (e.g. 2560×1440) without fractional resampling blur!
+	stageW = max(360, math.Round(fw))
 	stageH = math.Round(stageW / aspect)
-	if stageH > maxH*0.92 {
-		stageH = math.Floor(maxH * 0.92)
+	if stageW > maxW {
+		stageW = math.Floor(maxW)
+		stageH = math.Round(stageW / aspect)
+	}
+	if stageH > maxH {
+		stageH = math.Floor(maxH)
 		stageW = math.Round(stageH * aspect)
 	}
 	a.win.SetContentSize(int(stageW), int(stageH)+ViewerBarHeight)

@@ -375,7 +375,11 @@ func (a *App) presetParams() (fps, maxW, qual int, adaptive bool, shortLabel, de
 			fmt.Sprintf(tr("%d FPS · %dpx · Q%d（手动指定参数）"), a.settings.CustomFPS, a.settings.CustomMaxWidth, a.settings.CustomQuality)
 	default:
 		if a.isDesktopClient() {
-			// Do not cap ABR Tier 4 at 2880px on desktop Macs: pass 3840px so Retina displays stream at native pixels.
+			// On LAN / low-latency links (<= 55ms), disable host-side AdaptiveABR and lock full native 5K Q96
+			// resolution so keyframe/scroll bursts never false-downgrade the remote host to 1440px/2048px.
+			if a.rttMs <= 55 {
+				return 60, 5120, 96, false, tr("自动"), tr("按网络自动调整（局域网下为 Retina 原画 + 4:4:4 全彩）")
+			}
 			return 60, 3840, 90, true, tr("自动"), tr("按网络自动调整（局域网下为 Retina 原画 + 4:4:4 全彩）")
 		}
 		return 60, 2880, 84, true, tr("自动"), tr("按网络自动调整（局域网下为 Retina 原始分辨率）")
@@ -2127,6 +2131,15 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 						a.queueVideo(vf)
 						return
 					}
+					if a.useRGBADecode.Load() {
+						// Older host did not recognize "hevc444" and fell back to JPEG: switch to "hevc".
+						a.runUI(func() {
+							if !a.cantFullColor {
+								a.cantFullColor = true
+								a.pushStreamSettings()
+							}
+						})
+					}
 					select {
 					case a.frameSlot <- vf:
 					default:
@@ -2160,10 +2173,16 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				},
 				OnRTT: func(rttMs int64) {
 					a.runUI(func() {
+						wasDirect := a.rttMs <= 55
 						a.rttMs = rttMs
 						a.rttHistory = append(a.rttHistory, rttMs)
 						if len(a.rttHistory) > 18 {
 							a.rttHistory = a.rttHistory[len(a.rttHistory)-18:]
+						}
+						// Hysteresis around 40ms / 75ms so qualityAuto smoothly toggles full-native vs ABR.
+						nowDirect := rttMs <= 40 || (wasDirect && rttMs <= 75)
+						if nowDirect != wasDirect && a.settings.Preset == qualityAuto && a.mode == modeWindowStream {
+							a.pushStreamSettings()
 						}
 					})
 				},
