@@ -332,14 +332,14 @@ func TestMobileClientControllingDesktopHostEndToEnd(t *testing.T) {
 		t.Fatalf("Click 窗口 tab: %v", err)
 	}
 	if !pumpMobileUntil(t, tt, 4*time.Second, func() bool {
-		return tt.HasText("AI 编程") && tt.HasText("anyremote — mobile_ux.go · 前台") && tt.HasText("已连接")
+		return tt.HasText("添加应用") && tt.HasText("anyremote — mobile_ux.go") && tt.HasText("已连接")
 	}) {
 		t.Fatalf("mobile windows home did not load; texts: %v", tt.Texts())
 	}
 	savePNGIfRequested(t, snapDir, "m_conv_1_home.png", tt.Image())
 
 	// 2. Mode A: open the window from its row, then pick "掌机半屏" -> Split Handheld Trackpad Console
-	if err := tt.Click("anyremote — mobile_ux.go · 前台"); err != nil {
+	if err := tt.Click("anyremote — mobile_ux.go"); err != nil {
 		t.Fatalf("Click window row: %v", err)
 	}
 	if !pumpMobileUntil(t, tt, 3*time.Second, func() bool { return tt.HasText("掌机半屏") }) {
@@ -464,7 +464,7 @@ func TestMobileClientControllingDesktopHostEndToEnd(t *testing.T) {
 
 	// 9. Re-enter "竖屏重排" (500×820), then simulate abrupt iPhone app swipe-away / background suspend
 	//    (OnAppSuspendOrExit) — MUST immediately restore 1600×1000!
-	if err := tt.Click("anyremote — mobile_ux.go · 前台"); err != nil {
+	if err := tt.Click("anyremote — mobile_ux.go"); err != nil {
 		t.Fatalf("Re-open window row: %v", err)
 	}
 	if !pumpMobileUntil(t, tt, 3*time.Second, func() bool { return tt.HasText("竖屏重排") }) {

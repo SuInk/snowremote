@@ -275,8 +275,12 @@ func statusPill(c *ui.Context, text string, dot ui.Color) {
 
 // macPage is a page's scrolling column, centered and as wide as a page reads well.
 func macPage(c *ui.Context, body func()) {
+	side, bottom := float32(28), float32(32)
+	if !macStyle { // the phone layout: a phone's margins, clear of the tab bar
+		side, bottom = 16, tabBarHeight+32
+	}
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(12, 28, 32, 28).Children(func() {
+		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(12, side, bottom, side).Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(640).Gap(22).Children(body)
 		})
 	})

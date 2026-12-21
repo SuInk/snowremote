@@ -70,15 +70,18 @@ class TailnetModel(private val core: Core?, private val prefs: SharedPreferences
         })
     }
 
-    /// The welcome (登录 Tailscale) instead of the computers: not on a tailnet, and not just starting
-    /// up after having been on one.
     /// Debug builds only: skip the sign-in to test over the LAN against a computer started with -pin.
     var skipLogin by mutableStateOf(false)
 
+    /// The welcome (登录 Tailscale) instead of the computers: not on a tailnet, and not just starting
+    /// up after having been on one.
     val needsLogin: Boolean
         get() = if (skipLogin) false else when (status.state) {
             "running" -> false
-            "starting" -> !(on && loggedIn)
+            // "off" is also how it stands at launch, before the node said anything.
+            "off", "starting" -> !(on && loggedIn)
+            // Without a page to sign in at yet, it may still be starting up.
+            "needs_login" -> !(on && loggedIn && status.authURL.isNullOrEmpty())
             else -> true
         }
 

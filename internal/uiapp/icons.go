@@ -56,6 +56,7 @@ var (
 	svgLock         = fallbackSVG(`<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>`)
 	svgUnlock       = fallbackSVG(`<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>`)
 	svgPower        = fallbackSVG(`<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>`)
+	svgTrash        = fallbackSVG(`<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/>`)
 )
 
 // appleMobileTheme is AnyRemote's quiet palette: neutral grounds, ink as the one accent (solid

@@ -18,8 +18,7 @@ struct ComputersView: View {
 /// this phone is on neither the AnyRemote account nor Tailscale, the sign-in page instead.
 struct ComputerList: View {
     @EnvironmentObject private var model: AppModel
-    @State private var showOffline = true
-    @State private var showOnline = true
+    @State private var showComputers = true
     @State private var addingSSH = false
     @State private var refreshing = false
 
@@ -60,45 +59,39 @@ struct ComputerList: View {
             let lists = model.computers
             let active = model.connection.phase == .connected || model.connection.isConnecting
             let current = active ? (model.connection.host.hostID.isEmpty ? model.dialing.id : model.connection.host.hostID) : ""
-            let all = (lists.mine + lists.nearbyOnly).filter { $0.id != current } // the current one has its own row
-            // One list: the ones this phone connected to before first, then new ones.
-            let online = all.filter { $0.reach != .offline && $0.saved != nil } + all.filter { $0.reach != .offline && $0.saved == nil }
-            let offline = all.filter { $0.reach == .offline }
-                .sorted { ($0.saved?.lastConnected ?? .distantPast) > ($1.saved?.lastConnected ?? .distantPast) }
+            // One list: the ones online on top, and among those, as among the rest, each in its fixed place.
+            let placed = model.inOrder(lists.mine + lists.nearbyOnly)
+            let up = { (c: Computer) in model.onTop.contains(c.id) }
+            let all = placed.filter(up) + placed.filter { !up($0) }
+            // Dialed by address, or gone from the list: the current one still gets a row, at the end.
+            let unlisted = active && !all.contains { $0.id == current }
+            let count = all.count + (unlisted ? 1 : 0)
             // Names shown more than once get a short ID, to tell the computers apart.
             let names = Dictionary(grouping: all, by: \.name).filter { $0.value.count > 1 }.keys
             List {
                 Section {
-                  if showOnline {
-                    if active {
-                        CurrentConnectionRow().cardRow()
+                  if showComputers {
+                    ForEach(all) { c in
+                        if c.id == current {
+                            CurrentConnectionRow().cardRow()
+                        } else {
+                            ComputerRow(computer: c, showID: names.contains(c.name)).cardRow()
+                        }
                     }
-                    ForEach(online) { c in
-                        ComputerRow(computer: c, showID: names.contains(c.name)).cardRow()
+                    if unlisted {
+                        CurrentConnectionRow().cardRow()
                     }
                   }
                 } header: {
                     // Still looking: a small spinner by the title, not a row of its own.
-                    FoldHeader(title: "在线 \(online.count + (active ? 1 : 0))",
-                               open: $showOnline, busy: online.isEmpty && !active)
+                    FoldHeader(title: "我的设备 \(count)", open: $showComputers,
+                               busy: !active && !all.contains { $0.reach != .offline })
                 }
 
                 SSHServersSection(adding: $addingSSH)
 
-                if !offline.isEmpty {
-                    Section {
-                        if showOffline {
-                            ForEach(offline) { c in
-                                ComputerRow(computer: c, showID: names.contains(c.name)).cardRow()
-                            }
-                        }
-                    } header: {
-                        FoldHeader(title: "离线 \(offline.count)", open: $showOffline)
-                    }
-                }
-
                 // A failure no row owns.
-                if model.connection.phase == .failed, !model.connection.errorMessage.isEmpty, !model.failureCleared,
+                if model.connection.phase == .failed, !model.connection.errorMessage.isEmpty, !model.failureCleared, !model.quietFailure,
                    !(lists.mine + lists.nearbyOnly).contains(where: { model.failure($0) != nil }) {
                     Section {
                         // Quiet, like a row's own failure line: no card, no orange text.
@@ -163,7 +156,6 @@ private struct CurrentConnectionRow: View {
     @State private var confirmingPower: PowerAction?
     @State private var pickingFiles = false
     @State private var editing = false
-    @State private var draft = ""
 
     private func shownName(_ s: ConnectionState) -> String {
         if let n = model.computerNames[s.host.hostID] { return n }
@@ -176,7 +168,7 @@ private struct CurrentConnectionRow: View {
             if s.isConnecting {
                 // Its 取消 must stay a button of its own.
                 HStack(spacing: 14) {
-                    ScreenThumb(image: model.screenStills[s.host.hostID.isEmpty ? model.dialing.id : s.host.hostID],
+                    ScreenThumb(image: model.cardPicture(s.host.hostID.isEmpty ? model.dialing.id : s.host.hostID),
                                 badge: .init(text: "连接中", color: .orange))
                     row(s).padding(.trailing, 16)
                 }
@@ -193,16 +185,10 @@ private struct CurrentConnectionRow: View {
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(role: .destructive) { model.disconnect() } label: { Label("断开", systemImage: "xmark.circle") }
             if !s.host.hostID.isEmpty {
-                Button { draft = shownName(s); editing = true } label: { Label("编辑", systemImage: "pencil") }.tint(.gray)
+                Button { editing = true } label: { Label("编辑", systemImage: "pencil") }.tint(.gray)
             }
         }
-        .alert("编辑电脑", isPresented: $editing) {
-            TextField("名字", text: $draft)
-            Button("保存") { model.rename(id: model.connection.host.hostID, to: draft) }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("只改这台手机上显示的名字，留空就用电脑自己的名字。")
-        }
+        .sheet(isPresented: $editing) { ComputerEditView(id: s.host.hostID, name: shownName(s)) }
         // Long press: straight to what the computer is used for, without going through its desktop.
         .contextMenu {
             if s.phase == .connected {
@@ -217,6 +203,9 @@ private struct CurrentConnectionRow: View {
                 }
                 PowerMenu(host: s.host, confirming: $confirmingPower)
                 Divider()
+            }
+            if !s.host.hostID.isEmpty {
+                Button { editing = true } label: { Label("编辑", systemImage: "pencil") }
             }
             Button { model.refreshState() } label: { Label("刷新", systemImage: "arrow.clockwise") }
             Button(role: .destructive) { model.disconnect() } label: { Label("断开", systemImage: "xmark.circle") }
@@ -251,7 +240,7 @@ private struct CurrentConnectionRow: View {
 
     private func content(_ s: ConnectionState) -> some View {
             HStack(spacing: 14) {
-                ScreenThumb(image: model.screenStills[s.host.hostID], badge: .init(text: "已连接", color: .green))
+                ScreenThumb(image: model.cardPicture(s.host.hostID), badge: .init(text: "已连接", color: .green))
                 row(s)
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.semibold))
@@ -304,7 +293,7 @@ private struct ComputerRow: View {
             model.switchTo(computer)
         } label: {
             HStack(spacing: 14) {
-                ScreenThumb(image: computer.reach == .offline ? model.wallpapers[computer.id] ?? model.screenStills[computer.id] : model.screenStills[computer.id],
+                ScreenThumb(image: model.cardPicture(computer.id),
                             badge: badge, dim: computer.reach == .offline,
                             server: computer.nearby.map { !$0.hasGUI } == true)
                 row
@@ -321,7 +310,7 @@ private struct ComputerRow: View {
             if computer.saved != nil {
                 Button { deleting = true } label: { Label("删除", systemImage: "trash") }.tint(.red)
             }
-            Button { draft = computer.name; editing = true } label: { Label("编辑", systemImage: "pencil") }.tint(.gray)
+            Button { editing = true } label: { Label("编辑", systemImage: "pencil") }.tint(.gray)
             if model.canWake(computer) {
                 Button("唤醒") { model.wake(computer) }.tint(.orange)
             }
@@ -330,7 +319,7 @@ private struct ComputerRow: View {
             if model.canWake(computer) {
                 Button { model.wake(computer) } label: { Label("唤醒", systemImage: "power") }
             }
-            Button { draft = computer.name; editing = true } label: { Label("编辑", systemImage: "pencil") }
+            Button { editing = true } label: { Label("编辑", systemImage: "pencil") }
             if computer.saved != nil {
                 Button(role: .destructive) { deleting = true } label: { Label("删除", systemImage: "trash") }
             }
@@ -341,17 +330,10 @@ private struct ComputerRow: View {
         } message: {
             Text(computer.onAccount ? "手机不再记住它。它还在你的账号里，所以仍会显示在列表中。" : "手机不再记住它，下次要重新连接。")
         }
-        .alert("编辑电脑", isPresented: $editing) {
-            TextField("名字", text: $draft)
-            Button("保存") { model.rename(computer, to: draft) }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("只改这台手机上显示的名字，留空就用电脑自己的名字。")
-        }
+        .sheet(isPresented: $editing) { ComputerEditView(id: computer.id, name: computer.name) }
     }
     @State private var deleting = false
     @State private var editing = false
-    @State private var draft = ""
 
     private var row: some View {
             HStack(spacing: 14) {
@@ -520,5 +502,93 @@ private struct FoldHeader: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// 编辑: a computer's name on this phone, and how its desktop is watched from here.
+struct ComputerEditView: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let id: String
+    private let shown: String
+    @State private var name: String
+    @State private var privacy = true
+    @State private var screen = Self.phone
+    @State private var quality = StreamQuality.auto
+    /// What the page opened with: only what was changed becomes the computer's own.
+    @State private var before: (privacy: Bool, screen: String, quality: StreamQuality)?
+
+    private static let phone = "phone", native = "native"
+    static let sizes = ["1280x720", "1280x800", "1440x900", "1600x1000", "1920x1080"]
+
+    init(id: String, name: String) {
+        self.id = id
+        shown = name
+        _name = State(initialValue: name)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("名字", text: $name)
+                } footer: {
+                    Text("只改这台手机上显示的名字，留空就用电脑自己的名字。")
+                }
+                Section {
+                    Toggle("隐私屏保", isOn: $privacy)
+                } footer: {
+                    Text("看整个桌面时，电脑自己的屏幕保持黑屏。")
+                }
+                Section {
+                    Picker("桌面分辨率", selection: $screen) {
+                        Text("手机比例").tag(Self.phone)
+                        Text("电脑原来的").tag(Self.native)
+                        ForEach(Self.sizes, id: \.self) { Text($0.replacingOccurrences(of: "x", with: " × ")).tag($0) }
+                    }
+                    Picker("画质", selection: $quality) {
+                        ForEach(StreamQuality.allCases) { Text($0.title).tag($0) }
+                    }
+                } footer: {
+                    Text("分辨率只在看整个桌面时改，退出后自动还原。目前只支持 Mac，电脑上的 AnyRemote 也要是新版。")
+                }
+            }
+            .navigationTitle("编辑电脑")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("保存") { save(); dismiss() } }
+            }
+        }
+        .onAppear(perform: load)
+    }
+
+    private func load() {
+        guard before == nil else { return }
+        let d = UserDefaults.standard, p = model.prefs(id)
+        privacy = p.privacy ?? d.object(forKey: "desktopPrivacy") as? Bool ?? true
+        let mode = PortraitMode(rawValue: p.mode ?? d.string(forKey: "desktopMode") ?? "") ?? .reflow
+        screen = mode == .reflow ? Self.phone : p.screen ?? Self.native
+        quality = StreamQuality(rawValue: p.quality ?? d.string(forKey: "streamQuality") ?? "") ?? .auto
+        before = (privacy, screen, quality)
+    }
+
+    private func save() {
+        if name != shown { model.rename(id: id, to: name) } // unchanged: keeps following the computer's own
+        guard let before else { return }
+        var p = model.prefs(id)
+        if privacy != before.privacy { p.privacy = privacy }
+        if quality != before.quality { p.quality = quality.rawValue }
+        if screen != before.screen {
+            p.screen = Self.sizes.contains(screen) ? screen : nil
+            if screen == Self.phone {
+                p.mode = PortraitMode.reflow.rawValue
+            } else {
+                // A wide screen on an upright phone: all of it at once, unless another way was picked.
+                let was = p.mode ?? UserDefaults.standard.string(forKey: "desktopMode") ?? PortraitMode.reflow.rawValue
+                p.mode = was == PortraitMode.reflow.rawValue ? PortraitMode.fitWidth.rawValue : was
+            }
+        }
+        model.setPrefs(id, p)
     }
 }

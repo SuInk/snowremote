@@ -1,0 +1,96 @@
+package uiapp
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"anyremote/internal/discovery"
+	"anyremote/internal/host"
+	"anyremote/internal/protocol"
+)
+
+// A Mac window too narrow for the sidebar is laid out as the iPhone app: 电脑 · 窗口 · 终端 · 设置.
+func TestNarrowWindowLikePhone(t *testing.T) {
+	far := startHost(t, host.Config{FixedPIN: "246810"})
+	a, mine, _ := macApp(t)
+	tt := ui.NewTesterWith(a.View, 420, 860, ui.TesterOptions{Dark: true})
+	tt.SetScale(2)
+	pairAs(t, mine, fmt.Sprintf("127.0.0.1:%d", mine.Port()), "iPhone")
+	ep := fmt.Sprintf("127.0.0.1:%d", far.Port())
+	trustOn(t, a, ep, "246810")
+	found := []discovery.DiscoveredHost{{Endpoint: ep, Source: "lan",
+		Host: protocol.HostInfo{HostID: far.HostInfo().HostID, Hostname: "miku.local", HasGUI: true, OS: "darwin"}}}
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		if !pump(t, tt, 6*time.Second, func() bool { a.discovered = found; return ok() }) {
+			t.Fatalf("%s; page %d, banner %q; texts: %v", what, a.page, a.errorBanner, tt.Texts())
+		}
+	}
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("click %s: %v; texts: %v", label, err, tt.Texts())
+		}
+	}
+
+	a.localHost = nil // both hosts are on 127.0.0.1 here, which the app refuses while it has its own
+	a.page = navDevices
+	until("电脑", func() bool { return tt.HasText("在线 1") && tt.HasText("miku.local") && tt.HasText("设置") })
+	snap(t, tt, "phone_computers.png")
+
+	// A card goes into the computer's desktop once connected; 取消 stops that.
+	click("miku.local")
+	if !a.connecting || !a.wantDesktop || a.page != navDevices {
+		t.Fatalf("the card did not head for the desktop: connecting %v, wantDesktop %v, page %d", a.connecting, a.wantDesktop, a.page)
+	}
+	click("取消")
+	if a.connecting || a.wantDesktop {
+		t.Fatal("取消 did not stop it")
+	}
+
+	click("终端")
+	until("终端, not connected", func() bool {
+		return tt.HasText("连上它，新建或接着用终端") && tt.HasText("添加 SSH 服务器")
+	})
+	snap(t, tt, "phone_terminals_off.png")
+	click("连上它，新建或接着用终端")
+	until("connecting from 终端 should stay there", func() bool {
+		return a.conn != nil && a.page == navTerminals && tt.HasText("新建终端")
+	})
+	if a.phoneTermOpen() || len(a.snapshot.Sessions) != 0 {
+		t.Fatal("a terminal opened without being asked for")
+	}
+	snap(t, tt, "phone_terminals.png")
+
+	// A new terminal opens over the list, without the tab bar; back keeps it running, and lists it.
+	a.createAndOpenTerm("shell", "终端")
+	until("the new terminal", func() bool { return a.termConn != nil && tt.HasText("执行") && !tt.HasText("设置") })
+	snap(t, tt, "phone_terminal_open.png")
+	click("返回")
+	until("back to the list", func() bool { return !a.phoneTermOpen() && tt.HasText("运行中") && tt.HasText("设置") })
+	a.endTerminal(a.snapshot.Sessions[0].SessionID)
+	until("ending it", func() bool { return !tt.HasText("运行中") })
+
+	click("窗口")
+	until("窗口", func() bool { return tt.HasText("添加应用") && tt.HasText("已连接") })
+	snap(t, tt, "phone_windows.png")
+
+	a.localHost = mine
+	click("设置")
+	until("设置", func() bool { return tt.HasText("手机和当前连接") && tt.HasText("画质") })
+	snap(t, tt, "phone_settings.png")
+	a.prefsSub = "creds" // its row is below the fold
+	until("凭证", func() bool { return tt.HasText("密钥和密码") })
+	click("返回")
+	click("手机和当前连接")
+	until("phones", func() bool { return tt.HasText("iPhone") && tt.HasText("移除…") })
+	snap(t, tt, "phone_phones.png")
+	click("移除…")
+	until("asks before removing", func() bool { return tt.HasText("移除“iPhone”？") })
+	snap(t, tt, "phone_remove_ask.png")
+	click("移除")
+	until("the phone is gone", func() bool { return len(mine.TrustedPeers()) == 0 && !tt.HasText("iPhone") })
+}

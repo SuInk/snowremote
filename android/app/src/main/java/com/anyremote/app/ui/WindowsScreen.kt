@@ -670,7 +670,7 @@ fun NotConnected(model: AppModel) {
                 Spacer(Modifier.height(16.dp))
                 Text("没有连接电脑", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(6.dp))
-                val failed = c.phase == ConnectionState.PHASE_FAILED && c.errorMessage.isNotEmpty()
+                val failed = !model.quietFailure && c.phase == ConnectionState.PHASE_FAILED && c.errorMessage.isNotEmpty()
                 Text(
                     if (failed) c.errorMessage else "在电脑上装好 AnyRemote，同一个 Wi-Fi 下会自动出现。",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,

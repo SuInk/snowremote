@@ -151,6 +151,7 @@ type Core struct {
 	state      StateEvent
 	scanner    *discovery.Scanner
 	scanStop   context.CancelFunc
+	scanLeft   time.Time // when StopDiscovery was last called (resume.go)
 
 	unlockMu         sync.Mutex
 	unlockBusy       bool      // a password was sent and its answer hasn't come
@@ -181,6 +182,7 @@ type Core struct {
 	videoWin map[uint32]*videoState // each window's video, for spotting a lost picture
 	codec    string                 // what window streams are asked for: "hevc444", "hevc" or "h264"
 	privacy  bool                   // cover the computer's screens while watching its desktop (SetPrivacy)
+	fitExact bool                   // fitW × fitH is the very size (SetDisplaySize)
 	fitW     int                    // the screen whole displays are shaped like (SetDisplayFit), points
 	fitH     int
 
@@ -424,11 +426,10 @@ func (c *Core) dial(seq uint64, endpoint, fallback string, preConn net.Conn, pre
 				s := c.state
 				c.cli = nil
 				c.mu.Unlock()
-				msg := "连接已断开"
 				if err != nil {
-					msg = err.Error()
+					log.Printf("[mobilecore] connection to %s lost: %v", endpoint, err) // no words for the user
 				}
-				c.setState(StateEvent{Phase: PhaseFailed, Endpoint: endpoint, Host: s.Host, ErrorCode: ErrCodeLost, ErrorMessage: msg})
+				c.setState(StateEvent{Phase: PhaseFailed, Endpoint: endpoint, Host: s.Host, ErrorCode: ErrCodeLost, ErrorMessage: "连接已断开"})
 			},
 		},
 	})
@@ -856,12 +857,18 @@ func (c *Core) SetStreamCodec(codec string) {
 // SetDisplayFit asks for whole displays shaped like a screen of width × height points (the
 // phone's picture area): the computer shows the display through a virtual screen of that shape.
 // Zero shows displays as they are. It goes with the next StartStream or UpdateStream.
-func (c *Core) SetDisplayFit(width, height int) {
+func (c *Core) SetDisplayFit(width, height int) { c.setFit(width, height, false) }
+
+// SetDisplaySize asks for whole displays at a resolution the user picked, width × height points,
+// in place of SetDisplayFit's shape. It goes with the next StartStream or UpdateStream.
+func (c *Core) SetDisplaySize(width, height int) { c.setFit(width, height, true) }
+
+func (c *Core) setFit(width, height int, exact bool) {
 	if width <= 0 || height <= 0 {
 		width, height = 0, 0
 	}
 	c.videoMu.Lock()
-	c.fitW, c.fitH = width, height
+	c.fitW, c.fitH, c.fitExact = width, height, exact
 	c.videoMu.Unlock()
 }
 
@@ -876,9 +883,13 @@ func (c *Core) SetPrivacy(on bool) {
 // displayFit hands the shape asked for to the connection, before a stream request.
 func (c *Core) displayFit(cli *clientconn.Client) {
 	c.videoMu.Lock()
-	w, h, priv := c.fitW, c.fitH, c.privacy
+	w, h, exact, priv := c.fitW, c.fitH, c.fitExact, c.privacy
 	c.videoMu.Unlock()
-	cli.SetDisplayFit(w, h)
+	if exact {
+		cli.SetDisplaySize(w, h)
+	} else {
+		cli.SetDisplayFit(w, h)
+	}
 	cli.SetPrivacy(priv)
 }
 
@@ -1133,7 +1144,7 @@ func (c *Core) ScreenStillPath(hostID string) string {
 }
 
 // WallpaperPath is the desktop picture of a computer kept from when it was last connected, for
-// the computers list while it's offline; "" when there is none.
+// the computers list; "" when there is none.
 func (c *Core) WallpaperPath(hostID string) string {
 	if hostID == "" || strings.ContainsAny(hostID, `/\.`) {
 		return ""
@@ -1203,11 +1214,15 @@ func (c *Core) StartDiscovery() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	c.scanStop = cancel
+	left := c.scanLeft
 	if c.scanner == nil {
 		c.scanner = discovery.NewScanner()
 	}
 	sc := c.scanner
 	c.mu.Unlock()
+	if wasAway(left, time.Now()) {
+		c.resumed()
+	}
 	sc.Start(ctx, protocol.DefaultPort)
 	self := c.DeviceID()
 	go func() {
@@ -1250,6 +1265,7 @@ func (c *Core) StopDiscovery() {
 	c.mu.Lock()
 	stop := c.scanStop
 	c.scanStop = nil
+	c.scanLeft = time.Now()
 	c.mu.Unlock()
 	if stop != nil {
 		stop()

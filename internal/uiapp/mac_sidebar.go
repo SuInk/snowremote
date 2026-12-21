@@ -60,14 +60,14 @@ func sideTint(t *ui.Theme, selected bool) ui.Color {
 	return t.Text.Alpha(0.55)
 }
 
-func (a *App) renderDesktopSidebar(c *ui.Context) {
+func (a *App) renderDesktopSidebar(c *ui.Context, winW float32) {
 	bar := c.TitleBar()
 	t := c.Theme()
 	border, shadow := ui.RGBA(0, 0, 0, 0.06), ui.RGBA(0, 0, 0, 0.10)
 	if t.Dark {
 		border, shadow = ui.RGBA(255, 255, 255, 0.07), ui.RGBA(0, 0, 0, 0.35)
 	}
-	ui.Box(c).Width(sidebarWidth).Shrink(0).FillHeight().Padding(sideMargin).Children(func() {
+	ui.Box(c).Width(a.sideWidth(winW)).Shrink(0).FillHeight().Padding(sideMargin).Children(func() {
 		ui.Column(c).Fill().Radius(14).Clip().Background(sidebarBg(t)).Border(1, border).Shadow(0, 8, 30, 0, shadow).Children(func() {
 			a.renderSidebarCard(c, bar.Height)
 		})
@@ -103,7 +103,10 @@ func (a *App) renderSidebarCard(c *ui.Context, barH float32) {
 		if !(a.page == navPreferences && a.mode != modeWindowStream) {
 			a.renderSidebarAllDevicesRow(c)
 		}
-		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Margin(0, sideInset+4).Background(t.Text.Alpha(0.07))
+		// Padding, not a margin, which would push the full-width line out over the card's right edge.
+		ui.Box(c).FillWidth().Shrink(0).Padding(0, sideInset+4).Children(func() {
+			ui.Box(c).FillWidth().Height(0.5).Background(t.Text.Alpha(0.07))
+		})
 		a.renderSidebarFoot(c)
 	}
 }

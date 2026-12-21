@@ -349,10 +349,10 @@ type ICEServer struct {
 }
 
 // DefaultSTUN lists low-latency public STUN servers both ends try after their gateway's own, so
-// WebRTC can discover public endpoints and punch NAT fast both in mainland China (Xiaomi, Tencent)
+// WebRTC can discover public endpoints and punch NAT fast both in mainland China (Mango TV, Xiaomi)
 // and globally / dual-stack IPv6 (Cloudflare) without stalling on unreachable Google STUN.
 func DefaultSTUN() []string {
-	return []string{"stun:stun.miwifi.com:3478", "stun:stun.qq.com:3478", "stun:stun.cloudflare.com:3478"}
+	return []string{"stun:stun.hitv.com:3478", "stun:stun.miwifi.com:3478", "stun:stun.cloudflare.com:3478"}
 }
 
 // SafeICEServers keeps what a client may take from the computer it connects to: stun:, turn: and
@@ -573,6 +573,9 @@ type StartWindowStreamRequest struct {
 	// that can't make one streams the display as it is.
 	FitWidth  int `json:"fit_width,omitempty"`
 	FitHeight int `json:"fit_height,omitempty"`
+	// FitExact makes FitWidth × FitHeight the virtual screen's own size in points (a resolution
+	// picked by the user) rather than a device's shape. Older computers take it for a shape.
+	FitExact bool `json:"fit_exact,omitempty"`
 	// Privacy, for a whole display, covers the computer's own screens while the stream runs (隐私
 	// 屏保): people by the computer don't see what is done from the device, which still does.
 	Privacy bool `json:"privacy,omitempty"`
@@ -586,6 +589,12 @@ func (r StartWindowStreamRequest) WithFit(width, height int) StartWindowStreamRe
 	} else {
 		r.FitWidth, r.FitHeight = 0, 0
 	}
+	return r
+}
+
+// WithFitExact is the request with its fit, if it has one, as the screen's own size.
+func (r StartWindowStreamRequest) WithFitExact(on bool) StartWindowStreamRequest {
+	r.FitExact = on && r.FitWidth > 0
 	return r
 }
 

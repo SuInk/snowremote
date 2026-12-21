@@ -449,12 +449,12 @@ type darwinStreamCtrl struct {
 }
 
 // SetDisplayFit gives the phone-shaped screen the shape of a device screen of width × height points
-// (the phone turned). A stream that shows its display as it is stays so.
-func (c *darwinStreamCtrl) SetDisplayFit(width, height int) {
+// (the phone turned), or with exact that very size. A stream that shows its display as it is stays so.
+func (c *darwinStreamCtrl) SetDisplayFit(width, height int, exact bool) {
 	if !c.phone {
 		return
 	}
-	w, h := PhoneScreenSize(width, height)
+	w, h := FitScreenSize(width, height, exact)
 	if w == 0 {
 		return
 	}
@@ -521,7 +521,7 @@ func (p *darwinProvider) StartWindowStream(ctx context.Context, opts StreamOptio
 	var handle uint64
 	fitW, fitH := 0, 0
 	if protocol.IsDisplayStream(opts.WindowID) {
-		fitW, fitH = PhoneScreenSize(opts.FitWidth, opts.FitHeight)
+		fitW, fitH = FitScreenSize(opts.FitWidth, opts.FitHeight, opts.FitExact)
 	}
 	switch {
 	case fitW > 0:

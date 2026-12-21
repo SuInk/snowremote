@@ -19,7 +19,7 @@ import (
 
 const (
 	desktopMinWidth = 720
-	sidebarWidth    = 256 // the floating sidebar card and the margin around it
+	sidebarWidth    = 256 // the usual width of the floating sidebar card and the margin around it
 	sideMargin      = 8   // the gap between the window's edges and the sidebar card
 )
 
@@ -35,7 +35,7 @@ func (a *App) desktopLayout(winW float32) bool {
 func (a *App) mainWidth(c *ui.Context) float32 {
 	w, _ := c.Size()
 	if a.desktop && !a.sideHidden {
-		return w - sidebarWidth
+		return w - a.sideWidth(w)
 	}
 	return w
 }
@@ -79,7 +79,7 @@ func (a *App) renderDesktopShell(c *ui.Context, winW, winH, rightInset, bottomSa
 	// The sidebar floats as a rounded card inset from the window's edges, over the main area's canvas.
 	ui.Row(c).Grow(1).Basis(0).FillWidth().Background(mt.Background).Children(func() {
 		if !a.sideHidden {
-			a.renderDesktopSidebar(c)
+			a.renderDesktopSidebar(c, winW)
 		}
 		ui.Themed(c, mt).Grow(1).Basis(0).MinWidth(0).FillHeight().Background(mt.Background).Children(func() {
 			if a.mode == modeWindowStream && (a.conn == nil && !a.reconnecting || a.activeWindow == nil) {
@@ -103,6 +103,7 @@ func (a *App) renderDesktopShell(c *ui.Context, winW, winH, rightInset, bottomSa
 			}
 			a.renderMacDialogs(c)
 		})
+		a.renderSideHandle(c, winW) // last: over the gap between the two
 	})
 }
 
@@ -213,7 +214,7 @@ func (a *App) sidebarComputers() (online []sideComputer) {
 	selfID := a.authStore.Identity().DeviceID
 	seen := map[string]bool{selfID: true}
 	if a.localHost != nil {
-		seen[a.localHost.HostInfo().HostID] = true
+		seen[a.localHost.HostID()] = true
 	}
 	for _, dh := range bestRoutes(a.discovered) {
 		if dh.Endpoint == localEP || seen[dh.Host.HostID] {

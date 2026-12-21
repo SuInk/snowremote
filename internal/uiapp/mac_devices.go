@@ -387,7 +387,8 @@ func (a *App) renderDeviceRow(c *ui.Context, d sideDevice, shortcut int) {
 		b.Background(t.Text.Alpha(0.045))
 	}
 
-	if d.kind == devPC || d.kind == devSelf {
+	_, removable := a.removalOf(d)
+	if d.kind == devPC || d.kind == devSelf || removable {
 		dd := d
 		b.ContextMenu(func(m *ui.Menu) { a.buildDeviceMenu(m, dd) })
 	}
@@ -439,6 +440,7 @@ func (a *App) buildDeviceMenu(m *ui.Menu, d sideDevice) {
 				a.deviceSel = d.key
 				a.page = navDevices
 			}
+			a.removeMenuItem(m, d)
 			return
 		}
 		if m.Item(tr("连接")).Chosen() {
@@ -447,10 +449,25 @@ func (a *App) buildDeviceMenu(m *ui.Menu, d sideDevice) {
 			a.openComputer(d.pc, true)
 			a.page = navDevices
 		}
+		if _, ok := a.removalOf(d); ok {
+			m.Separator()
+		}
+		a.removeMenuItem(m, d)
+		return
+	}
+	if d.kind != devSelf {
+		a.removeMenuItem(m, d)
 		return
 	}
 	if m.Item(tr("设置")).Chosen() {
 		a.page = navPreferences
+	}
+}
+
+// removeMenuItem is 移除设备… on a row that can be removed.
+func (a *App) removeMenuItem(m *ui.Menu, d sideDevice) {
+	if _, ok := a.removalOf(d); ok && m.Item(tr("移除设备…")).Danger().Chosen() {
+		a.askRemoveDevice(d)
 	}
 }
 
@@ -513,6 +530,7 @@ func (a *App) renderMacDeviceDetail(c *ui.Context) {
 				ui.Text(c, d.name).FontSize(22).FontWeight(600).SingleLine()
 				ui.Box(c).Height(6)
 				ui.Text(c, firstNonEmpty(status, tr("手机"))).FontSize(13.5).TextColor(col).SingleLine()
+				a.renderRemoveDeviceAction(c, d)
 				return
 			}
 			if d.kind == devOffline {
@@ -535,6 +553,7 @@ func (a *App) renderOfflineDeviceHero(c *ui.Context, d sideDevice, status string
 	ui.Box(c).Height(8)
 	ui.Text(c, tr("在那台电脑上打开 AnyRemote 并保持在线后，即可从这里直接进入桌面或终端。")).
 		FontSize(12.5).TextColor(t.TextMuted).MaxWidth(420).TextAlign(ui.Center).LineHeight(1.45)
+	a.renderRemoveDeviceAction(c, d)
 }
 
 // renderAllDevicesOverview renders the 全部设备 list in the main area: this Mac, every online and
@@ -659,12 +678,8 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 							if b.Hovered() {
 								b.Background(t.Text.Alpha(0.04))
 							}
-							if off.DeviceID != "" {
-								b.ContextMenu(func(m *ui.Menu) {
-									if m.Item(tr("从账号移除…")).Danger().Chosen() {
-										a.confirmRemoveDevice(off.DeviceID, name)
-									}
-								})
+							if _, ok := a.removalOf(d); ok {
+								b.ContextMenu(func(m *ui.Menu) { a.buildDeviceMenu(m, d) })
 							}
 							b.Children(func() {
 								ui.Box(c).Size(34, 34).Radius(9).Shrink(0).Center().Background(t.Text.Alpha(0.04)).Children(func() {
@@ -699,20 +714,17 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 								if i > 0 {
 									macRowDivider(c)
 								}
-								row := ui.Row(c.Key("all-phone-"+firstNonEmpty(p.id, p.name))).FillWidth().MinHeight(52).Padding(8, 14).Gap(12).
-									AlignItems(ui.Center)
-								if p.paired && a.localHost != nil {
-									row.ContextMenu(func(m *ui.Menu) {
-										if m.Item(tr("移除配对")).Danger().Chosen() {
-											a.localHost.RemoveTrustedPeer(p.id)
-										}
-									})
-								} else if a.onAccount(p.id) {
-									row.ContextMenu(func(m *ui.Menu) {
-										if m.Item(tr("从账号移除…")).Danger().Chosen() {
-											a.confirmRemoveDevice(p.id, p.name)
-										}
-									})
+								d := sideDevice{key: "phone:" + firstNonEmpty(p.id, p.name), kind: devPhone, name: p.name, phone: p}
+								row := ui.ButtonBase(c.Key("all-"+d.key)).FillWidth().MinHeight(52).Padding(8, 14).Gap(12).
+									AlignItems(ui.Center).Label(p.name).FocusRing(false)
+								if row.Hovered() {
+									row.Background(t.Text.Alpha(0.04))
+								}
+								if _, ok := a.removalOf(d); ok {
+									row.ContextMenu(func(m *ui.Menu) { a.buildDeviceMenu(m, d) })
+								}
+								if row.Clicked() {
+									a.chooseDevice(d)
 								}
 								row.Children(func() {
 									glyphCol := t.Text.Alpha(0.72)
@@ -731,6 +743,7 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 											ui.Text(c, firstNonEmpty(p.status, tr("手机"))).FontSize(11.5).TextColor(p.col(t)).SingleLine()
 										})
 									})
+									sf(c, "chevron.right", svgChevronRight, 11).Color(t.TextMuted)
 								})
 							}
 						})
@@ -908,7 +921,7 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 	winW, winH := c.Size()
 	mainW := winW
 	if !a.sideHidden {
-		mainW -= sidebarWidth
+		mainW -= a.sideWidth(winW)
 	}
 	availLeftW := max(360, mainW-40-desktopRightRailW-16)
 	availH := max(260, winH-148)

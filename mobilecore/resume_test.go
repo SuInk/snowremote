@@ -1,0 +1,121 @@
+package mobilecore
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"anyremote/internal/host"
+)
+
+func TestWasAway(t *testing.T) {
+	now := time.Now()
+	if wasAway(time.Time{}, now) {
+		t.Error("at launch: not away")
+	}
+	if wasAway(now.Add(-50*time.Millisecond), now) {
+		t.Error("the refresh button: not away")
+	}
+	if !wasAway(now.Add(-time.Minute), now) {
+		t.Error("a minute in the background: away")
+	}
+}
+
+// freezableProxy carries connections to the address to until frozen is set: from then on nothing
+// gets through and nobody is told, as with a phone whose connection died in the background.
+func freezableProxy(t *testing.T, to string, frozen *atomic.Bool) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	pipe := func(dst, src net.Conn) {
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := src.Read(buf)
+			if frozen.Load() {
+				_, _ = io.Copy(io.Discard, src)
+				return
+			}
+			if n > 0 {
+				_, _ = dst.Write(buf[:n])
+			}
+			if err != nil {
+				_ = dst.Close()
+				return
+			}
+		}
+	}
+	go func() {
+		for {
+			a, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			b, err := net.Dial("tcp", to)
+			if err != nil {
+				_ = a.Close()
+				continue
+			}
+			go pipe(a, b)
+			go pipe(b, a)
+		}
+	}()
+	return ln.Addr().String()
+}
+
+// Back from the background, a connection that still works is kept, and one that died is noticed
+// within aliveWait, so that the app makes it again.
+func TestResumedNoticesALostConnection(t *testing.T) {
+	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir(), FixedPIN: "24681357", Platform: &fakeMac{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := srv.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Shutdown()
+	r := &recorder{}
+	c, err := NewCore(t.TempDir(), "iPhone", r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Disconnect()
+	direct := fmt.Sprintf("127.0.0.1:%d", srv.Port())
+	trustOn(t, c, direct, "24681357")
+	var frozen atomic.Bool
+	c.Connect(freezableProxy(t, direct, &frozen))
+	for end := time.Now().Add(10 * time.Second); r.last().Phase != PhaseConnected; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("not connected: %+v", r.last())
+		}
+	}
+
+	c.resumed()
+	time.Sleep(aliveWait + 500*time.Millisecond)
+	if s := r.last(); s.Phase != PhaseConnected {
+		t.Fatalf("a working connection was dropped: %+v", s)
+	}
+
+	frozen.Store(true)
+	began := time.Now()
+	c.resumed()
+	for r.last().Phase == PhaseConnected && time.Since(began) < 10*time.Second {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if s := r.last(); s.Phase != PhaseFailed || s.ErrorCode != ErrCodeLost {
+		t.Fatalf("state = %+v, want failed/lost", s)
+	}
+	took := time.Since(began)
+	t.Logf("noticed after %v", took)
+	if took > aliveWait+time.Second {
+		t.Fatalf("noticed only after %v", took)
+	}
+}

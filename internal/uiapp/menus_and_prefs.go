@@ -434,70 +434,12 @@ func (a *App) renderPreferencesPage(c *ui.Context) {
 }
 
 func (a *App) renderPreferencesBody(c *ui.Context) {
-	t := c.Theme()
 	_, _, bottomSafe, _ := c.SafeArea()
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(16, 16, a.tabBarReserve(bottomSafe), 16).Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(560).Gap(24).Children(func() {
-				if macStyle {
-					// 清晰度 and the clipboard are in a remote window's ⋯ menu.
-					a.renderMacThisMacPrefs(c)
-					return
-				}
-				a.renderTailnetSection(c, "")
-				a.renderWireGuardSection(c)
-
-				ui.Column(c).FillWidth().Gap(8).Children(func() {
-					sectionHeader(c, tr("画质"), "")
-					groupedCard(c, func() {
-						ui.Column(c).FillWidth().Padding(12).Gap(8).Children(func() {
-							presets := []qualityPreset{qualityAuto, qualityDataSaver, qualityHD60}
-							labels := []string{tr("自动"), tr("省流量"), tr("高清")}
-							sel := 0
-							for i, p := range presets {
-								if a.settings.Preset == p {
-									sel = i
-								}
-							}
-							ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-								ui.Text(c, tr("清晰度")).FontSize(13).Grow(1)
-								if i := macSelect(c, "pref-quality", labels, sel, 140); i >= 0 {
-									a.settings.Preset = presets[i]
-									a.saveSettings()
-									a.pushStreamSettings()
-								}
-							})
-							desc := map[qualityPreset]string{
-								qualityAuto:      tr("网络好时是 Retina 原始分辨率，网络差时自动降低清晰度保持流畅。"),
-								qualityDataSaver: tr("用手机流量时选这个，画面糊一些，流量少很多。"),
-								qualityHD60:      tr("始终用 Retina 原始分辨率，流量最大。"),
-							}[a.settings.Preset]
-							if desc == "" {
-								desc = tr("当前用的是窗口菜单里选的画质。")
-							}
-							ui.Text(c, desc).FontSize(12.5).TextColor(t.TextMuted)
-						})
-					})
-				})
-
-				ui.Column(c).FillWidth().Gap(8).Children(func() {
-					sectionHeader(c, tr("剪贴板"), "")
-					groupedCard(c, func() {
-						ui.Row(c.Key("pref-clip")).FillWidth().Padding(10, 12).Gap(12).AlignItems(ui.Center).Children(func() {
-							ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-								ui.Text(c, tr("粘贴时同步剪贴板")).FontSize(13)
-								ui.Text(c, tr("在远程窗口里粘贴，用的是这台设备上复制的内容。")).FontSize(12).TextColor(t.TextMuted)
-							})
-							v := a.settings.AutoClipboardSync
-							if macSwitch(c.Key("pref-clip-sw"), &v).Label(tr("粘贴时同步剪贴板")).Changed() {
-								a.settings.AutoClipboardSync = v
-								a.saveSettings()
-							}
-						})
-					})
-				})
-
-				ui.Text(c, "AnyRemote "+appVersion).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
+				// 清晰度 and the clipboard are in a remote window's ⋯ menu.
+				a.renderMacThisMacPrefs(c)
 			})
 		})
 	})

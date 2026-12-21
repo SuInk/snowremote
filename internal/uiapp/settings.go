@@ -78,6 +78,9 @@ type UserSettings struct {
 	SignInProviders *account.Providers `json:"sign_in_providers,omitempty"`
 	BrowserLayout   string             `json:"browser_layout"` // "grid" or "list"
 
+	// SidebarWidth is the Mac sidebar's width as dragged; 0 is the usual one (mac_side_resize.go).
+	SidebarWidth float32 `json:"sidebar_width,omitempty"`
+
 	// Who may control this computer: devices on its AnyRemote account or its Tailscale account. The
 	// zero value is the default (they come in).
 	AccountControlOff bool `json:"account_control_off,omitempty"`

@@ -321,6 +321,7 @@ func (s *Scanner) pollTailscaleAndLoopback(ctx context.Context, defaultPort int)
 	inFlight := map[string]bool{}
 	recentInfo := map[string]protocol.HostInfo{}
 	recentAt := map[string]time.Time{}
+	silent := map[string]silence{} // peers that didn't answer: asked less and less often
 
 	probe := func() {
 		// Probe localhost in parallel so neither localhost nor Tailscale waits on the other.
@@ -373,7 +374,7 @@ func (s *Scanner) pollTailscaleAndLoopback(ctx context.Context, defaultPort int)
 		}
 		for _, ip := range ips {
 			inFlightMu.Lock()
-			if inFlight[ip] {
+			if inFlight[ip] || time.Now().Before(silent[ip].until) {
 				inFlightMu.Unlock()
 				continue
 			}
@@ -387,9 +388,15 @@ func (s *Scanner) pollTailscaleAndLoopback(ctx context.Context, defaultPort int)
 				}()
 				info, err := probeHTTPInfo(ctx, net.JoinHostPort(ip, strconv.Itoa(defaultPort)), overlayProbeTimeout)
 				if err != nil {
+					inFlightMu.Lock()
+					if at, ok := recentAt[ip]; !ok || time.Since(at) > knownFor {
+						silent[ip] = silent[ip].again(time.Now())
+					}
+					inFlightMu.Unlock()
 					return
 				}
 				inFlightMu.Lock()
+				delete(silent, ip)
 				recentInfo[ip] = info
 				recentAt[ip] = time.Now()
 				inFlightMu.Unlock()
@@ -445,10 +452,34 @@ func (s *Scanner) pollTailscaleAndLoopback(ctx context.Context, defaultPort int)
 		case <-ticker.C:
 			probe()
 		case <-kick:
+			inFlightMu.Lock()
+			clear(silent) // the network or its devices changed: ask everyone again
+			inFlightMu.Unlock()
 			probe()
 			ticker.Reset(8 * time.Second)
 		}
 	}
+}
+
+// Most devices on a tailnet don't run AnyRemote, and asking each of them every few seconds costs a
+// phone data and battery, more so through a relay. One that doesn't answer is left alone for longer
+// each time, up to silentMax; a computer that answered within knownFor is always asked.
+const (
+	silentFirst = 10 * time.Second
+	silentMax   = 30 * time.Second
+	knownFor    = 5 * time.Minute
+)
+
+// silence is how long a peer that didn't answer is left alone.
+type silence struct {
+	wait  time.Duration
+	until time.Time
+}
+
+func (s silence) again(now time.Time) silence {
+	s.wait = min(max(silentFirst, s.wait*2), silentMax)
+	s.until = now.Add(s.wait)
+	return s
 }
 
 // overlayProbeTimeout is how long a computer on Tailscale or WireGuard gets to answer: over a phone

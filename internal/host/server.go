@@ -356,6 +356,10 @@ func (s *Server) RequestPermissions() {
 	s.plat.RequestPermissions()
 }
 
+// HostID is HostInfo's HostID alone, without asking the system about permissions and the lock: cheap
+// enough for every frame of a UI.
+func (s *Server) HostID() string { return s.auth.Identity().DeviceID }
+
 func (s *Server) HostInfo() protocol.HostInfo {
 	perms := s.plat.Permissions()
 	lock := s.plat.LockStatus()
@@ -979,6 +983,10 @@ type clientConn struct {
 	closed      chan struct{}
 	closeOne    sync.Once
 
+	streamOpMu   sync.Mutex // the device's stream requests waiting their turn (queueStreamOp)
+	streamOps    []streamOp
+	streamOpBusy bool
+
 	// Priority async writer: ctrlOut (JSON/PTY) always preempts frameOut (1-slot overwrite video)
 	ctrlOut       chan []byte
 	frameOut      chan protocol.VideoFrame
@@ -1512,9 +1520,11 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 				}
 				c.rtcMu.Unlock()
 
-				if ws := c.primaryStream(); ws != nil && ws.ctrl != nil && ws.winID == ack.WindowID {
-					if nextOpts, changed := c.abr.ObserveAck(deliveryMs, rtcBuf, ws.winID, ws.showCursor); changed {
-						ws.ctrl.Update(nextOpts)
+				if ws := c.primaryStream(); ws != nil && ws.winID == ack.WindowID {
+					if nextOpts, changed := c.abr.ObserveAck(deliveryMs, rtcBuf, ws.winID, ws.showCursor.Load()); changed {
+						if ctrl := c.control(ws); ctrl != nil {
+							ctrl.Update(nextOpts)
+						}
 					}
 				}
 			}
@@ -1582,54 +1592,23 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 		if json.Unmarshal(env.Payload, &req) != nil {
 			return
 		}
-		c.startStream(req, env.RequestID)
+		c.queueStreamOp(streamOp{starts: true, replaces: !req.Add, run: func() { c.startStream(req, env.RequestID) }})
 
 	case protocol.MsgUpdateWindowStream:
 		var req protocol.StartWindowStreamRequest
 		if json.Unmarshal(env.Payload, &req) != nil {
 			return
 		}
-		c.preferRTC.Store(req.PreferRTC)
-		c.abr.SetEnabled(req.AdaptiveABR)
-		c.abr.SetMaxWidthCap(req.MaxWidth)
-		ws := c.stream(req.WindowID)
-		if ws == nil {
-			ws = c.primaryStream()
-		}
-		var ctrl platform.StreamController
-		if ws != nil {
-			ctrl = ws.ctrl
-			ws.showCursor = req.ShowCursor
-		}
-		if ws != nil && protocol.IsDisplayStream(ws.winID) {
-			c.srv.setPrivacy(c, req.Privacy)
-		}
-		if f, ok := ctrl.(platform.DisplayFitter); ok && protocol.IsDisplayStream(ws.winID) && req.FitWidth > 0 && req.FitHeight > 0 {
-			// The device turned: the virtual screen takes its new shape. That takes the computer a
-			// moment, which the other messages don't wait for.
-			go f.SetDisplayFit(req.FitWidth, req.FitHeight)
-		}
-		if ctrl != nil {
-			if req.AdaptiveABR {
-				ctrl.Update(c.abr.CurrentOptions(req.WindowID, req.ShowCursor))
-			} else {
-				ctrl.Update(platform.StreamOptions{
-					WindowID:   req.WindowID,
-					MaxFPS:     req.MaxFPS,
-					MaxWidth:   req.MaxWidth,
-					Quality:    req.Quality,
-					ShowCursor: req.ShowCursor,
-				})
-			}
-		}
+		c.queueStreamOp(streamOp{run: func() { c.updateStream(req) }})
 
 	case protocol.MsgStopWindowStream:
 		var req protocol.StopWindowStreamRequest
 		_ = json.Unmarshal(env.Payload, &req)
 		if req.WindowID != 0 {
-			c.stopWindowStream(req.WindowID) // one pane of a split screen closed
+			// One pane of a split screen closed.
+			c.queueStreamOp(streamOp{run: func() { c.stopWindowStream(req.WindowID) }})
 		} else {
-			c.stopStream()
+			c.queueStreamOp(streamOp{replaces: true, run: c.stopStream})
 			c.srv.restoreWindowsOwnedBy(c)
 		}
 
@@ -1866,6 +1845,43 @@ func (c *clientConn) thumbChanged(id uint32, width int, data []byte) bool {
 	return true
 }
 
+// updateStream gives a running stream new settings.
+func (c *clientConn) updateStream(req protocol.StartWindowStreamRequest) {
+	c.preferRTC.Store(req.PreferRTC)
+	c.abr.SetEnabled(req.AdaptiveABR)
+	c.abr.SetMaxWidthCap(req.MaxWidth)
+	ws := c.stream(req.WindowID)
+	if ws == nil {
+		ws = c.primaryStream()
+	}
+	var ctrl platform.StreamController
+	if ws != nil {
+		ctrl = c.control(ws)
+		ws.showCursor.Store(req.ShowCursor)
+	}
+	if ws != nil && protocol.IsDisplayStream(ws.winID) {
+		c.srv.setPrivacy(c, req.Privacy)
+	}
+	if f, ok := ctrl.(platform.DisplayFitter); ok && protocol.IsDisplayStream(ws.winID) && req.FitWidth > 0 && req.FitHeight > 0 {
+		// The device turned: the virtual screen takes its new shape. That takes the computer a
+		// moment, which the other messages don't wait for.
+		go f.SetDisplayFit(req.FitWidth, req.FitHeight, req.FitExact)
+	}
+	if ctrl != nil {
+		if req.AdaptiveABR {
+			ctrl.Update(c.abr.CurrentOptions(req.WindowID, req.ShowCursor))
+		} else {
+			ctrl.Update(platform.StreamOptions{
+				WindowID:   req.WindowID,
+				MaxFPS:     req.MaxFPS,
+				MaxWidth:   req.MaxWidth,
+				Quality:    req.Quality,
+				ShowCursor: req.ShowCursor,
+			})
+		}
+	}
+}
+
 func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID string) {
 	if req.Add {
 		c.stopWindowStream(req.WindowID) // the same window again: start it afresh
@@ -1891,12 +1907,13 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 		initOpts = c.abr.CurrentOptions(req.WindowID, req.ShowCursor)
 	}
 	if protocol.IsDisplayStream(req.WindowID) {
-		initOpts.FitWidth, initOpts.FitHeight = req.FitWidth, req.FitHeight
+		initOpts.FitWidth, initOpts.FitHeight, initOpts.FitExact = req.FitWidth, req.FitHeight, req.FitExact
 		c.srv.setPrivacy(c, req.Privacy)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	ws := &winStream{winID: req.WindowID, cancel: cancel, showCursor: req.ShowCursor}
+	ws := &winStream{winID: req.WindowID, cancel: cancel}
+	ws.showCursor.Store(req.ShowCursor)
 	c.streamMu.Lock()
 	if c.streams == nil {
 		c.streams = map[uint32]*winStream{}
@@ -2044,7 +2061,7 @@ func (c *clientConn) requestKeyframe(ws *winStream) {
 		return
 	}
 	ws.lastKeyReq.Store(now)
-	if kr, ok := ws.ctrl.(platform.KeyframeRequester); ok {
+	if kr, ok := c.control(ws).(platform.KeyframeRequester); ok {
 		kr.RequestKeyframe()
 	}
 }

@@ -403,13 +403,18 @@ final class StreamSession: ObservableObject {
     @Published var mode: PortraitMode {
         didSet {
             guard mode != oldValue else { return }
-            UserDefaults.standard.set(mode.rawValue, forKey: target.isDesktop ? "desktopMode" : "portraitMode")
+            if target.isDesktop, own.mode != nil {
+                own.mode = mode.rawValue
+                if mode == .reflow { own.screen = nil } // phone-shaped instead of the size picked
+            } else {
+                UserDefaults.standard.set(mode.rawValue, forKey: target.isDesktop ? "desktopMode" : "portraitMode")
+            }
             applyMode(from: oldValue)
         }
     }
     @Published var quality: StreamQuality {
         didSet {
-            UserDefaults.standard.set(quality.rawValue, forKey: "streamQuality")
+            if own.quality != nil { own.quality = quality.rawValue } else { UserDefaults.standard.set(quality.rawValue, forKey: "streamQuality") }
             pushSettings(restart: false)
         }
     }
@@ -447,10 +452,16 @@ final class StreamSession: ObservableObject {
     /// On unless turned off.
     @Published var privacy: Bool = UserDefaults.standard.object(forKey: "desktopPrivacy") as? Bool ?? true {
         didSet {
-            UserDefaults.standard.set(privacy, forKey: "desktopPrivacy")
+            if own.privacy != nil { own.privacy = privacy } else { UserDefaults.standard.set(privacy, forKey: "desktopPrivacy") }
             if running { pushSettings(restart: false) }
         }
     }
+
+    /// The computer's own settings (编辑): what is set there is also changed there from here.
+    private var own: ComputerPrefs {
+        didSet { if own != oldValue { model?.setPrefs(hostID, own) } }
+    }
+    private let hostID: String
 
     private weak var model: AppModel?
     private let receiver = FrameReceiver()
@@ -466,6 +477,9 @@ final class StreamSession: ObservableObject {
         self.target = target
         self.model = model
         self.alongside = alongside
+        hostID = model.connection.host.hostID
+        let own = model.prefs(hostID)
+        self.own = own
         let d = UserDefaults.standard
         if d.object(forKey: "desktopDefaults2") == nil {
             // The whole desktop now starts phone-shaped and worked with a mouse.
@@ -476,11 +490,12 @@ final class StreamSession: ObservableObject {
         pointer = target.isDesktop && (d.object(forKey: "desktopPointer") as? Bool ?? true)
         if target.isDesktop {
             // By default the screen itself is made phone-shaped (手机比例).
-            mode = PortraitMode(rawValue: d.string(forKey: "desktopMode") ?? "") ?? .reflow
+            mode = PortraitMode(rawValue: own.mode ?? d.string(forKey: "desktopMode") ?? "") ?? .reflow
         } else {
             mode = PortraitMode(rawValue: UserDefaults.standard.string(forKey: "portraitMode") ?? "") ?? .columns
         }
-        quality = StreamQuality(rawValue: UserDefaults.standard.string(forKey: "streamQuality") ?? "") ?? .auto
+        quality = StreamQuality(rawValue: own.quality ?? d.string(forKey: "streamQuality") ?? "") ?? .auto
+        if let p = own.privacy { privacy = p }
         let wid = Int64(target.window.windowID)
         receiver.onNeedKeyframe = { [weak model] in model?.core?.requestWindowKeyframe(wid) }
         receiver.onCantDecode = { [weak self] in
@@ -518,7 +533,17 @@ final class StreamSession: ObservableObject {
         guard UIApplication.shared.applicationState != .background else { return }
         running = true
         core?.setWindowSink(windowID, s: receiver)
-        pushSettings(restart: true)
+        if awaitsViewport {
+            // 手机比例: the first measure of the picture area starts the stream (viewport's didSet).
+            // Asked for before that, the computer would show the screen as it is, and then have to
+            // start all over. Should no measure come, it starts anyway.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self, self.running, self.awaitsViewport else { return }
+                self.pushSettings(restart: true)
+            }
+        } else {
+            pushSettings(restart: true)
+        }
         // Reflow waits for the picture area's size when it isn't known yet (viewport's didSet).
         if mode == .reflow, viewport.width > 0, !target.isDesktop { reflow() }
     }
@@ -583,11 +608,22 @@ final class StreamSession: ObservableObject {
         return (Int(viewport.width.rounded()), Int(viewport.height.rounded()))
     }
 
+    /// The screen is to be phone-shaped, but the picture area's shape isn't known yet.
+    private var awaitsViewport: Bool {
+        target.isDesktop && mode == .reflow && (viewport.width <= 0 || viewport.height <= 0)
+    }
+
     private func pushSettings(restart: Bool) {
+        // Nothing to change before the start that waits for the measure.
+        if !restart, running, awaitsViewport { return }
         var restart = restart
         var (fps, w, q, adaptive) = quality.params
         let (fitW, fitH) = displayFit
-        core?.setDisplayFit(fitW, height: fitH)
+        if target.isDesktop, mode != .reflow, let (w, h) = own.screenSize {
+            core?.setDisplaySize(w, height: h)
+        } else {
+            core?.setDisplayFit(fitW, height: fitH)
+        }
         core?.setPrivacy(privacy)
         let codec = self.codec
         if codec != sentCodec {

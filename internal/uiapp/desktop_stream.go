@@ -70,7 +70,7 @@ func (a *App) computeInitialStagePhysW(win protocol.WindowInfo) int {
 	sc := a.localDisplayScale()
 	cw, _ := a.win.ContentSize()
 	if !a.viewer && !a.sideHidden && a.desktop {
-		cw -= sidebarWidth
+		cw -= int(math.Round(float64(a.sideWidth(float32(cw)))))
 	}
 	if cw < 320 && win.Bounds.Width >= 320 {
 		cw = int(math.Round(win.Bounds.Width))

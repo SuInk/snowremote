@@ -62,7 +62,16 @@ import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.Computer
 import com.anyremote.app.core.ConnectionState
+import com.anyremote.app.stream.PortraitMode
 import com.anyremote.app.stream.streamEvents
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.alpha
@@ -112,23 +121,21 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
     val (mine, nearbyOnly) = model.computers
     val c = model.connection
     val currentId = if (c.live) c.host.hostId else ""
-    val online = mine.filter { it.reach != Computer.Reach.OFFLINE || it.id == currentId }
-    val offline = mine.filter { it.reach == Computer.Reach.OFFLINE && it.id != currentId }
     Column(
         modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-            // The one connected but not found nearby right now still leads the list.
-            val current = if (currentId.isNotEmpty() && online.none { it.id == currentId }) {
+            // The one connected but not found nearby right now still gets a row, after the ones online.
+            val current = if (currentId.isNotEmpty() && (mine + nearbyOnly).none { it.id == currentId }) {
                 listOf(Computer(currentId, c.host.hostname, Computer.Reach.LAN))
             } else emptyList()
-            // One list: the ones this phone knows, then others found nearby.
-            Section("我的设备", current + online + nearbyOnly) {
+            // One list: the ones online on top, and among those, as among the rest, each in its fixed place.
+            val (up, down) = model.inOrder(mine + nearbyOnly).partition { it.id in model.onTop }
+            Section("我的设备", up + current + down) {
                 if (it in nearbyOnly) NewComputerRow(model, it) else ComputerRow(model, it, currentId)
             }
-            Section("离线", offline) { ComputerRow(model, it, currentId) }
             if (mine.isEmpty() && nearbyOnly.isEmpty() && current.isEmpty()) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(top = 96.dp)) {
                     Icon(Icons.Outlined.Laptop, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(44.dp))
@@ -142,7 +149,7 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
                 }
             }
             // A failure no row owns.
-            val orphan = c.phase == ConnectionState.PHASE_FAILED && c.errorMessage.isNotEmpty() &&
+            val orphan = !model.quietFailure && c.phase == ConnectionState.PHASE_FAILED && c.errorMessage.isNotEmpty() &&
                 (mine + nearbyOnly).none { model.failure(it) != null }
             if (orphan) {
                 Text(c.errorMessage, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp, top = 8.dp))
@@ -171,11 +178,13 @@ private fun <T> Section(title: String, items: List<T>, row: @Composable (T) -> U
 @Composable
 private fun ComputerRow(model: AppModel, c: Computer, currentId: String) {
     var menu by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    if (editing) ComputerEditSheet(model, c) { editing = false }
     val isCurrent = c.id == currentId
     val conn = model.connection
     val events = model.streamEvents
     LaunchedEffect(c.id) { events.loadStill(c.id) }
-    val still = if (c.reach == Computer.Reach.OFFLINE && !isCurrent) events.wallpapers[c.id] ?: events.screenStills[c.id] else events.screenStills[c.id]
+    val still = events.cardPicture(c.id)
     // The connected one goes into its whole desktop; any other is switched to.
     val tap = {
         val main = model.snapshot?.displays?.let { d -> d.firstOrNull { it.main } ?: d.firstOrNull() }
@@ -184,7 +193,7 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String) {
     Box {
       Column(Modifier.fillMaxWidth().combinedClickable(onClick = tap, onLongClick = { menu = true })) {
         if (still != null) {
-            // The screen as it was last seen: tap to go back into it.
+            // Its desktop picture: tap to go back into it.
             Image(
                 still.asImageBitmap(), "${c.name} 的屏幕", contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -231,6 +240,7 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String) {
         }
       }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text("编辑") }, onClick = { menu = false; editing = true })
             if (isCurrent) {
                 DropdownMenuItem(text = { Text("断开连接") }, onClick = { menu = false; model.disconnect() })
             }
@@ -255,5 +265,70 @@ private fun NewComputerRow(model: AppModel, c: Computer) {
             Text(failed ?: c.reachText, style = MaterialTheme.typography.bodySmall, color = if (failed != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         }
         FilledTonalButton(onClick = { model.switchTo(c) }) { Text("连接") }
+    }
+}
+
+/// 编辑: a computer's name on this phone, and how its desktop is watched from here. Only what was
+/// changed becomes the computer's own; the rest follows the app's.
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ComputerEditSheet(model: AppModel, c: Computer, close: () -> Unit) {
+    val prefs = LocalContext.current.getSharedPreferences("anyremote", android.content.Context.MODE_PRIVATE)
+    val own = remember { model.prefsOf(c.id) }
+    val mode0 = remember { PortraitMode.of(own.mode ?: prefs.getString("desktopMode", null), PortraitMode.REFLOW) }
+    val privacy0 = remember { own.privacy ?: prefs.getBoolean("desktopPrivacy", true) }
+    val screen0 = remember { if (mode0 == PortraitMode.REFLOW) "phone" else own.screen ?: "native" }
+    var name by remember { mutableStateOf(c.name) }
+    var privacy by remember { mutableStateOf(privacy0) }
+    var screen by remember { mutableStateOf(screen0) }
+    val sizes = listOf("1280x720", "1280x800", "1440x900", "1600x1000", "1920x1080")
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+
+    fun save() {
+        var p = own
+        if (name.trim() != c.name) p = p.copy(name = name.trim().ifEmpty { null })
+        if (privacy != privacy0) p = p.copy(privacy = privacy)
+        if (screen != screen0) {
+            // A wide screen on an upright phone: all of it at once, unless another way was picked.
+            val mode = if (screen == "phone") PortraitMode.REFLOW else if (mode0 == PortraitMode.REFLOW) PortraitMode.FIT_WIDTH else mode0
+            p = p.copy(mode = mode.name, screen = screen.takeIf { it in sizes })
+        }
+        model.setPrefs(c.id, p)
+        close()
+    }
+
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)
+                .imePadding().navigationBarsPadding().padding(bottom = 16.dp),
+        ) {
+            Text("编辑电脑", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                name, { name = it }, label = { Text("名字") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                supportingText = { Text("只改这台手机上显示的名字，留空就用电脑自己的名字。") },
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("隐私屏保")
+                    Text("看整个桌面时，电脑自己的屏幕保持黑屏", style = MaterialTheme.typography.bodySmall, color = quiet)
+                }
+                Switch(privacy, { privacy = it })
+            }
+            Spacer(Modifier.height(16.dp))
+            Text("桌面分辨率")
+            Text("只在看整个桌面时改，退出后自动还原。目前只支持 Mac，电脑上的 AnyRemote 也要是新版。", style = MaterialTheme.typography.bodySmall, color = quiet)
+            (listOf("phone" to "手机比例", "native" to "电脑原来的") + sizes.map { it to it.replace("x", " × ") }).forEach { (v, label) ->
+                Row(Modifier.fillMaxWidth().clickable { screen = v }, verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = screen == v, onClick = { screen = v })
+                    Text(label)
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = close) { Text("取消") }
+                FilledTonalButton(onClick = { save() }) { Text("保存") }
+            }
+        }
     }
 }

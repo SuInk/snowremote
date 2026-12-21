@@ -80,7 +80,7 @@ func (a *App) renderMacAddrRow(c *ui.Context) {
 			ui.Text(c, v).FontSize(12).Font("monospace").SingleLine().TruncateMiddle().Selectable()
 		})
 	}
-	kv(tr("设备 ID"), a.localHost.HostInfo().HostID)
+	kv(tr("设备 ID"), a.localHost.HostID())
 	for _, ep := range addrs {
 		if isTailscaleEndpoint(ep) {
 			kv("Tailscale", ep)

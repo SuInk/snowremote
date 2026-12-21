@@ -4,13 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"runtime"
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/account"
@@ -281,28 +279,6 @@ func (a *App) removeAccountDevice(deviceID string) {
 	a.accountCall(func() error { return a.acct.RemoveDevice(deviceID) }, func(error) { a.refreshAccount() })
 }
 
-// confirmRemoveDevice asks before taking a device out of the account (我的设备's right-click menu).
-func (a *App) confirmRemoveDevice(deviceID, name string) {
-	if a.win == nil { // a test: no dialog
-		a.removeAccountDevice(deviceID)
-		return
-	}
-	win := a.win
-	go func() {
-		r, err := mygo.Dialog.Message(mygo.MessageOptions{
-			Parent: win, Type: mygo.MessageWarning,
-			Message:            fmt.Sprintf(tr("把“%s”从账号移除？"), name),
-			Detail:             tr("那台设备会退出账号，不能再连接你的电脑。它重新登录就会再加入。"),
-			Buttons:            []string{tr("移除"), tr("取消")},
-			CancelButton:       1,
-			DestructiveButtons: []int{0},
-		})
-		if err == nil && r.Button == 0 {
-			a.runUI(func() { a.removeAccountDevice(deviceID) })
-		}
-	}()
-}
-
 // acctDevice is one of the account's devices, as the 电脑 list and the account page show it.
 type acctDevice struct {
 	DeviceID   string
@@ -490,7 +466,7 @@ func (a *App) accountDeviceRow(c *ui.Context, d acctDevice, manage bool) {
 // openSignIn asks to sign in: a Mac shows the form as a sheet over the page it is on, a phone goes
 // to 账号.
 func (a *App) openSignIn() {
-	if !a.desktop || a.signedIn() {
+	if a.signedIn() {
 		a.openAccountPage()
 		return
 	}
