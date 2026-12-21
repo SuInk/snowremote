@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/protocol"
@@ -680,15 +682,11 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 				})
 			})
 		})
-		if b.Clicked() {
-			if !signed && a.chosenDevice().kind == devSelf {
-				a.openSignIn()
-			} else {
-				a.deviceSel = "self"
-				a.page = navDevices
-				a.leaveStreamIfOpen()
-			}
-		}
+		b.PopoverMenuButton(func(m *ui.Menu) { a.buildAccountMenu(m, name) }, ui.PopoverMenuButtonOptions{
+			At: ui.AnchorTopStart, Self: ui.AnchorBottomStart,
+			Panel: func(p ui.Element) { p.MinWidth(232).Radius(12) },
+			Item:  func(it ui.Element) { it.Radius(7) },
+		})
 		gear := ui.ButtonBase(c.Key("side-prefs")).Size(30, 30).Radius(8).Shrink(0).Center().Label(tr("设置")).Tooltip(tr("设置") + " ⌘,").FocusRing(false)
 		sideFill(c, gear, a.page == navPreferences)
 		gear.Children(func() { sf(c, "gearshape", svgGear, 15).Color(t.Text.Alpha(0.6)) })
@@ -696,6 +694,62 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 			a.page = navPreferences
 		}
 	})
+}
+
+// buildAccountMenu is the menu of the account at the foot of the sidebar: who is signed in, this
+// computer, the settings and the language, updates, and signing in or out.
+func (a *App) buildAccountMenu(m *ui.Menu, name string) {
+	item := func(it *ui.MenuItem, label, symbol string, svg *ui.SVG) *ui.MenuItem {
+		return it.Content(func(x ui.MenuItemContent) {
+			ui.Row(x.Context).Gap(9).AlignItems(ui.Center).Children(func() {
+				ui.Box(x.Context).Size(16, 16).Shrink(0).Center().Children(func() {
+					sf(x.Context, symbol, svg, 13).Color(x.Text.Alpha(0.75))
+				})
+				ui.Text(x.Context, label).TextColor(x.Text).SingleLine()
+			})
+		})
+	}
+	if a.signedIn() || a.tailnetSignedIn() {
+		m.Item(name).Disabled(true)
+	}
+	if a.signedIn() {
+		if item(m.Item(tr("账号与设备")), tr("账号与设备"), "person.crop.circle", svgUser).Chosen() {
+			a.openAccountPage()
+		}
+	}
+	if item(m.Item(thisComputerName()), thisComputerName(), "desktopcomputer", svgDevices).Chosen() {
+		a.deviceSel = "self"
+		a.page = navDevices
+		a.leaveStreamIfOpen()
+	}
+	if item(m.Item(tr("设置")), tr("设置"), "gearshape", svgGear).Shortcut(ui.Cmd, ui.KeyComma).Chosen() {
+		a.prefsSub = ""
+		a.OpenPreferences()
+	}
+	item(m.Submenu(tr("语言"), func(m *ui.Menu) {
+		for _, tag := range languageChoices {
+			if m.Item(languageChoiceLabel(tag)).Radio(tag == chosenLanguage()).Chosen() {
+				chooseLanguage(tag)
+			}
+		}
+	}), tr("语言"), "globe", svgNetwork)
+	if updatesOn.Load() && mygo.Updater.Enabled() {
+		it := item(m.Item(tr("检查更新…")), tr("检查更新…"), "arrow.triangle.2.circlepath", svgRefresh)
+		if v := updater.AvailableVersion(); v != "" {
+			it.Trailing(v)
+		}
+		if it.Chosen() {
+			updater.CheckForUpdates()
+		}
+	}
+	m.Separator()
+	if a.signedIn() {
+		if item(m.Item(tr("退出登录")), tr("退出登录"), "rectangle.portrait.and.arrow.right", svgArrowRight).Chosen() {
+			a.signOutAccount()
+		}
+	} else if item(m.Item(tr("登录…")), tr("登录…"), "person.crop.circle", svgUser).Chosen() {
+		a.openSignIn()
+	}
 }
 
 // computerCapsule is the connected computer in a toolbar while the sidebar is hidden: a dot for how
