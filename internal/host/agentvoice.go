@@ -1,0 +1,106 @@
+package host
+
+import (
+	"errors"
+	"time"
+
+	"anyremote/internal/platform"
+	"anyremote/internal/protocol"
+	"anyremote/internal/ptymgr"
+)
+
+func (c *clientConn) createTerm(req protocol.TermCreateRequest, reqID string) {
+	resolved := ""
+	if req.PresetID != "" {
+		resolved = c.srv.catalog.ResolveCLICommand(req.PresetID)
+	}
+	sess, err := c.srv.pty.Create(req, resolved)
+	if err != nil {
+		c.sendError(reqID, "term_create_failed", err.Error())
+		return
+	}
+	snap, _ := protocol.NewEnvelope(protocol.MsgStateSnapshot, reqID, c.srv.Snapshot())
+	_ = c.sendEnvelope(snap)
+	c.attachTerm(sess.Info().SessionID, req.Cols, req.Rows)
+}
+
+// agentVoice passes something said on the phone to the agent in a terminal (对 agent 说话).
+func (c *clientConn) agentVoice(req protocol.AgentVoice) {
+	if req.WindowID != 0 {
+		res := c.srv.windowVoice(req)
+		out, _ := protocol.NewEnvelope(protocol.MsgAgentVoiceResult, "", res)
+		_ = c.sendEnvelope(out)
+		return
+	}
+	res := protocol.AgentVoiceResult{ID: req.ID}
+	err := errors.New("没有这个终端")
+	if len(req.Audio) > protocol.MaxVoiceBytes {
+		err = errors.New("录音太长，分几段说")
+	} else if sess, ok := c.srv.pty.Get(req.SessionID); ok {
+		if len(req.Audio) > 0 {
+			err = sess.SendVoice(req.Audio, "."+req.Format)
+		} else {
+			err = sess.SendPrompt(req.Text)
+		}
+	}
+	res.OK = err == nil
+	if err != nil {
+		res.NeedText = errors.Is(err, ptymgr.ErrCantHear)
+		res.Error = err.Error()
+	}
+	out, _ := protocol.NewEnvelope(protocol.MsgAgentVoiceResult, "", res)
+	_ = c.sendEnvelope(out)
+}
+
+// windowVoice types what was said into the text box with the focus in a window. Without one the
+// letters would be the app's shortcuts, so then nothing is typed.
+func (s *Server) windowVoice(req protocol.AgentVoice) protocol.AgentVoiceResult {
+	res := protocol.AgentVoiceResult{ID: req.ID}
+	text := ptymgr.PromptText(req.Text)
+	if text == "" {
+		res.Error = "没听到说话"
+		return res
+	}
+	if s.plat.LockStatus().ScreenLocked {
+		res.Error = "电脑锁着，先解锁"
+		return res
+	}
+	target := platform.TypingUnknown
+	if ti, ok := s.plat.(platform.TypingInspector); ok {
+		// An app asked for the first time takes a moment to say.
+		for try := 0; ; try++ {
+			target = ti.TypingTarget(req.WindowID)
+			if target != platform.TypingNowhere || try == 3 {
+				break
+			}
+			time.Sleep(150 * time.Millisecond)
+		}
+	}
+	switch {
+	case target == platform.TypingPassword:
+		res.Error = "光标在密码框里，没有填"
+		return res
+	case target == platform.TypingNowhere:
+		res.Error = "光标不在输入框里，先点一下输入框"
+		return res
+	case target == platform.TypingUnknown && !req.Force:
+		res.Unsure = true
+		return res
+	}
+	ev := protocol.InputEvent{WindowID: req.WindowID, Kind: protocol.InputIMEText, Text: text}
+	if req.Submit && target == platform.TypingTextBox {
+		waiting := false
+		if ai, ok := s.plat.(platform.AIStatusInspector); ok {
+			waiting = ai.AIStatus(req.WindowID) == protocol.AIApproval // Enter might answer its question
+		}
+		if !waiting {
+			ev.Submit = protocol.SubmitEnter
+		}
+	}
+	if err := s.plat.InjectInput(ev); err != nil {
+		res.Error = "没能填进去：" + err.Error()
+		return res
+	}
+	res.OK, res.Submitted = true, ev.Submit != protocol.SubmitNone
+	return res
+}

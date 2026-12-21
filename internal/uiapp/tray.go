@@ -78,6 +78,7 @@ func (a *App) trayState() (trayIcon, []trayItem) {
 			}
 			// Off cuts everyone off: asked first, as by the switch in 设置.
 			a.OpenPreferences()
+			a.prefsSub = "host"
 			a.confirmHostOff()
 			a.bringForward()
 		}},
@@ -95,6 +96,7 @@ func (a *App) bringForward() {
 	if a.win == nil {
 		return // a test
 	}
+	windowHidden.Store(false)
 	if a.win.IsMinimized() {
 		a.win.Restore()
 	}
@@ -160,7 +162,7 @@ func (a *App) trayMenu(items []trayItem) *mygo.Menu {
 		}
 		out = append(out, mi)
 	}
-	out = append(out, &mygo.MenuItem{Type: mygo.MenuItemSeparator}, &mygo.MenuItem{Role: mygo.RoleQuit})
+	out = append(out, &mygo.MenuItem{Type: mygo.MenuItemSeparator}, &mygo.MenuItem{Role: mygo.RoleQuit, Label: tr("退出 AnyRemote")})
 	return mygo.NewMenu(out)
 }
 

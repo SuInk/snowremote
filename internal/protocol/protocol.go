@@ -54,14 +54,14 @@ const (
 	MsgFileResult         MessageType = "file_result"
 	// The computer's files (文件传输): a client lists a folder and reads a file in pieces; each
 	// answer carries the request's RequestID.
-	MsgFileList       MessageType = "file_list"        // FileListRequest, client to host
-	MsgFileListResult MessageType = "file_list_result" // FileList, host to client
-	MsgFileRead       MessageType = "file_read"        // FileReadRequest, client to host
-	MsgFileReadResult MessageType = "file_read_result" // FileReadResult, host to client
-	MsgClipboardSync      MessageType = "clipboard_sync"
-	MsgClipboardGet       MessageType = "clipboard_get" // the computer answers with its clipboard_sync
-	MsgUnlockHost         MessageType = "unlock_host"
-	MsgUnlockHostResult   MessageType = "unlock_host_result"
+	MsgFileList         MessageType = "file_list"        // FileListRequest, client to host
+	MsgFileListResult   MessageType = "file_list_result" // FileList, host to client
+	MsgFileRead         MessageType = "file_read"        // FileReadRequest, client to host
+	MsgFileReadResult   MessageType = "file_read_result" // FileReadResult, host to client
+	MsgClipboardSync    MessageType = "clipboard_sync"
+	MsgClipboardGet     MessageType = "clipboard_get" // the computer answers with its clipboard_sync
+	MsgUnlockHost       MessageType = "unlock_host"
+	MsgUnlockHostResult MessageType = "unlock_host_result"
 	// 电源: lock, sleep, restart or shut down the computer (PowerRequest); the answer is a PowerResult with the request's RequestID.
 	MsgPower       MessageType = "power"
 	MsgPowerResult MessageType = "power_result"
@@ -97,6 +97,10 @@ const (
 	// binary frames with Codec CodecAAC until asked to stop or the client leaves.
 	MsgAudioStart MessageType = "audio_start" // no payload, client to host
 	MsgAudioStop  MessageType = "audio_stop"  // no payload, client to host
+
+	// Speaking to the AI agent in a terminal (对 agent 说话).
+	MsgAgentVoice       MessageType = "agent_voice"        // AgentVoice, client to host
+	MsgAgentVoiceResult MessageType = "agent_voice_result" // AgentVoiceResult, host to client
 )
 
 // Envelope wraps JSON control messages over WebSocket or WebRTC control DataChannel.
@@ -149,6 +153,8 @@ type HostInfo struct {
 	// wired or Wi-Fi interface. WakeReady says the computer is set to wake for network access.
 	Wake      []WakeTarget `json:"wake,omitempty"`
 	WakeReady bool         `json:"wake_ready,omitempty"`
+	// WindowVoice: the computer types speech into windows (AgentVoice with WindowID).
+	WindowVoice bool `json:"window_voice,omitempty"`
 }
 
 // WakeTarget is one network interface to send Wake-on-LAN packets to.
@@ -232,6 +238,9 @@ type TermSessionInfo struct {
 	Clients   int    `json:"clients"`
 	// AIStatus is what an AI agent running in the terminal is doing, read from its screen.
 	AIStatus AIStatus `json:"ai_status,omitempty"`
+	// Voice is how the agent in it takes speech (AgentVoice): VoiceAudio, VoiceText, or empty when
+	// no agent runs in it (or the computer is older).
+	Voice string `json:"voice,omitempty"`
 }
 
 // StateSnapshot returns the full inventory of GUI apps/windows and CLI sessions.
@@ -778,6 +787,43 @@ type TermResizeRequest struct {
 	SessionID string `json:"session_id"`
 	Cols      uint16 `json:"cols"`
 	Rows      uint16 `json:"rows"`
+}
+
+// How a terminal's agent takes speech, TermSessionInfo.Voice.
+const (
+	VoiceAudio = "audio" // the recording itself (Codex, with a model that hears)
+	VoiceText  = "text"  // only text: the phone turns the speech into it first
+)
+
+// MaxVoiceBytes is the longest recording AgentVoice carries: over ten minutes at the phone's 32 kbit/s.
+const MaxVoiceBytes = 3 << 20
+
+// AgentVoice is something said to the agent in a terminal: the recording (Audio) or, for an agent
+// that can't hear, its text. The computer sends it to the agent as a message.
+type AgentVoice struct {
+	ID        string `json:"id"` // names the answer
+	SessionID string `json:"session_id"`
+	Audio     []byte `json:"audio,omitempty"`
+	Format    string `json:"format,omitempty"` // "m4a" or "wav"
+	Text      string `json:"text,omitempty"`
+
+	// WindowID, in place of SessionID, types Text into the text box with the focus in a window (or a
+	// whole display). Submit presses Enter after it. Force types even when the computer can't tell
+	// whether a text box has the focus.
+	WindowID uint32 `json:"window_id,omitempty"`
+	Submit   bool   `json:"submit,omitempty"`
+	Force    bool   `json:"force,omitempty"`
+}
+
+// AgentVoiceResult answers AgentVoice. NeedText: the agent can't hear; send the text. For a window,
+// Submitted: Enter was pressed too; Unsure: nothing was typed, send again with Force to do so.
+type AgentVoiceResult struct {
+	ID        string `json:"id"`
+	OK        bool   `json:"ok"`
+	NeedText  bool   `json:"need_text,omitempty"`
+	Submitted bool   `json:"submitted,omitempty"`
+	Unsure    bool   `json:"unsure,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 type TermKillRequest struct {

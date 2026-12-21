@@ -11,7 +11,7 @@ import (
 	"anyremote/internal/sshconn/sshtest"
 )
 
-// A server added on the Mac: listed in 设置 › 高级 (and the computer switcher), not on 我的设备;
+// A server added on the Mac: listed in 设置 › 控制别的电脑 (and the computer switcher), not on 我的设备;
 // 打开 asks the password, then the fingerprint, then opens its terminal.
 func TestSSHServerFromSidebar(t *testing.T) {
 	srv, err := sshtest.Start("pw", nil)
@@ -34,7 +34,7 @@ func TestSSHServerFromSidebar(t *testing.T) {
 		t.Fatalf("server on 我的设备; texts: %v", tt.Texts())
 	}
 	a.page = navPreferences
-	a.prefsSub = "advanced"
+	a.prefsSub = "control"
 	tt.Frame()
 	if !pump(t, tt, 2*time.Second, func() bool { return tt.HasText("nas") && tt.HasText("SSH 服务器") }) {
 		t.Fatalf("server not listed; texts: %v", tt.Texts())

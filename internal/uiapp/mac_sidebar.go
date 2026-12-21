@@ -362,27 +362,45 @@ func (a *App) renderSidebarSettings(c *ui.Context) {
 			}
 			ui.Box(c).Height(6)
 		}
-		shown := 0
-		for _, it := range []struct {
+		type place struct {
 			key, sym string
 			ic       *ui.SVG
-			label    string
-			words    string
+			words    string // what searching finds it by, besides its name
+		}
+		shown := 0
+		cur := firstNonEmpty(a.prefsSub, "general")
+		for _, g := range []struct {
+			title  string
+			places []place
 		}{
-			{"", "gearshape", svgGear, tr("通用"), tr("开机时打开 保持唤醒 通知 剪贴板 声音")},
-			{"tailscale", "network", svgNetwork, "Tailscale", tr("远程连接 控制服务器")},
-			{"wireguard", "lock.shield", svgShield, "WireGuard", tr("远程连接 自己的网络")},
-			{"creds", "key", svgKey, tr("凭证"), tr("密钥 密码 SSH")},
-			{"connlog", "list.bullet", svgList, tr("连接记录"), ""},
-			{"advanced", "slider.horizontal.3", svgSliders, tr("高级"), tr("本机地址 SSH 服务器 语言 更新")},
+			{"", []place{
+				{"general", "gearshape", svgGear, tr("开机时打开 菜单栏 关闭 语言 更新 版本")},
+				{"host", "laptopcomputer", svgLaptop, tr("被控制 权限 保持唤醒 通知 剪贴板 本机地址")},
+				{"control", "display", svgDisplay, tr("远程控制 声音 SSH 服务器")},
+			}},
+			{tr("网络"), []place{
+				{"tailscale", "network", svgNetwork, tr("远程连接 控制服务器")},
+				{"wireguard", "lock.shield", svgShield, tr("远程连接 自己的网络")},
+			}},
+			{tr("安全"), []place{
+				{"creds", "key", svgKey, tr("密钥 密码 SSH")},
+				{"connlog", "list.bullet", svgList, ""},
+			}},
 		} {
-			it := it
-			if q != "" && !strings.Contains(strings.ToLower(it.label+" "+it.words), q) {
-				continue
-			}
-			shown++
-			if a.sidePlace(c, "side-pref-"+firstNonEmpty(it.key, "home"), it.sym, it.ic, it.label, a.prefsSub == it.key, nil) {
-				a.prefsSub = it.key
+			titled := g.title == ""
+			for _, it := range g.places {
+				label := prefsSubTitles()[it.key]
+				if q != "" && !strings.Contains(strings.ToLower(g.title+" "+label+" "+it.words), q) {
+					continue
+				}
+				if !titled {
+					titled = true
+					ui.Text(c, g.title).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Padding(14, 10, 4, 10)
+				}
+				shown++
+				if a.sidePlace(c, "side-pref-"+it.key, it.sym, it.ic, label, cur == it.key, nil) {
+					a.prefsSub = it.key
+				}
 			}
 		}
 		if shown == 0 {

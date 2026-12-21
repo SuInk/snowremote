@@ -129,8 +129,22 @@ final class AppModel: ObservableObject {
     private let audioPlayer = AudioPlayer()
     private var audioWanted = false
 
+    /// The microphone is on: the computer's sound pauses, or it would be recorded too.
+    private var listening = false
+
+    func startListening() async {
+        listening = true
+        syncAudio()
+        await audioPlayer.settled()
+    }
+
+    func stopListening() {
+        listening = false
+        syncAudio()
+    }
+
     private func syncAudio() {
-        let want = soundOn && streaming != nil
+        let want = soundOn && streaming != nil && !listening
         guard want != audioWanted else { return }
         audioWanted = want
         if want {
@@ -292,7 +306,10 @@ final class AppModel: ObservableObject {
         // Tests only: connect straight to a computer and show its desktop (simctl launch with
         // SIMCTL_CHILD_ANYREMOTE_TEST_CONNECT=host:port).
         if let ep = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_CONNECT"], !ep.isEmpty {
-            openDesktopNext = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_FILES"] == nil
+            let terminals = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_TERMINALS"] != nil
+            if terminals { tab = .terminals }
+            openDesktopNext = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_FILES"] == nil && !terminals
+            if let pin = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_PIN"] { core?.setPIN(pin) }
             filesSheet = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_FILES"] != nil
             connect(endpoints: ep)
         }

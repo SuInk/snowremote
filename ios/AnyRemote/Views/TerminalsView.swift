@@ -184,16 +184,26 @@ private struct NewTerminalSheet: View {
 struct TerminalScreen: View {
     @EnvironmentObject private var model: AppModel
     let session: TermSession
+    @StateObject private var voice = VoiceInput()
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// The session as the computer last told it (session is as it was when opened).
+    private var live: TermSession? { model.snapshot?.sessions.first { $0.sessionID == session.sessionID } }
 
     /// The computer says the program in it ended.
     private var ended: Bool {
-        !(model.snapshot?.sessions.first { $0.sessionID == session.sessionID }?.running ?? true)
+        !(live?.running ?? true)
     }
 
     var body: some View {
         TerminalHost(session: session, core: model.core)
             .background(Color.black)
-            .ignoresSafeArea(.container, edges: .bottom)
+            .ignoresSafeArea(.container, edges: live?.voice == nil ? .bottom : [])
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let live, live.voice != nil, !ended { VoiceBar(voice: voice, target: .agent(live)) }
+            }
+            .onDisappear { voice.cancelRecording() }
+            .onChange(of: scenePhase) { _, p in if p == .background { voice.cancelRecording() } }
             .navigationTitle(session.title.isEmpty ? "终端" : session.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.visible, for: .navigationBar)
