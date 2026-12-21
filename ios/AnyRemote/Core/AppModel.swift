@@ -651,7 +651,6 @@ final class AppModel: ObservableObject {
         connect(endpoints: endpoints(for: c), name: c.name, hostID: c.id, ask: ask)
     }
 
-    /// Why the last try failed, when it was this computer it tried.
     /// Set when the computer a try failed on turns up again, so its row stops showing the failure.
     @Published private(set) var failureCleared = false
 
@@ -662,15 +661,31 @@ final class AppModel: ObservableObject {
     /// Tapping the computer tries again, and says why if it fails.
     var quietFailure: Bool { autoDialed || (1...6).contains(reconnectTries) }
 
-    func failure(_ c: Computer) -> String? {
+    /// Why the last try failed, when it was this computer it tried.
+    func failure(_ c: Computer) -> ConnectFailure? {
         if quietFailure { return nil }
         let s = connection
         guard s.phase == .failed, !s.errorMessage.isEmpty, !failureCleared else { return nil }
         let tried = (!s.host.hostID.isEmpty && s.host.hostID == c.id) ||
             (!dialing.id.isEmpty && dialing.id == c.id) ||
             (!s.endpoint.isEmpty && endpoints(for: c).split(separator: ",").contains(Substring(s.endpoint)))
-        return tried ? s.errorMessage : nil
+        return tried ? ConnectFailure(s, signedOut: signedOut) : nil
     }
+
+    /// The last try's failure when it was at an address no computer in the list has.
+    var unlistedFailure: ConnectFailure? {
+        guard connection.phase == .failed, !connection.errorMessage.isEmpty, !failureCleared, !quietFailure,
+              !(computers.mine + computers.nearbyOnly).contains(where: { failure($0) != nil }) else { return nil }
+        return ConnectFailure(connection, signedOut: signedOut)
+    }
+
+    /// Tries the address of unlistedFailure again.
+    func retryUnlisted() {
+        connect(endpoints: connection.endpoint, name: dialing.name, hostID: dialing.id, ask: true)
+    }
+
+    /// On neither the AnyRemote account nor Tailscale: only computers on this network show.
+    var signedOut: Bool { tailnetNeedsLogin && !signedIn }
 
     /// Everywhere a computer might answer: nearby addresses first (LAN, then Tailscale), then the saved ones.
     private func endpoints(for c: Computer) -> String {

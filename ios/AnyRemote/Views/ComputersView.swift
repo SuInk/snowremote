@@ -22,6 +22,7 @@ struct ComputerList: View {
     @State private var addingSSH = false
     @State private var refreshing = false
     @State private var signingIn = false
+    @State private var failure: ConnectFailure?
 
     /// Looks for computers afresh; the spinner turns for a moment so the tap is seen.
     private func refresh() async {
@@ -34,9 +35,6 @@ struct ComputerList: View {
     var embedded: Bool
     /// The tab's title when embedded.
     var title = "窗口"
-
-    /// On neither the AnyRemote account nor Tailscale: only computers on this network show.
-    private var offAccounts: Bool { model.tailnetNeedsLogin && !model.signedIn }
 
     var body: some View {
         Group {
@@ -72,7 +70,7 @@ struct ComputerList: View {
                                busy: !active && !all.contains { $0.reach != .offline })
                 }
 
-                if offAccounts {
+                if model.signedOut {
                     Section {
                         if all.isEmpty && !unlisted {
                             Text("手机和电脑连同一个 Wi-Fi，电脑上开着 AnyRemote，就会出现在这里。")
@@ -92,16 +90,21 @@ struct ComputerList: View {
 
                 SSHServersSection(adding: $addingSSH)
 
-                // A failure no row owns.
-                if model.connection.phase == .failed, !model.connection.errorMessage.isEmpty, !model.failureCleared, !model.quietFailure,
-                   !(lists.mine + lists.nearbyOnly).contains(where: { model.failure($0) != nil }) {
+                // A failure no row owns: its label, and the panel, as a card has them.
+                if let f = model.unlistedFailure {
                     Section {
-                        // Quiet, like a row's own failure line: no card, no orange text.
-                        HStack(spacing: 6) {
-                            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
-                            Text(ComputerRow.shortFailure(model.connection.errorMessage)).foregroundStyle(Color.secondary)
+                        Button { failure = f } label: {
+                            HStack(spacing: 6) {
+                                Circle().fill(Color.orange).frame(width: 7, height: 7)
+                                Text(f.label).foregroundStyle(Color.secondary)
+                                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Color(uiColor: .tertiaryLabel))
+                            }
+                            .font(.footnote)
+                            .frame(minHeight: 32)
+                            .contentShape(Rectangle())
                         }
-                        .font(.footnote)
+                        .buttonStyle(.plain)
+                        .accessibilityHint("查看原因")
                         .padding(.horizontal, 4)
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
@@ -143,6 +146,7 @@ struct ComputerList: View {
                 }
             }
             .signInSheet($signingIn)
+            .sheet(item: $failure) { f in FailureSheet(name: model.dialing.name, failure: f) { model.retryUnlisted() } }
             .sheet(isPresented: $addingSSH) {
                 SSHHostEditor(host: SSHHost())
             }
@@ -296,7 +300,8 @@ private struct ComputerRow: View {
 
     var body: some View {
         Button {
-            model.switchTo(computer)
+            // One that just failed says why first, with 重新连接 there.
+            if let f = model.failure(computer) { failure = f } else { model.switchTo(computer) }
         } label: {
             HStack(spacing: 14) {
                 ScreenThumb(image: model.cardPicture(computer.id),
@@ -321,7 +326,12 @@ private struct ComputerRow: View {
                 Button("唤醒") { model.wake(computer) }.tint(.orange)
             }
         }
+        .accessibilityHint(model.failure(computer) == nil ? "" : "查看连不上的原因")
         .contextMenu {
+            if let f = model.failure(computer) {
+                Button { failure = f } label: { Label("连不上的原因", systemImage: "exclamationmark.circle") }
+                Button { model.switchTo(computer) } label: { Label("重新连接", systemImage: "arrow.clockwise") }
+            }
             if model.canWake(computer) {
                 Button { model.wake(computer) } label: { Label("唤醒", systemImage: "power") }
             }
@@ -337,7 +347,9 @@ private struct ComputerRow: View {
             Text(computer.onAccount ? "手机不再记住它。它还在你的账号里，所以仍会显示在列表中。" : "手机不再记住它，下次要重新连接。")
         }
         .sheet(isPresented: $editing) { ComputerEditView(id: computer.id, name: computer.name) }
+        .sheet(item: $failure) { f in FailureSheet(name: computer.name, failure: f) { model.switchTo(computer) } }
     }
+    @State private var failure: ConnectFailure?
     @State private var deleting = false
     @State private var editing = false
 
@@ -362,17 +374,7 @@ private struct ComputerRow: View {
                         }
                         .font(.footnote)
                         .foregroundStyle(Color.secondary)
-                    } else if let failed = model.failure(computer) {
-                        // One quiet line: why the last try failed, without the "连不上：" every one starts with.
-                        HStack(spacing: 4) {
-                            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
-                            Text(Self.shortFailure(failed)).lineLimit(3).minimumScaleFactor(0.85)
-                        }
-                        .font(.footnote)
-                        .foregroundStyle(Color.secondary)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("连不上：\(Self.shortFailure(failed))")
-                    } else {
+                    } else if shownFailure == nil {
                         Text(subtitle).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
                     }
                 }
@@ -380,15 +382,14 @@ private struct ComputerRow: View {
             }
     }
 
-    /// "连不上：电脑上的 AnyRemote 没在运行" → "AnyRemote 没在运行": short enough for one line.
-    static func shortFailure(_ s: String) -> String {
-        var t = s
-        for p in ["连不上：", "连不上:", "连接失败："] where t.hasPrefix(p) { t.removeFirst(p.count) }
-        if t.hasPrefix("电脑上的 ") { t.removeFirst("电脑上的 ".count) }
-        return t
+    /// The failure the card shows. One found offline stays so when nothing answered there.
+    private var shownFailure: ConnectFailure? {
+        guard let f = model.failure(computer), f.answered || computer.reach != .offline else { return nil }
+        return f
     }
 
     private var badge: ScreenThumb.Badge? {
+        if let f = shownFailure { return .init(text: f.label, color: .orange) }
         switch computer.reach {
         case .lan: return .init(text: "局域网", color: .green)
         case .tailscale: return .init(text: "在线", color: .green)
@@ -484,6 +485,54 @@ extension View {
     }
 }
 
+
+/// Why a computer couldn't be connected to, what to do about it, and 重新连接.
+private struct FailureSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let name: String
+    let failure: ConnectFailure
+    let retry: () -> Void
+    @State private var signingIn = false
+    @State private var height: CGFloat = 320
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 6) {
+                    Circle().fill(Color.orange).frame(width: 8, height: 8)
+                    Text(failure.label).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                }
+                if !name.isEmpty { Text(name).font(.title2.weight(.bold)).padding(.top, 4) }
+                Text(failure.reason).padding(.top, 14)
+                if !failure.tip.isEmpty {
+                    Text(failure.tip).font(.subheadline).foregroundStyle(.secondary).padding(.top, 8)
+                }
+                Button { dismiss(); retry() } label: {
+                    Text("重新连接").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                }
+                .buttonStyle(.borderedProminent)
+                .padding(.top, 24)
+                if failure.offerSignIn, model.signedOut {
+                    Button { signingIn = true } label: {
+                        Text("登录").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.bordered)
+                    .padding(.top, 10)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 24)
+            .padding(.top, 32)
+            .padding(.bottom, 16)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .presentationDetents([.height(height)])
+        .presentationDragIndicator(.visible)
+        .signInSheet($signingIn)
+    }
+}
 
 /// A section's title that folds it: the count, and a chevron that turns.
 private struct FoldHeader: View {

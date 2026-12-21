@@ -70,6 +70,7 @@ const (
 	ErrCodeSelf         = "self"              // the endpoint is this device's own host
 	ErrCodeNotOnAccount = "not_on_account"    // the computer takes neither this device's AnyRemote account nor its Tailscale account
 	ErrCodeNotOnTailnet = ErrCodeNotOnAccount // the older name
+	ErrCodeDenied       = "denied"            // the person at the computer said no, or nobody answered
 	ErrCodeNetwork      = "network"           // anything else
 	ErrCodeLost         = "lost"              // a connection that was up dropped
 )
@@ -464,13 +465,12 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint, fallback string, 
 	if err != nil {
 		log.Printf("[mobilecore] connect %s: %v", endpoint, err)
 		code, msg := classify(err)
-		var denied *clientconn.ErrPairingDenied
-		if ask && code == ErrCodeNotOnAccount && !errors.As(err, &denied) {
+		if ask && code == ErrCodeNotOnAccount {
 			msg = "登录同一账号，或在电脑设置里打开「允许局域网设备请求连接」"
 		}
 		// Refused by the computer (the phone is on none of its accounts), or not reached at all
 		// (the phone is away from that network): Tailscale is tried next.
-		if (code == ErrCodeNotOnAccount || code == ErrCodeNetwork) && fallback != "" && c.current(seq) {
+		if (code == ErrCodeNotOnAccount || code == ErrCodeDenied || code == ErrCodeNetwork) && fallback != "" && c.current(seq) {
 			log.Printf("[mobilecore] trying %s over Tailscale", fallback)
 			c.dial(ctx, seq, fallback, "", nil, false)
 			return
@@ -509,7 +509,7 @@ func classify(err error) (code, message string) {
 	case errors.Is(err, clientconn.ErrSelfConnect):
 		return ErrCodeSelf, "这是本机自己，不能连接并控制本机"
 	case errors.As(err, &denied) && denied.Reason != "":
-		return ErrCodeNotOnAccount, denied.Reason
+		return ErrCodeDenied, denied.Reason
 	case errors.Is(err, clientconn.ErrPINRequired), strings.Contains(msg, "Tailscale"), strings.Contains(msg, "同一账号"), strings.Contains(msg, "AnyRemote 账号"):
 		// It wants a pairing code (an older computer), asks its person, or lets in only devices on its
 		// AnyRemote account or its Tailscale account.

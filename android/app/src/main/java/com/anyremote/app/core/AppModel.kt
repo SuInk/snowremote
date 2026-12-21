@@ -372,14 +372,23 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val quietFailure: Boolean get() = autoConnecting || reconnectTries in 1..6
 
     /// Why the last try failed, when it was this computer it tried.
-    fun failure(c: Computer): String? {
+    fun failure(c: Computer): ConnectFailure? {
         if (quietFailure) return null
         val s = connection
         if (s.phase != ConnectionState.PHASE_FAILED || s.errorMessage.isEmpty()) return null
         val tried = (s.host.hostId.isNotEmpty() && s.host.hostId == c.id) ||
             (s.endpoint.isNotEmpty() && s.endpoint in endpoints(c).split(","))
-        return if (tried) s.errorMessage else null
+        return if (tried) ConnectFailure.of(s, offAccounts) else null
     }
+
+    /// The last try's failure when it was at an address no computer in the list has.
+    val unlistedFailure: ConnectFailure?
+        get() {
+            val s = connection
+            if (quietFailure || s.phase != ConnectionState.PHASE_FAILED || s.errorMessage.isEmpty()) return null
+            val (mine, nearby) = computers
+            return if ((mine + nearby).none { failure(it) != null }) ConnectFailure.of(s, offAccounts) else null
+        }
 
     private fun endpoints(c: Computer): String {
         val eps = mutableListOf<String>()

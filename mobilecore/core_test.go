@@ -57,7 +57,7 @@ func TestClassify(t *testing.T) {
 	cases := map[error]string{
 		clientconn.ErrSelfConnect:                 ErrCodeSelf,
 		clientconn.ErrPINRequired:                 ErrCodeNotOnAccount,
-		&clientconn.ErrPairingDenied{Reason: "x"}: ErrCodeNotOnAccount,
+		&clientconn.ErrPairingDenied{Reason: "x"}: ErrCodeDenied,
 		errors.New("这台电脑只让同一账号的设备连接"):             ErrCodeNotOnAccount,
 		errors.New("dial tcp: no route"):          ErrCodeNetwork,
 	}

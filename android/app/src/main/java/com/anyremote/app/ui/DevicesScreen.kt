@@ -61,7 +61,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.material3.Button
 import com.anyremote.app.core.AppModel
+import com.anyremote.app.core.ConnectFailure
 import com.anyremote.app.core.Computer
 import com.anyremote.app.core.ConnectionState
 import com.anyremote.app.stream.PortraitMode
@@ -123,6 +125,8 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
     val (mine, nearbyOnly) = model.computers
     val c = model.connection
     val currentId = if (c.live) c.host.hostId else ""
+    var failure by remember { mutableStateOf<ConnectFailure?>(null) }
+    failure?.let { f -> FailureSheet(model, c.host.hostname, f, { failure = null }) { model.connect(model.connection.endpoint, ask = true) } }
     var signingIn by remember { mutableStateOf(false) }
     if (signingIn) {
         val close = { model.account.error = null; signingIn = false }
@@ -156,11 +160,9 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
                     )
                 }
             }
-            // A failure no row owns.
-            val orphan = !model.quietFailure && c.phase == ConnectionState.PHASE_FAILED && c.errorMessage.isNotEmpty() &&
-                (mine + nearbyOnly).none { model.failure(it) != null }
-            if (orphan) {
-                Text(c.errorMessage, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp, top = 8.dp))
+            // A failure no row owns: its label, and the panel, as a card has them.
+            model.unlistedFailure?.let { f ->
+                Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable { failure = f }.padding(horizontal = 8.dp, vertical = 12.dp)) { FailureLabel(f.label) }
             }
             if (model.offAccounts) TextButton(onClick = { signingIn = true }) { Text("登录，在外面也能连") }
             // Servers without AnyRemote, over SSH: only on 设备.
@@ -195,24 +197,40 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String) {
     LaunchedEffect(c.id) { events.loadStill(c.id) }
     val still = events.cardPicture(c.id)
     // The connected one goes into its whole desktop; any other is switched to.
+    val failed = model.failure(c)
+    // One found offline stays so when nothing answered there.
+    val shown = failed?.takeIf { it.answered || c.reach != Computer.Reach.OFFLINE }
+    var why by remember { mutableStateOf<ConnectFailure?>(null) }
+    why?.let { f -> FailureSheet(model, c.name, f, { why = null }) { model.switchTo(c) } }
     val tap = {
         val main = model.snapshot?.displays?.let { d -> d.firstOrNull { it.main } ?: d.firstOrNull() }
-        if (isCurrent && conn.connected && main != null) model.open(main) else model.switchTo(c)
+        when {
+            isCurrent && conn.connected && main != null -> model.open(main)
+            failed != null -> why = failed // says why first, with 重新连接 there
+            else -> model.switchTo(c)
+        }
     }
     Box {
       Column(Modifier.fillMaxWidth().combinedClickable(onClick = tap, onLongClick = { menu = true })) {
         if (still != null) {
             // Its desktop picture: tap to go back into it.
-            Image(
-                still.asImageBitmap(), "${c.name} 的屏幕", contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .padding(start = 12.dp, end = 12.dp, top = 12.dp)
-                    .fillMaxWidth()
-                    .height(170.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                    .alpha(if (c.reach == Computer.Reach.OFFLINE && !isCurrent) 0.5f else 1f),
-            )
+            Box {
+                Image(
+                    still.asImageBitmap(), "${c.name} 的屏幕", contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .padding(start = 12.dp, end = 12.dp, top = 12.dp)
+                        .fillMaxWidth()
+                        .height(170.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                        .alpha(if (c.reach == Computer.Reach.OFFLINE && !isCurrent) 0.5f else 1f),
+                )
+                if (shown != null) {
+                    Box(Modifier.padding(start = 20.dp, top = 20.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape).padding(horizontal = 8.dp, vertical = 3.dp)) {
+                        FailureLabel(shown.label, Color.White)
+                    }
+                }
+            }
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -226,21 +244,20 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String) {
             )
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
+                if (shown != null && still == null) FailureLabel(shown.label)
                 Text(c.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val failed = model.failure(c)
                 val sub = when {
-                    failed != null -> failed
                     isCurrent && conn.approvalCode.isNotEmpty() -> "在电脑上点允许，核对数字 ${conn.approvalCode}"
                     isCurrent && conn.connecting -> "正在连接…"
                     isCurrent -> "已连接 · " + model.route()
                     else -> c.reachText
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                if (shown == null) Row(verticalAlignment = Alignment.CenterVertically) {
                     if (isCurrent && conn.connected) {
                         Box(Modifier.size(7.dp).background(Color(0xFF30D158), CircleShape))
                         Spacer(Modifier.width(5.dp))
                     }
-                    Text(sub, style = MaterialTheme.typography.bodySmall, color = if (failed != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             when {
@@ -250,6 +267,10 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String) {
         }
       }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            if (failed != null) {
+                DropdownMenuItem(text = { Text("连不上的原因") }, onClick = { menu = false; why = failed })
+                DropdownMenuItem(text = { Text("重新连接") }, onClick = { menu = false; model.switchTo(c) })
+            }
             DropdownMenuItem(text = { Text("编辑") }, onClick = { menu = false; editing = true })
             if (isCurrent) {
                 DropdownMenuItem(text = { Text("断开连接") }, onClick = { menu = false; model.disconnect() })
@@ -263,19 +284,61 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String) {
 
 @Composable
 private fun NewComputerRow(model: AppModel, c: Computer) {
+    val failed = model.failure(c)
+    var why by remember { mutableStateOf<ConnectFailure?>(null) }
+    why?.let { f -> FailureSheet(model, c.name, f, { why = null }) { model.switchTo(c) } }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth().clickable(enabled = failed != null) { why = failed }.padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
         Icon(Icons.Outlined.Laptop, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
+            if (failed != null) FailureLabel(failed.label)
             Text(c.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val failed = model.failure(c)
             val code = if (model.connection.host.hostId == c.id) model.connection.approvalCode else ""
-            Text(failed ?: if (code.isNotEmpty()) "在电脑上点允许，核对数字 $code" else c.reachText, style = MaterialTheme.typography.bodySmall, color = if (failed != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            if (failed == null) Text(if (code.isNotEmpty()) "在电脑上点允许，核对数字 $code" else c.reachText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         FilledTonalButton(onClick = { model.switchTo(c) }) { Text("连接") }
+    }
+}
+
+/// A failed computer's state, at the top left of its card: an orange dot and a word or two.
+@Composable
+private fun FailureLabel(text: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(7.dp).background(Color(0xFFFF9500), CircleShape))
+        Spacer(Modifier.width(5.dp))
+        Text(text, style = MaterialTheme.typography.labelMedium, color = color)
+    }
+}
+
+/// Why a computer couldn't be connected to, what to do about it, and 重新连接.
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, close: () -> Unit, retry: () -> Unit) {
+    var signingIn by remember { mutableStateOf(false) }
+    if (signingIn) {
+        val done = { model.account.error = null; signingIn = false }
+        Dialog(onDismissRequest = done, properties = DialogProperties(usePlatformDefaultWidth = false)) { SignInScreen(model, done) }
+    }
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 16.dp)) {
+            FailureLabel(f.label)
+            if (name.isNotEmpty()) Text(name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(12.dp))
+            Text(f.reason)
+            if (f.tip.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Text(f.tip, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.height(24.dp))
+            Button(onClick = { close(); retry() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("重新连接") }
+            if (f.offerSignIn && model.offAccounts) {
+                Spacer(Modifier.height(10.dp))
+                FilledTonalButton(onClick = { signingIn = true }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("登录") }
+            }
+        }
     }
 }
 

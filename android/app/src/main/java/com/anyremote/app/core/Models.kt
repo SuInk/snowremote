@@ -1,5 +1,6 @@
 package com.anyremote.app.core
 
+import mobilecore.Mobilecore
 import androidx.compose.ui.graphics.Color
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -209,3 +210,32 @@ enum class AIStatus(val text: String, val color: Color) {
 
 /// The window (or whole screen) being shown full screen.
 data class StreamTarget(val windowId: Long, val title: String, val appId: String, val bounds: Rect)
+
+/// Why a computer couldn't be connected to: a word or two for its card, and the whole of it for the
+/// panel the card opens.
+data class ConnectFailure(
+    val label: String,
+    val reason: String,
+    /// What to do about it.
+    val tip: String,
+    /// The phone is signed in nowhere, and that is why.
+    val offerSignIn: Boolean = false,
+    /// The computer was reached: it isn't offline, whatever the list knows.
+    val answered: Boolean = false,
+) {
+    companion object {
+        fun of(s: ConnectionState, signedOut: Boolean): ConnectFailure = when (s.errorCode) {
+            Mobilecore.ErrCodeNotOnAccount -> ConnectFailure(
+                "需登录", "这部手机和电脑不在同一个账号，电脑没让它连。",
+                (if (signedOut) "手机和电脑登录同一个账号，就能连上。" else "在这台电脑的 AnyRemote 里登录你的账号，就能连上。") +
+                    "在同一个 Wi-Fi 下，也可以在电脑的 AnyRemote 设置里打开「允许局域网设备请求连接」。",
+                offerSignIn = signedOut, answered = true,
+            )
+            Mobilecore.ErrCodeDenied -> ConnectFailure("连不上", s.errorMessage, "要连的话，过半分钟点「重新连接」，再在电脑上点「允许」。", answered = true)
+            else -> ConnectFailure(
+                "连不上", s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："),
+                if (s.errorCode == Mobilecore.ErrCodeSelf) "" else "看看电脑有没有开机、联网，AnyRemote 是不是开着。",
+            )
+        }
+    }
+}

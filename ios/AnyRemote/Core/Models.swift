@@ -1,4 +1,5 @@
 import Foundation
+import Mobilecore
 import SwiftUI
 
 // The Go core's JSON (mobilecore, internal/protocol), decoded. Fields the app
@@ -689,5 +690,46 @@ struct SSHResult: Decodable {
         code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
         fingerprint = try c.decodeIfPresent(String.self, forKey: .fingerprint) ?? ""
         message = try c.decodeIfPresent(String.self, forKey: .message) ?? ""
+    }
+}
+
+/// Why a computer couldn't be connected to: a word or two for its card, and the whole of it for the
+/// panel the card opens.
+struct ConnectFailure: Identifiable, Equatable {
+    /// On the card's corner.
+    let label: String
+    let reason: String
+    /// What to do about it.
+    let tip: String
+    /// The phone is signed in nowhere, and that is why.
+    let offerSignIn: Bool
+    /// The computer was reached: it isn't offline, whatever the list knows.
+    let answered: Bool
+    var id: String { label + reason }
+
+    init(_ s: ConnectionState, signedOut: Bool) {
+        let lan = "在同一个 Wi-Fi 下，也可以在电脑的 AnyRemote 设置里打开「允许局域网设备请求连接」。"
+        switch s.errorCode {
+        case MobilecoreErrCodeNotOnAccount:
+            label = "需登录"
+            reason = "这部手机和电脑不在同一个账号，电脑没让它连。"
+            tip = (signedOut ? "手机和电脑登录同一个账号，就能连上。" : "在这台电脑的 AnyRemote 里登录你的账号，就能连上。") + lan
+            offerSignIn = signedOut
+            answered = true
+        case MobilecoreErrCodeDenied:
+            label = "连不上"
+            reason = s.errorMessage
+            tip = "要连的话，过半分钟点「重新连接」，再在电脑上点「允许」。"
+            offerSignIn = false
+            answered = true
+        default:
+            var t = s.errorMessage
+            for p in ["连不上：", "连接失败："] where t.hasPrefix(p) { t.removeFirst(p.count) }
+            label = "连不上"
+            reason = t
+            tip = s.errorCode == MobilecoreErrCodeSelf ? "" : "看看电脑有没有开机、联网，AnyRemote 是不是开着。"
+            offerSignIn = false
+            answered = false
+        }
     }
 }
