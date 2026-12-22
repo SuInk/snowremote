@@ -166,6 +166,9 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.removeAskOpen {
 		a.renderRemoveDeviceSheet(c)
 	}
+	if a.groupAsk.open {
+		a.renderGroupAskSheet(c)
+	}
 	if a.lanAsk != nil {
 		a.renderLANAskSheet(c)
 	}

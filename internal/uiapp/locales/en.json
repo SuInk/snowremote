@@ -1192,5 +1192,14 @@
   "删除账号和里面的所有内容，不能恢复。": "Deletes the account and everything in it. This can't be undone.",
   "登录方式、设备列表、昵称和头像会立即删除，不能恢复。账号里的 %d 台设备都会退出登录，之后要重新配对才能互相连接。": "The sign-in ways, device list, name and picture are deleted at once and can't be recovered. All %d devices on the account are signed out, and must pair again to connect to each other.",
   "注销": "Delete",
-  "账号已注销": "Account deleted"
+  "账号已注销": "Account deleted",
+  "移到分组": "Move to Group",
+  "不分组": "No Group",
+  "新建分组…": "New Group…",
+  "重命名…": "Rename…",
+  "删除分组": "Delete Group",
+  "新建分组": "New Group",
+  "重命名“%s”": "Rename “%s”",
+  "比如 家里、公司": "e.g. Home, Work",
+  "好": "OK"
 }

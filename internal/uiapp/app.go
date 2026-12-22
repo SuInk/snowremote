@@ -66,7 +66,9 @@ const (
 // - Native iOS 4-Tab Navigation (窗口 · 终端 · 设备 · 设置)
 type App struct {
 	// shownOrder is the sidebar's computers, by host ID, as last drawn: where a dragged one goes.
-	shownOrder           []string
+	shownOrder []string
+	// groupAsk is the sheet asking a group's name: a new one, or a new name for one.
+	groupAsk             groupAsk
 	tn                   tailnetUI                    // tailnet_ui.go: the app's own Tailscale node
 	wg                   wireguardUI                  // wireguard_ui.go: the app's own WireGuard network
 	aiLast               map[string]protocol.AIStatus // what each AI window/terminal was doing at the last snapshot

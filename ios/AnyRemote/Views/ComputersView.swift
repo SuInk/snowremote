@@ -18,7 +18,8 @@ struct ComputersView: View {
 /// this phone is on neither the AnyRemote account nor Tailscale, a line under them to sign in.
 struct ComputerList: View {
     @EnvironmentObject private var model: AppModel
-    @State private var showComputers = true
+    /// 编辑 was tapped: computers are moved by their handles.
+    @State private var arranging = false
     @State private var addingSSH = false
     @State private var refreshing = false
     @State private var signingIn = false
@@ -44,40 +45,57 @@ struct ComputerList: View {
             let lists = model.computers
             let active = model.connection.phase == .connected || model.connection.isConnecting
             let current = active ? (model.connection.host.hostID.isEmpty ? model.dialing.id : model.connection.host.hostID) : ""
-            // One list: each in its fixed place. Until the user orders it by hand (long press, drag), the
-            // ones online go on top.
+            // Each group in its own section, then the ones in none. In each, the ones online first, then
+            // the offline ones, each in the place the user dragged it to.
             let placed = model.inOrder(lists.mine + lists.nearbyOnly)
-            let up = { (c: Computer) in model.onTop.contains(c.id) }
-            let all = model.orderedByHand ? placed : placed.filter(up) + placed.filter { !up($0) }
-            // Dialed by address, or gone from the list: the current one still gets a row, at the end.
+            let up = { (c: Computer) in model.onTop.contains(c.id) || c.id == current }
+            let all = placed.filter(up) + placed.filter { !up($0) }
+            // Dialed by address, or gone from the list: the current one still gets a row, at its group's end.
             let unlisted = active && !all.contains { $0.id == current }
-            let count = all.count + (unlisted ? 1 : 0)
             // Names shown more than once get a short ID, to tell the computers apart.
             let names = Dictionary(grouping: all, by: \.name).filter { $0.value.count > 1 }.keys
+            let sections: [String?] = model.computerGroups.map { Optional($0) } + [nil]
             List {
-                Section {
-                  if showComputers {
-                    ForEach(all) { c in
-                        if c.id == current {
-                            CurrentConnectionRow(editing: $editing).cardRow()
-                        } else {
-                            ComputerRow(computer: c, showID: names.contains(c.name), editing: $editing).cardRow()
+              if arranging {
+                ArrangeSection(computers: all)
+              } else {
+                ForEach(sections, id: \.self) { group in
+                    let rows = all.filter { model.groupOf[$0.id] == group }
+                    let extra = unlisted && model.groupOf[current] == group
+                    let count = rows.count + (extra ? 1 : 0)
+                    // The ungrouped section is left out when every computer is in a group.
+                    if !(group == nil && count == 0 && !model.computerGroups.isEmpty) {
+                        Section {
+                            if model.groupOpen(group) {
+                                ForEach(rows) { c in
+                                    Group {
+                                        if c.id == current {
+                                            CurrentConnectionRow(editing: $editing)
+                                        } else {
+                                            ComputerRow(computer: c, showID: names.contains(c.name), editing: $editing)
+                                        }
+                                    }
+                                    .cardRow()
+                                }
+                                if extra {
+                                    CurrentConnectionRow(editing: $editing).cardRow()
+                                }
+                            }
+                        } header: {
+                            // Still looking: a small spinner by the title, not a row of its own.
+                            FoldHeader(title: "\(group ?? "我的设备") \(count)",
+                                       open: Binding(get: { model.groupOpen(group) }, set: { model.setGroupOpen(group, $0) }),
+                                       busy: group == nil && !active && !all.contains { $0.reach != .offline })
+                                .contextMenu {
+                                    if let group {
+                                        Button { model.groupPrompt = GroupPrompt(renaming: group) } label: { Label("重命名", systemImage: "pencil") }
+                                        Button(role: .destructive) { model.deleteGroup(group) } label: { Label("删除分组", systemImage: "trash") }
+                                    } else {
+                                        Button { model.groupPrompt = GroupPrompt() } label: { Label("新建分组", systemImage: "folder.badge.plus") }
+                                    }
+                                }
                         }
                     }
-                    // Long press and drag: the computer goes where it is let go, and stays there.
-                    .onMove { from, to in
-                        var ids = all.map(\.id)
-                        ids.move(fromOffsets: from, toOffset: to)
-                        model.orderComputers(ids)
-                    }
-                    if unlisted {
-                        CurrentConnectionRow(editing: $editing).cardRow()
-                    }
-                  }
-                } header: {
-                    // Still looking: a small spinner by the title, not a row of its own.
-                    FoldHeader(title: "我的设备 \(count)", open: $showComputers,
-                               busy: !active && !all.contains { $0.reach != .offline })
                 }
 
                 if model.signedOut {
@@ -123,11 +141,14 @@ struct ComputerList: View {
                         .listRowSeparator(.hidden)
                     }
                 }
+              }
             }
+            .environment(\.editMode, .constant(arranging ? .active : .inactive))
             // Plain: a grouped or sidebar list rounds each row its own (large) way over the cards.
             .listStyle(.plain)
             .refreshable { await refresh() }
             .sheet(item: $editing) { ComputerEditView(id: $0.id, name: $0.name) }
+            .groupNamePrompt()
             .listRowSpacing(10)
             .scrollContentBackground(.hidden)
             .background(Color(uiColor: .systemGroupedBackground))
@@ -140,6 +161,12 @@ struct ComputerList: View {
                             .accessibilityLabel("关闭")
                     }
                 }
+                // 编辑: a handle on each computer, to drag it to another place or group; 完成 puts the cards back.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(arranging ? "完成" : "编辑") { withAnimation { arranging.toggle() } }
+                        .fontWeight(arranging ? .semibold : .regular)
+                }
+                if !arranging {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         Task { await refresh() }
@@ -154,6 +181,7 @@ struct ComputerList: View {
                     // The one thing to add: its page at once, not a menu of one.
                     Button { addingSSH = true } label: { Image(systemName: "plus") }
                         .accessibilityLabel("添加 SSH 服务器")
+                }
                 }
             }
             .signInSheet($signingIn)
@@ -220,6 +248,7 @@ private struct CurrentConnectionRow: View {
             }
             if !s.host.hostID.isEmpty {
                 Button { editing = EditedComputer(id: s.host.hostID, name: shownName(s)) } label: { Label("编辑", systemImage: "pencil") }
+                GroupMenu(id: s.host.hostID)
             }
             Button { model.refreshState() } label: { Label("刷新", systemImage: "arrow.clockwise") }
             Button(role: .destructive) { model.disconnect() } label: { Label("断开", systemImage: "xmark.circle") }
@@ -339,6 +368,7 @@ private struct ComputerRow: View {
                 Button { model.wake(computer) } label: { Label("唤醒", systemImage: "power") }
             }
             Button { editing = EditedComputer(id: computer.id, name: computer.name) } label: { Label("编辑", systemImage: "pencil") }
+            GroupMenu(id: computer.id)
             if computer.saved != nil {
                 Button(role: .destructive) { deleting = true } label: { Label("删除", systemImage: "trash") }
             }
@@ -784,4 +814,141 @@ struct CardSwipe: ViewModifier {
 
 extension View {
     func cardSwipe(_ actions: [CardAction]) -> some View { modifier(CardSwipe(actions: actions)) }
+}
+
+/// 移到分组: the user's groups, 不分组, and 新建分组… that puts the computer in the new one.
+private struct GroupMenu: View {
+    @EnvironmentObject private var model: AppModel
+    let id: String
+
+    var body: some View {
+        Menu {
+            ForEach(model.computerGroups, id: \.self) { g in
+                Button { model.move(id, toGroup: g) } label: {
+                    if model.groupOf[id] == g { Label(g, systemImage: "checkmark") } else { Text(g) }
+                }
+            }
+            if model.groupOf[id] != nil {
+                Button { model.move(id, toGroup: nil) } label: { Text("不分组") }
+            }
+            Button { model.groupPrompt = GroupPrompt(computer: id) } label: { Label("新建分组…", systemImage: "folder.badge.plus") }
+        } label: {
+            Label("移到分组", systemImage: "folder")
+        }
+    }
+}
+
+/// Asking for a group's name: a new group (with the computer to put in it), or one renamed.
+struct GroupPrompt: Identifiable {
+    let id = UUID()
+    var renaming: String?
+    var computer: String?
+}
+
+private struct GroupNamePrompt: ViewModifier {
+    @EnvironmentObject private var model: AppModel
+    @State private var name = ""
+
+    func body(content: Content) -> some View {
+        content
+            .alert(model.groupPrompt?.renaming == nil ? "新建分组" : "重命名分组",
+                   isPresented: Binding(get: { model.groupPrompt != nil }, set: { if !$0 { model.groupPrompt = nil } }),
+                   presenting: model.groupPrompt) { p in
+                TextField("比如 家里、公司", text: $name)
+                Button("取消", role: .cancel) { model.groupPrompt = nil }
+                Button("好") {
+                    if let old = p.renaming { model.renameGroup(old, to: name) } else { model.addGroup(name, moving: p.computer) }
+                    model.groupPrompt = nil
+                }
+            }
+            .onChange(of: model.groupPrompt?.id) { name = model.groupPrompt?.renaming ?? "" }
+    }
+}
+
+extension View {
+    func groupNamePrompt() -> some View { modifier(GroupNamePrompt()) }
+}
+
+/// 编辑's list: each group's title, then its computers, each with a handle. A computer dragged under
+/// another group's title goes into that group; the titles themselves stay put.
+private struct ArrangeSection: View {
+    @EnvironmentObject private var model: AppModel
+    let computers: [Computer]
+    @State private var items: [Item] = []
+
+    enum Item: Hashable, Identifiable {
+        case group(String?)
+        case computer(String)
+        var id: String {
+            switch self {
+            case .group(let g): return "g:" + (g ?? "")
+            case .computer(let c): return "c:" + c
+            }
+        }
+    }
+
+    private func build() -> [Item] {
+        (model.computerGroups.map { Optional($0) } + [nil]).flatMap { g in
+            [Item.group(g)] + computers.filter { model.groupOf[$0.id] == g }.map { Item.computer($0.id) }
+        }
+    }
+
+    private func save() {
+        // Nothing goes above the first title.
+        while case .computer = items.first, let t = items.firstIndex(where: { if case .group = $0 { return true }; return false }) {
+            items.insert(items.remove(at: 0), at: t)
+        }
+        var group: String?
+        var placed: [(String, String?)] = []
+        for item in items {
+            switch item {
+            case .group(let g): group = g
+            case .computer(let c): placed.append((c, group))
+            }
+        }
+        model.arrange(placed)
+    }
+
+    var body: some View {
+        // Only the movable rows in this section: a row of another kind beside them breaks the list's move.
+        Section {
+            ForEach(items) { item in
+                switch item {
+                case .group(let g):
+                    Text(g ?? "我的设备")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
+                        .padding(.top, 8)
+                        .moveDisabled(true)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                case .computer(let id):
+                    let c = computers.first { $0.id == id }
+                    HStack(spacing: 12) {
+                        Image(systemName: "laptopcomputer")
+                            .foregroundStyle(c?.reach == .offline ? Color.secondary : Color.accentColor)
+                        Text(c?.name ?? id).lineLimit(1)
+                        if c?.reach == .offline { Text("离线").font(.footnote).foregroundStyle(Color.secondary) }
+                    }
+                    .padding(.vertical, 6)
+                }
+            }
+            .onMove { from, to in
+                items.move(fromOffsets: from, toOffset: to)
+                save()
+            }
+        }
+        Section {
+            Button { model.groupPrompt = GroupPrompt() } label: {
+                Label("新建分组", systemImage: "folder.badge.plus")
+            }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        } footer: {
+            Text("按住右边的把手拖动，拖到哪个分组下面就进哪个分组。每组里在线的排在前面。")
+                .font(.footnote).foregroundStyle(Color.secondary)
+        }
+        // On this section: the first is empty until filled, and an empty section never appears.
+        .onAppear { items = build() }
+        .onChange(of: model.computerGroups) { items = build() }
+    }
 }

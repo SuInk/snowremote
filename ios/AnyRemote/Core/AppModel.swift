@@ -1400,6 +1400,72 @@ final class AppModel: ObservableObject {
     /// to a computer never moves it, and one back online is where it was (the list puts those on top).
     private var computerOrder = UserDefaults.standard.stringArray(forKey: "computerOrder") ?? []
 
+    // ---- Groups: the user's own sections of the computer list (家里, 公司, …), kept on this phone ----
+
+    /// The groups, in the order they are listed.
+    @Published private(set) var computerGroups = UserDefaults.standard.stringArray(forKey: "computerGroups") ?? []
+    /// Which group each computer is in, by host ID; one in none is in 我的设备.
+    @Published private(set) var groupOf = UserDefaults.standard.dictionary(forKey: "computerGroupOf") as? [String: String] ?? [:]
+    /// The sections folded shut, by group name ("" for 我的设备).
+    @Published private var foldedGroups = Set(UserDefaults.standard.stringArray(forKey: "foldedGroups") ?? [])
+    /// A group's name being asked for.
+    @Published var groupPrompt: GroupPrompt?
+
+    func groupOpen(_ g: String?) -> Bool { !foldedGroups.contains(g ?? "") }
+
+    func setGroupOpen(_ g: String?, _ open: Bool) {
+        if open { foldedGroups.remove(g ?? "") } else { foldedGroups.insert(g ?? "") }
+        UserDefaults.standard.set(Array(foldedGroups), forKey: "foldedGroups")
+    }
+
+    /// A new group, last; the computer asked for goes in it. A name already taken is that group.
+    func addGroup(_ raw: String, moving id: String? = nil) {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        if !computerGroups.contains(name) { computerGroups.append(name) }
+        if let id { groupOf[id] = name }
+        saveGroups()
+    }
+
+    func renameGroup(_ old: String, to raw: String) {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != old, let i = computerGroups.firstIndex(of: old) else { return }
+        if computerGroups.contains(name) {
+            computerGroups.remove(at: i) // into the one of that name
+        } else {
+            computerGroups[i] = name
+        }
+        for (id, g) in groupOf where g == old { groupOf[id] = name }
+        if foldedGroups.remove(old) != nil { foldedGroups.insert(name) }
+        saveGroups()
+    }
+
+    /// The group goes; its computers go back to 我的设备.
+    func deleteGroup(_ name: String) {
+        computerGroups.removeAll { $0 == name }
+        groupOf = groupOf.filter { $0.value != name }
+        foldedGroups.remove(name)
+        saveGroups()
+    }
+
+    /// 编辑's list let go: each computer's group, and their order.
+    func arrange(_ placed: [(id: String, group: String?)]) {
+        for p in placed { groupOf[p.id] = p.group }
+        saveGroups()
+        orderComputers(placed.map(\.id))
+    }
+
+    func move(_ id: String, toGroup g: String?) {
+        groupOf[id] = g
+        saveGroups()
+    }
+
+    private func saveGroups() {
+        UserDefaults.standard.set(computerGroups, forKey: "computerGroups")
+        UserDefaults.standard.set(groupOf, forKey: "computerGroupOf")
+        UserDefaults.standard.set(Array(foldedGroups), forKey: "foldedGroups")
+    }
+
     /// The user ordered the list by hand: their order is kept as it is, online or not.
     @Published private(set) var orderedByHand = UserDefaults.standard.bool(forKey: "computerOrderByHand")
 

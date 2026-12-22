@@ -288,10 +288,54 @@ func (a *App) renderSidebarDevices(c *ui.Context) {
 		return
 	}
 	q := strings.ToLower(strings.TrimSpace(a.deviceSearch))
-	online := a.sidebarComputers()
-	offline := a.offlineSidebarComputers(online)
+	allOnline := a.sidebarComputers()
+	allOffline := a.offlineSidebarComputers(allOnline)
+	// ⌘1–⌘9 keep going by the computers online, in or out of a group.
+	shortcutOf := map[string]int{}
+	for i, sc := range allOnline {
+		if i < 9 && sc.id != "" {
+			shortcutOf[sc.id] = i + 1
+		}
+	}
+	// Each group's computers, the ones online first; the rest stay under 我的设备 and 离线.
+	type groupRows struct {
+		name string
+		rows []sideDevice
+	}
+	var groups []groupRows
+	for _, g := range a.settings.ComputerGroups {
+		gr := groupRows{name: g}
+		for _, sc := range allOnline {
+			if a.groupOf(sc.id) == g {
+				gr.rows = append(gr.rows, sideDevice{key: pcKey(sc), kind: devPC, name: sc.name, pc: sc})
+			}
+		}
+		for _, off := range allOffline {
+			if a.groupOf(off.DeviceID) == g {
+				gr.rows = append(gr.rows, sideDevice{key: "off:" + off.DeviceID, kind: devOffline, name: firstNonEmpty(off.DeviceName, off.DeviceID), offline: off})
+			}
+		}
+		groups = append(groups, gr)
+	}
+	var online []sideComputer
+	for _, sc := range allOnline {
+		if a.groupOf(sc.id) == "" {
+			online = append(online, sc)
+		}
+	}
+	var offline []acctDevice
+	for _, off := range allOffline {
+		if a.groupOf(off.DeviceID) == "" {
+			offline = append(offline, off)
+		}
+	}
 	// The computers as shown, for a row dragged onto another (renderDeviceRow).
 	a.shownOrder = a.shownOrder[:0]
+	for _, gr := range groups {
+		for _, d := range gr.rows {
+			a.shownOrder = append(a.shownOrder, orderID(d))
+		}
+	}
 	for _, sc := range online {
 		a.shownOrder = append(a.shownOrder, sc.id)
 	}
@@ -300,6 +344,29 @@ func (a *App) renderSidebarDevices(c *ui.Context) {
 	}
 
 	ui.Column(c).FillWidth().Gap(2).Children(func() {
+		shown := 0
+		for _, gr := range groups {
+			var rows []sideDevice
+			for _, d := range gr.rows {
+				if q == "" || strings.Contains(strings.ToLower(d.name), q) {
+					rows = append(rows, d)
+				}
+			}
+			if q != "" && len(rows) == 0 {
+				continue
+			}
+			ui.Column(c).FillWidth().Gap(2).Padding(0, 0, 10, 0).Children(func() {
+				a.renderGroupHeader(c, gr.name, len(rows))
+				if a.groupFolded(gr.name) && q == "" {
+					return
+				}
+				for _, d := range rows {
+					shown++
+					a.renderDeviceRow(c, d, shortcutOf[orderID(d)])
+				}
+			})
+		}
+
 		ui.Row(c).FillWidth().Padding(0, 10, 6, 10).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tr("我的设备")).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).SingleLine()
 			ui.Spacer(c)
@@ -308,18 +375,13 @@ func (a *App) renderSidebarDevices(c *ui.Context) {
 			}
 		})
 
-		shown := 0
-		for i, sc := range online {
+		for _, sc := range online {
 			d := sideDevice{key: pcKey(sc), kind: devPC, name: sc.name, pc: sc}
 			if q != "" && !strings.Contains(strings.ToLower(d.name), q) {
 				continue
 			}
 			shown++
-			shortcut := 0
-			if i < 9 {
-				shortcut = i + 1
-			}
-			a.renderDeviceRow(c, d, shortcut)
+			a.renderDeviceRow(c, d, shortcutOf[sc.id])
 		}
 
 		a.renderSidebarInProgress(c, q)
@@ -408,14 +470,18 @@ func (a *App) renderDeviceRow(c *ui.Context, d sideDevice, shortcut int) {
 			dropHere = true
 		}
 		if got, ok := ui.Drop[computerDrag](b); ok {
+			a.moveToGroup(got.id, a.groupOf(id))
 			a.moveComputer(got.id, id, slices.Clone(a.shownOrder))
 		}
 	}
 
 	_, removable := a.removalOf(d)
-	if d.kind == devPC || d.kind == devSelf || removable {
+	if d.kind == devPC || d.kind == devSelf || removable || orderID(d) != "" {
 		dd := d
-		b.ContextMenu(func(m *ui.Menu) { a.buildDeviceMenu(m, dd) })
+		b.ContextMenu(func(m *ui.Menu) {
+			a.buildDeviceMenu(m, dd)
+			a.groupMenu(m, orderID(dd))
+		})
 	}
 	b.Children(func() {
 		if dropHere {

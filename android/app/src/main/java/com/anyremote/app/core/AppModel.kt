@@ -725,6 +725,71 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var orderVersion by mutableStateOf(0)
         private set
 
+    /// The user's groups, in their order; each computer's group (none: 我的设备); the folded ones ("": 我的设备).
+    var computerGroups by mutableStateOf(prefs.getString("computerGroups", null).orEmpty().split("\n").filter { it.isNotEmpty() })
+        private set
+    var groupOf by mutableStateOf(
+        prefs.getString("computerGroupOf", null).orEmpty().split("\n").mapNotNull { l ->
+            l.split("\t").takeIf { it.size == 2 }?.let { it[0] to it[1] }
+        }.toMap(),
+    )
+        private set
+    private var foldedGroups by mutableStateOf(prefs.getStringSet("foldedGroups", emptySet()).orEmpty().toSet())
+
+    private fun saveGroups() {
+        prefs.edit()
+            .putString("computerGroups", computerGroups.joinToString("\n"))
+            .putString("computerGroupOf", groupOf.entries.joinToString("\n") { "${it.key}\t${it.value}" })
+            .putStringSet("foldedGroups", foldedGroups)
+            .apply()
+    }
+
+    fun groupOpen(g: String?) = (g ?: "") !in foldedGroups
+    fun setGroupOpen(g: String?, open: Boolean) {
+        foldedGroups = if (open) foldedGroups - (g ?: "") else foldedGroups + (g ?: "")
+        saveGroups()
+    }
+
+    /// A new group, at the end; the computer it was made for goes into it.
+    fun addGroup(name: String, moving: String? = null) {
+        val n = name.trim().replace("\t", " ")
+        if (n.isEmpty()) return
+        if (n !in computerGroups) computerGroups = computerGroups + n
+        if (moving != null) groupOf = groupOf + (moving to n)
+        saveGroups()
+    }
+
+    /// Renamed to the name of another group: the two become one.
+    fun renameGroup(old: String, new: String) {
+        val n = new.trim().replace("\t", " ")
+        if (n.isEmpty() || n == old) return
+        computerGroups = if (n in computerGroups) computerGroups - old else computerGroups.map { if (it == old) n else it }
+        groupOf = groupOf.mapValues { if (it.value == old) n else it.value }
+        if (old in foldedGroups) foldedGroups = foldedGroups - old + n
+        saveGroups()
+    }
+
+    /// Its computers go back to 我的设备.
+    fun deleteGroup(g: String) {
+        computerGroups = computerGroups - g
+        groupOf = groupOf.filterValues { it != g }
+        foldedGroups = foldedGroups - g
+        saveGroups()
+    }
+
+    fun moveToGroup(id: String, g: String?) {
+        groupOf = if (g == null) groupOf - id else groupOf + (id to g)
+        saveGroups()
+    }
+
+    /// 编辑's list let go: each computer's group, and their order.
+    fun arrange(placed: List<Pair<String, String?>>) {
+        val ids = placed.map { it.first }.toSet()
+        groupOf = groupOf.filterKeys { it !in ids } + placed.mapNotNull { (id, g) -> g?.let { id to it } }
+        saveGroups()
+        orderComputers(placed.map { it.first })
+    }
+
     /// The computers listed on top: the ones online, as kept from last time, so that the list opens
     /// the way it was left. One found or connected goes up at once; one goes down only after it
     /// stayed away a while, and trying to connect moves nothing.
