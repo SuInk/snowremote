@@ -1398,6 +1398,19 @@ final class AppModel: ObservableObject {
     /// to a computer never moves it, and one back online is where it was (the list puts those on top).
     private var computerOrder = UserDefaults.standard.stringArray(forKey: "computerOrder") ?? []
 
+    /// The user ordered the list by hand: their order is kept as it is, online or not.
+    @Published private(set) var orderedByHand = UserDefaults.standard.bool(forKey: "computerOrderByHand")
+
+    /// The list's computers in the order the user dragged them to; the others keep their places after.
+    func orderComputers(_ ids: [String]) {
+        let shown = Set(ids)
+        computerOrder = ids + computerOrder.filter { !shown.contains($0) }
+        UserDefaults.standard.set(computerOrder, forKey: "computerOrder")
+        orderedByHand = true
+        UserDefaults.standard.set(true, forKey: "computerOrderByHand")
+        objectWillChange.send()
+    }
+
     /// Computers in their fixed places; ones never seen before go last, by name, and stay there.
     func inOrder(_ list: [Computer]) -> [Computer] {
         let known = Set(computerOrder)

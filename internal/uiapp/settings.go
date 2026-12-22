@@ -104,6 +104,9 @@ type UserSettings struct {
 
 	// Manually added remote window shortcuts shown on the desktop device dashboard & sidebar.
 	PinnedWindows []PinnedWindow `json:"pinned_windows,omitempty"`
+	// ComputerOrder is the sidebar's computers in the order the user dragged them to, by host ID.
+	// Empty: the connected one first, the rest by name.
+	ComputerOrder []string `json:"computer_order,omitempty"`
 
 	// 通用: keep this computer from sleeping on its own while plugged in, so it stays reachable.
 	KeepAwakeOff bool `json:"keep_awake_off,omitempty"`
