@@ -219,6 +219,8 @@ private fun <T> OrderedSection(
     Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f), modifier = Modifier.padding(bottom = 12.dp)) {
         Column {
             shown.forEachIndexed { i, it ->
+              // Keyed: a row moving past another keeps its own state, and the hold its finger.
+              androidx.compose.runtime.key(key(it)) {
                 val k = key(it)
                 val lifted = k == held
                 val hold = remember(k) {
@@ -272,6 +274,7 @@ private fun <T> OrderedSection(
                     if (i > 0 && !lifted && key(shown[i - 1]) != held) HorizontalDivider(Modifier.padding(start = 60.dp), color = MaterialTheme.colorScheme.outlineVariant)
                     row(it, hold)
                 }
+              }
             }
         }
     }
@@ -303,18 +306,22 @@ private fun Modifier.tapHoldDrag(hold: RowHold?, onTap: () -> Unit, onMenu: () -
                     hold?.start?.invoke()
                     var moved = false
                     var last = down.position
-                    while (true) {
-                        val ev = awaitPointerEvent()
-                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!ch.pressed) break
-                        if (!moved && (ch.position - down.position).getDistance() > slop) moved = true
-                        if (moved && hold != null) {
-                            hold.drag(ch.position.y - last.y)
-                            ch.consume()
+                    try {
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!ch.pressed) break
+                            if (!moved && (ch.position - down.position).getDistance() > slop) moved = true
+                            if (moved && hold != null) {
+                                hold.drag(ch.position.y - last.y)
+                                ch.consume()
+                            }
+                            last = ch.position
                         }
-                        last = ch.position
+                    } finally {
+                        // Let go, or the gesture cut off: the row is put down either way.
+                        hold?.end?.invoke(moved)
                     }
-                    hold?.end?.invoke(moved)
                     if (!moved) onMenu()
                 }
             }
