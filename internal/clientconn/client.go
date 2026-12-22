@@ -47,6 +47,7 @@ type Callbacks struct {
 	OnAppIcon      func(protocol.AppIcon)
 	OnAppList      func(protocol.AppList)
 	OnTextFocus    func(protocol.TextFocus)
+	OnArranging    func(protocol.Arranging)
 	OnStreamStats  func(protocol.StreamStats)
 	OnFileProgress func(uploadID string, sent, total int64)
 	OnClipboard    func(text string)
@@ -1375,6 +1376,11 @@ func (c *Client) readLoop() {
 			var p protocol.TextFocus
 			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnTextFocus != nil {
 				c.cb.OnTextFocus(p)
+			}
+		case protocol.MsgArranging:
+			var p protocol.Arranging
+			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnArranging != nil {
+				c.cb.OnArranging(p)
 			}
 		case protocol.MsgAppList:
 			var p protocol.AppList

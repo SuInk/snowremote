@@ -158,8 +158,8 @@ struct ComputerList: View {
     }
 }
 
-/// The connected computer, marked, with its screen: tap to go into its whole desktop. While
-/// connecting, a way to stop.
+/// The connected computer, marked, with its screen: tap to go into its whole desktop.
+/// While connecting, just a spinner; 断开 is in its long-press menu.
 private struct CurrentConnectionRow: View {
     @EnvironmentObject private var model: AppModel
     @State private var photos: [PhotosPickerItem] = []
@@ -177,7 +177,6 @@ private struct CurrentConnectionRow: View {
         let s = model.connection
         Group {
             if s.isConnecting {
-                // Its 取消 must stay a button of its own.
                 HStack(spacing: 14) {
                     ScreenThumb(image: model.cardPicture(s.host.hostID.isEmpty ? model.dialing.id : s.host.hostID),
                                 badge: .init(text: "连接中", color: .orange))
@@ -277,9 +276,7 @@ private struct CurrentConnectionRow: View {
             }
             Spacer(minLength: 0)
             if s.isConnecting {
-                if s.approvalCode.isEmpty { ProgressView() }
-                Button("取消") { model.disconnect() }
-                    .buttonStyle(.borderless)
+                ProgressView()
             }
         }
         .padding(.vertical, 4)

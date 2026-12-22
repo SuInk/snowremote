@@ -245,3 +245,9 @@ type InstalledApp struct {
 type AppLister interface {
 	InstalledApps() ([]InstalledApp, error)
 }
+
+// Arranger is a Provider that tells while a display's phone-shaped screen is being made or its
+// windows put in place: a tap then could land on something else than what the phone showed.
+type Arranger interface {
+	Arranging() bool
+}

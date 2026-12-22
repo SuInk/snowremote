@@ -734,7 +734,12 @@ final class StreamSession: ObservableObject {
 
     private var lastClick: (at: Date, point: CGPoint, count: Int)?
 
+    /// The computer is putting the windows in place: what is under a finger isn't what shows yet.
+    var arranging: Bool { model?.arranging.contains(target.window.windowID) == true }
+
     private func send(_ ev: [String: Any]) {
+        // What was pressed before is still let go.
+        if arranging, let kind = ev["kind"] as? String, kind != "mouse_up", kind != "key_up" { return }
         var e = ev
         e["window_id"] = Int(target.window.windowID)
         guard let data = try? JSONSerialization.data(withJSONObject: e), let json = String(data: data, encoding: .utf8) else { return }

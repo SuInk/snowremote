@@ -219,6 +219,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var icons: [String: UIImage] = [:]
     /// The connected computer's installed apps, once 切换 asked for them.
     @Published private(set) var installedApps: [InstalledApp] = []
+    /// The watched windows (or displays) the computer is putting in place: no clicks or keys for them now.
+    @Published private(set) var arranging: Set<UInt32> = []
     private var iconsAsked: Set<String> = []
     /// The last still of each computer's whole screen, by host ID: shown for one that sends no desktop picture.
     @Published private(set) var screenStills: [String: UIImage] = [:]
@@ -456,6 +458,7 @@ final class AppModel: ObservableObject {
             guard let s = try? dec.decode(ConnectionState.self, from: data) else { return }
             let was = connection.phase
             connection = s
+            if s.phase != was, !arranging.isEmpty { arranging = [] }
             failureCleared = false
             updateOnTop()
             switch s.phase {
@@ -517,6 +520,11 @@ final class AppModel: ObservableObject {
                 unlockStatus = u
                 if u.wrongPassword { unlockSheet = true }
                 loadUnlockSettings()
+            }
+        case MobilecoreEventArranging:
+            if let r = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let id = (r["window_id"] as? NSNumber)?.uint32Value, let on = r["on"] as? Bool {
+                if on { arranging.insert(id) } else { arranging.remove(id) }
             }
         case MobilecoreEventAppList:
             struct List: Decodable { var apps: [InstalledApp] }
