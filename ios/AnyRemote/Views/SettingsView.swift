@@ -56,7 +56,7 @@ struct MeView: View {
                         .padding(.top, 24)
                 }
             }
-            .navigationTitle("设置")
+            .navigationTitle("我的")
             .navigationDestination(isPresented: $model.showAccount) { AccountView() }
         }
     }

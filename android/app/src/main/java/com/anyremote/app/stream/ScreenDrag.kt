@@ -1,0 +1,52 @@
+package com.anyremote.app.stream
+
+import kotlin.math.abs
+
+/// What one finger dragged over the picture does. Decided once, as the drag starts, and kept until
+/// the finger lifts, so a slanting drag never switches between the two. The iPhone app has the same
+/// rules (ScreenDrag.swift).
+enum class ScreenDrag {
+    MOVE_PICTURE,   // sideways across the part of the picture past the screen's sides
+    SCROLL,         // scrolls the computer's window, both ways
+    SCROLL_UP_DOWN; // scrolls it up and down only: zoomed in, sideways is the picture's
+
+    companion object {
+        /// dx, dy: how far the finger has gone; wide: the picture is wider than the screen;
+        /// zoomed: it was pinched larger.
+        fun decide(dx: Float, dy: Float, wide: Boolean, zoomed: Boolean): ScreenDrag = when {
+            !wide -> SCROLL
+            abs(dx) > abs(dy) * 1.2f -> MOVE_PICTURE
+            zoomed -> SCROLL_UP_DOWN
+            else -> SCROLL
+        }
+
+        /// How far off the middle of the screen a side of the picture may be: up to its own edge,
+        /// never showing a gap, and not at all when it is no longer than the screen.
+        fun held(offset: Float, length: Float, screen: Float): Float {
+            val most = maxOf(0f, (length - screen) / 2f)
+            return offset.coerceIn(-most, most)
+        }
+
+        /// How far to move the picture along one side of the screen, from lo to hi, so a cursor at
+        /// `at` stays `margin` inside it: zoomed in, the picture follows the cursor to the screen's
+        /// edges, as a Mac's zoom does.
+        fun follow(at: Float, lo: Float, hi: Float, margin: Float): Float {
+            val m = minOf(margin, (hi - lo) / 2f)
+            return when {
+                at < lo + m -> lo + m - at
+                at > hi - m -> hi - m - at
+                else -> 0f
+            }
+        }
+
+        /// Where the cursor (0–1 of the picture) goes for a finger's move of d pixels over a picture
+        /// shown `shown` pixels long, as on a trackpad: quicker moves go further (speed in dp a
+        /// second), and zoomed in it goes slower, to aim at small things.
+        fun trackpad(c: Float, d: Float, shown: Float, speed: Float, zoom: Float): Float {
+            if (shown <= 0f) return c
+            val accel = 1f + minOf(2.5f, speed / 900f)
+            val k = 1.3f * accel / maxOf(zoom, 1f)
+            return (c + d * k / shown).coerceIn(0f, 1f)
+        }
+    }
+}

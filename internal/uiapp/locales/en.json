@@ -1170,5 +1170,6 @@
   "你已经有账号了吗？": "Do you have an account?",
   "登录已有账号": "Sign in to your account",
   "用你原来的方式登录，%s 会自动绑到那个账号。": "Sign in the way you did before; %s is linked to that account.",
-  "上次使用": "Last used"
+  "上次使用": "Last used",
+  "我的": "Me"
 }

@@ -60,7 +60,7 @@ struct RootView: View {
                 .badge(model.terminalsNeedingYou)
                 .tag(AppModel.Tab.terminals)
             MeView()
-                .tabItem { Label("设置", systemImage: "gearshape") }
+                .tabItem { Label("我的", systemImage: "person.crop.circle") }
                 .badge(model.approvals.count)
                 .tag(AppModel.Tab.me)
         }

@@ -7,6 +7,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -47,6 +48,8 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.HorizontalSplit
+import androidx.compose.material.icons.outlined.Mouse
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.StayCurrentPortrait
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.ViewColumn
@@ -68,6 +71,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -82,6 +86,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -109,6 +116,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 
 /// Stream settings: 60 fps, up to 2880 pixels wide, quality 84, adapting to the network.
@@ -138,6 +146,10 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     // 隐私屏保: the computer's own screens go black while this phone watches its whole desktop.
     var privacy by remember { mutableStateOf(own.privacy ?: prefs.getBoolean("desktopPrivacy", true)) }
     var modeMenu by remember { mutableStateOf(false) }
+    // 鼠标 (whole desktop): a cursor moved like a trackpad, as on the iPhone; 触摸 taps where the finger is.
+    var pointer by remember { mutableStateOf(isDesktop && prefs.getBoolean("desktopPointer", true)) }
+    val cursor = remember(target.windowId) { mutableStateOf(Offset(0.5f, 0.5f)) }
+    var mouseMenu by remember { mutableStateOf(false) }
     var splitMenu by remember { mutableStateOf(false) }
     var moreMenu by remember { mutableStateOf(false) }
     var switching by remember { mutableStateOf(false) }
@@ -186,6 +198,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                 StreamPane(
                     model, target, alongside = false, mode = mode, privacy = privacy, typing = typing,
                     active = split != null && !splitActive,
+                    cursor = if (pointer) cursor else null,
                     label = statusText(model, target.title, events.stats),
                     onActivate = { if (split != null) splitActive = false },
                     onStarted = { mainStarts++ },
@@ -290,6 +303,36 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                                     },
                                 )
                             }
+                        }
+                    }
+                    // 鼠标 or 触摸, and the clicks a single tap can't give.
+                    if (isDesktop) Box {
+                        FilledTonalIconButton(onClick = { mouseMenu = true }) {
+                            Icon(if (pointer) Icons.Outlined.Mouse else Icons.Outlined.TouchApp, if (pointer) "鼠标" else "触摸")
+                        }
+                        DropdownMenu(expanded = mouseMenu, onDismissRequest = { mouseMenu = false }) {
+                            listOf(true to "鼠标", false to "触摸").forEach { (on, name) ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(name)
+                                            Text(
+                                                if (on) "单指移动 · 轻点点击 · 双指滚动 · 长按拖动" else "点哪里就点哪里 · 长按右键",
+                                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    },
+                                    trailingIcon = { if (pointer == on) Icon(Icons.Filled.Check, null) },
+                                    onClick = {
+                                        mouseMenu = false
+                                        pointer = on
+                                        prefs.edit().putBoolean("desktopPointer", on).apply()
+                                    },
+                                )
+                            }
+                            HorizontalDivider()
+                            DropdownMenuItem(text = { Text("右键") }, onClick = { mouseMenu = false; mainInput.click(cursor.value, 1) })
+                            DropdownMenuItem(text = { Text("双击") }, onClick = { mouseMenu = false; mainInput.doubleClick(cursor.value) })
                         }
                     }
                     // 分屏: another window of the computer below this one, both live.
@@ -460,6 +503,7 @@ private fun ColumnScope.StreamPane(
     typing: Boolean,
     active: Boolean,
     label: String,
+    cursor: MutableState<Offset>? = null,
     onActivate: () -> Unit,
     input: InputSender,
     onClose: (() -> Unit)? = null,
@@ -484,6 +528,7 @@ private fun ColumnScope.StreamPane(
     val currentMode by rememberUpdatedState(mode)
     val currentPrivacy by rememberUpdatedState(privacy)
     val activate by rememberUpdatedState(onActivate)
+    val longPressMs = LocalViewConfiguration.current.longPressTimeoutMillis
 
     val decoder = remember(target.windowId) {
         VideoDecoder(
@@ -609,7 +654,7 @@ private fun ColumnScope.StreamPane(
     }
 
     // Where the picture sits before zooming, in pixels: what each mode makes of the screen.
-    val base: IntSize = run {
+    val measured: IntSize = run {
         val vw = videoSize.width.takeIf { it > 0 } ?: 1600
         val vh = videoSize.height.takeIf { it > 0 } ?: 1000
         if (boxSize.width == 0 || boxSize.height == 0) return@run IntSize.Zero
@@ -624,16 +669,20 @@ private fun ColumnScope.StreamPane(
         }
         IntSize((vw * k).toInt(), (vh * k).toInt())
     }
+    // The gestures below keep running as the mode or the picture changes: they read this one, not
+    // the size there was at the first touch.
+    val base by rememberUpdatedState(measured)
 
     // Keeps the picture over the screen when it's bigger than it.
     fun clamp(o: Offset, s: Float): Offset {
-        val mx = maxOf(0f, (base.width * s - boxSize.width) / 2f)
-        val my = maxOf(0f, (base.height * s - boxSize.height) / 2f)
-        return Offset(o.x.coerceIn(-mx, mx), o.y.coerceIn(-my, my))
+        return Offset(
+            ScreenDrag.held(o.x, base.width * s, boxSize.width.toFloat()),
+            ScreenDrag.held(o.y, base.height * s, boxSize.height.toFloat()),
+        )
     }
 
     // A new mode or picture shape: start from the whole, columns from the left edge.
-    LaunchedEffect(mode, base) {
+    LaunchedEffect(mode, measured) {
         scale = 1f
         offset = if (mode == PortraitMode.COLUMNS) clamp(Offset(Float.MAX_VALUE, 0f), 1f) else Offset.Zero
     }
@@ -648,6 +697,196 @@ private fun ColumnScope.StreamPane(
         val rx = x / base.width
         val ry = y / base.height
         return if (rx in 0f..1f && ry in 0f..1f) Offset(rx, ry) else null
+    }
+
+    // Where the cursor is drawn on the screen box, in pixels.
+    fun screenPoint(c: Offset) = Offset(
+        boxSize.width / 2f + offset.x + (c.x - 0.5f) * base.width * scale,
+        boxSize.height / 2f + offset.y + (c.y - 0.5f) * base.height * scale,
+    )
+
+    // 鼠标: the cursor moved to c. Zoomed in, the picture follows it to the screen's edges.
+    fun moveCursor(c: Offset, dragging: Boolean) {
+        val state = cursor ?: return
+        state.value = c
+        if (dragging) input.mouseDrag(c) else input.mouseMove(c)
+        if (scale <= 1.01f || boxSize.width == 0) return
+        val p = screenPoint(c)
+        val m = with(density) { 36.dp.toPx() }
+        val dx = ScreenDrag.follow(p.x, 0f, boxSize.width.toFloat(), m)
+        val dy = ScreenDrag.follow(p.y, 0f, boxSize.height.toFloat(), m)
+        if (dx != 0f || dy != 0f) offset = clamp(offset + Offset(dx, dy), scale)
+    }
+
+    // A finger's move of d pixels, as on a trackpad, at speed dp a second.
+    fun trackpad(d: Offset, speed: Float, dragging: Boolean) {
+        val c = cursor?.value ?: return
+        moveCursor(
+            Offset(
+                ScreenDrag.trackpad(c.x, d.x, base.width * scale, speed, scale),
+                ScreenDrag.trackpad(c.y, d.y, base.height * scale, speed, scale),
+            ),
+            dragging,
+        )
+    }
+
+    // Screen pixels to the window's points, for scrolling.
+    fun pointsPerPixel(): Float {
+        val winH = (model.liveWindow(target.windowId)?.bounds?.height ?: target.bounds.height).toFloat()
+        return if (base.height > 0 && winH > 0) winH / (base.height * scale) else 1f
+    }
+
+    val pointerOn = cursor != null
+    val touchGestures = Modifier
+        .pointerInput(target.windowId) {
+            detectTapGestures(
+                onTap = { p -> relative(p)?.let { input.click(it, 0) } },
+                onLongPress = { p ->
+                    relative(p)?.let {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        input.click(it, 1)
+                    }
+                },
+            )
+        }
+        .pointerInput(target.windowId) {
+            // One finger scrolls the computer's window or, sideways, moves a picture wider than
+            // the screen (ScreenDrag); two pinch and move the picture.
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                var from = down.position
+                var drag: ScreenDrag? = null
+                var pinched = false
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    val pressed = ev.changes.filter { it.pressed }
+                    if (pressed.isEmpty()) break
+                    if (pressed.size >= 2) {
+                        val z = ev.calculateZoom()
+                        val pan = ev.calculatePan()
+                        val ns = (scale * z).coerceIn(1f, 5f)
+                        scale = ns
+                        offset = clamp(offset + pan, ns)
+                        ev.changes.forEach { it.consume() }
+                        drag = null
+                        pinched = true
+                    } else {
+                        val ch = pressed[0]
+                        if (pinched) { // one finger left of two: a drag of its own from here
+                            pinched = false
+                            from = ch.position
+                        }
+                        val total = ch.position - from
+                        if (drag == null && total.getDistance() > touchSlop) {
+                            drag = ScreenDrag.decide(
+                                total.x, total.y,
+                                wide = base.width * scale > boxSize.width + 1, zoomed = scale > 1.01f,
+                            )
+                        }
+                        val d = ch.positionChange()
+                        when (drag) {
+                            null -> {}
+                            ScreenDrag.MOVE_PICTURE -> {
+                                offset = clamp(offset + Offset(d.x, 0f), scale)
+                                ch.consume()
+                            }
+                            ScreenDrag.SCROLL, ScreenDrag.SCROLL_UP_DOWN -> {
+                                val at = relative(from) ?: Offset(0.5f, 0.5f)
+                                val k = pointsPerPixel()
+                                input.scroll(at, if (drag == ScreenDrag.SCROLL) d.x * k else 0f, d.y * k)
+                                ch.consume()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    // 鼠标, worked like a trackpad (the iPhone's too): one finger moves the cursor, a tap clicks at
+    // it, a two-finger tap right-clicks, a long press right-clicks or, moved, drags from the cursor;
+    // two fingers scroll where the cursor is, or zoomed in (and pinching) move the picture.
+    val pointerGestures = Modifier.pointerInput(target.windowId) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            var first: String? = null
+            withTimeoutOrNull(longPressMs) {
+                while (first == null) {
+                    val ev = awaitPointerEvent()
+                    val pressed = ev.changes.filter { it.pressed }
+                    first = when {
+                        pressed.isEmpty() -> "tap"
+                        pressed.size >= 2 -> "two"
+                        (pressed[0].position - down.position).getDistance() > touchSlop -> "move"
+                        else -> null
+                    }
+                }
+            }
+            when (first) {
+                "tap" -> {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    cursor?.value?.let { input.click(it, 0) }
+                }
+                null -> { // held: a right click, or moved, a drag from the cursor
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    var at = down.position
+                    var dragging = false
+                    val far = with(density) { 8.dp.toPx() }
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!ch.pressed) break
+                        if (!dragging && (ch.position - at).getDistance() > far) {
+                            dragging = true
+                            cursor?.value?.let { input.mouseDown(it) }
+                        }
+                        if (dragging) {
+                            trackpad(ch.position - at, 0f, dragging = true)
+                            at = ch.position
+                        }
+                        ch.consume()
+                    }
+                    cursor?.value?.let { if (dragging) input.mouseUp(it) else input.click(it, 1) }
+                }
+                else -> {
+                    var two = first == "two"
+                    val twoFrom = System.currentTimeMillis()
+                    var twoMoved = 0f
+                    var pinched = false
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val pressed = ev.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
+                        if (pressed.size >= 2) {
+                            two = true
+                            val z = ev.calculateZoom()
+                            val pan = ev.calculatePan()
+                            twoMoved += pan.getDistance()
+                            if (abs(z - 1f) > 0.002f) pinched = true
+                            if (scale <= 1.01f && !pinched) {
+                                // Not zoomed in: two fingers scroll where the cursor is, as on a trackpad.
+                                val k = pointsPerPixel()
+                                cursor?.value?.let { input.scroll(it, pan.x * k, pan.y * k) }
+                            } else {
+                                val ns = (scale * z).coerceIn(1f, 5f)
+                                scale = ns
+                                offset = clamp(offset + pan, ns)
+                            }
+                        } else if (!two) {
+                            val ch = pressed[0]
+                            val d = ch.positionChange()
+                            val dt = (ch.uptimeMillis - ch.previousUptimeMillis).coerceAtLeast(1L)
+                            val speed = d.getDistance() / density.density / dt * 1000f
+                            trackpad(d, speed, dragging = false)
+                        }
+                        ev.changes.forEach { it.consume() }
+                    }
+                    // Two fingers down and up again, hardly moved: a right click.
+                    if (two && !pinched && twoMoved < touchSlop && System.currentTimeMillis() - twoFrom < 300) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        cursor?.value?.let { input.click(it, 1) }
+                    }
+                }
+            }
+        }
     }
 
     Box(
@@ -673,65 +912,7 @@ private fun ColumnScope.StreamPane(
                     activate()
                 }
             }
-            .pointerInput(target.windowId) {
-                detectTapGestures(
-                    onTap = { p -> relative(p)?.let { input.click(it, 0) } },
-                    onLongPress = { p ->
-                        relative(p)?.let {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            input.click(it, 1)
-                        }
-                    },
-                )
-            }
-            .pointerInput(target.windowId) {
-                // One finger scrolls the computer's window; two pinch and move the picture.
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    var moved = 0f
-                    var scrolling = false
-                    var panning = false
-                    while (true) {
-                        val ev = awaitPointerEvent()
-                        val pressed = ev.changes.filter { it.pressed }
-                        if (pressed.isEmpty()) break
-                        if (pressed.size >= 2) {
-                            val z = ev.calculateZoom()
-                            val pan = ev.calculatePan()
-                            val ns = (scale * z).coerceIn(1f, 5f)
-                            scale = ns
-                            offset = clamp(offset + pan, ns)
-                            ev.changes.forEach { it.consume() }
-                            scrolling = false
-                        } else {
-                            val ch = pressed[0]
-                            val d = ch.positionChange()
-                            moved += abs(d.x) + abs(d.y)
-                            if (!scrolling && !panning && moved > touchSlop) {
-                                // Sideways across a picture wider than the screen moves it;
-                                // anything else scrolls the window on the computer.
-                                val wide = base.width * scale > boxSize.width + 1
-                                val tall = base.height * scale > boxSize.height + 1
-                                val total = ch.position - down.position
-                                panning = (wide && abs(total.x) > abs(total.y) * 1.2f) || (scale > 1f && tall)
-                                scrolling = !panning
-                            }
-                            if (panning) {
-                                offset = clamp(offset + d, scale)
-                                ch.consume()
-                            }
-                            if (scrolling) {
-                                val at = relative(down.position) ?: Offset(0.5f, 0.5f)
-                                // Screen pixels to the window's points.
-                                val winH = (model.liveWindow(target.windowId)?.bounds?.height ?: target.bounds.height).toFloat()
-                                val ptsPerPx = if (base.height > 0 && winH > 0) winH / (base.height * scale) else 1f
-                                input.scroll(at, d.x * ptsPerPx, d.y * ptsPerPx)
-                                ch.consume()
-                            }
-                        }
-                    }
-                }
-            }
+            .then(if (pointerOn) pointerGestures else touchGestures)
             .then(if (active) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp)) else Modifier),
     ) {
         Box(
@@ -757,6 +938,20 @@ private fun ColumnScope.StreamPane(
                 modifier = Modifier.fillMaxSize(),
             )
             jpeg?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize()) }
+        }
+        cursor?.let { state ->
+            val p = screenPoint(state.value)
+            Canvas(Modifier.fillMaxSize()) {
+                val u = density.density
+                val arrow = Path().apply {
+                    moveTo(0f, 0f); lineTo(0f, 17f * u); lineTo(4.5f * u, 12.5f * u); lineTo(7.5f * u, 19f * u)
+                    lineTo(10f * u, 18f * u); lineTo(7f * u, 11.5f * u); lineTo(13f * u, 11.5f * u); close()
+                }
+                translate(p.x, p.y) {
+                    drawPath(arrow, Color.White)
+                    drawPath(arrow, Color.Black, style = Stroke(width = 1.2f * u))
+                }
+            }
         }
         // The window's name (and how the picture is doing), small, over the top of the picture.
         Text(
@@ -827,6 +1022,7 @@ private class InputSender(private val model: AppModel, private val windowId: Lon
 
     /// A click, counting quick repeats as double and triple clicks.
     fun click(p: Offset, button: Int) {
+        flush()
         val now = System.currentTimeMillis()
         clicks = if (button == 0 && now - lastClick < 350 && (p - lastPoint).getDistance() < 0.03f) minOf(clicks + 1, 3) else 1
         lastClick = now
@@ -837,6 +1033,45 @@ private class InputSender(private val model: AppModel, private val windowId: Lon
             })
         }
     }
+
+    fun doubleClick(p: Offset) {
+        flush()
+        for (n in 1..2) for (kind in listOf("mouse_down", "mouse_up")) {
+            send(buildJsonObject { put("kind", kind); put("rx", p.x); put("ry", p.y); put("button", 0); put("click_count", n) })
+        }
+    }
+
+    fun mouseDown(p: Offset) {
+        flush()
+        send(buildJsonObject { put("kind", "mouse_down"); put("rx", p.x); put("ry", p.y); put("button", 0); put("click_count", 1) })
+    }
+
+    fun mouseUp(p: Offset) {
+        flush() // the last move lands before the button goes up
+        send(buildJsonObject { put("kind", "mouse_up"); put("rx", p.x); put("ry", p.y); put("button", 0); put("click_count", 1) })
+    }
+
+    // Moves come faster than the computer's picture changes: at most one per screen refresh, the
+    // latest, so a quick swipe never leaves a queue of stale steps (as on the iPhone).
+    private var pendingMove: JsonObject? = null
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val flusher = Runnable { flush() }
+
+    private fun flush() {
+        main.removeCallbacks(flusher)
+        pendingMove?.let { send(it) }
+        pendingMove = null
+    }
+
+    private fun move(ev: JsonObject) {
+        val first = pendingMove == null
+        pendingMove = ev
+        if (first) main.postDelayed(flusher, 16)
+    }
+
+    fun mouseMove(p: Offset) = move(buildJsonObject { put("kind", "mouse_move"); put("rx", p.x); put("ry", p.y) })
+
+    fun mouseDrag(p: Offset) = move(buildJsonObject { put("kind", "mouse_drag"); put("rx", p.x); put("ry", p.y); put("button", 0) })
 
     /// Finger moved by (dx, dy) window points: dragging down shows what's above.
     private var restX = 0f
