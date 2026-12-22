@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.HorizontalSplit
 import androidx.compose.material.icons.outlined.Mouse
 import androidx.compose.material.icons.outlined.TouchApp
@@ -139,10 +140,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     // The computer's own settings (编辑): what is set there is also changed there from here.
     val hostId = remember(target.windowId) { model.connection.host.hostId }
     val own = model.prefsOf(hostId)
-    val modeKey = if (isDesktop) "desktopMode" else "portraitMode"
     var mode by remember(target.windowId) {
-        val last = prefs.getString(modeKey, null)
-        mutableStateOf(if (isDesktop) PortraitMode.desktop(own.mode, last) else PortraitMode.of(last, PortraitMode.COLUMNS))
+        mutableStateOf(if (isDesktop) PortraitMode.desktop(own.mode) else PortraitMode.of(prefs.getString("portraitMode", null), PortraitMode.COLUMNS))
     }
     // 隐私屏保: the computer's own screens go black while this phone watches its whole desktop.
     var privacy by remember { mutableStateOf(own.privacy ?: prefs.getBoolean("desktopPrivacy", true)) }
@@ -153,6 +152,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     var mouseMenu by remember { mutableStateOf(false) }
     var splitMenu by remember { mutableStateOf(false) }
     var moreMenu by remember { mutableStateOf(false) }
+    var switching by remember { mutableStateOf(false) }
     var split by remember(target.windowId) { mutableStateOf<StreamTarget?>(null) }
     var splitActive by remember(target.windowId) { mutableStateOf(false) }
     // Bumped each time the first window's stream starts (that start replaces all): the second follows it.
@@ -253,6 +253,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                             },
                         )
                     }
+                    // 切换: the computer's desktops, every open window, and the apps to open.
+                    FilledTonalIconButton(onClick = { switching = true }) { Icon(Icons.Outlined.GridView, "切换") }
                     // 显示方式, and for the whole desktop 隐私屏保.
                     Box {
                         FilledTonalIconButton(onClick = { modeMenu = true }) {
@@ -278,12 +280,9 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                                     onClick = {
                                         modeMenu = false
                                         mode = m
-                                        if (isDesktop && (m == PortraitMode.REFLOW || own.mode == PortraitMode.REFLOW.name)) {
-                                            // 手机比例 takes seconds and rearranges the computer: from here it is only for
-                                            // this time. Opening that way every time is picked in 编辑, and stays until changed there.
-                                        } else if (isDesktop && own.mode != null) {
-                                            model.setPrefs(hostId, own.copy(mode = m.name))
-                                        } else prefs.edit().putString(modeKey, m.name).apply()
+                                        // Each computer keeps its own.
+                                        if (isDesktop) model.setPrefs(hostId, model.prefsOf(hostId).copy(mode = m.name))
+                                        else prefs.edit().putString("portraitMode", m.name).apply()
                                     },
                                 )
                             }
@@ -300,8 +299,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                                     onClick = {
                                         modeMenu = false
                                         privacy = !privacy
-                                        if (own.privacy != null) model.setPrefs(hostId, own.copy(privacy = privacy))
-                                        else prefs.edit().putBoolean("desktopPrivacy", privacy).apply()
+                                        model.setPrefs(hostId, model.prefsOf(hostId).copy(privacy = privacy))
                                     },
                                 )
                             }
@@ -363,6 +361,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                                         trailingIcon = { if (w.windowId == split?.windowId) Icon(Icons.Filled.Check, null) },
                                         onClick = {
                                             splitMenu = false
+                                            if (w.minimized || w.otherSpace) model.focus(w)
                                             split = StreamTarget(w.windowId, w.title.ifEmpty { app.name }, app.id, w.bounds)
                                             splitActive = true
                                         },
@@ -428,6 +427,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                 }
             }
         }
+        if (switching) SwitcherSheet(model, target) { switching = false }
         model.files.upload?.let {
             UploadCapsule(it, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 40.dp, start = 16.dp, end = 16.dp))
         } ?: model.clipboard.notice?.let {

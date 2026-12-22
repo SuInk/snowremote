@@ -84,6 +84,7 @@ struct StreamView: View {
                 .presentationDetents([.medium, .large])
         }
         .preferredColorScheme(.dark)
+        .modelPrompts(when: true)
         .onAppear {
             session.start()
         }
@@ -143,7 +144,7 @@ struct StreamView: View {
     private func pane(_ s: StreamSession, isActive: Bool) -> some View {
         ZStack(alignment: .topTrailing) {
             RemoteScreen(session: s)
-            if !s.hasPicture {
+            if !s.hasPicture || model.connection.phase != .connected { // no old picture passing for a live one
                 waiting
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background { if s.target.isDesktop { backdrop } }
@@ -188,6 +189,7 @@ struct StreamView: View {
                 ForEach(model.snapshot?.apps.filter { !$0.windows.isEmpty } ?? []) { app in
                     ForEach(app.windows.filter { $0.windowID != session.target.window.windowID }, id: \.windowID) { w in
                         Button {
+                            if w.minimized || w.otherSpace { model.focus(w) }
                             openSplit(StreamTarget(app: app, window: w))
                         } label: {
                             Text(w.title.isEmpty || w.title == app.name ? app.name : "\(app.name) · \(w.title)")
@@ -277,7 +279,7 @@ struct StreamView: View {
                     .font(.footnote).foregroundStyle(Color.secondary).multilineTextAlignment(.center)
             } else {
                 ProgressView().controlSize(.large)
-                Text("正在接收画面…")
+                Text(model.connection.phase == .connected ? "正在接收画面…" : "正在重新连接…")
             }
         }
         .foregroundStyle(Color.white)
@@ -442,6 +444,7 @@ private struct StreamControls<Split: View, Back: View>: View {
     let status: String
     let appLink: RemoteAppLink
     @Binding var homeScreenHelp: Bool
+    @State private var switching = false
     @ViewBuilder var split: Split
     @ViewBuilder var back: Back
 
@@ -526,6 +529,7 @@ private struct StreamControls<Split: View, Back: View>: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: panel)
+        .sheet(isPresented: $switching) { SwitcherSheet(current: session.target) }
     }
 
     private func tab(_ p: StreamPanel, _ symbol: String, _ label: String) -> some View {
@@ -614,6 +618,13 @@ private struct StreamControls<Split: View, Back: View>: View {
     private var apps: some View {
         let current = session.target
         let displays = model.screens(model.snapshot?.displays ?? [])
+        // Everything, with a search: windows not on screen, apps not open.
+        cell("magnifyingglass", "全部") { switching = true }
+        if current.isDesktop, model.snapshot?.host.spaces == true {
+            cell("chevron.left.square", "左桌面") { model.switchSpace(-1) }.accessibilityLabel("切到左边的桌面")
+            cell("chevron.right.square", "右桌面") { model.switchSpace(1) }.accessibilityLabel("切到右边的桌面")
+            cell("rectangle.3.group", "所有窗口") { model.switchSpace(0) }
+        }
         if displays.count > 1 {
             // Several screens: one each, the one shown lit; from a window, each opens it.
             ForEach(displays) { d in
@@ -635,7 +646,7 @@ private struct StreamControls<Split: View, Back: View>: View {
                 if current.isDesktop {
                     model.focus(w)
                 } else if w.windowID != current.window.windowID {
-                    model.streaming = StreamTarget(app: app, window: w)
+                    model.show(app, w)
                 }
             } label: {
                 appIcon(app, on: !current.isDesktop && app.id == current.app.id)
@@ -645,7 +656,7 @@ private struct StreamControls<Split: View, Back: View>: View {
             .contextMenu {
                 ForEach(app.windows, id: \.windowID) { w in
                     Button(w.title.isEmpty ? app.name : w.title) {
-                        if current.isDesktop { model.focus(w) } else { model.streaming = StreamTarget(app: app, window: w) }
+                        if current.isDesktop { model.focus(w) } else { model.show(app, w) }
                     }
                 }
             }

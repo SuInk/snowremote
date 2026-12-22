@@ -40,6 +40,9 @@ const (
 	MsgWindowThumbnail   MessageType = "window_thumbnail"
 	MsgGetAppIcons       MessageType = "get_app_icons"
 	MsgAppIcon           MessageType = "app_icon"
+	MsgListApps          MessageType = "list_apps"    // client to host: which apps are installed
+	MsgAppList           MessageType = "app_list"     // AppList, host to client
+	MsgSwitchSpace       MessageType = "switch_space" // SwitchSpaceRequest; a failure comes as an error "space_failed"
 
 	// Per-App Graphical Stream Control & Input
 	MsgStartWindowStream  MessageType = "start_window_stream"
@@ -155,6 +158,10 @@ type HostInfo struct {
 	WakeReady bool         `json:"wake_ready,omitempty"`
 	// WindowVoice: the computer types speech into windows (AgentVoice with WindowID).
 	WindowVoice bool `json:"window_voice,omitempty"`
+	// Spaces: the computer switches between its desktops (SwitchSpaceRequest).
+	Spaces bool `json:"spaces,omitempty"`
+	// AppList: the computer lists its installed apps (MsgListApps).
+	AppList bool `json:"app_list,omitempty"`
 }
 
 // WakeTarget is one network interface to send Wake-on-LAN packets to.
@@ -186,6 +193,8 @@ type WindowInfo struct {
 	Focused        bool   `json:"focused"`
 	IsPopup        bool   `json:"is_popup"`
 	Layer          int    `json:"layer"`
+	// OtherSpace: on a desktop (Space) the computer isn't showing now; focusing it goes there.
+	OtherSpace bool `json:"other_space,omitempty"`
 	// AIStatus is what an AI coding app's window is doing, when the host can tell.
 	AIStatus AIStatus `json:"ai_status,omitempty"`
 }
@@ -499,6 +508,22 @@ type WindowThumbnail struct {
 	JPEG     []byte `json:"jpeg"`
 }
 
+// AppList is the computer's installed apps, by name. An ID is the one the snapshot has for the app
+// once it has windows, and the one LaunchAppRequest and GetAppIconsRequest take.
+type AppList struct {
+	Apps []InstalledApp `json:"apps"`
+}
+
+type InstalledApp struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// SwitchSpaceRequest goes to the desktop on the left (-1) or right (1), or shows all windows (0).
+type SwitchSpaceRequest struct {
+	Way int `json:"way"`
+}
+
 type FocusWindowRequest struct {
 	WindowID uint32 `json:"window_id"`
 }
@@ -616,6 +641,8 @@ func (r StartWindowStreamRequest) WithPrivacy(on bool) StartWindowStreamRequest 
 // StopWindowStreamRequest stops one window's stream (a pane closed); no window ID stops all.
 type StopWindowStreamRequest struct {
 	WindowID uint32 `json:"window_id,omitempty"`
+	// Away: the device's app went to the background, and will likely be back soon.
+	Away bool `json:"away,omitempty"`
 }
 
 // FileChunk is part of a file the phone sends the computer, in order. The computer saves it in

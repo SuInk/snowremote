@@ -54,6 +54,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var streaming by mutableStateOf<StreamTarget?>(null)
 
     val icons = mutableStateMapOf<String, Bitmap>()
+    /// The connected computer's installed apps, once 切换 asked for them.
+    var installedApps by mutableStateOf<List<InstalledApp>>(emptyList())
+        private set
+    private val iconsAsked = mutableSetOf<String>()
     val thumbnails = mutableStateMapOf<Long, Bitmap>()
 
     /// Finished while you weren't looking: "w:<window>" or "t:<session>", until opened.
@@ -142,9 +146,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 reconnectTries == 0 && !autoConnecting
             ) return // a refusal, which a retry won't fix
         }
-        if (reconnectTries > 0 && reconnectHostId.isNotEmpty()) {
+        // Dropped while in use. The news of it can come while the app isn't in front, when nothing is
+        // tried yet: at once now.
+        if (reconnectHostId.isNotEmpty()) {
             reconnectJob?.cancel()
             reconnectJob = null
+            reconnectTries = 1 // the short waits again, should this try fail
             redial(reconnectHostId)
         } else {
             // Connecting by itself: the app stays on 电脑.
@@ -225,6 +232,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                             else -> stopReconnecting()
                         }
                         icons.clear()
+                        installedApps = emptyList()
+                        iconsAsked.clear()
                         thumbnails.clear()
                         snapshot = null
                         rttMs = null
@@ -244,6 +253,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 openCreated(s)
                 loadIcons(s)
                 loadThumbnails(s)
+            }
+            Mobilecore.EventAppList -> {
+                runCatching { json.decodeFromString(InstalledApps.serializer(), payload) }.getOrNull()?.let { installedApps = it.apps }
+            }
+            Mobilecore.EventNotice -> {
+                val o = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return
+                val msg = o["message"]?.jsonPrimitive?.content ?: return
+                alert = if (o["code"]?.jsonPrimitive?.content == "launch_failed") "没打开：$msg" else msg
             }
             Mobilecore.EventAppIcon -> {
                 val o = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return
@@ -441,6 +458,31 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         refreshSoon()
     }
 
+    fun launchApp(id: String) {
+        core?.launchApp(id)
+        refreshSoon()
+    }
+
+    fun requestInstalledApps() {
+        if (snapshot?.host?.appList == true) core?.requestAppList()
+    }
+
+    /// The computer's desktop on the left (-1) or right (1), or all its windows (0).
+    fun switchSpace(way: Long) = core?.switchSpace(way)
+
+    /// An installed app's icon came into view: from this phone, else from the computer.
+    fun needIcon(id: String) {
+        val core = core ?: return
+        if (icons.containsKey(id) || !iconsAsked.add(id)) return
+        val hostId = connection.host.hostId
+        viewModelScope.launch(Dispatchers.IO) {
+            val path = core.iconPath(id)
+            val bmp = if (path.isNotEmpty()) BitmapFactory.decodeFile(path) else null
+            if (bmp == null) core.requestAppIcons(id)
+            else withContext(Dispatchers.Main) { if (connection.host.hostId == hostId) icons[id] = bmp }
+        }
+    }
+
     fun focus(w: WindowInfo) {
         core?.focusWindow(w.windowId)
         refreshSoon()
@@ -465,6 +507,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun open(w: WindowInfo) {
+        // Not on screen (minimized, or on another desktop): to the front first, as the computer draws
+        // nothing new for it until then.
+        if (w.minimized || w.otherSpace) focus(w)
         unseen = unseen - "w:${w.windowId}"
         streaming = StreamTarget(w.windowId, w.title.ifEmpty { w.appName }, w.appId, w.bounds)
     }

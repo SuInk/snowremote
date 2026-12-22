@@ -217,6 +217,9 @@ final class AppModel: ObservableObject {
     private var pendingTerminal: (title: String, after: Set<String>)?
     /// Icons of the connected computer's apps, by app ID.
     @Published private(set) var icons: [String: UIImage] = [:]
+    /// The connected computer's installed apps, once 切换 asked for them.
+    @Published private(set) var installedApps: [InstalledApp] = []
+    private var iconsAsked: Set<String> = []
     /// The last still of each computer's whole screen, by host ID: shown for one that sends no desktop picture.
     @Published private(set) var screenStills: [String: UIImage] = [:]
     /// Each computer's desktop picture, kept from when it was last connected: the computers list's pictures.
@@ -338,6 +341,7 @@ final class AppModel: ObservableObject {
     /// the foreground.
     func becameActive() {
         active = true
+        endAwake()
         autoPicked = false
         activeSince = Date()
         offlineSince = [:] // nobody looked while the app was away
@@ -356,9 +360,12 @@ final class AppModel: ObservableObject {
             && reconnectTries == 0 && !autoDialed:
             return // a refusal, which a retry won't fix
         default:
-            if reconnectTries > 0, !reconnectHostID.isEmpty {
+            // Dropped while in use. The news of it often comes just before the app counts as in front,
+            // when nothing is tried yet: at once now.
+            if !reconnectHostID.isEmpty {
                 reconnectTask?.cancel()
                 reconnectTask = nil
+                reconnectTries = 1 // the short waits again, should this try fail
                 redial(reconnectHostID)
             } else if autoConnect, let last = saved.max(by: { $0.lastConnected < $1.lastConnected }), !last.endpoints.isEmpty {
                 connect(endpoints: last.endpoints, name: last.name, hostID: last.hostID, auto: true)
@@ -366,21 +373,32 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The time iOS gives to go on in the background, until it runs out or the app is back.
+    private var awakeTask = UIBackgroundTaskIdentifier.invalid
+
+    private func stayAwake() {
+        guard awakeTask == .invalid else { return }
+        awakeTask = UIApplication.shared.beginBackgroundTask(withName: "connection") { [weak self] in
+            MainActor.assumeIsolated { self?.endAwake() } // iOS ends an app that doesn't let go
+        }
+    }
+
+    private func endAwake() {
+        guard awakeTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(awakeTask)
+        awakeTask = .invalid
+    }
+
     func wentToBackground() {
         active = false
         accountPoll?.cancel()
+        // Going to another app for a moment shouldn't cost the connection: iOS puts the app to sleep
+        // within seconds unless asked for longer, and gives about half a minute at most. After that
+        // the connection is made again on coming back.
+        if streaming != nil || connection.phase == .connected { stayAwake() }
         // No picture while nobody looks: the computer lifts its privacy curtain. Asked here, not
-        // only by the stream's own screen (which may not be showing), with a moment granted to send
-        // it before the app is put to sleep.
-        if streaming != nil, let core {
-            var task = UIBackgroundTaskIdentifier.invalid
-            task = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(task) }
-            Task.detached {
-                core.stopStream()
-                try? await Task.sleep(for: .seconds(2))
-                await MainActor.run { UIApplication.shared.endBackgroundTask(task) }
-            }
-        }
+        // only by the stream's own screen (which may not be showing).
+        if streaming != nil, let core { Task.detached { core.stopStreamAway() } }
         reconnectTask?.cancel() // tried again on coming back
         reconnectTask = nil
         onTopCheck?.cancel()
@@ -463,6 +481,8 @@ final class AppModel: ObservableObject {
                     stopReconnecting()
                 }
                 icons = [:]
+                installedApps = []
+                iconsAsked = []
                 thumbnails = [:]
                 snapshot = nil
                 rttMs = nil
@@ -497,6 +517,13 @@ final class AppModel: ObservableObject {
                 unlockStatus = u
                 if u.wrongPassword { unlockSheet = true }
                 loadUnlockSettings()
+            }
+        case MobilecoreEventAppList:
+            struct List: Decodable { var apps: [InstalledApp] }
+            if let l = try? dec.decode(List.self, from: data), l.apps != installedApps { installedApps = l.apps }
+        case MobilecoreEventNotice:
+            if let r = try? dec.decode([String: String].self, from: data) {
+                alert = r["code"] == "launch_failed" ? "没打开：\(r["message"] ?? "")" : r["message"]
             }
         case MobilecoreEventAppIcon:
             if let r = try? dec.decode([String: String].self, from: data), let id = r["app_id"], let path = r["path"] {
@@ -810,6 +837,38 @@ final class AppModel: ObservableObject {
         core?.launchApp(app.id)
     }
 
+    func requestInstalledApps() {
+        if snapshot?.host.appList == true { core?.requestAppList() }
+    }
+
+    /// The computer's desktop on the left (-1) or right (1), or all its windows (0).
+    func switchSpace(_ way: Int) {
+        core?.switchSpace(way)
+    }
+
+    /// Shows one window. One that isn't on screen (minimized, or on another desktop) comes to the
+    /// front first, as the computer draws nothing new for it until then.
+    func show(_ app: AppEntry, _ w: WindowInfo) {
+        if w.minimized || w.otherSpace { focus(w) }
+        streaming = StreamTarget(app: app, window: w)
+    }
+
+    /// An installed app's icon came into view: from this phone, else from the computer.
+    func needIcon(_ id: String) {
+        guard icons[id] == nil, iconsAsked.insert(id).inserted, let core else { return }
+        let hostID = connection.host.hostID
+        Self.imageQueue.async { [weak self] in
+            guard let img = Self.decodeImage(at: core.iconPath(id)) else {
+                core.requestAppIcons(id)
+                return
+            }
+            DispatchQueue.main.async {
+                guard let self, self.connection.host.hostID == hostID else { return }
+                self.icons[id] = img
+            }
+        }
+    }
+
     // MARK: - Unlocking
 
     func loadUnlockSettings() {
@@ -956,7 +1015,10 @@ final class AppModel: ObservableObject {
             open(app: p.link) // connected to another computer: go to the app's one
             return
         }
-        guard let app = s.apps.first(where: { $0.id == p.link.appID }) else {
+        // An app that isn't open is only among the installed ones.
+        let known = s.apps.first { $0.id == p.link.appID }
+            ?? (p.launched || installedApps.contains { $0.id == p.link.appID } ? AppEntry(id: p.link.appID, name: p.link.appName) : nil)
+        guard let app = known else {
             pendingApp = nil
             alert = "电脑上没有 \(p.link.appName)"
             return
@@ -966,7 +1028,7 @@ final class AppModel: ObservableObject {
             pendingApp = nil
             if !restoringLastOpen { tab = .windows } // at launch the app opens on 电脑
             restoringLastOpen = false
-            streaming = StreamTarget(app: app, window: w)
+            show(app, w)
             return
         }
         if !p.launched {
@@ -1015,7 +1077,7 @@ final class AppModel: ObservableObject {
         refreshSoon()
     }
 
-    private func refreshSoon() {
+    func refreshSoon() {
         Task {
             try? await Task.sleep(for: .milliseconds(400))
             core?.refreshState()

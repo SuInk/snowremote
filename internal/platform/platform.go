@@ -49,6 +49,12 @@ type PhoneScreenReadier interface {
 	PhoneScreenReady(windowID uint32) bool
 }
 
+// PhoneScreenAwayer is a Provider that keeps a display's phone-shaped screen for longer when the
+// device watching it only went to its background, so that coming back is quick.
+type PhoneScreenAwayer interface {
+	PhoneScreenAway()
+}
+
 type DisplayFitter interface {
 	SetDisplayFit(width, height int, exact bool)
 }
@@ -219,4 +225,23 @@ type AudioPacket struct {
 // AnyRemote's own). StartAudio calls onPacket until ctx ends.
 type AudioCapturer interface {
 	StartAudio(ctx context.Context, onPacket func(AudioPacket)) error
+}
+
+// SpaceSwitcher is a Provider whose computer has several desktops (macOS Spaces): -1 goes to the
+// one on the left, 1 to the right, 0 shows all windows (Mission Control). Errors are in Chinese,
+// for the person at the phone.
+type SpaceSwitcher interface {
+	SwitchSpace(way int) error
+}
+
+// InstalledApp is an app that can be opened, running or not.
+type InstalledApp struct {
+	BundleID string `json:"bundle_id"`
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+}
+
+// AppLister is a Provider that knows the computer's installed apps.
+type AppLister interface {
+	InstalledApps() ([]InstalledApp, error)
 }

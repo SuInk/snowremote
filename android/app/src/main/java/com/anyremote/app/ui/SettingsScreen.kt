@@ -62,7 +62,7 @@ fun SettingsScreen(model: AppModel) {
                     }
                 }
                 Text(
-                    "AnyRemote 0.1（安卓预览版）",
+                    "AnyRemote ${appVersion()}（安卓预览版）",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(top = 28.dp),
@@ -80,7 +80,7 @@ fun SettingsScreen(model: AppModel) {
             item { AdvancedEntry(model) }
             item {
                 Group("关于") {
-                    Row2("版本", "0.1（安卓预览版）")
+                    Row2("版本", "${appVersion()}（安卓预览版）")
                     Divider()
                     Row2("本机 ID", model.deviceId.take(12))
                 }
@@ -161,4 +161,11 @@ private fun AdvancedEntry(model: AppModel) {
             }
         }
     }
+}
+
+/// The version this app was built as (build.gradle.kts).
+@Composable
+private fun appVersion(): String {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    return remember { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName.orEmpty() }
 }

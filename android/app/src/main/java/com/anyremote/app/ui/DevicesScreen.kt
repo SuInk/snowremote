@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -349,23 +350,33 @@ private fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, close
 private fun ComputerEditSheet(model: AppModel, c: Computer, close: () -> Unit) {
     val prefs = LocalContext.current.getSharedPreferences("anyremote", android.content.Context.MODE_PRIVATE)
     val own = remember { model.prefsOf(c.id) }
-    val mode0 = remember { PortraitMode.desktop(own.mode, prefs.getString("desktopMode", null)) }
+    val mode0 = remember { PortraitMode.desktop(own.mode) }
     val privacy0 = remember { own.privacy ?: prefs.getBoolean("desktopPrivacy", true) }
     val screen0 = remember { if (mode0 == PortraitMode.REFLOW) "phone" else own.screen ?: "native" }
     var name by remember { mutableStateOf(c.name) }
     var privacy by remember { mutableStateOf(privacy0) }
-    var screen by remember { mutableStateOf(screen0) }
     val sizes = listOf("1280x720", "1280x800", "1440x900", "1600x1000", "1920x1080")
+    var screen by remember { mutableStateOf(if (screen0 == "phone" || screen0 == "native" || screen0 in sizes) screen0 else "custom") }
+    // A resolution typed in (自定义). The Mac's virtual screen goes no further (platform.exactScreenMax).
+    val sides = 640L..1920L
+    var customW by remember { mutableStateOf((own.screenSize?.first ?: 1440L).toString()) }
+    var customH by remember { mutableStateOf((own.screenSize?.second ?: 900L).toString()) }
+    val customSize = run {
+        val w = customW.toLongOrNull()
+        val h = customH.toLongOrNull()
+        if (w != null && h != null && w in sides && h in sides) "${w / 2 * 2}x${h / 2 * 2}" else null
+    }
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
 
     fun save() {
         var p = own
         if (name.trim() != c.name) p = p.copy(name = name.trim().ifEmpty { null })
         if (privacy != privacy0) p = p.copy(privacy = privacy)
-        if (screen != screen0) {
+        val picked = if (screen == "custom") customSize ?: return else screen
+        if (picked != screen0) {
             // A wide screen on an upright phone: all of it at once, unless another way was picked.
-            val mode = if (screen == "phone") PortraitMode.REFLOW else if (mode0 == PortraitMode.REFLOW) PortraitMode.FIT_WIDTH else mode0
-            p = p.copy(mode = mode.name, screen = screen.takeIf { it in sizes })
+            val mode = if (picked == "phone") PortraitMode.REFLOW else if (mode0 == PortraitMode.REFLOW) PortraitMode.FIT_WIDTH else mode0
+            p = p.copy(mode = mode.name, screen = picked.takeIf { it != "phone" && it != "native" })
         }
         model.setPrefs(c.id, p)
         close()
@@ -393,15 +404,26 @@ private fun ComputerEditSheet(model: AppModel, c: Computer, close: () -> Unit) {
             Spacer(Modifier.height(16.dp))
             Text("桌面分辨率")
             Text("“电脑原来的”打开最快；其他的要等几秒，电脑屏幕会黑一下，退出后自动还原。目前只支持 Mac，电脑上的 AnyRemote 也要是新版。", style = MaterialTheme.typography.bodySmall, color = quiet)
-            (listOf("native" to "电脑原来的", "phone" to "手机比例") + sizes.map { it to it.replace("x", " × ") }).forEach { (v, label) ->
+            (listOf("phone" to "手机比例", "native" to "电脑原来的") + sizes.map { it to it.replace("x", " × ") } + ("custom" to "自定义")).forEach { (v, label) ->
                 Row(Modifier.fillMaxWidth().clickable { screen = v }, verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = screen == v, onClick = { screen = v })
                     Text(label)
                 }
             }
+            if (screen == "custom") {
+                val number = KeyboardOptions(keyboardType = KeyboardType.Number)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(customW, { customW = it }, Modifier.weight(1f), label = { Text("宽") }, singleLine = true, keyboardOptions = number, isError = customSize == null)
+                    Text("×")
+                    OutlinedTextField(customH, { customH = it }, Modifier.weight(1f), label = { Text("高") }, singleLine = true, keyboardOptions = number, isError = customSize == null)
+                }
+                if (customSize == null) {
+                    Text("宽和高都要在 ${sides.first} 到 ${sides.last} 之间", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = close) { Text("取消") }
-                FilledTonalButton(onClick = { save() }) { Text("保存") }
+                FilledTonalButton(onClick = { save() }, enabled = screen != "custom" || customSize != null) { Text("保存") }
             }
         }
     }

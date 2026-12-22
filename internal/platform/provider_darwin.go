@@ -44,6 +44,8 @@ type darwinProvider struct {
 	listWindowsJSON     func() uintptr
 	listDisplaysJSON    func() uintptr
 	focusWindow         func(windowID uint32) int32
+	switchSpace         func(way int32) int32 // nil, like listAppsJSON: an older library
+	listAppsJSON        func() uintptr
 	resizeWindow        func(windowID uint32, width, height float64) int32
 	moveWindow          func(windowID uint32, x, y float64) int32
 	injectInputJSON     func(jsonStr string) int32
@@ -56,6 +58,7 @@ type darwinProvider struct {
 	streamStart3        func(windowID uint32, maxFPS, maxWidth, quality, showCursor, codec, fitW, fitH int32) uint64
 	streamPhoneScreen   func(handle uint64) int32
 	phoneScreenReady    func(windowID uint32) int32
+	phoneScreenAway     func()
 	streamFit           func(handle uint64, w, h int32) int32
 	streamPollH264      func(handle uint64, outSeq *uint64, outW *uint32, outH *uint32, outTs *uint64, outKey *int32, outCodec *int32, outLen *int32) uintptr
 	streamKeyframe      func(handle uint64)
@@ -118,6 +121,7 @@ func NewProvider() (Provider, error) {
 	purego.RegisterLibFunc(&p.setPrivacyCurtain, cachedLib, "ar_set_privacy_curtain")
 	purego.RegisterLibFunc(&p.streamPhoneScreen, cachedLib, "ar_stream_phone_screen")
 	purego.RegisterLibFunc(&p.phoneScreenReady, cachedLib, "ar_phone_screen_ready")
+	purego.RegisterLibFunc(&p.phoneScreenAway, cachedLib, "ar_phone_screen_away")
 	purego.RegisterLibFunc(&p.streamFit, cachedLib, "ar_stream_fit")
 	purego.RegisterLibFunc(&p.writeClipboardFiles, cachedLib, "ar_write_clipboard_files")
 	purego.RegisterLibFunc(&p.streamPollH264, cachedLib, "ar_stream_poll_h264")
@@ -128,6 +132,10 @@ func NewProvider() (Provider, error) {
 	purego.RegisterLibFunc(&p.windowThumbnail, cachedLib, "ar_window_thumbnail")
 	purego.RegisterLibFunc(&p.appIcon, cachedLib, "ar_app_icon")
 	purego.RegisterLibFunc(&p.focusedTextInput, cachedLib, "ar_focused_text_input")
+	if _, err := purego.Dlsym(cachedLib, "ar_switch_space"); err == nil {
+		purego.RegisterLibFunc(&p.switchSpace, cachedLib, "ar_switch_space")
+		purego.RegisterLibFunc(&p.listAppsJSON, cachedLib, "ar_list_apps_json")
+	}
 	if _, err := purego.Dlsym(cachedLib, "ar_typing_target"); err == nil {
 		purego.RegisterLibFunc(&p.typingTarget, cachedLib, "ar_typing_target")
 	}
@@ -428,6 +436,35 @@ func (p *darwinProvider) ListDisplays() ([]protocol.DisplayInfo, error) {
 	return list, nil
 }
 
+// SwitchSpace: see SpaceSwitcher.
+func (p *darwinProvider) SwitchSpace(way int) error {
+	if p.switchSpace == nil {
+		return errors.New("这台电脑不支持切换桌面")
+	}
+	switch p.switchSpace(int32(way)) {
+	case 0:
+		return nil
+	case 1:
+		return errors.New("那边没有别的桌面了")
+	}
+	return errors.New("没切换成功：电脑的「系统设置 → 键盘 → 键盘快捷键 → 调度中心」里要打开左右切换空间")
+}
+
+// InstalledApps: see AppLister.
+func (p *darwinProvider) InstalledApps() ([]InstalledApp, error) {
+	if p.listAppsJSON == nil {
+		return nil, nil
+	}
+	ptr := p.listAppsJSON()
+	if ptr == 0 {
+		return nil, nil
+	}
+	defer p.freeBuffer(ptr)
+	var list []InstalledApp
+	err := json.Unmarshal(cStringBytes(ptr), &list)
+	return list, err
+}
+
 func (p *darwinProvider) FocusWindow(windowID uint32) error {
 	if rc := p.focusWindow(windowID); rc != 0 {
 		return fmt.Errorf("focus window %d failed (code %d)", windowID, rc)
@@ -491,6 +528,9 @@ func (c *darwinStreamCtrl) SetDisplayFit(width, height int, exact bool) {
 func (p *darwinProvider) PhoneScreenReady(windowID uint32) bool {
 	return p.phoneScreenReady(windowID) == 1
 }
+
+// PhoneScreenAway keeps the phone-shaped screen a while longer once its stream ends.
+func (p *darwinProvider) PhoneScreenAway() { p.phoneScreenAway() }
 
 // SetPrivacyCurtain covers this Mac's screens, or uncovers them (隐私屏保).
 func (p *darwinProvider) SetPrivacyCurtain(on bool) {
@@ -665,18 +705,13 @@ func (p *darwinProvider) takeLastError() string {
 // screen can't do (internal/platform/darwin, PhoneScreen). Otherwise it returns at once. Mains
 // call it first thing.
 func RunHelper(args []string) {
-	if (len(args) != 5 && len(args) != 6) || args[1] != displayModeHelperFlag {
+	if len(args) != 7 || args[1] != displayModeHelperFlag {
 		return
 	}
 	var id, mirrorPhysical uint32
-	var w, pw int32
-	if _, err := fmt.Sscan(args[2]+" "+args[3]+" "+args[4], &id, &w, &pw); err != nil {
+	var w, pw, h int32
+	if _, err := fmt.Sscan(strings.Join(args[2:], " "), &id, &w, &pw, &mirrorPhysical, &h); err != nil {
 		os.Exit(5)
-	}
-	if len(args) == 6 {
-		if _, err := fmt.Sscan(args[5], &mirrorPhysical); err != nil {
-			os.Exit(5)
-		}
 	}
 	dylibPath, err := ensureDarwinDylib()
 	if err != nil {
@@ -686,9 +721,9 @@ func RunHelper(args []string) {
 	if err != nil {
 		os.Exit(4)
 	}
-	var helper func(id uint32, w, pw int32, mirrorPhysical uint32) int32
+	var helper func(id uint32, w, pw int32, mirrorPhysical uint32, h int32) int32
 	purego.RegisterLibFunc(&helper, lib, "ar_display_mode_helper")
-	os.Exit(int(helper(id, w, pw, mirrorPhysical)))
+	os.Exit(int(helper(id, w, pw, mirrorPhysical, h)))
 }
 
 // displayModeHelperFlag starts the app as RunHelper's display mode switcher (the Swift side's

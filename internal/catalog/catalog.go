@@ -427,6 +427,23 @@ func (r *Registry) Snapshot(windows []protocol.WindowInfo) []protocol.AppEntry {
 	return entries
 }
 
+// AppID is the ID Snapshot gives the windows of an app with this bundle ID.
+func (r *Registry) AppID(bundleID string) string {
+	bid := strings.ToLower(strings.TrimSpace(bundleID))
+	inst := r.installed()
+	for i, p := range r.presets {
+		if strings.ToLower(inst[i].bundleID) == bid {
+			return p.ID
+		}
+		for _, b := range p.BundleIDs {
+			if strings.ToLower(b) == bid {
+				return p.ID
+			}
+		}
+	}
+	return "app:" + bid
+}
+
 // ResolveCLICommand resolves a preset ID (e.g. "claude", "codex", "agy", "shell") to an executable path.
 func (r *Registry) ResolveCLICommand(presetID string) string {
 	id := strings.ToLower(strings.TrimSpace(presetID))

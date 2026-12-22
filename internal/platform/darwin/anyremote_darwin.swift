@@ -39,6 +39,7 @@ struct NativeWindowInfo: Codable {
     var focused: Bool
     var is_popup: Bool
     var layer: Int
+    var other_space: Bool?
 }
 
 struct NativeInputEvent: Decodable {
@@ -1106,6 +1107,9 @@ final class PhoneScreen: @unchecked Sendable {
     private(set) var virtualID: CGDirectDisplayID = 0
     private var physicalID: CGDirectDisplayID = 0
     private var size = (w: 0, h: 0)           // points
+    private var asked = (w: 0, h: 0)          // the size last asked for: size, unless windows needed it wider
+    private var away = false                  // see setAway
+    private var needWidth = 0                 // the widest window that won't go narrower than a phone's screen
     private var users = 0
     private var generation = 0                // bumped by every acquire, to call off a pending release
     private var savedFrames: [UInt32: CGRect] = [:] // the display's windows before: macOS doesn't put back all of them
@@ -1136,10 +1140,11 @@ final class PhoneScreen: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         generation += 1
+        away = false
         if display != nil {
             if physicalID == physical {
                 users += 1
-                if size != (w, h) && !reshapeLocked(w: w, h: h) {
+                if !askLocked(w: w, h: h) {
                     users -= 1
                     return nil
                 }
@@ -1169,6 +1174,7 @@ final class PhoneScreen: @unchecked Sendable {
             }
         }
         users = 1
+        asked = (w, h)
         fillSoonLocked()
         keepMirrored()
         return virtualID
@@ -1179,10 +1185,27 @@ final class PhoneScreen: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard display != nil else { return false }
-        if size == (w, h) { return true }
-        guard reshapeLocked(w: w, h: h) else { return false }
+        if asked == (w, h) { return true }
+        guard askLocked(w: w, h: h) else { return false }
         fillSoonLocked()
         return true
+    }
+
+    /// Gives the screen the shape w × h, wider when its windows were found to need that.
+    private func askLocked(w: Int, h: Int) -> Bool {
+        let want = phoneWidenedSize(w: w, h: h, need: needWidth)
+        guard size == want || reshapeLocked(w: want.w, h: want.h) else { return false }
+        asked = (w, h)
+        return true
+    }
+
+    /// The device went to its background, to come back soon as a rule: the screen stays a while
+    /// longer once its stream ends, so that it needn't be made again (seconds, and the Mac's screen
+    /// goes black twice).
+    func setAway() {
+        lock.lock()
+        away = true
+        lock.unlock()
     }
 
     /// One stream is done with the screen: it goes once none uses it, after a moment.
@@ -1194,11 +1217,21 @@ final class PhoneScreen: @unchecked Sendable {
         lock.unlock()
         guard idle else { return }
         // Long enough that leaving the desktop and coming straight back finds it still there.
-        queue.asyncAfter(deadline: .now() + 5) { [weak self] in
+        dropLater(gen, after: 5)
+    }
+
+    private func dropLater(_ gen: Int, after delay: Double) {
+        queue.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self else { return }
             self.lock.lock()
-            if self.users == 0 && self.generation == gen { self.teardownLocked() }
-            self.lock.unlock()
+            defer { self.lock.unlock() }
+            guard self.users == 0 && self.generation == gen else { return }
+            if self.away {
+                self.away = false
+                self.dropLater(gen, after: 35)
+            } else {
+                self.teardownLocked()
+            }
         }
     }
 
@@ -1246,7 +1279,7 @@ final class PhoneScreen: @unchecked Sendable {
 
     private static let vendor: UInt32 = 0xA7E0
 
-    private static func onlineDisplays() -> [CGDirectDisplayID] {
+    fileprivate static func onlineDisplays() -> [CGDirectDisplayID] {
         var ids = [CGDirectDisplayID](repeating: 0, count: 32)
         var n: UInt32 = 0
         guard CGGetOnlineDisplayList(UInt32(ids.count), &ids, &n) == .success else { return [] }
@@ -1270,6 +1303,10 @@ final class PhoneScreen: @unchecked Sendable {
             modeLock.lock()
             modeLock.unlock()
         }
+        // Taken before there is another screen: a Mac without a monitor drops the stand-in it had then.
+        let bounds = CGDisplayBounds(physical), main = CGMainDisplayID() == physical
+        let name = displayNames()[physical], frames = Self.windowFrames(on: bounds)
+        let mode = DisplayLink.currentMode(physical)
         guard let descClass = NSClassFromString("CGVirtualDisplayDescriptor") as? NSObject.Type,
               let displayClass = NSClassFromString("CGVirtualDisplay") else {
             setLastError("CGVirtualDisplay not available")
@@ -1305,10 +1342,10 @@ final class PhoneScreen: @unchecked Sendable {
         display = vd
         virtualID = id
         physicalID = physical
-        shownNow = Shown(virtual: id, physical: physical, name: displayNames()[physical],
-                         bounds: CGDisplayBounds(physical), main: CGMainDisplayID() == physical)
-        savedFrames = before.flatMap { $0.frames.isEmpty ? nil : $0.frames } ?? Self.windowFrames(on: CGDisplayBounds(physical))
-        savedMode = before?.mode ?? DisplayLink.currentMode(physical)
+        shownNow = Shown(virtual: id, physical: physical, name: name, bounds: bounds, main: main)
+        savedFrames = before.flatMap { $0.frames.isEmpty ? nil : $0.frames } ?? frames
+        savedMode = before?.mode ?? mode
+        watchNewcomers(id)
         var mirrored = false
         guard reshapeLocked(w: w, h: h, mirrorPhysical: physical, mirrored: &mirrored) else { return false }
         if mirrored { return true }
@@ -1321,6 +1358,9 @@ final class PhoneScreen: @unchecked Sendable {
         // Committed for the session so WindowServer's post-hotplug settling doesn't revert an
         // app-only overlay; teardownPooled unmirrors with .forSession, and if this process dies
         // WindowServer destroys the virtual display which unmirrors physicalID automatically.
+        // A Mac without a monitor: its stand-in for one went as the phone's screen came, which is now
+        // the only screen, with every window on it. Nothing to mirror.
+        if !Self.onlineDisplays().contains(physicalID) { return waitForBounds(w: size.0, h: size.1) }
         var cfg: CGDisplayConfigRef?
         guard CGBeginDisplayConfiguration(&cfg) == .success else {
             setLastError("could not begin mirroring display \(physicalID)")
@@ -1344,9 +1384,9 @@ final class PhoneScreen: @unchecked Sendable {
         let id = virtualID
         for delay in [0.3, 0.7, 1.5, 3.0] {
             settleQueue.asyncAfter(deadline: .now() + delay) { [self] in
-                _ = Self.onlineDisplays()
+                let online = Self.onlineDisplays()
                 lock.lock()
-                let needRepair = display != nil && virtualID == id && users > 0 && CGDisplayMirrorsDisplay(physicalID) != id
+                let needRepair = display != nil && online.contains(physicalID) && virtualID == id && users > 0 && CGDisplayMirrorsDisplay(physicalID) != id
                 var repaired = false
                 if needRepair {
                     NSLog("AnyRemote: display %u stopped showing the phone's screen, once more", physicalID)
@@ -1389,7 +1429,7 @@ final class PhoneScreen: @unchecked Sendable {
             setLastError("CGVirtualDisplay refused its modes")
             return false
         }
-        let res = switchToRetina(w: w, mirrorPhysical: mirrorPhysical)
+        let res = switchToRetina(w: w, h: h, mirrorPhysical: mirrorPhysical)
         guard res != .failed else { return false }
         mirrored?.pointee = (mirrorPhysical != 0 && res == .done)
         size = (w, h)
@@ -1409,11 +1449,11 @@ final class PhoneScreen: @unchecked Sendable {
 
     /// Has a copy of the app switch the screen to w points at two pixels each (and optionally
     /// mirror mirrorPhysical onto it in the same transaction).
-    private func switchToRetina(w: Int, mirrorPhysical: CGDirectDisplayID = 0) -> HelperResult {
+    private func switchToRetina(w: Int, h: Int, mirrorPhysical: CGDirectDisplayID = 0) -> HelperResult {
         guard let exe = Bundle.main.executablePath ?? CommandLine.arguments.first else { return .failed }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: exe)
-        p.arguments = [displayModeHelperFlag, "\(virtualID)", "\(w)", "\(w * 2)", "\(mirrorPhysical)"]
+        p.arguments = [displayModeHelperFlag, "\(virtualID)", "\(w)", "\(w * 2)", "\(mirrorPhysical)", "\(h)"]
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         do { try p.run() } catch {
@@ -1476,6 +1516,8 @@ final class PhoneScreen: @unchecked Sendable {
         physicalID = 0
         shownNow = nil
         size = (0, 0)
+        asked = (0, 0)
+        needWidth = 0
         users = 0
     }
 
@@ -1559,6 +1601,33 @@ final class PhoneScreen: @unchecked Sendable {
         }
     }
 
+    /// A window that comes later (an app opened from the phone, a window restored or come to from
+    /// another desktop) keeps the size it has on a real display, and sticks out: it is fitted like
+    /// the ones that were there. Looks for as long as this screen is up.
+    private func watchNewcomers(_ id: CGDirectDisplayID) {
+        settleQueue.asyncAfter(deadline: .now() + 0.8) { [self] in
+            lock.lock()
+            guard display != nil, virtualID == id else {
+                lock.unlock()
+                return
+            }
+            let known = savedFrames, token = fillToken
+            lock.unlock()
+            let bounds = CGDisplayBounds(id)
+            let out = Self.windowFrames(on: bounds).filter {
+                known[$0.key] == nil && ($0.value.minX < bounds.minX - 2 || $0.value.maxX > bounds.maxX + 2)
+            }
+            if !out.isEmpty {
+                lock.lock()
+                let still = display != nil && virtualID == id
+                if still { for (num, f) in out { savedFrames[num] = f.offsetBy(dx: max(0, bounds.minX - f.minX), dy: 0) } }
+                lock.unlock()
+                if still { fill(token: token) }
+            }
+            watchNewcomers(id)
+        }
+    }
+
     private func fill(token: Int) {
         lock.lock()
         let current = display != nil && fillToken == token
@@ -1567,31 +1636,82 @@ final class PhoneScreen: @unchecked Sendable {
         guard current, AXIsProcessTrusted() else { return }
         // AppKit's screens are the main thread's. The headless host has no main run loop: it goes without.
         DispatchQueue.main.async { [self] in
+            // By its number, or its size: a screen made after one like it can keep that one's number here.
+            let size = CGDisplayBounds(id).size
             guard let screen = NSScreen.screens.first(where: {
                 ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id
-            }) else { return }
-            let frame = screen.frame, dock = screen.visibleFrame.minY - frame.minY
+            }) ?? NSScreen.screens.first(where: { $0.frame.size == size }) else {
+                NSLog("AnyRemote: the phone's screen %u isn't among AppKit's: %@", id, NSScreen.screens.map { "\($0.frame) \($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] ?? "")" }.joined(separator: ", "))
+                return
+            }
+            let frame = screen.frame, dock = screen.visibleFrame.minY - frame.minY, bar = frame.maxY - screen.visibleFrame.maxY
             settleQueue.async { [self] in
                 let bounds = CGDisplayBounds(id)
-                guard bounds.size == frame.size else { return } // turned meanwhile
+                guard bounds.size == frame.size else { // turned meanwhile, or AppKit is behind
+                    NSLog("AnyRemote: the phone's screen %u is %.0f×%.0f, %.0f×%.0f to AppKit", id, bounds.width, bounds.height, frame.width, frame.height)
+                    return
+                }
                 for (num, now) in Self.windowFrames(on: bounds) {
-                    guard let want = was[num], let h = phoneFilledHeight(now: now, was: want, bottom: bounds.maxY - dock) else { continue }
+                    guard let want = was[num],
+                          let to = phoneFittedFrame(now: now, was: want, screen: bounds, top: bounds.minY + bar, bottom: bounds.maxY - dock) else { continue }
                     lock.lock()
                     let still = display != nil && fillToken == token
                     lock.unlock()
                     guard still else { return } // the display is its own again: its windows are being put back
-                    guard let info = findWindowBoundsAndPID(windowID: num), info.pid > 0 else { continue }
-                    if info.pid == getpid() { // not through Accessibility: see restoreOwn
-                        Self.restoreOwn(num, CGRect(x: info.bounds.minX, y: info.bounds.minY, width: info.bounds.width, height: h))
-                        continue
-                    }
-                    guard let axWin = matchAXWindow(appElem: AXUIElementCreateApplication(info.pid), targetBounds: info.bounds) else { continue }
-                    var size = CGSize(width: info.bounds.width, height: h)
-                    guard let sz = AXValueCreate(.cgSize, &size) else { continue }
-                    AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, sz)
+                    Self.place(num, to)
                 }
+                widen(token: token, was: was, bounds: bounds)
             }
         }
+    }
+
+    /// Some apps' windows won't go as narrow as a phone's screen, whose edge then cut them off. Once
+    /// they are as narrow as they go, the screen gets as wide as the widest, in the phone's shape
+    /// still: all of it shows, a little smaller. Only ever wider while the screen is up, so that it
+    /// doesn't jump back and forth.
+    private func widen(token: Int, was: [UInt32: CGRect], bounds: CGRect) {
+        Thread.sleep(forTimeInterval: 0.4) // apps take a moment to resize
+        let widest = Self.windowFrames(on: bounds).filter { was[$0.key] != nil }.map { $0.value.width }.max() ?? 0
+        lock.lock()
+        guard display != nil, users > 0, fillToken == token, Int(widest.rounded(.up)) > size.w + 2 else {
+            lock.unlock()
+            return
+        }
+        let want = phoneWidenedSize(w: asked.w, h: asked.h, need: Int(widest.rounded(.up)))
+        guard want.w > size.w else {
+            lock.unlock()
+            return
+        }
+        NSLog("AnyRemote: the phone's screen goes from %d to %d points wide for a window of %.0f", size.w, want.w, widest)
+        let old = size, id = virtualID
+        if reshapeLocked(w: want.w, h: want.h) {
+            needWidth = want.w
+            fillSoonLocked() // the windows made narrow get the new width
+        } else {
+            _ = reshapeLocked(w: old.w, h: old.h)
+        }
+        lock.unlock()
+        sessionsLock.lock()
+        let active = sessions.values.filter { $0.captureDisplay == id }
+        sessionsLock.unlock()
+        for s in active {
+            s.refit()
+            s.requestKeyframe()
+        }
+    }
+
+    /// Moves and sizes a window.
+    private static func place(_ num: UInt32, _ to: CGRect) {
+        guard let info = findWindowBoundsAndPID(windowID: num), info.pid > 0 else { return }
+        if info.pid == getpid() { // not through Accessibility: see restoreOwn
+            restoreOwn(num, to)
+            return
+        }
+        guard let axWin = matchAXWindow(appElem: AXUIElementCreateApplication(info.pid), targetBounds: info.bounds) else { return }
+        var size = to.size, pos = to.origin
+        guard let sz = AXValueCreate(.cgSize, &size), let p = AXValueCreate(.cgPoint, &pos) else { return }
+        if info.bounds.origin != to.origin { AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, p) }
+        AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, sz)
     }
 
     /// Moves and sizes each window that isn't where frames has it back there.
@@ -1635,22 +1755,53 @@ func phoneFilledHeight(now: CGRect, was: CGRect, bottom: CGFloat) -> CGFloat? {
     return h > now.height + 2 ? h : nil
 }
 
+/// Where a window at now on the phone's screen, was on the display before, goes: no wider than the
+/// screen and within its sides, as wide as it was when there is room, and filled down to bottom
+/// (phoneFilledHeight). One as wide as the screen gets all of it, from the menu bar at top down,
+/// however tall it was. Nil when it is there already.
+func phoneFittedFrame(now: CGRect, was: CGRect, screen: CGRect, top: CGFloat, bottom: CGFloat) -> CGRect? {
+    let w = min(was.width, screen.width)
+    if was.width >= screen.width {
+        let full = CGRect(x: screen.minX, y: top, width: screen.width, height: bottom - top)
+        let there = abs(now.minX - full.minX) <= 2 && abs(now.minY - full.minY) <= 2 && abs(now.width - full.width) <= 2 && abs(now.height - full.height) <= 2
+        return there ? nil : full
+    }
+    let x = max(screen.minX, min(now.minX, screen.maxX - w))
+    let h = phoneFilledHeight(now: now, was: was, bottom: bottom)
+    if h == nil && abs(now.width - w) <= 2 && abs(now.minX - x) <= 2 { return nil }
+    return CGRect(x: x, y: now.minY, width: w, height: h ?? now.height)
+}
+
+/// The points an upright phone's screen is wide (platform.phoneScreenShort), and the most points a
+/// virtual screen has on a side at two pixels each.
+let phoneScreenWidth = 600, phoneScreenMostPoints = 1920
+
+/// A phone's upright screen of w × h points made need points wide in the same shape, as far as a
+/// virtual screen goes. Any other screen (turned, a resolution the user picked) stays as asked.
+func phoneWidenedSize(w: Int, h: Int, need: Int) -> (w: Int, h: Int) {
+    guard w == phoneScreenWidth, h > w, need > w else { return (w, h) }
+    let most = phoneScreenMostPoints * w / h
+    let ww = min((need + 1) & ~1, most & ~1)
+    guard ww > w else { return (w, h) }
+    return (ww, min(phoneScreenMostPoints, (h * ww / w + 1) & ~1))
+}
+
 /// The argument that starts the app as the helper switching a virtual screen's mode.
 let displayModeHelperFlag = "--anyremote-display-mode"
 
-/// Switches the display to the mode w points wide at pw pixels, from a process other than the one
+/// Switches the display to the mode w × h points (macOS has some of its own as wide, 800 × 600) at pw pixels wide, from a process other than the one
 /// that made the display (which can't see its modes): the app started again with
 /// displayModeHelperFlag. When mirrorPhysicalID != 0, mirrors that physical display onto displayID
 /// in the same atomic .forSession transaction.
 /// Returns 0 when switched (and mirrored if asked); 1 when the mode never showed up; 2 on failure;
 /// 3 when mode switched but combined mirroring was rejected (caller should mirror separately).
 @_cdecl("ar_display_mode_helper")
-public func ar_display_mode_helper(_ displayID: UInt32, _ w: Int32, _ pw: Int32, _ mirrorPhysicalID: UInt32) -> Int32 {
+public func ar_display_mode_helper(_ displayID: UInt32, _ w: Int32, _ pw: Int32, _ mirrorPhysicalID: UInt32, _ h: Int32) -> Int32 {
     var mode: CGDisplayMode?
     for _ in 0..<300 { // the screen's modes show up a moment after it is made (up to 6s)
         let opts = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue] as CFDictionary
         let all = (CGDisplayCopyAllDisplayModes(displayID, opts) as? [CGDisplayMode]) ?? []
-        mode = all.first { $0.width == Int(w) && $0.pixelWidth == Int(pw) }
+        mode = all.first { $0.width == Int(w) && $0.height == Int(h) && $0.pixelWidth == Int(pw) }
         if mode != nil { break }
         Thread.sleep(forTimeInterval: 0.02)
     }
@@ -1688,7 +1839,15 @@ public func ar_display_mode_helper(_ displayID: UInt32, _ w: Int32, _ pw: Int32,
 let displayStreamFlag: UInt32 = 0x8000_0000
 
 func displayIDOfStream(_ id: UInt32) -> CGDirectDisplayID? {
-    id & displayStreamFlag != 0 ? CGDirectDisplayID(id & ~displayStreamFlag) : nil
+    guard id & displayStreamFlag != 0 else { return nil }
+    let d = CGDirectDisplayID(id & ~displayStreamFlag)
+    if PhoneScreen.onlineDisplays().contains(d) { return d } // CGDisplayIsOnline says yes for one that is gone
+    // Gone. A Mac without a monitor gets a new stand-in, with another number, each time the phone's
+    // screen goes: the display it has now is the one meant.
+    let shown = PhoneScreen.shared.shownNow
+    if shown?.physical == d { return d }
+    let main = CGMainDisplayID()
+    return main == shown?.virtual ? shown?.physical : main
 }
 
 private let cachedWinBoundsLock = NSLock()
@@ -1702,7 +1861,9 @@ private func findWindowBoundsAndPID(windowID: UInt32, needPID: Bool = true) -> (
     if let did = displayIDOfStream(windowID) {
         // A whole display: its bounds in global points. Skip AppKit NSWorkspace lookup on high-rate
         // pointer moves/drags where PID is unused.
-        let b = CGDisplayBounds(did)
+        var b = CGDisplayBounds(did)
+        // The phone's screen in place of a display that is gone (a Mac without a monitor).
+        if b.width <= 0, let shown = PhoneScreen.shared.shownNow, shown.physical == did { b = CGDisplayBounds(shown.virtual) }
         guard b.width > 0 else { return nil }
         if !needPID {
             return (b, 0)
@@ -1720,8 +1881,10 @@ private func findWindowBoundsAndPID(windowID: UInt32, needPID: Bool = true) -> (
         cachedWinBoundsLock.unlock()
     }
     // Query only the target window (O(1)) instead of .optionAll across hundreds of system windows!
-    guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]] else {
-        return nil
+    var list = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]] ?? []
+    if list.isEmpty { // minimized: only its description by number has it
+        var id = UnsafeRawPointer(bitPattern: UInt(windowID))
+        if let ids = CFArrayCreate(nil, &id, 1, nil) { list = CGWindowListCreateDescriptionFromArray(ids) as? [[String: Any]] ?? [] }
     }
     for entry in list {
         guard let wid = entry[kCGWindowNumber as String] as? UInt32, wid == windowID else { continue }
@@ -1742,12 +1905,14 @@ private func findWindowBoundsAndPID(windowID: UInt32, needPID: Bool = true) -> (
     return nil
 }
 
-private func matchAXWindow(appElem: AXUIElement, targetBounds: CGRect) -> AXUIElement? {
+/// The app's window with this number, else (no number given or found) the one nearest these bounds.
+private func matchAXWindow(appElem: AXUIElement, targetBounds: CGRect, windowID: UInt32 = 0) -> AXUIElement? {
     var val: CFTypeRef?
     guard AXUIElementCopyAttributeValue(appElem, kAXWindowsAttribute as CFString, &val) == .success,
           let axWindows = val as? [AXUIElement], !axWindows.isEmpty else {
         return nil
     }
+    if windowID != 0, let exact = axWindows.first(where: { Spaces.windowID(of: $0) == windowID }) { return exact }
     var best: AXUIElement = axWindows[0]
     var bestDist = Double.greatestFiniteMagnitude
     for win in axWindows {
@@ -1795,22 +1960,33 @@ private func unminimizeAndFocusWindow(windowID: UInt32, pid: pid_t, activate: Bo
     if targetPID <= 0 { return }
     let wasFront = frontmostNormalWindowID() == windowID
 
-    let appElem = AXUIElementCreateApplication(targetPID)
-    if activate && !wasFront {
-        // Since macOS 14 an app that isn't active can't activate another (NSRunningApplication's
-        // activate is ignored); through Accessibility it can. Without this the app stays in the
-        // background and most native apps swallow the first click as "activate this window".
-        AXUIElementSetAttributeValue(appElem, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+    // On another desktop: go there first. Accessibility only knows the windows of this one, and
+    // would raise another window of the app instead.
+    let away = !wasFront && Spaces.elsewhere(windowID)
+    if away {
+        guard activate else { return }
+        Spaces.goTo(windowID, pid: targetPID)
     }
-    if let axWin = matchAXWindow(appElem: appElem, targetBounds: info.bounds) {
+    let appElem = AXUIElementCreateApplication(targetPID)
+    func raise() {
+        guard let axWin = matchAXWindow(appElem: appElem, targetBounds: info.bounds, windowID: windowID) else { return }
         AXUIElementSetAttributeValue(axWin, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
         if activate {
             AXUIElementPerformAction(axWin, kAXRaiseAction as CFString)
             AXUIElementSetAttributeValue(axWin, kAXMainAttribute as CFString, kCFBooleanTrue)
         }
     }
+    func bringForward() {
+        // Since macOS 14 an app that isn't active can't activate another (NSRunningApplication's
+        // activate is ignored); through Accessibility it can. Without this the app stays in the
+        // background and most native apps swallow the first click as "activate this window".
+        AXUIElementSetAttributeValue(appElem, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+    }
+    if away { raise() } // the window first: the app would come forward with its last one, on that one's desktop
+    if activate && !wasFront { bringForward() }
+    raise()
     guard activate, !wasFront else { return }
-    if let nsApp = NSRunningApplication(processIdentifier: targetPID) {
+    if !away, let nsApp = NSRunningApplication(processIdentifier: targetPID) {
         nsApp.activate(options: [.activateAllWindows]) // older macOS, and a second try
     }
     // Activation is asynchronous: wait (briefly) until the window is really on top, so the click
@@ -1818,6 +1994,12 @@ private func unminimizeAndFocusWindow(windowID: UInt32, pid: pid_t, activate: Bo
     for _ in 0..<24 {
         if frontmostNormalWindowID() == windowID { break }
         usleep(15_000)
+    }
+    // Restored on, or the app came forward on, another desktop: over to the window's.
+    if Spaces.elsewhere(windowID) {
+        usleep(300_000)
+        Spaces.goTo(windowID, pid: targetPID)
+        raise()
     }
 }
 
@@ -2430,11 +2612,221 @@ public func ar_list_windows_json() -> UnsafeMutablePointer<CChar>? {
         ))
     }
 
+    result += offscreenWindows(shown: Set(rawList.compactMap { $0[kCGWindowNumber as String] as? UInt32 }), apps: pidToApp)
+
     guard let jsonData = try? JSONEncoder().encode(result),
           let jsonStr = String(data: jsonData, encoding: .utf8) else {
         return allocCString("[]")
     }
     return allocCString(jsonStr)
+}
+
+/// The windows that are open but not on screen: minimized, of a hidden app, or on another of the
+/// Mac's desktops (Spaces). The window server also keeps windows that were closed or never shown;
+/// those are on no Space, or on the current one without being minimized or hidden.
+private func offscreenWindows(shown: Set<UInt32>, apps: [pid_t: NSRunningApplication]) -> [NativeWindowInfo] {
+    guard Spaces.available,
+          let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+    let current = Spaces.current()
+    guard !current.isEmpty else { return [] }
+    let elsewhereShown = Spaces.shownElsewhere()
+    var minimized: [pid_t: Set<UInt32>] = [:]
+    var out: [NativeWindowInfo] = []
+    for entry in list {
+        guard (entry[kCGWindowLayer as String] as? Int) == 0,
+              ((entry[kCGWindowAlpha as String] as? Double) ?? 1) > 0.05,
+              let wid = entry[kCGWindowNumber as String] as? UInt32, !shown.contains(wid),
+              let pid = (entry[kCGWindowOwnerPID as String] as? Int).map({ pid_t($0) }), pid != getpid(),
+              let app = apps[pid], app.activationPolicy == .regular, app.bundleIdentifier != "dev.anyremote.app",
+              let dict = entry[kCGWindowBounds as String] as? NSDictionary else { continue }
+        var rect = CGRect.zero
+        guard CGRectMakeWithDictionaryRepresentation(dict, &rect), rect.width >= 200, rect.height >= 150 else { continue }
+        // No title: a helper window of the app's, not one to switch to.
+        guard let title = entry[kCGWindowName as String] as? String, !title.isEmpty else { continue }
+        let on = Spaces.of(wid)
+        guard !on.isEmpty else { continue }
+        // On another desktop and shown there; a closed window keeps its Space too, but isn't shown.
+        let elsewhere = on.isDisjoint(with: current) && elsewhereShown.contains(wid)
+        var isMinimized = false
+        if !elsewhere {
+            if minimized[pid] == nil { minimized[pid] = minimizedWindows(of: pid) }
+            isMinimized = minimized[pid]!.contains(wid)
+            guard isMinimized || app.isHidden else { continue }
+        }
+        out.append(NativeWindowInfo(
+            window_id: wid, pid: Int(pid), app_id: "",
+            app_name: (entry[kCGWindowOwnerName as String] as? String) ?? app.localizedName ?? "",
+            bundle_id: app.bundleIdentifier, app_path: app.bundleURL?.path, title: title,
+            bounds: NativeRect(x: Double(rect.minX), y: Double(rect.minY), width: Double(rect.width), height: Double(rect.height)),
+            minimized: isMinimized, focused: false, is_popup: false, layer: 0, other_space: elsewhere ? true : nil
+        ))
+    }
+    return out
+}
+
+/// An app's minimized windows, by window number. An app that doesn't answer has none.
+private func minimizedWindows(of pid: pid_t) -> Set<UInt32> {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.3)
+    var val: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &val) == .success, let wins = val as? [AXUIElement] else { return [] }
+    var out = Set<UInt32>()
+    for w in wins {
+        AXUIElementSetMessagingTimeout(w, 0.3)
+        var m: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(w, kAXMinimizedAttribute as CFString, &m) == .success, (m as? Bool) == true,
+              let id = Spaces.windowID(of: w) else { continue }
+        out.insert(id)
+    }
+    return out
+}
+
+/// The Mac's desktops (Spaces), read through SkyLight: macOS has no public way.
+enum Spaces {
+    private typealias ConnFn = @convention(c) () -> Int32
+    private typealias OfWindowsFn = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
+    private typealias DisplaysFn = @convention(c) (Int32) -> Unmanaged<CFArray>?
+    private typealias ListFn = @convention(c) (Int32, UInt32, CFArray, UInt32, UnsafeMutablePointer<UInt64>, UnsafeMutablePointer<UInt64>) -> Unmanaged<CFArray>?
+    private typealias AXWindowFn = @convention(c) (AXUIElement, UnsafeMutablePointer<UInt32>) -> AXError
+    private typealias PSNFn = @convention(c) (pid_t, UnsafeMutablePointer<UInt64>) -> OSStatus
+    private typealias FrontFn = @convention(c) (UnsafeMutablePointer<UInt64>, UInt32, UInt32) -> CGError
+
+    private static let sky = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW)
+    private static let services = dlopen("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices", RTLD_NOW)
+    private static func fn<T>(_ lib: UnsafeMutableRawPointer?, _ name: String, _: T.Type) -> T? {
+        guard let lib, let p = dlsym(lib, name) else { return nil }
+        return unsafeBitCast(p, to: T.self)
+    }
+    private static let conn: Int32? = fn(sky, "CGSMainConnectionID", ConnFn.self)?()
+    private static let ofWindows = fn(sky, "CGSCopySpacesForWindows", OfWindowsFn.self)
+    private static let displays = fn(sky, "CGSCopyManagedDisplaySpaces", DisplaysFn.self)
+    private static let axWindow = fn(services, "_AXUIElementGetWindow", AXWindowFn.self)
+    private static let psnOf = fn(services, "GetProcessForPID", PSNFn.self)
+    private static let setFront = fn(sky, "_SLPSSetFrontProcessWithOptions", FrontFn.self)
+
+    static var available: Bool { conn != nil && ofWindows != nil && displays != nil }
+
+    /// The Spaces a window is on; none for a closed one.
+    static func of(_ wid: UInt32) -> Set<UInt64> {
+        guard let conn, let ofWindows, let ids = ofWindows(conn, 7, [NSNumber(value: wid)] as CFArray)?.takeRetainedValue() as? [NSNumber] else { return [] }
+        return Set(ids.map(\.uint64Value))
+    }
+
+    /// Each display's Spaces in order, and the one it shows.
+    static func perDisplay() -> [(all: [UInt64], current: UInt64)] {
+        guard let conn, let displays, let list = displays(conn)?.takeRetainedValue() as? [[String: Any]] else { return [] }
+        return list.compactMap { d in
+            func id(_ s: [String: Any]) -> UInt64? { (s["id64"] as? NSNumber ?? s["ManagedSpaceID"] as? NSNumber)?.uint64Value }
+            guard let cur = (d["Current Space"] as? [String: Any]).flatMap(id) else { return nil }
+            return ((d["Spaces"] as? [[String: Any]] ?? []).compactMap(id), cur)
+        }
+    }
+
+    /// The windows shown on the Spaces no display shows now: not the minimized and closed ones.
+    static func shownElsewhere() -> Set<UInt32> {
+        guard let conn, let list = fn(sky, "CGSCopyWindowsWithOptionsAndTags", ListFn.self) else { return [] }
+        let per = perDisplay()
+        let others = Set(per.flatMap(\.all)).subtracting(per.map(\.current))
+        guard !others.isEmpty else { return [] }
+        var set: UInt64 = 0, clear: UInt64 = 0
+        let ids = list(conn, 0, others.map { NSNumber(value: $0) } as CFArray, 2, &set, &clear)?.takeRetainedValue() as? [NSNumber] ?? []
+        return Set(ids.map(\.uint32Value))
+    }
+
+    static func current() -> Set<UInt64> { Set(perDisplay().map(\.current)) }
+
+    static func windowID(of w: AXUIElement) -> UInt32? {
+        var id: UInt32 = 0
+        guard let axWindow, axWindow(w, &id) == .success, id != 0 else { return nil }
+        return id
+    }
+
+    /// Whether a window is on a Space no display shows now.
+    static func elsewhere(_ wid: UInt32) -> Bool {
+        guard available else { return false }
+        let on = of(wid), cur = current()
+        return !on.isEmpty && !cur.isEmpty && on.isDisjoint(with: cur)
+    }
+
+    /// Brings one window's app to the front by that window, and the Mac to its Space.
+    static func goTo(_ wid: UInt32, pid: pid_t) {
+        var psn: UInt64 = 0
+        if let psnOf, let setFront, psnOf(pid, &psn) == 0 { _ = setFront(&psn, wid, 0x200) } // as a click on the window would
+        // macOS stays where it is when the app has a window here too: walk to the window's Space.
+        for _ in 0..<15 { // each display holds at most 16 Spaces
+            for _ in 0..<10 where elsewhere(wid) { usleep(20_000) }
+            let on = of(wid)
+            guard elsewhere(wid), let d = perDisplay().first(where: { !on.isDisjoint(with: $0.all) }),
+                  let from = d.all.firstIndex(of: d.current), let to = d.all.firstIndex(where: on.contains) else { return }
+            guard step(to < from ? -1 : 1) else { return }
+        }
+    }
+
+    /// One desktop to the left or right with ⌃← and ⌃→, macOS's own shortcuts: the public way there
+    /// is. False when nothing changed (the shortcut is off on this Mac).
+    static func step(_ way: Int) -> Bool {
+        // A real arrow key has the fn flag, which the shortcut wants.
+        let flags: CGEventFlags = [.maskControl, .maskSecondaryFn, .maskNumericPad]
+        let code: CGKeyCode = way < 0 ? 123 : 124
+        let was = perDisplay().map(\.current)
+        postKeyEvent(pid: 0, toPIDOnly: false, code: code, down: true, isRepeat: false, flags: flags)
+        postKeyEvent(pid: 0, toPIDOnly: false, code: code, down: false, isRepeat: false, flags: flags)
+        for _ in 0..<60 {
+            usleep(20_000)
+            if perDisplay().map(\.current) != was { return true }
+        }
+        return false
+    }
+}
+
+/// Goes to the desktop on the left (-1) or right (1), or shows all windows (0, Mission Control).
+/// 0 done, 1 there is no desktop that way, -1 nothing changed (the shortcut is off on this Mac).
+@_cdecl("ar_switch_space")
+public func ar_switch_space(_ way: Int32) -> Int32 {
+    if way == 0 {
+        let url = URL(fileURLWithPath: "/System/Applications/Mission Control.app")
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        p.arguments = [url.path]
+        do { try p.run() } catch { return -1 }
+        return 0
+    }
+    let before = Spaces.perDisplay()
+    if !before.isEmpty, !before.contains(where: { d in
+        guard let i = d.all.firstIndex(of: d.current) else { return true }
+        return d.all.indices.contains(i + Int(way))
+    }) { return 1 }
+    return Spaces.step(Int(way)) ? 0 : -1
+}
+
+/// The apps installed on this Mac: [{bundle_id, name, path}].
+@_cdecl("ar_list_apps_json")
+public func ar_list_apps_json() -> UnsafeMutablePointer<CChar>? {
+    let fm = FileManager.default
+    var out: [[String: String]] = []
+    var seen = Set<String>()
+    func add(_ path: String) {
+        guard let info = NSDictionary(contentsOfFile: path + "/Contents/Info.plist"),
+              let id = info["CFBundleIdentifier"] as? String, id != "dev.anyremote.app", seen.insert(id.lowercased()).inserted else { return }
+        func on(_ k: String) -> Bool { (info[k] as? NSNumber)?.boolValue ?? ((info[k] as? String).map { $0 == "1" || $0.lowercased() == "true" || $0 == "YES" } ?? false) }
+        if on("LSUIElement") || on("LSBackgroundOnly") { return } // no window to switch to
+        var name = fm.displayName(atPath: path)
+        if name.hasSuffix(".app") { name = String(name.dropLast(4)) }
+        out.append(["bundle_id": id, "name": name, "path": path])
+    }
+    func scan(_ dir: String, deeper: Bool) {
+        for f in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where !f.hasPrefix(".") {
+            let p = dir + "/" + f
+            if f.hasSuffix(".app") { add(p) } else if deeper {
+                var isDir: ObjCBool = false
+                if fm.fileExists(atPath: p, isDirectory: &isDir), isDir.boolValue { scan(p, deeper: false) }
+            }
+        }
+    }
+    add("/System/Library/CoreServices/Finder.app")
+    for d in ["/Applications", NSHomeDirectory() + "/Applications", "/System/Applications"] { scan(d, deeper: true) }
+    let data = (try? JSONSerialization.data(withJSONObject: out)) ?? Data("[]".utf8)
+    return allocCString(String(decoding: data, as: UTF8.self))
 }
 
 @_cdecl("ar_focus_window")
@@ -2659,6 +3051,9 @@ public func ar_stream_start3(_ windowID: UInt32, _ maxFPS: Int32, _ maxWidth: In
     sessionsLock.unlock()
     return handle
 }
+
+@_cdecl("ar_phone_screen_away")
+public func ar_phone_screen_away() { PhoneScreen.shared.setAway() }
 
 /// 1 when a stream of this whole display through a phone-shaped screen can start at once: the screen
 /// is still there from before. Otherwise it is made first, which takes the Mac seconds.

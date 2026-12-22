@@ -2532,13 +2532,14 @@ func clamp01(v float64) float64 {
 
 // remoteBusy reports whether the app is in use for remote control: someone
 // controls this Mac, it shows another computer or its terminal, or a viewer
-// window is open. An automatic update waits for it to end.
+// window is open. An automatic update waits for it to end. Being connected alone
+// doesn't count: two Macs whose home pages show each other would wait forever.
 func (a *App) remoteBusy() bool {
-	if a.localHost != nil && len(a.localHost.ActiveClients()) > 0 {
+	if a.localHost != nil && a.localHost.InUse() {
 		return true
 	}
 	busy := make(chan bool, 1)
-	a.runUI(func() { busy <- a.conn != nil || a.termConn != nil })
+	a.runUI(func() { busy <- (a.conn != nil && a.mode == modeWindowStream && a.activeWindow != nil) || a.termConn != nil })
 	select {
 	case b := <-busy:
 		if b {

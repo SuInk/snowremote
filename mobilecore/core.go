@@ -43,6 +43,8 @@ const (
 	EventRTT          = "rtt"           // {"ms": n}
 	EventNearby       = "nearby"        // []NearbyHost, when the list changes
 	EventAppIcon      = "app_icon"      // {"app_id", "path"}: an app's icon, saved as PNG at path
+	EventAppList      = "app_list"      // protocol.AppList: the computer's installed apps (RequestAppList)
+	EventNotice       = "notice"        // {"code","message"}: the computer couldn't switch desktop or open an app
 	EventThumbnail    = "thumbnail"     // {"window_id", "path"}: a window's still, saved as JPEG at path
 	EventTermExit     = "term_exit"     // protocol.TermExitNotice: a terminal's program ended
 	EventUnlock       = "unlock"        // UnlockEvent: unlocking the computer's screen started, worked or failed
@@ -411,6 +413,16 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint, fallback string, 
 			OnClipboard: func(text string) {
 				if c.current(seq) {
 					c.emit(EventClipboard, map[string]string{"text": text})
+				}
+			},
+			OnAppList: func(l protocol.AppList) {
+				if c.current(seq) {
+					c.emit(EventAppList, l)
+				}
+			},
+			OnError: func(code, message string) {
+				if c.current(seq) && (code == "space_failed" || code == "launch_failed") {
+					c.emit(EventNotice, map[string]string{"code": code, "message": message})
 				}
 			},
 			OnAppIcon: func(ic protocol.AppIcon) {
@@ -1058,6 +1070,14 @@ func (c *Core) StopStream() {
 	}
 }
 
+// StopStreamAway stops the picture as the app goes to the background: the computer keeps its
+// phone-shaped screen a while longer, for coming back to.
+func (c *Core) StopStreamAway() {
+	if cli := c.client(); cli != nil {
+		_ = cli.StopStreamsAway()
+	}
+}
+
 // SendInput sends a click, scroll, key or text to the computer: a protocol.InputEvent as JSON,
 // with coordinates relative to the window (0–1).
 func (c *Core) SendInput(eventJSON string) {
@@ -1263,6 +1283,22 @@ func (c *Core) SendClipboard(text string) error {
 func (c *Core) RequestClipboard() {
 	if cli := c.client(); cli != nil {
 		_ = cli.RequestClipboard()
+	}
+}
+
+// RequestAppList asks for the computer's installed apps; they come as EventAppList, from computers
+// whose HostInfo has app_list.
+func (c *Core) RequestAppList() {
+	if cli := c.client(); cli != nil {
+		_ = cli.ListApps()
+	}
+}
+
+// SwitchSpace goes to the computer's desktop on the left (-1) or right (1), or shows all its
+// windows (0), on computers whose HostInfo has spaces. A failure comes as EventNotice.
+func (c *Core) SwitchSpace(way int) {
+	if cli := c.client(); cli != nil {
+		_ = cli.SwitchSpace(way)
 	}
 }
 

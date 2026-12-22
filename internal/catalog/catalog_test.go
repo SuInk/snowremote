@@ -1,6 +1,10 @@
 package catalog
 
-import "testing"
+import (
+	"testing"
+
+	"anyremote/internal/protocol"
+)
 
 func TestBuiltinPresetsAndSystemShell(t *testing.T) {
 	r := NewRegistry()
@@ -22,5 +26,25 @@ func TestBuiltinPresetsAndSystemShell(t *testing.T) {
 	}
 	if !foundShell {
 		t.Fatal("missing shell preset in snapshot")
+	}
+}
+
+// An installed app's ID is the one its windows get, so that a phone finds the app it opened.
+func TestAppIDMatchesSnapshot(t *testing.T) {
+	r := NewRegistry()
+	for _, bid := range []string{"com.apple.TextEdit", "com.microsoft.VSCode"} {
+		id := r.AppID(bid)
+		found := false
+		for _, a := range r.Snapshot([]protocol.WindowInfo{{WindowID: 7, AppName: "Some App", BundleID: bid}}) {
+			if len(a.Windows) == 1 {
+				found = true
+				if a.ID != id {
+					t.Errorf("%s: AppID %q, its windows are under %q", bid, id, a.ID)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s: no app has the window", bid)
+		}
 	}
 }

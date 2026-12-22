@@ -69,6 +69,9 @@ type Server struct {
 
 	bonjourMu   sync.Mutex
 	bonjourStop func()
+	appsMu      sync.Mutex // the installed apps, for switcher.go
+	apps        []platform.InstalledApp
+	appsAt      time.Time
 
 	iconMu   sync.Mutex
 	icons    map[string][]byte // app icons as PNG by "path@size"; nil entries mean none
@@ -434,7 +437,11 @@ func (s *Server) HostInfo() protocol.HostInfo {
 	s.winRestoreMu.Unlock()
 
 	wake, wakeReady := wakeTargets()
+	_, spaces := s.plat.(platform.SpaceSwitcher)
+	_, appList := s.plat.(platform.AppLister)
 	return protocol.HostInfo{
+		Spaces:                 spaces,
+		AppList:                appList,
 		HostID:                 s.auth.Identity().DeviceID,
 		Hostname:               hostname,
 		OS:                     runtime.GOOS,
@@ -814,6 +821,34 @@ func (s *Server) ActiveClients() []ActiveClient {
 		return out[i].DeviceID < out[j].DeviceID
 	})
 	return out
+}
+
+// InUse reports whether a device watches this computer, hears it or has one of its terminals open.
+// One that is only connected doesn't count: two computers' home pages stay connected to each other.
+func (s *Server) InUse() bool {
+	s.clientsMu.Lock()
+	conns := make([]*clientConn, 0, len(s.clients))
+	for c := range s.clients {
+		if c.authed {
+			conns = append(conns, c)
+		}
+	}
+	s.clientsMu.Unlock()
+	for _, c := range conns {
+		c.streamMu.Lock()
+		used := len(c.streams) > 0
+		c.streamMu.Unlock()
+		c.termMu.Lock()
+		used = used || len(c.termUnsub) > 0
+		c.termMu.Unlock()
+		c.audioMu.Lock()
+		used = used || c.audioCancel != nil
+		c.audioMu.Unlock()
+		if used {
+			return true
+		}
+	}
+	return false
 }
 
 // DisconnectClient closes every connection of the controller with deviceID and reports how many it closed.
@@ -1621,6 +1656,15 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 			_ = c.sendEnvelope(snap)
 		}()
 
+	case protocol.MsgListApps:
+		go c.sendAppList(env.RequestID)
+
+	case protocol.MsgSwitchSpace:
+		var req protocol.SwitchSpaceRequest
+		if json.Unmarshal(env.Payload, &req) == nil {
+			go c.switchSpace(req, env.RequestID)
+		}
+
 	case protocol.MsgGetAppIcons:
 		var req protocol.GetAppIconsRequest
 		if json.Unmarshal(env.Payload, &req) == nil {
@@ -1680,6 +1724,9 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 			// One pane of a split screen closed.
 			c.queueStreamOp(streamOp{run: func() { c.stopWindowStream(req.WindowID) }})
 		} else {
+			if a, ok := c.srv.plat.(platform.PhoneScreenAwayer); ok && req.Away {
+				go a.PhoneScreenAway() // it may wait for a screen being made
+			}
 			c.queueStreamOp(streamOp{replaces: true, run: c.stopStream})
 			c.srv.restoreWindowsOwnedBy(c)
 		}
@@ -1827,6 +1874,9 @@ func (c *clientConn) sendAppIcons(req protocol.GetAppIconsRequest, reqID string)
 	}
 	size := min(max(req.Size, 32), 256)
 	paths := map[string]string{}
+	for _, a := range c.srv.installedApps() {
+		paths[c.srv.catalog.AppID(a.BundleID)] = a.Path
+	}
 	for _, app := range c.srv.Snapshot().Apps {
 		if app.AppPath != "" {
 			paths[app.ID] = app.AppPath
