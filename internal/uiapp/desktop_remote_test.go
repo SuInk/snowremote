@@ -30,6 +30,7 @@ type fakeComputer struct {
 	wins   []protocol.WindowInfo
 	frame  []byte
 	inputs []protocol.InputEvent
+	delay  time.Duration // before a stream's first picture
 }
 
 func newFakeComputer(c color.RGBA, wins ...protocol.WindowInfo) *fakeComputer {
@@ -72,6 +73,7 @@ func (f *fakeComputer) WriteClipboard(string) error                    { return 
 func (f *fakeComputer) Close() error                                   { return nil }
 func (f *fakeComputer) StartWindowStream(ctx context.Context, opts platform.StreamOptions, onFrame func(platform.CapturedFrame)) (platform.StreamController, error) {
 	go func() {
+		time.Sleep(f.delay)
 		tk := time.NewTicker(40 * time.Millisecond)
 		defer tk.Stop()
 		for {
@@ -220,12 +222,24 @@ func TestDesktopAppsByComputer(t *testing.T) {
 	pump(300*time.Millisecond, func() bool { return false })
 	saveSnap(t, tt, "desk_2_added.png")
 
-	// Open A's AI window: it shows beside the sidebar.
+	// Open A's AI window: it shows beside the sidebar. A can't send its sound, as Windows and Linux.
+	app.localSoundOK = true
+	aPlat.delay = 200 * time.Millisecond // a message would show until the first picture
 	if err := tt.Click("anyremote — app.go"); err != nil {
 		t.Fatal(err)
 	}
-	if !pump(4*time.Second, func() bool { return app.mode == modeWindowStream && app.streamBitmap != nil }) {
+	complaint := "" // the next picture takes it away: looked for in every frame
+	watch := func() {
+		if app.errorBanner != "" {
+			complaint = app.errorBanner
+		}
+	}
+	if !pump(4*time.Second, func() bool { watch(); return app.mode == modeWindowStream && app.streamBitmap != nil }) {
 		t.Fatalf("window did not open: %v", tt.Texts())
+	}
+	pump(300*time.Millisecond, func() bool { watch(); return false })
+	if complaint != "" {
+		t.Fatalf("opening a window complains: %q", complaint)
 	}
 	if !tt.HasText("聊天") || !tt.HasText("Antigravity") {
 		t.Fatalf("expected the sidebar and the window's bar: %v", tt.Texts())

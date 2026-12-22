@@ -1873,6 +1873,9 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					})
 				},
 				OnError: func(code, message string) {
+					if code == "audio_unavailable" || code == "audio_start_failed" {
+						return // asked for with every picture, not by the user; only Macs send their sound
+					}
 					a.runUI(func() {
 						if code == "stream_start_failed" && a.isControllingLocalMac() {
 							a.streamPermBlocked = true
