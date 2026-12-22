@@ -353,6 +353,11 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                         pointer = !pointer
                         prefs.edit().putBoolean("desktopPointer", pointer).apply()
                     }
+                    if (model.snapshot?.host?.windowVoice == true) PanelTile(Icons.Filled.Mic, "说话") {
+                        actions = false
+                        if (!voice.hasMicPermission()) micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        else if (!voice.start(voiceTarget)) runCatching { fallbackSpeechLauncher.launch(VoiceController.recognizerIntent()) }
+                    }
                     PanelTile(Icons.Outlined.AttachFile, "传文件") { actions = false; pickFiles.launch("*/*") }
                     // 分屏: another window of the computer below this one, both live.
                     Box(Modifier.weight(1f)) {
@@ -439,11 +444,6 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                                 )
                             }
                         }
-                    }
-                    if (model.snapshot?.host?.windowVoice == true) PanelTile(Icons.Filled.Mic, "说话") {
-                        actions = false
-                        if (!voice.hasMicPermission()) micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        else if (!voice.start(voiceTarget)) runCatching { fallbackSpeechLauncher.launch(VoiceController.recognizerIntent()) }
                     }
                     QualityTile(quality) {
                         quality = it
