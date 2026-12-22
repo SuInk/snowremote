@@ -76,7 +76,7 @@ func (a *App) phoneTitle() string {
 		if name, ok := prefsSubTitles()[a.prefsSub]; ok {
 			return name
 		}
-		return tr("设置")
+		return tr("我的")
 	}
 	return tr("窗口")
 }
@@ -137,7 +137,7 @@ func (a *App) renderGlassTabBar(c *ui.Context, bottomSafe float32) {
 		{navDevices, "laptopcomputer", svgLaptop, tr("电脑"), 0, nil},
 		{navWindows, "macwindow", svgWindow, tr("窗口"), wins, []navPage{navChat, navPorts}},
 		{navTerminals, "apple.terminal", svgTerminal, tr("终端"), terms, []navPage{navSSH}},
-		{navPreferences, "gearshape", svgGear, tr("设置"), 0, []navPage{navAccount, navHostSharing, navSSHCreds}},
+		{navPreferences, "person.crop.circle", svgUser, tr("我的"), 0, []navPage{navAccount, navHostSharing, navSSHCreds}},
 	}
 	winW, _ := c.Size()
 	side := float32(16)

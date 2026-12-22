@@ -50,7 +50,7 @@ import androidx.compose.material3.TextButton
 @Composable
 fun SettingsScreen(model: AppModel) {
     var page by remember { mutableStateOf<String?>(null) }
-    Scaffold(topBar = { CenterAlignedTopAppBar(title = { Text("设置") }) }) { inner ->
+    Scaffold(topBar = { CenterAlignedTopAppBar(title = { Text("我的") }) }) { inner ->
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = inner.calculateTopPadding() + 8.dp, bottom = 24.dp)) {
             item { AccountGroup(model) }
             item {
