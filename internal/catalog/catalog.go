@@ -20,6 +20,7 @@ type PresetSpec struct {
 	Name          string
 	Subtitle      string
 	Category      protocol.AppCategory
+	WindowVoice   string // protocol.WindowVoiceSubmit or protocol.WindowVoiceType for GUI AI apps
 	BundleIDs     []string
 	AltNames      []string // other names its windows' owner goes by (e.g. "Code" for VS Code)
 	MacAppPaths   []string
@@ -128,6 +129,7 @@ func BuiltinPresets() []PresetSpec {
 	return []PresetSpec{
 		{
 			ID: "claude", Name: "Claude", Subtitle: "Claude Desktop GUI & Claude Code CLI", Category: ai,
+			WindowVoice: protocol.WindowVoiceSubmit,
 			BundleIDs:   []string{"com.anthropic.claudefordesktop"},
 			MacAppPaths: macApps("Claude"),
 			WinAppPaths: winApps(`AnthropicClaude\claude.exe`, `Programs\Claude\Claude.exe`),
@@ -138,6 +140,7 @@ func BuiltinPresets() []PresetSpec {
 		},
 		{
 			ID: "codex", Name: "Codex", Subtitle: "OpenAI Codex App GUI & Codex CLI", Category: ai,
+			WindowVoice: protocol.WindowVoiceSubmit,
 			BundleIDs:   []string{"com.openai.codex", "com.openai.chat"},
 			AltNames:    []string{"ChatGPT"},
 			MacAppPaths: macApps("Codex", "ChatGPT"),
@@ -149,6 +152,7 @@ func BuiltinPresets() []PresetSpec {
 		},
 		{
 			ID: "cursor", Name: "Cursor", Subtitle: "Cursor AI editor & cursor-agent CLI", Category: ai,
+			WindowVoice:   protocol.WindowVoiceType,
 			BundleIDs:     []string{"com.todesktop.230313mzl4w4u92"},
 			MacAppPaths:   macApps("Cursor"),
 			WinAppPaths:   winApps(`Programs\cursor\Cursor.exe`, `Cursor\Cursor.exe`),
@@ -157,6 +161,7 @@ func BuiltinPresets() []PresetSpec {
 		},
 		{
 			ID: "antigravity", Name: "Antigravity", Subtitle: "Google Antigravity Agentic IDE (GUI & agy CLI)", Category: ai,
+			WindowVoice: protocol.WindowVoiceType,
 			BundleIDs:   []string{"com.google.antigravity"},
 			MacAppPaths: macApps("Antigravity"),
 			WinAppPaths: winApps(`Programs\Antigravity\Antigravity.exe`, `Antigravity\Antigravity.exe`),
@@ -166,6 +171,7 @@ func BuiltinPresets() []PresetSpec {
 		},
 		{
 			ID: "windsurf", Name: "Windsurf", Subtitle: "Windsurf / Devin agentic IDE", Category: ai,
+			WindowVoice: protocol.WindowVoiceType,
 			BundleIDs:   []string{"com.exafunction.windsurf"},
 			AltNames:    []string{"Devin", "Windsurf - Next"},
 			MacAppPaths: macApps("Windsurf", "Devin"),
@@ -178,6 +184,7 @@ func BuiltinPresets() []PresetSpec {
 		},
 		{
 			ID: "copilot", Name: "VS Code", Subtitle: "VS Code with GitHub Copilot agent & Copilot CLI", Category: ai,
+			WindowVoice:   protocol.WindowVoiceType,
 			BundleIDs:     []string{"com.microsoft.VSCode", "com.microsoft.VSCodeInsiders"},
 			AltNames:      []string{"Code", "Visual Studio Code", "Code - Insiders"},
 			MacAppPaths:   macApps("Visual Studio Code", "Visual Studio Code - Insiders"),
@@ -187,6 +194,7 @@ func BuiltinPresets() []PresetSpec {
 		},
 		{
 			ID: "trae", Name: "Trae", Subtitle: "ByteDance Trae AI IDE", Category: ai,
+			WindowVoice: protocol.WindowVoiceType,
 			BundleIDs:   []string{"com.trae.app", "cn.trae.app"},
 			AltNames:    []string{"Trae CN"},
 			MacAppPaths: macApps("Trae", "Trae CN"),
@@ -195,6 +203,7 @@ func BuiltinPresets() []PresetSpec {
 		},
 		{
 			ID: "kiro", Name: "Kiro", Subtitle: "AWS Kiro agentic IDE & kiro-cli", Category: ai,
+			WindowVoice:   protocol.WindowVoiceType,
 			BundleIDs:     []string{"dev.kiro.desktop"},
 			MacAppPaths:   macApps("Kiro"),
 			WinAppPaths:   winApps(`Programs\Kiro\Kiro.exe`),
@@ -203,11 +212,15 @@ func BuiltinPresets() []PresetSpec {
 		},
 		{
 			ID: "qoder", Name: "Qoder", Subtitle: "Alibaba Qoder agentic IDE", Category: ai,
+			WindowVoice: protocol.WindowVoiceType,
+			BundleIDs:   []string{"com.alibaba.qoder", "com.qoder.ide"},
 			MacAppPaths: macApps("Qoder"),
 			WinAppPaths: winApps(`Programs\Qoder\Qoder.exe`),
 		},
 		{
 			ID: "codebuddy", Name: "CodeBuddy", Subtitle: "Tencent CodeBuddy IDE & CLI", Category: ai,
+			WindowVoice:   protocol.WindowVoiceType,
+			BundleIDs:     []string{"com.tencent.codebuddy"},
 			AltNames:      []string{"CodeBuddy CN"},
 			MacAppPaths:   macApps("CodeBuddy", "CodeBuddy CN"),
 			WinAppPaths:   winApps(`Programs\CodeBuddy\CodeBuddy.exe`),
@@ -215,6 +228,7 @@ func BuiltinPresets() []PresetSpec {
 		},
 		{
 			ID: "zed", Name: "Zed", Subtitle: "Zed editor with agent panel", Category: ai,
+			WindowVoice: protocol.WindowVoiceType,
 			BundleIDs:   []string{"dev.zed.Zed", "dev.zed.Zed-Preview"},
 			MacAppPaths: macApps("Zed", "Zed Preview"),
 			WinAppPaths: winApps(`Programs\Zed\Zed.exe`),
@@ -222,6 +236,7 @@ func BuiltinPresets() []PresetSpec {
 		},
 		{
 			ID: "warp", Name: "Warp", Subtitle: "Warp agentic terminal", Category: ai,
+			WindowVoice: protocol.WindowVoiceType,
 			BundleIDs:   []string{"dev.warp.Warp-Stable", "dev.warp.Warp-Preview"},
 			MacAppPaths: macApps("Warp", "WarpPreview"),
 			WinAppPaths: winApps(`Programs\Warp\warp.exe`),
@@ -229,12 +244,19 @@ func BuiltinPresets() []PresetSpec {
 		},
 		{
 			ID: "goose", Name: "Goose", Subtitle: "Block Goose agent (desktop & CLI)", Category: ai,
+			WindowVoice:   protocol.WindowVoiceSubmit,
+			BundleIDs:     []string{"com.block.goose", "ai.block.goose"},
 			MacAppPaths:   macApps("Goose"),
+			WinAppPaths:   winApps(`Programs\Goose\Goose.exe`, `Goose\Goose.exe`),
+			LinuxBins:     []string{"goose-desktop"},
 			CLICandidates: cliCandidates("goose"),
 		},
 		{
 			ID: "opencode", Name: "OpenCode", Subtitle: "OpenCode terminal agent", Category: ai,
+			WindowVoice:   protocol.WindowVoiceSubmit,
+			BundleIDs:     []string{"ai.opencode.desktop", "sst.opencode"},
 			MacAppPaths:   macApps("OpenCode"),
+			WinAppPaths:   winApps(`Programs\OpenCode\OpenCode.exe`),
 			CLICandidates: cliCandidates("opencode"),
 		},
 		{ID: "amp", Name: "Amp", Subtitle: "Sourcegraph Amp CLI", Category: ai, CLICandidates: cliCandidates("amp")},
@@ -347,6 +369,7 @@ func (r *Registry) Snapshot(windows []protocol.WindowInfo) []protocol.AppEntry {
 			CLIPath:      cliPath,
 			InstalledGUI: appPath != "",
 			InstalledCLI: cliPath != "",
+			WindowVoice:  p.WindowVoice,
 		}
 		idx := len(entries)
 		entries = append(entries, e)

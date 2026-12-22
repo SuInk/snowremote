@@ -10,8 +10,22 @@ import SwiftUI
 final class VoiceInput: NSObject, ObservableObject {
     enum Target: Equatable {
         case agent(TermSession)
-        /// submit: press Enter after it (an AI's window; elsewhere that's the person's to do).
-        case window(UInt32, submit: Bool)
+        case ssh
+        /// submit: press Enter after it. toggleAppID: an AI IDE window where the user can toggle
+        /// between type-only (safe around code editors) and one-tap auto-submit ("直发").
+        case window(UInt32, submit: Bool, toggleAppID: String? = nil)
+    }
+
+    static func autoSubmit(for app: AppEntry) -> Bool {
+        let key = "voiceAutoSubmit.\(app.id)"
+        if UserDefaults.standard.object(forKey: key) != nil {
+            return UserDefaults.standard.bool(forKey: key)
+        }
+        return app.effectiveWindowVoice == "submit"
+    }
+
+    static func setAutoSubmit(_ on: Bool, for appID: String) {
+        UserDefaults.standard.set(on, forKey: "voiceAutoSubmit.\(appID)")
     }
 
     enum Phase: Equatable {
@@ -123,8 +137,16 @@ final class VoiceInput: NSObject, ObservableObject {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         sending = Task {
             do {
-                if case .window(let id, let submit) = target {
+                if case .window(let id, let submit, _) = target {
                     try await type(file, into: id, submit: submit, force: force, core: core)
+                    return
+                }
+                if case .ssh = target {
+                    let text = try await words(file)
+                    phase = .working("正在发送…")
+                    try await Task.detached { try core.sendSSHVoiceText(text) }.value
+                    phase = .sent(text)
+                    await finish()
                     return
                 }
                 guard case .agent(let session) = target else { return }
@@ -291,8 +313,14 @@ struct VoiceBar: View {
     let target: VoiceInput.Target
     /// Presses Enter in the window what was said was typed into.
     var pressEnter: () -> Void = {}
+    /// Notifies StreamView when the per-app auto-submit toggle changes.
+    var onToggleAutoSubmit: () -> Void = {}
 
-    private var toWindow: Bool { if case .window(_, submit: false) = target { true } else { false } }
+    private var toWindow: Bool { if case .window(_, submit: false, _) = target { true } else { false } }
+    private var toggleApp: (id: String, submit: Bool)? {
+        if case .window(_, let submit, let appID?) = target { return (appID, submit) }
+        return nil
+    }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -311,6 +339,9 @@ struct VoiceBar: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(toWindow ? "填入" : "发送")
+                if let t = toggleApp {
+                    autoToggleButton(t.id, isOn: t.submit)
+                }
             case .working(let what):
                 side("取消", "xmark") { voice.cancel() }
                 HStack(spacing: 10) {
@@ -326,8 +357,11 @@ struct VoiceBar: View {
             case .typed(let what):
                 side("完成", "xmark") { voice.cancel() }
                 Text(what).font(.footnote).lineLimit(2).foregroundStyle(.white).frame(maxWidth: .infinity, alignment: .leading)
+                if let t = toggleApp, !t.submit {
+                    autoToggleButton(t.id, isOn: false)
+                }
                 main("发送", "return", tint: .accentColor) { pressEnter(); voice.typedSent() }
-                    .frame(width: 120)
+                    .frame(width: 112)
             case .unsure(let what):
                 side("取消", "xmark") { voice.cancel() }
                 Text("看不出光标在不在输入框里：\(what)").font(.footnote).lineLimit(3).foregroundStyle(.white)
@@ -365,6 +399,22 @@ struct VoiceBar: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
+    }
+
+    private func autoToggleButton(_ appID: String, isOn: Bool) -> some View {
+        Button {
+            VoiceInput.setAutoSubmit(!isOn, for: appID)
+            onToggleAutoSubmit()
+        } label: {
+            Text(isOn ? "直发" : "仅填")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .frame(height: 48)
+                .background(isOn ? Color.accentColor.opacity(0.75) : .white.opacity(0.16), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isOn ? "已开启自动回车发送，点击改为仅填入" : "当前仅填入文字，点击开启自动回车发送")
     }
 }
 

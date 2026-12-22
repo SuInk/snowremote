@@ -484,8 +484,10 @@ private struct SSHTerminalHost: UIViewRepresentable {
 /// A server's shell, full screen: connecting, the prompts OpenSSH asks for, then the terminal.
 struct SSHTerminalScreen: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var model: AppModel
     @StateObject private var session: SSHSession
+    @StateObject private var voice = VoiceInput()
     @State private var password = ""
     @State private var showKey = false
 
@@ -499,10 +501,15 @@ struct SSHTerminalScreen: View {
         NavigationStack {
             SSHTerminalHost(session: session)
                 .background(Color.black)
-                .ignoresSafeArea(.container, edges: .bottom)
+                .ignoresSafeArea(.container, edges: voice.phase == .idle ? .bottom : [])
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if session.phase == .connected, let st = session.stats {
                         SSHStatsStrip(stats: st)
+                    }
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if session.phase == .connected, voice.phase != .idle {
+                        VoiceBar(voice: voice, target: .ssh)
                     }
                 }
                 .overlay { overlay }
@@ -515,6 +522,12 @@ struct SSHTerminalScreen: View {
                         Button { dismiss() } label: { Image(systemName: "xmark") }
                             .accessibilityLabel("关闭")
                     }
+                    if session.phase == .connected {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button { voice.start(model) } label: { Image(systemName: "mic") }
+                                .accessibilityLabel("说话")
+                        }
+                    }
                 }
         }
         .background(Color.black)
@@ -522,7 +535,11 @@ struct SSHTerminalScreen: View {
             // After the first layout, so the shell starts at the screen's size.
             DispatchQueue.main.async { session.start() }
         }
-        .onDisappear { session.close() }
+        .onDisappear {
+            voice.cancel()
+            session.close()
+        }
+        .onChange(of: scenePhase) { _, p in if p == .background { voice.cancelRecording() } }
         .alert("输入密码", isPresented: passwordPrompt) {
             SecureField("密码", text: $password)
                 .textContentType(.password)

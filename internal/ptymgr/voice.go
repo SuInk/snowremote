@@ -57,11 +57,22 @@ func (s *Session) SendPrompt(text string) error {
 		// The Enter would answer its question.
 		return errors.New("它在等你确认，先回答再说话")
 	}
-	// As a paste, so the agent takes it whole; the Enter apart, or it would count as pasted too.
-	if err := s.WriteInput([]byte("\x1b[200~" + text + "\x1b[201~")); err != nil {
+	// Wrap in bracketed paste only when the TUI asked for DECSET 2004 (\x1b[?2004h); plain REPLs
+	// and shells without it would receive literal "^[[200~" escape characters around the prompt.
+	s.mu.Lock()
+	paste := s.bracketedPaste
+	s.mu.Unlock()
+	if paste {
+		if err := s.WriteInput([]byte("\x1b[200~" + text + "\x1b[201~")); err != nil {
+			return err
+		}
+		time.Sleep(200 * time.Millisecond)
+		return s.WriteInput([]byte("\r"))
+	}
+	if err := s.WriteInput([]byte(text)); err != nil {
 		return err
 	}
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
 	return s.WriteInput([]byte("\r"))
 }
 

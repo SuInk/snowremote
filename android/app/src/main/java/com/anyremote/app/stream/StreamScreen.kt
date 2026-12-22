@@ -1,10 +1,13 @@
 package com.anyremote.app.stream
 
+import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.SystemClock
+import android.speech.RecognizerIntent
 import android.view.Choreographer
 import android.view.InputDevice
 import android.view.SurfaceHolder
@@ -49,6 +52,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.outlined.AddToHomeScreen
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -126,8 +130,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.StreamTarget
 import com.anyremote.app.core.Upload
+import com.anyremote.app.core.VoiceBar
+import com.anyremote.app.core.VoiceController
 import com.anyremote.app.core.appLinks
 import com.anyremote.app.core.files
+import com.anyremote.app.core.rememberVoiceController
 import com.anyremote.app.ui.permissionsMissing
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -181,7 +188,33 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     val mainInput = remember(target.windowId) { InputSender(model, target.windowId) }
     val splitInput = remember(split?.windowId) { split?.let { InputSender(model, it.windowId) } }
     val input = if (splitActive && splitInput != null) splitInput else mainInput
-    val activeWindow = if (splitActive && split != null) split!!.windowId else target.windowId
+    val activeTarget = if (splitActive && split != null) split!! else target
+    val activeWindow = activeTarget.windowId
+    val voice = rememberVoiceController()
+    var voiceToggleTick by remember { mutableIntStateOf(0) }
+    val activeApp = remember(model.snapshot, activeTarget.appId) {
+        model.snapshot?.apps?.firstOrNull { it.id == activeTarget.appId }
+    }
+    val voiceTarget = remember(activeWindow, activeTarget.appId, activeApp, voiceToggleTick) {
+        if (activeTarget.appId.isEmpty() || activeApp == null) {
+            VoiceController.Target.Window(activeWindow, submit = false)
+        } else {
+            val submit = VoiceController.autoSubmit(prefs, activeApp)
+            val toggleApp = if (activeApp.effectiveWindowVoice == "type") activeApp.id else null
+            VoiceController.Target.Window(activeWindow, submit = submit, toggleAppId = toggleApp)
+        }
+    }
+    val fallbackSpeechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val words = if (res.resultCode == Activity.RESULT_OK) {
+            res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        } else null
+        voice.onActivitySpeechResult(words, voiceTarget, model.core)
+    }
+    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted && !voice.start(voiceTarget)) {
+            runCatching { fallbackSpeechLauncher.launch(VoiceController.recognizerIntent()) }
+        }
+    }
 
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         // 发送文件: pasted into the window shown (a picture lands in a chat box); the whole desktop only saves.
@@ -195,6 +228,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     // An app's window: first among the recent apps, and in the launcher's shortcuts.
     LaunchedEffect(target.windowId) { if (!isDesktop) model.appLinks.noteRecent(target) }
     LaunchedEffect(splitActive) { typing = false }
+    // What was said was for the other window.
+    DisposableEffect(activeWindow) { onDispose { voice.cancel() } }
     LaunchedEffect(typing) { if (typing) { actions = false; keys = false } }
     BackHandler(enabled = actions || keys) { actions = false; keys = false }
     // Tapped into a text box on the computer: bring up the keyboard to type into it.
@@ -245,6 +280,19 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
 
             // Keys, typing, and leaving.
             Column(Modifier.fillMaxWidth().onSizeChanged { barHeight = it.height }.background(Color(0xFF111113)).navigationBarsPadding().imePadding()) {
+                if (!voice.isIdle) {
+                    VoiceBar(
+                        voice = voice,
+                        target = voiceTarget,
+                        core = model.core,
+                        prefs = prefs,
+                        showIdleButton = false,
+                        onPressEnter = { input.key("enter", emptyList()) },
+                        onAutoSubmitChanged = { voiceToggleTick++ },
+                        // As tall as the row it stands in for, so the picture keeps its size.
+                        modifier = Modifier.height(70.dp),
+                    )
+                }
                 if (typing) {
                     LaunchedEffect(Unit) { focus.requestFocus() }
                     OutlinedTextField(
@@ -267,7 +315,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                         modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp).focusRequester(focus),
                     )
                 }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).height(58.dp)) {
+                if (voice.isIdle) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).height(58.dp)) {
                     if (typing || keys) {
                         KeyboardTab("打字", typing) { typing = true }
                         KeyboardTab("快捷键", keys) { typing = false; keys = true }
@@ -383,6 +431,11 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                                 )
                             }
                         }
+                    }
+                    if (model.snapshot?.host?.windowVoice == true) PanelTile(Icons.Filled.Mic, "说话") {
+                        actions = false
+                        if (!voice.hasMicPermission()) micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        else if (!voice.start(voiceTarget)) runCatching { fallbackSpeechLauncher.launch(VoiceController.recognizerIntent()) }
                     }
                     // The computer's own screens stay black while its whole desktop is watched.
                     if (isDesktop) PanelTile(if (privacy) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, "隐私屏保", on = privacy) {

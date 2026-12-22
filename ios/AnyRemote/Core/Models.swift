@@ -196,13 +196,24 @@ struct AppEntry: Codable, Identifiable, Equatable {
     var category: String
     var installedGUI: Bool
     var installedCLI: Bool
+    var windowVoice: String?
     var windows: [WindowInfo]
 
     var isAICoding: Bool { category == "ai_coding" }
 
+    /// How speech to this app's window behaves: "submit" (pure AI chat apps), "type" (AI IDEs &
+    /// agent terminals), or nil (generic desktop apps). Falls back by app ID on older hosts.
+    var effectiveWindowVoice: String? {
+        if let v = windowVoice, !v.isEmpty { return v }
+        if ["claude", "codex", "goose", "opencode"].contains(id) { return "submit" }
+        if isAICoding { return "type" }
+        return nil
+    }
+
     enum CodingKeys: String, CodingKey {
         case id, name, category
         case installedGUI = "installed_gui", installedCLI = "installed_cli"
+        case windowVoice = "window_voice"
         case windows
     }
 
@@ -213,6 +224,7 @@ struct AppEntry: Codable, Identifiable, Equatable {
         category = try c.decodeIfPresent(String.self, forKey: .category) ?? "general"
         installedGUI = try c.decodeIfPresent(Bool.self, forKey: .installedGUI) ?? false
         installedCLI = try c.decodeIfPresent(Bool.self, forKey: .installedCLI) ?? false
+        windowVoice = try c.decodeIfPresent(String.self, forKey: .windowVoice)
         windows = try c.decodeIfPresent([WindowInfo].self, forKey: .windows) ?? []
     }
 
@@ -222,6 +234,7 @@ struct AppEntry: Codable, Identifiable, Equatable {
         category = "general"
         installedGUI = true
         installedCLI = false
+        windowVoice = nil
         self.windows = windows
     }
 }

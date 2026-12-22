@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"sync"
+	"time"
 
 	"github.com/creack/pty"
 )
@@ -13,6 +15,11 @@ import (
 type unixPTY struct {
 	cmd  *exec.Cmd
 	ptmx *os.File
+
+	agentMu                   sync.Mutex
+	agentPGID                 int
+	agentAt                   time.Time
+	cachedAgent, cachedRemote bool
 }
 
 func ptyStart(cmdPath string, args []string, cwd string, env []string, cols, rows uint16) (ptyBackend, error) {

@@ -76,6 +76,7 @@ func (s *Server) windowVoice(req protocol.AgentVoice) protocol.AgentVoiceResult 
 			time.Sleep(150 * time.Millisecond)
 		}
 	}
+	mode := s.windowVoiceMode(req.WindowID)
 	switch {
 	case target == platform.TypingPassword:
 		res.Error = "光标在密码框里，没有填"
@@ -83,15 +84,20 @@ func (s *Server) windowVoice(req protocol.AgentVoice) protocol.AgentVoiceResult 
 	case target == platform.TypingNowhere:
 		res.Error = "光标不在输入框里，先点一下输入框"
 		return res
-	case target == platform.TypingUnknown && !req.Force:
+	case target == platform.TypingUnknown && !req.Force && mode == "":
 		res.Unsure = true
 		return res
 	}
 	ev := protocol.InputEvent{WindowID: req.WindowID, Kind: protocol.InputIMEText, Text: text}
-	if req.Submit && target == platform.TypingTextBox {
+	if req.Submit && (target == platform.TypingTextBox || (target == platform.TypingUnknown && mode != "")) {
 		waiting := false
 		if ai, ok := s.plat.(platform.AIStatusInspector); ok {
 			waiting = ai.AIStatus(req.WindowID) == protocol.AIApproval // Enter might answer its question
+		}
+		if !waiting {
+			s.aiMu.Lock()
+			waiting = s.aiStatus[req.WindowID] == protocol.AIApproval
+			s.aiMu.Unlock()
 		}
 		if !waiting {
 			ev.Submit = protocol.SubmitEnter
@@ -103,4 +109,27 @@ func (s *Server) windowVoice(req protocol.AgentVoice) protocol.AgentVoiceResult 
 	}
 	res.OK, res.Submitted = true, ev.Submit != protocol.SubmitNone
 	return res
+}
+
+// windowVoiceMode returns the catalog WindowVoice policy for a GUI window, or "" for generic
+// windows and whole-desktop streams.
+func (s *Server) windowVoiceMode(windowID uint32) string {
+	if s.catalog == nil || protocol.IsDisplayStream(windowID) {
+		return ""
+	}
+	wins, err := s.plat.ListWindows()
+	if err != nil || len(wins) == 0 {
+		return ""
+	}
+	for _, app := range s.catalog.Snapshot(wins) {
+		if app.WindowVoice == "" {
+			continue
+		}
+		for _, w := range app.Windows {
+			if w.WindowID == windowID {
+				return app.WindowVoice
+			}
+		}
+	}
+	return ""
 }

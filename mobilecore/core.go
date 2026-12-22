@@ -206,6 +206,8 @@ type Core struct {
 	sshSt          *sshconn.Store
 	sshS           *sshconn.Session
 	sshGen         uint64 // bumped by OpenSSH and CloseSSH: a dial that comes back after either is dropped
+	sshPaste       bool   // remote TUI in SSH enabled bracketed paste (\x1b[?2004h)
+	sshModeTail    []byte // trailing bytes across SSH reads for mode escape matching
 
 	deskMu  sync.Mutex // desktop.go
 	desk    desktopSession

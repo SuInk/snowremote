@@ -77,6 +77,84 @@ func TestSendPrompt(t *testing.T) {
 	}
 }
 
+// A plain shell automatically enables VoiceText while an AI CLI agent runs in its foreground,
+// wraps prompts in bracketed paste only when DECSET 2004 is active, and disables Voice as soon as
+// the agent exits back to the shell prompt.
+func TestShellDetectsForegroundAgentAndBracketedPaste(t *testing.T) {
+	dir := t.TempDir()
+	fakeGemini := dir + "/gemini"
+	script := "#!/bin/sh\nprintf '\\033[?2004hREADY\\n'\nIFS= read -r line\nprintf 'HEX:%s\\n' \"$(printf '%s' \"$line\" | od -An -tx1 | tr -d ' \\n')\"\nprintf '\\033[?2004l'\n"
+	if err := os.WriteFile(fakeGemini, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	m := NewManager(nil)
+	defer m.CloseAll()
+	sh, err := m.Create(protocol.TermCreateRequest{PresetID: "shell", Command: "/bin/sh"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sh.Info().Voice != "" {
+		t.Fatalf("idle shell had Voice=%q", sh.Info().Voice)
+	}
+
+	// Launch gemini inside the plain shell.
+	if err := sh.WriteInput([]byte(fakeGemini + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "gemini ready in shell", 4*time.Second, func() bool {
+		return strings.Contains(screenOf(sh), "READY") && sh.Info().Voice == protocol.VoiceText
+	})
+
+	// Because fakeGemini emitted \x1b[?2004h, SendPrompt wraps in \x1b[200~...\x1b[201~ (1b5b3230307e ... 1b5b3230317e).
+	if err := sh.SendPrompt("hi"); err != nil {
+		t.Fatalf("SendPrompt to foreground agent in shell: %v", err)
+	}
+	waitFor(t, "bracketed paste received", 3*time.Second, func() bool {
+		return strings.Contains(screenOf(sh), "HEX:1b5b3230307e68691b5b3230317e")
+	})
+
+	// Once fakeGemini finishes and returns to /bin/sh, Voice immediately turns back off.
+	waitFor(t, "shell voice disabled after agent exit", 3*time.Second, func() bool {
+		return sh.Info().Voice == ""
+	})
+	if err := sh.SendPrompt("echo oops"); err == nil {
+		t.Fatal("shell accepted speech after agent exited")
+	}
+}
+
+func TestClassifyArgvCoversAllCatalogAgents(t *testing.T) {
+	for _, argv := range [][]string{
+		{"claude"},
+		{"/opt/homebrew/bin/node", "/opt/homebrew/bin/claude", "--continue"},
+		{"node", "/Users/dev/.npm/_npx/123/node_modules/@google/gemini-cli/bundle/gemini.js"},
+		{"python3.12", "/Users/dev/.local/bin/aider", "--model", "sonnet"},
+		{"/Applications/Antigravity.app/Contents/Resources/app/bin/agy"},
+		{"cursor-agent"},
+		{"kiro-cli"},
+		{"codebuddy"},
+		{"opencode"},
+		{"goose"},
+		{"amp"},
+		{"qwen"},
+		{"kimi"},
+		{"droid"},
+		{"crush"},
+		{"iflow"},
+		{"copilot"},
+	} {
+		if a, _ := classifyArgv(argv); !a {
+			t.Errorf("classifyArgv(%v) = false, want agent=true", argv)
+		}
+	}
+	if a, r := classifyArgv([]string{"ssh", "dev@box"}); a || !r {
+		t.Errorf("classifyArgv(ssh) = (%v, %v), want (false, true)", a, r)
+	}
+	if a, r := classifyArgv([]string{"/bin/zsh", "-l"}); a || r {
+		t.Errorf("classifyArgv(zsh) = (%v, %v), want (false, false)", a, r)
+	}
+}
+
 // An older codex, without --remote, still opens; speech goes to it as text.
 func TestOldCodexRunsPlainly(t *testing.T) {
 	old := t.TempDir() + "/codex"

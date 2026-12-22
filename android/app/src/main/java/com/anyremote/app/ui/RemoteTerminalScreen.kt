@@ -32,6 +32,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.RemoteTerminal
+import com.anyremote.app.core.VoiceBar
+import com.anyremote.app.core.VoiceController
+import com.anyremote.app.core.rememberVoiceController
 import com.anyremote.app.term.TerminalKeyBar
 import com.anyremote.app.term.TerminalView
 
@@ -51,6 +54,8 @@ fun RemoteTerminalScreen(model: AppModel, t: RemoteTerminal) {
         if (t.phase == RemoteTerminal.Phase.OPEN) t.terminal.showKeyboard()
     }
     val s = t.session
+    val live = model.snapshot?.sessions?.firstOrNull { it.sessionId == s.sessionId } ?: s
+    val voice = rememberVoiceController()
     // Nothing under it sets a light-on-dark text colour, so say it here.
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
@@ -81,7 +86,16 @@ fun RemoteTerminalScreen(model: AppModel, t: RemoteTerminal) {
                 RemoteTerminal.Phase.OPEN -> Unit
             }
         }
-        if (t.phase == RemoteTerminal.Phase.OPEN) TerminalKeyBar(t.terminal)
+        if (t.phase == RemoteTerminal.Phase.OPEN) {
+            if (live.running && live.voice.isNotEmpty()) {
+                VoiceBar(
+                    voice = voice,
+                    target = VoiceController.Target.Agent(live),
+                    core = model.core,
+                )
+            }
+            TerminalKeyBar(t.terminal)
+        }
     }
     }
 }

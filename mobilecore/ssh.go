@@ -1,10 +1,13 @@
 package mobilecore
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
+	"unicode"
 
 	"anyremote/internal/sshconn"
 )
@@ -172,13 +175,19 @@ func (c *Core) OpenSSH(id, password, trust string, remember bool, cols, rows int
 		return res(sshResult{Code: "error", Message: "已取消"})
 	}
 	c.sshS = s
+	c.sshPaste = false
+	c.sshModeTail = nil
 	c.sshMu.Unlock()
 	go func() {
 		buf := make([]byte, 32*1024)
 		for {
 			n, err := s.Read(buf)
-			if n > 0 && sink != nil {
-				sink.OnOutput(append([]byte(nil), buf[:n]...))
+			if n > 0 {
+				chunk := append([]byte(nil), buf[:n]...)
+				c.noteSSHModes(chunk)
+				if sink != nil {
+					sink.OnOutput(chunk)
+				}
 			}
 			if err != nil {
 				if sink != nil {
@@ -187,6 +196,8 @@ func (c *Core) OpenSSH(id, password, trust string, remember bool, cols, rows int
 				c.sshMu.Lock()
 				if c.sshS == s {
 					c.sshS = nil
+					c.sshPaste = false
+					c.sshModeTail = nil
 				}
 				c.sshMu.Unlock()
 				return
@@ -206,6 +217,71 @@ func (c *Core) ssh() *sshconn.Session {
 func (c *Core) SSHWrite(data []byte) {
 	if s := c.ssh(); s != nil {
 		_, _ = s.Write(data)
+	}
+}
+
+// SendSSHVoiceText sends transcribed speech into the active SSH terminal, using bracketed paste
+// when the remote TUI enabled DECSET 2004 (\x1b[?2004h) and submitting with Enter.
+func (c *Core) SendSSHVoiceText(text string) error {
+	clean := strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, text)), " ")
+	if clean == "" {
+		return errors.New("没听到说话")
+	}
+	c.sshMu.Lock()
+	s, paste := c.sshS, c.sshPaste
+	c.sshMu.Unlock()
+	if s == nil {
+		return errors.New("SSH 终端没有连接")
+	}
+	if paste {
+		if _, err := s.Write([]byte("\x1b[200~" + clean + "\x1b[201~")); err != nil {
+			return err
+		}
+		time.Sleep(180 * time.Millisecond)
+		_, err := s.Write([]byte("\r"))
+		return err
+	}
+	if _, err := s.Write([]byte(clean)); err != nil {
+		return err
+	}
+	time.Sleep(50 * time.Millisecond)
+	_, err := s.Write([]byte("\r"))
+	return err
+}
+
+func (c *Core) noteSSHModes(chunk []byte) {
+	c.sshMu.Lock()
+	defer c.sshMu.Unlock()
+	buf := chunk
+	if len(c.sshModeTail) > 0 {
+		buf = make([]byte, 0, len(c.sshModeTail)+len(chunk))
+		buf = append(buf, c.sshModeTail...)
+		buf = append(buf, chunk...)
+	}
+	for i := 0; i < len(buf); i++ {
+		if buf[i] != 0x1b {
+			continue
+		}
+		rest := buf[i:]
+		switch {
+		case len(rest) >= 2 && rest[1] == 'c':
+			c.sshPaste = false
+		case bytes.HasPrefix(rest, []byte("\x1b[?2004h")):
+			c.sshPaste = true
+		case bytes.HasPrefix(rest, []byte("\x1b[?2004l")):
+			c.sshPaste = false
+		}
+	}
+	const keep = 12
+	if len(buf) > keep {
+		c.sshModeTail = append(c.sshModeTail[:0], buf[len(buf)-keep:]...)
+	} else {
+		c.sshModeTail = append(c.sshModeTail[:0], buf...)
 	}
 }
 

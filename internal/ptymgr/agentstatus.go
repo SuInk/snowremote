@@ -23,15 +23,24 @@ var (
 
 var approvalPhrases = []string{
 	"do you want to proceed", "do you want to make this edit", "do you want to create", "do you want to run",
-	"do you want to allow", "would you like to run", "allow this command", "approve this", "waiting for approval",
-	"waiting for your approval", "[y/n]", "(y/n)", "[y/n/", "❯ 1. yes", "› 1. yes", "> 1. yes", "allow once", "yes, allow",
-	"是否继续", "是否允许", "需要你确认",
+	"do you want to allow", "would you like to run", "allow this command", "allow command", "allow execution",
+	"allow tool", "approve this", "approve command", "run shell command?", "execute command?", "apply edit?",
+	"waiting for approval", "waiting for your approval", "press enter to confirm", "y to approve",
+	"[y/n]", "(y/n)", "[y/n/", "(y/n/", "❯ 1. yes", "› 1. yes", "> 1. yes", "allow once", "yes, allow",
+	"是否继续", "是否允许", "是否执行", "允许执行", "确认运行", "需要你确认",
 }
 
 var workingPhrases = []string{
-	"esc to interrupt", "ctrl+c to interrupt", "ctrl-c to interrupt", "esc to cancel", "(esc to", "press esc to stop",
-	"working (", "thinking…", "thinking...", "generating…", "generating...", "running…",
-	"按 esc 中断", "正在思考",
+	"esc to interrupt", "ctrl+c to interrupt", "ctrl-c to interrupt", "ctrl+c to cancel", "ctrl+c to stop",
+	"esc to cancel", "esc to stop", "(esc to", "press esc to stop", "press esc to cancel",
+	"working (", "working…", "working...", "thinking…", "thinking...", "generating…", "generating...",
+	"running…", "analyzing…", "analyzing...",
+	"按 esc 中断", "按 esc 取消", "正在思考", "正在生成", "正在分析", "正在执行",
+}
+
+var idleAgentHints = []string{
+	"? for shortcuts", "ask codex", "type your message", "claude code", "gemini cli",
+	"opencode", "qwen code", "kimi cli", "cursor agent", "send a message",
 }
 
 const spinnerRunes = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⠁⠂⠄⡀⢀⠠⠐⠈✻✽✶✳✢·◐◓◑◒"
@@ -90,4 +99,45 @@ func ClassifyAgentScreen(raw []byte) (status protocol.AIStatus, known bool) {
 		}
 	}
 	return protocol.AIIdle, false
+}
+
+// ScreenShowsAgent reports whether a remote/multiplexed terminal screen (e.g. ssh or tmux)
+// currently displays an active AI agent TUI rather than a plain shell prompt.
+func ScreenShowsAgent(raw []byte, altScreen bool) bool {
+	lines, title := screenLines(raw, 16)
+	lowTitle := strings.ToLower(strings.TrimSpace(title))
+	for _, h := range []string{"claude", "codex", "gemini", "opencode", "aider", "qwen", "kimi", "goose", "crush", "amp"} {
+		if strings.Contains(lowTitle, h) {
+			if !looksLikeShellPrompt(lines) {
+				return true
+			}
+		}
+	}
+	if len(lines) == 0 || looksLikeShellPrompt(lines) {
+		return false
+	}
+	recent := lines
+	if len(recent) > 8 {
+		recent = recent[len(recent)-8:]
+	}
+	low := strings.ToLower(strings.Join(recent, "\n"))
+	for _, h := range idleAgentHints {
+		if strings.Contains(low, h) {
+			return true
+		}
+	}
+	return altScreen && strings.ContainsAny(low, "╭╰❯›▌")
+}
+
+func looksLikeShellPrompt(lines []string) bool {
+	if len(lines) == 0 {
+		return false
+	}
+	last := strings.TrimSpace(lines[len(lines)-1])
+	for _, sfx := range []string{"$", "%", "#"} {
+		if strings.HasSuffix(last, sfx) && (strings.Contains(last, "@") || strings.Contains(last, "~") || strings.Contains(last, "/")) {
+			return true
+		}
+	}
+	return false
 }

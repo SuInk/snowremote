@@ -3,7 +3,12 @@ package com.anyremote.app.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.Manifest
+import android.app.Activity
+import android.speech.RecognizerIntent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -30,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -77,6 +83,9 @@ import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.SshHost
 import com.anyremote.app.core.SshSession
+import com.anyremote.app.core.VoiceBar
+import com.anyremote.app.core.VoiceController
+import com.anyremote.app.core.rememberVoiceController
 import com.anyremote.app.term.TerminalKeyBar
 import com.anyremote.app.term.TerminalView
 import kotlinx.coroutines.delay
@@ -326,6 +335,18 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
     }
     var showKey by remember { mutableStateOf(false) }
     val h = s.host
+    val voice = rememberVoiceController()
+    val sshSpeechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val words = if (res.resultCode == Activity.RESULT_OK) {
+            res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        } else null
+        voice.onActivitySpeechResult(words, VoiceController.Target.Ssh, model.core)
+    }
+    val sshMicPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted && !voice.start(VoiceController.Target.Ssh)) {
+            runCatching { sshSpeechLauncher.launch(VoiceController.recognizerIntent()) }
+        }
+    }
 
     LaunchedEffect(s.phase) {
         if (s.phase == SshSession.Phase.CONNECTED) s.terminal.showKeyboard()
@@ -347,6 +368,17 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
                 Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (s.phase == SshSession.Phase.CONNECTED) {
+                IconButton(onClick = {
+                    if (voice.hasMicPermission()) {
+                        if (!voice.start(VoiceController.Target.Ssh)) {
+                            runCatching { sshSpeechLauncher.launch(VoiceController.recognizerIntent()) }
+                        }
+                    } else {
+                        sshMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                }) {
+                    Icon(Icons.Filled.Mic, "说话")
+                }
                 Box(Modifier.size(7.dp).background(Color(0xFF30D158), RoundedCornerShape(50)))
             }
         }
@@ -376,7 +408,17 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
                 SshSession.Phase.CONNECTED -> Unit
             }
         }
-        if (s.phase == SshSession.Phase.CONNECTED) TerminalKeyBar(s.terminal)
+        if (s.phase == SshSession.Phase.CONNECTED) {
+            if (!voice.isIdle) {
+                VoiceBar(
+                    voice = voice,
+                    target = VoiceController.Target.Ssh,
+                    core = model.core,
+                    showIdleButton = false,
+                )
+            }
+            TerminalKeyBar(s.terminal)
+        }
     }
     }
 

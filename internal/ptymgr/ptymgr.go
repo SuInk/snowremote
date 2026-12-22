@@ -96,20 +96,24 @@ type ptyBackend interface {
 	Resize(cols, rows uint16) error
 	Wait() int
 	Kill() error
+	AgentActive() (agent, remote bool)
 }
 
 // Session represents a persistent pseudo-terminal session decoupled from network connections.
 type Session struct {
-	mu        sync.Mutex
-	info      protocol.TermSessionInfo
-	pty       ptyBackend
-	ring      *ringBuffer
-	subs      map[uint64]chan []byte
-	sizes     map[uint64][2]uint16 // each attached device's screen, cols × rows
-	nextSubID uint64
-	done      chan struct{}
-	onExit    func(sessionID string, code int)
-	codex     *codexServer // Codex's app server behind the screen, which takes speech; nil without
+	mu             sync.Mutex
+	info           protocol.TermSessionInfo
+	pty            ptyBackend
+	ring           *ringBuffer
+	subs           map[uint64]chan []byte
+	sizes          map[uint64][2]uint16 // each attached device's screen, cols × rows
+	nextSubID      uint64
+	done           chan struct{}
+	onExit         func(sessionID string, code int)
+	codex          *codexServer // Codex's app server behind the screen, which takes speech; nil without
+	bracketedPaste bool         // program enabled DECSET 2004 (\x1b[?2004h) and hasn't turned it off
+	altScreen      bool         // program entered alternate screen (\x1b[?1049h / 1047h / 47h)
+	modeTail       []byte       // trailing escape bytes from previous read chunk
 }
 
 func (s *Session) Info() protocol.TermSessionInfo {
@@ -118,11 +122,17 @@ func (s *Session) Info() protocol.TermSessionInfo {
 	cp.Clients = len(s.subs)
 	tail := s.ring.Tail(8 * 1024)
 	codex := s.codex
+	pty := s.pty
+	altScreen := s.altScreen
 	s.mu.Unlock()
 	if cp.Running {
 		// An AI agent's session says what it's doing; a plain shell only when an agent runs in it.
 		st, known := ClassifyAgentScreen(tail)
-		agent := cp.PresetID != "" && cp.PresetID != "shell"
+		agent := (cp.PresetID != "" && cp.PresetID != "shell") || isAgentCommand(cp.Command)
+		if !agent && pty != nil {
+			fgAgent, fgRemote := pty.AgentActive()
+			agent = fgAgent || (fgRemote && (known || ScreenShowsAgent(tail, altScreen)))
+		}
 		if known || agent {
 			cp.AIStatus = st
 		}
@@ -240,6 +250,7 @@ func (s *Session) readLoop() {
 			copy(chunk, buf[:n])
 
 			s.mu.Lock()
+			s.updateTermModes(chunk)
 			s.ring.Write(chunk)
 			for _, ch := range s.subs {
 				select {
@@ -285,6 +296,48 @@ func (s *Session) readLoop() {
 	if onExit != nil {
 		onExit(sid, exitCode)
 	}
+}
+
+// updateTermModes tracks DECSET/DECRST sequences emitted by TUI apps (bracketed paste 2004 and
+// alternate screen 1049/1047/47) across chunk boundaries. Must be called with s.mu held.
+func (s *Session) updateTermModes(chunk []byte) {
+	buf := chunk
+	if len(s.modeTail) > 0 {
+		buf = make([]byte, 0, len(s.modeTail)+len(chunk))
+		buf = append(buf, s.modeTail...)
+		buf = append(buf, chunk...)
+	}
+	for i := 0; i < len(buf); i++ {
+		if buf[i] != 0x1b {
+			continue
+		}
+		rest := buf[i:]
+		if len(rest) >= 2 && rest[1] == 'c' { // RIS full terminal reset
+			s.bracketedPaste = false
+			s.altScreen = false
+			continue
+		}
+		switch {
+		case hasPrefixBytes(rest, "\x1b[?2004h"):
+			s.bracketedPaste = true
+		case hasPrefixBytes(rest, "\x1b[?2004l"):
+			s.bracketedPaste = false
+		case hasPrefixBytes(rest, "\x1b[?1049h"), hasPrefixBytes(rest, "\x1b[?1047h"), hasPrefixBytes(rest, "\x1b[?47h"):
+			s.altScreen = true
+		case hasPrefixBytes(rest, "\x1b[?1049l"), hasPrefixBytes(rest, "\x1b[?1047l"), hasPrefixBytes(rest, "\x1b[?47l"):
+			s.altScreen = false
+		}
+	}
+	const keep = 12
+	if len(buf) > keep {
+		s.modeTail = append(s.modeTail[:0], buf[len(buf)-keep:]...)
+	} else {
+		s.modeTail = append(s.modeTail[:0], buf...)
+	}
+}
+
+func hasPrefixBytes(b []byte, prefix string) bool {
+	return len(b) >= len(prefix) && string(b[:len(prefix)]) == prefix
 }
 
 // Manager maintains all active and recently exited headless CLI sessions on the Host.

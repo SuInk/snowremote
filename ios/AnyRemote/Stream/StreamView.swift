@@ -13,6 +13,7 @@ struct StreamView: View {
     @State private var split: StreamSession?
     @State private var splitActive = false
     @State private var homeScreenHelp = false
+    @State private var voiceToggleTick = 0
     /// What the bottom row has open above it (切换, 操作, 快捷键), or none.
     @State private var panel: StreamPanel?
 
@@ -24,11 +25,18 @@ struct StreamView: View {
 
     private var active: StreamSession { splitActive ? (split ?? session) : session }
 
-    /// Where speech goes. The AI chat apps get it sent, as their terminals do; anywhere else it is
-    /// only typed: it could be a message to someone, or code.
+    /// Where speech goes: pure AI chat apps auto-submit; AI IDEs type immediately without an unsure
+    /// dialog and let the user toggle one-tap auto-submit ("直发"); generic windows type only.
     private var voiceTarget: VoiceInput.Target {
+        _ = voiceToggleTick
         let t = active.target
-        return .window(t.window.windowID, submit: !t.isDesktop && ["claude", "codex"].contains(t.app.id))
+        if t.isDesktop {
+            return .window(t.window.windowID, submit: false)
+        }
+        let app = model.snapshot?.apps.first(where: { $0.id == t.app.id }) ?? t.app
+        let submit = VoiceInput.autoSubmit(for: app)
+        let toggleApp = app.effectiveWindowVoice == "type" ? app.id : nil
+        return .window(t.window.windowID, submit: submit, toggleAppID: toggleApp)
     }
 
     init(target: StreamTarget, model: AppModel) {
@@ -58,7 +66,7 @@ struct StreamView: View {
                 if voice.phase != .idle {
                     // Speaking to the window, in the row's place and as tall: a picture that changed
                     // height would have the computer reshape its window or screen.
-                    VoiceBar(voice: voice, target: voiceTarget) { active.key("enter") }
+                    VoiceBar(voice: voice, target: voiceTarget, pressEnter: { active.key("enter") }, onToggleAutoSubmit: { voiceToggleTick &+= 1 })
                         .frame(height: controlRowHeight + 12)
                 } else {
                     StreamControls(session: session, active: active, voice: voice, typing: $typing, panel: $panel,

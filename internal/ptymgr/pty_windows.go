@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -21,10 +22,15 @@ type winConPTY struct {
 	hpcClosed bool
 
 	proc     windows.Handle
+	procPID  uint32
 	inW      *os.File
 	outR     *os.File
 	waitDone chan struct{}
 	exitCode int
+
+	agentMu                   sync.Mutex
+	agentAt                   time.Time
+	cachedAgent, cachedRemote bool
 }
 
 func ptyStart(cmdPath string, args []string, cwd string, env []string, cols, rows uint16) (ptyBackend, error) {
@@ -123,6 +129,7 @@ func ptyStart(cmdPath string, args []string, cwd string, env []string, cols, row
 	c := &winConPTY{
 		hpc:      hpc,
 		proc:     pi.Process,
+		procPID:  pi.ProcessId,
 		inW:      os.NewFile(uintptr(hostInW), "conpty-in"),
 		outR:     os.NewFile(uintptr(hostOutR), "conpty-out"),
 		waitDone: make(chan struct{}),
@@ -206,4 +213,77 @@ func (c *winConPTY) Close() error {
 		_ = c.outR.Close()
 	}
 	return nil
+}
+
+func (c *winConPTY) AgentActive() (agent, remote bool) {
+	if c.procPID == 0 {
+		return false, false
+	}
+	now := time.Now()
+	c.agentMu.Lock()
+	if now.Sub(c.agentAt) < 400*time.Millisecond {
+		a, r := c.cachedAgent, c.cachedRemote
+		c.agentMu.Unlock()
+		return a, r
+	}
+	c.agentMu.Unlock()
+
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return false, false
+	}
+	defer windows.CloseHandle(snap)
+
+	type procNode struct {
+		ppid uint32
+		exe  string
+	}
+	children := map[uint32][]uint32{}
+	exes := map[uint32]string{}
+	var pe windows.ProcessEntry32
+	pe.Size = uint32(unsafe.Sizeof(pe))
+	if err := windows.Process32First(snap, &pe); err == nil {
+		for {
+			pid := pe.ProcessID
+			exes[pid] = windows.UTF16ToString(pe.ExeFile[:])
+			children[pe.ParentProcessID] = append(children[pe.ParentProcessID], pid)
+			if windows.Process32Next(snap, &pe) != nil {
+				break
+			}
+		}
+	}
+
+	queue := []uint32{c.procPID}
+	seen := map[uint32]bool{c.procPID: true}
+	for depth := 0; depth < 4 && len(queue) > 0; depth++ {
+		var next []uint32
+		for _, p := range queue {
+			for _, child := range children[p] {
+				if seen[child] {
+					continue
+				}
+				seen[child] = true
+				next = append(next, child)
+				a, r := classifyArgv([]string{exes[child]})
+				if a {
+					c.storeAgentCache(now, true, false)
+					return true, false
+				}
+				if r {
+					remote = true
+				}
+			}
+		}
+		queue = next
+	}
+	c.storeAgentCache(now, false, remote)
+	return false, remote
+}
+
+func (c *winConPTY) storeAgentCache(at time.Time, agent, remote bool) {
+	c.agentMu.Lock()
+	c.agentAt = at
+	c.cachedAgent = agent
+	c.cachedRemote = remote
+	c.agentMu.Unlock()
 }

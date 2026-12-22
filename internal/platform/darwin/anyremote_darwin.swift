@@ -3448,10 +3448,13 @@ public func ar_typing_target(_ windowID: UInt32) -> Int32 {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 0.3)
     enableAppAX(pid, app)
+    let customCanvas = isCustomCanvasApp(pid)
     var focused: CFTypeRef?
     let err = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focused)
     if err == .cannotComplete || err == .apiDisabled || err == .notImplemented { return -1 }
-    guard err == .success, let f = focused, CFGetTypeID(f) == AXUIElementGetTypeID() else { return 0 }
+    guard err == .success, let f = focused, CFGetTypeID(f) == AXUIElementGetTypeID() else {
+        return customCanvas ? -1 : 0
+    }
     let el = f as! AXUIElement
     if let bounds {
         // The app may be typing in another of its windows.
@@ -3459,7 +3462,7 @@ public func ar_typing_target(_ windowID: UInt32) -> Int32 {
         var win: CFTypeRef?
         if AXUIElementCopyAttributeValue(el, kAXWindowAttribute as CFString, &win) == .success, let win, !CFEqual(win, want) { return 0 }
     }
-    guard let box = textBox(around: el) else { return 0 }
+    guard let box = textBox(around: el) else { return customCanvas ? -1 : 0 }
     return axString(box, kAXSubroleAttribute as String) == (kAXSecureTextFieldSubrole as String) ? 2 : 1
 }
 
@@ -3501,13 +3504,23 @@ private func enableAppAX(_ pid: pid_t, _ app: AXUIElement) {
     }
 }
 
+/// Apps that render their entire interface on a GPU canvas (GPUI, Metal, or custom desktop shell)
+/// without exposing standard Cocoa AXTextField/AXTextArea elements for their AI prompt box.
+private func isCustomCanvasApp(_ pid: pid_t) -> Bool {
+    guard let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier?.lowercased() else { return false }
+    let custom = ["com.openai.codex", "dev.zed.", "dev.warp."]
+    return custom.contains { id.hasPrefix($0) || id.contains($0) }
+}
+
 // What an AI app shows while it works, or while it waits for a yes/no. Labels are compared after
 // dropping a shortcut hint such as "Stop (⌘⌫)" or "Cancel (Esc)".
 private let aiWorkingLabels: Set<String> = ["stop", "stop generating", "stop response", "stop streaming", "stop agent",
-                                            "stop run", "cancel generation", "cancel request", "cancel run", "interrupt",
-                                            "停止", "停止生成", "停止响应", "停止回答", "中断", "终止"]
-private let aiApprovalLabels: Set<String> = ["allow", "allow once", "always allow", "allow for this chat", "deny", "approve",
-                                             "reject", "允许", "允许一次", "始终允许", "拒绝", "批准"]
+                                            "stop run", "stop task", "stop execution", "cancel generation",
+                                            "cancel request", "cancel run", "interrupt",
+                                            "停止", "停止生成", "停止响应", "停止回答", "停止任务", "停止执行", "中断", "终止"]
+private let aiApprovalLabels: Set<String> = ["allow", "allow once", "always allow", "allow for this chat", "allow tool",
+                                             "deny", "approve", "approve once", "always approve", "reject", "run command",
+                                             "允许", "允许一次", "始终允许", "允许运行", "拒绝", "批准", "确认执行"]
 
 private func normalizedLabel(_ s: String) -> String {
     var t = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

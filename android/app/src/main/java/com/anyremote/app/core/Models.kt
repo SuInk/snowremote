@@ -27,6 +27,7 @@ data class HostInfo(
     @SerialName("can_unlock") val canUnlock: Boolean = false,
     @SerialName("login_user") val loginUser: String = "",
     @SerialName("resized_windows") val resizedWindows: Int = 0,
+    @SerialName("window_voice") val windowVoice: Boolean = false,
     /// It goes between its desktops (Spaces) when asked, and lists its installed apps.
     val spaces: Boolean = false,
     @SerialName("app_list") val appList: Boolean = false,
@@ -69,9 +70,18 @@ data class AppEntry(
     @SerialName("installed_gui") val installedGui: Boolean = false,
     @SerialName("installed_cli") val installedCli: Boolean = false,
     @SerialName("running_gui") val runningGui: Boolean = false,
+    @SerialName("window_voice") val windowVoice: String = "",
     val windows: List<WindowInfo> = emptyList(),
 ) {
     val isAICoding: Boolean get() = category == "ai_coding"
+
+    val effectiveWindowVoice: String
+        get() = when {
+            windowVoice.isNotEmpty() -> windowVoice
+            id in setOf("claude", "codex", "goose", "opencode") -> "submit"
+            isAICoding -> "type"
+            else -> ""
+        }
 }
 
 @Serializable
@@ -84,6 +94,7 @@ data class TermSession(
     val running: Boolean = false,
     @SerialName("exit_code") val exitCode: Int = 0,
     @SerialName("ai_status") val aiStatus: String? = null,
+    val voice: String = "",
 )
 
 @Serializable

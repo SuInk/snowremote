@@ -222,6 +222,12 @@ const (
 	CategoryGeneral  AppCategory = "general"
 )
 
+// How speech said to an app's window is handled, AppEntry.WindowVoice.
+const (
+	WindowVoiceSubmit = "submit" // pure AI chat window: type without unsure prompt and press Enter
+	WindowVoiceType   = "type"   // AI IDE or agent terminal: type without unsure prompt; Enter only when asked
+)
+
 // AppEntry describes an application (GUI and/or CLI) available on the Host.
 type AppEntry struct {
 	ID           string       `json:"id"`
@@ -234,6 +240,7 @@ type AppEntry struct {
 	InstalledGUI bool         `json:"installed_gui"`
 	InstalledCLI bool         `json:"installed_cli"`
 	RunningGUI   bool         `json:"running_gui"`
+	WindowVoice  string       `json:"window_voice,omitempty"`
 	Windows      []WindowInfo `json:"windows,omitempty"`
 }
 

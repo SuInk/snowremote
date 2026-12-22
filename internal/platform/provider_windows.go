@@ -48,6 +48,8 @@ var (
 	pGetWindowRect                 = user32.NewProc("GetWindowRect")
 	pGetWindow                     = user32.NewProc("GetWindow")
 	pGetWindowLongW                = user32.NewProc("GetWindowLongW")
+	pGetClassNameW                 = user32.NewProc("GetClassNameW")
+	pGetGUIThreadInfo              = user32.NewProc("GetGUIThreadInfo")
 	pGetForegroundWindow           = user32.NewProc("GetForegroundWindow")
 	pSetForegroundWindow           = user32.NewProc("SetForegroundWindow")
 	pShowWindow                    = user32.NewProc("ShowWindow")
@@ -109,6 +111,67 @@ func (p *winProvider) Permissions() PermissionStatus {
 func (p *winProvider) RequestPermissions() {}
 
 func (p *winProvider) LockStatus() ScreenLockStatus { return winLockStatus() }
+
+type winGUIThreadInfo struct {
+	cbSize        uint32
+	flags         uint32
+	hwndActive    uintptr
+	hwndFocus     uintptr
+	hwndCapture   uintptr
+	hwndMenuOwner uintptr
+	hwndMoveSize  uintptr
+	hwndCaret     uintptr
+	rcCaret       winRect
+}
+
+// TypingTarget inspects the focused Win32 control of windowID (or the foreground window for a
+// whole-display stream): it flags password fields, recognizes native Edit/RichEdit/caret boxes, and
+// returns TypingUnknown for Chromium/GPUI surfaces or background windows whose focus isn't visible
+// to Win32 until focused.
+func (p *winProvider) TypingTarget(windowID uint32) TypingTarget {
+	fg, _, _ := pGetForegroundWindow.Call()
+	hwnd := uintptr(windowID)
+	if protocol.IsDisplayStream(windowID) {
+		hwnd = fg
+	}
+	if hwnd == 0 {
+		return TypingUnknown
+	}
+	if r, _, _ := pIsWindow.Call(hwnd); r == 0 {
+		return TypingUnknown
+	}
+	tid, _, _ := pGetWindowThreadProcessId.Call(hwnd, 0)
+	if tid == 0 {
+		return TypingUnknown
+	}
+	var gti winGUIThreadInfo
+	gti.cbSize = uint32(unsafe.Sizeof(gti))
+	if r, _, _ := pGetGUIThreadInfo.Call(tid, uintptr(unsafe.Pointer(&gti))); r == 0 {
+		return TypingUnknown
+	}
+	if gti.hwndFocus == 0 {
+		return TypingUnknown
+	}
+	var clsBuf [64]uint16
+	n, _, _ := pGetClassNameW.Call(gti.hwndFocus, uintptr(unsafe.Pointer(&clsBuf[0])), uintptr(len(clsBuf)))
+	cls := strings.ToLower(windows.UTF16ToString(clsBuf[:n]))
+	const (
+		gwlStyle      = ^uintptr(15) // -16
+		esPassword    = 0x0020
+		guiCaretBlink = 0x00000001
+	)
+	if cls == "edit" || strings.Contains(cls, "edit") {
+		style, _, _ := pGetWindowLongW.Call(gti.hwndFocus, gwlStyle)
+		if style&esPassword != 0 {
+			return TypingPassword
+		}
+		return TypingTextBox
+	}
+	if strings.Contains(cls, "scintilla") || gti.hwndCaret != 0 || gti.flags&guiCaretBlink != 0 {
+		return TypingTextBox
+	}
+	return TypingUnknown
+}
 
 func (p *winProvider) UnlockScreen(password string, verifyOnly bool) (bool, error) {
 	return false, errors.New("Windows 主机暂不支持远程解锁屏幕")
