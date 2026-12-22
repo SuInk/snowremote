@@ -745,7 +745,7 @@ func (a *App) buildAccountMenu(m *ui.Menu, name string) {
 	m.Separator()
 	if a.signedIn() {
 		if item(m.Item(tr("退出登录")), tr("退出登录"), "rectangle.portrait.and.arrow.right", svgArrowRight).Chosen() {
-			a.signOutAccount()
+			a.askSignOut()
 		}
 	} else if item(m.Item(tr("登录…")), tr("登录…"), "person.crop.circle", svgUser).Chosen() {
 		a.openSignIn()

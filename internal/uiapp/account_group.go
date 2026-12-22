@@ -66,8 +66,7 @@ func (a *App) renderAccountGroup(c *ui.Context) {
 				if macButton(c.Key("acct-row"), tr("管理…"), false).Clicked() {
 					a.openSignIn()
 				}
-			case a.tailnetSignedIn():
-			default:
+			default: // also on Tailscale alone: the AnyRemote account is another one
 				if macButton(c.Key("acct-row"), tr("登录…"), true).Clicked() {
 					a.openSignIn()
 				}
@@ -76,19 +75,15 @@ func (a *App) renderAccountGroup(c *ui.Context) {
 	})
 }
 
-// accountSignInWay is the way the AnyRemote account signed in, as a person reads it: the first of its
-// linked identities. "" when not known.
+// accountSignInWay is the way this device signed in to the AnyRemote account, as a person reads it. ""
+// when not known.
 func (a *App) accountSignInWay() string {
-	for _, id := range a.acctStatus.Identities {
-		switch id.Provider {
-		case "email":
-			return tr("邮箱")
-		case "password":
-			return tr("用户名密码")
-		case "":
-		default:
-			return providerName(id.Provider)
-		}
+	switch p := a.acctStatus.Provider; p {
+	case "email":
+		return tr("邮箱")
+	case "password":
+		return tr("用户名密码")
+	default:
+		return providerName(p)
 	}
-	return ""
 }

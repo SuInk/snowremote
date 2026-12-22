@@ -151,6 +151,9 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.signInOpen {
 		a.renderMacSignInDialog(c)
 	}
+	if a.signOutAsk {
+		a.renderSignOutSheet(c)
+	}
 	if a.hostOffAsk {
 		a.renderHostOffSheet(c)
 	}

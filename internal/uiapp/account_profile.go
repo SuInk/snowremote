@@ -132,7 +132,7 @@ func (a *App) renderProfileCard(c *ui.Context) {
 			})
 		})
 		if pillButton(c.Key("acct-out"), tr("退出登录"), false, 32).Clicked() {
-			a.signOutAccount()
+			a.askSignOut()
 		}
 	})
 }

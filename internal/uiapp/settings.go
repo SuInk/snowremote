@@ -93,8 +93,9 @@ type UserSettings struct {
 
 	// The AnyRemote account (account_ui.go): the devices on it trust each other without pairing codes.
 	// The sign-in itself is in the Keychain, not here.
-	AccountService string `json:"account_service,omitempty"` // "" is defaultAccountService
-	AccountUser    string `json:"account_user,omitempty"`    // shown while signed out, to sign in again
+	AccountService string `json:"account_service,omitempty"`  // "" is defaultAccountService
+	AccountUser    string `json:"account_user,omitempty"`     // shown while signed out, to sign in again
+	LastSignInWay  string `json:"last_sign_in_way,omitempty"` // "github", …: offered first, as 上次使用
 
 	// Which apps' windows the 窗口 page shows (remote_apps.go), by app ID: AI apps unless hidden,
 	// any other app once pinned. The same rule as the phones' home page.

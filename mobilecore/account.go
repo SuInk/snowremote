@@ -36,6 +36,7 @@ type AccountSession struct {
 	AccountID       string `json:"account_id"`
 	DeviceID        string `json:"device_id"`
 	Username        string `json:"username,omitempty"`
+	Provider        string `json:"provider,omitempty"` // the way this device signed in ("github", …)
 	RefreshToken    string `json:"refresh_token"`
 	AccessToken     string `json:"access_token,omitempty"`
 	AccessExpiresAt int64  `json:"access_expires_at,omitempty"`
@@ -57,6 +58,16 @@ type AccountStatus struct {
 	NameSet bool   `json:"name_set,omitempty"`
 	// AvatarURL names the account's picture; AccountAvatar downloads it.
 	AvatarURL string `json:"avatar_url,omitempty"`
+	// Provider is the way this device signed in ("" when not known).
+	Provider string `json:"provider,omitempty"`
+	// NewWay ({"provider", "label"}) is set, and nothing else, when a sign-in's way has no account yet:
+	// this device is not signed in. Ask the person whether they already have an account, then call
+	// AccountCreateNew, or AccountUseExisting and sign in the way they used before (which also adds the
+	// new way to that account); AccountForgetNewWay when they give up.
+	NewWay *accountsession.NewWay `json:"new_way,omitempty"`
+	// Linked is the way such a sign-in added; LinkError why it couldn't be (the sign-in went through).
+	Linked    string `json:"linked,omitempty"`
+	LinkError string `json:"link_error,omitempty"`
 }
 
 func accountPlatform() string {
@@ -99,6 +110,18 @@ func (c *Core) AccountRegister(serviceURL, username, password string) (string, e
 func (c *Core) AccountSignIn(serviceURL, username, password string) (string, error) {
 	return statusJSON(c.account().SignIn(serviceURL, username, password))
 }
+
+// AccountCreateNew makes a new account for the way the last sign-in's new_way named, and signs in to it.
+func (c *Core) AccountCreateNew() (string, error) {
+	return statusJSON(c.account().CreateNew())
+}
+
+// AccountUseExisting says the person already has an account: the next sign-in also adds the way
+// new_way named to it.
+func (c *Core) AccountUseExisting() { c.account().UseExisting() }
+
+// AccountForgetNewWay drops a new_way the person gave up on.
+func (c *Core) AccountForgetNewWay() { c.account().ForgetNewWay() }
 
 // AccountRestore takes back the sign-in the app kept (EventAccountSession's payload) on launch.
 func (c *Core) AccountRestore(sessionJSON string) error {
