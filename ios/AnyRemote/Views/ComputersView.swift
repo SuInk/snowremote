@@ -141,12 +141,9 @@ struct ComputerList: View {
                     .accessibilityLabel("刷新")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Menu {
-                        Button { addingSSH = true } label: { Label("添加 SSH 服务器", systemImage: "terminal") }
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .accessibilityLabel("添加 SSH 服务器")
+                    // The one thing to add: its page at once, not a menu of one.
+                    Button { addingSSH = true } label: { Image(systemName: "plus") }
+                        .accessibilityLabel("添加 SSH 服务器")
                 }
             }
             .signInSheet($signingIn)
