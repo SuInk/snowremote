@@ -38,7 +38,7 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 
 	a.localHost = nil // both hosts are on 127.0.0.1 here, which the app refuses while it has its own
 	a.page = navDevices
-	until("电脑", func() bool { return tt.HasText("在线 1") && tt.HasText("miku.local") && tt.HasText("设置") })
+	until("电脑", func() bool { return tt.HasText("在线 1") && tt.HasText("miku.local") && tt.HasText("我的") })
 	snap(t, tt, "phone_computers.png")
 
 	// A card goes into the computer's desktop once connected; 取消 stops that.
@@ -67,10 +67,10 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 
 	// A new terminal opens over the list, without the tab bar; back keeps it running, and lists it.
 	a.createAndOpenTerm("shell", "终端")
-	until("the new terminal", func() bool { return a.termConn != nil && tt.HasText("执行") && !tt.HasText("设置") })
+	until("the new terminal", func() bool { return a.termConn != nil && tt.HasText("执行") && !tt.HasText("我的") })
 	snap(t, tt, "phone_terminal_open.png")
 	click("返回")
-	until("back to the list", func() bool { return !a.phoneTermOpen() && tt.HasText("运行中") && tt.HasText("设置") })
+	until("back to the list", func() bool { return !a.phoneTermOpen() && tt.HasText("运行中") && tt.HasText("我的") })
 	a.endTerminal(a.snapshot.Sessions[0].SessionID)
 	until("ending it", func() bool { return !tt.HasText("运行中") })
 
@@ -79,8 +79,8 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 	snap(t, tt, "phone_windows.png")
 
 	a.localHost = mine
-	click("设置")
-	until("设置", func() bool { return tt.HasText("手机和当前连接") && tt.HasText("控制别的电脑") })
+	click("我的")
+	until("我的", func() bool { return tt.HasText("手机和当前连接") && tt.HasText("控制别的电脑") })
 	snap(t, tt, "phone_settings.png")
 	click("控制别的电脑")
 	until("控制别的电脑", func() bool { return tt.HasText("画质") && tt.HasText("播放电脑的声音") })
