@@ -1172,5 +1172,18 @@
   "用原来的方式登录": "Sign in the way you did before",
   "登录后，%s 也会绑上，以后两种方式都能用。": "%s is linked once you sign in; both ways work from then on.",
   "上次使用": "Last used",
-  "我的": "Me"
+  "我的": "Me",
+  "合并到一起？": "Merge the two?",
+  "这个%s以前单独登录过 AnyRemote，有自己的设备。合并后，两边的登录方式和设备会在一起。": "This %s was used with AnyRemote on its own and has its own devices. Once merged, the sign-in ways and devices of both are together.",
+  "一起过来的登录方式": "Sign-in ways that come along",
+  "一起过来的设备": "Devices that come along",
+  "合并后不能再分开。那边的恢复码会作废，这边的照常能用；装着旧版 App 的设备要重新登录一次。": "This can't be undone. The other side's recovery code stops working, yours still works; devices with an older app must sign in once more.",
+  "合并": "Merge",
+  "已合并。那些设备联网后会自动过来。": "Merged. Those devices move over by themselves once online.",
+  "注销账号…": "Delete Account…",
+  "注销账号？": "Delete account?",
+  "删除账号和里面的所有内容，不能恢复。": "Deletes the account and everything in it. This can't be undone.",
+  "登录方式、设备列表、昵称和头像会立即删除，不能恢复。账号里的 %d 台设备都会退出登录，之后要重新配对才能互相连接。": "The sign-in ways, device list, name and picture are deleted at once and can't be recovered. All %d devices on the account are signed out, and must pair again to connect to each other.",
+  "注销": "Delete",
+  "账号已注销": "Account deleted"
 }

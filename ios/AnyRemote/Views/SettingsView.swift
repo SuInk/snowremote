@@ -347,6 +347,7 @@ private struct PendingApprovalView: View {
 private struct SignedInView: View {
     @EnvironmentObject private var model: AppModel
     @State private var confirmSignOut = false
+    @State private var confirmDelete = false
     @State private var removing: AccountDevice?
     @State private var changePassword = false
 
@@ -416,6 +417,18 @@ private struct SignedInView: View {
             Section {
                 Button("退出登录", role: .destructive) { confirmSignOut = true }
             }
+
+            Section {
+                Button("注销账号", role: .destructive) { confirmDelete = true }
+                    .disabled(model.accountBusy)
+                    .confirmationDialog("注销账号？", isPresented: $confirmDelete, titleVisibility: .visible) {
+                        Button("注销", role: .destructive) { Task { await model.deleteAccount() } }
+                    } message: {
+                        Text("登录方式、设备列表、昵称和头像会立即删除，不能恢复。账号里的 \(max(1, model.account?.devices.count ?? 1)) 台设备都会退出登录，之后要重新配对才能互相连接。")
+                    }
+            } footer: {
+                Text("删除账号和里面的所有内容，不能恢复。")
+            }
         }
         .refreshable { await model.refreshAccount(showError: true) }
         .task { await model.refreshAccount(showError: true) }
@@ -430,6 +443,9 @@ private struct SignedInView: View {
             Text("它会被退出登录，之后连接要重新输配对码。")
         }
         .sheet(isPresented: $changePassword) { ChangePasswordSheet() }
+        .sheet(isPresented: Binding(get: { model.mergeOffer != nil }, set: { if !$0 { model.mergeOffer = nil } })) {
+            if let o = model.mergeOffer { MergeSheet(offer: o) }
+        }
     }
 }
 
@@ -492,6 +508,10 @@ private struct SignInMethodsSection: View {
             if model.account?.identity("email") != nil {
                 row(provider: "email", title: "邮箱", symbol: "envelope.fill", available: false) {}
             }
+            // After a merge the account can have two of a kind; the rows above show the first.
+            ForEach(ids.filter { i in i.provider != "passkey" && model.account?.identity(i.provider)?.id != i.id }) { i in
+                boundRow(i, symbol: "person.crop.circle", title: name(i.provider), sub: i.detail, removable: true)
+            }
         } header: {
             Text("登录方式")
         } footer: {
@@ -508,7 +528,9 @@ private struct SignInMethodsSection: View {
         .sheet(isPresented: $settingPassword) { LinkPasswordSheet() }
     }
 
-    private func name(_ provider: String) -> String {
+    private func name(_ provider: String) -> String { Self.wayName(provider) }
+
+    static func wayName(_ provider: String) -> String {
         switch provider {
         case "password": return "用户名和密码"
         case "github": return "GitHub"
@@ -523,15 +545,19 @@ private struct SignInMethodsSection: View {
         }
     }
 
-    @ViewBuilder
     private func passkeyRow(_ ident: AccountIdentity, number: Int, removable: Bool) -> some View {
+        boundRow(ident, symbol: "person.badge.key.fill", title: "Passkey \(number)", sub: "已添加", removable: removable)
+    }
+
+    @ViewBuilder
+    private func boundRow(_ ident: AccountIdentity, symbol: String, title: String, sub: String, removable: Bool) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: "person.badge.key.fill")
+            Image(systemName: symbol)
                 .foregroundStyle(Color.accentColor)
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Passkey \(number)")
-                Text("已添加").font(.subheadline).foregroundStyle(Color.secondary)
+                Text(title)
+                Text(sub).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1).truncationMode(.middle)
             }
             Spacer()
             if !removable {
@@ -580,6 +606,56 @@ private struct SignInMethodsSection: View {
                 Button("解绑", role: .destructive) { unlinking = bound }
             }
         }
+    }
+}
+
+/// The way just bound was used with AnyRemote on its own: shows what comes along, and merges the two.
+private struct MergeSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let offer: AccountStatus.MergeOffer
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text("这个 \(SignInMethodsSection.wayName(offer.provider)) 以前单独登录过 AnyRemote，有自己的设备。合并后，两边的登录方式和设备会在一起。")
+                        .foregroundStyle(.secondary)
+                }
+                Section("一起过来的登录方式") {
+                    ForEach(offer.identities) { i in
+                        LabeledContent(SignInMethodsSection.wayName(i.provider), value: i.detail)
+                    }
+                }
+                if !offer.devices.isEmpty {
+                    Section("一起过来的设备") {
+                        ForEach(Array(offer.devices.enumerated()), id: \.offset) { Text($0.element) }
+                    }
+                }
+                Section {} footer: {
+                    if let err = model.accountError {
+                        Text(err).foregroundStyle(.red)
+                    } else {
+                        Text("合并后不能再分开。那边的恢复码会作废，这边的照常能用；装着旧版 App 的设备要重新登录一次。")
+                    }
+                }
+            }
+            .navigationTitle("合并到一起？")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(model.accountBusy) }
+                ToolbarItem(placement: .confirmationAction) {
+                    if model.accountBusy {
+                        ProgressView()
+                    } else {
+                        Button("合并") { Task { if await model.mergeAccount() { dismiss() } } }
+                    }
+                }
+            }
+        }
+        .interactiveDismissDisabled(model.accountBusy)
+        .onAppear { model.accountError = nil }
+        .onDisappear { model.accountError = nil }
     }
 }
 

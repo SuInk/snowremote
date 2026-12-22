@@ -388,6 +388,9 @@ func (a *App) afterLink(st accountsession.Status, err error, name string) {
 	if err != nil {
 		return // accountCall shows it
 	}
+	if a.mergeAsked(st) {
+		return
+	}
 	a.acctStatus, a.acctFetchedAt = st, time.Now()
 	a.acctNote = fmt.Sprintf(tr("已绑定 %s，以后也可以用它登录"), name)
 }

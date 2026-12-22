@@ -154,6 +154,12 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.signOutAsk {
 		a.renderSignOutSheet(c)
 	}
+	if a.mergeAsk {
+		a.renderMergeSheet(c)
+	}
+	if a.deleteAsk {
+		a.renderDeleteAccountSheet(c)
+	}
 	if a.hostOffAsk {
 		a.renderHostOffSheet(c)
 	}

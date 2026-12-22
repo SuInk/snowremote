@@ -55,6 +55,7 @@ type accountState struct {
 
 	acctNewWay      *accountsession.NewWay // the way just signed in with has no account yet (newway_ui.go)
 	acctUseExisting bool                   // … and the person has one: they sign in to it the old way
+	acctMerge       *account.MergeOffer    // the way just bound is another account's (merge_ui.go)
 	acctDoneText    string                 // what the sign-in sheet says as it closes
 
 	acctBusy       bool
@@ -702,6 +703,13 @@ func (a *App) renderSignedIn(c *ui.Context) {
 				}
 			})
 			ui.Text(c, tr("换新的恢复码后，旧的立即作废。")).FontSize(12.5).TextColor(t.TextMuted)
+			ui.Divider(c)
+			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tr("删除账号和里面的所有内容，不能恢复。")).FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+				if pillButton(c.Key("acct-delete"), tr("注销账号…"), false, 32).Clicked() && !a.acctBusy {
+					a.deleteAsk = true
+				}
+			})
 		})
 	})
 }

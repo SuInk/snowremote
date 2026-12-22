@@ -62,6 +62,9 @@ type Status struct {
 	// sign-in itself went through).
 	Linked    string `json:"linked,omitempty"`
 	LinkError string `json:"link_error,omitempty"`
+	// Merge is set when a Link call found that the way to sign in is another account's: nothing was
+	// added. Show what that account has, and call Merge when the person wants the two to be one.
+	Merge *account.MergeOffer `json:"merge,omitempty"`
 }
 
 // NewWay is a way to sign in that no account has yet.
@@ -97,6 +100,8 @@ type Session struct {
 	cur *Saved
 	// asked is the way to sign in that has no account yet, until the person says what to do with it.
 	asked *newWay
+	// merge is the ticket of the last Status.Merge.
+	merge string
 	// renewedAt is when AccessToken last swapped a token that wasn't active, so a device left waiting
 	// asks the service at most every so often.
 	renewedAt time.Time
@@ -154,6 +159,27 @@ func (s *Session) signedOut() {
 	s.set(nil)
 }
 
+// renew trades the refresh token for new tokens. The account may be another one now: this device's own
+// was merged into it (account.MergeOffer). The next status joins that account's chain; until then the
+// old one, whose devices are moving too, is kept. Under mu.
+func (s *Session) renew(ctx context.Context) error {
+	sv := s.cur
+	res, err := (&account.Client{BaseURL: sv.ServiceURL}).Refresh(ctx, sv.RefreshToken)
+	if err != nil {
+		if account.IsUnauthorized(err) {
+			s.signedOut()
+		}
+		return err
+	}
+	next := *sv
+	next.RefreshToken, next.AccessToken, next.AccessExpiresAt = res.RefreshToken, res.AccessToken, res.AccessExpiresAt
+	if res.AccountID != "" {
+		next.AccountID = res.AccountID
+	}
+	s.set(&next)
+	return nil
+}
+
 // access is a working access token, refreshed when about to run out. Under mu.
 func (s *Session) access(ctx context.Context) (*account.Client, string, error) {
 	sv := s.cur
@@ -164,17 +190,10 @@ func (s *Session) access(ctx context.Context) (*account.Client, string, error) {
 	if sv.AccessToken != "" && time.Until(time.Unix(sv.AccessExpiresAt, 0)) > time.Minute {
 		return cl, sv.AccessToken, nil
 	}
-	res, err := cl.Refresh(ctx, sv.RefreshToken)
-	if err != nil {
-		if account.IsUnauthorized(err) {
-			s.signedOut()
-		}
+	if err := s.renew(ctx); err != nil {
 		return nil, "", err
 	}
-	next := *sv
-	next.RefreshToken, next.AccessToken, next.AccessExpiresAt = res.RefreshToken, res.AccessToken, res.AccessExpiresAt
-	s.set(&next)
-	return cl, next.AccessToken, nil
+	return cl, s.cur.AccessToken, nil
 }
 
 // AccessToken is a working access token, for a gateway that takes account sign-ins; refreshed when
@@ -190,18 +209,10 @@ func (s *Session) AccessToken(ctx context.Context) (string, error) {
 		return tok, err
 	}
 	s.renewedAt = time.Now()
-	sv := s.cur
-	res, err := (&account.Client{BaseURL: sv.ServiceURL}).Refresh(ctx, sv.RefreshToken)
-	if err != nil {
-		if account.IsUnauthorized(err) {
-			s.signedOut()
-		}
+	if err := s.renew(ctx); err != nil {
 		return "", err
 	}
-	next := *sv
-	next.RefreshToken, next.AccessToken, next.AccessExpiresAt = res.RefreshToken, res.AccessToken, res.AccessExpiresAt
-	s.set(&next)
-	return next.AccessToken, nil
+	return s.cur.AccessToken, nil
 }
 
 // tokenStatus reads the device status an access token was issued with, without checking it: only to
@@ -465,6 +476,14 @@ func (s *Session) status(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	me, err := cl.Me(ctx, access)
+	if account.IsUnauthorized(err) {
+		// Off the account, or the account was merged into another: the refresh token knows.
+		if err := s.renew(ctx); err != nil {
+			return Status{}, err
+		}
+		me, err = cl.Me(ctx, s.cur.AccessToken)
+		access = s.cur.AccessToken
+	}
 	if err != nil {
 		if account.IsUnauthorized(err) {
 			s.signedOut()
@@ -540,13 +559,7 @@ func (s *Session) join(ctx context.Context) bool {
 		return false
 	}
 	// The access token still says waiting: swap it for one that says active (a gateway reads it).
-	if sv := s.cur; sv != nil {
-		if res, err := cl.Refresh(ctx, sv.RefreshToken); err == nil {
-			next := *sv
-			next.RefreshToken, next.AccessToken, next.AccessExpiresAt = res.RefreshToken, res.AccessToken, res.AccessExpiresAt
-			s.set(&next)
-		}
-	}
+	_ = s.renew(ctx)
 	return true
 }
 
@@ -853,9 +866,49 @@ func (s *Session) withAccount(call func(context.Context, *account.Client, string
 		return Status{}, err
 	}
 	if err := call(ctx, cl, access); err != nil {
-		return Status{}, err
+		var e *account.Error
+		if !errors.As(err, &e) || e.Merge == nil {
+			return Status{}, err
+		}
+		st, serr := s.status(ctx)
+		if serr != nil {
+			return Status{}, err
+		}
+		offer := *e.Merge
+		s.merge, offer.Ticket = offer.Ticket, ""
+		st.Merge = &offer
+		return st, nil
 	}
 	return s.status(ctx)
+}
+
+// Merge merges the account the last Status.Merge named into the signed-in one: its ways to sign in and
+// its devices move here, and it is gone, with its recovery code.
+func (s *Session) Merge() (Status, error) {
+	return s.withAccount(func(ctx context.Context, cl *account.Client, access string) error {
+		if s.merge == "" {
+			return account.ErrMergeExpired
+		}
+		return cl.MergeAccount(ctx, access, s.merge)
+	})
+}
+
+// DeleteAccount deletes the signed-in account for good, with its ways to sign in and its device list;
+// every device on it is signed out.
+func (s *Session) DeleteAccount() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx, cancel := s.ctx()
+	defer cancel()
+	cl, access, err := s.access(ctx)
+	if err != nil {
+		return err
+	}
+	if err := cl.DeleteAccount(ctx, access); err != nil {
+		return err
+	}
+	s.signedOut()
+	return nil
 }
 
 // ChangePassword changes the account's password from this device.

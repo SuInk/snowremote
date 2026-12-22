@@ -150,6 +150,8 @@ type App struct {
 	removeAsk      deviceRemoval // 我的设备: what the 移除 question is about
 	removeAskOpen  bool
 	lanAsk         *lanAsk // a device on the local network asking to connect (lan_ask_ui.go)
+	mergeAsk       bool    // the 合并 question is open (acctMerge)
+	deleteAsk      bool    // the 注销账号 question is open
 	signOutAsk     bool    // the 退出登录 question is open
 	hostOffAsk     bool    // 设置: the 关闭控制 question is open
 	viewerShown    bool    // its picture has been opened

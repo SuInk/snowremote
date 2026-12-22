@@ -68,6 +68,9 @@ type AccountStatus struct {
 	// Linked is the way such a sign-in added; LinkError why it couldn't be (the sign-in went through).
 	Linked    string `json:"linked,omitempty"`
 	LinkError string `json:"link_error,omitempty"`
+	// Merge ({"provider", "name", "identities", "devices": [names]}) is set when a Link call found that
+	// the way to sign in is another account's: nothing was added. Ask, then call AccountMerge.
+	Merge *account.MergeOffer `json:"merge,omitempty"`
 }
 
 func accountPlatform() string {
@@ -122,6 +125,14 @@ func (c *Core) AccountUseExisting() { c.account().UseExisting() }
 
 // AccountForgetNewWay drops a new_way the person gave up on.
 func (c *Core) AccountForgetNewWay() { c.account().ForgetNewWay() }
+
+// AccountMerge merges the account the last status's merge named into the signed-in one: its ways to
+// sign in and its devices move here, and it is gone. Answers AccountStatus JSON.
+func (c *Core) AccountMerge() (string, error) { return statusJSON(c.account().Merge()) }
+
+// AccountDelete deletes the signed-in account for good and signs this device out; ask first. The
+// account's other devices are signed out too.
+func (c *Core) AccountDelete() error { return c.account().DeleteAccount() }
 
 // AccountRestore takes back the sign-in the app kept (EventAccountSession's payload) on launch.
 func (c *Core) AccountRestore(sessionJSON string) error {

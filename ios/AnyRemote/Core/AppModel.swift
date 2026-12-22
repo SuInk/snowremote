@@ -248,6 +248,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var usingExisting = false
     /// Said once after such a sign-in: the way was added, or why not.
     @Published var signInNote: String?
+    /// The way just bound is another account's: 登录方式 asks whether to merge the two.
+    @Published var mergeOffer: AccountStatus.MergeOffer?
     /// Servers added for SSH terminals.
     @Published private(set) var sshHosts: [SSHHost] = []
     /// Signed in on this phone (it may still be waiting for another device to let it in).
@@ -1739,7 +1741,7 @@ final class AppModel: ObservableObject {
             if let err { throw err }
             return try Self.json(s, as: AccountStatus.self)
         }) { st in
-            if link { account = st } else { signedInWith(st) }
+            if link { linkedWith(st) } else { signedInWith(st) }
         }
     }
 
@@ -1765,7 +1767,7 @@ final class AppModel: ObservableObject {
             if let err { throw err }
             return try Self.json(s, as: AccountStatus.self)
         }) { st in
-            if link { account = st } else { signedInWith(st) }
+            if link { linkedWith(st) } else { signedInWith(st) }
         }
     }
 
@@ -2009,9 +2011,36 @@ final class AppModel: ObservableObject {
             if let err { throw err }
             return try Self.json(s, as: AccountStatus.self)
         }) { st in
-            account = st
-            accountUser = u
+            linkedWith(st)
+            if st.merge == nil { accountUser = u }
         }
+    }
+
+    /// Takes a binding's answer: added, or another account's.
+    private func linkedWith(_ st: AccountStatus) {
+        account = st
+        mergeOffer = st.merge
+    }
+
+    /// 合并: the other account's ways to sign in and its devices move to this one.
+    func mergeAccount() async -> Bool {
+        await accountAction({ core in
+            var err: NSError?
+            let s = core.accountMerge(&err)
+            if let err { throw err }
+            return try Self.json(s, as: AccountStatus.self)
+        }) { account = $0 }
+    }
+
+    /// 注销账号: deletes the account for good; every device on it is signed out.
+    func deleteAccount() async {
+        guard await accountAction({ core in try core.accountDelete() }) else { return }
+        accountPoll?.cancel()
+        signedIn = false
+        account = nil
+        approvals = []
+        accountUser = ""
+        lastSignInWay = ""
     }
 
     func changePassword(old: String, new: String) async -> Bool {
