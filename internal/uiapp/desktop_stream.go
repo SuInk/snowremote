@@ -423,6 +423,16 @@ func (a *App) buildDesktopStreamMenu(m *ui.Menu, win protocol.WindowInfo) {
 		a.settings.ViewOnly = !a.settings.ViewOnly
 		a.saveSettings()
 	}
+	if protocol.IsDisplayStream(win.WindowID) && a.snapshot.Host.OS == "darwin" {
+		if m.Item(tr("隐私屏保（那边的屏幕变黑）")).Checked(a.settings.PrivacyCurtain).Chosen() {
+			a.settings.PrivacyCurtain = !a.settings.PrivacyCurtain
+			a.saveSettings()
+			if a.conn != nil {
+				a.conn.SetPrivacy(a.settings.PrivacyCurtain)
+			}
+			a.pushStreamSettings()
+		}
+	}
 	if m.Item(tr("显示远端鼠标指针")).Checked(a.settings.ShowRemoteCursor).Chosen() {
 		a.settings.ShowRemoteCursor = !a.settings.ShowRemoteCursor
 		a.saveSettings()

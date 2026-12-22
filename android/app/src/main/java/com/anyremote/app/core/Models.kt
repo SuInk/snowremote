@@ -31,7 +31,15 @@ data class HostInfo(
     /// It goes between its desktops (Spaces) when asked, and lists its installed apps.
     val spaces: Boolean = false,
     @SerialName("app_list") val appList: Boolean = false,
+    /// The power actions the computer can do (PowerAction ids).
+    val power: List<String> = emptyList(),
+    /// How to wake it over its network when it sleeps or is off (远程唤醒).
+    val wake: List<WakeTarget> = emptyList(),
 )
+
+/// One network interface to send Wake-on-LAN packets to (protocol.WakeTarget).
+@Serializable
+data class WakeTarget(val mac: String = "", val broadcast: String? = null, val wired: Boolean? = null)
 
 @Serializable
 data class Rect(val x: Double = 0.0, val y: Double = 0.0, val width: Double = 0.0, val height: Double = 0.0)
@@ -160,6 +168,8 @@ data class SavedComputer(
     val name: String,
     val endpoints: String, // comma-separated, raced
     val lastConnected: Long,
+    /// How to wake it (远程唤醒), as it said when last connected.
+    val wake: List<WakeTarget> = emptyList(),
 )
 
 /// A computer's own settings on this phone (编辑); null follows what the app uses for all of them.
@@ -173,6 +183,8 @@ data class ComputerPrefs(
     val mode: String? = null,
     /// Its desktop's resolution while watched, "1440x900" in points; null: phone-shaped or its own, by mode.
     val screen: String? = null,
+    /// 画质 (StreamQuality).
+    val quality: String? = null,
 ) {
     val screenSize: Pair<Long, Long>?
         get() = screen?.split("x")?.mapNotNull { it.toLongOrNull() }?.takeIf { it.size == 2 }?.let { it[0] to it[1] }

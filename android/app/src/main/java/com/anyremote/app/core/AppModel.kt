@@ -70,6 +70,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val core: Core?
     /// The app's own Tailscale node: how this phone finds and reaches its computers.
     val tailnet: TailnetModel
+    /// The user's own WireGuard network, in the app too.
+    val wireguard: WireGuardModel
     /// The AnyRemote account (Passkey, Apple, Google, GitHub, Discord, Vercel): the other account a
     /// computer lets this phone in on.
     val account: AccountModel
@@ -108,6 +110,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             null
         }
         tailnet = TailnetModel(core, prefs, viewModelScope)
+        wireguard = WireGuardModel(core, prefs, File(app.filesDir, "wireguard.conf"), viewModelScope)
         account = AccountModel(core, prefs, viewModelScope)
         ssh = SshModel(core, viewModelScope)
         unlock = UnlockModel(core, this)
@@ -119,6 +122,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             if (saved.size != list.size) persistSaved()
         }
         tailnet.startIfOn()
+        wireguard.startIfOn()
     }
 
     val deviceId: String get() = core?.deviceID() ?: ""
@@ -207,6 +211,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         listeners[kind]?.forEach { it(payload) }
         when (kind) {
             Mobilecore.EventAccountSession -> account.onSession(payload)
+            Mobilecore.EventWireGuard -> if (wireguard.changed(payload)) startDiscovery() // look among its peers now
             Mobilecore.EventTailnet -> if (tailnet.changed(payload)) startDiscovery() // look on the tailnet now
             Mobilecore.EventState -> {
                 val s = runCatching { json.decodeFromString(ConnectionState.serializer(), payload) }.getOrNull() ?: return
@@ -317,6 +322,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 else -> "Tailscale"
             }
         }
+        if (c.route == "wireguard") return if (short) "WireGuard" else "WireGuard 直连"
         return when {
             c.p2p -> if (short) "P2P" else "P2P 直连"
             c.isRelay -> "经网关"
@@ -370,7 +376,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private var autoConnecting = false
 
     /// On neither the AnyRemote account nor Tailscale: only computers on this network show.
-    val offAccounts: Boolean get() = tailnet.needsLogin && !account.signedIn
+    val offAccounts: Boolean get() = tailnet.needsLogin && !account.signedIn && !wireguard.inUse
 
     /// ask: a computer that doesn't know this phone may ask its person to let it in. Only for one tapped.
     fun connect(endpoints: String, auto: Boolean = false, ask: Boolean = false) {
@@ -420,7 +426,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// Tailscale address, as through the Tailscale app.
     val onTailscale: Boolean get() = tailnet.status.running || ConnectFailure.tailscaleAddress(connection.endpoint)
 
-    private fun endpoints(c: Computer): String {
+    internal fun endpoints(c: Computer): String {
         val eps = mutableListOf<String>()
         c.nearby?.endpoint?.split(",")?.filter { it.isNotBlank() }?.let { eps.addAll(it) }
         c.saved?.endpoints?.split(",")?.forEach { if (it.isNotBlank() && it !in eps) eps.add(it) }
@@ -887,7 +893,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val eps = pendingEndpoints.split(",").filter { it.isNotBlank() }.toMutableList()
         if (s.endpoint.isNotEmpty() && s.endpoint !in eps) eps.add(0, s.endpoint)
         eps.removeAll { it.startsWith("127.0.0.1:") }
-        val entry = SavedComputer(s.host.hostId, s.host.hostname.ifEmpty { "电脑" }, eps.joinToString(","), System.currentTimeMillis())
+        val entry = SavedComputer(s.host.hostId, s.host.hostname.ifEmpty { "电脑" }, eps.joinToString(","), System.currentTimeMillis(),
+            // How to wake it: what it says now, else what it said before (an older computer says nothing).
+            s.host.wake.ifEmpty { saved.firstOrNull { it.hostId == s.host.hostId }?.wake.orEmpty() })
         saved = collapseReplaced(saved.filter { it.hostId != entry.hostId } + entry)
         persistSaved()
     }

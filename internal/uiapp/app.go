@@ -57,6 +57,7 @@ const (
 	navChat     // texts, pictures, files and clipboards to and from the computer (mac_chat.go)
 	navPorts    // the computer's ports carried to this one (mac_ports.go)
 	navSSHCreds // the keys and passwords SSH signs in with (ssh_creds_ui.go)
+	navFiles    // the computer's folders (mac_files.go)
 	navAccount  // the AnyRemote account and its devices (account_ui.go)
 )
 
@@ -83,10 +84,11 @@ type App struct {
 	deviceSearch         string          // the Mac sidebar's search field
 	updatesWatched       bool
 	menuFollowsLanguage  bool
-	addOpen              bool                // the Mac 添加电脑 dialog
-	sshSt                *sshconn.Store      // ssh_ui.go
-	sshTerms             map[string]*sshTerm // by server ID
-	sshActive            string              // the server navSSH shows
+	addOpen              bool                   // the Mac 添加电脑 dialog
+	sshSt                *sshconn.Store         // ssh_ui.go
+	sshTerms             map[string]*sshTerm    // by server ID
+	sshActive            string                 // the server navSSH shows
+	desks                map[string]*remoteDesk // open VNC and RDP desktops, by server ID (remote_desk_ui.go)
 	sshForm              sshForm
 	sshPassword          string
 	sshRemember          bool       // the password prompt's 记住密码
@@ -244,10 +246,12 @@ type App struct {
 
 	thumbState // window thumbnails on the windows page (thumbnails_ui.go)
 
-	peekState          // the other computers' windows on the desktop 窗口 page (remote_apps.go)
-	desktopStreamState // a window open on the desktop, taking the mouse and keys (desktop_stream.go)
-	macChatState       // 聊天 (mac_chat.go)
-	macPortsState      // 端口转发 (mac_ports.go)
+	peekState                               // the other computers' windows on the desktop 窗口 page (remote_apps.go)
+	desktopStreamState                      // a window open on the desktop, taking the mouse and keys (desktop_stream.go)
+	macChatState                            // 聊天 (mac_chat.go)
+	macPortsState                           // 端口转发 (mac_ports.go)
+	macFilesState                           // 电脑文件 (mac_files.go)
+	waking             map[string]time.Time // computers being woken, by host ID, and since when (wake_ui.go)
 
 	hostPageVisible atomic.Bool // read by the timer goroutine
 
@@ -629,6 +633,7 @@ func (a *App) cleanup() {
 	for _, t := range a.sshTerms {
 		a.closeSSHTerm(t)
 	}
+	a.closeAllDesks()
 }
 
 // OnAppSuspendOrExit immediately restores any mobile-resized Mac desktop windows when the iPhone app
@@ -966,6 +971,9 @@ func (a *App) renderPage(c *ui.Context) {
 			return
 		case a.page == navPorts:
 			a.renderMacPorts(c)
+			return
+		case a.page == navFiles:
+			a.renderMacFiles(c)
 			return
 		}
 	}
@@ -1962,7 +1970,9 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 
 			a.syncStreamCodec(cli)
 			a.conn = cli
+			cli.SetPrivacy(a.settings.PrivacyCurtain)
 			a.snapshot = snap
+			a.rememberWake(snap.Host)
 			a.reconnecting = false
 			a.reconnectAttempt = 0
 			a.unlockInProgress = false

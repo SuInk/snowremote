@@ -133,7 +133,7 @@ type scan struct {
 
 var namedScans = map[string]scan{
 	"escape": {0x01, false}, "esc": {0x01, false}, "backspace": {0x0e, false}, "tab": {0x0f, false},
-	"enter": {0x1c, false}, "return": {0x1c, false}, "space": {0x39, false},
+	"win": {0x5b, true}, "enter": {0x1c, false}, "return": {0x1c, false}, "space": {0x39, false},
 	"home": {0x47, true}, "up": {0x48, true}, "pageup": {0x49, true}, "page_up": {0x49, true},
 	"left": {0x4b, true}, "right": {0x4d, true}, "end": {0x4f, true}, "down": {0x50, true},
 	"pagedown": {0x51, true}, "page_down": {0x51, true}, "insert": {0x52, true},
@@ -146,7 +146,16 @@ var namedScans = map[string]scan{
 // Scan codes of the US layout's letters and digits, for shortcuts such as Ctrl+C.
 const letterRows = "qwertyuiop" + "asdfghjkl" + "zxcvbnm"
 
+// The US layout's other keys, by the character they type without Shift.
+var punctScans = map[byte]byte{
+	'-': 0x0c, '=': 0x0d, '[': 0x1a, ']': 0x1b, ';': 0x27, '\'': 0x28, '`': 0x29, '\\': 0x2b,
+	',': 0x33, '.': 0x34, '/': 0x35,
+}
+
 func charScan(r byte) (scan, bool) {
+	if code, ok := punctScans[r]; ok {
+		return scan{code, false}, true
+	}
 	switch {
 	case r >= '1' && r <= '9':
 		return scan{0x02 + r - '1', false}, true
@@ -177,6 +186,17 @@ func modScan(m string) (scan, bool) {
 		return scan{0x5b, true}, true
 	}
 	return scan{}, false
+}
+
+// Modifiers presses or releases modifier keys, as for a click with ⇧ held.
+func (c *Conn) Modifiers(names []string, down bool) error {
+	var evs []event
+	for _, m := range names {
+		if s, ok := modScan(m); ok {
+			evs = append(evs, scanEvent(s.code, s.extended, !down))
+		}
+	}
+	return c.sendEvents(evs...)
 }
 
 // Key presses and releases a named key ("enter", "f5", "c") with modifiers held. A lone character

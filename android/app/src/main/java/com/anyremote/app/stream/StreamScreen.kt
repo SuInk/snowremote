@@ -145,12 +145,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 
-/// Stream settings: up to 2880 pixels wide, or zoomed in 3840 where the phone decodes them, quality
-/// 84, adapting to the network; 120 fps where the screen and the decoder do them (the computer
-/// sends more than 60 only while the network has room).
+/// How wide 自动 asks for: 2880 pixels, or zoomed in 3840 where the phone decodes them.
 private const val MAX_W = 2880L
 private const val MAX_W_ZOOMED = 3840L
-private const val QUALITY = 84L
 
 /// One window (or the whole screen) of the computer, full screen: tap to click, drag to scroll,
 /// pinch to zoom, hold for a right click, and four buttons: 返回, 切换, 操作 and 键盘. A second
@@ -173,6 +170,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     // 隐私屏保: the computer's own screens go black while this phone watches its whole desktop.
     var privacy by remember { mutableStateOf(own.privacy ?: prefs.getBoolean("desktopPrivacy", true)) }
     var modeMenu by remember { mutableStateOf(false) }
+    var quality by remember(target.windowId) { mutableStateOf(StreamQuality.of(own.quality ?: prefs.getString(StreamQuality.KEY, null))) }
     // 鼠标 (whole desktop): a cursor moved like a trackpad, as on the iPhone; 触摸 taps where the finger is.
     var pointer by remember { mutableStateOf(isDesktop && prefs.getBoolean("desktopPointer", true)) }
     val cursor = remember(target.windowId) { mutableStateOf(Offset(0.5f, 0.5f)) }
@@ -232,6 +230,9 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     LaunchedEffect(splitActive) { typing = false }
     // What was said was for the other window.
     DisposableEffect(activeWindow) { onDispose { voice.cancel() } }
+    // The computer's sound pauses while the microphone listens, or it would be recorded too.
+    LaunchedEffect(voice.isIdle) { model.sound.listening = !voice.isIdle }
+    DisposableEffect(Unit) { onDispose { model.sound.listening = false } }
     LaunchedEffect(typing) { if (typing) { actions = false; keys = false } }
     BackHandler(enabled = actions || keys) { actions = false; keys = false }
     // Tapped into a text box on the computer: bring up the keyboard to type into it.
@@ -255,7 +256,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             }
             Column(Modifier.weight(1f).fillMaxWidth().statusBarsPadding()) {
                 StreamPane(
-                    model, target, alongside = false, mode = mode, privacy = privacy, typing = typing,
+                    model, target, alongside = false, mode = mode, quality = quality, privacy = privacy, typing = typing,
                     active = split != null && !splitActive,
                     cursor = if (pointer) cursor else null,
                     label = target.title,
@@ -270,7 +271,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     key2(s.windowId) {
                         StreamPane(
                             model, s, alongside = true, mode = if (s.appId.isEmpty()) PortraitMode.FIT_WIDTH else PortraitMode.COLUMNS,
-                            privacy = privacy, typing = typing, active = splitActive, label = s.title,
+                            quality = quality, privacy = privacy, typing = typing, active = splitActive, label = s.title,
                             onActivate = { splitActive = true },
                             onClose = { split = null; splitActive = false },
                             followStarts = mainStarts,
@@ -444,6 +445,13 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                         if (!voice.hasMicPermission()) micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         else if (!voice.start(voiceTarget)) runCatching { fallbackSpeechLauncher.launch(VoiceController.recognizerIntent()) }
                     }
+                    QualityTile(quality) {
+                        quality = it
+                        // As the display mode: a desktop's is the computer's own.
+                        if (isDesktop || own.quality != null) model.setPrefs(hostId, model.prefsOf(hostId).copy(quality = it.id))
+                        else prefs.edit().putString(StreamQuality.KEY, it.id).apply()
+                    }
+                    SoundTile(model)
                     // The computer's own screens stay black while its whole desktop is watched.
                     if (isDesktop) PanelTile(if (privacy) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, "隐私屏保", on = privacy) {
                         privacy = !privacy
@@ -532,7 +540,7 @@ private fun PanelRow(content: @Composable RowScope.() -> Unit) =
 
 /// A choice in a panel, lit when it is on.
 @Composable
-private fun RowScope.PanelTile(icon: ImageVector, name: String, on: Boolean = false, description: String = name, onClick: () -> Unit) {
+internal fun RowScope.PanelTile(icon: ImageVector, name: String, on: Boolean = false, description: String = name, onClick: () -> Unit) {
     val color = if (on) MaterialTheme.colorScheme.onPrimary else Color.White
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -611,6 +619,7 @@ private fun ColumnScope.StreamPane(
     target: StreamTarget,
     alongside: Boolean,
     mode: PortraitMode,
+    quality: StreamQuality,
     privacy: Boolean,
     typing: Boolean,
     active: Boolean,
@@ -640,6 +649,7 @@ private fun ColumnScope.StreamPane(
     var resized by remember(target.windowId) { mutableStateOf(false) }
     val currentMode by rememberUpdatedState(mode)
     val currentPrivacy by rememberUpdatedState(privacy)
+    val q by rememberUpdatedState(quality)
     val activate by rememberUpdatedState(onActivate)
     val longPressMs = LocalViewConfiguration.current.longPressTimeoutMillis
 
@@ -662,15 +672,16 @@ private fun ColumnScope.StreamPane(
 
     // Zoomed in past what 2880 pixels show sharply: ask for more. Not on a metered network.
     var wide by remember(target.windowId) { mutableStateOf(false) }
-    fun maxW() = if (wide) MAX_W_ZOOMED else MAX_W
+    fun maxW() = if (wide && q == StreamQuality.AUTO) MAX_W_ZOOMED else q.maxWidth
+    // Metered or through a relay: no more than usual. 省流量 never asks for more.
+    fun boost() = q != StreamQuality.SAVER && !model.meteredNetwork && model.connection.tailnetPath != "derp"
     fun fps(): Long {
+        if (!boost()) return q.fps
         @Suppress("DEPRECATION")
         val hz = view.display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: 60f
-        return if (hz >= 119f && VideoDecoder.decodes(maxW().toInt(), 120)) 120L else 60L
+        return if (hz >= 119f && VideoDecoder.decodes(maxW().toInt(), 120)) 120L else q.fps
     }
-    // Metered or through a relay: no more than usual.
-    fun boost() = !model.meteredNetwork && model.connection.tailnetPath != "derp"
-    fun update() { core?.setBoost(boost()); core?.updateStream(target.windowId, fps(), maxW(), QUALITY, true) }
+    fun update() { core?.setBoost(boost()); core?.updateStream(target.windowId, fps(), maxW(), q.quality, q.adaptive) }
 
     /// Hands the settings to the core: the phone-shaped screen asked for (手机比例 on the whole
     /// desktop, in points), 隐私屏保, then a new stream or the running one's new settings.
@@ -686,9 +697,9 @@ private fun ColumnScope.StreamPane(
         if (!restart) {
             update()
         } else if (alongside) {
-            core?.startStreamAlongside(target.windowId, fps(), maxW(), QUALITY, true)
+            core?.startStreamAlongside(target.windowId, fps(), maxW(), q.quality, q.adaptive)
         } else {
-            core?.startStream(target.windowId, fps(), maxW(), QUALITY, true)
+            core?.startStream(target.windowId, fps(), maxW(), q.quality, q.adaptive)
             onStarted()
         }
     }
@@ -720,6 +731,12 @@ private fun ColumnScope.StreamPane(
         onDispose { if (resized) model.restoreWindow(target.windowId) }
     }
     LaunchedEffect(resized) { onResized(resized) }
+    // 画质 changed: the running stream takes the new settings.
+    val firstQuality = remember(target.windowId) { quality }
+    var qualityChanged by remember(target.windowId) { mutableStateOf(false) }
+    LaunchedEffect(quality) {
+        if (quality != firstQuality || qualityChanged) { qualityChanged = true; push(restart = false) }
+    }
     // 隐私屏保 turned on or off.
     if (isDesktop) {
         val first = remember { privacy }

@@ -94,18 +94,7 @@ class FileSender private constructor(private val model: AppModel) {
                 val name = displayName(app, uri)
                 upload = Upload(name)
                 val result = withContext(Dispatchers.IO) {
-                    var tmp: File? = null
-                    try {
-                        val dir = File(app.cacheDir, "outgoing/$id").apply { mkdirs() }
-                        tmp = File(dir, name)
-                        app.contentResolver.openInputStream(uri)?.use { input -> tmp.outputStream().use { input.copyTo(it) } }
-                            ?: error("读不到这个文件")
-                        Result.success(core.sendFile(id, tmp.path, name, pasteInto ?: 0, pasteInto != null))
-                    } catch (e: Exception) {
-                        Result.failure(e)
-                    } finally {
-                        tmp?.parentFile?.deleteRecursively()
-                    }
+                    withCopy(app, uri, id, name) { core.sendFile(id, it.path, name, pasteInto ?: 0, pasteInto != null) }
                 }
                 result.onSuccess { js ->
                     val o = runCatching { json.parseToJsonElement(js).jsonObject }.getOrNull()
@@ -129,15 +118,6 @@ class FileSender private constructor(private val model: AppModel) {
         }
     }
 
-    private fun displayName(app: Application, uri: Uri): String {
-        val n = runCatching {
-            app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                if (c.moveToFirst()) c.getString(0) else null
-            }
-        }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
-        return (n ?: "file").replace('/', '_').ifBlank { "file" }
-    }
-
     companion object {
         private val all = WeakHashMap<AppModel, FileSender>()
         fun of(model: AppModel): FileSender = all.getOrPut(model) { FileSender(model) }
@@ -145,3 +125,29 @@ class FileSender private constructor(private val model: AppModel) {
 }
 
 val AppModel.files: FileSender get() = FileSender.of(this)
+
+/// The name another app gives a file it hands over.
+internal fun displayName(app: Application, uri: Uri): String {
+    val n = runCatching {
+        app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
+    return (n ?: "file").replace('/', '_').ifBlank { "file" }
+}
+
+/// Copies a file another app handed over to where the core can read it, for the time f takes.
+internal fun <T> withCopy(app: Application, uri: Uri, id: String, name: String, f: (File) -> T): Result<T> {
+    val dir = File(app.cacheDir, "outgoing/$id")
+    return try {
+        dir.mkdirs()
+        val tmp = File(dir, name)
+        app.contentResolver.openInputStream(uri)?.use { input -> tmp.outputStream().use { input.copyTo(it) } }
+            ?: error("读不到这个文件")
+        Result.success(f(tmp))
+    } catch (e: Exception) {
+        Result.failure(e)
+    } finally {
+        dir.deleteRecursively()
+    }
+}

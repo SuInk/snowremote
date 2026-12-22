@@ -53,6 +53,7 @@ fun SettingsScreen(model: AppModel) {
     Scaffold(topBar = { CenterAlignedTopAppBar(title = { Text("我的") }) }) { inner ->
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = inner.calculateTopPadding() + 8.dp, bottom = 24.dp)) {
             item { AccountGroup(model) }
+            item { RemoteControlGroup(model) }
             item {
                 Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
                     Column {
@@ -157,6 +158,7 @@ private fun AdvancedEntry(model: AppModel) {
                         TextButton(onClick = { open = false }) { Text("完成") }
                     }
                     TailnetGroup(model.tailnet)
+                    WireGuardGroup(model.wireguard)
                 }
             }
         }

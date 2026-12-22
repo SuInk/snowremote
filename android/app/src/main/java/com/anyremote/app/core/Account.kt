@@ -70,6 +70,11 @@ data class AccountStatus(
     @SerialName("new_way") val newWay: NewWay? = null,
     /// The way AccountModel.useExisting's sign-in added, or why it couldn't be.
     val linked: String = "",
+    /// The account's nickname, or a name its sign-ins give; nameSet when it isn't such a fallback.
+    val name: String = "",
+    @SerialName("name_set") val nameSet: Boolean = false,
+    /// The account's picture: AccountModel.profile holds it once fetched.
+    @SerialName("avatar_url") val avatarUrl: String = "",
     @SerialName("link_error") val linkError: String = "",
     /// Set when binding a way to sign in found that it is another account's: nothing was added.
     val merge: MergeOffer? = null,
@@ -184,6 +189,9 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
     private var linking = false
     private var leftForBrowser = false
 
+    /// The nickname, the picture and the sign-ins so far (AccountProfile.kt).
+    val profile = AccountProfile(this, core, scope)
+
     /// Signed in, but no device on the account has let this phone in yet.
     val pending: Boolean get() = signedIn && status?.let { !it.active } == true
     private var poll: Job? = null
@@ -262,6 +270,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
             } else {
                 emptyList()
             }
+            profile.loadSignIns(st.active)
         }.onFailure { if (!quiet) error = it.message }
     }
 
@@ -610,7 +619,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
     }
 
     /// Runs a network call with the spinner on; shows its error, or hands its answer on.
-    private fun <T> call(f: () -> T, always: () -> Unit = {}, ok: (T) -> Unit) {
+    internal fun <T> call(f: () -> T, always: () -> Unit = {}, ok: (T) -> Unit) {
         if (working) return
         busy = true
         error = null
@@ -622,7 +631,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         }
     }
 
-    private suspend fun <T> io(f: () -> T): Result<T> = withContext(Dispatchers.IO) { runCatching(f) }
+    internal suspend fun <T> io(f: () -> T): Result<T> = withContext(Dispatchers.IO) { runCatching(f) }
 
     private companion object {
         const val KEY_USER = "accountUser"

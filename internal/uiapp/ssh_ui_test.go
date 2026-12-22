@@ -36,7 +36,7 @@ func TestSSHServerFromSidebar(t *testing.T) {
 	a.page = navPreferences
 	a.prefsSub = "control"
 	tt.Frame()
-	if !pump(t, tt, 2*time.Second, func() bool { return tt.HasText("nas") && tt.HasText("SSH 服务器") }) {
+	if !pump(t, tt, 2*time.Second, func() bool { return tt.HasText("nas") && tt.HasText("添加服务器") }) {
 		t.Fatalf("server not listed; texts: %v", tt.Texts())
 	}
 	snap(t, tt, "desktop_ssh_list.png")

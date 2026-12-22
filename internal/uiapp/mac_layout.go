@@ -115,6 +115,7 @@ func (a *App) renderMacSubpageNav(c *ui.Context) {
 	}{
 		{navTerminals, tr("终端")},
 		{navChat, tr("聊天")},
+		{navFiles, tr("文件")},
 		{navPorts, tr("端口转发")},
 	}
 	if a.page == navWindows {
@@ -185,7 +186,7 @@ func (a *App) renderMacTopBar(c *ui.Context, rightInset float32) {
 					}
 				})
 			}
-			pageName := map[navPage]string{navWindows: tr("窗口"), navTerminals: tr("终端"), navChat: tr("聊天"), navPorts: tr("端口转发")}
+			pageName := map[navPage]string{navWindows: tr("窗口"), navTerminals: tr("终端"), navChat: tr("聊天"), navFiles: tr("文件"), navPorts: tr("端口转发")}
 			who := a.hostDisplayName() + " · "
 			if a.sideHidden {
 				who = ""
@@ -243,6 +244,8 @@ func (a *App) renderMacTopBar(c *ui.Context, rightInset float32) {
 				})
 			case connected && a.page == navChat:
 				a.renderChatToolbar(c)
+			case connected && a.page == navFiles:
+				a.renderFilesToolbar(c)
 			}
 		})
 	})

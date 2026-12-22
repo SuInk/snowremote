@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"anyremote/internal/host"
+	"anyremote/internal/wakeup"
 	"anyremote/internal/wol"
 )
 
@@ -73,7 +74,7 @@ func TestWakeRelay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var rep WakeReport
+	var rep wakeup.Report
 	_ = json.Unmarshal([]byte(out), &rep)
 	if rep.Relayed == 0 || rep.Via != relay.HostInfo().Hostname {
 		t.Fatalf("not relayed: %s", out)
