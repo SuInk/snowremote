@@ -65,6 +65,8 @@ const (
 // - 1-Tap Portrait Full-Screen Reflow (auto-resizes remote AI/IDE windows to phone screen & restores on exit)
 // - Native iOS 4-Tab Navigation (窗口 · 终端 · 设备 · 设置)
 type App struct {
+	// shownOrder is the sidebar's computers, by host ID, as last drawn: where a dragged one goes.
+	shownOrder []string
 	tn                   tailnetUI                    // tailnet_ui.go: the app's own Tailscale node
 	wg                   wireguardUI                  // wireguard_ui.go: the app's own WireGuard network
 	aiLast               map[string]protocol.AIStatus // what each AI window/terminal was doing at the last snapshot
@@ -150,6 +152,8 @@ type App struct {
 	removeAsk      deviceRemoval // 我的设备: what the 移除 question is about
 	removeAskOpen  bool
 	lanAsk         *lanAsk // a device on the local network asking to connect (lan_ask_ui.go)
+	mergeAsk       bool    // the 合并 question is open (acctMerge)
+	deleteAsk      bool    // the 注销账号 question is open
 	signOutAsk     bool    // the 退出登录 question is open
 	hostOffAsk     bool    // 设置: the 关闭控制 question is open
 	viewerShown    bool    // its picture has been opened

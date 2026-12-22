@@ -44,10 +44,11 @@ struct ComputerList: View {
             let lists = model.computers
             let active = model.connection.phase == .connected || model.connection.isConnecting
             let current = active ? (model.connection.host.hostID.isEmpty ? model.dialing.id : model.connection.host.hostID) : ""
-            // One list: the ones online on top, and among those, as among the rest, each in its fixed place.
+            // One list: each in its fixed place. Until the user orders it by hand (long press, drag), the
+            // ones online go on top.
             let placed = model.inOrder(lists.mine + lists.nearbyOnly)
             let up = { (c: Computer) in model.onTop.contains(c.id) }
-            let all = placed.filter(up) + placed.filter { !up($0) }
+            let all = model.orderedByHand ? placed : placed.filter(up) + placed.filter { !up($0) }
             // Dialed by address, or gone from the list: the current one still gets a row, at the end.
             let unlisted = active && !all.contains { $0.id == current }
             let count = all.count + (unlisted ? 1 : 0)
@@ -62,6 +63,12 @@ struct ComputerList: View {
                         } else {
                             ComputerRow(computer: c, showID: names.contains(c.name), editing: $editing).cardRow()
                         }
+                    }
+                    // Long press and drag: the computer goes where it is let go, and stays there.
+                    .onMove { from, to in
+                        var ids = all.map(\.id)
+                        ids.move(fromOffsets: from, toOffset: to)
+                        model.orderComputers(ids)
                     }
                     if unlisted {
                         CurrentConnectionRow(editing: $editing).cardRow()
@@ -184,7 +191,7 @@ private struct CurrentConnectionRow: View {
                 }
                 .deviceCard()
             } else {
-                Button { open(s) } label: { content(s) }
+                Button { if !CardSwipe.justSwiped { open(s) } } label: { content(s) }
                     .buttonStyle(.plain)
             }
         }
@@ -192,12 +199,10 @@ private struct CurrentConnectionRow: View {
             model.loadScreenStill(s.host.hostID)
             model.requestScreenStill()
         }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive) { model.disconnect() } label: { Label("断开", systemImage: "xmark.circle") }
-            if !s.host.hostID.isEmpty {
-                Button { editing = EditedComputer(id: s.host.hostID, name: shownName(s)) } label: { Label("编辑", systemImage: "pencil") }.tint(.gray)
-            }
-        }
+        .cardSwipe(
+            (s.host.hostID.isEmpty ? [] : [CardAction("编辑", "pencil", .gray) { editing = EditedComputer(id: s.host.hostID, name: shownName(s)) }])
+                + [CardAction("断开", "xmark", .red) { model.disconnect() }]
+        )
         // Long press: straight to what the computer is used for, without going through its desktop.
         .contextMenu {
             if s.phase == .connected {
@@ -300,6 +305,8 @@ private struct ComputerRow: View {
 
     var body: some View {
         Button {
+            // A swipe that ends on the card isn't a tap.
+            if CardSwipe.justSwiped { return }
             // One that just failed says why first, with 重新连接 there.
             if let f = model.failure(computer) { failure = f } else { model.switchTo(computer) }
         } label: {
@@ -317,15 +324,11 @@ private struct ComputerRow: View {
         }
         .onAppear { model.loadScreenStill(computer.id) }
         // 左滑: 删除 (asked again first), 编辑 (the name on this phone), 唤醒 when it sleeps.
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if computer.saved != nil {
-                Button { deleting = true } label: { Label("删除", systemImage: "trash") }.tint(.red)
-            }
-            Button { editing = EditedComputer(id: computer.id, name: computer.name) } label: { Label("编辑", systemImage: "pencil") }.tint(.gray)
-            if model.canWake(computer) {
-                Button("唤醒") { model.wake(computer) }.tint(.orange)
-            }
-        }
+        .cardSwipe(
+            (model.canWake(computer) ? [CardAction("唤醒", "power", .orange) { model.wake(computer) }] : [])
+                + [CardAction("编辑", "pencil", .gray) { editing = EditedComputer(id: computer.id, name: computer.name) }]
+                + (computer.saved != nil ? [CardAction("删除", "trash", .red) { deleting = true }] : [])
+        )
         .accessibilityHint(model.failure(computer) == nil ? "" : "查看连不上的原因")
         .contextMenu {
             if let f = model.failure(computer) {
@@ -692,4 +695,93 @@ struct ComputerEditView: View {
         }
         model.setPrefs(id, p)
     }
+}
+
+/// A button a card shows when swiped left.
+struct CardAction: Identifiable {
+    let id: String
+    let title: String
+    let symbol: String
+    let color: Color
+    let run: () -> Void
+
+    init(_ title: String, _ symbol: String, _ color: Color, run: @escaping () -> Void) {
+        id = title
+        self.title = title
+        self.symbol = symbol
+        self.color = color
+        self.run = run
+    }
+}
+
+/// Swiped left, a card shows its actions as rounded tiles as tall as itself, not the system's round
+/// buttons; tapping the card or swiping back puts it back.
+struct CardSwipe: ViewModifier {
+    /// When a card was last swiped: a swipe let go on the card must not count as tapping it.
+    @MainActor static var lastSwipe = Date.distantPast
+    @MainActor static var justSwiped: Bool { Date().timeIntervalSince(lastSwipe) < 0.5 }
+    let actions: [CardAction]
+    @State private var shift: CGFloat = 0
+    @State private var from: CGFloat?
+    private let width: CGFloat = 68
+    private let gap: CGFloat = 8
+    private var open: CGFloat { CGFloat(actions.count) * (width + gap) }
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if shift < 0 {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { close() }
+                }
+            }
+            .offset(x: shift)
+            .background(alignment: .trailing) {
+                HStack(spacing: gap) {
+                    ForEach(actions) { a in
+                        Button {
+                            close()
+                            a.run()
+                        } label: {
+                            VStack(spacing: 5) {
+                                Image(systemName: a.symbol).font(.system(size: 17, weight: .semibold))
+                                Text(a.title).font(.caption.weight(.medium))
+                            }
+                            .foregroundStyle(.white)
+                            .frame(width: width)
+                            .frame(maxHeight: .infinity)
+                            .background(a.color, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .opacity(shift < 0 ? 1 : 0)
+            }
+            // The card became another (connected, let go): its buttons are others, so it closes.
+            .onChange(of: actions.map(\.id)) { shift = 0 }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 16)
+                    .onChanged { v in
+                        if from == nil {
+                            // Sideways only: an up or down drag scrolls the list.
+                            guard abs(v.translation.width) > abs(v.translation.height) * 1.5 else { return }
+                            from = shift
+                        }
+                        CardSwipe.lastSwipe = Date()
+                        shift = min(0, max(-open - 30, (from ?? 0) + v.translation.width))
+                    }
+                    .onEnded { v in
+                        guard from != nil else { return }
+                        CardSwipe.lastSwipe = Date()
+                        from = nil
+                        let stay = shift < -open / 2 || v.predictedEndTranslation.width < -open
+                        withAnimation(.snappy) { shift = stay ? -open : 0 }
+                    }
+            )
+    }
+
+    private func close() { withAnimation(.snappy) { shift = 0 } }
+}
+
+extension View {
+    func cardSwipe(_ actions: [CardAction]) -> some View { modifier(CardSwipe(actions: actions)) }
 }

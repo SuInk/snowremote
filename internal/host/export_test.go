@@ -1,6 +1,17 @@
 package host
 
-import "time"
+import (
+	"net"
+	"net/http"
+	"net/netip"
+	"time"
+)
+
+// ServeWS is the WebSocket's handler, for a network of the test's own.
+func (s *Server) ServeWS(w http.ResponseWriter, r *http.Request) { s.handleWebSocket(w, r) }
+
+// SetListenUDP stands in for tailnet.ListenUDP.
+func (s *Server) SetListenUDP(f func(netip.AddrPort) (net.PacketConn, error)) { s.listenUDP = f }
 
 // SetApprovalWait shortens how long a question waits for its answer.
 func (s *Server) SetApprovalWait(d time.Duration) { s.approvalWait = d }

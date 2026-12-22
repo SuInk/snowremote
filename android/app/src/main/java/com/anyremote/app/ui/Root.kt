@@ -84,6 +84,7 @@ fun Root(model: AppModel) {
     }
 
     model.account.linkResult?.let { LinkResultDialog(model.account, it) }
+    model.account.mergeOffer?.let { MergeDialog(model.account, it) }
     model.account.recoveryToShow?.let { RecoveryCodeDialog(model.account, it) }
     if (model.account.recoveryToShow == null) model.account.approvals.firstOrNull()?.let { ApprovalDialog(model.account, it) }
     UnlockHost(model)

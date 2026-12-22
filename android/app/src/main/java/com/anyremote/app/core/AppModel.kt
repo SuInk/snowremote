@@ -705,6 +705,23 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putString("computerOrder", ids.joinToString(",")).apply()
     }
 
+    /// The user ordered the list by hand: their order is kept as it is, online or not.
+    var orderedByHand by mutableStateOf(prefs.getBoolean("computerOrderByHand", false))
+        private set
+
+    /// The list's computers in the order the user dragged them to; the others keep their places after.
+    fun orderComputers(ids: List<String>) {
+        val shown = ids.toSet()
+        keepOrder(ids + computerOrder.filter { it !in shown })
+        orderedByHand = true
+        prefs.edit().putBoolean("computerOrderByHand", true).apply()
+        orderVersion++
+    }
+
+    /// Bumped on each hand ordering, so a list shown redraws in the new order.
+    var orderVersion by mutableStateOf(0)
+        private set
+
     /// The computers listed on top: the ones online, as kept from last time, so that the list opens
     /// the way it was left. One found or connected goes up at once; one goes down only after it
     /// stayed away a while, and trying to connect moves nothing.

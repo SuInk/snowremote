@@ -78,6 +78,18 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -138,10 +150,13 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
             val current = if (currentId.isNotEmpty() && (mine + nearbyOnly).none { it.id == currentId }) {
                 listOf(Computer(currentId, c.host.hostname, Computer.Reach.LAN))
             } else emptyList()
-            // One list: the ones online on top, and among those, as among the rest, each in its fixed place.
-            val (up, down) = model.inOrder(mine + nearbyOnly).partition { it.id in model.onTop }
-            Section("我的设备", up + current + down) {
-                if (it in nearbyOnly) NewComputerRow(model, it) else ComputerRow(model, it, currentId)
+            // One list: each in its fixed place. Until the user orders it by hand (hold, drag), the ones
+            // online go on top.
+            @Suppress("UNUSED_VARIABLE") val v = model.orderVersion
+            val placed = model.inOrder(mine + nearbyOnly)
+            val (up, down) = if (model.orderedByHand) placed to emptyList() else placed.partition { it.id in model.onTop }
+            OrderedSection("我的设备", up + current + down, { it.id }, model::orderComputers) { it, hold ->
+                if (it in nearbyOnly) NewComputerRow(model, it) else ComputerRow(model, it, currentId, hold)
             }
             if (mine.isEmpty() && nearbyOnly.isEmpty() && current.isEmpty()) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(top = 96.dp)) {
@@ -181,9 +196,141 @@ private fun <T> Section(title: String, items: List<T>, row: @Composable (T) -> U
     }
 }
 
+/// What a held row does: dragged, it moves in its list; let go where it was, the row's own menu opens.
+private class RowHold(val start: () -> Unit, val drag: (Float) -> Unit, val end: (moved: Boolean) -> Unit)
+
+/// A section whose rows are put in order by hand: hold one, then drag it where it should go; the
+/// others make room as it passes them, and the new order is kept when it is let go.
+@Composable
+private fun <T> OrderedSection(
+    title: String, items: List<T>, key: (T) -> String, onOrder: (List<String>) -> Unit,
+    row: @Composable (T, RowHold) -> Unit,
+) {
+    if (items.isEmpty()) return
+    val haptic = LocalHapticFeedback.current
+    var held by remember { mutableStateOf<String?>(null) }
+    var order by remember { mutableStateOf<List<String>>(emptyList()) }
+    var shift by remember { mutableFloatStateOf(0f) }
+    val heights = remember { mutableStateMapOf<String, Int>() }
+    val byKey = items.associateBy(key)
+    // While one is held, the order being dragged into; otherwise the list's own.
+    val shown = if (held != null) order.mapNotNull { byKey[it] } else items
+    Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 6.dp))
+    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f), modifier = Modifier.padding(bottom = 12.dp)) {
+        Column {
+            shown.forEachIndexed { i, it ->
+              // Keyed: a row moving past another keeps its own state, and the hold its finger.
+              androidx.compose.runtime.key(key(it)) {
+                val k = key(it)
+                val lifted = k == held
+                val hold = remember(k) {
+                    RowHold(
+                        start = {
+                            held = k
+                            order = items.map(key)
+                            shift = 0f
+                        },
+                        drag = drag@{ dy ->
+                            if (held != k) return@drag
+                            shift += dy
+                            // Past half of the next (or last) row: the two change places.
+                            val at = order.indexOf(k)
+                            if (shift > 0 && at < order.size - 1) {
+                                val next = heights[order[at + 1]] ?: return@drag
+                                if (shift > next / 2f) {
+                                    order = order.toMutableList().apply { add(at + 1, removeAt(at)) }
+                                    shift -= next
+                                }
+                            } else if (shift < 0 && at > 0) {
+                                val prev = heights[order[at - 1]] ?: return@drag
+                                if (-shift > prev / 2f) {
+                                    order = order.toMutableList().apply { add(at - 1, removeAt(at)) }
+                                    shift += prev
+                                }
+                            }
+                        },
+                        end = { moved ->
+                            if (moved && held == k && order != items.map(key)) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOrder(order)
+                            }
+                            held = null
+                            shift = 0f
+                        },
+                    )
+                }
+                Column(
+                    Modifier
+                        .onSizeChanged { s -> heights[k] = s.height }
+                        .zIndex(if (lifted) 1f else 0f)
+                        .graphicsLayer {
+                            translationY = if (lifted) shift else 0f
+                            shadowElevation = if (lifted) 12f else 0f
+                            scaleX = if (lifted) 1.02f else 1f
+                            scaleY = if (lifted) 1.02f else 1f
+                        }
+                        .then(if (lifted) Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(14.dp)) else Modifier),
+                ) {
+                    if (i > 0 && !lifted && key(shown[i - 1]) != held) HorizontalDivider(Modifier.padding(start = 60.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    row(it, hold)
+                }
+              }
+            }
+        }
+    }
+}
+
+/// Tap, hold, and hold then drag, on one row: a tap is the row's; held still and let go, its menu; held
+/// and moved, a drag in the list (RowHold). A move before the hold scrolls the page as usual.
+private fun Modifier.tapHoldDrag(hold: RowHold?, onTap: () -> Unit, onMenu: () -> Unit, onLift: () -> Unit): Modifier =
+    pointerInput(hold) {
+        val slop = viewConfiguration.touchSlop
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            var outcome = ""
+            withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                while (outcome.isEmpty()) {
+                    val ev = awaitPointerEvent()
+                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                    when {
+                        !ch.pressed -> outcome = "tap"
+                        (ch.position - down.position).getDistance() > slop || ch.isConsumed -> outcome = "scroll"
+                    }
+                }
+            }
+            when (outcome) {
+                "tap" -> onTap()
+                "scroll" -> {}
+                else -> { // held
+                    onLift()
+                    hold?.start?.invoke()
+                    var moved = false
+                    var last = down.position
+                    try {
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!ch.pressed) break
+                            if (!moved && (ch.position - down.position).getDistance() > slop) moved = true
+                            if (moved && hold != null) {
+                                hold.drag(ch.position.y - last.y)
+                                ch.consume()
+                            }
+                            last = ch.position
+                        }
+                    } finally {
+                        // Let go, or the gesture cut off: the row is put down either way.
+                        hold?.end?.invoke(moved)
+                    }
+                    if (!moved) onMenu()
+                }
+            }
+        }
+    }
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ComputerRow(model: AppModel, c: Computer, currentId: String) {
+private fun ComputerRow(model: AppModel, c: Computer, currentId: String, hold: RowHold? = null) {
     var menu by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     if (editing) ComputerEditSheet(model, c) { editing = false }
@@ -207,7 +354,8 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String) {
         }
     }
     Box {
-      Column(Modifier.fillMaxWidth().combinedClickable(onClick = tap, onLongClick = { menu = true })) {
+      val haptic = LocalHapticFeedback.current
+      Column(Modifier.fillMaxWidth().tapHoldDrag(hold, onTap = { tap() }, onMenu = { menu = true }) { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }) {
         if (still != null) {
             // Its desktop picture: tap to go back into it.
             Box {

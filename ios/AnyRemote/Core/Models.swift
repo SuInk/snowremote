@@ -417,6 +417,15 @@ struct AccountStatus: Codable, Equatable {
     /// The way AppModel.useExistingAccount's sign-in added, or why it couldn't be.
     var linked: String
     var linkError: String
+    /// Set when binding a way to sign in found that it is another account's: nothing was added.
+    var merge: MergeOffer?
+
+    /// The other account, which can be merged into this one.
+    struct MergeOffer: Codable, Equatable {
+        var provider: String
+        var identities: [AccountIdentity]
+        var devices: [String]
+    }
 
     /// A way to sign in that no account has yet; label is whose it is (an address or a name).
     struct NewWay: Codable, Equatable {
@@ -432,7 +441,7 @@ struct AccountStatus: Codable, Equatable {
     enum CodingKeys: String, CodingKey {
         case deviceStatus = "device_status", approvalCode = "approval_code", recoveryCode = "recovery_code", usernames, identities, devices
         case name, nameSet = "name_set", avatarURL = "avatar_url"
-        case provider, newWay = "new_way", linked, linkError = "link_error"
+        case provider, newWay = "new_way", linked, linkError = "link_error", merge
     }
 
     init(from decoder: Decoder) throws {
@@ -450,6 +459,7 @@ struct AccountStatus: Codable, Equatable {
         newWay = try c.decodeIfPresent(NewWay.self, forKey: .newWay)
         linked = try c.decodeIfPresent(String.self, forKey: .linked) ?? ""
         linkError = try c.decodeIfPresent(String.self, forKey: .linkError) ?? ""
+        merge = try c.decodeIfPresent(MergeOffer.self, forKey: .merge)
     }
 }
 
