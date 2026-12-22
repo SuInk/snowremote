@@ -9,6 +9,7 @@ import android.view.Choreographer
 import android.view.InputDevice
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -20,14 +21,16 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,7 +40,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -47,23 +49,25 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.AddToHomeScreen
+import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.HorizontalSplit
 import androidx.compose.material.icons.outlined.Mouse
 import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StayCurrentPortrait
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.ViewColumn
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.outlined.Keyboard
-import androidx.compose.material.icons.outlined.KeyboardHide
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -85,6 +89,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -95,6 +100,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -105,10 +111,17 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.StreamTarget
@@ -131,11 +144,10 @@ private const val MAX_W = 2880L
 private const val QUALITY = 84L
 
 /// One window (or the whole screen) of the computer, full screen: tap to click, drag to scroll,
-/// pinch to zoom, hold for a right click, and a row of keys with a keyboard for typing. A second
+/// pinch to zoom, hold for a right click, and four buttons: 返回, 切换, 操作 and 键盘. A second
 /// window can be shown below it (分屏); keys and typing go to the one touched last.
 @Composable
 fun StreamScreen(model: AppModel, target: StreamTarget) {
-    val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
     val events = model.streamEvents
     var typing by remember { mutableStateOf(false) }
@@ -155,9 +167,11 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     // 鼠标 (whole desktop): a cursor moved like a trackpad, as on the iPhone; 触摸 taps where the finger is.
     var pointer by remember { mutableStateOf(isDesktop && prefs.getBoolean("desktopPointer", true)) }
     val cursor = remember(target.windowId) { mutableStateOf(Offset(0.5f, 0.5f)) }
-    var mouseMenu by remember { mutableStateOf(false) }
     var splitMenu by remember { mutableStateOf(false) }
-    var moreMenu by remember { mutableStateOf(false) }
+    // What the bottom row has open above it: 操作, or 快捷键 beside typing.
+    var actions by remember { mutableStateOf(false) }
+    var keys by remember { mutableStateOf(false) }
+    var barHeight by remember { mutableIntStateOf(0) }
     var switching by remember { mutableStateOf(false) }
     var split by remember(target.windowId) { mutableStateOf<StreamTarget?>(null) }
     var splitActive by remember(target.windowId) { mutableStateOf(false) }
@@ -181,6 +195,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     // An app's window: first among the recent apps, and in the launcher's shortcuts.
     LaunchedEffect(target.windowId) { if (!isDesktop) model.appLinks.noteRecent(target) }
     LaunchedEffect(splitActive) { typing = false }
+    LaunchedEffect(typing) { if (typing) { actions = false; keys = false } }
+    BackHandler(enabled = actions || keys) { actions = false; keys = false }
     // Tapped into a text box on the computer: bring up the keyboard to type into it.
     val seenClicks = remember { events.textBoxClicked.second }
     LaunchedEffect(events.textBoxClicked) {
@@ -228,7 +244,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             }
 
             // Keys, typing, and leaving.
-            Column(Modifier.fillMaxWidth().background(Color(0xFF111113)).navigationBarsPadding().imePadding()) {
+            Column(Modifier.fillMaxWidth().onSizeChanged { barHeight = it.height }.background(Color(0xFF111113)).navigationBarsPadding().imePadding()) {
                 if (typing) {
                     LaunchedEffect(Unit) { focus.requestFocus() }
                     OutlinedTextField(
@@ -240,39 +256,112 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                             input.type(text, submit = true)
                             text = ""
                         }),
+                        trailingIcon = {
+                            FilledIconButton(onClick = {
+                                if (text.isEmpty()) input.key("enter", emptyList()) else input.type(text, submit = true)
+                                text = ""
+                            }) { Icon(Icons.Filled.ArrowUpward, "回车") }
+                        },
                         singleLine = false,
                         maxLines = 4,
                         modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp).focusRequester(focus),
                     )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
-                ) {
-                    FilledTonalIconButton(onClick = { model.streaming = null }) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            when {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).height(58.dp)) {
+                    if (typing || keys) {
+                        KeyboardTab("打字", typing) { typing = true }
+                        KeyboardTab("快捷键", keys) { typing = false; keys = true }
+                        KeyboardTab("收起", false) { typing = false; keys = false }
+                    } else {
+                        BarButton(
+                            Icons.AutoMirrored.Filled.ArrowBack, "返回",
+                            description = when {
                                 mode != PortraitMode.REFLOW -> "返回"
                                 isDesktop -> "返回并还原屏幕"
                                 mainResized -> "返回并还原窗口"
                                 else -> "返回"
                             },
-                        )
+                        ) { model.streaming = null }
+                        // The computer's desktops, every open window, and the apps to open.
+                        BarButton(Icons.Outlined.GridView, "切换") { actions = false; switching = true }
+                        BarButton(Icons.Outlined.TouchApp, "操作", on = actions) { actions = !actions }
+                        BarButton(Icons.Outlined.Keyboard, "键盘", description = "打字") { typing = true }
                     }
-                    // 切换: the computer's desktops, every open window, and the apps to open.
-                    FilledTonalIconButton(onClick = { switching = true }) { Icon(Icons.Outlined.GridView, "切换") }
-                    // 显示方式, and for the whole desktop 隐私屏保.
-                    Box {
-                        FilledTonalIconButton(onClick = { modeMenu = true }) {
-                            Icon(
+                }
+            }
+        }
+        val above = with(LocalDensity.current) { barHeight.toDp() } + 8.dp
+        if (actions) {
+            // A tap on the picture closes the panel and doesn't reach the computer.
+            Box(Modifier.fillMaxSize().padding(bottom = above).pointerInput(Unit) { detectTapGestures { actions = false } })
+            Panel(Modifier.align(Alignment.BottomCenter).padding(bottom = above)) {
+                PanelHeading("动作")
+                PanelRow {
+                    // Lit, a cursor moved like a trackpad; off, taps go where the finger is.
+                    if (isDesktop) PanelTile(Icons.Outlined.Mouse, "鼠标", on = pointer) {
+                        pointer = !pointer
+                        prefs.edit().putBoolean("desktopPointer", pointer).apply()
+                    }
+                    PanelTile(Icons.Outlined.AttachFile, "传文件") { actions = false; pickFiles.launch("*/*") }
+                    // 分屏: another window of the computer below this one, both live.
+                    Box(Modifier.weight(1f)) {
+                        Row { PanelTile(Icons.Outlined.HorizontalSplit, "分屏", on = split != null) { splitMenu = true } }
+                        DropdownMenu(expanded = splitMenu, onDismissRequest = { splitMenu = false }) {
+                            if (split != null) {
+                                DropdownMenuItem(
+                                    text = { Text("关闭分屏", color = MaterialTheme.colorScheme.error) },
+                                    onClick = { splitMenu = false; actions = false; split = null; splitActive = false },
+                                )
+                                HorizontalDivider()
+                            }
+                            Text(
+                                if (split == null) "分屏：下半屏显示" else "下半屏换成",
+                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                            )
+                            val apps = model.snapshot?.apps?.filter { it.windows.isNotEmpty() } ?: emptyList()
+                            apps.forEach { app ->
+                                app.windows.filter { it.windowId != target.windowId }.forEach { w ->
+                                    DropdownMenuItem(
+                                        text = { Text(if (w.title.isEmpty() || w.title == app.name) app.name else "${app.name} · ${w.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        trailingIcon = { if (w.windowId == split?.windowId) Icon(Icons.Filled.Check, null) },
+                                        onClick = {
+                                            splitMenu = false
+                                            actions = false
+                                            if (w.minimized || w.otherSpace) model.focus(w)
+                                            split = StreamTarget(w.windowId, w.title.ifEmpty { app.name }, app.id, w.bounds)
+                                            splitActive = true
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    val link = model.appLinks.linkFor(target)
+                    if (link != null) {
+                        PanelTile(Icons.Outlined.AddToHomeScreen, "主屏幕") {
+                            actions = false
+                            if (!model.appLinks.pin(link)) model.alert = "这个桌面不支持添加快捷方式；长按 AnyRemote 的图标，最近用过的应用在那里"
+                        }
+                        PanelTile(Icons.Outlined.Share, "分享") {
+                            actions = false
+                            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link.uri.toString())
+                            context.startActivity(Intent.createChooser(send, "分享直达链接"))
+                        }
+                    }
+                }
+                PanelHeading("画面")
+                PanelRow {
+                    Box(Modifier.weight(1f)) {
+                        Row {
+                            PanelTile(
                                 when (mode) {
                                     PortraitMode.REFLOW -> Icons.Outlined.StayCurrentPortrait
                                     PortraitMode.COLUMNS -> Icons.Outlined.ViewColumn
                                     PortraitMode.FIT_WIDTH -> Icons.Outlined.SwapHoriz
                                 },
-                                "显示方式：${mode.title(isDesktop)}",
-                            )
+                                mode.title(isDesktop), description = "显示方式：${mode.title(isDesktop)}",
+                            ) { modeMenu = true }
                         }
                         DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
                             PortraitMode.entries.forEach { m ->
@@ -293,146 +382,26 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                                     },
                                 )
                             }
-                            if (isDesktop) {
-                                HorizontalDivider()
-                                DropdownMenuItem(
-                                    text = {
-                                        Column {
-                                            Text(if (privacy) "隐私屏保 开" else "隐私屏保 关")
-                                            Text("看整个桌面时，电脑自己的屏幕保持黑屏", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    },
-                                    trailingIcon = { if (privacy) Icon(Icons.Filled.Check, null) },
-                                    onClick = {
-                                        modeMenu = false
-                                        privacy = !privacy
-                                        model.setPrefs(hostId, model.prefsOf(hostId).copy(privacy = privacy))
-                                    },
-                                )
-                            }
                         }
                     }
-                    // 鼠标 or 触摸, and the clicks a single tap can't give.
-                    if (isDesktop) Box {
-                        FilledTonalIconButton(onClick = { mouseMenu = true }) {
-                            Icon(if (pointer) Icons.Outlined.Mouse else Icons.Outlined.TouchApp, if (pointer) "鼠标" else "触摸")
-                        }
-                        DropdownMenu(expanded = mouseMenu, onDismissRequest = { mouseMenu = false }) {
-                            listOf(true to "鼠标", false to "触摸").forEach { (on, name) ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Column {
-                                            Text(name)
-                                            Text(
-                                                if (on) "单指移动 · 轻点点击 · 双指滚动 · 长按拖动" else "点哪里就点哪里 · 长按右键",
-                                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    },
-                                    trailingIcon = { if (pointer == on) Icon(Icons.Filled.Check, null) },
-                                    onClick = {
-                                        mouseMenu = false
-                                        pointer = on
-                                        prefs.edit().putBoolean("desktopPointer", on).apply()
-                                    },
-                                )
-                            }
-                            HorizontalDivider()
-                            DropdownMenuItem(text = { Text("右键") }, onClick = { mouseMenu = false; mainInput.click(cursor.value, 1) })
-                            DropdownMenuItem(text = { Text("双击") }, onClick = { mouseMenu = false; mainInput.doubleClick(cursor.value) })
-                        }
+                    // The computer's own screens stay black while its whole desktop is watched.
+                    if (isDesktop) PanelTile(if (privacy) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, "隐私屏保", on = privacy) {
+                        privacy = !privacy
+                        model.setPrefs(hostId, model.prefsOf(hostId).copy(privacy = privacy))
                     }
-                    // 分屏: another window of the computer below this one, both live.
-                    Box {
-                        FilledTonalIconButton(onClick = { splitMenu = true }) {
-                            Icon(Icons.Outlined.HorizontalSplit, "分屏", tint = if (split != null) MaterialTheme.colorScheme.primary else androidx.compose.material3.LocalContentColor.current)
-                        }
-                        DropdownMenu(expanded = splitMenu, onDismissRequest = { splitMenu = false }) {
-                            if (split != null) {
-                                DropdownMenuItem(
-                                    text = { Text("关闭分屏", color = MaterialTheme.colorScheme.error) },
-                                    onClick = { splitMenu = false; split = null; splitActive = false },
-                                )
-                                HorizontalDivider()
-                            }
-                            Text(
-                                if (split == null) "分屏：下半屏显示" else "下半屏换成",
-                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                            )
-                            val apps = model.snapshot?.apps?.filter { it.windows.isNotEmpty() } ?: emptyList()
-                            apps.forEach { app ->
-                                app.windows.filter { it.windowId != target.windowId }.forEach { w ->
-                                    DropdownMenuItem(
-                                        text = { Text(if (w.title.isEmpty() || w.title == app.name) app.name else "${app.name} · ${w.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                        trailingIcon = { if (w.windowId == split?.windowId) Icon(Icons.Filled.Check, null) },
-                                        onClick = {
-                                            splitMenu = false
-                                            if (w.minimized || w.otherSpace) model.focus(w)
-                                            split = StreamTarget(w.windowId, w.title.ifEmpty { app.name }, app.id, w.bounds)
-                                            splitActive = true
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
-                    ) {
-                        // The phone's copied text, onto the computer's clipboard and pasted into the window.
-                        FilledTonalButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                model.clipboard.pasteToComputer { input.key("v", listOf("cmd")) }
-                            },
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
-                            modifier = Modifier.height(38.dp),
-                        ) { Text("粘贴到电脑") }
-                        KEYS.forEach { (label, key, mods) ->
-                            FilledTonalButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    input.key(key, mods)
-                                },
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
-                                modifier = Modifier.height(38.dp),
-                            ) { Text(label) }
-                        }
-                    }
-                    // 发送文件, 放到主屏幕, 分享直达链接.
-                    Box {
-                        FilledTonalIconButton(onClick = { moreMenu = true }) { Icon(Icons.Filled.MoreVert, "更多") }
-                        DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
-                            DropdownMenuItem(text = { Text("发送文件") }, onClick = { moreMenu = false; pickFiles.launch("*/*") })
-                            val link = model.appLinks.linkFor(target)
-                            if (link != null) {
-                                DropdownMenuItem(text = { Text("放到主屏幕") }, onClick = {
-                                    moreMenu = false
-                                    if (!model.appLinks.pin(link)) model.alert = "这个桌面不支持添加快捷方式；长按 AnyRemote 的图标，最近用过的应用在那里"
-                                })
-                                DropdownMenuItem(text = { Text("分享直达链接") }, onClick = {
-                                    moreMenu = false
-                                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link.uri.toString())
-                                    context.startActivity(Intent.createChooser(send, "分享直达链接"))
-                                })
-                            }
-                        }
-                    }
-                    FilledTonalIconButton(onClick = { typing = !typing }) {
-                        Icon(if (typing) Icons.Outlined.KeyboardHide else Icons.Outlined.Keyboard, if (typing) "收起键盘" else "打字")
-                    }
-                    FilledIconButton(onClick = {
-                        if (typing && text.isNotEmpty()) {
-                            input.type(text, submit = true)
-                            text = ""
-                        } else {
-                            input.key("enter", emptyList())
-                        }
-                    }) { Icon(Icons.Filled.ArrowUpward, "回车") }
                 }
             }
+        }
+        // Stays while the picture is touched: one picks something there, then a key for it.
+        if (keys) Panel(Modifier.align(Alignment.BottomCenter).padding(bottom = above)) {
+            KEYS.chunked(4).forEach { row ->
+                PanelRow {
+                    row.forEach { (label, key, mods) -> KeyTile(label) { input.key(key, mods) } }
+                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+            // The phone's copied text, onto the computer's clipboard and pasted into the window.
+            PanelRow { KeyTile("粘贴手机里复制的文字") { model.clipboard.pasteToComputer { input.key("v", listOf("cmd")) } } }
         }
         if (switching) SwitcherSheet(model, target) { switching = false }
         model.files.upload?.let {
@@ -441,6 +410,88 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             ClipCapsule(it, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 40.dp, start = 16.dp, end = 16.dp))
         }
     }
+}
+
+/// Something to tap with a short buzz, read out as one button.
+@Composable
+private fun Modifier.tapped(name: String, on: Boolean, onClick: () -> Unit): Modifier {
+    val haptic = LocalHapticFeedback.current
+    val act = {
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onClick()
+    }
+    return clickable(onClick = act).clearAndSetSemantics {
+        contentDescription = name
+        role = Role.Button
+        selected = on
+        onClick { act(); true }
+    }
+}
+
+/// A button of the bottom row: a picture with its name under it.
+@Composable
+private fun RowScope.BarButton(icon: ImageVector, name: String, on: Boolean = false, description: String = name, onClick: () -> Unit) {
+    val color = if (on) MaterialTheme.colorScheme.primary else Color.White
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(24.dp)).tapped(description, on, onClick),
+    ) {
+        Icon(icon, null, tint = color)
+        Text(name, color = color, fontSize = 12.sp, maxLines = 1)
+    }
+}
+
+/// 打字, 快捷键 and 收起, in the bottom row while the keyboard is up.
+@Composable
+private fun RowScope.KeyboardTab(name: String, on: Boolean, onClick: () -> Unit) {
+    Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(24.dp)).tapped(name, on, onClick), contentAlignment = Alignment.Center) {
+        Text(name, color = if (on) MaterialTheme.colorScheme.primary else Color.White, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+/// What a button of the bottom row opens, over the picture: its size stays.
+@Composable
+private fun Panel(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier.padding(horizontal = 8.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Color(0xF51C1C1F))
+            .pointerInput(Unit) { detectTapGestures { } } // between the tiles: not the picture's
+            .padding(12.dp),
+        content = content,
+    )
+}
+
+@Composable
+private fun PanelHeading(name: String) =
+    Text(name, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+
+@Composable
+private fun PanelRow(content: @Composable RowScope.() -> Unit) =
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), content = content)
+
+/// A choice in a panel, lit when it is on.
+@Composable
+private fun RowScope.PanelTile(icon: ImageVector, name: String, on: Boolean = false, description: String = name, onClick: () -> Unit) {
+    val color = if (on) MaterialTheme.colorScheme.onPrimary else Color.White
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+        modifier = Modifier.weight(1f).height(70.dp).clip(RoundedCornerShape(16.dp))
+            .background(if (on) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.1f))
+            .tapped(description, on, onClick),
+    ) {
+        Icon(icon, null, tint = color)
+        Text(name, color = color, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun RowScope.KeyTile(label: String, onClick: () -> Unit) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.1f)).tapped(label, false, onClick),
+    ) { Text(label, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1) }
 }
 
 @Composable
@@ -1027,19 +1078,22 @@ private fun ColumnScope.StreamPane(
 }
 
 private val KEYS = listOf(
-    Triple("esc", "escape", emptyList()),
-    Triple("tab", "tab", emptyList()),
-    Triple("⌫", "backspace", emptyList()),
-    Triple("←", "left", emptyList()),
-    Triple("↑", "up", emptyList()),
-    Triple("↓", "down", emptyList()),
-    Triple("→", "right", emptyList()),
-    Triple("⌘↩", "enter", listOf("cmd")),
     Triple("⌘C", "c", listOf("cmd")),
     Triple("⌘V", "v", listOf("cmd")),
     Triple("⌘Z", "z", listOf("cmd")),
     Triple("⌘A", "a", listOf("cmd")),
+    Triple("⌘K", "k", listOf("cmd")),
+    Triple("⌘Tab", "tab", listOf("cmd")),
     Triple("^C", "c", listOf("ctrl")),
+    Triple("⌘↩", "enter", listOf("cmd")),
+    Triple("esc", "escape", emptyList()),
+    Triple("tab", "tab", emptyList()),
+    Triple("⌫", "backspace", emptyList()),
+    Triple("↩", "enter", emptyList()),
+    Triple("←", "left", emptyList()),
+    Triple("↑", "up", emptyList()),
+    Triple("↓", "down", emptyList()),
+    Triple("→", "right", emptyList()),
 )
 
 /// How fast a scroll goes, in the window's points a second, for when the finger lets go.

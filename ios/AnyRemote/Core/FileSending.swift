@@ -142,6 +142,7 @@ struct UploadCapsule: View {
 /// The + button: a photo or a file from the phone, handed to onPick (to send it to the computer).
 struct AttachMenu: View {
     var symbol = "plus"
+    var tile: AnyView? // shown in place of the round button
     let onPick: ([URL]) -> Void
     @State private var photos: [PhotosPickerItem] = []
     @State private var pickingPhotos = false
@@ -152,7 +153,7 @@ struct AttachMenu: View {
             Button { pickingPhotos = true } label: { Label("照片或视频", systemImage: "photo.on.rectangle") }
             Button { pickingFiles = true } label: { Label("文件", systemImage: "doc") }
         } label: {
-            Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).frame(width: 36, height: 36)
+            if let tile { tile } else { Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).frame(width: 36, height: 36) }
         }
         .glassButtonStyle()
         .buttonBorderShape(.circle)
