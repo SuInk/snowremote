@@ -150,6 +150,7 @@ type App struct {
 	removeAsk      deviceRemoval // 我的设备: what the 移除 question is about
 	removeAskOpen  bool
 	lanAsk         *lanAsk // a device on the local network asking to connect (lan_ask_ui.go)
+	signOutAsk     bool    // the 退出登录 question is open
 	hostOffAsk     bool    // 设置: the 关闭控制 question is open
 	viewerShown    bool    // its picture has been opened
 	viewerQuitting bool
@@ -2539,7 +2540,9 @@ func (a *App) remoteBusy() bool {
 		return true
 	}
 	busy := make(chan bool, 1)
-	a.runUI(func() { busy <- (a.conn != nil && a.mode == modeWindowStream && a.activeWindow != nil) || a.termConn != nil })
+	a.runUI(func() {
+		busy <- (a.conn != nil && a.mode == modeWindowStream && a.activeWindow != nil) || a.termConn != nil
+	})
 	select {
 	case b := <-busy:
 		if b {

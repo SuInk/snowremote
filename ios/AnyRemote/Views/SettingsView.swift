@@ -56,7 +56,7 @@ struct MeView: View {
                         .padding(.top, 24)
                 }
             }
-            .navigationTitle("设置")
+            .navigationTitle("我的")
             .navigationDestination(isPresented: $model.showAccount) { AccountView() }
         }
     }
@@ -123,8 +123,8 @@ struct AccountsSection: View {
     private var sub: String? {
         if model.signedIn {
             if model.accountPending { return "正在加入账号…" }
-            let p = model.signIns.first?.way ?? model.account?.identities.first.map { SignInRecord.wayName($0.provider) }
-            return p.map { "通过 \($0) 登录" } ?? "AnyRemote 账号"
+            let p = model.account?.provider ?? ""
+            return p.isEmpty ? "AnyRemote 账号" : "通过 \(SignInRecord.wayName(p)) 登录"
         }
         if model.tailnet.running { return "通过 Tailscale 登录" }
         return nil
@@ -230,6 +230,7 @@ struct WireGuardLinkSection: View {
 /// Signed in with Tailscale only: who, and signing out.
 private struct TailscaleAccountView: View {
     @EnvironmentObject private var model: AppModel
+    @State private var signingIn = false
 
     var body: some View {
         List {
@@ -238,12 +239,18 @@ private struct TailscaleAccountView: View {
                 if let t = model.tailnet.tailnet { LabeledContent("Tailnet", value: t) }
                 LabeledContent("登录方式", value: "Tailscale")
             }
+            Section {
+                Button("登录 AnyRemote 账号") { signingIn = true }
+            } footer: {
+                Text("和 Tailscale 是两个账号。登录后，同一个 AnyRemote 账号里的电脑也会出现在这里。")
+            }
             TailscaleFirstSection()
             WireGuardLinkSection()
             Section {
-                Button("退出登录", role: .destructive) { model.tailnetLogout() }
+                Button("退出 Tailscale", role: .destructive) { model.tailnetLogout() }
             }
         }
+        .signInSheet($signingIn)
     }
 }
 
@@ -485,9 +492,6 @@ private struct SignInMethodsSection: View {
             if model.account?.identity("email") != nil {
                 row(provider: "email", title: "邮箱", symbol: "envelope.fill", available: false) {}
             }
-            if model.account?.identity("apple") != nil {
-                row(provider: "apple", title: "Apple", symbol: "apple.logo", available: false) {}
-            }
         } header: {
             Text("登录方式")
         } footer: {
@@ -704,6 +708,9 @@ struct SignInForm: View {
         if p.google { w.append((.google, "Google")) }
         if p.apple { w.append((.apple, "Apple")) }
         if p.passkey { w.append((.passkey, "Passkey")) }
+        // Someone whose account was made with one of those on a computer needs it to get in.
+        if model.usingExisting || model.lastSignInWay == "discord", p.discord { w.append((.discord, "Discord")) }
+        if model.usingExisting || model.lastSignInWay == "vercel", p.vercel { w.append((.vercel, "Vercel")) }
         return w
     }
 
@@ -737,7 +744,9 @@ struct SignInForm: View {
 
     var body: some View {
         Group {
-            if home {
+            if let w = model.newWay, !model.usingExisting {
+                NewWayView(way: w)
+            } else if home {
                 SignInHome(ways: ways)
             } else {
                 Form {
@@ -749,8 +758,15 @@ struct SignInForm: View {
                 }
             }
         }
-        .navigationBarBackButtonHidden(!home && !ways.isEmpty)
+        .navigationBarBackButtonHidden(model.newWay != nil || !home && !ways.isEmpty)
+        .onDisappear { model.forgetNewWay() }
         .toolbar {
+            if model.newWay != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("返回") { model.leaveNewWay() }
+                        .disabled(model.accountBusy || model.oauthBusy != nil)
+                }
+            }
             if !home, !ways.isEmpty {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
@@ -1198,6 +1214,17 @@ private struct SignInHome: View {
                 .accessibilityHidden(true)
                 .padding(.top, 12)
 
+                if model.usingExisting {
+                    Text("登录已有账号")
+                        .font(.title2.weight(.bold))
+                        .padding(.top, 16)
+                    Text("用你原来的方式登录，\(SignInRecord.wayName(model.newWay?.provider ?? "")) 会自动绑到那个账号")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 6)
+                        .padding(.bottom, 20)
+                } else {
                 Text("连接你的电脑")
                     .font(.title2.weight(.bold))
                     .padding(.top, 16)
@@ -1234,6 +1261,7 @@ private struct SignInHome: View {
                     Rectangle().fill(Color(.separator)).frame(height: 0.5)
                 }
                 .padding(.top, 26)
+                }
 
                 Group {
                     if ways.isEmpty, model.accountProvidersState == .failed {
@@ -1252,10 +1280,10 @@ private struct SignInHome: View {
                                 Button { go(way.0) } label: {
                                     VStack(spacing: 7) {
                                         ZStack {
-                                            Circle().fill(way.0 == .apple ? Color.primary : Color(.secondarySystemGroupedBackground))
+                                            Circle().fill(Color(.secondarySystemGroupedBackground))
                                             if model.oauthBusy == way.0 { ProgressView() } else {
                                                 icon(way.0)
-                                                    .foregroundStyle(way.0 == .apple ? Color(.systemBackground) : Color.primary)
+                                                    .foregroundStyle(Color.primary)
                                                     .scaleEffect(1.2)
                                             }
                                         }
@@ -1264,12 +1292,17 @@ private struct SignInHome: View {
                                         Text(way.0 == .passkey ? "通行密钥" : way.1)
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
+                                        if model.lastSignInWay == way.0.rawValue {
+                                            Text("上次使用")
+                                                .font(.caption2.weight(.medium))
+                                                .foregroundStyle(Color.accentColor)
+                                        }
                                     }
                                     .frame(maxWidth: .infinity)
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel("使用 \(way.1) 登录")
+                                .accessibilityLabel("使用 \(way.1) 登录" + (model.lastSignInWay == way.0.rawValue ? "，上次使用" : ""))
                             }
                         }
                         .disabled(model.accountBusy || model.oauthBusy != nil)
@@ -1328,6 +1361,54 @@ private struct SignInHome: View {
         case .x: Image(systemName: "xmark").font(.system(size: 16))
         case .tailscale: Image(systemName: "network").font(.system(size: 17))
         case .vercel: Image("BrandVercel").resizable().scaledToFit().frame(width: 17, height: 17)
+        }
+    }
+}
+
+/// A way to sign in that no account has yet. One person has one account, and the ways are only doors into
+/// it, so the page asks before it makes a second one.
+private struct NewWayView: View {
+    @EnvironmentObject private var model: AppModel
+    let way: AccountStatus.NewWay
+
+    var body: some View {
+        let name = SignInRecord.wayName(way.provider)
+        Form {
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("你已经有账号了吗？").font(.title2.weight(.bold))
+                    Text("\(name)\(way.label.map { "（\($0)）" } ?? "")还没有对应的账号。如果你以前用别的方式登录过，选「我已有账号」，电脑和手机才会在一起。")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 8, leading: 4, bottom: 8, trailing: 4))
+            }
+            Section {
+                choice("我已有账号", "用原来的方式登录一次，\(name) 会自动绑上去") { model.useExistingAccount() }
+                choice("新建账号", "第一次用 AnyRemote") { Task { await model.createNewAccount() } }
+            } footer: {
+                if let err = model.accountError {
+                    Text(err).foregroundStyle(.red)
+                } else if model.accountBusy {
+                    ProgressView().frame(maxWidth: .infinity).padding(.top, 8)
+                }
+            }
+            .disabled(model.accountBusy)
+        }
+    }
+
+    private func choice(_ title: String, _ sub: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.body.weight(.semibold)).foregroundStyle(Color.primary)
+                    Text(sub).font(.subheadline).foregroundStyle(Color.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color(.tertiaryLabel))
+            }
+            .padding(.vertical, 4)
         }
     }
 }

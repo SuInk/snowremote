@@ -60,7 +60,7 @@ struct RootView: View {
                 .badge(model.terminalsNeedingYou)
                 .tag(AppModel.Tab.terminals)
             MeView()
-                .tabItem { Label("设置", systemImage: "gearshape") }
+                .tabItem { Label("我的", systemImage: "person.crop.circle") }
                 .badge(model.approvals.count)
                 .tag(AppModel.Tab.me)
         }
@@ -101,6 +101,11 @@ struct RootView: View {
         .modelPrompts(when: !model.showComputers && model.streaming == nil) // over a remote screen, StreamView shows it
         .sheet(item: Binding(get: { model.recoveryToShow.map { RecoveryCode(code: $0) } }, set: { if $0 == nil { model.recoveryToShow = nil } })) { r in
             RecoveryCodeSheet(code: r.code)
+        }
+        .alert("已登录", isPresented: Binding(get: { model.signInNote != nil }, set: { if !$0 { model.signInNote = nil } })) {
+            Button("好") { model.signInNote = nil }
+        } message: {
+            Text(model.signInNote ?? "")
         }
         .modifier(ApprovalAlert())
     }

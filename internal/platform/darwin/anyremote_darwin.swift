@@ -1109,7 +1109,9 @@ final class PhoneScreen: @unchecked Sendable {
     private var size = (w: 0, h: 0)           // points
     private var asked = (w: 0, h: 0)          // the size last asked for: size, unless windows needed it wider
     private var away = false                  // see setAway
-    private var needWidth = 0                 // the widest window that won't go narrower than a phone's screen
+    private var needWidth = 0                 // what the app in front needs, 0 when it goes as narrow as a phone's screen
+    private var narrowest: [UInt32: CGFloat] = [:] // the windows that won't go that narrow, and how narrow they go
+    private var frontPID: pid_t = 0           // the app in front when last looked at, on settleQueue
     private var users = 0
     private var generation = 0                // bumped by every acquire, to call off a pending release
     private var savedFrames: [UInt32: CGRect] = [:] // the display's windows before: macOS doesn't put back all of them
@@ -1563,6 +1565,7 @@ final class PhoneScreen: @unchecked Sendable {
         size = (0, 0)
         asked = (0, 0)
         needWidth = 0
+        narrowest = [:]
         users = 0
     }
 
@@ -1676,6 +1679,10 @@ final class PhoneScreen: @unchecked Sendable {
                     arrange(token: token, atMost: 2)
                     fill(token: token)
                 }
+            } else if !arranging, let front = Self.frontApp(on: bounds)?.pid {
+                // Another app came to the front: once it is still there the next time.
+                if front == frontPID { fitFront(bounds: bounds) }
+                frontPID = front
             }
             watchNewcomers(id)
         }
@@ -1733,33 +1740,47 @@ final class PhoneScreen: @unchecked Sendable {
         }
     }
 
-    /// Some apps' windows won't go as narrow as a phone's screen, whose edge then cut them off. Once
-    /// they are as narrow as they go, the screen gets as wide as the widest, in the phone's shape
-    /// still: all of it shows, a little smaller. Only ever wider while the screen is up, so that it
-    /// doesn't jump back and forth.
+    /// Some apps' windows won't go as narrow as a phone's screen, whose edge then cuts them off. While
+    /// such an app is in front the screen is as wide as its window, in the phone's shape still: all of
+    /// it shows, a little smaller. The windows behind don't count, or one of them would make the text
+    /// of every app small. Here the windows have just been given the screen's width.
     private func widen(token: Int, was: [UInt32: CGRect], bounds: CGRect) {
+        lock.lock()
+        let base = size.w == asked.w
+        lock.unlock()
         // Apps take a moment to resize, a slow one more than that: too wide only counts once it stays so.
-        var widest: CGFloat = 0
+        var wide: [UInt32: CGFloat] = [:]
         for wait in [0.4, 0.4, 0.6] {
             Thread.sleep(forTimeInterval: wait)
-            widest = Self.windowFrames(on: bounds).filter { was[$0.key] != nil }.map { $0.value.width }.max() ?? 0
-            if widest <= bounds.width + 2 { break }
+            wide = Self.windowFrames(on: bounds).filter { was[$0.key] != nil && $0.value.width > bounds.width + 2 }.mapValues(\.width)
+            if wide.isEmpty { break }
         }
         lock.lock()
-        guard display != nil, users > 0, fillToken == token, Int(widest.rounded(.up)) > size.w + 2 else {
+        guard display != nil, users > 0, fillToken == token else {
             lock.unlock()
             return
         }
-        let want = phoneWidenedSize(w: asked.w, h: asked.h, need: Int(widest.rounded(.up)))
-        guard want.w > size.w else {
+        if base { narrowest = wide } else { narrowest.merge(wide) { max($0, $1) } }
+        lock.unlock()
+        frontPID = Self.frontApp(on: bounds)?.pid ?? 0
+        fitFront(bounds: bounds)
+    }
+
+    /// Gives the screen the width the app in front needs.
+    private func fitFront(bounds: CGRect) {
+        guard let front = Self.frontApp(on: bounds) else { return }
+        lock.lock()
+        let need = Int((front.windows.compactMap { narrowest[$0] }.max() ?? 0).rounded(.up))
+        let want = phoneWidenedSize(w: asked.w, h: asked.h, need: need)
+        guard display != nil, users > 0, want != size else {
             lock.unlock()
             return
         }
-        NSLog("AnyRemote: the phone's screen goes from %d to %d points wide for a window of %.0f", size.w, want.w, widest)
+        NSLog("AnyRemote: the phone's screen goes from %d to %d points wide for the app in front, which needs %d", size.w, want.w, need)
         let old = size, id = virtualID
         if reshapeLocked(w: want.w, h: want.h) {
-            needWidth = want.w
-            fillSoonLocked() // the windows made narrow get the new width
+            needWidth = need
+            fillSoonLocked() // the windows get the new width
         } else {
             _ = reshapeLocked(w: old.w, h: old.h)
         }
@@ -1771,6 +1792,20 @@ final class PhoneScreen: @unchecked Sendable {
             s.refit()
             s.requestKeyframe()
         }
+    }
+
+    /// The app of the topmost ordinary window on the display with bounds display, and its windows there.
+    private static func frontApp(on display: CGRect) -> (pid: pid_t, windows: [UInt32])? {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        var pid: pid_t = 0, out: [UInt32] = []
+        for w in list where (w[kCGWindowLayer as String] as? Int) == 0 && ((w[kCGWindowAlpha as String] as? Double) ?? 1) > 0.05 {
+            guard let num = w[kCGWindowNumber as String] as? UInt32, let p = w[kCGWindowOwnerPID as String] as? Int,
+                  let dict = w[kCGWindowBounds as String] as? NSDictionary, let b = CGRect(dictionaryRepresentation: dict as CFDictionary),
+                  b.width >= 100, b.height >= 60, b.intersects(display) else { continue }
+            if pid == 0 { pid = pid_t(p) }
+            if pid_t(p) == pid { out.append(num) }
+        }
+        return pid == 0 ? nil : (pid, out)
     }
 
     /// Moves and sizes a window.

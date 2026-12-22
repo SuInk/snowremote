@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,7 +29,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,7 +62,9 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     val uri = LocalUriHandler.current
     LaunchedEffect(Unit) { acct.loadProviders() }
-    LaunchedEffect(acct.signedIn, tn.status.running) { if (acct.signedIn || tn.status.running) close?.invoke() }
+    val onTailscale = remember { tn.status.running } // opened from there, for the AnyRemote account too
+    LaunchedEffect(acct.signedIn, tn.status.running) { if (acct.signedIn || (tn.status.running && !onTailscale)) close?.invoke() }
+    DisposableEffect(Unit) { onDispose { acct.forgetNewWay() } }
 
     val tint = MaterialTheme.colorScheme.onSurface
     fun brand(id: Int, tinted: Boolean, size: Int = 18): @Composable () -> Unit = {
@@ -73,7 +78,9 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null) {
         if (p.passkey) add(SignInWay("passkey", "Passkey", { Icon(Icons.Outlined.Key, null, tint = tint, modifier = Modifier.size(20.dp)) }) { acct.signInWithPasskey(ctx) })
         if (p.discordOn) add(SignInWay("discord", "Discord", brand(R.drawable.brand_discord, false, 20)) { acct.signInWithDiscord(ctx) })
         if (p.vercelOn) add(SignInWay("vercel", "Vercel", brand(R.drawable.brand_vercel, true, 16)) { acct.signInWithVercel(ctx) })
-        if (isNotEmpty() && !tn.status.running) {
+        // The way used last comes first, so it is one of the large buttons.
+        indexOfFirst { it.key == acct.lastWay }.takeIf { it > 0 }?.let { add(0, removeAt(it)) }
+        if (isNotEmpty() && !tn.status.running && !acct.usingExisting) {
             add(SignInWay("tailscale", "Tailscale", { Icon(Icons.Outlined.Hub, null, tint = tint, modifier = Modifier.size(20.dp)) }) { tn.login(ctx) })
         }
     }
@@ -88,8 +95,33 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null) {
             modifier = Modifier.widthIn(max = 480.dp).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
         ) {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("登录", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                if (close != null) TextButton(onClick = close) { Text("取消") }
+                Text(if (acct.usingExisting) "登录已有账号" else if (acct.newWay != null) "你已经有账号了吗？" else "登录", style = if (acct.newWay != null) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (acct.newWay != null) TextButton(onClick = { acct.leaveNewWay() }, enabled = !acct.working) { Text("返回") }
+                else if (close != null) TextButton(onClick = close) { Text("取消") }
+            }
+            acct.newWay?.let { w ->
+                val name = wayName(w.provider)
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    if (acct.usingExisting) "用你原来的方式登录，$name 会自动绑到那个账号。"
+                    else "$name${if (w.label.isEmpty()) "" else "（${w.label}）"}还没有对应的账号。如果你以前用别的方式登录过，选「我已有账号」，电脑和手机才会在一起。",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth(),
+                )
+                if (!acct.usingExisting) {
+                    Spacer(Modifier.height(24.dp))
+                    Choice("我已有账号", "用原来的方式登录一次，$name 会自动绑上去", !acct.working) { acct.useExisting() }
+                    Spacer(Modifier.height(10.dp))
+                    Choice("新建账号", "第一次用 AnyRemote", !acct.working) { acct.createNew() }
+                    if (acct.busy) {
+                        Spacer(Modifier.height(16.dp))
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    }
+                    acct.error?.let {
+                        Spacer(Modifier.height(12.dp))
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth())
+                    }
+                    return@Column
+                }
             }
             Spacer(Modifier.height(36.dp))
             Icon(painterResource(R.drawable.ic_launcher), null, tint = Color.Unspecified, modifier = Modifier.size(92.dp).clip(RoundedCornerShape(22.dp)))
@@ -109,7 +141,7 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null) {
                 }
                 else -> {
                     for (w in ways.take(3)) {
-                        BigWay(w, busy == w.key, busy == null && !acct.working)
+                        BigWay(w, busy == w.key, busy == null && !acct.working, last = w.key == acct.lastWay)
                         Spacer(Modifier.height(10.dp))
                     }
                     if (ways.size > 3) {
@@ -145,17 +177,40 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null) {
     }
 }
 
+/// One answer to 你已经有账号了吗？
+@Composable
+private fun Choice(title: String, sub: String, enabled: Boolean, onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick, enabled = enabled, shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp), modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Text(title, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+            Spacer(Modifier.height(2.dp))
+            Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
 /// A large button: the icon and 使用 X 登录 as one block, so icons and names line up down the page.
 @Composable
-private fun BigWay(w: SignInWay, spinning: Boolean, enabled: Boolean) {
+private fun BigWay(w: SignInWay, spinning: Boolean, enabled: Boolean, last: Boolean = false) {
     OutlinedButton(onClick = w.start, enabled = enabled, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().height(48.dp)) {
         if (spinning) {
             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
         } else {
-            Row(Modifier.width(196.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(22.dp), contentAlignment = Alignment.Center) { w.icon() }
-                Spacer(Modifier.width(12.dp))
-                Text("使用 ${w.name} 登录", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Row(Modifier.width(196.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(22.dp), contentAlignment = Alignment.Center) { w.icon() }
+                    Spacer(Modifier.width(12.dp))
+                    Text("使用 ${w.name} 登录", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                }
+                if (last) {
+                    Text(
+                        "上次使用", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, modifier = Modifier.align(Alignment.CenterEnd),
+                    )
+                }
             }
         }
     }

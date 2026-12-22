@@ -516,7 +516,7 @@ func (a *App) renderMacDeviceDetail(c *ui.Context) {
 
 	status, col := a.deviceStatus(c, d)
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().MinHeight(620).AlignItems(ui.Center).Justify(ui.Center).Padding(24, 32, 40, 32).Gap(0).Children(func() {
+		ui.Column(c).FillWidth().MinHeight(620).AlignItems(ui.Center).Justify(ui.Center).Padding(0, 32, 40, 32).Gap(0).Children(func() {
 			if d.kind == devSelf {
 				a.renderSelfDeviceHero(c, d, status, col)
 				return
@@ -567,9 +567,9 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 	phones := a.myPhones()
 
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(16, 28, 36, 28).Children(func() {
+		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(0, 28, 36, 28).Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(640).Gap(18).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).DragWindow().Children(func() {
 					ui.Text(c, tr("全部设备")).FontSize(22).FontWeight(650).SingleLine()
 					ui.Spacer(c)
 					addBtn := ui.ButtonBase(c.Key("all-add-pc")).Height(30).Padding(0, 12).Radius(8).Gap(6).
@@ -933,11 +933,13 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 		previewW = previewH * aspect
 	}
 
+	// 1. Header: Device title + status chips on the left; Power / text Disconnect on the right. It is
+	// the window's title bar too: dragged anywhere but its buttons, and it stays while the rest scrolls.
+	ui.Column(c.Key("dev-hdr")).FillWidth().Shrink(0).Padding(6, 20, 14, 20).DragWindow().Children(func() {
+		a.renderDashboardHeader(c, d, connected, connecting, locked)
+	})
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().Padding(6, 20, 20, 20).Gap(14).Children(func() {
-			// 1. Header: Device title + status chips on the left; Send File / Power / text Disconnect on the right.
-			a.renderDashboardHeader(c, d, connected, connecting, locked, openSubpage)
-
+		ui.Column(c).FillWidth().Padding(0, 20, 20, 20).Gap(14).Children(func() {
 			if a.failedMsg != "" && !connected && !connecting {
 				ui.Row(c).FillWidth().Padding(9, 14).Radius(10).AlignItems(ui.Center).Background(t.Danger.Alpha(0.10)).Children(func() {
 					ui.Text(c, a.failedMsg).FontSize(12.5).TextColor(t.Danger).MinWidth(0)
@@ -951,7 +953,15 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 					} else {
 						a.renderDesktopPreviewStage(c, d, screen, previewW, previewH, connected, connecting, locked, openDesktopMode)
 					}
-					a.renderPreviewFootStrip(c, previewW, connected)
+					a.renderPreviewFootStrip(c, previewW, connected, func() {
+						switch {
+						case connecting:
+						case connected:
+							a.pickAndSendFiles()
+						default:
+							openSubpage(navChat)
+						}
+					})
 				})
 				ui.Column(c).Width(desktopRightRailW).Shrink(0).Gap(10).Children(func() {
 					a.renderSessionsRailCard(c, d, connected, connecting, openSubpage)
@@ -1013,7 +1023,7 @@ func headerActionBtn(c *ui.Context, key, sym string, ic *ui.SVG, label string, d
 	return b
 }
 
-func (a *App) renderDashboardHeader(c *ui.Context, d sideDevice, connected, connecting, locked bool, openSubpage func(navPage)) {
+func (a *App) renderDashboardHeader(c *ui.Context, d sideDevice, connected, connecting, locked bool) {
 	t := c.Theme()
 	ui.Column(c).FillWidth().Gap(10).Children(func() {
 		ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
@@ -1048,15 +1058,8 @@ func (a *App) renderDashboardHeader(c *ui.Context, d sideDevice, connected, conn
 				})
 			})
 
-			// Top-right action buttons: Send File, Power menu, and text Disconnect.
+			// Top-right action buttons: Power menu and text Disconnect. 发送文件 is under the preview.
 			ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Children(func() {
-				if headerActionBtn(c, "dev-hdr-send", "square.and.arrow.up", svgUpload, tr("发送文件"), false).Clicked() && !connecting {
-					if connected {
-						a.pickAndSendFiles()
-					} else {
-						openSubpage(navChat)
-					}
-				}
 				if connected && (len(a.snapshot.Host.Power) > 0 || a.snapshot.Host.CanUnlock) {
 					pBtn := ui.ButtonBase(c.Key("dev-hdr-power")).Height(30).Padding(0, 10).Radius(8).Gap(5).Shrink(0).
 						AlignItems(ui.Center).Label(tr("电源")).FocusRing(false)
@@ -1778,28 +1781,35 @@ func (a *App) renderUnlockSetupSheet(c *ui.Context) {
 	})
 }
 
-func (a *App) renderPreviewFootStrip(c *ui.Context, w float32, connected bool) {
+func (a *App) renderPreviewFootStrip(c *ui.Context, w float32, connected bool, sendFiles func()) {
 	t := c.Theme()
+	button := func(key, sym string, ic *ui.SVG, label string) bool {
+		b := ui.ButtonBase(c.Key(key)).Padding(3, 8).Radius(6).Gap(5).Shrink(0).
+			AlignItems(ui.Center).Label(label).FocusRing(false)
+		if b.Hovered() {
+			b.Background(t.Text.Alpha(0.06))
+		}
+		b.Children(func() {
+			sf(c, sym, ic, 11).Color(t.TextMuted)
+			ui.Text(c, label).FontSize(11.5).TextColor(t.Text.Alpha(0.78)).SingleLine()
+		})
+		return b.Clicked()
+	}
 	ui.Row(c).Width(w).Padding(4, 6).Gap(10).AlignItems(ui.Center).Children(func() {
 		if connected {
-			sf(c, "square.and.arrow.up", svgUpload, 11.5).Color(t.TextMuted)
-			ui.Text(c, tr("将文件拖入上方画面可直接发到远端")).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
-			ui.Spacer(c)
-			clipBtn := ui.ButtonBase(c.Key("dev-foot-clip")).Padding(3, 8).Radius(6).Gap(5).
-				AlignItems(ui.Center).Label(tr("发送剪贴板")).FocusRing(false)
-			if clipBtn.Hovered() {
-				clipBtn.Background(t.Text.Alpha(0.06))
+			ui.Text(c, tr("将文件拖入上方画面可直接发到远端")).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+			if button("dev-foot-send", "square.and.arrow.up", svgUpload, tr("发送文件")) {
+				sendFiles()
 			}
-			clipBtn.Children(func() {
-				sf(c, "doc.on.clipboard", svgClipboard, 11).Color(t.TextMuted)
-				ui.Text(c, tr("发送剪贴板")).FontSize(11.5).TextColor(t.Text.Alpha(0.78)).SingleLine()
-			})
-			if clipBtn.Clicked() {
+			if button("dev-foot-clip", "doc.on.clipboard", svgClipboard, tr("发送剪贴板")) {
 				a.PushClipboardToRemote()
 				c.Toast(tr("已把本机剪贴板发到电脑"))
 			}
 		} else {
-			ui.Text(c, tr("快捷键 ⌘1–⌘9 快速切换在线电脑")).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+			ui.Text(c, tr("快捷键 ⌘1–⌘9 快速切换在线电脑")).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+			if button("dev-foot-send", "square.and.arrow.up", svgUpload, tr("发送文件")) {
+				sendFiles()
+			}
 		}
 	})
 }

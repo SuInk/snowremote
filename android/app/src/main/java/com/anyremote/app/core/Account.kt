@@ -64,12 +64,23 @@ data class AccountStatus(
     val usernames: List<String> = emptyList(),
     val identities: List<AccountIdentity> = emptyList(),
     val devices: List<AccountDevice> = emptyList(),
+    /// The way this phone signed in ("github", …); "" when not known.
+    val provider: String = "",
+    /// Set, and nothing else, when a sign-in's way has no account yet: the phone is not signed in.
+    @SerialName("new_way") val newWay: NewWay? = null,
+    /// The way AccountModel.useExisting's sign-in added, or why it couldn't be.
+    val linked: String = "",
+    @SerialName("link_error") val linkError: String = "",
 ) {
     val active: Boolean get() = deviceStatus == "active"
 
     /// The account's sign-in with provider ("password", "github", "google", "apple"), if any.
     fun identity(provider: String): AccountIdentity? = identities.firstOrNull { it.provider == provider }
 }
+
+/// A way to sign in that no account has yet; label is whose it is (an address or a name).
+@Serializable
+data class NewWay(val provider: String = "", val label: String = "")
 
 /// A way to sign in to the account (account.IdentitySummary).
 @Serializable
@@ -134,6 +145,21 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
     var error by mutableStateOf<String?>(null)
     /// A recovery code to show once (a new account, or a new code made).
     var recoveryToShow by mutableStateOf<String?>(null)
+    /// The way just signed in with has no account yet: the sign-in page asks whether there is one.
+    var newWay by mutableStateOf<NewWay?>(null)
+        private set
+    /// … and there is: the next sign-in, the old way, adds it to that account.
+    var usingExisting by mutableStateOf(false)
+        private set
+    /// What such a sign-in did, to say once.
+    var linkResult by mutableStateOf<LinkResult?>(null)
+    /// The way this phone signed in last: the sign-in page marks it 上次使用.
+    var lastWay by mutableStateOf(prefs.getString(KEY_WAY, "") ?: "")
+        private set
+
+    /// The new way was added to the account (error empty), or why not.
+    class LinkResult(val provider: String, val error: String)
+
     /// The ways the service takes besides a password (null: not known, so no buttons).
     var providers by mutableStateOf<SignInProviders?>(null)
     /// The service couldn't be asked which ways it takes: the sign-in sheet offers 重试.
@@ -221,6 +247,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         io { c.accountStatusJSON() }.onSuccess { s ->
             val st = json.decodeFromString(AccountStatus.serializer(), s)
             status = st
+            rememberWay(st.provider)
             (st.usernames.firstOrNull() ?: st.identities.firstNotNullOfOrNull { it.email?.takeIf { e -> e.isNotEmpty() } })?.let { username = it }
             approvals = if (st.active) {
                 io { c.accountApprovalsJSON() }.map { json.decodeFromString(ListSerializer(PendingApproval.serializer()), it) }.getOrDefault(approvals)
@@ -243,10 +270,54 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
     /// A sign-in answered AccountStatus JSON: on the account (maybe still waiting to be let in).
     private fun signedInWith(s: String) {
         val st = json.decodeFromString(AccountStatus.serializer(), s)
+        st.newWay?.let {
+            newWay = it
+            usingExisting = false
+            return
+        }
+        if (st.linked.isNotEmpty()) linkResult = LinkResult(st.linked, "")
+        else if (st.linkError.isNotEmpty()) linkResult = LinkResult(newWay?.provider.orEmpty(), st.linkError)
+        newWay = null
+        usingExisting = false
+        rememberWay(st.provider)
         status = st
         signedIn = true
         if (st.recoveryCode.isNotEmpty()) recoveryToShow = st.recoveryCode
         startPolling()
+    }
+
+    private fun rememberWay(provider: String) {
+        if (provider.isEmpty() || provider == lastWay) return
+        lastWay = provider
+        prefs.edit().putString(KEY_WAY, provider).apply()
+    }
+
+    /// 新建账号: makes the account for the way just signed in with.
+    fun createNew() {
+        val c = core ?: return
+        call({ c.accountCreateNew() }) { signedInWith(it) }
+    }
+
+    /// 我已有账号: back to the ways to sign in; the next one also adds the new way.
+    fun useExisting() {
+        core?.accountUseExisting()
+        error = null
+        usingExisting = true
+    }
+
+    /// 返回: from the old way's page to the question, from the question to the ways.
+    fun leaveNewWay() {
+        error = null
+        if (usingExisting) usingExisting = false else forgetNewWay()
+    }
+
+    /// The sign-in was given up.
+    fun forgetNewWay() {
+        if (newWay == null) return
+        newWay = null
+        usingExisting = false
+        val c = core ?: return
+        scope.launch { io { c.accountForgetNewWay() } } // it waits for a call under way
     }
 
     fun loadProviders(force: Boolean = false) {
@@ -298,11 +369,18 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         openWebSignIn(context, "passkey", false) { c.accountPasskeyBegin(ACCOUNT_SERVICE, false) }
     }
 
+    /// The page that adds a passkey to the signed-in account; it ends on anyremote://auth/passkey?linked=1.
+    fun addPasskey(context: Context) {
+        val c = core ?: return
+        openWebSignIn(context, "passkey", true) { c.accountPasskeyAddURL() }
+    }
+
     /// The anyremote://auth/<provider> link a Discord, Vercel or passkey page ended on.
     fun finishLink(provider: String, link: String) {
         val c = core ?: return
         finishWebSignIn(provider) { linkIt ->
             when {
+                provider == "passkey" && linkIt -> c.accountStatusJSON() // the page added it: read the account
                 provider == "discord" && linkIt -> c.accountDiscordLink(link)
                 provider == "discord" -> c.accountDiscordFinish(ACCOUNT_SERVICE, link)
                 linkIt -> c.accountCodeLink(link)
@@ -516,6 +594,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
 
     private companion object {
         const val KEY_USER = "accountUser"
+        const val KEY_WAY = "lastSignInWay"
         /// oauth.ErrCanceled's wording: a sign-in given up on shows no error.
         const val CANCELED = "已取消登录"
     }

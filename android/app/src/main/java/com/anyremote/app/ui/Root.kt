@@ -13,9 +13,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Laptop
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.WebAsset
 import androidx.compose.material3.AlertDialog
@@ -68,7 +68,7 @@ fun Root(model: AppModel) {
                     TabItem(model, AppModel.Tab.DEVICES, "电脑", Icons.Outlined.Laptop, if (model.newNearby) -1 else 0)
                     TabItem(model, AppModel.Tab.WINDOWS, "窗口", Icons.Outlined.WebAsset, model.windowsNeedingYou)
                     TabItem(model, AppModel.Tab.TERMINALS, "终端", Icons.Outlined.Terminal, model.terminalsNeedingYou)
-                    TabItem(model, AppModel.Tab.SETTINGS, "设置", Icons.Outlined.Settings, if (model.account.approvals.isNotEmpty() || model.tailnet.status.state == "error") -1 else 0)
+                    TabItem(model, AppModel.Tab.SETTINGS, "我的", Icons.Outlined.AccountCircle, if (model.account.approvals.isNotEmpty() || model.tailnet.status.state == "error") -1 else 0)
                 }
             },
         ) { inner ->
@@ -83,6 +83,7 @@ fun Root(model: AppModel) {
         }
     }
 
+    model.account.linkResult?.let { LinkResultDialog(model.account, it) }
     model.account.recoveryToShow?.let { RecoveryCodeDialog(model.account, it) }
     if (model.account.recoveryToShow == null) model.account.approvals.firstOrNull()?.let { ApprovalDialog(model.account, it) }
     UnlockHost(model)

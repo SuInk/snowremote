@@ -101,7 +101,7 @@ func TestSettingsHoldTailscale(t *testing.T) {
 	tt := ui.NewTesterWith(a.View, 412, 868, ui.TesterOptions{})
 	tt.SetScale(2)
 	tt.SetInsets(50, 0, 28, 0)
-	if !pump(t, tt, 2*time.Second, func() bool { return tt.HasText("设置") && tt.HasText("Tailscale") }) {
+	if !pump(t, tt, 2*time.Second, func() bool { return tt.HasText("我的") && tt.HasText("Tailscale") }) {
 		t.Fatalf("settings page; texts: %v", tt.Texts())
 	}
 	snap(t, tt, "prefs.png")
