@@ -29,6 +29,7 @@ type Saved struct {
 	AccountID       string `json:"account_id"`
 	DeviceID        string `json:"device_id"`
 	Username        string `json:"username,omitempty"`
+	Provider        string `json:"provider,omitempty"` // the way this device signed in ("github", …); "" when not known
 	RefreshToken    string `json:"refresh_token"`
 	AccessToken     string `json:"access_token,omitempty"`
 	AccessExpiresAt int64  `json:"access_expires_at,omitempty"`
@@ -51,6 +52,28 @@ type Status struct {
 	// AvatarURL is the account's picture: /v1/me/avatar?v=… on the service, or a provider's https URL.
 	// Fetch it with Avatar.
 	AvatarURL string `json:"avatar_url,omitempty"`
+	// Provider is the way this device signed in ("" when not known: signed in by an older version).
+	Provider string `json:"provider,omitempty"`
+	// NewWay is set, and nothing else, when a sign-in's way has no account yet: this device is not
+	// signed in. Ask the person, then call CreateNew, or UseExisting and sign in with the way they used
+	// before; ForgetNewWay when they give up.
+	NewWay *NewWay `json:"new_way,omitempty"`
+	// Linked is the way UseExisting's sign-in added to the account; LinkError why it couldn't be (the
+	// sign-in itself went through).
+	Linked    string `json:"linked,omitempty"`
+	LinkError string `json:"link_error,omitempty"`
+}
+
+// NewWay is a way to sign in that no account has yet.
+type NewWay struct {
+	Provider string `json:"provider"`
+	Label    string `json:"label,omitempty"` // whose it is: an address or a name
+}
+
+// newWay is a NewWay waiting for the person's answer.
+type newWay struct {
+	serviceURL, provider, ticket string
+	link                         bool // UseExisting: add it to the account signed in to next
 }
 
 // ErrNotSignedIn means there is no sign-in to use.
@@ -72,6 +95,8 @@ type Session struct {
 
 	mu  sync.Mutex
 	cur *Saved
+	// asked is the way to sign in that has no account yet, until the person says what to do with it.
+	asked *newWay
 	// renewedAt is when AccessToken last swapped a token that wasn't active, so a device left waiting
 	// asks the service at most every so often.
 	renewedAt time.Time
@@ -211,7 +236,7 @@ func (s *Session) SignIn(serviceURL, username, password string) (Status, error) 
 
 func (s *Session) passwordSignIn(serviceURL, username, password string, register bool) (Status, error) {
 	u, _ := account.NormalizeUsername(username)
-	return s.signIn(serviceURL, u, func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
+	return s.signIn(serviceURL, account.ProviderPassword, u, func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
 		if register {
 			return cl.PasswordRegister(ctx, username, password, proof)
 		}
@@ -220,24 +245,24 @@ func (s *Session) passwordSignIn(serviceURL, username, password string, register
 }
 
 // GitHubSignIn signs this device in with the code GitHub's page gave and the PKCE verifier it was
-// opened with (internal/oauth). A first sign-in makes the account; the Status then carries its
-// recovery code.
+// opened with (internal/oauth). A first sign-in is asked about first (Status.NewWay); CreateNew then
+// makes the account, and its Status carries the recovery code.
 func (s *Session) GitHubSignIn(serviceURL, code, verifier string) (Status, error) {
-	return s.signIn(serviceURL, "", func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
+	return s.signIn(serviceURL, account.ProviderGitHub, "", func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
 		return cl.GitHubSignIn(ctx, code, verifier, proof)
 	})
 }
 
 // DiscordSignIn is GitHubSignIn for Discord.
 func (s *Session) DiscordSignIn(serviceURL, code, verifier string) (Status, error) {
-	return s.signIn(serviceURL, "", func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
+	return s.signIn(serviceURL, account.ProviderDiscord, "", func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
 		return cl.DiscordSignIn(ctx, code, verifier, proof)
 	})
 }
 
 // CodeSignIn is GitHubSignIn for the service's other OAuth providers ("x", "vercel").
 func (s *Session) CodeSignIn(serviceURL, provider, code, verifier string) (Status, error) {
-	return s.signIn(serviceURL, "", func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
+	return s.signIn(serviceURL, provider, "", func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
 		return cl.CodeSignIn(ctx, provider, code, verifier, proof)
 	})
 }
@@ -245,7 +270,7 @@ func (s *Session) CodeSignIn(serviceURL, provider, code, verifier string) (Statu
 // PasskeySignIn signs this device in with the code the passkey page sent (anyremote://auth/passkey)
 // and the verifier the page was opened with (oauth.BeginPasskey). A sign-up makes the account.
 func (s *Session) PasskeySignIn(serviceURL, code, verifier string) (Status, error) {
-	return s.signIn(serviceURL, "", func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
+	return s.signIn(serviceURL, account.ProviderPasskey, "", func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
 		return cl.PasskeySignIn(ctx, code, verifier, proof)
 	})
 }
@@ -253,7 +278,7 @@ func (s *Session) PasskeySignIn(serviceURL, code, verifier string) (Status, erro
 // EmailSignIn signs this device in with an email whose link was opened and its password. Before the
 // link is opened it fails with account.ErrEmailUnverified: offer EmailResend then.
 func (s *Session) EmailSignIn(serviceURL, email, password string) (Status, error) {
-	return s.signIn(serviceURL, "", func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
+	return s.signIn(serviceURL, account.ProviderEmail, "", func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
 		return cl.EmailSignIn(ctx, email, password, proof)
 	})
 }
@@ -282,7 +307,7 @@ func EmailForgot(serviceURL, email string) error {
 
 // GoogleSignIn signs this device in with a Google ID token and the raw nonce whose hash it carries.
 func (s *Session) GoogleSignIn(serviceURL, idToken, rawNonce string) (Status, error) {
-	return s.signIn(serviceURL, "", func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
+	return s.signIn(serviceURL, account.ProviderGoogle, "", func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
 		return cl.GoogleSignIn(ctx, idToken, rawNonce, proof)
 	})
 }
@@ -290,7 +315,7 @@ func (s *Session) GoogleSignIn(serviceURL, idToken, rawNonce string) (Status, er
 // AppleSignIn signs this device in with an Apple identity token issued for the SHA-256 of rawNonce;
 // authCode (may be "") lets the service revoke the Apple sign-in if the account is deleted.
 func (s *Session) AppleSignIn(serviceURL, idToken, rawNonce, authCode string) (Status, error) {
-	return s.signIn(serviceURL, "", func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
+	return s.signIn(serviceURL, account.ProviderApple, "", func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
 		return cl.AppleSignIn(ctx, idToken, rawNonce, authCode, proof)
 	})
 }
@@ -304,7 +329,10 @@ func Providers(serviceURL string) (account.Providers, error) {
 
 // signIn signs this device in with call, keeps the sign-in, and starts the account's chain when it has
 // none yet. username is what the device was signed in as ("": the account's first, if any).
-func (s *Session) signIn(serviceURL, username string, call func(context.Context, *account.Client, account.DeviceProof) (account.SignInResult, error)) (Status, error) {
+//
+// provider is the way it signs in. When no account has it yet, nothing is signed in and the Status
+// carries NewWay.
+func (s *Session) signIn(serviceURL, provider, username string, call func(context.Context, *account.Client, account.DeviceProof) (account.SignInResult, error)) (Status, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ctx, cancel := s.ctx()
@@ -317,13 +345,20 @@ func (s *Session) signIn(serviceURL, username string, call func(context.Context,
 	if err != nil {
 		return Status{}, err
 	}
+	proof.AskNew = true
 	cl := &account.Client{BaseURL: serviceURL}
 	res, err := call(ctx, cl, proof)
 	if err != nil {
 		return Status{}, err
 	}
+	if res.Ticket != "" {
+		s.asked = &newWay{serviceURL: serviceURL, provider: provider, ticket: res.Ticket}
+		return Status{NewWay: &NewWay{Provider: provider, Label: res.NewWayLabel}}, nil
+	}
+	asked := s.asked
+	s.asked = nil
 	s.clearChain() // whatever account this device was on before
-	s.set(&Saved{ServiceURL: serviceURL, AccountID: res.AccountID, DeviceID: res.DeviceID, Username: username,
+	s.set(&Saved{ServiceURL: serviceURL, AccountID: res.AccountID, DeviceID: res.DeviceID, Username: username, Provider: provider,
 		RefreshToken: res.RefreshToken, AccessToken: res.AccessToken, AccessExpiresAt: res.AccessExpiresAt})
 
 	recovery := ""
@@ -336,6 +371,17 @@ func (s *Session) signIn(serviceURL, username string, call func(context.Context,
 	if err != nil {
 		return Status{}, err
 	}
+	if asked != nil && asked.link && asked.serviceURL == serviceURL {
+		linked, lerr := asked.provider, s.linkTicket(ctx, asked.ticket)
+		if lerr == nil {
+			if again, err := s.status(ctx); err == nil {
+				st = again
+			}
+			st.Linked = linked
+		} else {
+			st.LinkError = lerr.Error()
+		}
+	}
 	if username == "" && len(st.Usernames) > 0 && s.cur != nil {
 		next := *s.cur
 		next.Username = st.Usernames[0]
@@ -343,6 +389,47 @@ func (s *Session) signIn(serviceURL, username string, call func(context.Context,
 	}
 	st.RecoveryCode = recovery
 	return st, nil
+}
+
+func (s *Session) linkTicket(ctx context.Context, ticket string) error {
+	cl, access, err := s.access(ctx)
+	if err != nil {
+		return err
+	}
+	return cl.LinkTicket(ctx, access, ticket)
+}
+
+// CreateNew makes a new account for the way the last sign-in's NewWay named, and signs in to it.
+func (s *Session) CreateNew() (Status, error) {
+	s.mu.Lock()
+	w := s.asked
+	if w != nil {
+		w.link = false
+	}
+	s.mu.Unlock()
+	if w == nil {
+		return Status{}, account.ErrTicketExpired
+	}
+	return s.signIn(w.serviceURL, w.provider, "", func(ctx context.Context, cl *account.Client, p account.DeviceProof) (account.SignInResult, error) {
+		return cl.CreateFromTicket(ctx, w.ticket, p)
+	})
+}
+
+// UseExisting says the person already has an account: the next sign-in, with the way they used before,
+// also adds the way NewWay named to it.
+func (s *Session) UseExisting() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.asked != nil {
+		s.asked.link = true
+	}
+}
+
+// ForgetNewWay drops a NewWay the person gave up on.
+func (s *Session) ForgetNewWay() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.asked = nil
 }
 
 // genesis starts the account's device chain with this device and a new recovery code.
@@ -391,6 +478,7 @@ func (s *Session) status(ctx context.Context) (Status, error) {
 			out.Usernames = append(out.Usernames, i.Username)
 		}
 	}
+	out.Provider = signedInWith(s.cur.Provider, me.Identities)
 	if me.DeviceStatus == account.StatusPending && s.join(ctx) {
 		return s.status(ctx) // joined: read the account as a device on it
 	}
@@ -400,6 +488,20 @@ func (s *Session) status(ctx context.Context) (Status, error) {
 		}
 	}
 	return out, nil
+}
+
+// signedInWith is the way this device signed in, while the account still has it; not kept by an older
+// version, it is known only when the account has just one.
+func signedInWith(kept string, ids []account.IdentitySummary) string {
+	for _, i := range ids {
+		if i.Provider == kept {
+			return kept
+		}
+	}
+	if len(ids) == 1 {
+		return ids[0].Provider
+	}
+	return ""
 }
 
 func (s *Session) syncChain(ctx context.Context, cl *account.Client, access string) error {

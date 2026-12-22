@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"runtime"
 	"strings"
@@ -51,6 +52,10 @@ type accountState struct {
 	acctLinkPassword  bool   // the set-a-password form (for an account made with GitHub/Google) is open
 	acctConfirmUnlink string // the sign-in whose 解绑 was clicked once: the next click removes it
 	acctAllMethods    bool   // a Mac's 登录方式 lists the unbound ones too (添加登录方式…)
+
+	acctNewWay      *accountsession.NewWay // the way just signed in with has no account yet (newway_ui.go)
+	acctUseExisting bool                   // … and the person has one: they sign in to it the old way
+	acctDoneText    string                 // what the sign-in sheet says as it closes
 
 	acctBusy       bool
 	acctErr        string
@@ -206,7 +211,18 @@ func (a *App) submitAccount(register bool) {
 
 // afterSignIn takes a sign-in that went through, however it was made.
 func (a *App) afterSignIn(st accountsession.Status) {
+	if a.newWayAsked(st) {
+		return
+	}
 	a.cancelOAuth()
+	a.acctDoneText = signInDoneText(st, a.acctNewWay)
+	if st.Linked != "" || st.LinkError != "" {
+		a.acctNote = a.acctDoneText
+	}
+	a.acctNewWay, a.acctUseExisting = nil, false
+	if st.Provider != "" {
+		a.settings.LastSignInWay = st.Provider
+	}
 	a.acctPassDraft, a.acctSignupMode = "", false
 	a.emailSent, a.emailUnverified = "", false
 	if sv := a.acct.Current(); sv != nil && sv.Username != "" {
@@ -254,6 +270,10 @@ func (a *App) refreshAccount() {
 					a.acctErr = ""
 				}
 				a.acctStatus, a.acctSignIns = st, ins
+				if st.Provider != "" && a.settings.LastSignInWay != st.Provider {
+					a.settings.LastSignInWay = st.Provider
+					a.saveSettings()
+				}
 			case !a.signedIn():
 				a.acctStatus, a.acctSignIns = accountsession.Status{}, nil
 				a.acctErr = tr("登录已失效（可能在别的设备上移除了本机），请重新登录")
@@ -473,6 +493,7 @@ func (a *App) openSignIn() {
 	a.addOpen = false
 	a.oauth.providersFailed = false // opening it again asks the service again
 	a.acctErr, a.acctNote = "", ""
+	a.forgetNewWay()
 	a.signInOpen, a.signInMore = true, false
 }
 
@@ -485,7 +506,7 @@ func (a *App) renderMacSignInDialog(c *ui.Context) {
 			// Just registered: the recovery code is shown once, on 账号.
 			a.openAccountPage()
 		} else {
-			c.Toast(tr("已登录"))
+			c.Toast(firstNonEmpty(a.acctDoneText, tr("已登录")))
 		}
 		return
 	}
@@ -493,6 +514,7 @@ func (a *App) renderMacSignInDialog(c *ui.Context) {
 		ui.Column(c).FillWidth().Gap(10).Padding(2, 4, 0, 4).Children(func() {
 			a.renderMacSignIn(c, func() {
 				a.cancelOAuth()
+				a.forgetNewWay()
 				a.signInOpen, a.acctPassDraft, a.acctErr = false, "", ""
 			})
 		})
@@ -781,7 +803,12 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 	home := a.signInHome(c)
 	title, action, note := tr("登录 AnyRemote"), tr("登录"), tr("同一账号里的电脑和手机连接时不用配对码。")
 	email := a.emailForm()
+	asking := a.askingNewWay()
 	switch {
+	case asking:
+		title = tr("你已经有账号了吗？")
+	case a.acctUseExisting:
+		title = tr("登录已有账号")
 	case home:
 		title = tr("登录")
 	case email:
@@ -792,7 +819,7 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 		title, action, note = tr("注册 AnyRemote 账号"), tr("注册并登录"), tr("注册后会给你一个恢复码，忘记密码时要用它。")
 	}
 	// Behind the home page, the way back to it; the email pages that went somewhere have their own.
-	back := !home && a.signInMore && len(a.signInWays(c)) > 0
+	back := asking || a.acctUseExisting || !home && a.signInMore && len(a.signInWays(c)) > 0
 	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 		if back {
 			b := ui.ButtonBase(c.Key("signin-back")).Size(26, 26).Radius(13).Center().Label(tr("返回")).Tooltip(tr("返回")).FocusRing(false).Margin(0, 0, 0, -6)
@@ -800,7 +827,13 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 				b.Background(t.Text.Alpha(0.08))
 			}
 			b.Children(func() { sf(c, "chevron.left", svgChevronLeft, 13).Color(t.Text.Alpha(0.7)) })
-			if b.Clicked() {
+			if b.Clicked() && !a.acctBusy {
+				a.cancelOAuth()
+				if a.acctUseExisting {
+					a.acctUseExisting = false // back to the question
+				} else {
+					a.forgetNewWay()
+				}
 				a.signInMore, a.acctResetMode, a.acctErr, a.acctNote = false, false, "", ""
 				a.emailSent, a.emailUnverified = "", false
 			}
@@ -818,6 +851,16 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 			}
 		}
 	})
+	if asking {
+		if a.askingNewWay() { // 返回 may just have dropped it
+			a.renderNewWay(c)
+		}
+		return
+	}
+	if a.acctUseExisting {
+		ui.Text(c, fmt.Sprintf(tr("用你原来的方式登录，%s 会自动绑到那个账号。"), providerName(a.acctNewWay.Provider))).
+			FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).FillWidth()
+	}
 	if home {
 		a.renderSignInHome(c)
 		return

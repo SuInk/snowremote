@@ -91,6 +91,8 @@ fun AccountGroup(model: AppModel) {
                         Text("通过 Tailscale 登录", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+                Divider()
+                Row2("登录 AnyRemote 账号", "", color = MaterialTheme.colorScheme.primary) { signIn = true }
             }
             !acct.signedIn -> {
                 Row(
@@ -132,7 +134,7 @@ fun AccountGroup(model: AppModel) {
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(acct.username.ifEmpty { "已登录" }, fontWeight = FontWeight.SemiBold)
-                        val way = st?.identities?.firstOrNull()?.provider?.let { wayName(it) }
+                        val way = st?.provider?.takeIf { it.isNotEmpty() }?.let { wayName(it) }
                         Text(way?.let { "通过 $it 登录" } ?: "AnyRemote 账号", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -220,22 +222,40 @@ private fun SignInMethodsGroup(acct: AccountModel) {
         }
     }
 
+    @Composable
+    fun passkey(i: AccountIdentity, title: String) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(title)
+                Text("已添加", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (only) Text("唯一方式", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else TextButton(onClick = { unlinking = i }, enabled = !acct.working) { Text("解绑", color = MaterialTheme.colorScheme.error) }
+        }
+    }
+
     Group("登录方式") {
         val p = acct.providers
-        if (st?.identity("password") != null) {
-            method("password", "用户名和密码", false) {}
-            Divider()
+        val rows = buildList<@Composable () -> Unit> {
+            fun add(provider: String, on: Boolean, bind: () -> Unit) {
+                if (on || st?.identity(provider) != null) add { method(provider, wayName(provider), on, bind) }
+            }
+            if (st?.identity("password") != null) add { method("password", "用户名和密码", false) {} }
+            add("github", p?.gitHubOn == true) { acct.signInWithGitHub(context, link = true) }
+            add("google", p?.googleWebClientId != null) { acct.signInWithGoogle(context, link = true) }
+            add("apple", p?.appleOn == true) { acct.signInWithApple(context, link = true) }
+            add("discord", p?.discordOn == true) { acct.signInWithDiscord(context, link = true) }
+            add("vercel", p?.vercelOn == true) { acct.signInWithVercel(context, link = true) }
+            if (st?.identity("email") != null) add { method("email", "邮箱", false) {} }
+            val keys = st?.identities.orEmpty().filter { it.provider == "passkey" }
+            keys.forEachIndexed { n, i -> add { passkey(i, "Passkey ${n + 1}") } }
+            if (p?.passkey == true) add {
+                Row2(if (keys.isEmpty()) "添加 Passkey" else "再添加一个 Passkey", "", color = MaterialTheme.colorScheme.primary) { acct.addPasskey(context) }
+            }
         }
-        if (p?.gitHubOn == true || st?.identity("github") != null) {
-            method("github", "GitHub", p?.gitHubOn == true) { acct.signInWithGitHub(context, link = true) }
-        }
-        if (p?.googleWebClientId != null || st?.identity("google") != null) {
-            if (p?.gitHubOn == true || st?.identity("github") != null) Divider()
-            method("google", "Google", p?.googleWebClientId != null) { acct.signInWithGoogle(context, link = true) }
-        }
-        if (p?.appleOn == true || st?.identity("apple") != null) {
-            if (p?.gitHubOn == true || st?.identity("github") != null || p?.googleWebClientId != null || st?.identity("google") != null) Divider()
-            method("apple", "Apple", p?.appleOn == true) { acct.signInWithApple(context, link = true) }
+        rows.forEachIndexed { i, row ->
+            if (i > 0) Divider()
+            row()
         }
     }
     Text(
@@ -372,6 +392,17 @@ fun ApprovalDialog(acct: AccountModel, a: PendingApproval) {
 }
 
 /// How an account signed in, as a person reads it.
+/// After 我已有账号: whether the new way was added to the account.
+@Composable
+fun LinkResultDialog(acct: AccountModel, r: AccountModel.LinkResult) {
+    AlertDialog(
+        onDismissRequest = { acct.linkResult = null },
+        title = { Text("已登录") },
+        text = { Text(if (r.error.isEmpty()) "已绑定 ${wayName(r.provider)}，以后也可以用它登录。" else "没能绑定 ${wayName(r.provider)}：${r.error}") },
+        confirmButton = { TextButton(onClick = { acct.linkResult = null }) { Text("好") } },
+    )
+}
+
 internal fun wayName(provider: String): String = when (provider) {
     "password" -> "用户名密码"
     "email" -> "邮箱"

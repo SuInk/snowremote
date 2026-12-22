@@ -240,6 +240,14 @@ final class AppModel: ObservableObject {
     }
 
     @AppStorage("accountUser") var accountUser = ""
+    /// The way this phone signed in last ("github", …): the sign-in page marks it 上次使用.
+    @AppStorage("lastSignInWay") var lastSignInWay = ""
+    /// The way just signed in with has no account yet: the sign-in page asks whether there is one.
+    @Published private(set) var newWay: AccountStatus.NewWay?
+    /// … and there is: the next sign-in, the old way, adds it to that account.
+    @Published private(set) var usingExisting = false
+    /// Said once after such a sign-in: the way was added, or why not.
+    @Published var signInNote: String?
     /// Servers added for SSH terminals.
     @Published private(set) var sshHosts: [SSHHost] = []
     /// Signed in on this phone (it may still be waiting for another device to let it in).
@@ -1546,6 +1554,65 @@ final class AppModel: ObservableObject {
         try JSONDecoder().decode(T.self, from: Data(s.utf8))
     }
 
+    /// Takes a sign-in's answer: on the account, or a way that has none yet, which the page asks about.
+    private func signedInWith(_ st: AccountStatus) {
+        if let w = st.newWay {
+            newWay = w
+            usingExisting = false
+            return
+        }
+        var note: String?
+        if !st.linked.isEmpty {
+            note = "已绑定 \(SignInRecord.wayName(st.linked))，以后也可以用它登录。"
+        } else if !st.linkError.isEmpty {
+            note = "已登录，但没能绑定 \(SignInRecord.wayName(newWay?.provider ?? ""))：\(st.linkError)"
+        }
+        if let note {
+            Task { // the sign-in sheet closes first: nothing is presented over a closing sheet
+                try? await Task.sleep(for: .seconds(0.8))
+                signInNote = note
+            }
+        }
+        newWay = nil
+        usingExisting = false
+        account = st
+        signedIn = true
+        if !st.provider.isEmpty { lastSignInWay = st.provider }
+        if !st.recoveryCode.isEmpty { recoveryToShow = st.recoveryCode }
+        startAccountPolling()
+    }
+
+    /// 新建账号: makes the account for the way just signed in with.
+    func createNewAccount() async {
+        await accountAction({ core in
+            var err: NSError?
+            let s = core.accountCreateNew(&err)
+            if let err { throw err }
+            return try Self.json(s, as: AccountStatus.self)
+        }) { signedInWith($0) }
+    }
+
+    /// 我已有账号: back to the ways to sign in; the next one also adds the new way.
+    func useExistingAccount() {
+        core?.accountUseExisting()
+        accountError = nil
+        usingExisting = true
+    }
+
+    /// 返回: from the old way's page to the question, from the question to the ways.
+    func leaveNewWay() {
+        accountError = nil
+        if usingExisting { usingExisting = false } else { forgetNewWay() }
+    }
+
+    /// The sign-in was given up.
+    func forgetNewWay() {
+        guard newWay != nil else { return }
+        newWay = nil
+        usingExisting = false
+        if let core { Task.detached { core.accountForgetNewWay() } } // it waits for a call under way
+    }
+
     func signIn(username: String, password: String, register: Bool) async -> Bool {
         let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let service = Self.accountService
@@ -1556,10 +1623,7 @@ final class AppModel: ObservableObject {
             if let err { throw err }
             return try Self.json(s, as: AccountStatus.self)
         }) { st in
-            account = st
-            signedIn = true
-            if !st.recoveryCode.isEmpty { recoveryToShow = st.recoveryCode }
-            startAccountPolling()
+            signedInWith(st)
         }
     }
 
@@ -1675,11 +1739,7 @@ final class AppModel: ObservableObject {
             if let err { throw err }
             return try Self.json(s, as: AccountStatus.self)
         }) { st in
-            account = st
-            if link { return }
-            signedIn = true
-            if !st.recoveryCode.isEmpty { recoveryToShow = st.recoveryCode }
-            startAccountPolling()
+            if link { account = st } else { signedInWith(st) }
         }
     }
 
@@ -1705,11 +1765,7 @@ final class AppModel: ObservableObject {
             if let err { throw err }
             return try Self.json(s, as: AccountStatus.self)
         }) { st in
-            account = st
-            if link { return }
-            signedIn = true
-            if !st.recoveryCode.isEmpty { recoveryToShow = st.recoveryCode }
-            startAccountPolling()
+            if link { account = st } else { signedInWith(st) }
         }
     }
 
@@ -1808,11 +1864,8 @@ final class AppModel: ObservableObject {
             if let err { throw err }
             return try Self.json(s, as: AccountStatus.self)
         }) { st in
-            account = st
-            signedIn = true
             accountUser = e
-            if !st.recoveryCode.isEmpty { recoveryToShow = st.recoveryCode }
-            startAccountPolling()
+            signedInWith(st)
         }
     }
 
@@ -1840,6 +1893,7 @@ final class AppModel: ObservableObject {
         switch r {
         case .success(let st):
             account = st
+            if !st.provider.isEmpty, lastSignInWay != st.provider { lastSignInWay = st.provider }
             if let u = st.usernames.first {
                 accountUser = u
             } else if let e = st.identities.compactMap({ $0.email }).first(where: { !$0.isEmpty }) {

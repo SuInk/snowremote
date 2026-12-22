@@ -72,13 +72,21 @@ func (a *App) signInWays(c *ui.Context) []signInWay {
 	}
 	// Tailscale is not the AnyRemote account but the other one a computer takes: the built-in node
 	// signs in on Tailscale's own page. Offered once the service has answered, so it never stands alone.
-	if len(ways) > 0 && !a.tailnetSignedIn() {
+	if len(ways) > 0 && !a.tailnetSignedIn() && !a.acctUseExisting {
 		ways = append(ways, signInWay{"oauth-tailscale", "Tailscale", func(c *ui.Context, size float32) {
 			sf(c, "network", svgNetwork, size).Color(t.Text)
 		}, func() {
 			a.tailnetLogin(c)
 			a.signInOpen = false
 		}})
+	}
+	// The way used last comes first, so it is one of the large buttons.
+	for i, w := range ways {
+		if w.key == "oauth-"+a.settings.LastSignInWay {
+			copy(ways[1:i+1], ways[:i])
+			ways[0] = w
+			break
+		}
 	}
 	return ways
 }
@@ -166,6 +174,11 @@ func (a *App) renderSignInHome(c *ui.Context) {
 					ui.Box(c).Size(18, 18).Shrink(0).Center().Children(func() { icon(w, 16) })
 					ui.Text(c, label).FontSize(13).FontWeight(500).SingleLine().Grow(1).MinWidth(0)
 				})
+				if w.key == "oauth-"+a.settings.LastSignInWay {
+					ui.Row(c).Absolute().Top(0).Right(12).Height(38).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, tr("上次使用")).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
+					})
+				}
 			})
 			if b.Clicked() && !a.acctBusy && !waiting {
 				w.start()
