@@ -44,40 +44,65 @@ struct ComputerList: View {
             let lists = model.computers
             let active = model.connection.phase == .connected || model.connection.isConnecting
             let current = active ? (model.connection.host.hostID.isEmpty ? model.dialing.id : model.connection.host.hostID) : ""
-            // One list: each in its fixed place. Until the user orders it by hand (long press, drag), the
-            // ones online go on top.
+            // Each group in its own section, then the ones in none. In each, the ones online first, then
+            // the offline ones, each in the place the user dragged it to.
             let placed = model.inOrder(lists.mine + lists.nearbyOnly)
-            let up = { (c: Computer) in model.onTop.contains(c.id) }
-            let all = model.orderedByHand ? placed : placed.filter(up) + placed.filter { !up($0) }
-            // Dialed by address, or gone from the list: the current one still gets a row, at the end.
+            let up = { (c: Computer) in model.onTop.contains(c.id) || c.id == current }
+            let all = placed.filter(up) + placed.filter { !up($0) }
+            // Dialed by address, or gone from the list: the current one still gets a row, at its group's end.
             let unlisted = active && !all.contains { $0.id == current }
-            let count = all.count + (unlisted ? 1 : 0)
             // Names shown more than once get a short ID, to tell the computers apart.
             let names = Dictionary(grouping: all, by: \.name).filter { $0.value.count > 1 }.keys
+            let sections: [String?] = model.computerGroups.map { Optional($0) } + [nil]
             List {
-                Section {
-                  if showComputers {
-                    ForEach(all) { c in
-                        if c.id == current {
-                            CurrentConnectionRow(editing: $editing).cardRow()
-                        } else {
-                            ComputerRow(computer: c, showID: names.contains(c.name), editing: $editing).cardRow()
+                ForEach(sections, id: \.self) { group in
+                    let rows = all.filter { model.groupOf[$0.id] == group }
+                    let extra = unlisted && model.groupOf[current] == group
+                    let count = rows.count + (extra ? 1 : 0)
+                    // The ungrouped section is left out when every computer is in a group.
+                    if !(group == nil && count == 0 && !model.computerGroups.isEmpty) {
+                        Section {
+                            if model.groupOpen(group) {
+                                ForEach(rows) { c in
+                                    Group {
+                                        if c.id == current {
+                                            CurrentConnectionRow(editing: $editing)
+                                        } else {
+                                            ComputerRow(computer: c, showID: names.contains(c.name), editing: $editing)
+                                        }
+                                    }
+                                    // Held, its menu; held and dragged onto another card, it goes there, in that
+                                    // card's group. The system's drag keeps the long-press menu working.
+                                    .draggable(ComputerDrag(id: c.id)) {
+                                        Text(c.name).font(.headline).padding(12)
+                                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                                    }
+                                    .dropDestination(for: ComputerDrag.self) { got, _ in
+                                        guard let d = got.first, d.id != c.id else { return false }
+                                        model.place(d.id, before: c.id, among: rows.map(\.id), group: group)
+                                        return true
+                                    }
+                                    .cardRow()
+                                }
+                                if extra {
+                                    CurrentConnectionRow(editing: $editing).cardRow()
+                                }
+                            }
+                        } header: {
+                            // Still looking: a small spinner by the title, not a row of its own.
+                            FoldHeader(title: "\(group ?? "我的设备") \(count)",
+                                       open: Binding(get: { model.groupOpen(group) }, set: { model.setGroupOpen(group, $0) }),
+                                       busy: group == nil && !active && !all.contains { $0.reach != .offline })
+                                .contextMenu {
+                                    if let group {
+                                        Button { model.groupPrompt = GroupPrompt(renaming: group) } label: { Label("重命名", systemImage: "pencil") }
+                                        Button(role: .destructive) { model.deleteGroup(group) } label: { Label("删除分组", systemImage: "trash") }
+                                    } else {
+                                        Button { model.groupPrompt = GroupPrompt() } label: { Label("新建分组", systemImage: "folder.badge.plus") }
+                                    }
+                                }
                         }
                     }
-                    // Long press and drag: the computer goes where it is let go, and stays there.
-                    .onMove { from, to in
-                        var ids = all.map(\.id)
-                        ids.move(fromOffsets: from, toOffset: to)
-                        model.orderComputers(ids)
-                    }
-                    if unlisted {
-                        CurrentConnectionRow(editing: $editing).cardRow()
-                    }
-                  }
-                } header: {
-                    // Still looking: a small spinner by the title, not a row of its own.
-                    FoldHeader(title: "我的设备 \(count)", open: $showComputers,
-                               busy: !active && !all.contains { $0.reach != .offline })
                 }
 
                 if model.signedOut {
@@ -128,6 +153,7 @@ struct ComputerList: View {
             .listStyle(.plain)
             .refreshable { await refresh() }
             .sheet(item: $editing) { ComputerEditView(id: $0.id, name: $0.name) }
+            .groupNamePrompt()
             .listRowSpacing(10)
             .scrollContentBackground(.hidden)
             .background(Color(uiColor: .systemGroupedBackground))
@@ -220,6 +246,7 @@ private struct CurrentConnectionRow: View {
             }
             if !s.host.hostID.isEmpty {
                 Button { editing = EditedComputer(id: s.host.hostID, name: shownName(s)) } label: { Label("编辑", systemImage: "pencil") }
+                GroupMenu(id: s.host.hostID)
             }
             Button { model.refreshState() } label: { Label("刷新", systemImage: "arrow.clockwise") }
             Button(role: .destructive) { model.disconnect() } label: { Label("断开", systemImage: "xmark.circle") }
@@ -339,6 +366,7 @@ private struct ComputerRow: View {
                 Button { model.wake(computer) } label: { Label("唤醒", systemImage: "power") }
             }
             Button { editing = EditedComputer(id: computer.id, name: computer.name) } label: { Label("编辑", systemImage: "pencil") }
+            GroupMenu(id: computer.id)
             if computer.saved != nil {
                 Button(role: .destructive) { deleting = true } label: { Label("删除", systemImage: "trash") }
             }
@@ -719,7 +747,12 @@ struct CardAction: Identifiable {
 struct CardSwipe: ViewModifier {
     /// When a card was last swiped: a swipe let go on the card must not count as tapping it.
     @MainActor static var lastSwipe = Date.distantPast
-    @MainActor static var justSwiped: Bool { Date().timeIntervalSince(lastSwipe) < 0.5 }
+    /// When a card was last held long enough for its menu or a drag.
+    @MainActor static var lastHold = Date.distantPast
+    /// A swipe just ended, or the card was just held (its menu, or a drag): letting go isn't a tap.
+    @MainActor static var justSwiped: Bool {
+        Date().timeIntervalSince(lastSwipe) < 0.5 || Date().timeIntervalSince(lastHold) < 2.5
+    }
     let actions: [CardAction]
     @State private var shift: CGFloat = 0
     @State private var from: CGFloat?
@@ -758,6 +791,10 @@ struct CardSwipe: ViewModifier {
             }
             // The card became another (connected, let go): its buttons are others, so it closes.
             .onChange(of: actions.map(\.id)) { shift = 0 }
+            // Held: the menu or a drag, so the press let go after it is no tap.
+            .simultaneousGesture(
+                LongPressGesture(minimumDuration: 0.35).onEnded { _ in CardSwipe.lastHold = Date() }
+            )
             .simultaneousGesture(
                 DragGesture(minimumDistance: 16)
                     .onChanged { v in
@@ -784,4 +821,65 @@ struct CardSwipe: ViewModifier {
 
 extension View {
     func cardSwipe(_ actions: [CardAction]) -> some View { modifier(CardSwipe(actions: actions)) }
+}
+
+/// 移到分组: the user's groups, 不分组, and 新建分组… that puts the computer in the new one.
+private struct GroupMenu: View {
+    @EnvironmentObject private var model: AppModel
+    let id: String
+
+    var body: some View {
+        Menu {
+            ForEach(model.computerGroups, id: \.self) { g in
+                Button { model.move(id, toGroup: g) } label: {
+                    if model.groupOf[id] == g { Label(g, systemImage: "checkmark") } else { Text(g) }
+                }
+            }
+            if model.groupOf[id] != nil {
+                Button { model.move(id, toGroup: nil) } label: { Text("不分组") }
+            }
+            Button { model.groupPrompt = GroupPrompt(computer: id) } label: { Label("新建分组…", systemImage: "folder.badge.plus") }
+        } label: {
+            Label("移到分组", systemImage: "folder")
+        }
+    }
+}
+
+/// Asking for a group's name: a new group (with the computer to put in it), or one renamed.
+struct GroupPrompt: Identifiable {
+    let id = UUID()
+    var renaming: String?
+    var computer: String?
+}
+
+private struct GroupNamePrompt: ViewModifier {
+    @EnvironmentObject private var model: AppModel
+    @State private var name = ""
+
+    func body(content: Content) -> some View {
+        content
+            .alert(model.groupPrompt?.renaming == nil ? "新建分组" : "重命名分组",
+                   isPresented: Binding(get: { model.groupPrompt != nil }, set: { if !$0 { model.groupPrompt = nil } }),
+                   presenting: model.groupPrompt) { p in
+                TextField("比如 家里、公司", text: $name)
+                Button("取消", role: .cancel) { model.groupPrompt = nil }
+                Button("好") {
+                    if let old = p.renaming { model.renameGroup(old, to: name) } else { model.addGroup(name, moving: p.computer) }
+                    model.groupPrompt = nil
+                }
+            }
+            .onChange(of: model.groupPrompt?.id) { name = model.groupPrompt?.renaming ?? "" }
+    }
+}
+
+extension View {
+    func groupNamePrompt() -> some View { modifier(GroupNamePrompt()) }
+}
+
+/// A computer card being dragged to another place in the list.
+struct ComputerDrag: Codable, Transferable {
+    let id: String
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: .data)
+    }
 }
