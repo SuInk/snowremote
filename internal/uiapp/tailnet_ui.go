@@ -364,3 +364,19 @@ func (a *App) tailnetSignedIn() bool {
 func (a *App) tailnetName() string {
 	return firstNonEmpty(tailnet.Login(), a.settings.TailnetLogin)
 }
+
+// tailscaleAddr: ep is a Tailscale address (100.64.0.0/10), as one the system's Tailscale app reaches.
+func tailscaleAddr(ep string) bool {
+	if i := strings.Index(ep, "://"); i >= 0 {
+		ep = ep[i+3:]
+	}
+	if i := strings.IndexByte(ep, '/'); i >= 0 {
+		ep = ep[:i]
+	}
+	host := ep
+	if h, _, err := net.SplitHostPort(ep); err == nil {
+		host = h
+	}
+	ip := net.ParseIP(host).To4()
+	return ip != nil && ip[0] == 100 && ip[1] >= 64 && ip[1] <= 127
+}

@@ -55,3 +55,13 @@ final class CursorFollowTests: XCTestCase {
         XCTAssertEqual(ScreenDrag.follow(10, from: 0, to: 40, margin: 36), 10)
     }
 }
+
+final class TailscaleAddressTests: XCTestCase {
+    func testTailscaleAddresses() {
+        XCTAssertTrue(AppModel.tailscaleAddress("100.101.102.103:7890"))
+        XCTAssertTrue(AppModel.tailscaleAddress("ws://100.64.0.1:7890/ws"))
+        XCTAssertFalse(AppModel.tailscaleAddress("100.128.0.1:7890"))
+        XCTAssertFalse(AppModel.tailscaleAddress("ws://192.168.1.20:7890/ws"))
+        XCTAssertFalse(AppModel.tailscaleAddress(""))
+    }
+}

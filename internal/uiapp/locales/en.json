@@ -314,6 +314,7 @@
   "新弹窗：%s": "New dialog: %s",
   "无": "None",
   "无法连接电脑：": "Can't connect to computer: ",
+  "；在外面要两边都登录 Tailscale": "; away from home, both need to be signed in to Tailscale",
   "显示": "Show",
   "显示二维码": "Show QR code",
   "显示左上角实时性能悬浮窗 (HUD)": "Show live performance HUD in the top left",

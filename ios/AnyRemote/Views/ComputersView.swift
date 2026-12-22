@@ -512,6 +512,16 @@ private struct FailureSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .padding(.top, 24)
+                if failure.offerTailscale, !model.tailnet.running {
+                    Button {
+                        dismiss()
+                        Task { _ = await model.signIn(with: .tailscale) }
+                    } label: {
+                        Text("用 Tailscale 登录").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.bordered)
+                    .padding(.top, 10)
+                }
                 if failure.offerSignIn, model.signedOut {
                     Button { signingIn = true } label: {
                         Text("登录").font(.headline).frame(maxWidth: .infinity, minHeight: 40)

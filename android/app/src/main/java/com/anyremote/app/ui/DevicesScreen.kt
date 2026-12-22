@@ -335,6 +335,11 @@ private fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, close
             }
             Spacer(Modifier.height(24.dp))
             Button(onClick = { close(); retry() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("重新连接") }
+            if (f.offerTailscale && !model.tailnet.status.running) {
+                val context = LocalContext.current
+                Spacer(Modifier.height(10.dp))
+                FilledTonalButton(onClick = { close(); model.tailnet.login(context) }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("用 Tailscale 登录") }
+            }
             if (f.offerSignIn && model.offAccounts) {
                 Spacer(Modifier.height(10.dp))
                 FilledTonalButton(onClick = { signingIn = true }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("登录") }

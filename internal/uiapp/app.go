@@ -1932,6 +1932,10 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				if a.failedMsg == "" {
 					a.failedMsg = tr("无法连接电脑：") + err.Error()
 				}
+				// Away from home only Tailscale gets there: the account service relays nothing.
+				if !a.tailnetSignedIn() && !tailscaleAddr(rowEP) {
+					a.failedMsg += tr("；在外面要两边都登录 Tailscale")
+				}
 				return
 			}
 

@@ -704,14 +704,26 @@ final class AppModel: ObservableObject {
         let tried = (!s.host.hostID.isEmpty && s.host.hostID == c.id) ||
             (!dialing.id.isEmpty && dialing.id == c.id) ||
             (!s.endpoint.isEmpty && endpoints(for: c).split(separator: ",").contains(Substring(s.endpoint)))
-        return tried ? ConnectFailure(s, signedOut: signedOut) : nil
+        return tried ? ConnectFailure(s, signedOut: signedOut, onTailscale: onTailscale) : nil
     }
 
     /// The last try's failure when it was at an address no computer in the list has.
     var unlistedFailure: ConnectFailure? {
         guard connection.phase == .failed, !connection.errorMessage.isEmpty, !failureCleared, !quietFailure,
               !(computers.mine + computers.nearbyOnly).contains(where: { failure($0) != nil }) else { return nil }
-        return ConnectFailure(connection, signedOut: signedOut)
+        return ConnectFailure(connection, signedOut: signedOut, onTailscale: onTailscale)
+    }
+
+    /// The phone reaches computers over Tailscale: this app's own node, or the last try went to a
+    /// Tailscale address (100.64.0.0/10), as through the Tailscale app.
+    var onTailscale: Bool { tailnet.running || Self.tailscaleAddress(connection.endpoint) }
+
+    nonisolated static func tailscaleAddress(_ endpoint: String) -> Bool {
+        var rest = Substring(endpoint)
+        if let r = rest.range(of: "://") { rest = rest[r.upperBound...] }
+        let host = rest.split(separator: "/").first?.split(separator: ":").first.map(String.init) ?? ""
+        let parts = host.split(separator: ".").compactMap { Int($0) }
+        return parts.count == 4 && parts[0] == 100 && (64...127).contains(parts[1])
     }
 
     /// Tries the address of unlistedFailure again.
