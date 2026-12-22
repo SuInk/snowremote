@@ -90,6 +90,10 @@ const (
 	MsgWebRTCAnswer    MessageType = "webrtc_answer"
 	MsgWebRTCCandidate MessageType = "webrtc_candidate"
 
+	// Pictures over UDP on the tailnet, when WebRTC finds no way around it (PictureUDP): a device on a
+	// Tailscale address asks, and the computer answers with its port. Older computers don't answer.
+	MsgPictureUDP MessageType = "picture_udp" // PictureUDP, both ways
+
 	// Port forwarding: a TCP connection on the phone carried to a port on the computer's loopback.
 	MsgPortOpen   MessageType = "port_open"   // PortOpen, client to host
 	MsgPortOpened MessageType = "port_opened" // PortOpened, host to client
@@ -487,6 +491,7 @@ type StreamStats struct {
 	Width      uint32  `json:"width"`        // pixels
 	Height     uint32  `json:"height"`
 	Direct     bool    `json:"direct"` // sent over the direct (WebRTC) channel
+	Via        string  `json:"via"`    // "webrtc", "tailnet-udp" or "websocket"
 }
 
 // Arranging tells the phone that the computer is putting the watched window, or the windows of the
@@ -884,6 +889,14 @@ type WebRTCCandidatePayload struct {
 	Candidate     string  `json:"candidate"`
 	SDPMid        *string `json:"sdpMid,omitempty"`
 	SDPMLineIndex *uint16 `json:"sdpMLineIndex,omitempty"`
+}
+
+// PictureUDP asks for a UDP socket on the tailnet to send pictures to (transport/tailnet_media.go),
+// or to close it again (Off); the answer says which port it is on, at the address of the WebSocket,
+// or 0 when there is none.
+type PictureUDP struct {
+	Off  bool   `json:"off,omitempty"`
+	Port uint16 `json:"port,omitempty"`
 }
 
 // BinaryVideoFrame encodes a low-latency video/window frame over binary WebRTC DataChannel or WS.

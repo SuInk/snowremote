@@ -9,7 +9,8 @@ import (
 	"anyremote/internal/protocol"
 )
 
-// The picture's own way over a direct connection: RTP packets instead of the "frames" data channel.
+// The picture's own way over a direct connection: RTP packets instead of the "frames" data channel
+// (and over Tailscale, UDP packets instead of the WebSocket: tailnet_media.go).
 // A data channel is SCTP, which halves its window for every lost packet and holds everything behind
 // one: at 1% loss pictures came a second late. Here
 //   - a lost packet is sent again as soon as the ones after it are reported (mediaSender.onReport);
