@@ -44,6 +44,7 @@ func (u *updates) StartWindowStream(ctx context.Context, opts platform.StreamOpt
 // A device with a 120 Hz screen gets 60 pictures a second at first, 120 and a higher bitrate once
 // the network was seen to keep up, and 60 again as soon as it is on a metered one.
 func TestBoostEndToEnd(t *testing.T) {
+	t.Setenv("ANYREMOTE_SCREEN_120", "1")
 	plat := &updates{}
 	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir(), FixedPIN: "246810", Platform: plat})
 	if err != nil {

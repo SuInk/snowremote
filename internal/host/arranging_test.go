@@ -46,3 +46,26 @@ func TestNoInputWhileArranging(t *testing.T) {
 	c.srv.holdWindow(7, -time.Second)
 	check("press once resized", takes(7, protocol.InputMouseDown), true)
 }
+
+// A screen that keeps being put in place doesn't hold the phone back for good.
+func TestArrangingEnds(t *testing.T) {
+	old := arrangeMost
+	arrangeMost = 50 * time.Millisecond
+	defer func() { arrangeMost = old }()
+	mac := &arrangingMac{on: true}
+	srv := &Server{plat: mac}
+	const display = protocol.DisplayStreamFlag | 5
+	if !srv.arranging(display) {
+		t.Fatal("not arranging at first")
+	}
+	time.Sleep(80 * time.Millisecond)
+	if srv.arranging(display) {
+		t.Fatal("still holding the phone back after arrangeMost")
+	}
+	mac.on = false
+	srv.arranging(display)
+	mac.on = true
+	if !srv.arranging(display) {
+		t.Fatal("a new arrangement after a break isn't reported")
+	}
+}

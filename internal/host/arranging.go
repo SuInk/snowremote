@@ -19,6 +19,11 @@ const (
 	resizeMost   = 3 * time.Second
 )
 
+// arrangeMost is the longest the phone is held back without a break. Making and reshaping a screen
+// takes seconds at most; one that keeps being made over (an app whose window never fits, a screen
+// that won't take a shape) would otherwise leave the phone behind "正在调整窗口…" for good.
+var arrangeMost = 12 * time.Second
+
 // holdWindow notes that a window's size changes for at most d from now.
 func (s *Server) holdWindow(id uint32, d time.Duration) {
 	s.holdMu.Lock()
@@ -39,7 +44,19 @@ func (s *Server) holdWindow(id uint32, d time.Duration) {
 func (s *Server) arranging(id uint32) bool {
 	if protocol.IsDisplayStream(id) {
 		a, ok := s.plat.(platform.Arranger)
-		return ok && a.Arranging()
+		on := ok && a.Arranging()
+		s.holdMu.Lock()
+		defer s.holdMu.Unlock()
+		now := time.Now()
+		switch {
+		case !on:
+			s.arrangeFrom = time.Time{}
+		case s.arrangeFrom.IsZero():
+			s.arrangeFrom = now
+		case now.Sub(s.arrangeFrom) > arrangeMost:
+			return false // taking too long: the phone goes on as it is
+		}
+		return on
 	}
 	s.holdMu.Lock()
 	defer s.holdMu.Unlock()

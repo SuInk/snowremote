@@ -74,6 +74,7 @@ type Server struct {
 	bonjourStop func()
 	holdMu      sync.Mutex // windows whose size is changing, for arranging.go
 	holds       map[uint32]time.Time
+	arrangeFrom time.Time // since when the screen's windows have been put in place without a break
 
 	appsMu sync.Mutex // the installed apps, for switcher.go
 	apps   []platform.InstalledApp
@@ -2076,7 +2077,7 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	case "h264":
 		initOpts.Codec = protocol.CodecH264
 	}
-	if c.boost.allowed() && req.MaxFPS > maxFPS {
+	if screen120() && c.boost.allowed() && req.MaxFPS > maxFPS {
 		initOpts.ScreenHz = min(req.MaxFPS, maxBoostFPS)
 	}
 	c.optsMu.Lock()

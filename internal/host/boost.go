@@ -1,6 +1,7 @@
 package host
 
 import (
+	"os"
 	"sync"
 	"time"
 
@@ -96,6 +97,10 @@ func (b *streamBoost) troubleLocked(now time.Time) bool {
 	}
 	return true
 }
+
+// screen120 (ANYREMOTE_SCREEN_120=1) has phone-shaped screens made at 120 Hz. Off until that was
+// tried on a real Mac: one that didn't take it would leave the phone without its screen for seconds.
+func screen120() bool { return os.Getenv("ANYREMOTE_SCREEN_120") == "1" }
 
 // tune is opts with what the network allows on top.
 func (c *clientConn) tune(opts platform.StreamOptions) platform.StreamOptions {
