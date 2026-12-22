@@ -85,7 +85,34 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
 
     private var shown: Picture? // keeps the decoded frame alive while it's on screen
 
+    /// While pictures come faster than 60 a second, asks the screen to refresh as often: left to
+    /// itself, iOS doesn't for a layer whose contents change.
+    private var fastLink: CADisplayLink?
+    private var lastShown: CFTimeInterval = 0
+    private var gap: CFTimeInterval = 1
+
+    private func notePace() {
+        let now = CACurrentMediaTime()
+        gap += (min(now - lastShown, 0.1) - gap) * 0.1
+        lastShown = now
+        let fast = gap < 0.0135
+        if fast, fastLink == nil, UIScreen.main.maximumFramesPerSecond >= 120 {
+            let link = CADisplayLink(target: FastTick(self), selector: #selector(FastTick.tick(_:)))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+            link.add(to: .main, forMode: .common)
+            fastLink = link
+        }
+        if fast { fastLink?.isPaused = false }
+    }
+
+    fileprivate func fastTick(_ link: CADisplayLink) {
+        if CACurrentMediaTime() - lastShown > 0.25 || gap > 0.015 { link.isPaused = true }
+    }
+
+    deinit { fastLink?.invalidate() }
+
     func show(_ picture: Picture) {
+        notePace()
         let size = picture.size
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -490,6 +517,16 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         CATransaction.setDisableActions(true)
         layoutImage()
         CATransaction.commit()
+    }
+}
+
+/// A display link's target that doesn't keep the view alive.
+private final class FastTick: NSObject {
+    private weak var view: RemoteScreenUIView?
+    init(_ view: RemoteScreenUIView) { self.view = view }
+    @objc func tick(_ link: CADisplayLink) {
+        guard let view else { return link.invalidate() }
+        view.fastTick(link)
     }
 }
 

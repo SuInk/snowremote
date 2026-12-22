@@ -145,9 +145,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 
-/// Stream settings: 60 fps, up to 2880 pixels wide, quality 84, adapting to the network.
-private const val FPS = 60L
+/// Stream settings: up to 2880 pixels wide, or zoomed in 3840 where the phone decodes them, quality
+/// 84, adapting to the network; 120 fps where the screen and the decoder do them (the computer
+/// sends more than 60 only while the network has room).
 private const val MAX_W = 2880L
+private const val MAX_W_ZOOMED = 3840L
 private const val QUALITY = 84L
 
 /// One window (or the whole screen) of the computer, full screen: tap to click, drag to scroll,
@@ -653,6 +655,18 @@ private fun ColumnScope.StreamPane(
         )
     }
 
+    // Zoomed in past what 2880 pixels show sharply: ask for more. Not on a metered network.
+    var wide by remember(target.windowId) { mutableStateOf(false) }
+    fun maxW() = if (wide) MAX_W_ZOOMED else MAX_W
+    fun fps(): Long {
+        @Suppress("DEPRECATION")
+        val hz = view.display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: 60f
+        return if (hz >= 119f && VideoDecoder.decodes(maxW().toInt(), 120)) 120L else 60L
+    }
+    // Metered or through a relay: no more than usual.
+    fun boost() = !model.meteredNetwork && model.connection.tailnetPath != "derp"
+    fun update() { core?.setBoost(boost()); core?.updateStream(target.windowId, fps(), maxW(), QUALITY, true) }
+
     /// Hands the settings to the core: the phone-shaped screen asked for (手机比例 on the whole
     /// desktop, in points), 隐私屏保, then a new stream or the running one's new settings.
     fun push(restart: Boolean) {
@@ -663,12 +677,13 @@ private fun ColumnScope.StreamPane(
         else if (fit) core?.setDisplayFit(Math.round(vp.width / density.density).toLong(), Math.round(vp.height / density.density).toLong())
         else core?.setDisplayFit(0L, 0L)
         core?.setPrivacy(isDesktop && currentPrivacy)
+        core?.setBoost(boost())
         if (!restart) {
-            core?.updateStream(target.windowId, FPS, MAX_W, QUALITY, true)
+            update()
         } else if (alongside) {
-            core?.startStreamAlongside(target.windowId, FPS, MAX_W, QUALITY, true)
+            core?.startStreamAlongside(target.windowId, fps(), maxW(), QUALITY, true)
         } else {
-            core?.startStream(target.windowId, FPS, MAX_W, QUALITY, true)
+            core?.startStream(target.windowId, fps(), maxW(), QUALITY, true)
             onStarted()
         }
     }
@@ -751,7 +766,7 @@ private fun ColumnScope.StreamPane(
         val before = model.liveWindow(target.windowId)?.bounds
         model.resize(target.windowId, w, Math.round(h).toDouble())
         resized = true
-        for (d in listOf(150L, 450L)) { delay(d); core?.updateStream(target.windowId, FPS, MAX_W, QUALITY, true) }
+        for (d in listOf(150L, 450L)) { delay(d); update() }
         // Once the computer reports the new size, see whether the app let it go that narrow.
         repeat(6) {
             delay(800)
@@ -762,7 +777,7 @@ private fun ColumnScope.StreamPane(
             }
             if (b.width > 0 && b.height > 0 && b.width <= 1100 && b.width / b.height > want * 1.04) {
                 model.resize(target.windowId, Math.round(b.width).toDouble(), Math.round(b.width / want).toDouble())
-                for (d in listOf(150L, 450L)) { delay(d); core?.updateStream(target.windowId, FPS, MAX_W, QUALITY, true) }
+                for (d in listOf(150L, 450L)) { delay(d); update() }
             }
             return@LaunchedEffect
         }
@@ -796,8 +811,31 @@ private fun ColumnScope.StreamPane(
         )
     }
 
-    // A new mode or picture shape: start from the whole, columns from the left edge.
+    // The phone may go from Wi-Fi to cellular, or the connection to a relay, with the stream going on.
+    LaunchedEffect(target.windowId) {
+        var was = boost()
+        while (true) {
+            delay(3000)
+            if (boost() != was) { was = !was; update() }
+        }
+    }
+    LaunchedEffect(scale, measured.width) {
+        val shown = measured.width * scale
+        val want = shown > MAX_W * 1.1f && !model.meteredNetwork && VideoDecoder.decodes(MAX_W_ZOOMED.toInt(), 60)
+        // A little less before it goes back, so that it doesn't go to and fro.
+        if (want == wide || (wide && !model.meteredNetwork && shown > MAX_W * 0.95f)) return@LaunchedEffect
+        delay(350) // a pinch settles first
+        wide = want
+        update()
+    }
+
+    // A new mode or picture shape: start from the whole, columns from the left edge. The same shape
+    // in more or fewer pixels (a pixel off, rounded) stays zoomed where it is.
+    var placed by remember(target.windowId) { mutableStateOf<Pair<PortraitMode, IntSize>?>(null) }
     LaunchedEffect(mode, measured) {
+        val was = placed
+        placed = mode to measured
+        if (was != null && was.first == mode && abs(was.second.width - measured.width) <= 3 && abs(was.second.height - measured.height) <= 3) return@LaunchedEffect
         scale = 1f
         offset = if (mode == PortraitMode.COLUMNS) clamp(Offset(Float.MAX_VALUE, 0f), 1f) else Offset.Zero
     }

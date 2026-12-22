@@ -1111,6 +1111,9 @@ type clientConn struct {
 	streams  map[uint32]*winStream // the windows being watched, by window ID
 	primary  uint32                // the one opened first or alone
 	abr      *adaptiveController
+	boost    streamBoost
+	wantFPS  atomic.Int32 // pictures a second the device's screen can show
+	optsMu   sync.Mutex   // held while a stream's settings change; taken before streamMu
 
 	arrangeMu    sync.Mutex
 	arrangeTold  map[uint32]bool // the windows the phone was told are being put in place
@@ -1640,9 +1643,10 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 
 				if ws := c.primaryStream(); ws != nil && ws.winID == ack.WindowID {
 					if nextOpts, changed := c.abr.ObserveAck(deliveryMs, rtcBuf, ws.winID, ws.showCursor.Load()); changed {
-						if ctrl := c.control(ws); ctrl != nil {
-							ctrl.Update(nextOpts)
-						}
+						c.setOptions(ws, nextOpts)
+					}
+					if c.boost.observe(time.Now(), deliveryMs) {
+						c.retune()
 					}
 				}
 			}
@@ -1983,6 +1987,8 @@ func (c *clientConn) thumbChanged(id uint32, width int, data []byte) bool {
 
 // updateStream gives a running stream new settings.
 func (c *clientConn) updateStream(req protocol.StartWindowStreamRequest) {
+	c.wantFPS.Store(int32(req.MaxFPS))
+	c.boost.allow(req.Boost, time.Now())
 	c.preferRTC.Store(req.PreferRTC)
 	c.abr.SetEnabled(req.AdaptiveABR)
 	c.abr.SetMaxWidthCap(req.MaxWidth)
@@ -2005,9 +2011,9 @@ func (c *clientConn) updateStream(req protocol.StartWindowStreamRequest) {
 	}
 	if ctrl != nil {
 		if req.AdaptiveABR {
-			ctrl.Update(c.abr.CurrentOptions(req.WindowID, req.ShowCursor))
+			c.setOptions(ws, c.abr.CurrentOptions(req.WindowID, req.ShowCursor))
 		} else {
-			ctrl.Update(platform.StreamOptions{
+			c.setOptions(ws, platform.StreamOptions{
 				WindowID:   req.WindowID,
 				MaxFPS:     req.MaxFPS,
 				MaxWidth:   req.MaxWidth,
@@ -2028,6 +2034,8 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	c.preferRTC.Store(req.PreferRTC)
 	c.abr.SetEnabled(req.AdaptiveABR)
 	c.abr.SetMaxWidthCap(req.MaxWidth)
+	c.wantFPS.Store(int32(req.MaxFPS))
+	c.boost.allow(req.Boost, time.Now())
 	if !req.Add {
 		c.inFlightWS.Store(0)
 	}
@@ -2069,6 +2077,14 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	case "h264":
 		initOpts.Codec = protocol.CodecH264
 	}
+	if screen120() && c.boost.allowed() && req.MaxFPS > maxFPS {
+		initOpts.ScreenHz = min(req.MaxFPS, maxBoostFPS)
+	}
+	c.optsMu.Lock()
+	ws.opts = initOpts
+	initOpts = c.tune(initOpts)
+	ws.sent = initOpts
+	c.optsMu.Unlock()
 	onFrame := func(cf platform.CapturedFrame) {
 		if protocol.IsVideo(cf.Codec) {
 			c.sendH264(ws, cf)
@@ -2130,6 +2146,7 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	c.streamMu.Lock()
 	ws.ctrl = ctrl
 	c.streamMu.Unlock()
+	c.retune() // the boost may have begun or ended meanwhile
 	c.srv.syncSleepAssertion()
 
 	go c.watchAppPopupsAndClipboard(ctx, req.WindowID)
@@ -2230,6 +2247,9 @@ func (c *clientConn) sendH264(ws *winStream, cf platform.CapturedFrame) {
 
 // loseH264 notes that a picture couldn't be sent: the next ones can't be decoded without it.
 func (c *clientConn) loseH264(ws *winStream) {
+	if c.boost.trouble(time.Now()) {
+		go c.retune()
+	}
 	ws.needKey.Store(true)
 	c.requestKeyframe(ws)
 }

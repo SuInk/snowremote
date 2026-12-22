@@ -193,6 +193,7 @@ type Core struct {
 	videoMu  sync.Mutex
 	videoWin map[uint32]*videoState // each window's video, for spotting a lost picture
 	codec    string                 // what window streams are asked for: "hevc444", "hevc" or "h264"
+	noBoost  bool                   // on a metered network or a relay (SetBoost)
 	privacy  bool                   // cover the computer's screens while watching its desktop (SetPrivacy)
 	fitExact bool                   // fitW × fitH is the very size (SetDisplaySize)
 	fitW     int                    // the screen whole displays are shaped like (SetDisplayFit), points
@@ -966,6 +967,15 @@ func (c *Core) setFit(width, height int, exact bool) {
 	c.videoMu.Unlock()
 }
 
+// SetBoost says whether the computer may send far more than usual (sharper, up to 120 pictures a
+// second) while the network has room: not on a metered network or through a relay. It goes with the
+// next start or update of a stream.
+func (c *Core) SetBoost(on bool) {
+	c.videoMu.Lock()
+	c.noBoost = !on
+	c.videoMu.Unlock()
+}
+
 // SetPrivacy asks the computer to cover its own screens while the phone watches its whole
 // desktop (隐私屏保). It goes with the next StartStream or UpdateStream.
 func (c *Core) SetPrivacy(on bool) {
@@ -977,7 +987,7 @@ func (c *Core) SetPrivacy(on bool) {
 // displayFit hands the shape asked for to the connection, before a stream request.
 func (c *Core) displayFit(cli *clientconn.Client) {
 	c.videoMu.Lock()
-	w, h, exact, priv := c.fitW, c.fitH, c.fitExact, c.privacy
+	w, h, exact, priv, boost := c.fitW, c.fitH, c.fitExact, c.privacy, !c.noBoost
 	c.videoMu.Unlock()
 	if exact {
 		cli.SetDisplaySize(w, h)
@@ -985,6 +995,7 @@ func (c *Core) displayFit(cli *clientconn.Client) {
 		cli.SetDisplayFit(w, h)
 	}
 	cli.SetPrivacy(priv)
+	cli.SetBoost(boost)
 }
 
 // RequestKeyframe asks the computer for a keyframe of every window shown, after the phone failed

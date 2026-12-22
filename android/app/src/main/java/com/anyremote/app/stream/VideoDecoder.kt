@@ -60,6 +60,8 @@ class VideoDecoder(
                         setInteger(MediaFormat.KEY_PRIORITY, 0)
                         // Twice the pictures there are: the chip runs faster and each is done sooner.
                         setInteger(MediaFormat.KEY_OPERATING_RATE, 120)
+                        // Room for a keyframe at the bitrate of a local network.
+                        setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxOf(1 shl 20, w * h / 2))
                     }
                     val c = MediaCodec.createDecoderByType(m)
                     c.configure(fmt, s, null, 0)
@@ -150,6 +152,17 @@ class VideoDecoder(
         const val CODEC_JPEG = 1
         const val CODEC_H264 = 2
         const val CODEC_HEVC = 4
+
+        /// Whether the phone decodes pictures this wide (16:10) so many times a second in hardware.
+        fun decodes(width: Int, fps: Int): Boolean = able.getOrPut(width to fps) {
+            val mime = if (preferredCodec() == "hevc") MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { c ->
+                !c.isEncoder && (android.os.Build.VERSION.SDK_INT < 29 || c.isHardwareAccelerated) &&
+                    c.supportedTypes.any { it.equals(mime, true) } &&
+                    c.getCapabilitiesForType(mime).videoCapabilities?.areSizeAndRateSupported(width, width * 5 / 8, fps.toDouble()) == true
+            }
+        }
+        private val able = java.util.concurrent.ConcurrentHashMap<Pair<Int, Int>, Boolean>()
 
         /// The video to ask the computer for: HEVC where the phone decodes it in hardware, else H.264.
         fun preferredCodec(): String {

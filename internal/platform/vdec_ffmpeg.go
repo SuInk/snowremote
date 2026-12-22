@@ -268,3 +268,6 @@ func DecodeVideoRGBA(data []byte, hevc bool, out **image.RGBA) int {
 	copy((*out).Pix, raw)
 	return 1
 }
+
+// ScreenHz is how often this computer's screen refreshes, as far as streams go.
+func ScreenHz() int { return 60 }

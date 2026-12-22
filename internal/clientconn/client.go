@@ -108,6 +108,7 @@ type Client struct {
 	shownMu     sync.Mutex
 	shownUs     map[uint32]uint64 // when the newest video picture of each window was sent
 	streamCodec atomic.Value      // string: "h264" or ""
+	noBoost     atomic.Bool       // the computer shouldn't send more than usual (SetBoost)
 	privacy     atomic.Bool       // whole displays: cover the computer's screens (SetPrivacy)
 	fitExact    atomic.Bool       // displayFit is the very size, not a shape (SetDisplaySize)
 	displayFit  atomic.Uint64     // the screen whole displays are shaped to: width<<32 | height, points
@@ -605,6 +606,7 @@ func (c *Client) StartWindowStreamAlongside(windowID uint32, maxFPS, maxWidth, q
 		AdaptiveABR: adaptiveABR,
 		PreferRTC:   !c.forceTCP.Load(),
 		Codec:       c.StreamCodec(),
+		Boost:       !c.noBoost.Load(),
 		Add:         true,
 	}.WithFit(c.DisplayFit()).WithFitExact(c.fitExact.Load()).WithPrivacy(c.privacy.Load()))
 }
@@ -624,6 +626,7 @@ func (c *Client) StartWindowStreamEx(windowID uint32, maxFPS, maxWidth, quality 
 		AdaptiveABR: adaptiveABR,
 		PreferRTC:   !c.forceTCP.Load(),
 		Codec:       c.StreamCodec(),
+		Boost:       !c.noBoost.Load(),
 	}.WithFit(c.DisplayFit()).WithFitExact(c.fitExact.Load()).WithPrivacy(c.privacy.Load()))
 }
 
@@ -641,6 +644,7 @@ func (c *Client) UpdateWindowStreamEx(windowID uint32, maxFPS, maxWidth, quality
 		AdaptiveABR: adaptiveABR,
 		PreferRTC:   !c.forceTCP.Load(),
 		Codec:       c.StreamCodec(),
+		Boost:       !c.noBoost.Load(),
 	}.WithFit(c.DisplayFit()).WithFitExact(c.fitExact.Load()).WithPrivacy(c.privacy.Load()))
 }
 
@@ -669,6 +673,10 @@ func (c *Client) storeFit(width, height int) {
 	}
 	c.displayFit.Store(uint64(uint32(width))<<32 | uint64(uint32(height)))
 }
+
+// SetBoost says whether the computer may send far more than usual while the network has room (it
+// may unless told otherwise). It goes with the next start or update of a stream.
+func (c *Client) SetBoost(on bool) { c.noBoost.Store(!on) }
 
 // SetPrivacy asks the computer to cover its own screens while it streams a whole display (隐私
 // 屏保). It goes with the next start or update of a display's stream.
