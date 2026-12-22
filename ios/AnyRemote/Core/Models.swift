@@ -738,9 +738,12 @@ struct ConnectFailure: Identifiable, Equatable {
     let offerSignIn: Bool
     /// The computer was reached: it isn't offline, whatever the list knows.
     let answered: Bool
+    /// Not reached, and the phone isn't on Tailscale: away from home that is the way there; the
+    /// account's relay is only a fallback, with little bandwidth.
+    let offerTailscale: Bool
     var id: String { label + reason }
 
-    init(_ s: ConnectionState, signedOut: Bool) {
+    init(_ s: ConnectionState, signedOut: Bool, onTailscale: Bool = false) {
         let lan = "在同一个 Wi-Fi 下，也可以在电脑的 AnyRemote 设置里打开「允许局域网设备请求连接」。"
         switch s.errorCode {
         case MobilecoreErrCodeNotOnAccount:
@@ -749,18 +752,22 @@ struct ConnectFailure: Identifiable, Equatable {
             tip = (signedOut ? "手机和电脑登录同一个账号，就能连上。" : "在这台电脑的 AnyRemote 里登录你的账号，就能连上。") + lan
             offerSignIn = signedOut
             answered = true
+            offerTailscale = false
         case MobilecoreErrCodeDenied:
             label = "连不上"
             reason = s.errorMessage
             tip = "要连的话，过半分钟点「重新连接」，再在电脑上点「允许」。"
             offerSignIn = false
             answered = true
+            offerTailscale = false
         default:
             var t = s.errorMessage
             for p in ["连不上：", "连接失败："] where t.hasPrefix(p) { t.removeFirst(p.count) }
             label = "连不上"
             reason = t
-            tip = s.errorCode == MobilecoreErrCodeSelf ? "" : "看看电脑有没有开机、联网，AnyRemote 是不是开着。"
+            let self_ = s.errorCode == MobilecoreErrCodeSelf
+            offerTailscale = !self_ && !onTailscale
+            tip = self_ ? "" : "看看电脑有没有开机、联网，AnyRemote 是不是开着。" + (offerTailscale ? "人在外面的话，推荐手机和电脑都登录 Tailscale：直接连上，比经过中继快得多。" : "")
             offerSignIn = false
             answered = false
         }

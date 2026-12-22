@@ -144,12 +144,9 @@ struct ComputerList: View {
                     .accessibilityLabel("刷新")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Menu {
-                        Button { addingSSH = true } label: { Label("添加 SSH 服务器", systemImage: "terminal") }
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .accessibilityLabel("添加 SSH 服务器")
+                    // The one thing to add: its page at once, not a menu of one.
+                    Button { addingSSH = true } label: { Image(systemName: "plus") }
+                        .accessibilityLabel("添加 SSH 服务器")
                 }
             }
             .signInSheet($signingIn)
@@ -515,6 +512,16 @@ private struct FailureSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .padding(.top, 24)
+                if failure.offerTailscale, !model.tailnet.running {
+                    Button {
+                        dismiss()
+                        Task { _ = await model.signIn(with: .tailscale) }
+                    } label: {
+                        Text("用 Tailscale 登录").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.bordered)
+                    .padding(.top, 10)
+                }
                 if failure.offerSignIn, model.signedOut {
                     Button { signingIn = true } label: {
                         Text("登录").font(.headline).frame(maxWidth: .infinity, minHeight: 40)

@@ -234,9 +234,12 @@ data class ConnectFailure(
     val offerSignIn: Boolean = false,
     /// The computer was reached: it isn't offline, whatever the list knows.
     val answered: Boolean = false,
+    /// Not reached, and the phone isn't on Tailscale: away from home that is the way there; the
+    /// account's relay is only a fallback, with little bandwidth.
+    val offerTailscale: Boolean = false,
 ) {
     companion object {
-        fun of(s: ConnectionState, signedOut: Boolean): ConnectFailure = when (s.errorCode) {
+        fun of(s: ConnectionState, signedOut: Boolean, onTailscale: Boolean = false): ConnectFailure = when (s.errorCode) {
             Mobilecore.ErrCodeNotOnAccount -> ConnectFailure(
                 "需登录", "这部手机和电脑不在同一个账号，电脑没让它连。",
                 (if (signedOut) "手机和电脑登录同一个账号，就能连上。" else "在这台电脑的 AnyRemote 里登录你的账号，就能连上。") +
@@ -244,10 +247,18 @@ data class ConnectFailure(
                 offerSignIn = signedOut, answered = true,
             )
             Mobilecore.ErrCodeDenied -> ConnectFailure("连不上", s.errorMessage, "要连的话，过半分钟点「重新连接」，再在电脑上点「允许」。", answered = true)
+            Mobilecore.ErrCodeSelf -> ConnectFailure("连不上", s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："), "")
             else -> ConnectFailure(
                 "连不上", s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："),
-                if (s.errorCode == Mobilecore.ErrCodeSelf) "" else "看看电脑有没有开机、联网，AnyRemote 是不是开着。",
+                "看看电脑有没有开机、联网，AnyRemote 是不是开着。" + if (onTailscale) "" else "人在外面的话，推荐手机和电脑都登录 Tailscale：直接连上，比经过中继快得多。",
+                offerTailscale = !onTailscale,
             )
+        }
+
+        /// A Tailscale address (100.64.0.0/10), as the Tailscale app's.
+        fun tailscaleAddress(endpoint: String): Boolean {
+            val parts = endpoint.substringAfter("://").substringBefore('/').substringBefore(':').split('.').mapNotNull { it.toIntOrNull() }
+            return parts.size == 4 && parts[0] == 100 && parts[1] in 64..127
         }
     }
 }

@@ -404,7 +404,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (s.phase != ConnectionState.PHASE_FAILED || s.errorMessage.isEmpty()) return null
         val tried = (s.host.hostId.isNotEmpty() && s.host.hostId == c.id) ||
             (s.endpoint.isNotEmpty() && s.endpoint in endpoints(c).split(","))
-        return if (tried) ConnectFailure.of(s, offAccounts) else null
+        return if (tried) ConnectFailure.of(s, offAccounts, onTailscale) else null
     }
 
     /// The last try's failure when it was at an address no computer in the list has.
@@ -413,8 +413,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             val s = connection
             if (quietFailure || s.phase != ConnectionState.PHASE_FAILED || s.errorMessage.isEmpty()) return null
             val (mine, nearby) = computers
-            return if ((mine + nearby).none { failure(it) != null }) ConnectFailure.of(s, offAccounts) else null
+            return if ((mine + nearby).none { failure(it) != null }) ConnectFailure.of(s, offAccounts, onTailscale) else null
         }
+
+    /// The phone reaches computers over Tailscale: this app's own node, or the last try went to a
+    /// Tailscale address, as through the Tailscale app.
+    val onTailscale: Boolean get() = tailnet.status.running || ConnectFailure.tailscaleAddress(connection.endpoint)
 
     private fun endpoints(c: Computer): String {
         val eps = mutableListOf<String>()
