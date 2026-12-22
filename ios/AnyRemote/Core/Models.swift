@@ -720,8 +720,8 @@ struct ConnectFailure: Identifiable, Equatable {
     let offerSignIn: Bool
     /// The computer was reached: it isn't offline, whatever the list knows.
     let answered: Bool
-    /// Not reached, and the phone isn't on Tailscale: away from home that is the way there, as the
-    /// account service only helps devices find each other and relays nothing.
+    /// Not reached, and the phone isn't on Tailscale: away from home that is the way there; the
+    /// account's relay is only a fallback, with little bandwidth.
     let offerTailscale: Bool
     var id: String { label + reason }
 
@@ -749,7 +749,7 @@ struct ConnectFailure: Identifiable, Equatable {
             reason = t
             let self_ = s.errorCode == MobilecoreErrCodeSelf
             offerTailscale = !self_ && !onTailscale
-            tip = self_ ? "" : "看看电脑有没有开机、联网，AnyRemote 是不是开着。" + (offerTailscale ? "人在外面的话，手机和电脑都登录 Tailscale 就能连上：AnyRemote 账号只帮它们互相找到，不转发画面。" : "")
+            tip = self_ ? "" : "看看电脑有没有开机、联网，AnyRemote 是不是开着。" + (offerTailscale ? "人在外面的话，推荐手机和电脑都登录 Tailscale：直接连上，比经过中继快得多。" : "")
             offerSignIn = false
             answered = false
         }
