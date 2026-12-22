@@ -74,6 +74,7 @@ type Server struct {
 	bonjourStop func()
 	holdMu      sync.Mutex // windows whose size is changing, for arranging.go
 	holds       map[uint32]time.Time
+	arrangeFrom time.Time // since when the screen's windows have been put in place without a break
 
 	appsMu sync.Mutex // the installed apps, for switcher.go
 	apps   []platform.InstalledApp

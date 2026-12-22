@@ -1110,6 +1110,7 @@ final class PhoneScreen: @unchecked Sendable {
     private var asked = (w: 0, h: 0)          // the size last asked for: size, unless windows needed it wider
     private var away = false                  // see setAway
     private var needWidth = 0                 // what the app in front needs, 0 when it goes as narrow as a phone's screen
+    private var refused = (w: 0, h: 0)        // a widened shape the screen wouldn't take, not tried again
     private var narrowest: [UInt32: CGFloat] = [:] // the windows that won't go that narrow, and how narrow they go
     private var frontPID: pid_t = 0           // the app in front when last looked at, on settleQueue
     private var users = 0
@@ -1179,6 +1180,7 @@ final class PhoneScreen: @unchecked Sendable {
         }
         users = 1
         asked = (w, h)
+        refused = (0, 0)
         fillSoonLocked()
         keepMirrored()
         return virtualID
@@ -1200,6 +1202,7 @@ final class PhoneScreen: @unchecked Sendable {
         let want = phoneWidenedSize(w: w, h: h, need: needWidth)
         guard size == want || reshapeLocked(w: want.w, h: want.h) else { return false }
         asked = (w, h)
+        refused = (0, 0)
         return true
     }
 
@@ -1772,7 +1775,9 @@ final class PhoneScreen: @unchecked Sendable {
         lock.lock()
         let need = Int((front.windows.compactMap { narrowest[$0] }.max() ?? 0).rounded(.up))
         let want = phoneWidenedSize(w: asked.w, h: asked.h, need: need)
-        guard display != nil, users > 0, want != size else {
+        // A shape the screen wouldn't take is not tried again every time this looks: each try holds
+        // the phone back for seconds, and they followed one another without end.
+        guard display != nil, users > 0, want != size, want != refused else {
             lock.unlock()
             return
         }
@@ -1782,7 +1787,10 @@ final class PhoneScreen: @unchecked Sendable {
             needWidth = need
             fillSoonLocked() // the windows get the new width
         } else {
+            NSLog("AnyRemote: the phone's screen didn't take %d×%d", want.w, want.h)
+            refused = want
             _ = reshapeLocked(w: old.w, h: old.h)
+            arranged(token: nil) // nothing is moving now
         }
         lock.unlock()
         sessionsLock.lock()
