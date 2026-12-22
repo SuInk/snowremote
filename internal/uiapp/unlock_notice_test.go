@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"image"
 	"image/color"
 	"sync/atomic"
 	"testing"
@@ -56,6 +57,11 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 		}
 	}
 
+	stage, ok := tt.Find("进入桌面") // the whole preview, which enters the desktop too
+	if !ok {
+		t.Fatal("no preview")
+	}
+
 	const done = "已点亮屏幕并成功解锁 Mac"
 	app.handleUnlockResult(protocol.UnlockHostResult{Success: true, Message: done})
 	tt.Frame()
@@ -93,8 +99,30 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 			t.Fatalf("the failure shows %d times (saved %v): %v", n, saved, tt.Texts())
 		}
 		same("a failed unlock")
+		if !saved {
+			saveSnap(t, tt, "unlock_2_password.png")
+		}
 	}
 	saveSnap(t, tt, "unlock_2_failed.png")
+	// The way in is at the bottom of the preview, as 进入桌面 is, and the preview keeps its size.
+	at, ok := tt.Find("解锁并进入")
+	if gap := stage.Y + stage.H - at.Y - at.H; !ok || gap < previewDockBottom-1 || gap > previewDockBottom+1 || at.H != previewActionH {
+		t.Fatalf("解锁并进入 is at %v in the preview %v", at, stage)
+	}
+	if got := app.remoteScreenAspect("elsewhere", false, nil); got != 1.6 {
+		t.Fatalf("unknown screen: %v", got)
+	}
+	app.peekAspect = map[string]float32{"elsewhere": 1.5}
+	if got := app.remoteScreenAspect("elsewhere", false, ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 160, 90)))); got != 1.5 {
+		t.Fatalf("the desktop picture's shape %v won over the screen's", got)
+	}
+	tt.Advance(400 * time.Millisecond)
+	saveSnap(t, tt, "unlock_3_veil.png")
+	tt.SetSize(960, 560)
+	tt.Advance(400 * time.Millisecond)
+	saveSnap(t, tt, "unlock_4_small.png")
+	tt.SetSize(1280, 820)
+	tt.Frame()
 
 	const checked = "Mac 密码校验通过，已开启自动解锁"
 	app.unlockVerifyOnly = true

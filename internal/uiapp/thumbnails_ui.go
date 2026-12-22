@@ -37,6 +37,7 @@ type thumbState struct {
 	remotePeekAt map[string]time.Time
 	peekLocked   map[string]bool
 	peekUser     map[string]string
+	peekAspect   map[string]float32 // the main screen's width over height, by endpoint
 	thumbs       map[uint32]*ui.Bitmap
 	thumbAt      time.Time       // when the last batch was asked for
 	thumbSeen    map[uint32]bool // windows the last batch covered
@@ -151,6 +152,12 @@ func (a *App) maybeRemotePeek(pc sideComputer) {
 		}
 		defer cli.Close()
 		locked := snap.Host.ScreenLocked
+		aspect := float32(0)
+		for i, d := range snap.Displays {
+			if (i == 0 || d.Main) && d.Bounds.Height > 0 {
+				aspect = float32(d.Bounds.Width / d.Bounds.Height)
+			}
+		}
 		user := snap.Host.LoginUser
 		a.runUI(func() {
 			if a.peekLocked == nil {
@@ -160,6 +167,12 @@ func (a *App) maybeRemotePeek(pc sideComputer) {
 				a.peekUser = map[string]string{}
 			}
 			a.peekLocked[key] = locked
+			if aspect > 0 {
+				if a.peekAspect == nil {
+					a.peekAspect = map[string]float32{}
+				}
+				a.peekAspect[key] = aspect
+			}
 			if user != "" {
 				a.peekUser[key] = user
 			}
