@@ -52,6 +52,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         private set
     var alert by mutableStateOf<String?>(null)
     var streaming by mutableStateOf<StreamTarget?>(null)
+    /// Counts the connections made: the picture on screen is asked for again with each new one.
+    var connects by mutableStateOf(0)
+        private set
 
     val icons = mutableStateMapOf<String, Bitmap>()
     /// The connected computer's installed apps, once 切换 asked for them.
@@ -138,6 +141,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// Starts looking for computers and reconnects to the last one, at launch and on coming back.
     fun becameActive() {
         active = true
+        readLastOpen()
         offlineSince.clear() // nobody looked while the app was away
         updateOnTop()
         tailnet.startIfOn()
@@ -168,6 +172,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun wentToBackground() {
         active = false
+        saveLastOpen()
         account.wentToBackground()
         reconnectJob?.cancel()
         reconnectJob = null
@@ -221,6 +226,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 updateOnTop()
                 when (s.phase) {
                     ConnectionState.PHASE_CONNECTED -> {
+                        if (was != ConnectionState.PHASE_CONNECTED) connects++
                         remember(s)
                         val reconnected = reconnectTries > 0 && s.host.hostId == reconnectHostId
                         stopReconnecting()
@@ -238,7 +244,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                                 scheduleReconnect()
                             }
                             reconnectTries > 0 && s.errorCode == Mobilecore.ErrCodeNetwork -> scheduleReconnect()
-                            else -> stopReconnecting()
+                            else -> {
+                                // Refused: no use waiting in front of the last picture.
+                                stopReconnecting()
+                                streaming = null
+                            }
                         }
                         icons.clear()
                         installedApps = emptyList()
@@ -248,6 +258,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                         rttMs = null
                     }
                     ConnectionState.PHASE_IDLE -> {
+                        streaming = null
                         snapshot = null
                         rttMs = null
                     }
@@ -260,6 +271,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 if (snapshot == null) core?.requestThumbnails(WALLPAPER_ID.toString(), 640)
                 snapshot = s
                 openCreated(s)
+                reopenLast(s)
                 loadIcons(s)
                 loadThumbnails(s)
             }
@@ -381,6 +393,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// ask: a computer that doesn't know this phone may ask its person to let it in. Only for one tapped.
     fun connect(endpoints: String, auto: Boolean = false, ask: Boolean = false) {
         stopReconnecting()
+        if (!auto) lastOpen = null // another computer picked: not back to the last picture
         autoConnecting = auto
         pendingEndpoints = endpoints
         core?.setAskToConnect(ask)
@@ -535,6 +548,42 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun open(d: DisplayInfo) {
         streaming = StreamTarget(d.displayId, d.name.ifEmpty { "整个桌面" }, "", d.bounds)
+    }
+
+    /// The picture to put back at launch, when the system closed the app while it was away.
+    private var lastOpen: LastOpen? = null
+    private var lastOpenRead = false
+
+    private fun saveLastOpen() {
+        val t = streaming
+        val hostId = connection.host.hostId.ifEmpty { reconnectHostId }
+        if (t == null || hostId.isEmpty()) {
+            prefs.edit().remove("lastOpen").apply()
+            return
+        }
+        val last = LastOpen(hostId, t.windowId, t.appId, System.currentTimeMillis())
+        prefs.edit().putString("lastOpen", json.encodeToString(LastOpen.serializer(), last)).apply()
+    }
+
+    /// Once, at launch.
+    private fun readLastOpen() {
+        if (lastOpenRead) return
+        lastOpenRead = true
+        // Connecting already: a link or a shortcut asked for something else.
+        if (streaming != null || connection.phase != ConnectionState.PHASE_IDLE) return
+        lastOpen = prefs.getString("lastOpen", null)
+            ?.let { runCatching { json.decodeFromString(LastOpen.serializer(), it) }.getOrNull() }
+            ?.takeIf { it.recent(System.currentTimeMillis()) }
+    }
+
+    /// Something else was asked for.
+    fun forgetLastOpen() { lastOpenRead = true; lastOpen = null }
+
+    private fun reopenLast(s: StateSnapshot) {
+        val last = lastOpen ?: return
+        lastOpen = null
+        if (streaming != null || terminal != null || s.host.hostId != last.hostId || !last.recent(System.currentTimeMillis())) return
+        last.display(s)?.let { open(it) } ?: last.window(s)?.let { open(it) }
     }
 
     /// The computer's terminal open on this phone, if any.

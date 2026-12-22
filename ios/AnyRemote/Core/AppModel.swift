@@ -119,7 +119,8 @@ final class AppModel: ObservableObject {
     /// 远程声音: the computer's sound plays while one of its windows or its desktop is shown.
     /// On unless turned off.
     /// 设置 › 远程控制 › 打开时自动连接: connect by itself to the last computer (or the only one
-    /// online) and reopen the window last open. Off by default: the person picks.
+    /// online). Off by default: the person picks. What was on screen when the app was put away comes
+    /// back either way (reopenLastWindow).
     @Published var autoConnect: Bool = UserDefaults.standard.bool(forKey: "autoConnect") {
         didSet { UserDefaults.standard.set(autoConnect, forKey: "autoConnect") }
     }
@@ -283,6 +284,8 @@ final class AppModel: ObservableObject {
     /// A computer was just tapped in the list: show its whole desktop once its first state comes,
     /// unless a window is opened by then. (Connecting by itself at launch stays on the list.)
     private var openDesktopNext = false
+    /// The computer whose whole desktop was open when the app was put away: shown again at launch.
+    private var restoreDesktopOn = ""
     /// The phone already connected by itself to the one computer online (once each time it comes
     /// to the front), and when it came to the front.
     private var autoPicked = false
@@ -410,6 +413,7 @@ final class AppModel: ObservableObject {
 
     func wentToBackground() {
         active = false
+        if streaming != nil { saveLastOpen() } // the half hour counts from now
         accountPoll?.cancel()
         // Going to another app for a moment shouldn't cost the connection: iOS puts the app to sleep
         // within seconds unless asked for longer, and gives about half a minute at most. After that
@@ -673,6 +677,7 @@ final class AppModel: ObservableObject {
     /// ask: a computer that doesn't know this phone may ask its person to let it in. Only for one tapped.
     func connect(endpoints: String, name: String = "", hostID: String = "", auto: Bool = false, ask: Bool = false) {
         stopReconnecting()
+        if !auto { restoreDesktopOn = "" } // another computer picked
         autoDialed = auto
         dialing = (hostID, name)
         pendingEndpoints = endpoints
@@ -812,8 +817,10 @@ final class AppModel: ObservableObject {
     /// Right after connecting to a computer, its whole desktop, not the list of its windows: unless
     /// something else (a window put back, an app asked for) is opening, or it has no display.
     private func openDesktopIfNew(_ s: StateSnapshot) {
-        guard openDesktopNext, connection.phase == .connected else { return }
+        let restore = !restoreDesktopOn.isEmpty && restoreDesktopOn == s.host.hostID
+        guard openDesktopNext || restore, connection.phase == .connected else { return }
         openDesktopNext = false
+        restoreDesktopOn = ""
         guard streaming == nil, pendingApp == nil,
               let d = preferredDisplay(s.displays) else { return }
         streaming = .desktop(d)
@@ -839,11 +846,12 @@ final class AppModel: ObservableObject {
     // MARK: - The window last open
 
     private func saveLastOpen() {
-        guard let t = streaming, !t.isDesktop else {
+        guard let t = streaming else {
             UserDefaults.standard.removeObject(forKey: "lastOpen")
             return
         }
         let host = connection.host
+        guard !host.hostID.isEmpty else { return } // reconnecting: what was saved still holds
         let link = RemoteAppLink(hostID: host.hostID, hostName: host.hostname.isEmpty ? "电脑" : host.hostname,
                                  appID: t.app.id, appName: t.app.name)
         if let data = try? JSONEncoder().encode(link) {
@@ -855,7 +863,7 @@ final class AppModel: ObservableObject {
     /// At launch: the window that was open when the app was last put away (and closed by the
     /// system since), if that was in the last half hour.
     private func reopenLastWindow() {
-        guard autoConnect, restoreLastOpen else { return }
+        guard restoreLastOpen else { return }
         restoreLastOpen = false
         guard streaming == nil, pendingApp == nil,
               let data = UserDefaults.standard.data(forKey: "lastOpen"),
@@ -865,8 +873,14 @@ final class AppModel: ObservableObject {
         if let last = saved.max(by: { $0.lastConnected < $1.lastConnected }), last.hostID != link.hostID {
             return // another computer was used since
         }
-        restoringLastOpen = true
+        if link.appID == "desktop" { // StreamTarget.desktop
+            guard !connection.isConnecting, let c = saved.first(where: { $0.hostID == link.hostID }), !c.endpoints.isEmpty else { return }
+            connect(endpoints: c.endpoints, name: c.name, hostID: c.hostID, auto: true)
+            restoreDesktopOn = link.hostID
+            return
+        }
         open(app: link)
+        restoringLastOpen = pendingApp != nil
     }
 
     func refreshState() {
@@ -1028,6 +1042,7 @@ final class AppModel: ObservableObject {
     /// Opens one app of a computer full screen: connects to that computer if it isn't the one
     /// connected, launches the app if it has no window, then shows its window.
     func open(app link: RemoteAppLink) {
+        restoringLastOpen = false
         pendingApp = (link, Date(), false, false)
         let here = connection.phase == .connected && (link.hostID.isEmpty || connection.host.hostID == link.hostID)
         if here {
@@ -1053,6 +1068,12 @@ final class AppModel: ObservableObject {
             if p.dialed { return } // the old computer's last news; the app's one is on its way
             pendingApp = nil
             open(app: p.link) // connected to another computer: go to the app's one
+            return
+        }
+        // Putting back what was open: an app closed since stays closed.
+        if restoringLastOpen, s.apps.first(where: { $0.id == p.link.appID })?.windows.isEmpty ?? true {
+            pendingApp = nil
+            restoringLastOpen = false
             return
         }
         // An app that isn't open is only among the installed ones.

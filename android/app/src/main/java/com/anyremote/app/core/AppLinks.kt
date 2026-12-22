@@ -60,6 +60,7 @@ class AppLinks private constructor(private val model: AppModel) {
     /// Opens one app of a computer full screen: connects to that computer if it isn't the one
     /// connected, launches the app if it has no window, then shows its window.
     fun open(link: RemoteAppLink) {
+        model.forgetLastOpen()
         pending = Pending(link, System.currentTimeMillis(), launched = false, dialed = false)
         val c = model.connection
         val here = c.connected && (link.hostId.isEmpty() || c.host.hostId == link.hostId)

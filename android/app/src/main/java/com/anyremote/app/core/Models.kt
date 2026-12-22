@@ -246,6 +246,25 @@ enum class AIStatus(val text: String, val color: Color) {
 /// The window (or whole screen) being shown full screen.
 data class StreamTarget(val windowId: Long, val title: String, val appId: String, val bounds: Rect)
 
+/// What was on screen when the app was put away: a window, or a whole display (no app).
+@Serializable
+data class LastOpen(val hostId: String, val windowId: Long, val appId: String, val at: Long) {
+    /// Within half an hour; later the app starts on 电脑 as usual.
+    fun recent(now: Long): Boolean = now - at in 0 until 30 * 60_000L
+
+    /// The display it was, else the main one.
+    fun display(s: StateSnapshot): DisplayInfo? =
+        if (appId.isNotEmpty()) null
+        else s.displays.firstOrNull { it.displayId == windowId } ?: s.displays.firstOrNull { it.main } ?: s.displays.firstOrNull()
+
+    /// The window it was, else another one of its app; none if the app was closed since.
+    fun window(s: StateSnapshot): WindowInfo? {
+        if (appId.isEmpty()) return null
+        val all = s.apps.firstOrNull { it.id == appId }?.windows ?: return null
+        return all.firstOrNull { it.windowId == windowId } ?: all.firstOrNull { !it.minimized } ?: all.firstOrNull()
+    }
+}
+
 /// Why a computer couldn't be connected to: a word or two for its card, and the whole of it for the
 /// panel the card opens.
 data class ConnectFailure(

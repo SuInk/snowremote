@@ -221,10 +221,6 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         if (uris.isNotEmpty()) model.files.send(uris, if (isDesktop && !splitActive) null else activeWindow)
     }
 
-    // The computer went away: back to the list.
-    LaunchedEffect(model.connection.phase) {
-        if (model.connection.phase == "failed" || model.connection.phase == "idle") model.streaming = null
-    }
     // An app's window: first among the recent apps, and in the launcher's shortcuts.
     LaunchedEffect(target.windowId) { if (!isDesktop) model.appLinks.noteRecent(target) }
     LaunchedEffect(splitActive) { typing = false }
@@ -260,7 +256,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     active = split != null && !splitActive,
                     cursor = if (pointer) cursor else null,
                     label = target.title,
-                    notice = if (model.connection.connecting) "正在重新连接…" else null,
+                    notice = if (!model.connection.connected) "正在重新连接…" else null,
                     onActivate = { if (split != null) splitActive = false },
                     onStarted = { mainStarts++ },
                     onResized = { mainResized = it },
@@ -567,8 +563,7 @@ private fun key2(k: Any, content: @Composable () -> Unit) = androidx.compose.run
 
 /// Pictures a second and how long one takes to arrive, beside 画面 in 操作.
 private fun speedText(model: AppModel, st: StreamStats?): String? = when {
-    model.connection.connecting -> "正在重新连接…"
-    !model.connection.connected -> null
+    !model.connection.connected -> "正在重新连接…"
     st != null && st.fps > 0 -> "${Math.round(st.fps)} 帧 · ${st.deliveryMs.toInt()} ms"
     else -> model.rttMs?.let { "$it ms" }
 }
@@ -721,6 +716,15 @@ private fun ColumnScope.StreamPane(
             decoder.close()
         }
     }
+    // Back after a drop (the phone was away, the network changed): the computer knows nothing of this
+    // picture any more. The second pane follows the first (below).
+    val firstConnect = remember(target.windowId) { model.connects }
+    if (!alongside) LaunchedEffect(model.connects) {
+        if (model.connects == firstConnect) return@LaunchedEffect
+        core?.setWindowSink(target.windowId, decoder)
+        core?.setStreamCodec(VideoDecoder.preferredCodec())
+        push(restart = true)
+    }
     // The first window's stream started again (it replaces all): this one runs alongside again.
     if (alongside) {
         val first = remember(target.windowId) { followStarts }
@@ -773,7 +777,7 @@ private fun ColumnScope.StreamPane(
 
     // Reflow: the window becomes 500 points wide and as tall as the phone's picture area in
     // proportion. Apps that won't go that narrow keep their width and get taller instead.
-    if (!isDesktop) LaunchedEffect(target.windowId, mode, viewport) {
+    if (!isDesktop) LaunchedEffect(target.windowId, mode, viewport, model.connects) {
         if (mode != PortraitMode.REFLOW) {
             if (resized) {
                 model.restoreWindow(target.windowId)
