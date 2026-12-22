@@ -14,6 +14,7 @@ type VideoPicture struct {
 func SetVideoFrameHint(w, h int)                                   {}
 func CanDecodeVideo() bool                                         { return false }
 func CanDecodeVideoRGBA() bool                                     { return false }
+func ScreenHz() int                                                { return 60 }
 func ResetVideoDecoder()                                           {}
 func DecodeVideo(data []byte, hevc bool, pic *VideoPicture) int    { return -1 }
 func DecodeVideoRGBA(data []byte, hevc bool, out **image.RGBA) int { return -1 }

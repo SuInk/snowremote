@@ -22,6 +22,7 @@ type vdecFuncs struct {
 	decode     func(data unsafe.Pointer, n, hevc int32, y unsafe.Pointer, yCap int32, uv unsafe.Pointer, uvCap int32, info unsafe.Pointer) int32
 	decodeRGBA func(data unsafe.Pointer, n, hevc int32, rgba unsafe.Pointer, rgbaCap int32, info unsafe.Pointer) int32
 	reset      func()
+	maxHz      func() int32
 }
 
 var (
@@ -45,6 +46,9 @@ func vdec() *vdecFuncs {
 		if _, err := purego.Dlsym(lib, "ar_vdec_decode_rgba"); err == nil {
 			purego.RegisterLibFunc(&f.decodeRGBA, lib, "ar_vdec_decode_rgba")
 		}
+		if _, err := purego.Dlsym(lib, "ar_max_screen_hz"); err == nil {
+			purego.RegisterLibFunc(&f.maxHz, lib, "ar_max_screen_hz")
+		}
 		vdecLib = f
 	})
 	return vdecLib
@@ -60,6 +64,14 @@ func CanDecodeVideo() bool { return vdec() != nil }
 func CanDecodeVideoRGBA() bool {
 	f := vdec()
 	return f != nil && f.decodeRGBA != nil
+}
+
+// ScreenHz is how often this computer's fastest screen refreshes.
+func ScreenHz() int {
+	if f := vdec(); f != nil && f.maxHz != nil {
+		return int(f.maxHz())
+	}
+	return 60
 }
 
 // ResetVideoDecoder forgets the stream's parameter sets, for a new stream.

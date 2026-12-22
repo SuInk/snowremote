@@ -15,6 +15,9 @@ type winStream struct {
 	ctrl       platform.StreamController // set once the capture runs, under streamMu: read it with control
 	showCursor atomic.Bool
 
+	// Under optsMu: the settings asked for, and as last sent to ctrl (clientConn.tune).
+	opts, sent platform.StreamOptions
+
 	seq        atomic.Uint32 // this window's frame numbers, so the device can spot one lost
 	needKey    atomic.Bool   // a video picture was lost: send nothing until a keyframe
 	lastKeyReq atomic.Int64  // when a keyframe was last asked for (unix ms)

@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import ImageIO
 import VideoToolbox
@@ -117,6 +118,8 @@ enum StreamQuality: String, CaseIterable, Identifiable {
 /// Whether the phone is on a metered network (cellular, a personal hotspot).
 final class NetworkWatch {
     static let shared = NetworkWatch()
+    /// Posted on the main thread when metered changes.
+    static let changed = Notification.Name("anyremote.metered-changed")
     private let monitor = NWPathMonitor()
     private let lock = NSLock()
     private var _metered = false
@@ -125,7 +128,12 @@ final class NetworkWatch {
     private init() {
         monitor.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
-            self.lock.lock(); self._metered = path.isExpensive || path.isConstrained; self.lock.unlock()
+            let now = path.isExpensive || path.isConstrained
+            self.lock.lock()
+            let changed = now != self._metered
+            self._metered = now
+            self.lock.unlock()
+            if changed { DispatchQueue.main.async { NotificationCenter.default.post(name: Self.changed, object: nil) } }
         }
         monitor.start(queue: DispatchQueue(label: "anyremote.network-watch"))
     }
@@ -504,6 +512,11 @@ final class StreamSession: ObservableObject {
         }
         quality = StreamQuality(rawValue: own.quality ?? d.string(forKey: "streamQuality") ?? "") ?? .auto
         if let p = own.privacy { privacy = p }
+        // From Wi-Fi to cellular with the stream going on (Tailscale keeps the connection), or back.
+        meteredWatch = NotificationCenter.default.publisher(for: NetworkWatch.changed).sink { [weak self] _ in
+            guard let self, self.running else { return }
+            self.pushSettings(restart: false)
+        }
         let wid = Int64(target.window.windowID)
         receiver.onNeedKeyframe = { [weak model] in model?.core?.requestWindowKeyframe(wid) }
         receiver.onCantDecode = { [weak self] in
@@ -593,6 +606,7 @@ final class StreamSession: ObservableObject {
         }
     }
     private var sentWidthCap = 0
+    private var meteredWatch: AnyCancellable?
     private var widthWork: DispatchWorkItem?
 
     private func widthCap(for points: CGFloat) -> Int {
@@ -627,6 +641,13 @@ final class StreamSession: ObservableObject {
         if !restart, running, awaitsViewport { return }
         var restart = restart
         var (fps, w, q, adaptive) = quality.params
+        // Zoomed in, 自动 shows more than 2880 pixels where they cost nothing; the computer still
+        // sends them only while the network keeps up.
+        let boost = quality != .saver && !NetworkWatch.shared.metered && model?.connection.throughRelay == false
+        core?.setBoost(boost)
+        if quality == .auto, boost { w = 3840 }
+        // The computer sends more than 60 a second only with boost, and while the network has room.
+        if boost, UIScreen.main.maximumFramesPerSecond >= 120 { fps = 120 }
         let (fitW, fitH) = displayFit
         if target.isDesktop, mode != .reflow, let (w, h) = own.screenSize {
             core?.setDisplaySize(w, height: h)

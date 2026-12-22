@@ -54,13 +54,11 @@ type adaptiveController struct {
 	enabled        bool
 	tier           int
 	smoothedRTTMs  float64
-	baseMs         float64 // the quickest delivery in this window: the way there and back, without a queue
-	prevBaseMs     float64 // and in the window before
-	baseSince      time.Time
+	base           baseDelay
 	lastTierChange time.Time
 	lastUp         time.Time     // the last step up
 	upWait         time.Duration // how long to wait before the next one
-	recent         []abrSample   // since the last step
+	recent         ackWindow     // since the last step
 	goodStreak     int
 	maxWidthCap    int     // the phone shows the picture this many pixels wide at most: no point sending more
 	frameBytes     float64 // a frame's usual size: what is waiting to go is judged in frames, not bytes
@@ -72,24 +70,28 @@ type abrSample struct {
 	deliveryMs, buf float64
 }
 
+// ackWindow is the pictures acknowledged lately.
+type ackWindow []abrSample
+
 // usual adds a sample and returns the delivery time and backlog that a quarter of the recent
 // pictures stayed under; ok is false with too little to judge by.
-func (a *adaptiveController) usual(s abrSample) (deliveryMs, buf float64, ok bool) {
-	a.recent = append(a.recent, s)
+func (w *ackWindow) usual(s abrSample) (deliveryMs, buf float64, ok bool) {
+	recent := append(*w, s)
 	old := 0
-	for len(a.recent)-old > abrMinSamples && s.at.Sub(a.recent[old].at) > abrWindow {
+	for len(recent)-old > abrMinSamples && s.at.Sub(recent[old].at) > abrWindow {
 		old++
 	}
-	for s.at.Sub(a.recent[old].at) > 4*abrWindow {
+	for s.at.Sub(recent[old].at) > 4*abrWindow {
 		old++ // a still picture sends few: these are from before it
 	}
-	a.recent = slices.Delete(a.recent, 0, old)
-	n := len(a.recent)
-	if n < abrMinSamples || s.at.Sub(a.recent[0].at) < abrMinSpan {
+	recent = slices.Delete(recent, 0, old)
+	*w = recent
+	n := len(recent)
+	if n < abrMinSamples || s.at.Sub(recent[0].at) < abrMinSpan {
 		return 0, 0, false
 	}
 	ms, bufs := make([]float64, n), make([]float64, n)
-	for i, r := range a.recent {
+	for i, r := range recent {
 		ms[i], bufs[i] = r.deliveryMs, r.buf
 	}
 	slices.Sort(ms)
@@ -133,9 +135,16 @@ func newAdaptiveController(enabled bool) *adaptiveController {
 	}
 }
 
+// baseDelay is the network's own delay, as far as the pictures' deliveries tell.
+type baseDelay struct {
+	baseMs     float64 // the quickest delivery in this window: the way there and back, without a queue
+	prevBaseMs float64 // and in the window before
+	baseSince  time.Time
+}
+
 // queueMs is how much of the delivery time is waiting in a queue: what it takes beyond the
 // network's own delay. A computer far away with bandwidth to spare has none, and keeps its 60 fps.
-func (a *adaptiveController) queueMs(deliveryMs, usualMs float64, now time.Time) float64 {
+func (a *baseDelay) queueMs(deliveryMs, usualMs float64, now time.Time) float64 {
 	if a.baseSince.IsZero() || now.Sub(a.baseSince) > abrBaseWindow {
 		a.prevBaseMs, a.baseMs, a.baseSince = a.baseMs, deliveryMs, now
 	}
@@ -199,8 +208,8 @@ func (a *adaptiveController) observe(now time.Time, deliveryMs float64, sctpBuff
 	if a.frameBytes > 32*1024 {
 		scale = a.frameBytes / (32 * 1024)
 	}
-	usualMs, buf, ok := a.usual(abrSample{now, deliveryMs, float64(sctpBufferedBytes) / scale})
-	queue := a.queueMs(deliveryMs, usualMs, now)
+	usualMs, buf, ok := a.recent.usual(abrSample{now, deliveryMs, float64(sctpBufferedBytes) / scale})
+	queue := a.base.queueMs(deliveryMs, usualMs, now)
 	if !ok {
 		return platform.StreamOptions{}, false
 	}

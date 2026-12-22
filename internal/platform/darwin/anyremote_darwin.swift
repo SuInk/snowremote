@@ -141,10 +141,13 @@ final class H264Encoder {
     }
 
     /// Bits per second for a picture of this size at this quality (1–100) and frame rate.
-    static func bitrate(width: Int, height: Int, quality: Int, fps: Int) -> Int {
+    /// boost, for a network with room: twice the bits, and half as many again at 120 a
+    /// second (each picture then differs less from the last).
+    static func bitrate(width: Int, height: Int, quality: Int, fps: Int, boost: Bool = false) -> Int {
         let q = Double(min(100, max(20, quality)))
         let bpp = 0.014 + (q - 20) / 80 * 0.086 // bits per pixel per frame (up to 0.10 bpp for crisp Retina UI text)
         let bps = Double(width * height) * Double(min(60, max(10, fps))) * bpp
+        if boost { return Int(min(150_000_000, max(800_000, bps * (fps > 60 ? 3 : 2)))) }
         return Int(min(48_000_000, max(800_000, bps)))
     }
 
@@ -187,6 +190,7 @@ final class H264Encoder {
             VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: 60 as CFNumber)
             VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: fps as CFNumber)
             VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: rate(isHEVC) as CFNumber)
+            limitRate(s, isHEVC)
             if !lowLatency && fullChroma {
                 VTSessionSetProperty(s, key: kVTCompressionPropertyKey_Quality, value: 0.94 as CFNumber)
             }
@@ -206,12 +210,21 @@ final class H264Encoder {
         return fullChroma ? bitrate : bitrate * 4 / 5
     }
 
+    /// Full colour is encoded to a quality, which AverageBitRate doesn't hold back: a film filling
+    /// a 4K window came to 3 Gbit/s. A second's worth is limited instead, with room for a keyframe.
+    private func limitRate(_ s: VTCompressionSession, _ isHEVC: Bool) {
+        guard isHEVC, fullChroma else { return }
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_DataRateLimits, value: [rate(true) / 8 * 5 / 4, 1] as CFArray)
+    }
+
     func configure(bitrate: Int, fps: Int) {
+        guard bitrate != self.bitrate || fps != self.fps else { return }
         self.bitrate = bitrate
         self.fps = fps
         if let s = session {
             VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: rate(hevc) as CFNumber)
             VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: fps as CFNumber)
+            limitRate(s, hevc)
         }
     }
 
@@ -329,6 +342,11 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
     private var lastPixelBuffer: CVPixelBuffer?
     private var forceKeyframe = false
     private var fps = 60
+    private var boost = false
+    private var screenHz = 60 // how often the screen captured refreshes
+    /// Encoding 120 pictures a second of this many pixels took too long: 60 for those and larger.
+    private var slowPixels = Int.max
+    private var encodeMs = 0.0, encodeCount = 0
     /// A whole display shown through the phone-shaped screen (PhoneScreen): the screen captured
     /// instead of the display itself, which mirrors it meanwhile.
     var captureDisplay: CGDirectDisplayID?
@@ -397,6 +415,51 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         return 2.0
     }
 
+    /// How often the screen captured refreshes: more pictures than that don't exist, and an encoder
+    /// told to expect them would spend too few bits on each.
+    private func refreshRate(for frame: CGRect) -> Int {
+        if captureDisplay != nil { return PhoneScreen.shared.hz }
+        var id = displayIDOfStream(windowID) ?? 0
+        if id == 0 {
+            var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+            var count: UInt32 = 0
+            guard CGGetActiveDisplayList(16, &ids, &count) == .success else { return 60 }
+            var most: CGFloat = 0
+            for d in ids.prefix(Int(count)) {
+                let i = CGDisplayBounds(d).intersection(frame)
+                if !i.isNull, i.width * i.height > most { most = i.width * i.height; id = d }
+            }
+        }
+        guard id != 0, let mode = CGDisplayCopyDisplayMode(id), mode.refreshRate > 0 else { return 60 }
+        return Int(mode.refreshRate.rounded())
+    }
+
+    /// The pictures a second to capture. Called under lock.
+    private func effectiveFPS(pixels: Int, asked: Int) -> Int {
+        let most = pixels < slowPixels && screenHz > 60 ? min(120, screenHz) : 60
+        return min(most, max(10, asked))
+    }
+
+    func setBoost(_ on: Bool) {
+        lock.lock()
+        boost = on
+        lock.unlock()
+    }
+
+    /// Notes how long a picture took: when the encoder can't do 120 a second, back to 60.
+    private func noteEncode(ms: Double, pixels: Int, fps f: Int) {
+        guard f > 60 else { encodeCount = 0; return }
+        encodeMs = encodeCount == 0 ? ms : encodeMs * 0.95 + ms * 0.05
+        encodeCount += 1
+        guard encodeCount > 90, encodeMs > 7.8 else { return }
+        encodeCount = 0
+        lock.lock()
+        slowPixels = min(slowPixels, pixels)
+        lock.unlock()
+        NSLog("AnyRemote: %.1f ms a picture is too slow for 120 a second, back to 60", encodeMs)
+        refit()
+    }
+
     private func buildConfig(frame: CGRect, fps: Int, maxW: Int, cursor: Bool) -> SCStreamConfiguration {
         let cfg = SCStreamConfiguration()
         let backing = nativeBackingScale(for: frame)
@@ -417,7 +480,8 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         cfg.pixelFormat = kCVPixelFormatType_32BGRA
         cfg.showsCursor = cursor
         cfg.scalesToFit = true
-        cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(min(60, max(10, fps))))
+        screenHz = refreshRate(for: frame)
+        cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(effectiveFPS(pixels: outW * outH, asked: fps)))
         cfg.queueDepth = 3
         return cfg
     }
@@ -456,11 +520,14 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         lock.lock()
         let force = forceKeyframe
         forceKeyframe = false
-        let q = Int(quality * 100), f = fps
+        let pixels = CVPixelBufferGetWidth(pb) * CVPixelBufferGetHeight(pb)
+        let q = Int(quality * 100), f = effectiveFPS(pixels: pixels, asked: fps), more = boost
         lock.unlock()
-        encoder.configure(bitrate: H264Encoder.bitrate(width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb), quality: q, fps: f), fps: f)
+        encoder.configure(bitrate: H264Encoder.bitrate(width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb), quality: q, fps: f, boost: more), fps: f)
         lastPixelBuffer = pb
+        let began = DispatchTime.now().uptimeNanoseconds
         guard let frame = encoder.encode(pb, forceKeyframe: force) else { return }
+        noteEncode(ms: Double(DispatchTime.now().uptimeNanoseconds - began) / 1e6, pixels: pixels, fps: f)
         lock.lock()
         if encoded.count >= 90 {
             // The host stopped taking pictures: start over from a keyframe once it does.
@@ -493,7 +560,7 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
     }
 
     func start(maxFPS: Int) -> Bool {
-        fps = min(60, max(10, maxFPS))
+        fps = min(120, max(10, maxFPS))
         // Step 1: Query SCShareableContent and return IMMEDIATELY from its callback
         // so ScreenCaptureKit's internal XPC reply queue is never blocked!
         let contentSem = DispatchSemaphore(value: 0)
@@ -621,7 +688,7 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         self.maxWidth = max(480, maxWidth)
         self.quality = min(0.98, max(0.25, Double(quality) / 100.0))
         self.showCursor = showCursor
-        self.fps = min(60, max(10, maxFPS))
+        self.fps = min(120, max(10, maxFPS))
         let s = self.stream
         // Refresh live window bounds if resized
         if let shown = captureDisplay, CGDisplayBounds(shown).width > 0 {
@@ -1107,6 +1174,18 @@ final class PhoneScreen: @unchecked Sendable {
     private(set) var virtualID: CGDirectDisplayID = 0
     private var physicalID: CGDirectDisplayID = 0
     private var size = (w: 0, h: 0)           // points
+    private let hzLock = NSLock()
+    private var _hz = 60, _wantHz = 60
+    private var no120 = false                 // this Mac didn't take a 120 Hz screen: don't ask again
+    /// How often it refreshes now, and should from the next change of its shape.
+    private(set) var hz: Int {
+        get { hzLock.lock(); defer { hzLock.unlock() }; return _hz }
+        set { hzLock.lock(); _hz = newValue; hzLock.unlock() }
+    }
+    var wantHz: Int {
+        get { hzLock.lock(); defer { hzLock.unlock() }; return _wantHz }
+        set { hzLock.lock(); _wantHz = newValue; hzLock.unlock() }
+    }
     private var asked = (w: 0, h: 0)          // the size last asked for: size, unless windows needed it wider
     private var away = false                  // see setAway
     private var needWidth = 0                 // what the app in front needs, 0 when it goes as narrow as a phone's screen
@@ -1459,7 +1538,15 @@ final class PhoneScreen: @unchecked Sendable {
     /// Offers the modes of a w × h point screen and switches to the Retina one (optionally
     /// mirroring mirrorPhysical onto it in the same atomic display configuration transaction).
     private func reshapePooled(w: Int, h: Int, mirrorPhysical: CGDirectDisplayID = 0, mirrored: UnsafeMutablePointer<Bool>? = nil) -> Bool {
-        let modes = [Self.mode(w * 2, h * 2), Self.mode(w, h)].compactMap { $0 }
+        if wantHz > 60, !no120 {
+            if reshapeOnce(w: w, h: h, hz: wantHz, mirrorPhysical: mirrorPhysical, mirrored: mirrored) { return true }
+            no120 = true
+        }
+        return reshapeOnce(w: w, h: h, hz: 60, mirrorPhysical: mirrorPhysical, mirrored: mirrored)
+    }
+
+    private func reshapeOnce(w: Int, h: Int, hz: Int, mirrorPhysical: CGDirectDisplayID, mirrored: UnsafeMutablePointer<Bool>?) -> Bool {
+        let modes = [Self.mode(w * 2, h * 2, hz), Self.mode(w, h, hz)].compactMap { $0 }
         guard let vd = display, modes.count == 2,
               let settingsClass = NSClassFromString("CGVirtualDisplaySettings") as? NSObject.Type else {
             setLastError("phone screen: no modes to offer")
@@ -1479,17 +1566,18 @@ final class PhoneScreen: @unchecked Sendable {
         guard res != .failed else { return false }
         mirrored?.pointee = (mirrorPhysical != 0 && res == .done)
         size = (w, h)
+        self.hz = hz
         return waitForBounds(w: w, h: h)
     }
 
-    /// A CGVirtualDisplayMode of w × h at 60 Hz.
-    private static func mode(_ w: Int, _ h: Int) -> NSObject? {
+    /// A CGVirtualDisplayMode of w × h at hz.
+    private static func mode(_ w: Int, _ h: Int, _ hz: Int) -> NSObject? {
         guard let cls = NSClassFromString("CGVirtualDisplayMode") else { return nil }
         typealias InitFn = @convention(c) (UnsafeMutableRawPointer, Selector, UInt, UInt, Double) -> UnsafeMutableRawPointer?
         let sel = NSSelectorFromString("initWithWidth:height:refreshRate:")
         guard let allocated = (cls as AnyObject).perform(NSSelectorFromString("alloc")),
               let imp = class_getMethodImplementation(cls, sel),
-              let made = unsafeBitCast(imp, to: InitFn.self)(allocated.toOpaque(), sel, UInt(w), UInt(h), 60) else { return nil }
+              let made = unsafeBitCast(imp, to: InitFn.self)(allocated.toOpaque(), sel, UInt(w), UInt(h), Double(hz)) else { return nil }
         return Unmanaged<NSObject>.fromOpaque(made).takeRetainedValue()
     }
 
@@ -3264,6 +3352,29 @@ public func ar_h264_encode(_ handle: UInt64, _ bgra: UnsafeMutableRawPointer?, _
     outLen?.pointee = Int32(f.data.count)
     return buf
 }
+
+/// The network to the device has room for a much higher bitrate, or no longer does.
+@_cdecl("ar_stream_set_boost")
+public func ar_stream_set_boost(_ handle: UInt64, _ on: Int32) {
+    sessionsLock.lock()
+    let sess = sessions[handle]
+    sessionsLock.unlock()
+    sess?.setBoost(on != 0)
+}
+
+/// How often this Mac's fastest screen refreshes, for showing another computer's.
+@_cdecl("ar_max_screen_hz")
+public func ar_max_screen_hz() -> Int32 {
+    var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+    var count: UInt32 = 0
+    guard CGGetActiveDisplayList(16, &ids, &count) == .success else { return 60 }
+    let hz = ids.prefix(Int(count)).compactMap { CGDisplayCopyDisplayMode($0)?.refreshRate }.max() ?? 0
+    return hz > 0 ? Int32(hz.rounded()) : 60
+}
+
+/// How often a phone-shaped screen made or reshaped from now on should refresh.
+@_cdecl("ar_phone_screen_hz")
+public func ar_phone_screen_hz(_ hz: Int32) { PhoneScreen.shared.wantHz = hz > 60 ? 120 : 60 }
 
 @_cdecl("ar_stream_update")
 public func ar_stream_update(_ handle: UInt64, _ maxFPS: Int32, _ maxWidth: Int32, _ quality: Int32, _ showCursor: Int32) {

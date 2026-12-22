@@ -66,7 +66,7 @@ const (
 // - Native iOS 4-Tab Navigation (窗口 · 终端 · 设备 · 设置)
 type App struct {
 	// shownOrder is the sidebar's computers, by host ID, as last drawn: where a dragged one goes.
-	shownOrder []string
+	shownOrder           []string
 	tn                   tailnetUI                    // tailnet_ui.go: the app's own Tailscale node
 	wg                   wireguardUI                  // wireguard_ui.go: the app's own WireGuard network
 	aiLast               map[string]protocol.AIStatus // what each AI window/terminal was doing at the last snapshot
@@ -198,6 +198,7 @@ type App struct {
 	cantFullColor     bool                     // host or local hardware failed HEVC 4:4:4; fall back to 4:2:0
 	useRGBADecode     atomic.Bool              // decode HEVC 4:4:4 directly to 32-bit RGBA to preserve colored UI text
 	lastKeyReq        time.Time
+	slowDecode        bool        // decoding 120 pictures a second took too long here: ask for 60
 	audioPlaying      atomic.Bool // the other computer's sound is being played (远程声音)
 	frameCount        uint64
 	lastFPS           int
@@ -393,6 +394,15 @@ func (a *App) syncStreamCodec(cli *clientconn.Client) (codec string, changed boo
 	return codec, changed
 }
 
+// autoFPS is what 自动 asks for: 120 pictures a second where a screen here shows them. The other
+// computer sends more than 60 only while the network has room, and only if its own screen has them.
+func (a *App) autoFPS() int {
+	if !a.slowDecode && platform.CanDecodeVideo() && platform.ScreenHz() >= 100 {
+		return 120
+	}
+	return 60
+}
+
 func (a *App) presetParams() (fps, maxW, qual int, adaptive bool, shortLabel, detail string) {
 	switch a.settings.Preset {
 	case qualityTurbo60:
@@ -412,9 +422,9 @@ func (a *App) presetParams() (fps, maxW, qual int, adaptive bool, shortLabel, de
 			// On LAN / low-latency links (<= 55ms), disable host-side AdaptiveABR and lock full native 5K Q96
 			// resolution so keyframe/scroll bursts never false-downgrade the remote host to 1440px/2048px.
 			if a.rttMs <= 55 {
-				return 60, 5120, 96, false, tr("自动"), tr("按网络自动调整（局域网下为 Retina 原画 + 4:4:4 全彩）")
+				return a.autoFPS(), 5120, 96, false, tr("自动"), tr("按网络自动调整（局域网下为 Retina 原画 + 4:4:4 全彩）")
 			}
-			return 60, 3840, 90, true, tr("自动"), tr("按网络自动调整（局域网下为 Retina 原画 + 4:4:4 全彩）")
+			return a.autoFPS(), 3840, 90, true, tr("自动"), tr("按网络自动调整（局域网下为 Retina 原画 + 4:4:4 全彩）")
 		}
 		return 60, 2880, 84, true, tr("自动"), tr("按网络自动调整（局域网下为 Retina 原始分辨率）")
 	}
@@ -2140,6 +2150,44 @@ func (a *App) askKeyframe(windowID uint32) {
 	}
 }
 
+// decodePace is how fast pictures come and how long decoding one takes, both smoothed.
+type decodePace struct {
+	last       time.Time
+	gapMs, dMs float64
+	slow       int
+}
+
+// note takes one decoded picture and reports whether they come faster than they can be decoded.
+func (p *decodePace) note(began, done time.Time) bool {
+	gap := done.Sub(p.last).Seconds() * 1000
+	p.last = done
+	p.dMs += (done.Sub(began).Seconds()*1000 - p.dMs) * 0.05
+	if gap > 100 { // still for a while
+		p.slow = 0
+		return false
+	}
+	p.gapMs += (gap - p.gapMs) * 0.05
+	if p.dMs < 7.8 || p.gapMs > 14 {
+		p.slow = 0
+		return false
+	}
+	p.slow++
+	return p.slow == 60
+}
+
+// noteDecode goes back to 60 pictures a second when this computer can't decode 120.
+func (a *App) noteDecode(p *decodePace, began time.Time) {
+	if !p.note(began, time.Now()) {
+		return
+	}
+	a.runUI(func() {
+		if !a.slowDecode && a.autoFPS() > 60 {
+			a.slowDecode = true
+			a.pushStreamSettings()
+		}
+	})
+}
+
 // videoDecodeWorker decodes video pictures with VideoToolbox:
 // - Full-chroma 32-bit RGBA when HEVC 4:4:4 is active (razor-sharp colored UI text & code);
 // - Zero-copy GPU NV12 when 4:2:0 video is active (流畅 / 省流 / H.264).
@@ -2148,12 +2196,14 @@ func (a *App) videoDecodeWorker() {
 	var rgbas [4]*image.RGBA
 	next := 0
 	rgbaFailStreak := 0
+	var pace decodePace
 	for {
 		select {
 		case <-a.scanCtx.Done():
 			return
 		case vf := <-a.videoQ:
 			n := len(vf.Data)
+			began := time.Now()
 			platform.SetVideoFrameHint(int(vf.Width), int(vf.Height))
 			if a.useRGBADecode.Load() && vf.Codec != protocol.CodecH264 {
 				slot := &rgbas[next]
@@ -2175,6 +2225,7 @@ func (a *App) videoDecodeWorker() {
 					continue
 				}
 				rgbaFailStreak = 0
+				a.noteDecode(&pace, began)
 				rgba := *slot
 				next = (next + 1) % len(rgbas)
 				w, h := rgba.Rect.Dx(), rgba.Rect.Dy()
@@ -2203,6 +2254,7 @@ func (a *App) videoDecodeWorker() {
 			case 0:
 				continue
 			}
+			a.noteDecode(&pace, began)
 			next = (next + 1) % len(pics)
 			img := &ui.YUVImage{Format: ui.NV12, Width: pic.W, Height: pic.H,
 				Planes: [3][]byte{pic.Y, pic.UV}, Strides: [3]int{pic.YStride, pic.UVStride}, Matrix: ui.BT709}

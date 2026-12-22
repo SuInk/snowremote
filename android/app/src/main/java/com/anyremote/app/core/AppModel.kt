@@ -669,9 +669,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** How long the windows page waits between fresh stills: longer on cellular or a hotspot. */
     val thumbnailIntervalMs: Long
+        get() = if (meteredNetwork) 60_000 else 15_000
+
+    val meteredNetwork: Boolean
         get() {
             val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
-            return if (cm?.isActiveNetworkMetered == true) 60_000 else 15_000
+            return cm?.isActiveNetworkMetered == true
         }
 
     // endregion

@@ -626,6 +626,10 @@ type StartWindowStreamRequest struct {
 	// Privacy, for a whole display, covers the computer's own screens while the stream runs (隐私
 	// 屏保): people by the computer don't see what is done from the device, which still does.
 	Privacy bool `json:"privacy,omitempty"`
+	// Boost lets the computer send far more than usual (a higher bitrate, MaxFPS over 60) while
+	// the network has room. Devices leave it off where traffic costs or is shared: on a metered
+	// network, or through a relay.
+	Boost bool `json:"boost,omitempty"`
 }
 
 // WithFit is the request with FitWidth and FitHeight set when it is for a whole display; a

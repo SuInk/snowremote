@@ -53,6 +53,8 @@ type darwinProvider struct {
 	streamUpdate        func(handle uint64, maxFPS, maxWidth, quality, showCursor int32)
 	streamStop          func(handle uint64)
 	streamPollFrame     func(handle uint64, afterSeq uint64, outSeq *uint64, outW *uint32, outH *uint32, outTs *uint64, outLen *int32) uintptr
+	streamSetBoost      func(handle uint64, on int32)
+	phoneScreenHz       func(hz int32)
 	streamStart2        func(windowID uint32, maxFPS, maxWidth, quality, showCursor, codec int32) uint64
 	setPrivacyCurtain   func(on int32)
 	streamStart3        func(windowID uint32, maxFPS, maxWidth, quality, showCursor, codec, fitW, fitH int32) uint64
@@ -115,6 +117,8 @@ func NewProvider() (Provider, error) {
 	purego.RegisterLibFunc(&p.injectInputJSON, cachedLib, "ar_inject_input_json")
 	purego.RegisterLibFunc(&p.streamStart, cachedLib, "ar_stream_start")
 	purego.RegisterLibFunc(&p.streamUpdate, cachedLib, "ar_stream_update")
+	purego.RegisterLibFunc(&p.streamSetBoost, cachedLib, "ar_stream_set_boost")
+	purego.RegisterLibFunc(&p.phoneScreenHz, cachedLib, "ar_phone_screen_hz")
 	purego.RegisterLibFunc(&p.streamStop, cachedLib, "ar_stream_stop")
 	purego.RegisterLibFunc(&p.streamPollFrame, cachedLib, "ar_stream_poll_frame")
 	purego.RegisterLibFunc(&p.streamStart2, cachedLib, "ar_stream_start2")
@@ -552,6 +556,13 @@ func (c *darwinStreamCtrl) RequestKeyframe() {
 	c.prov.streamKeyframe(c.handle)
 }
 
+func boolInt32(b bool) int32 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 func (c *darwinStreamCtrl) Update(opts StreamOptions) {
 	fps := opts.MaxFPS
 	if fps <= 0 {
@@ -570,6 +581,7 @@ func (c *darwinStreamCtrl) Update(opts StreamOptions) {
 		sc = 1
 	}
 	c.fps.Store(int32(fps))
+	c.prov.streamSetBoost(c.handle, boolInt32(opts.Boost))
 	c.prov.streamUpdate(c.handle, int32(fps), int32(maxW), int32(qual), sc)
 }
 
@@ -604,11 +616,15 @@ func (p *darwinProvider) StartWindowStream(ctx context.Context, opts StreamOptio
 		if !h264 {
 			codec = 0
 		}
+		p.phoneScreenHz(int32(max(60, opts.ScreenHz)))
 		handle = p.streamStart3(opts.WindowID, int32(fps), int32(maxW), int32(qual), sc, codec, int32(fitW), int32(fitH))
 	case h264:
 		handle = p.streamStart2(opts.WindowID, int32(fps), int32(maxW), int32(qual), sc, int32(opts.Codec))
 	default:
 		handle = p.streamStart(opts.WindowID, int32(fps), int32(maxW), int32(qual), sc)
+	}
+	if handle != 0 && opts.Boost {
+		p.streamSetBoost(handle, 1)
 	}
 	phone := false
 	if handle != 0 && fitW > 0 {

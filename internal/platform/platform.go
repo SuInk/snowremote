@@ -33,6 +33,10 @@ type StreamOptions struct {
 	FitWidth  int
 	FitHeight int
 	FitExact  bool // FitWidth × FitHeight is that screen's own size (ExactScreenSize)
+	// ScreenHz is how often that virtual screen should refresh; zero: 60 times a second.
+	ScreenHz int
+	// Boost: the network to the device has room for a much higher bitrate.
+	Boost bool
 }
 
 // DisplayFitter is a StreamController of a whole display that can change the shape of the virtual
