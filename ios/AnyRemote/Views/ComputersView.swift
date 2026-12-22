@@ -18,7 +18,8 @@ struct ComputersView: View {
 /// this phone is on neither the AnyRemote account nor Tailscale, a line under them to sign in.
 struct ComputerList: View {
     @EnvironmentObject private var model: AppModel
-    @State private var showComputers = true
+    /// 编辑 was tapped: computers are moved by their handles.
+    @State private var arranging = false
     @State private var addingSSH = false
     @State private var refreshing = false
     @State private var signingIn = false
@@ -55,6 +56,9 @@ struct ComputerList: View {
             let names = Dictionary(grouping: all, by: \.name).filter { $0.value.count > 1 }.keys
             let sections: [String?] = model.computerGroups.map { Optional($0) } + [nil]
             List {
+              if arranging {
+                ArrangeSection(computers: all)
+              } else {
                 ForEach(sections, id: \.self) { group in
                     let rows = all.filter { model.groupOf[$0.id] == group }
                     let extra = unlisted && model.groupOf[current] == group
@@ -70,17 +74,6 @@ struct ComputerList: View {
                                         } else {
                                             ComputerRow(computer: c, showID: names.contains(c.name), editing: $editing)
                                         }
-                                    }
-                                    // Held, its menu; held and dragged onto another card, it goes there, in that
-                                    // card's group. The system's drag keeps the long-press menu working.
-                                    .draggable(ComputerDrag(id: c.id)) {
-                                        Text(c.name).font(.headline).padding(12)
-                                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-                                    }
-                                    .dropDestination(for: ComputerDrag.self) { got, _ in
-                                        guard let d = got.first, d.id != c.id else { return false }
-                                        model.place(d.id, before: c.id, among: rows.map(\.id), group: group)
-                                        return true
                                     }
                                     .cardRow()
                                 }
@@ -148,7 +141,9 @@ struct ComputerList: View {
                         .listRowSeparator(.hidden)
                     }
                 }
+              }
             }
+            .environment(\.editMode, .constant(arranging ? .active : .inactive))
             // Plain: a grouped or sidebar list rounds each row its own (large) way over the cards.
             .listStyle(.plain)
             .refreshable { await refresh() }
@@ -166,6 +161,12 @@ struct ComputerList: View {
                             .accessibilityLabel("关闭")
                     }
                 }
+                // 编辑: a handle on each computer, to drag it to another place or group; 完成 puts the cards back.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(arranging ? "完成" : "编辑") { withAnimation { arranging.toggle() } }
+                        .fontWeight(arranging ? .semibold : .regular)
+                }
+                if !arranging {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         Task { await refresh() }
@@ -180,6 +181,7 @@ struct ComputerList: View {
                     // The one thing to add: its page at once, not a menu of one.
                     Button { addingSSH = true } label: { Image(systemName: "plus") }
                         .accessibilityLabel("添加 SSH 服务器")
+                }
                 }
             }
             .signInSheet($signingIn)
@@ -747,12 +749,7 @@ struct CardAction: Identifiable {
 struct CardSwipe: ViewModifier {
     /// When a card was last swiped: a swipe let go on the card must not count as tapping it.
     @MainActor static var lastSwipe = Date.distantPast
-    /// When a card was last held long enough for its menu or a drag.
-    @MainActor static var lastHold = Date.distantPast
-    /// A swipe just ended, or the card was just held (its menu, or a drag): letting go isn't a tap.
-    @MainActor static var justSwiped: Bool {
-        Date().timeIntervalSince(lastSwipe) < 0.5 || Date().timeIntervalSince(lastHold) < 2.5
-    }
+    @MainActor static var justSwiped: Bool { Date().timeIntervalSince(lastSwipe) < 0.5 }
     let actions: [CardAction]
     @State private var shift: CGFloat = 0
     @State private var from: CGFloat?
@@ -791,10 +788,6 @@ struct CardSwipe: ViewModifier {
             }
             // The card became another (connected, let go): its buttons are others, so it closes.
             .onChange(of: actions.map(\.id)) { shift = 0 }
-            // Held: the menu or a drag, so the press let go after it is no tap.
-            .simultaneousGesture(
-                LongPressGesture(minimumDuration: 0.35).onEnded { _ in CardSwipe.lastHold = Date() }
-            )
             .simultaneousGesture(
                 DragGesture(minimumDistance: 16)
                     .onChanged { v in
@@ -876,10 +869,86 @@ extension View {
     func groupNamePrompt() -> some View { modifier(GroupNamePrompt()) }
 }
 
-/// A computer card being dragged to another place in the list.
-struct ComputerDrag: Codable, Transferable {
-    let id: String
-    static var transferRepresentation: some TransferRepresentation {
-        CodableRepresentation(contentType: .data)
+/// 编辑's list: each group's title, then its computers, each with a handle. A computer dragged under
+/// another group's title goes into that group; the titles themselves stay put.
+private struct ArrangeSection: View {
+    @EnvironmentObject private var model: AppModel
+    let computers: [Computer]
+    @State private var items: [Item] = []
+
+    enum Item: Hashable, Identifiable {
+        case group(String?)
+        case computer(String)
+        var id: String {
+            switch self {
+            case .group(let g): return "g:" + (g ?? "")
+            case .computer(let c): return "c:" + c
+            }
+        }
+    }
+
+    private func build() -> [Item] {
+        (model.computerGroups.map { Optional($0) } + [nil]).flatMap { g in
+            [Item.group(g)] + computers.filter { model.groupOf[$0.id] == g }.map { Item.computer($0.id) }
+        }
+    }
+
+    private func save() {
+        // Nothing goes above the first title.
+        while case .computer = items.first, let t = items.firstIndex(where: { if case .group = $0 { return true }; return false }) {
+            items.insert(items.remove(at: 0), at: t)
+        }
+        var group: String?
+        var placed: [(String, String?)] = []
+        for item in items {
+            switch item {
+            case .group(let g): group = g
+            case .computer(let c): placed.append((c, group))
+            }
+        }
+        model.arrange(placed)
+    }
+
+    var body: some View {
+        // Only the movable rows in this section: a row of another kind beside them breaks the list's move.
+        Section {
+            ForEach(items) { item in
+                switch item {
+                case .group(let g):
+                    Text(g ?? "我的设备")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
+                        .padding(.top, 8)
+                        .moveDisabled(true)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                case .computer(let id):
+                    let c = computers.first { $0.id == id }
+                    HStack(spacing: 12) {
+                        Image(systemName: "laptopcomputer")
+                            .foregroundStyle(c?.reach == .offline ? Color.secondary : Color.accentColor)
+                        Text(c?.name ?? id).lineLimit(1)
+                        if c?.reach == .offline { Text("离线").font(.footnote).foregroundStyle(Color.secondary) }
+                    }
+                    .padding(.vertical, 6)
+                }
+            }
+            .onMove { from, to in
+                items.move(fromOffsets: from, toOffset: to)
+                save()
+            }
+        }
+        Section {
+            Button { model.groupPrompt = GroupPrompt() } label: {
+                Label("新建分组", systemImage: "folder.badge.plus")
+            }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        } footer: {
+            Text("按住右边的把手拖动，拖到哪个分组下面就进哪个分组。每组里在线的排在前面。")
+                .font(.footnote).foregroundStyle(Color.secondary)
+        }
+        // On this section: the first is empty until filled, and an empty section never appears.
+        .onAppear { items = build() }
+        .onChange(of: model.computerGroups) { items = build() }
     }
 }

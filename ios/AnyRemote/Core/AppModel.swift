@@ -1446,12 +1446,11 @@ final class AppModel: ObservableObject {
         saveGroups()
     }
 
-    /// A computer dropped on another: it goes just before it, into its group.
-    func place(_ id: String, before target: String, among ids: [String], group g: String?) {
-        var order = ids.filter { $0 != id }
-        order.insert(id, at: order.firstIndex(of: target) ?? order.count)
-        if groupOf[id] != g { groupOf[id] = g; saveGroups() }
-        orderComputers(order)
+    /// 编辑's list let go: each computer's group, and their order.
+    func arrange(_ placed: [(id: String, group: String?)]) {
+        for p in placed { groupOf[p.id] = p.group }
+        saveGroups()
+        orderComputers(placed.map(\.id))
     }
 
     func move(_ id: String, toGroup g: String?) {
