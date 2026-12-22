@@ -22,37 +22,15 @@ func TestAdaptiveBitrateLadderTransitions(t *testing.T) {
 		t.Fatalf("expected a sharp Tier 3 start (60fps 2880px), got %+v", initOpts)
 	}
 
-	// Simulate sudden cellular congestion (RTT spikes from 40 to 1500ms) after cooldown
-	abr.ObserveAck(40, 0, 42, false)
-	abr.lastTierChange = time.Now().Add(-time.Second)
-	opts, changed := abr.ObserveAck(1500, 0, 42, false)
-	if !changed || opts.MaxFPS != 12 || opts.MaxWidth != 960 || opts.Quality != 40 {
-		t.Fatalf("expected rapid downgrade to Tier 0 (960px 12fps Q40), got changed=%v opts=%+v", changed, opts)
+	// Congestion that lasts takes it to the bottom, a step at a time.
+	now, _ := abrRun(abr, time.Now(), 2*time.Second, steady(40))
+	now, _ = abrRun(abr, now, 6*time.Second, steady(1500))
+	if o := abr.CurrentOptions(42, false); o.MaxFPS != 12 || o.MaxWidth != 960 || o.Quality != 40 {
+		t.Fatalf("expected Tier 0 (960px 12fps Q40), got %+v", o)
 	}
 
-	// Simulate sustained recovery on good Wi-Fi (10ms RTT over 15 frames)
-	abr.smoothedRTTMs = 10
-	abr.lastTierChange = time.Now().Add(-3 * time.Second)
-	var upgraded bool
-	for i := 0; i < 15; i++ {
-		next, ok := abr.ObserveAck(10, 0, 42, false)
-		if ok {
-			upgraded = true
-			if next.MaxWidth <= 960 {
-				t.Fatalf("expected step-up from Tier 0, got %+v", next)
-			}
-			break
-		}
-	}
-	if !upgraded {
-		t.Fatal("expected ABR controller to step back up after sustained low RTT")
-	}
-
-	// On a LAN it keeps climbing to full Retina resolution.
-	for i := 0; i < 200 && abr.tier < len(abrLadder)-1; i++ {
-		abr.lastTierChange = time.Now().Add(-3 * time.Second)
-		abr.ObserveAck(10, 0, 42, false)
-	}
+	// On a good LAN it climbs to full Retina resolution.
+	abrRun(abr, now, 15*time.Second, steady(10))
 	if top := abr.CurrentOptions(42, false); top.MaxWidth != 3840 || top.Quality != 90 {
 		t.Fatalf("expected full Retina top tier on a LAN, got %+v", top)
 	}
