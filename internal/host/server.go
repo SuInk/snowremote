@@ -12,6 +12,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"runtime"
 	"sort"
@@ -61,7 +62,9 @@ type Server struct {
 	pty     *ptymgr.Manager
 	plat    platform.Provider
 	httpSrv *http.Server
-	privacy privacyState // 隐私屏保: setPrivacy
+	// listenUDP opens the sockets for pictures on the tailnet: tailnet.ListenUDP, except in tests.
+	listenUDP func(local netip.AddrPort) (net.PacketConn, error)
+	privacy   privacyState // 隐私屏保: setPrivacy
 	// clipOff: the computer's clipboard isn't shared with devices (SetClipboardSharing).
 	clipOff atomic.Bool
 	// stopTailnet stops serving on the in-process Tailscale node (internal/tailnet), if any.
@@ -371,6 +374,7 @@ func NewServer(cfg Config) (*Server, error) {
 		auth:         store,
 		catalog:      cat,
 		plat:         plat,
+		listenUDP:    tailnet.ListenUDP,
 		upgrader: websocket.Upgrader{
 			CheckOrigin:       func(r *http.Request) bool { return true },
 			EnableCompression: false, // every post-challenge frame is AEAD-encrypted (incompressible)
@@ -1099,8 +1103,8 @@ type clientConn struct {
 	lastAckedSeq  atomic.Uint32
 	// What the picture did since the last StreamStats: frames and bytes sent, and how long frames
 	// took to arrive (sum and count, in microseconds).
-	statFrames, statBytes, statDeliveryUs, statAcks, statDirect atomic.Int64
-	statW, statH                                                atomic.Uint32
+	statFrames, statBytes, statDeliveryUs, statAcks, statWay atomic.Int64
+	statW, statH                                             atomic.Uint32
 
 	streamMu sync.Mutex
 	streams  map[uint32]*winStream // the windows being watched, by window ID
@@ -1123,6 +1127,7 @@ type clientConn struct {
 
 	rtcMu     sync.Mutex
 	rtc       *transport.Peer
+	udp       *transport.UDPSender // pictures over UDP on the tailnet (pictures.go), under rtcMu
 	preferRTC atomic.Bool
 }
 
@@ -1501,7 +1506,7 @@ func (c *clientConn) asyncWriterLoop() {
 			c.statFrames.Add(1)
 			c.statBytes.Add(int64(len(vf.Data)))
 			c.abr.NoteFrame(len(vf.Data))
-			c.statDirect.Store(0)
+			c.statWay.Store(int64(wayWebSocket))
 			if c.writeRawSync(websocket.BinaryMessage, protocol.EncodeVideoFrame(vf)) != nil {
 				c.close()
 				return
@@ -1525,7 +1530,7 @@ func (c *clientConn) asyncWriterLoop() {
 			c.statFrames.Add(1)
 			c.statBytes.Add(int64(len(vf.Data)))
 			c.abr.NoteFrame(len(vf.Data))
-			c.statDirect.Store(0)
+			c.statWay.Store(int64(wayWebSocket))
 			if c.writeRawSync(websocket.BinaryMessage, protocol.EncodeVideoFrame(vf)) != nil {
 				c.close()
 				return
@@ -1628,11 +1633,9 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 					c.statAcks.Add(1)
 				}
 				var rtcBuf uint64
-				c.rtcMu.Lock()
-				if c.rtc != nil {
-					rtcBuf = c.rtc.BufferedFramesBytes()
+				if _, path := c.picturePath(); path != nil {
+					rtcBuf = path.BufferedFramesBytes()
 				}
-				c.rtcMu.Unlock()
 
 				if ws := c.primaryStream(); ws != nil && ws.winID == ack.WindowID {
 					if nextOpts, changed := c.abr.ObserveAck(deliveryMs, rtcBuf, ws.winID, ws.showCursor.Load()); changed {
@@ -1853,6 +1856,12 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 			return
 		}
 		c.handleWebRTCOffer(offer, env.RequestID)
+
+	case protocol.MsgPictureUDP:
+		var req protocol.PictureUDP
+		if json.Unmarshal(env.Payload, &req) == nil {
+			c.handlePictureUDP(req, env.RequestID)
+		}
 
 	case protocol.MsgWebRTCCandidate:
 		var cand protocol.WebRTCCandidatePayload
@@ -2081,17 +2090,11 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 			Data:        cf.Data,
 		}
 
-		c.rtcMu.Lock()
-		peer := c.rtc
-		c.rtcMu.Unlock()
 		c.statW.Store(vf.Width)
 		c.statH.Store(vf.Height)
-		if c.preferRTC.Load() && peer != nil && peer.IsConnected() {
-			if peer.SendVideoFrame(vf) == nil {
-				c.statFrames.Add(1)
-				c.statBytes.Add(int64(len(vf.Data)))
-				c.abr.NoteFrame(len(vf.Data))
-				c.statDirect.Store(1)
+		if way, path := c.picturePath(); path != nil {
+			if err := path.TrySendVideoFrame(vf); err == nil || err == transport.ErrFrameSkipped {
+				c.noteSent(vf, way)
 				return
 			}
 		}
@@ -2186,6 +2189,11 @@ func (c *clientConn) startCapture(ctx context.Context, ws *winStream, opts platf
 // sendH264 sends one video picture. None may be skipped quietly, since each builds on the last:
 // when one can't go, nothing goes until a keyframe, which is asked for at once.
 func (c *clientConn) sendH264(ws *winStream, cf platform.CapturedFrame) {
+	way, path := c.picturePath()
+	if was := ws.way.Swap(way); was != way && was != wayNone {
+		// What went the other way may come later than what goes this way, or not at all.
+		ws.needKey.Store(true)
+	}
 	if ws.needKey.Load() && !cf.Keyframe {
 		c.requestKeyframe(ws)
 		return
@@ -2201,17 +2209,11 @@ func (c *clientConn) sendH264(ws *winStream, cf platform.CapturedFrame) {
 	}
 	c.statW.Store(vf.Width)
 	c.statH.Store(vf.Height)
-	c.rtcMu.Lock()
-	peer := c.rtc
-	c.rtcMu.Unlock()
-	if c.preferRTC.Load() && peer != nil && peer.IsConnected() {
-		switch err := peer.TrySendVideoFrame(vf); err {
+	if path != nil {
+		switch err := path.TrySendVideoFrame(vf); err {
 		case nil:
 			ws.needKey.Store(false)
-			c.statFrames.Add(1)
-			c.statBytes.Add(int64(len(vf.Data)))
-			c.abr.NoteFrame(len(vf.Data))
-			c.statDirect.Store(1)
+			c.noteSent(vf, way)
 			return
 		case transport.ErrFrameSkipped:
 			c.loseH264(ws)
@@ -2258,7 +2260,9 @@ func (c *clientConn) sendStreamStats(ctx context.Context) {
 			last = now
 			frames, bytes := c.statFrames.Swap(0), c.statBytes.Swap(0)
 			dUs, acks := c.statDeliveryUs.Swap(0), c.statAcks.Swap(0)
-			st := protocol.StreamStats{FPS: float64(frames) / secs, Width: c.statW.Load(), Height: c.statH.Load(), Direct: c.statDirect.Load() == 1}
+			st := protocol.StreamStats{FPS: float64(frames) / secs, Width: c.statW.Load(), Height: c.statH.Load()}
+			way := int32(c.statWay.Load())
+			st.Direct, st.Via = way == wayWebRTC, wayNames[way]
 			if frames > 0 {
 				st.KBPerFrame = float64(bytes) / float64(frames) / 1024
 			}
@@ -2595,9 +2599,12 @@ func (c *clientConn) close() {
 		}
 		c.termMu.Unlock()
 		c.rtcMu.Lock()
-		peer := c.rtc
-		c.rtc = nil
+		peer, udp := c.rtc, c.udp
+		c.rtc, c.udp = nil, nil
 		c.rtcMu.Unlock()
+		if udp != nil {
+			udp.Close()
+		}
 		if peer != nil {
 			go func() {
 				_ = peer.Close()

@@ -18,6 +18,7 @@ type winStream struct {
 	seq        atomic.Uint32 // this window's frame numbers, so the device can spot one lost
 	needKey    atomic.Bool   // a video picture was lost: send nothing until a keyframe
 	lastKeyReq atomic.Int64  // when a keyframe was last asked for (unix ms)
+	way        atomic.Int32  // how the last video picture went (pictureWay)
 	lastHash   atomic.Uint64 // JPEG: the last picture, to skip an identical one
 }
 
