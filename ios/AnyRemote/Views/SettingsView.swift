@@ -1215,10 +1215,10 @@ private struct SignInHome: View {
                 .padding(.top, 12)
 
                 if model.usingExisting {
-                    Text("登录已有账号")
+                    Text("用原来的方式登录")
                         .font(.title2.weight(.bold))
                         .padding(.top, 16)
-                    Text("用你原来的方式登录，\(SignInRecord.wayName(model.newWay?.provider ?? "")) 会自动绑到那个账号")
+                    Text("登录后，\(SignInRecord.wayName(model.newWay?.provider ?? "")) 也会绑上，以后两种方式都能用")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -1376,8 +1376,8 @@ private struct NewWayView: View {
         Form {
             Section {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("你已经有账号了吗？").font(.title2.weight(.bold))
-                    Text("\(name)\(way.label.map { "（\($0)）" } ?? "")还没有对应的账号。如果你以前用别的方式登录过，选「我已有账号」，电脑和手机才会在一起。")
+                    Text("以前用过 AnyRemote 吗？").font(.title2.weight(.bold))
+                    Text("这是你第一次用 \(name)\(way.label.map { "（\($0)）" } ?? " ")登录。如果在电脑或手机上用别的方式登录过，选「以前用过」，它们才会在一起。")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -1385,8 +1385,8 @@ private struct NewWayView: View {
                 .listRowInsets(EdgeInsets(top: 8, leading: 4, bottom: 8, trailing: 4))
             }
             Section {
-                choice("我已有账号", "用原来的方式登录一次，\(name) 会自动绑上去") { model.useExistingAccount() }
-                choice("新建账号", "第一次用 AnyRemote") { Task { await model.createNewAccount() } }
+                choice("以前用过", "用原来的方式登录一次，以后 \(name) 也能登录") { model.useExistingAccount() }
+                choice("第一次用", "直接开始") { Task { await model.createNewAccount() } }
             } footer: {
                 if let err = model.accountError {
                     Text(err).foregroundStyle(.red)

@@ -953,19 +953,17 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 					} else {
 						a.renderDesktopPreviewStage(c, d, screen, previewW, previewH, connected, connecting, locked, openDesktopMode)
 					}
-					a.renderPreviewFootStrip(c, previewW, connected, func() {
-						switch {
-						case connecting:
-						case connected:
-							a.pickAndSendFiles()
-						default:
-							openSubpage(navChat)
-						}
-					})
+					a.renderPreviewFootStrip(c, previewW, connected)
 				})
 				ui.Column(c).Width(desktopRightRailW).Shrink(0).Gap(10).Children(func() {
 					a.renderSessionsRailCard(c, d, connected, connecting, openSubpage)
-					a.renderToolsRailCard(c, connected, connecting, openSubpage)
+					a.renderToolsRailCard(c, connected, connecting, openSubpage, func() {
+						if connected {
+							a.pickAndSendFiles()
+						} else {
+							openSubpage(navChat)
+						}
+					})
 					a.renderConnectionRailCard(c, d, connected)
 				})
 			})
@@ -1058,7 +1056,7 @@ func (a *App) renderDashboardHeader(c *ui.Context, d sideDevice, connected, conn
 				})
 			})
 
-			// Top-right action buttons: Power menu and text Disconnect. 发送文件 is under the preview.
+			// Top-right action buttons: Power menu and text Disconnect. 发送文件 is in the 工具 card.
 			ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Children(func() {
 				if connected && (len(a.snapshot.Host.Power) > 0 || a.snapshot.Host.CanUnlock) {
 					pBtn := ui.ButtonBase(c.Key("dev-hdr-power")).Height(30).Padding(0, 10).Radius(8).Gap(5).Shrink(0).
@@ -1781,7 +1779,7 @@ func (a *App) renderUnlockSetupSheet(c *ui.Context) {
 	})
 }
 
-func (a *App) renderPreviewFootStrip(c *ui.Context, w float32, connected bool, sendFiles func()) {
+func (a *App) renderPreviewFootStrip(c *ui.Context, w float32, connected bool) {
 	t := c.Theme()
 	button := func(key, sym string, ic *ui.SVG, label string) bool {
 		b := ui.ButtonBase(c.Key(key)).Padding(3, 8).Radius(6).Gap(5).Shrink(0).
@@ -1798,18 +1796,12 @@ func (a *App) renderPreviewFootStrip(c *ui.Context, w float32, connected bool, s
 	ui.Row(c).Width(w).Padding(4, 6).Gap(10).AlignItems(ui.Center).Children(func() {
 		if connected {
 			ui.Text(c, tr("将文件拖入上方画面可直接发到远端")).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
-			if button("dev-foot-send", "square.and.arrow.up", svgUpload, tr("发送文件")) {
-				sendFiles()
-			}
 			if button("dev-foot-clip", "doc.on.clipboard", svgClipboard, tr("发送剪贴板")) {
 				a.PushClipboardToRemote()
 				c.Toast(tr("已把本机剪贴板发到电脑"))
 			}
 		} else {
 			ui.Text(c, tr("快捷键 ⌘1–⌘9 快速切换在线电脑")).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
-			if button("dev-foot-send", "square.and.arrow.up", svgUpload, tr("发送文件")) {
-				sendFiles()
-			}
 		}
 	})
 }
@@ -2068,12 +2060,13 @@ func (a *App) renderSessionsRailCard(c *ui.Context, d sideDevice, connected, con
 	})
 }
 
-func (a *App) renderToolsRailCard(c *ui.Context, connected, connecting bool, openSubpage func(navPage)) {
+// renderToolsRailCard is 工具: 发送文件 (sendFiles), 聊天 and 端口转发.
+func (a *App) renderToolsRailCard(c *ui.Context, connected, connecting bool, openSubpage func(navPage), sendFiles func()) {
 	t := c.Theme()
 	railCard(c, func() {
 		ui.Text(c, tr("工具")).FontSize(12).FontWeight(600).TextColor(t.TextMuted).Padding(2, 6, 4, 6)
 
-		toolRow := func(key, sym string, ic *ui.SVG, label string, pg navPage, trailing func()) {
+		toolRow := func(key, sym string, ic *ui.SVG, label string, open func(), trailing func()) {
 			b := ui.ButtonBase(c.Key("rail-tool-"+key)).FillWidth().Height(33).Padding(0, 6).Radius(8).Gap(8).
 				AlignItems(ui.Center).Label(label).FocusRing(false)
 			if b.Hovered() {
@@ -2090,16 +2083,17 @@ func (a *App) renderToolsRailCard(c *ui.Context, connected, connecting bool, ope
 				sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted)
 			})
 			if b.Clicked() && !connecting {
-				openSubpage(pg)
+				open()
 			}
 		}
 
-		toolRow("chat", "bubble.left.and.text.bubble.right", svgChat, tr("聊天"), navChat, func() {
+		toolRow("send", "square.and.arrow.up", svgUpload, tr("发送文件"), sendFiles, nil)
+		toolRow("chat", "bubble.left.and.text.bubble.right", svgChat, tr("聊天"), func() { openSubpage(navChat) }, func() {
 			if connected && a.chatUnread > 0 {
 				ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(t.Danger)
 			}
 		})
-		toolRow("ports", "arrow.left.arrow.right", svgArrows, tr("端口转发"), navPorts, func() {
+		toolRow("ports", "arrow.left.arrow.right", svgArrows, tr("端口转发"), func() { openSubpage(navPorts) }, func() {
 			if connected && a.forwardCount() > 0 {
 				ui.Text(c, strconv.Itoa(a.forwardCount())).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
 			}

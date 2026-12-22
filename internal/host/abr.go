@@ -1,6 +1,7 @@
 package host
 
 import (
+	"slices"
 	"sync"
 	"time"
 
@@ -32,8 +33,15 @@ const (
 	// picture is congested, not far away.
 	abrMaxBase = 200.0
 	// After a step up that didn't hold, the next one waits longer, up to abrMaxUpWait.
-	abrUpWait    = 2500 * time.Millisecond
-	abrMaxUpWait = 40 * time.Second
+	abrUpWait    = 2 * time.Second
+	abrMaxUpWait = 30 * time.Second
+	// abrWindow is what a step down is judged by. A cellular network stalls for half a second now
+	// and then with bandwidth to spare: most of the window's pictures are still quick then, while
+	// on a full network none are.
+	abrWindow     = 1200 * time.Millisecond
+	abrMinSpan    = 800 * time.Millisecond // less than this says nothing yet
+	abrMinSamples = 5
+	abrDownWait   = time.Second // between two steps down, for the last one to show
 )
 
 // abrStartTier is where a stream begins: sharp, since congestion drops it within a second.
@@ -52,9 +60,41 @@ type adaptiveController struct {
 	lastTierChange time.Time
 	lastUp         time.Time     // the last step up
 	upWait         time.Duration // how long to wait before the next one
+	recent         []abrSample   // since the last step
 	goodStreak     int
 	maxWidthCap    int     // the phone shows the picture this many pixels wide at most: no point sending more
 	frameBytes     float64 // a frame's usual size: what is waiting to go is judged in frames, not bytes
+}
+
+// abrSample is one acknowledged picture: how long it took, and what was waiting to go then.
+type abrSample struct {
+	at              time.Time
+	deliveryMs, buf float64
+}
+
+// usual adds a sample and returns the delivery time and backlog that a quarter of the recent
+// pictures stayed under; ok is false with too little to judge by.
+func (a *adaptiveController) usual(s abrSample) (deliveryMs, buf float64, ok bool) {
+	a.recent = append(a.recent, s)
+	old := 0
+	for len(a.recent)-old > abrMinSamples && s.at.Sub(a.recent[old].at) > abrWindow {
+		old++
+	}
+	for s.at.Sub(a.recent[old].at) > 4*abrWindow {
+		old++ // a still picture sends few: these are from before it
+	}
+	a.recent = slices.Delete(a.recent, 0, old)
+	n := len(a.recent)
+	if n < abrMinSamples || s.at.Sub(a.recent[0].at) < abrMinSpan {
+		return 0, 0, false
+	}
+	ms, bufs := make([]float64, n), make([]float64, n)
+	for i, r := range a.recent {
+		ms[i], bufs[i] = r.deliveryMs, r.buf
+	}
+	slices.Sort(ms)
+	slices.Sort(bufs)
+	return ms[n/4], bufs[n/4], true
 }
 
 // NoteFrame tells the controller how big a frame that went out was. JPEG pictures (the Mac and
@@ -95,7 +135,7 @@ func newAdaptiveController(enabled bool) *adaptiveController {
 
 // queueMs is how much of the delivery time is waiting in a queue: what it takes beyond the
 // network's own delay. A computer far away with bandwidth to spare has none, and keeps its 60 fps.
-func (a *adaptiveController) queueMs(deliveryMs float64, now time.Time) float64 {
+func (a *adaptiveController) queueMs(deliveryMs, usualMs float64, now time.Time) float64 {
 	if a.baseSince.IsZero() || now.Sub(a.baseSince) > abrBaseWindow {
 		a.prevBaseMs, a.baseMs, a.baseSince = a.baseMs, deliveryMs, now
 	}
@@ -104,7 +144,7 @@ func (a *adaptiveController) queueMs(deliveryMs float64, now time.Time) float64 
 	if a.prevBaseMs > 0 {
 		base = min(base, a.prevBaseMs)
 	}
-	return max(0, a.smoothedRTTMs-min(base, abrMaxBase))
+	return max(0, usualMs-min(base, abrMaxBase))
 }
 
 func (a *adaptiveController) SetEnabled(on bool) {
@@ -134,6 +174,10 @@ func (a *adaptiveController) CurrentOptions(windowID uint32, showCursor bool) pl
 
 // ObserveAck updates EWMA delivery latency and returns (newTierOpts, true) when a tier transition is needed.
 func (a *adaptiveController) ObserveAck(deliveryMs float64, sctpBufferedBytes uint64, windowID uint32, showCursor bool) (platform.StreamOptions, bool) {
+	return a.observe(time.Now(), deliveryMs, sctpBufferedBytes, windowID, showCursor)
+}
+
+func (a *adaptiveController) observe(now time.Time, deliveryMs float64, sctpBufferedBytes uint64, windowID uint32, showCursor bool) (platform.StreamOptions, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.enabled {
@@ -155,9 +199,11 @@ func (a *adaptiveController) ObserveAck(deliveryMs float64, sctpBufferedBytes ui
 	if a.frameBytes > 32*1024 {
 		scale = a.frameBytes / (32 * 1024)
 	}
-	buf := float64(sctpBufferedBytes) / scale
-	now := time.Now()
-	queue := a.queueMs(deliveryMs, now)
+	usualMs, buf, ok := a.usual(abrSample{now, deliveryMs, float64(sctpBufferedBytes) / scale})
+	queue := a.queueMs(deliveryMs, usualMs, now)
+	if !ok {
+		return platform.StreamOptions{}, false
+	}
 	desired := len(abrLadder) - 1
 	switch {
 	case queue > 320 || buf > 512*1024:
@@ -166,21 +212,22 @@ func (a *adaptiveController) ObserveAck(deliveryMs float64, sctpBufferedBytes ui
 		desired = 1
 	case queue > 70 || buf > 128*1024:
 		desired = 2
-	case a.smoothedRTTMs > 30 || buf > 64*1024:
+	case usualMs > 30 || buf > 64*1024:
 		desired = 3
 	}
 
 	if desired < a.tier {
-		// Downgrade quickly (after 600ms cooldown) when congestion hits so stream never freezes!
+		// One step at a time: the next only if this one didn't clear the queue.
 		a.goodStreak = 0
-		if now.Sub(a.lastTierChange) >= 600*time.Millisecond {
+		if now.Sub(a.lastTierChange) >= abrDownWait {
 			if !a.lastUp.IsZero() && now.Sub(a.lastUp) < 10*time.Second {
 				a.upWait = min(2*a.upWait, abrMaxUpWait) // more than this network carries: don't keep trying
 			} else {
 				a.upWait = abrUpWait
 			}
-			a.tier = desired
+			a.tier--
 			a.lastTierChange = now
+			a.recent = a.recent[:0]
 			t := abrLadder[a.tier]
 			return platform.StreamOptions{
 				WindowID:   windowID,
