@@ -485,6 +485,9 @@ func (a *App) buildDeviceMenu(m *ui.Menu, d sideDevice) {
 		return
 	}
 	if d.kind != devSelf {
+		if d.kind == devOffline && a.canWake(d.offline.DeviceID) && m.Item(tr("唤醒")).Chosen() {
+			a.wakeComputer(d.offline.DeviceID, d.name)
+		}
 		a.removeMenuItem(m, d)
 		return
 	}
@@ -522,6 +525,7 @@ func deviceAction(c *ui.Context, key, sym string, ic *ui.SVG, label string, busy
 
 // renderMacDeviceDetail renders the chosen device (or the 全部设备 overview) in the main area.
 func (a *App) renderMacDeviceDetail(c *ui.Context) {
+	a.connectWoken()
 	if a.showingAllDevices() {
 		a.renderAllDevicesOverview(c)
 		return
@@ -582,6 +586,7 @@ func (a *App) renderOfflineDeviceHero(c *ui.Context, d sideDevice, status string
 	ui.Box(c).Height(8)
 	ui.Text(c, tr("在那台电脑上打开 AnyRemote 并保持在线后，即可从这里直接进入桌面或终端。")).
 		FontSize(12.5).TextColor(t.TextMuted).MaxWidth(420).TextAlign(ui.Center).LineHeight(1.45)
+	a.renderWakeAction(c, d)
 	a.renderRemoveDeviceAction(c, d)
 }
 
@@ -2089,7 +2094,7 @@ func (a *App) renderSessionsRailCard(c *ui.Context, d sideDevice, connected, con
 	})
 }
 
-// renderToolsRailCard is 工具: 发送文件 (sendFiles), 聊天 and 端口转发.
+// renderToolsRailCard is 工具: 发送文件 (sendFiles), 聊天, 浏览电脑文件 and 端口转发.
 func (a *App) renderToolsRailCard(c *ui.Context, connected, connecting bool, openSubpage func(navPage), sendFiles func()) {
 	t := c.Theme()
 	railCard(c, func() {
@@ -2122,6 +2127,7 @@ func (a *App) renderToolsRailCard(c *ui.Context, connected, connecting bool, ope
 				ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(t.Danger)
 			}
 		})
+		toolRow("files", "folder", svgFolder, tr("浏览电脑文件"), func() { openSubpage(navFiles) }, nil)
 		toolRow("ports", "arrow.left.arrow.right", svgArrows, tr("端口转发"), func() { openSubpage(navPorts) }, func() {
 			if connected && a.forwardCount() > 0 {
 				ui.Text(c, strconv.Itoa(a.forwardCount())).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()

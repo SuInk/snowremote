@@ -25,7 +25,7 @@ import (
 // onComputerPage is whether the main area shows something of the connected computer.
 func (a *App) onComputerPage() bool {
 	switch a.page {
-	case navWindows, navTerminals, navChat, navPorts:
+	case navWindows, navTerminals, navChat, navFiles, navPorts:
 		return true
 	}
 	return false
@@ -215,7 +215,7 @@ func (a *App) buildComputerSwitchMenu(m *ui.Menu) {
 		m.Separator()
 		for _, h := range hosts {
 			h := h
-			if m.Item(h.Label()).Radio(a.page == navSSH && a.sshActive == h.ID).Trailing("SSH").Chosen() {
+			if m.Item(h.Label()).Radio(a.page == navSSH && a.sshActive == h.ID).Trailing(serverKind(h)).Chosen() {
 				a.openSSH(h.ID)
 			}
 		}
@@ -320,6 +320,10 @@ func (a *App) renderSidebarPlaces(c *ui.Context) {
 			a.page = navChat
 			a.leaveStreamIfOpen()
 		}
+		if a.sidePlace(c, "side-files", "folder", svgFolder, tr("文件"), onPage(navFiles), nil) {
+			a.page = navFiles
+			a.leaveStreamIfOpen()
+		}
 		n := a.forwardCount()
 		if a.sidePlace(c, "side-ports", "arrow.left.arrow.right", svgArrows, tr("端口转发"), onPage(navPorts), func() {
 			if n > 0 {
@@ -378,7 +382,7 @@ func (a *App) renderSidebarSettings(c *ui.Context) {
 			{"", []place{
 				{"general", "gearshape", svgGear, tr("开机时打开 菜单栏 关闭 语言 更新 版本")},
 				{"host", "laptopcomputer", svgLaptop, tr("被控制 权限 保持唤醒 通知 剪贴板 局域网 本机地址")},
-				{"control", "display", svgDisplay, tr("远程控制 声音 SSH 服务器")},
+				{"control", "display", svgDisplay, tr("远程控制 声音 SSH VNC RDP 服务器 远程桌面")},
 			}},
 			{tr("网络"), []place{
 				{"tailscale", "network", svgNetwork, tr("远程连接 控制服务器")},

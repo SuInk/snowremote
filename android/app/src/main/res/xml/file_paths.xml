@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Files taken from the computer (电脑文件), shared to another app. -->
+    <cache-path name="incoming" path="incoming/" />
+</paths>

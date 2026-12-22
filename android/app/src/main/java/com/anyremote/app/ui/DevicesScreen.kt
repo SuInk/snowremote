@@ -65,6 +65,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.Button
 import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.ConnectFailure
+import com.anyremote.app.core.tools
 import com.anyremote.app.core.Computer
 import com.anyremote.app.core.ConnectionState
 import com.anyremote.app.stream.PortraitMode
@@ -393,6 +394,7 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, hold: R
                 val sub = when {
                     isCurrent && conn.approvalCode.isNotEmpty() -> "在电脑上点允许，核对数字 ${conn.approvalCode}"
                     isCurrent && conn.connecting -> "正在连接…"
+                    c.id in model.tools.waking && !isCurrent -> "正在唤醒…"
                     isCurrent -> "已连接 · " + model.route()
                     else -> c.reachText
                 }
@@ -416,6 +418,8 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, hold: R
                 DropdownMenuItem(text = { Text("重新连接") }, onClick = { menu = false; model.switchTo(c) })
             }
             DropdownMenuItem(text = { Text("编辑") }, onClick = { menu = false; editing = true })
+            if (isCurrent && conn.connected) ComputerToolItems(model, conn.host) { menu = false }
+            if (model.tools.canWake(c)) DropdownMenuItem(text = { Text("唤醒") }, onClick = { menu = false; model.tools.wake(c) })
             if (isCurrent) {
                 DropdownMenuItem(text = { Text("断开连接") }, onClick = { menu = false; model.disconnect() })
             }

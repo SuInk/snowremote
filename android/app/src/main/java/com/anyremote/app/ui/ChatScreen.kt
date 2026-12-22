@@ -1,0 +1,218 @@
+package com.anyremote.app.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.anyremote.app.core.AppModel
+import com.anyremote.app.core.ChatItem
+import com.anyremote.app.core.chat
+import com.anyremote.app.core.humanSize
+import com.anyremote.app.core.shortHomePath
+import com.anyremote.app.core.tools
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/// 聊天: the conversation with the connected computer, and the box to send from.
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatScreen(model: AppModel) {
+    val chat = model.chat
+    val close = { model.tools.chatSheet = false }
+    val items = chat.log.of(chat.currentHost())
+    val connected = model.connection.connected
+    val list = rememberLazyListState()
+    LaunchedEffect(connected) { if (connected) chat.opened() }
+    LaunchedEffect(items.lastOrNull()?.id) { if (items.isNotEmpty()) list.animateScrollToItem(items.size - 1) }
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Scaffold(topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text("聊天")
+                        Text(
+                            model.connection.host.hostname + if (connected) "" else "（未连接）",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                        )
+                    }
+                },
+                actions = { TextButton(onClick = close) { Text("完成") } },
+            )
+        }) { inner ->
+            Column(Modifier.padding(inner).consumeWindowInsets(inner).imePadding().fillMaxSize()) {
+                if (items.isEmpty()) {
+                    Column(
+                        Modifier.weight(1f).fillMaxWidth().padding(horizontal = 40.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text("和这台电脑互传文字、图片和文件", fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                        Text(
+                            "发出的文字会放到电脑的剪贴板，文件存到电脑的 下载/AnyRemote。电脑上复制的文字会出现在这里。",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp),
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        state = list, modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        items(items, key = { it.id }) { it ->
+                            val i = items.indexOf(it)
+                            if (i == 0 || it.at - items[i - 1].at > 10 * 60_000) Text(
+                                remember(it.at) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(it.at)) },
+                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                            )
+                            ChatRow(model, it)
+                        }
+                    }
+                }
+                Composer(model, connected)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatRow(model: AppModel, it: ChatItem) {
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    val small = MaterialTheme.typography.labelSmall
+    val shape = RoundedCornerShape(16.dp)
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = if (it.mine) Alignment.End else Alignment.Start) {
+        when (it.kind) {
+            ChatItem.Kind.CLIP -> {
+                Text("${model.connection.host.hostname} 的剪贴板", style = small, color = quiet)
+                Box(Modifier.padding(top = 4.dp).widthIn(max = 300.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, shape).padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    SelectionContainer { Text(it.text, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium) }
+                }
+                var copied by remember { mutableStateOf(false) }
+                TextButton(onClick = { model.chat.copy(it); copied = true }) { Text(if (copied) "已拷贝" else "拷贝") }
+            }
+            ChatItem.Kind.TEXT -> {
+                Box(Modifier.widthIn(max = 300.dp).background(MaterialTheme.colorScheme.primary, shape).padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    SelectionContainer { Text(it.text, color = MaterialTheme.colorScheme.onPrimary) }
+                }
+                Status(it, "已放到电脑的剪贴板")
+            }
+            ChatItem.Kind.FILE -> {
+                val picture = it.picture
+                if (picture != null) Image(
+                    remember(picture) { picture.asImageBitmap() }, it.name, contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(240.dp, 160.dp).clip(RoundedCornerShape(12.dp)),
+                ) else Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.width(280.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, shape).padding(12.dp),
+                ) {
+                    Icon(Icons.Outlined.Description, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(it.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                        if (it.size > 0) Text(humanSize(it.size), style = small, color = quiet)
+                    }
+                    if (it.state == ChatItem.State.SENDING) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                }
+                Status(it, if (it.savedAs.isNotEmpty()) "已存到电脑：" + shortHomePath(it.savedAs) else "已存到电脑的 下载/AnyRemote")
+            }
+        }
+    }
+}
+
+@Composable
+private fun Status(it: ChatItem, done: String) {
+    Text(
+        when (it.state) {
+            ChatItem.State.SENDING -> if (it.size > 0 && it.sent > 0) "正在发送… ${it.sent * 100 / it.size}%" else "正在发送…"
+            ChatItem.State.DONE -> done
+            ChatItem.State.FAILED -> "没发出去：" + it.error
+        },
+        style = MaterialTheme.typography.labelSmall,
+        color = if (it.state == ChatItem.State.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 2, overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(top = 4.dp).widthIn(max = 300.dp),
+    )
+}
+
+/// The box at the bottom: attach, send the clipboard, type.
+@Composable
+private fun Composer(model: AppModel, connected: Boolean) {
+    val chat = model.chat
+    var draft by rememberSaveable { mutableStateOf("") }
+    var attach by remember { mutableStateOf(false) }
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { chat.sendFiles(it) }
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { chat.sendFiles(it) }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 10.dp)) {
+        Box {
+            IconButton(onClick = { attach = true }, enabled = connected) { Icon(Icons.Filled.Add, "发送文件或图片") }
+            DropdownMenu(expanded = attach, onDismissRequest = { attach = false }) {
+                DropdownMenuItem(text = { Text("照片或视频") }, onClick = { attach = false; photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) })
+                DropdownMenuItem(text = { Text("文件") }, onClick = { attach = false; files.launch("*/*") })
+            }
+        }
+        IconButton(onClick = { if (!chat.sendClipboard()) model.alert = "手机剪贴板是空的" }, enabled = connected) { Icon(Icons.Outlined.ContentPaste, "发送剪贴板") }
+        OutlinedTextField(
+            draft, { draft = it }, placeholder = { Text("发到电脑的剪贴板", maxLines = 1) },
+            maxLines = 4, shape = RoundedCornerShape(24.dp), modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(8.dp))
+        FilledIconButton(onClick = { chat.sendText(draft); draft = "" }, enabled = connected && draft.isNotBlank()) { Icon(Icons.Filled.ArrowUpward, "发送") }
+    }
+}

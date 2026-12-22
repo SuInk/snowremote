@@ -71,6 +71,7 @@ class ClipboardShare(private val app: Application, private val model: AppModel) 
         }
         try {
             core.sendClipboard(text)
+            model.chat.sentElsewhere(text)
             prefs.edit().putString(KEY, hash(text)).apply() // it comes back from the computer: not news
             if (paste != null) main.postDelayed(paste, 150)
             show(if (paste != null) "已粘贴到电脑" else "已放到电脑剪贴板")

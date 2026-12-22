@@ -1,0 +1,43 @@
+package com.anyremote.app.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class ChatLogTest {
+    private fun text(host: String, s: String) = ChatItem(0, host, ChatItem.Kind.TEXT, 1, text = s)
+
+    @Test fun `text just sent does not come back as an arrival`() {
+        val log = ChatLog().sent("a", "hi").add(text("a", "hi")).first
+        assertNull(log.arrived("a", "hi", 2))
+        val next = log.arrived("a", "other", 3)!!
+        assertEquals(listOf("hi", "other"), next.of("a").map { it.text })
+        assertNull(next.arrived("a", "other", 4)) // asked again: the same
+        assertNotNull(next.arrived("a", "hi", 5)) // copied anew on the computer
+    }
+
+    @Test fun `each computer has its own conversation`() {
+        val log = ChatLog().arrived("a", "x", 1)!!.arrived("b", "x", 2)!!
+        assertEquals(1, log.of("a").size)
+        assertEquals(1, log.of("b").size)
+        assertNull(log.arrived("a", " \n", 3))
+    }
+
+    @Test fun `the oldest go, and updates find their item`() {
+        var log = ChatLog()
+        var last = 0L
+        repeat(ChatLog.MAX + 5) { val (l, id) = log.add(text("a", "$it")); log = l; last = id }
+        assertEquals(ChatLog.MAX, log.items.size)
+        assertEquals("5", log.items.first().text)
+        log = log.update(last) { it.copy(state = ChatItem.State.DONE) }
+        assertEquals(1, log.items.count { it.state == ChatItem.State.DONE })
+    }
+
+    @Test fun `paths and sizes`() {
+        assertEquals("~/Downloads/AnyRemote/a.png", shortHomePath("/Users/me/Downloads/AnyRemote/a.png"))
+        assertEquals("/tmp/a", shortHomePath("/tmp/a"))
+        assertEquals("2 KB", humanSize(2048))
+        assertEquals("12 B", humanSize(12))
+    }
+}

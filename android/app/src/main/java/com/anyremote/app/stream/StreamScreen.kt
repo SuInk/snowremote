@@ -138,11 +138,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 
-/// Stream settings: 60 fps, up to 2880 pixels wide, quality 84, adapting to the network.
-private const val FPS = 60L
-private const val MAX_W = 2880L
-private const val QUALITY = 84L
-
 /// One window (or the whole screen) of the computer, full screen: tap to click, drag to scroll,
 /// pinch to zoom, hold for a right click, and four buttons: 返回, 切换, 操作 and 键盘. A second
 /// window can be shown below it (分屏); keys and typing go to the one touched last.
@@ -164,6 +159,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     // 隐私屏保: the computer's own screens go black while this phone watches its whole desktop.
     var privacy by remember { mutableStateOf(own.privacy ?: prefs.getBoolean("desktopPrivacy", true)) }
     var modeMenu by remember { mutableStateOf(false) }
+    var quality by remember(target.windowId) { mutableStateOf(StreamQuality.of(own.quality ?: prefs.getString(StreamQuality.KEY, null))) }
     // 鼠标 (whole desktop): a cursor moved like a trackpad, as on the iPhone; 触摸 taps where the finger is.
     var pointer by remember { mutableStateOf(isDesktop && prefs.getBoolean("desktopPointer", true)) }
     val cursor = remember(target.windowId) { mutableStateOf(Offset(0.5f, 0.5f)) }
@@ -218,7 +214,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             }
             Column(Modifier.weight(1f).fillMaxWidth().statusBarsPadding()) {
                 StreamPane(
-                    model, target, alongside = false, mode = mode, privacy = privacy, typing = typing,
+                    model, target, alongside = false, mode = mode, quality = quality, privacy = privacy, typing = typing,
                     active = split != null && !splitActive,
                     cursor = if (pointer) cursor else null,
                     label = target.title,
@@ -233,7 +229,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     key2(s.windowId) {
                         StreamPane(
                             model, s, alongside = true, mode = if (s.appId.isEmpty()) PortraitMode.FIT_WIDTH else PortraitMode.COLUMNS,
-                            privacy = privacy, typing = typing, active = splitActive, label = s.title,
+                            quality = quality, privacy = privacy, typing = typing, active = splitActive, label = s.title,
                             onActivate = { splitActive = true },
                             onClose = { split = null; splitActive = false },
                             followStarts = mainStarts,
@@ -384,6 +380,13 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                             }
                         }
                     }
+                    QualityTile(quality) {
+                        quality = it
+                        // As the display mode: a desktop's is the computer's own.
+                        if (isDesktop || own.quality != null) model.setPrefs(hostId, model.prefsOf(hostId).copy(quality = it.id))
+                        else prefs.edit().putString(StreamQuality.KEY, it.id).apply()
+                    }
+                    SoundTile(model)
                     // The computer's own screens stay black while its whole desktop is watched.
                     if (isDesktop) PanelTile(if (privacy) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, "隐私屏保", on = privacy) {
                         privacy = !privacy
@@ -472,7 +475,7 @@ private fun PanelRow(content: @Composable RowScope.() -> Unit) =
 
 /// A choice in a panel, lit when it is on.
 @Composable
-private fun RowScope.PanelTile(icon: ImageVector, name: String, on: Boolean = false, description: String = name, onClick: () -> Unit) {
+internal fun RowScope.PanelTile(icon: ImageVector, name: String, on: Boolean = false, description: String = name, onClick: () -> Unit) {
     val color = if (on) MaterialTheme.colorScheme.onPrimary else Color.White
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -551,6 +554,7 @@ private fun ColumnScope.StreamPane(
     target: StreamTarget,
     alongside: Boolean,
     mode: PortraitMode,
+    quality: StreamQuality,
     privacy: Boolean,
     typing: Boolean,
     active: Boolean,
@@ -580,6 +584,7 @@ private fun ColumnScope.StreamPane(
     var resized by remember(target.windowId) { mutableStateOf(false) }
     val currentMode by rememberUpdatedState(mode)
     val currentPrivacy by rememberUpdatedState(privacy)
+    val q by rememberUpdatedState(quality)
     val activate by rememberUpdatedState(onActivate)
     val longPressMs = LocalViewConfiguration.current.longPressTimeoutMillis
 
@@ -611,11 +616,11 @@ private fun ColumnScope.StreamPane(
         else core?.setDisplayFit(0L, 0L)
         core?.setPrivacy(isDesktop && currentPrivacy)
         if (!restart) {
-            core?.updateStream(target.windowId, FPS, MAX_W, QUALITY, true)
+            core?.updateStream(target.windowId, q.fps, q.maxWidth, q.quality, q.adaptive)
         } else if (alongside) {
-            core?.startStreamAlongside(target.windowId, FPS, MAX_W, QUALITY, true)
+            core?.startStreamAlongside(target.windowId, q.fps, q.maxWidth, q.quality, q.adaptive)
         } else {
-            core?.startStream(target.windowId, FPS, MAX_W, QUALITY, true)
+            core?.startStream(target.windowId, q.fps, q.maxWidth, q.quality, q.adaptive)
             onStarted()
         }
     }
@@ -647,6 +652,12 @@ private fun ColumnScope.StreamPane(
         onDispose { if (resized) model.restoreWindow(target.windowId) }
     }
     LaunchedEffect(resized) { onResized(resized) }
+    // 画质 changed: the running stream takes the new settings.
+    val firstQuality = remember(target.windowId) { quality }
+    var qualityChanged by remember(target.windowId) { mutableStateOf(false) }
+    LaunchedEffect(quality) {
+        if (quality != firstQuality || qualityChanged) { qualityChanged = true; push(restart = false) }
+    }
     // 隐私屏保 turned on or off.
     if (isDesktop) {
         val first = remember { privacy }
@@ -698,7 +709,7 @@ private fun ColumnScope.StreamPane(
         val before = model.liveWindow(target.windowId)?.bounds
         model.resize(target.windowId, w, Math.round(h).toDouble())
         resized = true
-        for (d in listOf(150L, 450L)) { delay(d); core?.updateStream(target.windowId, FPS, MAX_W, QUALITY, true) }
+        for (d in listOf(150L, 450L)) { delay(d); core?.updateStream(target.windowId, q.fps, q.maxWidth, q.quality, q.adaptive) }
         // Once the computer reports the new size, see whether the app let it go that narrow.
         repeat(6) {
             delay(800)
@@ -709,7 +720,7 @@ private fun ColumnScope.StreamPane(
             }
             if (b.width > 0 && b.height > 0 && b.width <= 1100 && b.width / b.height > want * 1.04) {
                 model.resize(target.windowId, Math.round(b.width).toDouble(), Math.round(b.width / want).toDouble())
-                for (d in listOf(150L, 450L)) { delay(d); core?.updateStream(target.windowId, FPS, MAX_W, QUALITY, true) }
+                for (d in listOf(150L, 450L)) { delay(d); core?.updateStream(target.windowId, q.fps, q.maxWidth, q.quality, q.adaptive) }
             }
             return@LaunchedEffect
         }

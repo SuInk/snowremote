@@ -134,10 +134,10 @@ fun AccountGroup(model: AppModel) {
             }
             else -> {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                    Icon(Icons.Outlined.AccountCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
+                    AccountAvatar(acct, 40.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(acct.username.ifEmpty { "已登录" }, fontWeight = FontWeight.SemiBold)
+                        Text(acct.profile.name.ifEmpty { "已登录" }, fontWeight = FontWeight.SemiBold)
                         val way = st?.provider?.takeIf { it.isNotEmpty() }?.let { wayName(it) }
                         Text(way?.let { "通过 $it 登录" } ?: "AnyRemote 账号", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -148,6 +148,7 @@ fun AccountGroup(model: AppModel) {
     Spacer(Modifier.height(20.dp))
 
     if (acct.signedIn && !acct.pending) {
+        ProfileGroup(acct)
         SignInMethodsGroup(acct)
         Group("账号下的设备") {
             val devices = st?.devices.orEmpty().sortedWith(compareByDescending<AccountDevice> { it.isSelf }.thenBy { it.name })
@@ -159,6 +160,7 @@ fun AccountGroup(model: AppModel) {
                 DeviceRow(d) { removing = d }
             }
         }
+        SignInHistoryGroup(acct)
         Group("安全") {
             Row2("生成新的恢复码", "") { acct.newRecoveryCode() }
             Divider()

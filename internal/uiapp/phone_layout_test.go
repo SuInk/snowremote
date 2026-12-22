@@ -53,7 +53,7 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 
 	click("终端")
 	until("终端, not connected", func() bool {
-		return tt.HasText("连上它，新建或接着用终端") && tt.HasText("添加 SSH 服务器")
+		return tt.HasText("连上它，新建或接着用终端") && tt.HasText("添加服务器")
 	})
 	snap(t, tt, "phone_terminals_off.png")
 	click("连上它，新建或接着用终端")

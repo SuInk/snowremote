@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"anyremote/internal/auth"
+	"anyremote/internal/protocol"
 )
 
 type qualityPreset int
@@ -107,6 +108,11 @@ type UserSettings struct {
 	// ComputerOrder is the sidebar's computers in the order the user dragged them to, by host ID.
 	// Empty: the connected one first, the rest by name.
 	ComputerOrder []string `json:"computer_order,omitempty"`
+
+	// PrivacyCurtain covers the other computer's own screens while its whole desktop shows here (隐私屏保).
+	PrivacyCurtain bool `json:"privacy_curtain,omitempty"`
+	// WakeTargets is how to wake each computer connected to before, by host ID (wake_ui.go).
+	WakeTargets map[string][]protocol.WakeTarget `json:"wake_targets,omitempty"`
 
 	// 通用: keep this computer from sleeping on its own while plugged in, so it stays reachable.
 	KeepAwakeOff bool `json:"keep_awake_off,omitempty"`

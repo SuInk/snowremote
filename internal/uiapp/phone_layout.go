@@ -100,7 +100,7 @@ func (a *App) renderPhoneBar(c *ui.Context, leftPad, rightInset float32) {
 				a.peekAt = time.Time{}
 				a.RefreshCurrentHost()
 			}
-			if toolbarIconButton(c.Key("ph-add-ssh"), "plus", svgPlus, tr("添加 SSH 服务器"), false).Clicked() {
+			if toolbarIconButton(c.Key("ph-add-ssh"), "plus", svgPlus, tr("添加服务器"), false).Clicked() {
 				a.editSSH("")
 			}
 		case a.phoneTermOpen() && a.activeTermID != "" && a.conn != nil:
@@ -135,7 +135,7 @@ func (a *App) renderGlassTabBar(c *ui.Context, bottomSafe float32) {
 		inside []navPage
 	}{
 		{navDevices, "laptopcomputer", svgLaptop, tr("电脑"), 0, nil},
-		{navWindows, "macwindow", svgWindow, tr("窗口"), wins, []navPage{navChat, navPorts}},
+		{navWindows, "macwindow", svgWindow, tr("窗口"), wins, []navPage{navChat, navFiles, navPorts}},
 		{navTerminals, "apple.terminal", svgTerminal, tr("终端"), terms, []navPage{navSSH}},
 		{navPreferences, "person.crop.circle", svgUser, tr("我的"), 0, []navPage{navAccount, navHostSharing, navSSHCreds}},
 	}
@@ -424,7 +424,7 @@ func (a *App) renderPhoneSSH(c *ui.Context) {
 		return
 	}
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		sectionHeader(c, tr("SSH 服务器"), "")
+		sectionHeader(c, tr("服务器"), "")
 		groupedCard(c, func() {
 			for i, h := range hosts {
 				h := h
@@ -719,11 +719,11 @@ func (a *App) renderPhoneTerminals(c *ui.Context) {
 		a.renderPhoneSSH(c)
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			groupedCard(c, func() {
-				if phoneActionRow(c, "ph-term-ssh", "server.rack", svgServer, tr("添加 SSH 服务器")).Clicked() {
+				if phoneActionRow(c, "ph-term-ssh", "server.rack", svgServer, tr("添加服务器")).Clicked() {
 					a.editSSH("")
 				}
 			})
-			ui.Text(c, tr("没装 AnyRemote 的服务器，用 SSH 打开它的终端。")).FontSize(12.5).
+			ui.Text(c, tr("没装 AnyRemote 的电脑和服务器：SSH 打开终端，VNC 和 RDP 看整个桌面。")).FontSize(12.5).
 				TextColor(c.Theme().TextMuted).Padding(0, 16)
 		})
 	})

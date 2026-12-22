@@ -31,6 +31,7 @@ import (
 	"anyremote/internal/devicechain"
 	"anyremote/internal/discovery"
 	"anyremote/internal/protocol"
+	"anyremote/internal/remotedesk"
 	"anyremote/internal/sshconn"
 	"anyremote/internal/tailnet"
 	"anyremote/internal/wgnet"
@@ -208,7 +209,7 @@ type Core struct {
 	sshGen         uint64 // bumped by OpenSSH and CloseSSH: a dial that comes back after either is dropped
 
 	deskMu  sync.Mutex // desktop.go
-	desk    desktopSession
+	desk    remotedesk.Session
 	deskGen uint64
 }
 

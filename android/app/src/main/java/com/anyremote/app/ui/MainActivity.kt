@@ -11,6 +11,7 @@ import android.os.Build
 import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.RemoteAppLink
 import com.anyremote.app.core.appLinks
+import com.anyremote.app.core.chat
 import com.anyremote.app.core.files
 import com.anyremote.app.stream.streamEvents
 
@@ -21,7 +22,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         // The remote screen's, file sending's and app links' listeners, before any news comes.
-        model.streamEvents; model.files; model.appLinks
+        model.streamEvents; model.files; model.appLinks; model.chat
         testConnect(intent) // before handleLink, which replaces the intent
         handleLink(intent)
         setContent {

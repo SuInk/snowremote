@@ -131,7 +131,7 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 		}
 	case "control":
 		a.renderControlPrefs(c)
-		prefsSection(c, tr("SSH 服务器"), func() { a.renderSSHServersCard(c) })
+		prefsSection(c, tr("服务器"), func() { a.renderSSHServersCard(c) })
 	case "creds":
 		groupedCard(c, func() {
 			macSettingRow(c, tr("密钥和密码"), tr("登录服务器用的密钥、记住的密码、信任的服务器，和解锁电脑用的登录密码。"), func() {
@@ -461,7 +461,7 @@ func (a *App) renderSSHServersCard(c *ui.Context) {
 			if i > 0 {
 				macRowDivider(c)
 			}
-			sub := "SSH · " + h.Target()
+			sub := serverKind(h) + " · " + h.Target()
 			if a.sshOpen(h.ID) {
 				sub = tr("已连接") + " · " + h.Target()
 			}
@@ -477,7 +477,7 @@ func (a *App) renderSSHServersCard(c *ui.Context) {
 		if len(hosts) > 0 {
 			macRowDivider(c)
 		}
-		macSettingRow(c, tr("添加 SSH 服务器"), tr("没装 AnyRemote 的服务器，用 SSH 打开它的终端。"), func() {
+		macSettingRow(c, tr("添加服务器"), tr("没装 AnyRemote 的电脑和服务器：SSH 打开终端，VNC 和 RDP 看整个桌面。"), func() {
 			if macButton(c.Key("adv-ssh-add"), tr("添加…"), false).Clicked() {
 				a.editSSH("")
 			}

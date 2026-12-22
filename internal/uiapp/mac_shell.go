@@ -240,15 +240,15 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 		})
 		groupedCard(c, func() {
 			b := ui.ButtonBase(c.Key("add-ssh")).FillWidth().MinHeight(44).Padding(8, 12).Gap(12).
-				AlignItems(ui.Center).Label(tr("用 SSH 连接服务器")).FocusRing(false)
+				AlignItems(ui.Center).Label(tr("用 SSH、VNC 或 RDP 连接")).FocusRing(false)
 			if b.Hovered() {
 				b.Background(t.Text.Alpha(0.04))
 			}
 			b.Children(func() {
 				sf(c, "terminal", svgTerminal, 15).Color(t.Text.Alpha(0.75))
 				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, tr("用 SSH 连接服务器")).FontSize(13)
-					ui.Text(c, tr("没装 AnyRemote 的服务器")).FontSize(11.5).TextColor(t.TextMuted)
+					ui.Text(c, tr("用 SSH、VNC 或 RDP 连接")).FontSize(13)
+					ui.Text(c, tr("没装 AnyRemote 的电脑和服务器")).FontSize(11.5).TextColor(t.TextMuted)
 				})
 				sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted)
 			})

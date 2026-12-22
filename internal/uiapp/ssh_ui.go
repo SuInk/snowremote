@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,8 +19,8 @@ import (
 
 // MARK: - SSH servers
 //
-// Servers that don't run AnyRemote are reached over SSH, for a terminal: they are listed with the
-// computers, and a click opens a shell. This computer signs in with a key of its own, the user's
+// Servers that don't run AnyRemote are reached over SSH, for a terminal, or over VNC and RDP, for
+// their desktop (remote_desk_ui.go): they are listed with the computers, and a click opens them. This computer signs in with a key of its own, the user's
 // keys in ~/.ssh and their ssh-agent, or a password asked for each time.
 
 // sshTerm is a server's terminal, kept while the user looks at other pages.
@@ -34,14 +35,20 @@ type sshTerm struct {
 	stats  *sshconn.Stats // the server's usage, every few seconds while open (ssh_stats_ui.go)
 }
 
-// sshForm is the 添加/编辑 SSH 服务器 dialog's fields.
+// sshForm is the 添加/编辑服务器 dialog's fields.
 type sshForm struct {
 	open                       bool
 	id                         string // "" while adding
+	kind                       int    // of serverKinds
 	name, addr, port, user, pw string
 	password                   bool
 	err                        string
 }
+
+// serverKinds are the dialog's choices of how a server is reached.
+var serverKinds = []string{sshconn.KindSSH, sshconn.KindVNC, sshconn.KindRDP}
+
+func (f *sshForm) proto() string { return serverKinds[f.kind] }
 
 func (a *App) sshStore() *sshconn.Store {
 	if a.sshSt != nil {
@@ -79,6 +86,16 @@ func (a *App) sshPublicKey() string {
 // openSSH shows the server's terminal, connecting when it has none.
 func (a *App) openSSH(id string) {
 	a.page, a.sshActive = navSSH, id
+	if st := a.sshStore(); st != nil {
+		if h, ok := st.Host(id); ok && isDeskHost(h) {
+			if d := a.desks[id]; d != nil && (d.phase == "failed" || d.phase == "closed") {
+				a.closeDesk(id) // the page dials again
+			} else if d != nil {
+				d.focus = true
+			}
+			return
+		}
+	}
 	if t := a.sshTerms[id]; t != nil && (t.phase == "open" || t.phase == "connecting") {
 		return
 	}
@@ -182,6 +199,10 @@ func (a *App) closeSSHTerm(t *sshTerm) {
 
 // disconnectSSH ends the server's terminal.
 func (a *App) disconnectSSH(id string) {
+	if d := a.desks[id]; d != nil {
+		a.closeDesk(id)
+		a.desks[id] = &remoteDesk{phase: "closed"}
+	}
 	if t := a.sshTerms[id]; t != nil {
 		a.closeSSHTerm(t)
 		t.phase = "closed"
@@ -189,6 +210,9 @@ func (a *App) disconnectSSH(id string) {
 }
 
 func (a *App) sshOpen(id string) bool {
+	if d := a.desks[id]; d != nil && d.phase == "open" {
+		return true
+	}
 	t := a.sshTerms[id]
 	return t != nil && t.phase == "open"
 }
@@ -199,6 +223,8 @@ func (a *App) editSSH(id string) {
 	if st := a.sshStore(); st != nil && id != "" {
 		if h, ok := st.Host(id); ok {
 			f = sshForm{open: true, id: id, name: h.Name, addr: h.Addr, user: h.User, password: h.Auth == "password", port: "22"}
+			f.kind = max(slices.Index(serverKinds, h.Proto()), 0)
+			f.port = strconv.Itoa(h.DefaultPort())
 			if h.Port != 0 {
 				f.port = strconv.Itoa(h.Port)
 			}
@@ -211,6 +237,7 @@ func (a *App) editSSH(id string) {
 func (a *App) removeSSH(id string) {
 	a.disconnectSSH(id)
 	delete(a.sshTerms, id)
+	delete(a.desks, id)
 	if st := a.sshStore(); st != nil {
 		_ = st.Remove(id)
 	}
@@ -227,7 +254,7 @@ func (a *App) renderSidebarSSH(c *ui.Context) {
 		selected := a.page == navSSH && a.sshActive == h.ID
 		term := a.sshTerms[h.ID]
 		btn := ui.ButtonBase(c.Key("side-ssh-"+h.ID)).FillWidth().Height(sideRowHeight).Padding(0, 8, 0, 6).Radius(8).Gap(4).
-			AlignItems(ui.Center).Justify(ui.Start).Label(h.Label()).Tooltip("SSH · " + h.Target()).FocusRing(false)
+			AlignItems(ui.Center).Justify(ui.Start).Label(h.Label()).Tooltip(serverKind(h) + " · " + h.Target()).FocusRing(false)
 		sideFill(c, btn, selected)
 		btn.Children(func() {
 			ui.Box(c).Size(12, 12).Shrink(0).Center().Children(func() {
@@ -235,7 +262,7 @@ func (a *App) renderSidebarSSH(c *ui.Context) {
 					ui.Box(c).Size(6, 6).Radius(3).Background(t.Success)
 				}
 			})
-			sshBadge(c, 20)
+			sshBadge(c, h, 20)
 			ui.Text(c, h.Label()).FontSize(13.5).TextColor(t.Text).Grow(1).MinWidth(0).SingleLine().Margin(0, 0, 0, 5)
 			if term != nil && term.phase == "connecting" {
 				ui.Spinner(c).Size(12, 12)
@@ -250,10 +277,14 @@ func (a *App) renderSidebarSSH(c *ui.Context) {
 	}
 }
 
-// sshBadge is a server's tile: a terminal symbol on dark gray.
-func sshBadge(c *ui.Context, size float32) {
+// sshBadge is a server's tile: a terminal or a screen on dark gray.
+func sshBadge(c *ui.Context, h sshconn.Host, size float32) {
+	sym, ic := "terminal", svgTerminal
+	if isDeskHost(h) {
+		sym, ic = "display", svgDisplay
+	}
 	ui.Box(c).Size(size, size).Radius(size * 0.26).Shrink(0).Center().Background(ui.Hex("#3A3A3F")).Children(func() {
-		sf(c, "terminal", svgTerminal, size*0.58).Color(ui.RGB(255, 255, 255))
+		sf(c, sym, ic, size*0.58).Color(ui.RGB(255, 255, 255))
 	})
 }
 
@@ -284,14 +315,19 @@ func (a *App) renderSSHTopBar(c *ui.Context) {
 	if !ok {
 		return
 	}
-	term := a.sshTerms[h.ID]
-	switch {
-	case term != nil && term.phase == "open":
-		statusPill(c, "SSH", t.Success)
-	case term != nil && term.phase == "connecting":
-		statusPill(c, "SSH", t.Warning)
+	phase := ""
+	if d := a.desks[h.ID]; d != nil {
+		phase = d.phase
+	} else if term := a.sshTerms[h.ID]; term != nil {
+		phase = term.phase
+	}
+	switch phase {
+	case "open":
+		statusPill(c, serverKind(h), t.Success)
+	case "connecting":
+		statusPill(c, serverKind(h), t.Warning)
 	default:
-		statusPill(c, "SSH", t.TextMuted)
+		statusPill(c, serverKind(h), t.TextMuted)
 	}
 	ui.Text(c, h.Label()).FontSize(15).FontWeight(600).SingleLine().Shrink(1).MinWidth(0)
 	if h.Label() != h.Target() {
@@ -303,7 +339,12 @@ func (a *App) renderSSHTopBar(c *ui.Context) {
 	}
 	more.Children(func() { sf(c, "ellipsis", svgMore, 14).Color(t.Text.Alpha(0.8)) })
 	id := h.ID
-	more.Menu(func(m *ui.Menu) { a.buildSSHMenu(m, id) })
+	more.Menu(func(m *ui.Menu) {
+		if d := a.desks[id]; d != nil && d.phase == "open" {
+			a.buildDeskMenu(m, d, func() string { return c.Services().ReadClipboard() })
+		}
+		a.buildSSHMenu(m, id)
+	})
 }
 
 // renderSSHPage is a server's terminal, or what stands before it: connecting, a password, the
@@ -319,6 +360,10 @@ func (a *App) renderSSHPage(c *ui.Context) {
 		a.page = navDevices
 		return
 	}
+	if isDeskHost(h) {
+		a.renderRemoteDesk(c, h)
+		return
+	}
 	term := a.sshTerms[h.ID]
 	if term == nil {
 		a.dialSSH(h.ID, "", "")
@@ -331,12 +376,78 @@ func (a *App) renderSSHPage(c *ui.Context) {
 		})
 		return
 	}
+	serverCard(c, h, func(title, note func(string), buttons func(func())) {
+		switch term.phase {
+		case "connecting":
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(6, 0).Children(func() {
+				ui.Spinner(c).Size(16, 16)
+				ui.Text(c, tr("正在连接…")).FontSize(13.5).TextColor(t.TextMuted)
+			})
+		case "password":
+			a.renderServerPassword(c, h, term.msg, title, note, buttons, func(pw string, remember bool) {
+				a.dialSSHRemember(h.ID, pw, "", remember)
+			})
+		case "unknown":
+			title(tr("第一次连接这台服务器"))
+			note(tr("核对一下服务器的指纹。可以在服务器上运行 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub 查看，一致再信任。"))
+			fingerprintBox(c, term.fp)
+			buttons(func() {
+				ui.Spacer(c)
+				if macButton(c.Key("ssh-fp-cancel"), tr("取消"), false).Clicked() {
+					term.phase, term.msg, term.pw = "failed", tr("没有信任这台服务器，没有连接。"), ""
+				}
+				if macButton(c.Key("ssh-fp-ok"), tr("信任并连接"), true).Clicked() {
+					a.dialSSH(h.ID, term.pw, term.fp)
+				}
+			})
+		case "changed":
+			ui.Text(c, tr("服务器的指纹变了")).FontSize(15).FontWeight(600).TextColor(t.Danger)
+			note(tr("这台服务器现在出示的指纹和以前信任的不一样。如果你没有重装过它，可能有人在中间冒充它，不要继续。"))
+			fingerprintBox(c, term.fp)
+			buttons(func() {
+				ui.Spacer(c)
+				if macButton(c.Key("ssh-ch-forget"), tr("忘记旧指纹并重新连接"), false).Clicked() {
+					_ = st.Forget(h)
+					a.dialSSH(h.ID, term.pw, "")
+				}
+			})
+		case "closed":
+			title(tr("连接已断开"))
+			buttons(func() {
+				if macButton(c.Key("ssh-re"), tr("重新连接"), true).Clicked() {
+					a.dialSSH(h.ID, "", "")
+				}
+			})
+		default:
+			title(tr("没有连上"))
+			if term.msg != "" {
+				ui.Text(c, term.msg).FontSize(12.5).LineHeight(1.45).TextColor(t.Danger).Selectable()
+			}
+			if h.Auth != "password" {
+				a.renderSSHPublicKey(c)
+			}
+			buttons(func() {
+				if macButton(c.Key("ssh-retry"), tr("重试"), true).Clicked() {
+					a.dialSSH(h.ID, "", "")
+				}
+				if macButton(c.Key("ssh-edit"), tr("编辑…"), false).Clicked() {
+					a.editSSH(h.ID)
+				}
+			})
+		}
+	})
+}
+
+// serverCard is the page of a server that isn't open: a card with its tile, name and user@host, and
+// what body puts under them.
+func serverCard(c *ui.Context, h sshconn.Host, body func(title, note func(string), buttons func(func()))) {
+	t := c.Theme()
 	ui.Column(c).Grow(1).Basis(0).FillWidth().AlignItems(ui.Center).Justify(ui.Center).Padding(0, 40, 64, 40).Children(func() {
 		ui.Column(c).FillWidth().MaxWidth(440).Gap(12).Padding(22, 24, 20, 24).Radius(14).
 			Background(macGroupFill(t)).Border(1, t.Text.Alpha(0.06)).Children(func() {
 			// Which server this is: its tile, name and user@host.
 			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Margin(0, 0, 6, 0).Children(func() {
-				sshBadge(c, 40)
+				sshBadge(c, h, 40)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 					ui.Text(c, h.Label()).FontSize(15).FontWeight(600).SingleLine()
 					ui.Text(c, h.Target()).FontSize(11.5).Font("monospace").TextColor(t.TextMuted).SingleLine()
@@ -346,79 +457,30 @@ func (a *App) renderSSHPage(c *ui.Context) {
 			title := func(s string) { ui.Text(c, s).FontSize(13.5).FontWeight(600).Margin(4, 0, 0, 0) }
 			note := func(s string) { ui.Text(c, s).FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted) }
 			buttons := func(fn func()) { ui.Row(c).FillWidth().Gap(8).Margin(4, 0, 0, 0).Children(fn) }
-			switch term.phase {
-			case "connecting":
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(6, 0).Children(func() {
-					ui.Spinner(c).Size(16, 16)
-					ui.Text(c, tr("正在连接…")).FontSize(13.5).TextColor(t.TextMuted)
-				})
-			case "password":
-				title(tr("输入密码"))
-				if term.msg != "" {
-					ui.Text(c, term.msg).FontSize(12.5).TextColor(t.Danger)
-				}
-				in := macField(c, ui.TextInput(c.Key("ssh-pw-"+h.ID), &a.sshPassword).Password().
-					Autocorrect(false).Capitalize(ui.CapitalizeNone).Placeholder(tr("密码")).Label(tr("密码"))).Height(30).FillWidth()
-				in.AutoFocus()
-				note(tr("勾上「记住密码」，下次就不用再输；记住的密码可以在「凭证」里忘记。"))
-				buttons(func() {
-					macSwitch(c.Key("ssh-pw-remember"), &a.sshRemember).Label(tr("记住密码"))
-					ui.Spacer(c)
-					if (macButton(c.Key("ssh-pw-go"), tr("连接"), true).Clicked() || in.Submitted()) && a.sshPassword != "" {
-						pw := a.sshPassword
-						a.sshPassword = ""
-						a.dialSSHRemember(h.ID, pw, "", a.sshRemember)
-					}
-				})
-			case "unknown":
-				title(tr("第一次连接这台服务器"))
-				note(tr("核对一下服务器的指纹。可以在服务器上运行 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub 查看，一致再信任。"))
-				fingerprintBox(c, term.fp)
-				buttons(func() {
-					ui.Spacer(c)
-					if macButton(c.Key("ssh-fp-cancel"), tr("取消"), false).Clicked() {
-						term.phase, term.msg, term.pw = "failed", tr("没有信任这台服务器，没有连接。"), ""
-					}
-					if macButton(c.Key("ssh-fp-ok"), tr("信任并连接"), true).Clicked() {
-						a.dialSSH(h.ID, term.pw, term.fp)
-					}
-				})
-			case "changed":
-				ui.Text(c, tr("服务器的指纹变了")).FontSize(15).FontWeight(600).TextColor(t.Danger)
-				note(tr("这台服务器现在出示的指纹和以前信任的不一样。如果你没有重装过它，可能有人在中间冒充它，不要继续。"))
-				fingerprintBox(c, term.fp)
-				buttons(func() {
-					ui.Spacer(c)
-					if macButton(c.Key("ssh-ch-forget"), tr("忘记旧指纹并重新连接"), false).Clicked() {
-						_ = st.Forget(h)
-						a.dialSSH(h.ID, term.pw, "")
-					}
-				})
-			case "closed":
-				title(tr("连接已断开"))
-				buttons(func() {
-					if macButton(c.Key("ssh-re"), tr("重新连接"), true).Clicked() {
-						a.dialSSH(h.ID, "", "")
-					}
-				})
-			default:
-				title(tr("没有连上"))
-				if term.msg != "" {
-					ui.Text(c, term.msg).FontSize(12.5).LineHeight(1.45).TextColor(t.Danger).Selectable()
-				}
-				if h.Auth != "password" {
-					a.renderSSHPublicKey(c)
-				}
-				buttons(func() {
-					if macButton(c.Key("ssh-retry"), tr("重试"), true).Clicked() {
-						a.dialSSH(h.ID, "", "")
-					}
-					if macButton(c.Key("ssh-edit"), tr("编辑…"), false).Clicked() {
-						a.editSSH(h.ID)
-					}
-				})
-			}
+			body(title, note, buttons)
 		})
+	})
+}
+
+// renderServerPassword asks for a server's password in its card, and dials with it.
+func (a *App) renderServerPassword(c *ui.Context, h sshconn.Host, msg string, title, note func(string), buttons func(func()), dial func(pw string, remember bool)) {
+	t := c.Theme()
+	title(tr("输入密码"))
+	if msg != "" {
+		ui.Text(c, msg).FontSize(12.5).TextColor(t.Danger)
+	}
+	in := macField(c, ui.TextInput(c.Key("ssh-pw-"+h.ID), &a.sshPassword).Password().
+		Autocorrect(false).Capitalize(ui.CapitalizeNone).Placeholder(tr("密码")).Label(tr("密码"))).Height(30).FillWidth()
+	in.AutoFocus()
+	note(tr("勾上「记住密码」，下次就不用再输；记住的密码可以在「凭证」里忘记。"))
+	buttons(func() {
+		macSwitch(c.Key("ssh-pw-remember"), &a.sshRemember).Label(tr("记住密码"))
+		ui.Spacer(c)
+		if (macButton(c.Key("ssh-pw-go"), tr("连接"), true).Clicked() || in.Submitted()) && a.sshPassword != "" {
+			pw := a.sshPassword
+			a.sshPassword = ""
+			dial(pw, a.sshRemember)
+		}
 	})
 }
 
@@ -454,11 +516,11 @@ func (a *App) renderSSHPublicKey(c *ui.Context) {
 // renderSSHDialog adds or changes a server.
 func (a *App) renderSSHDialog(c *ui.Context) {
 	f := &a.sshForm
-	title := tr("添加 SSH 服务器")
+	title := tr("添加服务器")
 	if f.id != "" {
-		title = tr("编辑 SSH 服务器")
+		title = tr("编辑服务器")
 	}
-	macDialog(c, &f.open, title, tr("没装 AnyRemote 的服务器，可以用 SSH 打开它的终端。"), func() {
+	macDialog(c, &f.open, title, tr("没装 AnyRemote 的电脑和服务器：SSH 打开终端，VNC 和 RDP 看整个桌面。"), func() {
 		t := c.Theme()
 		// The input is made inside its column, after the label: made as an argument, it would land
 		// in the row around.
@@ -471,13 +533,31 @@ func (a *App) renderSSHDialog(c *ui.Context) {
 		plain := func(in ui.Element) ui.Element {
 			return in.Autocorrect(false).Capitalize(ui.CapitalizeNone)
 		}
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, tr("连接方式")).FontSize(12.5).Grow(1)
+			if i := macSelect(c, "ssh-f-kind", []string{"SSH", "VNC", "RDP"}, f.kind, 120); i >= 0 && i != f.kind {
+				if p := strings.TrimSpace(f.port); p == "" || p == strconv.Itoa(sshconn.Host{Kind: f.proto()}.DefaultPort()) {
+					f.port = strconv.Itoa(sshconn.Host{Kind: serverKinds[i]}.DefaultPort())
+				}
+				if i != 0 && f.id == "" && f.user == os.Getenv("USER") {
+					f.user = "" // this computer's user name is a guess for SSH only
+				}
+				f.kind = i
+			}
+		})
+		switch f.proto() {
+		case sshconn.KindVNC:
+			ui.Text(c, tr("看整个桌面：Mac 的「屏幕共享」、Linux 的 VNC、树莓派。用户名连 Mac 时填，其他可以不填。")).FontSize(11.5).TextColor(t.TextMuted)
+		case sshconn.KindRDP:
+			ui.Text(c, tr("看整个桌面：Windows 的「远程桌面」。")).FontSize(11.5).TextColor(t.TextMuted)
+		}
 		ui.Row(c).FillWidth().Gap(10).Children(func() {
 			field(tr("地址"), func() ui.Element {
 				return plain(ui.TextInput(c.Key("ssh-f-addr"), &f.addr)).Font("monospace").Placeholder("192.168.1.10").Label(tr("地址"))
 			})
 			ui.Column(c).Width(80).Shrink(0).Gap(4).Children(func() {
 				ui.Text(c, tr("端口")).FontSize(12).TextColor(t.TextMuted)
-				macField(c, plain(ui.TextInput(c.Key("ssh-f-port"), &f.port)).Font("monospace").Placeholder("22").Label(tr("端口"))).Height(28).FillWidth()
+				macField(c, plain(ui.TextInput(c.Key("ssh-f-port"), &f.port)).Font("monospace").Placeholder(strconv.Itoa(sshconn.Host{Kind: f.proto()}.DefaultPort())).Label(tr("端口"))).Height(28).FillWidth()
 			})
 		})
 		ui.Row(c).FillWidth().Gap(10).Children(func() {
@@ -488,17 +568,19 @@ func (a *App) renderSSHDialog(c *ui.Context) {
 				return ui.TextInput(c.Key("ssh-f-name"), &f.name).Placeholder(tr("比如 家里的 NAS")).Label(tr("名称"))
 			})
 		})
-		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr("登录方式")).FontSize(12.5).Grow(1)
-			sel := 0
-			if f.password {
-				sel = 1
-			}
-			if i := macSelect(c, "ssh-f-auth", []string{tr("密钥"), tr("密码")}, sel, 120); i >= 0 {
-				f.password = i == 1
-			}
-		})
-		if f.password {
+		if f.kind == 0 {
+			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tr("登录方式")).FontSize(12.5).Grow(1)
+				sel := 0
+				if f.password {
+					sel = 1
+				}
+				if i := macSelect(c, "ssh-f-auth", []string{tr("密钥"), tr("密码")}, sel, 120); i >= 0 {
+					f.password = i == 1
+				}
+			})
+		}
+		if f.password || f.kind != 0 {
 			ui.Text(c, tr("密码在连接时输入，可以选择记住。")).FontSize(11.5).TextColor(t.TextMuted)
 		} else {
 			a.renderSSHPublicKey(c)
@@ -524,7 +606,7 @@ func (a *App) renderSSHDialog(c *ui.Context) {
 
 func (a *App) saveSSHForm() {
 	f := &a.sshForm
-	port := 22
+	port := sshconn.Host{Kind: f.proto()}.DefaultPort()
 	if p := strings.TrimSpace(f.port); p != "" {
 		n, err := strconv.Atoi(p)
 		if err != nil || n <= 0 || n > 65535 {
@@ -542,7 +624,7 @@ func (a *App) saveSSHForm() {
 	case addr == "":
 		f.err = tr("填一下服务器地址")
 		return
-	case user == "":
+	case user == "" && f.proto() != sshconn.KindVNC:
 		f.err = tr("填一下用户名")
 		return
 	}
@@ -556,12 +638,15 @@ func (a *App) saveSSHForm() {
 		return
 	}
 	adding := f.id == ""
-	h, err := st.Save(sshconn.Host{ID: f.id, Name: f.name, Addr: addr, Port: port, User: user, Auth: auth})
+	h, err := st.Save(sshconn.Host{ID: f.id, Name: f.name, Addr: addr, Port: port, User: user, Auth: auth, Kind: f.proto()})
 	if err != nil {
 		f.err = err.Error()
 		return
 	}
 	f.open = false
+	if a.desks[h.ID] != nil {
+		a.closeDesk(h.ID) // changed: the page dials again
+	}
 	if adding {
 		a.openSSH(h.ID)
 	} else if t := a.sshTerms[h.ID]; t != nil && t.phase != "open" {
@@ -578,7 +663,7 @@ func (a *App) renderAllDevicesSSH(c *ui.Context) {
 			if macLink(c, "all-ssh-creds", tr("凭证…")) {
 				a.openSSHCreds()
 			}
-			if macLink(c, "all-ssh-add", tr("添加 SSH 服务器…")) {
+			if macLink(c, "all-ssh-add", tr("添加服务器…")) {
 				a.editSSH("")
 			}
 		})
@@ -588,7 +673,7 @@ func (a *App) renderAllDevicesSSH(c *ui.Context) {
 		if len(hosts) == 0 {
 			groupedCard(c, func() {
 				ui.Row(c).FillWidth().Padding(14, 14).Children(func() {
-					ui.Text(c, tr("没装 AnyRemote 的服务器，可以添加进来，用 SSH 打开它的终端。")).FontSize(12.5).TextColor(t.TextMuted)
+					ui.Text(c, tr("没装 AnyRemote 的电脑和服务器：SSH 打开终端，VNC 和 RDP 看整个桌面。")).FontSize(12.5).TextColor(t.TextMuted)
 				})
 			})
 			return
@@ -603,10 +688,10 @@ func (a *App) renderAllDevicesSSH(c *ui.Context) {
 			}
 			b.Background(bg)
 			b.Children(func() {
-				sshBadge(c, 30)
+				sshBadge(c, h, 30)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 					ui.Text(c, h.Label()).FontSize(13.5).FontWeight(500).SingleLine()
-					sub, col := "SSH · "+h.Target(), t.TextMuted
+					sub, col := serverKind(h)+" · "+h.Target(), t.TextMuted
 					if a.sshOpen(h.ID) {
 						sub, col = tr("已连接")+" · "+h.Target(), t.Success
 					}
