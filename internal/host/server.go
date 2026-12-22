@@ -823,6 +823,34 @@ func (s *Server) ActiveClients() []ActiveClient {
 	return out
 }
 
+// InUse reports whether a device watches this computer, hears it or has one of its terminals open.
+// One that is only connected doesn't count: two computers' home pages stay connected to each other.
+func (s *Server) InUse() bool {
+	s.clientsMu.Lock()
+	conns := make([]*clientConn, 0, len(s.clients))
+	for c := range s.clients {
+		if c.authed {
+			conns = append(conns, c)
+		}
+	}
+	s.clientsMu.Unlock()
+	for _, c := range conns {
+		c.streamMu.Lock()
+		used := len(c.streams) > 0
+		c.streamMu.Unlock()
+		c.termMu.Lock()
+		used = used || len(c.termUnsub) > 0
+		c.termMu.Unlock()
+		c.audioMu.Lock()
+		used = used || c.audioCancel != nil
+		c.audioMu.Unlock()
+		if used {
+			return true
+		}
+	}
+	return false
+}
+
 // DisconnectClient closes every connection of the controller with deviceID and reports how many it closed.
 func (s *Server) DisconnectClient(deviceID string) int {
 	s.clientsMu.Lock()
