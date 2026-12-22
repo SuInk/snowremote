@@ -71,6 +71,8 @@ data class AccountStatus(
     /// The way AccountModel.useExisting's sign-in added, or why it couldn't be.
     val linked: String = "",
     @SerialName("link_error") val linkError: String = "",
+    /// Set when binding a way to sign in found that it is another account's: nothing was added.
+    val merge: MergeOffer? = null,
 ) {
     val active: Boolean get() = deviceStatus == "active"
 
@@ -81,6 +83,10 @@ data class AccountStatus(
 /// A way to sign in that no account has yet; label is whose it is (an address or a name).
 @Serializable
 data class NewWay(val provider: String = "", val label: String = "")
+
+/// The other account, which can be merged into this one.
+@Serializable
+data class MergeOffer(val provider: String = "", val identities: List<AccountIdentity> = emptyList(), val devices: List<String> = emptyList())
 
 /// A way to sign in to the account (account.IdentitySummary).
 @Serializable
@@ -153,6 +159,8 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         private set
     /// What such a sign-in did, to say once.
     var linkResult by mutableStateOf<LinkResult?>(null)
+    /// The way just bound is another account's: asks whether to merge the two.
+    var mergeOffer by mutableStateOf<MergeOffer?>(null)
     /// The way this phone signed in last: the sign-in page marks it 上次使用.
     var lastWay by mutableStateOf(prefs.getString(KEY_WAY, "") ?: "")
         private set
@@ -498,7 +506,29 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
 
     /// A Link call answered the account as it is now.
     private fun linked(s: String) {
-        status = json.decodeFromString(AccountStatus.serializer(), s)
+        val st = json.decodeFromString(AccountStatus.serializer(), s)
+        status = st
+        mergeOffer = st.merge
+    }
+
+    /// 合并: the other account's ways to sign in and its devices move to this one.
+    fun merge() {
+        val c = core ?: return
+        call({ c.accountMerge() }) { linked(it) }
+    }
+
+    /// 注销账号: deletes the account for good; every device on it is signed out.
+    fun deleteAccount() {
+        val c = core ?: return
+        call({ c.accountDelete() }) {
+            poll?.cancel()
+            signedIn = false
+            status = null
+            approvals = emptyList()
+            username = ""
+            lastWay = ""
+            prefs.edit().remove(KEY_WAY).apply()
+        }
     }
 
     /// Removes a way to sign in (the last one can't go).
@@ -512,8 +542,10 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         val c = core ?: return
         call({ c.accountLinkPassword(user.trim(), password) }) {
             linked(it)
-            username = user.trim()
-            prefs.edit().putString(KEY_USER, username).apply()
+            if (mergeOffer == null) {
+                username = user.trim()
+                prefs.edit().putString(KEY_USER, username).apply()
+            }
             done()
         }
     }

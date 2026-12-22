@@ -241,6 +241,12 @@ func (a *App) sidebarComputers() (online []sideComputer) {
 		}
 		return online[i].id+online[i].ep < online[j].id+online[j].ep
 	})
+	// Ordered by hand: as the user dragged them, the ones not placed yet after.
+	byHand := len(a.settings.ComputerOrder) > 0
+	if byHand {
+		place := orderPlaces(a.settings.ComputerOrder)
+		sort.SliceStable(online, func(i, j int) bool { return placeOf(place, online[i].id) < placeOf(place, online[j].id) })
+	}
 	// The connected one leads, even when reached by an address typed in.
 	if a.conn != nil && !a.isControllingLocalMac() {
 		cur := -1
@@ -249,7 +255,7 @@ func (a *App) sidebarComputers() (online []sideComputer) {
 				cur = i
 			}
 		}
-		if cur > 0 {
+		if cur > 0 && !byHand {
 			online = append([]sideComputer{online[cur]}, append(online[:cur:cur], online[cur+1:]...)...)
 		} else if cur < 0 {
 			name := a.snapshot.Host.Hostname
@@ -404,4 +410,55 @@ func bestRoutes(found []discovery.DiscoveredHost) []discovery.DiscoveredHost {
 		out = append(out, dh)
 	}
 	return out
+}
+
+// orderPlaces is each host ID's place in a hand-made order.
+func orderPlaces(order []string) map[string]int {
+	place := make(map[string]int, len(order))
+	for i, id := range order {
+		if _, ok := place[id]; !ok {
+			place[id] = i
+		}
+	}
+	return place
+}
+
+// placeOf is id's place, after every placed one when it has none.
+func placeOf(place map[string]int, id string) int {
+	if p, ok := place[id]; ok && id != "" {
+		return p
+	}
+	return len(place)
+}
+
+// moveComputer puts the computer dragged just before the one it was dropped on, in the order the
+// sidebar shows (shown); the others keep their places, and it stays ordered by hand from then on.
+func (a *App) moveComputer(dragged, before string, shown []string) {
+	if dragged == "" || dragged == before {
+		return
+	}
+	var order []string
+	for _, id := range shown {
+		if id == dragged || id == "" {
+			continue
+		}
+		if id == before {
+			order = append(order, dragged)
+		}
+		order = append(order, id)
+	}
+	if before == "" {
+		order = append(order, dragged)
+	}
+	inList := make(map[string]bool, len(order))
+	for _, id := range order {
+		inList[id] = true
+	}
+	for _, id := range a.settings.ComputerOrder {
+		if !inList[id] {
+			order = append(order, id)
+		}
+	}
+	a.settings.ComputerOrder = order
+	a.saveSettings()
 }

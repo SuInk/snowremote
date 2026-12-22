@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,10 @@ const (
 	maxBufferedCands = 64
 )
 
+// noDirect (ANYREMOTE_NO_DIRECT=1) leaves WebRTC no network to work with: how it is away from home
+// where only Tailscale gets through, for testing that on one machine or at home.
+func noDirect() bool { return os.Getenv("ANYREMOTE_NO_DIRECT") != "" }
+
 var (
 	webrtcAPIOnce sync.Once
 	webrtcAPI     *webrtc.API
@@ -36,6 +41,9 @@ var (
 // isPhysicalICEInterface skips virtual VPN/tunnel, container, VM, and Apple-internal interfaces
 // so ICE gathers only real routable interfaces and never double-tunnels over Tailscale/WireGuard/Clash.
 func isPhysicalICEInterface(name string) bool {
+	if noDirect() {
+		return false
+	}
 	low := strings.ToLower(strings.TrimSpace(name))
 	if low == "" {
 		return false
@@ -417,6 +425,17 @@ func (p *Peer) IsConnected() bool {
 	return p.connected.Load()
 }
 
+// TakesFrames says whether a picture given to TrySendVideoFrame now would go.
+func (p *Peer) TakesFrames() bool {
+	if !p.IsConnected() {
+		return false
+	}
+	p.mu.RLock()
+	dc, media := p.framesDC, p.media
+	p.mu.RUnlock()
+	return media != nil && media.live() || dc != nil && dc.ReadyState() == webrtc.DataChannelStateOpen
+}
+
 func (p *Peer) BufferedFramesBytes() uint64 {
 	p.mu.RLock()
 	dc, media := p.framesDC, p.media
@@ -569,16 +588,8 @@ func (p *Peer) receiveMedia() {
 		return
 	}
 	p.pc.OnTrack(func(t *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
-		// Showing a picture mustn't keep packets waiting.
-		frames := make(chan []byte, 256)
+		frames := showFrames(p.onFrame)
 		defer close(frames)
-		go func() {
-			for raw := range frames {
-				if vf, err := protocol.DecodeVideoFrame(raw); err == nil && p.onFrame != nil {
-					p.onFrame(vf)
-				}
-			}
-		}()
 		ssrc := uint32(t.SSRC())
 		in := newMediaReceiver(func(r []byte) {
 			sealed := p.seal(r)
@@ -599,6 +610,20 @@ func (p *Peer) receiveMedia() {
 			}
 		}
 	})
+}
+
+// showFrames gives pictures to onFrame on a goroutine of its own, until the channel is closed:
+// showing one mustn't keep packets waiting.
+func showFrames(onFrame func(protocol.VideoFrame)) chan<- []byte {
+	frames := make(chan []byte, 256)
+	go func() {
+		for raw := range frames {
+			if vf, err := protocol.DecodeVideoFrame(raw); err == nil && onFrame != nil {
+				onFrame(vf)
+			}
+		}
+	}()
+	return frames
 }
 
 // offerMedia sends the pictures as RTP packets if the other side offered to take them. The data

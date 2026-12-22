@@ -68,6 +68,9 @@ func (a *App) linkPassword() {
 	}
 	var st accountsession.Status
 	a.accountCall(func() (err error) { st, err = a.acct.LinkPassword(user, pass); return err }, func(err error) {
+		if err == nil && a.mergeAsked(st) {
+			return
+		}
 		if err == nil {
 			a.acctStatus = st
 			a.acctLinkPassword, a.acctNewPassDraft = false, ""
@@ -276,6 +279,25 @@ func (a *App) renderSignInMethods(c *ui.Context) {
 					}
 				}
 				row("id-apple", brand(svgAppleLogo), "Apple", sub, action("apple", ap, ok, func() { a.signInWithApple(c, true) }))
+			}
+			// After a merge the account can have two of a kind; the rows above show the first.
+			seen := map[string]bool{account.ProviderPasskey: true}
+			for _, ident := range a.acctStatus.Identities {
+				if !seen[ident.Provider] {
+					seen[ident.Provider] = ident.Provider != account.ProviderPasskey
+					continue
+				}
+				if ident.Provider == account.ProviderPasskey {
+					continue
+				}
+				ident := ident
+				divider()
+				icon := func() { sf(c, "key", svgLock, macOr(15, 19)).Color(t.Text) }
+				if svg := providerMark(ident.Provider); svg != nil {
+					icon = brand(svg)
+				}
+				row("id-more-"+ident.ID, icon, identityName(ident), firstNonEmpty(ident.Username, ident.Email, tr("已绑定")),
+					action("more-"+ident.ID, ident, true, func() {}))
 			}
 		})
 		if macStyle {

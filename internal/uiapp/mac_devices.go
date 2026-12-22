@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -79,6 +80,10 @@ func (a *App) offlineSidebarComputers(online []sideComputer) []acctDevice {
 			continue
 		}
 		out = append(out, d)
+	}
+	if len(a.settings.ComputerOrder) > 0 {
+		place := orderPlaces(a.settings.ComputerOrder)
+		sort.SliceStable(out, func(i, j int) bool { return placeOf(place, out[i].DeviceID) < placeOf(place, out[j].DeviceID) })
 	}
 	return out
 }
@@ -285,6 +290,14 @@ func (a *App) renderSidebarDevices(c *ui.Context) {
 	q := strings.ToLower(strings.TrimSpace(a.deviceSearch))
 	online := a.sidebarComputers()
 	offline := a.offlineSidebarComputers(online)
+	// The computers as shown, for a row dragged onto another (renderDeviceRow).
+	a.shownOrder = a.shownOrder[:0]
+	for _, sc := range online {
+		a.shownOrder = append(a.shownOrder, sc.id)
+	}
+	for _, off := range offline {
+		a.shownOrder = append(a.shownOrder, off.DeviceID)
+	}
 
 	ui.Column(c).FillWidth().Gap(2).Children(func() {
 		ui.Row(c).FillWidth().Padding(0, 10, 6, 10).AlignItems(ui.Center).Children(func() {
@@ -387,12 +400,28 @@ func (a *App) renderDeviceRow(c *ui.Context, d sideDevice, shortcut int) {
 		b.Background(t.Text.Alpha(0.045))
 	}
 
+	// Dragged onto another computer, a computer goes just before it.
+	dropHere := false
+	if id := orderID(d); id != "" {
+		b.Drag(computerDrag{id: id})
+		if over, ok := ui.DragOver[computerDrag](b); ok && over.id != id {
+			dropHere = true
+		}
+		if got, ok := ui.Drop[computerDrag](b); ok {
+			a.moveComputer(got.id, id, slices.Clone(a.shownOrder))
+		}
+	}
+
 	_, removable := a.removalOf(d)
 	if d.kind == devPC || d.kind == devSelf || removable {
 		dd := d
 		b.ContextMenu(func(m *ui.Menu) { a.buildDeviceMenu(m, dd) })
 	}
 	b.Children(func() {
+		if dropHere {
+			// Where it goes: a line along this row's top.
+			ui.Box(c).Absolute().Left(4).Right(4).Top(0).Height(2).Radius(1).Background(accent)
+		}
 		ui.Box(c).Size(34, 34).Radius(8).Shrink(0).Center().Background(tileBg).Children(func() {
 			sym, ic := deviceSymbol(d)
 			sf(c, sym, ic, 17).Color(glyphCol)
@@ -2221,4 +2250,18 @@ func (a *App) renderLatencySparkline(c *ui.Context, connected bool) {
 			ui.Box(c).Size(2.5, h).Radius(1.2).Background(col)
 		}
 	})
+}
+
+// computerDrag is a sidebar computer being dragged to another place in the list.
+type computerDrag struct{ id string }
+
+// orderID is the host ID a row is kept in order by, "" for rows that are not computers.
+func orderID(d sideDevice) string {
+	switch d.kind {
+	case devPC:
+		return d.pc.id
+	case devOffline:
+		return d.offline.DeviceID
+	}
+	return ""
 }

@@ -70,13 +70,14 @@ func (c *Client) call(ctx context.Context, method, path, access string, body, ou
 		return nil
 	}
 	var e struct {
-		Error string `json:"error"`
+		Error string      `json:"error"`
+		Merge *MergeOffer `json:"merge"`
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&e)
 	if e.Error == "" {
 		e.Error = fmt.Sprintf("账号服务出错（HTTP %d）", resp.StatusCode)
 	}
-	return &Error{Status: resp.StatusCode, Msg: e.Error}
+	return &Error{Status: resp.StatusCode, Msg: e.Error, Merge: e.Merge}
 }
 
 func (c *Client) AppleSignIn(ctx context.Context, identityToken, nonce, authCode string, proof DeviceProof) (SignInResult, error) {
@@ -208,7 +209,7 @@ func (c *Client) Providers(ctx context.Context) (Providers, error) {
 
 func (c *Client) Refresh(ctx context.Context, refreshToken string) (RefreshResult, error) {
 	var out RefreshResult
-	err := c.call(ctx, http.MethodPost, "/v1/token/refresh", "", map[string]string{"refresh_token": refreshToken}, &out)
+	err := c.call(ctx, http.MethodPost, "/v1/token/refresh", "", map[string]any{"refresh_token": refreshToken, "follow_merge": true}, &out)
 	return out, err
 }
 

@@ -1,5 +1,7 @@
 package com.anyremote.app.ui
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -63,6 +65,7 @@ import com.anyremote.app.core.AppModel
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material.icons.outlined.Hub
+import com.anyremote.app.core.MergeOffer
 import com.anyremote.app.core.PendingApproval
 
 // 账号: sign in once and the computers on the same account connect without a pairing code.
@@ -76,6 +79,7 @@ fun AccountGroup(model: AppModel) {
     var signIn by remember { mutableStateOf(false) }
     var recoveryJoin by remember { mutableStateOf(false) }
     var changePassword by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<AccountDevice?>(null) }
     val st = acct.status
@@ -163,9 +167,11 @@ fun AccountGroup(model: AppModel) {
                 Divider()
             }
             Row2("退出登录", "", color = MaterialTheme.colorScheme.error) { confirmSignOut = true }
+            Divider()
+            Row2("注销账号", "", color = MaterialTheme.colorScheme.error) { confirmDelete = true }
         }
     }
-    acct.error?.takeIf { !signIn && !recoveryJoin && !changePassword }?.let {
+    acct.error?.takeIf { acct.mergeOffer == null && !signIn && !recoveryJoin && !changePassword }?.let {
         Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 16.dp, bottom = 16.dp))
     }
 
@@ -183,6 +189,15 @@ fun AccountGroup(model: AppModel) {
             text = { Text("这台手机会离开账号，连电脑时又要输配对码。") },
             confirmButton = { TextButton(onClick = { confirmSignOut = false; acct.signOut() }) { Text("退出", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("取消") } },
+        )
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("注销账号？") },
+            text = { Text("登录方式、设备列表、昵称和头像会立即删除，不能恢复。账号里的 ${maxOf(1, st?.devices?.size ?: 1)} 台设备都会退出登录，之后要重新配对才能互相连接。") },
+            confirmButton = { TextButton(onClick = { confirmDelete = false; acct.deleteAccount() }) { Text("注销", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } },
         )
     }
     removing?.let { d ->
@@ -223,11 +238,11 @@ private fun SignInMethodsGroup(acct: AccountModel) {
     }
 
     @Composable
-    fun passkey(i: AccountIdentity, title: String) {
+    fun boundRow(i: AccountIdentity, title: String, sub: String) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
             Column(Modifier.weight(1f)) {
                 Text(title)
-                Text("已添加", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
             if (only) Text("唯一方式", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             else TextButton(onClick = { unlinking = i }, enabled = !acct.working) { Text("解绑", color = MaterialTheme.colorScheme.error) }
@@ -248,7 +263,10 @@ private fun SignInMethodsGroup(acct: AccountModel) {
             add("vercel", p?.vercelOn == true) { acct.signInWithVercel(context, link = true) }
             if (st?.identity("email") != null) add { method("email", "邮箱", false) {} }
             val keys = st?.identities.orEmpty().filter { it.provider == "passkey" }
-            keys.forEachIndexed { n, i -> add { passkey(i, "Passkey ${n + 1}") } }
+            keys.forEachIndexed { n, i -> add { boundRow(i, "Passkey ${n + 1}", "已添加") } }
+            // After a merge the account can have two of a kind; the rows above show the first.
+            st?.identities.orEmpty().filter { it.provider != "passkey" && st?.identity(it.provider)?.id != it.id }
+                .forEach { i -> add { boundRow(i, wayName(i.provider), i.detail) } }
             if (p?.passkey == true) add {
                 Row2(if (keys.isEmpty()) "添加 Passkey" else "再添加一个 Passkey", "", color = MaterialTheme.colorScheme.primary) { acct.addPasskey(context) }
             }
@@ -400,6 +418,39 @@ fun LinkResultDialog(acct: AccountModel, r: AccountModel.LinkResult) {
         title = { Text("已登录") },
         text = { Text(if (r.error.isEmpty()) "已绑定 ${wayName(r.provider)}，以后也可以用它登录。" else "没能绑定 ${wayName(r.provider)}：${r.error}") },
         confirmButton = { TextButton(onClick = { acct.linkResult = null }) { Text("好") } },
+    )
+}
+
+/// The way just bound was used with AnyRemote on its own: shows what comes along, and merges the two.
+@Composable
+fun MergeDialog(acct: AccountModel, o: MergeOffer) {
+    val close = { if (!acct.busy) { acct.error = null; acct.mergeOffer = null } }
+
+    @Composable
+    fun list(title: String, items: List<String>) {
+        if (items.isEmpty()) return
+        Spacer(Modifier.height(14.dp))
+        Text(title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        items.forEach { Text(it, style = MaterialTheme.typography.bodyLarge) }
+    }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("合并到一起？") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("这个 ${wayName(o.provider)} 以前单独登录过 AnyRemote，有自己的设备。合并后，两边的登录方式和设备会在一起。", style = MaterialTheme.typography.bodyMedium)
+                list("一起过来的登录方式", o.identities.map { "${wayName(it.provider)}（${it.detail}）" })
+                list("一起过来的设备", o.devices)
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    "合并后不能再分开。那边的恢复码会作废，这边的照常能用；装着旧版 App 的设备要重新登录一次。",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                acct.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
+            }
+        },
+        confirmButton = { TextButton(enabled = !acct.busy, onClick = { acct.merge() }) { Text(if (acct.busy) "正在合并…" else "合并") } },
+        dismissButton = { TextButton(enabled = !acct.busy, onClick = close) { Text("取消") } },
     )
 }
 

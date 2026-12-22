@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -101,10 +102,15 @@ type Client struct {
 	// WebRTC still upgrades media to direct physical OS UDP (excluding tunnel/CGNAT virtual IPs) so
 	// native IPv6 / domestic STUN can bypass DERP relays and user-space TCP head-of-line blocking.
 	viaTailnet  bool
-	streamCodec atomic.Value  // string: "h264" or ""
-	privacy     atomic.Bool   // whole displays: cover the computer's screens (SetPrivacy)
-	fitExact    atomic.Bool   // displayFit is the very size, not a shape (SetDisplaySize)
-	displayFit  atomic.Uint64 // the screen whole displays are shaped to: width<<32 | height, points
+	dialUDP     func(ctx context.Context, addr netip.AddrPort, viaNode bool) (net.Conn, error)
+	udpMu       sync.Mutex
+	udp         *transport.UDPReceiver // pictures over UDP on the tailnet (pictures.go)
+	shownMu     sync.Mutex
+	shownUs     map[uint32]uint64 // when the newest video picture of each window was sent
+	streamCodec atomic.Value      // string: "h264" or ""
+	privacy     atomic.Bool       // whole displays: cover the computer's screens (SetPrivacy)
+	fitExact    atomic.Bool       // displayFit is the very size, not a shape (SetDisplaySize)
+	displayFit  atomic.Uint64     // the screen whole displays are shaped to: width<<32 | height, points
 
 	// Smart Input Coalescer State
 	inputMu       sync.Mutex
@@ -141,6 +147,8 @@ type ConnectOptions struct {
 	PreDialedViaTailnet bool
 	// Peek: a short connection for a screen still only (protocol.Hello.Peek).
 	Peek bool
+	// DialUDP replaces tailnet.DialUDP, for tests with a network of their own.
+	DialUDP func(ctx context.Context, addr netip.AddrPort, viaNode bool) (net.Conn, error)
 	// DialTimeout overrides clientHandshakeTimeout for the TCP/WebSocket dial when > 0.
 	DialTimeout time.Duration
 }
@@ -452,12 +460,18 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 
 	c.forceTCP.Store(opts.ForceTCP)
 	c.viaTailnet = viaTailnet.Load()
+	if c.dialUDP = opts.DialUDP; c.dialUDP == nil {
+		c.dialUDP = tailnet.DialUDP
+	}
 	c.ports = portfwd.New(c.sendControl, nil)
 
 	go c.readLoop()
 	go c.inputCoalesceWorker()
 	go c.rtcSupervisor()
 	go c.pingLoop()
+	if !opts.ForceTCP && !opts.Peek {
+		c.askPictureUDP()
+	}
 
 	return c, ack.Snapshot, nil
 }
@@ -471,6 +485,7 @@ func (c *Client) SetForceTCP(force bool) {
 		return
 	}
 	if force {
+		c.stopPictureUDP()
 		c.rtcMu.Lock()
 		peer := c.rtc
 		c.rtc = nil
@@ -486,6 +501,7 @@ func (c *Client) SetForceTCP(force bool) {
 		c.rtcRetry = 0
 		c.rtcMu.Unlock()
 		c.kickRTC()
+		c.askPictureUDP()
 	}
 }
 
@@ -1079,6 +1095,7 @@ func (c *Client) Close() error {
 		if c.ports != nil {
 			c.ports.Close()
 		}
+		c.closePictureUDP()
 		c.rtcMu.Lock()
 		peer := c.rtc
 		c.rtc = nil
@@ -1107,7 +1124,7 @@ func (c *Client) acknowledgeAndDeliverFrame(vf protocol.VideoFrame) {
 		SentTsUs:   vf.TimestampUs,
 		ByteLength: len(vf.Data),
 	})
-	if c.cb.OnVideoFrame != nil {
+	if c.cb.OnVideoFrame != nil && c.inTime(vf) {
 		c.cb.OnVideoFrame(vf)
 	}
 }
@@ -1269,6 +1286,11 @@ func (c *Client) readLoop() {
 			continue
 		}
 		switch env.Type {
+		case protocol.MsgPictureUDP:
+			var p protocol.PictureUDP
+			if json.Unmarshal(env.Payload, &p) == nil && p.Port != 0 {
+				go c.openPictureUDP(p.Port)
+			}
 		case protocol.MsgPong:
 			var p protocol.PingPayload
 			if json.Unmarshal(env.Payload, &p) == nil && p.ClientTimeMs > 0 {
