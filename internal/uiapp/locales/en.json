@@ -1172,5 +1172,14 @@
   "用原来的方式登录": "Sign in the way you did before",
   "登录后，%s 也会绑上，以后两种方式都能用。": "%s is linked once you sign in; both ways work from then on.",
   "上次使用": "Last used",
-  "我的": "Me"
+  "我的": "Me",
+  "移到分组": "Move to Group",
+  "不分组": "No Group",
+  "新建分组…": "New Group…",
+  "重命名…": "Rename…",
+  "删除分组": "Delete Group",
+  "新建分组": "New Group",
+  "重命名“%s”": "Rename “%s”",
+  "比如 家里、公司": "e.g. Home, Work",
+  "好": "OK"
 }
