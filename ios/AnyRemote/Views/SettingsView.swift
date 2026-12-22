@@ -1252,10 +1252,10 @@ private struct SignInHome: View {
                                 Button { go(way.0) } label: {
                                     VStack(spacing: 7) {
                                         ZStack {
-                                            Circle().fill(way.0 == .apple ? Color.primary : Color(.secondarySystemGroupedBackground))
+                                            Circle().fill(Color(.secondarySystemGroupedBackground))
                                             if model.oauthBusy == way.0 { ProgressView() } else {
                                                 icon(way.0)
-                                                    .foregroundStyle(way.0 == .apple ? Color(.systemBackground) : Color.primary)
+                                                    .foregroundStyle(Color.primary)
                                                     .scaleEffect(1.2)
                                             }
                                         }
