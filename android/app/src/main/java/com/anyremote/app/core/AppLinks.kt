@@ -87,7 +87,9 @@ class AppLinks private constructor(private val model: AppModel) {
             open(p.link)
             return
         }
+        // An app that isn't open is only among the installed ones.
         val entry = s.apps.firstOrNull { it.id == p.link.appId }
+            ?: if (p.launched || model.installedApps.any { it.id == p.link.appId }) AppEntry(id = p.link.appId, name = p.link.appName) else null
         if (entry == null) {
             pending = null
             model.alert = "电脑上没有 ${p.link.appName}"

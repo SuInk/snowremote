@@ -24,6 +24,9 @@ struct HostInfo: Codable, Equatable {
     var wakeReady = false
     /// It types speech into windows, into the text box with the focus.
     var windowVoice = false
+    /// It goes between its desktops (Spaces) when asked, and lists its installed apps.
+    var spaces = false
+    var appList = false
 
     enum CodingKeys: String, CodingKey {
         case hostID = "host_id", hostname, os
@@ -35,6 +38,7 @@ struct HostInfo: Codable, Equatable {
         case resizedWindows = "resized_windows"
         case power, wake
         case wakeReady = "wake_ready", windowVoice = "window_voice"
+        case spaces, appList = "app_list"
     }
 
     init() {}
@@ -48,6 +52,8 @@ struct HostInfo: Codable, Equatable {
         wake = try c.decodeIfPresent([WakeTarget].self, forKey: .wake) ?? []
         wakeReady = try c.decodeIfPresent(Bool.self, forKey: .wakeReady) ?? false
         windowVoice = try c.decodeIfPresent(Bool.self, forKey: .windowVoice) ?? false
+        spaces = try c.decodeIfPresent(Bool.self, forKey: .spaces) ?? false
+        appList = try c.decodeIfPresent(Bool.self, forKey: .appList) ?? false
         hasGUI = try c.decodeIfPresent(Bool.self, forKey: .hasGUI) ?? false
         screenRecordingGranted = try c.decodeIfPresent(Bool.self, forKey: .screenRecordingGranted) ?? false
         accessibilityGranted = try c.decodeIfPresent(Bool.self, forKey: .accessibilityGranted) ?? false
@@ -72,6 +78,7 @@ struct WindowInfo: Codable, Identifiable, Equatable {
     var bounds: Rect
     var resized: Bool // the phone changed its size; it can go back
     var aiStatus: AIStatus? // what an AI coding app is doing, when the computer can tell
+    var otherSpace = false // on a desktop the computer isn't showing now
 
     var id: UInt32 { windowID }
 
@@ -79,6 +86,7 @@ struct WindowInfo: Codable, Identifiable, Equatable {
         case windowID = "window_id", appName = "app_name", title, minimized, focused, bounds
         case originalBounds = "original_bounds"
         case aiStatus = "ai_status"
+        case otherSpace = "other_space"
     }
 
     func encode(to encoder: Encoder) throws {
@@ -97,6 +105,7 @@ struct WindowInfo: Codable, Identifiable, Equatable {
         bounds = try c.decodeIfPresent(Rect.self, forKey: .bounds) ?? Rect()
         resized = try c.decodeIfPresent(Rect.self, forKey: .originalBounds) != nil
         aiStatus = AIStatus(rawValue: try c.decodeIfPresent(String.self, forKey: .aiStatus) ?? "")
+        otherSpace = try c.decodeIfPresent(Bool.self, forKey: .otherSpace) ?? false
     }
 
     init(windowID: UInt32, appName: String, title: String, bounds: Rect) {
@@ -173,6 +182,12 @@ enum AIStatus: String, Hashable {
 
     /// Wants you: a yes/no, or a finished task you haven't seen.
     var needsYou: Bool { self == .approval || self == .waiting }
+}
+
+/// An app the computer can open, running or not.
+struct InstalledApp: Codable, Identifiable, Equatable {
+    var id: String
+    var name: String
 }
 
 struct AppEntry: Codable, Identifiable, Equatable {

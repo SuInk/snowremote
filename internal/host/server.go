@@ -69,6 +69,9 @@ type Server struct {
 
 	bonjourMu   sync.Mutex
 	bonjourStop func()
+	appsMu      sync.Mutex // the installed apps, for switcher.go
+	apps        []platform.InstalledApp
+	appsAt      time.Time
 
 	iconMu   sync.Mutex
 	icons    map[string][]byte // app icons as PNG by "path@size"; nil entries mean none
@@ -434,7 +437,11 @@ func (s *Server) HostInfo() protocol.HostInfo {
 	s.winRestoreMu.Unlock()
 
 	wake, wakeReady := wakeTargets()
+	_, spaces := s.plat.(platform.SpaceSwitcher)
+	_, appList := s.plat.(platform.AppLister)
 	return protocol.HostInfo{
+		Spaces:                 spaces,
+		AppList:                appList,
 		HostID:                 s.auth.Identity().DeviceID,
 		Hostname:               hostname,
 		OS:                     runtime.GOOS,
@@ -1621,6 +1628,15 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 			_ = c.sendEnvelope(snap)
 		}()
 
+	case protocol.MsgListApps:
+		go c.sendAppList(env.RequestID)
+
+	case protocol.MsgSwitchSpace:
+		var req protocol.SwitchSpaceRequest
+		if json.Unmarshal(env.Payload, &req) == nil {
+			go c.switchSpace(req, env.RequestID)
+		}
+
 	case protocol.MsgGetAppIcons:
 		var req protocol.GetAppIconsRequest
 		if json.Unmarshal(env.Payload, &req) == nil {
@@ -1830,6 +1846,9 @@ func (c *clientConn) sendAppIcons(req protocol.GetAppIconsRequest, reqID string)
 	}
 	size := min(max(req.Size, 32), 256)
 	paths := map[string]string{}
+	for _, a := range c.srv.installedApps() {
+		paths[c.srv.catalog.AppID(a.BundleID)] = a.Path
+	}
 	for _, app := range c.srv.Snapshot().Apps {
 		if app.AppPath != "" {
 			paths[app.ID] = app.AppPath

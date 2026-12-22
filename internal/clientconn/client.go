@@ -45,6 +45,7 @@ type Callbacks struct {
 	OnPopup        func(protocol.WindowPopupNotice)
 	OnThumbnail    func(protocol.WindowThumbnail)
 	OnAppIcon      func(protocol.AppIcon)
+	OnAppList      func(protocol.AppList)
 	OnTextFocus    func(protocol.TextFocus)
 	OnStreamStats  func(protocol.StreamStats)
 	OnFileProgress func(uploadID string, sent, total int64)
@@ -544,6 +545,15 @@ func (c *Client) LaunchApp(appID, workspacePath string) error {
 		AppID:         appID,
 		WorkspacePath: workspacePath,
 	})
+}
+
+// ListApps asks for the computer's installed apps; they come on OnAppList.
+func (c *Client) ListApps() error { return c.sendControl(protocol.MsgListApps, struct{}{}) }
+
+// SwitchSpace goes to the computer's desktop on the left (-1) or right (1), or shows all windows
+// (0). A failure comes on OnError as "space_failed".
+func (c *Client) SwitchSpace(way int) error {
+	return c.sendControl(protocol.MsgSwitchSpace, protocol.SwitchSpaceRequest{Way: way})
 }
 
 func (c *Client) FocusWindow(windowID uint32) error {
@@ -1365,6 +1375,11 @@ func (c *Client) readLoop() {
 			var p protocol.TextFocus
 			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnTextFocus != nil {
 				c.cb.OnTextFocus(p)
+			}
+		case protocol.MsgAppList:
+			var p protocol.AppList
+			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnAppList != nil {
+				c.cb.OnAppList(p)
 			}
 		case protocol.MsgAppIcon:
 			var p protocol.AppIcon

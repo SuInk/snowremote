@@ -372,7 +372,7 @@ private struct AppRow: View {
         let w = window
         let status = model.status(of: w)
         Button {
-            model.streaming = StreamTarget(app: app, window: w)
+            model.show(app, w)
         } label: {
             HStack(spacing: 12) {
                 AppIconView(app: app, size: 34)
@@ -381,7 +381,7 @@ private struct AppRow: View {
                         Text(app.name).font(.body.weight(.semibold)).lineLimit(1)
                         if showStatus, let status { AIStatusBadge(status: status) }
                     }
-                    Text(w.minimized ? "已最小化" : subtitle)
+                    Text(w.minimized ? "已最小化" : w.otherSpace ? "\(subtitle) · 在别的桌面" : subtitle)
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 8)
@@ -417,7 +417,7 @@ private struct SubWindowRow: View {
     var body: some View {
         let w = window
         Button {
-            model.streaming = StreamTarget(app: app, window: w)
+            model.show(app, w)
         } label: {
             HStack(spacing: 8) {
                 Text(title).font(.subheadline).lineLimit(1)
@@ -451,7 +451,7 @@ private struct WindowActions: View {
         let w = window
         let hostInfo = model.snapshot?.host
         let host = hostInfo?.hostID ?? ""
-        Button { model.streaming = StreamTarget(app: app, window: w) } label: { Label("打开", systemImage: "arrow.up.forward.app") }
+        Button { model.show(app, w) } label: { Label("打开", systemImage: "arrow.up.forward.app") }
         if PinnedApps.ids(pinnedRaw, host: host).contains(app.id) {
             Button(role: .destructive) { if let h = hostInfo { PinnedApps.toggle(&pinnedRaw, host: h, app: app) } } label: {
                 Label("从窗口页移除", systemImage: "minus.circle")

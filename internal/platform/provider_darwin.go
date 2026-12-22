@@ -44,6 +44,8 @@ type darwinProvider struct {
 	listWindowsJSON     func() uintptr
 	listDisplaysJSON    func() uintptr
 	focusWindow         func(windowID uint32) int32
+	switchSpace         func(way int32) int32 // nil, like listAppsJSON: an older library
+	listAppsJSON        func() uintptr
 	resizeWindow        func(windowID uint32, width, height float64) int32
 	moveWindow          func(windowID uint32, x, y float64) int32
 	injectInputJSON     func(jsonStr string) int32
@@ -130,6 +132,10 @@ func NewProvider() (Provider, error) {
 	purego.RegisterLibFunc(&p.windowThumbnail, cachedLib, "ar_window_thumbnail")
 	purego.RegisterLibFunc(&p.appIcon, cachedLib, "ar_app_icon")
 	purego.RegisterLibFunc(&p.focusedTextInput, cachedLib, "ar_focused_text_input")
+	if _, err := purego.Dlsym(cachedLib, "ar_switch_space"); err == nil {
+		purego.RegisterLibFunc(&p.switchSpace, cachedLib, "ar_switch_space")
+		purego.RegisterLibFunc(&p.listAppsJSON, cachedLib, "ar_list_apps_json")
+	}
 	if _, err := purego.Dlsym(cachedLib, "ar_typing_target"); err == nil {
 		purego.RegisterLibFunc(&p.typingTarget, cachedLib, "ar_typing_target")
 	}
@@ -428,6 +434,35 @@ func (p *darwinProvider) ListDisplays() ([]protocol.DisplayInfo, error) {
 		return nil, err
 	}
 	return list, nil
+}
+
+// SwitchSpace: see SpaceSwitcher.
+func (p *darwinProvider) SwitchSpace(way int) error {
+	if p.switchSpace == nil {
+		return errors.New("这台电脑不支持切换桌面")
+	}
+	switch p.switchSpace(int32(way)) {
+	case 0:
+		return nil
+	case 1:
+		return errors.New("那边没有别的桌面了")
+	}
+	return errors.New("没切换成功：电脑的「系统设置 → 键盘 → 键盘快捷键 → 调度中心」里要打开左右切换空间")
+}
+
+// InstalledApps: see AppLister.
+func (p *darwinProvider) InstalledApps() ([]InstalledApp, error) {
+	if p.listAppsJSON == nil {
+		return nil, nil
+	}
+	ptr := p.listAppsJSON()
+	if ptr == 0 {
+		return nil, nil
+	}
+	defer p.freeBuffer(ptr)
+	var list []InstalledApp
+	err := json.Unmarshal(cStringBytes(ptr), &list)
+	return list, err
 }
 
 func (p *darwinProvider) FocusWindow(windowID uint32) error {

@@ -226,3 +226,22 @@ type AudioPacket struct {
 type AudioCapturer interface {
 	StartAudio(ctx context.Context, onPacket func(AudioPacket)) error
 }
+
+// SpaceSwitcher is a Provider whose computer has several desktops (macOS Spaces): -1 goes to the
+// one on the left, 1 to the right, 0 shows all windows (Mission Control). Errors are in Chinese,
+// for the person at the phone.
+type SpaceSwitcher interface {
+	SwitchSpace(way int) error
+}
+
+// InstalledApp is an app that can be opened, running or not.
+type InstalledApp struct {
+	BundleID string `json:"bundle_id"`
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+}
+
+// AppLister is a Provider that knows the computer's installed apps.
+type AppLister interface {
+	InstalledApps() ([]InstalledApp, error)
+}

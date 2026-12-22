@@ -27,6 +27,9 @@ data class HostInfo(
     @SerialName("can_unlock") val canUnlock: Boolean = false,
     @SerialName("login_user") val loginUser: String = "",
     @SerialName("resized_windows") val resizedWindows: Int = 0,
+    /// It goes between its desktops (Spaces) when asked, and lists its installed apps.
+    val spaces: Boolean = false,
+    @SerialName("app_list") val appList: Boolean = false,
 )
 
 @Serializable
@@ -43,10 +46,19 @@ data class WindowInfo(
     val minimized: Boolean = false,
     val focused: Boolean = false,
     @SerialName("ai_status") val aiStatus: String? = null,
+    /// On a desktop the computer isn't showing now.
+    @SerialName("other_space") val otherSpace: Boolean = false,
 ) {
     /// The phone changed its size; it can go back.
     val resized: Boolean get() = originalBounds != null
 }
+
+/// An app the computer can open, running or not.
+@Serializable
+data class InstalledApp(val id: String = "", val name: String = "")
+
+@Serializable
+data class InstalledApps(val apps: List<InstalledApp> = emptyList())
 
 @Serializable
 data class AppEntry(

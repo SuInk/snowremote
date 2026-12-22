@@ -39,6 +39,7 @@ struct NativeWindowInfo: Codable {
     var focused: Bool
     var is_popup: Bool
     var layer: Int
+    var other_space: Bool?
 }
 
 struct NativeInputEvent: Decodable {
@@ -1344,6 +1345,7 @@ final class PhoneScreen: @unchecked Sendable {
         shownNow = Shown(virtual: id, physical: physical, name: name, bounds: bounds, main: main)
         savedFrames = before.flatMap { $0.frames.isEmpty ? nil : $0.frames } ?? frames
         savedMode = before?.mode ?? mode
+        watchNewcomers(id)
         var mirrored = false
         guard reshapeLocked(w: w, h: h, mirrorPhysical: physical, mirrored: &mirrored) else { return false }
         if mirrored { return true }
@@ -1596,6 +1598,33 @@ final class PhoneScreen: @unchecked Sendable {
         let token = fillToken
         for delay in [1.0, 3.0] { // the second for a busy Mac, whose Dock takes longer
             settleQueue.asyncAfter(deadline: .now() + delay) { [self] in fill(token: token) }
+        }
+    }
+
+    /// A window that comes later (an app opened from the phone, a window restored or come to from
+    /// another desktop) keeps the size it has on a real display, and sticks out: it is fitted like
+    /// the ones that were there. Looks for as long as this screen is up.
+    private func watchNewcomers(_ id: CGDirectDisplayID) {
+        settleQueue.asyncAfter(deadline: .now() + 0.8) { [self] in
+            lock.lock()
+            guard display != nil, virtualID == id else {
+                lock.unlock()
+                return
+            }
+            let known = savedFrames, token = fillToken
+            lock.unlock()
+            let bounds = CGDisplayBounds(id)
+            let out = Self.windowFrames(on: bounds).filter {
+                known[$0.key] == nil && ($0.value.minX < bounds.minX - 2 || $0.value.maxX > bounds.maxX + 2)
+            }
+            if !out.isEmpty {
+                lock.lock()
+                let still = display != nil && virtualID == id
+                if still { for (num, f) in out { savedFrames[num] = f.offsetBy(dx: max(0, bounds.minX - f.minX), dy: 0) } }
+                lock.unlock()
+                if still { fill(token: token) }
+            }
+            watchNewcomers(id)
         }
     }
 
@@ -1852,8 +1881,10 @@ private func findWindowBoundsAndPID(windowID: UInt32, needPID: Bool = true) -> (
         cachedWinBoundsLock.unlock()
     }
     // Query only the target window (O(1)) instead of .optionAll across hundreds of system windows!
-    guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]] else {
-        return nil
+    var list = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]] ?? []
+    if list.isEmpty { // minimized: only its description by number has it
+        var id = UnsafeRawPointer(bitPattern: UInt(windowID))
+        if let ids = CFArrayCreate(nil, &id, 1, nil) { list = CGWindowListCreateDescriptionFromArray(ids) as? [[String: Any]] ?? [] }
     }
     for entry in list {
         guard let wid = entry[kCGWindowNumber as String] as? UInt32, wid == windowID else { continue }
@@ -1874,12 +1905,14 @@ private func findWindowBoundsAndPID(windowID: UInt32, needPID: Bool = true) -> (
     return nil
 }
 
-private func matchAXWindow(appElem: AXUIElement, targetBounds: CGRect) -> AXUIElement? {
+/// The app's window with this number, else (no number given or found) the one nearest these bounds.
+private func matchAXWindow(appElem: AXUIElement, targetBounds: CGRect, windowID: UInt32 = 0) -> AXUIElement? {
     var val: CFTypeRef?
     guard AXUIElementCopyAttributeValue(appElem, kAXWindowsAttribute as CFString, &val) == .success,
           let axWindows = val as? [AXUIElement], !axWindows.isEmpty else {
         return nil
     }
+    if windowID != 0, let exact = axWindows.first(where: { Spaces.windowID(of: $0) == windowID }) { return exact }
     var best: AXUIElement = axWindows[0]
     var bestDist = Double.greatestFiniteMagnitude
     for win in axWindows {
@@ -1927,22 +1960,33 @@ private func unminimizeAndFocusWindow(windowID: UInt32, pid: pid_t, activate: Bo
     if targetPID <= 0 { return }
     let wasFront = frontmostNormalWindowID() == windowID
 
-    let appElem = AXUIElementCreateApplication(targetPID)
-    if activate && !wasFront {
-        // Since macOS 14 an app that isn't active can't activate another (NSRunningApplication's
-        // activate is ignored); through Accessibility it can. Without this the app stays in the
-        // background and most native apps swallow the first click as "activate this window".
-        AXUIElementSetAttributeValue(appElem, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+    // On another desktop: go there first. Accessibility only knows the windows of this one, and
+    // would raise another window of the app instead.
+    let away = !wasFront && Spaces.elsewhere(windowID)
+    if away {
+        guard activate else { return }
+        Spaces.goTo(windowID, pid: targetPID)
     }
-    if let axWin = matchAXWindow(appElem: appElem, targetBounds: info.bounds) {
+    let appElem = AXUIElementCreateApplication(targetPID)
+    func raise() {
+        guard let axWin = matchAXWindow(appElem: appElem, targetBounds: info.bounds, windowID: windowID) else { return }
         AXUIElementSetAttributeValue(axWin, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
         if activate {
             AXUIElementPerformAction(axWin, kAXRaiseAction as CFString)
             AXUIElementSetAttributeValue(axWin, kAXMainAttribute as CFString, kCFBooleanTrue)
         }
     }
+    func bringForward() {
+        // Since macOS 14 an app that isn't active can't activate another (NSRunningApplication's
+        // activate is ignored); through Accessibility it can. Without this the app stays in the
+        // background and most native apps swallow the first click as "activate this window".
+        AXUIElementSetAttributeValue(appElem, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+    }
+    if away { raise() } // the window first: the app would come forward with its last one, on that one's desktop
+    if activate && !wasFront { bringForward() }
+    raise()
     guard activate, !wasFront else { return }
-    if let nsApp = NSRunningApplication(processIdentifier: targetPID) {
+    if !away, let nsApp = NSRunningApplication(processIdentifier: targetPID) {
         nsApp.activate(options: [.activateAllWindows]) // older macOS, and a second try
     }
     // Activation is asynchronous: wait (briefly) until the window is really on top, so the click
@@ -1950,6 +1994,12 @@ private func unminimizeAndFocusWindow(windowID: UInt32, pid: pid_t, activate: Bo
     for _ in 0..<24 {
         if frontmostNormalWindowID() == windowID { break }
         usleep(15_000)
+    }
+    // Restored on, or the app came forward on, another desktop: over to the window's.
+    if Spaces.elsewhere(windowID) {
+        usleep(300_000)
+        Spaces.goTo(windowID, pid: targetPID)
+        raise()
     }
 }
 
@@ -2562,11 +2612,221 @@ public func ar_list_windows_json() -> UnsafeMutablePointer<CChar>? {
         ))
     }
 
+    result += offscreenWindows(shown: Set(rawList.compactMap { $0[kCGWindowNumber as String] as? UInt32 }), apps: pidToApp)
+
     guard let jsonData = try? JSONEncoder().encode(result),
           let jsonStr = String(data: jsonData, encoding: .utf8) else {
         return allocCString("[]")
     }
     return allocCString(jsonStr)
+}
+
+/// The windows that are open but not on screen: minimized, of a hidden app, or on another of the
+/// Mac's desktops (Spaces). The window server also keeps windows that were closed or never shown;
+/// those are on no Space, or on the current one without being minimized or hidden.
+private func offscreenWindows(shown: Set<UInt32>, apps: [pid_t: NSRunningApplication]) -> [NativeWindowInfo] {
+    guard Spaces.available,
+          let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+    let current = Spaces.current()
+    guard !current.isEmpty else { return [] }
+    let elsewhereShown = Spaces.shownElsewhere()
+    var minimized: [pid_t: Set<UInt32>] = [:]
+    var out: [NativeWindowInfo] = []
+    for entry in list {
+        guard (entry[kCGWindowLayer as String] as? Int) == 0,
+              ((entry[kCGWindowAlpha as String] as? Double) ?? 1) > 0.05,
+              let wid = entry[kCGWindowNumber as String] as? UInt32, !shown.contains(wid),
+              let pid = (entry[kCGWindowOwnerPID as String] as? Int).map({ pid_t($0) }), pid != getpid(),
+              let app = apps[pid], app.activationPolicy == .regular, app.bundleIdentifier != "dev.anyremote.app",
+              let dict = entry[kCGWindowBounds as String] as? NSDictionary else { continue }
+        var rect = CGRect.zero
+        guard CGRectMakeWithDictionaryRepresentation(dict, &rect), rect.width >= 200, rect.height >= 150 else { continue }
+        // No title: a helper window of the app's, not one to switch to.
+        guard let title = entry[kCGWindowName as String] as? String, !title.isEmpty else { continue }
+        let on = Spaces.of(wid)
+        guard !on.isEmpty else { continue }
+        // On another desktop and shown there; a closed window keeps its Space too, but isn't shown.
+        let elsewhere = on.isDisjoint(with: current) && elsewhereShown.contains(wid)
+        var isMinimized = false
+        if !elsewhere {
+            if minimized[pid] == nil { minimized[pid] = minimizedWindows(of: pid) }
+            isMinimized = minimized[pid]!.contains(wid)
+            guard isMinimized || app.isHidden else { continue }
+        }
+        out.append(NativeWindowInfo(
+            window_id: wid, pid: Int(pid), app_id: "",
+            app_name: (entry[kCGWindowOwnerName as String] as? String) ?? app.localizedName ?? "",
+            bundle_id: app.bundleIdentifier, app_path: app.bundleURL?.path, title: title,
+            bounds: NativeRect(x: Double(rect.minX), y: Double(rect.minY), width: Double(rect.width), height: Double(rect.height)),
+            minimized: isMinimized, focused: false, is_popup: false, layer: 0, other_space: elsewhere ? true : nil
+        ))
+    }
+    return out
+}
+
+/// An app's minimized windows, by window number. An app that doesn't answer has none.
+private func minimizedWindows(of pid: pid_t) -> Set<UInt32> {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.3)
+    var val: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &val) == .success, let wins = val as? [AXUIElement] else { return [] }
+    var out = Set<UInt32>()
+    for w in wins {
+        AXUIElementSetMessagingTimeout(w, 0.3)
+        var m: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(w, kAXMinimizedAttribute as CFString, &m) == .success, (m as? Bool) == true,
+              let id = Spaces.windowID(of: w) else { continue }
+        out.insert(id)
+    }
+    return out
+}
+
+/// The Mac's desktops (Spaces), read through SkyLight: macOS has no public way.
+enum Spaces {
+    private typealias ConnFn = @convention(c) () -> Int32
+    private typealias OfWindowsFn = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
+    private typealias DisplaysFn = @convention(c) (Int32) -> Unmanaged<CFArray>?
+    private typealias ListFn = @convention(c) (Int32, UInt32, CFArray, UInt32, UnsafeMutablePointer<UInt64>, UnsafeMutablePointer<UInt64>) -> Unmanaged<CFArray>?
+    private typealias AXWindowFn = @convention(c) (AXUIElement, UnsafeMutablePointer<UInt32>) -> AXError
+    private typealias PSNFn = @convention(c) (pid_t, UnsafeMutablePointer<UInt64>) -> OSStatus
+    private typealias FrontFn = @convention(c) (UnsafeMutablePointer<UInt64>, UInt32, UInt32) -> CGError
+
+    private static let sky = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW)
+    private static let services = dlopen("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices", RTLD_NOW)
+    private static func fn<T>(_ lib: UnsafeMutableRawPointer?, _ name: String, _: T.Type) -> T? {
+        guard let lib, let p = dlsym(lib, name) else { return nil }
+        return unsafeBitCast(p, to: T.self)
+    }
+    private static let conn: Int32? = fn(sky, "CGSMainConnectionID", ConnFn.self)?()
+    private static let ofWindows = fn(sky, "CGSCopySpacesForWindows", OfWindowsFn.self)
+    private static let displays = fn(sky, "CGSCopyManagedDisplaySpaces", DisplaysFn.self)
+    private static let axWindow = fn(services, "_AXUIElementGetWindow", AXWindowFn.self)
+    private static let psnOf = fn(services, "GetProcessForPID", PSNFn.self)
+    private static let setFront = fn(sky, "_SLPSSetFrontProcessWithOptions", FrontFn.self)
+
+    static var available: Bool { conn != nil && ofWindows != nil && displays != nil }
+
+    /// The Spaces a window is on; none for a closed one.
+    static func of(_ wid: UInt32) -> Set<UInt64> {
+        guard let conn, let ofWindows, let ids = ofWindows(conn, 7, [NSNumber(value: wid)] as CFArray)?.takeRetainedValue() as? [NSNumber] else { return [] }
+        return Set(ids.map(\.uint64Value))
+    }
+
+    /// Each display's Spaces in order, and the one it shows.
+    static func perDisplay() -> [(all: [UInt64], current: UInt64)] {
+        guard let conn, let displays, let list = displays(conn)?.takeRetainedValue() as? [[String: Any]] else { return [] }
+        return list.compactMap { d in
+            func id(_ s: [String: Any]) -> UInt64? { (s["id64"] as? NSNumber ?? s["ManagedSpaceID"] as? NSNumber)?.uint64Value }
+            guard let cur = (d["Current Space"] as? [String: Any]).flatMap(id) else { return nil }
+            return ((d["Spaces"] as? [[String: Any]] ?? []).compactMap(id), cur)
+        }
+    }
+
+    /// The windows shown on the Spaces no display shows now: not the minimized and closed ones.
+    static func shownElsewhere() -> Set<UInt32> {
+        guard let conn, let list = fn(sky, "CGSCopyWindowsWithOptionsAndTags", ListFn.self) else { return [] }
+        let per = perDisplay()
+        let others = Set(per.flatMap(\.all)).subtracting(per.map(\.current))
+        guard !others.isEmpty else { return [] }
+        var set: UInt64 = 0, clear: UInt64 = 0
+        let ids = list(conn, 0, others.map { NSNumber(value: $0) } as CFArray, 2, &set, &clear)?.takeRetainedValue() as? [NSNumber] ?? []
+        return Set(ids.map(\.uint32Value))
+    }
+
+    static func current() -> Set<UInt64> { Set(perDisplay().map(\.current)) }
+
+    static func windowID(of w: AXUIElement) -> UInt32? {
+        var id: UInt32 = 0
+        guard let axWindow, axWindow(w, &id) == .success, id != 0 else { return nil }
+        return id
+    }
+
+    /// Whether a window is on a Space no display shows now.
+    static func elsewhere(_ wid: UInt32) -> Bool {
+        guard available else { return false }
+        let on = of(wid), cur = current()
+        return !on.isEmpty && !cur.isEmpty && on.isDisjoint(with: cur)
+    }
+
+    /// Brings one window's app to the front by that window, and the Mac to its Space.
+    static func goTo(_ wid: UInt32, pid: pid_t) {
+        var psn: UInt64 = 0
+        if let psnOf, let setFront, psnOf(pid, &psn) == 0 { _ = setFront(&psn, wid, 0x200) } // as a click on the window would
+        // macOS stays where it is when the app has a window here too: walk to the window's Space.
+        for _ in 0..<15 { // each display holds at most 16 Spaces
+            for _ in 0..<10 where elsewhere(wid) { usleep(20_000) }
+            let on = of(wid)
+            guard elsewhere(wid), let d = perDisplay().first(where: { !on.isDisjoint(with: $0.all) }),
+                  let from = d.all.firstIndex(of: d.current), let to = d.all.firstIndex(where: on.contains) else { return }
+            guard step(to < from ? -1 : 1) else { return }
+        }
+    }
+
+    /// One desktop to the left or right with ⌃← and ⌃→, macOS's own shortcuts: the public way there
+    /// is. False when nothing changed (the shortcut is off on this Mac).
+    static func step(_ way: Int) -> Bool {
+        // A real arrow key has the fn flag, which the shortcut wants.
+        let flags: CGEventFlags = [.maskControl, .maskSecondaryFn, .maskNumericPad]
+        let code: CGKeyCode = way < 0 ? 123 : 124
+        let was = perDisplay().map(\.current)
+        postKeyEvent(pid: 0, toPIDOnly: false, code: code, down: true, isRepeat: false, flags: flags)
+        postKeyEvent(pid: 0, toPIDOnly: false, code: code, down: false, isRepeat: false, flags: flags)
+        for _ in 0..<60 {
+            usleep(20_000)
+            if perDisplay().map(\.current) != was { return true }
+        }
+        return false
+    }
+}
+
+/// Goes to the desktop on the left (-1) or right (1), or shows all windows (0, Mission Control).
+/// 0 done, 1 there is no desktop that way, -1 nothing changed (the shortcut is off on this Mac).
+@_cdecl("ar_switch_space")
+public func ar_switch_space(_ way: Int32) -> Int32 {
+    if way == 0 {
+        let url = URL(fileURLWithPath: "/System/Applications/Mission Control.app")
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        p.arguments = [url.path]
+        do { try p.run() } catch { return -1 }
+        return 0
+    }
+    let before = Spaces.perDisplay()
+    if !before.isEmpty, !before.contains(where: { d in
+        guard let i = d.all.firstIndex(of: d.current) else { return true }
+        return d.all.indices.contains(i + Int(way))
+    }) { return 1 }
+    return Spaces.step(Int(way)) ? 0 : -1
+}
+
+/// The apps installed on this Mac: [{bundle_id, name, path}].
+@_cdecl("ar_list_apps_json")
+public func ar_list_apps_json() -> UnsafeMutablePointer<CChar>? {
+    let fm = FileManager.default
+    var out: [[String: String]] = []
+    var seen = Set<String>()
+    func add(_ path: String) {
+        guard let info = NSDictionary(contentsOfFile: path + "/Contents/Info.plist"),
+              let id = info["CFBundleIdentifier"] as? String, id != "dev.anyremote.app", seen.insert(id.lowercased()).inserted else { return }
+        func on(_ k: String) -> Bool { (info[k] as? NSNumber)?.boolValue ?? ((info[k] as? String).map { $0 == "1" || $0.lowercased() == "true" || $0 == "YES" } ?? false) }
+        if on("LSUIElement") || on("LSBackgroundOnly") { return } // no window to switch to
+        var name = fm.displayName(atPath: path)
+        if name.hasSuffix(".app") { name = String(name.dropLast(4)) }
+        out.append(["bundle_id": id, "name": name, "path": path])
+    }
+    func scan(_ dir: String, deeper: Bool) {
+        for f in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where !f.hasPrefix(".") {
+            let p = dir + "/" + f
+            if f.hasSuffix(".app") { add(p) } else if deeper {
+                var isDir: ObjCBool = false
+                if fm.fileExists(atPath: p, isDirectory: &isDir), isDir.boolValue { scan(p, deeper: false) }
+            }
+        }
+    }
+    add("/System/Library/CoreServices/Finder.app")
+    for d in ["/Applications", NSHomeDirectory() + "/Applications", "/System/Applications"] { scan(d, deeper: true) }
+    let data = (try? JSONSerialization.data(withJSONObject: out)) ?? Data("[]".utf8)
+    return allocCString(String(decoding: data, as: UTF8.self))
 }
 
 @_cdecl("ar_focus_window")

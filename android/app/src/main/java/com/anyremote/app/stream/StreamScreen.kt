@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.HorizontalSplit
 import androidx.compose.material.icons.outlined.StayCurrentPortrait
 import androidx.compose.material.icons.outlined.SwapHoriz
@@ -139,6 +140,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     var modeMenu by remember { mutableStateOf(false) }
     var splitMenu by remember { mutableStateOf(false) }
     var moreMenu by remember { mutableStateOf(false) }
+    var switching by remember { mutableStateOf(false) }
     var split by remember(target.windowId) { mutableStateOf<StreamTarget?>(null) }
     var splitActive by remember(target.windowId) { mutableStateOf(false) }
     // Bumped each time the first window's stream starts (that start replaces all): the second follows it.
@@ -238,6 +240,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                             },
                         )
                     }
+                    // 切换: the computer's desktops, every open window, and the apps to open.
+                    FilledTonalIconButton(onClick = { switching = true }) { Icon(Icons.Outlined.GridView, "切换") }
                     // 显示方式, and for the whole desktop 隐私屏保.
                     Box {
                         FilledTonalIconButton(onClick = { modeMenu = true }) {
@@ -314,6 +318,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                                         trailingIcon = { if (w.windowId == split?.windowId) Icon(Icons.Filled.Check, null) },
                                         onClick = {
                                             splitMenu = false
+                                            if (w.minimized || w.otherSpace) model.focus(w)
                                             split = StreamTarget(w.windowId, w.title.ifEmpty { app.name }, app.id, w.bounds)
                                             splitActive = true
                                         },
@@ -379,6 +384,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                 }
             }
         }
+        if (switching) SwitcherSheet(model, target) { switching = false }
         model.files.upload?.let {
             UploadCapsule(it, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 40.dp, start = 16.dp, end = 16.dp))
         } ?: model.clipboard.notice?.let {
