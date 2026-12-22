@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"image"
 	"image/color"
 	"slices"
 	"testing"
@@ -18,6 +19,17 @@ const fakeScreen = protocol.DisplayStreamFlag | 1
 
 func (fakeDesktop) ListDisplays() ([]protocol.DisplayInfo, error) {
 	return []protocol.DisplayInfo{{DisplayID: fakeScreen, Name: "Built-in", Main: true, Bounds: protocol.Rect{Width: 1440, Height: 900}}}, nil
+}
+
+// The decoder's buffers are written again: a picture kept must not change with them.
+func TestCopyFrame(t *testing.T) {
+	rgba := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	yuv := &ui.YUVImage{Format: ui.NV12, Width: 2, Height: 2, Planes: [3][]byte{make([]byte, 4), make([]byte, 2)}, Strides: [3]int{2, 2}}
+	keptRGBA, keptYUV := copyFrame(rgba).(*image.RGBA), copyFrame(yuv).(*ui.YUVImage)
+	rgba.Pix[0], yuv.Planes[0][0], yuv.Planes[1][0] = 9, 9, 9
+	if keptRGBA.Pix[0] != 0 || keptYUV.Planes[0][0] != 0 || keptYUV.Planes[1][0] != 0 {
+		t.Fatal("the kept picture changed with the decoder's buffer")
+	}
 }
 
 // A viewer of the whole desktop takes the computer's windows as tabs: + adds one and shows it, a
@@ -136,8 +148,32 @@ func TestViewerTabs(t *testing.T) {
 	tt.SetSize(1000, 600)
 	pump(t, tt, 200*time.Millisecond, func() bool { return false }) // the bar's words follow its width a frame later
 
-	// Back to the desktop: what is typed goes there.
+	// Back to the desktop: its last picture stands there until a new one comes, and takes no input;
+	// then what is typed goes there.
 	click("整个桌面")
+	still := app.viewerStills[fakeScreen]
+	if still == nil {
+		t.Fatal("the desktop's last picture was not kept")
+	}
+	if w, h := still.Size(); w != 320 || h != 200 {
+		t.Fatalf("kept a picture of %d×%d", w, h)
+	}
+	_ = app.conn.StopWindowStream() // hold the new ones back
+	pump(t, tt, 300*time.Millisecond, func() bool { return false })
+	app.streamBitmap, app.viewerStills = nil, map[uint32]*ui.Bitmap{fakeScreen: still}
+	tt.Frame()
+	if !tt.HasText("正在更新画面…") {
+		t.Fatalf("the last picture is not shown: %v", tt.Texts())
+	}
+	snap(t, tt, "viewer_tabs_still.png")
+	before := len(plat.got())
+	pic, _ := tt.Find("远端窗口画面")
+	tt.ClickAt(pic.X+pic.W/2, pic.Y+pic.H/2)
+	pump(t, tt, 200*time.Millisecond, func() bool { return false })
+	if n := len(plat.got()); n != before {
+		t.Fatalf("a click on the last picture was sent: %+v", plat.got()[before:])
+	}
+	_ = app.conn.StartWindowStreamEx(fakeScreen, 30, 0, 80, false, false)
 	shows(fakeScreen, fakeScreen, 701, 702)
 	r, _ := tt.Find("远端窗口画面")
 	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
@@ -163,6 +199,9 @@ func TestViewerTabs(t *testing.T) {
 		t.Fatalf("%v; menu: %v", err, tt.Menu())
 	}
 	shows(702, 702)
+	if len(app.viewerStills) != 0 {
+		t.Fatalf("pictures of closed tabs kept: %d", len(app.viewerStills))
+	}
 
 	// A window closed on the computer: its tab goes when chosen.
 	app.viewerTabs = append(app.viewerTabs, protocol.WindowInfo{WindowID: 999, AppName: "Gone"})

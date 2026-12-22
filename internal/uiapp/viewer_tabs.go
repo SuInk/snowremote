@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"image"
 	"slices"
 
 	"github.com/egoist/mygo/ui"
@@ -21,6 +22,9 @@ const viewerTabsMax = 8
 // a new ID after a reconnect, or another chosen from a menu.
 func (a *App) syncViewerTabs() {
 	win := *a.activeWindow
+	if a.streamBitmap != nil {
+		delete(a.viewerStills, win.WindowID) // the picture itself is here
+	}
 	if i := a.viewerTabOf(win.WindowID); i >= 0 {
 		a.viewerTab = i
 		return
@@ -51,6 +55,7 @@ func (a *App) showViewerTab(win protocol.WindowInfo) {
 		i = len(a.viewerTabs) - 1
 	}
 	a.releaseDesktopInput() // what is held belongs to the picture left
+	a.keepViewerStill()
 	a.viewerTab = i
 	a.lastFPS = 0
 	a.openWindowStreamWithMode(win, ConvertColumnSlice)
@@ -61,10 +66,7 @@ func (a *App) showViewerTab(win protocol.WindowInfo) {
 func (a *App) chooseViewerTab(i int) {
 	win, ok := a.viewerSource(a.viewerTabs[i])
 	if !ok && i != a.viewerTab {
-		a.viewerTabs = slices.Delete(a.viewerTabs, i, i+1)
-		if i < a.viewerTab {
-			a.viewerTab--
-		}
+		a.dropViewerTab(i)
 		a.pendingToast = tr("这个窗口已经在电脑上关闭了")
 		return
 	}
@@ -84,10 +86,56 @@ func (a *App) closeViewerTab(i int) {
 		}
 		a.showViewerTab(a.viewerTabs[next])
 	}
+	a.dropViewerTab(i)
+}
+
+// dropViewerTab takes a tab that isn't the open one off the list.
+func (a *App) dropViewerTab(i int) {
+	delete(a.viewerStills, a.viewerTabs[i].WindowID)
 	a.viewerTabs = slices.Delete(a.viewerTabs, i, i+1)
 	if i < a.viewerTab {
 		a.viewerTab--
 	}
+}
+
+// keepViewerStill keeps the picture shown for when its tab is chosen again: it stands there until
+// the first new one comes, which takes a second or so.
+func (a *App) keepViewerStill() {
+	if a.streamBitmap == nil || a.streamFrame == nil {
+		return
+	}
+	var still *ui.Bitmap
+	switch f := copyFrame(a.streamFrame).(type) {
+	case *ui.YUVImage:
+		still = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 2, 2)))
+		still.UpdateYUV(f)
+	case image.Image:
+		still = ui.NewBitmap(f)
+	default:
+		return
+	}
+	if a.viewerStills == nil {
+		a.viewerStills = map[uint32]*ui.Bitmap{}
+	}
+	a.viewerStills[a.activeWindow.WindowID] = still
+}
+
+// copyFrame is a decoded picture in buffers of its own: the video decoder writes the next pictures
+// into those it gave.
+func copyFrame(frame any) any {
+	switch f := frame.(type) {
+	case *image.RGBA:
+		cp := *f
+		cp.Pix = slices.Clone(f.Pix)
+		return &cp
+	case *ui.YUVImage:
+		cp := *f
+		for i := range cp.Planes {
+			cp.Planes[i] = slices.Clone(f.Planes[i])
+		}
+		return &cp
+	}
+	return frame // a JPEG's: decoded anew each time
 }
 
 // viewerSource is win as the computer has it now; false when it has it no more.

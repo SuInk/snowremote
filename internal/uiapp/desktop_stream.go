@@ -514,6 +514,14 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 				})
 			case a.snapshot.Host.ScreenLocked && !a.settings.ViewOnly:
 				a.renderStreamLockedOverlay(c)
+			case a.viewerStills[win.WindowID] != nil:
+				// A tab chosen again: its last picture, to look at only, until the new one comes.
+				ui.Image(c, a.viewerStills[win.WindowID]).Fit(ui.Contain).Fill()
+				ui.Row(c).Absolute().Right(12).Top(12).Padding(6, 10).Radius(8).Gap(6).AlignItems(ui.Center).
+					Background(ui.RGBA(18, 18, 20, 0.88)).Border(1, ui.RGBA(255, 255, 255, 0.16)).Children(func() {
+					ui.Spinner(c)
+					ui.Text(c, tr("正在更新画面…")).FontSize(11.5).TextColor(ui.RGB(240, 240, 245))
+				})
 			default:
 				ui.Column(c).Fill().Center().Gap(10).Children(func() {
 					ui.Spinner(c)
