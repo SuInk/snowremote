@@ -58,6 +58,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var installedApps by mutableStateOf<List<InstalledApp>>(emptyList())
         private set
     private val iconsAsked = mutableSetOf<String>()
+    /// The watched windows (or displays) the computer is putting in place: no clicks or keys for them now.
+    var arranging by mutableStateOf<Set<Long>>(emptySet())
+        private set
     val thumbnails = mutableStateMapOf<Long, Bitmap>()
 
     /// Finished while you weren't looking: "w:<window>" or "t:<session>", until opened.
@@ -209,6 +212,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 val s = runCatching { json.decodeFromString(ConnectionState.serializer(), payload) }.getOrNull() ?: return
                 val was = connection.phase
                 connection = s
+                if (s.phase != was) arranging = emptySet()
                 updateOnTop()
                 when (s.phase) {
                     ConnectionState.PHASE_CONNECTED -> {
@@ -253,6 +257,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 openCreated(s)
                 loadIcons(s)
                 loadThumbnails(s)
+            }
+            Mobilecore.EventArranging -> {
+                val o = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return
+                val id = o["window_id"]?.jsonPrimitive?.long ?: return
+                arranging = if (o["on"]?.jsonPrimitive?.content == "true") arranging + id else arranging - id
             }
             Mobilecore.EventAppList -> {
                 runCatching { json.decodeFromString(InstalledApps.serializer(), payload) }.getOrNull()?.let { installedApps = it.apps }

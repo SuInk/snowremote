@@ -69,9 +69,12 @@ type Server struct {
 
 	bonjourMu   sync.Mutex
 	bonjourStop func()
-	appsMu      sync.Mutex // the installed apps, for switcher.go
-	apps        []platform.InstalledApp
-	appsAt      time.Time
+	holdMu      sync.Mutex // windows whose size is changing, for arranging.go
+	holds       map[uint32]time.Time
+
+	appsMu sync.Mutex // the installed apps, for switcher.go
+	apps   []platform.InstalledApp
+	appsAt time.Time
 
 	iconMu   sync.Mutex
 	icons    map[string][]byte // app icons as PNG by "path@size"; nil entries mean none
@@ -1104,6 +1107,10 @@ type clientConn struct {
 	primary  uint32                // the one opened first or alone
 	abr      *adaptiveController
 
+	arrangeMu    sync.Mutex
+	arrangeTold  map[uint32]bool // the windows the phone was told are being put in place
+	droppedPress bool            // the last press came while windows were put in place (takesInput)
+
 	termMu    sync.Mutex
 	termUnsub map[string]func()
 	uploads   uploads                            // files being received
@@ -1687,7 +1694,10 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 		var req protocol.ResizeWindowRequest
 		if json.Unmarshal(env.Payload, &req) == nil && !protocol.IsDisplayStream(req.WindowID) { // a display has no size to change
 			c.srv.recordOriginalBoundsBeforeResize(req.WindowID, req.Width, req.Height, c)
-			if err := c.srv.plat.ResizeWindow(req.WindowID, req.Width, req.Height); err != nil {
+			c.srv.holdWindow(req.WindowID, resizeMost)
+			err := c.srv.plat.ResizeWindow(req.WindowID, req.Width, req.Height)
+			c.srv.holdWindow(req.WindowID, resizeSettle)
+			if err != nil {
 				c.sendError(env.RequestID, "resize_failed", err.Error())
 			} else {
 				go func() {
@@ -2100,6 +2110,7 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 			}
 		}
 	}
+	go c.watchArranging(ctx, req.WindowID) // before: making a phone's screen is part of the start
 	ctrl, err := c.startCapture(ctx, ws, initOpts, onFrame)
 	if err != nil {
 		cancel()
@@ -2327,6 +2338,9 @@ func (c *clientConn) handleUnlockHost(req protocol.UnlockHostRequest, reqID stri
 // injectInput plays a click, key or text on the computer, from the control channel or the direct
 // (WebRTC) one, and after a click tells the phone whether it landed in a text box.
 func (c *clientConn) injectInput(ev protocol.InputEvent) {
+	if !c.takesInput(ev) {
+		return
+	}
 	_ = c.srv.plat.InjectInput(ev)
 	if ev.Kind == protocol.InputMouseUp && ev.Button == 0 && ev.WindowID != 0 {
 		go c.reportTextFocus(ev.WindowID, ev.RX, ev.RY)

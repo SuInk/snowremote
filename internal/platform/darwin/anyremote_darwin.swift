@@ -1144,11 +1144,13 @@ final class PhoneScreen: @unchecked Sendable {
         if display != nil {
             if physicalID == physical {
                 users += 1
+                let before = size
                 if !askLocked(w: w, h: h) {
                     users -= 1
+                    arranged(token: nil)
                     return nil
                 }
-                fillSoonLocked()
+                fillSoonLocked(moved: size != before) // come back to as it was left: nothing moves
                 return virtualID
             }
             // Another display has it. Switching from that one, its stream is just about to end.
@@ -1254,6 +1256,35 @@ final class PhoneScreen: @unchecked Sendable {
         let main: Bool
     }
 
+    // MARK: Arranging
+
+    /// Until when windows and the screen may still move about, so that a tap could land on the wrong
+    /// thing. A time rather than a flag: whatever goes wrong, taps get through again.
+    private let arrangeLock = NSLock() // of its own: lock is held for seconds while a screen is made
+    private var arrangeUntil = Date.distantPast
+    private var tried: [UInt32: CGRect] = [:] // where each window was last sent, on settleQueue
+    private var arrangeToken = 0 // the shape being filled; an earlier one's fill doesn't end it
+
+    var arranging: Bool {
+        arrangeLock.lock()
+        defer { arrangeLock.unlock() }
+        return Date() < arrangeUntil
+    }
+
+    private func arrange(token: Int? = nil, atMost seconds: Double) {
+        arrangeLock.lock()
+        defer { arrangeLock.unlock() }
+        if let token { arrangeToken = token }
+        arrangeUntil = Date().addingTimeInterval(seconds)
+    }
+
+    /// The windows are where they go, or (nil) the screen is gone.
+    private func arranged(token: Int?) {
+        arrangeLock.lock()
+        defer { arrangeLock.unlock() }
+        if token == nil || token == arrangeToken { arrangeUntil = .distantPast }
+    }
+
     private let shownLock = NSLock() // of its own: lock is held for seconds while a screen is made
     private var shown: Shown?
     var shownNow: Shown? {
@@ -1270,7 +1301,8 @@ final class PhoneScreen: @unchecked Sendable {
     }
 
     private func reshapeLocked(w: Int, h: Int, mirrorPhysical: CGDirectDisplayID = 0, mirrored: UnsafeMutablePointer<Bool>? = nil) -> Bool {
-        autoreleasepool { reshapePooled(w: w, h: h, mirrorPhysical: mirrorPhysical, mirrored: mirrored) }
+        arrange(atMost: 8)
+        return autoreleasepool { reshapePooled(w: w, h: h, mirrorPhysical: mirrorPhysical, mirrored: mirrored) }
     }
 
     private func teardownLocked() {
@@ -1286,6 +1318,16 @@ final class PhoneScreen: @unchecked Sendable {
         return Array(ids.prefix(Int(n)))
     }
 
+    /// Lights the Mac's screen. While it sleeps macOS puts off changes to its screens: windows aren't
+    /// moved, and a virtual screen stays after it is let go.
+    private static func wakeDisplay() {
+        guard CGDisplayIsAsleep(CGMainDisplayID()) != 0 else { return }
+        var id: IOPMAssertionID = 0
+        _ = IOPMAssertionDeclareUserActivity("AnyRemote phone screen" as CFString, kIOPMUserActiveLocal, &id)
+        for _ in 0..<100 where CGDisplayIsAsleep(CGMainDisplayID()) != 0 { Thread.sleep(forTimeInterval: 0.02) }
+        Thread.sleep(forTimeInterval: 0.3) // a Mac without a monitor makes its stand-in anew
+    }
+
     /// A serial number no phone screen there is now has (another AnyRemote's, or one still going
     /// away): macOS doesn't bring up a second screen with the same one.
     private static func freeSerial() -> UInt32 {
@@ -1294,6 +1336,8 @@ final class PhoneScreen: @unchecked Sendable {
     }
 
     private func makePooled(physical: CGDirectDisplayID, w: Int, h: Int) -> Bool {
+        arrange(atMost: 10)
+        Self.wakeDisplay()
         // What was left to do for the display is taken over, and its mode is its own again.
         let before = settling.removeValue(forKey: physical)
         if let before {
@@ -1486,6 +1530,7 @@ final class PhoneScreen: @unchecked Sendable {
     }
 
     private func teardownPooled() {
+        arranged(token: nil)
         guard display != nil else { return }
         if physicalID != 0 {
             var cfg: CGDisplayConfigRef?
@@ -1593,9 +1638,10 @@ final class PhoneScreen: @unchecked Sendable {
     /// macOS squeezes the windows onto the phone's screen while the Dock still has the height it had
     /// on the display, and only then makes the Dock smaller, which leaves a strip of desktop between
     /// them. Once the Dock has settled, the squeezed windows get that strip.
-    private func fillSoonLocked() {
+    private func fillSoonLocked(moved: Bool = true) {
         fillToken += 1
         let token = fillToken
+        if moved || arranging { arrange(token: token, atMost: 4) } // an earlier shape's fill, called off now, may have been under way
         for delay in [1.0, 3.0] { // the second for a busy Mac, whose Dock takes longer
             settleQueue.asyncAfter(deadline: .now() + delay) { [self] in fill(token: token) }
         }
@@ -1613,6 +1659,10 @@ final class PhoneScreen: @unchecked Sendable {
             }
             let known = savedFrames, token = fillToken
             lock.unlock()
+            if isScreenLockedNow() {
+                watchNewcomers(id)
+                return
+            }
             let bounds = CGDisplayBounds(id)
             let out = Self.windowFrames(on: bounds).filter {
                 known[$0.key] == nil && ($0.value.minX < bounds.minX - 2 || $0.value.maxX > bounds.maxX + 2)
@@ -1622,7 +1672,10 @@ final class PhoneScreen: @unchecked Sendable {
                 let still = display != nil && virtualID == id
                 if still { for (num, f) in out { savedFrames[num] = f.offsetBy(dx: max(0, bounds.minX - f.minX), dy: 0) } }
                 lock.unlock()
-                if still { fill(token: token) }
+                if still {
+                    arrange(token: token, atMost: 2)
+                    fill(token: token)
+                }
             }
             watchNewcomers(id)
         }
@@ -1633,7 +1686,17 @@ final class PhoneScreen: @unchecked Sendable {
         let current = display != nil && fillToken == token
         let id = virtualID, was = savedFrames
         lock.unlock()
-        guard current, AXIsProcessTrusted() else { return }
+        guard current, AXIsProcessTrusted() else {
+            arranged(token: token)
+            return
+        }
+        if isScreenLockedNow() {
+            // Windows don't move behind the lock screen, and would pass for ones that won't get
+            // narrower: once it is unlocked.
+            arranged(token: token)
+            settleQueue.asyncAfter(deadline: .now() + 1) { [self] in fill(token: token) }
+            return
+        }
         // AppKit's screens are the main thread's. The headless host has no main run loop: it goes without.
         DispatchQueue.main.async { [self] in
             // By its number, or its size: a screen made after one like it can keep that one's number here.
@@ -1641,6 +1704,7 @@ final class PhoneScreen: @unchecked Sendable {
             guard let screen = NSScreen.screens.first(where: {
                 ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id
             }) ?? NSScreen.screens.first(where: { $0.frame.size == size }) else {
+                arranged(token: token)
                 NSLog("AnyRemote: the phone's screen %u isn't among AppKit's: %@", id, NSScreen.screens.map { "\($0.frame) \($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] ?? "")" }.joined(separator: ", "))
                 return
             }
@@ -1658,9 +1722,13 @@ final class PhoneScreen: @unchecked Sendable {
                     let still = display != nil && fillToken == token
                     lock.unlock()
                     guard still else { return } // the display is its own again: its windows are being put back
+                    // One that won't go there was tried before: no reason to hold the phone again.
+                    if tried[num] != to { arrange(token: token, atMost: 2) }
+                    tried[num] = to
                     Self.place(num, to)
                 }
                 widen(token: token, was: was, bounds: bounds)
+                arranged(token: token) // not when it got wider: that is another token's
             }
         }
     }
@@ -1670,8 +1738,13 @@ final class PhoneScreen: @unchecked Sendable {
     /// still: all of it shows, a little smaller. Only ever wider while the screen is up, so that it
     /// doesn't jump back and forth.
     private func widen(token: Int, was: [UInt32: CGRect], bounds: CGRect) {
-        Thread.sleep(forTimeInterval: 0.4) // apps take a moment to resize
-        let widest = Self.windowFrames(on: bounds).filter { was[$0.key] != nil }.map { $0.value.width }.max() ?? 0
+        // Apps take a moment to resize, a slow one more than that: too wide only counts once it stays so.
+        var widest: CGFloat = 0
+        for wait in [0.4, 0.4, 0.6] {
+            Thread.sleep(forTimeInterval: wait)
+            widest = Self.windowFrames(on: bounds).filter { was[$0.key] != nil }.map { $0.value.width }.max() ?? 0
+            if widest <= bounds.width + 2 { break }
+        }
         lock.lock()
         guard display != nil, users > 0, fillToken == token, Int(widest.rounded(.up)) > size.w + 2 else {
             lock.unlock()
@@ -3057,6 +3130,10 @@ public func ar_phone_screen_away() { PhoneScreen.shared.setAway() }
 
 /// 1 when a stream of this whole display through a phone-shaped screen can start at once: the screen
 /// is still there from before. Otherwise it is made first, which takes the Mac seconds.
+/// 1 while the phone's screen is being made or its windows put in place.
+@_cdecl("ar_phone_screen_arranging")
+public func ar_phone_screen_arranging() -> Int32 { PhoneScreen.shared.arranging ? 1 : 0 }
+
 @_cdecl("ar_phone_screen_ready")
 public func ar_phone_screen_ready(_ windowID: UInt32) -> Int32 {
     guard let d = displayIDOfStream(windowID) else { return 0 }

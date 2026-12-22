@@ -776,6 +776,22 @@ private fun ColumnScope.StreamPane(
         }
         if (videoSize == IntSize.Zero && jpeg == null) {
             CircularProgressIndicator(color = Color.White.copy(alpha = 0.7f))
+        } else if (target.windowId in model.arranging) {
+            // Takes the touches meant for the picture until the windows are where they go.
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).pointerInput(Unit) {
+                    awaitEachGesture { do { val e = awaitPointerEvent(); e.changes.forEach { it.consume() } } while (e.changes.any { it.pressed }) }
+                },
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(50)).padding(horizontal = 18.dp, vertical = 12.dp),
+                ) {
+                    CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                    Text("正在调整窗口…", color = Color.White)
+                }
+            }
         }
     }
 }
@@ -803,6 +819,8 @@ private class InputSender(private val model: AppModel, private val windowId: Lon
     private var clicks = 0
 
     private fun send(ev: JsonObject) {
+        // The computer is putting windows in place: what is under a finger isn't what shows yet.
+        if (windowId in model.arranging && (ev["kind"] as? JsonPrimitive)?.content !in listOf("mouse_up", "key_up")) return
         val withId = JsonObject(ev + ("window_id" to JsonPrimitive(windowId)))
         model.core?.sendInput(withId.toString())
     }

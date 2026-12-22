@@ -149,6 +149,22 @@ struct StreamView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background { if s.target.isDesktop { backdrop } }
             }
+            if s.arranging, s.hasPicture, model.connection.phase == .connected {
+                // Takes the touches meant for the picture until the windows are where they go.
+                ZStack {
+                    Color.black.opacity(0.35)
+                    HStack(spacing: 10) {
+                        ProgressView().tint(.white)
+                        Text("正在调整窗口…").font(.subheadline.weight(.medium)).foregroundStyle(.white)
+                    }
+                    .padding(.horizontal, 18).padding(.vertical, 12)
+                    .background(.ultraThinMaterial, in: Capsule())
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {}
+                .transition(.opacity)
+                .accessibilityElement(children: .combine)
+            }
             if split != nil {
                 RoundedRectangle(cornerRadius: 4)
                     .stroke(isActive ? Color.accentColor : Color.clear, lineWidth: 2)

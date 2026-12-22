@@ -52,6 +52,7 @@ const (
 	MsgStreamStats        MessageType = "stream_stats"
 	MsgInputEvent         MessageType = "input_event"
 	MsgTextFocus          MessageType = "text_focus"
+	MsgArranging          MessageType = "arranging" // Arranging, host to client
 	MsgKeyframeRequest    MessageType = "keyframe_request"
 	MsgFileChunk          MessageType = "file_chunk"
 	MsgFileResult         MessageType = "file_result"
@@ -486,6 +487,13 @@ type StreamStats struct {
 	Width      uint32  `json:"width"`        // pixels
 	Height     uint32  `json:"height"`
 	Direct     bool    `json:"direct"` // sent over the direct (WebRTC) channel
+}
+
+// Arranging tells the phone that the computer is putting the watched window, or the windows of the
+// watched display, in place (On), and when it is done. It takes no clicks for it meanwhile; a phone sends neither clicks nor keys.
+type Arranging struct {
+	WindowID uint32 `json:"window_id"`
+	On       bool   `json:"on"`
 }
 
 // TextFocus tells the phone, after a click, whether it landed in a text box, so the phone can
