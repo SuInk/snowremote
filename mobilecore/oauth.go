@@ -24,8 +24,8 @@ import (
 //     the server client ID and AccountGoogleNonce() as the nonce; hand the ID token it gives to
 //     AccountGoogleSignIn.
 //
-// Each answers AccountStatus JSON like AccountSignIn; a first sign-in makes the account, and the status
-// then carries its recovery_code. AccountOAuthCancel forgets a sign-in given up on. Errors are worded for
+// Each answers AccountStatus JSON like AccountSignIn. A way no account has yet answers new_way instead of
+// signing in: see AccountCreateNew. AccountOAuthCancel forgets a sign-in given up on. Errors are worded for
 // the person; oauth.ErrCanceled's ("已取消登录") needs no alert.
 
 type oauthPending struct {

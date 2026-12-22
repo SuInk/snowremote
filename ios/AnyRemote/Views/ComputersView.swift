@@ -78,12 +78,15 @@ struct ComputerList: View {
                         if all.isEmpty && !unlisted {
                             Text("手机和电脑连同一个 Wi-Fi，电脑上开着 AnyRemote，就会出现在这里。")
                                 .font(.footnote).foregroundStyle(Color.secondary)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity)
                                 .padding(.horizontal, 4)
                                 .listRowBackground(Color.clear)
                                 .listRowSeparator(.hidden)
                         }
                         Button { signingIn = true } label: {
                             Text("登录，在外面也能连").font(.footnote).foregroundStyle(Color.accentColor)
+                                .frame(maxWidth: .infinity)
                         }
                         .padding(.horizontal, 4)
                         .listRowBackground(Color.clear)

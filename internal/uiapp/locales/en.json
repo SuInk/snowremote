@@ -1158,5 +1158,18 @@
   "开机时打开 菜单栏 关闭 语言 更新 版本": "open at login menu bar close language updates version",
   "被控制 权限 保持唤醒 通知 剪贴板 局域网 本机地址": "controlled permissions keep awake notifications clipboard address local network",
   "远程控制 声音 SSH 服务器": "remote control sound SSH servers",
+  "已登录，并绑定了 %s": "Signed in, and linked %s",
+  "已登录，但没能绑定 %s：%s": "Signed in, but couldn't link %s: %s",
+  "%s 还没有对应的账号。如果你以前用别的方式登录过，选「我已有账号」，电脑和手机才会在一起。": "%s has no account yet. If you signed in another way before, choose “I have an account” to keep your computers and phones together.",
+  "我已有账号": "I have an account",
+  "用原来的方式登录一次，%s 会自动绑上去": "Sign in the way you did before; %s is linked to it",
+  "新建账号": "Create a new account",
+  "第一次用 AnyRemote": "I'm new to AnyRemote",
+  "退出登录？": "Sign out?",
+  "这台电脑会离开账号。账号里的手机和其他电脑要重新配对才能连上它；你在外面时，可能就连不上了。": "This computer leaves the account. The account's phones and other computers must pair again to connect to it; while you are away, you may not be able to.",
+  "你已经有账号了吗？": "Do you have an account?",
+  "登录已有账号": "Sign in to your account",
+  "用你原来的方式登录，%s 会自动绑到那个账号。": "Sign in the way you did before; %s is linked to that account.",
+  "上次使用": "Last used",
   "我的": "Me"
 }

@@ -165,7 +165,7 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
             model.unlistedFailure?.let { f ->
                 Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable { failure = f }.padding(horizontal = 8.dp, vertical = 12.dp)) { FailureLabel(f.label) }
             }
-            if (model.offAccounts) TextButton(onClick = { signingIn = true }) { Text("登录，在外面也能连") }
+            if (model.offAccounts) TextButton(onClick = { signingIn = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("登录，在外面也能连") }
             // Servers without AnyRemote, over SSH: only on 设备.
             if (servers) ServersSection(model)
             Spacer(Modifier.height(16.dp))

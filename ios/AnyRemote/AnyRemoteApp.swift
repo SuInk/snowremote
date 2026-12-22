@@ -102,6 +102,11 @@ struct RootView: View {
         .sheet(item: Binding(get: { model.recoveryToShow.map { RecoveryCode(code: $0) } }, set: { if $0 == nil { model.recoveryToShow = nil } })) { r in
             RecoveryCodeSheet(code: r.code)
         }
+        .alert("已登录", isPresented: Binding(get: { model.signInNote != nil }, set: { if !$0 { model.signInNote = nil } })) {
+            Button("好") { model.signInNote = nil }
+        } message: {
+            Text(model.signInNote ?? "")
+        }
         .modifier(ApprovalAlert())
     }
 }
