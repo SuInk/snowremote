@@ -220,7 +220,7 @@ func (a *App) renderTermRow(c *ui.Context, s protocol.TermSessionInfo) {
 // computer doesn't have grayed out.
 func (a *App) renderNewTermButton(c *ui.Context) {
 	t := c.Theme()
-	b := ui.ButtonBase(c.Key("term-new")).Size(30, 28).Radius(8).Shrink(0).Center().Label(tr("新建终端")).Tooltip(tr("新建终端") + " ⌘T").FocusRing(false)
+	b := ui.ButtonBase(c.Key("term-new")).Size(30, 28).Radius(8).Shrink(0).Center().Label(tr("新建终端")).Tooltip(tr("新建终端") + " " + keyLabel("T")).FocusRing(false)
 	b.Background(t.Text.Alpha(map[bool]float32{true: 0.16, false: 0.1}[b.Hovered()]))
 	b.Children(func() { sf(c, "plus", svgPlus, 12).Color(t.Text) })
 	b.PopoverMenuButton(func(m *ui.Menu) {

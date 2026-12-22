@@ -217,7 +217,7 @@ func (a *App) renderMacTopBar(c *ui.Context, rightInset float32) {
 					if toolbarGroupButton(c, "top-send", "square.and.arrow.up", svgUpload, tr("发送文件到电脑")).Clicked() {
 						a.pickAndSendFiles()
 					}
-					if toolbarGroupButton(c, "top-ref", "arrow.clockwise", svgRefresh, tr("刷新")+" ⌘R").Clicked() {
+					if toolbarGroupButton(c, "top-ref", "arrow.clockwise", svgRefresh, tr("刷新")+" "+keyLabel("R")).Clicked() {
 						_ = a.conn.RefreshState()
 					}
 				})

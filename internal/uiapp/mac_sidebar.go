@@ -84,7 +84,7 @@ func (a *App) renderSidebarCard(c *ui.Context, barH float32) {
 		ui.Row(c).FillWidth().Height(max(float32(desktopBarH)-sideMargin, barH-sideMargin)).Shrink(0).Padding(0, sideInset, 0, 0).
 			AlignItems(ui.Center).Gap(2).DragWindow().Children(func() {
 			ui.Spacer(c)
-			add := ui.ButtonBase(c.Key("side-add")).Size(28, 28).Radius(7).Center().Shrink(0).Label(tr("添加电脑")).Tooltip(tr("添加电脑") + " ⌘K").FocusRing(false)
+			add := ui.ButtonBase(c.Key("side-add")).Size(28, 28).Radius(7).Center().Shrink(0).Label(tr("添加电脑")).Tooltip(tr("添加电脑") + " " + keyLabel("K")).FocusRing(false)
 			sideFill(c, add, false)
 			add.Children(func() { sf(c, "plus", svgPlus, 15).Color(t.Text.Alpha(0.75)) })
 			if add.Clicked() {
@@ -687,7 +687,7 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 			Panel: func(p ui.Element) { p.MinWidth(232).Radius(12) },
 			Item:  func(it ui.Element) { it.Radius(7) },
 		})
-		gear := ui.ButtonBase(c.Key("side-prefs")).Size(30, 30).Radius(8).Shrink(0).Center().Label(tr("设置")).Tooltip(tr("设置") + " ⌘,").FocusRing(false)
+		gear := ui.ButtonBase(c.Key("side-prefs")).Size(30, 30).Radius(8).Shrink(0).Center().Label(tr("设置")).Tooltip(tr("设置") + " " + keyLabel(",")).FocusRing(false)
 		sideFill(c, gear, a.page == navPreferences)
 		gear.Children(func() { sf(c, "gearshape", svgGear, 15).Color(t.Text.Alpha(0.6)) })
 		if gear.Clicked() {

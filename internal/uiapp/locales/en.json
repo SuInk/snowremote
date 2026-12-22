@@ -1084,7 +1084,7 @@
   "这台 Mac · 仅局域网": "This Mac · LAN only",
   "这台 Mac · 可被连接": "This Mac · reachable",
   "将文件拖入上方画面可直接发到远端": "Drop files onto the preview above to send them",
-  "快捷键 ⌘1–⌘9 快速切换在线电脑": "Press ⌘1–⌘9 to switch online computers",
+  "快捷键 %s–%s 快速切换在线电脑": "Press %s–%s to switch online computers",
   "输入那台 Mac 的登录密码…": "Enter that Mac's login password…",
   "显示密码": "Show password",
   "验证并保存": "Verify & Save",
