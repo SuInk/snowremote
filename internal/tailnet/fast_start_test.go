@@ -1,11 +1,15 @@
 package tailnet
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
+	"tailscale.com/types/netmap"
 	"tailscale.com/wgengine/magicsock"
 )
 
@@ -62,5 +66,26 @@ func TestRestoreNetmap(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, cacheDir, "gone-peer")); err == nil {
 			t.Fatal("an old peer is still there")
 		}
+	}
+}
+
+// Right after signing in, the map comes before this device has chosen a relay. It is saved, but has
+// to be saved again: a start from it would spend 3 seconds measuring where UDP doesn't get through.
+func TestNetmapWithoutRelayIsSavedAgain(t *testing.T) {
+	dir := t.TempDir()
+	nm := func(relay tailcfg.DERPRegionID) *netmap.NetworkMap {
+		return &netmap.NetworkMap{
+			SelfNode:     (&tailcfg.Node{ID: 1, StableID: "me", Name: "phone.", User: 1, Key: key.NewNode().Public(), HomeDERP: relay}).View(),
+			UserProfiles: map[tailcfg.UserID]tailcfg.UserProfileView{1: (&tailcfg.UserProfile{ID: 1, LoginName: "me@example.com"}).View()},
+		}
+	}
+	if err := storeNetmap(context.Background(), dir, nm(0)); !errors.Is(err, errNoHomeRelay) {
+		t.Fatalf("without a relay: %v, want errNoHomeRelay", err)
+	}
+	if saved, _ := os.ReadDir(dir); len(saved) == 0 {
+		t.Fatal("a map without a relay is still better than none")
+	}
+	if err := storeNetmap(context.Background(), dir, nm(3)); err != nil {
+		t.Fatalf("with a relay: %v", err)
 	}
 }

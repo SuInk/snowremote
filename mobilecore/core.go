@@ -278,6 +278,7 @@ func (c *Core) Connect(endpoints string) {
 	go func() {
 		// Happy-Eyeballs race across LAN and Tailscale/WireGuard candidates, keeping the winning
 		// TCP connection open so WebSocket + E2EE handshake starts immediately with no second dial.
+		began := time.Now()
 		ep, preConn, preVia := clientconn.RaceEndpoints(ctx, cands)
 		if !c.current(seq) {
 			if preConn != nil {
@@ -285,7 +286,7 @@ func (c *Core) Connect(endpoints string) {
 			}
 			return
 		}
-		log.Printf("[mobilecore] connect %v: trying %s", cands, ep)
+		log.Printf("[mobilecore] connect %v: trying %s, after %d ms (reached: %v)", cands, ep, time.Since(began).Milliseconds(), preConn != nil)
 		c.dial(ctx, seq, ep, tailnetFallback(cands, ep), preConn, preVia)
 	}()
 }
@@ -358,6 +359,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint, fallback string, 
 	var cli *clientconn.Client
 	// With a Tailscale address left to try, that comes first: the computer may know the device there.
 	ask := c.askToConnect.Load() && fallback == "" && !overlay(endpoint)
+	began := time.Now()
 	cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
 		Context:     ctx,
 		AskApproval: ask,
@@ -500,6 +502,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint, fallback string, 
 		c.setState(StateEvent{Phase: PhaseFailed, Endpoint: endpoint, Host: snap.Host, ErrorCode: code, ErrorMessage: msg})
 		return
 	}
+	log.Printf("[mobilecore] signed in to %s after %d ms", endpoint, time.Since(began).Milliseconds())
 	c.mu.Lock()
 	c.cli = cli
 	c.mu.Unlock()

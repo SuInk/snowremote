@@ -13,6 +13,7 @@ import (
 	"tailscale.com/ipn/ipnlocal"
 	"tailscale.com/ipn/ipnlocal/netmapcache"
 	"tailscale.com/types/logger"
+	"tailscale.com/types/netmap"
 )
 
 // The node keeps the last network map (this device, its peers, the relays) in its state directory,
@@ -100,6 +101,10 @@ func restoreNetmap(dir string) error {
 
 var errNoFreshNetmap = errors.New("tailnet: no network map from the control server yet")
 
+// errNoHomeRelay: the map was saved, but this device's relay isn't in it yet. A start from such a map
+// measures the relays first, which takes 3 seconds where UDP doesn't get through.
+var errNoHomeRelay = errors.New("tailnet: no relay chosen yet")
+
 // saveNetmap writes the running node's network map for its next start.
 func saveNetmap(ctx context.Context, dir string) error {
 	v, ok := backends.Load(dir)
@@ -115,13 +120,23 @@ func saveNetmap(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	store, err := netmapcache.NewStore(ctx, saved)
+	return storeNetmap(ctx, saved, nm)
+}
+
+func storeNetmap(ctx context.Context, dir string, nm *netmap.NetworkMap) error {
+	store, err := netmapcache.NewStore(ctx, dir)
 	if err != nil {
 		return err
 	}
 	cache := netmapcache.NewCache(store)
 	defer cache.Close(ctx)
-	return cache.Store(ctx, nm)
+	if err := cache.Store(ctx, nm); err != nil {
+		return err
+	}
+	if !nm.SelfNode.Valid() || nm.SelfNode.HomeDERP() == 0 {
+		return errNoHomeRelay
+	}
+	return nil
 }
 
 // keepNetmap saves the network map once the control server sent it, and now and then after.
@@ -130,7 +145,7 @@ func keepNetmap(ctx context.Context, dir string) {
 		wait := netmapSaveEvery
 		if err := saveNetmap(ctx, dir); err != nil {
 			wait = netmapSaveRetry
-			if !errors.Is(err, errNoFreshNetmap) {
+			if !errors.Is(err, errNoFreshNetmap) && !errors.Is(err, errNoHomeRelay) {
 				wait = time.Minute
 			}
 		}
