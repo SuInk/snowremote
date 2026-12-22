@@ -162,9 +162,14 @@ func (a *App) renderMacTopBar(c *ui.Context, rightInset float32) {
 	onComputer := a.onComputerPage()
 	connected := a.conn != nil && onComputer
 	// On the redesigned device dashboard (navDevices) with the sidebar visible, the dashboard draws
-	// its own spacious header with chips and actions; leave only a slim window-drag strip at the top.
+	// its own spacious header with chips and actions, which drags the window too; leave only a slim
+	// strip at the top, taller on the pages without that header.
 	if a.page == navDevices && !a.sideHidden {
-		ui.Box(c).FillWidth().Height(14).Shrink(0).DragWindow()
+		h := float32(14)
+		if a.showingAllDevices() || a.chosenDevice().kind != devPC {
+			h = 38
+		}
+		ui.Box(c).FillWidth().Height(h).Shrink(0).DragWindow()
 		return
 	}
 	ui.Box(c).FillWidth().Height(desktopBarH).Shrink(0).DragWindow().Children(func() {
