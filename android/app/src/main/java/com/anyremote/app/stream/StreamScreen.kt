@@ -222,7 +222,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     active = split != null && !splitActive,
                     cursor = if (pointer) cursor else null,
                     label = target.title,
-                    speed = speedText(model, events.stats),
+                    notice = if (model.connection.connecting) "正在重新连接…" else null,
                     onActivate = { if (split != null) splitActive = false },
                     onStarted = { mainStarts++ },
                     onResized = { mainResized = it },
@@ -350,7 +350,12 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                         }
                     }
                 }
-                PanelHeading("画面")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PanelHeading("画面")
+                    Spacer(Modifier.weight(1f))
+                    // How the connection is.
+                    speedText(model, events.stats)?.let { PanelHeading(it) }
+                }
                 PanelRow {
                     Box(Modifier.weight(1f)) {
                         Row {
@@ -497,7 +502,7 @@ private fun RowScope.KeyTile(label: String, onClick: () -> Unit) {
 @Composable
 private fun key2(k: Any, content: @Composable () -> Unit) = androidx.compose.runtime.key(k) { content() }
 
-/// Pictures a second and how long one takes to arrive, for the picture's top right corner.
+/// Pictures a second and how long one takes to arrive, beside 画面 in 操作.
 private fun speedText(model: AppModel, st: StreamStats?): String? = when {
     model.connection.connecting -> "正在重新连接…"
     !model.connection.connected -> null
@@ -555,7 +560,7 @@ private fun ColumnScope.StreamPane(
     typing: Boolean,
     active: Boolean,
     label: String,
-    speed: String? = null,
+    notice: String? = null,
     cursor: MutableState<Offset>? = null,
     onActivate: () -> Unit,
     input: InputSender,
@@ -1028,7 +1033,7 @@ private fun ColumnScope.StreamPane(
                 }
             }
         }
-        speed?.let {
+        notice?.let {
             Text(
                 it, color = Color.White.copy(alpha = 0.85f), maxLines = 1,
                 style = MaterialTheme.typography.labelSmall,
@@ -1045,7 +1050,7 @@ private fun ColumnScope.StreamPane(
             style = MaterialTheme.typography.labelMedium,
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 6.dp, start = 104.dp, end = 104.dp) // clear of the corner's numbers
+                .padding(top = 6.dp, start = 104.dp, end = 104.dp) // clear of the corner's notice
                 .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
                 .padding(horizontal = 10.dp, vertical = 3.dp),
         )

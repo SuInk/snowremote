@@ -167,16 +167,6 @@ struct StreamView: View {
                 .transition(.opacity)
                 .accessibilityElement(children: .combine)
             }
-            if s === session, s.hasPicture, let t = speedText {
-                Text(t)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(Color.white.opacity(0.85))
-                    .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Color(white: 0.2).opacity(0.75), in: Capsule()) // seen on the black beside the picture too
-                    .padding(.top, split == nil ? 6 : 34) // in split screen, under the app's name
-                    .padding(.trailing, 6)
-                    .allowsHitTesting(false)
-            }
             if split != nil {
                 RoundedRectangle(cornerRadius: 4)
                     .stroke(isActive ? Color.accentColor : Color.clear, lineWidth: 2)
@@ -270,15 +260,6 @@ struct StreamView: View {
         }
         .glassButtonStyle()
         .accessibilityLabel(session.mode == .reflow ? (session.target.isDesktop ? "返回并还原屏幕" : "返回并还原窗口") : "返回")
-    }
-
-    /// Pictures a second and how long one takes to show, over the picture's top right corner.
-    private var speedText: String? {
-        guard model.connection.phase == .connected else { return nil }
-        if let st = model.streamStats, st.fps > 0 {
-            return "\(Int(st.fps.rounded())) 帧 · \(Int(st.deliveryMs + session.decodeMs)) ms"
-        }
-        return model.rttMs.map { "\($0) ms" }
     }
 
     private var connectionText: String {
