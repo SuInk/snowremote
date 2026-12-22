@@ -399,6 +399,13 @@ private final class FrameReceiver: NSObject, MobilecoreFrameSinkProtocol {
     }
 }
 
+/// A display link's target that doesn't keep the session alive.
+private final class FlingTick: NSObject {
+    private let run: (CADisplayLink) -> Void
+    init(_ run: @escaping (CADisplayLink) -> Void) { self.run = run }
+    @objc func tick(_ link: CADisplayLink) { run(link) }
+}
+
 /// One window shown on the phone: its stream, how it fits the screen, and the input sent back.
 @MainActor
 final class StreamSession: ObservableObject {
@@ -551,6 +558,7 @@ final class StreamSession: ObservableObject {
 
     func stop() {
         running = false
+        stopFling()
         core?.setWindowSink(windowID, s: nil)
         if alongside {
             core?.stopWindowStream(windowID) // only this pane: the other keeps going
@@ -748,6 +756,7 @@ final class StreamSession: ObservableObject {
 
     /// A click at p (relative to the window), counting quick repeats as double and triple clicks.
     func click(at p: CGPoint, button: Int = 0) {
+        stopFling()
         flushPending()
         var count = 1
         if button == 0, let last = lastClick, Date().timeIntervalSince(last.at) < 0.35,
@@ -772,20 +781,32 @@ final class StreamSession: ObservableObject {
     // leaves a queue of stale steps for the computer to work through.
     private var pendingMove: [String: Any]?
     private var pendingScroll: (p: CGPoint, dx: Double, dy: Double)?
+    private var scrollRest = ScrollRest()
     private var flushScheduled = false
+    private var lastFlush: CFTimeInterval = 0
 
     private func scheduleFlush() {
         guard !flushScheduled else { return }
+        // The first move after a pause goes at once; the ones close behind it wait their turn.
+        let wait = lastFlush + 1.0 / 60 - CACurrentMediaTime()
+        guard wait > 0.001 else { flushPending(); return }
         flushScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in self?.flushPending() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            guard let self, self.flushScheduled else { return } // a click sent it already
+            self.flushPending()
+        }
     }
 
     private func flushPending() {
         flushScheduled = false
+        if pendingMove != nil || pendingScroll != nil { lastFlush = CACurrentMediaTime() }
         if let m = pendingMove { send(m) }
         pendingMove = nil
-        if let sc = pendingScroll, sc.dx.rounded() != 0 || sc.dy.rounded() != 0 {
-            send(["kind": "mouse_scroll", "rx": sc.p.x, "ry": sc.p.y, "delta_x": sc.dx.rounded(), "delta_y": sc.dy.rounded()])
+        if let sc = pendingScroll {
+            let (dx, dy) = scrollRest.take(sc.dx, sc.dy)
+            if dx != 0 || dy != 0 {
+                send(["kind": "mouse_scroll", "rx": sc.p.x, "ry": sc.p.y, "delta_x": dx, "delta_y": dy])
+            }
         }
         pendingScroll = nil
     }
@@ -813,7 +834,41 @@ final class StreamSession: ObservableObject {
         scheduleFlush()
     }
 
+    private var fling: ScrollFling?
+    private var flingAt = CGPoint.zero
+    private var flingLink: CADisplayLink?
+
+    /// The finger let go while scrolling at p, at (vx, vy) points of the window a second: the
+    /// scroll runs on and slows down.
+    func fling(at p: CGPoint, vx: Double, vy: Double) {
+        stopFling()
+        guard running, let f = ScrollFling(vx: vx, vy: vy) else { return }
+        fling = f
+        flingAt = p
+        let link = CADisplayLink(target: FlingTick { [weak self] in self?.flingStep($0) }, selector: #selector(FlingTick.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        flingLink = link
+    }
+
+    private func flingStep(_ link: CADisplayLink) {
+        guard running, !arranging, let (dx, dy) = fling?.step(min(0.1, link.targetTimestamp - link.timestamp)) else {
+            stopFling()
+            return
+        }
+        scroll(at: flingAt, dx: dx, dy: dy)
+    }
+
+    /// Stops a scroll that runs on; says whether there was one (the touch that stops it isn't a click).
+    @discardableResult func stopFling() -> Bool {
+        guard let link = flingLink else { return false }
+        link.invalidate()
+        flingLink = nil
+        fling = nil
+        return true
+    }
+
     func key(_ name: String, modifiers: [String] = []) {
+        stopFling()
         send(["kind": "key_shortcut", "key": name, "modifiers": modifiers])
     }
 

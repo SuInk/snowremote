@@ -17,6 +17,11 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     var onDragMove: ((CGPoint) -> Void)?
     var onDragEnd: ((CGPoint) -> Void)?
     var onScroll: ((CGPoint, Double, Double) -> Void)?
+    /// The finger let go while scrolling: where, and how fast in the window's points a second.
+    var onFling: ((CGPoint, Double, Double) -> Void)?
+    /// A finger came down: stops a scroll that runs on, and says whether there was one.
+    var onTouchDown: (() -> Bool)?
+    private var stoppedFling = false
     /// The space the picture has, while the keyboard is down: reflow shapes the window like it.
     var onViewport: ((CGSize) -> Void)?
     private var reportedViewport: CGSize = .zero
@@ -260,6 +265,20 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
 
     private var interactive: Bool { mode != .handheld }
 
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        let stopped = onTouchDown?() == true
+        // The first finger of a touch says whether its tap only stopped the scroll.
+        if stopped || event?.allTouches?.count == touches.count { stoppedFling = stopped }
+        super.touchesBegan(touches, with: event)
+    }
+
+    /// The finger's (or fingers') speed on the picture, as the window's points a second.
+    private func fling(_ g: UIPanGestureRecognizer, at p: CGPoint, sideways: Bool = true) {
+        let v = g.velocity(in: self), k = Double(windowPointsPerScreenPoint())
+        let (vx, vy) = rotated ? (Double(v.y), Double(-v.x)) : (Double(v.x), Double(v.y))
+        onFling?(p, sideways ? vx * k : 0, vy * k)
+    }
+
     private func installGestures() {
         tap.addTarget(self, action: #selector(handleTap(_:)))
         press.minimumPressDuration = 0.4
@@ -304,11 +323,13 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func handleTwoTap(_ g: UITapGestureRecognizer) {
+        guard !stoppedFling else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         onPointerTap?(1)
     }
 
     @objc private func handleTap(_ g: UITapGestureRecognizer) {
+        guard !stoppedFling else { return } // it stopped the scroll: not a click
         if pointer {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             onPointerTap?(0)
@@ -424,6 +445,9 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
                 onScroll?(at, drag == .scroll ? dx * k : 0, dy * k)
             }
         default:
+            if g.state == .ended, let drag, drag != .movePicture, let at = panAnchor {
+                fling(g, at: at, sideways: drag == .scroll)
+            }
             drag = nil
             panAnchor = nil
         }
@@ -438,6 +462,7 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
             let k = Double(windowPointsPerScreenPoint())
             let (dx, dy) = rotated ? (Double(t.y), Double(-t.x)) : (Double(t.x), Double(t.y))
             onScroll?(c, dx * k, dy * k)
+            if g.state == .ended { fling(g, at: c) }
             return
         }
         offset.x += t.x
@@ -482,6 +507,8 @@ struct RemoteScreen: UIViewRepresentable {
         v.onDragMove = { s.mouseDrag(to: $0) }
         v.onDragEnd = { s.mouseUp(at: $0) }
         v.onScroll = { s.scroll(at: $0, dx: $1, dy: $2) }
+        v.onFling = { s.fling(at: $0, vx: $1, vy: $2) }
+        v.onTouchDown = { s.stopFling() }
         v.onViewport = { size in DispatchQueue.main.async { s.viewport = size } }
         v.onShownWidth = { w in s.shownWidth = w }
         v.onCursor = { c in

@@ -103,16 +103,28 @@ final class TrackpadUIView: UIView {
         let t = g.translation(in: self)
         g.setTranslation(.zero, in: self)
         s.scroll(at: s.cursor, dx: Double(t.x) * 2, dy: Double(t.y) * 2)
+        if g.state == .ended {
+            let v = g.velocity(in: self)
+            s.fling(at: s.cursor, vx: Double(v.x) * 2, vy: Double(v.y) * 2)
+        }
+    }
+
+    private var stoppedFling = false
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        let stopped = session?.stopFling() == true
+        if stopped || event?.allTouches?.count == touches.count { stoppedFling = stopped }
+        super.touchesBegan(touches, with: event)
     }
 
     @MainActor @objc private func handleTap() {
-        guard let s = session else { return }
+        guard let s = session, !stoppedFling else { return } // it stopped the scroll: not a click
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         s.click(at: s.cursor)
     }
 
     @MainActor @objc private func handleTwoTap() {
-        guard let s = session else { return }
+        guard let s = session, !stoppedFling else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         s.click(at: s.cursor, button: 1)
     }

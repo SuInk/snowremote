@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/pion/rtcp"
+	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 
 	"anyremote/internal/protocol"
@@ -106,9 +108,23 @@ func sharedWebRTCAPI() *webrtc.API {
 		se.SetSTUNGatherTimeout(1500 * time.Millisecond)
 		// 1.5s keepalive preserves strict mobile carrier NAT UDP pinholes; 4s disconnect flips fast to WS.
 		se.SetICETimeouts(4*time.Second, 10*time.Second, 1500*time.Millisecond)
-		webrtcAPI = webrtc.NewAPI(webrtc.WithSettingEngine(se))
+		webrtcAPI = newWebRTCAPI(se)
 	})
 	return webrtcAPI
+}
+
+const (
+	mediaMime = "video/x-anyremote" // packets of our own, see media.go
+	mediaPT   = 120
+)
+
+func newWebRTCAPI(se webrtc.SettingEngine) *webrtc.API {
+	me := &webrtc.MediaEngine{}
+	_ = me.RegisterCodec(webrtc.RTPCodecParameters{
+		RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: mediaMime, ClockRate: 90000},
+		PayloadType:        mediaPT,
+	}, webrtc.RTPCodecTypeVideo)
+	return webrtc.NewAPI(webrtc.WithSettingEngine(se), webrtc.WithMediaEngine(me))
 }
 
 // Peer wraps a pion/webrtc PeerConnection for P2P low-latency video frames and input events.
@@ -120,18 +136,19 @@ type Peer struct {
 	audioDC   *webrtc.DataChannel // the computer's sound: unordered, never resent (late sound is useless)
 	connected atomic.Bool
 	sendSeq   atomic.Uint32
-	sealer    Sealer // nil: DTLS only (a peer that doesn't seal)
+	sealer    Sealer       // nil: DTLS only (a peer that doesn't seal)
+	media     *mediaSender // pictures as RTP packets (nil: the other side is older)
 
 	onFrame     func(protocol.VideoFrame)
 	onInput     func(protocol.InputEvent)
 	onCandidate func(protocol.WebRTCCandidatePayload)
 	onState     func(connected bool)
 
-	candMu           sync.Mutex
-	trickleStarted   bool
-	localCandQueue   []protocol.WebRTCCandidatePayload
-	remoteReady      bool
-	remoteCandQueue  []protocol.WebRTCCandidatePayload
+	candMu          sync.Mutex
+	trickleStarted  bool
+	localCandQueue  []protocol.WebRTCCandidatePayload
+	remoteReady     bool
+	remoteCandQueue []protocol.WebRTCCandidatePayload
 
 	asmMu   sync.Mutex
 	pending map[uint32]*frameAssembly
@@ -229,7 +246,9 @@ func NewOfferPeer(iceServers []protocol.ICEServer, cb PeerCallbacks) (*Peer, pro
 		pending:        make(map[uint32]*frameAssembly),
 	}
 	p.bindPeerEvents()
+	p.receiveMedia()
 
+	// The pictures' way to and from versions without media.go, and until media is up.
 	// Ordered, reliable SCTP delivery for video frames: HEVC/H.264 P-frames depend strictly on the
 	// preceding frame in order. Unordered or partially-reliable delivery reassembles 1-chunk P-frames
 	// ahead of multi-chunk P-frames (or drops single chunks), corrupting reference frames and causing
@@ -313,6 +332,7 @@ func NewAnswerPeer(offerSDP protocol.WebRTCSDPPayload, iceServers []protocol.ICE
 		_ = pc.Close()
 		return nil, protocol.WebRTCSDPPayload{}, err
 	}
+	p.offerMedia()
 	answer, err := pc.CreateAnswer(nil)
 	if err != nil {
 		_ = pc.Close()
@@ -399,8 +419,11 @@ func (p *Peer) IsConnected() bool {
 
 func (p *Peer) BufferedFramesBytes() uint64 {
 	p.mu.RLock()
-	dc := p.framesDC
+	dc, media := p.framesDC, p.media
 	p.mu.RUnlock()
+	if media != nil && media.live() {
+		return uint64(media.buffered())
+	}
 	if dc == nil {
 		return 0
 	}
@@ -421,8 +444,11 @@ func (p *Peer) SendVideoFrame(vf protocol.VideoFrame) error {
 // TrySendVideoFrame sends a frame, or returns ErrFrameSkipped when the channel is still busy.
 func (p *Peer) TrySendVideoFrame(vf protocol.VideoFrame) error {
 	p.mu.RLock()
-	dc := p.framesDC
+	dc, media := p.framesDC, p.media
 	p.mu.RUnlock()
+	if media != nil && media.live() {
+		return media.send(vf.WindowID, protocol.EncodeVideoFrame(vf), mediaIsKey(vf))
+	}
 	if dc == nil || dc.ReadyState() != webrtc.DataChannelStateOpen {
 		return errors.New("webrtc frames channel not open")
 	}
@@ -525,10 +551,105 @@ func (p *Peer) SendInput(ev protocol.InputEvent) error {
 
 func (p *Peer) Close() error {
 	p.connected.Store(false)
+	p.mu.RLock()
+	media := p.media
+	p.mu.RUnlock()
+	if media != nil {
+		media.close()
+	}
 	if p.pc != nil {
 		return p.pc.Close()
 	}
 	return nil
+}
+
+// receiveMedia offers to take the pictures as RTP packets, and reports on those that come.
+func (p *Peer) receiveMedia() {
+	if _, err := p.pc.AddTransceiverFromKind(webrtc.RTPCodecTypeVideo, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
+		return
+	}
+	p.pc.OnTrack(func(t *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		// Showing a picture mustn't keep packets waiting.
+		frames := make(chan []byte, 256)
+		defer close(frames)
+		go func() {
+			for raw := range frames {
+				if vf, err := protocol.DecodeVideoFrame(raw); err == nil && p.onFrame != nil {
+					p.onFrame(vf)
+				}
+			}
+		}()
+		ssrc := uint32(t.SSRC())
+		in := newMediaReceiver(func(r []byte) {
+			sealed := p.seal(r)
+			data := binary.BigEndian.AppendUint16(make([]byte, 0, len(sealed)+5), uint16(len(sealed)))
+			data = append(data, sealed...)
+			for len(data)%4 != 0 {
+				data = append(data, 0)
+			}
+			_ = p.pc.WriteRTCP([]rtcp.Packet{&rtcp.ApplicationDefined{SSRC: ssrc, Name: "ARVR", Data: data}})
+		}, func(raw []byte) { frames <- raw })
+		for {
+			pkt, _, err := t.ReadRTP()
+			if err != nil {
+				return
+			}
+			if b, ok := p.open(pkt.Payload); ok {
+				in.onPacket(b)
+			}
+		}
+	})
+}
+
+// offerMedia sends the pictures as RTP packets if the other side offered to take them. The data
+// channel carries them until it answers a probe.
+func (p *Peer) offerMedia() {
+	var tr *webrtc.RTPTransceiver
+	for _, t := range p.pc.GetTransceivers() {
+		if t.Kind() == webrtc.RTPCodecTypeVideo {
+			tr = t
+		}
+	}
+	if tr == nil {
+		return
+	}
+	track, err := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: mediaMime, ClockRate: 90000}, "picture", "anyremote")
+	if err != nil {
+		return
+	}
+	sender, err := p.pc.AddTrack(track)
+	if err != nil {
+		return
+	}
+	var seq uint16 // only the media sender's goroutine writes
+	media := newMediaSender(func(plain []byte) {
+		seq++
+		_ = track.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: seq}, Payload: p.seal(plain)})
+	})
+	p.mu.Lock()
+	p.media = media
+	p.mu.Unlock()
+	go func() {
+		for {
+			pkts, _, err := sender.ReadRTCP()
+			if err != nil {
+				return
+			}
+			for _, pkt := range pkts {
+				app, ok := pkt.(*rtcp.ApplicationDefined)
+				if !ok || app.Name != "ARVR" || len(app.Data) < 2 {
+					continue
+				}
+				n := int(binary.BigEndian.Uint16(app.Data))
+				if len(app.Data) < 2+n {
+					continue
+				}
+				if r, ok := p.open(app.Data[2 : 2+n]); ok {
+					media.onReport(r)
+				}
+			}
+		}
+	}()
 }
 
 func (p *Peer) bindPeerEvents() {

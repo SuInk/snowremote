@@ -58,6 +58,8 @@ class VideoDecoder(
                     val fmt = MediaFormat.createVideoFormat(m, w, h).apply {
                         setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
                         setInteger(MediaFormat.KEY_PRIORITY, 0)
+                        // Twice the pictures there are: the chip runs faster and each is done sooner.
+                        setInteger(MediaFormat.KEY_OPERATING_RATE, 120)
                     }
                     val c = MediaCodec.createDecoderByType(m)
                     c.configure(fmt, s, null, 0)
