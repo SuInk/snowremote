@@ -1,0 +1,64 @@
+package com.anyremote.app.stream
+
+import com.anyremote.app.stream.ScreenDrag.MOVE_PICTURE
+import com.anyremote.app.stream.ScreenDrag.SCROLL
+import com.anyremote.app.stream.ScreenDrag.SCROLL_UP_DOWN
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/// The same cases as the iPhone app's ScreenDragTests.swift.
+class ScreenDragTest {
+    @Test fun zoomedInSidewaysMovesThePicture() {
+        assertEquals(MOVE_PICTURE, ScreenDrag.decide(12f, 0f, wide = true, zoomed = true))
+        assertEquals(MOVE_PICTURE, ScreenDrag.decide(-12f, 5f, wide = true, zoomed = true))
+    }
+
+    @Test fun zoomedInUpAndDownScrollsWithoutDriftingSideways() {
+        assertEquals(SCROLL_UP_DOWN, ScreenDrag.decide(0f, 12f, wide = true, zoomed = true))
+        assertEquals(SCROLL_UP_DOWN, ScreenDrag.decide(4f, -12f, wide = true, zoomed = true))
+    }
+
+    @Test fun aSlantIsOneOrTheOther() {
+        assertEquals(SCROLL_UP_DOWN, ScreenDrag.decide(10f, 10f, wide = true, zoomed = true))
+        assertEquals(MOVE_PICTURE, ScreenDrag.decide(13f, 10f, wide = true, zoomed = true))
+    }
+
+    @Test fun aPictureThatFitsScrollsTheComputerBothWays() {
+        assertEquals(SCROLL, ScreenDrag.decide(12f, 0f, wide = false, zoomed = false))
+        assertEquals(SCROLL, ScreenDrag.decide(0f, 12f, wide = false, zoomed = false))
+        // Pinched larger, but still no wider than the screen: nothing to move to.
+        assertEquals(SCROLL, ScreenDrag.decide(12f, 0f, wide = false, zoomed = true))
+    }
+
+    @Test fun columnsNotZoomedStayAsTheyWere() {
+        assertEquals(MOVE_PICTURE, ScreenDrag.decide(12f, 0f, wide = true, zoomed = false))
+        assertEquals(SCROLL, ScreenDrag.decide(10f, 10f, wide = true, zoomed = false))
+    }
+
+    @Test fun stopsAtTheEdges() {
+        // 300 long over a screen 100 long: up to 100 off the middle either way.
+        assertEquals(50f, ScreenDrag.held(50f, 300f, 100f), 0f)
+        assertEquals(100f, ScreenDrag.held(140f, 300f, 100f), 0f)
+        assertEquals(-100f, ScreenDrag.held(-160f, 300f, 100f), 0f)
+        // No longer than the screen: in the middle.
+        assertEquals(0f, ScreenDrag.held(35f, 60f, 100f), 0f)
+    }
+
+    @Test fun theCursorStaysInsideTheScreen() {
+        assertEquals(0f, ScreenDrag.follow(200f, 0f, 400f, 36f))
+        assertEquals(-10f, ScreenDrag.follow(374f, 0f, 400f, 36f))
+        assertEquals(16f, ScreenDrag.follow(20f, 0f, 400f, 36f))
+        // A screen narrower than two margins: the cursor is kept in its middle.
+        assertEquals(10f, ScreenDrag.follow(10f, 0f, 40f, 36f))
+    }
+
+    @Test fun theCursorMovesLikeATrackpad() {
+        assertEquals(0.5f + 1.3f * 100f / 1000f, ScreenDrag.trackpad(0.5f, 100f, 1000f, 0f, 1f), 1e-5f)
+        // Quick moves go further; zoomed in, slower.
+        assert(ScreenDrag.trackpad(0.5f, 100f, 1000f, 1800f, 1f) > ScreenDrag.trackpad(0.5f, 100f, 1000f, 0f, 1f))
+        assertEquals(0.5f + 1.3f * 100f / 1000f / 2f, ScreenDrag.trackpad(0.5f, 100f, 1000f, 0f, 2f), 1e-5f)
+        // Never off the picture.
+        assertEquals(1f, ScreenDrag.trackpad(0.9f, 900f, 1000f, 0f, 1f))
+        assertEquals(0f, ScreenDrag.trackpad(0.1f, -900f, 1000f, 0f, 1f))
+    }
+}
