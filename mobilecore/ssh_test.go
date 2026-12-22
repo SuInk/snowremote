@@ -74,6 +74,33 @@ func TestOpenSSHCodes(t *testing.T) {
 	if !strings.Contains(sink.text(), "welcome") || !strings.Contains(sink.text(), "LS") {
 		t.Fatalf("output %q", sink.text())
 	}
+	// Speech goes as one line, as a paste once what runs there asked for pastes.
+	heard := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for !strings.Contains(sink.text(), want) && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+		}
+		if !strings.Contains(sink.text(), want) {
+			t.Fatalf("no %q in %q", want, sink.text())
+		}
+	}
+	if err := c.SendSSHVoiceText(" \n "); err == nil {
+		t.Fatal("sent nothing said")
+	}
+	if err := c.SendSSHVoiceText("fix\nthe bug"); err != nil {
+		t.Fatal(err)
+	}
+	heard("FIX THE BUG\r")
+	if strings.Contains(sink.text(), "\x1b[200~") {
+		t.Fatal("pasted without being asked to")
+	}
+	c.noteSSHModes([]byte("x\x1b[?20")) // split between two reads
+	c.noteSSHModes([]byte("04h"))
+	if err := c.SendSSHVoiceText("again"); err != nil {
+		t.Fatal(err)
+	}
+	heard("\x1b[200~AGAIN\x1b[201~\r")
 	c.CloseSSH()
 	time.Sleep(100 * time.Millisecond)
 	sink.mu.Lock()
@@ -81,6 +108,9 @@ func TestOpenSSHCodes(t *testing.T) {
 	sink.mu.Unlock()
 	if !closed {
 		t.Fatal("sink not told the session closed")
+	}
+	if err := c.SendSSHVoiceText("anyone"); err == nil {
+		t.Fatal("spoke to a closed session")
 	}
 	c.RemoveSSHHost(h.ID)
 	if c.SSHHostsJSON() != "[]" {
