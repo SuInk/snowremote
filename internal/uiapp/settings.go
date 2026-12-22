@@ -107,6 +107,11 @@ type UserSettings struct {
 	// ComputerOrder is the sidebar's computers in the order the user dragged them to, by host ID.
 	// Empty: the connected one first, the rest by name.
 	ComputerOrder []string `json:"computer_order,omitempty"`
+	// ComputerGroups are the user's groups of computers, in their order; GroupOf is each computer's
+	// group, by host ID (none: 我的设备); FoldedGroups the ones folded in the sidebar.
+	ComputerGroups []string          `json:"computer_groups,omitempty"`
+	GroupOf        map[string]string `json:"computer_group_of,omitempty"`
+	FoldedGroups   []string          `json:"folded_groups,omitempty"`
 
 	// 通用: keep this computer from sleeping on its own while plugged in, so it stays reachable.
 	KeepAwakeOff bool `json:"keep_awake_off,omitempty"`
