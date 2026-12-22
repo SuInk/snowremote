@@ -1,6 +1,6 @@
 module anyremote
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/creack/pty v1.1.25-0.20260601142114-9246436fffe8
@@ -16,11 +16,11 @@ require (
 	github.com/pion/turn/v5 v5.1.3
 	github.com/pion/webrtc/v4 v4.2.29
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/image v0.48.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/time v0.16.0
-	tailscale.com v1.106.6
+	tailscale.com v1.106.7
 )
 
 require (
@@ -72,7 +72,7 @@ require (
 	golang.org/x/exp v0.0.0-20260908205506-85c1c2202aba // indirect
 	golang.org/x/mobile v0.0.0-20261117202452-47699113848a // indirect
 	golang.org/x/mod v0.43.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/oauth2 v0.37.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/term v0.48.0 // indirect

@@ -1,0 +1,39 @@
+# Builds and tests the Go code on pull requests. Linux only: a private repository's free minutes
+# go ten times as fast on macOS. What only a Mac has is tested on one, before a release.
+name: Go checks
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "**.go"
+      - go.mod
+      - go.sum
+      - .github/workflows/go-checks.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: go build ./...
+      - name: Build for the Mac and Windows
+        run: |
+          GOOS=darwin GOARCH=arm64 go build ./...
+          GOOS=windows GOARCH=amd64 go build ./...
+      - name: Test
+        run: go test ./...
