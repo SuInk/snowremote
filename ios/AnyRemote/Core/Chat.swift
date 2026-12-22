@@ -56,9 +56,14 @@ struct ChatLog {
     /// The last text either side put on a clipboard, so that an echo isn't shown as an arrival.
     mutating func sent(_ hostID: String, _ text: String) { lastText[hostID] = text }
 
+    /// Whether what the computer copied is anything new.
+    func isNew(_ hostID: String, _ text: String) -> Bool {
+        lastText[hostID] != text && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     /// What the computer copied; answers whether it was anything new.
     mutating func arrived(_ hostID: String, _ text: String, at: Date = Date()) -> Bool {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, lastText[hostID] != text else { return false }
+        guard isNew(hostID, text) else { return false }
         sent(hostID, text)
         _ = add(ChatItem(hostID: hostID, kind: .clip, at: at, text: text, status: .done))
         return true
@@ -95,6 +100,8 @@ final class ChatModel: ObservableObject {
     }
 
     func arrived(_ text: String, from id: String) {
+        // Asked every few seconds: the same again must not publish, which would redraw 聊天.
+        guard log.isNew(id, text) else { return }
         if log.arrived(id, text), !isOpen, Date() > quietUntil { unread = true }
     }
 

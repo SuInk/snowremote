@@ -95,7 +95,7 @@ struct ChatView: View {
 
     /// The box at the bottom: attach, send the clipboard, type.
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        HStack(spacing: 8) {
             AttachMenu { chat.send(files: $0, model) }
             PasteButton(supportedContentTypes: [.image, .plainText]) { providers in
                 chat.send(pasted: providers, model)
