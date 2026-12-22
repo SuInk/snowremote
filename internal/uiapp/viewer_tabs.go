@@ -172,20 +172,25 @@ func (a *App) viewerTabName(win protocol.WindowInfo) string {
 
 // renderViewerTabs is the tabs and the + that adds one, in room points of the viewer's bar. Several
 // share it evenly, as a browser's do: short of room they lose their names, then their ×, which a
-// right click has too.
+// right click has too. Where the rest of the bar takes more than counted on (its text is wider in
+// some fonts), they give way, not the buttons after them.
 func (a *App) renderViewerTabs(c *ui.Context, room float32) {
 	t := c.Theme()
 	n := len(a.viewerTabs)
 	tabW := max(34, min(190, room/float32(max(n, 1))-4))
 	named, closes := n == 1 || tabW >= 92, n > 1 && tabW >= 58
+	pad := float32(9)
+	if !named && !closes {
+		pad = 2 // the icon alone, centered in what is left
+	}
 	choose, remove := -1, -1
-	ui.Row(c.Key("vt-tabs")).Role(ui.RoleTabList).Label(tr("标签页")).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("vt-tabs")).Role(ui.RoleTabList).Label(tr("标签页")).Shrink(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
 		for i, win := range a.viewerTabs {
 			if now, ok := a.viewerSource(win); ok {
 				win = now // its title moves on
 			}
 			name, on := a.viewerTabName(win), i == a.viewerTab
-			tab := ui.Row(c.Key(win.WindowID)).Height(26).Shrink(0).Radius(7).AlignItems(ui.Center).Clip()
+			tab := ui.Row(c.Key(win.WindowID)).Height(26).Shrink(1).MinWidth(0).Radius(7).AlignItems(ui.Center).Clip()
 			if n > 1 {
 				tab.Width(tabW)
 			} else {
@@ -197,8 +202,11 @@ func (a *App) renderViewerTabs(c *ui.Context, room float32) {
 				tab.Background(t.Text.Alpha(0.06))
 			}
 			tab.Children(func() {
-				b := ui.ButtonBase(c.Key("tab")).Height(26).Padding(0, 9).Gap(6).Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Center).
+				b := ui.ButtonBase(c.Key("tab")).Height(26).Padding(0, pad).Gap(6).Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Center).
 					Role(ui.RoleTab).AccessSelected(on).Label(name).Tooltip(name).FocusRing(false)
+				if pad < 9 {
+					b.Justify(ui.Center)
+				}
 				b.Children(func() {
 					if app, ok := a.appOf(win); ok {
 						a.renderAppIcon(c, app, 16)

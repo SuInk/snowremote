@@ -221,6 +221,14 @@ func TestViewerTabs(t *testing.T) {
 	pump(t, tt, 600*time.Millisecond, func() bool { return false })
 	snap(t, tt, "viewer_tabs_full.png")
 	apart()
+	// Nor where the rest of the bar is wider, as in other fonts: the tabs give way.
+	app.rttMs = 12345678901
+	for range 3 {
+		tt.Frame()
+	}
+	snap(t, tt, "viewer_tabs_wide_text.png")
+	apart()
+	app.rttMs = 1234
 	if app.showViewerTab(protocol.WindowInfo{WindowID: 701}); len(app.viewerTabs) != viewerTabsMax {
 		t.Fatalf("%d tabs", len(app.viewerTabs))
 	}

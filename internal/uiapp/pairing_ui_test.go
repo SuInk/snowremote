@@ -171,7 +171,7 @@ func TestDesktopLayout(t *testing.T) {
 	tt := ui.NewTesterWith(a.View, 1120, 760, ui.TesterOptions{})
 	tt.SetScale(2)
 	if !pump(t, tt, 3*time.Second, func() bool {
-		return tt.HasText("我的设备") && tt.HasText("这台 Mac") && !tt.HasText("帮别人远程协助")
+		return tt.HasText("我的设备") && tt.HasText(thisComputerName()) && !tt.HasText("帮别人远程协助")
 	}) {
 		t.Fatalf("desktop home; texts: %v", tt.Texts())
 	}

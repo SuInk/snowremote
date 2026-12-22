@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"fmt"
+	"net"
 	"testing"
 	"time"
 
@@ -41,15 +42,24 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 	until("电脑", func() bool { return tt.HasText("在线 1") && tt.HasText("miku.local") && tt.HasText("我的") })
 	snap(t, tt, "phone_computers.png")
 
-	// A card goes into the computer's desktop once connected; 取消 stops that.
+	// A card goes into the computer's desktop once connected; 取消 stops that. The computer doesn't
+	// answer yet: on this machine it would be connected before 取消 is clicked.
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	found[0].Endpoint = silent.Addr().String()
+	until("the computer that doesn't answer", func() bool { return tt.HasText("miku.local") })
 	click("miku.local")
 	if !a.connecting || !a.wantDesktop || a.page != navDevices {
 		t.Fatalf("the card did not head for the desktop: connecting %v, wantDesktop %v, page %d", a.connecting, a.wantDesktop, a.page)
 	}
 	click("取消")
-	if a.connecting || a.wantDesktop {
+	if a.connecting || a.wantDesktop || a.conn != nil {
 		t.Fatal("取消 did not stop it")
 	}
+	found[0].Endpoint = ep
 
 	click("终端")
 	until("终端, not connected", func() bool {
