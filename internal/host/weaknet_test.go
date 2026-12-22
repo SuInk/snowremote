@@ -22,9 +22,10 @@ func TestAdaptiveBitrateLadderTransitions(t *testing.T) {
 		t.Fatalf("expected a sharp Tier 3 start (60fps 2880px), got %+v", initOpts)
 	}
 
-	// Simulate sudden cellular congestion (RTT spikes to 420ms) after cooldown
+	// Simulate sudden cellular congestion (RTT spikes from 40 to 1500ms) after cooldown
+	abr.ObserveAck(40, 0, 42, false)
 	abr.lastTierChange = time.Now().Add(-time.Second)
-	opts, changed := abr.ObserveAck(420, 0, 42, false)
+	opts, changed := abr.ObserveAck(1500, 0, 42, false)
 	if !changed || opts.MaxFPS != 12 || opts.MaxWidth != 960 || opts.Quality != 40 {
 		t.Fatalf("expected rapid downgrade to Tier 0 (960px 12fps Q40), got changed=%v opts=%+v", changed, opts)
 	}

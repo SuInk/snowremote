@@ -778,8 +778,8 @@ const (
 type InputEvent struct {
 	WindowID   uint32         `json:"window_id"`
 	Kind       InputEventKind `json:"kind"`
-	RX         float64        `json:"rx,omitempty"`
-	RY         float64        `json:"ry,omitempty"`
+	RX         float64        `json:"rx"` // always sent: 0 is the left edge, and the Mac takes a missing one for the middle
+	RY         float64        `json:"ry"`
 	Button     int            `json:"button,omitempty"` // 0=left, 1=right, 2=middle
 	ClickCount int            `json:"click_count,omitempty"`
 	DeltaX     float64        `json:"delta_x,omitempty"`

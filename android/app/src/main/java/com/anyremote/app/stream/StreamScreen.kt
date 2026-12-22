@@ -3,6 +3,10 @@ package com.anyremote.app.stream
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.os.Build
+import android.os.SystemClock
+import android.view.Choreographer
+import android.view.InputDevice
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -94,10 +98,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -199,7 +205,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     model, target, alongside = false, mode = mode, privacy = privacy, typing = typing,
                     active = split != null && !splitActive,
                     cursor = if (pointer) cursor else null,
-                    label = statusText(model, target.title, events.stats),
+                    label = target.title,
+                    speed = speedText(model, events.stats),
                     onActivate = { if (split != null) splitActive = false },
                     onStarted = { mainStarts++ },
                     onResized = { mainResized = it },
@@ -439,18 +446,12 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
 @Composable
 private fun key2(k: Any, content: @Composable () -> Unit) = androidx.compose.runtime.key(k) { content() }
 
-/// The window's name, and how the picture is doing: how long a frame takes to arrive, how many
-/// come, and how big each is — enough to tell what makes it lag.
-private fun statusText(model: AppModel, title: String, st: StreamStats?): String {
-    val parts = mutableListOf(title)
-    if (model.connection.connected) {
-        if (st != null && st.fps > 0) {
-            parts.add("画面 ${st.deliveryMs.toInt()} ms")
-            parts.add("${Math.round(st.fps)} fps")
-            parts.add(if (st.kbPerFrame < 10) String.format("%.1f KB", st.kbPerFrame) else "${st.kbPerFrame.toInt()} KB")
-        } else model.rttMs?.let { parts.add("$it ms") }
-    } else if (model.connection.connecting) parts.add("正在重新连接…")
-    return parts.joinToString(" · ")
+/// Pictures a second and how long one takes to arrive, for the picture's top right corner.
+private fun speedText(model: AppModel, st: StreamStats?): String? = when {
+    model.connection.connecting -> "正在重新连接…"
+    !model.connection.connected -> null
+    st != null && st.fps > 0 -> "${Math.round(st.fps)} 帧 · ${st.deliveryMs.toInt()} ms"
+    else -> model.rttMs?.let { "$it ms" }
 }
 
 /// A short line on what happened to the clipboard shared with the computer.
@@ -503,6 +504,7 @@ private fun ColumnScope.StreamPane(
     typing: Boolean,
     active: Boolean,
     label: String,
+    speed: String? = null,
     cursor: MutableState<Offset>? = null,
     onActivate: () -> Unit,
     input: InputSender,
@@ -529,6 +531,15 @@ private fun ColumnScope.StreamPane(
     val currentPrivacy by rememberUpdatedState(privacy)
     val activate by rememberUpdatedState(onActivate)
     val longPressMs = LocalViewConfiguration.current.longPressTimeoutMillis
+
+    DisposableEffect(input) { onDispose { input.stopFling() } }
+
+    // Touches come as the finger moves, not gathered up for the next frame.
+    val view = LocalView.current
+    DisposableEffect(view) {
+        if (Build.VERSION.SDK_INT >= 30) view.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_POINTER)
+        onDispose { if (Build.VERSION.SDK_INT >= 30) view.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_NONE) }
+    }
 
     val decoder = remember(target.windowId) {
         VideoDecoder(
@@ -740,7 +751,7 @@ private fun ColumnScope.StreamPane(
     val touchGestures = Modifier
         .pointerInput(target.windowId) {
             detectTapGestures(
-                onTap = { p -> relative(p)?.let { input.click(it, 0) } },
+                onTap = { p -> if (!input.stoppedFling) relative(p)?.let { input.click(it, 0) } },
                 onLongPress = { p ->
                     relative(p)?.let {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -757,6 +768,7 @@ private fun ColumnScope.StreamPane(
                 var from = down.position
                 var drag: ScreenDrag? = null
                 var pinched = false
+                val speed = ScrollSpeed()
                 while (true) {
                     val ev = awaitPointerEvent()
                     val pressed = ev.changes.filter { it.pressed }
@@ -769,6 +781,7 @@ private fun ColumnScope.StreamPane(
                         offset = clamp(offset + pan, ns)
                         ev.changes.forEach { it.consume() }
                         drag = null
+                        speed.reset()
                         pinched = true
                     } else {
                         val ch = pressed[0]
@@ -793,11 +806,16 @@ private fun ColumnScope.StreamPane(
                             ScreenDrag.SCROLL, ScreenDrag.SCROLL_UP_DOWN -> {
                                 val at = relative(from) ?: Offset(0.5f, 0.5f)
                                 val k = pointsPerPixel()
-                                input.scroll(at, if (drag == ScreenDrag.SCROLL) d.x * k else 0f, d.y * k)
+                                val side = if (drag == ScreenDrag.SCROLL) d.x * k else 0f
+                                input.scroll(at, side, d.y * k)
+                                speed.add(ch.uptimeMillis, side, d.y * k)
                                 ch.consume()
                             }
                         }
                     }
+                }
+                if (drag == ScreenDrag.SCROLL || drag == ScreenDrag.SCROLL_UP_DOWN) {
+                    input.fling(relative(from) ?: Offset(0.5f, 0.5f), speed.at(currentEvent.changes.maxOf { it.uptimeMillis }))
                 }
             }
         }
@@ -821,7 +839,7 @@ private fun ColumnScope.StreamPane(
                 }
             }
             when (first) {
-                "tap" -> {
+                "tap" -> if (!input.stoppedFling) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     cursor?.value?.let { input.click(it, 0) }
                 }
@@ -851,6 +869,7 @@ private fun ColumnScope.StreamPane(
                     val twoFrom = System.currentTimeMillis()
                     var twoMoved = 0f
                     var pinched = false
+                    val scrollSpeed = ScrollSpeed()
                     while (true) {
                         val ev = awaitPointerEvent()
                         val pressed = ev.changes.filter { it.pressed }
@@ -865,6 +884,7 @@ private fun ColumnScope.StreamPane(
                                 // Not zoomed in: two fingers scroll where the cursor is, as on a trackpad.
                                 val k = pointsPerPixel()
                                 cursor?.value?.let { input.scroll(it, pan.x * k, pan.y * k) }
+                                scrollSpeed.add(pressed.maxOf { it.uptimeMillis }, pan.x * k, pan.y * k)
                             } else {
                                 val ns = (scale * z).coerceIn(1f, 5f)
                                 scale = ns
@@ -879,8 +899,11 @@ private fun ColumnScope.StreamPane(
                         }
                         ev.changes.forEach { it.consume() }
                     }
+                    if (two && !pinched) {
+                        cursor?.value?.let { c -> input.fling(c, scrollSpeed.at(currentEvent.changes.maxOf { it.uptimeMillis })) }
+                    }
                     // Two fingers down and up again, hardly moved: a right click.
-                    if (two && !pinched && twoMoved < touchSlop && System.currentTimeMillis() - twoFrom < 300) {
+                    if (two && !pinched && !input.stoppedFling && twoMoved < touchSlop && System.currentTimeMillis() - twoFrom < 300) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         cursor?.value?.let { input.click(it, 1) }
                     }
@@ -909,6 +932,7 @@ private fun ColumnScope.StreamPane(
                 // Touching a pane makes it the one keys and typing go to.
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
+                    input.touchDown()
                     activate()
                 }
             }
@@ -953,13 +977,24 @@ private fun ColumnScope.StreamPane(
                 }
             }
         }
-        // The window's name (and how the picture is doing), small, over the top of the picture.
+        speed?.let {
+            Text(
+                it, color = Color.White.copy(alpha = 0.85f), maxLines = 1,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .background(Color(0xFF333333).copy(alpha = 0.75f), RoundedCornerShape(50))
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
+            )
+        }
+        // The window's name, small, over the top of the picture.
         Text(
             label, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.labelMedium,
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 6.dp, start = 48.dp, end = 48.dp)
+                .padding(top = 6.dp, start = 104.dp, end = 104.dp) // clear of the corner's numbers
                 .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
                 .padding(horizontal = 10.dp, vertical = 3.dp),
         )
@@ -1007,6 +1042,32 @@ private val KEYS = listOf(
     Triple("^C", "c", listOf("ctrl")),
 )
 
+/// How fast a scroll goes, in the window's points a second, for when the finger lets go.
+private class ScrollSpeed {
+    private val tracker = VelocityTracker()
+    private var gone = Offset.Zero
+    private var last = 0L
+
+    fun add(ms: Long, dx: Float, dy: Float) {
+        gone += Offset(dx, dy)
+        last = ms
+        tracker.addPosition(ms, gone)
+    }
+
+    fun reset() {
+        tracker.resetTracking()
+        gone = Offset.Zero
+        last = 0L
+    }
+
+    /// The speed at ms: none when the finger rested before it let go.
+    fun at(ms: Long): Offset {
+        if (last == 0L || ms - last > 80) return Offset.Zero
+        val v = tracker.calculateVelocity()
+        return Offset(v.x, v.y)
+    }
+}
+
 /// Clicks, scrolls, keys and text for one window, as the core's input events.
 private class InputSender(private val model: AppModel, private val windowId: Long) {
     private var lastClick = 0L
@@ -1020,8 +1081,52 @@ private class InputSender(private val model: AppModel, private val windowId: Lon
         model.core?.sendInput(withId.toString())
     }
 
+    private var fling: ScrollFling? = null
+    private var flingAt = Offset.Zero
+    private var flingLast = 0L
+    private val flingFrame = object : Choreographer.FrameCallback {
+        override fun doFrame(now: Long) {
+            val dt = if (flingLast == 0L) 1f / 60 else ((now - flingLast) / 1e9f).coerceIn(0f, 0.1f)
+            flingLast = now
+            val d = if (windowId in model.arranging) null else fling?.step(dt)
+            if (d == null) {
+                fling = null
+                return
+            }
+            scroll(flingAt, d.first, d.second)
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    /// The touch now down stopped a scroll that ran on: its tap isn't a click.
+    var stoppedFling = false
+        private set
+
+    fun touchDown() {
+        stoppedFling = stopFling()
+    }
+
+    /// The finger let go while scrolling at p, at v points of the window a second: the scroll runs
+    /// on and slows down.
+    fun fling(p: Offset, v: Offset) {
+        stopFling()
+        fling = ScrollFling.of(v.x, v.y) ?: return
+        flingAt = p
+        flingLast = 0L
+        Choreographer.getInstance().postFrameCallback(flingFrame)
+    }
+
+    /// Stops a scroll that runs on; says whether there was one.
+    fun stopFling(): Boolean {
+        val was = fling != null
+        fling = null
+        Choreographer.getInstance().removeFrameCallback(flingFrame)
+        return was
+    }
+
     /// A click, counting quick repeats as double and triple clicks.
     fun click(p: Offset, button: Int) {
+        stopFling()
         flush()
         val now = System.currentTimeMillis()
         clicks = if (button == 0 && now - lastClick < 350 && (p - lastPoint).getDistance() < 0.03f) minOf(clicks + 1, 3) else 1
@@ -1054,19 +1159,25 @@ private class InputSender(private val model: AppModel, private val windowId: Lon
     // Moves come faster than the computer's picture changes: at most one per screen refresh, the
     // latest, so a quick swipe never leaves a queue of stale steps (as on the iPhone).
     private var pendingMove: JsonObject? = null
+    private var lastMove = 0L
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private val flusher = Runnable { flush() }
 
     private fun flush() {
         main.removeCallbacks(flusher)
-        pendingMove?.let { send(it) }
+        pendingMove?.let {
+            send(it)
+            lastMove = SystemClock.uptimeMillis()
+        }
         pendingMove = null
     }
 
     private fun move(ev: JsonObject) {
         val first = pendingMove == null
         pendingMove = ev
-        if (first) main.postDelayed(flusher, 16)
+        // The first move after a pause goes at once; the ones close behind it wait their turn.
+        val wait = lastMove + 16 - SystemClock.uptimeMillis()
+        if (wait <= 0) flush() else if (first) main.postDelayed(flusher, wait)
     }
 
     fun mouseMove(p: Offset) = move(buildJsonObject { put("kind", "mouse_move"); put("rx", p.x); put("ry", p.y) })
@@ -1074,18 +1185,11 @@ private class InputSender(private val model: AppModel, private val windowId: Lon
     fun mouseDrag(p: Offset) = move(buildJsonObject { put("kind", "mouse_drag"); put("rx", p.x); put("ry", p.y); put("button", 0) })
 
     /// Finger moved by (dx, dy) window points: dragging down shows what's above.
-    private var restX = 0f
-    private var restY = 0f
+    private val rest = ScrollRest()
 
     fun scroll(p: Offset, dx: Float, dy: Float) {
-        // Whole points only; what's left over adds to the next move, so a slow drag still scrolls.
-        restX += dx
-        restY += dy
-        val sx = Math.round(restX)
-        val sy = Math.round(restY)
+        val (sx, sy) = rest.take(dx, dy)
         if (sx == 0 && sy == 0) return
-        restX -= sx
-        restY -= sy
         send(buildJsonObject {
             put("kind", "mouse_scroll"); put("rx", p.x); put("ry", p.y)
             put("delta_x", sx.toDouble()); put("delta_y", sy.toDouble())
@@ -1093,6 +1197,7 @@ private class InputSender(private val model: AppModel, private val windowId: Lon
     }
 
     fun key(name: String, modifiers: List<String>) {
+        stopFling()
         send(buildJsonObject {
             put("kind", "key_shortcut"); put("key", name)
             putJsonArray("modifiers") { modifiers.forEach { add(JsonPrimitive(it)) } }
