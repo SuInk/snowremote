@@ -48,6 +48,9 @@ class ClipboardShare(private val app: Application, private val model: AppModel) 
         if (model.connection.connected) model.core?.requestClipboard()
     }
 
+    /// Text sent from this phone: when the computer reports it, it isn't put back here.
+    fun noteOwn(text: String) { prefs.edit().putString(KEY, hash(text)).apply() }
+
     private fun fromComputer(text: String) {
         val h = hash(text)
         if (prefs.getString(KEY, null) == h) return

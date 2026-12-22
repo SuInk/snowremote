@@ -1841,8 +1841,8 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				},
 				OnClipboard: func(text string) {
 					a.runUI(func() {
-						a.noteRemoteClipboard(text) // 聊天 shows it (mac_chat.go)
-						if a.settings.AutoClipboardSync && a.hasSvc && text != "" {
+						// 聊天 shows it (mac_chat.go). The same again isn't put over what was copied here since.
+						if a.noteRemoteClipboard(text) && a.settings.AutoClipboardSync && a.hasSvc {
 							a.services.WriteClipboard(text)
 						}
 					})

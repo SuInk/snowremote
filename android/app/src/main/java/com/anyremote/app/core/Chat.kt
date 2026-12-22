@@ -135,6 +135,7 @@ class ChatModel private constructor(private val model: AppModel) {
         log = next
         model.viewModelScope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { core.sendClipboard(text) } }
+            if (r.isSuccess) model.clipboard.noteOwn(text)
             log = log.update(id) {
                 r.fold({ _ -> it.copy(state = ChatItem.State.DONE) }, { e -> it.copy(state = ChatItem.State.FAILED, error = e.message ?: "发送失败") })
             }

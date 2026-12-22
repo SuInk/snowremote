@@ -59,6 +59,7 @@ type macChatState struct {
 	chatSeq    int
 	chatUnread int
 	chatDraft  string
+	chatAsking bool   // askChatClipboard is at it
 	chatLast   string // the last text either side put on a clipboard, so an echo isn't shown twice
 	chatScroll ui.ScrollState
 }
@@ -97,16 +98,49 @@ func (a *App) updateChat(id int, fn func(*chatItem)) {
 	}
 }
 
-// noteRemoteClipboard shows what the computer copied, unless it is what was just sent from here.
-func (a *App) noteRemoteClipboard(text string) {
+// noteRemoteClipboard shows what the computer copied, unless it is what was just sent from here,
+// and answers whether it was anything new.
+func (a *App) noteRemoteClipboard(text string) bool {
 	if strings.TrimSpace(text) == "" || text == a.chatLast {
-		return
+		return false
 	}
 	a.chatLast = text
 	a.addChat(chatItem{kind: chatClip, text: text, state: chatDone})
 	if !(a.page == navChat && a.mode != modeWindowStream) {
 		a.chatUnread++
 	}
+	return true
+}
+
+// askChatClipboard asks for what the computer copied every few seconds while 聊天 is shown: the
+// computer tells of a new copy by itself only while a window is watched.
+func (a *App) askChatClipboard() {
+	if a.chatAsking {
+		return
+	}
+	a.chatAsking = true
+	go func() {
+		for {
+			more := make(chan bool, 1)
+			a.runUI(func() {
+				a.chatAsking = a.page == navChat && a.mode != modeWindowStream && a.conn != nil
+				if a.chatAsking {
+					conn := a.conn
+					go func() { _ = conn.RequestClipboard() }()
+				}
+				more <- a.chatAsking
+			})
+			select {
+			case m := <-more:
+				if !m {
+					return
+				}
+			case <-time.After(time.Minute): // the app is closing
+				return
+			}
+			time.Sleep(3 * time.Second)
+		}
+	}()
 }
 
 // sendChatText puts text on the computer's clipboard.
@@ -255,6 +289,9 @@ func (a *App) renderChatToolbar(c *ui.Context) {
 func (a *App) renderMacChat(c *ui.Context) {
 	t := c.Theme()
 	a.chatUnread = 0
+	if a.conn != nil {
+		a.askChatClipboard()
+	}
 	host := a.chatHost()
 	var items []chatItem
 	for _, it := range a.chatItems {

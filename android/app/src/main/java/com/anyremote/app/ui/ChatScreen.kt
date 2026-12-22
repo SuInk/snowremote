@@ -67,6 +67,7 @@ import com.anyremote.app.core.chat
 import com.anyremote.app.core.humanSize
 import com.anyremote.app.core.shortHomePath
 import com.anyremote.app.core.tools
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -80,7 +81,11 @@ fun ChatScreen(model: AppModel) {
     val items = chat.log.of(chat.currentHost())
     val connected = model.connection.connected
     val list = rememberLazyListState()
-    LaunchedEffect(connected) { if (connected) chat.opened() }
+    LaunchedEffect(connected) {
+        if (connected) chat.opened()
+        // The computer tells of a new copy by itself only while a window is shown: ask.
+        while (connected) { delay(3000); model.clipboard.requestFromComputer() }
+    }
     LaunchedEffect(items.lastOrNull()?.id) { if (items.isNotEmpty()) list.animateScrollToItem(items.size - 1) }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Scaffold(topBar = {

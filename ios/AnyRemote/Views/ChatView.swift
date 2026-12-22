@@ -49,12 +49,14 @@ struct ChatView: View {
             }
         }
         .modelPrompts(when: true)
-        .onAppear {
-            chat.isOpen = true
-            chat.opened(model)
-        }
+        .onAppear { chat.isOpen = true }
         .onDisappear { chat.isOpen = false }
-        .onChange(of: connected) { _, on in if on { chat.opened(model) } }
+        .task(id: connected) {
+            guard connected else { return }
+            chat.opened(model)
+            // The computer tells of a new copy by itself only while a window is shown: ask.
+            while (try? await Task.sleep(for: .seconds(3))) != nil { model.requestComputerClipboard() }
+        }
     }
 
     private var empty: some View {
