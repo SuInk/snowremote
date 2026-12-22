@@ -127,7 +127,7 @@ const (
 // hidden, beside the traffic lights.
 func sideToggleButton(c *ui.Context, key, label string) ui.Element {
 	t := c.Theme()
-	b := ui.ButtonBase(c.Key(key)).Size(28, 28).Radius(7).Center().Shrink(0).Label(label).Tooltip(label + " ⌘\\").FocusRing(false)
+	b := ui.ButtonBase(c.Key(key)).Size(28, 28).Radius(7).Center().Shrink(0).Label(label).Tooltip(label + " " + keyLabel("\\")).FocusRing(false)
 	sideFill(c, b, false)
 	b.Children(func() { sf(c, "sidebar.left", svgSidebar, 15).Color(t.Text.Alpha(0.75)) })
 	return b

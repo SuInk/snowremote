@@ -444,7 +444,7 @@ func (a *App) renderDeviceRow(c *ui.Context, d sideDevice, shortcut int) {
 				badgeBg = accent.Alpha(0.18)
 			}
 			ui.Box(c).Height(19).Padding(0, 5.5).Radius(5).Shrink(0).Center().Background(badgeBg).Children(func() {
-				ui.Text(c, fmt.Sprintf("⌘%d", shortcut)).FontSize(10).FontWeight(500).FontFeatures("tnum").TextColor(subCol).SingleLine()
+				ui.Text(c, keyLabel(fmt.Sprint(shortcut))).FontSize(10).FontWeight(500).FontFeatures("tnum").TextColor(subCol).SingleLine()
 			})
 		}
 	})
@@ -1868,7 +1868,7 @@ func (a *App) renderPreviewFootStrip(c *ui.Context, w float32, connected bool) {
 				c.Toast(tr("已把本机剪贴板发到电脑"))
 			}
 		} else {
-			ui.Text(c, tr("快捷键 ⌘1–⌘9 快速切换在线电脑")).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+			ui.Text(c, fmt.Sprintf(tr("快捷键 %s–%s 快速切换在线电脑"), keyLabel("1"), keyLabel("9"))).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
 		}
 	})
 }
