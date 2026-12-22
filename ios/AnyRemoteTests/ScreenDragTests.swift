@@ -39,3 +39,19 @@ final class ScreenDragTests: XCTestCase {
         XCTAssertEqual(ScreenDrag.held(35, length: 60, from: 0, to: 100), 20)
     }
 }
+
+final class CursorFollowTests: XCTestCase {
+    func testWellInsideNothingMoves() {
+        XCTAssertEqual(ScreenDrag.follow(200, from: 0, to: 400, margin: 36), 0)
+    }
+
+    func testPastAnEdgeThePictureComesAlong() {
+        // The cursor 10 past the right edge's margin: the picture moves 10 to the left.
+        XCTAssertEqual(ScreenDrag.follow(374, from: 0, to: 400, margin: 36), -10)
+        XCTAssertEqual(ScreenDrag.follow(20, from: 0, to: 400, margin: 36), 16)
+    }
+
+    func testAScreenNarrowerThanTwoMarginsKeepsItInTheMiddle() {
+        XCTAssertEqual(ScreenDrag.follow(10, from: 0, to: 40, margin: 36), 10)
+    }
+}

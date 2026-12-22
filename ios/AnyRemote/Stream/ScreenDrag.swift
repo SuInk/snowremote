@@ -21,6 +21,16 @@ enum ScreenDrag: Equatable {
 
     /// Where a side of the picture `length` long may start on a screen side from `lo` to `hi`: over
     /// all of it when it's longer, never showing a gap, and in the middle when it isn't.
+    /// How far to move the picture along one side of the screen, from `lo` to `hi`, so a cursor at
+    /// `at` stays `margin` inside it: zoomed in, the picture follows the cursor to the screen's
+    /// edges, as a Mac's zoom does. Nothing while it is well inside.
+    static func follow(_ at: CGFloat, from lo: CGFloat, to hi: CGFloat, margin: CGFloat) -> CGFloat {
+        let m = min(margin, (hi - lo) / 2)
+        if at < lo + m { return lo + m - at }
+        if at > hi - m { return hi - m - at }
+        return 0
+    }
+
     static func held(_ start: CGFloat, length: CGFloat, from lo: CGFloat, to hi: CGFloat) -> CGFloat {
         length > hi - lo ? min(lo, max(hi - length, start)) : (lo + hi - length) / 2
     }

@@ -24,7 +24,12 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     var onShownWidth: ((CGFloat) -> Void)?
     /// The window's size in points on the computer, to turn finger movement into scroll distance.
     var windowPoints: CGSize = CGSize(width: 1440, height: 900)
-    var cursor: CGPoint? { didSet { layoutCursor() } }
+    var cursor: CGPoint? {
+        didSet {
+            if cursor != oldValue { followCursor() }
+            layoutCursor()
+        }
+    }
     /// Worked like a trackpad (the whole desktop's 鼠标): one finger moves the cursor, a tap clicks
     /// at it, two fingers scroll, a long press right-clicks or, moved, drags from the cursor.
     var pointer = false
@@ -200,6 +205,24 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         let r = shownRect()
         let across = rotated ? r.height : r.width
         return across > 0 ? windowPoints.width / across : 1
+    }
+
+    /// Zoomed in, the picture moves to keep the cursor on screen, as a Mac's zoom does: moved to an
+    /// edge, the part of the computer past it comes into view.
+    private func followCursor() {
+        guard let c = cursor, zoom > 1.01, bounds.width > 0 else { return }
+        let p = viewPoint(c)
+        let margin: CGFloat = 36
+        let dx = ScreenDrag.follow(p.x, from: bounds.minX, to: bounds.maxX, margin: margin)
+        let dy = ScreenDrag.follow(p.y, from: bounds.minY, to: bounds.maxY, margin: margin)
+        guard dx != 0 || dy != 0 else { return }
+        keyboardAnchor = nil
+        offset.x += dx
+        offset.y += dy
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layoutImage()
+        CATransaction.commit()
     }
 
     private func layoutCursor() {
