@@ -392,7 +392,7 @@ fun ApprovalDialog(acct: AccountModel, a: PendingApproval) {
 }
 
 /// How an account signed in, as a person reads it.
-/// After 我已有账号: whether the new way was added to the account.
+/// After 以前用过: whether the new way was added to the account.
 @Composable
 fun LinkResultDialog(acct: AccountModel, r: AccountModel.LinkResult) {
     AlertDialog(

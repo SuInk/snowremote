@@ -1582,7 +1582,7 @@ final class AppModel: ObservableObject {
         startAccountPolling()
     }
 
-    /// 新建账号: makes the account for the way just signed in with.
+    /// 第一次用: makes the account for the way just signed in with.
     func createNewAccount() async {
         await accountAction({ core in
             var err: NSError?
@@ -1592,7 +1592,7 @@ final class AppModel: ObservableObject {
         }) { signedInWith($0) }
     }
 
-    /// 我已有账号: back to the ways to sign in; the next one also adds the new way.
+    /// 以前用过: back to the ways to sign in; the next one also adds the new way.
     func useExistingAccount() {
         core?.accountUseExisting()
         accountError = nil

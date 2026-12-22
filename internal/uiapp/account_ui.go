@@ -806,9 +806,9 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 	asking := a.askingNewWay()
 	switch {
 	case asking:
-		title = tr("你已经有账号了吗？")
+		title = tr("以前用过 AnyRemote 吗？")
 	case a.acctUseExisting:
-		title = tr("登录已有账号")
+		title = tr("用原来的方式登录")
 	case home:
 		title = tr("登录")
 	case email:
@@ -858,7 +858,7 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 		return
 	}
 	if a.acctUseExisting {
-		ui.Text(c, fmt.Sprintf(tr("用你原来的方式登录，%s 会自动绑到那个账号。"), providerName(a.acctNewWay.Provider))).
+		ui.Text(c, fmt.Sprintf(tr("登录后，%s 也会绑上，以后两种方式都能用。"), providerName(a.acctNewWay.Provider))).
 			FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).FillWidth()
 	}
 	if home {

@@ -12,8 +12,8 @@ import (
 //
 // One person has one account; GitHub, Google and the rest are only ways into it. So a way nobody signed
 // in with before doesn't quietly make a second account: the sign-in asks (askNewWay) whether there is
-// one already. 我已有账号 goes back to the buttons, and signing in the old way adds the new one to it
-// (accountsession.Session.UseExisting); 新建账号 makes the account.
+// one already. 以前用过 goes back to the buttons, and signing in the old way adds the new one to it
+// (accountsession.Session.UseExisting); 第一次用 makes the account.
 
 // newWayAsked takes a sign-in's answer that its way has no account yet. False: it has one.
 func (a *App) newWayAsked(st accountsession.Status) bool {
@@ -54,7 +54,7 @@ func (a *App) renderNewWay(c *ui.Context) {
 	if l := a.acctNewWay.Label; l != "" {
 		who = name + " (" + l + ")"
 	}
-	ui.Text(c, fmt.Sprintf(tr("%s 还没有对应的账号。如果你以前用别的方式登录过，选「我已有账号」，电脑和手机才会在一起。"), who)).
+	ui.Text(c, fmt.Sprintf(tr("这是你第一次用 %s 登录。如果在电脑或手机上用别的方式登录过，选「以前用过」，它们才会在一起。"), who)).
 		FontSize(12.5).LineHeight(1.5).TextColor(t.TextMuted).FillWidth()
 	ui.Box(c).Height(4)
 	choice := func(key, title, sub string) bool {
@@ -71,11 +71,11 @@ func (a *App) renderNewWay(c *ui.Context) {
 		})
 		return b.Clicked() && !a.acctBusy
 	}
-	if choice("newway-existing", tr("我已有账号"), fmt.Sprintf(tr("用原来的方式登录一次，%s 会自动绑上去"), name)) {
+	if choice("newway-existing", tr("以前用过"), fmt.Sprintf(tr("用原来的方式登录一次，以后 %s 也能登录"), name)) {
 		a.acctUseExisting, a.acctErr = true, ""
 		a.acct.UseExisting()
 	}
-	if choice("newway-create", tr("新建账号"), tr("第一次用 AnyRemote")) {
+	if choice("newway-create", tr("第一次用"), tr("直接开始")) {
 		var st accountsession.Status
 		a.accountCall(func() (err error) { st, err = a.acct.CreateNew(); return err }, func(err error) {
 			if err == nil {

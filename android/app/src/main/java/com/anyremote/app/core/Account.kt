@@ -292,13 +292,13 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         prefs.edit().putString(KEY_WAY, provider).apply()
     }
 
-    /// 新建账号: makes the account for the way just signed in with.
+    /// 第一次用: makes the account for the way just signed in with.
     fun createNew() {
         val c = core ?: return
         call({ c.accountCreateNew() }) { signedInWith(it) }
     }
 
-    /// 我已有账号: back to the ways to sign in; the next one also adds the new way.
+    /// 以前用过: back to the ways to sign in; the next one also adds the new way.
     fun useExisting() {
         core?.accountUseExisting()
         error = null
