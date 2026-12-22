@@ -88,6 +88,8 @@ extension AppModel {
 
     func noteUploadProgress(_ data: Data) {
         guard let p = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        if let id = p["upload_id"] as? String,
+           chat.progress(id, sent: (p["sent"] as? NSNumber)?.int64Value ?? 0, total: (p["total"] as? NSNumber)?.int64Value ?? 0) { return }
         if let id = p["upload_id"] as? String, transferProgress[id] != nil {
             let sent = (p["sent"] as? NSNumber)?.doubleValue ?? 0, total = (p["total"] as? NSNumber)?.doubleValue ?? 0
             transferProgress[id] = total > 0 ? sent / total : 0

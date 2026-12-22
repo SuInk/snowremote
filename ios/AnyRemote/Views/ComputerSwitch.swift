@@ -26,6 +26,7 @@ struct ComputerCapsule: View {
             }
         .buttonStyle(.plain)
         .contextMenu {
+            ChatButton(model: model)
             Button { model.filesSheet = true } label: { Label("电脑文件", systemImage: "folder") }
             Button { model.portForwardSheet = true } label: { Label("端口转发", systemImage: "arrow.left.arrow.right") }
             PowerMenu(host: host, confirming: $confirming)

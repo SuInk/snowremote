@@ -782,6 +782,7 @@ private struct ConnectedComputerMenu: View {
                 }
             }
             Divider()
+            ChatButton(model: model)
             Button { model.filesSheet = true } label: { Label("电脑文件", systemImage: "folder") }
             Button { model.portForwardSheet = true } label: { Label("端口转发", systemImage: "arrow.left.arrow.right") }
             PowerMenu(host: host, confirming: $confirming)

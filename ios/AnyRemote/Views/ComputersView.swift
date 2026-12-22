@@ -243,6 +243,8 @@ private struct CurrentConnectionRow: View {
                 } label: {
                     Label("传文件", systemImage: "doc.on.doc")
                 }
+                ChatButton(model: model)
+                Button { model.filesSheet = true } label: { Label("电脑文件", systemImage: "folder") }
                 PowerMenu(host: s.host, confirming: $confirmingPower)
                 Divider()
             }

@@ -24,6 +24,7 @@ extension AppModel {
     func computerClipboard(_ data: Data) {
         guard let r = try? JSONDecoder().decode([String: String].self, from: data),
               let text = r["text"], !text.isEmpty else { return }
+        chat.arrived(text, from: connection.host.hostID)
         let h = Self.clipHash(text)
         let d = UserDefaults.standard
         guard d.string(forKey: Self.lastClipKey) != h else { return }
@@ -46,7 +47,8 @@ extension AppModel {
         do {
             try core.sendClipboard(text)
             // What the phone sends will come back from the computer: not news.
-            UserDefaults.standard.set(Self.clipHash(text), forKey: Self.lastClipKey)
+            Self.noteOwnClip(text)
+            chat.sentElsewhere(text, to: connection.host.hostID)
             if let paste {
                 // The computer's clipboard has it once the message arrives; the key comes after it.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: paste)
@@ -56,6 +58,9 @@ extension AppModel {
             clipNotice = "没发出去：\(error.localizedDescription)"
         }
     }
+
+    /// Text sent from this phone: when the computer reports it, it isn't put back here.
+    static func noteOwnClip(_ text: String) { UserDefaults.standard.set(clipHash(text), forKey: lastClipKey) }
 
     private static func clipHash(_ s: String) -> String {
         SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()

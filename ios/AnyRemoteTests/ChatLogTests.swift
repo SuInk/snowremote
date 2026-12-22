@@ -1,0 +1,42 @@
+import XCTest
+@testable import AnyRemote
+
+// The same cases as the Android app's ChatLogTest.kt.
+final class ChatLogTests: XCTestCase {
+    private func text(_ host: String, _ s: String) -> ChatItem { ChatItem(hostID: host, kind: .text, text: s) }
+
+    func testTextJustSentDoesNotComeBackAsAnArrival() {
+        var log = ChatLog()
+        log.sent("a", "hi")
+        _ = log.add(text("a", "hi"))
+        XCTAssertFalse(log.arrived("a", "hi"))
+        XCTAssertTrue(log.arrived("a", "other"))
+        XCTAssertEqual(log.of("a").map(\.text), ["hi", "other"])
+        XCTAssertFalse(log.arrived("a", "other")) // asked again: the same
+        XCTAssertTrue(log.arrived("a", "hi")) // copied anew on the computer
+    }
+
+    func testEachComputerHasItsOwnConversation() {
+        var log = ChatLog()
+        XCTAssertTrue(log.arrived("a", "x"))
+        XCTAssertTrue(log.arrived("b", "x"))
+        XCTAssertEqual(log.of("a").count, 1)
+        XCTAssertEqual(log.of("b").count, 1)
+        XCTAssertFalse(log.arrived("a", " \n"))
+    }
+
+    func testTheOldestGoAndUpdatesFindTheirItem() {
+        var log = ChatLog()
+        var last = 0
+        for i in 0..<(ChatLog.max + 5) { last = log.add(text("a", "\(i)")) }
+        XCTAssertEqual(log.items.count, ChatLog.max)
+        XCTAssertEqual(log.items.first?.text, "5")
+        log.update(last) { $0.status = .done }
+        XCTAssertEqual(log.items.filter { $0.status == .done }.count, 1)
+    }
+
+    func testPaths() {
+        XCTAssertEqual(shortHomePath("/Users/me/Downloads/AnyRemote/a.png"), "~/Downloads/AnyRemote/a.png")
+        XCTAssertEqual(shortHomePath("/tmp/a"), "/tmp/a")
+    }
+}
