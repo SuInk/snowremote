@@ -91,7 +91,6 @@ import androidx.compose.runtime.LaunchedEffect
 @Composable
 fun DevicesScreen(model: AppModel) {
     var addingSsh by remember { mutableStateOf(false) }
-    var menu by remember { mutableStateOf(false) }
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
@@ -105,12 +104,8 @@ fun DevicesScreen(model: AppModel) {
                         model.refreshComputers()
                         scope.launch { delay(1200); refreshing = false }
                     }) { Icon(Icons.Filled.Refresh, "刷新", Modifier.rotate(turn)) }
-                    Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.Add, "添加") }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("添加服务器（SSH / VNC / RDP）") }, onClick = { menu = false; addingSsh = true })
-                        }
-                    }
+                    // The one thing to add: its page at once, not a menu of one.
+                    IconButton(onClick = { addingSsh = true }) { Icon(Icons.Filled.Add, "添加服务器（SSH / VNC / RDP）") }
                 },
             )
         },
