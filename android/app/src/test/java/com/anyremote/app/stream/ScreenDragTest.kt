@@ -43,4 +43,22 @@ class ScreenDragTest {
         // No longer than the screen: in the middle.
         assertEquals(0f, ScreenDrag.held(35f, 60f, 100f), 0f)
     }
+
+    @Test fun theCursorStaysInsideTheScreen() {
+        assertEquals(0f, ScreenDrag.follow(200f, 0f, 400f, 36f))
+        assertEquals(-10f, ScreenDrag.follow(374f, 0f, 400f, 36f))
+        assertEquals(16f, ScreenDrag.follow(20f, 0f, 400f, 36f))
+        // A screen narrower than two margins: the cursor is kept in its middle.
+        assertEquals(10f, ScreenDrag.follow(10f, 0f, 40f, 36f))
+    }
+
+    @Test fun theCursorMovesLikeATrackpad() {
+        assertEquals(0.5f + 1.3f * 100f / 1000f, ScreenDrag.trackpad(0.5f, 100f, 1000f, 0f, 1f), 1e-5f)
+        // Quick moves go further; zoomed in, slower.
+        assert(ScreenDrag.trackpad(0.5f, 100f, 1000f, 1800f, 1f) > ScreenDrag.trackpad(0.5f, 100f, 1000f, 0f, 1f))
+        assertEquals(0.5f + 1.3f * 100f / 1000f / 2f, ScreenDrag.trackpad(0.5f, 100f, 1000f, 0f, 2f), 1e-5f)
+        // Never off the picture.
+        assertEquals(1f, ScreenDrag.trackpad(0.9f, 900f, 1000f, 0f, 1f))
+        assertEquals(0f, ScreenDrag.trackpad(0.1f, -900f, 1000f, 0f, 1f))
+    }
 }
