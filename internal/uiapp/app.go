@@ -154,8 +154,10 @@ type App struct {
 	hostOffAsk     bool    // 设置: the 关闭控制 question is open
 	viewerShown    bool    // its picture has been opened
 	viewerQuitting bool
-	viewerAppID    string          // the app whose icon it wears
-	termAwait      map[string]bool // the sessions there were when a new terminal was asked for
+	viewerTabs     []protocol.WindowInfo // what its tabs show; the open one is activeWindow
+	viewerTab      int                   // the open one's place among them
+	viewerAppID    string                // the app whose icon it wears
+	termAwait      map[string]bool       // the sessions there were when a new terminal was asked for
 	termAwaitAt    time.Time
 
 	// Remote Connection & Seamless Auto-Reconnect State

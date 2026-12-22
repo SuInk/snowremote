@@ -25,8 +25,9 @@ import (
 // On the Mac a remote window or desktop opens in a window of its own, with its own icon in the
 // Dock: the app's icon (Codex for Codex), so it sits among the Mac's own windows as the app does.
 // macOS gives an app one Dock icon, so each one is a viewer: the same app started again (open -n)
-// with -viewer, connected to that computer, showing that one picture and nothing else. Closing it
-// ends the stream and the viewer with it.
+// with -viewer, connected to that computer, showing its pictures and nothing else: the one it was
+// opened for, and others of that computer in tabs (viewer_tabs.go). Closing it ends the stream and
+// the viewer with it.
 
 // viewerSpawns says whether this app opens remote windows in viewers: any desktop main window does
 // when running as a real app window (not a viewer itself, phone layout, or headless go test).
@@ -122,6 +123,7 @@ func (a *App) viewerFrame() {
 			a.viewerShown = true
 			a.viewerDressed(*a.activeWindow)
 		}
+		a.syncViewerTabs()
 		if !a.viewerFrameFitted && a.streamBitmap != nil {
 			fw, fh := a.streamBitmap.Size()
 			if fw > 0 && fh > 0 {
@@ -141,19 +143,30 @@ func (a *App) viewerFrame() {
 // viewerDressed titles the viewer's window after what it shows and gives it the app's Dock icon:
 // the computer's copy of the icon, asked for, or this Mac's copy of the same app meanwhile.
 func (a *App) viewerDressed(win protocol.WindowInfo) {
+	a.viewerTitled(win)
+	if a.win != nil && win.Bounds.Width > 0 && win.Bounds.Height > 0 {
+		a.fitViewerWindow(win.Bounds.Width, win.Bounds.Height, true)
+	}
+}
+
+// viewerTitled is viewerDressed without the window's size, which stays from one tab to another.
+func (a *App) viewerTitled(win protocol.WindowInfo) {
 	title := win.AppName
 	if win.Title != "" && win.Title != title {
 		title += " — " + win.Title
 	}
 	title += " · " + a.hostDisplayName()
-	if a.win != nil {
-		a.win.SetTitle(title)
-		if win.Bounds.Width > 0 && win.Bounds.Height > 0 {
-			a.fitViewerWindow(win.Bounds.Width, win.Bounds.Height, true)
-		}
+	if a.win == nil {
+		return // headless: no window, no Dock
 	}
+	a.win.SetTitle(title)
 	if protocol.IsDisplayStream(win.WindowID) {
-		return // the whole desktop keeps AnyRemote's icon
+		// The whole desktop has AnyRemote's icon.
+		if a.viewerAppID != "" {
+			a.viewerAppID = ""
+			_ = mygo.App.Dock.SetIcon(appIconPNG)
+		}
+		return
 	}
 	if win.AppPath != "" {
 		if raw, err := mygo.Shell.FileIcon(win.AppPath, 256); err == nil && len(raw) > 0 {
@@ -168,7 +181,7 @@ func (a *App) viewerDressed(win protocol.WindowInfo) {
 
 // onViewerIcon puts the computer's icon for the viewer's app in the Dock.
 func (a *App) onViewerIcon(ic protocol.AppIcon) {
-	if !a.viewer || ic.AppID == "" || ic.AppID != a.viewerAppID || len(ic.PNG) == 0 {
+	if !a.viewer || a.win == nil || ic.AppID == "" || ic.AppID != a.viewerAppID || len(ic.PNG) == 0 {
 		return
 	}
 	_ = mygo.App.Dock.SetIcon(withAnyRemoteBadge(ic.PNG))
