@@ -11,7 +11,7 @@ import (
 	"anyremote/internal/protocol"
 )
 
-// The bar over a remote window: the route and delay beside the name, then the actions in order, all
+// The bar over a remote window: the route and delay, then the actions in order, all
 // inside the window and none over another, down to the narrowest desktop layout.
 func TestStreamBarOrder(t *testing.T) {
 	if testing.Short() {

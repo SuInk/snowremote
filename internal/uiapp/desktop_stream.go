@@ -145,9 +145,10 @@ func displayWindow(d protocol.DisplayInfo) protocol.WindowInfo {
 	}
 }
 
-// renderDesktopStreamBar is the main area's bar while a window is open. What is being looked at and
-// how it is doing are on the left (back, the window or a viewer's tabs, 仅观看, the route and delay); what can be done to
-// it is on the right, the most used first, ⋯ last. Beside the sidebar in a narrow window the buttons lose their words.
+// renderDesktopStreamBar is the main area's bar while a window is open. What is being looked at is on
+// the left (back, the window or a viewer's tabs, 仅观看). On the right is how it is doing (the route,
+// delay and frame rate), then what can be done to it, the most used first, ⋯ last. Beside the sidebar
+// in a narrow window the buttons lose their words.
 func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 	t := c.Theme()
 	win := *a.activeWindow
@@ -213,6 +214,7 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 					ui.Text(c, tr("仅观看")).FontSize(10.5).Bold().TextColor(t.Warning).SingleLine()
 				})
 			}
+			ui.Spacer(c)
 			label := a.connectedRoute()
 			if !a.sideHidden && !a.viewer {
 				label = a.hostDisplayName() + " · " + label
@@ -255,7 +257,6 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 				a.settings.ShowStatsHUD = !a.settings.ShowStatsHUD
 				a.saveSettings()
 			}
-			ui.Spacer(c)
 
 			barPill := func(key, sym string, ic *ui.SVG, text string, active, menu bool) ui.Element {
 				b := ui.ButtonBase(c.Key(key)).Height(24).Padding(0, 9).Radius(6).Gap(5).Shrink(0).

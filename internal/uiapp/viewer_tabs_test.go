@@ -110,7 +110,7 @@ func TestViewerTabs(t *testing.T) {
 		if tabs != len(app.viewerTabs) {
 			t.Errorf("%d tabs drawn of %d", tabs, len(app.viewerTabs))
 		}
-		for _, name := range []string{"新标签页", "快捷键", "传文件", "更多"} {
+		for _, name := range []string{"新标签页", app.connectedRoute() + " · " + app.frameRateText(), "快捷键", "传文件", "更多"} {
 			info, ok := tt.Access(name)
 			if !ok {
 				t.Fatalf("no %q", name)
