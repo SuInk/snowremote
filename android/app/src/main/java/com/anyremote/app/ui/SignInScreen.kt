@@ -95,7 +95,7 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null) {
             modifier = Modifier.widthIn(max = 480.dp).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
         ) {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (acct.usingExisting) "登录已有账号" else if (acct.newWay != null) "你已经有账号了吗？" else "登录", style = if (acct.newWay != null) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text(if (acct.usingExisting) "用原来的方式登录" else if (acct.newWay != null) "以前用过 AnyRemote 吗？" else "登录", style = if (acct.newWay != null) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 if (acct.newWay != null) TextButton(onClick = { acct.leaveNewWay() }, enabled = !acct.working) { Text("返回") }
                 else if (close != null) TextButton(onClick = close) { Text("取消") }
             }
@@ -103,15 +103,15 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null) {
                 val name = wayName(w.provider)
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    if (acct.usingExisting) "用你原来的方式登录，$name 会自动绑到那个账号。"
-                    else "$name${if (w.label.isEmpty()) "" else "（${w.label}）"}还没有对应的账号。如果你以前用别的方式登录过，选「我已有账号」，电脑和手机才会在一起。",
+                    if (acct.usingExisting) "登录后，$name 也会绑上，以后两种方式都能用。"
+                    else "这是你第一次用 $name${if (w.label.isEmpty()) " " else "（${w.label}）"}登录。如果在电脑或手机上用别的方式登录过，选「以前用过」，它们才会在一起。",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth(),
                 )
                 if (!acct.usingExisting) {
                     Spacer(Modifier.height(24.dp))
-                    Choice("我已有账号", "用原来的方式登录一次，$name 会自动绑上去", !acct.working) { acct.useExisting() }
+                    Choice("以前用过", "用原来的方式登录一次，以后 $name 也能登录", !acct.working) { acct.useExisting() }
                     Spacer(Modifier.height(10.dp))
-                    Choice("新建账号", "第一次用 AnyRemote", !acct.working) { acct.createNew() }
+                    Choice("第一次用", "直接开始", !acct.working) { acct.createNew() }
                     if (acct.busy) {
                         Spacer(Modifier.height(16.dp))
                         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -177,7 +177,7 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null) {
     }
 }
 
-/// One answer to 你已经有账号了吗？
+/// One answer to 以前用过 AnyRemote 吗？
 @Composable
 private fun Choice(title: String, sub: String, enabled: Boolean, onClick: () -> Unit) {
     OutlinedButton(
