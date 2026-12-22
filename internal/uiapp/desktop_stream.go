@@ -131,17 +131,24 @@ func (a *App) openDisplay(d protocol.DisplayInfo) {
 		return
 	}
 	a.leaveStreamIfOpen()
-	a.openWindowStreamWithMode(protocol.WindowInfo{
+	a.openWindowStreamWithMode(displayWindow(d), ConvertColumnSlice)
+}
+
+// displayWindow is a screen as a window to stream.
+func displayWindow(d protocol.DisplayInfo) protocol.WindowInfo {
+	return protocol.WindowInfo{
 		WindowID: d.DisplayID,
 		AppID:    "desktop",
 		AppName:  tr("整个桌面"),
 		Title:    d.Name,
 		Bounds:   d.Bounds,
-	}, ConvertColumnSlice)
+	}
 }
 
-// renderDesktopStreamBar is the main area's bar while a window is open: back, the window, and what
-// can be done to it.
+// renderDesktopStreamBar is the main area's bar while a window is open. What is being looked at is on
+// the left (back, the window or a viewer's tabs, 仅观看). On the right is how it is doing (the route,
+// delay and frame rate), then what can be done to it, the most used first, ⋯ last. Beside the sidebar
+// in a narrow window the buttons lose their words.
 func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 	t := c.Theme()
 	win := *a.activeWindow
@@ -149,7 +156,16 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 	if a.viewer {
 		barH = ViewerBarHeight // a window of its own: a slim bar, the picture gets the rest
 	}
-	ui.Box(c).FillWidth().Height(barH).Shrink(0).DragWindow().Children(func() {
+	bar := ui.Box(c.Key("ds-bar")).FillWidth().Height(barH).Shrink(0).DragWindow()
+	// Beside the sidebar the words may not fit, nor beside a viewer's tabs. The width is 0 before the
+	// first layout.
+	w := bar.Bounds().W
+	full := float32(760)
+	if a.viewer {
+		full = 420 + 130*float32(len(a.viewerTabs))
+	}
+	compact := w > 0 && w-rightInset < full
+	bar.Children(func() {
 		ui.Row(c).FillWidth().FillHeight().Padding(0, rightInset+12, 0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 			if a.viewer {
 				ui.Box(c).Width(60).Shrink(0) // the traffic lights
@@ -175,13 +191,23 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 				a.computerCapsule(c)
 				ui.Box(c).Width(0.5).Height(18).Shrink(0).Background(t.Text.Alpha(0.12))
 			}
-			if app, ok := a.appOf(win); ok {
-				a.renderAppIcon(c, app, 20)
-			}
-			name := win.AppName
-			ui.Text(c, name).FontSize(14).FontWeight(600).SingleLine().Shrink(0)
-			if win.Title != "" && win.Title != name {
-				ui.Text(c, win.Title).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+			if a.viewer {
+				// What the lights, the + and the rest of the bar take, at most.
+				taken := float32(580)
+				if compact {
+					taken = 430
+				}
+				a.renderViewerTabs(c, w-rightInset-taken)
+				win = *a.activeWindow // the tab just chosen
+			} else {
+				if app, ok := a.appOf(win); ok {
+					a.renderAppIcon(c, app, 20)
+				}
+				name := win.AppName
+				ui.Text(c, name).FontSize(14).FontWeight(600).SingleLine().Shrink(0)
+				if win.Title != "" && win.Title != name {
+					ui.Text(c, win.Title).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+				}
 			}
 			if a.settings.ViewOnly {
 				ui.Box(c).Padding(2, 6).Radius(5).Shrink(0).Background(t.Warning.Alpha(0.16)).Children(func() {
@@ -193,10 +219,20 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 			if !a.sideHidden && !a.viewer {
 				label = a.hostDisplayName() + " · " + label
 			}
-			// Clickable live route & latency pill (replaces the cryptic speedometer HUD icon!).
+			shown := label
+			if compact && a.conn != nil {
+				shown = fmt.Sprintf("%d ms", a.rttMs)
+			}
+			if a.streamBitmap != nil {
+				label += " · " + a.frameRateText()
+				if !compact || w-rightInset >= 520 {
+					shown += " · " + a.frameRateText()
+				}
+			}
+			// Clickable live route & latency pill.
 			hudOn := a.settings.ShowStatsHUD
 			hudPill := ui.ButtonBase(c.Key("ds-hud")).Height(24).Padding(0, 9).Radius(999).Gap(5).Shrink(0).
-				AlignItems(ui.Center).Label(label).Tooltip(tr("点击显示/隐藏画面左上角帧率与码率详情")).FocusRing(false)
+				AlignItems(ui.Center).Label(label).Tooltip(tr("点击显示/隐藏画面右下角的分辨率与码率详情")).FocusRing(false)
 			hudBg := t.Text.Alpha(0.05)
 			if hudOn {
 				hudBg = macAccent(t).Alpha(0.16)
@@ -214,7 +250,7 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 				if hudOn {
 					txtCol = t.Text
 				}
-				ui.Text(c, label).FontSize(11.5).FontWeight(map[bool]int{true: 600, false: 400}[hudOn]).
+				ui.Text(c, shown).FontSize(11.5).FontWeight(map[bool]int{true: 600, false: 400}[hudOn]).
 					TextColor(txtCol).FontFeatures("tnum").SingleLine()
 			})
 			if hudPill.Clicked() {
@@ -222,13 +258,12 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 				a.saveSettings()
 			}
 
-			if !a.viewer {
-				ui.PopoverMenuButton(c.Key("ds-switch"), tr("切换窗口"), func(m *ui.Menu) { a.buildDesktopSwitchMenu(m, win) })
-			}
-
-			barPill := func(key, sym string, ic *ui.SVG, text string, active bool) ui.Element {
+			barPill := func(key, sym string, ic *ui.SVG, text string, active, menu bool) ui.Element {
 				b := ui.ButtonBase(c.Key(key)).Height(24).Padding(0, 9).Radius(6).Gap(5).Shrink(0).
 					AlignItems(ui.Center).Label(text).FocusRing(false)
+				if compact {
+					b.Tooltip(text)
+				}
 				bg := t.Text.Alpha(0.06)
 				if active {
 					bg = macAccent(t).Alpha(0.16)
@@ -238,22 +273,32 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 				b.Background(bg).Border(0.5, t.Text.Alpha(0.10))
 				b.Children(func() {
 					sf(c, sym, ic, 12).Color(t.Text.Alpha(0.82))
-					ui.Text(c, text).FontSize(12).FontWeight(500).TextColor(t.Text.Alpha(0.9)).SingleLine()
+					if !compact {
+						ui.Text(c, text).FontSize(12).FontWeight(500).TextColor(t.Text.Alpha(0.9)).SingleLine()
+					}
+					if menu {
+						sf(c, "chevron.down", svgChevronDown, 9).Color(t.TextMuted)
+					}
 				})
 				return b
 			}
 
-			if barPill("ds-send", "square.and.arrow.up", svgUpload, tr("传文件"), false).Clicked() {
+			if !a.viewer {
+				barPill("ds-switch", "macwindow.on.rectangle", svgWindow, tr("切换窗口"), false, true).Menu(func(m *ui.Menu) {
+					a.buildDesktopSwitchMenu(m, win)
+				})
+			}
+			barPill("ds-keys", "keyboard", svgKeyboard, tr("快捷键"), false, true).Menu(func(m *ui.Menu) {
+				a.buildShortcutsMenu(m, win)
+			})
+			if barPill("ds-send", "square.and.arrow.up", svgUpload, tr("传文件"), false, false).Clicked() {
 				a.pickAndSendFiles()
 			}
-			if !a.viewer && barPill("ds-chat", "bubble.left.and.text.bubble.right", svgChat, tr("聊天"), a.chatUnread > 0).Clicked() {
+			if !a.viewer && barPill("ds-chat", "bubble.left.and.text.bubble.right", svgChat, tr("聊天"), a.chatUnread > 0, false).Clicked() {
 				a.leaveStreamToBrowser()
 				a.page = navChat
 				return
 			}
-			toolbarMenuButton(c, "keyboard", svgKeyboard, tr("快捷键"), false, func(m *ui.Menu) {
-				a.buildShortcutsMenu(m, win)
-			})
 			more := ui.ButtonBase(c.Key("ds-more")).Size(26, 24).Radius(6).Center().Label(tr("更多")).FocusRing(false)
 			if more.Hovered() {
 				more.Background(t.Text.Alpha(0.07))
@@ -262,6 +307,15 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 			more.Menu(func(m *ui.Menu) { a.buildDesktopStreamMenu(m, win) })
 		})
 	})
+}
+
+// frameRateText is the pictures shown a second. A still screen sends none, and the last count would
+// stay up: it says 静止 then.
+func (a *App) frameRateText() string {
+	if a.lastFPS == 0 || time.Since(a.fpsTick) > 2500*time.Millisecond {
+		return tr("静止")
+	}
+	return fmt.Sprintf(tr("%d 帧"), a.lastFPS)
 }
 
 // appOf is the app a window belongs to, on the connected computer.
@@ -319,43 +373,8 @@ func (a *App) buildDesktopSwitchMenu(m *ui.Menu, cur protocol.WindowInfo) {
 	}
 }
 
-// buildDesktopStreamMenu is the window's ⋯ menu.
+// buildDesktopStreamMenu is the window's ⋯ menu: the picture, then control, the clipboard, and the connection.
 func (a *App) buildDesktopStreamMenu(m *ui.Menu, win protocol.WindowInfo) {
-	if a.streamBitmap != nil {
-		fw, fh := a.streamBitmap.Size()
-		if fw > 0 && fh > 0 && a.stagePhysW > 0 && a.stagePhysH > 0 {
-			m.Item(fmt.Sprintf(tr("画面像素：%d×%d → 窗口 %d×%d"), fw, fh, a.stagePhysW, a.stagePhysH)).Disabled(true)
-			m.Separator()
-		}
-	}
-	if m.Item(tr("仅观看（不操作）")).Checked(a.settings.ViewOnly).Chosen() {
-		a.settings.ViewOnly = !a.settings.ViewOnly
-		a.saveSettings()
-	}
-	if m.Item(tr("播放电脑的声音")).Checked(!a.settings.SoundOff).Chosen() {
-		a.settings.SoundOff = !a.settings.SoundOff
-		a.saveSettings()
-	}
-	if m.Item(tr("显示远端鼠标指针")).Checked(a.settings.ShowRemoteCursor).Chosen() {
-		a.settings.ShowRemoteCursor = !a.settings.ShowRemoteCursor
-		a.saveSettings()
-		a.pushStreamSettings()
-	}
-	if m.Item(tr("显示帧率、分辨率、延迟")).Checked(a.settings.ShowStatsHUD).Chosen() {
-		a.settings.ShowStatsHUD = !a.settings.ShowStatsHUD
-		a.saveSettings()
-	}
-	if a.viewer && a.win != nil && a.streamBitmap != nil {
-		if win.Bounds.Width > 0 && win.Bounds.Height > 0 {
-			if m.Item(tr("1:1 原始大小（最清晰）")).Chosen() {
-				a.fitViewerWindow(win.Bounds.Width, win.Bounds.Height, true)
-			}
-		}
-		if m.Item(tr("贴合画面比例（消除黑边）")).Chosen() {
-			fw, fh := a.streamBitmap.Size()
-			a.fitViewerWindow(float64(fw), float64(fh), false)
-		}
-	}
 	m.Submenu(tr("画质"), func(sub *ui.Menu) {
 		presets := []struct {
 			p   qualityPreset
@@ -375,6 +394,47 @@ func (a *App) buildDesktopStreamMenu(m *ui.Menu, win protocol.WindowInfo) {
 			}
 		}
 	})
+	if a.viewer && a.win != nil && a.streamBitmap != nil {
+		if win.Bounds.Width > 0 && win.Bounds.Height > 0 {
+			if m.Item(tr("1:1 原始大小（最清晰）")).Chosen() {
+				a.fitViewerWindow(win.Bounds.Width, win.Bounds.Height, true)
+			}
+		}
+		if m.Item(tr("贴合画面比例（消除黑边）")).Chosen() {
+			fw, fh := a.streamBitmap.Size()
+			a.fitViewerWindow(float64(fw), float64(fh), false)
+		}
+	}
+	if m.Item(tr("显示帧率、分辨率、延迟")).Checked(a.settings.ShowStatsHUD).Chosen() {
+		a.settings.ShowStatsHUD = !a.settings.ShowStatsHUD
+		a.saveSettings()
+	}
+	if m.Item(tr("刷新画面")).Chosen() && a.conn != nil {
+		_ = a.conn.RequestKeyframe(win.WindowID)
+	}
+	if a.streamBitmap != nil {
+		fw, fh := a.streamBitmap.Size()
+		if fw > 0 && fh > 0 && a.stagePhysW > 0 && a.stagePhysH > 0 {
+			m.Item(fmt.Sprintf(tr("画面像素：%d×%d → 窗口 %d×%d"), fw, fh, a.stagePhysW, a.stagePhysH)).Disabled(true)
+		}
+	}
+	m.Separator()
+	if m.Item(tr("仅观看（不操作）")).Checked(a.settings.ViewOnly).Chosen() {
+		a.settings.ViewOnly = !a.settings.ViewOnly
+		a.saveSettings()
+	}
+	if m.Item(tr("显示远端鼠标指针")).Checked(a.settings.ShowRemoteCursor).Chosen() {
+		a.settings.ShowRemoteCursor = !a.settings.ShowRemoteCursor
+		a.saveSettings()
+		a.pushStreamSettings()
+	}
+	if m.Item(tr("播放电脑的声音")).Checked(!a.settings.SoundOff).Chosen() {
+		a.settings.SoundOff = !a.settings.SoundOff
+		a.saveSettings()
+	}
+	if m.Item(tr("在电脑上置于最前")).Chosen() && a.conn != nil {
+		_ = a.conn.FocusWindow(win.WindowID)
+	}
 	m.Separator()
 	if m.Item(tr("粘贴时同步剪贴板")).Checked(a.settings.AutoClipboardSync).Chosen() {
 		a.settings.AutoClipboardSync = !a.settings.AutoClipboardSync
@@ -383,14 +443,8 @@ func (a *App) buildDesktopStreamMenu(m *ui.Menu, win protocol.WindowInfo) {
 	if m.Item(tr("把电脑剪贴板换成本机的")).Disabled(a.conn == nil).Chosen() {
 		a.PushClipboardToRemote()
 	}
-	if m.Item(tr("在电脑上置于最前")).Chosen() && a.conn != nil {
-		_ = a.conn.FocusWindow(win.WindowID)
-	}
-	if m.Item(tr("刷新画面")).Chosen() && a.conn != nil {
-		_ = a.conn.RequestKeyframe(win.WindowID)
-	}
-	m.Submenu(tr("网络"), func(sub *ui.Menu) { a.buildNetworkMenu(sub) })
 	m.Separator()
+	m.Submenu(tr("网络"), func(sub *ui.Menu) { a.buildNetworkMenu(sub) })
 	if m.Item(tr("断开连接")).Chosen() {
 		a.disconnectRemote()
 	}
@@ -460,6 +514,14 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 				})
 			case a.snapshot.Host.ScreenLocked && !a.settings.ViewOnly:
 				a.renderStreamLockedOverlay(c)
+			case a.viewerStills[win.WindowID] != nil:
+				// A tab chosen again: its last picture, to look at only, until the new one comes.
+				ui.Image(c, a.viewerStills[win.WindowID]).Fit(ui.Contain).Fill()
+				ui.Row(c).Absolute().Right(12).Top(12).Padding(6, 10).Radius(8).Gap(6).AlignItems(ui.Center).
+					Background(ui.RGBA(18, 18, 20, 0.88)).Border(1, ui.RGBA(255, 255, 255, 0.16)).Children(func() {
+					ui.Spinner(c)
+					ui.Text(c, tr("正在更新画面…")).FontSize(11.5).TextColor(ui.RGB(240, 240, 245))
+				})
 			default:
 				ui.Column(c).Fill().Center().Gap(10).Children(func() {
 					ui.Spinner(c)

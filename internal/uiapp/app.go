@@ -66,7 +66,7 @@ const (
 // - Native iOS 4-Tab Navigation (窗口 · 终端 · 设备 · 设置)
 type App struct {
 	// shownOrder is the sidebar's computers, by host ID, as last drawn: where a dragged one goes.
-	shownOrder []string
+	shownOrder           []string
 	tn                   tailnetUI                    // tailnet_ui.go: the app's own Tailscale node
 	wg                   wireguardUI                  // wireguard_ui.go: the app's own WireGuard network
 	aiLast               map[string]protocol.AIStatus // what each AI window/terminal was doing at the last snapshot
@@ -158,8 +158,12 @@ type App struct {
 	hostOffAsk     bool    // 设置: the 关闭控制 question is open
 	viewerShown    bool    // its picture has been opened
 	viewerQuitting bool
-	viewerAppID    string          // the app whose icon it wears
-	termAwait      map[string]bool // the sessions there were when a new terminal was asked for
+	viewerTabs     []protocol.WindowInfo // what its tabs show; the open one is activeWindow
+	viewerTab      int                   // the open one's place among them
+	viewerStills   map[uint32]*ui.Bitmap // the last picture of each tab left, by window ID
+	streamFrame    any                   // what streamBitmap shows, in the decoder's own buffers
+	viewerAppID    string                // the app whose icon it wears
+	termAwait      map[string]bool       // the sessions there were when a new terminal was asked for
 	termAwaitAt    time.Time
 
 	// Remote Connection & Seamless Auto-Reconnect State
@@ -2088,6 +2092,7 @@ func (a *App) frameDecodeWorker() {
 				} else {
 					a.streamBitmap.Update(img)
 				}
+				a.streamFrame = img
 				a.noteFrame(w, h, frameBytes)
 			})
 		}
@@ -2190,6 +2195,7 @@ func (a *App) videoDecodeWorker() {
 					} else {
 						a.streamBitmap.Update(rgba)
 					}
+					a.streamFrame = rgba
 					a.noteFrame(w, h, n)
 				})
 				continue
@@ -2220,6 +2226,7 @@ func (a *App) videoDecodeWorker() {
 					a.streamBitmap = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 2, 2)))
 				}
 				a.streamBitmap.UpdateYUV(img)
+				a.streamFrame = img
 				a.noteFrame(img.Width, img.Height, n)
 			})
 		}
