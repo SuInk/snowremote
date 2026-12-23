@@ -7,6 +7,7 @@ struct TerminalsView: View {
     @State private var query = ""
     @State private var newOn = false
     @State private var addingSSH = false
+    @AppStorage(SavedTerminals.key) private var savedRaw = ""
 
     var body: some View {
         NavigationStack(path: $model.terminalPath) {
@@ -37,7 +38,10 @@ struct TerminalsView: View {
         let urgent = sessions.filter { model.status(of: $0)?.needsYou == true }
         let calm = sessions.filter { model.status(of: $0)?.needsYou != true }
         let here = snap?.host.hostID ?? ""
-        let others = model.computers.mine.filter { $0.id != here && match($0.name) }
+        let last = SavedTerminals.decode(savedRaw)
+        let others = model.computers.mine.filter { c in
+            c.id != here && (match(c.name) || last[c.id]?.contains { match($0.name) } == true)
+        }
         let actionable = others.filter { $0.reach != .offline || model.canWake($0) }
         let sleeping = others.filter { $0.reach == .offline && !model.canWake($0) }
         let dupNames = Set(Dictionary(grouping: others, by: \.name).filter { $0.value.count > 1 }.keys)
@@ -65,8 +69,9 @@ struct TerminalsView: View {
             }
             ForEach(actionable) { c in
                 Section {
+                    ForEach((last[c.id] ?? []).filter { match($0.name) || match(c.name) }) { SavedTerminalRow(terminal: $0, computer: c) }
                     if c.reach != .offline {
-                        Button { model.switchTo(c) } label: { Label("连上它，新建或接着用终端", systemImage: "bolt.horizontal") }
+                        Button { model.switchTo(c) } label: { Label("连接", systemImage: "bolt.horizontal") }
                     } else {
                         Button { model.wake(c) } label: { Label("唤醒电脑", systemImage: "power") }
                     }
@@ -103,6 +108,33 @@ struct TerminalsView: View {
             model.refreshState()
             try? await Task.sleep(for: .milliseconds(400))
         }
+    }
+}
+
+/// A terminal from the last time its computer was connected: a tap connects and goes back into it.
+private struct SavedTerminalRow: View {
+    @EnvironmentObject private var model: AppModel
+    let terminal: SavedTerminal
+    let computer: Computer
+
+    var body: some View {
+        let opening = model.wantedTerminal?.hostID == computer.id && model.wantedTerminal?.terminal.id == terminal.id
+        Button { model.open(terminal: terminal, on: computer) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "apple.terminal")
+                    .font(.title3)
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(terminal.name).foregroundStyle(Color.primary)
+                    Text(!opening ? "上次开着" : model.waking[computer.id] != nil ? "正在唤醒电脑…" : "正在打开…")
+                        .font(.subheadline).foregroundStyle(Color.secondary)
+                }
+                Spacer(minLength: 0)
+                if opening { ProgressView() }
+            }
+        }
+        .disabled(opening)
     }
 }
 

@@ -170,7 +170,7 @@ private struct OtherComputersPinned: View {
                 }
                 if c.reach != .offline {
                     Button { model.connect(c) } label: {
-                        Label(added.isEmpty ? "连上后添加应用" : "连上它", systemImage: "plus.circle")
+                        Label(added.isEmpty ? "连接后添加应用" : "连接", systemImage: "plus.circle")
                     }
                 } else if model.canWake(c) {
                     Button { model.wake(c) } label: {

@@ -140,7 +140,7 @@ fun DevicesScreen(model: AppModel) {
 
 /// The computers to pick from: the 设备 tab, and 窗口 while no computer is picked.
 @Composable
-fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolean = false, arranging: Boolean = false) {
+fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolean = false, arranging: Boolean = false, terminals: Boolean = false) {
     var prompt by remember { mutableStateOf<GroupPrompt?>(null) }
     prompt?.let { p ->
         GroupNameDialog(p, { prompt = null }) { name ->
@@ -176,6 +176,7 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
             val placed = model.inOrder(mine + nearbyOnly)
             val (up, down) = placed.partition { it.id in model.onTop || it.id == currentId }
             val all = up + current + down
+            if (terminals) SavedTerminalSections(model, all)
             if (arranging) {
                 ArrangeList(model, all, ask)
             } else {

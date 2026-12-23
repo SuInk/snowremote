@@ -96,6 +96,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// 公告, shown atop the computers (Announcements.kt).
     val announcements = AnnouncementsModel(prefs, viewModelScope)
     private var pendingEndpoints = ""
+    /// What ran on each computer when it was last connected, by host ID.
+    var savedTerminals by mutableStateOf<Map<String, List<SavedTerminal>>>(emptyMap())
+        private set
+    /// One of those that was tapped (host ID, terminal), to open once its computer is connected.
+    var wantedTerminal by mutableStateOf<Pair<String, SavedTerminal>?>(null)
+        private set
     private var active = false
     private var reconnectHostId = ""
     private var reconnectTries = 0
@@ -123,6 +129,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         unlock = UnlockModel(core, this)
         forwards = PortForwardModel(core)
         clipboard = ClipboardShare(app, this)
+        prefs.getString("lastTerminals", null)?.let {
+            savedTerminals = runCatching { json.decodeFromString(savedTerminalsJson, it) }.getOrDefault(emptyMap())
+        }
         prefs.getString("savedComputers", null)?.let {
             val list = runCatching { json.decodeFromString(ListSerializer(SavedComputer.serializer()), it) }.getOrDefault(emptyList())
             saved = collapseReplaced(list)
@@ -262,6 +271,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                                 // Refused: no use waiting in front of the last picture.
                                 stopReconnecting()
                                 streaming = null
+                                // One being woken is tried a few times before it answers.
+                                if (wantedTerminal?.first !in tools.waking) wantedTerminal = null
                             }
                         }
                         icons.clear()
@@ -285,7 +296,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 if (snapshot == null) core?.requestThumbnails(WALLPAPER_ID.toString(), 640)
                 unlock.noteLocked(snapshot?.host, s.host)
                 snapshot = s
+                keepTerminals(s.host.hostId, SavedTerminal.from(s.sessions))
                 openCreated(s)
+                openWanted(s)
                 reopenLast(s)
                 loadIcons(s)
                 loadThumbnails(s)
@@ -416,8 +429,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val offAccounts: Boolean get() = tailnet.needsLogin && !account.signedIn && !wireguard.inUse
 
     /// ask: a computer that doesn't know this phone may ask its person to let it in. Only for one tapped.
-    fun connect(endpoints: String, auto: Boolean = false, ask: Boolean = false) {
+    /// keepWanted: on the way to the terminal tapped, not to another computer.
+    fun connect(endpoints: String, auto: Boolean = false, ask: Boolean = false, keepWanted: Boolean = false) {
         stopReconnecting()
+        if (!keepWanted) wantedTerminal = null
         if (!auto) lastOpen = null // another computer picked: not back to the last picture
         autoConnecting = auto
         pendingEndpoints = endpoints
@@ -481,6 +496,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun disconnect() {
         stopReconnecting()
+        wantedTerminal = null
         core?.disconnect()
     }
 
@@ -641,6 +657,33 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun createTerminal(preset: String, title: String) {
         openNewAfter = snapshot?.sessions?.map { it.sessionId }?.toSet() ?: emptySet()
         core?.createTerminal(preset, title, 80, 24)
+    }
+
+    private fun keepTerminals(hostId: String, list: List<SavedTerminal>) {
+        if (hostId.isEmpty() || savedTerminals[hostId].orEmpty() == list) return
+        savedTerminals = if (list.isEmpty()) savedTerminals - hostId else savedTerminals + (hostId to list)
+        prefs.edit().putString("lastTerminals", json.encodeToString(savedTerminalsJson, savedTerminals)).apply()
+    }
+
+    /// Goes back to a terminal from last time: connects to its computer (waking it when it sleeps) and
+    /// opens it there.
+    fun openSaved(t: SavedTerminal, c: Computer) {
+        lastOpen = null
+        wantedTerminal = c.id to t
+        when {
+            c.reach == Computer.Reach.OFFLINE && tools.canWake(c) -> tools.wake(c)
+            dialing(c) -> autoConnecting = false
+            else -> connect(endpoints(c), ask = true, keepWanted = true)
+        }
+    }
+
+    private fun openWanted(s: StateSnapshot) {
+        val (host, want) = wantedTerminal ?: return
+        if (host != s.host.hostId) return // the last news of the computer being left
+        wantedTerminal = null
+        tab = Tab.TERMINALS
+        val t = s.sessions.firstOrNull { it.sessionId == want.id && it.running }
+        if (t != null) openTerminal(t) else alert = "「${want.name}」已经结束了，可以新建一个。"
     }
 
     private fun openCreated(s: StateSnapshot) {
@@ -1004,6 +1047,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun forget(c: Computer) {
+        keepTerminals(c.id, emptyList())
         saved = saved.filter { it.hostId != c.id }
         persistSaved()
         lookAtSaved()

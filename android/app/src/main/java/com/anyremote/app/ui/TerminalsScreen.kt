@@ -1,6 +1,7 @@
 package com.anyremote.app.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,7 +45,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AppModel
+import com.anyremote.app.core.Computer
 import com.anyremote.app.core.TermSession
+import com.anyremote.app.core.tools
 
 /// The computer's terminals: shells and AI agents that keep running when the phone leaves.
 @OptIn(ExperimentalMaterial3Api::class)
@@ -62,8 +65,8 @@ fun TerminalsScreen(model: AppModel) {
     ) { inner ->
         Box(Modifier.padding(top = inner.calculateTopPadding()).fillMaxSize()) {
             if (!connected) {
-                // No computer picked: the computers, one tap from their terminals.
-                ComputerList(model)
+                // No computer picked: the terminals from last time, then the computers.
+                ComputerList(model, terminals = true)
             } else if (snap!!.sessions.isEmpty()) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -87,6 +90,46 @@ fun TerminalsScreen(model: AppModel) {
                                     SessionRow(model, s)
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Each computer's terminals from when it was last connected: a tap connects and goes back into one.
+/// A computer that can't be reached or woken now has none to go back to.
+@Composable
+internal fun SavedTerminalSections(model: AppModel, computers: List<Computer>) {
+    for (c in computers) {
+        val list = model.savedTerminals[c.id].orEmpty()
+        if (list.isEmpty() || c.reach == Computer.Reach.OFFLINE && !model.tools.canWake(c)) continue
+        Text(
+            "${c.name} · 上次的终端",
+            style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
+        )
+        Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.padding(bottom = 12.dp)) {
+            Column {
+                list.forEachIndexed { i, t ->
+                    if (i > 0) HorizontalDivider(Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    val opening = model.wantedTerminal?.let { it.first == c.id && it.second.id == t.id } == true
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !opening) { model.openSaved(t, c) }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                    ) {
+                        Icon(Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.width(16.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(t.name, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                if (!opening) "上次开着" else if (c.id in model.tools.waking) "正在唤醒电脑…" else "正在打开…",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
