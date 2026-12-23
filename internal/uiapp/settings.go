@@ -119,8 +119,10 @@ type UserSettings struct {
 	// WakeTargets is how to wake each computer connected to before, by host ID (wake_ui.go).
 	WakeTargets map[string][]protocol.WakeTarget `json:"wake_targets,omitempty"`
 
-	// 通用: keep this computer from sleeping on its own while plugged in, so it stays reachable.
+	// 通用: don't keep this computer from sleeping on its own (by default it is, unless on a low battery).
 	KeepAwakeOff bool `json:"keep_awake_off,omitempty"`
+	// LidAwake: 保持唤醒 also holds with a MacBook's lid closed (lid_awake.go).
+	LidAwake bool `json:"lid_awake,omitempty"`
 	// 通用: this Mac's clipboard is not shared with the devices connected to it (on by default).
 	ClipboardShareOff bool `json:"clipboard_share_off,omitempty"`
 	// 通用: no notification when a device connects to this Mac (on by default).

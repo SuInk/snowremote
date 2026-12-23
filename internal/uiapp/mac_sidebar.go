@@ -382,7 +382,7 @@ func (a *App) renderSidebarSettings(c *ui.Context) {
 		}{
 			{"", []place{
 				{"general", "gearshape", svgGear, tr("开机时打开 菜单栏 关闭 语言 更新 版本")},
-				{"host", "laptopcomputer", svgLaptop, tr("被控制 权限 保持唤醒 通知 剪贴板 局域网 本机地址")},
+				{"host", "laptopcomputer", svgLaptop, tr("被控制 权限 保持唤醒 合盖 通知 剪贴板 局域网 本机地址")},
 				{"control", "display", svgDisplay, tr("远程控制 声音 SSH VNC RDP 服务器 远程桌面")},
 			}},
 			{tr("网络"), []place{
