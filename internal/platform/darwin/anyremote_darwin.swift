@@ -1205,6 +1205,7 @@ final class PhoneScreen: @unchecked Sendable {
     }
     private var settling: [CGDirectDisplayID: Settling] = [:]
     private var settleToken = 0
+    private var quitting = false // see settleNow: no new screen is made any more
     private let settleQueue = DispatchQueue(label: "anyremote.phone-screen.settle")
     private let modeLock = NSLock() // held while a display's mode is switched away and back; taken after lock, never before
     private let calledOffLock = NSLock()
@@ -1219,6 +1220,7 @@ final class PhoneScreen: @unchecked Sendable {
     func acquire(physical: CGDirectDisplayID, w: Int, h: Int) -> CGDirectDisplayID? {
         lock.lock()
         defer { lock.unlock() }
+        if quitting { return nil }
         generation += 1
         away = false
         if display != nil {
@@ -1661,6 +1663,38 @@ final class PhoneScreen: @unchecked Sendable {
         users = 0
     }
 
+    /// Before the process ends: gives the display back and does at once what is otherwise done a
+    /// little later (settle), which would be lost with the process and could leave the monitor
+    /// blurry. Takes no time when nothing is left to do, else some seconds, never more than 15.
+    func settleNow() {
+        let done = DispatchSemaphore(value: 0)
+        // Off the caller's thread, usually the main one: lock can be held for seconds.
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            lock.lock()
+            quitting = true
+            teardownLocked()
+            let any = !settling.isEmpty
+            lock.unlock()
+            guard any else {
+                done.signal()
+                return
+            }
+            // On settleQueue, so after a sharpening under way, which leaves nothing to do here.
+            settleQueue.async { [self] in
+                lock.lock()
+                let left = settling
+                lock.unlock()
+                if !left.isEmpty { Thread.sleep(forTimeInterval: 1.5) } // the display has just come back
+                for (physical, s) in left {
+                    Self.restore(s.frames)
+                    sharpen(physical, token: s.token, evenIfWatched: true)
+                }
+                done.signal()
+            }
+        }
+        if done.wait(timeout: .now() + 15) == .timedOut { NSLog("AnyRemote: quit before the display was settled") }
+    }
+
     /// Finishes giving a display back, unless a stream takes it again first.
     private func settle(_ physical: CGDirectDisplayID, token: Int) {
         // macOS puts most windows back where they were; one it squeezed onto the phone's screen
@@ -1678,7 +1712,7 @@ final class PhoneScreen: @unchecked Sendable {
     /// Back from showing the phone's screen, a monitor sometimes keeps a blurry signal while the
     /// picture itself is sharp (screenshots look fine): another mode and back makes the Mac and
     /// the monitor agree on the signal again.
-    private func sharpen(_ physical: CGDirectDisplayID, token: Int) {
+    private func sharpen(_ physical: CGDirectDisplayID, token: Int, evenIfWatched: Bool = false) {
         // Not under a stream of the display as it is, which would show it: once that has ended.
         sessionsLock.lock()
         let watched = sessions.values.contains { $0.captureDisplay == nil && displayIDOfStream($0.windowID) == physical }
@@ -1692,7 +1726,7 @@ final class PhoneScreen: @unchecked Sendable {
             calledOffLock.unlock()
             return
         }
-        if watched {
+        if watched && !evenIfWatched {
             settleQueue.asyncAfter(deadline: .now() + 5) { [self] in sharpen(physical, token: token) }
             return
         }
@@ -3298,6 +3332,10 @@ public func ar_stream_start3(_ windowID: UInt32, _ maxFPS: Int32, _ maxWidth: In
 
 @_cdecl("ar_phone_screen_away")
 public func ar_phone_screen_away() { PhoneScreen.shared.setAway() }
+
+/// Call before the process ends: see PhoneScreen.settleNow.
+@_cdecl("ar_settle_displays")
+public func ar_settle_displays() { PhoneScreen.shared.settleNow() }
 
 /// 1 when a stream of this whole display through a phone-shaped screen can start at once: the screen
 /// is still there from before. Otherwise it is made first, which takes the Mac seconds.

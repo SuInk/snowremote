@@ -53,6 +53,9 @@ func main() {
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		state.OnAppSuspendOrExit()
 	})
+	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		platform.SettleDisplays() // quitting and updating alike; the windows are closed by now
+	})
 	mygo.Power.OnSuspend(func() {
 		state.OnAppSuspendOrExit()
 	})

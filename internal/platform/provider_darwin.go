@@ -83,6 +83,7 @@ var (
 	initOnce   sync.Once
 	cachedLib  uintptr
 	cachedInit error
+	loadedLib  atomic.Uintptr // cachedLib once it is there, for those outside initOnce
 )
 
 func NewProvider() (Provider, error) {
@@ -93,6 +94,7 @@ func NewProvider() (Provider, error) {
 			return
 		}
 		cachedLib, cachedInit = purego.Dlopen(dylibPath, purego.RTLD_NOW|purego.RTLD_LOCAL)
+		loadedLib.Store(cachedLib)
 	})
 	if cachedInit != nil {
 		return nil, cachedInit
@@ -721,6 +723,22 @@ func (p *darwinProvider) takeLastError() string {
 	}
 	defer p.freeBuffer(ptr)
 	return string(cStringBytes(ptr))
+}
+
+// SettleDisplays gives the Mac's display back from showing a phone's screen and has its picture
+// sharp again, which otherwise happens some seconds later. Mains call it last, before the process
+// ends; it takes no time when no phone's screen was shown just now.
+func SettleDisplays() {
+	lib := loadedLib.Load()
+	if lib == 0 {
+		return // no provider was ever made
+	}
+	if _, err := purego.Dlsym(lib, "ar_settle_displays"); err != nil {
+		return // an older library
+	}
+	var settle func()
+	purego.RegisterLibFunc(&settle, lib, "ar_settle_displays")
+	settle()
 }
 
 // RunHelper does what the app was started again to do, and quits, when its arguments ask for a
