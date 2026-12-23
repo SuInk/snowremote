@@ -894,7 +894,10 @@ func (a *App) renderSelfDeviceHero(c *ui.Context, d sideDevice, status string, c
 
 // MARK: - Computer Dashboard (Header + True-Aspect Preview + Right Rail)
 
-const desktopRightRailW = 234
+const (
+	desktopRightRailW = 234
+	previewMinH       = 244 // what the lock overlay needs above the button docked at the bottom
+)
 
 // remoteScreenAspect is the shape of the preview: the screen's own, known from the peek before
 // connecting too, so connecting and unlocking don't resize it (the desktop picture shown while
@@ -1028,15 +1031,39 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 	if !a.sideHidden {
 		mainW -= a.sideWidth(winW)
 	}
-	availLeftW := max(360, mainW-40-desktopRightRailW-16)
 	availH := max(260, winH-148)
 	aspect := a.remoteScreenAspect(d.pc.ep, connected, screen)
-	previewW := availLeftW
-	previewH := previewW / aspect
+	previewW := mainW - 40 - desktopRightRailW - 16
+	// Too narrow for a usable preview beside the cards: it takes the whole width, and they go under it.
+	stacked := previewW/aspect < previewMinH
+	if stacked {
+		previewW = mainW - 40
+	}
+	previewH := max(previewMinH, previewW/aspect)
 	if previewH > availH {
 		previewH = availH
-		previewW = previewH * aspect
+		previewW = min(previewW, previewH*aspect)
 	}
+
+	preview := func() {
+		if d.pc.server {
+			a.renderServerPreviewCard(c, d, previewW, previewH, connected, connecting, openSubpage)
+		} else {
+			a.renderDesktopPreviewStage(c, d, screen, previewW, previewH, connected, connecting, locked, openDesktopMode)
+		}
+		a.renderPreviewFootStrip(c, previewW, connected)
+	}
+	sessions := func() { a.renderSessionsRailCard(c, d, connected, connecting, openSubpage) }
+	tools := func() {
+		a.renderToolsRailCard(c, connected, connecting, openSubpage, func() {
+			if connected {
+				a.pickAndSendFiles()
+			} else {
+				openSubpage(navChat)
+			}
+		})
+	}
+	connection := func() { a.renderConnectionRailCard(c, d, connected) }
 
 	// 1. Header: Device title + status chips on the left; Power / text Disconnect on the right. It is
 	// the window's title bar too: dragged anywhere but its buttons, and it stays while the rest scrolls.
@@ -1050,26 +1077,24 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 					ui.Text(c, a.failedMsg).FontSize(12.5).TextColor(t.Danger).MinWidth(0)
 				})
 			}
-			// 2. Two-column workspace: True-aspect Desktop Preview on the left, 3 compact cards on the right.
-			ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Start).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(10).AlignItems(ui.Center).Children(func() {
-					if d.pc.server {
-						a.renderServerPreviewCard(c, d, previewW, previewH, connected, connecting, openSubpage)
-					} else {
-						a.renderDesktopPreviewStage(c, d, screen, previewW, previewH, connected, connecting, locked, openDesktopMode)
-					}
-					a.renderPreviewFootStrip(c, previewW, connected)
-				})
-				ui.Column(c).Width(desktopRightRailW).Shrink(0).Gap(10).Children(func() {
-					a.renderSessionsRailCard(c, d, connected, connecting, openSubpage)
-					a.renderToolsRailCard(c, connected, connecting, openSubpage, func() {
-						if connected {
-							a.pickAndSendFiles()
-						} else {
-							openSubpage(navChat)
-						}
+			// 2. True-aspect preview with the 3 cards on its right, or under it in two columns.
+			if stacked {
+				ui.Column(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(preview)
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
+					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(10).Children(func() {
+						sessions()
+						connection()
 					})
-					a.renderConnectionRailCard(c, d, connected)
+					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(10).Children(tools)
+				})
+				return
+			}
+			ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Start).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(10).AlignItems(ui.Center).Children(preview)
+				ui.Column(c).Width(desktopRightRailW).Shrink(0).Gap(10).Children(func() {
+					sessions()
+					tools()
+					connection()
 				})
 			})
 		})
