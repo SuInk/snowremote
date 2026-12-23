@@ -71,14 +71,14 @@ func (c keychainStore) save(key ed25519.PrivateKey) error {
 		"-s", c.service, "-a", c.account).Run()
 
 	b64 := base64.StdEncoding.EncodeToString(key)
-	cmd := exec.Command("/usr/bin/security", "add-generic-password",
-		"-s", c.service, "-a", c.account,
-		"-D", keychainLabel,
-		// -A lets the apps the user runs read the item without a per-app access prompt. A locally built
-		// Mac app is re-signed on every rebuild, and anyremoted may run headless, so a prompt would
-		// break both. The key is still encrypted at rest and gated by the login keychain unlock.
-		"-A",
-		"-w", b64)
+	// The command goes in on stdin (-i), not as arguments: those show in the process list, key and all.
+	//
+	// -A lets the apps the user runs read the item without a per-app access prompt. A locally built Mac
+	// app is re-signed on every rebuild, and anyremoted may run headless, so a prompt would break both.
+	// The key is still encrypted at rest and gated by the login keychain unlock.
+	cmd := exec.Command("/usr/bin/security", "-i")
+	cmd.Stdin = strings.NewReader(fmt.Sprintf("add-generic-password -s %q -a %q -D %q -A -w %s\n",
+		c.service, c.account, keychainLabel, b64))
 	var errb bytes.Buffer
 	cmd.Stderr = &errb
 	if err := cmd.Run(); err != nil {
