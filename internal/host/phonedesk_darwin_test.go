@@ -24,7 +24,11 @@ func TestMain(m *testing.M) {
 	if os.Getenv("ANYREMOTE_LIVE_PHONE_DESK") == "" {
 		os.Exit(m.Run())
 	}
-	go func() { os.Exit(m.Run()) }()
+	go func() {
+		code := m.Run()
+		platform.SettleDisplays() // or the monitor may stay blurry
+		os.Exit(code)
+	}()
 	if _, err := purego.Dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", purego.RTLD_LAZY|purego.RTLD_GLOBAL); err != nil {
 		panic(err)
 	}

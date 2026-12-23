@@ -95,6 +95,9 @@ type winProvider struct {
 // RunHelper returns at once: there are no helpers here.
 func RunHelper(args []string) {}
 
+// SettleDisplays has nothing to do here: only a Mac shows a phone-shaped screen.
+func SettleDisplays() {}
+
 func NewProvider() (Provider, error) {
 	// Physical pixels everywhere, so window rectangles, pictures and the cursor agree on a scaled
 	// display. -4 is DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 (Windows 10 1703+).

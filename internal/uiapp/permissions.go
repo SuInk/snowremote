@@ -13,6 +13,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/permissionflow"
+
+	"anyremote/internal/platform"
 )
 
 // permState tracks live OS permission status and active guide flows without blocking UI.
@@ -161,6 +163,7 @@ func (a *App) relaunchSelf(targetWindowID uint32) {
 		_ = exec.Command("/bin/sh", shArgs...).Start()
 		mygo.App.Quit()
 		go func() {
+			platform.SettleDisplays()
 			time.Sleep(180 * time.Millisecond)
 			os.Exit(0)
 		}()
@@ -179,6 +182,7 @@ func (a *App) relaunchSelf(targetWindowID uint32) {
 	_ = exec.Command("/bin/sh", shArgs...).Start()
 	mygo.App.Quit()
 	go func() {
+		platform.SettleDisplays()
 		time.Sleep(180 * time.Millisecond)
 		os.Exit(0)
 	}()
