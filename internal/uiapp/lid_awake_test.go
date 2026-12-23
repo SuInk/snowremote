@@ -143,8 +143,11 @@ func TestLidSwitch(t *testing.T) {
 		a.settings.KeepAwakeOff = true
 		a.applyKeepAwake()
 		waitState(t, "end", state, "0")
-		a.lidMu.Lock() // the last wish is in
-		defer a.lidMu.Unlock()
+		for sent := 0; sent != a.lidSeq; time.Sleep(time.Millisecond) { // until the last wish is in
+			a.lidMu.Lock()
+			sent = a.lidSent
+			a.lidMu.Unlock()
+		}
 		close(a.lid.want)
 		<-a.lid.done
 	}()

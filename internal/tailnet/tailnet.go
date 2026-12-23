@@ -586,6 +586,9 @@ var HTTPClient = &http.Client{Transport: &http.Transport{
 	IdleConnTimeout:     30 * time.Second,
 }}
 
+// namePrefix starts the names of the nodes AnyRemote runs.
+const namePrefix = "anyremote-"
+
 var notHostname = regexp.MustCompile(`[^a-z0-9-]+`)
 
 // Hostname turns a device's name into one fit for the tailnet: "Lei's iPhone" →
@@ -599,33 +602,42 @@ func Hostname(name string) string {
 	if len(h) > 40 {
 		h = h[:40]
 	}
-	return "anyremote-" + h
+	return namePrefix + h
+}
+
+// Owned is a device on the tailnet, as Owner finds it.
+type Owned struct {
+	Login string // the Tailscale account it is on
+	Same  bool   // that is this machine's account too
+	// BuiltIn: it is on the tailnet by the Tailscale built into AnyRemote, which someone signed in to
+	// there, and not by a Tailscale app of its own.
+	BuiltIn bool
 }
 
 // Owner says who owns the device at remoteAddr (ip:port) on the tailnet, and whether it is the same
 // Tailscale account as this machine's: the person's own device. It asks this process's node, else
 // the Tailscale app on this machine when that is on the tailnet. ok is false when neither knows the
 // address (not a tailnet address, or no Tailscale running).
-func Owner(ctx context.Context, remoteAddr string) (login string, same, ok bool) {
+func Owner(ctx context.Context, remoteAddr string) (p Owned, ok bool) {
 	host := remoteAddr
 	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
 		host = h
 	}
 	if !IsTailnetHost(host) {
-		return "", false, false
+		return Owned{}, false
 	}
 	n.mu.Lock()
 	srv := n.srv
 	n.mu.Unlock()
 	if srv != nil && Running() {
 		if lc, err := srv.LocalClient(); err == nil {
-			if login, same, ok := ownerVia(ctx, lc, remoteAddr); ok {
-				return login, same, ok
+			if p, ok := ownerVia(ctx, lc, remoteAddr); ok {
+				return p, true
 			}
 		}
 	}
 	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
-		return "", false, false
+		return Owned{}, false
 	}
 	return ownerVia(ctx, systemClient, remoteAddr)
 }
@@ -635,19 +647,28 @@ type whoIser interface {
 	StatusWithoutPeers(ctx context.Context) (*ipnstate.Status, error)
 }
 
-func ownerVia(ctx context.Context, lc whoIser, remoteAddr string) (login string, same, ok bool) {
+func ownerVia(ctx context.Context, lc whoIser, remoteAddr string) (p Owned, ok bool) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	who, err := lc.WhoIs(ctx, remoteAddr)
 	if err != nil || who == nil || who.Node == nil || who.UserProfile == nil {
-		return "", false, false
+		return Owned{}, false
 	}
+	p = Owned{Login: who.UserProfile.LoginName, BuiltIn: builtIn(who.Node)}
 	st, err := lc.StatusWithoutPeers(ctx)
 	if err != nil || st.Self == nil {
-		return who.UserProfile.LoginName, false, true
+		return p, true
 	}
 	// A node shared in from another account counts as the sharer's, which is not the person here.
-	return who.UserProfile.LoginName, who.Node.User == st.Self.UserID && !who.Node.IsTagged(), true
+	p.Same = who.Node.User == st.Self.UserID && !who.Node.IsTagged()
+	return p, true
+}
+
+// builtIn reports whether a node is one AnyRemote runs itself, by the name it gives (Hostname) or has
+// on the tailnet. Tailscale vouches for the account, not for this name.
+func builtIn(node *tailcfg.Node) bool {
+	return strings.HasPrefix(node.Name, namePrefix) ||
+		node.Hostinfo.Valid() && strings.HasPrefix(node.Hostinfo.Hostname(), namePrefix)
 }
 
 // systemClient talks to the Tailscale app on this machine (its LocalAPI), as the tailscale CLI does.

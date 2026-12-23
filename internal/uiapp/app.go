@@ -589,6 +589,7 @@ func (a *App) AttachWindow(win *mygo.Window) {
 	})
 	if !a.viewer {
 		a.stayInMenuBar(win)
+		a.runUI(a.syncTray) // there before the window can be closed
 		a.watchAnnouncements()
 	}
 	a.discovered = a.scanner.List()
@@ -630,6 +631,9 @@ func (a *App) AttachWindow(win *mygo.Window) {
 				syncDiscovered()
 			case <-discTick.C:
 				syncDiscovered()
+				if runtime.GOOS == "windows" {
+					a.runUI(a.syncTray) // the Mac's goes with its permissions, below
+				}
 			case <-permCh:
 				a.runUI(func() {
 					a.refreshPermissionsUI()

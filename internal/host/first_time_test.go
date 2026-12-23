@@ -10,14 +10,14 @@ import (
 	"anyremote/internal/auth"
 	"anyremote/internal/clientconn"
 	"anyremote/internal/host"
+	"anyremote/internal/tailnet"
 )
 
-// A device on the computer's Tailscale account is asked about the first time: until it is allowed it
-// gets nothing, not even a still. One that connected before, and a computer with nobody to ask, go on
-// as they did.
+// A device on the computer's Tailscale account by a Tailscale app of its own is asked about until it
+// was allowed: before that it gets nothing, not even a still, also when it was let in unasked before.
+// One on it by the Tailscale built into AnyRemote comes in, as does any where nobody can be asked.
 func TestSameTailscaleAccountAsksFirst(t *testing.T) {
-	dir := t.TempDir()
-	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: dir})
+	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,9 +29,17 @@ func TestSameTailscaleAccountAsksFirst(t *testing.T) {
 	defer srv.Shutdown()
 	srv.SetAccess(true, false)
 	srv.SetAccountOnly(true)
-	same := atomic.Bool{}
-	same.Store(true)
-	srv.SetTailnetOwner(func(context.Context, string) (string, bool, bool) { return "me@example.com", same.Load(), same.Load() })
+	var peer atomic.Pointer[tailnet.Owned]
+	ownApp := &tailnet.Owned{Login: "me@example.com", Same: true}
+	builtIn := &tailnet.Owned{Login: "me@example.com", Same: true, BuiltIn: true}
+	peer.Store(ownApp)
+	srv.SetTailnetOwner(func(context.Context, string) (tailnet.Owned, bool) {
+		p := peer.Load()
+		if p == nil {
+			return tailnet.Owned{}, false
+		}
+		return *p, true
+	})
 
 	device := func() *auth.Store {
 		s, err := auth.LoadOrCreateStore(t.TempDir(), "")
@@ -48,16 +56,30 @@ func TestSameTailscaleAccountAsksFirst(t *testing.T) {
 		}
 		return err
 	}
-	var denied *clientconn.ErrPairingDenied
-
-	// Nobody to ask (anyremoted): in, as before. From then on it is known.
-	old := device()
-	if err := connect(old, false, false); err != nil {
-		t.Fatalf("nobody to ask: %v", err)
-	}
-
 	var asked atomic.Int32
 	var answer atomic.Bool
+	refused := func(what string, err error, n int32) {
+		t.Helper()
+		var denied *clientconn.ErrPairingDenied
+		if !errors.As(err, &denied) || asked.Load() != n {
+			t.Fatalf("%s: %v, asked %d, want refused after %d", what, err, asked.Load(), n)
+		}
+	}
+	letIn := func(what string, err error, n int32) {
+		t.Helper()
+		if err != nil || asked.Load() != n {
+			t.Fatalf("%s: %v, asked %d, want in after %d", what, err, asked.Load(), n)
+		}
+	}
+
+	// Nobody to ask (anyremoted): in, as before.
+	pc := device()
+	letIn("nobody to ask", connect(pc, false, false), 0)
+	srv.RemoveTrustedPeer(pc.Identity().DeviceID)
+	// Let in unasked by an older version: trusted, but never allowed.
+	if err := srv.TrustUnasked(pc.Identity().DeviceID, "leisure", pc.Identity().PublicKeyBase64()); err != nil {
+		t.Fatal(err)
+	}
 	srv.SetPairingApprover(func(_ context.Context, r host.PairingRequest) bool {
 		asked.Add(1)
 		if !r.SameAccount {
@@ -65,46 +87,39 @@ func TestSameTailscaleAccountAsksFirst(t *testing.T) {
 		}
 		return answer.Load()
 	})
-	if err := connect(old, false, true); err != nil || asked.Load() != 0 {
-		t.Fatalf("connected before: %v, asked %d", err, asked.Load())
-	}
 
-	pc := device()
-	for _, peek := range []bool{true, false} {
-		if err := connect(pc, false, peek); !errors.As(err, &denied) || asked.Load() != 0 {
-			t.Fatalf("not asking, peek %v: %v, asked %d", peek, err, asked.Load())
-		}
-	}
-	if err := connect(pc, true, true); !errors.As(err, &denied) || asked.Load() != 0 {
-		t.Fatalf("a still must not ask: %v, asked %d", err, asked.Load())
-	}
+	refused("a still", connect(pc, false, true), 0)
+	refused("a still that asks", connect(pc, true, true), 0)
+	refused("by itself", connect(pc, false, false), 0)
 	answer.Store(true)
-	if err := connect(pc, true, false); err != nil || asked.Load() != 1 {
-		t.Fatalf("allowed: %v, asked %d", err, asked.Load())
-	}
-	if err := connect(pc, false, true); err != nil || asked.Load() != 1 {
-		t.Fatalf("a still after: %v, asked %d", err, asked.Load())
-	}
+	letIn("allowed", connect(pc, true, false), 1)
+	letIn("a still after", connect(pc, false, true), 1)
 	// From the local network too, where Tailscale doesn't say whose it is; not once it is removed.
-	same.Store(false)
-	if err := connect(pc, false, false); err != nil {
-		t.Fatalf("from the local network: %v", err)
-	}
+	peer.Store(nil)
+	letIn("from the local network", connect(pc, false, false), 1)
 	srv.RemoveTrustedPeer(pc.Identity().DeviceID)
 	if err := connect(pc, false, false); err == nil {
 		t.Fatal("removed, but still let in from the local network")
 	}
-	same.Store(true)
-	if err := connect(pc, false, false); !errors.As(err, &denied) {
-		t.Fatalf("removed: %v", err)
+	peer.Store(ownApp)
+	refused("removed", connect(pc, false, false), 1)
+
+	// The Tailscale built into AnyRemote: straight in, unless the account may not control this computer.
+	phone := device()
+	peer.Store(builtIn)
+	letIn("built in", connect(phone, false, false), 1)
+	srv.SetAccess(false, false)
+	refused("built in, account off", connect(phone, false, false), 1)
+	srv.SetAccess(true, false)
+	// Another account's is a stranger, whatever it calls itself.
+	peer.Store(&tailnet.Owned{Login: "other@example.com", BuiltIn: true})
+	if err := connect(device(), true, false); err == nil || asked.Load() != 1 {
+		t.Fatalf("another account: %v, asked %d", err, asked.Load())
 	}
 
+	peer.Store(ownApp)
 	answer.Store(false)
 	no := device()
-	if err := connect(no, true, false); !errors.As(err, &denied) || asked.Load() != 2 {
-		t.Fatalf("refused: %v, asked %d", err, asked.Load())
-	}
-	if err := connect(no, true, false); !errors.As(err, &denied) || asked.Load() != 2 {
-		t.Fatalf("right after: %v, asked %d", err, asked.Load())
-	}
+	refused("refused", connect(no, true, false), 2)
+	refused("right after", connect(no, true, false), 2)
 }

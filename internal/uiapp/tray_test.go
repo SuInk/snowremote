@@ -57,7 +57,8 @@ func TestTrayMenu(t *testing.T) {
 		t.Fatal("the menu didn't change")
 	}
 
-	sw := find("允许其他设备控制这台 Mac")
+	allow := macText("允许其他设备控制这台 Mac", "允许其他设备控制这台电脑")
+	sw := find(allow)
 	if !sw.check || !sw.on {
 		t.Fatalf("switch %+v", sw)
 	}
@@ -66,7 +67,7 @@ func TestTrayMenu(t *testing.T) {
 		t.Fatal("turned off without asking")
 	}
 	a.settings.HostOff = true
-	if icon, _ := a.trayState(); icon != trayOff || find("允许其他设备控制这台 Mac").on {
+	if icon, _ := a.trayState(); icon != trayOff || find(allow).on {
 		t.Fatal("off isn't shown")
 	}
 

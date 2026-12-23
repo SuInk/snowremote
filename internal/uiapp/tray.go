@@ -8,12 +8,13 @@ import (
 	"image/png"
 	"log"
 	"math"
+	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo"
 )
 
-// MARK: - Menu bar icon (macOS)
+// MARK: - Menu bar icon (macOS), notification area icon (Windows)
 //
 // The icon says at a glance whether another device is connected to this Mac: the app icon's two
 // screens in outline when none is, filled while one is, faint while the Mac can't be controlled. Its
@@ -43,7 +44,7 @@ func (a *App) trayState() (trayIcon, []trayItem) {
 	var items []trayItem
 	switch {
 	case a.settings.HostOff:
-		icon, status = trayOff, tr("其他设备不能控制这台 Mac")
+		icon, status = trayOff, macText(tr("其他设备不能控制这台 Mac"), tr("其他设备不能控制这台电脑"))
 	case a.localHost == nil && a.localHostErr != "":
 		icon, status = trayOff, a.localHostErr
 	case a.localHost == nil:
@@ -71,7 +72,7 @@ func (a *App) trayState() (trayIcon, []trayItem) {
 	items = append([]trayItem{{label: status}}, items...)
 	return icon, append(items,
 		trayItem{},
-		trayItem{label: tr("允许其他设备控制这台 Mac"), check: true, on: !a.settings.HostOff, click: func() {
+		trayItem{label: macText(tr("允许其他设备控制这台 Mac"), tr("允许其他设备控制这台电脑")), check: true, on: !a.settings.HostOff, click: func() {
 			if a.settings.HostOff {
 				a.setHostOff(false)
 				return
@@ -108,7 +109,7 @@ func (a *App) bringForward() {
 // syncTray puts the icon in the menu bar and keeps it current. It is called on the UI thread about
 // once a second, and touches the icon only when something changed.
 func (a *App) syncTray() {
-	if a.viewer || a.trayFailed {
+	if a.viewer || a.trayFailed || !hasTray(runtime.GOOS) {
 		return
 	}
 	icon, items := a.trayState()

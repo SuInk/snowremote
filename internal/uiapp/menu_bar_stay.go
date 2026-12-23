@@ -7,18 +7,19 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// MARK: - Closing the window (macOS)
+// MARK: - Closing the window
 //
-// Closing the window puts the app away in the menu bar (tray.go), so that this Mac can still be
-// controlled; the menu bar icon, the Dock icon or opening the app again brings it back. Quitting
-// (⌘Q, the menus) quits. 设置 › 通用 turns it off.
+// Closing the window puts the app away, so that this computer can still be controlled: in the menu
+// bar on a Mac and the notification area on Windows (tray.go), minimized on Linux, where many
+// desktops show no such icon. The icon or opening the app again brings it back. Quitting (⌘Q, the
+// menus) quits. 设置 › 通用 turns it off.
 
 // windowHidden is whether the window is put away.
 var windowHidden atomic.Bool
 
 func (a *App) stayInMenuBar(win *mygo.Window) {
-	if runtime.GOOS != "darwin" {
-		return // no menu bar icon to come back from
+	if !isDesktopOS() {
+		return
 	}
 	quitting := false // all of these are called on the main thread
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { quitting = true })
@@ -28,6 +29,10 @@ func (a *App) stayInMenuBar(win *mygo.Window) {
 			return
 		}
 		e.PreventDefault()
+		if !hasTray(runtime.GOOS) {
+			win.Minimize()
+			return
+		}
 		if win.IsFullScreen() {
 			// Hidden in full screen, a window leaves its black space behind.
 			var off func()
@@ -41,6 +46,8 @@ func (a *App) stayInMenuBar(win *mygo.Window) {
 		a.hideWindow()
 	})
 	win.OnShow(func() { windowHidden.Store(false) })
+	// Opened again on Windows and Linux (main.go lets one instance run).
+	mygo.App.OnSecondInstance(func([]string, string) { a.runUI(a.bringForward) })
 	mygo.App.OnActivate(func(visible bool) {
 		if !visible {
 			a.runUI(a.bringForward)
@@ -50,8 +57,11 @@ func (a *App) stayInMenuBar(win *mygo.Window) {
 
 // closeHides is whether closing the window only puts it away.
 func (a *App) closeHides(quitting bool) bool {
-	return !quitting && !a.settings.QuitOnClose && a.tray != nil
+	return !quitting && !a.settings.QuitOnClose && (a.tray != nil || !hasTray(runtime.GOOS))
 }
+
+// hasTray is whether the app has an icon in the menu bar or notification area there.
+func hasTray(goos string) bool { return goos == "darwin" || goos == "windows" }
 
 // hideWindow puts the window away. Nobody watches it then: the remote picture, its sound and the
 // previews of other computers stop, while connections, terminals and forwarded ports stay.
