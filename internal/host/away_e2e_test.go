@@ -29,6 +29,7 @@ import (
 type awayLink struct {
 	loss    atomic.Int32 // of 1000
 	noUDP   atomic.Bool
+	closed  atomic.Bool
 	udp     atomic.Int64 // pictures' packets carried
 	largest atomic.Int64
 	port    netip.AddrPort // the computer's WebSocket
@@ -51,7 +52,7 @@ func newAwayLink(t *testing.T, oneWay time.Duration) *awayLink {
 	l.host, l.phone = hostNet, phoneNet
 	go l.carry(a, b, oneWay, 1)
 	go l.carry(b, a, oneWay, 2)
-	t.Cleanup(func() { _ = a.Close(); _ = b.Close() })
+	t.Cleanup(func() { l.closed.Store(true); _ = a.Close(); _ = b.Close() })
 	return l
 }
 
@@ -63,6 +64,12 @@ func (l *awayLink) carry(from, to tun.Device, oneWay time.Duration, seed int64) 
 	way := make(chan late, 20000)
 	defer close(way)
 	go func() {
+		// A stack closed at the end of the test panics on a packet that was still on its way to it.
+		defer func() {
+			if e := recover(); e != nil && !l.closed.Load() {
+				panic(e)
+			}
+		}()
 		for p := range way {
 			time.Sleep(time.Until(p.at))
 			_, _ = to.Write([][]byte{p.b}, 0)
