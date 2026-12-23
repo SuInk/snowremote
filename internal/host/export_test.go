@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/netip"
@@ -18,3 +19,8 @@ func (s *Server) SetApprovalWait(d time.Duration) { s.approvalWait = d }
 
 // SetLANCheck stands in for onLAN: tests only ever connect from this computer.
 func (s *Server) SetLANCheck(f func(remote string) bool) { s.lanCheck = f }
+
+// SetTailnetOwner replaces who a connection's address belongs to on Tailscale.
+func (s *Server) SetTailnetOwner(f func(ctx context.Context, remote string) (string, bool, bool)) {
+	s.tailnetOwner = f
+}

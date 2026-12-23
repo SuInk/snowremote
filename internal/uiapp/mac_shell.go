@@ -172,6 +172,12 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.lanAsk != nil {
 		a.renderLANAskSheet(c)
 	}
+	if a.askingCode != "" {
+		a.renderAskingSheet(c)
+	}
+	if a.announceOpen {
+		a.renderAnnouncementDialog(c)
+	}
 }
 
 func (a *App) renderMacAddDialog(c *ui.Context) {

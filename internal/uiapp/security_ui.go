@@ -341,7 +341,7 @@ func (a *App) renderStartupSwitches(c *ui.Context) {
 // renderAnnounceSwitch is 有公告时通知: about the app, not about who controls this Mac.
 func (a *App) renderAnnounceSwitch(c *ui.Context) {
 	groupedCard(c, func() {
-		macSettingRow(c, tr("有公告时通知"), tr("AnyRemote 发布重要公告时，在通知中心提示一下。关闭后公告仍显示在窗口顶部。"), func() {
+		macSettingRow(c, tr("有公告时通知"), tr("AnyRemote 发布重要公告时，在通知中心提示一下。关闭后公告仍显示在窗口里。"), func() {
 			on := !a.settings.AnnounceNotifyOff
 			if macSwitch(c.Key("gen-announce"), &on).Label(tr("有公告时通知")).Changed() {
 				a.settings.AnnounceNotifyOff = !on
@@ -383,7 +383,7 @@ func (a *App) renderHostSwitches(c *ui.Context) {
 			}
 		})
 		macRowDivider(c)
-		macSettingRow(c, tr("允许局域网设备请求连接"), tr("同一局域网里没登录你账号的手机可以请求控制这台电脑，每台第一次都要你在这里点允许。关闭后，这样连上的设备会断开。"), func() {
+		macSettingRow(c, tr("允许局域网设备请求连接"), tr("同一局域网里没登录你账号的设备可以请求控制这台电脑，每台第一次都要你在这里点允许。关闭后，这样连上的设备会断开。"), func() {
 			on := !a.settings.LANAskOff
 			if macSwitch(c.Key("gen-lanask"), &on).Label(tr("允许局域网设备请求连接")).Changed() {
 				a.settings.LANAskOff = !on

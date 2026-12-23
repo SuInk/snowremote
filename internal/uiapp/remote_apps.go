@@ -233,7 +233,8 @@ func (a *App) startPeek(sc sideComputer) {
 			},
 		})
 		if err != nil {
-			fail(errors.Is(err, clientconn.ErrPINRequired) || strings.Contains(err.Error(), "同一账号"))
+			var denied *clientconn.ErrPairingDenied
+			fail(errors.Is(err, clientconn.ErrPINRequired) || errors.As(err, &denied) || strings.Contains(err.Error(), "同一账号"))
 			return
 		}
 		a.runUI(func() {

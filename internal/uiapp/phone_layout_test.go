@@ -109,8 +109,8 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 	until("窗口", func() bool { return tt.HasText("添加应用") && tt.HasText("已连接") })
 	snap(t, tt, "phone_windows.png")
 
-	a.localHost = mine
 	click("我的")
+	a.localHost = mine // after the click: its banners move the page
 	until("我的", func() bool { return tt.HasText("手机和当前连接") && tt.HasText("控制别的电脑") })
 	snap(t, tt, "phone_settings.png")
 	click("声音和服务器")
