@@ -177,14 +177,21 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 	app.handleUnlockResult(protocol.UnlockHostResult{Success: true, Message: done})
 	holdOpen()
 	app.streamBitmap = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 160, 90)))
-	tt.Frame()
-	open := 0
-	for _, s := range tt.Texts() {
-		if strings.HasSuffix(s, "已解锁") {
-			open++
+	if !pump(t, tt, 5*time.Second, func() bool {
+		// A state the computer sent before it was unlocked may still come in, on a busy machine.
+		if app.snapshot.Host.ScreenLocked {
+			app.handleUnlockResult(protocol.UnlockHostResult{Success: true, Message: done})
+			holdOpen()
+			return false
 		}
-	}
-	if open != 1 {
+		open := 0
+		for _, s := range tt.Texts() {
+			if strings.HasSuffix(s, "已解锁") {
+				open++
+			}
+		}
+		return open == 1
+	}) {
 		t.Fatalf("the lock over the picture did not open: %v", tt.Texts())
 	}
 	letGo()

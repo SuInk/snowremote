@@ -44,8 +44,8 @@ func TestTypedOnceAndInOrder(t *testing.T) {
 
 type typeRecorder struct {
 	platform.Provider // the real one, but for typing
-	mu   sync.Mutex
-	text strings.Builder
+	mu                sync.Mutex
+	text              strings.Builder
 }
 
 func (r *typeRecorder) InjectInput(ev protocol.InputEvent) error {
