@@ -362,7 +362,8 @@ func (c *Core) SetAskToConnect(on bool) { c.askToConnect.Store(on) }
 func (c *Core) dial(ctx context.Context, seq uint64, endpoint, fallback string, preConn net.Conn, preVia bool) {
 	var cli *clientconn.Client
 	// With a Tailscale address left to try, that comes first: the computer may know the device there.
-	ask := c.askToConnect.Load() && fallback == "" && !overlay(endpoint)
+	// Over Tailscale it asks too: the first time, a device on the computer's own account needs a yes.
+	ask := c.askToConnect.Load() && fallback == ""
 	began := time.Now()
 	cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
 		Context:     ctx,
@@ -493,7 +494,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint, fallback string, 
 	if err != nil {
 		log.Printf("[mobilecore] connect %s: %v", endpoint, err)
 		code, msg := classify(err)
-		if ask && code == ErrCodeNotOnAccount {
+		if ask && !overlay(endpoint) && code == ErrCodeNotOnAccount {
 			msg = "登录同一账号，或在电脑设置里打开「允许局域网设备请求连接」"
 		}
 		// Refused by the computer (the phone is on none of its accounts), or not reached at all

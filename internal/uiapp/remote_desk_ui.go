@@ -316,7 +316,7 @@ func (a *App) deskInput(d *remoteDesk, ev ui.InputEvent, w, h float32, fw, fh in
 		d.focus = true
 		if inside {
 			d.rx, d.ry, d.button = rx, ry, ev.Button+1
-			d.send(protocol.InputEvent{Kind: protocol.InputMouseDown, RX: rx, RY: ry, Button: ev.Button, Modifiers: a.remoteMods(ev.Mods)})
+			d.send(protocol.InputEvent{Kind: protocol.InputMouseDown, RX: rx, RY: ry, Button: ev.Button, Modifiers: modNames(ev.Mods, a.settings.SwapCtrlCmd)})
 		}
 		return true
 	case ui.InputPointerMove:
@@ -353,7 +353,7 @@ func (a *App) deskInput(d *remoteDesk, ev ui.InputEvent, w, h float32, fw, fh in
 		}
 		return true
 	case ui.InputKeyDown:
-		mods := a.remoteMods(ev.Mods)
+		mods := modNames(ev.Mods, a.settings.SwapCtrlCmd)
 		if name, ok := specialKeyName(ev.Key); ok {
 			d.send(protocol.InputEvent{Kind: protocol.InputKeyDown, Key: name, Modifiers: mods})
 			return true

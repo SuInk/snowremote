@@ -155,6 +155,7 @@ type App struct {
 	viewer         bool          // this process is a viewer (viewer.go)
 	removeAsk      deviceRemoval // 我的设备: what the 移除 question is about
 	removeAskOpen  bool
+	askingCode     string  // the digits shown while the computer being connected to asks its person (lan_ask_ui.go)
 	lanAsk         *lanAsk // a device on the local network asking to connect (lan_ask_ui.go)
 	mergeAsk       bool    // the 合并 question is open (acctMerge)
 	deleteAsk      bool    // the 注销账号 question is open
@@ -1705,6 +1706,7 @@ func (a *App) connectToEndpoints(rawCands []string) {
 	}
 	a.errorBanner = ""
 	a.failedEP, a.failedMsg = "", ""
+	a.askingCode = ""
 	a.autoSpawnedTerm = false
 	a.reconnectSeq++
 	seq := a.reconnectSeq
@@ -1909,6 +1911,14 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				},
 			}
 		}
+		mayAsk := !isAutoResume && !a.viewer
+		onApproval := func(code string, _ protocol.HostInfo) {
+			a.runUI(func() {
+				if seq == a.reconnectSeq {
+					a.askingCode = code
+				}
+			})
+		}
 		cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
 			Endpoint:            ep,
 			Store:               a.authStore,
@@ -1917,6 +1927,11 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			PreDialedConn:       preConn,
 			PreDialedViaTailnet: preVia,
 			Callbacks:           makeCallbacks(),
+			Context:             dialCtx,
+			// Only for a computer the user picked, never for a connection the app makes by itself.
+			// With a Tailscale address left to try, that comes first: the computer may know this device there.
+			AskApproval: mayAsk && overlayFallback(cands, ep) == "",
+			OnApproval:  onApproval,
 		})
 		if err != nil && !errors.Is(err, clientconn.ErrSelfConnect) && dialCtx.Err() == nil {
 			if fb := overlayFallback(cands, ep); fb != "" {
@@ -1926,6 +1941,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					ICEServers: protocol.DefaultSTUN(),
 					ForceTCP:   forceTCP,
 					Callbacks:  makeCallbacks(),
+					Context:    dialCtx, AskApproval: mayAsk, OnApproval: onApproval,
 				})
 			}
 		}
@@ -1938,6 +1954,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				return
 			}
 			a.connecting = false
+			a.askingCode = ""
 			if err != nil {
 				if errors.Is(err, clientconn.ErrSelfConnect) {
 					// Not something a retry fixes: this endpoint is this device's own host.
@@ -1950,12 +1967,15 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				}
 				var denied *clientconn.ErrPairingDenied
 				if errors.Is(err, clientconn.ErrPINRequired) || errors.As(err, &denied) {
-					// The computer doesn't take this device: it is on another Tailscale account, and unpaired.
+					// The computer doesn't take this device: it is on another account, or its person said no.
 					a.reconnecting = false
 					a.desiredEndpoint = ""
 					a.desiredEndpoints = nil
 					a.failedEP = rowEP
 					a.failedMsg = tr("这台电脑没有接受连接：两台设备要登录同一个 Tailscale 账号")
+					if denied != nil {
+						a.failedMsg = denied.Reason
+					}
 					a.page = navDevices
 					return
 				}
@@ -2316,6 +2336,7 @@ func (a *App) disconnectRemote() {
 	a.desiredEndpoints = nil
 	a.reconnecting = false
 	a.connecting = false // the dial just canceled reports to no one
+	a.askingCode = ""
 	a.reconnectSeq++
 	a.closeActiveTermWidget()
 	a.releaseDesktopInput()
