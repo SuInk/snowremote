@@ -19,7 +19,14 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -61,17 +68,11 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.outlined.AddToHomeScreen
-import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.HorizontalSplit
 import androidx.compose.material.icons.outlined.KeyboardHide
 import androidx.compose.material.icons.outlined.Mouse
 import androidx.compose.material.icons.outlined.TouchApp
-import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StayCurrentPortrait
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -79,7 +80,6 @@ import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.ViewColumn
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -160,7 +160,7 @@ private const val MAX_W = 2880L
 private const val MAX_W_ZOOMED = 3840L
 
 /// One window (or the whole screen) of the computer, full screen: tap to click, drag to scroll,
-/// pinch to zoom, hold for a right click, and five buttons: 返回, 切换, 操作, 传文件 and 键盘. A second
+/// pinch to zoom, hold for a right click, and everything else in one row at the bottom. A second
 /// window can be shown below it (分屏); keys and typing go to the one touched last.
 @Composable
 fun StreamScreen(model: AppModel, target: StreamTarget) {
@@ -183,8 +183,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     // 鼠标 (whole desktop): a cursor moved like a trackpad, as on the iPhone; 触摸 taps where the finger is.
     var pointer by remember { mutableStateOf(isDesktop && prefs.getBoolean("desktopPointer", true)) }
     val cursor = remember(target.windowId) { mutableStateOf(Offset(0.5f, 0.5f)) }
-    // What the bottom row has open above it: 操作, or 快捷键 beside typing.
-    var actions by remember { mutableStateOf(false) }
+    // 快捷键, open above the bottom row.
     var keys by remember { mutableStateOf(false) }
     var barHeight by remember { mutableIntStateOf(0) }
     var switching by remember { mutableStateOf(false) }
@@ -230,149 +229,178 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     }
 
     val link = remember(target, model.snapshot) { model.appLinks.linkFor(target) }
-    // The bottom row as edited (编辑布局), less the buttons with nothing to do here.
+    // The bottom row and 显示 as edited (编辑布局), less what has nothing to do here. While typing, the
+    // button that puts the keyboard away is there even when hidden.
     var bar by remember { mutableStateOf(StreamBarLayout.of(prefs.getString(StreamBarLayout.KEY, null).orEmpty())) }
-    var editing by remember { mutableStateOf(false) }
-    fun available(item: StreamBarItem) = when (item) {
-        StreamBarItem.MOUSE, StreamBarItem.PRIVACY -> isDesktop
-        StreamBarItem.RIGHT_CLICK -> isDesktop && pointer // where the cursor is
-        StreamBarItem.HOME, StreamBarItem.SHARE -> link != null
-        StreamBarItem.VOICE -> model.snapshot?.host?.windowVoice == true
-        else -> true
+    var display by remember { mutableStateOf(DisplayLayout.of(prefs.getString(DisplayLayout.KEY, null).orEmpty())) }
+    var editing by remember { mutableStateOf<EditorPart?>(null) }
+    val shownItems = bar.order.filter { item ->
+        when (item) {
+            StreamBarItem.MOUSE, StreamBarItem.RIGHT_CLICK, StreamBarItem.PRIVACY -> isDesktop && item !in bar.hidden
+            StreamBarItem.HOME, StreamBarItem.SHARE -> link != null && item !in bar.hidden
+            StreamBarItem.VOICE -> model.snapshot?.host?.windowVoice == true && item !in bar.hidden
+            StreamBarItem.KEYBOARD -> typing || item !in bar.hidden
+            else -> item !in bar.hidden
+        }
     }
-    // One button, in 操作 or, looking like the row's others, in the bottom row.
-    val tile: @Composable RowScope.(StreamBarItem) -> Unit = { item ->
+    val shownDisplay = display.visible.filter { item ->
+        when (item) {
+            DisplayItem.PRIVACY -> isDesktop
+            DisplayItem.HOME, DisplayItem.SHARE -> link != null
+            else -> true
+        }
+    }
+    fun showAs(m: PortraitMode) {
+        mode = m
+        // Each computer keeps its own.
+        if (isDesktop) model.setPrefs(hostId, model.prefsOf(hostId).copy(mode = m.name))
+        else prefs.edit().putString("portraitMode", m.name).apply()
+    }
+    fun pick(q: StreamQuality) {
+        quality = q
+        // As the display mode: a desktop's is the computer's own.
+        if (isDesktop || own.quality != null) model.setPrefs(hostId, model.prefsOf(hostId).copy(quality = q.id))
+        else prefs.edit().putString(StreamQuality.KEY, q.id).apply()
+    }
+    fun togglePrivacy() {
+        privacy = !privacy
+        model.setPrefs(hostId, model.prefsOf(hostId).copy(privacy = privacy))
+    }
+    fun pinHome() {
+        if (link != null && !model.appLinks.pin(link)) model.alert = "这个桌面不支持添加快捷方式；长按 AnyRemote 的图标，最近用过的应用在那里"
+    }
+    fun shareLink() {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, (link ?: return).uri.toString())
+        context.startActivity(Intent.createChooser(send, "分享直达链接"))
+    }
+    fun speak() {
+        if (!voice.hasMicPermission()) micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        else if (!voice.start(voiceTarget)) runCatching { fallbackSpeechLauncher.launch(VoiceController.recognizerIntent()) }
+    }
+    val soundIcon = if (model.sound.on) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff
+    val privacyIcon = if (privacy) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility
+
+    // One button of the row, in a cell this wide.
+    val button: @Composable (StreamBarItem, Dp) -> Unit = { item, cell ->
         when (item) {
             // The computer's desktops, every open window, and the apps to open.
-            StreamBarItem.APPS -> PanelTile(item.icon, item.title) { actions = false; typing = false; keys = false; switching = true }
-            StreamBarItem.ACTIONS -> PanelTile(item.icon, item.title, on = actions) { actions = !actions; typing = false; keys = false }
-            StreamBarItem.KEYBOARD -> PanelTile(item.icon, item.title, description = "打字") { actions = false; typing = true }
-            StreamBarItem.KEYS -> PanelTile(item.icon, item.title) { actions = false; keys = true }
-            StreamBarItem.MOUSE -> {
-                // Lit, a cursor moved like a trackpad; off, taps go where the finger is.
-                PanelTile(Icons.Outlined.Mouse, "鼠标", on = pointer) {
-                    pointer = !pointer
-                    prefs.edit().putBoolean("desktopPointer", pointer).apply()
+            StreamBarItem.APPS -> RowButton(cell, item.icon, item.title) { keys = false; switching = true }
+            StreamBarItem.DISPLAY -> Box {
+                var menu by remember { mutableStateOf(false) }
+                var qualityMenu by remember { mutableStateOf(false) }
+                val icon = when (mode) {
+                    PortraitMode.REFLOW -> Icons.Outlined.StayCurrentPortrait
+                    PortraitMode.COLUMNS -> Icons.Outlined.ViewColumn
+                    PortraitMode.FIT_WIDTH -> Icons.Outlined.SwapHoriz
                 }
-            }
-            StreamBarItem.VOICE -> {
-                PanelTile(Icons.Filled.Mic, "说话") {
-                    actions = false
-                    if (!voice.hasMicPermission()) micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    else if (!voice.start(voiceTarget)) runCatching { fallbackSpeechLauncher.launch(VoiceController.recognizerIntent()) }
-                }
-            }
-            StreamBarItem.FILES -> {
-                PanelTile(Icons.Outlined.AttachFile, "传文件") { actions = false; pickFiles.launch("*/*") }
-            }
-            StreamBarItem.SPLIT -> {
-                var splitMenu by remember { mutableStateOf(false) }
-                // 分屏: another window of the computer below this one, both live.
-                Box(Modifier.weight(1f)) {
-                    Row { PanelTile(Icons.Outlined.HorizontalSplit, "分屏", on = split != null) { splitMenu = true } }
-                    DropdownMenu(expanded = splitMenu, onDismissRequest = { splitMenu = false }) {
-                        if (split != null) {
-                            DropdownMenuItem(
-                                text = { Text("关闭分屏", color = MaterialTheme.colorScheme.error) },
-                                onClick = { splitMenu = false; actions = false; split = null; splitActive = false },
-                            )
-                            HorizontalDivider()
-                        }
+                RowButton(cell, icon, "显示方式：${mode.title(isDesktop)}") { menu = true }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    // How the connection is.
+                    speedText(model, events.stats)?.let {
                         Text(
-                            if (split == null) "分屏：下半屏显示" else "下半屏换成",
-                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                         )
-                        val apps = model.snapshot?.apps?.filter { it.windows.isNotEmpty() } ?: emptyList()
-                        apps.forEach { app ->
-                            app.windows.filter { it.windowId != target.windowId }.forEach { w ->
-                                DropdownMenuItem(
-                                    text = { Text(if (w.title.isEmpty() || w.title == app.name) app.name else "${app.name} · ${w.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                    trailingIcon = { if (w.windowId == split?.windowId) Icon(Icons.Filled.Check, null) },
-                                    onClick = {
-                                        splitMenu = false
-                                        actions = false
-                                        if (w.minimized || w.otherSpace) model.focus(w)
-                                        split = StreamTarget(w.windowId, w.title.ifEmpty { app.name }, app.id, w.bounds)
-                                        splitActive = true
-                                    },
-                                )
-                            }
+                    }
+                    shownDisplay.forEachIndexed { i, d ->
+                        if (i > 0 && shownDisplay[i - 1].kind != d.kind) HorizontalDivider()
+                        val m = d.mode
+                        when (d) {
+                            DisplayItem.QUALITY -> MenuChoice(d.icon, d.title, quality.title) { menu = false; qualityMenu = true }
+                            DisplayItem.SOUND -> MenuChoice(soundIcon, d.title, "电脑的声音在手机上放", model.sound.on) { menu = false; model.sound.turn(!model.sound.on) }
+                            DisplayItem.PRIVACY -> MenuChoice(privacyIcon, d.title, "看整个桌面时，电脑自己的屏幕保持黑屏", privacy) { menu = false; togglePrivacy() }
+                            DisplayItem.HOME -> MenuChoice(d.icon, "放到主屏幕") { menu = false; pinHome() }
+                            DisplayItem.SHARE -> MenuChoice(d.icon, "分享直达链接") { menu = false; shareLink() }
+                            else -> if (m != null) MenuChoice(d.icon, m.title(isDesktop), m.detail(isDesktop), m == mode) { menu = false; showAs(m) }
                         }
                     }
+                    HorizontalDivider()
+                    MenuChoice(Icons.Outlined.Tune, "编辑布局") { menu = false; editing = EditorPart.DISPLAY }
+                }
+                QualityMenu(qualityMenu, quality, { qualityMenu = false }, ::pick)
+            }
+            StreamBarItem.MOUSE -> Box {
+                // 鼠标 or 触摸, and the clicks a single tap can't give.
+                var menu by remember { mutableStateOf(false) }
+                RowButton(cell, if (pointer) Icons.Outlined.Mouse else Icons.Outlined.TouchApp, if (pointer) "鼠标" else "触摸") { menu = true }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    listOf(true, false).forEach { on ->
+                        MenuChoice(
+                            if (on) Icons.Outlined.Mouse else Icons.Outlined.TouchApp, if (on) "鼠标" else "触摸",
+                            if (on) "单指移动 · 轻点点击 · 双指滚动 · 长按拖动" else "点哪里就点哪里 · 长按右键", pointer == on,
+                        ) {
+                            menu = false
+                            pointer = on
+                            prefs.edit().putBoolean("desktopPointer", on).apply()
+                        }
+                    }
+                    HorizontalDivider()
+                    DropdownMenuItem(text = { Text("右键") }, onClick = { menu = false; mainInput.click(cursor.value, 1) })
+                    DropdownMenuItem(text = { Text("双击") }, onClick = { menu = false; mainInput.doubleClick(cursor.value) })
                 }
             }
-            StreamBarItem.DISPLAY -> {
-                var modeMenu by remember { mutableStateOf(false) }
-                Box(Modifier.weight(1f)) {
-                    Row {
-                        PanelTile(
-                            when (mode) {
-                                PortraitMode.REFLOW -> Icons.Outlined.StayCurrentPortrait
-                                PortraitMode.COLUMNS -> Icons.Outlined.ViewColumn
-                                PortraitMode.FIT_WIDTH -> Icons.Outlined.SwapHoriz
-                            },
-                            mode.title(isDesktop), description = "显示方式：${mode.title(isDesktop)}",
-                        ) { modeMenu = true }
+            StreamBarItem.KEYS -> RowButton(cell, item.icon, item.title, on = keys) { typing = false; keys = !keys }
+            StreamBarItem.SPLIT -> Box {
+                var splitMenu by remember { mutableStateOf(false) }
+                // 分屏: another window of the computer below this one, both live.
+                RowButton(cell, item.icon, item.title, on = split != null) { splitMenu = true }
+                DropdownMenu(expanded = splitMenu, onDismissRequest = { splitMenu = false }) {
+                    if (split != null) {
+                        DropdownMenuItem(
+                            text = { Text("关闭分屏", color = MaterialTheme.colorScheme.error) },
+                            onClick = { splitMenu = false; split = null; splitActive = false },
+                        )
+                        HorizontalDivider()
                     }
-                    DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
-                        PortraitMode.entries.forEach { m ->
+                    Text(
+                        if (split == null) "分屏：下半屏显示" else "下半屏换成",
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                    val apps = model.snapshot?.apps?.filter { it.windows.isNotEmpty() } ?: emptyList()
+                    apps.forEach { app ->
+                        app.windows.filter { it.windowId != target.windowId }.forEach { w ->
                             DropdownMenuItem(
-                                text = {
-                                    Column {
-                                        Text(m.title(isDesktop))
-                                        Text(m.detail(isDesktop), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                },
-                                trailingIcon = { if (m == mode) Icon(Icons.Filled.Check, null) },
+                                text = { Text(if (w.title.isEmpty() || w.title == app.name) app.name else "${app.name} · ${w.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                trailingIcon = { if (w.windowId == split?.windowId) Icon(Icons.Filled.Check, null) },
                                 onClick = {
-                                    modeMenu = false
-                                    mode = m
-                                    // Each computer keeps its own.
-                                    if (isDesktop) model.setPrefs(hostId, model.prefsOf(hostId).copy(mode = m.name))
-                                    else prefs.edit().putString("portraitMode", m.name).apply()
+                                    splitMenu = false
+                                    if (w.minimized || w.otherSpace) model.focus(w)
+                                    split = StreamTarget(w.windowId, w.title.ifEmpty { app.name }, app.id, w.bounds)
+                                    splitActive = true
                                 },
                             )
                         }
                     }
                 }
             }
-            StreamBarItem.QUALITY -> {
-                QualityTile(quality) {
-                    quality = it
-                    // As the display mode: a desktop's is the computer's own.
-                    if (isDesktop || own.quality != null) model.setPrefs(hostId, model.prefsOf(hostId).copy(quality = it.id))
-                    else prefs.edit().putString(StreamQuality.KEY, it.id).apply()
-                }
-            }
-            StreamBarItem.SOUND -> {
-                SoundTile(model)
-            }
-            StreamBarItem.PRIVACY -> {
-                // The computer's own screens stay black while its whole desktop is watched.
-                PanelTile(if (privacy) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, "隐私屏保", on = privacy) {
-                    privacy = !privacy
-                    model.setPrefs(hostId, model.prefsOf(hostId).copy(privacy = privacy))
-                }
-            }
-            StreamBarItem.HOME -> if (link != null) {
-                PanelTile(Icons.Outlined.AddToHomeScreen, "主屏幕") {
-                    actions = false
-                    if (!model.appLinks.pin(link)) model.alert = "这个桌面不支持添加快捷方式；长按 AnyRemote 的图标，最近用过的应用在那里"
-                }
-            }
-            StreamBarItem.SHARE -> if (link != null) {
-                PanelTile(Icons.Outlined.Share, "分享") {
-                    actions = false
-                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link.uri.toString())
-                    context.startActivity(Intent.createChooser(send, "分享直达链接"))
-                }
-            }
-            StreamBarItem.PASTE -> PanelTile(item.icon, item.title, description = "把手机剪贴板粘贴到电脑") {
+            // Pasted into the window shown; the whole desktop only saves.
+            StreamBarItem.FILES -> RowButton(cell, item.icon, item.title) { pickFiles.launch("*/*") }
+            StreamBarItem.VOICE -> RowButton(cell, item.icon, item.title) { keys = false; speak() }
+            StreamBarItem.KEYBOARD -> RowButton(
+                cell, if (typing) Icons.Outlined.KeyboardHide else item.icon, if (typing) "收起键盘" else "打字",
+            ) { typing = !typing }
+            StreamBarItem.PASTE -> RowButton(cell, item.icon, "把手机剪贴板粘贴到电脑") {
                 model.clipboard.pasteToComputer { input.key("v", listOf("cmd")) }
             }
-            StreamBarItem.ENTER -> PanelTile(item.icon, item.title) { input.key("enter", emptyList()) }
-            StreamBarItem.RIGHT_CLICK -> PanelTile(item.icon, item.title) { mainInput.click(cursor.value, 1) }
+            StreamBarItem.ENTER -> RowButton(cell, item.icon, item.title, main = true) {
+                if (typing && text.isNotEmpty()) {
+                    input.type(text, submit = true)
+                    text = ""
+                } else {
+                    input.key("enter", emptyList())
+                }
+            }
+            StreamBarItem.RIGHT_CLICK -> RowButton(cell, item.icon, item.title) { mainInput.click(cursor.value, 1) }
+            StreamBarItem.QUALITY -> Box {
+                var menu by remember { mutableStateOf(false) }
+                RowButton(cell, item.icon, "画质：${quality.title}") { menu = true }
+                QualityMenu(menu, quality, { menu = false }, ::pick)
+            }
+            StreamBarItem.SOUND -> RowButton(cell, soundIcon, item.title, on = model.sound.on) { model.sound.turn(!model.sound.on) }
+            StreamBarItem.PRIVACY -> RowButton(cell, privacyIcon, item.title, on = privacy) { togglePrivacy() }
+            StreamBarItem.HOME -> RowButton(cell, item.icon, "放到主屏幕") { pinHome() }
+            StreamBarItem.SHARE -> RowButton(cell, item.icon, "分享直达链接") { shareLink() }
         }
     }
 
@@ -384,8 +412,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     // The computer's sound pauses while the microphone listens, or it would be recorded too.
     LaunchedEffect(voice.isIdle) { model.sound.listening = !voice.isIdle }
     DisposableEffect(Unit) { onDispose { model.sound.listening = false } }
-    LaunchedEffect(typing) { if (typing) { actions = false; keys = false } }
-    BackHandler(enabled = actions || keys) { actions = false; keys = false }
+    LaunchedEffect(typing) { if (typing) keys = false }
+    BackHandler(enabled = keys) { keys = false }
     // Tapped into a text box on the computer: bring up the keyboard to type into it.
     val seenClicks = remember { events.textBoxClicked.second }
     LaunchedEffect(events.textBoxClicked) {
@@ -444,7 +472,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                         onPressEnter = { input.key("enter", emptyList()) },
                         onAutoSubmitChanged = { voiceToggleTick++ },
                         // As tall as the row it stands in for, so the picture keeps its size.
-                        modifier = Modifier.height(70.dp),
+                        modifier = Modifier.height(64.dp),
                     )
                 }
                 if (typing) {
@@ -469,61 +497,34 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                         modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp).focusRequester(focus),
                     )
                 }
-                if (voice.isIdle) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).height(58.dp)) {
-                    if (typing || keys) {
-                        // 切换 and 操作 stay within reach: they put the keyboard away and open above the row.
-                        CompositionLocalProvider(LocalInBottomRow provides true) {
-                            tile(StreamBarItem.APPS)
-                            tile(StreamBarItem.ACTIONS)
-                            if (typing) PanelTile(StreamBarItem.KEYS.icon, "快捷键") { typing = false; keys = true }
-                            else PanelTile(StreamBarItem.KEYBOARD.icon, "打字") { typing = true }
-                            PanelTile(Icons.Outlined.KeyboardHide, "收起") { typing = false; keys = false }
-                        }
-                    } else {
-                        BarButton(
-                            Icons.AutoMirrored.Filled.ArrowBack, "返回",
-                            description = when {
+                if (voice.isIdle) BoxWithConstraints(Modifier.fillMaxWidth().padding(8.dp)) {
+                    // On a small phone the buttons move closer together; with more of them added than
+                    // fit even so, the row is swiped through.
+                    val editInRow = StreamBarItem.DISPLAY in bar.hidden
+                    val count = 1 + shownItems.size + if (editInRow) 1 else 0
+                    val cell = (maxWidth / count).coerceIn(38.dp, 48.dp)
+                    val fits = 38.dp * count <= maxWidth // not cell * count: rounded, it can come out wider
+                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        RowButton(
+                            cell, Icons.AutoMirrored.Filled.ArrowBack,
+                            when {
                                 mode != PortraitMode.REFLOW -> "返回"
                                 isDesktop -> "返回并还原屏幕"
                                 mainResized -> "返回并还原窗口"
                                 else -> "返回"
                             },
                         ) { model.streaming = null }
-                        // Side by side; with more added than fit, swiped through beside 返回.
-                        CompositionLocalProvider(LocalInBottomRow provides true) {
-                            val shown = bar.visible.filter(::available)
-                            if (shown.size <= 5) shown.forEach { key2(it) { tile(it) } }
-                            else Row(Modifier.weight(5f).fillMaxHeight().horizontalScroll(rememberScrollState())) {
-                                shown.forEach { key2(it) { Row(Modifier.width(64.dp).fillMaxHeight()) { tile(it) } } }
-                            }
+                        if (fits) shownItems.forEach { key2(it) { button(it, cell) } }
+                        else Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+                            shownItems.forEach { key2(it) { button(it, 48.dp) } }
                         }
+                        // 编辑布局 is in 显示; with that hidden, here, so that it is always found.
+                        if (editInRow) RowButton(cell, Icons.Outlined.Tune, "编辑布局") { editing = EditorPart.BAR }
                     }
                 }
             }
         }
         val above = with(LocalDensity.current) { barHeight.toDp() } + 8.dp
-        if (actions) {
-            // A tap on the picture closes the panel and doesn't reach the computer.
-            Box(Modifier.fillMaxSize().padding(bottom = above).pointerInput(Unit) { detectTapGestures { actions = false } })
-            Panel(Modifier.align(Alignment.BottomCenter).padding(bottom = above)) {
-                PanelHeading("动作")
-                PanelRow {
-                    listOf(StreamBarItem.MOUSE, StreamBarItem.VOICE, StreamBarItem.FILES, StreamBarItem.SPLIT, StreamBarItem.HOME, StreamBarItem.SHARE)
-                        .filter(::available).forEach { tile(it) }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    PanelHeading("画面")
-                    Spacer(Modifier.weight(1f))
-                    // How the connection is.
-                    speedText(model, events.stats)?.let { PanelHeading(it) }
-                }
-                PanelRow {
-                    listOf(StreamBarItem.DISPLAY, StreamBarItem.QUALITY, StreamBarItem.SOUND, StreamBarItem.PRIVACY)
-                        .filter(::available).forEach { tile(it) }
-                }
-                PanelRow { KeyTile("编辑布局") { actions = false; editing = true } }
-            }
-        }
         // Stays while the picture is touched: one picks something there, then a key for it.
         if (keys) Panel(Modifier.align(Alignment.BottomCenter).padding(bottom = above)) {
             KEYS.chunked(4).forEach { row ->
@@ -536,14 +537,14 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             PanelRow { KeyTile("粘贴手机里复制的文字") { model.clipboard.pasteToComputer { input.key("v", listOf("cmd")) } } }
         }
         if (switching) SwitcherSheet(model, target) { switching = false }
-        if (editing) StreamBarEditor(
-            bar,
-            onChange = {
-                bar = it
-                prefs.edit().putString(StreamBarLayout.KEY, it.saved).apply()
-            },
-            onDismiss = { editing = false },
-        )
+        editing?.let { part ->
+            StreamBarEditor(
+                part,
+                bar, { bar = it; prefs.edit().putString(StreamBarLayout.KEY, it.saved).apply() },
+                display, { display = it; prefs.edit().putString(DisplayLayout.KEY, it.saved).apply() },
+                onDismiss = { editing = null },
+            )
+        }
         model.files.upload?.let {
             UploadCapsule(it, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 40.dp, start = 16.dp, end = 16.dp))
         } ?: model.clipboard.notice?.let {
@@ -568,7 +569,36 @@ internal fun Modifier.tapped(name: String, on: Boolean, onClick: () -> Unit): Mo
     }
 }
 
-/// A button of the bottom row: a picture with its name under it.
+/// A round button of the row under a remote screen, in a cell this wide; main: the filled one.
+@Composable
+private fun RowButton(cell: Dp, icon: ImageVector, name: String, on: Boolean = false, main: Boolean = false, onClick: () -> Unit) {
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(cell, 48.dp)) {
+        // The cell keeps the room between buttons, not the 48 dp each would take.
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+            val m = Modifier.size(minOf(40.dp, cell - 1.dp)).semantics { selected = on }
+            if (main) FilledIconButton(onClick, m) { Icon(icon, name) }
+            else FilledTonalIconButton(onClick, m) { Icon(icon, name, tint = if (on) MaterialTheme.colorScheme.primary else LocalContentColor.current) }
+        }
+    }
+}
+
+/// A choice in a menu of that row, ticked when it is on.
+@Composable
+private fun MenuChoice(icon: ImageVector, name: String, detail: String? = null, on: Boolean = false, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = {
+            Column(Modifier.padding(vertical = 6.dp)) {
+                Text(name)
+                detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+        },
+        leadingIcon = { Icon(icon, null) },
+        trailingIcon = { if (on) Icon(Icons.Filled.Check, "已选") },
+        onClick = onClick,
+    )
+}
+
+/// A button of the row under a terminal: a picture with its name under it.
 @Composable
 internal fun RowScope.BarButton(icon: ImageVector, name: String, on: Boolean = false, description: String = name, onClick: () -> Unit) {
     val color = if (on) MaterialTheme.colorScheme.primary else Color.White
@@ -602,13 +632,9 @@ internal fun PanelHeading(name: String) =
 internal fun PanelRow(content: @Composable RowScope.() -> Unit) =
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), content = content)
 
-/// A PanelTile added to the bottom row looks as its buttons do.
-private val LocalInBottomRow = compositionLocalOf { false }
-
 /// A choice in a panel, lit when it is on.
 @Composable
 internal fun RowScope.PanelTile(icon: ImageVector, name: String, on: Boolean = false, description: String = name, onClick: () -> Unit) {
-    if (LocalInBottomRow.current) return BarButton(icon, name, on, description, onClick)
     val color = if (on) MaterialTheme.colorScheme.onPrimary else Color.White
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -633,7 +659,7 @@ private fun RowScope.KeyTile(label: String, onClick: () -> Unit) {
 @Composable
 private fun key2(k: Any, content: @Composable () -> Unit) = androidx.compose.runtime.key(k) { content() }
 
-/// Pictures a second and how long one takes to arrive, beside 画面 in 操作.
+/// Pictures a second and how long one takes to arrive, on top of 显示.
 private fun speedText(model: AppModel, st: StreamStats?): String? = when {
     !model.connection.connected -> "正在重新连接…"
     st != null && st.fps > 0 -> "${Math.round(st.fps)} 帧 · ${st.deliveryMs.toInt()} ms"

@@ -1,65 +1,76 @@
 import SwiftUI
 
-/// A button of the row under a remote screen (StreamControls). 返回 isn't one: it always stays.
-/// The raw values are what the phone keeps; the Android app has the same rules (StreamBar.kt).
-enum StreamBarItem: String, CaseIterable, Identifiable {
-    // In the order the row has until it is edited.
-    case apps, actions, files, keyboard
-    // Not in the row until added (startsHidden): all but the last few are in 操作 too.
-    case mouse, voice, split, display, quality, sound, privacy, home, share, keys, paste, enter, rightClick
+/// Something 编辑布局 orders, hides and adds back. The raw values are what the phone keeps; the
+/// Android app has the same ones and the same rules (StreamBar.kt).
+protocol EditableItem: RawRepresentable, CaseIterable, Identifiable, Hashable where RawValue == String {
+    /// Where the phone keeps the layout.
+    static var key: String { get }
+    var title: String { get }
+    var symbol: String { get }
+    var note: String? { get }
+    /// Not shown until added.
+    var startsHidden: Bool { get }
+}
 
+extension EditableItem {
     var id: String { rawValue }
+}
+
+/// A button of the row under a remote screen (StreamControls). 返回 isn't one: it always stays.
+enum StreamBarItem: String, EditableItem {
+    // In the order the row has until it is edited.
+    case apps, display, mouse, keys, split, files, voice, keyboard
+    // Not in the row until added (startsHidden).
+    case paste, enter, rightClick, quality, sound, privacy, home, share
+
+    /// Not "streamBar", which 0.2.3 kept: its row had 操作 in place of most of these.
+    static let key = "streamRow"
 
     var title: String {
         switch self {
         case .apps: return "切换"
-        case .actions: return "操作"
-        case .keyboard: return "键盘"
+        case .display: return "显示"
         case .mouse: return "鼠标"
-        case .voice: return "说话"
-        case .files: return "传文件"
+        case .keys: return "快捷键"
         case .split: return "分屏"
-        case .display: return "显示方式"
+        case .files: return "传文件"
+        case .voice: return "说话"
+        case .keyboard: return "键盘"
+        case .paste: return "粘贴"
+        case .enter: return "回车"
+        case .rightClick: return "右键"
         case .quality: return "画质"
         case .sound: return "声音"
         case .privacy: return "隐私屏保"
         case .home: return "主屏幕"
         case .share: return "分享"
-        case .keys: return "快捷键"
-        case .paste: return "粘贴"
-        case .enter: return "回车"
-        case .rightClick: return "右键"
         }
     }
 
     var symbol: String {
         switch self {
         case .apps: return "square.grid.2x2"
-        case .actions: return "hand.tap"
-        case .keyboard: return "keyboard"
+        case .display: return "rectangle.portrait"
         case .mouse: return "cursorarrow"
-        case .voice: return "mic"
-        case .files: return "paperclip"
+        case .keys: return "command"
         case .split: return "rectangle.split.1x2"
-        case .display: return "display"
+        case .files: return "paperclip"
+        case .voice: return "mic"
+        case .keyboard: return "keyboard"
+        case .paste: return "doc.on.clipboard"
+        case .enter: return "return"
+        case .rightClick: return "contextualmenu.and.cursorarrow"
         case .quality: return "sparkles.tv"
         case .sound: return "speaker.wave.2"
         case .privacy: return "eye.slash"
         case .home: return "plus.app"
         case .share: return "square.and.arrow.up"
-        case .keys: return "command"
-        case .paste: return "doc.on.clipboard"
-        case .enter: return "return"
-        case .rightClick: return "contextualmenu.and.cursorarrow"
         }
     }
 
-    /// Why a button that is shown here may still not be in the row.
     var note: String? {
         switch self {
-        case .actions: return "一直都在，编辑布局在里面"
-        case .mouse, .privacy: return "看整个桌面时才有"
-        case .rightClick: return "看整个桌面、用鼠标模式时才有"
+        case .mouse, .rightClick, .privacy: return "看整个桌面时才有"
         case .home, .share: return "看单个窗口时才有"
         case .voice: return "电脑支持时才有"
         case .paste: return "把手机剪贴板粘贴到电脑"
@@ -67,40 +78,108 @@ enum StreamBarItem: String, CaseIterable, Identifiable {
         }
     }
 
-    /// 操作 has 编辑布局 in it: hidden, there would be no way back.
-    var stays: Bool { self == .actions }
-
-    var startsHidden: Bool { ![.apps, .actions, .files, .keyboard].contains(self) }
+    var startsHidden: Bool {
+        switch self {
+        case .paste, .enter, .rightClick, .quality, .sound, .privacy, .home, .share: return true
+        default: return false
+        }
+    }
 }
 
-/// Which buttons the row has, in what order: every known button once, hidden ones keeping their
+/// A choice in 显示.
+enum DisplayItem: String, EditableItem {
+    // How the picture lies on the phone, one of them at a time; then its quality; then what is
+    // on or off; then what is done with the window.
+    case reflow, columns, handheld, rotate, fitWidth, quality, sound, privacy, home, share
+
+    enum Kind { case shape, quality, toggle, window }
+
+    static let key = "streamDisplay"
+
+    var mode: PortraitMode? { PortraitMode(rawValue: rawValue) }
+
+    var kind: Kind {
+        switch self {
+        case .reflow, .columns, .handheld, .rotate, .fitWidth: return .shape
+        case .quality: return .quality
+        case .sound, .privacy: return .toggle
+        case .home, .share: return .window
+        }
+    }
+
+    /// Only with the whole desktop (true), only with a single window (false), or with both.
+    var forDesktop: Bool? {
+        switch self {
+        case .privacy: return true
+        case .home, .share: return false
+        default: return nil
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .quality: return "画质"
+        case .sound: return "声音"
+        case .privacy: return "隐私屏保"
+        case .home: return "主屏幕"
+        case .share: return "分享"
+        default: return mode?.title(desktop: true) ?? rawValue
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .quality: return "sparkles.tv"
+        case .sound: return "speaker.wave.2"
+        case .privacy: return "eye.slash"
+        case .home: return "plus.app"
+        case .share: return "square.and.arrow.up"
+        default: return mode?.symbol ?? "rectangle"
+        }
+    }
+
+    var note: String? {
+        switch self {
+        case .reflow: return "看单个窗口时叫「竖屏重排」"
+        default: return forDesktop.map { $0 ? "看整个桌面时才有" : "看单个窗口时才有" }
+        }
+    }
+
+    var startsHidden: Bool { false }
+}
+
+typealias StreamBarLayout = EditableLayout<StreamBarItem>
+typealias DisplayLayout = EditableLayout<DisplayItem>
+
+/// Which buttons there are, in what order: every known one once, hidden ones keeping their
 /// place among the others so that they come back to it.
-struct StreamBarLayout: Equatable {
-    private(set) var order: [StreamBarItem]
-    private(set) var hidden: Set<StreamBarItem>
+struct EditableLayout<Item: EditableItem>: Equatable {
+    private(set) var order: [Item]
+    private(set) var hidden: Set<Item>
 
-    static let standard = StreamBarLayout(order: StreamBarItem.allCases, hidden: Set(StreamBarItem.allCases.filter(\.startsHidden)))
+    static var standard: Self { Self(order: Array(Item.allCases), hidden: Set(Item.allCases.filter(\.startsHidden))) }
+    static var key: String { Item.key }
 
-    var visible: [StreamBarItem] { order.filter { !hidden.contains($0) } }
-    var hiddenItems: [StreamBarItem] { order.filter { hidden.contains($0) } }
+    var visible: [Item] { order.filter { !hidden.contains($0) } }
+    var hiddenItems: [Item] { order.filter { hidden.contains($0) } }
 
     /// Puts the shown buttons in this order.
-    mutating func arrange(_ shown: [StreamBarItem]) {
+    mutating func arrange(_ shown: [Item]) {
         guard shown.count == visible.count, Set(shown) == Set(visible) else { return }
         var next = shown.makeIterator()
         order = order.map { hidden.contains($0) ? $0 : next.next()! }
     }
 
     /// Moves a shown button by one place, over hidden ones: -1 forward, 1 back.
-    mutating func move(_ item: StreamBarItem, by step: Int) {
+    mutating func move(_ item: Item, by step: Int) {
         var shown = visible
         guard let i = shown.firstIndex(of: item), shown.indices.contains(i + step) else { return }
         shown.swapAt(i, i + step)
         arrange(shown)
     }
 
-    mutating func hide(_ item: StreamBarItem) { if !item.stays { hidden.insert(item) } }
-    mutating func show(_ item: StreamBarItem) { hidden.remove(item) }
+    mutating func hide(_ item: Item) { hidden.insert(item) }
+    mutating func show(_ item: Item) { hidden.remove(item) }
 
     // MARK: - Kept on the phone
 
@@ -112,15 +191,15 @@ struct StreamBarLayout: Equatable {
     /// Reads it back. A button added to the app since then comes after the one it follows as the
     /// row comes, shown unless it starts hidden; one the app no longer has is left out.
     init(saved: String) {
-        var order: [StreamBarItem] = []
-        var hidden: Set<StreamBarItem> = []
+        var order: [Item] = []
+        var hidden: Set<Item> = []
         for part in saved.split(separator: ",") {
             let off = part.hasPrefix("-")
-            guard let item = StreamBarItem(rawValue: String(off ? part.dropFirst() : part)), !order.contains(item) else { continue }
+            guard let item = Item(rawValue: String(off ? part.dropFirst() : part)), !order.contains(item) else { continue }
             order.append(item)
-            if off, !item.stays { hidden.insert(item) }
+            if off { hidden.insert(item) }
         }
-        let all = StreamBarItem.allCases
+        let all = Array(Item.allCases)
         for (i, item) in all.enumerated() where !order.contains(item) {
             let before = i > 0 ? order.firstIndex(of: all[i - 1]) : nil
             order.insert(item, at: before.map { $0 + 1 } ?? 0)
@@ -130,23 +209,57 @@ struct StreamBarLayout: Equatable {
         self.hidden = hidden
     }
 
-    private init(order: [StreamBarItem], hidden: Set<StreamBarItem>) {
+    private init(order: [Item], hidden: Set<Item>) {
         self.order = order
         self.hidden = hidden
     }
-
-    static let key = "streamBar"
 }
 
-/// 编辑布局: the row's buttons in a list. Everything is a tap (arrows, hide, add); dragging works too.
-/// Changes show at once and stay on this phone.
+/// 编辑布局: what the row, and 显示, have, each in a list. Everything is a tap (arrows, hide, add);
+/// dragging works too. Changes show at once and stay on this phone.
 struct StreamBarEditor: View {
-    @AppStorage(StreamBarLayout.key) private var saved = ""
+    enum Part: String, CaseIterable, Identifiable {
+        case bar = "底栏", display = "「显示」里的选项"
+        var id: Self { self }
+    }
+
+    @State var part: Part
     @Environment(\.dismiss) private var dismiss
 
-    private var layout: StreamBarLayout { StreamBarLayout(saved: saved) }
+    var body: some View {
+        NavigationStack {
+            Group {
+                switch part {
+                case .bar:
+                    LayoutList<StreamBarItem>(footer: "越靠上越靠左。点箭头换位置，也可以按住拖动。按钮多了可以左右滑。「返回」一直都在；藏起「显示」后，底栏上会有「编辑」。")
+                case .display:
+                    LayoutList<DisplayItem>(footer: "越靠上越靠左。点箭头换位置，也可以按住拖动。放不下时可以左右滑。「编辑」一直都在。")
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                Picker("编辑哪里", selection: $part) {
+                    ForEach(Part.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .controlSize(.large)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 8)
+                .background(.bar)
+            }
+            .navigationTitle("编辑布局")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        }
+    }
+}
 
-    private func change(_ f: (inout StreamBarLayout) -> Void) {
+private struct LayoutList<Item: EditableItem>: View {
+    let footer: String
+    @AppStorage(Item.key) private var saved = ""
+
+    private var layout: EditableLayout<Item> { EditableLayout(saved: saved) }
+
+    private func change(_ f: (inout EditableLayout<Item>) -> Void) {
         var l = layout
         f(&l)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -156,54 +269,45 @@ struct StreamBarEditor: View {
     var body: some View {
         let shown = layout.visible
         let hidden = layout.hiddenItems
-        NavigationStack {
-            List {
-                Section {
-                    ForEach(shown) { item in
+        List {
+            Section {
+                ForEach(shown) { item in
+                    HStack(spacing: 4) {
+                        name(item)
+                        button("arrow.up", "上移\(item.title)") { $0.move(item, by: -1) }.disabled(item == shown.first)
+                        button("arrow.down", "下移\(item.title)") { $0.move(item, by: 1) }.disabled(item == shown.last)
+                        button("minus.circle.fill", "隐藏\(item.title)", tint: .red) { $0.hide(item) }
+                    }
+                }
+                .onMove { from, to in
+                    var l = shown
+                    l.move(fromOffsets: from, toOffset: to)
+                    change { $0.arrange(l) }
+                }
+            } header: {
+                Text("显示的")
+            } footer: {
+                Text(footer)
+            }
+            if !hidden.isEmpty {
+                Section("没显示的") {
+                    ForEach(hidden) { item in
                         HStack(spacing: 4) {
                             name(item)
-                            button("arrow.up", "上移\(item.title)") { $0.move(item, by: -1) }.disabled(item == shown.first)
-                            button("arrow.down", "下移\(item.title)") { $0.move(item, by: 1) }.disabled(item == shown.last)
-                            if item.stays {
-                                Color.clear.frame(width: 44, height: 44)
-                            } else {
-                                button("minus.circle.fill", "隐藏\(item.title)", tint: .red) { $0.hide(item) }
-                            }
+                            button("plus.circle.fill", "加回\(item.title)", tint: .green) { $0.show(item) }
                         }
                     }
-                    .onMove { from, to in
-                        var l = shown
-                        l.move(fromOffsets: from, toOffset: to)
-                        change { $0.arrange(l) }
-                    }
-                } header: {
-                    Text("显示的按钮")
-                } footer: {
-                    Text("越靠上越靠左。点箭头换位置，也可以按住拖动。按钮多了可以左右滑。「返回」一直都在。")
-                }
-                if !hidden.isEmpty {
-                    Section("没显示的按钮") {
-                        ForEach(hidden) { item in
-                            HStack(spacing: 4) {
-                                name(item)
-                                button("plus.circle.fill", "加回\(item.title)", tint: .green) { $0.show(item) }
-                            }
-                        }
-                    }
-                }
-                Section {
-                    Button("恢复默认") { change { $0 = .standard } }
-                        .frame(maxWidth: .infinity, minHeight: 32)
-                        .disabled(layout == .standard)
                 }
             }
-            .navigationTitle("编辑布局")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            Section {
+                Button("恢复默认") { change { $0 = .standard } }
+                    .frame(maxWidth: .infinity, minHeight: 32)
+                    .disabled(layout == .standard)
+            }
         }
     }
 
-    private func name(_ item: StreamBarItem) -> some View {
+    private func name(_ item: Item) -> some View {
         HStack(spacing: 12) {
             Image(systemName: item.symbol).font(.system(size: 17, weight: .semibold)).frame(width: 28)
             VStack(alignment: .leading, spacing: 1) {
@@ -215,7 +319,7 @@ struct StreamBarEditor: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func button(_ symbol: String, _ label: String, tint: Color = .accentColor, _ f: @escaping (inout StreamBarLayout) -> Void) -> some View {
+    private func button(_ symbol: String, _ label: String, tint: Color = .accentColor, _ f: @escaping (inout EditableLayout<Item>) -> Void) -> some View {
         Button { change(f) } label: {
             Image(systemName: symbol).font(.system(size: 19, weight: .semibold)).frame(width: 44, height: 44).contentShape(Rectangle())
         }

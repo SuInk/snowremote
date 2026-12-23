@@ -2,69 +2,83 @@ package com.anyremote.app.stream
 
 import com.anyremote.app.stream.StreamBarItem.*
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /// The same cases as the iPhone app's StreamBarTests.swift.
 class StreamBarTest {
-    private val standard = StreamBarLayout.STANDARD
+    private val standard = StreamBarLayout.of("")
 
-    @Test fun neverEditedIsTheFiveButtonRow() {
-        val l = StreamBarLayout.of("")
-        assertEquals(standard, l)
-        assertEquals(listOf(APPS, ACTIONS, FILES, KEYBOARD), l.visible) // and 返回
-        assertEquals("", l.saved)
+    @Test fun neverEditedIsTheRowAsItComes() {
+        assertEquals(standard.standard, standard)
+        assertEquals(listOf(APPS, DISPLAY, MOUSE, KEYS, SPLIT, FILES, VOICE, KEYBOARD), standard.visible) // and 返回
+        assertEquals("", standard.saved)
     }
 
     @Test fun anEditedRowComesBackAsItWas() {
-        val l = standard.show(VOICE).move(VOICE, -1).hide(APPS)
+        val l = standard.show(PASTE).move(PASTE, -1).hide(APPS)
         val again = StreamBarLayout.of(l.saved)
         assertEquals(l, again)
-        assertEquals(listOf(ACTIONS, FILES, VOICE, KEYBOARD), again.visible)
+        assertEquals(listOf(DISPLAY, MOUSE, KEYS, SPLIT, FILES, VOICE, PASTE, KEYBOARD), again.visible)
         assertEquals(APPS, again.hiddenItems.first())
     }
 
     @Test fun movesPastHiddenOnesAndStopsAtTheEnds() {
-        var l = standard.hide(APPS).show(SPLIT).move(SPLIT, -1)
-        assertEquals(listOf(ACTIONS, FILES, SPLIT, KEYBOARD), l.visible)
-        l = l.move(ACTIONS, -1)
-        assertEquals(ACTIONS, l.visible.first())
-        l = l.move(KEYBOARD, 1)
-        assertEquals(KEYBOARD, l.visible.last())
+        val l = standard.hide(MOUSE).move(KEYS, -1)
+        assertEquals(listOf(APPS, KEYS, DISPLAY), l.visible.take(3))
+        assertEquals(APPS, l.move(APPS, -1).visible.first())
+        assertEquals(KEYBOARD, l.move(KEYBOARD, 1).visible.last())
     }
 
     @Test fun aHiddenOneComesBackToItsPlace() {
-        val l = standard.hide(APPS).show(APPS)
+        val l = standard.hide(SPLIT).show(SPLIT)
         assertEquals(standard, l)
         assertEquals("", l.saved) // as it comes again: nothing kept
     }
 
-    @Test fun actionsAlwaysStays() {
-        assertEquals(standard, standard.hide(ACTIONS))
-        assertTrue(ACTIONS in StreamBarLayout.of("apps,-actions,-keyboard").visible)
-    }
-
     @Test fun aButtonAddedToTheAppComesAfterTheOneItFollows() {
-        // Saved by an app without 键盘 and 说话.
-        val l = StreamBarLayout.of("files,actions,-apps,mouse")
-        assertEquals(listOf(FILES, KEYBOARD, ACTIONS, MOUSE), l.visible)
-        assertTrue(VOICE in l.hidden) // one that starts hidden is there to add
+        // Saved by an app without 说话 and 粘贴.
+        val l = StreamBarLayout.of("files,keyboard,-apps,display,mouse,keys,split")
+        assertEquals(listOf(FILES, VOICE, KEYBOARD, DISPLAY, MOUSE, KEYS, SPLIT), l.visible)
+        assertTrue(PASTE in l.hidden) // one that starts hidden is there to add
         assertEquals(StreamBarItem.entries.toSet(), l.order.toSet())
     }
 
     @Test fun unknownAndRepeatedOnesAreLeftOut() {
-        val l = StreamBarLayout.of("keyboard,teleport,-keyboard,apps,-laser")
+        val l = StreamBarLayout.of("keyboard,actions,-keyboard,apps,-laser")
         assertEquals(StreamBarItem.entries.size, l.order.size)
         assertEquals(StreamBarItem.entries.toSet(), l.order.toSet())
         assertEquals(standard.hidden, l.hidden)
     }
 
-    @Test fun everythingHiddenLeavesActions() {
-        val l = StreamBarItem.entries.fold(standard) { a, i -> a.hide(i) }
-        assertEquals(listOf(ACTIONS), StreamBarLayout.of(l.saved).visible)
-    }
-
     @Test fun arrangeTakesOnlyTheShownButtons() {
         assertEquals(standard, standard.arrange(listOf(KEYBOARD, APPS)))
+    }
+
+    @Test fun displayIsEditedTheSameWay() {
+        val first = DisplayLayout.of("")
+        assertEquals(emptyList<DisplayItem>(), first.hiddenItems)
+        val l = first.move(DisplayItem.SOUND, -1).hide(DisplayItem.COLUMNS)
+        val again = DisplayLayout.of(l.saved)
+        assertEquals(l, again)
+        assertEquals(
+            listOf(DisplayItem.SOUND, DisplayItem.QUALITY, DisplayItem.PRIVACY, DisplayItem.HOME, DisplayItem.SHARE),
+            again.visible.takeLast(5),
+        )
+        assertEquals(listOf(DisplayItem.COLUMNS), again.hiddenItems)
+        val none = again.visible.fold(again) { a, i -> a.hide(i) }
+        assertEquals(emptyList<DisplayItem>(), DisplayLayout.of(none.saved).visible) // 编辑布局 is there all the same
+    }
+
+    @Test fun displayComesSortedByKind() {
+        val kinds = DisplayLayout.of("").order.map { it.kind }
+        assertEquals(3, kinds.zipWithNext().count { (a, b) -> a != b }) // each kind in one piece
+        assertEquals(PortraitMode.entries.toSet(), DisplayItem.entries.mapNotNull { it.mode }.toSet()) // none missed
+    }
+
+    @Test fun theTwoAreKeptApart() {
+        assertNotEquals(StreamBarLayout.KEY, DisplayLayout.KEY)
+        assertNotEquals("streamBar", StreamBarLayout.KEY) // 0.2.3's, a row with other buttons
     }
 }

@@ -3,75 +3,85 @@ import XCTest
 
 // The same cases as the Android app's StreamBarTest.kt.
 final class StreamBarTests: XCTestCase {
-    func testNeverEditedIsTheFiveButtonRow() {
+    func testNeverEditedIsTheRowAsItComes() {
         let l = StreamBarLayout(saved: "")
         XCTAssertEqual(l, .standard)
-        XCTAssertEqual(l.visible, [.apps, .actions, .files, .keyboard]) // and 返回
+        XCTAssertEqual(l.visible, [.apps, .display, .mouse, .keys, .split, .files, .voice, .keyboard]) // and 返回
         XCTAssertEqual(l.saved, "")
     }
 
     func testAnEditedRowComesBackAsItWas() {
         var l = StreamBarLayout.standard
-        l.show(.voice)
-        l.move(.voice, by: -1)
+        l.show(.paste)
+        l.move(.paste, by: -1)
         l.hide(.apps)
         let again = StreamBarLayout(saved: l.saved)
         XCTAssertEqual(again, l)
-        XCTAssertEqual(again.visible, [.actions, .files, .voice, .keyboard])
+        XCTAssertEqual(again.visible, [.display, .mouse, .keys, .split, .files, .voice, .paste, .keyboard])
         XCTAssertEqual(again.hiddenItems.first, .apps)
     }
 
     func testMovesPastHiddenOnesAndStopsAtTheEnds() {
         var l = StreamBarLayout.standard
-        l.hide(.apps)
-        l.show(.split)
-        l.move(.split, by: -1)
-        XCTAssertEqual(l.visible, [.actions, .files, .split, .keyboard])
-        l.move(.actions, by: -1)
-        XCTAssertEqual(l.visible.first, .actions)
+        l.hide(.mouse)
+        l.move(.keys, by: -1)
+        XCTAssertEqual(Array(l.visible.prefix(3)), [.apps, .keys, .display])
+        l.move(.apps, by: -1)
+        XCTAssertEqual(l.visible.first, .apps)
         l.move(.keyboard, by: 1)
         XCTAssertEqual(l.visible.last, .keyboard)
     }
 
     func testAHiddenOneComesBackToItsPlace() {
         var l = StreamBarLayout.standard
-        l.hide(.apps)
-        l.show(.apps)
+        l.hide(.split)
+        l.show(.split)
         XCTAssertEqual(l, .standard)
         XCTAssertEqual(l.saved, "") // as it comes again: nothing kept
     }
 
-    func testActionsAlwaysStays() {
-        var l = StreamBarLayout.standard
-        l.hide(.actions)
-        XCTAssertEqual(l, .standard)
-        XCTAssertTrue(StreamBarLayout(saved: "apps,-actions,-keyboard").visible.contains(.actions))
-    }
-
     func testAButtonAddedToTheAppComesAfterTheOneItFollows() {
-        // Saved by an app without 键盘 and 说话.
-        let l = StreamBarLayout(saved: "files,actions,-apps,mouse")
-        XCTAssertEqual(l.visible, [.files, .keyboard, .actions, .mouse])
-        XCTAssertTrue(l.hidden.contains(.voice)) // one that starts hidden is there to add
+        // Saved by an app without 说话 and 粘贴.
+        let l = StreamBarLayout(saved: "files,keyboard,-apps,display,mouse,keys,split")
+        XCTAssertEqual(l.visible, [.files, .voice, .keyboard, .display, .mouse, .keys, .split])
+        XCTAssertTrue(l.hidden.contains(.paste)) // one that starts hidden is there to add
         XCTAssertEqual(Set(l.order), Set(StreamBarItem.allCases))
     }
 
     func testUnknownAndRepeatedOnesAreLeftOut() {
-        let l = StreamBarLayout(saved: "keyboard,teleport,-keyboard,apps,-laser")
+        let l = StreamBarLayout(saved: "keyboard,actions,-keyboard,apps,-laser")
         XCTAssertEqual(l.order.count, StreamBarItem.allCases.count)
         XCTAssertEqual(Set(l.order), Set(StreamBarItem.allCases))
         XCTAssertEqual(l.hidden, StreamBarLayout.standard.hidden)
-    }
-
-    func testEverythingHiddenLeavesActions() {
-        var l = StreamBarLayout.standard
-        StreamBarItem.allCases.forEach { l.hide($0) }
-        XCTAssertEqual(StreamBarLayout(saved: l.saved).visible, [.actions])
     }
 
     func testArrangeTakesOnlyTheShownButtons() {
         var l = StreamBarLayout.standard
         l.arrange([.keyboard, .apps])
         XCTAssertEqual(l, .standard)
+    }
+
+    func testDisplayIsEditedTheSameWay() {
+        var l = DisplayLayout(saved: "")
+        XCTAssertEqual(l.hiddenItems, [])
+        l.move(.sound, by: -1)
+        l.hide(.columns)
+        let again = DisplayLayout(saved: l.saved)
+        XCTAssertEqual(again, l)
+        XCTAssertEqual(Array(again.visible.suffix(5)), [.sound, .quality, .privacy, .home, .share])
+        XCTAssertEqual(again.hiddenItems, [.columns])
+        again.visible.forEach { l.hide($0) }
+        XCTAssertEqual(DisplayLayout(saved: l.saved).visible, []) // 编辑 is there all the same
+    }
+
+    func testDisplayComesSortedByKind() {
+        let kinds = DisplayLayout.standard.order.map(\.kind)
+        XCTAssertEqual(zip(kinds, kinds.dropFirst()).filter { $0 != $1 }.count, 3) // each kind in one piece
+        XCTAssertEqual(Set(DisplayItem.allCases.compactMap(\.mode)), Set(PortraitMode.allCases)) // none missed
+    }
+
+    func testTheTwoAreKeptApart() {
+        XCTAssertNotEqual(StreamBarLayout.key, DisplayLayout.key)
+        XCTAssertNotEqual(StreamBarLayout.key, "streamBar") // 0.2.3's, a row with other buttons
     }
 }
