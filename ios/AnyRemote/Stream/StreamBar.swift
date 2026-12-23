@@ -86,6 +86,56 @@ enum StreamBarItem: String, EditableItem {
     }
 }
 
+/// 大按钮: the row under a remote screen with wider buttons and larger names, in as many lines as they
+/// take. The same rules as the Android app's (StreamBar.kt).
+enum BigBar {
+    static let key = "streamBigButtons"
+    static let note = "看电脑画面时，底部的按钮更大，放不下就排成两行"
+    /// The least width of a button, and how tall a line is.
+    static let cell: CGFloat = 60
+    static let line: CGFloat = 60
+
+    /// How many buttons go in a line: as even as can be, so that the last isn't left with one.
+    static func columns(_ count: Int, width: CGFloat) -> Int {
+        let fit = max(1, Int(width / cell))
+        let lines = max(1, (count + fit - 1) / fit)
+        return max(1, (count + lines - 1) / lines)
+    }
+
+    /// How tall the lines are together.
+    static func height(_ count: Int, width: CGFloat) -> CGFloat {
+        let n = columns(count, width: width)
+        return line * CGFloat(max(1, (count + n - 1) / n))
+    }
+}
+
+/// What a button of the row shows: its picture, and with 大按钮 its name too, all of it the button.
+/// Otherwise the name goes under it (named).
+struct BarIcon: View {
+    let symbol: String
+    let name: String
+    var on = false
+    @AppStorage(BigBar.key) private var big = false
+
+    var body: some View {
+        if big {
+            VStack(spacing: 4) {
+                Image(systemName: symbol).font(.system(size: 22, weight: .semibold)).frame(height: 28)
+                Text(name).font(.system(size: 13, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(on ? Color.accentColor : .white)
+            .frame(maxWidth: .infinity)
+            .frame(height: BigBar.line)
+            .contentShape(Rectangle())
+        } else {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(on ? Color.accentColor : .white)
+                .frame(width: 36, height: 36)
+        }
+    }
+}
+
 /// A choice in 显示.
 enum DisplayItem: String, EditableItem {
     // How the picture lies on the phone, one of them at a time; then its quality; then what is
@@ -224,6 +274,7 @@ struct StreamBarEditor: View {
     }
 
     @State var part: Part
+    @AppStorage(BigBar.key) private var big = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -237,11 +288,14 @@ struct StreamBarEditor: View {
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
-                Picker("编辑哪里", selection: $part) {
-                    ForEach(Part.allCases) { Text($0.rawValue).tag($0) }
+                VStack(spacing: 10) {
+                    Picker("编辑哪里", selection: $part) {
+                        ForEach(Part.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .controlSize(.large)
+                    if part == .bar { BigButtonsToggle(on: $big) }
                 }
-                .pickerStyle(.segmented)
-                .controlSize(.large)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 8)
                 .background(.bar)
@@ -249,6 +303,18 @@ struct StreamBarEditor: View {
             .navigationTitle("编辑布局")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        }
+    }
+}
+
+/// 大按钮's switch, in 编辑布局 and in 我的.
+struct BigButtonsToggle: View {
+    @Binding var on: Bool
+
+    var body: some View {
+        Toggle(isOn: $on) {
+            Text("大按钮")
+            Text(BigBar.note).font(.footnote).foregroundStyle(.secondary)
         }
     }
 }

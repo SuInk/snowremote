@@ -81,4 +81,15 @@ class StreamBarTest {
         assertNotEquals(StreamBarLayout.KEY, DisplayLayout.KEY)
         assertNotEquals("streamBar", StreamBarLayout.KEY) // 0.2.3's, a row with other buttons
     }
+
+    @Test
+    fun bigButtonsShareTheLinesEvenly() {
+        assertEquals(5, BigBar.columns(9, 344f)) // 360 dp: 5 and 4
+        assertEquals(5, BigBar.columns(9, 377f)) // 393
+        assertEquals(4, BigBar.columns(4, 377f)) // all in one
+        assertEquals(4, BigBar.columns(7, 377f)) // 4 and 3, not 6 and 1
+        assertEquals(4, BigBar.columns(12, 344f)) // three lines
+        assertEquals(1, BigBar.columns(3, 20f))
+        assertEquals(9, BigBar.columns(9, 800f))
+    }
 }

@@ -114,11 +114,7 @@ struct TerminalScreen: View {
             if let up = model.upload { UploadCapsule(upload: up).padding(.top, 52) }
         }
         .sheet(isPresented: $creating) { NewTerminalSheet() }
-        .confirmationDialog("结束「\(name)」？", isPresented: $ending, titleVisibility: .visible) {
-            Button("结束", role: .destructive) { end() }
-        } message: {
-            Text("里面正在运行的程序会一起停掉。")
-        }
+        .endTerminalConfirmation($ending, name: name) { end() }
         .onDisappear { voice.cancelRecording() }
         .onChange(of: session.sessionID) { _, _ in
             panel = nil

@@ -334,7 +334,7 @@ func (a *App) renderComputerCard(c *ui.Context, d sideDevice) {
 				return
 			}
 		}
-		a.buildDeviceMenu(m, d)
+		a.buildDeviceMenu(c, m, d)
 	})
 	card.Children(func() {
 		ui.Box(c).Size(phoneThumbW, phoneThumbH).Shrink(0).Clip().Children(func() {
@@ -558,7 +558,7 @@ func (a *App) renderPhoneWindows(c *ui.Context) {
 			if q != "" || listed[sc.id] || a.sideConnected(sc) || sc.server {
 				continue
 			}
-			a.renderPhoneConnectSection(c, "ph-win-", sc, tr("连上它"))
+			a.renderPhoneConnectSection(c, "ph-win-", sc, nil)
 		}
 		if q != "" && found == 0 {
 			ui.Text(c, tr("没有匹配的应用或窗口")).FontSize(13).TextColor(c.Theme().TextMuted).TextAlign(ui.Center).FillWidth().Padding(24, 16)
@@ -566,12 +566,18 @@ func (a *App) renderPhoneWindows(c *ui.Context) {
 	})
 }
 
-// renderPhoneConnectSection is a computer that isn't connected, with a row that connects to it.
-func (a *App) renderPhoneConnectSection(c *ui.Context, key string, sc sideComputer, label string) {
+// renderPhoneConnectSection is a computer that isn't connected: its terminals from last time (on 终端),
+// and a row that connects to it.
+func (a *App) renderPhoneConnectSection(c *ui.Context, key string, sc sideComputer, terms []SavedTerminal) {
 	t := c.Theme()
 	ui.Column(c.Key(key + sc.id + sc.ep)).FillWidth().Gap(8).Children(func() {
 		phoneComputerHeader(c, sc.name, tr("在线"), true)
 		groupedCard(c, func() {
+			for _, s := range terms {
+				a.renderSavedTermRow(c, sc, s)
+				phoneRowDivider(c)
+			}
+			label := tr("连接")
 			if a.connecting && a.desiredEndpoint == sc.ep {
 				label = tr("正在连接…")
 			}
@@ -713,7 +719,7 @@ func (a *App) renderPhoneTerminals(c *ui.Context) {
 		}
 		for _, sc := range online {
 			if !a.sideConnected(sc) {
-				a.renderPhoneConnectSection(c, "ph-term-", sc, tr("连上它，新建或接着用终端"))
+				a.renderPhoneConnectSection(c, "ph-term-", sc, a.settings.LastTerminals[sc.id])
 			}
 		}
 		a.renderPhoneSSH(c)

@@ -7,6 +7,7 @@ struct TerminalsView: View {
     @State private var query = ""
     @State private var newOn = false
     @State private var addingSSH = false
+    @AppStorage(SavedTerminals.key) private var savedRaw = ""
 
     var body: some View {
         NavigationStack(path: $model.terminalPath) {
@@ -37,7 +38,10 @@ struct TerminalsView: View {
         let urgent = sessions.filter { model.status(of: $0)?.needsYou == true }
         let calm = sessions.filter { model.status(of: $0)?.needsYou != true }
         let here = snap?.host.hostID ?? ""
-        let others = model.computers.mine.filter { $0.id != here && match($0.name) }
+        let last = SavedTerminals.decode(savedRaw)
+        let others = model.computers.mine.filter { c in
+            c.id != here && (match(c.name) || last[c.id]?.contains { match($0.name) } == true)
+        }
         let actionable = others.filter { $0.reach != .offline || model.canWake($0) }
         let sleeping = others.filter { $0.reach == .offline && !model.canWake($0) }
         let dupNames = Set(Dictionary(grouping: others, by: \.name).filter { $0.value.count > 1 }.keys)
@@ -65,8 +69,9 @@ struct TerminalsView: View {
             }
             ForEach(actionable) { c in
                 Section {
+                    ForEach((last[c.id] ?? []).filter { match($0.name) || match(c.name) }) { SavedTerminalRow(terminal: $0, computer: c) }
                     if c.reach != .offline {
-                        Button { model.switchTo(c) } label: { Label("连上它，新建或接着用终端", systemImage: "bolt.horizontal") }
+                        Button { model.switchTo(c) } label: { Label("连接", systemImage: "bolt.horizontal") }
                     } else {
                         Button { model.wake(c) } label: { Label("唤醒电脑", systemImage: "power") }
                     }
@@ -106,10 +111,38 @@ struct TerminalsView: View {
     }
 }
 
+/// A terminal from the last time its computer was connected: a tap connects and goes back into it.
+private struct SavedTerminalRow: View {
+    @EnvironmentObject private var model: AppModel
+    let terminal: SavedTerminal
+    let computer: Computer
+
+    var body: some View {
+        let opening = model.wantedTerminal?.hostID == computer.id && model.wantedTerminal?.terminal.id == terminal.id
+        Button { model.open(terminal: terminal, on: computer) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "apple.terminal")
+                    .font(.title3)
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(terminal.name).foregroundStyle(Color.primary)
+                    Text(!opening ? "上次开着" : model.waking[computer.id] != nil ? "正在唤醒电脑…" : "正在打开…")
+                        .font(.subheadline).foregroundStyle(Color.secondary)
+                }
+                Spacer(minLength: 0)
+                if opening { ProgressView() }
+            }
+        }
+        .disabled(opening)
+    }
+}
+
 /// One of the connected computer's terminals: what runs in it, and what an AI in it is doing.
 private struct SessionRow: View {
     @EnvironmentObject private var model: AppModel
     let session: TermSession
+    @State private var ending = false
 
     var body: some View {
         let s = session
@@ -131,10 +164,24 @@ private struct SessionRow: View {
             }
         }
         .swipeActions {
-            Button("结束", role: .destructive) { model.killTerminal(s) }
+            // Not .destructive: that takes the row away before the answer.
+            Button("结束") { ending = true }.tint(.red)
         }
         .contextMenu {
-            Button(role: .destructive) { model.killTerminal(s) } label: { Label("结束这个终端", systemImage: "xmark.circle") }
+            Button(role: .destructive) { ending = true } label: { Label("结束这个终端", systemImage: "xmark.circle") }
+        }
+        .endTerminalConfirmation($ending, name: s.title.isEmpty ? "终端" : s.title) { model.killTerminal(s) }
+    }
+}
+
+extension View {
+    /// Asked before a terminal is ended, from the list and from its own screen: what runs in it stops too.
+    func endTerminalConfirmation(_ asking: Binding<Bool>, name: String, end: @escaping () -> Void) -> some View {
+        confirmationDialog("结束「\(name)」？", isPresented: asking, titleVisibility: .visible) {
+            Button("结束", role: .destructive, action: end)
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("里面正在运行的程序会一起停掉。")
         }
     }
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"image/png"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,7 +57,8 @@ func TestAnnouncementsShownAndNotifiedOnce(t *testing.T) {
 	}
 }
 
-// ANYREMOTE_PREVIEW_ANNOUNCE is a prefix for pictures of the strip.
+// ANYREMOTE_PREVIEW_ANNOUNCE is a prefix for pictures of it: in the sidebar, atop the page without the
+// sidebar, and a long one in its dialog.
 func TestAnnouncementPreview(t *testing.T) {
 	out := os.Getenv("ANYREMOTE_PREVIEW_ANNOUNCE")
 	app, err := New(Options{ConfigDir: t.TempDir()})
@@ -64,15 +66,29 @@ func TestAnnouncementPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer app.cleanup()
-	app.announcements = []account.AnnouncementView{{ID: "n", Title: "今晚 23:00 账号服务维护", Body: "大约 10 分钟，期间不能登录新设备，已连接的电脑不受影响。", Link: "https://anyremote.0oq.net"}}
-	for name, th := range map[string]*ui.Theme{"light": ui.LightTheme(), "dark": ui.DarkTheme()} {
-		view := func(c *ui.Context) { c.SetTheme(th); app.View(c) }
-		_ = ui.Render(view, 1100, 700, 1)
-		img := ui.Render(view, 1100, 700, 1)
+	short := account.AnnouncementView{ID: "n", Title: "今晚 23:00 账号服务维护", Body: "大约 10 分钟，期间不能登录新设备。", Link: "https://anyremote.0oq.net"}
+	long := account.AnnouncementView{ID: "l", Title: "0.2.4 发布了", Body: strings.Repeat("画面更清晰，连接更快，手机和电脑都要更新。\n", 8), Link: "https://anyremote.0oq.net"}
+	for _, v := range []struct {
+		name   string
+		n      account.AnnouncementView
+		hidden bool
+		open   bool
+		theme  *ui.Theme
+	}{
+		{"side", short, false, false, ui.LightTheme()},
+		{"side-dark", long, false, false, ui.DarkTheme()},
+		{"top", short, true, false, ui.LightTheme()},
+		{"dialog", long, false, true, ui.LightTheme()},
+	} {
+		app.announcements = []account.AnnouncementView{v.n}
+		app.sideHidden, app.announceOpen, app.announceRead = v.hidden, v.open, v.n
+		view := func(c *ui.Context) { c.SetTheme(v.theme); app.View(c) }
+		_ = ui.Render(view, 1000, 640, 1)
+		img := ui.Render(view, 1000, 640, 1)
 		if out == "" {
 			continue
 		}
-		f, err := os.Create(out + "-" + name + ".png")
+		f, err := os.Create(out + "-" + v.name + ".png")
 		if err != nil {
 			t.Fatal(err)
 		}

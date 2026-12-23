@@ -155,6 +155,7 @@ type App struct {
 	viewer         bool          // this process is a viewer (viewer.go)
 	removeAsk      deviceRemoval // 我的设备: what the 移除 question is about
 	removeAskOpen  bool
+	askingCode     string  // the digits shown while the computer being connected to asks its person (lan_ask_ui.go)
 	lanAsk         *lanAsk // a device on the local network asking to connect (lan_ask_ui.go)
 	mergeAsk       bool    // the 合并 question is open (acctMerge)
 	deleteAsk      bool    // the 注销账号 question is open
@@ -186,6 +187,8 @@ type App struct {
 	connecting       bool
 	connectingSince  time.Time // when connecting began: the full-page wait shows only past a moment
 	errorBanner      string
+	wantTerm         *wantedTerm // a saved terminal to open once connected (last_terminals.go)
+	termsSavedAt     time.Time
 	failedEP         string // the address the last try failed at, so its computer's row says why
 	failedMsg        string
 	failShown        bool // a row showed failedMsg this frame
@@ -1705,6 +1708,7 @@ func (a *App) connectToEndpoints(rawCands []string) {
 	}
 	a.errorBanner = ""
 	a.failedEP, a.failedMsg = "", ""
+	a.askingCode = ""
 	a.autoSpawnedTerm = false
 	a.reconnectSeq++
 	seq := a.reconnectSeq
@@ -1784,6 +1788,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 						wasLocked := was.ScreenLocked
 						a.noteAIStatus(s)
 						a.snapshot = s
+						a.rememberTerminals(s)
 						a.noteUnlocked(was)
 						if !wasLocked && s.Host.ScreenLocked {
 							a.unlockFailedThisLock = false
@@ -1797,7 +1802,8 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 								_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, maxW, qual, a.effectiveShowCursor(), adaptive)
 							}
 						}
-						if a.page == navTerminals && a.termWidget == nil && len(s.Sessions) > 0 {
+						// The phone layout's 终端 is a list to pick from: it opens none by itself.
+						if a.desktop && a.page == navTerminals && a.termWidget == nil && len(s.Sessions) > 0 {
 							last := s.Sessions[len(s.Sessions)-1]
 							a.attachRemoteTerm(last.SessionID, last.Title)
 						}
@@ -1909,6 +1915,14 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				},
 			}
 		}
+		mayAsk := !isAutoResume && !a.viewer
+		onApproval := func(code string, _ protocol.HostInfo) {
+			a.runUI(func() {
+				if seq == a.reconnectSeq {
+					a.askingCode = code
+				}
+			})
+		}
 		cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
 			Endpoint:            ep,
 			Store:               a.authStore,
@@ -1917,6 +1931,11 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			PreDialedConn:       preConn,
 			PreDialedViaTailnet: preVia,
 			Callbacks:           makeCallbacks(),
+			Context:             dialCtx,
+			// Only for a computer the user picked, never for a connection the app makes by itself.
+			// With a Tailscale address left to try, that comes first: the computer may know this device there.
+			AskApproval: mayAsk && overlayFallback(cands, ep) == "",
+			OnApproval:  onApproval,
 		})
 		if err != nil && !errors.Is(err, clientconn.ErrSelfConnect) && dialCtx.Err() == nil {
 			if fb := overlayFallback(cands, ep); fb != "" {
@@ -1926,6 +1945,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					ICEServers: protocol.DefaultSTUN(),
 					ForceTCP:   forceTCP,
 					Callbacks:  makeCallbacks(),
+					Context:    dialCtx, AskApproval: mayAsk, OnApproval: onApproval,
 				})
 			}
 		}
@@ -1938,6 +1958,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				return
 			}
 			a.connecting = false
+			a.askingCode = ""
 			if err != nil {
 				if errors.Is(err, clientconn.ErrSelfConnect) {
 					// Not something a retry fixes: this endpoint is this device's own host.
@@ -1950,12 +1971,15 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				}
 				var denied *clientconn.ErrPairingDenied
 				if errors.Is(err, clientconn.ErrPINRequired) || errors.As(err, &denied) {
-					// The computer doesn't take this device: it is on another Tailscale account, and unpaired.
+					// The computer doesn't take this device: it is on another account, or its person said no.
 					a.reconnecting = false
 					a.desiredEndpoint = ""
 					a.desiredEndpoints = nil
-					a.failedEP = rowEP
+					a.wantTerm, a.failedEP = nil, rowEP
 					a.failedMsg = tr("这台电脑没有接受连接：两台设备要登录同一个 Tailscale 账号")
+					if denied != nil {
+						a.failedMsg = denied.Reason
+					}
 					a.page = navDevices
 					return
 				}
@@ -1965,7 +1989,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					return
 				}
 				// Said on the computer's own row (or under the list), not in a strip at the top.
-				a.failedEP = rowEP
+				a.wantTerm, a.failedEP = nil, rowEP
 				a.failedMsg = clientconn.DescribeDialError(err)
 				if a.failedMsg == "" {
 					a.failedMsg = tr("无法连接电脑：") + err.Error()
@@ -1982,6 +2006,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			cli.SetPrivacy(a.settings.PrivacyCurtain)
 			a.snapshot = snap
 			a.rememberWake(snap.Host)
+			a.rememberTerminals(snap)
 			a.reconnecting = false
 			a.reconnectAttempt = 0
 			a.unlockInProgress = false
@@ -2033,6 +2058,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				}
 				return
 			}
+			a.openWantedTerm(snap)
 
 			if a.autoOpenWinID > 0 && a.viewer {
 				targetID := a.autoOpenWinID
@@ -2316,6 +2342,8 @@ func (a *App) disconnectRemote() {
 	a.desiredEndpoints = nil
 	a.reconnecting = false
 	a.connecting = false // the dial just canceled reports to no one
+	a.wantTerm = nil
+	a.askingCode = ""
 	a.reconnectSeq++
 	a.closeActiveTermWidget()
 	a.releaseDesktopInput()

@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"strings"
@@ -130,6 +131,25 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 	tt.SetSize(960, 560)
 	tt.Advance(400 * time.Millisecond)
 	saveSnap(t, tt, "unlock_4_small.png")
+	// Whatever the window's size, nothing on the preview or beside it overlaps.
+	app.peekAspect = nil
+	for _, size := range [][2]int{{908, 780}, {760, 560}, {960, 560}, {1000, 700}, {1100, 700}} {
+		tt.SetSize(size[0], size[1])
+		tt.Advance(400 * time.Millisecond)
+		saveSnap(t, tt, fmt.Sprintf("unlock_4_%dx%d.png", size[0], size[1]))
+		goBtn, ok1 := tt.Find("解锁并进入")
+		auto, ok2 := tt.Find("下次锁屏时自动解锁")
+		card, ok3 := tt.Find("新建终端")
+		if !ok1 || !ok2 || !ok3 {
+			t.Fatalf("%v: missing something: %v", size, tt.Texts())
+		}
+		if auto.Y+auto.H > goBtn.Y {
+			t.Errorf("%v: the button %v covers the options %v", size, goBtn, auto)
+		}
+		if card.X+card.W > float32(size[0]) || (card.Y < goBtn.Y && card.X < goBtn.X+goBtn.W) {
+			t.Errorf("%v: the cards %v run into the preview or off the window (button %v)", size, card, goBtn)
+		}
+	}
 	tt.SetSize(1280, 820)
 	tt.Frame()
 

@@ -12,14 +12,15 @@ import (
 
 // MARK: - A device on the local network asks to connect
 //
-// With 允许局域网设备请求连接 on, a phone on none of this computer's accounts may ask to control it from
-// the same network. The window comes forward with the question and the four digits the phone shows too.
+// With 允许局域网设备请求连接 on, a device on none of this computer's accounts may ask to control it from
+// the same network. The window comes forward with the question and the four digits the device shows too.
 
 // lanAsk is the question on screen.
 type lanAsk struct {
 	name, code string
 	answer     chan bool // buffered: the first answer counts
 	open       bool
+	account    bool // on this computer's Tailscale account, here for the first time
 }
 
 func (q *lanAsk) say(ok bool) {
@@ -31,7 +32,7 @@ func (q *lanAsk) say(ok bool) {
 
 // askLANDevice asks the person here whether to let a device in (host.PairingApprover, called by the host).
 func (a *App) askLANDevice(ctx context.Context, req host.PairingRequest) bool {
-	q := &lanAsk{name: askerName(req.DeviceName), code: req.Code, answer: make(chan bool, 1), open: true}
+	q := &lanAsk{name: askerName(req.DeviceName), code: req.Code, answer: make(chan bool, 1), open: true, account: req.SameAccount}
 	a.runUI(func() {
 		a.lanAsk = q
 		a.bringForward()
@@ -69,11 +70,15 @@ func (a *App) renderLANAskSheet(c *ui.Context) {
 		return
 	}
 	t := c.Theme()
+	note := tr("它在同一个局域网里，但不在你的账号上。允许后，它能看到并操作这台电脑，以后不再询问。")
+	if q.account {
+		note = tr("它登录了和你一样的 Tailscale 账号，第一次连接这台电脑。允许后，它能看到并操作这台电脑，以后不再询问。")
+	}
 	macDialog(c, &q.open, fmt.Sprintf(tr("允许“%s”控制这台电脑吗？"), q.name),
-		tr("它在同一个局域网里，但不在你的账号上。允许后，它能看到并操作这台电脑，以后不再询问。"), func() {
+		note, func() {
 			ui.Column(c).FillWidth().Gap(6).Padding(6, 0).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, q.code).FontSize(34).FontWeight(600)
-				ui.Text(c, tr("先核对：手机上显示的也是这四个数字")).FontSize(12.5).TextColor(t.TextMuted)
+				ui.Text(c, tr("先核对：对方设备上显示的也是这四个数字")).FontSize(12.5).TextColor(t.TextMuted)
 			})
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)
@@ -87,4 +92,28 @@ func (a *App) renderLANAskSheet(c *ui.Context) {
 				}
 			})
 		})
+}
+
+// renderAskingSheet is the other side of it: this computer is the one asking, and shows the digits
+// while the other computer's person decides.
+func (a *App) renderAskingSheet(c *ui.Context) {
+	t := c.Theme()
+	open := true
+	macDialog(c, &open, tr("等那台电脑点「允许」"),
+		tr("第一次连接，要有人在那台电脑上点允许，才能看到并控制它。"), func() {
+			ui.Column(c).FillWidth().Gap(6).Padding(6, 0).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, a.askingCode).FontSize(34).FontWeight(600)
+				ui.Text(c, tr("那台电脑上显示的也应该是这四个数字")).FontSize(12.5).TextColor(t.TextMuted)
+			})
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				ui.Spacer(c)
+				if macButton(c.Key("asking-cancel"), tr("取消"), false).Clicked() {
+					open = false
+				}
+			})
+		})
+	if !open { // canceled, closed with Esc or a click beside it
+		a.disconnectRemote()
+		a.page = navDevices
+	}
 }

@@ -119,6 +119,7 @@ type Server struct {
 	// tailnetPeers are devices let in for being on this computer's Tailscale account (by device ID,
 	// their public key): as good as the AnyRemote account, also when only account devices may come in.
 	tailnetPeers map[string]string
+	tailnetOwner func(ctx context.Context, remoteAddr string) (login string, same, ok bool) // tailnet.Owner
 }
 
 func (s *Server) noteTailnetPeer(deviceID, pub string) {
@@ -142,6 +143,8 @@ type PairingRequest struct {
 	DeviceName string
 	// Code is the four digits the device shows too: the same on both screens means nobody in between.
 	Code string
+	// SameAccount: it is on this computer's Tailscale account, and comes for the first time.
+	SameAccount bool
 }
 
 // PairingApprover asks the person at this computer whether to let a device in, and answers when they
@@ -259,6 +262,23 @@ func (s *Server) canAskPairing(deviceID, remote string) (ok, wait bool) {
 	return !wait, wait
 }
 
+// mustAskFirst reports whether a device on this computer's Tailscale account needs the person here to
+// allow it: one that never connected before, where someone can be asked. Signing in to that account is
+// all it took to be on it, unlike the AnyRemote account, which a device of it lets each new one into.
+func (s *Server) mustAskFirst(deviceID, pub string) bool {
+	s.pairMu.Lock()
+	canAsk := s.approver != nil
+	s.pairMu.Unlock()
+	return canAsk && !s.auth.IsPairedPeer(deviceID, pub)
+}
+
+// deniedLately reports whether the person here refused this device a moment ago.
+func (s *Server) deniedLately(deviceID string) bool {
+	s.pairMu.Lock()
+	defer s.pairMu.Unlock()
+	return time.Since(s.pairDenied[deviceID]) <= pairingDeniedCooldown
+}
+
 // approvalPingEvery is how often a device waiting to be allowed is checked to still be there.
 const approvalPingEvery = 2 * time.Second
 
@@ -373,6 +393,7 @@ func NewServer(cfg Config) (*Server, error) {
 	s := &Server{
 		approvalWait: protocol.PairingApprovalTimeout,
 		lanCheck:     onLAN,
+		tailnetOwner: tailnet.Owner,
 		cfg:          cfg,
 		auth:         store,
 		catalog:      cat,
@@ -420,6 +441,9 @@ func (s *Server) TrustedPeers() []auth.TrustedPeer {
 }
 
 func (s *Server) RemoveTrustedPeer(deviceID string) {
+	s.pairMu.Lock()
+	delete(s.tailnetPeers, deviceID) // or it would still come in from the local network
+	s.pairMu.Unlock()
 	s.auth.RemoveTrustedPeer(deviceID)
 }
 
@@ -1285,10 +1309,13 @@ func (c *clientConn) performHandshake() bool {
 			log.Printf("[anyremoted] %s is this computer's WireGuard peer %s", hello.DeviceName, peer)
 		}
 	}
+	firstTime := false // on this computer's Tailscale account, but not allowed here yet
 	if !trusted {
-		if login, same, ok := tailnet.Owner(context.Background(), c.remoteAddr()); ok {
+		if login, same, ok := c.srv.tailnetOwner(context.Background(), c.remoteAddr()); ok {
 			who = login
-			if same {
+			if same && c.srv.mustAskFirst(hello.DeviceID, hello.PublicKey) {
+				firstTime = true
+			} else if same {
 				viaTailnet, trusted = true, true
 				log.Printf("[anyremoted] %s (%s) is on this computer's Tailscale account", hello.DeviceName, login)
 			}
@@ -1298,7 +1325,10 @@ func (c *clientConn) performHandshake() bool {
 	// the person at this computer (when it can ask).
 	_, pairing := c.srv.access()
 	askable, askLater := false, false
-	if hello.AskApproval && !hello.Peek && !trusted {
+	if firstTime {
+		askLater = c.srv.deniedLately(hello.DeviceID)
+		askable = hello.AskApproval && !hello.Peek && !askLater
+	} else if hello.AskApproval && !hello.Peek && !trusted {
 		askable, askLater = c.srv.canAskPairing(hello.DeviceID, c.remoteAddr())
 	}
 	// A device further along the account chain than this computer gets the challenge anyway: it
@@ -1307,6 +1337,11 @@ func (c *clientConn) performHandshake() bool {
 	if !trusted && !behind && !askable && !(pairing && c.srv.cfg.FixedPIN != "") {
 		if askLater {
 			c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "电脑上刚拒绝过连接请求，过半分钟再试")
+			return false
+		}
+		if firstTime { // a still of the screen, a connection the app makes by itself, or an older app
+			log.Printf("[anyremoted] %s (%s) is on this computer's Tailscale account but not allowed here yet", hello.DeviceName, who)
+			c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "第一次连接这台电脑，要有人在它上面点允许。请把这台设备上的 AnyRemote 更新到最新版再连")
 			return false
 		}
 		log.Printf("[anyremoted] refused %s from %s (%s): not on this computer's accounts or WireGuard network", hello.DeviceName, c.remoteAddr(), who)
@@ -1399,16 +1434,23 @@ func (c *clientConn) performHandshake() bool {
 			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
 			return false
 		}
-		ok, why := c.srv.askPairing(PairingRequest{DeviceID: hello.DeviceID, DeviceName: hello.DeviceName, Code: auth.ApprovalCode(tr.Hash())}, func() bool {
+		ok, why := c.srv.askPairing(PairingRequest{DeviceID: hello.DeviceID, DeviceName: hello.DeviceName, Code: auth.ApprovalCode(tr.Hash()), SameAccount: firstTime}, func() bool {
 			return c.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(time.Second)) == nil
 		})
 		if !ok {
 			c.sendSyncError(authEnv.RequestID, protocol.ErrCodePairingDenied, why)
 			return false
 		}
-		if err := c.srv.auth.TrustAllowed(hello.DeviceID, hello.DeviceName, hello.PublicKey); err != nil {
+		trust := c.srv.auth.TrustAllowed
+		if firstTime {
+			trust = c.srv.auth.TrustApproved // it comes in by the account, whatever 允许局域网设备请求连接 says
+		}
+		if err := trust(hello.DeviceID, hello.DeviceName, hello.PublicKey); err != nil {
 			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
 			return false
+		}
+		if firstTime {
+			c.srv.noteTailnetPeer(hello.DeviceID, hello.PublicKey)
 		}
 	} else if err := c.srv.auth.VerifyAndAuthenticate(hello.DeviceID, hello.DeviceName, hello.PublicKey, tr.HashBase64(), authMsg.Signature, authMsg.PIN); err != nil {
 		c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())

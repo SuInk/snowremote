@@ -119,13 +119,16 @@ type UserSettings struct {
 	// WakeTargets is how to wake each computer connected to before, by host ID (wake_ui.go).
 	WakeTargets map[string][]protocol.WakeTarget `json:"wake_targets,omitempty"`
 
+	// LastTerminals is what ran on each computer when last connected, by host ID (last_terminals.go).
+	LastTerminals map[string][]SavedTerminal `json:"last_terminals,omitempty"`
+
 	// 通用: keep this computer from sleeping on its own while plugged in, so it stays reachable.
 	KeepAwakeOff bool `json:"keep_awake_off,omitempty"`
 	// 通用: this Mac's clipboard is not shared with the devices connected to it (on by default).
 	ClipboardShareOff bool `json:"clipboard_share_off,omitempty"`
 	// 通用: no notification when a device connects to this Mac (on by default).
 	ConnectNotifyOff bool `json:"connect_notify_off,omitempty"`
-	// 通用: no notification of announcements (on by default); they still show atop the page.
+	// 通用: no notification of announcements (on by default); they still show in the window.
 	AnnounceNotifyOff bool `json:"announce_notify_off,omitempty"`
 	// 通用: closing the window quits the app, instead of leaving it in the menu bar (Mac).
 	QuitOnClose bool `json:"quit_on_close,omitempty"`
@@ -141,7 +144,7 @@ type PinnedWindow struct {
 }
 
 // appVersion is shown at the foot of the settings page; keep it in step with mygo.json.
-const appVersion = "0.2.3"
+const appVersion = "0.2.4"
 
 func defaultUserSettings() UserSettings {
 	return UserSettings{

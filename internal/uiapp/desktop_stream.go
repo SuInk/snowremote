@@ -3,6 +3,7 @@ package uiapp
 import (
 	"fmt"
 	"math"
+	"runtime"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -670,7 +671,7 @@ func (a *App) desktopStreamInput(ev ui.InputEvent, winID uint32, w, h float32, f
 		if !ok {
 			return false
 		}
-		if name == "v" && ev.Mods&ui.Super != 0 && a.settings.AutoClipboardSync {
+		if name == "v" && ev.Mods&ui.Cmd != 0 && a.settings.AutoClipboardSync {
 			a.PushClipboardToRemote() // paste what is copied here
 		}
 		send(protocol.InputEvent{Kind: protocol.InputKeyShortcut, Key: name, Modifiers: mods})
@@ -721,9 +722,14 @@ func (a *App) releaseDesktopInput() {
 	a.dsButton, a.dsClicks, a.dsKeysDown, a.dsCompose = 0, 0, nil, ""
 }
 
-// remoteMods names the modifiers held, as the computer reads them; 交换 Ctrl/⌘ swaps those two.
+// localOS is the system this app runs on; tests replace it.
+var localOS = runtime.GOOS
+
+// remoteMods names the modifiers held, as the connected computer reads them; 交换 Ctrl/⌘ swaps those
+// two. A Windows or Linux keyboard on a Mac has them swapped always: Ctrl+C there means ⌘C.
 func (a *App) remoteMods(m ui.Modifiers) []string {
-	return modNames(m, a.settings.SwapCtrlCmd)
+	pcOnMac := localOS != "darwin" && a.snapshot.Host.OS == "darwin"
+	return modNames(m, a.settings.SwapCtrlCmd || pcOnMac)
 }
 
 func modNames(m ui.Modifiers, swapCtrlCmd bool) []string {

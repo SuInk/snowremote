@@ -48,7 +48,6 @@ import androidx.compose.material.icons.outlined.TextDecrease
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.TextIncrease
 import androidx.compose.material.icons.outlined.TouchApp
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -58,7 +57,6 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -254,13 +252,7 @@ fun RemoteTerminalScreen(model: AppModel, t: RemoteTerminal) {
         }
     }
 
-    if (ending) AlertDialog(
-        onDismissRequest = { ending = false },
-        title = { Text("结束「$name」？") },
-        text = { Text("里面正在运行的程序会一起停掉。") },
-        confirmButton = { TextButton(onClick = { ending = false; model.killTerminal(s) }) { Text("结束") } },
-        dismissButton = { TextButton(onClick = { ending = false }) { Text("取消") } },
-    )
+    if (ending) EndTerminalDialog(name, { ending = false }) { model.killTerminal(s) }
 }
 
 /// The terminals, one tap each, and a new one.
