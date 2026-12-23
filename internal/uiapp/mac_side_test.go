@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"fmt"
+	"image/color"
 	"slices"
 	"testing"
 	"time"
@@ -10,7 +11,9 @@ import (
 
 	"anyremote/internal/auth"
 	"anyremote/internal/clientconn"
+	"anyremote/internal/discovery"
 	"anyremote/internal/host"
+	"anyremote/internal/protocol"
 )
 
 // pairAs pairs a device named name with srv, as a phone does with a code.
@@ -92,6 +95,67 @@ func TestRemovePairedPhone(t *testing.T) {
 	}
 	if !a.showingAllDevices() {
 		t.Fatalf("still on the removed device: %q", a.deviceSel)
+	}
+}
+
+// screenComputer is a fakeComputer with a screen.
+type screenComputer struct{ *fakeComputer }
+
+func (screenComputer) ListDisplays() ([]protocol.DisplayInfo, error) {
+	return []protocol.DisplayInfo{{DisplayID: 1, Bounds: protocol.Rect{Width: 1600, Height: 1000}}}, nil
+}
+
+// Every row of 全部设备 has a right click with what can be done with it, connected or not.
+func TestDeviceMenus(t *testing.T) {
+	a, srv, tt := macApp(t)
+	pairAs(t, srv, fmt.Sprintf("127.0.0.1:%d", srv.Port()), "Pixel")
+	far, ep := startFakeHost(t, screenComputer{newFakeComputer(color.RGBA{40, 90, 160, 255})})
+	h := protocol.HostInfo{HostID: far.HostInfo().HostID, Hostname: "Studio", HasGUI: true}
+	menu := func(row string, want, not []string) {
+		t.Helper()
+		if !pump(t, tt, 5*time.Second, func() bool {
+			a.discovered = []discovery.DiscoveredHost{{Host: h, Endpoint: ep, Source: "tailscale", LastSeen: time.Now().Add(time.Hour)}}
+			a.page, a.deviceSel = navDevices, "all"
+			return tt.HasText(row)
+		}) {
+			t.Fatalf("%s not listed: %v", row, tt.Texts())
+		}
+		if err := tt.RightClick(row); err != nil {
+			t.Fatal(err)
+		}
+		got := tt.Menu()
+		t.Logf("%s: %v", row, got)
+		for _, w := range want {
+			if !slices.Contains(got, w) {
+				t.Errorf("%s has no %s: %v", row, w, got)
+			}
+		}
+		for _, n := range not {
+			if slices.Contains(got, n) {
+				t.Errorf("%s has %s: %v", row, n, got)
+			}
+		}
+	}
+	far1 := []string{"进入桌面", "仅观看", "打开终端", "聊天", "浏览电脑文件", "端口转发", "复制名称", "复制地址", "移到分组"}
+	menu("Pixel", []string{"设备详情", "复制名称", "移除设备…"}, []string{"断开连接", "移到分组"})
+	menu(hostDisplayName(), []string{"共享与权限", "复制名称"}, []string{"移除设备…", "移到分组"})
+	menu("Studio", append(far1, "连接"), []string{"断开连接", "发送文件"})
+
+	// 聊天 on a computer not connected to connects, and lands there.
+	trustOn(t, a, ep, "886644")
+	a.localHost, a.localHostOn = nil, false // Studio is on this machine too, which it wouldn't connect to
+	if err := tt.ChooseMenuItem("聊天"); err != nil {
+		t.Fatal(err)
+	}
+	if !pump(t, tt, 5*time.Second, func() bool { return a.conn != nil && len(a.snapshot.Displays) > 0 }) || a.page != navChat {
+		t.Fatalf("聊天 led to page %v, connected %v: %q %q connecting %v, wants %q", a.page, a.conn != nil, a.failedMsg, a.errorBanner, a.connecting, a.desiredEndpoint)
+	}
+	menu("Studio", append(far1, "断开连接", "发送文件", "发送剪贴板"), []string{"连接"})
+	if err := tt.ChooseMenuItem("断开连接"); err != nil {
+		t.Fatal(err)
+	}
+	if !pump(t, tt, 2*time.Second, func() bool { return a.conn == nil }) {
+		t.Fatal("still connected")
 	}
 }
 
