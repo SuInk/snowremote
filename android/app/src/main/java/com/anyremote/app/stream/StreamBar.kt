@@ -6,11 +6,11 @@ enum class StreamBarItem(val id: String, val title: String, val note: String? = 
     // In the order the row has until it is edited.
     APPS("apps", "切换", startsHidden = false),
     ACTIONS("actions", "操作", "一直都在，编辑布局在里面", startsHidden = false),
+    FILES("files", "传文件", startsHidden = false),
     KEYBOARD("keyboard", "键盘", startsHidden = false),
     // Not in the row until added: all but the last few are in 操作 too.
     MOUSE("mouse", "鼠标", "看整个桌面时才有"),
     VOICE("voice", "说话", "电脑支持时才有"),
-    FILES("files", "传文件"),
     SPLIT("split", "分屏"),
     DISPLAY("display", "显示方式"),
     QUALITY("quality", "画质"),

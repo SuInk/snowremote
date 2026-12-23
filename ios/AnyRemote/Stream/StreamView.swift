@@ -59,8 +59,8 @@ struct StreamView: View {
                     .frame(maxHeight: 330)
                     .overlay { closesPanel }
             }
-            // Bottom, four buttons: back, 切换 (where to), 操作 (everything else) and the keyboard. The
-            // two in the middle open a panel over the picture. While typing, the row rides on the
+            // Bottom, five buttons: back, 切换 (where to), 操作 (everything else), 传文件 and the
+            // keyboard. 切换 and 操作 open a panel over the picture. While typing, the row rides on the
             // keyboard and every key goes straight to the computer.
             Group {
                 if voice.phase != .idle {
