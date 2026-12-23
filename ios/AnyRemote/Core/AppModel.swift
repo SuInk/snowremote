@@ -52,7 +52,7 @@ final class AppModel: ObservableObject {
             updateOnTop()
         }
     }
-    /// Names given to computers on this phone (电脑 › 左滑 › 编辑), by host ID.
+    /// Names given to computers on this phone (电脑 › ⋯ › 编辑), by host ID.
     @Published private(set) var computerPrefs: [String: ComputerPrefs] =
         UserDefaults.standard.data(forKey: "computerPrefs").flatMap { try? JSONDecoder().decode([String: ComputerPrefs].self, from: $0) } ?? [:]
     @Published private(set) var computerNames: [String: String] =

@@ -242,10 +242,7 @@ private struct CurrentConnectionRow: View {
             model.loadScreenStill(s.host.hostID)
             model.requestScreenStill()
         }
-        .cardSwipe(
-            (s.host.hostID.isEmpty ? [] : [CardAction("编辑", "pencil", .gray) { editing = EditedComputer(id: s.host.hostID, name: shownName(s)) }])
-                + [CardAction("断开", "xmark", .red) { model.disconnect() }]
-        )
+        .cardSwipe([CardAction("断开", "xmark", .red) { model.disconnect() }])
         // Long press: straight to what the computer is used for, without going through its desktop.
         .contextMenu { menu(s) }
         .powerConfirmation($confirmingPower, host: s.host.hostname, model: model)
@@ -369,10 +366,9 @@ private struct ComputerRow: View {
         .buttonStyle(.plain)
         .cardMenu(name: computer.name) { menu }
         .onAppear { model.loadScreenStill(computer.id) }
-        // 左滑: 删除 (asked again first), 编辑 (the name on this phone), 唤醒 when it sleeps.
+        // 左滑: 删除 (asked again first), and 唤醒 when it sleeps. 编辑 is in ⋯.
         .cardSwipe(
             (model.canWake(computer) ? [CardAction("唤醒", "power", .orange) { model.wake(computer) }] : [])
-                + [CardAction("编辑", "pencil", .gray) { editing = EditedComputer(id: computer.id, name: computer.name) }]
                 + (computer.saved != nil ? [CardAction("删除", "trash", .red) { deleting = true }] : [])
         )
         .accessibilityHint(model.failure(computer) == nil ? "" : "查看连不上的原因")
@@ -389,19 +385,25 @@ private struct ComputerRow: View {
     @State private var deleting = false
     @Binding var editing: EditedComputer?
 
-    /// What the card's ⋯ has, and holding it.
+    /// What the card's ⋯ has, and holding it: getting to the computer first, then arranging it, then
+    /// 删除. The Android app's is in the same order.
     @ViewBuilder
     private var menu: some View {
-        if let f = model.failure(computer) {
-            Button { failure = f } label: { Label("连不上的原因", systemImage: "exclamationmark.circle") }
+        let failed = model.failure(computer), wakes = model.canWake(computer)
+        if failed != nil {
             Button { model.switchTo(computer) } label: { Label("重新连接", systemImage: "arrow.clockwise") }
         }
-        if model.canWake(computer) {
+        if wakes {
             Button { model.wake(computer) } label: { Label("唤醒", systemImage: "power") }
         }
+        if let failed {
+            Button { failure = failed } label: { Label("连不上的原因", systemImage: "exclamationmark.circle") }
+        }
+        if failed != nil || wakes { Divider() }
         Button { editing = EditedComputer(id: computer.id, name: computer.name) } label: { Label("编辑", systemImage: "pencil") }
         GroupMenu(id: computer.id)
         if computer.saved != nil {
+            Divider()
             Button(role: .destructive) { deleting = true } label: { Label("删除", systemImage: "trash") }
         }
     }
@@ -557,6 +559,7 @@ struct CardMenu<Items: View>: ViewModifier {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .menuOrder(.fixed) // the same way round when it opens upwards
             .accessibilityLabel("\(name) 的更多操作")
         }
     }
@@ -915,7 +918,8 @@ struct CardSwipe: ViewModifier {
                         withAnimation(.snappy) {
                             if stay { CardSwipes.shared.open = id } else if isOpen { CardSwipes.shared.open = nil }
                         }
-                    }
+                    },
+                including: actions.isEmpty ? .subviews : .all // nothing to show: the card stays put
             )
     }
 

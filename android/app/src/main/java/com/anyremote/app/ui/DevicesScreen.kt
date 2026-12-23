@@ -452,14 +452,17 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
                     Icon(Icons.Filled.MoreVert, "${c.name} 的更多操作", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    if (failed != null) {
-                        DropdownMenuItem(text = { Text("连不上的原因") }, onClick = { menu = false; why = failed })
-                        DropdownMenuItem(text = { Text("重新连接") }, onClick = { menu = false; model.switchTo(c) })
-                    }
+                    // Getting to the computer and using it first, then arranging it, then letting it go: as on the iPhone.
+                    val tools = isCurrent && conn.connected
+                    val wakes = model.tools.canWake(c)
+                    if (failed != null) DropdownMenuItem(text = { Text("重新连接") }, onClick = { menu = false; model.switchTo(c) })
+                    if (wakes) DropdownMenuItem(text = { Text("唤醒") }, onClick = { menu = false; model.tools.wake(c) })
+                    if (failed != null) DropdownMenuItem(text = { Text("连不上的原因") }, onClick = { menu = false; why = failed })
+                    if (tools) ComputerToolItems(model, conn.host) { menu = false }
+                    if (failed != null || wakes || tools) HorizontalDivider()
                     DropdownMenuItem(text = { Text("编辑") }, onClick = { menu = false; editing = true })
                     DropdownMenuItem(text = { Text("移到分组…") }, onClick = { menu = false; groups = true })
-                    if (isCurrent && conn.connected) ComputerToolItems(model, conn.host) { menu = false }
-                    if (model.tools.canWake(c)) DropdownMenuItem(text = { Text("唤醒") }, onClick = { menu = false; model.tools.wake(c) })
+                    if (isCurrent || c.saved != null) HorizontalDivider()
                     if (isCurrent) {
                         DropdownMenuItem(text = { Text("断开连接") }, onClick = { menu = false; model.disconnect() })
                     }
