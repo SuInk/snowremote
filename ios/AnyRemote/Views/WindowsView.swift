@@ -155,8 +155,19 @@ private struct OtherComputersPinned: View {
                     }
                 }
             } header: {
-                ComputerHeader(name: headerName, state: c.reach == .offline ? "离线" : "在线", on: c.reach != .offline)
+                ComputerHeader(name: headerName, state: c.reach.text, on: c.found)
             }
+        }
+    }
+}
+
+extension Computer.Reach {
+    /// In a computer's section header.
+    var text: String {
+        switch self {
+        case .lan, .tailscale: return "在线"
+        case .looking: return "正在查找…"
+        case .offline: return "离线"
         }
     }
 }

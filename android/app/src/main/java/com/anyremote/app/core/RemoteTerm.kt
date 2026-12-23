@@ -10,6 +10,8 @@ import com.anyremote.app.term.TerminalHandle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import mobilecore.Core
 import mobilecore.TermSink
@@ -61,10 +63,23 @@ class RemoteTerminal(val session: TermSession, private val core: Core, private v
             }
         }
         scope.launch {
-            val err = withContext(Dispatchers.IO) {
-                runCatching { core.openTerminal(session.sessionId, cols.toLong(), rows.toLong(), sink) }.exceptionOrNull()
+            // One at a time, and none that was left meanwhile: going quickly from tab to tab, the last
+            // one tapped is the one the core has open.
+            val err = opening.withLock {
+                if (gen != generation) return@launch
+                val c = cols
+                val r = rows
+                val e = withContext(Dispatchers.IO) {
+                    runCatching { core.openTerminal(session.sessionId, c.toLong(), r.toLong(), sink) }.exceptionOrNull()
+                }
+                if (gen != generation) {
+                    if (e == null) core.closeTerminal()
+                    return@launch
+                }
+                // The keyboard came up meanwhile.
+                if (e == null && (c != cols || r != rows)) core.terminalResize(cols.toLong(), rows.toLong())
+                e
             }
-            if (gen != generation) return@launch
             if (err == null) phase = Phase.OPEN else {
                 failure = err.message
                 phase = Phase.FAILED
@@ -75,5 +90,9 @@ class RemoteTerminal(val session: TermSession, private val core: Core, private v
     fun close() {
         generation++
         core.closeTerminal()
+    }
+
+    private companion object {
+        val opening = Mutex()
     }
 }

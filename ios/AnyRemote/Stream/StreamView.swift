@@ -465,10 +465,10 @@ struct HomeScreenHelp: View {
 enum StreamPanel: Hashable { case apps, actions, keys }
 
 /// The bottom row is as tall with the keyboard's choices as with its buttons: nothing jumps.
-private let controlRowHeight: CGFloat = 58
+let controlRowHeight: CGFloat = 58
 
 /// A button of the bottom row: a picture with its name under it.
-private struct BarButton: View {
+struct BarButton: View {
     let symbol: String
     let name: String
     var on = false
@@ -485,7 +485,7 @@ private struct BarButton: View {
 }
 
 private struct InBottomRowKey: EnvironmentKey { static let defaultValue = false }
-private extension EnvironmentValues {
+extension EnvironmentValues {
     /// A PanelTile added to the bottom row looks as its buttons do.
     var inBottomRow: Bool {
         get { self[InBottomRowKey.self] }
@@ -494,7 +494,7 @@ private extension EnvironmentValues {
 }
 
 /// A choice in a panel over the bottom row, lit when it is on.
-private struct PanelTile: View {
+struct PanelTile: View {
     @Environment(\.inBottomRow) private var inBottomRow
     let symbol: String
     let name: String
@@ -901,7 +901,7 @@ private struct StreamControls<Split: View, Back: View>: View {
 }
 
 
-private extension View {
+extension View {
     /// The control row's one glass capsule, and its panels'.
     @ViewBuilder
     func barGlass(_ shape: some Shape) -> some View {

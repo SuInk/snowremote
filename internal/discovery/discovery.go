@@ -146,6 +146,7 @@ type Scanner struct {
 	// bySource is what each way of finding a computer (local network, Tailscale) found last, so
 	// that one doesn't wipe out the other's addresses: away from home only Tailscale's work.
 	bySource map[string]map[string]DiscoveredHost // HostID → source → entry
+	known    []string                             // see SetKnown
 
 	subMu  sync.Mutex
 	subs   map[int]chan struct{}
@@ -199,7 +200,7 @@ func merged(srcs map[string]DiscoveredHost, now time.Time) (DiscoveredHost, bool
 	var addrs []string
 	seen := map[string]bool{}
 	ok := false
-	for _, src := range []string{"lan", "manual", "tailscale"} {
+	for _, src := range []string{"lan", "manual", "tailscale", sourceKnown} {
 		h, has := srcs[src]
 		if !has || (src != "manual" && now.Sub(h.LastSeen) > staleAfter) {
 			continue
@@ -222,6 +223,9 @@ func merged(srcs map[string]DiscoveredHost, now time.Time) (DiscoveredHost, bool
 		return out, false
 	}
 	out.Endpoint, out.Others = addrs[0], addrs[1:]
+	if out.Source == sourceKnown {
+		out.Source = addressSource(out.Endpoint)
+	}
 	return out, true
 }
 
@@ -265,6 +269,7 @@ func (s *Scanner) Upsert(h DiscoveredHost) {
 func (s *Scanner) Start(ctx context.Context, defaultPort int) {
 	go s.listenAndQueryLAN(ctx)
 	go s.pollTailscaleAndLoopback(ctx, defaultPort)
+	go s.pollKnown(ctx)
 }
 
 func (s *Scanner) listenAndQueryLAN(ctx context.Context) {

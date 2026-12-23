@@ -213,14 +213,19 @@ data class Computer(
     val nearby: NearbyHost? = null,
     val onAccount: Boolean = false,
 ) {
-    enum class Reach { LAN, TAILSCALE, RELAY, OFFLINE }
+    /// LOOKING: not found yet, and not looked for long enough to call it offline.
+    enum class Reach { LAN, TAILSCALE, RELAY, LOOKING, OFFLINE }
+
+    /// Found where it is now.
+    val found: Boolean get() = reach != Reach.LOOKING && reach != Reach.OFFLINE
 
     val reachText: String
         get() = when (reach) {
             Reach.LAN -> "局域网"
             Reach.TAILSCALE -> "Tailscale"
             Reach.RELAY -> nearby?.via?.let { "经 $it 转接" } ?: "经其他电脑转接"
-            Reach.OFFLINE -> "不在线"
+            Reach.LOOKING -> "正在查找…"
+            Reach.OFFLINE -> "离线"
         }
 }
 
