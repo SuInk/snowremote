@@ -163,6 +163,7 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
+            if (!arranging) AnnouncementCard(model.announcements)
             // The one connected but not found nearby right now still gets a row, after the ones online.
             val current = if (currentId.isNotEmpty() && (mine + nearbyOnly).none { it.id == currentId }) {
                 listOf(Computer(currentId, c.host.hostname, Computer.Reach.LAN))

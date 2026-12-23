@@ -252,6 +252,7 @@ type App struct {
 	macChatState                            // 聊天 (mac_chat.go)
 	macPortsState                           // 端口转发 (mac_ports.go)
 	macFilesState                           // 电脑文件 (mac_files.go)
+	announceState                           // 公告 (announce_ui.go)
 	waking             map[string]time.Time // computers being woken, by host ID, and since when (wake_ui.go)
 
 	hostPageVisible atomic.Bool // read by the timer goroutine
@@ -573,6 +574,7 @@ func (a *App) AttachWindow(win *mygo.Window) {
 	})
 	if !a.viewer {
 		a.stayInMenuBar(win)
+		a.watchAnnouncements()
 	}
 	a.discovered = a.scanner.List()
 	a.refreshPermissionsUI()
@@ -917,6 +919,7 @@ func (a *App) renderBanners(c *ui.Context) {
 	t := c.Theme()
 	a.renderHostPermAlert(c)
 	a.renderTopUnlockBanners(c)
+	a.renderAnnouncement(c)
 
 	if a.errorBanner != "" {
 		ui.Row(c).FillWidth().Padding(8, 14).Gap(8).AlignItems(ui.Center).

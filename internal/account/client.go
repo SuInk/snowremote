@@ -318,3 +318,12 @@ func (c *Client) FetchAvatar(ctx context.Context, access, avatarURL string) ([]b
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 }
+
+// Announcements are the ones the app on platform (as in AnnouncementPlatforms) shows now, newest first.
+func (c *Client) Announcements(ctx context.Context, platform string) ([]AnnouncementView, error) {
+	var out struct {
+		Announcements []AnnouncementView `json:"announcements"`
+	}
+	err := c.call(ctx, http.MethodGet, "/v1/announcements?platform="+url.QueryEscape(platform), "", nil, &out)
+	return out.Announcements, err
+}

@@ -4,6 +4,7 @@ import SwiftUI
 struct AnyRemoteApp: App {
     @StateObject private var model = AppModel()
     @StateObject private var inbox = AppLinkInbox.shared
+    @StateObject private var announcements = AnnouncementsModel()
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var scenePhase
 
@@ -11,6 +12,8 @@ struct AnyRemoteApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(model)
+                .environmentObject(announcements)
+                .task { await announcements.refresh() }
                 .onOpenURL { url in
                     if url.isFileURL { // shared from another app: send it to the computer
                         model.incomingFiles = [url]
@@ -32,7 +35,9 @@ struct AnyRemoteApp: App {
                 .onAppear { RecentApps.publishQuickActions(model.recentApps) }
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {
-                    case .active: model.becameActive()
+                    case .active:
+                        model.becameActive()
+                        Task { await announcements.refresh() }
                     case .background: model.wentToBackground()
                     default: break
                     }
