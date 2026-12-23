@@ -20,13 +20,32 @@ enum PortraitMode: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    static let onPad = UIDevice.current.userInterfaceIdiom == .pad
+
+    /// How a single window opens until another way is picked: a phone is too narrow for a whole
+    /// window, an iPad isn't.
+    static func standard(pad: Bool = onPad) -> PortraitMode { pad ? .fitWidth : .columns }
+
+    /// The name of 手机比例, after what it is shaped like.
+    static let deviceShape = onPad ? "iPad 比例" : "手机比例"
+
+    /// How much a picture w × h is scaled in `space`, before any zoom.
+    func scale(w: CGFloat, h: CGFloat, in space: CGSize, pad: Bool = onPad) -> CGFloat {
+        let fit = min(space.width / w, space.height / h)
+        switch self {
+        case .columns: return max(fit, space.height / h) // fill the height
+        case .fitWidth: return pad ? fit : space.width / w // as wide as the screen; on an iPad, all of it
+        default: return fit
+        }
+    }
+
     var title: String {
         switch self {
-        case .reflow: return "竖屏重排"
+        case .reflow: return Self.onPad ? "窗口重排" : "竖屏重排"
         case .columns: return "等高分栏"
         case .handheld: return "掌机半屏"
         case .rotate: return "90° 满屏"
-        case .fitWidth: return "宽度占满"
+        case .fitWidth: return Self.onPad ? "完整显示" : "宽度占满"
         }
     }
 
@@ -36,7 +55,7 @@ enum PortraitMode: String, CaseIterable, Identifiable {
         case .columns: return "rectangle.split.3x1"
         case .handheld: return "rectangle.bottomhalf.inset.filled"
         case .rotate: return "rotate.right"
-        case .fitWidth: return "arrow.left.and.right"
+        case .fitWidth: return Self.onPad ? "rectangle.inset.filled" : "arrow.left.and.right"
         }
     }
 
@@ -44,19 +63,19 @@ enum PortraitMode: String, CaseIterable, Identifiable {
     static func desktop(_ own: ComputerPrefs) -> PortraitMode { PortraitMode(rawValue: own.mode ?? "") ?? .reflow }
 
     /// The name in the menu: for a whole screen, reflow makes the screen itself phone-shaped.
-    func title(desktop: Bool) -> String { desktop && self == .reflow ? "手机比例" : title }
+    func title(desktop: Bool) -> String { desktop && self == .reflow ? Self.deviceShape : title }
 
     func detail(desktop: Bool) -> String {
-        desktop && self == .reflow ? "电脑屏幕临时变成手机的形状，看得更大，退出时自动还原" : detail
+        desktop && self == .reflow ? "电脑屏幕临时变成\(Self.onPad ? " iPad " : "手机")的形状，看得更大，退出时自动还原" : detail
     }
 
     var detail: String {
         switch self {
-        case .reflow: return "把电脑上的窗口调成手机比例，退出时自动还原"
+        case .reflow: return "把电脑上的窗口调成\(Self.deviceShape)，退出时自动还原"
         case .columns: return "铺满高度，左右滑动看窗口的不同部分"
         case .handheld: return "上面看画面，下面当触控板用"
         case .rotate: return "横过来铺满屏幕"
-        case .fitWidth: return "竖着看全貌，双指放大看细节"
+        case .fitWidth: return Self.onPad ? "看到整个窗口，双指放大看细节" : "竖着看全貌，双指放大看细节"
         }
     }
 }
@@ -447,7 +466,9 @@ final class StreamSession: ObservableObject {
                 // the bars below the picture coming and going (切换, 显示…) change just the height,
                 // and reshaping the computer's screen for that made it jump while picking a window.
                 guard oldValue.width > 0 else { pushSettings(restart: true); return }
-                if abs(viewport.width - oldValue.width) > 1 { pushSettings(restart: false) }
+                // Once it settles: a foldable opening passes through a shape in between, and each
+                // one sent has the computer switch its screen.
+                if abs(viewport.width - oldValue.width) > 1 { pushWhenSettled() }
                 return
             }
             guard oldValue.width > 0 else { reflow(); return } // the first measure: reshape to it
@@ -508,7 +529,7 @@ final class StreamSession: ObservableObject {
         if target.isDesktop {
             mode = PortraitMode.desktop(own)
         } else {
-            mode = PortraitMode(rawValue: UserDefaults.standard.string(forKey: "portraitMode") ?? "") ?? .columns
+            mode = PortraitMode(rawValue: UserDefaults.standard.string(forKey: "portraitMode") ?? "") ?? .standard()
         }
         quality = StreamQuality(rawValue: own.quality ?? d.string(forKey: "streamQuality") ?? "") ?? .auto
         if let p = own.privacy { privacy = p }
@@ -599,11 +620,19 @@ final class StreamSession: ObservableObject {
             guard running, shownWidth > 0 else { return }
             let want = widthCap(for: shownWidth)
             guard abs(Double(want - sentWidthCap)) / Double(max(1, sentWidthCap)) > 0.15 else { return }
-            widthWork?.cancel()
-            let work = DispatchWorkItem { [weak self] in self?.pushSettings(restart: false) }
-            widthWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work) // a pinch settles first
+            pushWhenSettled() // a pinch settles first
         }
+    }
+
+    /// Sends the settings once the picture's size has stopped changing.
+    private func pushWhenSettled() {
+        widthWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.running else { return }
+            self.pushSettings(restart: false)
+        }
+        widthWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
     }
     private var sentWidthCap = 0
     private var meteredWatch: AnyCancellable?

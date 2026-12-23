@@ -305,10 +305,7 @@ final class SSHSession: NSObject, ObservableObject {
         attempt += 1
         let n = attempt
         phase = .connecting
-        if let t = view?.getTerminal() {
-            cols = max(t.cols, 20)
-            rows = max(t.rows, 5)
-        }
+        if let view { (cols, rows) = view.openingSize }
         let sink = SSHSink(session: self, attempt: n)
         let id = host.id, c = cols, r = rows
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -349,7 +346,7 @@ final class SSHSession: NSObject, ObservableObject {
             return
         }
         phase = .connected
-        if let t = view?.getTerminal() { core?.sshResize(t.cols, rows: t.rows) }
+        if let t = view?.getTerminal(), TerminalView.laidOut(cols: t.cols) { core?.sshResize(t.cols, rows: t.rows) }
         _ = view?.becomeFirstResponder()
     }
 
@@ -441,6 +438,7 @@ extension SSHSession: TerminalViewDelegate {
     }
 
     func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
+        guard TerminalView.laidOut(cols: newCols) else { return }
         cols = newCols
         rows = newRows
         if phase == .connected { core?.sshResize(newCols, rows: newRows) }

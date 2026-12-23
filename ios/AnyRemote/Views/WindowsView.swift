@@ -267,9 +267,9 @@ private struct AddWindowsSheet: View {
                                     .font(.title3)
                                     .foregroundStyle(pinned.contains(app.id) ? Color.accentColor : Color.secondary)
                             }
+                            .contentShape(Rectangle()) // in the label: the gap in the middle takes taps too
                         }
                         .buttonStyle(.plain)
-                        .contentShape(Rectangle())
                         .accessibilityLabel(pinned.contains(app.id) ? "从窗口页移除 \(app.name)" : "添加 \(app.name)")
                     }
                 } footer: {

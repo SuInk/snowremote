@@ -54,6 +54,9 @@ struct RootView: View {
             NavigationStack {
                 ComputerList(embedded: true, title: "电脑")
             }
+                // Nothing on it is typed into: a keyboard going away on another tab must not leave
+                // the page cut short, with a blank where the keyboard was.
+                .ignoresSafeArea(.keyboard)
                 .tabItem { Label("电脑", systemImage: "laptopcomputer") }
                 .tag(AppModel.Tab.computers)
             WindowsView()

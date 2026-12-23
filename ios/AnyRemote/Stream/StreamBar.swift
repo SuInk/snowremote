@@ -190,7 +190,7 @@ enum DisplayItem: String, EditableItem {
 
     var note: String? {
         switch self {
-        case .reflow: return "看单个窗口时叫「竖屏重排」"
+        case .reflow: return "看单个窗口时叫「\(PortraitMode.reflow.title)」"
         default: return forDesktop.map { $0 ? "看整个桌面时才有" : "看单个窗口时才有" }
         }
     }

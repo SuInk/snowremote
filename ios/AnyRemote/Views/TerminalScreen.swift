@@ -496,6 +496,16 @@ final class TerminalRemote: ObservableObject {
 }
 
 extension TerminalView {
+    /// Not narrower than any real screen, as the view is before it is laid out: text shown in it
+    /// then stays broken every couple of letters, and so does what a shell told that size prints.
+    static func laidOut(cols: Int) -> Bool { cols >= 20 }
+
+    /// Its size to open a terminal with: a common one until it has its own (sizeChanged tells it).
+    var openingSize: (cols: Int, rows: Int) {
+        let t = getTerminal()
+        return Self.laidOut(cols: t.cols) ? (t.cols, max(t.rows, 5)) : (80, 24)
+    }
+
     /// The app's terminal: SwiftTerm with its key bar, white on black, Option as Meta. Shared by the
     /// computer's terminals and SSH servers.
     static func anyRemote(delegate: TerminalViewDelegate) -> TerminalView {
@@ -531,8 +541,7 @@ private struct TerminalHost: UIViewRepresentable {
         edge.edges = .left
         tv.addGestureRecognizer(edge)
         tv.panGestureRecognizer.require(toFail: edge)
-        let t = tv.getTerminal()
-        c.open(session.sessionID, cols: max(t.cols, 20), rows: max(t.rows, 5))
+        c.openWhenLaidOut(session.sessionID)
         if remote.keyboardNext { DispatchQueue.main.async { _ = tv.becomeFirstResponder() } }
         return tv
     }
@@ -575,7 +584,18 @@ private struct TerminalHost: UIViewRepresentable {
             if g.state == .ended, g.translation(in: view).x > 60 { back() }
         }
 
-        func open(_ id: String, cols: Int, rows: Int) {
+        /// The terminal to open once the view has its size.
+        private var waiting: String?
+
+        func openWhenLaidOut(_ id: String) {
+            guard let t = view?.getTerminal(), TerminalView.laidOut(cols: t.cols) else {
+                waiting = id
+                return
+            }
+            open(id, cols: t.cols, rows: max(t.rows, 5))
+        }
+
+        private func open(_ id: String, cols: Int, rows: Int) {
             guard let core else { return }
             do {
                 Self.holder = self
@@ -587,6 +607,7 @@ private struct TerminalHost: UIViewRepresentable {
         }
 
         func close() {
+            waiting = nil
             guard holds else { return }
             Self.holder = nil
             core?.closeTerminal()
@@ -609,8 +630,15 @@ private struct TerminalHost: UIViewRepresentable {
         }
 
         func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
-            guard holds else { return }
-            core?.terminalResize(newCols, rows: newRows)
+            guard TerminalView.laidOut(cols: newCols) else { return }
+            if let id = waiting {
+                waiting = nil
+                open(id, cols: newCols, rows: max(newRows, 5))
+            } else if holds {
+                core?.terminalResize(newCols, rows: newRows)
+            } else {
+                return
+            }
             DispatchQueue.main.async { [remote] in if remote.cols != newCols { remote.cols = newCols } }
         }
 
