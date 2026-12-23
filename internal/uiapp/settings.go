@@ -141,7 +141,7 @@ type PinnedWindow struct {
 }
 
 // appVersion is shown at the foot of the settings page; keep it in step with mygo.json.
-const appVersion = "0.2.3"
+const appVersion = "0.2.4"
 
 func defaultUserSettings() UserSettings {
 	return UserSettings{
