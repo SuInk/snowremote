@@ -109,26 +109,31 @@ func (a *App) renderMacSubpageNav(c *ui.Context) {
 		return
 	}
 	ui.Box(c).Width(0.5).Height(16).Shrink(0).Background(t.Text.Alpha(0.12))
-	tabs := []struct {
+	a.renderComputerTabs(c, "top-sub", true, func(pg navPage) { a.page = pg })
+}
+
+// renderComputerTabs is a computer's pages, 终端 / 聊天 / 文件 / 端口转发, in one switcher: atop each of
+// them, and atop the computer's own page, where none is chosen. The dot and the count are the
+// connected computer's (live).
+func (a *App) renderComputerTabs(c *ui.Context, key string, live bool, open func(navPage)) {
+	t := c.Theme()
+	type tab struct {
 		pg    navPage
 		label string
-	}{
+	}
+	tabs := []tab{
 		{navTerminals, tr("终端")},
 		{navChat, tr("聊天")},
 		{navFiles, tr("文件")},
 		{navPorts, tr("端口转发")},
 	}
 	if a.page == navWindows {
-		tabs = append(tabs, struct {
-			pg    navPage
-			label string
-		}{navWindows, tr("窗口")})
+		tabs = append(tabs, tab{navWindows, tr("窗口")})
 	}
-	ui.Row(c).Height(28).Padding(2).Radius(8).Gap(2).Shrink(0).AlignItems(ui.Center).Background(t.Text.Alpha(0.055)).Children(func() {
+	ui.Row(c.Key(key)).Height(28).Padding(2).Radius(8).Gap(2).Shrink(0).AlignItems(ui.Center).Background(t.Text.Alpha(0.055)).Children(func() {
 		for _, tb := range tabs {
-			tb := tb
 			active := a.page == tb.pg
-			b := ui.ButtonBase(c.Key(fmt.Sprintf("top-sub-%d", tb.pg))).Height(24).Padding(0, 10).Radius(6).Center().
+			b := ui.ButtonBase(c.Key(fmt.Sprintf("%s-%d", key, tb.pg))).Height(24).Padding(0, 10).Radius(6).Gap(5).Center().
 				Label(tb.label).Selected(active).FocusRing(false)
 			if active {
 				bg := ui.RGB(255, 255, 255)
@@ -147,9 +152,15 @@ func (a *App) renderMacSubpageNav(c *ui.Context) {
 					col = t.Text
 				}
 				ui.Text(c, tb.label).FontSize(12).FontWeight(weight).TextColor(col).SingleLine()
+				switch {
+				case live && tb.pg == navChat && !active && a.chatUnread > 0:
+					ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(t.Danger)
+				case live && tb.pg == navPorts && a.forwardCount() > 0:
+					ui.Text(c, fmt.Sprint(a.forwardCount())).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+				}
 			})
 			if b.Clicked() {
-				a.page = tb.pg
+				open(tb.pg)
 			}
 		}
 	})

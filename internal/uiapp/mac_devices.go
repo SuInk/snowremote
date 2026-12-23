@@ -984,7 +984,7 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 	}
 	sessions := func() { a.renderSessionsRailCard(c, d, connected, connecting, openSubpage) }
 	tools := func() {
-		a.renderToolsRailCard(c, connected, connecting, openSubpage, func() {
+		a.renderToolsRailCard(c, connecting, func() {
 			if connected {
 				a.pickAndSendFiles()
 			} else {
@@ -997,7 +997,7 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 	// 1. Header: Device title + status chips on the left; Power / text Disconnect on the right. It is
 	// the window's title bar too: dragged anywhere but its buttons, and it stays while the rest scrolls.
 	ui.Column(c.Key("dev-hdr")).FillWidth().Shrink(0).Padding(6, 20, 14, 20).DragWindow().Children(func() {
-		a.renderDashboardHeader(c, d, connected, connecting, locked)
+		a.renderDashboardHeader(c, d, connected, connecting, locked, openSubpage)
 	})
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().Padding(0, 20, 20, 20).Gap(14).Children(func() {
@@ -1080,8 +1080,23 @@ func headerActionBtn(c *ui.Context, key, sym string, ic *ui.SVG, label string, d
 	return b
 }
 
-func (a *App) renderDashboardHeader(c *ui.Context, d sideDevice, connected, connecting, locked bool) {
+// dashTabsMinW is how wide the main area must be for the tabs to sit in the header's own row.
+const dashTabsMinW = 700
+
+func (a *App) renderDashboardHeader(c *ui.Context, d sideDevice, connected, connecting, locked bool, openSubpage func(navPage)) {
 	t := c.Theme()
+	mainW, _ := c.Size()
+	if !a.sideHidden {
+		mainW -= a.sideWidth(mainW)
+	}
+	inRow := mainW >= dashTabsMinW
+	tabs := func() {
+		a.renderComputerTabs(c, "dev-tabs", connected, func(pg navPage) {
+			if !connecting {
+				openSubpage(pg)
+			}
+		})
+	}
 	ui.Column(c).FillWidth().Gap(10).Children(func() {
 		ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
@@ -1115,6 +1130,9 @@ func (a *App) renderDashboardHeader(c *ui.Context, d sideDevice, connected, conn
 				})
 			})
 
+			if inRow {
+				tabs()
+			}
 			// Top-right action buttons: Power menu and text Disconnect. 发送文件 is in the 工具 card.
 			ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Children(func() {
 				if connected && a.hasPowerMenu() {
@@ -1148,6 +1166,9 @@ func (a *App) renderDashboardHeader(c *ui.Context, d sideDevice, connected, conn
 				}
 			})
 		})
+		if !inRow {
+			ui.Row(c).FillWidth().Children(tabs)
+		}
 		ui.Box(c).FillWidth().Height(0.5).Background(t.Text.Alpha(0.08))
 	})
 }
@@ -2147,45 +2168,28 @@ func (a *App) renderSessionsRailCard(c *ui.Context, d sideDevice, connected, con
 	})
 }
 
-// renderToolsRailCard is 工具: 发送文件 (sendFiles), 聊天, 浏览电脑文件 and 端口转发.
-func (a *App) renderToolsRailCard(c *ui.Context, connected, connecting bool, openSubpage func(navPage), sendFiles func()) {
+// renderToolsRailCard is 工具: 发送文件 (sendFiles). 聊天, 文件 and 端口转发 are in the header's tabs.
+func (a *App) renderToolsRailCard(c *ui.Context, connecting bool, sendFiles func()) {
 	t := c.Theme()
 	railCard(c, func() {
 		ui.Text(c, tr("工具")).FontSize(12).FontWeight(600).TextColor(t.TextMuted).Padding(2, 6, 4, 6)
 
-		toolRow := func(key, sym string, ic *ui.SVG, label string, open func(), trailing func()) {
-			b := ui.ButtonBase(c.Key("rail-tool-"+key)).FillWidth().Height(33).Padding(0, 6).Radius(8).Gap(8).
-				AlignItems(ui.Center).Label(label).FocusRing(false)
-			if b.Hovered() {
-				b.Background(t.Text.Alpha(0.05))
-			}
-			b.Children(func() {
-				ui.Box(c).Size(18, 18).Shrink(0).Center().Children(func() {
-					sf(c, sym, ic, 13.5).Color(t.Text.Alpha(0.75))
-				})
-				ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(t.Text.Alpha(0.92)).Grow(1).MinWidth(0).SingleLine()
-				if trailing != nil {
-					trailing()
-				}
-				sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted)
-			})
-			if b.Clicked() && !connecting {
-				open()
-			}
+		label := tr("发送文件")
+		b := ui.ButtonBase(c.Key("rail-tool-send")).FillWidth().Height(33).Padding(0, 6).Radius(8).Gap(8).
+			AlignItems(ui.Center).Label(label).FocusRing(false)
+		if b.Hovered() {
+			b.Background(t.Text.Alpha(0.05))
 		}
-
-		toolRow("send", "square.and.arrow.up", svgUpload, tr("发送文件"), sendFiles, nil)
-		toolRow("chat", "bubble.left.and.text.bubble.right", svgChat, tr("聊天"), func() { openSubpage(navChat) }, func() {
-			if connected && a.chatUnread > 0 {
-				ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(t.Danger)
-			}
+		b.Children(func() {
+			ui.Box(c).Size(18, 18).Shrink(0).Center().Children(func() {
+				sf(c, "square.and.arrow.up", svgUpload, 13.5).Color(t.Text.Alpha(0.75))
+			})
+			ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(t.Text.Alpha(0.92)).Grow(1).MinWidth(0).SingleLine()
+			sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted)
 		})
-		toolRow("files", "folder", svgFolder, tr("浏览电脑文件"), func() { openSubpage(navFiles) }, nil)
-		toolRow("ports", "arrow.left.arrow.right", svgArrows, tr("端口转发"), func() { openSubpage(navPorts) }, func() {
-			if connected && a.forwardCount() > 0 {
-				ui.Text(c, strconv.Itoa(a.forwardCount())).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
-			}
-		})
+		if b.Clicked() && !connecting {
+			sendFiles()
+		}
 	})
 }
 
