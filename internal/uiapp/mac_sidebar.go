@@ -701,8 +701,8 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 	})
 }
 
-// buildAccountMenu is the menu of the account at the foot of the sidebar: who is signed in, this
-// computer, the settings and the language, updates, and signing in or out.
+// buildAccountMenu is the menu of the account at the foot of the sidebar, in groups: the account
+// (or signing in) and this computer; the settings, the language and updates; signing out, last.
 func (a *App) buildAccountMenu(m *ui.Menu, name string) {
 	item := func(it *ui.MenuItem, label, symbol string, svg *ui.SVG) *ui.MenuItem {
 		return it.Content(func(x ui.MenuItemContent) {
@@ -721,12 +721,15 @@ func (a *App) buildAccountMenu(m *ui.Menu, name string) {
 		if item(m.Item(tr("账号与设备")), tr("账号与设备"), "person.crop.circle", svgUser).Chosen() {
 			a.openAccountPage()
 		}
+	} else if item(m.Item(tr("登录…")), tr("登录…"), "person.crop.circle", svgUser).Chosen() {
+		a.openSignIn()
 	}
 	if item(m.Item(thisComputerName()), thisComputerName(), "desktopcomputer", svgDevices).Chosen() {
 		a.deviceSel = "self"
 		a.page = navDevices
 		a.leaveStreamIfOpen()
 	}
+	m.Separator()
 	if item(m.Item(tr("设置")), tr("设置"), "gearshape", svgGear).Shortcut(ui.Cmd, ui.KeyComma).Chosen() {
 		a.prefsSub = ""
 		a.OpenPreferences()
@@ -747,13 +750,11 @@ func (a *App) buildAccountMenu(m *ui.Menu, name string) {
 			updater.CheckForUpdates()
 		}
 	}
-	m.Separator()
 	if a.signedIn() {
+		m.Separator()
 		if item(m.Item(tr("退出登录")), tr("退出登录"), "rectangle.portrait.and.arrow.right", svgArrowRight).Chosen() {
 			a.askSignOut()
 		}
-	} else if item(m.Item(tr("登录…")), tr("登录…"), "person.crop.circle", svgUser).Chosen() {
-		a.openSignIn()
 	}
 }
 
