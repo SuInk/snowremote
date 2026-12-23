@@ -542,12 +542,15 @@ func (a *App) renderMacDeviceDetail(c *ui.Context) {
 	}
 	d := a.chosenDevice()
 	if d.kind == devPC {
-		if a.sideConnected(d.pc) {
-			a.maybeRequestScreenPeek()
-		} else if !(a.connecting && a.desiredEndpoint == d.pc.ep) {
-			a.maybeRemotePeek(d.pc)
-		}
 		screen := a.screenPeekFor(d.pc.ep)
+		connected := a.sideConnected(d.pc) && a.conn != nil
+		w, h, _ := a.previewSize(c, d, connected, screen)
+		px := a.peekPixels(w, h, a.remoteScreenAspect(d.pc.ep, connected, screen))
+		if a.sideConnected(d.pc) {
+			a.maybeRequestScreenPeek(px)
+		} else if !(a.connecting && a.desiredEndpoint == d.pc.ep) {
+			a.maybeRemotePeek(d.pc, px)
+		}
 		if a.sideConnected(d.pc) && a.selectedDisplayID != 0 {
 			if bmp := a.thumbs[a.selectedDisplayID]; bmp != nil {
 				screen = bmp
@@ -936,6 +939,30 @@ func (a *App) runRemotePower(c *ui.Context, action, doneToast string) {
 	}()
 }
 
+// previewSize is the size of the preview on a computer's page, and whether the cards go under it
+// instead of beside it.
+func (a *App) previewSize(c *ui.Context, d sideDevice, connected bool, screen *ui.Bitmap) (previewW, previewH float32, stacked bool) {
+	winW, winH := c.Size()
+	mainW := winW
+	if !a.sideHidden {
+		mainW -= a.sideWidth(winW)
+	}
+	availH := max(260, winH-148)
+	aspect := a.remoteScreenAspect(d.pc.ep, connected, screen)
+	previewW = mainW - 40 - desktopRightRailW - 16
+	// Too narrow for a usable preview beside the cards: it takes the whole width, and they go under it.
+	stacked = previewW/aspect < previewMinH
+	if stacked {
+		previewW = mainW - 40
+	}
+	previewH = max(previewMinH, previewW/aspect)
+	if previewH > availH {
+		previewH = availH
+		previewW = min(previewW, previewH*aspect)
+	}
+	return previewW, previewH, stacked
+}
+
 func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui.Bitmap) {
 	t := c.Theme()
 	connected := a.sideConnected(d.pc) && a.conn != nil
@@ -945,24 +972,7 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 	openSubpage := func(pg navPage) { a.openDevicePage(d, pg) }
 	openDesktopMode := func(viewOnly bool) { a.enterDeviceDesktop(d, viewOnly) }
 
-	winW, winH := c.Size()
-	mainW := winW
-	if !a.sideHidden {
-		mainW -= a.sideWidth(winW)
-	}
-	availH := max(260, winH-148)
-	aspect := a.remoteScreenAspect(d.pc.ep, connected, screen)
-	previewW := mainW - 40 - desktopRightRailW - 16
-	// Too narrow for a usable preview beside the cards: it takes the whole width, and they go under it.
-	stacked := previewW/aspect < previewMinH
-	if stacked {
-		previewW = mainW - 40
-	}
-	previewH := max(previewMinH, previewW/aspect)
-	if previewH > availH {
-		previewH = availH
-		previewW = min(previewW, previewH*aspect)
-	}
+	previewW, previewH, stacked := a.previewSize(c, d, connected, screen)
 
 	preview := func() {
 		if d.pc.server {
@@ -1230,7 +1240,9 @@ func (a *App) renderDesktopPreviewStage(
 		}
 
 		// Unlocked: clicking anywhere on the preview canvas itself enters the desktop smoothly.
-		backdrop := ui.ButtonBase(c.Key("dev-preview-canvas-hit")).Fill().FocusRing(false).Label(tr("进入桌面"))
+		// Over the picture, not after it: in the flow, the picture leaves it no room.
+		// The badge and the dock are inside it, so they don't keep clicks from it.
+		backdrop := ui.ButtonBase(c.Key("dev-preview-canvas-hit")).Absolute().Left(0).Top(0).Size(w, h).FocusRing(false).Label(tr("进入桌面"))
 		canvasHover := backdrop.Hovered()
 		backdrop.Children(func() {
 			if screen == nil {
@@ -1244,21 +1256,37 @@ func (a *App) renderDesktopPreviewStage(
 					})
 				})
 			}
+
+			// Top-left live status badge over preview.
+			liveText := tr("在线预览")
+			if connected {
+				if a.lastFPS > 0 {
+					liveText = fmt.Sprintf(tr("实时 · %d fps"), int(a.lastFPS))
+				} else {
+					liveText = tr("实时预览")
+				}
+			}
+			previewBadge(c, liveText)
+
+			// 进入桌面, alone and centred: 仅观看 is in the desktop window's ⋯ menu, full screen in the
+			// 显示 menu and the window's green button.
+			if screen != nil {
+				ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(96).
+					Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.62), 180)
+			}
+			previewDock(c, func() {
+				enterLabel := tr("进入桌面")
+				if connecting {
+					enterLabel = tr("正在连接…")
+				}
+				if previewAction(c, "dev-card-enter", "play.display", svgDisplay, enterLabel, connecting, canvasHover).Clicked() && !connecting {
+					openDesktopMode(false)
+				}
+			})
 		})
 		if backdrop.Clicked() && !connecting {
 			openDesktopMode(false)
 		}
-
-		// Top-left live status badge over preview.
-		liveText := tr("在线预览")
-		if connected {
-			if a.lastFPS > 0 {
-				liveText = fmt.Sprintf(tr("实时 · %d fps"), int(a.lastFPS))
-			} else {
-				liveText = tr("实时预览")
-			}
-		}
-		previewBadge(c, liveText)
 
 		// Top-right multi-display segmented control when connected to a multi-monitor Mac.
 		if connected && len(a.snapshot.Displays) > 1 {
@@ -1288,27 +1316,11 @@ func (a *App) renderDesktopPreviewStage(
 					if seg.Clicked() && !active {
 						a.selectedDisplayID = disp.DisplayID
 						a.peekAt = time.Time{}
-						a.maybeRequestScreenPeek()
+						a.maybeRequestScreenPeek(a.peekPixels(w, h, a.remoteScreenAspect(d.pc.ep, true, screen)))
 					}
 				}
 			})
 		}
-
-		// 进入桌面, alone and centred: 仅观看 is in the desktop window's ⋯ menu, full screen in the
-		// 显示 menu and the window's green button.
-		if screen != nil {
-			ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(96).
-				Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.62), 180)
-		}
-		previewDock(c, func() {
-			enterLabel := tr("进入桌面")
-			if connecting {
-				enterLabel = tr("正在连接…")
-			}
-			if previewAction(c, "dev-card-enter", "play.display", svgDisplay, enterLabel, connecting, canvasHover).Clicked() && !connecting {
-				openDesktopMode(false)
-			}
-		})
 	})
 }
 

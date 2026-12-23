@@ -1927,12 +1927,24 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 	}
 }
 
-// Thumbnail limits: a request covers at most maxThumbnails windows, each 240..800 pixels wide.
+// Thumbnail limits: a request covers at most maxThumbnails windows, each 240..800 pixels wide. A whole
+// screen (or its desktop picture) fills the device page's preview, so it may be as wide as that is on a
+// Retina display.
 const (
-	maxThumbnails     = 40
-	minThumbnailWidth = 240
-	maxThumbnailWidth = 800
+	maxThumbnails       = 40
+	minThumbnailWidth   = 240
+	maxThumbnailWidth   = 800
+	maxScreenStillWidth = 2560
 )
+
+// thumbnailWidth is how wide to capture a still the client wants maxWidth pixels wide.
+func thumbnailWidth(id uint32, maxWidth int) int {
+	limit := maxThumbnailWidth
+	if protocol.IsDisplayStream(id) || id == protocol.WallpaperStillID {
+		limit = maxScreenStillWidth
+	}
+	return min(max(maxWidth, minThumbnailWidth), limit)
+}
 
 // sendAppIcons sends the icon of each requested app the host has one for, from a cache of PNGs by
 // app path and size.
@@ -1991,7 +2003,6 @@ func (c *clientConn) sendAppIcons(req protocol.GetAppIconsRequest, reqID string)
 func (c *clientConn) sendThumbnails(req protocol.GetThumbnailsRequest, reqID string) {
 	c.thumbMu.Lock() // one batch at a time per client: a refresh waits for the previous one
 	defer c.thumbMu.Unlock()
-	w := min(max(req.MaxWidth, minThumbnailWidth), maxThumbnailWidth)
 	ids := req.WindowIDs
 	if len(ids) > maxThumbnails {
 		ids = ids[:maxThumbnails]
@@ -2002,6 +2013,7 @@ func (c *clientConn) sendThumbnails(req protocol.GetThumbnailsRequest, reqID str
 			return
 		default:
 		}
+		w := thumbnailWidth(id, req.MaxWidth)
 		data, tw, th, err := c.srv.plat.WindowThumbnail(id, w)
 		if err != nil {
 			continue
