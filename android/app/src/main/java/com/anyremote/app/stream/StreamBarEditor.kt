@@ -1,5 +1,7 @@
 package com.anyremote.app.stream
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Column
@@ -42,6 +44,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -106,6 +109,7 @@ fun StreamBarEditor(
     start: EditorPart,
     bar: EditableLayout<StreamBarItem>, onBar: (EditableLayout<StreamBarItem>) -> Unit,
     display: EditableLayout<DisplayItem>, onDisplay: (EditableLayout<DisplayItem>) -> Unit,
+    big: Boolean, onBig: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var part by remember { mutableStateOf(start) }
@@ -120,6 +124,9 @@ fun StreamBarEditor(
                     Text(p.title, maxLines = 1)
                 }
             }
+        }
+        if (part == EditorPart.BAR) {
+            BigButtonsRow(big, onBig)
         }
         when (part) {
             EditorPart.BAR -> LayoutList(
@@ -225,5 +232,20 @@ private fun Name(item: EditableItem, icon: ImageVector, modifier: Modifier) {
             Text(item.title)
             item.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
+    }
+}
+
+/// 大按钮's switch, in 编辑布局 and in 我的: tapping anywhere on the row turns it.
+@Composable
+internal fun BigButtonsRow(on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onChange).padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("大按钮")
+            Text(BigBar.NOTE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = on, onCheckedChange = null)
     }
 }

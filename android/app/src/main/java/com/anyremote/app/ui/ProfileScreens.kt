@@ -48,6 +48,8 @@ import androidx.compose.ui.unit.sp
 import com.anyremote.app.core.AccountModel
 import com.anyremote.app.core.AppModel
 import com.anyremote.app.stream.QualityMenu
+import com.anyremote.app.stream.BigBar
+import com.anyremote.app.stream.BigButtonsRow
 import com.anyremote.app.stream.StreamQuality
 import com.anyremote.app.stream.sound
 
@@ -151,5 +153,8 @@ fun RemoteControlGroup(model: AppModel) {
             Text("播放电脑的声音", modifier = Modifier.weight(1f))
             Switch(checked = model.sound.on, onCheckedChange = { model.sound.turn(it) })
         }
+        Divider()
+        var big by remember { mutableStateOf(prefs.getBoolean(BigBar.KEY, false)) }
+        BigButtonsRow(big) { big = it; prefs.edit().putBoolean(BigBar.KEY, it).apply() }
     }
 }

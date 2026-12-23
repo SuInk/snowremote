@@ -52,7 +52,7 @@ final class AppModel: ObservableObject {
             updateOnTop()
         }
     }
-    /// Names given to computers on this phone (电脑 › 左滑 › 编辑), by host ID.
+    /// Names given to computers on this phone (电脑 › ⋯ › 编辑), by host ID.
     @Published private(set) var computerPrefs: [String: ComputerPrefs] =
         UserDefaults.standard.data(forKey: "computerPrefs").flatMap { try? JSONDecoder().decode([String: ComputerPrefs].self, from: $0) } ?? [:]
     @Published private(set) var computerNames: [String: String] =
@@ -237,6 +237,8 @@ final class AppModel: ObservableObject {
     }
     /// A terminal asked for, to open as soon as the computer lists it.
     private var pendingTerminal: (title: String, after: Set<String>)?
+    /// A terminal from last time that was tapped, to open once its computer is connected.
+    @Published private(set) var wantedTerminal: (hostID: String, hostName: String, terminal: SavedTerminal)?
     /// Icons of the connected computer's apps, by app ID.
     @Published private(set) var icons: [String: UIImage] = [:]
     /// The connected computer's installed apps, once 切换 asked for them.
@@ -547,6 +549,11 @@ final class AppModel: ObservableObject {
                     scheduleReconnect() // not back yet: try again in a while
                 } else {
                     stopReconnecting()
+                    // One being woken is tried a few times before it answers.
+                    if let w = wantedTerminal, waking[w.hostID] == nil {
+                        wantedTerminal = nil
+                        alert = "连不上\(w.hostName)，没能打开「\(w.terminal.name)」"
+                    }
                 }
                 icons = [:]
                 installedApps = []
@@ -576,7 +583,9 @@ final class AppModel: ObservableObject {
                 snapshot = s
                 if first { requestScreenStill() }
                 loadUnlockSettings()
+                SavedTerminals.saw(s)
                 openPendingTerminal(in: s)
+                openWantedTerminal(in: s)
                 openPendingApp(in: s)
                 openDesktopIfNew(s)
                 loadIcons(for: s)
@@ -723,6 +732,7 @@ final class AppModel: ObservableObject {
     /// ask: a computer that doesn't know this phone may ask its person to let it in. Only for one tapped.
     func connect(endpoints: String, name: String = "", hostID: String = "", auto: Bool = false, ask: Bool = false) {
         stopReconnecting()
+        if wantedTerminal?.hostID != hostID { wantedTerminal = nil }
         if !auto { restoreDesktopOn = "" } // another computer picked
         autoDialed = auto
         dialing = (hostID, name)
@@ -735,6 +745,7 @@ final class AppModel: ObservableObject {
     /// stay on the tab you're on.
     /// A computer tapped in the list: its whole desktop, connecting first when it isn't yet.
     func switchTo(_ c: Computer) {
+        wantedTerminal = nil
         // The one already connected (or connecting) isn't dialed again: after a failure or a
         // disconnect the last computer is still in `connection.host`, and tapping it must try again.
         let live = connection.phase == .connected || connection.isConnecting
@@ -819,6 +830,8 @@ final class AppModel: ObservableObject {
         stopReconnecting()
         openDesktopNext = false
         enteringDesktop = false
+        pendingApp = nil // cancelled on the way to an app: the next computer doesn't open it
+        wantedTerminal = nil
         core?.disconnect()
     }
 
@@ -1205,6 +1218,36 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Goes back to a terminal from last time: connects to its computer (waking it when it sleeps) and
+    /// opens it there, not the desktop.
+    func open(terminal t: SavedTerminal, on c: Computer) {
+        wantedTerminal = (c.id, c.name, t)
+        pendingApp = nil
+        restoringLastOpen = false
+        restoreDesktopOn = ""
+        openDesktopNext = false
+        enteringDesktop = false
+        streaming = nil
+        terminalPath = []
+        if c.reach == .offline, canWake(c) {
+            if waking[c.id] == nil { wake(c) }
+        } else if !(connection.isConnecting && c.id == (connection.host.hostID.isEmpty ? dialing.id : connection.host.hostID)) {
+            connect(c, ask: true)
+        }
+    }
+
+    private func openWantedTerminal(in s: StateSnapshot) {
+        // Another computer's: the last news of the one being left.
+        guard let w = wantedTerminal, w.hostID == s.host.hostID else { return }
+        wantedTerminal = nil
+        tab = .terminals
+        if let t = s.sessions.first(where: { $0.sessionID == w.terminal.id && $0.running }) {
+            terminalPath = [t]
+        } else {
+            alert = "「\(w.terminal.name)」已经结束了，可以新建一个。"
+        }
+    }
+
     func focus(_ w: WindowInfo) {
         core?.focusWindow(Int64(w.windowID))
         refreshSoon()
@@ -1467,10 +1510,12 @@ final class AppModel: ObservableObject {
                 if let now = (computers.mine + computers.nearbyOnly).first(where: { $0.id == id }) { connect(now) }
             }
             waking[id] = nil
+            if wantedTerminal?.hostID == id, !connection.isConnecting { wantedTerminal = nil } // it never came up
         }
     }
 
     func forget(_ c: Computer) {
+        SavedTerminals.forget(c.id)
         saved.removeAll { $0.hostID == c.id }
         persistSaved()
         if !nearby.contains(where: { $0.hostID == c.id }) {

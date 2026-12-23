@@ -187,6 +187,8 @@ type App struct {
 	connecting       bool
 	connectingSince  time.Time // when connecting began: the full-page wait shows only past a moment
 	errorBanner      string
+	wantTerm         *wantedTerm // a saved terminal to open once connected (last_terminals.go)
+	termsSavedAt     time.Time
 	failedEP         string // the address the last try failed at, so its computer's row says why
 	failedMsg        string
 	failShown        bool // a row showed failedMsg this frame
@@ -1790,6 +1792,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 						wasLocked := was.ScreenLocked
 						a.noteAIStatus(s)
 						a.snapshot = s
+						a.rememberTerminals(s)
 						a.noteUnlocked(was)
 						if !wasLocked && s.Host.ScreenLocked {
 							a.unlockFailedThisLock = false
@@ -1803,7 +1806,8 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 								_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, maxW, qual, a.effectiveShowCursor(), adaptive)
 							}
 						}
-						if a.page == navTerminals && a.termWidget == nil && len(s.Sessions) > 0 {
+						// The phone layout's 终端 is a list to pick from: it opens none by itself.
+						if a.desktop && a.page == navTerminals && a.termWidget == nil && len(s.Sessions) > 0 {
 							last := s.Sessions[len(s.Sessions)-1]
 							a.attachRemoteTerm(last.SessionID, last.Title)
 						}
@@ -1975,7 +1979,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					a.reconnecting = false
 					a.desiredEndpoint = ""
 					a.desiredEndpoints = nil
-					a.failedEP = rowEP
+					a.wantTerm, a.failedEP = nil, rowEP
 					a.failedMsg = tr("这台电脑没有接受连接：两台设备要登录同一个 Tailscale 账号")
 					if denied != nil {
 						a.failedMsg = denied.Reason
@@ -1989,7 +1993,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					return
 				}
 				// Said on the computer's own row (or under the list), not in a strip at the top.
-				a.failedEP = rowEP
+				a.wantTerm, a.failedEP = nil, rowEP
 				a.failedMsg = clientconn.DescribeDialError(err)
 				if a.failedMsg == "" {
 					a.failedMsg = tr("无法连接电脑：") + err.Error()
@@ -2006,6 +2010,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			cli.SetPrivacy(a.settings.PrivacyCurtain)
 			a.snapshot = snap
 			a.rememberWake(snap.Host)
+			a.rememberTerminals(snap)
 			a.reconnecting = false
 			a.reconnectAttempt = 0
 			a.unlockInProgress = false
@@ -2057,6 +2062,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				}
 				return
 			}
+			a.openWantedTerm(snap)
 
 			if a.autoOpenWinID > 0 && a.viewer {
 				targetID := a.autoOpenWinID
@@ -2340,6 +2346,7 @@ func (a *App) disconnectRemote() {
 	a.desiredEndpoints = nil
 	a.reconnecting = false
 	a.connecting = false // the dial just canceled reports to no one
+	a.wantTerm = nil
 	a.askingCode = ""
 	a.reconnectSeq++
 	a.closeActiveTermWidget()

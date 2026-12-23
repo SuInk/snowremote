@@ -19,12 +19,12 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.horizontalScroll
@@ -81,7 +81,8 @@ import androidx.compose.material.icons.outlined.ViewColumn
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -243,6 +244,12 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             else -> item !in bar.hidden
         }
     }
+    // 大按钮, and how many lines of them there are.
+    var big by remember { mutableStateOf(prefs.getBoolean(BigBar.KEY, false)) }
+    val editInRow = StreamBarItem.DISPLAY in bar.hidden
+    val rowCount = 1 + shownItems.size + if (editInRow) 1 else 0
+    val bigColumns = BigBar.columns(rowCount, LocalConfiguration.current.screenWidthDp - 16f)
+    val rowsHeight = if (big) (BigBar.LINE * ((rowCount + bigColumns - 1) / bigColumns)).dp + 16.dp else ROW_HEIGHT + 16.dp
     val shownDisplay = display.visible.filter { item ->
         when (item) {
             DisplayItem.PRIVACY -> isDesktop
@@ -293,7 +300,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     PortraitMode.COLUMNS -> Icons.Outlined.ViewColumn
                     PortraitMode.FIT_WIDTH -> Icons.Outlined.SwapHoriz
                 }
-                RowButton(cell, icon, "显示方式：${mode.title(isDesktop)}") { menu = true }
+                RowButton(cell, icon, "显示方式：${mode.title(isDesktop)}", label = "显示") { menu = true }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     // How the connection is.
                     speedText(model, events.stats)?.let {
@@ -378,9 +385,9 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             StreamBarItem.FILES -> RowButton(cell, item.icon, item.title) { pickFiles.launch("*/*") }
             StreamBarItem.VOICE -> RowButton(cell, item.icon, item.title) { keys = false; speak() }
             StreamBarItem.KEYBOARD -> RowButton(
-                cell, if (typing) Icons.Outlined.KeyboardHide else item.icon, if (typing) "收起键盘" else "打字",
+                cell, if (typing) Icons.Outlined.KeyboardHide else item.icon, if (typing) "收起键盘" else "打字", label = if (typing) "收起" else "键盘",
             ) { typing = !typing }
-            StreamBarItem.PASTE -> RowButton(cell, item.icon, "把手机剪贴板粘贴到电脑") {
+            StreamBarItem.PASTE -> RowButton(cell, item.icon, "把手机剪贴板粘贴到电脑", label = "粘贴") {
                 model.clipboard.pasteToComputer { input.key("v", listOf("cmd")) }
             }
             StreamBarItem.ENTER -> RowButton(cell, item.icon, item.title, main = true) {
@@ -394,13 +401,13 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             StreamBarItem.RIGHT_CLICK -> RowButton(cell, item.icon, item.title) { mainInput.click(cursor.value, 1) }
             StreamBarItem.QUALITY -> Box {
                 var menu by remember { mutableStateOf(false) }
-                RowButton(cell, item.icon, "画质：${quality.title}") { menu = true }
+                RowButton(cell, item.icon, "画质：${quality.title}", label = "画质") { menu = true }
                 QualityMenu(menu, quality, { menu = false }, ::pick)
             }
             StreamBarItem.SOUND -> RowButton(cell, soundIcon, item.title, on = model.sound.on) { model.sound.turn(!model.sound.on) }
-            StreamBarItem.PRIVACY -> RowButton(cell, privacyIcon, item.title, on = privacy) { togglePrivacy() }
-            StreamBarItem.HOME -> RowButton(cell, item.icon, "放到主屏幕") { pinHome() }
-            StreamBarItem.SHARE -> RowButton(cell, item.icon, "分享直达链接") { shareLink() }
+            StreamBarItem.PRIVACY -> RowButton(cell, privacyIcon, item.title, label = "隐私", on = privacy) { togglePrivacy() }
+            StreamBarItem.HOME -> RowButton(cell, item.icon, "放到主屏幕", label = "主屏幕") { pinHome() }
+            StreamBarItem.SHARE -> RowButton(cell, item.icon, "分享直达链接", label = "分享") { shareLink() }
         }
     }
 
@@ -426,6 +433,13 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             splitActive = true
             typing = true
         }
+    }
+
+    val backName = when {
+        mode != PortraitMode.REFLOW -> "返回"
+        isDesktop -> "返回并还原屏幕"
+        mainResized -> "返回并还原窗口"
+        else -> "返回"
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -472,54 +486,61 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                         onPressEnter = { input.key("enter", emptyList()) },
                         onAutoSubmitChanged = { voiceToggleTick++ },
                         // As tall as the row it stands in for, so the picture keeps its size.
-                        modifier = Modifier.height(64.dp),
+                        modifier = Modifier.height(rowsHeight),
                     )
                 }
                 if (typing) {
                     LaunchedEffect(Unit) { focus.requestFocus() }
+                    // 填入 only types it; 发送 presses Enter after it, and with nothing typed is the Enter key.
+                    val fill = {
+                        input.type(text, submit = false)
+                        text = ""
+                    }
+                    val submit = {
+                        if (text.isEmpty()) input.key("enter", emptyList()) else input.type(text, submit = true)
+                        text = ""
+                    }
                     OutlinedTextField(
                         value = text,
                         onValueChange = { text = it },
                         placeholder = { Text("输入要发到电脑上的文字") },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = {
-                            input.type(text, submit = true)
-                            text = ""
-                        }),
-                        trailingIcon = {
-                            FilledIconButton(onClick = {
-                                if (text.isEmpty()) input.key("enter", emptyList()) else input.type(text, submit = true)
-                                text = ""
-                            }) { Icon(Icons.Filled.ArrowUpward, "回车") }
-                        },
+                        keyboardActions = KeyboardActions(onSend = { submit() }),
                         singleLine = false,
                         maxLines = 4,
                         modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp).focusRequester(focus),
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp)) {
+                        FilledTonalButton(onClick = fill, enabled = text.isNotEmpty(), modifier = Modifier.weight(1f).height(48.dp)) { Text("填入") }
+                        Button(onClick = submit, modifier = Modifier.weight(1f).height(48.dp)) { Text(if (text.isEmpty()) "回车" else "发送") }
+                    }
                 }
-                if (voice.isIdle) BoxWithConstraints(Modifier.fillMaxWidth().padding(8.dp)) {
+                if (voice.isIdle && big) Column(Modifier.fillMaxWidth().padding(8.dp)) {
+                    val back: @Composable (Dp) -> Unit = { RowButton(it, Icons.AutoMirrored.Filled.ArrowBack, backName, label = "返回", big = true) { model.streaming = null } }
+                    val edit: @Composable (Dp) -> Unit = { RowButton(it, Icons.Outlined.Tune, "编辑布局", label = "编辑", big = true) { editing = EditorPart.BAR } }
+                    val cells = listOf(back) + shownItems.map { item -> @Composable { w: Dp -> key2(item) { CompositionLocalProvider(LocalBigBar provides true) { button(item, w) } } } } + if (editInRow) listOf(edit) else emptyList()
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val w = maxWidth / bigColumns
+                        Column { cells.chunked(bigColumns).forEach { line -> Row { line.forEach { it(w) } } } }
+                    }
+                }
+                if (voice.isIdle && !big) BoxWithConstraints(Modifier.fillMaxWidth().padding(8.dp)) {
                     // On a small phone the buttons move closer together; with more of them added than
                     // fit even so, the row is swiped through.
-                    val editInRow = StreamBarItem.DISPLAY in bar.hidden
-                    val count = 1 + shownItems.size + if (editInRow) 1 else 0
+                    val count = rowCount
                     val cell = (maxWidth / count).coerceIn(38.dp, 48.dp)
                     val fits = 38.dp * count <= maxWidth // not cell * count: rounded, it can come out wider
                     Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                         RowButton(
                             cell, Icons.AutoMirrored.Filled.ArrowBack,
-                            when {
-                                mode != PortraitMode.REFLOW -> "返回"
-                                isDesktop -> "返回并还原屏幕"
-                                mainResized -> "返回并还原窗口"
-                                else -> "返回"
-                            },
+                            backName, label = "返回",
                         ) { model.streaming = null }
                         if (fits) shownItems.forEach { key2(it) { button(it, cell) } }
                         else Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
                             shownItems.forEach { key2(it) { button(it, 48.dp) } }
                         }
                         // 编辑布局 is in 显示; with that hidden, here, so that it is always found.
-                        if (editInRow) RowButton(cell, Icons.Outlined.Tune, "编辑布局") { editing = EditorPart.BAR }
+                        if (editInRow) RowButton(cell, Icons.Outlined.Tune, "编辑布局", label = "编辑") { editing = EditorPart.BAR }
                     }
                 }
             }
@@ -542,6 +563,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                 part,
                 bar, { bar = it; prefs.edit().putString(StreamBarLayout.KEY, it.saved).apply() },
                 display, { display = it; prefs.edit().putString(DisplayLayout.KEY, it.saved).apply() },
+                big, { big = it; prefs.edit().putBoolean(BigBar.KEY, it).apply() },
                 onDismiss = { editing = null },
             )
         }
@@ -569,18 +591,35 @@ internal fun Modifier.tapped(name: String, on: Boolean, onClick: () -> Unit): Mo
     }
 }
 
-/// A round button of the row under a remote screen, in a cell this wide; main: the filled one.
+/// How tall the row under a remote screen is, without the room around it: a button and its name.
+private val ROW_HEIGHT = 56.dp
+
+/// A button of the row under a remote screen, in a cell this wide, its name under it (label, where the
+/// one read out is longer); main: the filled one. big: all of the cell is the button.
 @Composable
-private fun RowButton(cell: Dp, icon: ImageVector, name: String, on: Boolean = false, main: Boolean = false, onClick: () -> Unit) {
-    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(cell, 48.dp)) {
-        // The cell keeps the room between buttons, not the 48 dp each would take.
-        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-            val m = Modifier.size(minOf(40.dp, cell - 1.dp)).semantics { selected = on }
-            if (main) FilledIconButton(onClick, m) { Icon(icon, name) }
-            else FilledTonalIconButton(onClick, m) { Icon(icon, name, tint = if (on) MaterialTheme.colorScheme.primary else LocalContentColor.current) }
-        }
+private fun RowButton(
+    cell: Dp, icon: ImageVector, name: String, label: String = name, on: Boolean = false, main: Boolean = false,
+    big: Boolean = LocalBigBar.current, onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val tint = if (on) scheme.primary else Color.White
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = Modifier.size(cell, if (big) BigBar.LINE.dp else ROW_HEIGHT).clip(RoundedCornerShape(16.dp)).tapped(name, on, onClick),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(minOf(36.dp, cell - 2.dp)).background(if (main) scheme.primary else Color.White.copy(alpha = 0.1f), CircleShape),
+        ) { Icon(icon, null, tint = if (main) scheme.onPrimary else tint, modifier = Modifier.size(if (big) 24.dp else 20.dp)) }
+        // In dp, not sp: the cell doesn't grow with the phone's text size; 大按钮 is for that.
+        val size = with(LocalDensity.current) { (if (big) 13.dp else 10.dp).toSp() }
+        Text(label, color = tint, fontSize = size, lineHeight = size * 1.3f, maxLines = 1, softWrap = false)
     }
 }
+
+/// Whether the row's buttons are 大按钮.
+private val LocalBigBar = compositionLocalOf { false }
 
 /// A choice in a menu of that row, ticked when it is on.
 @Composable

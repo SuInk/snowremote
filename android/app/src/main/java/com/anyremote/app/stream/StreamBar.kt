@@ -115,6 +115,24 @@ data class EditableLayout<T : EditableItem>(val all: List<T>, val order: List<T>
     }
 }
 
+/// 大按钮: the row under a remote screen with wider buttons and larger names, in as many lines as they
+/// take. The same rules as the iPhone app's (StreamBar.swift).
+object BigBar {
+    const val KEY = "streamBigButtons"
+    const val NOTE = "看电脑画面时，底部的按钮更大，放不下就排成两行"
+
+    /// The least width of a button, and how tall a line is, in dp.
+    const val CELL = 60f
+    const val LINE = 60f
+
+    /// How many buttons go in a line: as even as can be, so that the last isn't left with one.
+    fun columns(count: Int, width: Float): Int {
+        val fit = maxOf(1, (width / CELL).toInt())
+        val lines = maxOf(1, (count + fit - 1) / fit)
+        return maxOf(1, (count + lines - 1) / lines)
+    }
+}
+
 object StreamBarLayout {
     /// Not "streamBar", which 0.2.3 kept: its row had 操作 in place of most of these.
     const val KEY = "streamRow"

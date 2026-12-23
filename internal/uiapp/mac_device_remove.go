@@ -79,6 +79,10 @@ func (a *App) removeDevice(r deviceRemoval) {
 		return
 	}
 	for _, id := range r.accounts {
+		if _, ok := a.settings.LastTerminals[id]; ok {
+			delete(a.settings.LastTerminals, id)
+			a.saveSettings()
+		}
 		if a.connectedTo(id) {
 			a.disconnectRemote()
 			a.page = navDevices
