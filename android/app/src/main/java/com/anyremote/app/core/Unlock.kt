@@ -34,22 +34,34 @@ class UnlockModel(private val core: Core?, private val app: AppModel) {
     var settings by mutableStateOf(UnlockSettings())
         private set
     var sheet by mutableStateOf(false)
-    private var wasLocked = false
+    /// The password was wrong: the sheet comes once the banner's shake has been seen.
+    var askAgain by mutableStateOf(false)
+    /// Goes up each time unlocking fails: what shakes watches it.
+    var failures by mutableStateOf(0)
+        private set
+    /// The computer has just been unlocked: its open lock still shows (LockMotion).
+    var opening by mutableStateOf(false)
 
     init {
         app.onEvent(Mobilecore.EventUnlock) { payload ->
             val u = runCatching { json.decodeFromString(UnlockStatus.serializer(), payload) }.getOrNull() ?: return@onEvent
             status = u
-            if (u.wrongPassword) sheet = true
+            if (u.phase == "failed") failures++
+            if (u.wrongPassword) askAgain = true
             load()
         }
         app.onEvent(Mobilecore.EventState) { load() }
     }
 
-    /// Called as snapshots arrive: a new lock forgets how the last one went.
-    fun noteLocked(locked: Boolean) {
-        if (locked && !wasLocked && status?.phase != "working") status = null
-        wasLocked = locked
+    /// Called as a snapshot arrives, before it is shown: a new lock forgets how the last one went, and
+    /// one gone from the same computer shows open for a moment.
+    fun noteLocked(was: HostInfo?, now: HostInfo) {
+        if (now.screenLocked) {
+            opening = false
+            if (status?.phase == "done" || was?.screenLocked != true && status?.phase != "working") status = null
+        } else if (was?.screenLocked == true && was.hostId == now.hostId) {
+            opening = true
+        }
     }
 
     fun load() {

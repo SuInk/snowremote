@@ -9,6 +9,7 @@ struct UnlockSheet: View {
     @State private var auto = true
     @State private var error: String?
     @FocusState private var focused: Bool
+    @State private var refused = 0
 
     private var hostName: String { model.snapshot?.host.hostname ?? "电脑" }
     private var user: String { model.unlockSettings.loginUser.isEmpty ? model.snapshot?.host.loginUser ?? "" : model.unlockSettings.loginUser }
@@ -21,6 +22,7 @@ struct UnlockSheet: View {
                         .textContentType(.password)
                         .focused($focused)
                         .onSubmit(submit)
+                        .lockShake(refused)
                 } header: {
                     Text("\(hostName) 的登录密码")
                 } footer: {
@@ -63,6 +65,7 @@ struct UnlockSheet: View {
         guard !password.isEmpty else { return }
         if let err = model.unlock(password: password, save: save, auto: save && auto) {
             error = err
+            refused += 1
             return
         }
         password = ""
@@ -77,16 +80,14 @@ struct LockBanner: View {
 
     var body: some View {
         let status = model.unlockStatus
-        let working = status?.phase == .working
+        let phase = LockPhase(host: model.snapshot?.host, status: status)
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: working ? "lock.open.rotation" : "lock.fill")
-                    .font(.title3)
-                    .foregroundStyle(.orange)
-                    .symbolEffect(.pulse, isActive: working)
+                LockGlyph(phase: phase).font(.title3)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(working ? "正在解锁…" : "电脑已锁屏").fontWeight(.semibold)
-                    Text(detail(status)).font(.subheadline).foregroundStyle(status?.phase == .failed ? Color.red : Color.secondary)
+                    Text(phase.title).fontWeight(.semibold)
+                    Text(phase == .opened ? "可以看到和操作窗口了" : detail(status)).font(.subheadline)
+                        .foregroundStyle(phase == .locked && status?.phase == .failed ? Color.red : Color.secondary)
                 }
             }
             if model.unlockSettings.canUnlock || model.snapshot?.host.canUnlock == true {
@@ -98,15 +99,17 @@ struct LockBanner: View {
                             .frame(maxWidth: .infinity)
                     }
                     .glassProminentButtonStyle()
-                    .disabled(working)
+                    .disabled(phase != .locked)
                     if model.unlockSettings.saved {
                         Button("换个密码") { model.unlockSheet = true }
                             .glassButtonStyle()
                     }
                 }
+                .opacity(phase == .opened ? 0 : 1) // nothing left to press; the lock stays where it is
             }
         }
         .foregroundStyle(dark ? Color.white : Color.primary)
+        .lockShake(model.unlockFailures)
     }
 
     private func detail(_ s: UnlockStatus?) -> String {

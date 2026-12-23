@@ -2,7 +2,6 @@ package uiapp
 
 import (
 	"fmt"
-	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -1302,24 +1301,25 @@ func (a *App) renderDesktopPreviewStage(
 	}
 	stage.Children(func() {
 		// Locked and unlocked share one layout: the picture, and the way in at the bottom. Unlocking only clears the picture.
+		opening := connected && !locked && a.lockOpening(c)
 		veilTo := float32(0)
-		if locked {
+		if locked || opening {
 			veilTo = 1
 		}
-		veil := stage.Animate("lock-veil", veilTo, 260*time.Millisecond)
+		veil := stage.AnimateTo("lock-veil", veilTo, ui.Animation{Duration: lockFade, NonMotion: true})
 		if screen != nil {
 			img := ui.Image(c.Key("dev-preview-img"), screen).Fill().Fit(ui.Cover).Label(tr("屏幕预览"))
 			if veil > 0.01 {
 				img.Blur(14 * veil)
 			}
-		} else if locked {
+		} else if locked || opening {
 			ui.Box(c).Fill().Gradient(ui.Hex("#18223A"), ui.Hex("#0D111E"), 160)
 		}
 		if veil > 0.01 {
-			ui.Box(c.Key("dev-preview-veil")).Absolute().Left(0).Right(0).Top(0).Bottom(0).Background(ui.RGBA(10, 14, 24, 0.56*veil))
+			lockVeil(c, veil)
 		}
-		if locked {
-			a.renderLockedPreviewOverlay(c, d, connected, connecting, openDesktopMode)
+		if locked || opening {
+			a.renderLockedPreviewOverlay(c, d, connected, connecting, opening, openDesktopMode)
 			return
 		}
 
@@ -1458,7 +1458,7 @@ func previewAction(c *ui.Context, key, sym string, ic *ui.SVG, label string, bus
 func (a *App) renderLockedPreviewOverlay(
 	c *ui.Context,
 	d sideDevice,
-	connected, connecting bool,
+	connected, connecting, opened bool,
 	openDesktopMode func(viewOnly bool),
 ) {
 	hostID := d.pc.id
@@ -1467,7 +1467,7 @@ func (a *App) renderLockedPreviewOverlay(
 		hostID = firstNonEmpty(a.snapshot.Host.HostID, hostID)
 		loginUser = firstNonEmpty(a.snapshot.Host.LoginUser, loginUser)
 	}
-	a.renderMacLockOverlayBody(c, "dev-lock", true, d.name, hostID, loginUser, connecting, func(pwd string) {
+	a.renderMacLockOverlayBody(c, "dev-lock", true, d.name, hostID, loginUser, connecting, opened, func(pwd string) {
 		if connected {
 			a.wantDesktop = true
 			if pwd != "" {
@@ -1492,11 +1492,10 @@ func (a *App) renderLockedPreviewOverlay(
 
 // renderStreamLockedOverlay draws the same native macOS frosted lock capsule directly over an open
 // remote desktop/window stream whenever the remote Mac locks mid-session.
-func (a *App) renderStreamLockedOverlay(c *ui.Context) {
+func (a *App) renderStreamLockedOverlay(c *ui.Context, opened bool) {
 	h := a.snapshot.Host
 	name := firstNonEmpty(h.Hostname, a.hostDisplayName())
-	ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).Background(ui.RGBA(10, 14, 24, 0.56))
-	a.renderMacLockOverlayBody(c, "ds-lock", false, name, h.HostID, h.LoginUser, false, func(pwd string) {
+	a.renderMacLockOverlayBody(c, "ds-lock", false, name, h.HostID, h.LoginUser, false, opened, func(pwd string) {
 		if pwd != "" {
 			a.unlockPasswordDraft = pwd
 			a.SubmitUnlockWithDraft(false)
@@ -1512,13 +1511,28 @@ func (a *App) renderStreamLockedOverlay(c *ui.Context) {
 // renderMacLockOverlayBody is the unified macOS Sonoma/Sequoia frosted lock screen overlay:
 // auto-focused capsule input, inline circular → submit button, eye reveal toggle, wrong-password
 // horizontal shake animation, and one-keystroke Return unlocking. docked puts the button or the
-// password where the preview has 进入桌面; otherwise it is in the middle, under the title.
+// password where the preview has 进入桌面; otherwise it is in the middle, under the title. opened is
+// the moment after unlocking: the lock open, and nothing left to press.
 func (a *App) renderMacLockOverlayBody(
 	c *ui.Context,
 	keyPrefix string,
 	docked bool,
 	hostName, hostID, loginUser string,
-	connecting bool,
+	connecting, opened bool,
+	onSubmit func(pwd string),
+	onViewOnly func(),
+) {
+	lockLayer(c, keyPrefix+"-layer", func() {
+		a.renderMacLockOverlayContent(c, keyPrefix, docked, hostName, hostID, loginUser, connecting, opened, onSubmit, onViewOnly)
+	})
+}
+
+func (a *App) renderMacLockOverlayContent(
+	c *ui.Context,
+	keyPrefix string,
+	docked bool,
+	hostName, hostID, loginUser string,
+	connecting, opened bool,
 	onSubmit func(pwd string),
 	onViewOnly func(),
 ) {
@@ -1530,16 +1544,16 @@ func (a *App) renderMacLockOverlayBody(
 	}
 	busy := connecting || a.unlockInProgress
 
-	// Damped horizontal shake for 440ms when an unlock password fails, matching macOS Lock Screen.
+	// Shakes when unlocking fails, as the macOS lock screen does.
 	shakeX := float32(0)
 	recentErr := false
 	if !a.unlockErrAt.IsZero() {
-		dt := time.Since(a.unlockErrAt).Seconds()
-		if dt < 0.44 {
-			shakeX = float32(math.Sin(dt*44) * math.Exp(-dt*6.5) * 12)
+		dt := time.Since(a.unlockErrAt)
+		if dt < lockShakeTime && !c.Preferences().ReduceMotion {
+			shakeX = lockShake(dt)
 			c.AnimationFrame()
 		}
-		recentErr = dt < 3.5
+		recentErr = dt < 3500*time.Millisecond
 	}
 
 	var action func() // the unlock button or the password capsule
@@ -1561,15 +1575,26 @@ func (a *App) renderMacLockOverlayBody(
 			Background(ui.RGBA(255, 255, 255, 0.14)).
 			Border(1, ui.RGBA(255, 255, 255, 0.22)).
 			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.30)).Children(func() {
-			if busy {
-				ui.Spinner(c).Size(20, 20)
-			} else {
-				sf(c, "lock.fill", svgLock, 22).Color(ui.RGB(255, 255, 255))
-			}
+			lockGlyph(c, keyPrefix+"-glyph", 22, ui.RGB(255, 255, 255), busy, opened)
 		})
 
-		ui.Text(c, fmt.Sprintf(tr("%s 已锁屏"), hostName)).
+		title := tr("%s 已锁屏")
+		if opened {
+			title = tr("%s 已解锁")
+		}
+		ui.Text(c, fmt.Sprintf(title, hostName)).
 			FontSize(18).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
+
+		if opened { // as tall as what was here, so the lock stays where it is
+			ui.Text(c, " ").FontSize(12).SingleLine()
+			place(func() {
+				if !docked {
+					ui.Box(c).Height(previewActionH)
+				}
+			})
+			ui.Box(c).Margin(2, 0, 0, 0).Padding(4, 8).Children(func() { ui.Text(c, " ").FontSize(11.5).SingleLine() })
+			return
+		}
 
 		// Mode A: Password already saved — 1-click or Return to unlock & enter immediately.
 		if saved && !a.unlockEditorOpen {
@@ -1598,9 +1623,15 @@ func (a *App) renderMacLockOverlayBody(
 				} else if busy {
 					label = tr("正在解锁…")
 				}
-				if previewAction(c, keyPrefix+"-saved-go", "lock.open.fill", svgUnlock, label, busy, false).Clicked() && !busy {
-					onSubmit("")
+				wrap := ui.Box(c.Key(keyPrefix + "-go-wrap"))
+				if shakeX != 0 {
+					wrap.AnimatePose(ui.Pose{X: shakeX}, ui.Animation{Duration: 16 * time.Millisecond})
 				}
+				wrap.Children(func() {
+					if previewAction(c, keyPrefix+"-saved-go", "lock.open.fill", svgUnlock, label, busy, false).Clicked() && !busy {
+						onSubmit("")
+					}
+				})
 			})
 
 			ui.Row(c).Gap(10).Margin(2, 0, 0, 0).AlignItems(ui.Center).Children(func() {
