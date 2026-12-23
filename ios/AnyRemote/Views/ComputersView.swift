@@ -660,7 +660,7 @@ struct ComputerEditView: View {
                 }
                 Section {
                     Picker("桌面分辨率", selection: $screen) {
-                        Text("手机比例").tag(Self.phone)
+                        Text(PortraitMode.deviceShape).tag(Self.phone)
                         Text("电脑原来的").tag(Self.native)
                         ForEach(Self.sizes, id: \.self) { Text($0.replacingOccurrences(of: "x", with: " × ")).tag($0) }
                         Text("自定义").tag(Self.custom)

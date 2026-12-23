@@ -6,7 +6,7 @@ import SwiftUI
 /// small print at the bottom.
 struct MeView: View {
     @EnvironmentObject private var model: AppModel
-    @AppStorage("portraitMode") private var portraitMode = PortraitMode.columns.rawValue
+    @AppStorage("portraitMode") private var portraitMode = PortraitMode.standard().rawValue
     @AppStorage("streamQuality") private var streamQuality = StreamQuality.auto.rawValue
 
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
