@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"image"
 	"image/jpeg"
+	"math"
 	"os"
 	"path/filepath"
 	"time"
@@ -24,8 +25,10 @@ import (
 
 const (
 	thumbRefresh  = 8 * time.Second
-	thumbMaxWidth = 640 // pixels: sharp enough for a card on a Retina display, ~30 KB each
-	thumbAspect   = 1.6 // cards show the top of the window in a 16:10 frame
+	thumbMaxWidth = 640  // pixels: sharp enough for a card on a Retina display, ~30 KB each
+	peekMinWidth  = 960  // a computer's screen: at least this wide, for the small cards
+	peekMaxWidth  = 2560 // and at most this, which is the host's own limit
+	thumbAspect   = 1.6  // cards show the top of the window in a 16:10 frame
 )
 
 // thumbState is the app's thumbnail cache; it lives on App.
@@ -34,6 +37,7 @@ type thumbState struct {
 	// connected, its desktop picture otherwise; the device page draws it in the laptop.
 	screenPeek   map[string]*ui.Bitmap
 	peekAt       time.Time
+	peekWidth    int // pixels asked for at peekAt
 	remotePeekAt map[string]time.Time
 	peekLocked   map[string]bool
 	peekUser     map[string]string
@@ -105,7 +109,7 @@ func (a *App) screenPeekFor(key string) *ui.Bitmap {
 // maybeRemotePeek fetches a still of an online computer's screen for its device page without
 // connecting to it, as UU 远程 shows one: a short connection that asks for the main screen
 // (and its desktop picture, the first time), keeps them, and closes. Every 45 s while it shows.
-func (a *App) maybeRemotePeek(pc sideComputer) {
+func (a *App) maybeRemotePeek(pc sideComputer, width int) {
 	if pc.ep == "" || pc.server || a.authStore == nil {
 		return
 	}
@@ -192,7 +196,7 @@ func (a *App) maybeRemotePeek(pc sideComputer) {
 		if needWallpaper || len(ids) == 0 {
 			ids = append(ids, protocol.WallpaperStillID)
 		}
-		if cli.GetThumbnails(ids, 960) != nil {
+		if cli.GetThumbnails(ids, width) != nil {
 			return
 		}
 		for range ids {
@@ -207,12 +211,16 @@ func (a *App) maybeRemotePeek(pc sideComputer) {
 
 // maybeRequestScreenPeek asks the connected computer for a still of its main screen, every few
 // seconds while its page shows; the desktop picture too, the first time, in case the screen
-// can't be captured.
-func (a *App) maybeRequestScreenPeek() {
-	if a.conn == nil || time.Since(a.peekAt) < thumbRefresh {
+// can't be captured. A preview that has grown well past the last still gets a new one sooner.
+func (a *App) maybeRequestScreenPeek(width int) {
+	wait := thumbRefresh
+	if width > a.peekWidth+a.peekWidth/10 {
+		wait = time.Second
+	}
+	if a.conn == nil || time.Since(a.peekAt) < wait {
 		return
 	}
-	a.peekAt = time.Now()
+	a.peekAt, a.peekWidth = time.Now(), width
 	var ids []uint32
 	if d, ok := a.chosenDisplay(); ok {
 		ids = append(ids, d.DisplayID)
@@ -223,12 +231,19 @@ func (a *App) maybeRequestScreenPeek() {
 		ids = append(ids, protocol.WallpaperStillID)
 	}
 	if len(ids) > 0 {
-		_ = a.conn.GetThumbnails(ids, 960)
+		_ = a.conn.GetThumbnails(ids, width)
 	}
 	go func() {
 		time.Sleep(thumbRefresh + 100*time.Millisecond)
 		a.runUI(func() {})
 	}()
+}
+
+// peekPixels is how many pixels wide a screen's still must be to fill a w×h point preview without
+// being stretched.
+func (a *App) peekPixels(w, h, aspect float32) int {
+	px := int(math.Ceil(float64(max(w, h*aspect)) * a.localDisplayScale()))
+	return min(max(px, peekMinWidth), peekMaxWidth)
 }
 
 // maybeRequestThumbnails asks for stills of the open windows when they are due. It is called while the

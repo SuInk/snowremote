@@ -305,12 +305,12 @@ func (a *App) renderComputerCard(c *ui.Context, d sideDevice) {
 		still = a.screenPeekFor(d.pc.ep)
 		switch {
 		case connected:
-			a.maybeRequestScreenPeek()
+			a.maybeRequestScreenPeek(peekMinWidth)
 			badge = tr("已连接")
 		case dialing:
 			badge, badgeCol = tr("连接中"), ui.RGB(255, 159, 10)
 		default:
-			a.maybeRemotePeek(d.pc)
+			a.maybeRemotePeek(d.pc, peekMinWidth)
 			badge = tr("在线")
 		}
 	}
