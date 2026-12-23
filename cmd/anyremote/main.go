@@ -32,6 +32,11 @@ func main() {
 		viewer      = flag.Bool("viewer", false, "Show one remote window (-auto-window) of -connect in a window of its own, with its own Dock icon")
 	)
 	flag.Parse()
+	// Put away or started at login, the app may be out of sight: opening it again brings it up, not a
+	// second one. macOS sees to that itself; viewers and runs without the host go alongside.
+	if runtime.GOOS != "darwin" && !*viewer && !*noLocalHost && !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
 	uiapp.UseAppLanguage()
 	if !*viewer {
 		uiapp.UseUpdater()
@@ -107,6 +112,9 @@ func main() {
 		state.AttachWindow(win)
 		if *hidden && !*viewer {
 			state.StartHidden()
+		}
+		if !*viewer && !*noLocalHost {
+			state.OpenAtLoginByDefault()
 		}
 	})
 

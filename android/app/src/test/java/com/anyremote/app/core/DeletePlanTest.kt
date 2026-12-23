@@ -24,4 +24,10 @@ class DeletePlanTest {
     @Test fun onesOnTheAccountStayListed() {
         assertTrue("在你账号里的仍会显示在列表中。" in DeletePlan(listOf(computer("a", onAccount = true)), "").note)
     }
+
+    @Test fun noneToDeleteSaysWhy() {
+        val plan = DeletePlan(listOf(computer("a", saved = false)), "")
+        assertEquals("没有可删除的电脑", plan.title)
+        assertEquals("选中的电脑正连着，或只是在附近找到、没存在手机里。", plan.note)
+    }
 }

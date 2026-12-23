@@ -35,12 +35,14 @@ struct Computer: Identifiable, Equatable {
 /// The one connected, and those only found nearby, stay. The same as the Android app's.
 struct DeletePlan {
     let computers: [Computer]
+    let title: String
     let note: String
 
     init(picked: [Computer], current: String) {
         computers = picked.filter { $0.saved != nil && $0.id != current }
         let kept = picked.count - computers.count
-        note = "手机不再记住这些电脑，下次要重新连接。"
+        title = computers.isEmpty ? "没有可删除的电脑" : "删除 \(computers.count) 台电脑？"
+        note = computers.isEmpty ? "选中的电脑正连着，或只是在附近找到、没存在手机里。" : "手机不再记住这些电脑，下次要重新连接。"
             + (computers.contains(where: \.onAccount) ? "在你账号里的仍会显示在列表中。" : "")
             + (kept > 0 ? "另有 \(kept) 台正连着或没存在手机里，这次不删。" : "")
     }

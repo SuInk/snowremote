@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -139,9 +140,18 @@ type App struct {
 	localHostCancel     context.CancelFunc
 	localHostOn         bool
 	localHostErr        string
-	hostKeep            bool      // start the host again when it isn't running (security_ui.go)
-	awakeCmd            *exec.Cmd // caffeinate, while 保持唤醒
-	loginItem           *bool     // 开机时打开, once asked
+	hostKeep            bool       // start the host again when it isn't running (security_ui.go)
+	awakeCmd            *exec.Cmd  // caffeinate, while 保持唤醒
+	batteryWatched      bool       // watchBattery runs
+	batteryLow          bool       // on battery and below awakeMinBattery: 保持唤醒 lets go
+	hasBattery          bool       // a laptop
+	lid                 *lidKeeper // 合盖也保持唤醒 (lid_awake.go)
+	lidAsking           bool       // the administrator's password is being asked for
+	lidErr              string
+	lidSeq              int
+	lidMu               sync.Mutex // guards lidSent
+	lidSent             int
+	loginItem           *bool // 开机时打开, once asked
 	perms               permState
 	permScreenOK        bool
 	permAccessOK        bool
@@ -339,6 +349,8 @@ func New(opts Options) (*App, error) {
 	if opts.AutoStartLocalHost && !isRemoteOnly && !a.settings.HostOff {
 		a.startEmbeddedHost()
 		a.keepHostUp()
+	}
+	if opts.AutoStartLocalHost && !isRemoteOnly {
 		a.applyKeepAwake()
 	}
 
@@ -577,6 +589,7 @@ func (a *App) AttachWindow(win *mygo.Window) {
 	})
 	if !a.viewer {
 		a.stayInMenuBar(win)
+		a.runUI(a.syncTray) // there before the window can be closed
 		a.watchAnnouncements()
 	}
 	a.discovered = a.scanner.List()
@@ -618,6 +631,9 @@ func (a *App) AttachWindow(win *mygo.Window) {
 				syncDiscovered()
 			case <-discTick.C:
 				syncDiscovered()
+				if runtime.GOOS == "windows" {
+					a.runUI(a.syncTray) // the Mac's goes with its permissions, below
+				}
 			case <-permCh:
 				a.runUI(func() {
 					a.refreshPermissionsUI()

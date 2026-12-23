@@ -235,11 +235,21 @@ data class Computer(
         }
 }
 
+/// Every computer in its place once `id`, dragged in 编辑, is let go in `group`, under `after` (null: first
+/// there). The same as the iPhone app's.
+fun cardsPlaced(rows: List<Pair<String?, List<String>>>, id: String, group: String?, after: String?): List<Pair<String, String?>> =
+    rows.flatMap { (g, all) ->
+        val ids = (all - id).toMutableList()
+        if (g == group) ids.add(ids.indexOf(after) + 1, id)
+        ids.map { it to g }
+    }
+
 /// What 删除 does with the computers picked in 编辑: the ones it lets go of, and what it says first.
 /// The one connected, and those only found nearby, stay. The same as the iPhone app's.
 class DeletePlan(picked: List<Computer>, current: String) {
     val computers = picked.filter { it.saved != null && it.id != current }
-    val note = "手机不再记住这些电脑，下次要重新连接。" +
+    val title = if (computers.isEmpty()) "没有可删除的电脑" else "删除 ${computers.size} 台电脑？"
+    val note = if (computers.isEmpty()) "选中的电脑正连着，或只是在附近找到、没存在手机里。" else "手机不再记住这些电脑，下次要重新连接。" +
         (if (computers.any { it.onAccount }) "在你账号里的仍会显示在列表中。" else "") +
         (picked.size - computers.size).let { if (it > 0) "另有 $it 台正连着或没存在手机里，这次不删。" else "" }
 }

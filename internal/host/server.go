@@ -119,7 +119,7 @@ type Server struct {
 	// tailnetPeers are devices let in for being on this computer's Tailscale account (by device ID,
 	// their public key): as good as the AnyRemote account, also when only account devices may come in.
 	tailnetPeers map[string]string
-	tailnetOwner func(ctx context.Context, remoteAddr string) (login string, same, ok bool) // tailnet.Owner
+	tailnetOwner func(ctx context.Context, remoteAddr string) (tailnet.Owned, bool) // tailnet.Owner
 }
 
 func (s *Server) noteTailnetPeer(deviceID, pub string) {
@@ -143,7 +143,8 @@ type PairingRequest struct {
 	DeviceName string
 	// Code is the four digits the device shows too: the same on both screens means nobody in between.
 	Code string
-	// SameAccount: it is on this computer's Tailscale account, and comes for the first time.
+	// SameAccount: it is on this computer's Tailscale account by a Tailscale app of its own, and hasn't
+	// been allowed here yet.
 	SameAccount bool
 }
 
@@ -263,13 +264,15 @@ func (s *Server) canAskPairing(deviceID, remote string) (ok, wait bool) {
 }
 
 // mustAskFirst reports whether a device on this computer's Tailscale account needs the person here to
-// allow it: one that never connected before, where someone can be asked. Signing in to that account is
-// all it took to be on it, unlike the AnyRemote account, which a device of it lets each new one into.
-func (s *Server) mustAskFirst(deviceID, pub string) bool {
+// allow it, where someone can be asked. One on it by the Tailscale built into AnyRemote doesn't: it was
+// signed in there to be used with this account's computers. One with a Tailscale app of its own is on
+// the account for whatever reason, so it is asked about until it was allowed here; having been let in
+// before without a question (up to 0.2.5-canary.2) doesn't count.
+func (s *Server) mustAskFirst(peer tailnet.Owned, deviceID, pub string) bool {
 	s.pairMu.Lock()
-	canAsk := s.approver != nil
+	canAsk, account := s.approver != nil, !s.accountOff
 	s.pairMu.Unlock()
-	return canAsk && !s.auth.IsPairedPeer(deviceID, pub)
+	return canAsk && !(peer.BuiltIn && account) && !s.auth.IsAllowedPeer(deviceID, pub)
 }
 
 // deniedLately reports whether the person here refused this device a moment ago.
@@ -1311,13 +1314,13 @@ func (c *clientConn) performHandshake() bool {
 	}
 	firstTime := false // on this computer's Tailscale account, but not allowed here yet
 	if !trusted {
-		if login, same, ok := c.srv.tailnetOwner(context.Background(), c.remoteAddr()); ok {
-			who = login
-			if same && c.srv.mustAskFirst(hello.DeviceID, hello.PublicKey) {
+		if peer, ok := c.srv.tailnetOwner(context.Background(), c.remoteAddr()); ok {
+			who = peer.Login
+			if peer.Same && c.srv.mustAskFirst(peer, hello.DeviceID, hello.PublicKey) {
 				firstTime = true
-			} else if same {
+			} else if peer.Same {
 				viaTailnet, trusted = true, true
-				log.Printf("[anyremoted] %s (%s) is on this computer's Tailscale account", hello.DeviceName, login)
+				log.Printf("[anyremoted] %s (%s) is on this computer's Tailscale account", hello.DeviceName, who)
 			}
 		}
 	}
@@ -1341,7 +1344,7 @@ func (c *clientConn) performHandshake() bool {
 		}
 		if firstTime { // a still of the screen, a connection the app makes by itself, or an older app
 			log.Printf("[anyremoted] %s (%s) is on this computer's Tailscale account but not allowed here yet", hello.DeviceName, who)
-			c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "第一次连接这台电脑，要有人在它上面点允许。请把这台设备上的 AnyRemote 更新到最新版再连")
+			c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "这台设备还没被允许控制这台电脑。请重新点一次连接，再到那台电脑上点允许；没有弹出询问的话，先更新这台设备上的 AnyRemote")
 			return false
 		}
 		log.Printf("[anyremoted] refused %s from %s (%s): not on this computer's accounts or WireGuard network", hello.DeviceName, c.remoteAddr(), who)
@@ -1441,11 +1444,7 @@ func (c *clientConn) performHandshake() bool {
 			c.sendSyncError(authEnv.RequestID, protocol.ErrCodePairingDenied, why)
 			return false
 		}
-		trust := c.srv.auth.TrustAllowed
-		if firstTime {
-			trust = c.srv.auth.TrustApproved // it comes in by the account, whatever 允许局域网设备请求连接 says
-		}
-		if err := trust(hello.DeviceID, hello.DeviceName, hello.PublicKey); err != nil {
+		if err := c.srv.auth.TrustAllowed(hello.DeviceID, hello.DeviceName, hello.PublicKey); err != nil {
 			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
 			return false
 		}
@@ -1927,12 +1926,24 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 	}
 }
 
-// Thumbnail limits: a request covers at most maxThumbnails windows, each 240..800 pixels wide.
+// Thumbnail limits: a request covers at most maxThumbnails windows, each 240..800 pixels wide. A whole
+// screen (or its desktop picture) fills the device page's preview, so it may be as wide as that is on a
+// Retina display.
 const (
-	maxThumbnails     = 40
-	minThumbnailWidth = 240
-	maxThumbnailWidth = 800
+	maxThumbnails       = 40
+	minThumbnailWidth   = 240
+	maxThumbnailWidth   = 800
+	maxScreenStillWidth = 2560
 )
+
+// thumbnailWidth is how wide to capture a still the client wants maxWidth pixels wide.
+func thumbnailWidth(id uint32, maxWidth int) int {
+	limit := maxThumbnailWidth
+	if protocol.IsDisplayStream(id) || id == protocol.WallpaperStillID {
+		limit = maxScreenStillWidth
+	}
+	return min(max(maxWidth, minThumbnailWidth), limit)
+}
 
 // sendAppIcons sends the icon of each requested app the host has one for, from a cache of PNGs by
 // app path and size.
@@ -1991,7 +2002,6 @@ func (c *clientConn) sendAppIcons(req protocol.GetAppIconsRequest, reqID string)
 func (c *clientConn) sendThumbnails(req protocol.GetThumbnailsRequest, reqID string) {
 	c.thumbMu.Lock() // one batch at a time per client: a refresh waits for the previous one
 	defer c.thumbMu.Unlock()
-	w := min(max(req.MaxWidth, minThumbnailWidth), maxThumbnailWidth)
 	ids := req.WindowIDs
 	if len(ids) > maxThumbnails {
 		ids = ids[:maxThumbnails]
@@ -2002,6 +2012,7 @@ func (c *clientConn) sendThumbnails(req protocol.GetThumbnailsRequest, reqID str
 			return
 		default:
 		}
+		w := thumbnailWidth(id, req.MaxWidth)
 		data, tw, th, err := c.srv.plat.WindowThumbnail(id, w)
 		if err != nil {
 			continue

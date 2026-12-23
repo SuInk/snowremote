@@ -376,7 +376,7 @@ func (a *App) renderSidebarSettings(c *ui.Context) {
 		}
 		places := map[string]place{
 			"general":   {"gearshape", svgGear, tr("开机时打开 菜单栏 关闭 公告 通知 语言 更新 版本")},
-			"host":      {"laptopcomputer", svgLaptop, tr("被控制 权限 保持唤醒 通知 剪贴板 局域网 本机地址") + " " + thisComputerName()},
+			"host":      {"laptopcomputer", svgLaptop, tr("被控制 权限 保持唤醒 合盖 通知 剪贴板 局域网 本机地址") + " " + thisComputerName()},
 			"connlog":   {"list.bullet", svgList, tr("安全")},
 			"control":   {"display", svgDisplay, tr("远程控制 声音 SSH VNC RDP 服务器 远程桌面")},
 			"creds":     {"key", svgKey, tr("密钥 密码 SSH") + " " + tr("安全")},
@@ -693,8 +693,9 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 	})
 }
 
-// buildAccountMenu is the menu of the account at the foot of the sidebar: who is signed in, this
-// computer, the settings and the language, updates, and signing in or out.
+// buildAccountMenu is the menu of the account at the foot of the sidebar, in groups: the account
+// (or signing in) and this computer; the settings, the language and updates; signing out, last.
+// Signed in with Tailscale alone there is no 登录…, and signing out is on the account's page.
 func (a *App) buildAccountMenu(m *ui.Menu, name string) {
 	item := func(it *ui.MenuItem, label, symbol string, svg *ui.SVG) *ui.MenuItem {
 		return it.Content(func(x ui.MenuItemContent) {
@@ -717,12 +718,15 @@ func (a *App) buildAccountMenu(m *ui.Menu, name string) {
 		if item(m.Item(tr("Tailscale 账号")), tr("Tailscale 账号"), "person.crop.circle", svgUser).Chosen() {
 			a.openAccount()
 		}
+	} else if item(m.Item(tr("登录…")), tr("登录…"), "person.crop.circle", svgUser).Chosen() {
+		a.openSignIn()
 	}
 	if item(m.Item(thisComputerName()), thisComputerName(), "desktopcomputer", svgDevices).Chosen() {
 		a.deviceSel = "self"
 		a.page = navDevices
 		a.leaveStreamIfOpen()
 	}
+	m.Separator()
 	if item(m.Item(tr("设置")), tr("设置"), "gearshape", svgGear).Shortcut(ui.Cmd, ui.KeyComma).Chosen() {
 		a.prefsSub = ""
 		a.OpenPreferences()
@@ -743,16 +747,11 @@ func (a *App) buildAccountMenu(m *ui.Menu, name string) {
 			updater.CheckForUpdates()
 		}
 	}
-	if !a.signedIn() && a.tailnetSignedIn() {
-		return // signed in already: no 登录…; signing out is on the account's page
-	}
-	m.Separator()
 	if a.signedIn() {
+		m.Separator()
 		if item(m.Item(tr("退出登录")), tr("退出登录"), "rectangle.portrait.and.arrow.right", svgArrowRight).Chosen() {
 			a.askSignOut()
 		}
-	} else if item(m.Item(tr("登录…")), tr("登录…"), "person.crop.circle", svgUser).Chosen() {
-		a.openSignIn()
 	}
 }
 

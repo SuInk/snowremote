@@ -41,13 +41,46 @@ func (a *App) keepHostUp() {
 	}()
 }
 
-// applyKeepAwake keeps this Mac from sleeping on its own while it is plugged in (caffeinate -s), so
-// other devices can reach it; the display still sleeps. It ends with the app.
+// awakeMinBattery is the charge, in percent, below which a laptop that isn't plugged in may sleep.
+const awakeMinBattery = 20
+
+// Replaced in tests: how the battery is read, and how often.
+var (
+	readBattery  = platform.ReadBattery
+	batteryEvery = 30 * time.Second
+)
+
+// watchBattery looks at the battery now and every 30 seconds (batteryEvery), and lets the computer sleep while it
+// is low (applyKeepAwake), then keeps it awake again once it is plugged in or charged.
+func (a *App) watchBattery() {
+	for {
+		b, ok := readBattery()
+		low := ok && b.Below(awakeMinBattery)
+		a.runUI(func() {
+			a.hasBattery = ok
+			if a.batteryLow != low {
+				a.batteryLow = low
+				a.applyKeepAwake()
+			}
+		})
+		time.Sleep(batteryEvery)
+	}
+}
+
+// applyKeepAwake keeps this computer from sleeping on its own, so other devices can reach it; the
+// display still sleeps. A laptop on battery may sleep once it is low. It ends with the app.
 func (a *App) applyKeepAwake() {
 	if a.simulateMobile {
 		return
 	}
-	want := !a.settings.KeepAwakeOff
+	if !a.batteryWatched && isDesktopOS() {
+		a.batteryWatched = true
+		go a.watchBattery()
+	}
+	want := !a.settings.KeepAwakeOff && !a.batteryLow && !a.settings.HostOff
+	if runtime.GOOS == "darwin" {
+		a.applyLidAwake(want && a.settings.LidAwake)
+	}
 	if runtime.GOOS == "windows" {
 		// SetThreadExecutionState, held by a thread of this process: it ends with the app.
 		platform.KeepSystemAwake(want)
@@ -86,7 +119,8 @@ func (a *App) applyKeepAwake() {
 		a.awakeCmd = nil
 		return
 	}
-	cmd := exec.Command("/usr/bin/caffeinate", "-s", "-w", strconv.Itoa(os.Getpid()))
+	// -i holds on battery too; -s only while plugged in, but it is the stronger one.
+	cmd := exec.Command("/usr/bin/caffeinate", "-i", "-s", "-w", strconv.Itoa(os.Getpid()))
 	if cmd.Start() == nil {
 		a.awakeCmd = cmd
 	}
@@ -309,8 +343,7 @@ func (a *App) wireguardSummary() string {
 	return tr("正在启动…")
 }
 
-// renderStartupSwitches is 开机时打开 and, where there is a menu bar icon to stay in, what closing the
-// window does.
+// renderStartupSwitches is 开机时打开 and what closing the window does.
 func (a *App) renderStartupSwitches(c *ui.Context) {
 	groupedCard(c, func() {
 		macSettingRow(c, tr("开机时打开"), openAtLoginHint(), func() {
@@ -322,15 +355,15 @@ func (a *App) renderStartupSwitches(c *ui.Context) {
 					}
 				}
 				a.loginItem = &on
+				a.settings.LoginItemSet = true
+				a.saveSettings()
 			}
 		})
-		if runtime.GOOS != "darwin" {
-			return
-		}
 		macRowDivider(c)
-		macSettingRow(c, tr("关闭窗口后留在菜单栏"), tr("关闭窗口只是收起来，其他设备仍能控制这台 Mac。要完全退出，点菜单栏图标里的退出。"), func() {
+		stay, hint := closeStaysText()
+		macSettingRow(c, stay, hint, func() {
 			on := !a.settings.QuitOnClose
-			if macSwitch(c.Key("gen-stay"), &on).Label(tr("关闭窗口后留在菜单栏")).Changed() {
+			if macSwitch(c.Key("gen-stay"), &on).Label(stay).Changed() {
 				a.settings.QuitOnClose = !on
 				a.saveSettings()
 			}
@@ -355,7 +388,7 @@ func (a *App) renderAnnounceSwitch(c *ui.Context) {
 // 共享剪贴板 and 允许局域网设备请求连接.
 func (a *App) renderHostSwitches(c *ui.Context) {
 	groupedCard(c, func() {
-		macSettingRow(c, tr("保持唤醒"), tr("接着电源时不自动睡眠，免得连不上；屏幕照常关闭。"), func() {
+		macSettingRow(c, tr("保持唤醒"), tr("不自动睡眠，免得连不上；屏幕照常关闭。笔记本没接电源、电量低于 20% 时允许睡眠。"), func() {
 			on := !a.settings.KeepAwakeOff
 			if macSwitch(c.Key("gen-awake"), &on).Label(tr("保持唤醒")).Changed() {
 				a.settings.KeepAwakeOff = !on
@@ -363,6 +396,15 @@ func (a *App) renderHostSwitches(c *ui.Context) {
 				a.applyKeepAwake()
 			}
 		})
+		if runtime.GOOS == "darwin" && a.hasBattery && !a.settings.KeepAwakeOff {
+			macRowDivider(c)
+			macSettingRow(c, tr("合盖也保持唤醒"), a.lidSubtitle(), func() {
+				on := a.settings.LidAwake || a.lidAsking
+				if macSwitch(c.Key("gen-lid"), &on).Label(tr("合盖也保持唤醒")).Changed() {
+					a.setLidAwake(!a.settings.LidAwake)
+				}
+			})
+		}
 		macRowDivider(c)
 		macSettingRow(c, tr("有设备连上时通知"), tr("手机或别的电脑连上这台 Mac 时，在通知中心提示一下。"), func() {
 			on := !a.settings.ConnectNotifyOff
@@ -457,6 +499,7 @@ func (a *App) renderMacStatusCard(c *ui.Context) {
 // setHostOff stops or starts other devices controlling this Mac, and keeps it.
 func (a *App) setHostOff(off bool) {
 	a.settings.HostOff = off
+	a.applyKeepAwake()
 	a.saveSettings()
 	if off {
 		a.stopEmbeddedHost()
@@ -564,6 +607,25 @@ func thisComputerName() string {
 		return tr("这台 Mac")
 	}
 	return tr("这台电脑")
+}
+
+// macText is mac on a Mac, other elsewhere.
+func macText(mac, other string) string {
+	if runtime.GOOS == "darwin" {
+		return mac
+	}
+	return other
+}
+
+// closeStaysText is the switch for what closing the window does, and its hint.
+func closeStaysText() (title, hint string) {
+	switch runtime.GOOS {
+	case "darwin":
+		return tr("关闭窗口后留在菜单栏"), tr("关闭窗口只是收起来，其他设备仍能控制这台 Mac。要完全退出，点菜单栏图标里的退出。")
+	case "windows":
+		return tr("关闭窗口后留在系统托盘"), tr("关闭窗口只是收起来，其他设备仍能控制这台电脑。要完全退出，点任务栏右下角图标里的退出。")
+	}
+	return tr("关闭窗口时最小化"), tr("关闭窗口只是最小化，其他设备仍能控制这台电脑。要完全退出，按 Ctrl+Q。")
 }
 
 func openAtLoginHint() string {

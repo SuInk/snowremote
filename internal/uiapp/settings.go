@@ -122,16 +122,21 @@ type UserSettings struct {
 	// LastTerminals is what ran on each computer when last connected, by host ID (last_terminals.go).
 	LastTerminals map[string][]SavedTerminal `json:"last_terminals,omitempty"`
 
-	// 通用: keep this computer from sleeping on its own while plugged in, so it stays reachable.
+	// 通用: don't keep this computer from sleeping on its own (by default it is, unless on a low battery).
 	KeepAwakeOff bool `json:"keep_awake_off,omitempty"`
+	// LidAwake: 保持唤醒 also holds with a MacBook's lid closed (lid_awake.go).
+	LidAwake bool `json:"lid_awake,omitempty"`
 	// 通用: this Mac's clipboard is not shared with the devices connected to it (on by default).
 	ClipboardShareOff bool `json:"clipboard_share_off,omitempty"`
 	// 通用: no notification when a device connects to this Mac (on by default).
 	ConnectNotifyOff bool `json:"connect_notify_off,omitempty"`
 	// 通用: no notification of announcements (on by default); they still show in the window.
 	AnnounceNotifyOff bool `json:"announce_notify_off,omitempty"`
-	// 通用: closing the window quits the app, instead of leaving it in the menu bar (Mac).
+	// 通用: closing the window quits the app, instead of putting it away (menu_bar_stay.go).
 	QuitOnClose bool `json:"quit_on_close,omitempty"`
+	// LoginItemSet: 开机时打开 was turned on by default, or set by the user; it is left alone since
+	// (login_item.go). The system keeps whether it is on.
+	LoginItemSet bool `json:"login_item_set,omitempty"`
 }
 
 // PinnedWindow is a remote window the user manually added as a shortcut on the desktop dashboard.

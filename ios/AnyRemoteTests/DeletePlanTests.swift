@@ -20,6 +20,12 @@ final class DeletePlanTests: XCTestCase {
         XCTAssertTrue(plan.note.hasSuffix("另有 2 台正连着或没存在手机里，这次不删。"))
     }
 
+    func testNoneToDeleteSaysWhy() {
+        let plan = DeletePlan(picked: [computer("a", saved: false)], current: "")
+        XCTAssertEqual(plan.title, "没有可删除的电脑")
+        XCTAssertEqual(plan.note, "选中的电脑正连着，或只是在附近找到、没存在手机里。")
+    }
+
     func testOnesOnTheAccountStayListed() {
         XCTAssertTrue(DeletePlan(picked: [computer("a", onAccount: true)], current: "").note.contains("在你账号里的仍会显示在列表中。"))
     }
