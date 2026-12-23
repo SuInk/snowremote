@@ -93,6 +93,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val listeners = mutableMapOf<String, MutableList<(String) -> Unit>>()
 
     private val prefs = app.getSharedPreferences("anyremote", Context.MODE_PRIVATE)
+    /// 公告, shown atop the computers (Announcements.kt).
+    val announcements = AnnouncementsModel(prefs, viewModelScope)
     private var pendingEndpoints = ""
     private var active = false
     private var reconnectHostId = ""
@@ -152,6 +154,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         updateOnTop()
         tailnet.startIfOn()
         account.becameActive()
+        announcements.refresh()
         startDiscovery()
         when (connection.phase) {
             ConnectionState.PHASE_CONNECTED -> {

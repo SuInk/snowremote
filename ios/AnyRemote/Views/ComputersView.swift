@@ -18,6 +18,7 @@ struct ComputersView: View {
 /// this phone is on neither the AnyRemote account nor Tailscale, a line under them to sign in.
 struct ComputerList: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var announcements: AnnouncementsModel
     /// 编辑 was tapped: computers are moved by their handles.
     @State private var arranging = false
     @State private var addingSSH = false
@@ -59,6 +60,9 @@ struct ComputerList: View {
               if arranging {
                 ArrangeSection(computers: all)
               } else {
+                if embedded, let a = announcements.shown {
+                    Section { AnnouncementCard(announcement: a).cardRow() }
+                }
                 ForEach(sections, id: \.self) { group in
                     let rows = all.filter { model.groupOf[$0.id] == group }
                     let extra = unlisted && model.groupOf[current] == group

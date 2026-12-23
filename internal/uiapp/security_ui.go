@@ -327,6 +327,14 @@ func (a *App) renderHostSwitches(c *ui.Context) {
 			}
 		})
 		macRowDivider(c)
+		macSettingRow(c, tr("有公告时通知"), tr("AnyRemote 发布重要公告时，在通知中心提示一下。关闭后公告仍显示在窗口顶部。"), func() {
+			on := !a.settings.AnnounceNotifyOff
+			if macSwitch(c.Key("gen-announce"), &on).Label(tr("有公告时通知")).Changed() {
+				a.settings.AnnounceNotifyOff = !on
+				a.saveSettings()
+			}
+		})
+		macRowDivider(c)
 		macSettingRow(c, tr("共享剪贴板"), tr("已连接的手机可以拿到这台 Mac 复制的文字，也可以把文字粘贴过来。"), func() {
 			on := !a.settings.ClipboardShareOff
 			if macSwitch(c.Key("gen-clip"), &on).Label(tr("共享剪贴板")).Changed() {

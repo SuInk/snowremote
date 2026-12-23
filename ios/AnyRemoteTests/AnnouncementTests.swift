@@ -1,0 +1,16 @@
+import XCTest
+@testable import AnyRemote
+
+final class AnnouncementTests: XCTestCase {
+    func testNewestNotClosedNorOver() throws {
+        let raw = #"[{"id":"a","title":"A","body":"","notify":true,"created_at":3,"expires_at":100},{"id":"b","title":"B","body":"x","link":"https://example.com","notify":false,"created_at":2},{"id":"c","title":"C","body":"","notify":false,"created_at":1}]"#
+        let list = try JSONDecoder().decode([Announcement].self, from: Data(raw.utf8))
+        let shown = { (closed: [String], at: TimeInterval) in
+            Announcement.shown(list, closed: closed, now: Date(timeIntervalSince1970: at))?.id
+        }
+        XCTAssertEqual(shown([], 99), "a")
+        XCTAssertEqual(shown([], 100), "b")
+        XCTAssertEqual(shown(["a", "b"], 50), "c")
+        XCTAssertNil(shown(["b", "c"], 100))
+    }
+}
