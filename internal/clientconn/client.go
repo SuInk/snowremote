@@ -65,6 +65,8 @@ type Callbacks struct {
 // - FrameAck pacing feedback for zero TCP bufferbloat & Host Adaptive Bitrate (ABR)
 // - Priority input delivery with high-RTT mouse/scroll coalescing
 type Client struct {
+	heard atomic.Int64 // when the computer last sent something, by the clock on the wall (CheckAlive)
+
 	endpoint   string
 	ws         *websocket.Conn
 	writeMu    sync.Mutex
@@ -1279,6 +1281,7 @@ func (c *Client) readLoop() {
 			return
 		}
 		_ = c.ws.SetReadDeadline(time.Now().Add(clientReadTimeout))
+		c.heard.Store(time.Now().UnixNano())
 
 		if mt == websocket.BinaryMessage {
 			if vf, err := protocol.DecodeVideoFrame(raw); err == nil {

@@ -1,10 +1,16 @@
 package tailnet
 
 import (
+	"log"
 	"sync"
+	"time"
 
 	"tailscale.com/ipn/ipnlocal"
+	"tailscale.com/net/netmon"
 )
+
+// settleTime is how long after coming back a change of network is still expected.
+const settleTime = 3 * time.Second
 
 // resuming is held while Resume works; Dial waits for it.
 var resuming sync.Mutex
@@ -32,7 +38,24 @@ func Resume() {
 			conn.Rebind()
 			conn.ReSTUN("app-resumed")
 		}
-		if mon, ok := lb.Sys().NetMon.GetOK(); ok {
+		eng, ok := lb.Sys().Engine.GetOK()
+		if ok {
+			if k := restartHandshakes(eng, time.Now()); k > 0 {
+				log.Printf("[tailnet] back from the background: %d sessions were over", k)
+			}
+		}
+		if mon, found := lb.Sys().NetMon.GetOK(); found {
+			if ok {
+				// On another network the node makes its sockets anew once more, and what was sent
+				// until then is lost again.
+				stop := mon.RegisterChangeCallback(func(d *netmon.ChangeDelta) {
+					if d.RebindLikelyRequired {
+						time.Sleep(100 * time.Millisecond) // the node is told at the same time
+						restartHandshakes(eng, time.Now())
+					}
+				})
+				time.AfterFunc(settleTime, stop)
+			}
 			mon.InjectEvent() // the phone may be on another network now
 		}
 	}()
