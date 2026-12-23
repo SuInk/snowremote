@@ -474,13 +474,8 @@ func (a *App) renderDeviceRow(c *ui.Context, d sideDevice, shortcut int) {
 		}
 	}
 
-	_, removable := a.removalOf(d)
-	if d.kind == devPC || d.kind == devSelf || removable || orderID(d) != "" {
-		dd := d
-		b.ContextMenu(func(m *ui.Menu) {
-			a.buildDeviceMenu(m, dd)
-			a.groupMenu(m, orderID(dd))
-		})
+	if d.kind != devSSH {
+		b.ContextMenu(func(m *ui.Menu) { a.buildDeviceMenu(c, m, d) })
 	}
 	b.Children(func() {
 		if dropHere {
@@ -515,56 +510,6 @@ func (a *App) renderDeviceRow(c *ui.Context, d sideDevice, shortcut int) {
 	})
 	if b.Clicked() {
 		a.chooseDevice(d)
-	}
-}
-
-// buildDeviceMenu is a computer row's right click.
-func (a *App) buildDeviceMenu(m *ui.Menu, d sideDevice) {
-	if d.kind == devPC {
-		if a.sideConnected(d.pc) {
-			if len(a.snapshot.Displays) > 0 && m.Item(tr("进入桌面")).Chosen() {
-				a.openChosenDesktop(false)
-			}
-			if m.Item(tr("打开终端")).Chosen() {
-				a.page = navTerminals
-			}
-			m.Separator()
-			if m.Item(tr("断开连接")).Danger().Chosen() {
-				a.disconnectRemote()
-				a.deviceSel = d.key
-				a.page = navDevices
-			}
-			a.removeMenuItem(m, d)
-			return
-		}
-		if m.Item(tr("连接")).Chosen() {
-			a.deviceSel = d.key
-			a.wantStayOnDevice = true
-			a.openComputer(d.pc, true)
-			a.page = navDevices
-		}
-		if _, ok := a.removalOf(d); ok {
-			m.Separator()
-		}
-		a.removeMenuItem(m, d)
-		return
-	}
-	if d.kind != devSelf {
-		if d.kind == devOffline && a.canWake(d.offline.DeviceID) && m.Item(tr("唤醒")).Chosen() {
-			a.wakeComputer(d.offline.DeviceID, d.name)
-		}
-		a.removeMenuItem(m, d)
-		return
-	}
-	if m.Item(tr("设置")).Chosen() {
-		a.page, a.prefsSub = navPreferences, "host"
-	}
-}
-
-// removeMenuItem is 移除设备… on a row that can be removed.
-func (a *App) removeMenuItem(m *ui.Menu, d sideDevice) {
-	if _, ok := a.removalOf(d); ok && m.Item(tr("移除设备…")).Danger().Chosen() {
-		a.askRemoveDevice(d)
 	}
 }
 
@@ -716,6 +661,8 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 								})
 								sf(c, "chevron.right", svgChevronRight, 11).Color(t.TextMuted)
 							})
+							self := sideDevice{key: "self", kind: devSelf, name: selfName}
+							b.ContextMenu(func(m *ui.Menu) { a.buildDeviceMenu(c, m, self) })
 							if b.Clicked() {
 								a.page, a.prefsSub = navPreferences, "host"
 							}
@@ -740,7 +687,7 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 							if b.Hovered() {
 								b.Background(t.Text.Alpha(0.04))
 							}
-							b.ContextMenu(func(m *ui.Menu) { a.buildDeviceMenu(m, d) })
+							b.ContextMenu(func(m *ui.Menu) { a.buildDeviceMenu(c, m, d) })
 							b.Children(func() {
 								ui.Box(c).Size(34, 34).Radius(9).Shrink(0).Center().Background(t.Text.Alpha(0.06)).Children(func() {
 									sf(c, sym, ic, 17).Color(t.Text.Alpha(0.8))
@@ -777,9 +724,7 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 							if b.Hovered() {
 								b.Background(t.Text.Alpha(0.04))
 							}
-							if _, ok := a.removalOf(d); ok {
-								b.ContextMenu(func(m *ui.Menu) { a.buildDeviceMenu(m, d) })
-							}
+							b.ContextMenu(func(m *ui.Menu) { a.buildDeviceMenu(c, m, d) })
 							b.Children(func() {
 								ui.Box(c).Size(34, 34).Radius(9).Shrink(0).Center().Background(t.Text.Alpha(0.04)).Children(func() {
 									sf(c, "laptopcomputer", svgLaptop, 17).Color(t.Text.Alpha(0.38))
@@ -819,9 +764,7 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 								if row.Hovered() {
 									row.Background(t.Text.Alpha(0.04))
 								}
-								if _, ok := a.removalOf(d); ok {
-									row.ContextMenu(func(m *ui.Menu) { a.buildDeviceMenu(m, d) })
-								}
+								row.ContextMenu(func(m *ui.Menu) { a.buildDeviceMenu(c, m, d) })
 								if row.Clicked() {
 									a.chooseDevice(d)
 								}
@@ -894,7 +837,10 @@ func (a *App) renderSelfDeviceHero(c *ui.Context, d sideDevice, status string, c
 
 // MARK: - Computer Dashboard (Header + True-Aspect Preview + Right Rail)
 
-const desktopRightRailW = 234
+const (
+	desktopRightRailW = 234
+	previewMinH       = 244 // what the lock overlay needs above the button docked at the bottom
+)
 
 // remoteScreenAspect is the shape of the preview: the screen's own, known from the peek before
 // connecting too, so connecting and unlocking don't resize it (the desktop picture shown while
@@ -996,47 +942,47 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 	connecting := a.connecting && a.desiredEndpoint == d.pc.ep
 	locked := a.isDeviceLocked(d)
 
-	openSubpage := func(pg navPage) {
-		a.deviceSel = d.key
-		if connected {
-			a.page = pg
-			return
-		}
-		a.openComputer(d.pc, true)
-		a.page = pg
-		a.wantDesktop = false
-	}
-
-	openDesktopMode := func(viewOnly bool) {
-		a.deviceSel = d.key
-		if connected {
-			a.openChosenDesktop(viewOnly)
-			return
-		}
-		if a.settings.ViewOnly != viewOnly {
-			a.settings.ViewOnly = viewOnly
-			a.saveSettings()
-		}
-		a.wantDesktop = true
-		a.wantStayOnDevice = true
-		a.openComputer(d.pc, true)
-		a.page = navDevices
-	}
+	openSubpage := func(pg navPage) { a.openDevicePage(d, pg) }
+	openDesktopMode := func(viewOnly bool) { a.enterDeviceDesktop(d, viewOnly) }
 
 	winW, winH := c.Size()
 	mainW := winW
 	if !a.sideHidden {
 		mainW -= a.sideWidth(winW)
 	}
-	availLeftW := max(360, mainW-40-desktopRightRailW-16)
 	availH := max(260, winH-148)
 	aspect := a.remoteScreenAspect(d.pc.ep, connected, screen)
-	previewW := availLeftW
-	previewH := previewW / aspect
+	previewW := mainW - 40 - desktopRightRailW - 16
+	// Too narrow for a usable preview beside the cards: it takes the whole width, and they go under it.
+	stacked := previewW/aspect < previewMinH
+	if stacked {
+		previewW = mainW - 40
+	}
+	previewH := max(previewMinH, previewW/aspect)
 	if previewH > availH {
 		previewH = availH
-		previewW = previewH * aspect
+		previewW = min(previewW, previewH*aspect)
 	}
+
+	preview := func() {
+		if d.pc.server {
+			a.renderServerPreviewCard(c, d, previewW, previewH, connected, connecting, openSubpage)
+		} else {
+			a.renderDesktopPreviewStage(c, d, screen, previewW, previewH, connected, connecting, locked, openDesktopMode)
+		}
+		a.renderPreviewFootStrip(c, previewW, connected)
+	}
+	sessions := func() { a.renderSessionsRailCard(c, d, connected, connecting, openSubpage) }
+	tools := func() {
+		a.renderToolsRailCard(c, connected, connecting, openSubpage, func() {
+			if connected {
+				a.pickAndSendFiles()
+			} else {
+				openSubpage(navChat)
+			}
+		})
+	}
+	connection := func() { a.renderConnectionRailCard(c, d, connected) }
 
 	// 1. Header: Device title + status chips on the left; Power / text Disconnect on the right. It is
 	// the window's title bar too: dragged anywhere but its buttons, and it stays while the rest scrolls.
@@ -1050,26 +996,24 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 					ui.Text(c, a.failedMsg).FontSize(12.5).TextColor(t.Danger).MinWidth(0)
 				})
 			}
-			// 2. Two-column workspace: True-aspect Desktop Preview on the left, 3 compact cards on the right.
-			ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Start).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(10).AlignItems(ui.Center).Children(func() {
-					if d.pc.server {
-						a.renderServerPreviewCard(c, d, previewW, previewH, connected, connecting, openSubpage)
-					} else {
-						a.renderDesktopPreviewStage(c, d, screen, previewW, previewH, connected, connecting, locked, openDesktopMode)
-					}
-					a.renderPreviewFootStrip(c, previewW, connected)
-				})
-				ui.Column(c).Width(desktopRightRailW).Shrink(0).Gap(10).Children(func() {
-					a.renderSessionsRailCard(c, d, connected, connecting, openSubpage)
-					a.renderToolsRailCard(c, connected, connecting, openSubpage, func() {
-						if connected {
-							a.pickAndSendFiles()
-						} else {
-							openSubpage(navChat)
-						}
+			// 2. True-aspect preview with the 3 cards on its right, or under it in two columns.
+			if stacked {
+				ui.Column(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(preview)
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
+					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(10).Children(func() {
+						sessions()
+						connection()
 					})
-					a.renderConnectionRailCard(c, d, connected)
+					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(10).Children(tools)
+				})
+				return
+			}
+			ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Start).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(10).AlignItems(ui.Center).Children(preview)
+				ui.Column(c).Width(desktopRightRailW).Shrink(0).Gap(10).Children(func() {
+					sessions()
+					tools()
+					connection()
 				})
 			})
 		})
@@ -1163,7 +1107,7 @@ func (a *App) renderDashboardHeader(c *ui.Context, d sideDevice, connected, conn
 
 			// Top-right action buttons: Power menu and text Disconnect. 发送文件 is in the 工具 card.
 			ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Children(func() {
-				if connected && (len(a.snapshot.Host.Power) > 0 || a.snapshot.Host.CanUnlock) {
+				if connected && a.hasPowerMenu() {
 					pBtn := ui.ButtonBase(c.Key("dev-hdr-power")).Height(30).Padding(0, 10).Radius(8).Gap(5).Shrink(0).
 						AlignItems(ui.Center).Label(tr("电源")).FocusRing(false)
 					pBg := t.Text.Alpha(0.055)
@@ -1179,45 +1123,7 @@ func (a *App) renderDashboardHeader(c *ui.Context, d sideDevice, connected, conn
 						ui.Text(c, tr("电源")).FontSize(12.5).FontWeight(500).TextColor(t.Text.Alpha(0.88)).SingleLine()
 						sf(c, "chevron.down", svgChevronDown, 9.5).Color(t.TextMuted)
 					})
-					pBtn.PopoverMenuButton(func(m *ui.Menu) {
-						acts := a.snapshot.Host.Power
-						has := func(act string) bool { return slices.Contains(acts, act) }
-						if a.snapshot.Host.CanUnlock {
-							_, saved := a.authStore.GetUnlockMeta(a.snapshot.Host.HostID)
-							ulkLbl := tr("设置免密解锁…")
-							if saved {
-								ulkLbl = tr("修改解锁密码…")
-							}
-							if m.Item(ulkLbl).Chosen() {
-								a.unlockPasswordDraft = ""
-								a.unlockSaveChecked = true
-								a.unlockShowPwd = false
-								a.unlockBannerMsg = ""
-								a.unlockSheetOpen = true
-							}
-							if len(acts) > 0 {
-								m.Separator()
-							}
-						}
-						if has(protocol.PowerLock) && m.Item(tr("锁定屏幕")).Chosen() {
-							a.runRemotePower(c, protocol.PowerLock, tr("已锁定远端屏幕"))
-						}
-						if has(protocol.PowerDisplaySleep) && m.Item(tr("关闭显示器")).Chosen() {
-							a.runRemotePower(c, protocol.PowerDisplaySleep, "")
-						}
-						if has(protocol.PowerSleep) && m.Item(tr("睡眠")).Chosen() {
-							a.runRemotePower(c, protocol.PowerSleep, "")
-						}
-						if has(protocol.PowerRestart) || has(protocol.PowerShutdown) {
-							m.Separator()
-						}
-						if has(protocol.PowerRestart) && m.Item(tr("重启…")).Chosen() {
-							a.runRemotePower(c, protocol.PowerRestart, "")
-						}
-						if has(protocol.PowerShutdown) && m.Item(tr("关机…")).Danger().Chosen() {
-							a.runRemotePower(c, protocol.PowerShutdown, "")
-						}
-					}, ui.PopoverMenuButtonOptions{
+					pBtn.PopoverMenuButton(func(m *ui.Menu) { a.buildPowerMenu(c, m) }, ui.PopoverMenuButtonOptions{
 						At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd,
 						Panel: func(p ui.Element) { p.Width(176).Radius(10) },
 						Item:  func(it ui.Element) { it.Radius(6) },

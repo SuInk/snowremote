@@ -334,7 +334,7 @@ func (a *App) renderComputerCard(c *ui.Context, d sideDevice) {
 				return
 			}
 		}
-		a.buildDeviceMenu(m, d)
+		a.buildDeviceMenu(c, m, d)
 	})
 	card.Children(func() {
 		ui.Box(c).Size(phoneThumbW, phoneThumbH).Shrink(0).Clip().Children(func() {
