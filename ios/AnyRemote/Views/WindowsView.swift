@@ -82,6 +82,13 @@ enum PinnedApps {
         Set(decode(raw).filter { $0.hostID == host }.map(\.appID))
     }
 
+    /// Which of the open apps 窗口 shows: the ones added; every one while none of those is open (or
+    /// none was ever added), so that the page is never empty with windows there.
+    static func shown(open: [String], added: Set<String>) -> Set<String> {
+        let mine = added.intersection(open)
+        return mine.isEmpty ? Set(open) : mine
+    }
+
     static func toggle(_ raw: inout String, host: HostInfo, app: AppEntry) {
         var all = decode(raw)
         if let i = all.firstIndex(where: { $0.hostID == host.hostID && $0.appID == app.id }) {
@@ -266,7 +273,7 @@ private struct AddWindowsSheet: View {
                         .accessibilityLabel(pinned.contains(app.id) ? "从窗口页移除 \(app.name)" : "添加 \(app.name)")
                     }
                 } footer: {
-                    Text("加过的应用，它的窗口会一直留在窗口页上；应用关掉后再打开也还在。")
+                    Text("选了应用后，窗口页只显示它们；一个都不选，就显示所有打开的窗口。应用关掉后再打开也还在。")
                 }
             }
             .navigationTitle("添加窗口")
@@ -309,9 +316,11 @@ private struct WindowList: View {
         // Terminals, AI ones too, are on 终端: this page is the apps' windows only.
         let urgentIDs = Set(urgentWins.map(\.1.windowID))
 
-        // Only the apps put on the page; a search looks through all of them.
+        // The apps put on the page, or all of them while there are none; a search looks through all.
         let pinned = PinnedApps.ids(pinnedRaw, host: snapshot.host.hostID)
-        var groups: [AppGroup] = apps.filter { !q.isEmpty || pinned.contains($0.id) }.compactMap { app in
+        let onPage = PinnedApps.shown(open: apps.filter { !$0.windows.isEmpty }.map(\.id), added: pinned)
+        let everything = pinned.isDisjoint(with: onPage)
+        var groups: [AppGroup] = apps.filter { !q.isEmpty || onPage.contains($0.id) }.compactMap { app in
             let ws = app.windows.filter { !urgentIDs.contains($0.windowID) && match(app.name, $0.title) }
             return ws.isEmpty ? nil : AppGroup(app: app, windows: ws)
         }
@@ -362,15 +371,21 @@ private struct WindowList: View {
                         }
                     }
                     // 手动排序: long press and drag an app to its place.
-                    .onMove(perform: sort == .manual && q.isEmpty ? { from, to in
+                    .onMove(perform: sort == .manual && q.isEmpty && !everything ? { from, to in
                         PinnedApps.move(&pinnedRaw, host: snapshot.host.hostID, ids: groups.map(\.app.id), from: from, to: to)
                     } : nil)
-                    Button { adding = true } label: { Label("添加应用", systemImage: "plus.circle") }
+                    Button { adding = true } label: {
+                        Label(pinned.isEmpty ? "只显示常用的应用…" : "添加应用", systemImage: pinned.isEmpty ? "line.3.horizontal.decrease.circle" : "plus.circle")
+                    }
                 } header: {
                     HStack {
                         ComputerHeader(name: snapshot.host.hostname.isEmpty ? "这台电脑" : snapshot.host.hostname, state: "已连接", on: true)
                         Spacer()
                         ConnectedComputerMenu(snapshot: snapshot, sort: $sort)
+                    }
+                } footer: {
+                    if everything, !pinned.isEmpty, !groups.isEmpty, q.isEmpty {
+                        Text("你添加的应用都没打开，先显示所有窗口。")
                     }
                 }
             }
@@ -504,7 +519,8 @@ private struct WindowActions: View {
             }
         } else {
             Button { if let h = hostInfo { PinnedApps.toggle(&pinnedRaw, host: h, app: app) } } label: {
-                Label("添加到窗口页", systemImage: "plus.circle")
+                // With none added yet the page has every window: adding the first leaves only it.
+                Label(PinnedApps.ids(pinnedRaw, host: host).isEmpty ? "窗口页只显示它" : "添加到窗口页", systemImage: "plus.circle")
             }
         }
         Button { model.focus(w) } label: { Label("在电脑上置于最前", systemImage: "macwindow.on.rectangle") }

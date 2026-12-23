@@ -99,6 +99,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -149,7 +150,8 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
     val ask = { p: GroupPrompt -> prompt = p }
     val (mine, nearbyOnly) = model.computers
     val c = model.connection
-    val currentId = if (c.live) c.host.hostId else ""
+    // While it is being dialed, before it says who it is, the one whose addresses are tried.
+    val currentId = if (!c.live) "" else c.host.hostId.ifEmpty { (mine + nearbyOnly).firstOrNull { model.dialing(it) }?.id.orEmpty() }
     var failure by remember { mutableStateOf<ConnectFailure?>(null) }
     failure?.let { f -> FailureSheet(model, c.host.hostname, f, { failure = null }) { model.connect(model.connection.endpoint, ask = true) } }
     var signingIn by remember { mutableStateOf(false) }
@@ -316,13 +318,14 @@ private fun Modifier.tapHoldDrag(hold: RowHold?, onTap: () -> Unit, onMenu: () -
         val slop = viewConfiguration.touchSlop
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
+            if (down.isConsumed) return@awaitEachGesture // on a button of the row: its own
             var outcome = ""
             withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
                 while (outcome.isEmpty()) {
                     val ev = awaitPointerEvent()
                     val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
                     when {
-                        !ch.pressed -> outcome = "tap"
+                        !ch.pressed -> outcome = if (ch.isConsumed) "scroll" else "tap"
                         (ch.position - down.position).getDistance() > slop || ch.isConsumed -> outcome = "scroll"
                     }
                 }
@@ -410,7 +413,7 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         ) {
             Icon(
                 Icons.Outlined.Laptop, null, modifier = Modifier.size(28.dp),
@@ -436,28 +439,37 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
                 }
             }
             when {
-                isCurrent && conn.connecting -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                isCurrent && conn.connecting -> {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    TextButton(onClick = { model.disconnect() }) { Text("取消") }
+                }
                 isCurrent -> Icon(Icons.Filled.Check, "已连接", tint = MaterialTheme.colorScheme.primary)
+            }
+            // What holding the card opens, in plain sight.
+            Box {
+                IconButton(onClick = { menu = true }) {
+                    Icon(Icons.Filled.MoreVert, "${c.name} 的更多操作", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (failed != null) {
+                        DropdownMenuItem(text = { Text("连不上的原因") }, onClick = { menu = false; why = failed })
+                        DropdownMenuItem(text = { Text("重新连接") }, onClick = { menu = false; model.switchTo(c) })
+                    }
+                    DropdownMenuItem(text = { Text("编辑") }, onClick = { menu = false; editing = true })
+                    DropdownMenuItem(text = { Text("移到分组…") }, onClick = { menu = false; groups = true })
+                    if (isCurrent && conn.connected) ComputerToolItems(model, conn.host) { menu = false }
+                    if (model.tools.canWake(c)) DropdownMenuItem(text = { Text("唤醒") }, onClick = { menu = false; model.tools.wake(c) })
+                    if (isCurrent) {
+                        DropdownMenuItem(text = { Text("断开连接") }, onClick = { menu = false; model.disconnect() })
+                    }
+                    if (c.saved != null) {
+                        DropdownMenuItem(text = { Text("忘记这台电脑", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; model.forget(c) })
+                    }
+                }
+                GroupMenu(model, c.id, groups, { groups = false }, ask)
             }
         }
       }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            if (failed != null) {
-                DropdownMenuItem(text = { Text("连不上的原因") }, onClick = { menu = false; why = failed })
-                DropdownMenuItem(text = { Text("重新连接") }, onClick = { menu = false; model.switchTo(c) })
-            }
-            DropdownMenuItem(text = { Text("编辑") }, onClick = { menu = false; editing = true })
-            DropdownMenuItem(text = { Text("移到分组…") }, onClick = { menu = false; groups = true })
-            if (isCurrent && conn.connected) ComputerToolItems(model, conn.host) { menu = false }
-            if (model.tools.canWake(c)) DropdownMenuItem(text = { Text("唤醒") }, onClick = { menu = false; model.tools.wake(c) })
-            if (isCurrent) {
-                DropdownMenuItem(text = { Text("断开连接") }, onClick = { menu = false; model.disconnect() })
-            }
-            if (c.saved != null) {
-                DropdownMenuItem(text = { Text("忘记这台电脑", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; model.forget(c) })
-            }
-        }
-        GroupMenu(model, c.id, groups, { groups = false }, ask)
     }
 }
 
@@ -617,9 +629,10 @@ private fun NewComputerRow(model: AppModel, c: Computer) {
             if (failed != null) FailureLabel(failed.label)
             Text(c.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val code = if (model.connection.host.hostId == c.id) model.connection.approvalCode else ""
-            if (failed == null) Text(if (code.isNotEmpty()) "在电脑上点允许，核对数字 $code" else c.reachText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (failed == null) Text(if (code.isNotEmpty()) "在电脑上点允许，核对数字 $code" else if (model.dialing(c)) "正在连接…" else c.reachText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        FilledTonalButton(onClick = { model.switchTo(c) }) { Text("连接") }
+        if (model.dialing(c)) FilledTonalButton(onClick = { model.disconnect() }) { Text("取消") }
+        else FilledTonalButton(onClick = { model.switchTo(c) }) { Text("连接") }
     }
 }
 

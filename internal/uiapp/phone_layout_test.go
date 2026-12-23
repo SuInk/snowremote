@@ -92,8 +92,8 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 	click("我的")
 	until("我的", func() bool { return tt.HasText("手机和当前连接") && tt.HasText("控制别的电脑") })
 	snap(t, tt, "phone_settings.png")
-	click("控制别的电脑")
-	until("控制别的电脑", func() bool { return tt.HasText("画质") && tt.HasText("播放电脑的声音") })
+	click("声音和服务器")
+	until("声音和服务器", func() bool { return tt.HasText("画质") && tt.HasText("播放电脑的声音") })
 	click("返回")
 	a.prefsSub = "creds" // its row is below the fold
 	until("凭证", func() bool { return tt.HasText("密钥和密码") })

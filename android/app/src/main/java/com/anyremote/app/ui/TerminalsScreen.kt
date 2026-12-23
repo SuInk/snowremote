@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.DropdownMenu
@@ -32,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -97,6 +99,8 @@ fun TerminalsScreen(model: AppModel) {
 @Composable
 private fun SessionRow(model: AppModel, s: TermSession) {
     var menu by remember { mutableStateOf(false) }
+    var ending by remember { mutableStateOf(false) }
+    if (ending) EndTerminalDialog(s.title.ifEmpty { "终端" }, { ending = false }) { model.killTerminal(s) }
     Box {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -124,10 +128,22 @@ private fun SessionRow(model: AppModel, s: TermSession) {
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text("结束这个终端", color = MaterialTheme.colorScheme.error) }, onClick = {
                 menu = false
-                model.killTerminal(s)
+                if (s.running) ending = true else model.killTerminal(s) // ended already: nothing in it to lose
             })
         }
     }
+}
+
+/// Asked before a terminal is ended, from the list and from its own screen: what runs in it stops too.
+@Composable
+internal fun EndTerminalDialog(name: String, onDismiss: () -> Unit, onEnd: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("结束「$name」？") },
+        text = { Text("里面正在运行的程序会一起停掉。") },
+        confirmButton = { TextButton(onClick = { onDismiss(); onEnd() }) { Text("结束", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
 }
 
 @Composable

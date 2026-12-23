@@ -222,12 +222,20 @@ private struct CurrentConnectionRow: View {
                 HStack(spacing: 14) {
                     ScreenThumb(image: model.cardPicture(s.host.hostID.isEmpty ? model.dialing.id : s.host.hostID),
                                 badge: .init(text: "连接中", color: .orange))
-                    row(s).padding(.trailing, 16)
+                    row(s)
+                    Button("取消") { model.disconnect() }
+                        .font(.subheadline.weight(.semibold))
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                        .fixedSize()
+                        .padding(.trailing, 12)
+                        .accessibilityLabel("取消连接")
                 }
                 .deviceCard()
             } else {
                 Button { if !CardSwipe.justSwiped { open(s) } } label: { content(s) }
                     .buttonStyle(.plain)
+                    .cardMenu(name: shownName(s)) { menu(s) }
             }
         }
         .onAppear {
@@ -239,29 +247,7 @@ private struct CurrentConnectionRow: View {
                 + [CardAction("断开", "xmark", .red) { model.disconnect() }]
         )
         // Long press: straight to what the computer is used for, without going through its desktop.
-        .contextMenu {
-            if s.phase == .connected {
-                Button { open(s) } label: { Label("桌面", systemImage: "display") }
-                Button { model.tab = .windows } label: { Label("窗口", systemImage: "macwindow.on.rectangle") }
-                Button { model.tab = .terminals } label: { Label("终端", systemImage: "apple.terminal") }
-                Menu {
-                    Button { pickingPhotos = true } label: { Label("照片或视频", systemImage: "photo.on.rectangle") }
-                    Button { pickingFiles = true } label: { Label("文件", systemImage: "doc") }
-                } label: {
-                    Label("传文件", systemImage: "doc.on.doc")
-                }
-                ChatButton(model: model)
-                Button { model.filesSheet = true } label: { Label("电脑文件", systemImage: "folder") }
-                PowerMenu(host: s.host, confirming: $confirmingPower)
-                Divider()
-            }
-            if !s.host.hostID.isEmpty {
-                Button { editing = EditedComputer(id: s.host.hostID, name: shownName(s)) } label: { Label("编辑", systemImage: "pencil") }
-                GroupMenu(id: s.host.hostID)
-            }
-            Button { model.refreshState() } label: { Label("刷新", systemImage: "arrow.clockwise") }
-            Button(role: .destructive) { model.disconnect() } label: { Label("断开", systemImage: "xmark.circle") }
-        }
+        .contextMenu { menu(s) }
         .powerConfirmation($confirmingPower, host: s.host.hostname, model: model)
         .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
@@ -280,6 +266,32 @@ private struct CurrentConnectionRow: View {
         }
     }
 
+    /// What the card's ⋯ has, and holding it.
+    @ViewBuilder
+    private func menu(_ s: ConnectionState) -> some View {
+        if s.phase == .connected {
+            Button { open(s) } label: { Label("桌面", systemImage: "display") }
+            Button { model.tab = .windows } label: { Label("窗口", systemImage: "macwindow.on.rectangle") }
+            Button { model.tab = .terminals } label: { Label("终端", systemImage: "apple.terminal") }
+            Menu {
+                Button { pickingPhotos = true } label: { Label("照片或视频", systemImage: "photo.on.rectangle") }
+                Button { pickingFiles = true } label: { Label("文件", systemImage: "doc") }
+            } label: {
+                Label("传文件", systemImage: "doc.on.doc")
+            }
+            ChatButton(model: model)
+            Button { model.filesSheet = true } label: { Label("电脑文件", systemImage: "folder") }
+            PowerMenu(host: s.host, confirming: $confirmingPower)
+            Divider()
+        }
+        if !s.host.hostID.isEmpty {
+            Button { editing = EditedComputer(id: s.host.hostID, name: shownName(s)) } label: { Label("编辑", systemImage: "pencil") }
+            GroupMenu(id: s.host.hostID)
+        }
+        Button { model.refreshState() } label: { Label("刷新", systemImage: "arrow.clockwise") }
+        Button(role: .destructive) { model.disconnect() } label: { Label("断开", systemImage: "xmark.circle") }
+    }
+
     private func open(_ s: ConnectionState) {
             if s.phase == .connected, let c = model.computers.mine.first(where: { $0.id == s.host.hostID })
                 ?? model.computers.nearbyOnly.first(where: { $0.id == s.host.hostID }) {
@@ -294,11 +306,8 @@ private struct CurrentConnectionRow: View {
             HStack(spacing: 14) {
                 ScreenThumb(image: model.cardPicture(s.host.hostID), badge: .init(text: "已连接", color: .green))
                 row(s)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Color(uiColor: .tertiaryLabel))
-                    .padding(.trailing, 16)
             }
+            .padding(.trailing, cardMenuWidth)
             .deviceCard()
     }
 
@@ -312,15 +321,15 @@ private struct CurrentConnectionRow: View {
                     Text("请在电脑上点允许").font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
                     Text(s.approvalCode).font(.title3.monospacedDigit().weight(.semibold)).foregroundStyle(Color.primary)
                 } else if s.isConnecting || model.enteringDesktop {
-                    Text(s.phase == .connected ? "正在打开桌面…" : "正在连接…").font(.subheadline).foregroundStyle(Color.secondary)
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text(s.phase == .connected ? "正在打开…" : "正在连接…").font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
+                    }
                 } else {
                     Text(statusText(s)).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
-            if s.isConnecting || model.enteringDesktop {
-                ProgressView()
-            }
         }
         .padding(.vertical, 4)
     }
@@ -353,13 +362,12 @@ private struct ComputerRow: View {
                             badge: badge, dim: computer.reach == .offline,
                             server: computer.nearby.map { !$0.hasGUI } == true)
                 row
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Color(uiColor: .tertiaryLabel))
-                    .padding(.trailing, 16)
             }
+            .padding(.trailing, cardMenuWidth)
             .deviceCard()
         }
+        .buttonStyle(.plain)
+        .cardMenu(name: computer.name) { menu }
         .onAppear { model.loadScreenStill(computer.id) }
         // 左滑: 删除 (asked again first), 编辑 (the name on this phone), 唤醒 when it sleeps.
         .cardSwipe(
@@ -368,20 +376,7 @@ private struct ComputerRow: View {
                 + (computer.saved != nil ? [CardAction("删除", "trash", .red) { deleting = true }] : [])
         )
         .accessibilityHint(model.failure(computer) == nil ? "" : "查看连不上的原因")
-        .contextMenu {
-            if let f = model.failure(computer) {
-                Button { failure = f } label: { Label("连不上的原因", systemImage: "exclamationmark.circle") }
-                Button { model.switchTo(computer) } label: { Label("重新连接", systemImage: "arrow.clockwise") }
-            }
-            if model.canWake(computer) {
-                Button { model.wake(computer) } label: { Label("唤醒", systemImage: "power") }
-            }
-            Button { editing = EditedComputer(id: computer.id, name: computer.name) } label: { Label("编辑", systemImage: "pencil") }
-            GroupMenu(id: computer.id)
-            if computer.saved != nil {
-                Button(role: .destructive) { deleting = true } label: { Label("删除", systemImage: "trash") }
-            }
-        }
+        .contextMenu { menu }
         .confirmationDialog("删除「\(computer.name)」？", isPresented: $deleting, titleVisibility: .visible) {
             Button("删除", role: .destructive) { model.forget(computer) }
             Button("取消", role: .cancel) {}
@@ -393,6 +388,23 @@ private struct ComputerRow: View {
     @State private var failure: ConnectFailure?
     @State private var deleting = false
     @Binding var editing: EditedComputer?
+
+    /// What the card's ⋯ has, and holding it.
+    @ViewBuilder
+    private var menu: some View {
+        if let f = model.failure(computer) {
+            Button { failure = f } label: { Label("连不上的原因", systemImage: "exclamationmark.circle") }
+            Button { model.switchTo(computer) } label: { Label("重新连接", systemImage: "arrow.clockwise") }
+        }
+        if model.canWake(computer) {
+            Button { model.wake(computer) } label: { Label("唤醒", systemImage: "power") }
+        }
+        Button { editing = EditedComputer(id: computer.id, name: computer.name) } label: { Label("编辑", systemImage: "pencil") }
+        GroupMenu(id: computer.id)
+        if computer.saved != nil {
+            Button(role: .destructive) { deleting = true } label: { Label("删除", systemImage: "trash") }
+        }
+    }
 
     private var row: some View {
             HStack(spacing: 14) {
@@ -527,6 +539,35 @@ extension View {
     }
 }
 
+
+/// ⋯ at a card's right end: what holding the card opens, in plain sight. Over the card, not in it: a
+/// button inside a button's label can't be tapped.
+struct CardMenu<Items: View>: ViewModifier {
+    let name: String
+    @ViewBuilder var items: Items
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .trailing) {
+            Menu { items } label: {
+                Image(systemName: "ellipsis")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Color.secondary)
+                    .frame(width: cardMenuWidth)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(name) 的更多操作")
+        }
+    }
+}
+
+/// The room ⋯ takes at a card's end.
+private let cardMenuWidth: CGFloat = 52
+
+extension View {
+    func cardMenu(name: String, @ViewBuilder _ items: () -> some View) -> some View { modifier(CardMenu(name: name, items: items)) }
+}
 
 /// Why a computer couldn't be connected to, what to do about it, and 重新连接.
 private struct FailureSheet: View {

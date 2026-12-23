@@ -471,6 +471,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         return eps.joinToString(",")
     }
 
+    /// The connection under way goes to this computer; before it says who it is, by the addresses tried.
+    fun dialing(c: Computer): Boolean {
+        if (!connection.connecting) return false
+        if (connection.host.hostId.isNotEmpty()) return connection.host.hostId == c.id
+        val tried = pendingEndpoints.split(",").filter { it.isNotBlank() }
+        return endpoints(c).split(",").any { it in tried }
+    }
+
     fun disconnect() {
         stopReconnecting()
         core?.disconnect()

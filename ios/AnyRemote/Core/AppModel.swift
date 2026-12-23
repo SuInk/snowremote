@@ -819,6 +819,7 @@ final class AppModel: ObservableObject {
         stopReconnecting()
         openDesktopNext = false
         enteringDesktop = false
+        pendingApp = nil // cancelled on the way to an app: the next computer doesn't open it
         core?.disconnect()
     }
 

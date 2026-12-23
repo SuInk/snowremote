@@ -16,6 +16,8 @@ struct StreamView: View {
     @State private var voiceToggleTick = 0
     /// What the bottom row shows in place of its buttons (切换, 显示, 鼠标, 快捷键), or none.
     @State private var panel: StreamPanel?
+    /// How tall the bottom row is: more than one line with 大按钮.
+    @State private var rowHeight = streamRowHeight
 
     /// This window's app on its own: a link that opens straight into it.
     private var appLink: RemoteAppLink {
@@ -66,9 +68,9 @@ struct StreamView: View {
                     // Speaking to the window, in the row's place and as tall: a picture that changed
                     // height would have the computer reshape its window or screen.
                     VoiceBar(voice: voice, target: voiceTarget, pressEnter: { active.key("enter") }, onToggleAutoSubmit: { voiceToggleTick &+= 1 })
-                        .frame(height: streamRowHeight + 12)
+                        .frame(height: rowHeight + 12)
                 } else {
-                    StreamControls(session: session, active: active, voice: voice, typing: $typing, panel: $panel,
+                    StreamControls(session: session, active: active, voice: voice, typing: $typing, panel: $panel, rowHeight: $rowHeight,
                                    status: connectionText, appLink: appLink, homeScreenHelp: $homeScreenHelp) {
                         splitMenu
                     } back: {
@@ -237,9 +239,7 @@ struct StreamView: View {
                 }
             }
         } label: {
-            Image(systemName: split == nil ? "rectangle.split.1x2" : "rectangle.split.1x2.fill")
-                .font(.system(size: 16, weight: .semibold))
-                .frame(width: 36, height: 36)
+            BarIcon(symbol: split == nil ? "rectangle.split.1x2" : "rectangle.split.1x2.fill", name: "分屏")
         }
         .glassButtonStyle()
         .buttonBorderShape(.circle)
@@ -268,7 +268,7 @@ struct StreamView: View {
         Button {
             dismiss()
         } label: {
-            Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold)).frame(width: 36, height: 36)
+            BarIcon(symbol: "chevron.left", name: "返回")
         }
         .glassButtonStyle()
         .buttonBorderShape(.circle)
@@ -526,6 +526,10 @@ private struct StreamControls<Split: View, Back: View>: View {
     @ObservedObject var voice: VoiceInput
     @Binding var typing: Bool
     @Binding var panel: StreamPanel?
+    @Binding var rowHeight: CGFloat
+    @AppStorage(BigBar.key) private var big = false
+    /// The width the buttons have.
+    @State private var width: CGFloat = 365
     let status: String
     let appLink: RemoteAppLink
     @Binding var homeScreenHelp: Bool
@@ -554,8 +558,8 @@ private struct StreamControls<Split: View, Back: View>: View {
                         panel = nil
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 15, weight: .semibold))
-                            .frame(width: 36, height: 36)
+                            .font(.system(size: big ? 20 : 15, weight: .semibold))
+                            .frame(width: big ? 52 : 36, height: big ? BigBar.line : 36)
                     }
                     .glassButtonStyle()
                     .accessibilityLabel("收起")
@@ -581,11 +585,28 @@ private struct StreamControls<Split: View, Back: View>: View {
                 }
                 .foregroundStyle(.white)
                 .padding(.leading, 6)
-                .frame(height: streamRowHeight)
-                .clipShape(Capsule()) // what's swiped past ends with the bar's round end
+                .frame(height: height)
+                .clipShape(barShape) // what's swiped past ends with the bar's round end
                 .environment(\.inGlassBar, true)
-                .barGlass(Capsule())
+                .barGlass(barShape)
                 .overlay(alignment: .top) { if p == .display { statusLine.offset(y: -26) } }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+            } else if big {
+                VStack(spacing: 0) {
+                    ForEach(bigLines, id: \.self) { line in
+                        HStack(spacing: 0) {
+                            ForEach(line, id: \.self) { bigCell($0) }
+                            // A shorter last line keeps the columns.
+                            ForEach(0..<(columns - line.count), id: \.self) { _ in Color.clear.frame(maxWidth: .infinity) }
+                        }
+                        .frame(height: BigBar.line)
+                    }
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6)
+                .environment(\.inGlassBar, true)
+                .barGlass(barShape)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
             } else {
@@ -614,11 +635,43 @@ private struct StreamControls<Split: View, Back: View>: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: panel)
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 - 28 }
+        .onChange(of: height, initial: true) { _, h in rowHeight = h }
         .sheet(isPresented: $switching) { SwitcherSheet(current: session.target) }
         .sheet(item: $editing) { StreamBarEditor(part: $0) }
     }
 
     private var layout: StreamBarLayout { StreamBarLayout(saved: savedBar) }
+
+    // MARK: 大按钮
+
+    private enum BigCell: Hashable { case back, item(StreamBarItem), edit }
+
+    private var bigCells: [BigCell] {
+        [.back] + shownItems.map { .item($0) } + (layout.hidden.contains(.display) ? [.edit] : [])
+    }
+    private var columns: Int { BigBar.columns(bigCells.count, width: width) }
+    private var bigLines: [[BigCell]] {
+        let all = bigCells, n = columns
+        return stride(from: 0, to: all.count, by: n).map { Array(all[$0..<min($0 + n, all.count)]) }
+    }
+
+    /// As tall with a panel, or speaking, as with the buttons: the picture keeps its size.
+    private var height: CGFloat { big ? BigBar.height(bigCells.count, width: width) : streamRowHeight }
+
+    private var barShape: AnyShape {
+        big ? AnyShape(RoundedRectangle(cornerRadius: 28, style: .continuous)) : AnyShape(Capsule())
+    }
+
+    @ViewBuilder
+    private func bigCell(_ c: BigCell) -> some View {
+        switch c {
+        case .back: back.frame(maxWidth: .infinity)
+        case .item(let i): button(i)
+        case .edit: editButton
+        }
+    }
 
     /// The row's buttons as edited, less those with nothing to do here. While typing, the button
     /// that puts the keyboard away is there even when hidden.
@@ -641,17 +694,17 @@ private struct StreamControls<Split: View, Back: View>: View {
         switch item {
         case .apps: tab(.apps, "square.grid.2x2", "切换").named("切换")
         case .display: tab(.display, session.mode.symbol, "显示").named("显示")
-        case .mouse: tab(.mouse, session.pointer ? "cursorarrow" : "hand.point.up.left", "鼠标").named(session.pointer ? "鼠标" : "触摸")
-        case .keys: tab(.keys, "command", "按键").named("快捷键")
+        case .mouse: tab(.mouse, session.pointer ? "cursorarrow" : "hand.point.up.left", "鼠标", name: session.pointer ? "鼠标" : "触摸").named(session.pointer ? "鼠标" : "触摸")
+        case .keys: tab(.keys, "command", "按键", name: "快捷键").named("快捷键")
         case .split: split.named("分屏")
         case .files:
-            AttachMenu(symbol: "paperclip") { model.send(files: $0, pasteInto: active.target.window.windowID) }.named("传文件")
+            AttachMenu(symbol: "paperclip", barName: "传文件") { model.send(files: $0, pasteInto: active.target.window.windowID) }.named("传文件")
         case .voice: action("mic", "说话") { voice.start(model) }
         case .keyboard:
             Button {
                 typing.toggle()
             } label: {
-                Image(systemName: typing ? "keyboard.chevron.compact.down" : "keyboard").frame(width: 36, height: 36)
+                BarIcon(symbol: typing ? "keyboard.chevron.compact.down" : "keyboard", name: typing ? "收起" : "键盘")
             }
             .glassButtonStyle()
             .buttonBorderShape(.circle)
@@ -660,7 +713,7 @@ private struct StreamControls<Split: View, Back: View>: View {
         case .paste:
             PasteToComputerButton(compact: true) { active.key("v", modifiers: ["cmd"]) }
                 .frame(width: 36, height: 36)
-                .named("粘贴")
+                .named("粘贴", always: true) // the system's own button: its picture alone
         case .enter: action("return", "回车") { active.key("enter") }
         case .rightClick: action("contextualmenu.and.cursorarrow", "右键") { session.click(at: session.cursor, button: 1) }
         case .quality:
@@ -669,7 +722,7 @@ private struct StreamControls<Split: View, Back: View>: View {
                     ForEach(StreamQuality.allCases) { Text($0.title).tag($0) }
                 }
             } label: {
-                Image(systemName: item.symbol).font(.system(size: 16, weight: .semibold)).frame(width: 36, height: 36)
+                BarIcon(symbol: item.symbol, name: item.title)
             }
             .glassButtonStyle()
             .accessibilityLabel("画质 \(session.quality.title)")
@@ -678,7 +731,7 @@ private struct StreamControls<Split: View, Back: View>: View {
         case .privacy: action(session.privacy ? "eye.slash" : "eye", "隐私", label: "隐私屏保", on: session.privacy) { session.privacy.toggle() }
         case .home: action("plus.app", "主屏幕", label: "放到主屏幕") { homeScreenHelp = true }
         case .share:
-            ShareLink(item: appLink.url) { Image(systemName: "square.and.arrow.up").font(.system(size: 16, weight: .semibold)).frame(width: 36, height: 36) }
+            ShareLink(item: appLink.url) { BarIcon(symbol: "square.and.arrow.up", name: "分享") }
                 .glassButtonStyle()
                 .accessibilityLabel("分享直达链接")
                 .named("分享")
@@ -696,7 +749,7 @@ private struct StreamControls<Split: View, Back: View>: View {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             f()
         } label: {
-            Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).frame(width: 36, height: 36).foregroundStyle(on ? Color.accentColor : .white)
+            BarIcon(symbol: symbol, name: name, on: on)
         }
         .glassButtonStyle()
         .accessibilityLabel(label ?? name)
@@ -704,14 +757,12 @@ private struct StreamControls<Split: View, Back: View>: View {
         .named(name)
     }
 
-    private func tab(_ p: StreamPanel, _ symbol: String, _ label: String) -> some View {
+    private func tab(_ p: StreamPanel, _ symbol: String, _ label: String, name: String? = nil) -> some View {
         Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             panel = panel == p ? nil : p
         } label: {
-            Image(systemName: symbol)
-                .font(.system(size: 16, weight: .semibold))
-                .frame(width: 36, height: 36)
+            BarIcon(symbol: symbol, name: name ?? label)
         }
         .glassButtonStyle()
         .buttonBorderShape(.circle)
@@ -734,9 +785,10 @@ private struct StreamControls<Split: View, Back: View>: View {
             action()
         } label: {
             Text(title)
-                .font(.system(.subheadline, design: .rounded).weight(.semibold))
-                .padding(.horizontal, 6)
-                .frame(minWidth: 34, minHeight: 34)
+                .font(.system(big ? .title3 : .subheadline, design: .rounded).weight(.semibold))
+                .padding(.horizontal, big ? 10 : 6)
+                .frame(minWidth: big ? 52 : 34, minHeight: big ? BigBar.line : 34)
+                .contentShape(Rectangle())
         }
         .glassButtonStyle()
         .buttonBorderShape(.capsule)
@@ -759,13 +811,13 @@ private struct StreamControls<Split: View, Back: View>: View {
 
     private func cellLabel(_ symbol: String, _ name: String, selected: Bool = false) -> some View {
         VStack(spacing: 3) {
-            Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).frame(height: 22)
-            Text(name).font(.system(size: 9, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8).opacity(selected ? 1 : 0.75)
+            Image(systemName: symbol).font(.system(size: big ? 22 : 16, weight: .semibold)).frame(height: big ? 28 : 22)
+            Text(name).font(.system(size: big ? 13 : 9, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8).opacity(selected ? 1 : 0.75)
         }
         .foregroundStyle(selected ? Color.accentColor : .white)
         .padding(.horizontal, 1)
-        .frame(minWidth: 34, maxWidth: .infinity)
-        .frame(height: 44)
+        .frame(minWidth: big ? BigBar.cell : 34, maxWidth: .infinity)
+        .frame(height: big ? BigBar.line : 44)
         .contentShape(Rectangle())
     }
 
@@ -800,7 +852,7 @@ private struct StreamControls<Split: View, Back: View>: View {
                 cell(d.main ? "display" : "display.2", d.name, selected: current.isDesktop && current.window.windowID == d.displayID) {
                     if !(current.isDesktop && current.window.windowID == d.displayID) { model.streaming = .desktop(d) }
                 }
-                .frame(maxWidth: 64) // a long name is cut short
+                .frame(maxWidth: big ? 84 : 64) // a long name is cut short
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel("看屏幕 \(model.displayLabel(d, in: displays))")
             }
@@ -845,8 +897,8 @@ private struct StreamControls<Split: View, Back: View>: View {
                     .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
             }
         }
-        .frame(width: 34, height: 34)
-        .padding(3)
+        .frame(width: big ? 44 : 34, height: big ? 44 : 34)
+        .padding(big ? 8 : 3)
         .overlay(alignment: .bottom) {
             if on { Circle().fill(Color.white).frame(width: 4, height: 4).offset(y: 4) }
         }
@@ -934,17 +986,32 @@ extension View {
 }
 
 private extension View {
-    /// A control of the bottom row with its name under it, so the row reads without guessing.
-    func named(_ name: String) -> some View {
-        VStack(spacing: -3) {
-            self
-            Text(name)
-                .font(.system(size: 9.5, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.75))
-                .lineLimit(1)
-                .fixedSize()
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+    /// A control of the bottom row with its name under it, so the row reads without guessing. With
+    /// 大按钮 the name is in the button (BarIcon), but for one that can't have it there (always).
+    func named(_ name: String, always: Bool = false) -> some View { modifier(Named(name: name, always: always)) }
+}
+
+private struct Named: ViewModifier {
+    let name: String
+    let always: Bool
+    @AppStorage(BigBar.key) private var big = false
+
+    func body(content: Content) -> some View {
+        Group {
+            if big && !always {
+                content
+            } else {
+                VStack(spacing: big ? 0 : -3) {
+                    content
+                    Text(name)
+                        .font(.system(size: big ? 13 : 9.5, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(big ? 1 : 0.75))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
         }
         .frame(maxWidth: .infinity)
     }

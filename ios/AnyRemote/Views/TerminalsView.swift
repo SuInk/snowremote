@@ -110,6 +110,7 @@ struct TerminalsView: View {
 private struct SessionRow: View {
     @EnvironmentObject private var model: AppModel
     let session: TermSession
+    @State private var ending = false
 
     var body: some View {
         let s = session
@@ -131,10 +132,24 @@ private struct SessionRow: View {
             }
         }
         .swipeActions {
-            Button("结束", role: .destructive) { model.killTerminal(s) }
+            // Not .destructive: that takes the row away before the answer.
+            Button("结束") { ending = true }.tint(.red)
         }
         .contextMenu {
-            Button(role: .destructive) { model.killTerminal(s) } label: { Label("结束这个终端", systemImage: "xmark.circle") }
+            Button(role: .destructive) { ending = true } label: { Label("结束这个终端", systemImage: "xmark.circle") }
+        }
+        .endTerminalConfirmation($ending, name: s.title.isEmpty ? "终端" : s.title) { model.killTerminal(s) }
+    }
+}
+
+extension View {
+    /// Asked before a terminal is ended, from the list and from its own screen: what runs in it stops too.
+    func endTerminalConfirmation(_ asking: Binding<Bool>, name: String, end: @escaping () -> Void) -> some View {
+        confirmationDialog("结束「\(name)」？", isPresented: asking, titleVisibility: .visible) {
+            Button("结束", role: .destructive, action: end)
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("里面正在运行的程序会一起停掉。")
         }
     }
 }
