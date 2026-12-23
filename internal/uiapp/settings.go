@@ -119,6 +119,9 @@ type UserSettings struct {
 	// WakeTargets is how to wake each computer connected to before, by host ID (wake_ui.go).
 	WakeTargets map[string][]protocol.WakeTarget `json:"wake_targets,omitempty"`
 
+	// LastTerminals is what ran on each computer when last connected, by host ID (last_terminals.go).
+	LastTerminals map[string][]SavedTerminal `json:"last_terminals,omitempty"`
+
 	// 通用: don't keep this computer from sleeping on its own (by default it is, unless on a low battery).
 	KeepAwakeOff bool `json:"keep_awake_off,omitempty"`
 	// LidAwake: 保持唤醒 also holds with a MacBook's lid closed (lid_awake.go).

@@ -365,38 +365,30 @@ func (a *App) renderSidebarSettings(c *ui.Context) {
 				})
 			})
 			if b.Clicked() {
-				a.openSignIn()
+				a.openAccount()
 			}
 			ui.Box(c).Height(6)
 		}
 		type place struct {
-			key, sym string
-			ic       *ui.SVG
-			words    string // what searching finds it by, besides its name
+			sym   string
+			ic    *ui.SVG
+			words string // what searching finds it by, besides its name
+		}
+		places := map[string]place{
+			"general":   {"gearshape", svgGear, tr("开机时打开 菜单栏 关闭 公告 通知 语言 更新 版本")},
+			"host":      {"laptopcomputer", svgLaptop, tr("被控制 权限 保持唤醒 合盖 通知 剪贴板 局域网 本机地址") + " " + thisComputerName()},
+			"connlog":   {"list.bullet", svgList, tr("安全")},
+			"control":   {"display", svgDisplay, tr("远程控制 声音 SSH VNC RDP 服务器 远程桌面")},
+			"creds":     {"key", svgKey, tr("密钥 密码 SSH") + " " + tr("安全")},
+			"tailscale": {"network", svgNetwork, tr("远程连接 控制服务器")},
+			"wireguard": {"lock.shield", svgShield, tr("远程连接 自己的网络")},
 		}
 		shown := 0
 		cur := firstNonEmpty(a.prefsSub, "general")
-		for _, g := range []struct {
-			title  string
-			places []place
-		}{
-			{"", []place{
-				{"general", "gearshape", svgGear, tr("开机时打开 菜单栏 关闭 语言 更新 版本")},
-				{"host", "laptopcomputer", svgLaptop, tr("被控制 权限 保持唤醒 合盖 通知 剪贴板 局域网 本机地址")},
-				{"control", "display", svgDisplay, tr("远程控制 声音 SSH VNC RDP 服务器 远程桌面")},
-			}},
-			{tr("网络"), []place{
-				{"tailscale", "network", svgNetwork, tr("远程连接 控制服务器")},
-				{"wireguard", "lock.shield", svgShield, tr("远程连接 自己的网络")},
-			}},
-			{tr("安全"), []place{
-				{"creds", "key", svgKey, tr("密钥 密码 SSH")},
-				{"connlog", "list.bullet", svgList, ""},
-			}},
-		} {
+		for _, g := range prefsGroups() {
 			titled := g.title == ""
-			for _, it := range g.places {
-				label := prefsSubTitles()[it.key]
+			for _, key := range g.keys {
+				it, label := places[key], prefsSubTitles()[key]
 				if q != "" && !strings.Contains(strings.ToLower(g.title+" "+label+" "+it.words), q) {
 					continue
 				}
@@ -405,8 +397,8 @@ func (a *App) renderSidebarSettings(c *ui.Context) {
 					ui.Text(c, g.title).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Padding(14, 10, 4, 10)
 				}
 				shown++
-				if a.sidePlace(c, "side-pref-"+it.key, it.sym, it.ic, label, cur == it.key, nil) {
-					a.prefsSub = it.key
+				if a.sidePlace(c, "side-pref-"+key, it.sym, it.ic, label, cur == key, nil) {
+					a.prefsSub = key
 				}
 			}
 		}
@@ -701,8 +693,9 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 	})
 }
 
-// buildAccountMenu is the menu of the account at the foot of the sidebar: who is signed in, this
-// computer, the settings and the language, updates, and signing in or out.
+// buildAccountMenu is the menu of the account at the foot of the sidebar, in groups: the account
+// (or signing in) and this computer; the settings, the language and updates; signing out, last.
+// Signed in with Tailscale alone there is no 登录…, and signing out is on the account's page.
 func (a *App) buildAccountMenu(m *ui.Menu, name string) {
 	item := func(it *ui.MenuItem, label, symbol string, svg *ui.SVG) *ui.MenuItem {
 		return it.Content(func(x ui.MenuItemContent) {
@@ -721,12 +714,19 @@ func (a *App) buildAccountMenu(m *ui.Menu, name string) {
 		if item(m.Item(tr("账号与设备")), tr("账号与设备"), "person.crop.circle", svgUser).Chosen() {
 			a.openAccountPage()
 		}
+	} else if a.tailnetSignedIn() {
+		if item(m.Item(tr("Tailscale 账号")), tr("Tailscale 账号"), "person.crop.circle", svgUser).Chosen() {
+			a.openAccount()
+		}
+	} else if item(m.Item(tr("登录…")), tr("登录…"), "person.crop.circle", svgUser).Chosen() {
+		a.openSignIn()
 	}
 	if item(m.Item(thisComputerName()), thisComputerName(), "desktopcomputer", svgDevices).Chosen() {
 		a.deviceSel = "self"
 		a.page = navDevices
 		a.leaveStreamIfOpen()
 	}
+	m.Separator()
 	if item(m.Item(tr("设置")), tr("设置"), "gearshape", svgGear).Shortcut(ui.Cmd, ui.KeyComma).Chosen() {
 		a.prefsSub = ""
 		a.OpenPreferences()
@@ -747,13 +747,11 @@ func (a *App) buildAccountMenu(m *ui.Menu, name string) {
 			updater.CheckForUpdates()
 		}
 	}
-	m.Separator()
 	if a.signedIn() {
+		m.Separator()
 		if item(m.Item(tr("退出登录")), tr("退出登录"), "rectangle.portrait.and.arrow.right", svgArrowRight).Chosen() {
 			a.askSignOut()
 		}
-	} else if item(m.Item(tr("登录…")), tr("登录…"), "person.crop.circle", svgUser).Chosen() {
-		a.openSignIn()
 	}
 }
 

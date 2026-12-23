@@ -84,4 +84,24 @@ final class StreamBarTests: XCTestCase {
         XCTAssertNotEqual(StreamBarLayout.key, DisplayLayout.key)
         XCTAssertNotEqual(StreamBarLayout.key, "streamBar") // 0.2.3's, a row with other buttons
     }
+
+    func testBigButtonsShareTheLinesEvenly() {
+        XCTAssertEqual(BigBar.columns(9, width: 344), 5) // 5 and 4
+        XCTAssertEqual(BigBar.columns(9, width: 377), 5)
+        XCTAssertEqual(BigBar.columns(4, width: 377), 4) // all in one
+        XCTAssertEqual(BigBar.columns(7, width: 377), 4) // 4 and 3, not 6 and 1
+        XCTAssertEqual(BigBar.columns(12, width: 344), 4) // three lines
+        XCTAssertEqual(BigBar.columns(3, width: 20), 1)
+        XCTAssertEqual(BigBar.columns(9, width: 800), 9)
+        XCTAssertEqual(BigBar.height(9, width: 377), 2 * BigBar.line)
+        XCTAssertEqual(BigBar.height(4, width: 377), BigBar.line)
+    }
+
+    func testWindowsPageIsNeverEmptyWithAppsOpen() {
+        let open = ["qq", "chrome", "xcode"]
+        XCTAssertEqual(PinnedApps.shown(open: open, added: []), Set(open)) // none added: all
+        XCTAssertEqual(PinnedApps.shown(open: open, added: ["qq", "word"]), ["qq"])
+        XCTAssertEqual(PinnedApps.shown(open: open, added: ["word"]), Set(open)) // the added one is closed
+        XCTAssertEqual(PinnedApps.shown(open: [], added: ["word"]), [])
+    }
 }

@@ -8,6 +8,7 @@ struct MeView: View {
     @EnvironmentObject private var model: AppModel
     @AppStorage("portraitMode") private var portraitMode = PortraitMode.columns.rawValue
     @AppStorage("streamQuality") private var streamQuality = StreamQuality.auto.rawValue
+    @AppStorage(BigBar.key) private var bigButtons = false
 
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
@@ -27,6 +28,7 @@ struct MeView: View {
                     } label: {
                         Label("画质", systemImage: "sparkles.tv")
                     }
+                    BigButtonsToggle(on: $bigButtons)
                     Toggle(isOn: $model.soundOn) {
                         Label("播放电脑的声音", systemImage: "speaker.wave.2")
                     }
