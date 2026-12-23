@@ -63,10 +63,10 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 
 	click("终端")
 	until("终端, not connected", func() bool {
-		return tt.HasText("连上它，新建或接着用终端") && tt.HasText("添加服务器")
+		return tt.HasText("连接") && tt.HasText("添加服务器")
 	})
 	snap(t, tt, "phone_terminals_off.png")
-	click("连上它，新建或接着用终端")
+	click("连接")
 	until("connecting from 终端 should stay there", func() bool {
 		return a.conn != nil && a.page == navTerminals && tt.HasText("新建终端")
 	})
@@ -81,19 +81,40 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 	snap(t, tt, "phone_terminal_open.png")
 	click("返回")
 	until("back to the list", func() bool { return !a.phoneTermOpen() && tt.HasText("运行中") && tt.HasText("我的") })
-	a.endTerminal(a.snapshot.Sessions[0].SessionID)
-	until("ending it", func() bool { return !tt.HasText("运行中") })
+
+	// Not connected, it is still listed: one click connects and is back in it, not in the list.
+	id := a.snapshot.Sessions[0].SessionID
+	a.disconnectRemote()
+	until("the terminal from last time", func() bool { return tt.HasText("上次开着") && tt.HasText("连接") })
+	snap(t, tt, "phone_terminals_last.png")
+	click("上次开着")
+	until("back in the terminal", func() bool { return a.termConn != nil && a.activeTermID == id && tt.HasText("执行") })
+	click("返回")
+	until("the list again", func() bool { return !a.phoneTermOpen() && tt.HasText("运行中") })
+	a.endTerminal(id)
+	until("ending it", func() bool { return !tt.HasText("运行中") && len(a.settings.LastTerminals) == 0 })
+
+	// One that ended meanwhile is said to have, and none opens in its place.
+	a.disconnectRemote()
+	a.settings.LastTerminals = map[string][]SavedTerminal{a.sidebarComputers()[0].id: {{ID: "gone", Name: "旧终端"}}}
+	until("a stale terminal", func() bool { return tt.HasText("旧终端") })
+	click("旧终端")
+	until("saying it ended", func() bool {
+		return a.conn != nil && tt.HasText("「旧终端」已经结束了，可以新建一个。") && !a.phoneTermOpen()
+	})
+	a.errorBanner = ""
+	until("the strip gone", func() bool { return !tt.HasText("已经结束了") })
 
 	click("窗口")
 	until("窗口", func() bool { return tt.HasText("添加应用") && tt.HasText("已连接") })
 	snap(t, tt, "phone_windows.png")
 
-	a.localHost = mine
 	click("我的")
+	a.localHost = mine // after the click: its banners move the page
 	until("我的", func() bool { return tt.HasText("手机和当前连接") && tt.HasText("控制别的电脑") })
 	snap(t, tt, "phone_settings.png")
-	click("控制别的电脑")
-	until("控制别的电脑", func() bool { return tt.HasText("画质") && tt.HasText("播放电脑的声音") })
+	click("声音和服务器")
+	until("声音和服务器", func() bool { return tt.HasText("画质") && tt.HasText("播放电脑的声音") })
 	click("返回")
 	a.prefsSub = "creds" // its row is below the fold
 	until("凭证", func() bool { return tt.HasText("密钥和密码") })

@@ -92,9 +92,8 @@ func (a *App) applyKeepAwake() {
 	}
 }
 
-// renderMacThisMacPrefs is 设置. Its pages, by prefsSub, each about one thing: 通用 (the app itself),
-// 这台 Mac (others controlling it), 控制别的电脑 (this Mac controlling others), then the networks,
-// 凭证 and 连接记录. With the sidebar, which lists them, 设置 opens on 通用; the phone layout has a
+// renderMacThisMacPrefs is 设置. Its pages, by prefsSub, each about one thing, are grouped by who
+// controls whom (prefsGroups). With the sidebar, which lists them, 设置 opens on 通用; the phone layout has a
 // page of its own listing them (renderPhonePrefs).
 func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 	sub := a.prefsSub
@@ -117,6 +116,9 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 	case "general":
 		if isDesktopOS() && !a.simulateMobile {
 			prefsSection(c, tr("启动和关闭"), func() { a.renderStartupSwitches(c) })
+		}
+		if isDesktopOS() && !a.simulateMobile {
+			prefsSection(c, tr("通知"), func() { a.renderAnnounceSwitch(c) })
 		}
 		a.renderMacGeneralPrefs(c)
 	case "host":
@@ -194,17 +196,25 @@ func (a *App) renderPhonePrefs(c *ui.Context) {
 	}
 	a.renderAccountGroup(c)
 	a.renderMacStatusCard(c)
-	groupedCard(c, func() {
-		if a.localHost != nil {
-			if row("prefs-phones", tr("手机和当前连接"), fmt.Sprint(len(a.myPhones()))) {
-				a.page = navHostSharing
-			}
-			macRowDivider(c)
+	for _, g := range prefsGroups() {
+		g := g
+		card := func() {
+			groupedCard(c, func() {
+				if g.keys[0] == "host" && a.localHost != nil {
+					if row("prefs-phones", tr("手机和当前连接"), fmt.Sprint(len(a.myPhones()))) {
+						a.page = navHostSharing
+					}
+					macRowDivider(c)
+				}
+				pages(g.keys...)
+			})
 		}
-		pages("general", "host", "control")
-	})
-	prefsSection(c, tr("网络"), func() { groupedCard(c, func() { pages("tailscale", "wireguard") }) })
-	prefsSection(c, tr("安全"), func() { groupedCard(c, func() { pages("creds", "connlog") }) })
+		if g.title == "" {
+			card()
+		} else {
+			prefsSection(c, g.title, card)
+		}
+	}
 	ui.Text(c, "AnyRemote "+shownVersion()).FontSize(11.5).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
 }
 
@@ -241,8 +251,30 @@ func (a *App) renderControlPrefs(c *ui.Context) {
 
 // prefsSubTitles names 设置's own pages, by prefsSub.
 func prefsSubTitles() map[string]string {
-	return map[string]string{"general": tr("通用"), "host": thisComputerName(), "control": tr("控制别的电脑"),
+	return map[string]string{"general": tr("通用"), "host": tr("权限和共享"), "control": tr("声音和服务器"),
 		"tailscale": "Tailscale", "wireguard": "WireGuard", "creds": tr("凭证"), "connlog": tr("连接记录")}
+}
+
+// prefsGroup is a titled run of 设置's pages.
+type prefsGroup struct {
+	title string
+	keys  []string
+}
+
+// prefsGroups is how the pages are listed, in the sidebar and in the phone layout alike: the app
+// itself, others controlling this computer (and who did), this one controlling others (and the keys it
+// signs in to servers with), and the networks both go over.
+func prefsGroups() []prefsGroup {
+	controlled := tr("其他设备控制这台电脑")
+	if runtime.GOOS == "darwin" {
+		controlled = tr("其他设备控制这台 Mac")
+	}
+	return []prefsGroup{
+		{"", []string{"general"}},
+		{controlled, []string{"host", "connlog"}},
+		{tr("控制别的电脑"), []string{"control", "creds"}},
+		{tr("网络"), []string{"tailscale", "wireguard"}},
+	}
 }
 
 // tailscaleSummary is the Tailscale row's value on 设置: 已连接 · N 台在线, 未登录 or 未开启.
@@ -306,6 +338,19 @@ func (a *App) renderStartupSwitches(c *ui.Context) {
 	})
 }
 
+// renderAnnounceSwitch is 有公告时通知: about the app, not about who controls this Mac.
+func (a *App) renderAnnounceSwitch(c *ui.Context) {
+	groupedCard(c, func() {
+		macSettingRow(c, tr("有公告时通知"), tr("AnyRemote 发布重要公告时，在通知中心提示一下。关闭后公告仍显示在窗口里。"), func() {
+			on := !a.settings.AnnounceNotifyOff
+			if macSwitch(c.Key("gen-announce"), &on).Label(tr("有公告时通知")).Changed() {
+				a.settings.AnnounceNotifyOff = !on
+				a.saveSettings()
+			}
+		})
+	})
+}
+
 // renderHostSwitches is what this Mac does for the devices controlling it: 保持唤醒, 通知,
 // 共享剪贴板 and 允许局域网设备请求连接.
 func (a *App) renderHostSwitches(c *ui.Context) {
@@ -323,14 +368,6 @@ func (a *App) renderHostSwitches(c *ui.Context) {
 			on := !a.settings.ConnectNotifyOff
 			if macSwitch(c.Key("gen-notify"), &on).Label(tr("有设备连上时通知")).Changed() {
 				a.settings.ConnectNotifyOff = !on
-				a.saveSettings()
-			}
-		})
-		macRowDivider(c)
-		macSettingRow(c, tr("有公告时通知"), tr("AnyRemote 发布重要公告时，在通知中心提示一下。关闭后公告仍显示在窗口里。"), func() {
-			on := !a.settings.AnnounceNotifyOff
-			if macSwitch(c.Key("gen-announce"), &on).Label(tr("有公告时通知")).Changed() {
-				a.settings.AnnounceNotifyOff = !on
 				a.saveSettings()
 			}
 		})

@@ -6,6 +6,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -253,7 +254,7 @@ func TestPreferencesAreFew(t *testing.T) {
 	// pairing code or gateway.
 	if !pump(t, tt, 2*time.Second, func() bool {
 		return tt.HasText("开机时打开") && tt.HasText("语言") && tt.HasText("更新") && tt.HasText("控制别的电脑") &&
-			tt.HasText("网络") && tt.HasText("WireGuard") && tt.HasText("安全") && tt.HasText("连接记录")
+			tt.HasText("有公告时通知") && tt.HasText("网络") && tt.HasText("WireGuard") && tt.HasText("连接记录")
 	}) {
 		t.Fatalf("preferences; texts: %v", tt.Texts())
 	}
@@ -262,13 +263,23 @@ func TestPreferencesAreFew(t *testing.T) {
 			t.Errorf("%q is still on the settings page", gone)
 		}
 	}
+	// Grouped by who controls whom: who connected is with being controlled, keys with controlling.
+	order := []string{"通用", prefsGroups()[1].title, "权限和共享", "连接记录", "控制别的电脑", "声音和服务器", "凭证", "网络", "Tailscale", "WireGuard"}
+	texts, at := tt.Texts(), -1
+	for _, want := range order {
+		i := slices.Index(texts[at+1:], want)
+		if i < 0 {
+			t.Fatalf("%q is not listed after the ones before it; texts: %v", want, texts)
+		}
+		at += 1 + i
+	}
 	snap(t, tt, "desktop_prefs.png")
 	for _, p := range []struct {
 		row, file string
 		want      []string
 	}{
-		{thisComputerName(), "desktop_prefs_host.png", []string{"保持唤醒", "共享剪贴板", "允许局域网设备请求连接", "本机地址"}},
-		{"控制别的电脑", "desktop_prefs_control.png", []string{"播放电脑的声音", "添加服务器"}},
+		{"权限和共享", "desktop_prefs_host.png", []string{"保持唤醒", "共享剪贴板", "允许局域网设备请求连接", "本机地址"}},
+		{"声音和服务器", "desktop_prefs_control.png", []string{"播放电脑的声音", "添加服务器"}},
 		{"Tailscale", "desktop_prefs_tailscale.png", []string{"内置 Tailscale"}},
 		{"WireGuard", "desktop_prefs_wireguard.png", []string{"内置 WireGuard"}},
 		{"凭证", "desktop_prefs_creds.png", []string{"密钥和密码"}},
@@ -294,7 +305,7 @@ func TestPreferencesAreFew(t *testing.T) {
 	// Searching finds a page by what is on it.
 	a.deviceSearch = "剪贴板"
 	tt.Frame()
-	if !tt.HasText(thisComputerName()) || tt.HasText("连接记录") || tt.HasText("网络") {
+	if !tt.HasText("权限和共享") || tt.HasText("连接记录") || tt.HasText("网络") {
 		t.Errorf("search; texts: %v", tt.Texts())
 	}
 }

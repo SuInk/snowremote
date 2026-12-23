@@ -58,6 +58,24 @@ func TestAccountMenu(t *testing.T) {
 	}
 	a.signInOpen = false
 
+	// On Tailscale alone: signed in, so nothing says 登录…; its account opens Tailscale's page, which
+	// has the AnyRemote account under its own name.
+	a.settings.TailnetOn, a.settings.TailnetLogin = true, "SuInk@github"
+	open()
+	if !tt.HasText("Tailscale 账号") || tt.HasText("登录…") {
+		t.Fatalf("on Tailscale; texts: %v", tt.Texts())
+	}
+	saveSnap(t, tt, "account_menu_tailscale.png")
+	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if tt.Frame(); a.signInOpen || a.page != navPreferences || a.prefsSub != "tailscale" || !tt.HasText("AnyRemote 账号（可选）") {
+		t.Fatalf("Tailscale 账号: page %v %q, texts: %v", a.page, a.prefsSub, tt.Texts())
+	}
+	saveSnap(t, tt, "account_tailscale_page.png")
+	a.settings.TailnetOn, a.settings.TailnetLogin = false, ""
+	a.page, a.prefsSub = navDevices, ""
+
 	a.settings.AccountService = "http://127.0.0.1:1" // nothing listens
 	if err := a.acct.Restore(accountsession.Saved{ServiceURL: a.settings.AccountService, AccountID: "acct", RefreshToken: "r", Username: "alice"}); err != nil {
 		t.Fatal(err)
