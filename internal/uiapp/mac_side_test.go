@@ -150,6 +150,33 @@ func TestDeviceMenus(t *testing.T) {
 	if !pump(t, tt, 5*time.Second, func() bool { return a.conn != nil && len(a.snapshot.Displays) > 0 }) || a.page != navChat {
 		t.Fatalf("聊天 led to page %v, connected %v: %q %q connecting %v, wants %q", a.page, a.conn != nil, a.failedMsg, a.errorBanner, a.connecting, a.desiredEndpoint)
 	}
+
+	// The computer's own page has the same tabs at its top, level with its name, or right under it in
+	// a narrow window; each leads to its page.
+	for _, w := range []int{1280, 760} {
+		tt.SetSize(w, 800)
+		for label, pg := range map[string]navPage{"聊天": navChat, "文件": navFiles, "端口转发": navPorts} {
+			a.page = navDevices
+			for _, sc := range a.sidebarComputers() {
+				a.deviceSel = pcKey(sc)
+			}
+			tt.Frame()
+			tt.Advance(400 * time.Millisecond)
+			saveSnap(t, tt, fmt.Sprintf("dev_tabs_%d.png", w))
+			at, ok := tt.Find(label)
+			if !ok || at.Y > 120 {
+				t.Fatalf("%s at %v (%v) in a window %d wide: %v", label, at, ok, w, tt.Texts())
+			}
+			if err := tt.Click(label); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			if a.page != pg {
+				t.Fatalf("%s led to page %v, not %v", label, a.page, pg)
+			}
+		}
+	}
+	tt.SetSize(1280, 820)
 	menu("Studio", append(far1, "断开连接", "发送文件", "发送剪贴板"), []string{"连接"})
 	if err := tt.ChooseMenuItem("断开连接"); err != nil {
 		t.Fatal(err)
