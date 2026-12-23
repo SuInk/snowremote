@@ -34,6 +34,17 @@ func (a *App) accountSummary() (title, sub, icon string) {
 	return
 }
 
+// openAccount opens the account this device is signed in to, whichever it is: the AnyRemote account's
+// page, Tailscale's, or the sign-in while on neither.
+func (a *App) openAccount() {
+	if a.signedIn() || !a.tailnetSignedIn() {
+		a.openSignIn()
+		return
+	}
+	a.OpenPreferences()
+	a.prefsSub = "tailscale"
+}
+
 func (a *App) renderAccountGroup(c *ui.Context) {
 	t := c.Theme()
 	title, sub := tr("登录"), ""
@@ -62,11 +73,11 @@ func (a *App) renderAccountGroup(c *ui.Context) {
 				}
 			})
 			switch {
-			case a.signedIn():
+			case a.signedIn() || a.tailnetSignedIn():
 				if macButton(c.Key("acct-row"), tr("管理…"), false).Clicked() {
-					a.openSignIn()
+					a.openAccount()
 				}
-			default: // also on Tailscale alone: the AnyRemote account is another one
+			default:
 				if macButton(c.Key("acct-row"), tr("登录…"), true).Clicked() {
 					a.openSignIn()
 				}

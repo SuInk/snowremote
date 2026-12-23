@@ -99,6 +99,17 @@ func (a *App) renderTailnetSection(c *ui.Context, part string) {
 			a.renderTailnetPeers(c, st)
 		}
 	})
+	// The AnyRemote account is another one, and not needed beside Tailscale: by its own name here, so
+	// that nothing asks someone signed in to sign in.
+	if showNet && a.tailnetSignedIn() && !a.signedIn() {
+		groupedCard(c, func() {
+			macSettingRow(c, tr("AnyRemote 账号（可选）"), tr("已经用 Tailscale 登录，不登录它也能用。登录后，同一个 AnyRemote 账号的设备也互相信任。"), func() {
+				if macButton(c.Key("tailnet-anyremote"), tr("登录…"), false).Clicked() {
+					a.openSignIn()
+				}
+			})
+		})
+	}
 }
 
 // renderTailnetAccountRows is the sign-in state with 登录/退出登录, and the control server.

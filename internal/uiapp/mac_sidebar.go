@@ -364,7 +364,7 @@ func (a *App) renderSidebarSettings(c *ui.Context) {
 				})
 			})
 			if b.Clicked() {
-				a.openSignIn()
+				a.openAccount()
 			}
 			ui.Box(c).Height(6)
 		}
@@ -712,6 +712,10 @@ func (a *App) buildAccountMenu(m *ui.Menu, name string) {
 		if item(m.Item(tr("账号与设备")), tr("账号与设备"), "person.crop.circle", svgUser).Chosen() {
 			a.openAccountPage()
 		}
+	} else if a.tailnetSignedIn() {
+		if item(m.Item(tr("Tailscale 账号")), tr("Tailscale 账号"), "person.crop.circle", svgUser).Chosen() {
+			a.openAccount()
+		}
 	}
 	if item(m.Item(thisComputerName()), thisComputerName(), "desktopcomputer", svgDevices).Chosen() {
 		a.deviceSel = "self"
@@ -737,6 +741,9 @@ func (a *App) buildAccountMenu(m *ui.Menu, name string) {
 		if it.Chosen() {
 			updater.CheckForUpdates()
 		}
+	}
+	if !a.signedIn() && a.tailnetSignedIn() {
+		return // signed in already: no 登录…; signing out is on the account's page
 	}
 	m.Separator()
 	if a.signedIn() {
