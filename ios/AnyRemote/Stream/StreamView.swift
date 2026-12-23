@@ -519,6 +519,36 @@ private struct PanelTile: View {
     }
 }
 
+/// Tiles (70 pt high) four to a row. More rows than fit over the picture scroll, the last one half
+/// in sight to show that there are more.
+struct PanelGrid<Tiles: View>: View {
+    @Environment(\.verticalSizeClass) private var vertical
+    let count: Int
+    @ViewBuilder var tiles: Tiles
+
+    /// The grid's height when it has to scroll, or nil when all of its rows fit.
+    static func scrollHeight(count: Int, compact: Bool) -> CGFloat? {
+        let fit = compact ? 1 : 3
+        let rows = (count + 3) / 4
+        return rows > fit ? CGFloat(fit) * 78 + 35 : nil
+    }
+
+    var body: some View {
+        if let height = Self.scrollHeight(count: count, compact: vertical == .compact) {
+            ScrollView { grid }
+                .scrollIndicatorsFlash(onAppear: true)
+                .frame(height: height)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        } else {
+            grid
+        }
+    }
+
+    private var grid: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) { tiles }
+    }
+}
+
 /// The bottom of a remote screen: 返回, 切换 (apps, windows and desktops), 操作 (the mouse, talking,
 /// files, split screen, and how the picture shows) and 键盘 (typing, and 快捷键 beside it), until
 /// edited (编辑布局, in 操作).
@@ -662,15 +692,14 @@ private struct StreamControls<Split: View, Back: View>: View {
     private var apps: some View {
         let current = session.target
         let displays = model.screens(model.snapshot?.displays ?? [])
-        LazyVGrid(columns: columns, spacing: 8) {
-            // Two rows; the rest, windows not on screen and apps not open are in 搜索全部.
-            ForEach((model.snapshot?.apps ?? []).filter { !$0.windows.isEmpty }.prefix(7)) { app in
-                appTile(app)
-            }
+        // Every open app; those not open are in 搜索全部, first so that it is there without scrolling.
+        let open = (model.snapshot?.apps ?? []).filter { !$0.windows.isEmpty }
+        PanelGrid(count: open.count + 1) {
             tile("magnifyingglass", "搜索全部") {
                 panel = nil
                 switching = true
             }
+            ForEach(open) { appTile($0) }
         }
         if displays.count > 1 {
             // Several screens: one each, the one shown lit; from a window, each opens it.
