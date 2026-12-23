@@ -327,7 +327,7 @@ func (a *App) renderHostSwitches(c *ui.Context) {
 			}
 		})
 		macRowDivider(c)
-		macSettingRow(c, tr("有公告时通知"), tr("AnyRemote 发布重要公告时，在通知中心提示一下。关闭后公告仍显示在窗口顶部。"), func() {
+		macSettingRow(c, tr("有公告时通知"), tr("AnyRemote 发布重要公告时，在通知中心提示一下。关闭后公告仍显示在窗口里。"), func() {
 			on := !a.settings.AnnounceNotifyOff
 			if macSwitch(c.Key("gen-announce"), &on).Label(tr("有公告时通知")).Changed() {
 				a.settings.AnnounceNotifyOff = !on

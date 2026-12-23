@@ -1,7 +1,8 @@
 {
+  "查看全文": "Read more",
   "查看详情": "Learn more",
   "有公告时通知": "Notify about announcements",
-  "AnyRemote 发布重要公告时，在通知中心提示一下。关闭后公告仍显示在窗口顶部。": "Shows a notification when AnyRemote posts an important announcement. When off, announcements still appear at the top of the window.",
+  "AnyRemote 发布重要公告时，在通知中心提示一下。关闭后公告仍显示在窗口里。": "Shows a notification when AnyRemote posts an important announcement. When off, announcements still appear in the window.",
   "允许局域网设备请求连接": "Let local devices ask to connect",
   "同一局域网里没登录你账号的手机可以请求控制这台电脑，每台第一次都要你在这里点允许。关闭后，这样连上的设备会断开。": "Phones on the same network that aren't on your account can ask to control this computer. You allow each one here the first time. Turning this off disconnects them.",
   "允许“%s”控制这台电脑吗？": "Let “%s” control this computer?",
