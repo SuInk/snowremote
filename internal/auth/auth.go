@@ -173,7 +173,7 @@ func LoadOrCreateStore(dir string, fixedPIN string) (*Store, error) {
 
 // loadOrCreateIdentity loads this device's identity, creating one on first run. When ks is non-nil the
 // private key lives there (the macOS keychain) and identity.json holds only public metadata; a key still
-// found in identity.json from an older version is migrated into ks and scrubbed from the file.
+// found in identity.json from an older version is used from there until MoveKeyToKeychain.
 func loadOrCreateIdentity(dir string, ks keyStore) (Identity, error) {
 	idPath := filepath.Join(dir, "identity.json")
 
@@ -191,11 +191,8 @@ func loadOrCreateIdentity(dir string, ks keyStore) (Identity, error) {
 	}
 
 	if len(id.PrivateKey) == ed25519.PrivateKeySize {
-		// The key is in the file: either this build keeps it there (ks == nil), or it predates the move
-		// to the key store and should migrate now (best effort; on failure the file is left as is).
-		if ks != nil {
-			migrateKeyToStore(idPath, ks, id)
-		}
+		// The key is in the file: this build keeps it there (ks == nil), or MoveKeyToKeychain hasn't
+		// moved it yet.
 		return id, nil
 	}
 
@@ -257,7 +254,12 @@ func writeIdentityFile(idPath string, id Identity, includeKey bool) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(idPath, raw, 0o600)
+	// Whole or not at all: this file is who the device is.
+	tmp := idPath + ".new"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, idPath)
 }
 
 // storeKeyVerified saves key to ks and reads it back to confirm it took, so the caller only drops the
@@ -270,12 +272,36 @@ func storeKeyVerified(ks keyStore, key ed25519.PrivateKey) bool {
 	return err == nil && len(got) == len(key) && subtle.ConstantTimeCompare(got, key) == 1
 }
 
-// migrateKeyToStore moves a key still kept in identity.json into ks and scrubs it from the file. It is
-// best effort: on any failure identity.json keeps the key, so nothing is ever lost.
-func migrateKeyToStore(idPath string, ks keyStore, id Identity) {
-	if storeKeyVerified(ks, id.PrivateKey) {
-		_ = writeIdentityFile(idPath, id, false)
+// MoveKeyToKeychain moves a private key still kept in the default config dir's identity.json to the
+// macOS keychain. Older versions can't read it there: the app calls this only once this version is known
+// to run well, as an update that doesn't is put back to the one before (internal/uiapp/autoupdate.go).
+func MoveKeyToKeychain() error {
+	dir := DefaultConfigDir()
+	ks := platformKeyStore(dir)
+	if ks == nil {
+		return nil
 	}
+	return moveKeyToStore(filepath.Join(dir, "identity.json"), ks)
+}
+
+// moveKeyToStore moves the key in idPath, if any, into ks, and only then takes it out of the file. On any
+// failure the file keeps the key, so nothing is ever lost.
+func moveKeyToStore(idPath string, ks keyStore) error {
+	data, err := os.ReadFile(idPath)
+	if err != nil {
+		return err
+	}
+	var id Identity
+	if err := json.Unmarshal(data, &id); err != nil {
+		return fmt.Errorf("corrupt identity.json: %w", err)
+	}
+	if len(id.PrivateKey) != ed25519.PrivateKeySize {
+		return nil // there already
+	}
+	if !storeKeyVerified(ks, id.PrivateKey) {
+		return errors.New("the keychain did not take the device key")
+	}
+	return writeIdentityFile(idPath, id, false)
 }
 
 func (s *Store) Identity() Identity {

@@ -14,6 +14,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
+
+	"anyremote/internal/auth"
 )
 
 // Automatic updates, in the manner of diana's: the app checks 30 seconds
@@ -129,7 +131,15 @@ func failedTries(version string) int {
 // startAutoUpdates runs when the app is ready: it confirms an update the
 // app relaunched into, then checks on its schedule.
 func startAutoUpdates() {
-	go confirmHealthy()
+	go func() {
+		if !confirmHealthy() {
+			return
+		}
+		// Not before: the version put back otherwise couldn't read the key there.
+		if err := auth.MoveKeyToKeychain(); err != nil {
+			log.Printf("updates: the device key stays in its file: %v", err)
+		}
+	}()
 	if !currentUpdatePrefs().ManualInstall {
 		updater.SetAutomaticChecks(false)
 	}
@@ -144,33 +154,35 @@ func startAutoUpdates() {
 
 // confirmHealthy marks the update the app relaunched into as good once the
 // app has run a while, so that the watchdog leaves it, and drops the copy
-// of the old version.
-func confirmHealthy() {
+// of the old version. It reports whether this version is here to stay: once it has run that while.
+func confirmHealthy() bool {
 	b, err := os.ReadFile(updatePath("update-pending.json"))
 	if err != nil {
-		return
+		time.Sleep(healthyAfter)
+		return true // no update under way
 	}
 	var p pendingUpdate
 	if json.Unmarshal(b, &p) != nil {
 		os.Remove(updatePath("update-pending.json"))
-		return
+		return false
 	}
 	if p.To != shownVersion() {
 		// Rolled back, or started from elsewhere.
 		log.Printf("updates: running %s, not the update %s", shownVersion(), p.To)
 		os.Remove(updatePath("update-pending.json"))
-		return
+		return false
 	}
 	time.Sleep(healthyAfter)
 	if err := os.WriteFile(healthyMarker(p.To), []byte(time.Now().Format(time.RFC3339)), 0o644); err != nil {
 		log.Printf("updates: %v", err)
-		return
+		return false
 	}
 	log.Printf("updates: %s runs well, keeping it", p.To)
 	os.Remove(updatePath("update-pending.json"))
 	if p.Backup != "" {
 		os.RemoveAll(p.Backup)
 	}
+	return true
 }
 
 func healthyMarker(version string) string { return updatePath("update-healthy-" + version) }

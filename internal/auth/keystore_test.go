@@ -94,10 +94,29 @@ func TestIdentityMigratesLegacyFileKey(t *testing.T) {
 		t.Fatalf("legacy identity.json should hold the key")
 	}
 
+	// Loading alone leaves the file as it is: the version before must still be able to run.
 	ks := &fakeKeyStore{}
+	if id, err := loadOrCreateIdentity(dir, ks); err != nil || !bytes.Equal(id.PrivateKey, legacy.PrivateKey) {
+		t.Fatalf("load before the move: %v", err)
+	}
+	if ks.saves != 0 || !fileHasPrivateKey(t, idPath) {
+		t.Fatalf("loading moved the key")
+	}
+
+	// A store that refuses changes nothing.
+	if err := moveKeyToStore(idPath, &fakeKeyStore{failSave: true}); err == nil || !fileHasPrivateKey(t, idPath) {
+		t.Fatalf("a failed move: err %v, key in file %v", err, fileHasPrivateKey(t, idPath))
+	}
+
+	if err := moveKeyToStore(idPath, ks); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	if err := moveKeyToStore(idPath, ks); err != nil || ks.saves != 1 {
+		t.Fatalf("moving again: %v, %d saves", err, ks.saves)
+	}
 	migrated, err := loadOrCreateIdentity(dir, ks)
 	if err != nil {
-		t.Fatalf("migrate: %v", err)
+		t.Fatalf("load after the move: %v", err)
 	}
 	if !bytes.Equal(migrated.PrivateKey, legacy.PrivateKey) {
 		t.Fatalf("migration changed the key")
