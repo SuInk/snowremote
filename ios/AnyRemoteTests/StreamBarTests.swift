@@ -3,10 +3,10 @@ import XCTest
 
 // The same cases as the Android app's StreamBarTest.kt.
 final class StreamBarTests: XCTestCase {
-    func testNeverEditedIsTheFourButtonRow() {
+    func testNeverEditedIsTheFiveButtonRow() {
         let l = StreamBarLayout(saved: "")
         XCTAssertEqual(l, .standard)
-        XCTAssertEqual(l.visible, [.apps, .actions, .keyboard]) // and 返回
+        XCTAssertEqual(l.visible, [.apps, .actions, .files, .keyboard]) // and 返回
         XCTAssertEqual(l.saved, "")
     }
 
@@ -17,7 +17,7 @@ final class StreamBarTests: XCTestCase {
         l.hide(.apps)
         let again = StreamBarLayout(saved: l.saved)
         XCTAssertEqual(again, l)
-        XCTAssertEqual(again.visible, [.actions, .voice, .keyboard])
+        XCTAssertEqual(again.visible, [.actions, .files, .voice, .keyboard])
         XCTAssertEqual(again.hiddenItems.first, .apps)
     }
 
@@ -26,7 +26,7 @@ final class StreamBarTests: XCTestCase {
         l.hide(.apps)
         l.show(.split)
         l.move(.split, by: -1)
-        XCTAssertEqual(l.visible, [.actions, .split, .keyboard])
+        XCTAssertEqual(l.visible, [.actions, .files, .split, .keyboard])
         l.move(.actions, by: -1)
         XCTAssertEqual(l.visible.first, .actions)
         l.move(.keyboard, by: 1)
@@ -51,7 +51,7 @@ final class StreamBarTests: XCTestCase {
     func testAButtonAddedToTheAppComesAfterTheOneItFollows() {
         // Saved by an app without 键盘 and 说话.
         let l = StreamBarLayout(saved: "files,actions,-apps,mouse")
-        XCTAssertEqual(l.visible, [.files, .actions, .keyboard, .mouse])
+        XCTAssertEqual(l.visible, [.files, .keyboard, .actions, .mouse])
         XCTAssertTrue(l.hidden.contains(.voice)) // one that starts hidden is there to add
         XCTAssertEqual(Set(l.order), Set(StreamBarItem.allCases))
     }

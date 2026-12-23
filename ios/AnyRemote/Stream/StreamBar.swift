@@ -4,9 +4,9 @@ import SwiftUI
 /// The raw values are what the phone keeps; the Android app has the same rules (StreamBar.kt).
 enum StreamBarItem: String, CaseIterable, Identifiable {
     // In the order the row has until it is edited.
-    case apps, actions, keyboard
+    case apps, actions, files, keyboard
     // Not in the row until added (startsHidden): all but the last few are in 操作 too.
-    case mouse, voice, files, split, display, quality, sound, privacy, home, share, keys, paste, enter, rightClick
+    case mouse, voice, split, display, quality, sound, privacy, home, share, keys, paste, enter, rightClick
 
     var id: String { rawValue }
 
@@ -70,7 +70,7 @@ enum StreamBarItem: String, CaseIterable, Identifiable {
     /// 操作 has 编辑布局 in it: hidden, there would be no way back.
     var stays: Bool { self == .actions }
 
-    var startsHidden: Bool { ![.apps, .actions, .keyboard].contains(self) }
+    var startsHidden: Bool { ![.apps, .actions, .files, .keyboard].contains(self) }
 }
 
 /// Which buttons the row has, in what order: every known button once, hidden ones keeping their

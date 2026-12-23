@@ -159,7 +159,7 @@ private const val MAX_W = 2880L
 private const val MAX_W_ZOOMED = 3840L
 
 /// One window (or the whole screen) of the computer, full screen: tap to click, drag to scroll,
-/// pinch to zoom, hold for a right click, and four buttons: 返回, 切换, 操作 and 键盘. A second
+/// pinch to zoom, hold for a right click, and five buttons: 返回, 切换, 操作, 传文件 and 键盘. A second
 /// window can be shown below it (分屏); keys and typing go to the one touched last.
 @Composable
 fun StreamScreen(model: AppModel, target: StreamTarget) {
