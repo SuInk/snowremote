@@ -102,6 +102,7 @@ func (a *App) renderSidebarCard(c *ui.Context, barH float32) {
 				a.renderSidebarDevices(c)
 			})
 		})
+		a.renderSidebarAnnouncement(c)
 		if !(a.page == navPreferences && a.mode != modeWindowStream) {
 			a.renderSidebarAllDevicesRow(c)
 		}

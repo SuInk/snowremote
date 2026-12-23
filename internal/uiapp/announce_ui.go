@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -16,7 +18,7 @@ import (
 )
 
 // 公告: what whoever runs the account service tells everyone (internal/account/announcements.go). The
-// newest one not closed yet shows atop the page, and one marked so is also a system notification, once.
+// newest one not closed yet shows at the foot of the sidebar, and one marked so is also a system notification, once.
 // No sign-in is needed.
 
 const (
@@ -36,6 +38,8 @@ type announceMemory struct {
 type announceState struct {
 	announcements []account.AnnouncementView
 	announceMem   announceMemory
+	announceRead  account.AnnouncementView // in the dialog while announceOpen
+	announceOpen  bool
 }
 
 func (a *App) announcePath() string {
@@ -118,34 +122,89 @@ func (a *App) closeAnnouncement(id string) {
 	a.saveAnnounceMemory()
 }
 
-// renderAnnouncement is the strip atop the page; not over a remote window, whose picture it would push down.
+// renderAnnouncement is the strip atop the page, only without the sidebar, which has the card
+// (renderSidebarAnnouncement); not over a remote window, whose picture it would push down.
 func (a *App) renderAnnouncement(c *ui.Context) {
-	if a.mode == modeWindowStream {
+	if a.mode == modeWindowStream || a.desktop && !a.sideHidden {
 		return
 	}
-	n, ok := a.shownAnnouncement(time.Now())
-	if !ok {
-		return
+	if n, ok := a.shownAnnouncement(time.Now()); ok {
+		ui.Box(c.Key("announce-"+n.ID)).FillWidth().Shrink(0).Padding(6, 20, 12, 20).Children(func() {
+			a.announcementCard(c, n)
+		})
 	}
+}
+
+// renderSidebarAnnouncement is the card at the foot of the sidebar, over 全部设备: it is about the
+// app, not about the computer the page shows.
+func (a *App) renderSidebarAnnouncement(c *ui.Context) {
+	if n, ok := a.shownAnnouncement(time.Now()); ok {
+		ui.Box(c.Key("announce-"+n.ID)).FillWidth().Shrink(0).Padding(4, sideInset, 8, sideInset).Children(func() {
+			a.announcementCard(c, n)
+		})
+	}
+}
+
+// announcementLong is whether a card may cut the text short.
+func announcementLong(n account.AnnouncementView) bool {
+	return utf8.RuneCountInString(n.Body) > 45 || utf8.RuneCountInString(n.Title) > 24 || strings.Contains(n.Body, "\n")
+}
+
+func (a *App) announcementCard(c *ui.Context, n account.AnnouncementView) {
 	t := c.Theme()
 	accent := macAccent(t)
-	ui.Box(c.Key("announce-"+n.ID)).FillWidth().Shrink(0).Padding(6, 12, 12, 12).Children(func() {
-		ui.Row(c).FillWidth().Padding(9, 8, 9, 12).Gap(10).Radius(10).AlignItems(ui.Start).Background(accent.Alpha(0.1)).Children(func() {
-			ui.Box(c).Height(20).Shrink(0).Center().Children(func() { sf(c, "megaphone", svgMegaphone, 14).Color(accent) })
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, n.Title).FontSize(13).FontWeight(600).LineHeight(1.45)
-				if n.Body != "" {
-					ui.Text(c, n.Body).FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).MaxLines(6)
+	ui.Row(c).FillWidth().Padding(8, 6, 9, 10).Gap(8).Radius(10).AlignItems(ui.Start).Background(accent.Alpha(0.1)).Children(func() {
+		ui.Box(c).Height(20).Shrink(0).Center().Children(func() { sf(c, "megaphone", svgMegaphone, 13).Color(accent) })
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
+			ui.Text(c, n.Title).FontSize(12.5).FontWeight(600).LineHeight(1.5).MaxLines(2)
+			if n.Body != "" {
+				ui.Text(c, n.Body).FontSize(12).LineHeight(1.45).TextColor(t.TextMuted).MaxLines(3)
+			}
+			switch {
+			case announcementLong(n):
+				if announcementLink(c, "announce-more", tr("查看全文")) {
+					a.announceOpen, a.announceRead = true, n
 				}
-				if n.Link != "" {
-					l := ui.ButtonBase(c.Key("announce-link")).Padding(2, 0).Label(tr("查看详情")).AlignSelf(ui.Start).FocusRing(false)
-					l.Children(func() { ui.Text(c, tr("查看详情")).FontSize(12.5).FontWeight(500).TextColor(accent) })
-					if l.Clicked() {
-						c.OpenURL(n.Link)
-					}
+			case n.Link != "":
+				if announcementLink(c, "announce-link", tr("查看详情")) {
+					c.OpenURL(n.Link)
 				}
+			}
+		})
+		x := ui.ButtonBase(c.Key("announce-close")).Size(22, 22).Radius(6).Shrink(0).Center().Label(tr("关闭")).Tooltip(tr("关闭")).FocusRing(false)
+		if x.Hovered() {
+			x.Background(t.Text.Alpha(0.08))
+		}
+		x.Children(func() { sf(c, "xmark", svgClose, 10).Color(t.TextMuted) })
+		if x.Clicked() {
+			a.closeAnnouncement(n.ID)
+		}
+	})
+}
+
+func announcementLink(c *ui.Context, key, text string) bool {
+	b := ui.ButtonBase(c.Key(key)).Padding(2, 0).Label(text).AlignSelf(ui.Start).FocusRing(false)
+	b.Children(func() { ui.Text(c, text).FontSize(12).FontWeight(500).TextColor(macAccent(c.Theme())) })
+	return b.Clicked()
+}
+
+// renderAnnouncementDialog is a long announcement in full.
+func (a *App) renderAnnouncementDialog(c *ui.Context) {
+	n := a.announceRead
+	macDialog(c, &a.announceOpen, n.Title, "", func() {
+		_, winH := c.Size()
+		if n.Body != "" {
+			ui.Scroll(c).FillWidth().MaxHeight(max(120, winH-240)).Children(func() {
+				ui.Text(c, n.Body).FontSize(13).LineHeight(1.5).Selectable()
 			})
-			if toolbarIconButton(c.Key("announce-close"), "xmark", svgClose, tr("关闭"), false).Clicked() {
+		}
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			if n.Link != "" && announcementLink(c, "announce-dialog-link", tr("查看详情")) {
+				c.OpenURL(n.Link)
+			}
+			ui.Spacer(c)
+			if macButton(c.Key("announce-done"), tr("关闭"), true).Clicked() {
+				a.announceOpen = false
 				a.closeAnnouncement(n.ID)
 			}
 		})
