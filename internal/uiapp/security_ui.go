@@ -277,8 +277,7 @@ func (a *App) wireguardSummary() string {
 	return tr("正在启动…")
 }
 
-// renderStartupSwitches is 开机时打开 and, where there is a menu bar icon to stay in, what closing the
-// window does.
+// renderStartupSwitches is 开机时打开 and what closing the window does.
 func (a *App) renderStartupSwitches(c *ui.Context) {
 	groupedCard(c, func() {
 		macSettingRow(c, tr("开机时打开"), openAtLoginHint(), func() {
@@ -290,15 +289,15 @@ func (a *App) renderStartupSwitches(c *ui.Context) {
 					}
 				}
 				a.loginItem = &on
+				a.settings.LoginItemSet = true
+				a.saveSettings()
 			}
 		})
-		if runtime.GOOS != "darwin" {
-			return
-		}
 		macRowDivider(c)
-		macSettingRow(c, tr("关闭窗口后留在菜单栏"), tr("关闭窗口只是收起来，其他设备仍能控制这台 Mac。要完全退出，点菜单栏图标里的退出。"), func() {
+		stay, hint := closeStaysText()
+		macSettingRow(c, stay, hint, func() {
 			on := !a.settings.QuitOnClose
-			if macSwitch(c.Key("gen-stay"), &on).Label(tr("关闭窗口后留在菜单栏")).Changed() {
+			if macSwitch(c.Key("gen-stay"), &on).Label(stay).Changed() {
 				a.settings.QuitOnClose = !on
 				a.saveSettings()
 			}
@@ -527,6 +526,25 @@ func thisComputerName() string {
 		return tr("这台 Mac")
 	}
 	return tr("这台电脑")
+}
+
+// macText is mac on a Mac, other elsewhere.
+func macText(mac, other string) string {
+	if runtime.GOOS == "darwin" {
+		return mac
+	}
+	return other
+}
+
+// closeStaysText is the switch for what closing the window does, and its hint.
+func closeStaysText() (title, hint string) {
+	switch runtime.GOOS {
+	case "darwin":
+		return tr("关闭窗口后留在菜单栏"), tr("关闭窗口只是收起来，其他设备仍能控制这台 Mac。要完全退出，点菜单栏图标里的退出。")
+	case "windows":
+		return tr("关闭窗口后留在系统托盘"), tr("关闭窗口只是收起来，其他设备仍能控制这台电脑。要完全退出，点任务栏右下角图标里的退出。")
+	}
+	return tr("关闭窗口时最小化"), tr("关闭窗口只是最小化，其他设备仍能控制这台电脑。要完全退出，按 Ctrl+Q。")
 }
 
 func openAtLoginHint() string {
