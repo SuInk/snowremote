@@ -23,6 +23,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.HorizontalSplit
 import androidx.compose.material.icons.outlined.Mouse
 import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.StayCurrentPortrait
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.ViewColumn
@@ -68,11 +70,13 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -107,6 +111,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -159,6 +164,30 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     var splitMenu by remember { mutableStateOf(false) }
     var moreMenu by remember { mutableStateOf(false) }
     var switching by remember { mutableStateOf(false) }
+    val link = model.appLinks.linkFor(target)
+    fun togglePrivacy() {
+        privacy = !privacy
+        model.setPrefs(hostId, model.prefsOf(hostId).copy(privacy = privacy))
+    }
+    fun pinHome() {
+        if (link != null && !model.appLinks.pin(link)) model.alert = "这个桌面不支持添加快捷方式；长按 AnyRemote 的图标，最近用过的应用在那里"
+    }
+    fun shareLink() {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, (link ?: return).uri.toString())
+        context.startActivity(Intent.createChooser(send, "分享直达链接"))
+    }
+    // The bottom row as edited (编辑布局), less what has nothing to do here. While typing, the button
+    // that puts the keyboard away is there even when hidden.
+    var bar by remember { mutableStateOf(StreamBarLayout.of(prefs.getString(StreamBarLayout.KEY, null).orEmpty())) }
+    var editing by remember { mutableStateOf(false) }
+    val shownItems = bar.order.filter { item ->
+        when {
+            item in listOf(StreamBarItem.MOUSE, StreamBarItem.RIGHT_CLICK, StreamBarItem.PRIVACY) && !isDesktop -> false
+            item in listOf(StreamBarItem.MORE, StreamBarItem.HOME, StreamBarItem.SHARE) && link == null -> false
+            item == StreamBarItem.KEYBOARD && typing -> true
+            else -> item !in bar.hidden
+        }
+    }
     var split by remember(target.windowId) { mutableStateOf<StreamTarget?>(null) }
     var splitActive by remember(target.windowId) { mutableStateOf(false) }
     // Bumped each time the first window's stream starts (that start replaces all): the second follows it.
@@ -245,200 +274,265 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                         modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp).focusRequester(focus),
                     )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
-                ) {
-                    FilledTonalIconButton(onClick = { model.streaming = null }) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            when {
-                                mode != PortraitMode.REFLOW -> "返回"
-                                isDesktop -> "返回并还原屏幕"
-                                mainResized -> "返回并还原窗口"
-                                else -> "返回"
-                            },
-                        )
-                    }
-                    // 切换: the computer's desktops, every open window, and the apps to open.
-                    FilledTonalIconButton(onClick = { switching = true }) { Icon(Icons.Outlined.GridView, "切换") }
-                    // 显示方式, and for the whole desktop 隐私屏保.
-                    Box {
-                        FilledTonalIconButton(onClick = { modeMenu = true }) {
+                BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp)) {
+                    // The keys take what room is left. Where there is too little (a small phone, or 传文件
+                    // beside a window's 更多), the buttons, as large as ever, move closer together; with
+                    // more of them added than fit even so, the row is swiped through.
+                    val editInRow = StreamBarItem.DISPLAY in bar.hidden
+                    val withKeys = StreamBarItem.KEYS in shownItems
+                    val count = 1 + shownItems.count { it != StreamBarItem.KEYS } + if (editInRow) 1 else 0
+                    val cell = ((maxWidth - if (withKeys && !isDesktop) 56.dp else 0.dp) / count).coerceIn(41.dp, 48.dp)
+                    val fits = cell * count <= maxWidth
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = if (withKeys) Arrangement.Start else Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        BarButton(cell, onClick = { model.streaming = null }) {
                             Icon(
-                                when (mode) {
-                                    PortraitMode.REFLOW -> Icons.Outlined.StayCurrentPortrait
-                                    PortraitMode.COLUMNS -> Icons.Outlined.ViewColumn
-                                    PortraitMode.FIT_WIDTH -> Icons.Outlined.SwapHoriz
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                when {
+                                    mode != PortraitMode.REFLOW -> "返回"
+                                    isDesktop -> "返回并还原屏幕"
+                                    mainResized -> "返回并还原窗口"
+                                    else -> "返回"
                                 },
-                                "显示方式：${mode.title(isDesktop)}",
                             )
                         }
-                        DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
-                            PortraitMode.entries.forEach { m ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Column {
-                                            Text(m.title(isDesktop))
-                                            Text(m.detail(isDesktop), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        // In the scrolling row the keys have a width of their own to scroll in.
+                        val buttons: @Composable (Modifier) -> Unit = { keysRoom ->
+                            shownItems.forEach { item ->
+                                key2(item) {
+                                    when (item) {
+                                        StreamBarItem.APPS -> {
+                                            // 切换: the computer's desktops, every open window, and the apps to open.
+                                            BarButton(cell, onClick = { switching = true }) { Icon(Icons.Outlined.GridView, "切换") }
                                         }
-                                    },
-                                    trailingIcon = { if (m == mode) Icon(Icons.Filled.Check, null) },
-                                    onClick = {
-                                        modeMenu = false
-                                        mode = m
-                                        // Each computer keeps its own.
-                                        if (isDesktop) model.setPrefs(hostId, model.prefsOf(hostId).copy(mode = m.name))
-                                        else prefs.edit().putString("portraitMode", m.name).apply()
-                                    },
-                                )
-                            }
-                            if (isDesktop) {
-                                HorizontalDivider()
-                                DropdownMenuItem(
-                                    text = {
-                                        Column {
-                                            Text(if (privacy) "隐私屏保 开" else "隐私屏保 关")
-                                            Text("看整个桌面时，电脑自己的屏幕保持黑屏", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        StreamBarItem.DISPLAY -> {
+                                            // 显示方式, and for the whole desktop 隐私屏保.
+                                            Box {
+                                                BarButton(cell, onClick = { modeMenu = true }) {
+                                                    Icon(
+                                                        when (mode) {
+                                                            PortraitMode.REFLOW -> Icons.Outlined.StayCurrentPortrait
+                                                            PortraitMode.COLUMNS -> Icons.Outlined.ViewColumn
+                                                            PortraitMode.FIT_WIDTH -> Icons.Outlined.SwapHoriz
+                                                        },
+                                                        "显示方式：${mode.title(isDesktop)}",
+                                                    )
+                                                }
+                                                DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
+                                                    PortraitMode.entries.forEach { m ->
+                                                        DropdownMenuItem(
+                                                            text = {
+                                                                Column {
+                                                                    Text(m.title(isDesktop))
+                                                                    Text(m.detail(isDesktop), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                                }
+                                                            },
+                                                            trailingIcon = { if (m == mode) Icon(Icons.Filled.Check, null) },
+                                                            onClick = {
+                                                                modeMenu = false
+                                                                mode = m
+                                                                // Each computer keeps its own.
+                                                                if (isDesktop) model.setPrefs(hostId, model.prefsOf(hostId).copy(mode = m.name))
+                                                                else prefs.edit().putString("portraitMode", m.name).apply()
+                                                            },
+                                                        )
+                                                    }
+                                                    if (isDesktop) {
+                                                        HorizontalDivider()
+                                                        DropdownMenuItem(
+                                                            text = {
+                                                                Column {
+                                                                    Text(if (privacy) "隐私屏保 开" else "隐私屏保 关")
+                                                                    Text("看整个桌面时，电脑自己的屏幕保持黑屏", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                                }
+                                                            },
+                                                            trailingIcon = { if (privacy) Icon(Icons.Filled.Check, null) },
+                                                            onClick = {
+                                                                modeMenu = false
+                                                                togglePrivacy()
+                                                            },
+                                                        )
+                                                    }
+                                                    HorizontalDivider()
+                                                    DropdownMenuItem(
+                                                        text = { Text("编辑布局") }, leadingIcon = { Icon(Icons.Outlined.Tune, null) },
+                                                        onClick = { modeMenu = false; editing = true },
+                                                    )
+                                                }
+                                            }
                                         }
-                                    },
-                                    trailingIcon = { if (privacy) Icon(Icons.Filled.Check, null) },
-                                    onClick = {
-                                        modeMenu = false
-                                        privacy = !privacy
-                                        model.setPrefs(hostId, model.prefsOf(hostId).copy(privacy = privacy))
-                                    },
-                                )
-                            }
-                        }
-                    }
-                    // 鼠标 or 触摸, and the clicks a single tap can't give.
-                    if (isDesktop) Box {
-                        FilledTonalIconButton(onClick = { mouseMenu = true }) {
-                            Icon(if (pointer) Icons.Outlined.Mouse else Icons.Outlined.TouchApp, if (pointer) "鼠标" else "触摸")
-                        }
-                        DropdownMenu(expanded = mouseMenu, onDismissRequest = { mouseMenu = false }) {
-                            listOf(true to "鼠标", false to "触摸").forEach { (on, name) ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Column {
-                                            Text(name)
-                                            Text(
-                                                if (on) "单指移动 · 轻点点击 · 双指滚动 · 长按拖动" else "点哪里就点哪里 · 长按右键",
-                                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        StreamBarItem.MOUSE -> {
+                                            // 鼠标 or 触摸, and the clicks a single tap can't give.
+                                            Box {
+                                                BarButton(cell, onClick = { mouseMenu = true }) {
+                                                    Icon(if (pointer) Icons.Outlined.Mouse else Icons.Outlined.TouchApp, if (pointer) "鼠标" else "触摸")
+                                                }
+                                                DropdownMenu(expanded = mouseMenu, onDismissRequest = { mouseMenu = false }) {
+                                                    listOf(true to "鼠标", false to "触摸").forEach { (on, name) ->
+                                                        DropdownMenuItem(
+                                                            text = {
+                                                                Column {
+                                                                    Text(name)
+                                                                    Text(
+                                                                        if (on) "单指移动 · 轻点点击 · 双指滚动 · 长按拖动" else "点哪里就点哪里 · 长按右键",
+                                                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    )
+                                                                }
+                                                            },
+                                                            trailingIcon = { if (pointer == on) Icon(Icons.Filled.Check, null) },
+                                                            onClick = {
+                                                                mouseMenu = false
+                                                                pointer = on
+                                                                prefs.edit().putBoolean("desktopPointer", on).apply()
+                                                            },
+                                                        )
+                                                    }
+                                                    HorizontalDivider()
+                                                    DropdownMenuItem(text = { Text("右键") }, onClick = { mouseMenu = false; mainInput.click(cursor.value, 1) })
+                                                    DropdownMenuItem(text = { Text("双击") }, onClick = { mouseMenu = false; mainInput.doubleClick(cursor.value) })
+                                                }
+                                            }
+                                        }
+                                        StreamBarItem.SPLIT -> {
+                                            // 分屏: another window of the computer below this one, both live.
+                                            Box {
+                                                BarButton(cell, onClick = { splitMenu = true }) {
+                                                    Icon(Icons.Outlined.HorizontalSplit, "分屏", tint = if (split != null) MaterialTheme.colorScheme.primary else androidx.compose.material3.LocalContentColor.current)
+                                                }
+                                                DropdownMenu(expanded = splitMenu, onDismissRequest = { splitMenu = false }) {
+                                                    if (split != null) {
+                                                        DropdownMenuItem(
+                                                            text = { Text("关闭分屏", color = MaterialTheme.colorScheme.error) },
+                                                            onClick = { splitMenu = false; split = null; splitActive = false },
+                                                        )
+                                                        HorizontalDivider()
+                                                    }
+                                                    Text(
+                                                        if (split == null) "分屏：下半屏显示" else "下半屏换成",
+                                                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                                    )
+                                                    val apps = model.snapshot?.apps?.filter { it.windows.isNotEmpty() } ?: emptyList()
+                                                    apps.forEach { app ->
+                                                        app.windows.filter { it.windowId != target.windowId }.forEach { w ->
+                                                            DropdownMenuItem(
+                                                                text = { Text(if (w.title.isEmpty() || w.title == app.name) app.name else "${app.name} · ${w.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                                                trailingIcon = { if (w.windowId == split?.windowId) Icon(Icons.Filled.Check, null) },
+                                                                onClick = {
+                                                                    splitMenu = false
+                                                                    if (w.minimized || w.otherSpace) model.focus(w)
+                                                                    split = StreamTarget(w.windowId, w.title.ifEmpty { app.name }, app.id, w.bounds)
+                                                                    splitActive = true
+                                                                },
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        StreamBarItem.KEYS -> Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = keysRoom.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
+                                        ) {
+                                    // The phone's copied text, onto the computer's clipboard and pasted into the window.
+                                    FilledTonalButton(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            model.clipboard.pasteToComputer { input.key("v", listOf("cmd")) }
+                                        },
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
+                                        modifier = Modifier.height(38.dp),
+                                    ) { Text("粘贴到电脑") }
+                                    KEYS.forEach { (label, key, mods) ->
+                                        FilledTonalButton(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                input.key(key, mods)
+                                            },
+                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
+                                            modifier = Modifier.height(38.dp),
+                                        ) { Text(label) }
+                                    }
+                                        }
+                                        // Pasted into the window shown; the whole desktop only saves.
+                                        StreamBarItem.FILES -> BarButton(cell, onClick = { pickFiles.launch("*/*") }) { Icon(StreamBarItem.FILES.icon, "传文件") }
+                                        StreamBarItem.MORE -> Box {
+                                            BarButton(cell, onClick = { moreMenu = true }) { Icon(Icons.Filled.MoreVert, "更多") }
+                                            DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
+                                                DropdownMenuItem(text = { Text("放到主屏幕") }, onClick = { moreMenu = false; pinHome() })
+                                                DropdownMenuItem(text = { Text("分享直达链接") }, onClick = { moreMenu = false; shareLink() })
+                                            }
+                                        }
+                                        StreamBarItem.KEYBOARD -> {
+                                            BarButton(cell, onClick = { typing = !typing }) {
+                                                Icon(if (typing) Icons.Outlined.KeyboardHide else Icons.Outlined.Keyboard, if (typing) "收起键盘" else "打字")
+                                            }
+                                        }
+                                        StreamBarItem.ENTER -> {
+                                            BarButton(cell, main = true, onClick = {
+                                                if (typing && text.isNotEmpty()) {
+                                                    input.type(text, submit = true)
+                                                    text = ""
+                                                } else {
+                                                    input.key("enter", emptyList())
+                                                }
+                                            }) { Icon(Icons.Filled.ArrowUpward, "回车") }
+                                        }
+                                        StreamBarItem.PASTE -> BarButton(cell, onClick = {
+                                            model.clipboard.pasteToComputer { input.key("v", listOf("cmd")) }
+                                        }) { Icon(StreamBarItem.PASTE.icon, "粘贴到电脑") }
+                                        StreamBarItem.RIGHT_CLICK -> BarButton(cell, onClick = { mainInput.click(cursor.value, 1) }) {
+                                            Icon(StreamBarItem.RIGHT_CLICK.icon, "右键")
+                                        }
+                                        StreamBarItem.PRIVACY -> BarButton(cell, onClick = { togglePrivacy() }) {
+                                            Icon(
+                                                StreamBarItem.PRIVACY.icon, if (privacy) "隐私屏保 开" else "隐私屏保 关",
+                                                tint = if (privacy) MaterialTheme.colorScheme.primary else androidx.compose.material3.LocalContentColor.current,
                                             )
                                         }
-                                    },
-                                    trailingIcon = { if (pointer == on) Icon(Icons.Filled.Check, null) },
-                                    onClick = {
-                                        mouseMenu = false
-                                        pointer = on
-                                        prefs.edit().putBoolean("desktopPointer", on).apply()
-                                    },
-                                )
-                            }
-                            HorizontalDivider()
-                            DropdownMenuItem(text = { Text("右键") }, onClick = { mouseMenu = false; mainInput.click(cursor.value, 1) })
-                            DropdownMenuItem(text = { Text("双击") }, onClick = { mouseMenu = false; mainInput.doubleClick(cursor.value) })
-                        }
-                    }
-                    // 分屏: another window of the computer below this one, both live.
-                    Box {
-                        FilledTonalIconButton(onClick = { splitMenu = true }) {
-                            Icon(Icons.Outlined.HorizontalSplit, "分屏", tint = if (split != null) MaterialTheme.colorScheme.primary else androidx.compose.material3.LocalContentColor.current)
-                        }
-                        DropdownMenu(expanded = splitMenu, onDismissRequest = { splitMenu = false }) {
-                            if (split != null) {
-                                DropdownMenuItem(
-                                    text = { Text("关闭分屏", color = MaterialTheme.colorScheme.error) },
-                                    onClick = { splitMenu = false; split = null; splitActive = false },
-                                )
-                                HorizontalDivider()
-                            }
-                            Text(
-                                if (split == null) "分屏：下半屏显示" else "下半屏换成",
-                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                            )
-                            val apps = model.snapshot?.apps?.filter { it.windows.isNotEmpty() } ?: emptyList()
-                            apps.forEach { app ->
-                                app.windows.filter { it.windowId != target.windowId }.forEach { w ->
-                                    DropdownMenuItem(
-                                        text = { Text(if (w.title.isEmpty() || w.title == app.name) app.name else "${app.name} · ${w.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                        trailingIcon = { if (w.windowId == split?.windowId) Icon(Icons.Filled.Check, null) },
-                                        onClick = {
-                                            splitMenu = false
-                                            if (w.minimized || w.otherSpace) model.focus(w)
-                                            split = StreamTarget(w.windowId, w.title.ifEmpty { app.name }, app.id, w.bounds)
-                                            splitActive = true
-                                        },
-                                    )
+                                        StreamBarItem.HOME -> BarButton(cell, onClick = { pinHome() }) { Icon(StreamBarItem.HOME.icon, "放到主屏幕") }
+                                        StreamBarItem.SHARE -> BarButton(cell, onClick = { shareLink() }) { Icon(StreamBarItem.SHARE.icon, "分享直达链接") }
+                                    }
                                 }
                             }
                         }
+                        if (fits) buttons(Modifier.weight(1f))
+                        else Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) { buttons(Modifier.width(160.dp)) }
+                        // 编辑布局 is in 显示; with that hidden, here, so that it is always found.
+                        if (editInRow) BarButton(cell, onClick = { editing = true }) { Icon(Icons.Outlined.Tune, "编辑布局") }
                     }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
-                    ) {
-                        // The phone's copied text, onto the computer's clipboard and pasted into the window.
-                        FilledTonalButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                model.clipboard.pasteToComputer { input.key("v", listOf("cmd")) }
-                            },
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
-                            modifier = Modifier.height(38.dp),
-                        ) { Text("粘贴到电脑") }
-                        KEYS.forEach { (label, key, mods) ->
-                            FilledTonalButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    input.key(key, mods)
-                                },
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
-                                modifier = Modifier.height(38.dp),
-                            ) { Text(label) }
-                        }
-                    }
-                    // 发送文件, 放到主屏幕, 分享直达链接.
-                    Box {
-                        FilledTonalIconButton(onClick = { moreMenu = true }) { Icon(Icons.Filled.MoreVert, "更多") }
-                        DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
-                            DropdownMenuItem(text = { Text("发送文件") }, onClick = { moreMenu = false; pickFiles.launch("*/*") })
-                            val link = model.appLinks.linkFor(target)
-                            if (link != null) {
-                                DropdownMenuItem(text = { Text("放到主屏幕") }, onClick = {
-                                    moreMenu = false
-                                    if (!model.appLinks.pin(link)) model.alert = "这个桌面不支持添加快捷方式；长按 AnyRemote 的图标，最近用过的应用在那里"
-                                })
-                                DropdownMenuItem(text = { Text("分享直达链接") }, onClick = {
-                                    moreMenu = false
-                                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link.uri.toString())
-                                    context.startActivity(Intent.createChooser(send, "分享直达链接"))
-                                })
-                            }
-                        }
-                    }
-                    FilledTonalIconButton(onClick = { typing = !typing }) {
-                        Icon(if (typing) Icons.Outlined.KeyboardHide else Icons.Outlined.Keyboard, if (typing) "收起键盘" else "打字")
-                    }
-                    FilledIconButton(onClick = {
-                        if (typing && text.isNotEmpty()) {
-                            input.type(text, submit = true)
-                            text = ""
-                        } else {
-                            input.key("enter", emptyList())
-                        }
-                    }) { Icon(Icons.Filled.ArrowUpward, "回车") }
                 }
             }
         }
         if (switching) SwitcherSheet(model, target) { switching = false }
+        if (editing) StreamBarEditor(
+            bar,
+            onChange = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                bar = it
+                prefs.edit().putString(StreamBarLayout.KEY, it.saved).apply()
+            },
+            onDismiss = { editing = false },
+        )
         model.files.upload?.let {
             UploadCapsule(it, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 40.dp, start = 16.dp, end = 16.dp))
         } ?: model.clipboard.notice?.let {
             ClipCapsule(it, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 40.dp, start = 16.dp, end = 16.dp))
+        }
+    }
+}
+
+/// A round button of the bottom row, in a cell of the row's this wide; main: the filled one.
+@Composable
+private fun BarButton(cell: Dp, main: Boolean = false, onClick: () -> Unit, content: @Composable () -> Unit) {
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(cell, 48.dp)) {
+        // The cell keeps the room between buttons, not the 48 dp each would take.
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+            val m = Modifier.size(minOf(40.dp, cell - 1.dp))
+            if (main) FilledIconButton(onClick, m, content = content) else FilledTonalIconButton(onClick, m, content = content)
         }
     }
 }

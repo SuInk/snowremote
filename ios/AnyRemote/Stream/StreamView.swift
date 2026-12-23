@@ -480,6 +480,9 @@ private struct StreamControls<Split: View, Back: View>: View {
     let appLink: RemoteAppLink
     @Binding var homeScreenHelp: Bool
     @State private var switching = false
+    /// The row as edited (StreamBarLayout), and its editor.
+    @AppStorage(StreamBarLayout.key) private var savedBar = ""
+    @State private var editing = false
     @ViewBuilder var split: Split
     @ViewBuilder var back: Back
 
@@ -507,12 +510,21 @@ private struct StreamControls<Split: View, Back: View>: View {
                     // Spread over the row when everything fits, else swiped through.
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 0) { strip(p) }
-                            .padding(.trailing, 10)
+                            .padding(.trailing, p == .display ? 0 : 10)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 0) { strip(p) }
-                                .padding(.trailing, 14)
+                                .padding(.trailing, p == .display ? 0 : 14)
                         }
+                    }
+                    if p == .display { // outside what is swiped through: always in sight
+                        cell("slider.horizontal.3", "编辑") {
+                            panel = nil // the row shows what is changed
+                            editing = true
+                        }
+                        .accessibilityLabel("编辑布局")
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.trailing, 12)
                     }
                 }
                 .foregroundStyle(.white)
@@ -525,34 +537,20 @@ private struct StreamControls<Split: View, Back: View>: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
             } else {
-            HStack(spacing: 0) {
-                back.named("返回")
-                tab(.apps, "square.grid.2x2", "切换").named("切换")
-                tab(.display, session.mode.symbol, "显示").named("显示")
-                if session.target.isDesktop {
-                    tab(.mouse, session.pointer ? "cursorarrow" : "hand.point.up.left", "鼠标").named(session.pointer ? "鼠标" : "触摸")
+            // Side by side while they fit; with more buttons added than that, swiped through.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 0) {
+                    back.named("返回")
+                    ForEach(shownItems) { button($0) }
+                    if layout.hidden.contains(.display) { editButton }
                 }
-                tab(.keys, "command", "按键").named("快捷键")
-                split.named("分屏")
-                AttachMenu(symbol: "paperclip") { model.send(files: $0, pasteInto: active.target.window.windowID) }.named("传文件")
-                if model.snapshot?.host.windowVoice == true {
-                    Button { voice.start(model) } label: {
-                        Image(systemName: "mic").font(.system(size: 16, weight: .semibold)).frame(width: 36, height: 36)
+                HStack(spacing: 0) {
+                    back.named("返回").frame(width: 40)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 0) { ForEach(shownItems) { button($0).frame(width: 44) } }
                     }
-                    .glassButtonStyle()
-                    .buttonBorderShape(.circle)
-                    .accessibilityLabel("说话")
-                    .named("说话")
+                    if layout.hidden.contains(.display) { editButton.frame(width: 40) }
                 }
-                Button {
-                    typing.toggle()
-                } label: {
-                    Image(systemName: typing ? "keyboard.chevron.compact.down" : "keyboard").frame(width: 36, height: 36)
-                }
-                .glassButtonStyle()
-                .buttonBorderShape(.circle)
-                .accessibilityLabel(typing ? "收起键盘" : "打字")
-                .named(typing ? "收起" : "键盘")
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 6)
@@ -565,6 +563,82 @@ private struct StreamControls<Split: View, Back: View>: View {
         }
         .animation(.easeOut(duration: 0.15), value: panel)
         .sheet(isPresented: $switching) { SwitcherSheet(current: session.target) }
+        .sheet(isPresented: $editing) { StreamBarEditor() }
+    }
+
+    private var layout: StreamBarLayout { StreamBarLayout(saved: savedBar) }
+
+    /// The row's buttons as edited, less those with nothing to do here. While typing, the button
+    /// that puts the keyboard away is there even when hidden.
+    private var shownItems: [StreamBarItem] {
+        let l = layout
+        return l.order.filter { item in
+            switch item {
+            case .mouse where !session.target.isDesktop, .rightClick where !session.target.isDesktop,
+                 .privacy where !session.target.isDesktop: return false
+            case .home where session.target.isDesktop, .share where session.target.isDesktop: return false
+            case .voice where model.snapshot?.host.windowVoice != true: return false
+            case .keyboard where typing: return true
+            default: return !l.hidden.contains(item)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func button(_ item: StreamBarItem) -> some View {
+        switch item {
+        case .apps: tab(.apps, "square.grid.2x2", "切换").named("切换")
+        case .display: tab(.display, session.mode.symbol, "显示").named("显示")
+        case .mouse: tab(.mouse, session.pointer ? "cursorarrow" : "hand.point.up.left", "鼠标").named(session.pointer ? "鼠标" : "触摸")
+        case .keys: tab(.keys, "command", "按键").named("快捷键")
+        case .split: split.named("分屏")
+        case .files:
+            AttachMenu(symbol: "paperclip") { model.send(files: $0, pasteInto: active.target.window.windowID) }.named("传文件")
+        case .voice: action("mic", "说话") { voice.start(model) }
+        case .keyboard:
+            Button {
+                typing.toggle()
+            } label: {
+                Image(systemName: typing ? "keyboard.chevron.compact.down" : "keyboard").frame(width: 36, height: 36)
+            }
+            .glassButtonStyle()
+            .buttonBorderShape(.circle)
+            .accessibilityLabel(typing ? "收起键盘" : "打字")
+            .named(typing ? "收起" : "键盘")
+        case .paste:
+            PasteToComputerButton(compact: true) { active.key("v", modifiers: ["cmd"]) }
+                .frame(width: 36, height: 36)
+                .named("粘贴")
+        case .enter: action("return", "回车") { active.key("enter") }
+        case .rightClick: action("contextualmenu.and.cursorarrow", "右键") { session.click(at: session.cursor, button: 1) }
+        case .sound: action(model.soundOn ? "speaker.wave.2" : "speaker.slash", "声音", on: model.soundOn) { model.soundOn.toggle() }
+        case .privacy: action(session.privacy ? "eye.slash" : "eye", "隐私", label: "隐私屏保", on: session.privacy) { session.privacy.toggle() }
+        case .home: action("plus.app", "主屏幕", label: "放到主屏幕") { homeScreenHelp = true }
+        case .share:
+            ShareLink(item: appLink.url) { Image(systemName: "square.and.arrow.up").font(.system(size: 16, weight: .semibold)).frame(width: 36, height: 36) }
+                .glassButtonStyle()
+                .accessibilityLabel("分享直达链接")
+                .named("分享")
+        }
+    }
+
+    /// 编辑布局 is in 显示; with that hidden, in the row, so that it is always found.
+    private var editButton: some View {
+        action("slider.horizontal.3", "编辑", label: "编辑布局") { editing = true }
+    }
+
+    /// A button that does one thing; lit while what it turns on is on.
+    private func action(_ symbol: String, _ name: String, label: String? = nil, on: Bool = false, _ f: @escaping () -> Void) -> some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            f()
+        } label: {
+            Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).frame(width: 36, height: 36).foregroundStyle(on ? Color.accentColor : .white)
+        }
+        .glassButtonStyle()
+        .accessibilityLabel(label ?? name)
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .named(name)
     }
 
     private func tab(_ p: StreamPanel, _ symbol: String, _ label: String) -> some View {
@@ -575,13 +649,10 @@ private struct StreamControls<Split: View, Back: View>: View {
             Image(systemName: symbol)
                 .font(.system(size: 16, weight: .semibold))
                 .frame(width: 36, height: 36)
-                .foregroundStyle(panel == p ? Color.accentColor : .white)
-                .background(Circle().fill(Color.white.opacity(panel == p ? 0.15 : 0)))
         }
         .glassButtonStyle()
         .buttonBorderShape(.circle)
         .accessibilityLabel(label)
-        .accessibilityAddTraits(panel == p ? .isSelected : [])
     }
 
     @ViewBuilder

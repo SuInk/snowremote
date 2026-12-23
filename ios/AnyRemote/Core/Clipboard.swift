@@ -65,17 +65,23 @@ extension AppModel {
 /// 粘贴到电脑: the system's paste button (no "allow paste" question), styled to sit among the chips.
 struct PasteToComputerButton: View {
     @EnvironmentObject private var model: AppModel
+    var compact = false // the icon alone, in the row under a remote screen
     var paste: (() -> Void)?
 
+    @ViewBuilder
     var body: some View {
+        if compact {
+            button.labelStyle(.iconOnly).buttonBorderShape(.circle).controlSize(.mini).tint(.white.opacity(0.18))
+        } else {
+            button.labelStyle(.titleAndIcon).buttonBorderShape(.capsule).controlSize(.regular).tint(.white.opacity(0.18))
+        }
+    }
+
+    private var button: some View {
         PasteButton(payloadType: String.self) { strings in
             let text = strings.joined(separator: "\n")
             DispatchQueue.main.async { model.pasteClipboardToComputer(text, paste: paste) }
         }
-        .labelStyle(.titleAndIcon)
-        .buttonBorderShape(.capsule)
-        .tint(.white.opacity(0.18))
-        .controlSize(.regular)
         .accessibilityLabel("把手机剪贴板粘贴到电脑")
     }
 }
