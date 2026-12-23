@@ -284,9 +284,10 @@ private struct WindowList: View {
         let nothingOpen = snapshot.apps.allSatisfy { $0.windows.isEmpty || $0.category == "terminal" } 
 
         return List {
-            if snapshot.host.screenLocked || PermissionBanner.needed(snapshot.host) {
+            let lock = snapshot.host.screenLocked || model.lockOpening
+            if lock || PermissionBanner.needed(snapshot.host) {
                 Section {
-                    if snapshot.host.screenLocked { WindowsLockBanner(host: snapshot.host) }
+                    if lock { WindowsLockBanner(host: snapshot.host) }
                     if PermissionBanner.needed(snapshot.host) {
                         PermissionBanner(host: snapshot.host, compact: true)
                     }
@@ -591,13 +592,12 @@ private struct WindowsLockBanner: View {
     let host: HostInfo
 
     var body: some View {
-        let working = model.unlockStatus?.phase == .working
+        let phase = LockPhase(host: host, status: model.unlockStatus)
         HStack(spacing: 12) {
-            Image(systemName: "lock.fill").foregroundStyle(.orange)
-                .symbolEffect(.pulse, isActive: working)
+            LockGlyph(phase: phase)
             VStack(alignment: .leading, spacing: 2) {
-                Text("电脑已锁屏").font(.subheadline.weight(.semibold))
-                Text(detail).font(.footnote).foregroundStyle(.secondary)
+                Text(phase.title).font(.subheadline.weight(.semibold))
+                Text(phase == .opened ? "可以看到和操作窗口了" : detail).font(.footnote).foregroundStyle(.secondary)
             }
             Spacer()
             if host.canUnlock {
@@ -615,9 +615,11 @@ private struct WindowsLockBanner: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.orange)
-                .disabled(working)
+                .disabled(phase != .locked)
+                .opacity(phase == .opened ? 0 : 1)
             }
         }
+        .lockShake(model.unlockFailures)
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))

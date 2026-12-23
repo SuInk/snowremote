@@ -1,5 +1,6 @@
 package com.anyremote.app.ui
 
+import androidx.compose.animation.core.tween
 import android.graphics.Bitmap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -246,7 +247,9 @@ private fun WindowList(model: AppModel, snapshot: StateSnapshot, query: String) 
         }
         LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
             // Locked: what's happening and the way to unlock, above the windows.
-            if (snapshot.host.screenLocked) item(key = "lock") { LockBanner(model, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+            if (snapshot.host.screenLocked || model.unlock.opening) item(key = "lock") {
+                LockBanner(model, Modifier.animateItem(fadeOutSpec = tween(LockMotion.FADE)).padding(horizontal = 16.dp, vertical = 8.dp))
+            }
             if (permissionsMissing(snapshot.host)) item(key = "permissions") { PermissionBanner(snapshot.host, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
 
             if (nothing) {

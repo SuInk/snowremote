@@ -90,7 +90,9 @@ func (a *App) maybeAutoUnlockRemoteHost(host protocol.HostInfo) {
 
 func (a *App) handleUnlockResult(res protocol.UnlockHostResult) {
 	a.unlockInProgress = false
+	was := a.snapshot.Host
 	a.snapshot.Host.ScreenLocked = res.ScreenLocked
+	a.noteUnlocked(was)
 	if !res.Success {
 		a.unlockFailedThisLock = true
 		a.unlockBannerIsErr = true
@@ -135,7 +137,7 @@ func (a *App) renderTopUnlockBanners(c *ui.Context) {
 		_, saved := a.authStore.GetUnlockMeta(a.snapshot.Host.HostID)
 		ui.Row(c.Key("top-lock-strip")).FillWidth().Padding(8, 14).Gap(8).AlignItems(ui.Center).
 			Background(t.Warning.Alpha(0.12)).Children(func() {
-			sf(c, "lock.fill", svgLock, 14).Color(t.Warning)
+			lockGlyph(c, "top-lock", 14, t.Warning, a.unlockInProgress, false)
 			msg := tr("远端 Mac 已锁屏（解锁后可操控桌面窗口）")
 			if a.unlockInProgress {
 				msg = tr("正在唤醒并解锁远端 Mac…")
@@ -284,7 +286,7 @@ func (a *App) renderMacLockCard(c *ui.Context, keyPrefix string, autoUnlock, sav
 	h := a.snapshot.Host
 	groupedCard(c, func() {
 		ui.Row(c.Key(keyPrefix+"-card")).FillWidth().MinHeight(52).Padding(10, 12).Gap(12).AlignItems(ui.Center).Children(func() {
-			sf(c, "lock.fill", svgLock, 16).Color(t.Text.Alpha(0.7))
+			lockGlyph(c, keyPrefix+"-lock", 16, t.Text.Alpha(0.7), a.unlockInProgress, false)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 				title := tr("已锁屏")
 				if h.Hostname != "" {

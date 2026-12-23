@@ -37,6 +37,7 @@ type desktopStreamState struct {
 	// Silky password & unlock flow state
 	unlockShowPwd     bool      // reveal password characters while typing
 	unlockErrAt       time.Time // timestamp of last wrong-password failure (drives macOS horizontal shake)
+	lockOpenedAt      time.Time // when the connected computer was last seen unlocking (lock_motion.go)
 	pendingUnlockPwd  string    // password typed before TCP/WS handshake completed, sent right on connect
 	pendingUnlockKeep bool      // remember-password flag captured alongside pendingUnlockPwd
 	unlockSheetOpen   bool      // sheet to pre-save or update unlock password while remote Mac is unlocked
@@ -511,7 +512,14 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 			return a.desktopStreamInput(ev, win.WindowID, b.W, b.H, fw, fh)
 		})
 	}
+	locked := a.snapshot.Host.ScreenLocked && !a.settings.ViewOnly
+	opening := !a.settings.ViewOnly && a.lockOpening(c)
 	stage.Children(func() {
+		veilTo := float32(0)
+		if locked || opening {
+			veilTo = 1
+		}
+		veil := stage.AnimateTo("ds-veil", veilTo, ui.Animation{Duration: lockFade, NonMotion: true})
 		if a.streamBitmap == nil {
 			switch {
 			case a.isControllingLocalMac() && a.streamPermBlocked:
@@ -522,8 +530,9 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 						a.triggerPermissionGuide(permissionflow.ScreenRecording)
 					}
 				})
-			case a.snapshot.Host.ScreenLocked && !a.settings.ViewOnly:
-				a.renderStreamLockedOverlay(c)
+			case locked || opening:
+				lockVeil(c, 1)
+				a.renderStreamLockedOverlay(c, opening)
 			case a.viewerStills[win.WindowID] != nil:
 				// A tab chosen again: its last picture, to look at only, until the new one comes.
 				ui.Image(c, a.viewerStills[win.WindowID]).Fit(ui.Contain).Fill()
@@ -540,12 +549,15 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 			}
 			return
 		}
-		if a.snapshot.Host.ScreenLocked && !a.settings.ViewOnly {
-			ui.Image(c, a.streamBitmap).Fit(ui.Contain).Fill().Blur(16)
-			a.renderStreamLockedOverlay(c)
+		img := ui.Image(c.Key("ds-picture"), a.streamBitmap).Fit(ui.Contain).Fill()
+		if veil > 0.01 {
+			img.Blur(16 * veil)
+			lockVeil(c, veil)
+		}
+		if locked || opening {
+			a.renderStreamLockedOverlay(c, opening)
 			return
 		}
-		ui.Image(c, a.streamBitmap).Fit(ui.Contain).Fill()
 		if a.settings.ShowStatsHUD {
 			a.renderStreamStats(c, b.W, b.H)
 		}

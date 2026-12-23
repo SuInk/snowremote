@@ -1008,6 +1008,7 @@
   "返回我的设备": "Back to My Devices",
   "主窗口": "Main window",
   "%s 已锁屏": "%s is locked",
+  "%s 已解锁": "%s is unlocked",
   "输入登录密码，点亮屏幕并解锁": "Enter the login password to wake and unlock it",
   "输入 %s 的登录密码，点亮屏幕并解锁": "Enter %s's login password to wake and unlock it",
   "正在解锁…": "Unlocking…",
