@@ -269,6 +269,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 noteAIStatus(s)
                 // The first picture of a connection: ask for the desktop picture, for the computers list.
                 if (snapshot == null) core?.requestThumbnails(WALLPAPER_ID.toString(), 640)
+                unlock.noteLocked(snapshot?.host, s.host)
                 snapshot = s
                 openCreated(s)
                 reopenLast(s)

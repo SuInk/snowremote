@@ -3,6 +3,7 @@ package uiapp
 import (
 	"image"
 	"image/color"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -104,6 +105,14 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 		}
 	}
 	saveSnap(t, tt, "unlock_2_failed.png")
+	app.unlockInProgress = true
+	for i := 0; i < 8; i++ { // breathing keeps everything in place
+		tt.Advance(100 * time.Millisecond)
+		same("unlocking")
+	}
+	saveSnap(t, tt, "unlock_2_working.png")
+	app.unlockInProgress = false
+	tt.Frame()
 	// The way in is at the bottom of the preview, as 进入桌面 is, and the preview keeps its size.
 	at, ok := tt.Find("解锁并进入")
 	if gap := stage.Y + stage.H - at.Y - at.H; !ok || gap < previewDockBottom-1 || gap > previewDockBottom+1 || at.H != previewActionH {
@@ -122,6 +131,54 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 	tt.Advance(400 * time.Millisecond)
 	saveSnap(t, tt, "unlock_4_small.png")
 	tt.SetSize(1280, 820)
+	tt.Frame()
+
+	// Unlocked: the lock opens, stays a moment, and leaves the way in.
+	mac.locked.Store(false)
+	app.handleUnlockResult(protocol.UnlockHostResult{Success: true, Message: done})
+	tt.Frame()
+	if !tt.HasText("Studio 已解锁") || tt.HasText("解锁并进入") {
+		t.Fatalf("the lock did not open: %v", tt.Texts())
+	}
+	same("the lock opening")
+	saveSnap(t, tt, "unlock_5_open.png")
+	if !pump(t, tt, 3*time.Second, func() bool { return tt.HasText("进入桌面") && !tt.HasText("Studio 已解锁") }) {
+		t.Fatalf("the lock stayed: %v", tt.Texts())
+	}
+	tt.Advance(400 * time.Millisecond)
+	saveSnap(t, tt, "unlock_6_clear.png")
+
+	// The same over the desktop's picture: the lock fades above it, and only then is it gone.
+	win := protocol.WindowInfo{WindowID: 11, Title: "Notes"}
+	page, mode := app.page, app.mode
+	app.mode, app.activeWindow = modeWindowStream, &win
+	app.streamBitmap = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 160, 90)))
+	mac.locked.Store(true)
+	_ = app.conn.RefreshState()
+	if !pump(t, tt, 5*time.Second, func() bool { return tt.HasText("解锁并进入") }) {
+		t.Fatalf("no lock over the picture: %v", tt.Texts())
+	}
+	tt.Advance(400 * time.Millisecond)
+	saveSnap(t, tt, "unlock_7_stream.png")
+	mac.locked.Store(false)
+	app.handleUnlockResult(protocol.UnlockHostResult{Success: true, Message: done})
+	app.streamBitmap = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 160, 90)))
+	tt.Frame()
+	open := 0
+	for _, s := range tt.Texts() {
+		if strings.HasSuffix(s, "已解锁") {
+			open++
+		}
+	}
+	if open != 1 {
+		t.Fatalf("the lock over the picture did not open: %v", tt.Texts())
+	}
+	time.Sleep(lockOpenHold)
+	tt.Advance(100 * time.Millisecond)
+	saveSnap(t, tt, "unlock_8_stream_fading.png")
+	tt.Advance(400 * time.Millisecond)
+	saveSnap(t, tt, "unlock_9_stream_clear.png")
+	app.page, app.mode, app.activeWindow, app.streamBitmap = page, mode, nil, nil
 	tt.Frame()
 
 	const checked = "Mac 密码校验通过，已开启自动解锁"

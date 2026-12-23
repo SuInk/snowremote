@@ -1776,9 +1776,11 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			return clientconn.Callbacks{
 				OnSnapshot: func(s protocol.StateSnapshot) {
 					a.runUI(func() {
-						wasLocked := a.snapshot.Host.ScreenLocked
+						was := a.snapshot.Host
+						wasLocked := was.ScreenLocked
 						a.noteAIStatus(s)
 						a.snapshot = s
+						a.noteUnlocked(was)
 						if !wasLocked && s.Host.ScreenLocked {
 							a.unlockFailedThisLock = false
 						}

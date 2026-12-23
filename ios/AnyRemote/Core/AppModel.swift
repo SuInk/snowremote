@@ -82,6 +82,10 @@ final class AppModel: ObservableObject {
     @Published var alert: String?
     /// Unlocking the computer's screen: the last news, what is saved, and the password sheet.
     @Published private(set) var unlockStatus: UnlockStatus?
+    /// Goes up each time unlocking fails: what shakes watches it.
+    @Published private(set) var unlockFailures = 0
+    /// The computer has just been unlocked: its open lock still shows (LockMotion).
+    @Published private(set) var lockOpening = false
     @Published private(set) var unlockSettings = UnlockSettings()
     @Published var unlockSheet = false
     /// The port forwarding sheet is up.
@@ -525,11 +529,12 @@ final class AppModel: ObservableObject {
             }
         case MobilecoreEventSnapshot:
             if let s = try? dec.decode(StateSnapshot.self, from: data) {
-                if s.host.screenLocked, snapshot?.host.screenLocked != true, unlockStatus?.phase != .working {
-                    unlockStatus = nil // a new lock: forget how the last one went
+                if s.host.screenLocked, unlockStatus?.phase == .done || snapshot?.host.screenLocked != true && unlockStatus?.phase != .working {
+                    unlockStatus = nil // a new lock (or locked still): forget how the last one went
                 }
                 noteAIStatus(s)
                 let first = snapshot == nil
+                if let was = snapshot?.host, was.screenLocked, !s.host.screenLocked, was.hostID == s.host.hostID { openLock() }
                 snapshot = s
                 if first { requestScreenStill() }
                 loadUnlockSettings()
@@ -542,7 +547,8 @@ final class AppModel: ObservableObject {
         case MobilecoreEventUnlock:
             if let u = try? dec.decode(UnlockStatus.self, from: data) {
                 unlockStatus = u
-                if u.wrongPassword { unlockSheet = true }
+                if u.phase == .failed { unlockFailures += 1 }
+                if u.wrongPassword { askPasswordAgain() }
                 loadUnlockSettings()
             }
         case MobilecoreEventArranging:
@@ -929,6 +935,23 @@ final class AppModel: ObservableObject {
         guard let json = core?.unlockSettingsJSON(),
               let s = try? JSONDecoder().decode(UnlockSettings.self, from: Data(json.utf8)) else { return }
         if s != unlockSettings { unlockSettings = s }
+    }
+
+    /// Asks for the password once the banner's shake has been seen: the sheet comes over it.
+    private func askPasswordAgain() {
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(LockMotion.shake + 0.1))
+            if unlockStatus?.wrongPassword == true { unlockSheet = true }
+        }
+    }
+
+    /// Shows the lock open for a moment, then lets it go.
+    private func openLock() {
+        lockOpening = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(LockMotion.hold))
+            withAnimation(LockMotion.fading) { lockOpening = false }
+        }
     }
 
     /// Unlocks with the saved password, or asks for it when none is saved.

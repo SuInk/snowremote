@@ -154,12 +154,27 @@ struct StreamView: View {
     private func pane(_ s: StreamSession, isActive: Bool) -> some View {
         ZStack(alignment: .topTrailing) {
             RemoteScreen(session: s)
-            if !s.hasPicture || model.connection.phase != .connected { // no old picture passing for a live one
+            if lockCovers {
+                if !s.hasPicture, s.target.isDesktop { backdrop }
+            } else if !s.hasPicture || model.connection.phase != .connected { // no old picture passing for a live one
                 waiting
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background { if s.target.isDesktop { backdrop } }
             }
-            if s.arranging, s.hasPicture, model.connection.phase == .connected {
+            ZStack {
+                if lockCovers {
+                    ZStack {
+                        Rectangle().fill(.ultraThinMaterial).environment(\.colorScheme, .dark)
+                        Color.black.opacity(0.4)
+                        lockCard.padding(32)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture {} // not the picture's
+                    .transition(.opacity)
+                }
+            }
+            .animation(LockMotion.fading, value: lockCovers)
+            if !lockCovers, s.arranging, s.hasPicture, model.connection.phase == .connected {
                 // Takes the touches meant for the picture until the windows are where they go.
                 ZStack {
                     Color.black.opacity(0.35)
@@ -300,14 +315,25 @@ struct StreamView: View {
         }
     }
 
+    /// The computer is locked: the lock goes over the picture, and stays while it starts again.
+    private var lockCovers: Bool {
+        guard model.connection.phase == .connected, let host = model.snapshot?.host else { return false }
+        return host.canUnlock && (host.screenLocked || model.lockOpening)
+    }
+
+    private var lockCard: some View {
+        LockBanner(dark: true)
+            .padding(20)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .foregroundStyle(Color.white)
+    }
+
     @ViewBuilder
     private var waiting: some View {
         let host = model.snapshot?.host
         VStack(spacing: 12) {
-            if let host, host.screenLocked {
-                LockBanner(dark: true)
-                    .padding(20)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            if let host, host.screenLocked || model.lockOpening {
+                lockCard
             } else if let host, !host.screenRecordingGranted {
                 Image(systemName: "exclamationmark.shield.fill").font(.largeTitle).foregroundStyle(.orange)
                 Text("电脑没有开启屏幕录制权限")

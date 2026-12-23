@@ -14,7 +14,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -29,14 +28,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -44,12 +44,22 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.UnlockStatus
+import kotlinx.coroutines.delay
 
-/// Shown once at the root: the password sheet whenever it's asked for, and keeps track of new locks.
+/// Shown once at the root: the password sheet whenever it's asked for, and lets an opened lock go.
 @Composable
 fun UnlockHost(model: AppModel) {
-    val locked = model.snapshot?.host?.screenLocked == true
-    LaunchedEffect(locked) { model.unlock.noteLocked(locked) }
+    LaunchedEffect(model.unlock.opening) {
+        if (!model.unlock.opening) return@LaunchedEffect
+        delay(LockMotion.HOLD)
+        model.unlock.opening = false
+    }
+    LaunchedEffect(model.unlock.askAgain) {
+        if (!model.unlock.askAgain) return@LaunchedEffect
+        delay(LockMotion.SHAKE + 100L)
+        model.unlock.askAgain = false
+        if (model.unlock.status?.wrongPassword == true) model.unlock.sheet = true
+    }
     if (model.unlock.sheet) UnlockSheet(model)
 }
 
@@ -64,12 +74,15 @@ fun UnlockSheet(model: AppModel) {
     var auto by remember { mutableStateOf(if (u.settings.saved) u.settings.auto || u.status?.wrongPassword == true else true) }
     var error by remember { mutableStateOf<String?>(null) }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    var refused by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        runCatching { focus.requestFocus() }
+    }
 
     fun submit() {
         if (password.isEmpty()) return
         val err = u.unlock(password, save, save && auto)
-        if (err != null) { error = err; return }
+        if (err != null) { error = err; refused++; return }
         password = ""
         u.sheet = false
     }
@@ -86,7 +99,7 @@ fun UnlockSheet(model: AppModel) {
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { submit() }),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    modifier = Modifier.fillMaxWidth().lockShake(refused).focusRequester(focus),
                 )
                 val note = error ?: if (u.status?.wrongPassword == true) "保存的密码不对了（可能在电脑上改过密码），请重新输入。" else null
                 Text(
@@ -120,22 +133,23 @@ private fun SwitchRow(label: String, on: Boolean, enabled: Boolean, set: (Boolea
 fun LockBanner(model: AppModel, modifier: Modifier = Modifier) {
     val u = model.unlock
     val status = u.status
-    val working = status?.phase == "working"
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val phase = LockPhase.of(model.snapshot?.host, status)
+    Column(modifier.lockShake(u.failures), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.Top) {
-            Icon(if (working) Icons.Outlined.LockOpen else Icons.Outlined.Lock, null, tint = Color(0xFFFF9F0A), modifier = Modifier.size(24.dp))
+            LockGlyph(phase, Modifier.size(24.dp))
             Spacer(Modifier.width(12.dp))
             Column {
-                Text(if (working) "正在解锁…" else "电脑已锁屏", fontWeight = FontWeight.SemiBold)
+                Text(phase.title, fontWeight = FontWeight.SemiBold)
                 Text(
-                    detail(model, status), style = MaterialTheme.typography.bodyMedium,
-                    color = if (status?.phase == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    if (phase == LockPhase.OPENED) "可以看到和操作窗口了" else detail(model, status), style = MaterialTheme.typography.bodyMedium,
+                    color = if (phase == LockPhase.LOCKED && status?.phase == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
         if (u.settings.canUnlock) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = { u.unlockNow() }, enabled = !working, modifier = Modifier.weight(1f)) {
+            // Opened: nothing left to press; the lock stays where it is.
+            Row(Modifier.alpha(if (phase == LockPhase.OPENED) 0f else 1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = { u.unlockNow() }, enabled = phase == LockPhase.LOCKED, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Outlined.LockOpen, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(if (u.settings.saved) "解锁" else "输入密码解锁")

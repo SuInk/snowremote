@@ -1,5 +1,10 @@
 package com.anyremote.app.stream
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import com.anyremote.app.ui.LockBanner
+import com.anyremote.app.ui.LockMotion
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -794,6 +799,13 @@ private fun ColumnScope.StreamPane(
         core?.setStreamCodec(VideoDecoder.preferredCodec())
         push(restart = true)
     }
+    // Unlocked: the picture starts again.
+    val locked = model.snapshot?.host?.screenLocked == true
+    var wasLocked by remember(target.windowId) { mutableStateOf(locked) }
+    if (!alongside) LaunchedEffect(locked) {
+        if (wasLocked && !locked && model.connection.connected) push(restart = true)
+        wasLocked = locked
+    }
     // The first window's stream started again (it replaces all): this one runs alongside again.
     if (alongside) {
         val first = remember(target.windowId) { followStarts }
@@ -1241,7 +1253,23 @@ private fun ColumnScope.StreamPane(
                 modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(30.dp),
             ) { Icon(Icons.Filled.Close, "关闭下半屏", Modifier.size(16.dp)) }
         }
-        if (videoSize == IntSize.Zero && jpeg == null) {
+        // Locked: the lock goes over the picture, which starts again once it is open.
+        val host = model.snapshot?.host
+        val lockShown = model.connection.connected && host != null && (host.canUnlock || videoSize == IntSize.Zero && jpeg == null) &&
+            (host.screenLocked || model.unlock.opening)
+        androidx.compose.animation.AnimatedVisibility(lockShown, enter = fadeIn(tween(LockMotion.FADE)), exit = fadeOut(tween(LockMotion.FADE))) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.fillMaxSize().background(Color(0xD90A0E18)).pointerInput(Unit) { detectTapGestures { } }, // not the picture's
+            ) {
+                Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = Color.White, modifier = Modifier.padding(32.dp)) {
+                    LockBanner(model, Modifier.padding(20.dp))
+                }
+            }
+        }
+        if (lockShown) {
+            // the lock says it
+        } else if (videoSize == IntSize.Zero && jpeg == null) {
             CircularProgressIndicator(color = Color.White.copy(alpha = 0.7f))
         } else if (target.windowId in model.arranging) {
             // Takes the touches meant for the picture until the windows are where they go.
