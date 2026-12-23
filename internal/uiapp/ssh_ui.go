@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/auth"
+	"anyremote/internal/devname"
 	"anyremote/internal/sshconn"
 )
 
@@ -78,8 +79,7 @@ func (a *App) sshPublicKey() string {
 	if st == nil {
 		return ""
 	}
-	name, _ := os.Hostname()
-	line, _ := st.PublicKey("anyremote@" + strings.TrimSuffix(name, ".local"))
+	line, _ := st.PublicKey("anyremote@" + devname.Get())
 	return line
 }
 

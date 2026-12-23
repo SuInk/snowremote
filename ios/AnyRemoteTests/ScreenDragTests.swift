@@ -64,4 +64,17 @@ final class TailscaleAddressTests: XCTestCase {
         XCTAssertFalse(AppModel.tailscaleAddress("ws://192.168.1.20:7890/ws"))
         XCTAssertFalse(AppModel.tailscaleAddress(""))
     }
+
+    func testAnAppWiderThanThePhoneFillsItsHeight() {
+        let phone = CGSize(width: 390, height: 780)
+        XCTAssertNil(WideFill.scale(picture: CGSize(width: 1200, height: 2400), screen: phone)) // the phone's shape
+        XCTAssertEqual(WideFill.scale(picture: CGSize(width: 1640, height: 2400), screen: phone)!, 780.0 / 2400, accuracy: 1e-6)
+        XCTAssertNil(WideFill.scale(picture: CGSize(width: 1920, height: 1080), screen: phone)) // a monitor
+        XCTAssertNil(WideFill.scale(picture: CGSize(width: 1640, height: 600), screen: CGSize(width: 780, height: 390))) // turned
+    }
+
+    func testAWideWindowGetsNoTallerThanReadable() {
+        XCTAssertEqual(WideFill.height(width: 820, screen: CGSize(width: 390, height: 780)), 1200, accuracy: 0.1)
+        XCTAssertEqual(WideFill.height(width: 820, screen: CGSize(width: 768, height: 960)), 1025, accuracy: 0.1) // a tablet: all of it
+    }
 }

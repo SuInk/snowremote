@@ -61,4 +61,16 @@ class ScreenDragTest {
         assertEquals(1f, ScreenDrag.trackpad(0.9f, 900f, 1000f, 0f, 1f))
         assertEquals(0f, ScreenDrag.trackpad(0.1f, -900f, 1000f, 0f, 1f))
     }
+
+    @Test fun anAppWiderThanThePhoneFillsItsHeight() {
+        assertEquals(null, WideFill.scale(1200f, 2400f, 390f, 780f)) // the phone's shape
+        assertEquals(780f / 2400f, WideFill.scale(1640f, 2400f, 390f, 780f)!!, 1e-6f)
+        assertEquals(null, WideFill.scale(1920f, 1080f, 390f, 780f)) // a monitor
+        assertEquals(null, WideFill.scale(1640f, 600f, 780f, 390f)) // turned
+    }
+
+    @Test fun aWideWindowGetsNoTallerThanReadable() {
+        assertEquals(1200f, WideFill.height(820f, 390f, 780f), 0.1f)
+        assertEquals(1025f, WideFill.height(820f, 768f, 960f), 0.1f) // a tablet: all of it
+    }
 }

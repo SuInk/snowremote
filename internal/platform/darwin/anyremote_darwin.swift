@@ -1188,10 +1188,8 @@ final class PhoneScreen: @unchecked Sendable {
     }
     private var asked = (w: 0, h: 0)          // the size last asked for: size, unless windows needed it wider
     private var away = false                  // see setAway
-    private var needWidth = 0                 // what the app in front needs, 0 when it goes as narrow as a phone's screen
+    private var needWidth = 0                 // what the widest app shown so far needs; only grows while the screen is up
     private var refused = (w: 0, h: 0)        // a widened shape the screen wouldn't take, not tried again
-    private var narrowest: [UInt32: CGFloat] = [:] // the windows that won't go that narrow, and how narrow they go
-    private var frontPID: pid_t = 0           // the app in front when last looked at, on settleQueue
     private var users = 0
     private var generation = 0                // bumped by every acquire, to call off a pending release
     private var savedFrames: [UInt32: CGRect] = [:] // the display's windows before: macOS doesn't put back all of them
@@ -1248,11 +1246,15 @@ final class PhoneScreen: @unchecked Sendable {
             teardownLocked()
         }
         let began = Date()
-        if !makeLocked(physical: physical, w: w, h: h) {
+        // As wide from the start as the apps there are known to need, rather than made over after.
+        needWidth = NarrowApps.need(of: Self.windowApps(on: CGDisplayBounds(physical)).values)
+        let want = phoneWidenedSize(w: w, h: h, need: needWidth)
+        if !makeLocked(physical: physical, w: want.w, h: want.h) {
             teardownLocked()
             // Once more, unless that already took long: the Mac may have been busy with its screens.
             guard Date().timeIntervalSince(began) < 7 else { return nil }
-            guard makeLocked(physical: physical, w: w, h: h) else {
+            needWidth = want.w > w ? want.w : 0 // forgotten with the first try
+            guard makeLocked(physical: physical, w: want.w, h: want.h) else {
                 teardownLocked()
                 return nil
             }
@@ -1656,7 +1658,6 @@ final class PhoneScreen: @unchecked Sendable {
         size = (0, 0)
         asked = (0, 0)
         needWidth = 0
-        narrowest = [:]
         users = 0
     }
 
@@ -1751,7 +1752,7 @@ final class PhoneScreen: @unchecked Sendable {
                 lock.unlock()
                 return
             }
-            let known = savedFrames, token = fillToken
+            let known = savedFrames, token = fillToken, narrow = CGFloat(asked.w)
             lock.unlock()
             if isScreenLockedNow() {
                 watchNewcomers(id)
@@ -1759,21 +1760,18 @@ final class PhoneScreen: @unchecked Sendable {
             }
             let bounds = CGDisplayBounds(id)
             let out = Self.windowFrames(on: bounds).filter {
-                known[$0.key] == nil && ($0.value.minX < bounds.minX - 2 || $0.value.maxX > bounds.maxX + 2)
+                known[$0.key] == nil && ($0.value.minX < bounds.minX - 2 || $0.value.maxX > bounds.minX + narrow + 2)
             }
             if !out.isEmpty {
                 lock.lock()
                 let still = display != nil && virtualID == id
                 if still { for (num, f) in out { savedFrames[num] = f.offsetBy(dx: max(0, bounds.minX - f.minX), dy: 0) } }
                 lock.unlock()
-                if still {
+                // An app known to need more gets it at once, with no try at a phone's width first.
+                if still, !widen(to: NarrowApps.need(of: Self.windowApps(on: bounds).values)) {
                     arrange(token: token, atMost: 2)
                     fill(token: token)
                 }
-            } else if !arranging, let front = Self.frontApp(on: bounds)?.pid {
-                // Another app came to the front: once it is still there the next time.
-                if front == frontPID { fitFront(bounds: bounds) }
-                frontPID = front
             }
             watchNewcomers(id)
         }
@@ -1813,9 +1811,19 @@ final class PhoneScreen: @unchecked Sendable {
                     NSLog("AnyRemote: the phone's screen %u is %.0f×%.0f, %.0f×%.0f to AppKit", id, bounds.width, bounds.height, frame.width, frame.height)
                     return
                 }
+                lock.lock()
+                let narrow = CGFloat(asked.w)
+                lock.unlock()
+                let apps = Self.windowApps(on: bounds)
+                var given: [UInt32: CGFloat] = [:]
                 for (num, now) in Self.windowFrames(on: bounds) {
+                    // A phone's width on the left, which is what the phone shows; more only for an app
+                    // that needs it, past which the phone slides sideways.
+                    var part = bounds
+                    part.size.width = min(bounds.width, max(narrow, CGFloat(apps[num].map { NarrowApps.need(of: [$0]) } ?? 0)))
+                    given[num] = part.width
                     guard let want = was[num],
-                          let to = phoneFittedFrame(now: now, was: want, screen: bounds, top: bounds.minY + bar, bottom: bounds.maxY - dock) else { continue }
+                          let to = phoneFittedFrame(now: now, was: want, screen: part, top: bounds.minY + bar, bottom: bounds.maxY - dock) else { continue }
                     lock.lock()
                     let still = display != nil && fillToken == token
                     lock.unlock()
@@ -1825,53 +1833,50 @@ final class PhoneScreen: @unchecked Sendable {
                     tried[num] = to
                     Self.place(num, to)
                 }
-                widen(token: token, was: was, bounds: bounds)
+                learn(token: token, was: was, given: given, apps: apps, bounds: bounds)
                 arranged(token: token) // not when it got wider: that is another token's
             }
         }
     }
 
-    /// Some apps' windows won't go as narrow as a phone's screen, whose edge then cuts them off. While
-    /// such an app is in front the screen is as wide as its window, in the phone's shape still: all of
-    /// it shows, a little smaller. The windows behind don't count, or one of them would make the text
-    /// of every app small. Here the windows have just been given the screen's width.
-    private func widen(token: Int, was: [UInt32: CGRect], bounds: CGRect) {
-        lock.lock()
-        let base = size.w == asked.w
-        lock.unlock()
+    /// Some apps' windows won't go as narrow as a phone's screen, whose edge then cuts them off. The
+    /// screen gets as wide as the widest of them needs and stays so until the phone leaves: another app
+    /// coming to the front changes nothing. The phone shows a phone's width of it at a time, so text is
+    /// as large as ever. How narrow an app goes is remembered, so the next screen is right from the
+    /// start. Here the windows have just been given their widths.
+    private func learn(token: Int, was: [UInt32: CGRect], given: [UInt32: CGFloat], apps: [UInt32: String], bounds: CGRect) {
         // Apps take a moment to resize, a slow one more than that: too wide only counts once it stays so.
         var wide: [UInt32: CGFloat] = [:]
         for wait in [0.4, 0.4, 0.6] {
             Thread.sleep(forTimeInterval: wait)
-            wide = Self.windowFrames(on: bounds).filter { was[$0.key] != nil && $0.value.width > bounds.width + 2 }.mapValues(\.width)
+            wide = Self.windowFrames(on: bounds).filter { num, now in
+                guard was[num] != nil, let g = given[num] else { return false }
+                return now.width > g + 2
+            }.mapValues(\.width)
             if wide.isEmpty { break }
         }
         lock.lock()
-        guard display != nil, users > 0, fillToken == token else {
-            lock.unlock()
-            return
-        }
-        if base { narrowest = wide } else { narrowest.merge(wide) { max($0, $1) } }
+        let current = display != nil && users > 0 && fillToken == token && !isScreenLockedNow()
         lock.unlock()
-        frontPID = Self.frontApp(on: bounds)?.pid ?? 0
-        fitFront(bounds: bounds)
+        guard current, !wide.isEmpty else { return }
+        for (num, w) in wide { if let app = apps[num] { NarrowApps.learn(app, w) } }
+        _ = widen(to: Int((wide.values.max() ?? 0).rounded(.up)))
     }
 
-    /// Gives the screen the width the app in front needs.
-    private func fitFront(bounds: CGRect) {
-        guard let front = Self.frontApp(on: bounds) else { return }
+    /// Makes the screen need points wide, unless it is already or can't be; false when nothing changes.
+    private func widen(to need: Int) -> Bool {
         lock.lock()
-        let need = Int((front.windows.compactMap { narrowest[$0] }.max() ?? 0).rounded(.up))
         let want = phoneWidenedSize(w: asked.w, h: asked.h, need: need)
         // A shape the screen wouldn't take is not tried again every time this looks: each try holds
         // the phone back for seconds, and they followed one another without end.
-        guard display != nil, users > 0, want != size, want != refused else {
+        guard display != nil, users > 0, want.w > size.w, want != refused else {
             lock.unlock()
-            return
+            return false
         }
-        NSLog("AnyRemote: the phone's screen goes from %d to %d points wide for the app in front, which needs %d", size.w, want.w, need)
+        NSLog("AnyRemote: the phone's screen goes from %d to %d points wide for an app that needs %d", size.w, want.w, need)
         let old = size, id = virtualID
-        if reshapeLocked(w: want.w, h: want.h) {
+        let took = reshapeLocked(w: want.w, h: want.h)
+        if took {
             needWidth = need
             fillSoonLocked() // the windows get the new width
         } else {
@@ -1888,20 +1893,22 @@ final class PhoneScreen: @unchecked Sendable {
             s.refit()
             s.requestKeyframe()
         }
+        return took
     }
 
-    /// The app of the topmost ordinary window on the display with bounds display, and its windows there.
-    private static func frontApp(on display: CGRect) -> (pid: pid_t, windows: [UInt32])? {
+    /// The apps (NarrowApps' names for them) of the ordinary windows showing on the display with
+    /// bounds display, by window number.
+    private static func windowApps(on display: CGRect) -> [UInt32: String] {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        var pid: pid_t = 0, out: [UInt32] = []
-        for w in list where (w[kCGWindowLayer as String] as? Int) == 0 && ((w[kCGWindowAlpha as String] as? Double) ?? 1) > 0.05 {
-            guard let num = w[kCGWindowNumber as String] as? UInt32, let p = w[kCGWindowOwnerPID as String] as? Int,
+        var out: [UInt32: String] = [:]
+        for w in list where (w[kCGWindowLayer as String] as? Int) == 0 {
+            guard let num = w[kCGWindowNumber as String] as? UInt32, let pid = w[kCGWindowOwnerPID as String] as? Int,
                   let dict = w[kCGWindowBounds as String] as? NSDictionary, let b = CGRect(dictionaryRepresentation: dict as CFDictionary),
-                  b.width >= 100, b.height >= 60, b.intersects(display) else { continue }
-            if pid == 0 { pid = pid_t(p) }
-            if pid_t(p) == pid { out.append(num) }
+                  b.width >= 100, b.height >= 60, b.intersects(display),
+                  let app = NSRunningApplication(processIdentifier: pid_t(pid))?.bundleIdentifier else { continue }
+            out[num] = app
         }
-        return pid == 0 ? nil : (pid, out)
+        return out
     }
 
     /// Moves and sizes a window.
@@ -1980,14 +1987,47 @@ func phoneFittedFrame(now: CGRect, was: CGRect, screen: CGRect, top: CGFloat, bo
 /// virtual screen has on a side at two pixels each.
 let phoneScreenWidth = 600, phoneScreenMostPoints = 1920
 
-/// A phone's upright screen of w × h points made need points wide in the same shape, as far as a
-/// virtual screen goes. Any other screen (turned, a resolution the user picked) stays as asked.
+/// A phone's upright screen of w × h points made need points wide, just as tall: the phone shows it at
+/// the same size and slides sideways over the rest. Up to phoneScreenMostWide, past which the phone would
+/// take it for a whole monitor. A tablet has room to show all of it, so there it keeps its shape. Any
+/// other screen (turned, a resolution the user picked) stays as asked.
 func phoneWidenedSize(w: Int, h: Int, need: Int) -> (w: Int, h: Int) {
     guard w == phoneScreenWidth, h > w, need > w else { return (w, h) }
-    let most = phoneScreenMostPoints * w / h
-    let ww = min((need + 1) & ~1, most & ~1)
-    guard ww > w else { return (w, h) }
-    return (ww, min(phoneScreenMostPoints, (h * ww / w + 1) & ~1))
+    if h * 2 < w * 3 {
+        let ww = min((need + 1) & ~1, (phoneScreenMostPoints * w / h) & ~1)
+        return ww > w ? (ww, min(phoneScreenMostPoints, (h * ww / w + 1) & ~1)) : (w, h)
+    }
+    return (min((need + 1) & ~1, phoneScreenMostWide), h)
+}
+
+/// The widest an upright phone's screen gets, in points (the phones' WideFill takes up to 2.2 times their shape).
+let phoneScreenMostWide = 1200
+
+/// How narrow the apps go that don't go as narrow as a phone's screen, by bundle identifier. Kept
+/// between runs, but not for good: an update may change it, or the app was only slow that time.
+enum NarrowApps {
+    private static let key = "phoneScreenNarrowApps"
+    private static let keep = 14.0 * 24 * 3600
+    private static let lock = NSLock()
+
+    static func learn(_ app: String, _ width: CGFloat) {
+        lock.lock()
+        defer { lock.unlock() }
+        var all = UserDefaults.standard.dictionary(forKey: key) ?? [:]
+        all[app] = [Double(width.rounded(.up)), Date().timeIntervalSince1970]
+        UserDefaults.standard.set(all, forKey: key)
+    }
+
+    /// What the widest of apps needs, in points; 0 when none is known to need more than a phone has.
+    static func need<S: Sequence>(of apps: S) -> Int where S.Element == String {
+        lock.lock()
+        defer { lock.unlock() }
+        let all = UserDefaults.standard.dictionary(forKey: key) ?? [:], now = Date().timeIntervalSince1970
+        return apps.reduce(0) { most, app in
+            guard let v = all[app] as? [Double], v.count == 2, now - v[1] < keep else { return most }
+            return max(most, Int(v[0]))
+        }
+    }
 }
 
 /// The argument that starts the app as the helper switching a virtual screen's mode.

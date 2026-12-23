@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"os"
 	"runtime"
 	"sort"
 	"strconv"
@@ -26,6 +25,7 @@ import (
 
 	"anyremote/internal/auth"
 	"anyremote/internal/catalog"
+	"anyremote/internal/devname"
 	"anyremote/internal/discovery"
 	"anyremote/internal/platform"
 	"anyremote/internal/portfwd"
@@ -56,6 +56,8 @@ type Config struct {
 
 // Server runs the anyremoted host service (native semantic AI sessions + per-app GUI streaming + persistent PTY).
 type Server struct {
+	typing typing // the keys and text devices sent (typing.go)
+
 	cfg     Config
 	auth    *auth.Store
 	catalog *catalog.Registry
@@ -436,7 +438,7 @@ func (s *Server) HostID() string { return s.auth.Identity().DeviceID }
 func (s *Server) HostInfo() protocol.HostInfo {
 	perms := s.plat.Permissions()
 	lock := s.plat.LockStatus()
-	hostname, _ := os.Hostname()
+	hostname := devname.Get()
 	if hostname == "" {
 		hostname = s.auth.Identity().DeviceName
 	}
@@ -469,6 +471,7 @@ func (s *Server) HostInfo() protocol.HostInfo {
 		Port:                   s.cfg.Port,
 		Power:                  s.powerActions(),
 		WindowVoice:            true,
+		InputAck:               true,
 		Wake:                   wake,
 		WakeReady:              wakeReady,
 	}
@@ -1442,7 +1445,7 @@ func publicHostInfo(h protocol.HostInfo) protocol.HostInfo {
 
 // fastPublicHostInfo builds publicHostInfo without querying ScreenCaptureKit, lock state, or Wake-on-LAN.
 func (s *Server) fastPublicHostInfo() protocol.HostInfo {
-	hostname, _ := os.Hostname()
+	hostname := devname.Get()
 	if hostname == "" {
 		hostname = s.auth.Identity().DeviceName
 	}
@@ -2364,6 +2367,10 @@ func (c *clientConn) handleUnlockHost(req protocol.UnlockHostRequest, reqID stri
 // (WebRTC) one, and after a click tells the phone whether it landed in a text box.
 func (c *clientConn) injectInput(ev protocol.InputEvent) {
 	if !c.takesInput(ev) {
+		return
+	}
+	if ev.Seq > 0 && ev.Typist != "" && ev.Typed() {
+		c.typeInput(ev)
 		return
 	}
 	_ = c.srv.plat.InjectInput(ev)

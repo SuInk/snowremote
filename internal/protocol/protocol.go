@@ -52,6 +52,7 @@ const (
 	MsgStreamStats        MessageType = "stream_stats"
 	MsgInputEvent         MessageType = "input_event"
 	MsgTextFocus          MessageType = "text_focus"
+	MsgInputAck           MessageType = "input_ack" // InputAck, host to client
 	MsgArranging          MessageType = "arranging" // Arranging, host to client
 	MsgKeyframeRequest    MessageType = "keyframe_request"
 	MsgFileChunk          MessageType = "file_chunk"
@@ -163,6 +164,8 @@ type HostInfo struct {
 	WakeReady bool         `json:"wake_ready,omitempty"`
 	// WindowVoice: the computer types speech into windows (AgentVoice with WindowID).
 	WindowVoice bool `json:"window_voice,omitempty"`
+	// InputAck: the computer answers for numbered keys and text (InputEvent.Seq).
+	InputAck bool `json:"input_ack,omitempty"`
 	// Spaces: the computer switches between its desktops (SwitchSpaceRequest).
 	Spaces bool `json:"spaces,omitempty"`
 	// AppList: the computer lists its installed apps (MsgListApps).
@@ -806,6 +809,29 @@ type InputEvent struct {
 	Modifiers  []string       `json:"modifiers,omitempty"` // "cmd", "ctrl", "alt", "shift"
 	Text       string         `json:"text,omitempty"`      // UTF-8 text from mobile native keyboard / voice
 	Submit     SubmitAction   `json:"submit,omitempty"`
+
+	// Keys and text are numbered when the computer has HostInfo.InputAck: Seq counts from 1 for each
+	// Typist (a run of the device's app), and the computer answers with InputAck. What isn't answered
+	// is sent again, so the computer leaves out what it has had and waits for one missing in between,
+	// unless it is before From: the device gave up on that.
+	Typist string `json:"typist,omitempty"`
+	Seq    uint64 `json:"seq,omitempty"`
+	From   uint64 `json:"from,omitempty"`
+}
+
+// Typed reports whether an event is typing, which must neither get lost nor come twice.
+func (e InputEvent) Typed() bool {
+	switch e.Kind {
+	case InputKeyDown, InputKeyUp, InputKeyShortcut, InputIMEText:
+		return true
+	}
+	return false
+}
+
+// InputAck tells the device that everything a typist sent up to Seq was typed.
+type InputAck struct {
+	Typist string `json:"typist"`
+	Seq    uint64 `json:"seq"`
 }
 
 // Terminal Session Payloads

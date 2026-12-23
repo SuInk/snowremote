@@ -50,3 +50,21 @@ enum class ScreenDrag {
         }
     }
 }
+
+/// 手机比例 and 竖屏重排 with an app that won't go as narrow as the phone (QQ, for one): the picture
+/// fills the screen's height and slides sideways, so that text is as large as in any other app.
+/// Showing all of it made text and buttons too small. The iPhone app has the same rules (ScreenDrag.swift).
+object WideFill {
+    /// The scale that does so, or null when the picture isn't one of these: the phone's own shape, or a
+    /// whole monitor.
+    fun scale(width: Float, height: Float, screenWidth: Float, screenHeight: Float): Float? {
+        if (width <= 0f || height <= 0f || screenWidth <= 0f || screenHeight <= screenWidth) return null
+        val r = (width / height) / (screenWidth / screenHeight)
+        return if (r > 1.04f && r <= 2.2f) screenHeight / height else null
+    }
+
+    /// How tall to make a window that stays width points wide, in points: the screen's shape (its size
+    /// in dp), but no taller than leaves text readable.
+    fun height(width: Float, screenWidth: Float, screenHeight: Float): Float =
+        minOf(width * screenHeight / screenWidth, screenHeight / 0.65f)
+}

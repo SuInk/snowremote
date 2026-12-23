@@ -3,12 +3,12 @@ package uiapp
 import (
 	"fmt"
 	"net/url"
-	"os"
 	"runtime"
 	"sort"
 	"strings"
 	"time"
 
+	"anyremote/internal/devname"
 	"anyremote/internal/protocol"
 	"anyremote/internal/tailnet"
 
@@ -443,8 +443,8 @@ func (a *App) myPhones() []myPhone {
 
 // hostDisplayName is this computer's name as others see it.
 func hostDisplayName() string {
-	if n, err := os.Hostname(); err == nil && n != "" {
-		return strings.TrimSuffix(n, ".local")
+	if n := devname.Get(); n != "" {
+		return n
 	}
 	if runtime.GOOS == "darwin" {
 		return tr("这台 Mac")

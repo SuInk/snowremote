@@ -47,7 +47,10 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         didSet {
             guard keyboardUp != oldValue else { return }
             keyboardAnchor = keyboardUp ? lastTapFraction : nil
-            if !keyboardUp { resetView() } else { layoutImage() }
+            if !keyboardUp, wideFill != nil { // stays on the part that was typed into
+                offset.y = 0
+                layoutImage()
+            } else if !keyboardUp { resetView() } else { layoutImage() }
         }
     }
 
@@ -148,6 +151,20 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
 
     private var rotated: Bool { mode == .rotate }
 
+    /// Set when the picture is wider than the screen and slides sideways (WideFill). By the screen's
+    /// size without the keyboard: that coming up leaves text as large as it was.
+    private var wideFill: CGFloat? {
+        guard mode == .reflow else { return nil }
+        return WideFill.scale(picture: frameSize, screen: keyboardUp ? reportedViewport : bounds.size)
+    }
+    private var wasWide = false
+
+    /// How far out a pinch goes: to where all of the picture shows.
+    private var minZoom: CGFloat {
+        let base = baseRect()
+        return wideFill != nil && base.width > 0 ? min(1, bounds.width / base.width) : 1
+    }
+
     /// Where the picture sits before zooming: what each mode makes of the screen.
     private func baseRect() -> CGRect {
         guard frameSize.width > 0, frameSize.height > 0, bounds.width > 0, bounds.height > 0 else { return bounds }
@@ -167,6 +184,7 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
             return bounds
         }
         if keyboardUp { scale = max(scale, bounds.width / w) } // fill the width above the keyboard
+        if let wide = wideFill { scale = wide }
         let size = CGSize(width: w * scale, height: h * scale)
         return CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
     }
@@ -175,10 +193,16 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     private func shownRect() -> CGRect {
         let base = baseRect()
         let w = base.width * zoom, h = base.height * zoom
+        let wide = wideFill != nil
+        if wide != wasWide {
+            wasWide = wide
+            needsInitialOffset = true
+        }
         if needsInitialOffset, frameSize.width > 0, bounds.width > 0 {
             needsInitialOffset = false
             // Columns mode opens on the left part of the window, where an editor's code usually is.
             offset = mode == .columns && w > bounds.width ? CGPoint(x: (0.5 - 0.3) * w, y: 0) : .zero
+            if wide { offset.x = w } // from its left edge
         }
         if let a = keyboardAnchor, h > bounds.height {
             // Keep the last tapped point two-thirds down the space above the keyboard, as the
@@ -242,7 +266,7 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     /// Zoomed in, the picture moves to keep the cursor on screen, as a Mac's zoom does: moved to an
     /// edge, the part of the computer past it comes into view.
     private func followCursor() {
-        guard let c = cursor, zoom > 1.01, bounds.width > 0 else { return }
+        guard let c = cursor, bounds.width > 0, zoom > 1.01 || wideFill != nil else { return }
         let p = viewPoint(c)
         let margin: CGFloat = 36
         let dx = ScreenDrag.follow(p.x, from: bounds.minX, to: bounds.maxX, margin: margin)
@@ -504,7 +528,7 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         guard g.state == .changed || g.state == .ended else { return }
         let before = shownRect()
         let center = g.location(in: self)
-        let newZoom = min(5, max(1, zoom * g.scale))
+        let newZoom = min(5, max(minZoom, zoom * g.scale))
         g.scale = 1
         // Keep the point under the fingers where it is.
         let fx = (center.x - before.minX) / max(before.width, 1)

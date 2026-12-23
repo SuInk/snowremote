@@ -119,6 +119,7 @@ type Client struct {
 	inputMu       sync.Mutex
 	inputWake     chan struct{}
 	urgentInputs  []protocol.InputEvent
+	typist        *typist // numbers keys and text; nil when the computer doesn't answer for them
 	pendingMove   *protocol.InputEvent
 	pendingScroll *protocol.InputEvent
 
@@ -468,10 +469,16 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 	}
 	c.ports = portfwd.New(c.sendControl, nil)
 
+	if ack.Snapshot.Host.InputAck && !opts.Peek {
+		c.typist = typistFor(ack.Snapshot.Host.HostID)
+	}
 	go c.readLoop()
 	go c.inputCoalesceWorker()
 	go c.rtcSupervisor()
 	go c.pingLoop()
+	if c.typist != nil {
+		c.typist.resume(c)
+	}
 	if !opts.ForceTCP && !opts.Peek {
 		c.askPictureUDP()
 	}
@@ -966,6 +973,9 @@ func (c *Client) SendInput(ev protocol.InputEvent) error {
 		return errors.New("not connected")
 	}
 
+	if c.typist != nil && ev.Typed() {
+		ev = c.typist.add(ev, c)
+	}
 	c.inputMu.Lock()
 	switch ev.Kind {
 	case protocol.InputMouseMove, protocol.InputMouseDrag:
@@ -1409,6 +1419,11 @@ func (c *Client) readLoop() {
 			var p protocol.TextFocus
 			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnTextFocus != nil {
 				c.cb.OnTextFocus(p)
+			}
+		case protocol.MsgInputAck:
+			var p protocol.InputAck
+			if json.Unmarshal(env.Payload, &p) == nil && c.typist != nil {
+				c.typist.acked(p)
 			}
 		case protocol.MsgArranging:
 			var p protocol.Arranging

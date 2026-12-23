@@ -952,6 +952,14 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// An app's icon as saved from a computer that needn't be connected now.
+    func savedIcon(host: String, app: String) async -> UIImage? {
+        guard let core else { return nil }
+        return await withCheckedContinuation { done in
+            Self.imageQueue.async { done.resume(returning: Self.decodeImage(at: core.savedIconPath(host, appID: app))) }
+        }
+    }
+
     // MARK: - Unlocking
 
     func loadUnlockSettings() {
@@ -1193,6 +1201,7 @@ final class AppModel: ObservableObject {
 
     /// Shows the icons saved for this computer and asks it for the ones missing.
     private func loadIcons(for s: StateSnapshot) {
+        PinnedApps.saw(s)
         guard let core else { return }
         let hostID = s.host.hostID
         let appsToCheck = s.apps.map(\.id).filter { icons[$0] == nil }

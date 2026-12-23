@@ -3,13 +3,13 @@ package uiapp
 import (
 	"fmt"
 	"net"
-	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/auth"
+	"anyremote/internal/devname"
 	"anyremote/internal/tailnet"
 )
 
@@ -44,8 +44,7 @@ func (a *App) startTailnet() {
 			a.runUI(func() { a.tn.status = st })
 		})
 	}
-	name, _ := os.Hostname()
-	name = strings.TrimSuffix(name, ".local")
+	name := devname.Get()
 	cfg := tailnet.Config{Dir: a.tailnetDir(), Hostname: tailnet.Hostname(name), ControlURL: a.settings.TailnetControlURL}
 	go func() {
 		err := tailnet.Start(cfg)

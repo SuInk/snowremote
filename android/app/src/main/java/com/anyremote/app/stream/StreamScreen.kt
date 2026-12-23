@@ -68,6 +68,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.HorizontalSplit
+import androidx.compose.material.icons.outlined.KeyboardHide
 import androidx.compose.material.icons.outlined.Mouse
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Share
@@ -243,8 +244,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     val tile: @Composable RowScope.(StreamBarItem) -> Unit = { item ->
         when (item) {
             // The computer's desktops, every open window, and the apps to open.
-            StreamBarItem.APPS -> PanelTile(item.icon, item.title) { actions = false; switching = true }
-            StreamBarItem.ACTIONS -> PanelTile(item.icon, item.title, on = actions) { actions = !actions }
+            StreamBarItem.APPS -> PanelTile(item.icon, item.title) { actions = false; typing = false; keys = false; switching = true }
+            StreamBarItem.ACTIONS -> PanelTile(item.icon, item.title, on = actions) { actions = !actions; typing = false; keys = false }
             StreamBarItem.KEYBOARD -> PanelTile(item.icon, item.title, description = "打字") { actions = false; typing = true }
             StreamBarItem.KEYS -> PanelTile(item.icon, item.title) { actions = false; keys = true }
             StreamBarItem.MOUSE -> {
@@ -470,9 +471,14 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                 }
                 if (voice.isIdle) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).height(58.dp)) {
                     if (typing || keys) {
-                        KeyboardTab("打字", typing) { typing = true }
-                        KeyboardTab("快捷键", keys) { typing = false; keys = true }
-                        KeyboardTab("收起", false) { typing = false; keys = false }
+                        // 切换 and 操作 stay within reach: they put the keyboard away and open above the row.
+                        CompositionLocalProvider(LocalInBottomRow provides true) {
+                            tile(StreamBarItem.APPS)
+                            tile(StreamBarItem.ACTIONS)
+                            if (typing) PanelTile(StreamBarItem.KEYS.icon, "快捷键") { typing = false; keys = true }
+                            else PanelTile(StreamBarItem.KEYBOARD.icon, "打字") { typing = true }
+                            PanelTile(Icons.Outlined.KeyboardHide, "收起") { typing = false; keys = false }
+                        }
                     } else {
                         BarButton(
                             Icons.AutoMirrored.Filled.ArrowBack, "返回",
@@ -573,14 +579,6 @@ internal fun RowScope.BarButton(icon: ImageVector, name: String, on: Boolean = f
     ) {
         Icon(icon, null, tint = color)
         Text(name, color = color, fontSize = 12.sp, maxLines = 1)
-    }
-}
-
-/// 打字, 快捷键 and 收起, in the bottom row while the keyboard is up.
-@Composable
-private fun RowScope.KeyboardTab(name: String, on: Boolean, onClick: () -> Unit) {
-    Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(24.dp)).tapped(name, on, onClick), contentAlignment = Alignment.Center) {
-        Text(name, color = if (on) MaterialTheme.colorScheme.primary else Color.White, style = MaterialTheme.typography.titleMedium)
     }
 }
 
@@ -883,11 +881,20 @@ private fun ColumnScope.StreamPane(
                 return@repeat
             }
             if (b.width > 0 && b.height > 0 && b.width <= 1100 && b.width / b.height > want * 1.04) {
-                model.resize(target.windowId, Math.round(b.width).toDouble(), Math.round(b.width / want).toDouble())
-                for (d in listOf(150L, 450L)) { delay(d); update() }
+                val tall = with(density) { WideFill.height(b.width.toFloat(), viewport.width.toDp().value, viewport.height.toDp().value) }
+                if (tall > b.height * 1.04) {
+                    model.resize(target.windowId, Math.round(b.width).toDouble(), Math.round(tall).toDouble())
+                    for (d in listOf(150L, 450L)) { delay(d); update() }
+                }
             }
             return@LaunchedEffect
         }
+    }
+
+    // Set when the picture is wider than the screen and slides sideways (WideFill). By the screen's
+    // size without the keyboard: that coming up leaves text as large as it was.
+    val wideFill = if (mode != PortraitMode.REFLOW) null else (if (typing) viewport else boxSize).let {
+        WideFill.scale(videoSize.width.toFloat(), videoSize.height.toFloat(), it.width.toFloat(), it.height.toFloat())
     }
 
     // Where the picture sits before zooming, in pixels: what each mode makes of the screen.
@@ -902,13 +909,15 @@ private fun ColumnScope.StreamPane(
             PortraitMode.COLUMNS -> maxOf(fit, bh / vh)
             PortraitMode.FIT_WIDTH -> bw / vw
             // Shaped like the screen: fill it. Still another shape (a minimum width): show all.
-            PortraitMode.REFLOW -> if (abs((vw.toFloat() / vh) / (bw / bh) - 1f) < 0.06f) maxOf(bw / vw, bh / vh) else fit
+            PortraitMode.REFLOW -> wideFill ?: if (abs((vw.toFloat() / vh) / (bw / bh) - 1f) < 0.06f) maxOf(bw / vw, bh / vh) else fit
         }
         IntSize((vw * k).toInt(), (vh * k).toInt())
     }
     // The gestures below keep running as the mode or the picture changes: they read this one, not
     // the size there was at the first touch.
     val base by rememberUpdatedState(measured)
+    // How far out a pinch goes: to where all of the picture shows.
+    val minScale by rememberUpdatedState(if (wideFill != null && measured.width > 0) minOf(1f, boxSize.width.toFloat() / measured.width) else 1f)
 
     // Keeps the picture over the screen when it's bigger than it.
     fun clamp(o: Offset, s: Float): Offset {
@@ -944,7 +953,7 @@ private fun ColumnScope.StreamPane(
         placed = mode to measured
         if (was != null && was.first == mode && abs(was.second.width - measured.width) <= 3 && abs(was.second.height - measured.height) <= 3) return@LaunchedEffect
         scale = 1f
-        offset = if (mode == PortraitMode.COLUMNS) clamp(Offset(Float.MAX_VALUE, 0f), 1f) else Offset.Zero
+        offset = if (mode == PortraitMode.COLUMNS || wideFill != null) clamp(Offset(Float.MAX_VALUE, 0f), 1f) else Offset.Zero
     }
 
     // Where a point of the screen box falls on the picture, 0–1 each way.
@@ -970,7 +979,7 @@ private fun ColumnScope.StreamPane(
         val state = cursor ?: return
         state.value = c
         if (dragging) input.mouseDrag(c) else input.mouseMove(c)
-        if (scale <= 1.01f || boxSize.width == 0) return
+        if (boxSize.width == 0 || (scale <= 1.01f && minScale == 1f)) return
         val p = screenPoint(c)
         val m = with(density) { 36.dp.toPx() }
         val dx = ScreenDrag.follow(p.x, 0f, boxSize.width.toFloat(), m)
@@ -1025,7 +1034,7 @@ private fun ColumnScope.StreamPane(
                     if (pressed.size >= 2) {
                         val z = ev.calculateZoom()
                         val pan = ev.calculatePan()
-                        val ns = (scale * z).coerceIn(1f, 5f)
+                        val ns = (scale * z).coerceIn(minScale, 5f)
                         scale = ns
                         offset = clamp(offset + pan, ns)
                         ev.changes.forEach { it.consume() }
@@ -1135,7 +1144,7 @@ private fun ColumnScope.StreamPane(
                                 cursor?.value?.let { input.scroll(it, pan.x * k, pan.y * k) }
                                 scrollSpeed.add(pressed.maxOf { it.uptimeMillis }, pan.x * k, pan.y * k)
                             } else {
-                                val ns = (scale * z).coerceIn(1f, 5f)
+                                val ns = (scale * z).coerceIn(minScale, 5f)
                                 scale = ns
                                 offset = clamp(offset + pan, ns)
                             }
@@ -1344,7 +1353,9 @@ private class InputSender(private val model: AppModel, private val windowId: Lon
 
     private fun send(ev: JsonObject) {
         // The computer is putting windows in place: what is under a finger isn't what shows yet.
-        if (windowId in model.arranging && (ev["kind"] as? JsonPrimitive)?.content !in listOf("mouse_up", "key_up")) return
+        // What was pressed before is still let go, and keys go to the window wherever it is.
+        val kind = (ev["kind"] as? JsonPrimitive)?.content.orEmpty()
+        if (windowId in model.arranging && kind.startsWith("mouse") && kind != "mouse_up") return
         val withId = JsonObject(ev + ("window_id" to JsonPrimitive(windowId)))
         model.core?.sendInput(withId.toString())
     }

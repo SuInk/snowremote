@@ -608,18 +608,27 @@ private struct StreamControls<Split: View, Back: View>: View {
     var body: some View {
         HStack(spacing: 0) {
             if typing || panel == .keys {
-                keyboardTab("打字", on: typing) {
-                    panel = nil
-                    typing = true
+                // 切换 and 操作 stay within reach: they put the keyboard away and open above the row.
+                Group {
+                    item(.apps)
+                    item(.actions)
+                    if typing {
+                        tile(StreamBarItem.keys.symbol, "快捷键") {
+                            panel = .keys
+                            typing = false
+                        }
+                    } else {
+                        tile(StreamBarItem.keyboard.symbol, "打字") {
+                            panel = nil
+                            typing = true
+                        }
+                    }
+                    tile("keyboard.chevron.compact.down", "收起") {
+                        panel = nil
+                        typing = false
+                    }
                 }
-                keyboardTab("快捷键", on: !typing) {
-                    panel = .keys
-                    typing = false
-                }
-                keyboardTab("收起", on: false) {
-                    panel = nil
-                    typing = false
-                }
+                .environment(\.inBottomRow, true)
             } else {
                 // Side by side; with more added than fit, swiped through beside 返回.
                 let shown = shownItems
@@ -673,27 +682,13 @@ private struct StreamControls<Split: View, Back: View>: View {
         Button {
             tick()
             panel = panel == p ? nil : p
+            typing = false
         } label: {
             BarButton(symbol: symbol, name: name, on: panel == p)
         }
         .glassButtonStyle()
         .accessibilityLabel(name)
         .accessibilityAddTraits(panel == p ? .isSelected : [])
-    }
-
-    private func keyboardTab(_ name: String, on: Bool, action: @escaping () -> Void) -> some View {
-        Button {
-            tick()
-            action()
-        } label: {
-            Text(name)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(on ? Color.accentColor : .white)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-        }
-        .glassButtonStyle()
-        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func tile(_ symbol: String, _ name: String, on: Bool = false, action: @escaping () -> Void) -> some View {

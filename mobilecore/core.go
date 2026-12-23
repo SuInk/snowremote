@@ -153,6 +153,7 @@ type Core struct {
 	askToConnect atomic.Bool
 
 	store      *auth.Store
+	typingTo   string // the computer keys and text go to, while its connection is made again too
 	iconDir    string // where app icons are saved, a folder per computer
 	listener   Listener
 	deviceName string
@@ -299,7 +300,10 @@ func (c *Core) Disconnect() {
 	c.dialCancel = nil
 	cli := c.cli
 	c.cli = nil
+	left := c.typingTo
+	c.typingTo = ""
 	c.mu.Unlock()
+	clientconn.ForgetTyped(left)
 	if cancel != nil {
 		cancel()
 	}
@@ -505,6 +509,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint, fallback string, 
 	log.Printf("[mobilecore] signed in to %s after %d ms", endpoint, time.Since(began).Milliseconds())
 	c.mu.Lock()
 	c.cli = cli
+	c.typingTo = snap.Host.HostID
 	c.mu.Unlock()
 	c.termMu.Lock()
 	if c.term != nil {
@@ -1104,13 +1109,17 @@ func (c *Core) StopStreamAway() {
 // SendInput sends a click, scroll, key or text to the computer: a protocol.InputEvent as JSON,
 // with coordinates relative to the window (0–1).
 func (c *Core) SendInput(eventJSON string) {
-	cli := c.client()
-	if cli == nil {
+	var ev protocol.InputEvent
+	if json.Unmarshal([]byte(eventJSON), &ev) != nil {
 		return
 	}
-	var ev protocol.InputEvent
-	if json.Unmarshal([]byte(eventJSON), &ev) == nil {
+	c.mu.Lock()
+	cli, host := c.cli, c.typingTo
+	c.mu.Unlock()
+	if cli != nil {
 		_ = cli.SendInput(ev)
+	} else if host != "" {
+		clientconn.TypeLater(host, ev) // the connection is being made again
 	}
 }
 
@@ -1165,10 +1174,26 @@ func (c *Core) RequestAppIcons(appIDs string) {
 	}
 }
 
+// SavedIconPath is IconPath for a computer connected to before, by its ID.
+func (c *Core) SavedIconPath(hostID, appID string) string {
+	p := c.iconFileOf(hostID, appID)
+	if p == "" {
+		return ""
+	}
+	if _, err := os.Stat(p); err != nil {
+		return ""
+	}
+	return p
+}
+
 func (c *Core) iconFile(appID string) string {
 	c.mu.Lock()
 	host := c.state.Host.HostID
 	c.mu.Unlock()
+	return c.iconFileOf(host, appID)
+}
+
+func (c *Core) iconFileOf(host, appID string) string {
 	if host == "" || appID == "" {
 		return ""
 	}

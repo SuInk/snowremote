@@ -61,6 +61,23 @@ enum PinnedApps {
         (try? JSONDecoder().decode([RemoteAppLink].self, from: Data(raw.utf8))) ?? []
     }
 
+    static let recentKey = "windowsRecent"
+
+    /// Keeps which apps were open on a computer, to show while it isn't connected and none are added.
+    static func saw(_ s: StateSnapshot) {
+        let open = s.apps.filter { $0.category != "terminal" && !$0.windows.isEmpty }.prefix(5).map {
+            RemoteAppLink(hostID: s.host.hostID, hostName: s.host.hostname, appID: $0.id, appName: $0.name)
+        }
+        guard !open.isEmpty, !s.host.hostID.isEmpty else { return }
+        let raw = UserDefaults.standard.string(forKey: recentKey) ?? "[]"
+        let all = decode(raw)
+        let mine = all.filter { $0.hostID == s.host.hostID }
+        if Set(mine.map(\.appID)) == Set(open.map(\.appID)) { return } // only another one in front
+        let next = all.filter { $0.hostID != s.host.hostID } + open
+        guard let data = try? JSONEncoder().encode(next) else { return }
+        UserDefaults.standard.set(String(data: data, encoding: .utf8), forKey: recentKey)
+    }
+
     static func ids(_ raw: String, host: String) -> Set<String> {
         Set(decode(raw).filter { $0.hostID == host }.map(\.appID))
     }
@@ -107,6 +124,7 @@ enum PinnedApps {
 private struct OtherComputersPinned: View {
     @EnvironmentObject private var model: AppModel
     @AppStorage(PinnedApps.key) private var pinnedRaw = "[]"
+    @AppStorage(PinnedApps.recentKey) private var recentRaw = "[]"
     let except: String?
 
     var body: some View {
@@ -116,20 +134,16 @@ private struct OtherComputersPinned: View {
         }
         let dupNames = Set(Dictionary(grouping: candidates, by: \.name).filter { $0.value.count > 1 }.keys)
         ForEach(candidates) { c in
-            let mine = links.filter { $0.hostID == c.id }
+            let added = links.filter { $0.hostID == c.id }
+            // None added: the ones last seen open there.
+            let mine = added.isEmpty ? PinnedApps.decode(recentRaw).filter { $0.hostID == c.id } : added
             let headerName = dupNames.contains(c.name) ? "\(c.name) · \(c.id.prefix(4))" : c.name
             Section {
                 ForEach(mine) { link in
                     Button { model.open(app: link) } label: {
                         HStack(spacing: 12) {
-                            Group {
-                                if let img = model.icons[link.appID] {
-                                    Image(uiImage: img).resizable().interpolation(.high)
-                                } else {
-                                    AppMonogram(name: link.appName)
-                                }
-                            }
-                            .frame(width: 34, height: 34)
+                            SavedAppIcon(link: link)
+                                .frame(width: 34, height: 34)
                             .opacity(c.reach == .offline ? 0.55 : 1)
                             Text(link.appName)
                                 .font(.body.weight(.semibold))
@@ -139,15 +153,17 @@ private struct OtherComputersPinned: View {
                     }
                     .disabled(c.reach == .offline && !model.canWake(c))
                     .contextMenu {
-                        Button(role: .destructive) { PinnedApps.remove(&pinnedRaw, link) } label: {
-                            Label("从窗口页移除", systemImage: "minus.circle")
+                        if !added.isEmpty {
+                            Button(role: .destructive) { PinnedApps.remove(&pinnedRaw, link) } label: {
+                                Label("从窗口页移除", systemImage: "minus.circle")
+                            }
                         }
                     }
                     .accessibilityLabel("在 \(c.name) 上打开 \(link.appName)")
                 }
                 if c.reach != .offline {
                     Button { model.connect(c) } label: {
-                        Label(mine.isEmpty ? "连上后添加应用" : "连上它", systemImage: "plus.circle")
+                        Label(added.isEmpty ? "连上后添加应用" : "连上它", systemImage: "plus.circle")
                     }
                 } else if model.canWake(c) {
                     Button { model.wake(c) } label: {
@@ -158,6 +174,24 @@ private struct OtherComputersPinned: View {
                 ComputerHeader(name: headerName, state: c.reach.text, on: c.found)
             }
         }
+    }
+}
+
+/// The icon of an app on a computer that may not be connected, as saved when it was.
+private struct SavedAppIcon: View {
+    @EnvironmentObject private var model: AppModel
+    let link: RemoteAppLink
+    @State private var saved: UIImage?
+
+    var body: some View {
+        Group {
+            if let img = saved {
+                Image(uiImage: img).resizable().interpolation(.high)
+            } else {
+                AppMonogram(name: link.appName)
+            }
+        }
+        .task(id: link.id) { saved = await model.savedIcon(host: link.hostID, app: link.appID) }
     }
 }
 

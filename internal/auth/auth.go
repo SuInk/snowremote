@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"anyremote/internal/devicechain"
+	"anyremote/internal/devname"
 )
 
 // Identity represents a device's persistent Ed25519 cryptographic identity.
@@ -220,7 +221,7 @@ func createIdentity(idPath string, ks keyStore) (Identity, error) {
 		return Identity{}, err
 	}
 	sum := sha256.Sum256(pub)
-	host, _ := os.Hostname()
+	host := devname.Get()
 	if host == "" {
 		host = "anyremote-device"
 	}

@@ -733,8 +733,8 @@ final class StreamSession: ObservableObject {
     }
 
     /// Some apps won't go as narrow as reflow asks (Claude, for one, stops several hundred points
-    /// wider). Then keep the width they allow and make the window taller in proportion, so it still
-    /// has the phone's shape instead of being cut off at the sides.
+    /// wider). Then keep the width they allow and make the window taller, towards the phone's shape as
+    /// far as text stays readable; the picture slides sideways over what is still wider (WideFill).
     private func fitNarrowestWidth() {
         guard mode == .reflow, running, resized, viewport.width > 0, viewport.height > 0 else { return }
         let b = liveWindow.bounds
@@ -744,7 +744,9 @@ final class StreamSession: ObservableObject {
         guard b.width <= max(reflowSize.0 * 2.2, 1100) else { return }
         let want = viewport.width / viewport.height
         guard b.width / b.height > want * 1.04 else { return }
-        model?.resize(target.window, width: b.width.rounded(), height: (b.width / want).rounded())
+        let height = WideFill.height(width: b.width, screen: viewport)
+        guard height > b.height * 1.04 else { return }
+        model?.resize(target.window, width: b.width.rounded(), height: height.rounded())
         followResize()
     }
 
@@ -767,8 +769,8 @@ final class StreamSession: ObservableObject {
     var arranging: Bool { model?.arranging.contains(target.window.windowID) == true }
 
     private func send(_ ev: [String: Any]) {
-        // What was pressed before is still let go.
-        if arranging, let kind = ev["kind"] as? String, kind != "mouse_up", kind != "key_up" { return }
+        // What was pressed before is still let go, and keys go to the window wherever it is.
+        if arranging, let kind = ev["kind"] as? String, kind.hasPrefix("mouse"), kind != "mouse_up" { return }
         var e = ev
         e["window_id"] = Int(target.window.windowID)
         guard let data = try? JSONSerialization.data(withJSONObject: e), let json = String(data: data, encoding: .utf8) else { return }
