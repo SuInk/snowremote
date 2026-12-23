@@ -235,6 +235,15 @@ data class Computer(
         }
 }
 
+/// What 删除 does with the computers picked in 编辑: the ones it lets go of, and what it says first.
+/// The one connected, and those only found nearby, stay. The same as the iPhone app's.
+class DeletePlan(picked: List<Computer>, current: String) {
+    val computers = picked.filter { it.saved != null && it.id != current }
+    val note = "手机不再记住这些电脑，下次要重新连接。" +
+        (if (computers.any { it.onAccount }) "在你账号里的仍会显示在列表中。" else "") +
+        (picked.size - computers.size).let { if (it > 0) "另有 $it 台正连着或没存在手机里，这次不删。" else "" }
+}
+
 /// What an AI coding app is doing, plus the phone's own "finished while you weren't looking".
 enum class AIStatus(val text: String, val color: Color) {
     WORKING("工作中", Color(0xFF0A84FF)),

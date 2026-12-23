@@ -3,6 +3,7 @@ package com.anyremote.app.ui
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -60,6 +61,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import com.anyremote.app.core.DeletePlan
 import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.ConnectFailure
 import com.anyremote.app.core.tools
@@ -97,6 +103,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -107,22 +114,38 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 @Composable
 fun DevicesScreen(model: AppModel) {
     var addingSsh by remember { mutableStateOf(false) }
-    // 排序和分组, in each card's ⋯: a handle on each computer, to drag it to another place or group; 完成 puts the cards back.
+    // 编辑: computers are dragged by their handles to another place or group, and ticked to be moved or
+    // deleted together; 完成 puts the cards back.
     var arranging by remember { mutableStateOf(false) }
+    var ticked by remember { mutableStateOf(emptySet<String>()) }
+    val (mine, nearbyOnly) = model.computers
+    val all = mine + nearbyOnly
+    val picked = if (arranging) all.filter { it.id in ticked } else emptyList()
+    val done = { arranging = false; ticked = emptySet() }
+    BackHandler(arranging) { done() }
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
-                title = { Text("电脑") },
+                title = { Text(if (!arranging) "电脑" else if (picked.isEmpty()) "选择电脑" else "已选 ${picked.size} 台") },
+                navigationIcon = {
+                    val every = all.isNotEmpty() && picked.size == all.size
+                    if (arranging) TextButton(onClick = { ticked = if (every) emptySet() else all.map { it.id }.toSet() }) { Text(if (every) "全不选" else "全选") }
+                },
                 actions = {
                     if (arranging) {
-                        TextButton(onClick = { arranging = false }) { Text("完成", fontWeight = FontWeight.SemiBold) }
+                        TextButton(onClick = done) { Text("完成", fontWeight = FontWeight.SemiBold) }
                         return@CenterAlignedTopAppBar
+                    }
+                    // Of the whole list, so here and not in a card's ⋯.
+                    if (all.isNotEmpty() || model.computerGroups.isNotEmpty()) {
+                        IconButton(onClick = { arranging = true }) { Icon(Icons.Filled.Checklist, "编辑") }
                     }
                     // The one thing to add: its page at once, not a menu of one.
                     IconButton(onClick = { addingSsh = true }) { Icon(Icons.Filled.Add, "添加服务器（SSH / VNC / RDP）") }
                 },
             )
         },
+        bottomBar = { if (arranging) ArrangeBar(model, picked) { ticked = emptySet() } },
     ) { inner ->
         // Computers are looked for all along; pulling the list down looks afresh.
         val scope = rememberCoroutineScope()
@@ -134,28 +157,64 @@ fun DevicesScreen(model: AppModel) {
                 model.refreshComputers()
                 scope.launch { delay(1200); refreshing = false }
             },
-            modifier = Modifier.padding(top = inner.calculateTopPadding()).fillMaxSize(),
+            // The bottom one only for 编辑's bar: the tabs have made room for themselves.
+            modifier = Modifier.padding(top = inner.calculateTopPadding(), bottom = if (arranging) inner.calculateBottomPadding() else 0.dp).fillMaxSize(),
         ) {
-            ComputerList(model, servers = true, arranging = arranging, onArrange = { arranging = true })
+            ComputerList(model, servers = !arranging, arranging = arranging, ticked = ticked) { ticked = if (it in ticked) ticked - it else ticked + it }
         }
     }
     if (addingSsh) SshHostSheet(model, null) { addingSsh = false }
 }
 
+/// The connected computer's ID, "" when none. While it is being dialed, before it says who it is, the
+/// one whose addresses are tried.
+private fun currentComputer(model: AppModel): String {
+    val c = model.connection
+    val (mine, nearbyOnly) = model.computers
+    return if (!c.live) "" else c.host.hostId.ifEmpty { (mine + nearbyOnly).firstOrNull { model.dialing(it) }?.id.orEmpty() }
+}
+
+/// Under 编辑's list: what is done to the computers ticked, together.
+@Composable
+private fun ArrangeBar(model: AppModel, picked: List<Computer>, clear: () -> Unit) {
+    val plan = DeletePlan(picked, currentComputer(model))
+    var groups by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var prompt by remember { mutableStateOf<GroupPrompt?>(null) }
+    prompt?.let { p -> GroupNameDialog(p, { prompt = null }) { model.addGroup(it, p.computers); clear() } }
+    if (deleting) AlertDialog(
+        onDismissRequest = { deleting = false },
+        title = { Text("删除 ${plan.computers.size} 台电脑？") },
+        text = { Text(plan.note) },
+        confirmButton = {
+            TextButton(onClick = { deleting = false; plan.computers.forEach(model::forget); clear() }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = { TextButton(onClick = { deleting = false }) { Text("取消") } },
+    )
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.weight(1f)) {
+            FilledTonalButton(enabled = picked.isNotEmpty(), onClick = { groups = true }, modifier = Modifier.fillMaxWidth().height(50.dp)) { Text("移到分组") }
+            GroupMenu(model, picked.map { it.id }, groups, { groups = false }, { prompt = it }, clear)
+        }
+        FilledTonalButton(enabled = plan.computers.isNotEmpty(), onClick = { deleting = true }, modifier = Modifier.weight(1f).height(50.dp)) {
+            Text("删除", color = if (plan.computers.isNotEmpty()) MaterialTheme.colorScheme.error else Color.Unspecified)
+        }
+    }
+}
+
 /// The computers to pick from: the 设备 tab, and 窗口 while no computer is picked.
 @Composable
-fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolean = false, arranging: Boolean = false, onArrange: (() -> Unit)? = null, terminals: Boolean = false) {
+fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolean = false, arranging: Boolean = false, terminals: Boolean = false, ticked: Set<String> = emptySet(), tick: (String) -> Unit = {}) {
     var prompt by remember { mutableStateOf<GroupPrompt?>(null) }
     prompt?.let { p ->
         GroupNameDialog(p, { prompt = null }) { name ->
-            if (p.renaming != null) model.renameGroup(p.renaming, name) else model.addGroup(name, p.computer)
+            if (p.renaming != null) model.renameGroup(p.renaming, name) else model.addGroup(name, p.computers)
         }
     }
     val ask = { p: GroupPrompt -> prompt = p }
     val (mine, nearbyOnly) = model.computers
     val c = model.connection
-    // While it is being dialed, before it says who it is, the one whose addresses are tried.
-    val currentId = if (!c.live) "" else c.host.hostId.ifEmpty { (mine + nearbyOnly).firstOrNull { model.dialing(it) }?.id.orEmpty() }
+    val currentId = currentComputer(model)
     var failure by remember { mutableStateOf<ConnectFailure?>(null) }
     failure?.let { f -> FailureSheet(model, c.host.hostname, f, { failure = null }) { model.connect(model.connection.endpoint, ask = true) } }
     var signingIn by remember { mutableStateOf(false) }
@@ -175,22 +234,22 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
                 listOf(Computer(currentId, c.host.hostname, Computer.Reach.LAN))
             } else emptyList()
             // Each group, then the ones in none (我的设备). In each, the ones online first, then the offline
-            // ones, each in the place the user put it (排序和分组).
+            // ones, each in the place the user put it (编辑).
             @Suppress("UNUSED_VARIABLE") val v = model.orderVersion
             val placed = model.inOrder(mine + nearbyOnly)
             val (up, down) = placed.partition { it.id in model.onTop || it.id == currentId }
             val all = up + current + down
             if (terminals) SavedTerminalSections(model, all)
             if (arranging) {
-                ArrangeList(model, all, ask)
+                ArrangeList(model, all, ask, ticked, tick)
             } else {
                 for (g in model.computerGroups.map<String, String?> { it } + listOf(null)) {
                     val rows = all.filter { model.groupOf[it.id] == g }
                     // The ungrouped one is left out when every computer is in a group.
                     if (g == null && rows.isEmpty() && model.computerGroups.isNotEmpty()) continue
                     if (g == null && rows.isEmpty()) continue
-                    GroupSection(model, g, rows, ask, onArrange) {
-                        if (it in nearbyOnly) NewComputerRow(model, it) else ComputerRow(model, it, currentId, ask, onArrange)
+                    GroupSection(model, g, rows, ask) {
+                        if (it in nearbyOnly) NewComputerRow(model, it) else ComputerRow(model, it, currentId, ask)
                     }
                 }
             }
@@ -249,6 +308,9 @@ private fun <T> OrderedSection(
     var shift by remember { mutableFloatStateOf(0f) }
     val heights = remember { mutableStateMapOf<String, Int>() }
     val byKey = items.associateBy(key)
+    // A row's hold outlives the list it was made with: it goes by the list as it is now.
+    val now by rememberUpdatedState(items.map(key))
+    val ordered by rememberUpdatedState(onOrder)
     // While one is held, the order being dragged into; otherwise the list's own.
     val shown = if (held != null) order.mapNotNull { byKey[it] } else items
     Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 6.dp))
@@ -263,7 +325,7 @@ private fun <T> OrderedSection(
                     RowHold(
                         start = {
                             held = k
-                            order = items.map(key)
+                            order = now
                             shift = 0f
                         },
                         drag = drag@{ dy ->
@@ -286,9 +348,9 @@ private fun <T> OrderedSection(
                             }
                         },
                         end = { moved ->
-                            if (moved && held == k && order != items.map(key)) {
+                            if (moved && held == k && order != now) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onOrder(order)
+                                ordered(order)
                             }
                             held = null
                             shift = 0f
@@ -367,7 +429,7 @@ private fun Modifier.tapHoldDrag(hold: RowHold?, onTap: () -> Unit, onMenu: () -
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (GroupPrompt) -> Unit, onArrange: (() -> Unit)? = null) {
+private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (GroupPrompt) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var groups by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
@@ -466,7 +528,6 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
                     if (failed != null || wakes || tools) HorizontalDivider()
                     DropdownMenuItem(text = { Text("编辑") }, onClick = { menu = false; editing = true })
                     DropdownMenuItem(text = { Text("移到分组…") }, onClick = { menu = false; groups = true })
-                    onArrange?.let { arrange -> DropdownMenuItem(text = { Text("排序和分组") }, onClick = { menu = false; arrange() }) }
                     if (isCurrent || c.saved != null) HorizontalDivider()
                     if (isCurrent) {
                         DropdownMenuItem(text = { Text("断开连接") }, onClick = { menu = false; model.disconnect() })
@@ -475,15 +536,15 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
                         DropdownMenuItem(text = { Text("忘记这台电脑", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; model.forget(c) })
                     }
                 }
-                GroupMenu(model, c.id, groups, { groups = false }, ask)
+                GroupMenu(model, listOf(c.id), groups, { groups = false }, ask)
             }
         }
       }
     }
 }
 
-/// What a group's name is asked for: a new group (for a computer, which goes into it), or a new name.
-data class GroupPrompt(val renaming: String? = null, val computer: String? = null)
+/// What a group's name is asked for: a new group (for computers, which go into it), or a new name.
+data class GroupPrompt(val renaming: String? = null, val computers: List<String> = emptyList())
 
 @Composable
 private fun GroupNameDialog(p: GroupPrompt, close: () -> Unit, done: (String) -> Unit) {
@@ -497,19 +558,19 @@ private fun GroupNameDialog(p: GroupPrompt, close: () -> Unit, done: (String) ->
     )
 }
 
-/// A computer's 移到分组: the groups (its own ticked), 不分组, and 新建分组….
+/// 移到分组, for one computer or those ticked: the groups (its own ticked), 不分组, and 新建分组….
 @Composable
-private fun GroupMenu(model: AppModel, id: String, open: Boolean, close: () -> Unit, ask: (GroupPrompt) -> Unit) {
+private fun GroupMenu(model: AppModel, ids: List<String>, open: Boolean, close: () -> Unit, ask: (GroupPrompt) -> Unit, moved: () -> Unit = {}) {
     DropdownMenu(expanded = open, onDismissRequest = close) {
         for (g in model.computerGroups) {
             DropdownMenuItem(
                 text = { Text(g) },
-                trailingIcon = { if (model.groupOf[id] == g) Icon(Icons.Filled.Check, "当前分组") },
-                onClick = { close(); model.moveToGroup(id, g) },
+                trailingIcon = { if (ids.all { model.groupOf[it] == g }) Icon(Icons.Filled.Check, "当前分组") },
+                onClick = { close(); model.moveToGroup(ids, g); moved() },
             )
         }
-        if (model.groupOf[id] != null) DropdownMenuItem(text = { Text("不分组") }, onClick = { close(); model.moveToGroup(id, null) })
-        DropdownMenuItem(text = { Text("新建分组…") }, onClick = { close(); ask(GroupPrompt(computer = id)) })
+        if (ids.any { model.groupOf[it] != null }) DropdownMenuItem(text = { Text("不分组") }, onClick = { close(); model.moveToGroup(ids, null); moved() })
+        DropdownMenuItem(text = { Text("新建分组…") }, onClick = { close(); ask(GroupPrompt(computers = ids)) })
     }
 }
 
@@ -517,7 +578,7 @@ private fun GroupMenu(model: AppModel, id: String, open: Boolean, close: () -> U
 /// group (我的设备: to make a new one).
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun GroupSection(model: AppModel, g: String?, rows: List<Computer>, ask: (GroupPrompt) -> Unit, onArrange: (() -> Unit)?, row: @Composable (Computer) -> Unit) {
+private fun GroupSection(model: AppModel, g: String?, rows: List<Computer>, ask: (GroupPrompt) -> Unit, row: @Composable (Computer) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val open = model.groupOpen(g)
     Box {
@@ -542,7 +603,6 @@ private fun GroupSection(model: AppModel, g: String?, rows: List<Computer>, ask:
             } else {
                 DropdownMenuItem(text = { Text("新建分组") }, onClick = { menu = false; ask(GroupPrompt()) })
             }
-            onArrange?.let { arrange -> DropdownMenuItem(text = { Text("排序和分组") }, onClick = { menu = false; arrange() }) }
         }
     }
     if (!open || rows.isEmpty()) return
@@ -558,10 +618,10 @@ private fun GroupSection(model: AppModel, g: String?, rows: List<Computer>, ask:
     }
 }
 
-/// 编辑's list: each group's name, then its computers, each with a handle. A computer dragged under another
+/// 编辑's list: each group's name, then its computers, each with a box to tick (the whole row does) and a handle. A computer dragged under another
 /// group's name goes into that group; the names stay in their order.
 @Composable
-private fun ArrangeList(model: AppModel, all: List<Computer>, ask: (GroupPrompt) -> Unit) {
+private fun ArrangeList(model: AppModel, all: List<Computer>, ask: (GroupPrompt) -> Unit, ticked: Set<String>, tick: (String) -> Unit) {
     val byId = all.associateBy { it.id }
     val keys = (model.computerGroups.map<String, String?> { it } + listOf(null)).flatMap { g ->
         listOf("g:" + (g ?: "")) + all.filter { model.groupOf[it.id] == g }.map { "c:" + it.id }
@@ -581,7 +641,7 @@ private fun ArrangeList(model: AppModel, all: List<Computer>, ask: (GroupPrompt)
         }
         model.arrange(placed)
     }
-    OrderedSection("拖右边的把手排顺序，拖到哪个分组下面就进哪个分组。每组里在线的排在前面。", keys, { it }, save) { k, hold ->
+    OrderedSection("勾选几台，可以一起移到分组或删除。拖右边的把手换位置，拖到哪个分组下面就进哪个分组；每组里在线的排在前面。", keys, { it }, save) { k, hold ->
         if (k.startsWith("g:")) {
             Text(
                 k.drop(2).ifEmpty { "我的设备" }, style = MaterialTheme.typography.labelLarge,
@@ -590,11 +650,15 @@ private fun ArrangeList(model: AppModel, all: List<Computer>, ask: (GroupPrompt)
         } else {
             val c = byId[k.drop(2)]
             val off = c?.reach == Computer.Reach.OFFLINE
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().toggleable(k.drop(2) in ticked, role = Role.Checkbox) { tick(k.drop(2)) }.padding(start = 16.dp)) {
+                Checkbox(k.drop(2) in ticked, null)
+                Spacer(Modifier.width(16.dp))
                 Icon(Icons.Outlined.Laptop, null, tint = if (off) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(16.dp))
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     Text(c?.name ?: k.drop(2), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    // The same name more than once: a short ID tells which one is ticked.
+                    if (c != null && all.count { it.name == c.name } > 1) Text("  " + c.id.take(4).uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (off) Text("  离线", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Icon(

@@ -31,6 +31,21 @@ struct Computer: Identifiable, Equatable {
     var found: Bool { reach == .lan || reach == .tailscale }
 }
 
+/// What 删除 does with the computers picked in 编辑: the ones it lets go of, and what it says first.
+/// The one connected, and those only found nearby, stay. The same as the Android app's.
+struct DeletePlan {
+    let computers: [Computer]
+    let note: String
+
+    init(picked: [Computer], current: String) {
+        computers = picked.filter { $0.saved != nil && $0.id != current }
+        let kept = picked.count - computers.count
+        note = "手机不再记住这些电脑，下次要重新连接。"
+            + (computers.contains(where: \.onAccount) ? "在你账号里的仍会显示在列表中。" : "")
+            + (kept > 0 ? "另有 \(kept) 台正连着或没存在手机里，这次不删。" : "")
+    }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     enum Tab: Hashable { case computers, windows, terminals, me }
@@ -1577,12 +1592,12 @@ final class AppModel: ObservableObject {
         UserDefaults.standard.set(Array(foldedGroups), forKey: "foldedGroups")
     }
 
-    /// A new group, last; the computer asked for goes in it. A name already taken is that group.
-    func addGroup(_ raw: String, moving id: String? = nil) {
+    /// A new group, last; the computers asked for go in it. A name already taken is that group.
+    func addGroup(_ raw: String, moving ids: [String] = []) {
         let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
         if !computerGroups.contains(name) { computerGroups.append(name) }
-        if let id { groupOf[id] = name }
+        for id in ids { groupOf[id] = name }
         saveGroups()
     }
 
@@ -1614,8 +1629,8 @@ final class AppModel: ObservableObject {
         orderComputers(placed.map(\.id))
     }
 
-    func move(_ id: String, toGroup g: String?) {
-        groupOf[id] = g
+    func move(_ ids: [String], toGroup g: String?) {
+        for id in ids { groupOf[id] = g }
         saveGroups()
     }
 
