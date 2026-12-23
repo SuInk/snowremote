@@ -161,6 +161,12 @@ data class NearbyHost(
     val via: String? = null,
 )
 
+/// What a computer is called here, unless the user named it: what it calls itself now, else what it did
+/// when last connected, else what the account has, which is only its name the day it signed in ("Mac",
+/// if a network called it that). A host name's .local isn't part of it.
+fun computerName(now: String?, last: String?, account: String?): String =
+    listOf(now, last.takeIf { it != "电脑" }, account).firstNotNullOfOrNull { it?.removeSuffix(".local")?.ifEmpty { null } } ?: "电脑"
+
 /// A computer connected to before, remembered with the addresses that reached it.
 @Serializable
 data class SavedComputer(

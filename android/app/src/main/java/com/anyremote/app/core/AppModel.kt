@@ -335,6 +335,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 val list = runCatching { json.decodeFromString(ListSerializer(NearbyHost.serializer()), payload) }.getOrNull() ?: return
                 val me = deviceId
                 nearby = list.filter { it.hostId != me }.sortedBy { it.name }
+                // Remembered by the name it has now, for when it is offline.
+                val known = saved.map { s ->
+                    val n = nearby.firstOrNull { it.hostId == s.hostId }?.name.orEmpty()
+                    if (n.isEmpty()) s else s.copy(name = computerName(n, null, null))
+                }
+                if (known != saved) {
+                    saved = known
+                    persistSaved()
+                }
                 updateOnTop()
             }
         }
@@ -933,17 +942,21 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         return list.sortedBy { place[it.id] ?: Int.MAX_VALUE }
     }
 
+    /// What a device on the account is called here: a computer as in 电脑.
+    fun title(d: AccountDevice): String =
+        if (d.isPhone || d.isSelf) d.name else computers.let { it.first + it.second }.firstOrNull { it.id == d.deviceId }?.name ?: d.name
+
     /// Remembered computers and the account's, and apart from them the ones only found nearby; each
     /// in its fixed place.
     val computers: Pair<List<Computer>, List<Computer>>
         get() {
             val byId = linkedMapOf<String, Computer>()
             fun missing(id: String) = if (id in away) Computer.Reach.OFFLINE else Computer.Reach.LOOKING
-            for (s in saved) byId[s.hostId] = Computer(s.hostId, s.name, missing(s.hostId), saved = s)
+            for (s in saved) byId[s.hostId] = Computer(s.hostId, computerName(null, s.name, null), missing(s.hostId), saved = s)
             // The account's computers let this phone in without a code: they're yours, not new.
             account.status?.takeIf { it.active }?.devices?.filter { !it.isSelf && !it.isPhone }?.forEach { d ->
                 val c = byId[d.deviceId] ?: Computer(d.deviceId, d.name, missing(d.deviceId))
-                byId[d.deviceId] = c.copy(name = d.name.ifEmpty { c.name }, onAccount = true)
+                byId[d.deviceId] = c.copy(name = computerName(seenNearby[d.deviceId]?.name, c.saved?.name, d.name), onAccount = true)
             }
             val nearbyOnly = mutableListOf<Computer>()
             for (n in nearby) {
@@ -952,13 +965,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     else -> Computer.Reach.LAN
                 }
                 val known = byId[n.hostId]
-                if (known != null) byId[n.hostId] = known.copy(reach = reach, nearby = n)
-                else nearbyOnly.add(Computer(n.hostId, n.name, reach, nearby = n))
+                if (known != null) byId[n.hostId] = known.copy(name = computerName(n.name, known.name, null), reach = reach, nearby = n)
+                else nearbyOnly.add(Computer(n.hostId, computerName(n.name, null, null), reach, nearby = n))
             }
             val found = nearby.map { it.hostId }.toSet()
             for (n in seenNearby.values) {
                 if (n.hostId in onTop && n.hostId !in byId && n.hostId !in found && n.hostId != deviceId)
-                    nearbyOnly.add(Computer(n.hostId, n.name, missing(n.hostId), nearby = n))
+                    nearbyOnly.add(Computer(n.hostId, computerName(n.name, null, null), missing(n.hostId), nearby = n))
             }
             // Yours take their places before strangers' found in the same moment.
             val mine = inOrder(byId.values.map(::named))

@@ -151,6 +151,11 @@ func LoadOrCreateStore(dir string, fixedPIN string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	// identity.json has the name this device had when it was set up: for good, that may be the "Mac" a
+	// network called it that day. A phone's is set by its app (SetDeviceName).
+	if n := devname.Get(); n != "" {
+		id.DeviceName = n
+	}
 
 	s := &Store{
 		dir:      dir,

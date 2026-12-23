@@ -166,10 +166,10 @@ struct StreamView: View {
                     ZStack {
                         Rectangle().fill(.ultraThinMaterial).environment(\.colorScheme, .dark)
                         Color.black.opacity(0.4)
-                        lockCard.padding(32)
+                        LockPage(asks: isActive) { s.keyboardUp = $0 } // no new size for the computer's screen
                     }
                     .contentShape(Rectangle())
-                    .onTapGesture {} // not the picture's
+                    .onTapGesture { typing = false } // not the picture's
                     .transition(.opacity)
                 }
             }
@@ -321,19 +321,12 @@ struct StreamView: View {
         return host.canUnlock && (host.screenLocked || model.lockOpening)
     }
 
-    private var lockCard: some View {
-        LockBanner(dark: true)
-            .padding(20)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .foregroundStyle(Color.white)
-    }
-
     @ViewBuilder
     private var waiting: some View {
         let host = model.snapshot?.host
         VStack(spacing: 12) {
             if let host, host.screenLocked || model.lockOpening {
-                lockCard
+                LockPage(asks: false)
             } else if let host, !host.screenRecordingGranted {
                 Image(systemName: "exclamationmark.shield.fill").font(.largeTitle).foregroundStyle(.orange)
                 Text("电脑没有开启屏幕录制权限")

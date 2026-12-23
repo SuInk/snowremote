@@ -172,6 +172,7 @@ type App struct {
 
 	// Remote Connection & Seamless Auto-Reconnect State
 	discovered       []discovery.DiscoveredHost
+	heardNames       map[string]string // what computers call themselves, by host ID (accountDevices)
 	endpointInput    string
 	desiredEndpoint  string
 	desiredEndpoints []string

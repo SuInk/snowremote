@@ -360,6 +360,18 @@ struct NearbyHost: Codable, Identifiable, Equatable {
     }
 }
 
+/// What a computer is called here, unless the user named it: what it calls itself now, else what it did
+/// when last connected, else what the account has, which is only its name the day it signed in ("Mac",
+/// if a network called it that). A host name's .local isn't part of it.
+func computerName(now: String?, last: String?, account: String?) -> String {
+    for n in [now, last == "电脑" ? nil : last, account] {
+        guard var n, !n.isEmpty else { continue }
+        if n.hasSuffix(".local") { n.removeLast(6) }
+        if !n.isEmpty { return n }
+    }
+    return "电脑"
+}
+
 /// A device on the account (the account service's /v1/me).
 struct AccountDevice: Codable, Identifiable, Equatable {
     var deviceID: String

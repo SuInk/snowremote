@@ -157,7 +157,7 @@ fun AccountGroup(model: AppModel) {
             }
             devices.forEachIndexed { i, d ->
                 if (i > 0) Divider()
-                DeviceRow(d) { removing = d }
+                DeviceRow(d, model.title(d)) { removing = d }
             }
         }
         SignInHistoryGroup(acct)
@@ -205,7 +205,7 @@ fun AccountGroup(model: AppModel) {
     removing?.let { d ->
         AlertDialog(
             onDismissRequest = { removing = null },
-            title = { Text("移除「${d.name}」？") },
+            title = { Text("移除「${model.title(d)}」？") },
             text = { Text("它会被退出登录，之后连接要重新输配对码。") },
             confirmButton = { TextButton(onClick = { removing = null; acct.removeDevice(d) }) { Text("移除", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } },
@@ -296,7 +296,7 @@ private fun SignInMethodsGroup(acct: AccountModel) {
 }
 
 @Composable
-private fun DeviceRow(d: AccountDevice, onRemove: () -> Unit) {
+private fun DeviceRow(d: AccountDevice, name: String, onRemove: () -> Unit) {
     val icon: ImageVector = when (d.platform) {
         "ios" -> Icons.Outlined.PhoneIphone
         "android" -> Icons.Outlined.PhoneAndroid
@@ -305,7 +305,7 @@ private fun DeviceRow(d: AccountDevice, onRemove: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(12.dp))
-        Text(d.name.ifEmpty { d.deviceId.take(8) }, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(name.ifEmpty { d.deviceId.take(8) }, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (d.isSelf) {
             Text("本机", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {

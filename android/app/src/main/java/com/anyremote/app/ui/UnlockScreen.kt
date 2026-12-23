@@ -1,27 +1,45 @@
 package com.anyremote.app.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -37,10 +55,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.UnlockStatus
@@ -165,6 +188,119 @@ private fun detail(model: AppModel, s: UnlockStatus?): String {
     val st = model.unlock.settings
     if (st.saved) return if (st.auto) "已开启自动解锁，点「解锁」可以立即再试一次。" else "已保存这台电脑的密码，点「解锁」即可。"
     return "解锁后才能看到和操作窗口。"
+}
+
+/// The lock over a remote screen, laid out as the desktop app's and the iPhone's (LockPage): the lock,
+/// the computer's name, and the password typed right here; one button when it is saved.
+@Composable
+fun LockPage(model: AppModel, asks: Boolean) {
+    val u = model.unlock
+    val s = u.settings
+    val status = u.status
+    val host = model.snapshot?.host
+    val phase = LockPhase.of(host, status)
+    val opened = phase == LockPhase.OPENED
+    val name = host?.hostname?.ifEmpty { null } ?: model.connection.host.hostname.ifEmpty { "电脑" }
+    val canUnlock = s.canUnlock || host?.canUnlock == true
+    var password by remember { mutableStateOf("") }
+    var shown by remember { mutableStateOf(false) }
+    var keep by remember { mutableStateOf(true) }
+    var changing by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val typed = !s.saved || changing || status?.wrongPassword == true
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(asks, typed, canUnlock, u.failures) {
+        if (asks && typed && canUnlock && phase != LockPhase.OPENED) runCatching { focus.requestFocus() }
+    }
+    LaunchedEffect(opened) { if (opened) { keyboard?.hide(); password = ""; changing = false } }
+
+    fun submit() {
+        if (password.isEmpty() || phase != LockPhase.LOCKED) return
+        error = u.unlock(password, keep, keep)
+        if (error == null) password = ""
+    }
+
+    val dim = Color.White.copy(alpha = 0.72f)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp).widthIn(max = 320.dp),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(60.dp).background(Color.White.copy(alpha = 0.14f), CircleShape).border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape),
+        ) { LockGlyph(phase, Modifier.size(26.dp)) }
+        Text(if (opened) "$name 已解锁" else "$name 已锁屏", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        // Opened: nothing left to press, and the lock stays where it is.
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.alpha(if (opened) 0f else 1f),
+        ) {
+            val failed = (error ?: status?.takeIf { it.phase == "failed" }?.message)?.ifEmpty { null }
+            Text(
+                when {
+                    phase == LockPhase.WORKING -> "正在解锁…"
+                    failed != null -> failed
+                    !canUnlock -> "在电脑上解锁后，才能看到和操作画面"
+                    !typed -> "已保存登录密码，点一下就能解锁"
+                    s.loginUser.isEmpty() -> "输入电脑的登录密码"
+                    else -> "输入账户 ${s.loginUser} 的登录密码"
+                },
+                color = if (failed != null && phase == LockPhase.LOCKED) Color(0xFFFF8078) else dim,
+                style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
+            )
+            if (canUnlock) {
+                if (typed) {
+                    OutlinedTextField(
+                        value = password, onValueChange = { password = it }, singleLine = true, shape = CircleShape,
+                        placeholder = { Text("输入密码…") },
+                        visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
+                        keyboardActions = KeyboardActions(onGo = { submit() }),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = Color.White,
+                            focusedContainerColor = Color.White.copy(alpha = 0.2f), unfocusedContainerColor = Color.White.copy(alpha = 0.14f),
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.24f),
+                            focusedPlaceholderColor = Color.White.copy(alpha = 0.5f), unfocusedPlaceholderColor = Color.White.copy(alpha = 0.5f),
+                        ),
+                        trailingIcon = {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 4.dp)) {
+                                if (password.isNotEmpty()) IconButton(onClick = { shown = !shown }) {
+                                    Icon(if (shown) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (shown) "隐藏密码" else "显示密码", tint = dim)
+                                }
+                                if (phase == LockPhase.WORKING) {
+                                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp) }
+                                } else {
+                                    FilledIconButton(onClick = { submit() }, enabled = password.isNotEmpty()) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "解锁") }
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().lockShake(u.failures).focusRequester(focus),
+                    )
+                } else {
+                    Button(onClick = { u.unlockNow() }, enabled = phase == LockPhase.LOCKED, modifier = Modifier.fillMaxWidth().height(50.dp).lockShake(u.failures)) {
+                        Icon(Icons.Outlined.LockOpen, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("解锁并进入")
+                    }
+                }
+                val on = if (typed) keep else s.auto
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.toggleable(on, role = Role.Checkbox) { if (typed) keep = it else u.setAuto(it) }.padding(end = 8.dp),
+                    ) {
+                        Checkbox(on, onCheckedChange = null, modifier = Modifier.padding(12.dp), colors = CheckboxDefaults.colors(uncheckedColor = dim))
+                        Text(if (typed) "记住，下次自动解锁" else "自动解锁", color = dim, style = MaterialTheme.typography.bodySmall)
+                    }
+                    // The saved one doesn't work: nothing to go back to.
+                    if (s.saved && status?.wrongPassword != true) TextButton(onClick = { password = ""; error = null; changing = !typed }) {
+                        Text(if (typed) "取消" else "换个密码", color = dim, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// The connected computer's unlock settings, for the settings page.
