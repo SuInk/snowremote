@@ -27,7 +27,7 @@ type Identity struct {
 	DeviceID   string             `json:"device_id"`
 	DeviceName string             `json:"device_name"`
 	PublicKey  ed25519.PublicKey  `json:"public_key"`
-	PrivateKey ed25519.PrivateKey `json:"private_key"`
+	PrivateKey ed25519.PrivateKey `json:"private_key,omitempty"`
 }
 
 func (id Identity) PublicKeyBase64() string {
@@ -146,35 +146,9 @@ func LoadOrCreateStore(dir string, fixedPIN string) (*Store, error) {
 		return nil, err
 	}
 
-	idPath := filepath.Join(dir, "identity.json")
-	var id Identity
-	if data, err := os.ReadFile(idPath); err == nil {
-		if err := json.Unmarshal(data, &id); err != nil {
-			return nil, fmt.Errorf("corrupt identity.json: %w", err)
-		}
-	} else {
-		pub, priv, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			return nil, err
-		}
-		sum := sha256.Sum256(pub)
-		host, _ := os.Hostname()
-		if host == "" {
-			host = "anyremote-device"
-		}
-		id = Identity{
-			DeviceID:   hex.EncodeToString(sum[:8]),
-			DeviceName: host,
-			PublicKey:  pub,
-			PrivateKey: priv,
-		}
-		raw, err := json.MarshalIndent(id, "", "  ")
-		if err != nil {
-			return nil, err
-		}
-		if err := os.WriteFile(idPath, raw, 0o600); err != nil {
-			return nil, err
-		}
+	id, err := loadOrCreateIdentity(dir, platformKeyStore(dir))
+	if err != nil {
+		return nil, err
 	}
 
 	s := &Store{
@@ -195,6 +169,113 @@ func LoadOrCreateStore(dir string, fixedPIN string) (*Store, error) {
 	_ = s.loadPeers()
 	_ = s.loadUnlockVault()
 	return s, nil
+}
+
+// loadOrCreateIdentity loads this device's identity, creating one on first run. When ks is non-nil the
+// private key lives there (the macOS keychain) and identity.json holds only public metadata; a key still
+// found in identity.json from an older version is migrated into ks and scrubbed from the file.
+func loadOrCreateIdentity(dir string, ks keyStore) (Identity, error) {
+	idPath := filepath.Join(dir, "identity.json")
+
+	data, err := os.ReadFile(idPath)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return Identity{}, err
+		}
+		return createIdentity(idPath, ks)
+	}
+
+	var id Identity
+	if err := json.Unmarshal(data, &id); err != nil {
+		return Identity{}, fmt.Errorf("corrupt identity.json: %w", err)
+	}
+
+	if len(id.PrivateKey) == ed25519.PrivateKeySize {
+		// The key is in the file: either this build keeps it there (ks == nil), or it predates the move
+		// to the key store and should migrate now (best effort; on failure the file is left as is).
+		if ks != nil {
+			migrateKeyToStore(idPath, ks, id)
+		}
+		return id, nil
+	}
+
+	// No key in the file: it must come from the key store.
+	if ks == nil {
+		return Identity{}, errors.New("identity.json has no private key and no key store is available")
+	}
+	key, err := ks.load()
+	if err != nil {
+		return Identity{}, err
+	}
+	if len(key) != ed25519.PrivateKeySize {
+		return Identity{}, errors.New("device private key is missing from the keychain")
+	}
+	id.PrivateKey = key
+	if len(id.PublicKey) != ed25519.PublicKeySize {
+		id.PublicKey = key.Public().(ed25519.PublicKey)
+	}
+	return id, nil
+}
+
+func createIdentity(idPath string, ks keyStore) (Identity, error) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return Identity{}, err
+	}
+	sum := sha256.Sum256(pub)
+	host, _ := os.Hostname()
+	if host == "" {
+		host = "anyremote-device"
+	}
+	id := Identity{
+		DeviceID:   hex.EncodeToString(sum[:8]),
+		DeviceName: host,
+		PublicKey:  pub,
+		PrivateKey: priv,
+	}
+	// Prefer the key store; fall back to keeping the key in the file when the store is absent or fails,
+	// so a brand-new device never loses its key.
+	if ks != nil && storeKeyVerified(ks, priv) {
+		if err := writeIdentityFile(idPath, id, false); err != nil {
+			return Identity{}, err
+		}
+		return id, nil
+	}
+	if err := writeIdentityFile(idPath, id, true); err != nil {
+		return Identity{}, err
+	}
+	return id, nil
+}
+
+// writeIdentityFile writes identity.json; with includeKey false the private key is left out, so it
+// lives only in the key store.
+func writeIdentityFile(idPath string, id Identity, includeKey bool) error {
+	if !includeKey {
+		id.PrivateKey = nil
+	}
+	raw, err := json.MarshalIndent(id, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(idPath, raw, 0o600)
+}
+
+// storeKeyVerified saves key to ks and reads it back to confirm it took, so the caller only drops the
+// file copy once the key is safely in the store.
+func storeKeyVerified(ks keyStore, key ed25519.PrivateKey) bool {
+	if err := ks.save(key); err != nil {
+		return false
+	}
+	got, err := ks.load()
+	return err == nil && len(got) == len(key) && subtle.ConstantTimeCompare(got, key) == 1
+}
+
+// migrateKeyToStore moves a key still kept in identity.json into ks and scrubs it from the file. It is
+// best effort: on any failure identity.json keeps the key, so nothing is ever lost.
+func migrateKeyToStore(idPath string, ks keyStore, id Identity) {
+	if storeKeyVerified(ks, id.PrivateKey) {
+		_ = writeIdentityFile(idPath, id, false)
+	}
 }
 
 func (s *Store) Identity() Identity {
