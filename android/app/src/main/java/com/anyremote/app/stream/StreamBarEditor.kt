@@ -3,7 +3,6 @@ package com.anyremote.app.stream
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -31,7 +30,8 @@ import androidx.compose.material.icons.outlined.KeyboardCommandKey
 import androidx.compose.material.icons.outlined.Mouse
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StayCurrentPortrait
-import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.ViewColumn
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -39,6 +39,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -64,7 +67,6 @@ import androidx.compose.ui.zIndex
 val StreamBarItem.icon: ImageVector
     get() = when (this) {
         StreamBarItem.APPS -> Icons.Outlined.GridView
-        StreamBarItem.ACTIONS -> Icons.Outlined.TouchApp
         StreamBarItem.VOICE -> Icons.Filled.Mic
         StreamBarItem.QUALITY -> Icons.Outlined.HighQuality
         StreamBarItem.SOUND -> Icons.AutoMirrored.Outlined.VolumeUp
@@ -82,104 +84,143 @@ val StreamBarItem.icon: ImageVector
         StreamBarItem.SHARE -> Icons.Outlined.Share
     }
 
-/// 编辑布局: the row's buttons in a list. Everything is a tap (arrows, hide, add); the handle drags
-/// too. Changes show at once and stay on this phone.
+val DisplayItem.icon: ImageVector
+    get() = when (this) {
+        DisplayItem.REFLOW -> Icons.Outlined.StayCurrentPortrait
+        DisplayItem.COLUMNS -> Icons.Outlined.ViewColumn
+        DisplayItem.FIT_WIDTH -> Icons.Outlined.SwapHoriz
+        DisplayItem.QUALITY -> Icons.Outlined.HighQuality
+        DisplayItem.SOUND -> Icons.AutoMirrored.Outlined.VolumeUp
+        DisplayItem.PRIVACY -> Icons.Outlined.VisibilityOff
+        DisplayItem.HOME -> Icons.Outlined.AddToHomeScreen
+        DisplayItem.SHARE -> Icons.Outlined.Share
+    }
+
+enum class EditorPart(val title: String) { BAR("底栏"), DISPLAY("「显示」里的选项") }
+
+/// 编辑布局: what the row, and 显示, have, each in a list. Everything is a tap (arrows, hide, add);
+/// the handle drags too. Changes show at once and stay on this phone.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StreamBarEditor(layout: StreamBarLayout, onChange: (StreamBarLayout) -> Unit, onDismiss: () -> Unit) {
-    val current by rememberUpdatedState(layout)
-    val change by rememberUpdatedState(onChange)
-    var held by remember { mutableStateOf<StreamBarItem?>(null) }
-    var shift by remember { mutableFloatStateOf(0f) }
-    var rowHeight by remember { mutableIntStateOf(0) }
-    val shown = layout.visible
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-
+fun StreamBarEditor(
+    start: EditorPart,
+    bar: EditableLayout<StreamBarItem>, onBar: (EditableLayout<StreamBarItem>) -> Unit,
+    display: EditableLayout<DisplayItem>, onDisplay: (EditableLayout<DisplayItem>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var part by remember { mutableStateOf(start) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp)) {
             Text("编辑布局", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             TextButton(onClick = onDismiss) { Text("完成") }
         }
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
-            Text("显示的按钮", style = MaterialTheme.typography.labelLarge, color = muted, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp))
-            shown.forEach { item ->
-                key(item) {
-                    val lifted = held == item
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .onSizeChanged { rowHeight = it.height }
-                            .zIndex(if (lifted) 1f else 0f)
-                            .graphicsLayer { translationY = if (lifted) shift else 0f }
-                            .then(if (lifted) Modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.medium) else Modifier),
-                    ) {
-                        Name(item, Modifier.weight(1f))
-                        IconButton(onClick = { onChange(layout.move(item, -1)) }, enabled = item != shown.first()) {
-                            Icon(Icons.Filled.ArrowUpward, "上移${item.title}")
-                        }
-                        IconButton(onClick = { onChange(layout.move(item, 1)) }, enabled = item != shown.last()) {
-                            Icon(Icons.Filled.ArrowDownward, "下移${item.title}")
-                        }
-                        if (item.stays) Spacer(Modifier.size(48.dp)) else IconButton(onClick = { onChange(layout.hide(item)) }) {
-                            Icon(Icons.Filled.RemoveCircle, "隐藏${item.title}", tint = MaterialTheme.colorScheme.error)
-                        }
-                        Icon(
-                            Icons.Filled.DragHandle, null, tint = muted,
-                            modifier = Modifier.size(44.dp).padding(10.dp).pointerInput(item) {
-                                detectVerticalDragGestures(
-                                    onDragStart = { held = item; shift = 0f },
-                                    onDragEnd = { held = null },
-                                    onDragCancel = { held = null },
-                                ) { ch, dy ->
-                                    ch.consume()
-                                    shift += dy
-                                    // Past half of the next row: the two change places.
-                                    val step = if (shift > rowHeight / 2f) 1 else if (shift < -rowHeight / 2f) -1 else 0
-                                    if (step != 0) {
-                                        val next = current.move(item, step)
-                                        if (next != current) {
-                                            change(next)
-                                            shift -= step * rowHeight
-                                        }
-                                    }
-                                }
-                            },
-                        )
-                    }
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
+            EditorPart.entries.forEachIndexed { i, p ->
+                SegmentedButton(selected = part == p, onClick = { part = p }, shape = SegmentedButtonDefaults.itemShape(i, EditorPart.entries.size)) {
+                    Text(p.title, maxLines = 1)
                 }
             }
-            Text(
-                "越靠上越靠左。点箭头换位置，也可以按住拖动。按钮多了可以左右滑。「返回」一直都在。",
-                style = MaterialTheme.typography.bodySmall, color = muted, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+        }
+        when (part) {
+            EditorPart.BAR -> LayoutList(
+                bar, StreamBarItem::icon,
+                "越靠上越靠左。点箭头换位置，也可以按住拖动。按钮多了可以左右滑。「返回」一直都在；藏起「显示」后，底栏上会有「编辑布局」。", onBar,
             )
-            if (layout.hiddenItems.isNotEmpty()) {
-                HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                Text("没显示的按钮", style = MaterialTheme.typography.labelLarge, color = muted, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp))
-                layout.hiddenItems.forEach { item ->
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-                        Name(item, Modifier.weight(1f))
-                        IconButton(onClick = { onChange(layout.show(item)) }) {
-                            Icon(Icons.Filled.AddCircle, "加回${item.title}", tint = Color(0xFF30D158))
-                        }
-                    }
-                }
-            }
-            HorizontalDivider(Modifier.padding(vertical = 4.dp))
-            TextButton(
-                onClick = { onChange(StreamBarLayout.STANDARD) },
-                enabled = layout != StreamBarLayout.STANDARD,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            ) { Text("恢复默认") }
+            EditorPart.DISPLAY -> LayoutList(
+                display, DisplayItem::icon, "点箭头换位置，也可以按住拖动。「编辑布局」一直都在。", onDisplay,
+            )
         }
     }
 }
 
 @Composable
-private fun Name(item: StreamBarItem, modifier: Modifier) {
+private fun <T : EditableItem> LayoutList(layout: EditableLayout<T>, icon: (T) -> ImageVector, footer: String, onChange: (EditableLayout<T>) -> Unit) {
+    val current by rememberUpdatedState(layout)
+    val change by rememberUpdatedState(onChange)
+    var held by remember { mutableStateOf<T?>(null) }
+    var shift by remember { mutableFloatStateOf(0f) }
+    var rowHeight by remember { mutableIntStateOf(0) }
+    val shown = layout.visible
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
+        Text("显示的", style = MaterialTheme.typography.labelLarge, color = muted, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp))
+        shown.forEach { item ->
+            key(item) {
+                val lifted = held == item
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .onSizeChanged { rowHeight = it.height }
+                        .zIndex(if (lifted) 1f else 0f)
+                        .graphicsLayer { translationY = if (lifted) shift else 0f }
+                        .then(if (lifted) Modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.medium) else Modifier),
+                ) {
+                    Name(item, icon(item), Modifier.weight(1f))
+                    IconButton(onClick = { onChange(layout.move(item, -1)) }, enabled = item != shown.first()) {
+                        Icon(Icons.Filled.ArrowUpward, "上移${item.title}")
+                    }
+                    IconButton(onClick = { onChange(layout.move(item, 1)) }, enabled = item != shown.last()) {
+                        Icon(Icons.Filled.ArrowDownward, "下移${item.title}")
+                    }
+                    IconButton(onClick = { onChange(layout.hide(item)) }) {
+                        Icon(Icons.Filled.RemoveCircle, "隐藏${item.title}", tint = MaterialTheme.colorScheme.error)
+                    }
+                    Icon(
+                        Icons.Filled.DragHandle, null, tint = muted,
+                        modifier = Modifier.size(44.dp).padding(10.dp).pointerInput(item) {
+                            detectVerticalDragGestures(
+                                onDragStart = { held = item; shift = 0f },
+                                onDragEnd = { held = null },
+                                onDragCancel = { held = null },
+                            ) { ch, dy ->
+                                ch.consume()
+                                shift += dy
+                                // Past half of the next row: the two change places.
+                                val step = if (shift > rowHeight / 2f) 1 else if (shift < -rowHeight / 2f) -1 else 0
+                                if (step != 0) {
+                                    val next = current.move(item, step)
+                                    if (next != current) {
+                                        change(next)
+                                        shift -= step * rowHeight
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        Text(
+            footer,
+            style = MaterialTheme.typography.bodySmall, color = muted, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+        )
+        if (layout.hiddenItems.isNotEmpty()) {
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            Text("没显示的", style = MaterialTheme.typography.labelLarge, color = muted, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp))
+            layout.hiddenItems.forEach { item ->
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                    Name(item, icon(item), Modifier.weight(1f))
+                    IconButton(onClick = { onChange(layout.show(item)) }) {
+                        Icon(Icons.Filled.AddCircle, "加回${item.title}", tint = Color(0xFF30D158))
+                    }
+                }
+            }
+        }
+        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+        TextButton(
+            onClick = { onChange(layout.standard) },
+            enabled = layout != layout.standard,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("恢复默认") }
+    }
+}
+
+@Composable
+private fun Name(item: EditableItem, icon: ImageVector, modifier: Modifier) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
-        Icon(item.icon, null, Modifier.padding(horizontal = 10.dp).size(22.dp))
+        Icon(icon, null, Modifier.padding(horizontal = 10.dp).size(22.dp))
         Column {
             Text(item.title)
             item.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }

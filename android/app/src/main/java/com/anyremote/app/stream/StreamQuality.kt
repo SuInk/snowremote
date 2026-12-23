@@ -1,26 +1,14 @@
 package com.anyremote.app.stream
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.VolumeOff
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import com.anyremote.app.core.AppModel
 
 /// 画质: what the stream asks of the computer. The ids are the iPhone app's.
 enum class StreamQuality(val id: String, val title: String, val detail: String, val fps: Long, val maxWidth: Long, val quality: Long, val adaptive: Boolean) {
@@ -52,21 +40,4 @@ fun QualityMenu(open: Boolean, now: StreamQuality, close: () -> Unit, pick: (Str
             )
         }
     }
-}
-
-/// 画质 in 操作.
-@Composable
-internal fun RowScope.QualityTile(now: StreamQuality, pick: (StreamQuality) -> Unit) {
-    var menu by remember { mutableStateOf(false) }
-    Box(Modifier.weight(1f)) {
-        Row { PanelTile(Icons.Outlined.HighQuality, "画质", description = "画质：${now.title}") { menu = true } }
-        QualityMenu(menu, now, { menu = false }, pick)
-    }
-}
-
-/// 声音 in 操作: the computer's sound, on or off.
-@Composable
-internal fun RowScope.SoundTile(model: AppModel) {
-    val sound = model.sound
-    PanelTile(if (sound.on) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff, "声音", on = sound.on) { sound.turn(!sound.on) }
 }
