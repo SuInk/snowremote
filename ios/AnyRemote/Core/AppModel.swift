@@ -136,7 +136,7 @@ final class AppModel: ObservableObject {
 
     /// 远程声音: the computer's sound plays while one of its windows or its desktop is shown.
     /// On unless turned off.
-    /// 设置 › 远程控制 › 打开时自动连接: connect by itself to the last computer (or the only one
+    /// 设置 › 连接 › 打开时自动连接: connect by itself to the last computer (or the only one
     /// online). Off by default: the person picks. What was on screen when the app was put away comes
     /// back either way (reopenLastWindow).
     @Published var autoConnect: Bool = UserDefaults.standard.bool(forKey: "autoConnect") {
@@ -372,7 +372,7 @@ final class AppModel: ObservableObject {
 
     // MARK: - Lifecycle
 
-    /// The refresh on the computers page: looks for computers afresh, and updates the connected
+    /// Pulling down the computers page: looks for computers afresh, and updates the connected
     /// one's state and screen still.
     func refreshComputers() {
         core?.stopDiscovery()

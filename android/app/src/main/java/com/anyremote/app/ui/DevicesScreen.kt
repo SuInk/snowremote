@@ -3,10 +3,6 @@ package com.anyremote.app.ui
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.draw.rotate
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -44,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -110,37 +107,44 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 @Composable
 fun DevicesScreen(model: AppModel) {
     var addingSsh by remember { mutableStateOf(false) }
-    // 编辑: a handle on each computer, to drag it to another place or group; 完成 puts the cards back.
+    // 排序和分组, in each card's ⋯: a handle on each computer, to drag it to another place or group; 完成 puts the cards back.
     var arranging by remember { mutableStateOf(false) }
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
                 title = { Text("电脑") },
                 actions = {
-                    TextButton(onClick = { arranging = !arranging }) { Text(if (arranging) "完成" else "编辑") }
-                    if (arranging) return@CenterAlignedTopAppBar
-                    val scope = rememberCoroutineScope()
-                    var refreshing by remember { mutableStateOf(false) }
-                    val turn by animateFloatAsState(if (refreshing) 360f else 0f, tween(if (refreshing) 800 else 0), label = "refresh")
-                    IconButton(enabled = !refreshing, onClick = {
-                        refreshing = true
-                        model.refreshComputers()
-                        scope.launch { delay(1200); refreshing = false }
-                    }) { Icon(Icons.Filled.Refresh, "刷新", Modifier.rotate(turn)) }
+                    if (arranging) {
+                        TextButton(onClick = { arranging = false }) { Text("完成", fontWeight = FontWeight.SemiBold) }
+                        return@CenterAlignedTopAppBar
+                    }
                     // The one thing to add: its page at once, not a menu of one.
                     IconButton(onClick = { addingSsh = true }) { Icon(Icons.Filled.Add, "添加服务器（SSH / VNC / RDP）") }
                 },
             )
         },
     ) { inner ->
-        ComputerList(model, Modifier.padding(top = inner.calculateTopPadding()), servers = true, arranging = arranging)
+        // Computers are looked for all along; pulling the list down looks afresh.
+        val scope = rememberCoroutineScope()
+        var refreshing by remember { mutableStateOf(false) }
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = {
+                refreshing = true
+                model.refreshComputers()
+                scope.launch { delay(1200); refreshing = false }
+            },
+            modifier = Modifier.padding(top = inner.calculateTopPadding()).fillMaxSize(),
+        ) {
+            ComputerList(model, servers = true, arranging = arranging, onArrange = { arranging = true })
+        }
     }
     if (addingSsh) SshHostSheet(model, null) { addingSsh = false }
 }
 
 /// The computers to pick from: the 设备 tab, and 窗口 while no computer is picked.
 @Composable
-fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolean = false, arranging: Boolean = false, terminals: Boolean = false) {
+fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolean = false, arranging: Boolean = false, onArrange: (() -> Unit)? = null, terminals: Boolean = false) {
     var prompt by remember { mutableStateOf<GroupPrompt?>(null) }
     prompt?.let { p ->
         GroupNameDialog(p, { prompt = null }) { name ->
@@ -171,7 +175,7 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
                 listOf(Computer(currentId, c.host.hostname, Computer.Reach.LAN))
             } else emptyList()
             // Each group, then the ones in none (我的设备). In each, the ones online first, then the offline
-            // ones, each in the place the user put it (编辑).
+            // ones, each in the place the user put it (排序和分组).
             @Suppress("UNUSED_VARIABLE") val v = model.orderVersion
             val placed = model.inOrder(mine + nearbyOnly)
             val (up, down) = placed.partition { it.id in model.onTop || it.id == currentId }
@@ -185,8 +189,8 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
                     // The ungrouped one is left out when every computer is in a group.
                     if (g == null && rows.isEmpty() && model.computerGroups.isNotEmpty()) continue
                     if (g == null && rows.isEmpty()) continue
-                    GroupSection(model, g, rows, ask) {
-                        if (it in nearbyOnly) NewComputerRow(model, it) else ComputerRow(model, it, currentId, ask)
+                    GroupSection(model, g, rows, ask, onArrange) {
+                        if (it in nearbyOnly) NewComputerRow(model, it) else ComputerRow(model, it, currentId, ask, onArrange)
                     }
                 }
             }
@@ -363,7 +367,7 @@ private fun Modifier.tapHoldDrag(hold: RowHold?, onTap: () -> Unit, onMenu: () -
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (GroupPrompt) -> Unit) {
+private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (GroupPrompt) -> Unit, onArrange: (() -> Unit)? = null) {
     var menu by remember { mutableStateOf(false) }
     var groups by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
@@ -462,6 +466,7 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
                     if (failed != null || wakes || tools) HorizontalDivider()
                     DropdownMenuItem(text = { Text("编辑") }, onClick = { menu = false; editing = true })
                     DropdownMenuItem(text = { Text("移到分组…") }, onClick = { menu = false; groups = true })
+                    onArrange?.let { arrange -> DropdownMenuItem(text = { Text("排序和分组") }, onClick = { menu = false; arrange() }) }
                     if (isCurrent || c.saved != null) HorizontalDivider()
                     if (isCurrent) {
                         DropdownMenuItem(text = { Text("断开连接") }, onClick = { menu = false; model.disconnect() })
@@ -512,7 +517,7 @@ private fun GroupMenu(model: AppModel, id: String, open: Boolean, close: () -> U
 /// group (我的设备: to make a new one).
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun GroupSection(model: AppModel, g: String?, rows: List<Computer>, ask: (GroupPrompt) -> Unit, row: @Composable (Computer) -> Unit) {
+private fun GroupSection(model: AppModel, g: String?, rows: List<Computer>, ask: (GroupPrompt) -> Unit, onArrange: (() -> Unit)?, row: @Composable (Computer) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val open = model.groupOpen(g)
     Box {
@@ -537,6 +542,7 @@ private fun GroupSection(model: AppModel, g: String?, rows: List<Computer>, ask:
             } else {
                 DropdownMenuItem(text = { Text("新建分组") }, onClick = { menu = false; ask(GroupPrompt()) })
             }
+            onArrange?.let { arrange -> DropdownMenuItem(text = { Text("排序和分组") }, onClick = { menu = false; arrange() }) }
         }
     }
     if (!open || rows.isEmpty()) return

@@ -55,12 +55,15 @@ fun SettingsScreen(model: AppModel) {
             item { AccountGroup(model) }
             item { RemoteControlGroup(model) }
             item {
+                Group("连接") {
+                    Row2("凭证", "›") { page = "凭证" }
+                    Divider()
+                    Row2(NETWORK, "›") { page = NETWORK }
+                }
+            }
+            item {
                 Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-                    Column {
-                        Row2("凭证", "›") { page = "凭证" }
-                        Divider()
-                        Row2("通用", "›") { page = "通用" }
-                    }
+                    Row2("关于 AnyRemote", "›") { page = "关于" }
                 }
                 Text(
                     "AnyRemote ${appVersion()}（安卓预览版）",
@@ -76,11 +79,14 @@ fun SettingsScreen(model: AppModel) {
         "凭证" -> Dialog(onDismissRequest = { page = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             SshCredentialsScreen(model) { page = null }
         }
+        NETWORK -> SubPage(p, { page = null }) {
+            // The built-in Tailscale node's switch, the control server and the devices on it.
+            item { TailnetGroup(model.tailnet) }
+            item { WireGuardGroup(model.wireguard) }
+        }
         else -> SubPage(p, { page = null }) {
-            // 通用: 高级 (the built-in Tailscale node) and 关于.
-            item { AdvancedEntry(model) }
             item {
-                Group("关于") {
+                Group("") {
                     Row2("版本", "${appVersion()}（安卓预览版）")
                     Divider()
                     Row2("本机 ID", model.deviceId.take(12))
@@ -144,26 +150,8 @@ internal fun Row2(label: String, value: String, color: Color = Color.Unspecified
     }
 }
 
-/// 设置 › 高级: the built-in Tailscale node's switch, the control server and the devices on it.
-@Composable
-private fun AdvancedEntry(model: AppModel) {
-    var open by remember { mutableStateOf(false) }
-    Group("") { Row2("高级", "") { open = true } }
-    if (open) {
-        Dialog(onDismissRequest = { open = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                Column(Modifier.statusBarsPadding().padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                        Text("高级", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { open = false }) { Text("完成") }
-                    }
-                    TailnetGroup(model.tailnet)
-                    WireGuardGroup(model.wireguard)
-                }
-            }
-        }
-    }
-}
+/// 设置 › 连接 › the ways to reach a computer from elsewhere.
+private const val NETWORK = "Tailscale 和 WireGuard"
 
 /// The version this app was built as (build.gradle.kts).
 @Composable

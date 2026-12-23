@@ -19,22 +19,21 @@ struct ComputersView: View {
 struct ComputerList: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var announcements: AnnouncementsModel
-    /// 编辑 was tapped: computers are moved by their handles.
+    /// 排序和分组 was picked: a handle on each computer, to drag it to another place or group.
     @State private var arranging = false
     @State private var addingSSH = false
-    @State private var refreshing = false
     @State private var signingIn = false
     @State private var failure: ConnectFailure?
     /// 编辑 is shown by the list, not by the row: rows are made anew as computers come and go, which
     /// threw away what was changed on the page.
     @State private var editing: EditedComputer?
 
-    /// Looks for computers afresh; the spinner turns for a moment so the tap is seen.
+    private func arrange() { withAnimation { arranging = true } }
+
+    /// Looks for computers afresh; the spinner turns for a moment so the pull is seen.
     private func refresh() async {
-        refreshing = true
         model.refreshComputers()
         try? await Task.sleep(for: .seconds(1.2))
-        refreshing = false
     }
     /// Shown in a tab's page rather than the panel: no close button, the tab's title.
     var embedded: Bool
@@ -74,15 +73,15 @@ struct ComputerList: View {
                                 ForEach(rows) { c in
                                     Group {
                                         if c.id == current {
-                                            CurrentConnectionRow(editing: $editing)
+                                            CurrentConnectionRow(editing: $editing, arrange: arrange)
                                         } else {
-                                            ComputerRow(computer: c, showID: names.contains(c.name), editing: $editing)
+                                            ComputerRow(computer: c, showID: names.contains(c.name), editing: $editing, arrange: arrange)
                                         }
                                     }
                                     .cardRow()
                                 }
                                 if extra {
-                                    CurrentConnectionRow(editing: $editing).cardRow()
+                                    CurrentConnectionRow(editing: $editing, arrange: arrange).cardRow()
                                 }
                             }
                         } header: {
@@ -98,6 +97,7 @@ struct ComputerList: View {
                                     } else {
                                         Button { model.groupPrompt = GroupPrompt() } label: { Label("新建分组", systemImage: "folder.badge.plus") }
                                     }
+                                    ArrangeButton(arrange: arrange)
                                 }
                         }
                     }
@@ -167,27 +167,18 @@ struct ComputerList: View {
                             .accessibilityLabel("关闭")
                     }
                 }
-                // 编辑: a handle on each computer, to drag it to another place or group; 完成 puts the cards back.
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(arranging ? "完成" : "编辑") { withAnimation { arranging.toggle() } }
-                        .fontWeight(arranging ? .semibold : .regular)
-                }
-                if !arranging {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        Task { await refresh() }
-                    } label: {
-                        // No spinning: the spinner by 正在查找附近的电脑 already says it is looking.
-                        Image(systemName: "arrow.clockwise")
+                // No refresh button: computers are looked for all along, and pulling the list down looks
+                // afresh. 排序和分组 is in each card's ⋯, by 移到分组: it is seldom needed.
+                if arranging {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { withAnimation { arranging = false } }.fontWeight(.semibold)
                     }
-                    .disabled(refreshing)
-                    .accessibilityLabel("刷新")
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    // The one thing to add: its page at once, not a menu of one.
-                    Button { addingSSH = true } label: { Image(systemName: "plus") }
-                        .accessibilityLabel("添加 SSH 服务器")
-                }
+                } else {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        // The one thing to add: its page at once, not a menu of one.
+                        Button { addingSSH = true } label: { Image(systemName: "plus") }
+                            .accessibilityLabel("添加 SSH 服务器")
+                    }
                 }
             }
             .signInSheet($signingIn)
@@ -208,6 +199,7 @@ private struct CurrentConnectionRow: View {
     @State private var confirmingPower: PowerAction?
     @State private var pickingFiles = false
     @Binding var editing: EditedComputer?
+    let arrange: () -> Void
 
     private func shownName(_ s: ConnectionState) -> String {
         if let n = model.computerNames[s.host.hostID] { return n }
@@ -283,7 +275,7 @@ private struct CurrentConnectionRow: View {
         }
         if !s.host.hostID.isEmpty {
             Button { editing = EditedComputer(id: s.host.hostID, name: shownName(s)) } label: { Label("编辑", systemImage: "pencil") }
-            GroupMenu(id: s.host.hostID)
+            GroupMenu(id: s.host.hostID, arrange: arrange)
         }
         Button { model.refreshState() } label: { Label("刷新", systemImage: "arrow.clockwise") }
         Button(role: .destructive) { model.disconnect() } label: { Label("断开", systemImage: "xmark.circle") }
@@ -384,6 +376,7 @@ private struct ComputerRow: View {
     @State private var failure: ConnectFailure?
     @State private var deleting = false
     @Binding var editing: EditedComputer?
+    let arrange: () -> Void
 
     /// What the card's ⋯ has, and holding it: getting to the computer first, then arranging it, then
     /// 删除. The Android app's is in the same order.
@@ -401,7 +394,7 @@ private struct ComputerRow: View {
         }
         if failed != nil || wakes { Divider() }
         Button { editing = EditedComputer(id: computer.id, name: computer.name) } label: { Label("编辑", systemImage: "pencil") }
-        GroupMenu(id: computer.id)
+        GroupMenu(id: computer.id, arrange: arrange)
         if computer.saved != nil {
             Divider()
             Button(role: .destructive) { deleting = true } label: { Label("删除", systemImage: "trash") }
@@ -930,10 +923,18 @@ extension View {
     func cardSwipe(_ actions: [CardAction]) -> some View { modifier(CardSwipe(actions: actions)) }
 }
 
+private struct ArrangeButton: View {
+    let arrange: () -> Void
+    var body: some View {
+        Button(action: arrange) { Label("排序和分组", systemImage: "arrow.up.arrow.down") }
+    }
+}
+
 /// 移到分组: the user's groups, 不分组, and 新建分组… that puts the computer in the new one.
 private struct GroupMenu: View {
     @EnvironmentObject private var model: AppModel
     let id: String
+    let arrange: () -> Void
 
     var body: some View {
         Menu {
@@ -949,6 +950,7 @@ private struct GroupMenu: View {
         } label: {
             Label("移到分组", systemImage: "folder")
         }
+        ArrangeButton(arrange: arrange)
     }
 }
 
@@ -983,7 +985,7 @@ extension View {
     func groupNamePrompt() -> some View { modifier(GroupNamePrompt()) }
 }
 
-/// 编辑's list: each group's title, then its computers, each with a handle. A computer dragged under
+/// 排序和分组's list: each group's title, then its computers, each with a handle. A computer dragged under
 /// another group's title goes into that group; the titles themselves stay put.
 private struct ArrangeSection: View {
     @EnvironmentObject private var model: AppModel

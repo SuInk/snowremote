@@ -119,7 +119,7 @@ data class EditableLayout<T : EditableItem>(val all: List<T>, val order: List<T>
 /// take. The same rules as the iPhone app's (StreamBar.swift).
 object BigBar {
     const val KEY = "streamBigButtons"
-    const val NOTE = "看电脑画面时，底部的按钮更大，放不下就排成两行"
+    const val NOTE = "底部的按钮更大，放不下就排成两行"
 
     /// The least width of a button, and how tall a line is, in dp.
     const val CELL = 60f

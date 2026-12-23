@@ -1,9 +1,9 @@
 import PhotosUI
 import SwiftUI
 
-/// 设置: the account, then the settings used most — how windows show, the picture, the sound — on
-/// the page itself; then 凭证 and 关于 one level down (Tailscale and WireGuard are under 登录), and the version in
-/// small print at the bottom.
+/// 设置: the account, then the settings by when they matter: 看电脑画面时 (how windows show, the
+/// picture, the sound, the buttons) and 连接 (what connects by itself, and with which keys and
+/// passwords; Tailscale and WireGuard are under 登录). 关于 is last, with the version in small print.
 struct MeView: View {
     @EnvironmentObject private var model: AppModel
     @AppStorage("portraitMode") private var portraitMode = PortraitMode.standard().rawValue
@@ -28,25 +28,32 @@ struct MeView: View {
                     } label: {
                         Label("画质", systemImage: "sparkles.tv")
                     }
-                    BigButtonsToggle(on: $bigButtons)
                     Toggle(isOn: $model.soundOn) {
                         Label("播放电脑的声音", systemImage: "speaker.wave.2")
                     }
-                    Toggle(isOn: $model.autoConnect) {
-                        Label("打开时自动连接", systemImage: "bolt.horizontal")
-                    }
+                    BigButtonsToggle(on: $bigButtons, icon: "hand.tap")
                 } header: {
-                    Text("远程控制")
+                    Text("看电脑画面时")
                 } footer: {
-                    Text("自动连接：打开 App 时连上上次那台电脑。看着画面切走的，半小时内回来都会接着看，不用开它。显示方式和画质连上后也能在画面底部的「显示」里换。")
+                    Text("显示方式和画质，看画面时也能在底部的「显示」里换。")
                 }
 
                 Section {
+                    Toggle(isOn: $model.autoConnect) {
+                        Label("打开时自动连接", systemImage: "bolt.horizontal")
+                    }
                     NavigationLink {
                         SSHCredentialsView(core: model.core)
                     } label: {
                         Label("凭证", systemImage: "key")
                     }
+                } header: {
+                    Text("连接")
+                } footer: {
+                    Text("自动连接：打开 App 时连上上次那台电脑。看着画面切走的，半小时内回来都会接着看，不用开它。")
+                }
+
+                Section {
                     NavigationLink {
                         AboutView()
                     } label: {
