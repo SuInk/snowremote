@@ -133,15 +133,28 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 	tt.SetSize(1280, 820)
 	tt.Frame()
 
+	// The open lock stays for 0.45 s of real time, less than a frame may take on a busy machine: here it
+	// stays until let go.
+	holdOpen := func() {
+		t.Helper()
+		if app.lockOpenedAt.IsZero() {
+			t.Fatal("unlocking did not start the lock opening")
+		}
+		app.lockOpenedAt = time.Now().Add(time.Hour)
+	}
+	letGo := func() { app.lockOpenedAt = time.Now().Add(-lockOpenHold) }
+
 	// Unlocked: the lock opens, stays a moment, and leaves the way in.
 	mac.locked.Store(false)
 	app.handleUnlockResult(protocol.UnlockHostResult{Success: true, Message: done})
+	holdOpen()
 	tt.Frame()
 	if !tt.HasText("Studio 已解锁") || tt.HasText("解锁并进入") {
 		t.Fatalf("the lock did not open: %v", tt.Texts())
 	}
 	same("the lock opening")
 	saveSnap(t, tt, "unlock_5_open.png")
+	letGo()
 	if !pump(t, tt, 3*time.Second, func() bool { return tt.HasText("进入桌面") && !tt.HasText("Studio 已解锁") }) {
 		t.Fatalf("the lock stayed: %v", tt.Texts())
 	}
@@ -162,6 +175,7 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 	saveSnap(t, tt, "unlock_7_stream.png")
 	mac.locked.Store(false)
 	app.handleUnlockResult(protocol.UnlockHostResult{Success: true, Message: done})
+	holdOpen()
 	app.streamBitmap = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 160, 90)))
 	tt.Frame()
 	open := 0
@@ -173,7 +187,7 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 	if open != 1 {
 		t.Fatalf("the lock over the picture did not open: %v", tt.Texts())
 	}
-	time.Sleep(lockOpenHold)
+	letGo()
 	tt.Advance(100 * time.Millisecond)
 	saveSnap(t, tt, "unlock_8_stream_fading.png")
 	tt.Advance(400 * time.Millisecond)
