@@ -90,7 +90,7 @@ enum StreamBarItem: String, EditableItem {
 /// take. The same rules as the Android app's (StreamBar.kt).
 enum BigBar {
     static let key = "streamBigButtons"
-    static let note = "看电脑画面时，底部的按钮更大，放不下就排成两行"
+    static let note = "底部的按钮更大，放不下就排成两行"
     /// The least width of a button, and how tall a line is.
     static let cell: CGFloat = 60
     static let line: CGFloat = 60
@@ -310,11 +310,23 @@ struct StreamBarEditor: View {
 /// 大按钮's switch, in 编辑布局 and in 我的.
 struct BigButtonsToggle: View {
     @Binding var on: Bool
+    /// Among rows that have one, as in 我的.
+    var icon: String?
 
     var body: some View {
         Toggle(isOn: $on) {
+            if let icon {
+                Label { words } icon: { Image(systemName: icon) }
+            } else {
+                words
+            }
+        }
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 2) {
             Text("大按钮")
-            Text(BigBar.note).font(.footnote).foregroundStyle(.secondary)
+            Text(BigBar.note).font(.footnote).foregroundStyle(Color.secondary)
         }
     }
 }

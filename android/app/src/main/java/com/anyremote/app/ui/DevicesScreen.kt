@@ -3,10 +3,7 @@ package com.anyremote.app.ui
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.draw.rotate
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -24,7 +21,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.verticalScroll
@@ -44,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -63,11 +60,24 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.layout.offset
+import com.anyremote.app.core.cardsPlaced
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import com.anyremote.app.core.DeletePlan
 import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.ConnectFailure
 import com.anyremote.app.core.tools
 import com.anyremote.app.core.Computer
-import com.anyremote.app.core.ConnectionState
 import com.anyremote.app.stream.PortraitMode
 import com.anyremote.app.stream.streamEvents
 import androidx.compose.material3.ModalBottomSheet
@@ -83,13 +93,9 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalViewConfiguration
-import androidx.compose.ui.zIndex
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.alpha
@@ -100,7 +106,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 
@@ -108,50 +114,109 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 /// tab, so switching computers is one tap from anywhere.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DevicesScreen(model: AppModel) {
+fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Unit) {
     var addingSsh by remember { mutableStateOf(false) }
-    // 编辑: a handle on each computer, to drag it to another place or group; 完成 puts the cards back.
-    var arranging by remember { mutableStateOf(false) }
+    // 编辑: computers are dragged by their handles to another place or group, and ticked to be moved or
+    // deleted together; 完成 puts the cards back.
+    var ticked by remember { mutableStateOf(emptySet<String>()) }
+    val (mine, nearbyOnly) = model.computers
+    val all = mine + nearbyOnly
+    val picked = if (arranging) all.filter { it.id in ticked } else emptyList()
+    val done = { arrange(false); ticked = emptySet() }
+    BackHandler(arranging) { done() }
+    DisposableEffect(Unit) { onDispose { arrange(false) } }
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
-                title = { Text("电脑") },
+                title = { Text(if (!arranging) "电脑" else if (picked.isEmpty()) "选择电脑" else "已选 ${picked.size} 台") },
+                navigationIcon = {
+                    val every = all.isNotEmpty() && picked.size == all.size
+                    if (arranging) TextButton(onClick = { ticked = if (every) emptySet() else all.map { it.id }.toSet() }) { Text(if (every) "全不选" else "全选") }
+                },
                 actions = {
-                    TextButton(onClick = { arranging = !arranging }) { Text(if (arranging) "完成" else "编辑") }
-                    if (arranging) return@CenterAlignedTopAppBar
-                    val scope = rememberCoroutineScope()
-                    var refreshing by remember { mutableStateOf(false) }
-                    val turn by animateFloatAsState(if (refreshing) 360f else 0f, tween(if (refreshing) 800 else 0), label = "refresh")
-                    IconButton(enabled = !refreshing, onClick = {
-                        refreshing = true
-                        model.refreshComputers()
-                        scope.launch { delay(1200); refreshing = false }
-                    }) { Icon(Icons.Filled.Refresh, "刷新", Modifier.rotate(turn)) }
+                    if (arranging) {
+                        TextButton(onClick = done) { Text("完成", fontWeight = FontWeight.SemiBold) }
+                        return@CenterAlignedTopAppBar
+                    }
+                    // Of the whole list, so here and not in a card's ⋯.
+                    if (all.isNotEmpty() || model.computerGroups.isNotEmpty()) {
+                        IconButton(onClick = { arrange(true) }) { Icon(Icons.Filled.Checklist, "编辑") }
+                    }
                     // The one thing to add: its page at once, not a menu of one.
                     IconButton(onClick = { addingSsh = true }) { Icon(Icons.Filled.Add, "添加服务器（SSH / VNC / RDP）") }
                 },
             )
         },
+        bottomBar = { if (arranging) ArrangeBar(model, picked) { ticked = emptySet() } },
     ) { inner ->
-        ComputerList(model, Modifier.padding(top = inner.calculateTopPadding()), servers = true, arranging = arranging)
+        // Computers are looked for all along; pulling the list down looks afresh.
+        val scope = rememberCoroutineScope()
+        var refreshing by remember { mutableStateOf(false) }
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = {
+                refreshing = true
+                model.refreshComputers()
+                scope.launch { delay(1200); refreshing = false }
+            },
+            // The bottom one only for 编辑's bar: the tabs have made room for themselves.
+            modifier = Modifier.padding(top = inner.calculateTopPadding(), bottom = if (arranging) inner.calculateBottomPadding() else 0.dp).fillMaxSize(),
+        ) {
+            ComputerList(model, servers = true, arranging = arranging, ticked = ticked) { ticked = if (it in ticked) ticked - it else ticked + it }
+        }
     }
     if (addingSsh) SshHostSheet(model, null) { addingSsh = false }
 }
 
+/// The connected computer's ID, "" when none. While it is being dialed, before it says who it is, the
+/// one whose addresses are tried.
+private fun currentComputer(model: AppModel): String {
+    val c = model.connection
+    val (mine, nearbyOnly) = model.computers
+    return if (!c.live) "" else c.host.hostId.ifEmpty { (mine + nearbyOnly).firstOrNull { model.dialing(it) }?.id.orEmpty() }
+}
+
+/// Under 编辑's list: what is done to the computers ticked, together.
+@Composable
+private fun ArrangeBar(model: AppModel, picked: List<Computer>, clear: () -> Unit) {
+    val plan = DeletePlan(picked, currentComputer(model))
+    var groups by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var prompt by remember { mutableStateOf<GroupPrompt?>(null) }
+    prompt?.let { p -> GroupNameDialog(p, { prompt = null }) { model.addGroup(it, p.computers); clear() } }
+    if (deleting) AlertDialog(
+        onDismissRequest = { deleting = false },
+        title = { Text(plan.title) },
+        text = { Text(plan.note) },
+        confirmButton = {
+            if (plan.computers.isNotEmpty()) TextButton(onClick = { deleting = false; plan.computers.forEach(model::forget); clear() }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = { TextButton(onClick = { deleting = false }) { Text(if (plan.computers.isEmpty()) "好" else "取消") } },
+    )
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.weight(1f)) {
+            FilledTonalButton(enabled = picked.isNotEmpty(), onClick = { groups = true }, modifier = Modifier.fillMaxWidth().height(50.dp)) { Text("移到分组") }
+            GroupMenu(model, picked.map { it.id }, groups, { groups = false }, { prompt = it }, clear)
+        }
+        FilledTonalButton(enabled = picked.isNotEmpty(), onClick = { deleting = true }, modifier = Modifier.weight(1f).height(50.dp)) {
+            Text("删除", color = if (picked.isNotEmpty()) MaterialTheme.colorScheme.error else Color.Unspecified)
+        }
+    }
+}
+
 /// The computers to pick from: the 设备 tab, and 窗口 while no computer is picked.
 @Composable
-fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolean = false, arranging: Boolean = false, terminals: Boolean = false) {
+fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolean = false, arranging: Boolean = false, terminals: Boolean = false, ticked: Set<String> = emptySet(), tick: (String) -> Unit = {}) {
     var prompt by remember { mutableStateOf<GroupPrompt?>(null) }
     prompt?.let { p ->
         GroupNameDialog(p, { prompt = null }) { name ->
-            if (p.renaming != null) model.renameGroup(p.renaming, name) else model.addGroup(name, p.computer)
+            if (p.renaming != null) model.renameGroup(p.renaming, name) else model.addGroup(name, p.computers)
         }
     }
     val ask = { p: GroupPrompt -> prompt = p }
     val (mine, nearbyOnly) = model.computers
     val c = model.connection
-    // While it is being dialed, before it says who it is, the one whose addresses are tried.
-    val currentId = if (!c.live) "" else c.host.hostId.ifEmpty { (mine + nearbyOnly).firstOrNull { model.dialing(it) }?.id.orEmpty() }
+    val currentId = currentComputer(model)
     var failure by remember { mutableStateOf<ConnectFailure?>(null) }
     failure?.let { f -> FailureSheet(model, c.host.hostname, f, { failure = null }) { model.connect(model.connection.endpoint, ask = true) } }
     var signingIn by remember { mutableStateOf(false) }
@@ -165,7 +230,7 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-            if (!arranging) AnnouncementCard(model.announcements)
+            AnnouncementCard(model.announcements)
             // The one connected but not found nearby right now still gets a row, after the ones online.
             val current = if (currentId.isNotEmpty() && (mine + nearbyOnly).none { it.id == currentId }) {
                 listOf(Computer(currentId, c.host.hostname, Computer.Reach.LAN))
@@ -177,17 +242,58 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
             val (up, down) = placed.partition { it.id in model.onTop || it.id == currentId }
             val all = up + current + down
             if (terminals) SavedTerminalSections(model, all)
-            if (arranging) {
-                ArrangeList(model, all, ask)
-            } else {
-                for (g in model.computerGroups.map<String, String?> { it } + listOf(null)) {
-                    val rows = all.filter { model.groupOf[it.id] == g }
-                    // The ungrouped one is left out when every computer is in a group.
-                    if (g == null && rows.isEmpty() && model.computerGroups.isNotEmpty()) continue
-                    if (g == null && rows.isEmpty()) continue
-                    GroupSection(model, g, rows, ask) {
-                        if (it in nearbyOnly) NewComputerRow(model, it) else ComputerRow(model, it, currentId, ask)
+            // The same list in 编辑: a tick and a handle come onto the cards, and nothing moves.
+            val arrange = remember(arranging) { ArrangeState() }
+            val shownNow by rememberUpdatedState(all)
+            val haptic = LocalHapticFeedback.current
+            val edit = { c: Computer ->
+                // One dialed by address, not in the list yet, has nothing to arrange.
+                if (!arranging || c in current) null else RowEdit(
+                    c.id in ticked, { tick(c.id) },
+                    Modifier.pointerInput(c.id, arrange) {
+                        detectDragGestures(
+                            onDragStart = { arrange.by = 0f; arrange.id = c.id; haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
+                            onDragEnd = {
+                                arrange.target(model, shownNow)?.let { (g, after, _) ->
+                                    val rows = (model.computerGroups.map<String, String?> { it } + listOf(null))
+                                        .map { k -> k to shownNow.filter { model.groupOf[it.id] == k }.map { it.id } }
+                                    model.arrange(cardsPlaced(rows, c.id, g, after))
+                                    model.setGroupOpen(g, true) // dropped into a folded one, it would be gone from sight
+                                }
+                                arrange.id = null
+                            },
+                            onDragCancel = { arrange.id = null },
+                        ) { ch, d ->
+                            ch.consume()
+                            arrange.by += d.y
+                        }
+                    },
+                )
+            }
+            val row = @Composable { c: Computer ->
+                if (c in nearbyOnly) NewComputerRow(model, c, edit(c)) else ComputerRow(model, c, currentId, ask, edit(c), all.count { it.name == c.name } > 1)
+            }
+            Box(Modifier.onGloballyPositioned { arrange.base = it }) {
+                Column {
+                    for (g in model.computerGroups.map<String, String?> { it } + listOf(null)) {
+                        val rows = all.filter { model.groupOf[it.id] == g }
+                        // The ungrouped one is left out when empty; in 编辑 it is there to drag to, last, so no card moves for it.
+                        if (g == null && rows.isEmpty() && (!arranging || all.isEmpty())) continue
+                        GroupSection(model, g, rows, ask, if (arranging) arrange.place("g:" + g.orEmpty()) else Modifier) {
+                            Box(if (arranging) arrange.place("c:" + it.id).alpha(if (arrange.id == it.id) 0.3f else 1f) else Modifier) { row(it) }
+                        }
                     }
+                }
+                val lifted = all.firstOrNull { it.id == arrange.id }
+                val from = arrange.frames["c:" + arrange.id]
+                if (lifted != null && from != null) {
+                    arrange.target(model, all)?.let { (_, _, y) ->
+                        Box(Modifier.offset { IntOffset(0, y.toInt() - 2.dp.roundToPx()) }.fillMaxWidth().height(4.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp), shadowElevation = 8.dp, color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.offset { IntOffset(0, (from.top + arrange.by).toInt()) }.fillMaxWidth(),
+                    ) { row(lifted) }
                 }
             }
             if (mine.isEmpty() && nearbyOnly.isEmpty() && current.isEmpty()) {
@@ -207,9 +313,14 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
             model.unlistedFailure?.let { f ->
                 Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable { failure = f }.padding(horizontal = 8.dp, vertical = 12.dp)) { FailureLabel(f.label) }
             }
-            if (model.offAccounts) TextButton(onClick = { signingIn = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("登录，在外面也能连") }
+            if (model.offAccounts) TextButton(enabled = !arranging, onClick = { signingIn = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("登录，在外面也能连") }
             // Servers without AnyRemote, over SSH: only on 设备.
-            if (servers) ServersSection(model)
+            // In 编辑 they stay, but a stray tap doesn't open one.
+            if (servers) Box(
+                if (!arranging) Modifier else Modifier.alpha(0.4f).pointerInput(Unit) {
+                    awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { if (it.changedToUp()) it.consume() } }
+                },
+            ) { Column { ServersSection(model) } }
             Spacer(Modifier.height(16.dp))
     }
 }
@@ -228,94 +339,10 @@ private fun <T> Section(title: String, items: List<T>, row: @Composable (T) -> U
     }
 }
 
-/// What a held row does: dragged, it moves in its list; let go where it was, the row's own menu opens.
-private class RowHold(val start: () -> Unit, val drag: (Float) -> Unit, val end: (moved: Boolean) -> Unit)
-
-/// A section whose rows are put in order by hand: hold one, then drag it where it should go; the
-/// others make room as it passes them, and the new order is kept when it is let go.
-@Composable
-private fun <T> OrderedSection(
-    title: String, items: List<T>, key: (T) -> String, onOrder: (List<String>) -> Unit,
-    row: @Composable (T, RowHold) -> Unit,
-) {
-    if (items.isEmpty()) return
-    val haptic = LocalHapticFeedback.current
-    var held by remember { mutableStateOf<String?>(null) }
-    var order by remember { mutableStateOf<List<String>>(emptyList()) }
-    var shift by remember { mutableFloatStateOf(0f) }
-    val heights = remember { mutableStateMapOf<String, Int>() }
-    val byKey = items.associateBy(key)
-    // While one is held, the order being dragged into; otherwise the list's own.
-    val shown = if (held != null) order.mapNotNull { byKey[it] } else items
-    Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 6.dp))
-    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f), modifier = Modifier.padding(bottom = 12.dp)) {
-        Column {
-            shown.forEachIndexed { i, it ->
-              // Keyed: a row moving past another keeps its own state, and the hold its finger.
-              androidx.compose.runtime.key(key(it)) {
-                val k = key(it)
-                val lifted = k == held
-                val hold = remember(k) {
-                    RowHold(
-                        start = {
-                            held = k
-                            order = items.map(key)
-                            shift = 0f
-                        },
-                        drag = drag@{ dy ->
-                            if (held != k) return@drag
-                            shift += dy
-                            // Past half of the next (or last) row: the two change places.
-                            val at = order.indexOf(k)
-                            if (shift > 0 && at < order.size - 1) {
-                                val next = heights[order[at + 1]] ?: return@drag
-                                if (shift > next / 2f) {
-                                    order = order.toMutableList().apply { add(at + 1, removeAt(at)) }
-                                    shift -= next
-                                }
-                            } else if (shift < 0 && at > 0) {
-                                val prev = heights[order[at - 1]] ?: return@drag
-                                if (-shift > prev / 2f) {
-                                    order = order.toMutableList().apply { add(at - 1, removeAt(at)) }
-                                    shift += prev
-                                }
-                            }
-                        },
-                        end = { moved ->
-                            if (moved && held == k && order != items.map(key)) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onOrder(order)
-                            }
-                            held = null
-                            shift = 0f
-                        },
-                    )
-                }
-                Column(
-                    Modifier
-                        .onSizeChanged { s -> heights[k] = s.height }
-                        .zIndex(if (lifted) 1f else 0f)
-                        .graphicsLayer {
-                            translationY = if (lifted) shift else 0f
-                            shadowElevation = if (lifted) 12f else 0f
-                            scaleX = if (lifted) 1.02f else 1f
-                            scaleY = if (lifted) 1.02f else 1f
-                        }
-                        .then(if (lifted) Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(14.dp)) else Modifier),
-                ) {
-                    if (i > 0 && !lifted && key(shown[i - 1]) != held) HorizontalDivider(Modifier.padding(start = 60.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    row(it, hold)
-                }
-              }
-            }
-        }
-    }
-}
-
-/// Tap, hold, and hold then drag, on one row: a tap is the row's; held still and let go, its menu; held
-/// and moved, a drag in the list (RowHold). A move before the hold scrolls the page as usual.
-private fun Modifier.tapHoldDrag(hold: RowHold?, onTap: () -> Unit, onMenu: () -> Unit, onLift: () -> Unit): Modifier =
-    pointerInput(hold) {
+/// Tap or hold, on one row: a tap is the row's; held still and let go, its menu. A move before the hold
+/// scrolls the page as usual.
+private fun Modifier.tapOrHold(onTap: () -> Unit, onMenu: () -> Unit, onLift: () -> Unit): Modifier =
+    pointerInput(Unit) {
         val slop = viewConfiguration.touchSlop
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
@@ -336,24 +363,12 @@ private fun Modifier.tapHoldDrag(hold: RowHold?, onTap: () -> Unit, onMenu: () -
                 "scroll" -> {}
                 else -> { // held
                     onLift()
-                    hold?.start?.invoke()
                     var moved = false
-                    var last = down.position
-                    try {
-                        while (true) {
-                            val ev = awaitPointerEvent()
-                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!ch.pressed) break
-                            if (!moved && (ch.position - down.position).getDistance() > slop) moved = true
-                            if (moved && hold != null) {
-                                hold.drag(ch.position.y - last.y)
-                                ch.consume()
-                            }
-                            last = ch.position
-                        }
-                    } finally {
-                        // Let go, or the gesture cut off: the row is put down either way.
-                        hold?.end?.invoke(moved)
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!ch.pressed) break
+                        if ((ch.position - down.position).getDistance() > slop) moved = true
                     }
                     if (!moved) onMenu()
                 }
@@ -363,7 +378,7 @@ private fun Modifier.tapHoldDrag(hold: RowHold?, onTap: () -> Unit, onMenu: () -
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (GroupPrompt) -> Unit) {
+private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (GroupPrompt) -> Unit, edit: RowEdit? = null, sameName: Boolean = false) {
     var menu by remember { mutableStateOf(false) }
     var groups by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
@@ -389,7 +404,7 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
     }
     Box {
       val haptic = LocalHapticFeedback.current
-      Column(Modifier.fillMaxWidth().tapHoldDrag(null, onTap = { tap() }, onMenu = { menu = true }) { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }) {
+      Column(Modifier.fillMaxWidth().then(if (edit != null) Modifier.toggleable(edit.ticked, role = Role.Checkbox) { edit.toggle() } else Modifier.tapOrHold(onTap = { tap() }, onMenu = { menu = true }) { haptic.performHapticFeedback(HapticFeedbackType.LongPress) })) {
         if (still != null) {
             // Its desktop picture: tap to go back into it.
             Box {
@@ -416,14 +431,18 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         ) {
-            Icon(
+            if (edit != null) RowTick(edit) else Icon(
                 Icons.Outlined.Laptop, null, modifier = Modifier.size(28.dp),
                 tint = if (c.reach == Computer.Reach.OFFLINE && !isCurrent) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
             )
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 if (shown != null && still == null) FailureLabel(shown.label)
-                Text(c.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(c.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    // The same name more than once: a short ID tells which one is ticked.
+                    if (edit != null && sameName) Text("  " + c.id.take(4).uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 val sub = when {
                     isCurrent && conn.approvalCode.isNotEmpty() -> "在电脑上点允许，核对数字 ${conn.approvalCode}"
                     isCurrent && conn.connecting -> "正在连接…"
@@ -440,6 +459,7 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
                 }
             }
             when {
+                edit != null -> {}
                 isCurrent && conn.connecting -> {
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     TextButton(onClick = { model.disconnect() }) { Text("取消") }
@@ -447,7 +467,7 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
                 isCurrent -> Icon(Icons.Filled.Check, "已连接", tint = MaterialTheme.colorScheme.primary)
             }
             // What holding the card opens, in plain sight.
-            Box {
+            if (edit != null) RowHandle(edit, c.name) else Box {
                 IconButton(onClick = { menu = true }) {
                     Icon(Icons.Filled.MoreVert, "${c.name} 的更多操作", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -470,15 +490,15 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
                         DropdownMenuItem(text = { Text("忘记这台电脑", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; model.forget(c) })
                     }
                 }
-                GroupMenu(model, c.id, groups, { groups = false }, ask)
+                GroupMenu(model, listOf(c.id), groups, { groups = false }, ask)
             }
         }
       }
     }
 }
 
-/// What a group's name is asked for: a new group (for a computer, which goes into it), or a new name.
-data class GroupPrompt(val renaming: String? = null, val computer: String? = null)
+/// What a group's name is asked for: a new group (for computers, which go into it), or a new name.
+data class GroupPrompt(val renaming: String? = null, val computers: List<String> = emptyList())
 
 @Composable
 private fun GroupNameDialog(p: GroupPrompt, close: () -> Unit, done: (String) -> Unit) {
@@ -492,19 +512,19 @@ private fun GroupNameDialog(p: GroupPrompt, close: () -> Unit, done: (String) ->
     )
 }
 
-/// A computer's 移到分组: the groups (its own ticked), 不分组, and 新建分组….
+/// 移到分组, for one computer or those ticked: the groups (its own ticked), 不分组, and 新建分组….
 @Composable
-private fun GroupMenu(model: AppModel, id: String, open: Boolean, close: () -> Unit, ask: (GroupPrompt) -> Unit) {
+private fun GroupMenu(model: AppModel, ids: List<String>, open: Boolean, close: () -> Unit, ask: (GroupPrompt) -> Unit, moved: () -> Unit = {}) {
     DropdownMenu(expanded = open, onDismissRequest = close) {
         for (g in model.computerGroups) {
             DropdownMenuItem(
                 text = { Text(g) },
-                trailingIcon = { if (model.groupOf[id] == g) Icon(Icons.Filled.Check, "当前分组") },
-                onClick = { close(); model.moveToGroup(id, g) },
+                trailingIcon = { if (ids.all { model.groupOf[it] == g }) Icon(Icons.Filled.Check, "当前分组") },
+                onClick = { close(); model.moveToGroup(ids, g); moved() },
             )
         }
-        if (model.groupOf[id] != null) DropdownMenuItem(text = { Text("不分组") }, onClick = { close(); model.moveToGroup(id, null) })
-        DropdownMenuItem(text = { Text("新建分组…") }, onClick = { close(); ask(GroupPrompt(computer = id)) })
+        if (ids.any { model.groupOf[it] != null }) DropdownMenuItem(text = { Text("不分组") }, onClick = { close(); model.moveToGroup(ids, null); moved() })
+        DropdownMenuItem(text = { Text("新建分组…") }, onClick = { close(); ask(GroupPrompt(computers = ids)) })
     }
 }
 
@@ -512,10 +532,10 @@ private fun GroupMenu(model: AppModel, id: String, open: Boolean, close: () -> U
 /// group (我的设备: to make a new one).
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun GroupSection(model: AppModel, g: String?, rows: List<Computer>, ask: (GroupPrompt) -> Unit, row: @Composable (Computer) -> Unit) {
+private fun GroupSection(model: AppModel, g: String?, rows: List<Computer>, ask: (GroupPrompt) -> Unit, place: Modifier, row: @Composable (Computer) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val open = model.groupOpen(g)
-    Box {
+    Box(place) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -552,82 +572,58 @@ private fun GroupSection(model: AppModel, g: String?, rows: List<Computer>, ask:
     }
 }
 
-/// 编辑's list: each group's name, then its computers, each with a handle. A computer dragged under another
-/// group's name goes into that group; the names stay in their order.
-@Composable
-private fun ArrangeList(model: AppModel, all: List<Computer>, ask: (GroupPrompt) -> Unit) {
-    val byId = all.associateBy { it.id }
-    val keys = (model.computerGroups.map<String, String?> { it } + listOf(null)).flatMap { g ->
-        listOf("g:" + (g ?: "")) + all.filter { model.groupOf[it.id] == g }.map { "c:" + it.id }
-    }
-    val save = { order: List<String> ->
-        val o = order.toMutableList()
-        // Nothing goes above the first name.
-        while (o.firstOrNull()?.startsWith("c:") == true) {
-            val t = o.indexOfFirst { it.startsWith("g:") }
-            if (t < 0) break
-            o.add(t, o.removeAt(0))
+/// 编辑 on the cards, which stay as they are: which is dragged by its handle, and where all of them are.
+private class ArrangeState {
+    var id by mutableStateOf<String?>(null)
+    var by by mutableFloatStateOf(0f)
+    /// The titles ("g:…") and the cards ("c:…"), in the list's own coordinates.
+    val frames = mutableStateMapOf<String, Rect>()
+    var base: LayoutCoordinates? = null
+
+    fun place(key: String) = Modifier.onGloballyPositioned { at -> base?.takeIf { it.isAttached }?.let { frames[key] = it.localBoundingBoxOf(at, false) } }
+
+    /// Where the dragged card would go: under a title or another card, and where that shows.
+    fun target(model: AppModel, all: List<Computer>): Triple<String?, String?, Float>? {
+        val id = id ?: return null
+        val y = (frames["c:$id"] ?: return null).center.y + by
+        var found: Triple<String?, String?, Float>? = null
+        for (g in model.computerGroups.map<String, String?> { it } + listOf(null)) {
+            val title = frames["g:" + g.orEmpty()] ?: continue
+            val rows = all.filter { model.groupOf[it.id] == g && it.id != id }
+            val open = model.groupOpen(g)
+            // The first title takes what is dragged above it; a folded group, at its end.
+            if (found == null || title.center.y < y) found = Triple(g, if (open) null else rows.lastOrNull()?.id, title.bottom)
+            if (open) for (c in rows) frames["c:" + c.id]?.let { if (it.center.y < y) found = Triple(g, c.id, it.bottom) }
         }
-        var group: String? = null
-        val placed = mutableListOf<Pair<String, String?>>()
-        for (k in o) {
-            if (k.startsWith("g:")) group = k.drop(2).ifEmpty { null } else placed += k.drop(2) to group
-        }
-        model.arrange(placed)
-    }
-    OrderedSection("拖右边的把手排顺序，拖到哪个分组下面就进哪个分组。每组里在线的排在前面。", keys, { it }, save) { k, hold ->
-        if (k.startsWith("g:")) {
-            Text(
-                k.drop(2).ifEmpty { "我的设备" }, style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 8.dp),
-            )
-        } else {
-            val c = byId[k.drop(2)]
-            val off = c?.reach == Computer.Reach.OFFLINE
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 16.dp)) {
-                Icon(Icons.Outlined.Laptop, null, tint = if (off) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(16.dp))
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    Text(c?.name ?: k.drop(2), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    if (off) Text("  离线", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Icon(
-                    Icons.Filled.DragHandle, "拖动",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.handleDrag(hold).padding(horizontal = 16.dp, vertical = 16.dp),
-                )
-            }
-        }
-    }
-    TextButton(onClick = { ask(GroupPrompt()) }) {
-        Icon(Icons.Filled.CreateNewFolder, null)
-        Spacer(Modifier.width(8.dp))
-        Text("新建分组")
+        return found
     }
 }
 
-/// A handle: pressed and moved, its row is dragged in the list, at once (no hold first).
-private fun Modifier.handleDrag(hold: RowHold): Modifier = pointerInput(hold) {
-    detectDragGestures(
-        onDragStart = { hold.start() },
-        onDragEnd = { hold.end(true) },
-        onDragCancel = { hold.end(true) },
-    ) { ch, d ->
-        ch.consume()
-        hold.drag(d.y)
+/// What a card has in 编辑: a box to tick in place of its icon, and a handle where its button was.
+private class RowEdit(val ticked: Boolean, val toggle: () -> Unit, val handle: Modifier)
+
+@Composable
+private fun RowTick(edit: RowEdit) {
+    Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) { Checkbox(edit.ticked, null) }
+}
+
+@Composable
+private fun RowHandle(edit: RowEdit, name: String) {
+    Box(edit.handle.size(48.dp), contentAlignment = Alignment.Center) {
+        Icon(Icons.Filled.DragHandle, "拖动 $name", tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun NewComputerRow(model: AppModel, c: Computer) {
+private fun NewComputerRow(model: AppModel, c: Computer, edit: RowEdit? = null) {
     val failed = model.failure(c)
     var why by remember { mutableStateOf<ConnectFailure?>(null) }
     why?.let { f -> FailureSheet(model, c.name, f, { why = null }) { model.switchTo(c) } }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().clickable(enabled = failed != null) { why = failed }.padding(horizontal = 16.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth().then(if (edit != null) Modifier.toggleable(edit.ticked, role = Role.Checkbox) { edit.toggle() } else Modifier.clickable(enabled = failed != null) { why = failed }).padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
-        Icon(Icons.Outlined.Laptop, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+        if (edit != null) RowTick(edit) else Icon(Icons.Outlined.Laptop, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             if (failed != null) FailureLabel(failed.label)
@@ -635,7 +631,8 @@ private fun NewComputerRow(model: AppModel, c: Computer) {
             val code = if (model.connection.host.hostId == c.id) model.connection.approvalCode else ""
             if (failed == null) Text(if (code.isNotEmpty()) "在电脑上点允许，核对数字 $code" else if (model.dialing(c)) "正在连接…" else c.reachText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (model.dialing(c)) FilledTonalButton(onClick = { model.disconnect() }) { Text("取消") }
+        if (edit != null) RowHandle(edit, c.name)
+        else if (model.dialing(c)) FilledTonalButton(onClick = { model.disconnect() }) { Text("取消") }
         else FilledTonalButton(onClick = { model.switchTo(c) }) { Text("连接") }
     }
 }

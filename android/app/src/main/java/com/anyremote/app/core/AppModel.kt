@@ -886,12 +886,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         saveGroups()
     }
 
-    /// A new group, at the end; the computer it was made for goes into it.
-    fun addGroup(name: String, moving: String? = null) {
+    /// A new group, at the end; the computers it was made for go into it.
+    fun addGroup(name: String, moving: List<String> = emptyList()) {
         val n = name.trim().replace("\t", " ")
         if (n.isEmpty()) return
         if (n !in computerGroups) computerGroups = computerGroups + n
-        if (moving != null) groupOf = groupOf + (moving to n)
+        groupOf = groupOf + moving.map { it to n }
         saveGroups()
     }
 
@@ -913,8 +913,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         saveGroups()
     }
 
-    fun moveToGroup(id: String, g: String?) {
-        groupOf = if (g == null) groupOf - id else groupOf + (id to g)
+    fun moveToGroup(ids: List<String>, g: String?) {
+        groupOf = if (g == null) groupOf - ids.toSet() else groupOf + ids.map { it to g }
         saveGroups()
     }
 

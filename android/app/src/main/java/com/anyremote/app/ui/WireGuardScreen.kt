@@ -37,7 +37,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.anyremote.app.core.WireGuardModel
 
-/// 设置 › 高级 › WireGuard: the built-in network, its configuration and its peers.
+/// 设置 › Tailscale 和 WireGuard › WireGuard: the built-in network, its configuration and its peers.
 @Composable
 fun WireGuardGroup(wg: WireGuardModel) {
     val st = wg.status

@@ -62,9 +62,11 @@ fun Root(model: AppModel) {
         BackHandler { model.streaming = null }
         AnyRemoteTheme(dark = true) { StreamScreen(model, target) } // always on black
     } else {
+        // 编辑 on 电脑 puts its own bar in the tabs' place.
+        var arranging by remember { mutableStateOf(false) }
         Scaffold(
             bottomBar = {
-                NavigationBar {
+                if (!arranging) NavigationBar {
                     TabItem(model, AppModel.Tab.DEVICES, "电脑", Icons.Outlined.Laptop, if (model.newNearby) -1 else 0)
                     TabItem(model, AppModel.Tab.WINDOWS, "窗口", Icons.Outlined.WebAsset, model.windowsNeedingYou)
                     TabItem(model, AppModel.Tab.TERMINALS, "终端", Icons.Outlined.Terminal, model.terminalsNeedingYou)
@@ -76,7 +78,7 @@ fun Root(model: AppModel) {
                 when (model.tab) {
                     AppModel.Tab.WINDOWS -> WindowsScreen(model)
                     AppModel.Tab.TERMINALS -> TerminalsScreen(model)
-                    AppModel.Tab.DEVICES -> DevicesScreen(model)
+                    AppModel.Tab.DEVICES -> DevicesScreen(model, arranging) { arranging = it }
                     AppModel.Tab.SETTINGS -> SettingsScreen(model)
                 }
             }
