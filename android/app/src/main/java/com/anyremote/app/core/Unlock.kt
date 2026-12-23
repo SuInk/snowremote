@@ -47,7 +47,8 @@ class UnlockModel(private val core: Core?, private val app: AppModel) {
             val u = runCatching { json.decodeFromString(UnlockStatus.serializer(), payload) }.getOrNull() ?: return@onEvent
             status = u
             if (u.phase == "failed") failures++
-            if (u.wrongPassword) askAgain = true
+            // Over a remote screen the lock page has the password box itself (LockPage).
+            if (u.wrongPassword && !(app.streaming != null && app.snapshot?.host?.screenLocked == true)) askAgain = true
             load()
         }
         app.onEvent(Mobilecore.EventState) { load() }

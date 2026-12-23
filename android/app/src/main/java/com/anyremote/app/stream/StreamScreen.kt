@@ -3,7 +3,7 @@ package com.anyremote.app.stream
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import com.anyremote.app.ui.LockBanner
+import com.anyremote.app.ui.LockPage
 import com.anyremote.app.ui.LockMotion
 import android.Manifest
 import android.app.Activity
@@ -1170,6 +1170,24 @@ private fun ColumnScope.StreamPane(
         }
     }
 
+    // Locked: the lock goes over the picture, which starts again once it is open.
+    val host = model.snapshot?.host
+    val lockShown = model.connection.connected && host != null && (host.canUnlock || videoSize == IntSize.Zero && jpeg == null) &&
+        (host.screenLocked || model.unlock.opening)
+
+    fun fitTo(size: IntSize) {
+        val old = viewport
+        // The whole desktop's phone-shaped screen follows the smallest change; a window's reflow only a real one.
+        val limit = if (isDesktop) 0.005f else 0.03f
+        val changed = old.width == 0 || abs(size.height.toFloat() / size.width - old.height.toFloat() / old.width) / (old.height.toFloat() / old.width) > limit
+        if (changed) viewport = size
+    }
+    LaunchedEffect(lockShown) {
+        if (lockShown) return@LaunchedEffect
+        delay(500) // the password's keyboard is gone
+        if (!typing && boxSize.width > 0 && viewport.width > 0) fitTo(boxSize) // turned meanwhile
+    }
+
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -1178,13 +1196,8 @@ private fun ColumnScope.StreamPane(
             .clipToBounds()
             .onSizeChanged {
                 boxSize = it
-                if (!typing) {
-                    val old = viewport
-                    // The whole desktop's phone-shaped screen follows the smallest change; a window's reflow only a real one.
-                    val limit = if (isDesktop) 0.005f else 0.03f
-                    val changed = old.width == 0 || abs(it.height.toFloat() / it.width - old.height.toFloat() / old.width) / (old.height.toFloat() / old.width) > limit
-                    if (changed) viewport = it
-                }
+                // The keyboard, for typing or for the lock's password, is no new size for the computer.
+                if (viewport.width == 0 || !typing && !lockShown) fitTo(it)
             }
             .pointerInput(target.windowId) {
                 // Touching a pane makes it the one keys and typing go to.
@@ -1262,18 +1275,12 @@ private fun ColumnScope.StreamPane(
                 modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(30.dp),
             ) { Icon(Icons.Filled.Close, "关闭下半屏", Modifier.size(16.dp)) }
         }
-        // Locked: the lock goes over the picture, which starts again once it is open.
-        val host = model.snapshot?.host
-        val lockShown = model.connection.connected && host != null && (host.canUnlock || videoSize == IntSize.Zero && jpeg == null) &&
-            (host.screenLocked || model.unlock.opening)
         androidx.compose.animation.AnimatedVisibility(lockShown, enter = fadeIn(tween(LockMotion.FADE)), exit = fadeOut(tween(LockMotion.FADE))) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.fillMaxSize().background(Color(0xD90A0E18)).pointerInput(Unit) { detectTapGestures { } }, // not the picture's
             ) {
-                Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = Color.White, modifier = Modifier.padding(32.dp)) {
-                    LockBanner(model, Modifier.padding(20.dp))
-                }
+                LockPage(model, asks = !alongside)
             }
         }
         if (lockShown) {

@@ -15,7 +15,7 @@ struct WindowsView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let snap = model.snapshot, model.connection.phase == .connected {
+                if let snap = model.snapshot, model.connection.phase == .connected, !model.enteringDesktop {
                     WindowList(snapshot: snap, query: query, adding: $adding)
                         .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索应用或窗口标题")
                         .refreshable {

@@ -151,6 +151,7 @@ struct ComputerList: View {
             .sheet(item: $editing) { ComputerEditView(id: $0.id, name: $0.name) }
             .groupNamePrompt()
             .listRowSpacing(10)
+            .scrollDisabled(CardSwipes.shared.dragging)
             .scrollContentBackground(.hidden)
             .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle(embedded ? title : "电脑")
@@ -212,7 +213,8 @@ private struct CurrentConnectionRow: View {
     var body: some View {
         let s = model.connection
         Group {
-            if s.isConnecting {
+            // Green only once its desktop is up: until then it is still on its way.
+            if s.isConnecting || model.enteringDesktop {
                 HStack(spacing: 14) {
                     ScreenThumb(image: model.cardPicture(s.host.hostID.isEmpty ? model.dialing.id : s.host.hostID),
                                 badge: .init(text: "连接中", color: .orange))
@@ -305,14 +307,14 @@ private struct CurrentConnectionRow: View {
                 if s.phase == .connecting, !s.approvalCode.isEmpty {
                     Text("请在电脑上点允许").font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
                     Text(s.approvalCode).font(.title3.monospacedDigit().weight(.semibold)).foregroundStyle(Color.primary)
-                } else if s.phase == .connecting {
-                    Text("正在连接…").font(.subheadline).foregroundStyle(Color.secondary)
+                } else if s.isConnecting || model.enteringDesktop {
+                    Text(s.phase == .connected ? "正在打开桌面…" : "正在连接…").font(.subheadline).foregroundStyle(Color.secondary)
                 } else {
                     Text(statusText(s)).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
-            if s.isConnecting {
+            if s.isConnecting || model.enteringDesktop {
                 ProgressView()
             }
         }
@@ -748,23 +750,71 @@ struct CardAction: Identifiable {
     }
 }
 
+/// Which card is swiped open: one at a time, in every list.
+@MainActor @Observable final class CardSwipes {
+    static let shared = CardSwipes()
+    fileprivate(set) var open: UUID?
+    /// A card is being dragged sideways: its list holds still.
+    fileprivate(set) var dragging = false
+}
+
 /// Swiped left, a card shows its actions as rounded tiles as tall as itself, not the system's round
-/// buttons; tapping the card or swiping back puts it back.
+/// buttons; tapping the card, swiping back or touching another card puts it back.
 struct CardSwipe: ViewModifier {
     /// When a card was last swiped: a swipe let go on the card must not count as tapping it.
     @MainActor static var lastSwipe = Date.distantPast
     @MainActor static var justSwiped: Bool { Date().timeIntervalSince(lastSwipe) < 0.5 }
+    static let width: CGFloat = 68
+    static let gap: CGFloat = 8
+
+    /// Whether a drag's first move is sideways. Decided once: an up or down drag scrolls the list, and
+    /// doesn't start moving a card when the finger later strays.
+    static func sideways(_ t: CGSize) -> Bool { abs(t.width) > abs(t.height) * 1.5 }
+
+    /// Where the card is: `rest` is where it was before the drag, `open` how far its buttons need.
+    static func shift(rest: CGFloat, drag: CGFloat, open: CGFloat) -> CGFloat {
+        min(0, max(-open - 30, rest + drag))
+    }
+
+    /// Let go: whether it stays open. A flick decides by its direction, a slow drag by where it is.
+    static func staysOpen(shift: CGFloat, flick: CGFloat, open: CGFloat) -> Bool {
+        if flick < -60 { return true }
+        if flick > 60 { return false }
+        return shift < -open / 2
+    }
+
+    private struct Drag: Equatable {
+        var sideways: Bool?
+        var start: CGFloat = 0 // the finger's way before the drag counted
+        var x: CGFloat = 0
+
+        mutating func move(_ t: CGSize) {
+            if sideways == nil {
+                sideways = CardSwipe.sideways(t)
+                start = t.width
+            }
+            if sideways == true { x = t.width - start }
+        }
+    }
+
     let actions: [CardAction]
-    @State private var shift: CGFloat = 0
-    @State private var from: CGFloat?
-    private let width: CGFloat = 68
-    private let gap: CGFloat = 8
+    @State private var id = UUID()
+    /// Goes back to nothing by itself when the drag ends, also when the list takes it over: then
+    /// onEnded never comes, and a card kept in @State stayed half open.
+    @GestureState(resetTransaction: Transaction(animation: .snappy)) private var drag = Drag()
+    /// The same drag for onEnded, where `drag` is already back to nothing; `from` tells drags apart.
+    @State private var last = Drag()
+    @State private var from: CGPoint?
+    private var width: CGFloat { Self.width }
+    private var gap: CGFloat { Self.gap }
     private var open: CGFloat { CGFloat(actions.count) * (width + gap) }
+    private var isOpen: Bool { CardSwipes.shared.open == id }
+    private var shift: CGFloat { Self.shift(rest: isOpen ? -open : 0, drag: drag.x, open: open) }
 
     func body(content: Content) -> some View {
         content
             .overlay {
-                if shift < 0 {
+                if isOpen {
                     Color.clear.contentShape(Rectangle()).onTapGesture { close() }
                 }
             }
@@ -789,31 +839,42 @@ struct CardSwipe: ViewModifier {
                     }
                 }
                 .opacity(shift < 0 ? 1 : 0)
+                .accessibilityHidden(!isOpen)
             }
             // The card became another (connected, let go): its buttons are others, so it closes.
-            .onChange(of: actions.map(\.id)) { shift = 0 }
+            .onChange(of: actions.map(\.id)) { if isOpen { CardSwipes.shared.open = nil } }
+            .onChange(of: drag.sideways) { _, now in
+                if now != nil, !isOpen { withAnimation(.snappy) { CardSwipes.shared.open = nil } }
+                CardSwipes.shared.dragging = now == true
+            }
+            .onDisappear {
+                if isOpen { CardSwipes.shared.open = nil }
+                if drag.sideways == true { CardSwipes.shared.dragging = false }
+            }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 16)
+                    .updating($drag) { v, d, _ in d.move(v.translation) }
                     .onChanged { v in
-                        if from == nil {
-                            // Sideways only: an up or down drag scrolls the list.
-                            guard abs(v.translation.width) > abs(v.translation.height) * 1.5 else { return }
-                            from = shift
+                        if from != v.startLocation {
+                            from = v.startLocation
+                            last = Drag()
                         }
-                        CardSwipe.lastSwipe = Date()
-                        shift = min(0, max(-open - 30, (from ?? 0) + v.translation.width))
+                        last.move(v.translation)
+                        if last.sideways == true { CardSwipe.lastSwipe = Date() }
                     }
                     .onEnded { v in
-                        guard from != nil else { return }
+                        guard from == v.startLocation, last.sideways == true else { return }
                         CardSwipe.lastSwipe = Date()
-                        from = nil
-                        let stay = shift < -open / 2 || v.predictedEndTranslation.width < -open
-                        withAnimation(.snappy) { shift = stay ? -open : 0 }
+                        let at = Self.shift(rest: isOpen ? -open : 0, drag: last.x, open: open)
+                        let stay = Self.staysOpen(shift: at, flick: v.predictedEndTranslation.width - v.translation.width, open: open)
+                        withAnimation(.snappy) {
+                            if stay { CardSwipes.shared.open = id } else if isOpen { CardSwipes.shared.open = nil }
+                        }
                     }
             )
     }
 
-    private func close() { withAnimation(.snappy) { shift = 0 } }
+    private func close() { withAnimation(.snappy) { CardSwipes.shared.open = nil } }
 }
 
 extension View {

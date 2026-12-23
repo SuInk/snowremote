@@ -301,7 +301,12 @@ final class AppModel: ObservableObject {
     private var restoringLastOpen = false
     /// A computer was just tapped in the list: show its whole desktop once its first state comes,
     /// unless a window is opened by then. (Connecting by itself at launch stays on the list.)
-    private var openDesktopNext = false
+    private var openDesktopNext = false {
+        didSet { if openDesktopNext { enteringDesktop = true } }
+    }
+    /// From the tap on a computer until its desktop covers the screen: the pages under it don't say
+    /// 已连接, or change to the computer's windows, before that.
+    @Published private(set) var enteringDesktop = false
     /// The computer whose whole desktop was open when the app was put away: shown again at launch.
     private var restoreDesktopOn = ""
     /// The phone already connected by itself to the one computer online (once each time it comes
@@ -348,6 +353,7 @@ final class AppModel: ObservableObject {
             let terminals = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_TERMINALS"] != nil
             if terminals { tab = .terminals }
             openDesktopNext = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_FILES"] == nil && !terminals
+            enteringDesktop = openDesktopNext // no didSet in init
             if let pin = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_PIN"] { core?.setPIN(pin) }
             filesSheet = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_FILES"] != nil
             if ProcessInfo.processInfo.environment["ANYREMOTE_TEST_CHAT"] != nil {
@@ -533,6 +539,7 @@ final class AppModel: ObservableObject {
                     showComputers = false
                 }
             case .failed:
+                enteringDesktop = false
                 if s.errorCode == MobilecoreErrCodeLost {
                     reconnectHostID = s.host.hostID
                     scheduleReconnect()
@@ -552,6 +559,7 @@ final class AppModel: ObservableObject {
                     alert = "连不上\(p.link.hostName.isEmpty ? "电脑" : p.link.hostName)，没能打开 \(p.link.appName)"
                 }
             case .idle:
+                if !openDesktopNext { enteringDesktop = false } // else: only the old connection let go
                 snapshot = nil
                 rttMs = nil
             case .connecting:
@@ -809,6 +817,8 @@ final class AppModel: ObservableObject {
 
     func disconnect() {
         stopReconnecting()
+        openDesktopNext = false
+        enteringDesktop = false
         core?.disconnect()
     }
 
@@ -860,8 +870,15 @@ final class AppModel: ObservableObject {
         openDesktopNext = false
         restoreDesktopOn = ""
         guard streaming == nil, pendingApp == nil,
-              let d = preferredDisplay(s.displays) else { return }
+              let d = preferredDisplay(s.displays) else {
+            enteringDesktop = false
+            return
+        }
         streaming = .desktop(d)
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(0.7)) // the cover has slid up
+            enteringDesktop = false
+        }
     }
 
     /// Just opened and not connected (never connected anywhere, or the last computer isn't there):
@@ -979,6 +996,8 @@ final class AppModel: ObservableObject {
 
     /// Asks for the password once the banner's shake has been seen: the sheet comes over it.
     private func askPasswordAgain() {
+        // Over a remote screen the lock page has the password box itself (LockPage).
+        if streaming != nil, snapshot?.host.screenLocked == true, snapshot?.host.canUnlock == true { return }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(LockMotion.shake + 0.1))
             if unlockStatus?.wrongPassword == true { unlockSheet = true }
