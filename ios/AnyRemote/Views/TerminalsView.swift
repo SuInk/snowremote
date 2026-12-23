@@ -1,7 +1,4 @@
-import Mobilecore
-import SwiftTerm
 import SwiftUI
-import UIKit
 
 /// 终端, like 窗口: what waits for you on top, then each computer with its terminals and 新建终端
 /// (the connected one live, the others one tap from connecting), then the SSH servers.
@@ -74,7 +71,7 @@ struct TerminalsView: View {
                         Button { model.wake(c) } label: { Label("唤醒电脑", systemImage: "power") }
                     }
                 } header: {
-                    ComputerHeader(name: displayName(c), state: c.reach == .offline ? "离线" : "在线", on: c.reach != .offline)
+                    ComputerHeader(name: displayName(c), state: c.reach.text, on: c.found)
                 }
             }
             SSHServersSection(adding: $addingSSH)
@@ -143,7 +140,7 @@ private struct SessionRow: View {
 }
 
 /// 新建终端: a shell, or one of the AI coding tools the computer has, in a half sheet.
-private struct NewTerminalSheet: View {
+struct NewTerminalSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
 
@@ -177,162 +174,5 @@ private struct NewTerminalSheet: View {
     private func start(_ preset: String, _ title: String) {
         model.createTerminal(preset: preset, title: title)
         dismiss()
-    }
-}
-
-/// One terminal session, live, with the phone's keyboard and the keys it lacks above it.
-struct TerminalScreen: View {
-    @EnvironmentObject private var model: AppModel
-    let session: TermSession
-    @StateObject private var voice = VoiceInput()
-    @Environment(\.scenePhase) private var scenePhase
-
-    /// The session as the computer last told it (session is as it was when opened).
-    private var live: TermSession? { model.snapshot?.sessions.first { $0.sessionID == session.sessionID } }
-
-    /// The computer says the program in it ended.
-    private var ended: Bool {
-        !(live?.running ?? true)
-    }
-
-    var body: some View {
-        TerminalHost(session: session, core: model.core)
-            .background(Color.black)
-            .ignoresSafeArea(.container, edges: live?.voice == nil ? .bottom : [])
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if let live, live.voice != nil, !ended { VoiceBar(voice: voice, target: .agent(live)) }
-            }
-            .onDisappear { voice.cancelRecording() }
-            .onChange(of: scenePhase) { _, p in if p == .background { voice.cancelRecording() } }
-            .navigationTitle(session.title.isEmpty ? "终端" : session.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
-            .toolbar(.hidden, for: .tabBar)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    // A photo or file onto the computer, its path typed here (for an agent to read).
-                    AttachMenu(symbol: "paperclip") { urls in
-                        model.send(files: urls, pasteInto: nil) { paths in
-                            let text = paths.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
-                            if !text.isEmpty { model.core?.terminalWrite(Data((text + " ").utf8)) }
-                        }
-                    }
-                }
-            }
-            .overlay(alignment: .top) {
-                if let up = model.upload { UploadCapsule(upload: up).padding(.top, 8) }
-            }
-            .overlay(alignment: .bottom) {
-                if ended {
-                    Label("这个终端已经结束", systemImage: "info.circle")
-                        .padding(.horizontal, 16).padding(.vertical, 10)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .padding(.bottom, 40)
-                }
-            }
-    }
-}
-
-extension TerminalView {
-    /// The app's terminal: SwiftTerm with its key bar, white on black, Option as Meta. Shared by the
-    /// computer's terminals and SSH servers.
-    static func anyRemote(delegate: TerminalViewDelegate) -> TerminalView {
-        let font = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-        let tv = TerminalView(frame: .zero, font: font)
-        tv.nativeBackgroundColor = .black
-        tv.nativeForegroundColor = UIColor(white: 0.92, alpha: 1)
-        tv.optionAsMetaKey = true
-        tv.terminalDelegate = delegate
-        return tv
-    }
-}
-
-private struct TerminalHost: UIViewRepresentable {
-    let session: TermSession
-    let core: MobilecoreCore?
-
-    func makeCoordinator() -> Coordinator { Coordinator(core: core) }
-
-    func makeUIView(context: Context) -> TerminalView {
-        let tv = TerminalView.anyRemote(delegate: context.coordinator)
-        context.coordinator.view = tv
-        let t = tv.getTerminal()
-        context.coordinator.open(session.sessionID, cols: max(t.cols, 20), rows: max(t.rows, 5))
-        DispatchQueue.main.async { _ = tv.becomeFirstResponder() }
-        return tv
-    }
-
-    func updateUIView(_ tv: TerminalView, context: Context) {}
-
-    static func dismantleUIView(_ tv: TerminalView, coordinator: Coordinator) {
-        coordinator.close()
-    }
-
-    final class Coordinator: NSObject, TerminalViewDelegate, MobilecoreTermSinkProtocol {
-        weak var view: TerminalView?
-        let core: MobilecoreCore?
-        private var open = false
-
-        init(core: MobilecoreCore?) {
-            self.core = core
-        }
-
-        func open(_ id: String, cols: Int, rows: Int) {
-            guard let core else { return }
-            do {
-                try core.openTerminal(id, cols: cols, rows: rows, sink: self)
-                open = true
-            } catch {
-                view?.feed(text: "\r\n无法打开终端：\(error.localizedDescription)\r\n")
-            }
-        }
-
-        func close() {
-            if open { core?.closeTerminal() }
-            open = false
-        }
-
-        // MARK: Go → screen
-
-        func onOutput(_ data: Data?) {
-            guard let data, !data.isEmpty else { return }
-            let bytes = [UInt8](data)
-            DispatchQueue.main.async { [weak self] in self?.view?.feed(byteArray: bytes[...]) }
-        }
-
-        func onClosed() {}
-
-        // MARK: screen → Go
-
-        func send(source: TerminalView, data: ArraySlice<UInt8>) {
-            core?.terminalWrite(Data(data))
-        }
-
-        func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
-            core?.terminalResize(newCols, rows: newRows)
-        }
-
-        func setTerminalTitle(source: TerminalView, title: String) {}
-        func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
-        func scrolled(source: TerminalView, position: Double) {}
-
-        func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
-            // Terminal output is untrusted: only plain web links open, in Safari.
-            if let url = URL(string: link), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" {
-                UIApplication.shared.open(url)
-            }
-        }
-
-        func bell(source: TerminalView) {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        }
-
-        func clipboardCopy(source: TerminalView, content: Data) {
-            if let text = String(data: content, encoding: .utf8) { UIPasteboard.general.string = text }
-        }
-
-        func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
-        func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
     }
 }

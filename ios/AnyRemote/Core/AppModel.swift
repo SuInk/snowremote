@@ -17,7 +17,8 @@ private final class CoreListener: NSObject, MobilecoreListenerProtocol {
 /// A computer the user can connect to: one they connected to before, one on their account, or one
 /// found nearby, merged by host ID.
 struct Computer: Identifiable, Equatable {
-    enum Reach: Equatable { case lan, tailscale, offline }
+    /// looking: not found yet, and not looked for long enough to call it offline.
+    enum Reach: Equatable { case lan, tailscale, looking, offline }
 
     var id: String // host ID
     var name: String
@@ -25,6 +26,9 @@ struct Computer: Identifiable, Equatable {
     var onAccount: Bool = false
     var saved: SavedComputer?
     var nearby: NearbyHost?
+
+    /// Found where it is now.
+    var found: Bool { reach == .lan || reach == .tailscale }
 }
 
 @MainActor
@@ -42,14 +46,24 @@ final class AppModel: ObservableObject {
     private var coreNearby: [NearbyHost] = []
     private var bonjourNearby: [NearbyHost] = []
     private let bonjour = BonjourBrowser()
-    @Published private(set) var saved: [SavedComputer] = []
+    @Published private(set) var saved: [SavedComputer] = [] {
+        didSet {
+            lookAtSaved()
+            updateOnTop()
+        }
+    }
     /// Names given to computers on this phone (电脑 › 左滑 › 编辑), by host ID.
     @Published private(set) var computerPrefs: [String: ComputerPrefs] =
         UserDefaults.standard.data(forKey: "computerPrefs").flatMap { try? JSONDecoder().decode([String: ComputerPrefs].self, from: $0) } ?? [:]
     @Published private(set) var computerNames: [String: String] =
         UserDefaults.standard.dictionary(forKey: "computerNames") as? [String: String] ?? [:]
     /// The AnyRemote account: this phone's standing on it, the devices on it, devices asking to join.
-    @Published private(set) var account: AccountStatus? { didSet { syncAvatar() } }
+    @Published private(set) var account: AccountStatus? {
+        didSet {
+            syncAvatar()
+            updateOnTop()
+        }
+    }
     /// The account's picture, fetched for avatarFor.
     @Published private(set) var avatar: UIImage?
     private var avatarFor = ""
@@ -371,6 +385,8 @@ final class AppModel: ObservableObject {
         autoPicked = false
         activeSince = Date()
         offlineSince = [:] // nobody looked while the app was away
+        away = []
+        lookAtSaved()
         updateOnTop()
         core?.startDiscovery()
         bonjour.start()
@@ -486,6 +502,11 @@ final class AppModel: ObservableObject {
             if s.phase != was, !arranging.isEmpty { arranging = [] }
             failureCleared = false
             updateOnTop()
+            if s.phase == .failed, s.errorCode == MobilecoreErrCodeNetwork, !quietFailure {
+                // Tapped, and nothing answered at any of its addresses: offline, no more looking.
+                let id = s.host.hostID.isEmpty ? dialing.id : s.host.hostID
+                if !id.isEmpty, !nearby.contains(where: { $0.hostID == id }) { away.insert(id) }
+            }
             switch s.phase {
             case .connected:
                 autoDialed = false
@@ -559,6 +580,8 @@ final class AppModel: ObservableObject {
         case MobilecoreEventAppList:
             struct List: Decodable { var apps: [InstalledApp] }
             if let l = try? dec.decode(List.self, from: data), l.apps != installedApps { installedApps = l.apps }
+        case MobilecoreEventTermExit:
+            core?.refreshState() // its tab and its screen say so now, not at the next refresh
         case MobilecoreEventNotice:
             if let r = try? dec.decode([String: String].self, from: data) {
                 alert = r["code"] == "launch_failed" ? "没打开：\(r["message"] ?? "")" : r["message"]
@@ -1372,7 +1395,7 @@ final class AppModel: ObservableObject {
     /// Computers being woken, and since when: their rows say so for a while.
     @Published private(set) var waking: [String: Date] = [:]
 
-    func canWake(_ c: Computer) -> Bool { c.reach == .offline && !(c.saved?.wake ?? []).isEmpty }
+    func canWake(_ c: Computer) -> Bool { !c.found && !(c.saved?.wake ?? []).isEmpty }
 
     /// Wakes a computer that sleeps or is off: this phone sends the packets on its own network, and a
     /// computer that is on sends them on its network; then it is tried a few times as it comes up.
@@ -1381,7 +1404,7 @@ final class AppModel: ObservableObject {
               let json = try? String(data: JSONEncoder().encode(targets), encoding: .utf8) else { return }
         let lists = computers
         let relays = (lists.mine + lists.nearbyOnly)
-            .filter { $0.id != c.id && $0.reach != .offline }
+            .filter { $0.id != c.id && $0.found }
             .map { endpoints(for: $0) }
             .filter { !$0.isEmpty }
             .joined(separator: ";")
@@ -1554,6 +1577,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var onTop = Set(UserDefaults.standard.stringArray(forKey: "computersOnTop") ?? [])
     /// Since when those on top aren't there, and the next look at them.
     private var offlineSince: [String: Date] = [:]
+    /// Looked for all that while and not there: only these are shown as offline.
+    @Published private(set) var away: Set<String> = []
     private var onTopCheck: Task<Void, Never>?
     private static let offlineGrace: TimeInterval = 20
     /// Those on top as they were found nearby: at launch they hold their places until found again.
@@ -1567,19 +1592,22 @@ final class AppModel: ObservableObject {
         let now = Date()
         var next: Date?
         for id in online { offlineSince[id] = nil }
+        var gone = away.subtracting(online)
         if active {
-            for id in top.subtracting(online) {
+            let listed = saved.map(\.hostID) + (account?.devices ?? []).map(\.deviceID)
+            for id in top.union(listed).subtracting(online) {
                 let since = offlineSince[id] ?? now
                 offlineSince[id] = since
                 let due = since.addingTimeInterval(Self.offlineGrace)
                 if due <= now {
                     top.remove(id)
-                    offlineSince[id] = nil
+                    gone.insert(id)
                 } else {
                     next = min(next ?? due, due)
                 }
             }
         }
+        if gone != away { away = gone }
         if top != onTop {
             onTop = top
             UserDefaults.standard.set(top.sorted(), forKey: "computersOnTop")
@@ -1599,16 +1627,20 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Asks at the addresses remembered too, for the ones found no other way.
+    private func lookAtSaved() { core?.setKnownComputers(saved.map(\.endpoints).joined(separator: ",")) }
+
     /// The computers to list, each in its fixed place: remembered ones and the account's, and apart
     /// from them the ones only found nearby.
     var computers: (mine: [Computer], nearbyOnly: [Computer]) {
         var byID: [String: Computer] = [:]
+        func missing(_ id: String) -> Computer.Reach { away.contains(id) ? .offline : .looking }
         for s in saved {
-            byID[s.hostID] = Computer(id: s.hostID, name: s.name, reach: .offline, onAccount: false, saved: s)
+            byID[s.hostID] = Computer(id: s.hostID, name: s.name, reach: missing(s.hostID), onAccount: false, saved: s)
         }
         if signedIn, let account, account.active {
             for d in account.devices where !d.isSelf && !d.isPhone {
-                var c = byID[d.deviceID] ?? Computer(id: d.deviceID, name: d.deviceName, reach: .offline, onAccount: true)
+                var c = byID[d.deviceID] ?? Computer(id: d.deviceID, name: d.deviceName, reach: missing(d.deviceID), onAccount: true)
                 c.onAccount = true
                 if !d.deviceName.isEmpty { c.name = d.deviceName }
                 byID[d.deviceID] = c
@@ -1627,7 +1659,7 @@ final class AppModel: ObservableObject {
         }
         let found = Set(nearby.map(\.hostID))
         for n in seenNearby.values where onTop.contains(n.hostID) && byID[n.hostID] == nil && !found.contains(n.hostID) && n.hostID != deviceID {
-            nearbyOnly.append(Computer(id: n.hostID, name: n.name, reach: .offline, onAccount: false, nearby: n))
+            nearbyOnly.append(Computer(id: n.hostID, name: n.name, reach: missing(n.hostID), onAccount: false, nearby: n))
         }
         for (id, var c) in byID {
             if let n = computerNames[id] { c.name = n; byID[id] = c }

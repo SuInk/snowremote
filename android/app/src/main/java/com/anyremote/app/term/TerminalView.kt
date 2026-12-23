@@ -20,6 +20,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +54,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 
@@ -77,11 +80,25 @@ class TerminalHandle(val emulator: TerminalEmulator, val send: (ByteArray) -> Un
         send(seq.toByteArray())
     }
 
+    /// Types the text the phone has copied.
+    fun paste(context: Context) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val text = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+        if (text.isNotEmpty()) key(synchronized(emulator) { emulator.paste(text) })
+    }
+
+    /// Puts the keyboard away.
+    fun hideKeyboard() {
+        val v = input ?: return
+        (v.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0)
+    }
+
     /// Brings up the keyboard on the terminal.
     fun showKeyboard() {
         val v = input ?: return
         v.requestFocus()
-        (v.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(v, 0)
+        // Just opened, the view isn't yet the one the keyboard types into, and showing it does nothing.
+        v.post { (v.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(v, 0) }
     }
 
     companion object {
@@ -106,44 +123,47 @@ class TerminalHandle(val emulator: TerminalEmulator, val send: (ByteArray) -> Un
 fun TerminalView(handle: TerminalHandle, modifier: Modifier = Modifier, onSize: (cols: Int, rows: Int) -> Unit) {
     val density = LocalDensity.current
     val context = LocalContext.current
-    val paint = remember(density) {
+    val fontSize = TerminalFont.size(context)
+    val paint = remember(density, fontSize) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Typeface.MONOSPACE
-            textSize = with(density) { 13.sp.toPx() }
+            textSize = with(density) { fontSize.sp.toPx() }
         }
     }
     val cellW = remember(paint) { paint.measureText("M") }
     val metrics = remember(paint) { paint.fontMetrics }
     val cellH = remember(metrics) { kotlin.math.ceil(metrics.descent - metrics.ascent).toFloat() }
-    var scroll by remember { mutableIntStateOf(0) }
+    // One view for whichever terminal is shown, so going to another keeps the keyboard up.
+    var scroll by remember(handle) { mutableIntStateOf(0) }
     var dragAcc by remember { mutableStateOf(0f) }
     var menu by remember { mutableStateOf(false) }
     val sizeCb by rememberUpdatedState(onSize)
+    var box by remember { mutableStateOf(IntSize.Zero) }
+    LaunchedEffect(handle, box, cellW, cellH) {
+        if (box.width == 0) return@LaunchedEffect
+        sizeCb((box.width / cellW).toInt().coerceAtLeast(10), (box.height / cellH).toInt().coerceAtLeast(4))
+    }
     val emu = handle.emulator
 
     Box(modifier.background(Color.Black)) {
         // Takes the typing: a 1-pixel view the keyboard talks to.
         AndroidView(
-            factory = { ctx -> TermInputView(ctx).also { handle.input = it } },
-            update = { it.handle = handle; it.onTyped = { scroll = 0 } },
+            factory = { ctx -> TermInputView(ctx) },
+            update = { handle.input = it; it.handle = handle; it.onTyped = { scroll = 0 } },
             modifier = Modifier.size(1.dp),
         )
         Canvas(
             Modifier
                 .fillMaxSize()
                 .padding(horizontal = 4.dp, vertical = 2.dp)
-                .onSizeChanged {
-                    val cols = (it.width / cellW).toInt().coerceAtLeast(10)
-                    val rows = (it.height / cellH).toInt().coerceAtLeast(4)
-                    sizeCb(cols, rows)
-                }
-                .pointerInput(Unit) {
+                .onSizeChanged { box = it }
+                .pointerInput(handle) {
                     detectTapGestures(
                         onTap = { handle.showKeyboard() },
                         onLongPress = { menu = true },
                     )
                 }
-                .pointerInput(cellH) {
+                .pointerInput(handle, cellH) {
                     detectVerticalDragGestures(
                         onDragStart = { dragAcc = 0f },
                         onVerticalDrag = { _, dy ->
@@ -215,28 +235,54 @@ fun TerminalView(handle: TerminalHandle, modifier: Modifier = Modifier, onSize: 
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text("粘贴") }, onClick = {
                 menu = false
-                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                val text = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                if (text.isNotEmpty()) {
-                    scroll = 0
-                    handle.key(synchronized(emu) { emu.paste(text) })
-                }
+                scroll = 0
+                handle.paste(context)
             })
             if (scroll > 0) DropdownMenuItem(text = { Text("回到底部") }, onClick = { menu = false; scroll = 0 })
         }
     }
 }
 
-/// Esc, Tab, Ctrl and the arrows, which the phone keyboard doesn't have; above the keyboard.
+/// The size of a terminal's text, kept on the phone: the computer's terminals and SSH servers alike.
+enum class TerminalFont(val sp: Int, val title: String) {
+    SMALL(11, "小"), MEDIUM(13, "中"), LARGE(16, "大");
+
+    companion object {
+        private const val KEY = "terminalFontSize"
+        private var current by mutableIntStateOf(0)
+
+        fun size(context: Context): Int {
+            if (current == 0) {
+                val saved = context.getSharedPreferences("anyremote", Context.MODE_PRIVATE).getInt(KEY, MEDIUM.sp)
+                current = (entries.firstOrNull { it.sp == saved } ?: MEDIUM).sp
+            }
+            return current
+        }
+
+        fun set(context: Context, font: TerminalFont) {
+            current = font.sp
+            context.getSharedPreferences("anyremote", Context.MODE_PRIVATE).edit().putInt(KEY, font.sp).apply()
+        }
+    }
+}
+
+/// Esc, Tab, Ctrl and the arrows, which the phone keyboard doesn't have; above the keyboard. With
+/// [pinned], what is at its end stays there while the keys are swiped, in place of the keyboard key.
 @Composable
-fun TerminalKeyBar(handle: TerminalHandle, modifier: Modifier = Modifier) {
+fun TerminalKeyBar(handle: TerminalHandle, modifier: Modifier = Modifier, pinned: (@Composable RowScope.() -> Unit)? = null) {
+    Row(modifier.fillMaxWidth().background(Color(0xFF1C1C1E)), verticalAlignment = Alignment.CenterVertically) {
+        TerminalKeys(handle, Modifier.weight(1f), keyboardKey = pinned == null)
+        pinned?.invoke(this)
+    }
+}
+
+@Composable
+private fun TerminalKeys(handle: TerminalHandle, modifier: Modifier, keyboardKey: Boolean) {
     val emu = handle.emulator
     Row(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .fillMaxWidth()
-            .background(Color(0xFF1C1C1E))
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 8.dp, vertical = 6.dp),
     ) {
@@ -247,8 +293,10 @@ fun TerminalKeyBar(handle: TerminalHandle, modifier: Modifier = Modifier) {
         Key("↑") { handle.key(emu.arrow('A')) }
         Key("↓") { handle.key(emu.arrow('B')) }
         Key("→") { handle.key(emu.arrow('C')) }
+        Key("↩") { handle.key("\r") }
+        Key("^C") { handle.key("\u0003") }
         for (s in listOf("|", "/", "-", "~", ":")) Key(s) { handle.type(s) }
-        Key("⌨") { handle.showKeyboard() }
+        if (keyboardKey) Key("⌨") { handle.showKeyboard() }
     }
 }
 

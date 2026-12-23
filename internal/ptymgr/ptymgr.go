@@ -463,7 +463,10 @@ func (m *Manager) List() []protocol.TermSessionInfo {
 		out = append(out, s.Info())
 	}
 	sort.Slice(out, func(i, j int) bool {
-		return out[i].CreatedAt < out[j].CreatedAt
+		if out[i].CreatedAt != out[j].CreatedAt {
+			return out[i].CreatedAt < out[j].CreatedAt
+		}
+		return out[i].SessionID < out[j].SessionID // made in the same second: one order, for the phone's tabs
 	})
 	return out
 }

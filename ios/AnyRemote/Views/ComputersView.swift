@@ -85,7 +85,8 @@ struct ComputerList: View {
                             // Still looking: a small spinner by the title, not a row of its own.
                             FoldHeader(title: "\(group ?? "我的设备") \(count)",
                                        open: Binding(get: { model.groupOpen(group) }, set: { model.setGroupOpen(group, $0) }),
-                                       busy: group == nil && !active && !all.contains { $0.reach != .offline })
+                                       busy: group == nil && !active && !all.contains(where: \.found)
+                                           && (all.isEmpty || all.contains { $0.reach == .looking }))
                                 .contextMenu {
                                     if let group {
                                         Button { model.groupPrompt = GroupPrompt(renaming: group) } label: { Label("重命名", systemImage: "pencil") }
@@ -401,7 +402,7 @@ private struct ComputerRow: View {
                                 .background(Color.secondary.opacity(0.15), in: Capsule())
                         }
                     }
-                    if computer.reach == .offline, model.waking[computer.id] != nil {
+                    if !computer.found, model.waking[computer.id] != nil {
                         HStack(spacing: 4) {
                             ProgressView().controlSize(.mini)
                             Text("正在唤醒…").lineLimit(1)
@@ -427,7 +428,7 @@ private struct ComputerRow: View {
         switch computer.reach {
         case .lan: return .init(text: "局域网", color: .green)
         case .tailscale: return .init(text: "在线", color: .green)
-        case .offline: return nil
+        case .looking, .offline: return nil
         }
     }
 
@@ -435,7 +436,7 @@ private struct ComputerRow: View {
         switch computer.reach {
         case .lan: return .green
         case .tailscale: return .teal
-        case .offline: return Color(uiColor: .systemGray3)
+        case .looking, .offline: return Color(uiColor: .systemGray3)
         }
     }
 
@@ -444,6 +445,7 @@ private struct ComputerRow: View {
         switch computer.reach {
         case .lan: parts.append("局域网")
         case .tailscale: parts.append("Tailscale")
+        case .looking: parts.append("正在查找…")
         case .offline:
             if let s = computer.saved {
                 parts.append("上次连接 " + s.lastConnected.formatted(.relative(presentation: .named)))

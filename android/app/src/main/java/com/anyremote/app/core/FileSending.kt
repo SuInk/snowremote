@@ -75,19 +75,22 @@ class FileSender private constructor(private val model: AppModel) {
     }
 
     /// Sends files; with pasteInto, each is pasted into that window (a picture lands in a chat box).
-    fun send(uris: List<Uri>, pasteInto: Long?) {
+    /// done gets where they were saved on the computer.
+    fun send(uris: List<Uri>, pasteInto: Long?, done: ((List<String>) -> Unit)? = null) {
         val core = model.core
         if (core == null || !model.connection.connected) {
             model.alert = "先连接一台电脑，再发送文件"
             return
         }
         if (busy) {
-            pending = pending + uris
+            if (done != null) model.alert = "上一个文件还没发完，等它发完再试"
+            else pending = pending + uris
             return
         }
         busy = true
         val app = model.getApplication<Application>()
         model.viewModelScope.launch {
+            val saved = mutableListOf<String>()
             for (uri in uris) {
                 val id = UUID.randomUUID().toString()
                 currentId = id
@@ -103,10 +106,12 @@ class FileSender private constructor(private val model: AppModel) {
                         pasted = o?.get("pasted")?.jsonPrimitive?.boolean ?: false,
                         savedAs = o?.get("path")?.jsonPrimitive?.content ?: "",
                     )
+                    upload?.savedAs?.takeIf { it.isNotEmpty() }?.let { saved += it }
                 }.onFailure { upload = upload?.copy(error = it.message ?: "发送失败") }
                 if (upload?.error != null) break
             }
             busy = false
+            done?.invoke(saved)
             val shown = upload
             delay(if (shown?.error == null) 2500 else 5000)
             if (upload == shown) upload = null

@@ -548,7 +548,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
 
 /// Something to tap with a short buzz, read out as one button.
 @Composable
-private fun Modifier.tapped(name: String, on: Boolean, onClick: () -> Unit): Modifier {
+internal fun Modifier.tapped(name: String, on: Boolean, onClick: () -> Unit): Modifier {
     val haptic = LocalHapticFeedback.current
     val act = {
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -564,7 +564,7 @@ private fun Modifier.tapped(name: String, on: Boolean, onClick: () -> Unit): Mod
 
 /// A button of the bottom row: a picture with its name under it.
 @Composable
-private fun RowScope.BarButton(icon: ImageVector, name: String, on: Boolean = false, description: String = name, onClick: () -> Unit) {
+internal fun RowScope.BarButton(icon: ImageVector, name: String, on: Boolean = false, description: String = name, onClick: () -> Unit) {
     val color = if (on) MaterialTheme.colorScheme.primary else Color.White
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -586,7 +586,7 @@ private fun RowScope.KeyboardTab(name: String, on: Boolean, onClick: () -> Unit)
 
 /// What a button of the bottom row opens, over the picture: its size stays.
 @Composable
-private fun Panel(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+internal fun Panel(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier.padding(horizontal = 8.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Color(0xF51C1C1F))
@@ -597,11 +597,11 @@ private fun Panel(modifier: Modifier, content: @Composable ColumnScope.() -> Uni
 }
 
 @Composable
-private fun PanelHeading(name: String) =
+internal fun PanelHeading(name: String) =
     Text(name, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
 
 @Composable
-private fun PanelRow(content: @Composable RowScope.() -> Unit) =
+internal fun PanelRow(content: @Composable RowScope.() -> Unit) =
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), content = content)
 
 /// A PanelTile added to the bottom row looks as its buttons do.

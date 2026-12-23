@@ -12,11 +12,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
@@ -126,6 +128,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
         tailnet.startIfOn()
         wireguard.startIfOn()
+        // The account's computers came or changed: the new ones are looked for too.
+        viewModelScope.launch { snapshotFlow { account.status }.drop(1).collect { updateOnTop() } }
     }
 
     val deviceId: String get() = core?.deviceID() ?: ""
@@ -143,6 +147,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         active = true
         readLastOpen()
         offlineSince.clear() // nobody looked while the app was away
+        away = emptySet()
+        lookAtSaved()
         updateOnTop()
         tailnet.startIfOn()
         account.becameActive()
@@ -224,6 +230,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 connection = s
                 if (s.phase != was) arranging = emptySet()
                 updateOnTop()
+                if (s.phase == ConnectionState.PHASE_FAILED && s.errorCode == Mobilecore.ErrCodeNetwork && !quietFailure) {
+                    // Tapped, and nothing answered at any of its addresses: offline, no more looking.
+                    val (mine, others) = computers
+                    away = away + (mine + others).filter { !it.found && failure(it) != null }.map { it.id }
+                }
                 when (s.phase) {
                     ConnectionState.PHASE_CONNECTED -> {
                         if (was != ConnectionState.PHASE_CONNECTED) connects++
@@ -284,6 +295,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             Mobilecore.EventAppList -> {
                 runCatching { json.decodeFromString(InstalledApps.serializer(), payload) }.getOrNull()?.let { installedApps = it.apps }
             }
+            Mobilecore.EventTermExit -> core?.refreshState() // its tab and its screen say so now, not at the next refresh
             Mobilecore.EventNotice -> {
                 val o = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return
                 val msg = o["message"]?.jsonPrimitive?.content ?: return
@@ -615,10 +627,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val before = openNewAfter ?: return
         val made = s.sessions.firstOrNull { it.running && it.sessionId !in before } ?: return
         openNewAfter = null
-        if (terminal == null) openTerminal(made)
+        openTerminal(made) // from a terminal's tabs too: the new one takes its place
     }
 
+    /// Ends a terminal; the open one gives its place to the tab beside it.
     fun killTerminal(t: TermSession) {
+        if (terminal?.session?.sessionId == t.sessionId) {
+            val next = TerminalTab.after(t.sessionId, TerminalTab.all(snapshot?.sessions.orEmpty(), t))
+            if (next != null) openTerminal(next) else closeTerminal()
+        }
         core?.killTerminal(t.sessionId)
         refreshSoon()
     }
@@ -853,6 +870,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         private set
     private val offlineSince = mutableMapOf<String, Long>()
 
+    /// Looked for all that while and not there: only these are shown as offline.
+    private var away by mutableStateOf<Set<String>>(emptySet())
+
+    /// Asks at the addresses remembered too, for the ones found no other way.
+    private fun lookAtSaved() { core?.setKnownComputers(saved.joinToString(",") { it.endpoints }) }
+
     /// Those on top as they were found nearby: at launch they hold their places until found again.
     private var seenNearby: Map<String, NearbyHost> = prefs.getString("seenNearby", null)
         ?.let { runCatching { json.decodeFromString(ListSerializer(NearbyHost.serializer()), it) }.getOrNull() }
@@ -866,17 +889,20 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val now = android.os.SystemClock.elapsedRealtime()
         var next: Long? = null
         offlineSince.keys.removeAll(online)
+        var gone = away - online
         if (active) {
-            for (id in top - online) {
+            val listed = saved.map { it.hostId } + account.status?.devices.orEmpty().map { it.deviceId }
+            for (id in top + listed - online) {
                 val due = offlineSince.getOrPut(id) { now } + 20_000
                 if (due <= now) {
                     top -= id
-                    offlineSince -= id
+                    gone = gone + id
                 } else {
                     next = minOf(next ?: due, due)
                 }
             }
         }
+        away = gone
         if (top != onTop) {
             onTop = top.toSet()
             prefs.edit().putString("computersOnTop", top.sorted().joinToString(",")).apply()
@@ -909,10 +935,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val computers: Pair<List<Computer>, List<Computer>>
         get() {
             val byId = linkedMapOf<String, Computer>()
-            for (s in saved) byId[s.hostId] = Computer(s.hostId, s.name, Computer.Reach.OFFLINE, saved = s)
+            fun missing(id: String) = if (id in away) Computer.Reach.OFFLINE else Computer.Reach.LOOKING
+            for (s in saved) byId[s.hostId] = Computer(s.hostId, s.name, missing(s.hostId), saved = s)
             // The account's computers let this phone in without a code: they're yours, not new.
             account.status?.takeIf { it.active }?.devices?.filter { !it.isSelf && !it.isPhone }?.forEach { d ->
-                val c = byId[d.deviceId] ?: Computer(d.deviceId, d.name, Computer.Reach.OFFLINE)
+                val c = byId[d.deviceId] ?: Computer(d.deviceId, d.name, missing(d.deviceId))
                 byId[d.deviceId] = c.copy(name = d.name.ifEmpty { c.name }, onAccount = true)
             }
             val nearbyOnly = mutableListOf<Computer>()
@@ -928,7 +955,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             val found = nearby.map { it.hostId }.toSet()
             for (n in seenNearby.values) {
                 if (n.hostId in onTop && n.hostId !in byId && n.hostId !in found && n.hostId != deviceId)
-                    nearbyOnly.add(Computer(n.hostId, n.name, Computer.Reach.OFFLINE, nearby = n))
+                    nearbyOnly.add(Computer(n.hostId, n.name, missing(n.hostId), nearby = n))
             }
             // Yours take their places before strangers' found in the same moment.
             val mine = inOrder(byId.values.map(::named))
@@ -936,7 +963,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
 
     /// A new computer nearby that hasn't been paired: a dot on the capsule.
-    val newNearby: Boolean get() = computers.second.any { it.reach != Computer.Reach.OFFLINE }
+    val newNearby: Boolean get() = computers.second.any { it.found }
 
     private fun remember(s: ConnectionState) {
         if (s.host.hostId.isEmpty()) return
@@ -948,11 +975,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             s.host.wake.ifEmpty { saved.firstOrNull { it.hostId == s.host.hostId }?.wake.orEmpty() })
         saved = collapseReplaced(saved.filter { it.hostId != entry.hostId } + entry)
         persistSaved()
+        lookAtSaved()
+        updateOnTop()
     }
 
     fun forget(c: Computer) {
         saved = saved.filter { it.hostId != c.id }
         persistSaved()
+        lookAtSaved()
+        updateOnTop()
         if (nearby.none { it.hostId == c.id }) {
             onTop = onTop - c.id
             seenNearby = seenNearby - c.id

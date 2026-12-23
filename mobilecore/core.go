@@ -1337,6 +1337,18 @@ func (c *Core) client() *clientconn.Client {
 	return c.cli
 }
 
+// SetKnownComputers gives the addresses (comma-separated) of the computers this phone connected to
+// before: StartDiscovery asks at them too, so one reachable only there isn't taken for offline.
+func (c *Core) SetKnownComputers(endpoints string) {
+	c.mu.Lock()
+	if c.scanner == nil {
+		c.scanner = discovery.NewScanner()
+	}
+	sc := c.scanner
+	c.mu.Unlock()
+	sc.SetKnown(discovery.KnownEndpoints(endpoints))
+}
+
 // StartDiscovery looks for computers on the LAN and Tailscale, reporting nearby events as the
 // list changes, until StopDiscovery.
 func (c *Core) StartDiscovery() {

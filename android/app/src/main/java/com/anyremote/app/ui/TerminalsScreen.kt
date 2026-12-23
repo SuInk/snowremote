@@ -144,15 +144,21 @@ private fun NewTerminalMenu(model: AppModel, prominent: Boolean) {
             IconButton(onClick = { menu = true }) { Icon(Icons.Filled.Add, "新建终端") }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text("终端（Shell）") }, onClick = { menu = false; model.createTerminal("shell", "终端") })
-            val clis = model.snapshot?.apps.orEmpty().filter { it.installedCli && it.category != "terminal" }
-            if (clis.isNotEmpty()) {
-                HorizontalDivider()
-                Text("AI 编程", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-                clis.forEach { app ->
-                    DropdownMenuItem(text = { Text(app.name) }, onClick = { menu = false; model.createTerminal(app.id, app.name) })
-                }
-            }
+            NewTerminalItems(model) { menu = false }
+        }
+    }
+}
+
+/// What a new terminal can start with: a shell, or an AI coding tool the computer has.
+@Composable
+internal fun NewTerminalItems(model: AppModel, onPicked: () -> Unit) {
+    DropdownMenuItem(text = { Text("终端（Shell）") }, onClick = { onPicked(); model.createTerminal("shell", "终端") })
+    val clis = model.snapshot?.apps.orEmpty().filter { it.installedCli && it.category != "terminal" }
+    if (clis.isNotEmpty()) {
+        HorizontalDivider()
+        Text("AI 编程", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+        clis.forEach { app ->
+            DropdownMenuItem(text = { Text(app.name) }, onClick = { onPicked(); model.createTerminal(app.id, app.name) })
         }
     }
 }

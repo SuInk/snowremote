@@ -47,7 +47,7 @@ class ComputerTools private constructor(private val model: AppModel) {
         }
     }
 
-    fun canWake(c: Computer): Boolean = c.reach == Computer.Reach.OFFLINE && !c.saved?.wake.isNullOrEmpty()
+    fun canWake(c: Computer): Boolean = !c.found && !c.saved?.wake.isNullOrEmpty()
 
     /// Wakes a computer that sleeps or is off: this phone sends the packets on its own network, and a
     /// computer that is on sends them on its network; then it is tried a few times as it comes up.
@@ -55,7 +55,7 @@ class ComputerTools private constructor(private val model: AppModel) {
         val core = model.core ?: return
         val targets = c.saved?.wake.orEmpty()
         if (targets.isEmpty() || c.id in waking) return
-        val relays = all().filter { it.id != c.id && it.reach != Computer.Reach.OFFLINE }
+        val relays = all().filter { it.id != c.id && it.found }
             .map { model.endpoints(it) }.filter { it.isNotEmpty() }.joinToString(";")
         waking = waking + c.id
         val before = model.connection.takeIf { it.connected }?.host?.hostId
