@@ -20,7 +20,7 @@ type lanAsk struct {
 	name, code string
 	answer     chan bool // buffered: the first answer counts
 	open       bool
-	account    bool // on this computer's Tailscale account, here for the first time
+	account    bool // on this computer's Tailscale account, by a Tailscale app of its own
 }
 
 func (q *lanAsk) say(ok bool) {
@@ -72,7 +72,7 @@ func (a *App) renderLANAskSheet(c *ui.Context) {
 	t := c.Theme()
 	note := tr("它在同一个局域网里，但不在你的账号上。允许后，它能看到并操作这台电脑，以后不再询问。")
 	if q.account {
-		note = tr("它登录了和你一样的 Tailscale 账号，第一次连接这台电脑。允许后，它能看到并操作这台电脑，以后不再询问。")
+		note = tr("它登录了和你一样的 Tailscale 账号，但用的是单独安装的 Tailscale，还没在这台电脑上允许过。允许后，它能看到并操作这台电脑，以后不再询问。")
 	}
 	macDialog(c, &q.open, fmt.Sprintf(tr("允许“%s”控制这台电脑吗？"), q.name),
 		note, func() {
