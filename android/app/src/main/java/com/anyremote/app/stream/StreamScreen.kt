@@ -13,6 +13,10 @@ import android.view.InputDevice
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -169,12 +173,10 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     }
     // 隐私屏保: the computer's own screens go black while this phone watches its whole desktop.
     var privacy by remember { mutableStateOf(own.privacy ?: prefs.getBoolean("desktopPrivacy", true)) }
-    var modeMenu by remember { mutableStateOf(false) }
     var quality by remember(target.windowId) { mutableStateOf(StreamQuality.of(own.quality ?: prefs.getString(StreamQuality.KEY, null))) }
     // 鼠标 (whole desktop): a cursor moved like a trackpad, as on the iPhone; 触摸 taps where the finger is.
     var pointer by remember { mutableStateOf(isDesktop && prefs.getBoolean("desktopPointer", true)) }
     val cursor = remember(target.windowId) { mutableStateOf(Offset(0.5f, 0.5f)) }
-    var splitMenu by remember { mutableStateOf(false) }
     // What the bottom row has open above it: 操作, or 快捷键 beside typing.
     var actions by remember { mutableStateOf(false) }
     var keys by remember { mutableStateOf(false) }
@@ -219,6 +221,153 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         // 发送文件: pasted into the window shown (a picture lands in a chat box); the whole desktop only saves.
         if (uris.isNotEmpty()) model.files.send(uris, if (isDesktop && !splitActive) null else activeWindow)
+    }
+
+    val link = remember(target, model.snapshot) { model.appLinks.linkFor(target) }
+    // The bottom row as edited (编辑布局), less the buttons with nothing to do here.
+    var bar by remember { mutableStateOf(StreamBarLayout.of(prefs.getString(StreamBarLayout.KEY, null).orEmpty())) }
+    var editing by remember { mutableStateOf(false) }
+    fun available(item: StreamBarItem) = when (item) {
+        StreamBarItem.MOUSE, StreamBarItem.PRIVACY -> isDesktop
+        StreamBarItem.RIGHT_CLICK -> isDesktop && pointer // where the cursor is
+        StreamBarItem.HOME, StreamBarItem.SHARE -> link != null
+        StreamBarItem.VOICE -> model.snapshot?.host?.windowVoice == true
+        else -> true
+    }
+    // One button, in 操作 or, looking like the row's others, in the bottom row.
+    val tile: @Composable RowScope.(StreamBarItem) -> Unit = { item ->
+        when (item) {
+            // The computer's desktops, every open window, and the apps to open.
+            StreamBarItem.APPS -> PanelTile(item.icon, item.title) { actions = false; switching = true }
+            StreamBarItem.ACTIONS -> PanelTile(item.icon, item.title, on = actions) { actions = !actions }
+            StreamBarItem.KEYBOARD -> PanelTile(item.icon, item.title, description = "打字") { actions = false; typing = true }
+            StreamBarItem.KEYS -> PanelTile(item.icon, item.title) { actions = false; keys = true }
+            StreamBarItem.MOUSE -> {
+                // Lit, a cursor moved like a trackpad; off, taps go where the finger is.
+                PanelTile(Icons.Outlined.Mouse, "鼠标", on = pointer) {
+                    pointer = !pointer
+                    prefs.edit().putBoolean("desktopPointer", pointer).apply()
+                }
+            }
+            StreamBarItem.VOICE -> {
+                PanelTile(Icons.Filled.Mic, "说话") {
+                    actions = false
+                    if (!voice.hasMicPermission()) micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    else if (!voice.start(voiceTarget)) runCatching { fallbackSpeechLauncher.launch(VoiceController.recognizerIntent()) }
+                }
+            }
+            StreamBarItem.FILES -> {
+                PanelTile(Icons.Outlined.AttachFile, "传文件") { actions = false; pickFiles.launch("*/*") }
+            }
+            StreamBarItem.SPLIT -> {
+                var splitMenu by remember { mutableStateOf(false) }
+                // 分屏: another window of the computer below this one, both live.
+                Box(Modifier.weight(1f)) {
+                    Row { PanelTile(Icons.Outlined.HorizontalSplit, "分屏", on = split != null) { splitMenu = true } }
+                    DropdownMenu(expanded = splitMenu, onDismissRequest = { splitMenu = false }) {
+                        if (split != null) {
+                            DropdownMenuItem(
+                                text = { Text("关闭分屏", color = MaterialTheme.colorScheme.error) },
+                                onClick = { splitMenu = false; actions = false; split = null; splitActive = false },
+                            )
+                            HorizontalDivider()
+                        }
+                        Text(
+                            if (split == null) "分屏：下半屏显示" else "下半屏换成",
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        )
+                        val apps = model.snapshot?.apps?.filter { it.windows.isNotEmpty() } ?: emptyList()
+                        apps.forEach { app ->
+                            app.windows.filter { it.windowId != target.windowId }.forEach { w ->
+                                DropdownMenuItem(
+                                    text = { Text(if (w.title.isEmpty() || w.title == app.name) app.name else "${app.name} · ${w.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    trailingIcon = { if (w.windowId == split?.windowId) Icon(Icons.Filled.Check, null) },
+                                    onClick = {
+                                        splitMenu = false
+                                        actions = false
+                                        if (w.minimized || w.otherSpace) model.focus(w)
+                                        split = StreamTarget(w.windowId, w.title.ifEmpty { app.name }, app.id, w.bounds)
+                                        splitActive = true
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            StreamBarItem.DISPLAY -> {
+                var modeMenu by remember { mutableStateOf(false) }
+                Box(Modifier.weight(1f)) {
+                    Row {
+                        PanelTile(
+                            when (mode) {
+                                PortraitMode.REFLOW -> Icons.Outlined.StayCurrentPortrait
+                                PortraitMode.COLUMNS -> Icons.Outlined.ViewColumn
+                                PortraitMode.FIT_WIDTH -> Icons.Outlined.SwapHoriz
+                            },
+                            mode.title(isDesktop), description = "显示方式：${mode.title(isDesktop)}",
+                        ) { modeMenu = true }
+                    }
+                    DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
+                        PortraitMode.entries.forEach { m ->
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(m.title(isDesktop))
+                                        Text(m.detail(isDesktop), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                },
+                                trailingIcon = { if (m == mode) Icon(Icons.Filled.Check, null) },
+                                onClick = {
+                                    modeMenu = false
+                                    mode = m
+                                    // Each computer keeps its own.
+                                    if (isDesktop) model.setPrefs(hostId, model.prefsOf(hostId).copy(mode = m.name))
+                                    else prefs.edit().putString("portraitMode", m.name).apply()
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            StreamBarItem.QUALITY -> {
+                QualityTile(quality) {
+                    quality = it
+                    // As the display mode: a desktop's is the computer's own.
+                    if (isDesktop || own.quality != null) model.setPrefs(hostId, model.prefsOf(hostId).copy(quality = it.id))
+                    else prefs.edit().putString(StreamQuality.KEY, it.id).apply()
+                }
+            }
+            StreamBarItem.SOUND -> {
+                SoundTile(model)
+            }
+            StreamBarItem.PRIVACY -> {
+                // The computer's own screens stay black while its whole desktop is watched.
+                PanelTile(if (privacy) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, "隐私屏保", on = privacy) {
+                    privacy = !privacy
+                    model.setPrefs(hostId, model.prefsOf(hostId).copy(privacy = privacy))
+                }
+            }
+            StreamBarItem.HOME -> if (link != null) {
+                PanelTile(Icons.Outlined.AddToHomeScreen, "主屏幕") {
+                    actions = false
+                    if (!model.appLinks.pin(link)) model.alert = "这个桌面不支持添加快捷方式；长按 AnyRemote 的图标，最近用过的应用在那里"
+                }
+            }
+            StreamBarItem.SHARE -> if (link != null) {
+                PanelTile(Icons.Outlined.Share, "分享") {
+                    actions = false
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link.uri.toString())
+                    context.startActivity(Intent.createChooser(send, "分享直达链接"))
+                }
+            }
+            StreamBarItem.PASTE -> PanelTile(item.icon, item.title, description = "把手机剪贴板粘贴到电脑") {
+                model.clipboard.pasteToComputer { input.key("v", listOf("cmd")) }
+            }
+            StreamBarItem.ENTER -> PanelTile(item.icon, item.title) { input.key("enter", emptyList()) }
+            StreamBarItem.RIGHT_CLICK -> PanelTile(item.icon, item.title) { mainInput.click(cursor.value, 1) }
+        }
     }
 
     // An app's window: first among the recent apps, and in the launcher's shortcuts.
@@ -329,10 +478,14 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                                 else -> "返回"
                             },
                         ) { model.streaming = null }
-                        // The computer's desktops, every open window, and the apps to open.
-                        BarButton(Icons.Outlined.GridView, "切换") { actions = false; switching = true }
-                        BarButton(Icons.Outlined.TouchApp, "操作", on = actions) { actions = !actions }
-                        BarButton(Icons.Outlined.Keyboard, "键盘", description = "打字") { typing = true }
+                        // Side by side; with more added than fit, swiped through beside 返回.
+                        CompositionLocalProvider(LocalInBottomRow provides true) {
+                            val shown = bar.visible.filter(::available)
+                            if (shown.size <= 5) shown.forEach { key2(it) { tile(it) } }
+                            else Row(Modifier.weight(5f).fillMaxHeight().horizontalScroll(rememberScrollState())) {
+                                shown.forEach { key2(it) { Row(Modifier.width(64.dp).fillMaxHeight()) { tile(it) } } }
+                            }
+                        }
                     }
                 }
             }
@@ -344,63 +497,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             Panel(Modifier.align(Alignment.BottomCenter).padding(bottom = above)) {
                 PanelHeading("动作")
                 PanelRow {
-                    // Lit, a cursor moved like a trackpad; off, taps go where the finger is.
-                    if (isDesktop) PanelTile(Icons.Outlined.Mouse, "鼠标", on = pointer) {
-                        pointer = !pointer
-                        prefs.edit().putBoolean("desktopPointer", pointer).apply()
-                    }
-                    if (model.snapshot?.host?.windowVoice == true) PanelTile(Icons.Filled.Mic, "说话") {
-                        actions = false
-                        if (!voice.hasMicPermission()) micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        else if (!voice.start(voiceTarget)) runCatching { fallbackSpeechLauncher.launch(VoiceController.recognizerIntent()) }
-                    }
-                    PanelTile(Icons.Outlined.AttachFile, "传文件") { actions = false; pickFiles.launch("*/*") }
-                    // 分屏: another window of the computer below this one, both live.
-                    Box(Modifier.weight(1f)) {
-                        Row { PanelTile(Icons.Outlined.HorizontalSplit, "分屏", on = split != null) { splitMenu = true } }
-                        DropdownMenu(expanded = splitMenu, onDismissRequest = { splitMenu = false }) {
-                            if (split != null) {
-                                DropdownMenuItem(
-                                    text = { Text("关闭分屏", color = MaterialTheme.colorScheme.error) },
-                                    onClick = { splitMenu = false; actions = false; split = null; splitActive = false },
-                                )
-                                HorizontalDivider()
-                            }
-                            Text(
-                                if (split == null) "分屏：下半屏显示" else "下半屏换成",
-                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                            )
-                            val apps = model.snapshot?.apps?.filter { it.windows.isNotEmpty() } ?: emptyList()
-                            apps.forEach { app ->
-                                app.windows.filter { it.windowId != target.windowId }.forEach { w ->
-                                    DropdownMenuItem(
-                                        text = { Text(if (w.title.isEmpty() || w.title == app.name) app.name else "${app.name} · ${w.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                        trailingIcon = { if (w.windowId == split?.windowId) Icon(Icons.Filled.Check, null) },
-                                        onClick = {
-                                            splitMenu = false
-                                            actions = false
-                                            if (w.minimized || w.otherSpace) model.focus(w)
-                                            split = StreamTarget(w.windowId, w.title.ifEmpty { app.name }, app.id, w.bounds)
-                                            splitActive = true
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    val link = model.appLinks.linkFor(target)
-                    if (link != null) {
-                        PanelTile(Icons.Outlined.AddToHomeScreen, "主屏幕") {
-                            actions = false
-                            if (!model.appLinks.pin(link)) model.alert = "这个桌面不支持添加快捷方式；长按 AnyRemote 的图标，最近用过的应用在那里"
-                        }
-                        PanelTile(Icons.Outlined.Share, "分享") {
-                            actions = false
-                            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link.uri.toString())
-                            context.startActivity(Intent.createChooser(send, "分享直达链接"))
-                        }
-                    }
+                    listOf(StreamBarItem.MOUSE, StreamBarItem.VOICE, StreamBarItem.FILES, StreamBarItem.SPLIT, StreamBarItem.HOME, StreamBarItem.SHARE)
+                        .filter(::available).forEach { tile(it) }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     PanelHeading("画面")
@@ -409,51 +507,10 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     speedText(model, events.stats)?.let { PanelHeading(it) }
                 }
                 PanelRow {
-                    Box(Modifier.weight(1f)) {
-                        Row {
-                            PanelTile(
-                                when (mode) {
-                                    PortraitMode.REFLOW -> Icons.Outlined.StayCurrentPortrait
-                                    PortraitMode.COLUMNS -> Icons.Outlined.ViewColumn
-                                    PortraitMode.FIT_WIDTH -> Icons.Outlined.SwapHoriz
-                                },
-                                mode.title(isDesktop), description = "显示方式：${mode.title(isDesktop)}",
-                            ) { modeMenu = true }
-                        }
-                        DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
-                            PortraitMode.entries.forEach { m ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Column {
-                                            Text(m.title(isDesktop))
-                                            Text(m.detail(isDesktop), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    },
-                                    trailingIcon = { if (m == mode) Icon(Icons.Filled.Check, null) },
-                                    onClick = {
-                                        modeMenu = false
-                                        mode = m
-                                        // Each computer keeps its own.
-                                        if (isDesktop) model.setPrefs(hostId, model.prefsOf(hostId).copy(mode = m.name))
-                                        else prefs.edit().putString("portraitMode", m.name).apply()
-                                    },
-                                )
-                            }
-                        }
-                    }
-                    QualityTile(quality) {
-                        quality = it
-                        // As the display mode: a desktop's is the computer's own.
-                        if (isDesktop || own.quality != null) model.setPrefs(hostId, model.prefsOf(hostId).copy(quality = it.id))
-                        else prefs.edit().putString(StreamQuality.KEY, it.id).apply()
-                    }
-                    SoundTile(model)
-                    // The computer's own screens stay black while its whole desktop is watched.
-                    if (isDesktop) PanelTile(if (privacy) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, "隐私屏保", on = privacy) {
-                        privacy = !privacy
-                        model.setPrefs(hostId, model.prefsOf(hostId).copy(privacy = privacy))
-                    }
+                    listOf(StreamBarItem.DISPLAY, StreamBarItem.QUALITY, StreamBarItem.SOUND, StreamBarItem.PRIVACY)
+                        .filter(::available).forEach { tile(it) }
                 }
+                PanelRow { KeyTile("编辑布局") { actions = false; editing = true } }
             }
         }
         // Stays while the picture is touched: one picks something there, then a key for it.
@@ -468,6 +525,14 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             PanelRow { KeyTile("粘贴手机里复制的文字") { model.clipboard.pasteToComputer { input.key("v", listOf("cmd")) } } }
         }
         if (switching) SwitcherSheet(model, target) { switching = false }
+        if (editing) StreamBarEditor(
+            bar,
+            onChange = {
+                bar = it
+                prefs.edit().putString(StreamBarLayout.KEY, it.saved).apply()
+            },
+            onDismiss = { editing = false },
+        )
         model.files.upload?.let {
             UploadCapsule(it, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 40.dp, start = 16.dp, end = 16.dp))
         } ?: model.clipboard.notice?.let {
@@ -534,9 +599,13 @@ private fun PanelHeading(name: String) =
 private fun PanelRow(content: @Composable RowScope.() -> Unit) =
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), content = content)
 
+/// A PanelTile added to the bottom row looks as its buttons do.
+private val LocalInBottomRow = compositionLocalOf { false }
+
 /// A choice in a panel, lit when it is on.
 @Composable
 internal fun RowScope.PanelTile(icon: ImageVector, name: String, on: Boolean = false, description: String = name, onClick: () -> Unit) {
+    if (LocalInBottomRow.current) return BarButton(icon, name, on, description, onClick)
     val color = if (on) MaterialTheme.colorScheme.onPrimary else Color.White
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,

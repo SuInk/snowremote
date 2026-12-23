@@ -484,13 +484,28 @@ private struct BarButton: View {
     }
 }
 
+private struct InBottomRowKey: EnvironmentKey { static let defaultValue = false }
+private extension EnvironmentValues {
+    /// A PanelTile added to the bottom row looks as its buttons do.
+    var inBottomRow: Bool {
+        get { self[InBottomRowKey.self] }
+        set { self[InBottomRowKey.self] = newValue }
+    }
+}
+
 /// A choice in a panel over the bottom row, lit when it is on.
 private struct PanelTile: View {
+    @Environment(\.inBottomRow) private var inBottomRow
     let symbol: String
     let name: String
     var on = false
 
+    @ViewBuilder
     var body: some View {
+        if inBottomRow { BarButton(symbol: symbol, name: name, on: on) } else { tile }
+    }
+
+    private var tile: some View {
         VStack(spacing: 6) {
             Image(systemName: symbol).font(.system(size: 20, weight: .semibold)).frame(height: 26)
             Text(name).font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
@@ -505,7 +520,8 @@ private struct PanelTile: View {
 }
 
 /// The bottom of a remote screen: 返回, 切换 (apps, windows and desktops), 操作 (the mouse, talking,
-/// files, split screen, and how the picture shows) and 键盘 (typing, and 快捷键 beside it).
+/// files, split screen, and how the picture shows) and 键盘 (typing, and 快捷键 beside it), until
+/// edited (编辑布局, in 操作).
 /// Panels lie over the picture: its size, which the computer shapes its screen by, stays.
 private struct StreamControls<Split: View, Back: View>: View {
     @EnvironmentObject private var model: AppModel
@@ -518,6 +534,9 @@ private struct StreamControls<Split: View, Back: View>: View {
     let appLink: RemoteAppLink
     @Binding var homeScreenHelp: Bool
     @State private var switching = false
+    /// The row as edited (StreamBarLayout), and its editor.
+    @AppStorage(StreamBarLayout.key) private var savedBar = ""
+    @State private var editing = false
     @ViewBuilder var split: Split
     @ViewBuilder var back: Back
 
@@ -546,18 +565,20 @@ private struct StreamControls<Split: View, Back: View>: View {
                     typing = false
                 }
             } else {
-                back
-                bar(.apps, "square.grid.2x2", "切换")
-                bar(.actions, "hand.tap", "操作")
-                Button {
-                    tick()
-                    panel = nil
-                    typing = true
-                } label: {
-                    BarButton(symbol: "keyboard", name: "键盘")
+                // Side by side; with more added than fit, swiped through beside 返回.
+                let shown = shownItems
+                Group {
+                    if shown.count <= 5 {
+                        back
+                        ForEach(shown) { item($0) }
+                    } else {
+                        back.frame(width: 58)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 0) { ForEach(shown) { item($0).frame(width: 64) } }
+                        }
+                    }
                 }
-                .glassButtonStyle()
-                .accessibilityLabel("打字")
+                .environment(\.inBottomRow, true)
             }
         }
         .padding(.horizontal, 6)
@@ -587,6 +608,7 @@ private struct StreamControls<Split: View, Back: View>: View {
         }
         .animation(.easeOut(duration: 0.15), value: panel)
         .sheet(isPresented: $switching) { SwitcherSheet(current: session.target) }
+        .sheet(isPresented: $editing) { StreamBarEditor() }
     }
 
     private func tick() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
@@ -739,28 +761,7 @@ private struct StreamControls<Split: View, Back: View>: View {
     private var actions: some View {
         heading("动作")
         LazyVGrid(columns: columns, spacing: 8) {
-            if session.target.isDesktop {
-                // Lit, a cursor moved like a trackpad; off, taps go where the finger is.
-                tile("cursorarrow", "鼠标", on: session.pointer) { session.pointer.toggle() }
-                    .accessibilityHint(session.pointer ? "单指移动，轻点点击，双指滚动，长按拖动" : "点哪里就点哪里，长按右键")
-            }
-            if model.snapshot?.host.windowVoice == true {
-                tile("mic", "说话") {
-                    panel = nil
-                    voice.start(model)
-                }
-            }
-            AttachMenu(tile: AnyView(PanelTile(symbol: "paperclip", name: "传文件"))) {
-                model.send(files: $0, pasteInto: active.target.window.windowID)
-                panel = nil
-            }
-            split
-            if !session.target.isDesktop {
-                tile("plus.app", "主屏幕") {
-                    panel = nil
-                    homeScreenHelp = true
-                }
-            }
+            ForEach([StreamBarItem.mouse, .voice, .files, .split, .home].filter(available)) { item($0) }
         }
         HStack {
             heading("画面")
@@ -769,6 +770,71 @@ private struct StreamControls<Split: View, Back: View>: View {
             Text(status).font(.caption2.monospacedDigit()).foregroundStyle(Color.white.opacity(0.7)).lineLimit(1).padding(.trailing, 4)
         }
         LazyVGrid(columns: columns, spacing: 8) {
+            ForEach([StreamBarItem.display, .quality, .sound, .privacy, .share].filter(available)) { item($0) }
+        }
+        Button {
+            tick()
+            panel = nil // the row shows what is changed
+            editing = true
+        } label: {
+            Label("编辑布局", systemImage: "slider.horizontal.3")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 48)
+                .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .glassButtonStyle()
+    }
+
+    /// The row's buttons as edited, less those with nothing to do here.
+    private var shownItems: [StreamBarItem] { StreamBarLayout(saved: savedBar).visible.filter(available) }
+
+    private func available(_ item: StreamBarItem) -> Bool {
+        switch item {
+        case .mouse, .privacy: return session.target.isDesktop
+        case .rightClick: return session.target.isDesktop && session.pointer // where the cursor is
+        case .home, .share: return !session.target.isDesktop
+        case .voice: return model.snapshot?.host.windowVoice == true
+        default: return true
+        }
+    }
+
+    /// One button, in 操作 or, looking like the row's others, in the bottom row.
+    @ViewBuilder
+    private func item(_ item: StreamBarItem) -> some View {
+        switch item {
+        case .apps: bar(.apps, item.symbol, item.title)
+        case .actions: bar(.actions, item.symbol, item.title)
+        case .keys: bar(.keys, item.symbol, item.title)
+        case .keyboard:
+            tile(item.symbol, item.title) {
+                panel = nil
+                typing = true
+            }
+            .accessibilityLabel("打字")
+        case .mouse:
+            // Lit, a cursor moved like a trackpad; off, taps go where the finger is.
+            tile(item.symbol, item.title, on: session.pointer) { session.pointer.toggle() }
+                .accessibilityHint(session.pointer ? "单指移动，轻点点击，双指滚动，长按拖动" : "点哪里就点哪里，长按右键")
+        case .voice:
+            tile(item.symbol, item.title) {
+                panel = nil
+                voice.start(model)
+            }
+        case .files:
+            AttachMenu(tile: AnyView(PanelTile(symbol: item.symbol, name: item.title))) {
+                model.send(files: $0, pasteInto: active.target.window.windowID)
+                panel = nil
+            }
+        case .split: split
+        case .home:
+            tile(item.symbol, item.title) {
+                panel = nil
+                homeScreenHelp = true
+            }
+        case .display:
             Menu {
                 Picker("显示方式", selection: $session.mode) {
                     ForEach(PortraitMode.allCases) { Label($0.title(desktop: session.target.isDesktop), systemImage: $0.symbol).tag($0) }
@@ -778,23 +844,32 @@ private struct StreamControls<Split: View, Back: View>: View {
             }
             .glassButtonStyle()
             .accessibilityLabel("显示方式 \(session.mode.title(desktop: session.target.isDesktop))")
+        case .quality:
             Menu {
                 Picker("画质", selection: $session.quality) {
                     ForEach(StreamQuality.allCases) { Text($0.title).tag($0) }
                 }
             } label: {
-                PanelTile(symbol: "sparkles.tv", name: "画质 \(session.quality.title)")
+                PanelTile(symbol: item.symbol, name: "画质 \(session.quality.title)")
             }
             .glassButtonStyle()
             .accessibilityLabel("画质 \(session.quality.title)")
-            tile(model.soundOn ? "speaker.wave.2" : "speaker.slash", "声音", on: model.soundOn) { model.soundOn.toggle() }
-            if session.target.isDesktop {
-                tile(session.privacy ? "eye.slash" : "eye", "隐私屏保", on: session.privacy) { session.privacy.toggle() }
-            } else {
-                ShareLink(item: appLink.url) { PanelTile(symbol: "square.and.arrow.up", name: "分享") }
-                    .glassButtonStyle()
-                    .accessibilityLabel("分享直达链接")
+        case .sound:
+            tile(model.soundOn ? "speaker.wave.2" : "speaker.slash", item.title, on: model.soundOn) { model.soundOn.toggle() }
+        case .privacy:
+            tile(session.privacy ? "eye.slash" : "eye", item.title, on: session.privacy) { session.privacy.toggle() }
+        case .share:
+            ShareLink(item: appLink.url) { PanelTile(symbol: item.symbol, name: item.title) }
+                .glassButtonStyle()
+                .accessibilityLabel("分享直达链接")
+        case .paste:
+            VStack(spacing: 3) {
+                PasteToComputerButton(compact: true) { active.key("v", modifiers: ["cmd"]) }.frame(height: 25)
+                Text(item.title).font(.system(size: 12, weight: .medium)).foregroundStyle(.white).accessibilityHidden(true)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .enter: tile(item.symbol, item.title) { active.key("enter") }
+        case .rightClick: tile(item.symbol, item.title) { session.click(at: session.cursor, button: 1) }
         }
     }
 
