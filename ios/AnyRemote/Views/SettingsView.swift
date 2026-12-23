@@ -374,7 +374,7 @@ private struct SignedInView: View {
                             Image(systemName: d.symbol)
                                 .foregroundStyle(d.isSelf ? Color.accentColor : Color.secondary)
                                 .frame(width: 28)
-                            Text(d.deviceName.isEmpty ? "设备" : d.deviceName)
+                            Text(d.deviceName.isEmpty ? "设备" : model.title(d))
                             Spacer()
                             if d.isSelf {
                                 Text("本机").font(.subheadline).foregroundStyle(.secondary)
@@ -435,7 +435,7 @@ private struct SignedInView: View {
         .confirmationDialog("退出后，这台手机会离开账号，连电脑时又要输配对码。", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("退出登录", role: .destructive) { Task { await model.signOut() } }
         }
-        .confirmationDialog("移除「\(removing?.deviceName ?? "")」？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
+        .confirmationDialog("移除「\(removing.map(model.title) ?? "")」？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             Button("移除", role: .destructive) {
                 if let d = removing { Task { await model.removeFromAccount(d) } }
             }

@@ -474,6 +474,15 @@ final class AppModel: ObservableObject {
         let me = deviceID
         let before = Set(nearby.map(\.hostID))
         nearby = byID.values.filter { $0.hostID != me }.sorted { $0.name < $1.name }
+        // Remembered by the name it has now, for when it is offline.
+        var known = saved
+        for i in known.indices {
+            if let n = byID[known[i].hostID]?.name, !n.isEmpty { known[i].name = computerName(now: n, last: nil, account: nil) }
+        }
+        if known != saved {
+            saved = known
+            persistSaved()
+        }
         updateOnTop()
         // The computer a try failed on has just shown up: that failure is old news.
         if connection.phase == .failed {
@@ -1639,19 +1648,26 @@ final class AppModel: ObservableObject {
     /// Asks at the addresses remembered too, for the ones found no other way.
     private func lookAtSaved() { core?.setKnownComputers(saved.map(\.endpoints).joined(separator: ",")) }
 
+    /// What a device on the account is called here: a computer as in 电脑.
+    func title(_ d: AccountDevice) -> String {
+        guard !d.isPhone, !d.isSelf else { return d.deviceName }
+        let all = computers
+        return (all.mine + all.nearbyOnly).first { $0.id == d.deviceID }?.name ?? d.deviceName
+    }
+
     /// The computers to list, each in its fixed place: remembered ones and the account's, and apart
     /// from them the ones only found nearby.
     var computers: (mine: [Computer], nearbyOnly: [Computer]) {
         var byID: [String: Computer] = [:]
         func missing(_ id: String) -> Computer.Reach { away.contains(id) ? .offline : .looking }
         for s in saved {
-            byID[s.hostID] = Computer(id: s.hostID, name: s.name, reach: missing(s.hostID), onAccount: false, saved: s)
+            byID[s.hostID] = Computer(id: s.hostID, name: computerName(now: nil, last: s.name, account: nil), reach: missing(s.hostID), onAccount: false, saved: s)
         }
         if signedIn, let account, account.active {
             for d in account.devices where !d.isSelf && !d.isPhone {
                 var c = byID[d.deviceID] ?? Computer(id: d.deviceID, name: d.deviceName, reach: missing(d.deviceID), onAccount: true)
                 c.onAccount = true
-                if !d.deviceName.isEmpty { c.name = d.deviceName }
+                c.name = computerName(now: seenNearby[d.deviceID]?.name, last: c.saved?.name, account: d.deviceName)
                 byID[d.deviceID] = c
             }
         }
@@ -1661,14 +1677,15 @@ final class AppModel: ObservableObject {
             if var c = byID[n.hostID] {
                 c.nearby = n
                 c.reach = reach
+                c.name = computerName(now: n.name, last: c.name, account: nil)
                 byID[n.hostID] = c
             } else {
-                nearbyOnly.append(Computer(id: n.hostID, name: n.name, reach: reach, onAccount: false, nearby: n))
+                nearbyOnly.append(Computer(id: n.hostID, name: computerName(now: n.name, last: nil, account: nil), reach: reach, onAccount: false, nearby: n))
             }
         }
         let found = Set(nearby.map(\.hostID))
         for n in seenNearby.values where onTop.contains(n.hostID) && byID[n.hostID] == nil && !found.contains(n.hostID) && n.hostID != deviceID {
-            nearbyOnly.append(Computer(id: n.hostID, name: n.name, reach: missing(n.hostID), onAccount: false, nearby: n))
+            nearbyOnly.append(Computer(id: n.hostID, name: computerName(now: n.name, last: nil, account: nil), reach: missing(n.hostID), onAccount: false, nearby: n))
         }
         for (id, var c) in byID {
             if let n = computerNames[id] { c.name = n; byID[id] = c }

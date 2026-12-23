@@ -319,8 +319,28 @@ func (d acctDevice) isComputer() bool {
 	return true
 }
 
-// accountDevices is the account's devices this device knows of: the chain's, with the service's names.
+// accountDevices is the account's devices this device knows of: the chain's. A computer goes by the name
+// it gave itself when it was last seen here; the service only has the one it signed in with.
 func (a *App) accountDevices() []acctDevice {
+	for _, dh := range a.discovered {
+		if n := strings.TrimSuffix(dh.Host.Hostname, ".local"); n != "" && dh.Host.HostID != "" {
+			if a.heardNames == nil {
+				a.heardNames = map[string]string{}
+			}
+			a.heardNames[dh.Host.HostID] = n
+		}
+	}
+	out := a.registeredDevices()
+	for i, d := range out {
+		if n := a.heardNames[d.DeviceID]; n != "" && d.isComputer() {
+			out[i].DeviceName = n
+		}
+	}
+	return out
+}
+
+// registeredDevices is the account's devices with the names they signed in with.
+func (a *App) registeredDevices() []acctDevice {
 	if a.accountActive() {
 		var out []acctDevice
 		for _, d := range a.acctStatus.Devices {
