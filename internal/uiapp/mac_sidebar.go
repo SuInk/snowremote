@@ -345,12 +345,12 @@ func (a *App) renderSidebarInProgress(c *ui.Context) {
 				ui.Box(c).Size(18, 18).Shrink(0).Center().Children(func() { a.renderAppIcon(c, app, 17) })
 				ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(t.Text.Alpha(0.92)).Grow(1).MinWidth(0).SingleLine()
 				if st := a.windowShown(win); st != aiNone && st != aiIdle {
-					col := st.color(t)
+					col := st.sideColor(t)
 					ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
 						if st == aiWorking {
 							ui.Box(c).Size(5, 5).Radius(2.5).Background(col)
 						}
-						ui.Text(c, st.text()).FontSize(11).FontWeight(500).TextColor(col).SingleLine()
+						ui.Text(c, st.sideText()).FontSize(11).FontWeight(500).TextColor(col).SingleLine()
 					})
 				}
 			})
@@ -377,9 +377,9 @@ func (a *App) renderSidebarInProgress(c *ui.Context) {
 				st := a.termShown(s)
 				switch {
 				case st != aiNone && st != aiIdle:
-					ui.Text(c, st.text()).FontSize(11).FontWeight(500).TextColor(st.color(t)).Shrink(0).SingleLine()
+					ui.Text(c, st.sideText()).FontSize(11).FontWeight(500).TextColor(st.sideColor(t)).Shrink(0).SingleLine()
 				default:
-					ui.Text(c, tr("运行中")).FontSize(11).TextColor(t.TextMuted).Shrink(0).SingleLine()
+					ui.Text(c, termDoing(s)).FontSize(11).TextColor(t.TextMuted).Shrink(0).SingleLine()
 				}
 			})
 			if b.Clicked() {

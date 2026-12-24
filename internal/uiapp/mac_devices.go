@@ -1622,7 +1622,10 @@ func (a *App) renderConnectionRailCard(c *ui.Context, d sideDevice, connected bo
 		}
 		codecLbl := "JPEG"
 		if platform.CanDecodeVideo() {
-			codecLbl = "HEVC"
+			codecLbl = "H264"
+			if platform.CanDecodeHEVC() {
+				codecLbl = "HEVC"
+			}
 		}
 		if connected && a.conn != nil && a.conn.StreamCodec() != "" {
 			codecLbl = strings.ToUpper(a.conn.StreamCodec())

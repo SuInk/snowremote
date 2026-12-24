@@ -235,6 +235,7 @@ final class AppModel: ObservableObject {
     /// they show 待回复 until opened, and count in the tab badges.
     @Published private(set) var unseen: Set<String> = []
     private var lastAIStatus: [String: AIStatus] = [:]
+    private var aiHost = "" // the computer both are about
 
     /// A file on its way to the computer (the progress capsule), and files shared in from other apps.
     @Published var upload: Upload?
@@ -722,6 +723,9 @@ final class AppModel: ObservableObject {
     /// Something that was working and now isn't finished while you weren't looking: remember it
     /// until you open it.
     private func noteAIStatus(_ s: StateSnapshot) {
+        if aiHost != s.host.hostID { // another computer has the same window numbers
+            (aiHost, unseen, lastAIStatus) = (s.host.hostID, [], [:])
+        }
         var now: [String: AIStatus] = [:]
         for w in s.apps.flatMap(\.windows) { if let st = w.aiStatus { now["w:\(w.windowID)"] = st } }
         for t in s.sessions { if let st = t.aiStatus { now["t:\(t.sessionID)"] = st } }
@@ -729,7 +733,7 @@ final class AppModel: ObservableObject {
         for (key, st) in now {
             if st == .working || st == .approval {
                 unseen.remove(key)
-            } else if lastAIStatus[key] == .working, key != open, !terminalPath.contains(where: { "t:\($0.sessionID)" == key }) {
+            } else if lastAIStatus[key] == .working || lastAIStatus[key] == .approval, key != open, !terminalPath.contains(where: { "t:\($0.sessionID)" == key }) {
                 unseen.insert(key)
             }
         }

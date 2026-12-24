@@ -1,0 +1,35 @@
+title: ◐︎ Qwen - web
+
+   ▄▄▄▄▄▄  ▄▄     ▄▄ ▄▄▄▄▄▄▄ ▄▄▄    ▄▄   ┌──────────────────────────────────────────────────────────┐
+  ██╔═══██╗██║    ██║██╔════╝████╗  ██║  │ >_ Qwen Code (v0.31.1)                                   │
+  ██║   ██║██║ █╗ ██║█████╗  ██╔██╗ ██║  │                                                          │
+  ██║▄▄ ██║██║███╗██║██╔══╝  ██║╚██╗██║  │ API Key | mock (/model to change)                        │
+  ╚██████╔╝╚███╔███╔╝███████╗██║ ╚████║  │ /private/.../scratchpad/agents/work/qwen/web             │
+   ╚══▀▀═╝  ╚══╝╚══╝ ╚══════╝╚═╝  ╚═══╝  └──────────────────────────────────────────────────────────┘
+
+  Tips: You can run any shell commands from Qwen Code using ! (e.g. !ls).
+  ● Read context files: ~/.qwen/output-language.md
+
+  > RUNIT please
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ⠸ (1s · esc to cancel)
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+  >   Type your message or @path/to/file
+  ───────────────────────────────────────────────────────────── ⏸ Ask permissions (shift + tab to cycle) ──
+  ➜ web · mock
+  Enter to steer · Ctrl+Q to queue

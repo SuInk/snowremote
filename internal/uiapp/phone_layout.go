@@ -756,7 +756,7 @@ func (a *App) renderPhoneTermRow(c *ui.Context, s protocol.TermSessionInfo) {
 		})
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, title).FontSize(15.5).SingleLine()
-			ui.Text(c, tr("运行中")).FontSize(13).TextColor(t.TextMuted).SingleLine()
+			ui.Text(c, termDoing(s)).FontSize(13).TextColor(t.TextMuted).SingleLine()
 		})
 		if st := a.termShown(s); st != aiNone && st != aiIdle {
 			aiBadge(c, st)

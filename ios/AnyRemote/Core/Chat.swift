@@ -53,6 +53,11 @@ struct ChatLog {
         if let i = items.firstIndex(where: { $0.id == id }) { change(&items[i]) }
     }
 
+    /// Takes one away. What the clipboards held stays known, so that it doesn't arrive again.
+    mutating func remove(_ id: Int) { items.removeAll { $0.id == id } }
+
+    mutating func clear(_ hostID: String) { items.removeAll { $0.hostID == hostID } }
+
     /// The last text either side put on a clipboard, so that an echo isn't shown as an arrival.
     mutating func sent(_ hostID: String, _ text: String) { lastText[hostID] = text }
 
@@ -202,6 +207,10 @@ final class ChatModel: ObservableObject {
             }
         }
     }
+
+    /// 删除 and 清空: only what is listed here. Files stay on the computer.
+    func delete(_ item: ChatItem) { log.remove(item.id) }
+    func clear(_ hostID: String) { log.clear(hostID) }
 
     /// 拷贝: an arrived text onto this phone's clipboard.
     func copy(_ item: ChatItem) { UIPasteboard.general.string = item.text }

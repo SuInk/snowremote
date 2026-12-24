@@ -262,8 +262,11 @@ type TermSessionInfo struct {
 	ExitCode  int    `json:"exit_code"`
 	CreatedAt int64  `json:"created_at"`
 	Clients   int    `json:"clients"`
-	// AIStatus is what an AI agent running in the terminal is doing, read from its screen.
+	// AIStatus is what an AI agent running in the terminal is doing: what it reports, or what its
+	// screen shows.
 	AIStatus AIStatus `json:"ai_status,omitempty"`
+	// AtPrompt is whether the shell waits for a command, with nothing running in front.
+	AtPrompt bool `json:"at_prompt,omitempty"`
 	// Voice is how the agent in it takes speech (AgentVoice): VoiceAudio, VoiceText, or empty when
 	// no agent runs in it (or the computer is older).
 	Voice string `json:"voice,omitempty"`

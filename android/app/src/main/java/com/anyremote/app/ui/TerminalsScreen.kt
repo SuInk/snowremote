@@ -5,7 +5,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.Computer
+import com.anyremote.app.core.ComputerPlace
 import com.anyremote.app.core.ManualOrder
 import com.anyremote.app.core.SavedTerminal
 import com.anyremote.app.core.StateSnapshot
@@ -145,7 +145,7 @@ private fun TerminalList(model: AppModel, snap: StateSnapshot?, others: List<Com
             TerminalCard(urgent) { SessionRow(model, it, q) }
         }
         if (snap != null && (q.isEmpty() || calm.isNotEmpty())) {
-            ComputerHeader(nameOf(model, snap), "已连接", true) { if (q.isEmpty()) ComputerDots(model, computerOf(model, snap.host), AppModel.Tab.TERMINALS) }
+            ComputerHeader(nameOf(model, snap), "已连接", true) { if (q.isEmpty()) TerminalActions(model, computerOf(model, snap.host)) }
             TerminalCard(calm) { SessionRow(model, it, q) }
             if (sessions.isEmpty()) Text(
                 "终端在电脑上一直运行，手机断开后再连上还能接着用。", style = MaterialTheme.typography.bodySmall,
@@ -153,7 +153,7 @@ private fun TerminalList(model: AppModel, snap: StateSnapshot?, others: List<Com
             )
         }
         up.forEach { (c, list) ->
-            ComputerHeader(c.name, headerState(model, c), c.found) { if (q.isEmpty()) ComputerDots(model, c, AppModel.Tab.TERMINALS) }
+            ComputerHeader(c.name, headerState(model, c), c.found) { if (q.isEmpty()) TerminalActions(model, c) }
             TerminalCard(list) { SavedTerminalRow(model, c, it, q) }
         }
         if (servers.isNotEmpty()) Column(Modifier.padding(horizontal = 16.dp)) { ServersSection(model, q, model.lists.terminalSort, plain = true) }
@@ -170,13 +170,27 @@ private fun TerminalList(model: AppModel, snap: StateSnapshot?, others: List<Com
     }
 }
 
+/// What is at the right of a computer's name: ⋯, and + for a new terminal there. Not connected yet, it connects first.
+@Composable
+private fun TerminalActions(model: AppModel, c: Computer) = Row {
+    ComputerDots(model, c, AppModel.Tab.TERMINALS)
+    IconButton(onClick = { model.open(ComputerPlace.NEW_TERMINAL, c) }) {
+        Icon(Icons.Filled.Add, "在 ${c.name} 上新建终端", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
 /// A terminal from when its computer was last connected: a tap connects and goes back into it.
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SavedTerminalRow(model: AppModel, c: Computer, t: SavedTerminal, q: String) {
     val opening = model.wantedTerminal?.let { it.first == c.id && it.second.id == t.id } == true
+    var menu by remember { mutableStateOf(false) }
+    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+        DropdownMenuItem(text = { Text("从列表移除", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; model.removeSaved(t, c) })
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().clickable(enabled = !opening) { model.openSaved(t, c) }.padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth().combinedClickable(enabled = !opening, onLongClick = { menu = true }) { model.openSaved(t, c) }.padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         Icon(Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
         Spacer(Modifier.width(16.dp))

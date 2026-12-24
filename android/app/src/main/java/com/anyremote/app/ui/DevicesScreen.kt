@@ -8,6 +8,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Window
@@ -520,7 +521,7 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
     }
 }
 
-/// ⋯ by a computer's name on 窗口 and 终端: what its card's has, and first what is the page's own; on 终端, ＋ for a new one.
+/// ⋯ by a computer's name on 窗口 and 终端: what its card's has, and first what is the page's own.
 @Composable
 fun ComputerDots(model: AppModel, c: Computer, page: AppModel.Tab) {
     var menu by remember { mutableStateOf(false) }
@@ -536,9 +537,6 @@ fun ComputerDots(model: AppModel, c: Computer, page: AppModel.Tab) {
         ComputerMenu(model, c, menu, { menu = false }, edit = { editing = true }, group = { groups = true }, page = page)
         GroupMenu(model, listOf(c.id), groups, { groups = false }, { prompt = it })
     }
-    if (page == AppModel.Tab.TERMINALS) IconButton(onClick = { model.open(ComputerPlace.NEW_TERMINAL, c) }) {
-        Icon(Icons.Filled.Add, "在 ${c.name} 上新建终端", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
 }
 
 /// A computer's ⋯: the same connected or not, as what isn't connected yet is, first.
@@ -548,7 +546,13 @@ private fun ComputerMenu(model: AppModel, c: Computer, open: Boolean, close: () 
         val conn = model.connection
         val live = c.id == currentComputer(model)
         val displays = model.snapshot?.displays.orEmpty()
-        if (page == AppModel.Tab.WINDOWS && live && conn.connected && displays.size > 1) {
+        if (page == AppModel.Tab.TERMINALS) {
+            DropdownMenuItem(
+                text = { Text("新建终端") }, leadingIcon = { Icon(Icons.Outlined.AddBox, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                onClick = { close(); model.open(ComputerPlace.NEW_TERMINAL, c) },
+            )
+            HorizontalDivider()
+        } else if (page == AppModel.Tab.WINDOWS && live && conn.connected && displays.size > 1) {
             displays.forEach { d ->
                 DropdownMenuItem(
                     text = { Text(d.name.ifEmpty { "显示器" } + if (d.main) "（主屏）" else "") },

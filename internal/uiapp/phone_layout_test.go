@@ -90,7 +90,8 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 	until("the new terminal", func() bool { return a.termConn != nil && tt.HasText("执行") && !tt.HasText("我的") })
 	snap(t, tt, "phone_terminal_open.png")
 	click("返回")
-	until("back to the list", func() bool { return !a.phoneTermOpen() && tt.HasText("运行中") && tt.HasText("我的") })
+	listed := func() bool { return tt.HasText("运行中") || tt.HasText("空闲") } // busy starting, then at its prompt
+	until("back to the list", func() bool { return !a.phoneTermOpen() && listed() && tt.HasText("我的") })
 
 	// Not connected, it is still listed: one click connects and is back in it, not in the list.
 	id := a.snapshot.Sessions[0].SessionID
@@ -100,9 +101,9 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 	click("上次开着")
 	until("back in the terminal", func() bool { return a.termConn != nil && a.activeTermID == id && tt.HasText("执行") })
 	click("返回")
-	until("the list again", func() bool { return !a.phoneTermOpen() && tt.HasText("运行中") })
+	until("the list again", func() bool { return !a.phoneTermOpen() && listed() })
 	a.endTerminal(id)
-	until("ending it", func() bool { return !tt.HasText("运行中") && len(a.settings.LastTerminals) == 0 })
+	until("ending it", func() bool { return !listed() && len(a.settings.LastTerminals) == 0 })
 
 	// One that ended meanwhile is said to have, and none opens in its place.
 	a.disconnectRemote()

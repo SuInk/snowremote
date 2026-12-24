@@ -450,9 +450,12 @@ struct ComputerMenu: View {
         }
     }
 
-    /// On 窗口 each of several displays, and the windows made the phone's size.
+    /// 新建终端 on 终端; on 窗口 each of several displays, and the windows made the phone's size.
     @ViewBuilder private var extras: some View {
-        if page == .windows, live, model.connection.phase == .connected, let snap = model.snapshot, snap.host.hostID == id {
+        if page == .terminals {
+            Button { pick { open(.newTerminal) } } label: { Label("新建终端", systemImage: "plus.rectangle") }
+            Divider()
+        } else if page == .windows, live, model.connection.phase == .connected, let snap = model.snapshot, snap.host.hostID == id {
             let several = snap.displays.count > 1, resized = snap.host.resizedWindows
             if several {
                 ForEach(snap.displays) { d in
@@ -497,7 +500,7 @@ struct ComputerMenu: View {
     }
 }
 
-/// ⋯ by a computer's name on 窗口 and 终端, and ＋ for a new terminal on it on 终端.
+/// ⋯ by a computer's name on 窗口 and 终端.
 struct ComputerDots: View {
     @EnvironmentObject private var model: AppModel
     let id: String
@@ -509,27 +512,9 @@ struct ComputerDots: View {
 
     var body: some View {
         let computer = (model.computers.mine + model.computers.nearbyOnly).first { $0.id == id }
-        HStack(spacing: 0) {
-            HeaderDots(name: name) {
-                ComputerMenu(id: id, name: name, computer: computer, live: model.live(id), editing: $editing,
-                             confirmingPower: $confirmingPower, delete: { deleting = true }, page: page)
-            }
-            .padding(.trailing, page == .terminals ? 10 : 0) // only the last one hangs over the edge
-            if page == .terminals {
-                Button {
-                    if let computer { model.open(.newTerminal, on: computer) } else { model.go(to: .newTerminal) }
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(Color.secondary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.vertical, -6)
-                .padding(.trailing, -10)
-                .accessibilityLabel("在 \(name) 上新建终端")
-            }
+        HeaderDots(name: name) {
+            ComputerMenu(id: id, name: name, computer: computer, live: model.live(id), editing: $editing,
+                         confirmingPower: $confirmingPower, delete: { deleting = true }, page: page)
         }
         .sheet(item: $editing) { ComputerEditView(id: $0.id, name: $0.name) }
         .powerConfirmation($confirmingPower, host: name, model: model)

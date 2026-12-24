@@ -1,0 +1,35 @@
+title: RUNIT please - GitHub Copilot
+ [Current]  Sessions   Issues   Pull requests   Gists
+
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                                                          │
+│  ╭─╮╭─╮                             │  Getting started                                                   │
+│  ╰─╯╰─╯  Copilot v1.0.129 uses AI.  │  Use the tabs above to explore your sessions and pull requests     │
+│  █ ▘▝ █  Check for mistakes.        │  /model — Switch models across providers, or use Auto              │
+│   ▔▔▔▔                              │                                                                    │
+│                                                                                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ ! Model "mock" is not in the built-in catalog. Using defaults for: prompt tokens
+   (COPILOT_PROVIDER_MAX_PROMPT_TOKENS), output tokens (COPILOT_PROVIDER_MAX_OUTPUT_TOKENS). Run  copilot
+   help providers  for configuration details.
+
+ ● MCP Servers reloaded: 0 servers connected
+
+ ❯ RUNIT please                                                                                        02:48
+
+ ● Create a.txt
+
+ All done, the file is there.
+
+
+
+
+
+
+
+ /Users/me/projects/copilot/web
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab                     mock

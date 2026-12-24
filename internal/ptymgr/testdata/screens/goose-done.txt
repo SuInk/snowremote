@@ -1,0 +1,33 @@
+title: 🪿 web
+me@mac ~/web /opt/agents/goose/goose session
+
+    __( O)>  ● new session · openai mock
+   \____)    20261224_1 · /Users/me/projects/goose/web
+     L L     goose is ready
+  ⏳ loading extensions in background...
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ 0% 0/128k
+> RUNIT please
+  ✓ extensions ready
+
+
+  ────────────────────────────────────────
+  ▸ shell
+    command: touch a.txt
+
+
+  Tool approval request
+    {
+      "tool_name": "shell",
+      "arguments": {
+        "command": "touch a.txt"
+      }
+    }
+
+◇  Goose would like to call the above tool, do you allow?
+│  Allow
+│
+    (no output)
+All done, the file is there.
+  ⏱ 11.77s
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ 0% 10/128k
+> Enter to send · Ctrl+J newline

@@ -10,16 +10,37 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
 )
 
 type unixPTY struct {
 	cmd  *exec.Cmd
 	ptmx *os.File
 
-	agentMu                   sync.Mutex
-	agentPGID                 int
-	agentAt                   time.Time
-	cachedAgent, cachedRemote bool
+	frontMu sync.Mutex
+	front   foreground // what Foreground last found, at frontAt
+	frontAt time.Time
+}
+
+// ForegroundID is the process group in front of the terminal.
+func (u *unixPTY) ForegroundID() int {
+	pgid, err := unix.IoctlGetInt(int(u.ptmx.Fd()), unix.TIOCGPGRP)
+	if err != nil || pgid <= 0 {
+		return 0
+	}
+	return pgid
+}
+
+func (u *unixPTY) cachedForeground(id int) (foreground, bool) {
+	u.frontMu.Lock()
+	defer u.frontMu.Unlock()
+	return u.front, u.front.id == id && time.Since(u.frontAt) < 400*time.Millisecond
+}
+
+func (u *unixPTY) cacheForeground(f foreground) {
+	u.frontMu.Lock()
+	defer u.frontMu.Unlock()
+	u.front, u.frontAt = f, time.Now()
 }
 
 func ptyStart(cmdPath string, args []string, cwd string, env []string, cols, rows uint16) (ptyBackend, error) {
