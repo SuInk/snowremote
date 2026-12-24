@@ -56,11 +56,11 @@ enum class ScreenDrag {
 /// Showing all of it made text and buttons too small. The iPhone app has the same rules (ScreenDrag.swift).
 object WideFill {
     /// The scale that does so, or null when the picture isn't one of these: the phone's own shape, or a
-    /// whole monitor.
-    fun scale(width: Float, height: Float, screenWidth: Float, screenHeight: Float): Float? {
+    /// whole monitor. A single window does however wide it is: some can't be sized at all.
+    fun scale(width: Float, height: Float, screenWidth: Float, screenHeight: Float, window: Boolean = false): Float? {
         if (width <= 0f || height <= 0f || screenWidth <= 0f || screenHeight <= screenWidth) return null
         val r = (width / height) / (screenWidth / screenHeight)
-        return if (r > 1.04f && r <= 2.2f) screenHeight / height else null
+        return if (r > 1.04f && (window || r <= 2.2f)) screenHeight / height else null
     }
 
     /// How tall to make a window that stays width points wide, in points: the screen's shape (its size

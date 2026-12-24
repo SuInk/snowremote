@@ -9,6 +9,9 @@ struct CardPopover<Items: View>: ViewModifier {
     @State private var height: CGFloat?
     @State private var below = true
     @State private var picked: (() -> Void)?
+    /// What an item with more behind it opened, in the menu's place. The popover keeps the menu's size
+    /// for it: resized, it would jump, most of all where it opens upwards.
+    @State private var page: CardMenuPage?
 
     func body(content: Content) -> some View {
         content
@@ -24,24 +27,38 @@ struct CardPopover<Items: View>: ViewModifier {
             .popover(isPresented: Binding(get: { shown && height != nil }, set: { if !$0 { shown = false } }),
                      arrowEdge: below ? .top : .bottom) {
                 // Scrolls where it fits on neither side: a phone held sideways, large text.
-                ScrollView { menu }
+                ScrollView {
+                    if let page { submenu(page).transition(.opacity) } else { menu.transition(.opacity) }
+                }
                     .scrollBounceBehavior(.basedOnSize)
                     .frame(width: 256)
                     .frame(idealHeight: height, maxHeight: height)
                     .environment(\.menuPick) { picked = $0; shown = false }
+                    .environment(\.menuOpen) { p in withAnimation(.snappy(duration: 0.2)) { page = p } }
                     // Only once it is gone: a sheet or question can't come up while this one still is.
-                    .onDisappear { height = nil; picked?(); picked = nil }
+                    .onDisappear { height = nil; page = nil; picked?(); picked = nil }
                     .presentationCompactAdaptation(.popover)
             }
     }
 
-    private var menu: some View {
-        VStack(spacing: 0) { items }
+    private var menu: some View { rows { items } }
+
+    private func submenu(_ page: CardMenuPage) -> some View {
+        rows {
+            Button { withAnimation(.snappy(duration: 0.2)) { self.page = nil } } label: {
+                Label { Text(page.title).fontWeight(.semibold) } icon: { Image(systemName: "chevron.left") }
+            }
+            .accessibilityLabel("返回，\(page.title)")
+            Divider()
+            page.items
+        }
+    }
+
+    private func rows(@ViewBuilder _ content: () -> some View) -> some View {
+        VStack(spacing: 0) { content() }
             .padding(.vertical, 8)
             .frame(width: 256)
             .buttonStyle(CardMenuRow())
-            .menuStyle(.button)
-            .menuOrder(.fixed)
             .environment(\.inCardPopover, true)
     }
 
@@ -69,6 +86,56 @@ extension EnvironmentValues {
     @Entry var inCardPopover = false
     /// Does what was picked in a menu: at once in the system's, which closes by itself.
     @Entry var menuPick: (@escaping () -> Void) -> Void = { $0() }
+    /// Shows a CardSubmenu's items in the menu's place.
+    @Entry var menuOpen: (CardMenuPage) -> Void = { _ in }
+}
+
+struct CardMenuPage {
+    let title: String
+    let items: AnyView
+}
+
+/// An item with more behind it. In CardPopover its items take the menu's place: a system Menu opened
+/// from a popover squeezes the whole popover into a bubble and grows out of it again, which flickers.
+struct CardSubmenu<Items: View>: View {
+    @Environment(\.inCardPopover) private var popover
+    @Environment(\.menuOpen) private var open
+    let title: String
+    let symbol: String
+    /// The › at its end; not on a tile.
+    var chevron = true
+    @ViewBuilder var items: Items
+
+    var body: some View {
+        if popover {
+            Button { open(CardMenuPage(title: title, items: AnyView(items))) } label: { Label(title, systemImage: symbol) }
+                .overlay(alignment: .trailing) {
+                    if chevron {
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                            .padding(.trailing, 20).allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+        } else {
+            Menu { items } label: { Label(title, systemImage: symbol) }
+        }
+    }
+}
+
+/// One of several to choose from, ticked or not, its name in line with the others'.
+struct CardMenuChoice: View {
+    @Environment(\.inCardPopover) private var popover
+    let title: String
+    var on = false
+
+    var body: some View {
+        if on {
+            Label(title, systemImage: "checkmark")
+        } else if popover {
+            Label { Text(title) } icon: { Color.clear.frame(height: 1) }
+        } else {
+            Text(title)
+        }
+    }
 }
 
 private struct CardMenuRow: ButtonStyle {
@@ -121,19 +188,6 @@ struct CardMenuTiles<Items: View>: View {
             VStack(spacing: 5) {
                 configuration.icon.font(.title3).frame(height: 24)
                 configuration.title.font(.caption).lineLimit(1).minimumScaleFactor(0.8)
-            }
-        }
-    }
-}
-
-/// The › of an item with more behind it: the system's menu draws its own.
-struct SubmenuChevron: ViewModifier {
-    @Environment(\.inCardPopover) private var popover
-    func body(content: Content) -> some View {
-        content.overlay(alignment: .trailing) {
-            if popover {
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                    .padding(.trailing, 20).allowsHitTesting(false)
             }
         }
     }

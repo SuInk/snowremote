@@ -75,7 +75,7 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 	}
 	if q == "" && !others && !a.tailnetSignedIn() && !a.signedIn() {
 		ui.Column(c).Grow(1).Basis(0).FillWidth().Center().Padding(0, 20, 40, 20).Children(func() {
-			ui.Column(c).Width(300).Children(func() { a.renderSignedOutCard(c, true) })
+			ui.Column(c).Width(340).Children(func() { a.renderSignedOutCard(c, true) })
 		})
 		return
 	}
@@ -192,10 +192,10 @@ func (a *App) connectAndStay(d sideDevice) {
 	a.page = navDevices
 }
 
-// renderSignedOutCard is over the list while no account is signed in: the ways to sign in, small.
+// renderSignedOutCard is the ways to sign in, atop 全部设备 while on neither account; alone, with no other
+// device to list, it is the middle of the page, laid out as the sign-in sheet.
 func (a *App) renderSignedOutCard(c *ui.Context, alone bool) {
-	st := tailnet.Current()
-	a.followTailnetLogin(c, st)
+	a.followTailnetLogin(c, tailnet.Current())
 	// tailnetSignedIn, not the node's state: while the node starts, a login it remembers counts, so
 	// the card doesn't flash at every launch.
 	if a.tailnetSignedIn() || a.signedIn() {
@@ -205,81 +205,42 @@ func (a *App) renderSignedOutCard(c *ui.Context, alone bool) {
 	if a.configDir == "" { // the real app: a test asks no service
 		a.loadProviders()
 	}
-	var ways []signInWay
-	if a.oauth.providers != nil {
-		a.openPendingOAuthPage(c)
-		ways = slices.DeleteFunc(a.signInWays(c), func(w signInWay) bool { return w.key == "oauth-tailscale" })
+	waiting := a.oauth.busy != "" && !a.oauth.link
+	nearby := func() {
+		if waiting {
+			a.renderWaitingFoot(c)
+		} else if macLink(c, "card-nearby", tr("不登录，直接连附近的电脑")) {
+			a.addOpen = true
+		}
 	}
-	card := func(body func()) { groupedCard(c, body) }
-	titleSize, pad, side := float32(14), float32(16), ui.Start
-	if alone { // nothing else on the page: in its middle, no card
-		card = func(body func()) { body() }
-		titleSize, pad, side = 17, 0, ui.Center
+	if alone {
+		ui.Column(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, tr("连接你的电脑")).FontSize(17).FontWeight(600)
+			ui.Text(c, a.tailscaleSub()).FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).TextAlign(ui.Center)
+			ui.Box(c).Height(4)
+			a.renderSignInChoices(c)
+			ui.Row(c).AlignSelf(ui.Center).Children(nearby)
+		})
+		return
 	}
-	card(func() {
-		ui.Column(c).FillWidth().Padding(pad).Gap(12).AlignItems(side).Children(func() {
-			ui.Column(c).FillWidth().Gap(4).AlignItems(side).Children(func() {
-				ui.Text(c, tr("登录 AnyRemote")).FontSize(titleSize).FontWeight(600)
-				sub := tr("登录同一个账号的电脑和手机会自动出现在这里，不用配对。")
-				if a.tn.wantLogin {
-					sub = tr("请在浏览器里完成登录…")
-				} else if st.State == tailnet.StateError && st.Error != "" {
-					sub = st.Error
-				}
-				text := ui.Text(c, sub).FontSize(12.5).TextColor(t.TextMuted)
-				if alone {
-					text.TextAlign(ui.Center)
-				}
+	a.openPendingOAuthPage(c)
+	groupedCard(c, func() {
+		ui.Column(c).FillWidth().Padding(16).Gap(12).Children(func() {
+			ui.Column(c).FillWidth().Gap(4).Children(func() {
+				ui.Text(c, tr("连接你的电脑")).FontSize(14).FontWeight(600)
+				ui.Text(c, a.tailscaleSub()).FontSize(12.5).TextColor(t.TextMuted)
 			})
-			waiting := a.oauth.busy != "" && !a.oauth.link
-			buttons := ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center)
-			if alone {
-				buttons = ui.Column(c).FillWidth().Gap(8).AlignItems(ui.Center)
-			}
-			buttons.Children(func() {
-				for _, w := range ways {
-					label := fmt.Sprintf(tr("使用 %s 登录"), w.name)
-					b := ui.ButtonBase(c.Key("card-"+w.key)).Height(30).Padding(0, 11).Radius(8).Gap(6).Center().Shrink(0).
-						Label(label).Disabled(waiting).FocusRing(false)
-					if alone {
-						b.FillWidth()
-					}
-					b.Background(macButtonFill(t, b.Hovered()))
-					b.Children(func() {
-						if waiting && w.key == "oauth-"+a.oauth.busy {
-							ui.Spinner(c).Size(13, 13)
-						} else {
-							w.icon(c, 14)
-						}
-						ui.Text(c, w.name).FontSize(12.5).FontWeight(500).SingleLine()
-					})
-					if b.Clicked() && !a.acctBusy && !waiting {
-						w.start()
-					}
-				}
-				if len(ways) == 0 && barButton(c, "tailnet-card-login", "", nil, tr("登录…"), "blue").Clicked() {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				a.tailscaleButton(c)
+				if barButton(c, "card-account", "", nil, tr("用 AnyRemote 账号登录"), "").Disabled(waiting).Clicked() {
 					a.openSignIn()
 				}
+				ui.Spacer(c)
+				nearby()
 			})
 			if a.acctErr != "" {
 				ui.Text(c, a.acctErr).FontSize(12).TextColor(t.Danger)
 			}
-			if waiting {
-				a.renderWaitingFoot(c)
-				return
-			}
-			links := ui.Row(c).FillWidth().Gap(10)
-			if alone {
-				links.Justify(ui.Center)
-			}
-			links.Children(func() {
-				if macLink(c, "card-tailscale", tr("用 Tailscale 登录")) {
-					a.tailnetLogin(c)
-				}
-				if macLink(c, "card-nearby", tr("不登录，直接连附近的电脑")) {
-					a.addOpen = true
-				}
-			})
 		})
 	})
 }

@@ -1255,10 +1255,16 @@ private fun ColumnScope.StreamPane(
         resized = true
         for (d in listOf(150L, 450L)) { delay(d); update() }
         // Once the computer reports the new size, see whether the app let it go that narrow.
-        repeat(6) {
+        repeat(6) { n ->
             delay(800)
             val b = model.liveWindow(target.windowId)?.bounds ?: return@LaunchedEffect
             if (before != null && abs(b.width - before.width) < 2 && abs(b.height - before.height) < 2) {
+                // It may have come too early: the computer was still bringing the window from another
+                // desktop or out of the Dock. Asked twice more; a window that can't be sized stays.
+                if ((n == 0 || n == 2) && (abs(b.width - w) > 2 || abs(b.height - h) > 2)) {
+                    model.resize(target.windowId, w, Math.round(h).toDouble())
+                    for (d in listOf(150L, 450L)) { delay(d); update() }
+                }
                 model.refreshState()
                 return@repeat
             }
@@ -1276,7 +1282,7 @@ private fun ColumnScope.StreamPane(
     // Set when the picture is wider than the screen and slides sideways (WideFill). By the screen's
     // size without the keyboard: that coming up leaves text as large as it was.
     val wideFill = if (mode != PortraitMode.REFLOW) null else (if (typing) viewport else boxSize).let {
-        WideFill.scale(videoSize.width.toFloat(), videoSize.height.toFloat(), it.width.toFloat(), it.height.toFloat())
+        WideFill.scale(videoSize.width.toFloat(), videoSize.height.toFloat(), it.width.toFloat(), it.height.toFloat(), window = !isDesktop)
     }
 
     // Where the picture sits before zooming, in pixels: what each mode makes of the screen.

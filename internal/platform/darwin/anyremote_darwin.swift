@@ -3114,11 +3114,37 @@ public func ar_focus_window(_ windowID: UInt32) -> Int32 {
     return 0
 }
 
+/// The windows sized or moved from a device, by number, to give them their size back on whatever
+/// desktop they are by then: an app only lists the windows of the desktop that shows.
+private let sizedWindowsLock = NSLock()
+private var sizedWindows: [UInt32: AXUIElement] = [:]
+
+/// The app's window with this number, for changing its size or place. Not the one nearest its bounds,
+/// as long as the app's windows have numbers: with this one on another desktop, that is another
+/// window of the app.
+private func sizableWindow(_ windowID: UInt32, pid: pid_t, bounds: CGRect) -> AXUIElement? {
+    let app = AXUIElementCreateApplication(pid)
+    var val: CFTypeRef?
+    let listed = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &val) == .success ? val as? [AXUIElement] ?? [] : []
+    let ids = listed.map { Spaces.windowID(of: $0) }
+    sizedWindowsLock.lock()
+    defer { sizedWindowsLock.unlock() }
+    if let i = ids.firstIndex(of: windowID) {
+        if sizedWindows.count > 200 { sizedWindows.removeAll() }
+        sizedWindows[windowID] = listed[i]
+        return listed[i]
+    }
+    if let known = sizedWindows[windowID] {
+        if Spaces.windowID(of: known) == windowID { return known }
+        sizedWindows[windowID] = nil // closed
+    }
+    return ids.contains { $0 != nil } ? nil : matchAXWindow(appElem: app, targetBounds: bounds)
+}
+
 @_cdecl("ar_resize_window")
 public func ar_resize_window(_ windowID: UInt32, _ width: Double, _ height: Double) -> Int32 {
     guard let info = findWindowBoundsAndPID(windowID: windowID), info.pid > 0 else { return -1 }
-    let appElem = AXUIElementCreateApplication(info.pid)
-    guard let axWin = matchAXWindow(appElem: appElem, targetBounds: info.bounds) else { return -2 }
+    guard let axWin = sizableWindow(windowID, pid: info.pid, bounds: info.bounds) else { return -2 }
     var newSize = CGSize(width: max(320.0, width), height: max(240.0, height))
     guard let axVal = AXValueCreate(.cgSize, &newSize) else { return -4 }
     guard AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, axVal) == .success else { return -3 }
@@ -3132,6 +3158,17 @@ public func ar_resize_window(_ windowID: UInt32, _ width: Double, _ height: Doub
         }
         AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, axVal)
     }
+    // Nor past the top of the Dock: still short, it goes up by what is missing. Back down when that
+    // doesn't help: the app itself won't have it taller.
+    if let now = axFrame(axWin), newSize.height - now.height > 2, let disp = displayBounds(containing: now), now.minY > disp.minY {
+        func move(_ y: CGFloat) {
+            var pos = CGPoint(x: now.minX, y: y)
+            if let p = AXValueCreate(.cgPoint, &pos) { AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, p) }
+        }
+        move(max(disp.minY, now.minY - (newSize.height - now.height)))
+        AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, axVal)
+        if let after = axFrame(axWin), after.height <= now.height + 2 { move(now.minY) }
+    }
     return 0
 }
 
@@ -3139,8 +3176,7 @@ public func ar_resize_window(_ windowID: UInt32, _ width: Double, _ height: Doub
 @_cdecl("ar_move_window")
 public func ar_move_window(_ windowID: UInt32, _ x: Double, _ y: Double) -> Int32 {
     guard let info = findWindowBoundsAndPID(windowID: windowID), info.pid > 0 else { return -1 }
-    let appElem = AXUIElementCreateApplication(info.pid)
-    guard let axWin = matchAXWindow(appElem: appElem, targetBounds: info.bounds) else { return -2 }
+    guard let axWin = sizableWindow(windowID, pid: info.pid, bounds: info.bounds) else { return -2 }
     var pos = CGPoint(x: x, y: y)
     guard let p = AXValueCreate(.cgPoint, &pos) else { return -4 }
     return AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, p) == .success ? 0 : -3
