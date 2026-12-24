@@ -37,6 +37,9 @@ const (
 	clientReadTimeout      = 8 * time.Second
 	clientWriteTimeout     = 8 * time.Second
 	clientPingInterval     = 2500 * time.Millisecond
+	// quietWordEvery is, with RTTOnAsk, every how many pings a word goes with one: the computer goes by
+	// what it reads and ends a connection silent for 28 seconds (wsReadTimeout in internal/host).
+	quietWordEvery = 4
 )
 
 type Callbacks struct {
@@ -53,6 +56,7 @@ type Callbacks struct {
 	OnFileProgress func(uploadID string, sent, total int64)
 	OnClipboard    func(text string)
 	OnRTT          func(rttMs int64)
+	OnBeat         func() // every 2.5 seconds while connected
 	OnTermExit     func(protocol.TermExitNotice)
 	OnUnlockResult func(protocol.UnlockHostResult)
 	OnError        func(code, message string)
@@ -77,6 +81,9 @@ type Client struct {
 	cb         Callbacks
 	iceServers []protocol.ICEServer // the host's gateway's first (with TURN credentials), then ours
 	rttMs      atomic.Int64
+	rttOnAsk   bool         // ConnectOptions.RTTOnAsk
+	pictureAt  atomic.Int64 // when the computer last told the numbers of a picture being watched
+	measuring  atomic.Bool
 
 	unlockKeyMu      sync.RWMutex
 	hostUnlockKeyB64 string
@@ -155,6 +162,11 @@ type ConnectOptions struct {
 	Peek bool
 	// DialUDP replaces tailnet.DialUDP, for tests with a network of their own.
 	DialUDP func(ctx context.Context, addr netip.AddrPort, viaNode bool) (net.Conn, error)
+	// RTTOnAsk times the way to the computer only after connecting, when asked to (MeasureRTT) and,
+	// with every ping, while a picture is watched: for phones, which pay for what they send. Next to a
+	// picture it costs nothing, and the picture's numbers need it. The pings that notice a lost
+	// connection go on, as small as they get.
+	RTTOnAsk bool
 	// DialTimeout overrides clientHandshakeTimeout for the TCP/WebSocket dial when > 0.
 	DialTimeout time.Duration
 }
@@ -448,6 +460,7 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 
 	c := &Client{
 		endpoint:         ep,
+		rttOnAsk:         opts.RTTOnAsk,
 		ws:               ws,
 		sec:              sec,
 		closed:           make(chan struct{}),
@@ -1327,7 +1340,7 @@ func (c *Client) readLoop() {
 					rtt = 0
 				}
 				c.rttMs.Store(rtt)
-				if c.cb.OnRTT != nil {
+				if c.cb.OnRTT != nil && c.timesPings() {
 					c.cb.OnRTT(rtt)
 				}
 			}
@@ -1418,6 +1431,7 @@ func (c *Client) readLoop() {
 				}
 			}
 		case protocol.MsgStreamStats:
+			c.pictureAt.Store(time.Now().UnixNano())
 			var p protocol.StreamStats
 			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnStreamStats != nil {
 				c.measure(&p, time.Now())
@@ -1501,12 +1515,22 @@ func (c *Client) readLoop() {
 	}
 }
 
+// timesPings says whether every ping times the way to the computer now.
+func (c *Client) timesPings() bool {
+	// The numbers come every second while there is a picture.
+	return !c.rttOnAsk || time.Since(time.Unix(0, c.pictureAt.Load())) < 4*time.Second
+}
+
 func (c *Client) pingLoop() {
+	beat := 0
 	send := func() bool {
-		if err := c.sendControl(protocol.MsgPing, protocol.PingPayload{ClientTimeMs: time.Now().UnixMilli()}); err != nil {
-			_ = c.Close()
-			return false
+		if c.timesPings() || beat%quietWordEvery == 0 {
+			if err := c.sendControl(protocol.MsgPing, protocol.PingPayload{ClientTimeMs: time.Now().UnixMilli()}); err != nil {
+				_ = c.Close()
+				return false
+			}
 		}
+		beat++
 		c.writeMu.Lock()
 		var err error
 		if c.ws != nil {
@@ -1522,6 +1546,9 @@ func (c *Client) pingLoop() {
 	if !send() {
 		return
 	}
+	if c.rttOnAsk {
+		go c.MeasureRTT()
+	}
 	ticker := time.NewTicker(clientPingInterval)
 	defer ticker.Stop()
 	for {
@@ -1531,6 +1558,9 @@ func (c *Client) pingLoop() {
 		case <-ticker.C:
 			if !send() {
 				return
+			}
+			if c.cb.OnBeat != nil {
+				c.cb.OnBeat()
 			}
 		}
 	}

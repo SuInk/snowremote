@@ -67,8 +67,9 @@ case "$MODE" in
   release) release_key ;;
 esac
 
-if ! command -v gomobile >/dev/null; then
-  go install golang.org/x/mobile/cmd/gomobile@latest
+# gomobile runs gobind, so both are needed; go.mod says which version of golang.org/x/mobile.
+if ! command -v gomobile >/dev/null || ! command -v gobind >/dev/null; then
+  go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
 fi
 
 # Rebuild the core when any Go file changed since the last build, and always for a release.

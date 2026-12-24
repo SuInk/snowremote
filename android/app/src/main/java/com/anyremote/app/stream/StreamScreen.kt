@@ -246,7 +246,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         when (item) {
             StreamBarItem.MOUSE, StreamBarItem.RIGHT_CLICK, StreamBarItem.PRIVACY -> isDesktop && item !in bar.hidden
             StreamBarItem.HOME, StreamBarItem.SHARE -> link != null && item !in bar.hidden
-            StreamBarItem.VOICE -> model.snapshot?.host?.windowVoice == true && item !in bar.hidden
+            StreamBarItem.VOICE -> (model.snapshot?.host?.windowVoice == true ||
+                (!isDesktop && activeApp?.effectiveWindowVoice?.isNotEmpty() == true)) && item !in bar.hidden
             StreamBarItem.KEYBOARD -> typing || item !in bar.hidden
             else -> item !in bar.hidden
         }

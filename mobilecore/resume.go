@@ -42,6 +42,7 @@ func (c *Core) resumed(away bool) {
 		go func() {
 			if cli.CheckAlive(aliveWait, quietFor, func() { c.setChecking(cli, true) }) {
 				c.setChecking(cli, false)
+				cli.MeasureRTT() // the way there may be another now
 			}
 		}()
 	}

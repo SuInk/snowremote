@@ -237,11 +237,13 @@ func TestDesktopAppsByComputer(t *testing.T) {
 	}
 	if !pump(4*time.Second, func() bool { watch(); return app.mode == modeWindowStream && app.streamBitmap != nil }) {
 		t.Fatalf("window did not open: %v", tt.Texts())
-	} // The numbers come up from the switch in the bar, with the computer's side of them.
+	}
+	// The numbers come up from the switch in the bar, with the computer's side of them. The computer's
+	// row in the sidebar tells the delay too, but not after its name in one text.
 	pill := func() {
 		t.Helper()
 		for _, s := range tt.Texts() {
-			if strings.Contains(s, " ms") && !strings.Contains(s, "网络延时") && tt.Click(s) == nil {
+			if strings.HasPrefix(s, app.hostDisplayName()+" · ") && strings.Contains(s, " ms") && tt.Click(s) == nil {
 				tt.Frame()
 				return
 			}
