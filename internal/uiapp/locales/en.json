@@ -1412,5 +1412,9 @@
   "RDP 桌面": "RDP Desktop",
   "Mac 的「屏幕共享」、Linux 的 VNC、树莓派。用户名连 Mac 时填，其他可以不填。": "Screen Sharing on a Mac, VNC on Linux, Raspberry Pi. Fill in the user name for a Mac; the others don't need it.",
   "Windows 的「远程桌面」。": "Remote Desktop on Windows.",
-  "不在线": "Offline"
+  "不在线": "Offline",
+  "连接你的电脑": "Connect your computers",
+  "两台电脑登录同一个 Tailscale 账号，在外面也能直接连上": "Sign in to the same Tailscale account on both computers to connect from anywhere",
+  "或者用 AnyRemote 账号同步电脑列表": "Or sync your computers with an AnyRemote account",
+  "用 AnyRemote 账号登录": "Sign in with AnyRemote"
 }

@@ -240,9 +240,20 @@ func TestSignedOutWelcome(t *testing.T) {
 		tt.Frame()
 	}
 	snap(t, tt, "welcome.png")
-	if !tt.HasText("登录 AnyRemote") || !tt.HasText("用 Tailscale 登录") || tt.HasText("（这台）") {
+	if !tt.HasText("连接你的电脑") || !tt.HasText("用 Tailscale 登录") || tt.HasText("（这台）") {
 		t.Fatalf("%v", tt.Texts())
 	}
+	// A service that takes only a password still has its way in.
+	all := a.oauth.providers
+	a.oauth.providers = &account.Providers{Password: true}
+	tt.Frame()
+	if err := tt.Click("用 AnyRemote 账号登录"); err != nil || !a.signInOpen {
+		t.Fatalf("no password form: %v", err)
+	}
+	a.signInOpen, a.oauth.providers = false, all
+	tt.Frame()
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
 	if err := tt.Click("不登录，直接连附近的电脑"); err != nil {
 		t.Fatal(err)
 	}
