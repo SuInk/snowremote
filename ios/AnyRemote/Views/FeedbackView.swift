@@ -63,17 +63,17 @@ struct FeedbackView: View {
                 }
                 .disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
             }
-
-            if let errorText {
-                Section {
-                    Text(errorText).foregroundStyle(.red).font(.footnote)
-                }
-            }
         }
         .navigationTitle("反馈")
         .navigationBarTitleDisplayMode(.inline)
         .alert("感谢你的反馈！", isPresented: $sent) {
             Button("好的") {}
+        }
+        // An alert, not a line in the form: the keyboard would cover it.
+        .alert("没有提交成功", isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
+            Button("好的") {}
+        } message: {
+            Text(errorText ?? "")
         }
     }
 
@@ -105,7 +105,7 @@ struct FeedbackView: View {
 
         Task {
             do {
-                let (_, resp) = try await URLSession.shared.data(for: req)
+                let (data, resp) = try await URLSession.shared.data(for: req)
                 await MainActor.run {
                     sending = false
                     if let http = resp as? HTTPURLResponse, http.statusCode == 200 {
@@ -114,7 +114,8 @@ struct FeedbackView: View {
                         contact = ""
                         category = 0
                     } else {
-                        errorText = "提交失败，请稍后再试"
+                        struct Refusal: Decodable { var error: String }
+                        errorText = (try? JSONDecoder().decode(Refusal.self, from: data))?.error ?? "提交失败，请稍后再试"
                     }
                 }
             } catch {
