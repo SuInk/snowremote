@@ -65,20 +65,6 @@ func sshLevelColor(t *ui.Theme, f float64) ui.Color {
 	return t.Success
 }
 
-// sshSidebarCPU is the server's CPU, small, at the end of its sidebar row.
-func sshSidebarCPU(c *ui.Context, s *sshconn.Stats) {
-	if s == nil || !s.OK || !s.Linux || s.CPU < 0 {
-		return
-	}
-	t := c.Theme()
-	f, txt := sshCPU(s)
-	col := t.TextMuted
-	if f >= 0.75 {
-		col = sshLevelColor(t, f)
-	}
-	ui.Text(c, txt).FontSize(11).Font("monospace").TextColor(col).Shrink(0)
-}
-
 // renderSSHStatsStrip is the usage above a server's terminal: a short meter for CPU, memory and
 // disk, then load, network and uptime.
 func renderSSHStatsStrip(c *ui.Context, s *sshconn.Stats) {

@@ -160,8 +160,8 @@ func (a *App) viewerTitled(win protocol.WindowInfo) {
 		title += " — " + win.Title
 	}
 	title += " · " + a.hostDisplayName()
-	if a.win == nil {
-		return // headless: no window, no Dock
+	if a.win == nil || !a.viewer {
+		return // headless: no window, no Dock; the main window keeps its own name
 	}
 	a.win.SetTitle(title)
 	if protocol.IsDisplayStream(win.WindowID) {

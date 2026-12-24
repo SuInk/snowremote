@@ -340,28 +340,23 @@ func (a *App) idleAIApps(hc homeComputer, q string) []protocol.AppEntry {
 	return out
 }
 
-// renderDesktopWindowsHome is the desktop 窗口 page under the search field: a section per
-// computer, then 其他窗口.
+// renderDesktopWindowsHome is the desktop 窗口 page: the connected computer's windows, the ones waiting
+// for you first, then its other ones, then the other computers', each under its name.
 func (a *App) renderDesktopWindowsHome(c *ui.Context, q string) {
 	t := c.Theme()
-	online := a.sidebarComputers()
-	a.syncPeeks(online)
+	a.syncPeeks(a.sidebarComputers())
 	a.maybeRequestThumbnails()
-	comps := a.homeComputers()
-	multi := len(comps) > 1
-
-	if n := a.peeksLoading(); n > 0 {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Spinner(c).Size(12, 12)
-			ui.Textf(c, tr("正在列出另外 %d 台电脑的窗口…"), n).FontSize(12).TextColor(t.TextMuted)
-		})
+	byTitle := a.pageSort("windows", windowSorts()) == "title"
+	order := func(list []appWinItem) []appWinItem {
+		if byTitle {
+			byText(list, func(it appWinItem) string { return firstNonEmpty(cleanWindowTitle(it.win.Title), it.app.Name) })
+		}
+		return list
 	}
-
-	shown := 0
-	for _, hc := range comps {
-		hc := hc
-		wins := homeWindows(hc, q, a.onHome)
-		idle := a.idleAIApps(hc, q)
+	section := func(key, title string, hc homeComputer, wins []appWinItem, end func()) {
+		if len(wins) == 0 && end == nil {
+			return
+		}
 		if hc.peek != nil {
 			var ids []uint32
 			for _, it := range wins {
@@ -371,36 +366,11 @@ func (a *App) renderDesktopWindowsHome(c *ui.Context, q string) {
 			}
 			a.maybeRequestPeekThumbnails(hc.peek, ids)
 		}
-		if len(wins) == 0 && len(idle) == 0 && !(hc.main && !multi) {
-			continue
-		}
-		shown += len(wins)
-		ui.Column(c.Key("home-pc-" + hc.id)).FillWidth().Gap(10).Children(func() {
-			ui.Row(c).FillWidth().Gap(8).Padding(0, 2).AlignItems(ui.Center).Children(func() {
-				title := tr("AI 编程")
-				if multi {
-					computerBadge(c, false, true, 18)
-					title = hc.name
-				}
-				ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(t.Text.Alpha(0.85)).SingleLine().Shrink(1).MinWidth(0)
-				if hc.main && multi {
-					ui.Box(c).Padding(1, 6).Radius(8).Background(t.Success.Alpha(0.14)).Children(func() {
-						ui.Text(c, tr("已连接")).FontSize(10.5).FontWeight(600).TextColor(t.Success)
-					})
-				}
-				ui.Spacer(c)
-				if hc.id == comps[0].id {
-					ui.PopoverMenuButton(c.Key("home-apps"), tr("首页显示的应用"), func(m *ui.Menu) { a.buildHomeAppsMenu(m, comps) })
-				}
-				if len(idle) > 0 {
-					ui.PopoverMenuButton(c.Key("home-launch-"+hc.id), tr("启动 AI 应用"), func(m *ui.Menu) {
-						for _, app := range idle {
-							app := app
-							if m.Item(app.Name).Chosen() {
-								a.launchHomeApp(c, hc, app)
-							}
-						}
-					})
+		ui.Column(c.Key("home-" + key)).FillWidth().Gap(10).Children(func() {
+			ui.Row(c).FillWidth().MinHeight(20).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, title).FontSize(13).FontWeight(600).Grow(1).MinWidth(0).SingleLine()
+				if end != nil {
+					end()
 				}
 			})
 			if len(wins) == 0 {
@@ -408,44 +378,55 @@ func (a *App) renderDesktopWindowsHome(c *ui.Context, q string) {
 				if q != "" {
 					msg = tr("没有匹配的应用或窗口")
 				}
-				ui.Text(c, msg).FontSize(12.5).TextColor(t.TextMuted).Padding(2, 4)
+				ui.Text(c, msg).FontSize(12.5).TextColor(t.TextMuted)
 				return
 			}
-			a.renderHomeGrid(c, hc, wins, false)
+			a.tileGrid(c, len(wins), func(i int) { a.renderHomeTile(c, hc, wins[i]) })
 		})
 	}
-
-	// Windows of apps not on the page, folded away.
-	others := 0
+	comps := a.homeComputers()
 	for _, hc := range comps {
-		others += len(homeWindows(hc, q, func(app protocol.AppEntry) bool { return !a.onHome(app) }))
-	}
-	if shown == 0 && others == 0 && len(comps) <= 1 {
-		return
-	}
-	if others > 0 {
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
-			ui.Text(c, tr("其他窗口")).FontSize(13).FontWeight(600).TextColor(t.Text.Alpha(0.85)).Padding(0, 2).
-				Tooltip(tr("右键点窗口，可以把它的应用加到上面。"))
-			for _, hc := range comps {
-				wins := homeWindows(hc, q, func(app protocol.AppEntry) bool { return !a.onHome(app) })
-				if len(wins) == 0 {
-					continue
-				}
-				if hc.peek != nil {
-					var ids []uint32
-					for _, it := range wins {
-						if !it.win.Minimized {
-							ids = append(ids, it.win.WindowID)
+		off := func(app protocol.AppEntry) bool { return !a.onHome(app) }
+		wins, others := order(homeWindows(hc, q, a.onHome)), order(homeWindows(hc, q, off))
+		idle := a.idleAIApps(hc, q)
+		var launch func()
+		if len(idle) > 0 {
+			launch = func() {
+				ui.PopoverMenuButton(c.Key("home-launch-"+hc.id), tr("启动 AI 应用"), func(m *ui.Menu) {
+					for _, app := range idle {
+						if m.Item(app.Name).Chosen() {
+							a.launchHomeApp(c, hc, app)
 						}
 					}
-					a.maybeRequestPeekThumbnails(hc.peek, ids)
-				}
-				if multi {
-					ui.Text(c, hc.name).FontSize(12.5).TextColor(t.TextMuted).Padding(4, 4, 0, 4)
-				}
-				a.renderHomeGrid(c, hc, wins, true)
+				})
 			}
+		}
+		if hc.main {
+			var waiting, rest []appWinItem
+			for _, it := range wins {
+				if a.windowShown(*it.win).needsYou() {
+					waiting = append(waiting, it)
+				} else {
+					rest = append(rest, it)
+				}
+			}
+			section(hc.id+"-you", tr("等你处理"), hc, waiting, nil)
+			if launch == nil && len(wins)+len(others) == 0 {
+				launch = func() {}
+			}
+			section(hc.id, tr("打开的窗口"), hc, rest, launch)
+			section(hc.id+"-more", tr("其他窗口"), hc, others, nil)
+			continue
+		}
+		if len(wins)+len(others) == 0 {
+			launch = nil
+		}
+		section(hc.id, hc.name, hc, append(wins, others...), launch)
+	}
+	if n := a.peeksLoading(); n > 0 {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Spinner(c).Size(12, 12)
+			ui.Textf(c, tr("正在列出另外 %d 台电脑的窗口…"), n).FontSize(12).TextColor(t.TextMuted)
 		})
 	}
 }
@@ -497,27 +478,56 @@ func (a *App) buildHomeAppsMenu(m *ui.Menu, comps []homeComputer) {
 	m.Item(tr("AI 应用默认显示，其他应用打开后才能加进来。")).Disabled(true)
 }
 
-// renderHomeGrid shows a computer's windows as tiles: AI apps three across with a large still,
-// other windows four across and smaller.
-func (a *App) renderHomeGrid(c *ui.Context, hc homeComputer, items []appWinItem, small bool) {
-	minW, most := float32(240), 3
-	if small {
-		minW, most = 170, 4
+// tileGrid lays n tiles out in rows, three across in a usual window.
+func (a *App) tileGrid(c *ui.Context, n int, tile func(i int)) {
+	cols := max(1, min(int((a.mainWidth(c)-40)/210), 4))
+	if cols == 4 && a.mainWidth(c) < 1150 {
+		cols = 3
 	}
-	cols := int((a.mainWidth(c) - 48) / minW)
-	cols = max(1, min(cols, most))
 	ui.Column(c).FillWidth().Gap(16).Children(func() {
-		for i := 0; i < len(items); i += cols {
-			ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Start).Children(func() {
-				for j := 0; j < cols; j++ {
-					if i+j >= len(items) {
+		for i := 0; i < n; i += cols {
+			ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Start).Children(func() {
+				for j := i; j < i+cols; j++ {
+					if j >= n {
 						ui.Box(c).Grow(1).Basis(0)
 						continue
 					}
-					a.renderHomeTile(c, hc, items[i+j], small)
+					tile(j)
 				}
 			})
 		}
+	})
+}
+
+// windowTile fills in a window's tile: its still (else empty), then its icon, two lines and end.
+func windowTile(c *ui.Context, tile ui.Element, still *ui.Bitmap, title, sub string, icon, end func()) {
+	t := c.Theme()
+	edge := t.Text.Alpha(0.1)
+	if tile.Hovered() {
+		edge = t.Text.Alpha(0.26)
+	}
+	tile.Children(func() {
+		ui.Column(c).FillWidth().Gap(8).Children(func() {
+			ui.Box(c).FillWidth().Height(128).Radius(10).Clip().Background(secondaryFill(t)).Border(1, edge).Children(func() {
+				if still != nil {
+					ui.Image(c, still).Fill().Fit(ui.Cover).ObjectPosition(0.5, 0).Label(title + tr(" 窗口预览"))
+				} else {
+					ui.Box(c).Fill().Center().Children(func() { sf(c, "macwindow", svgWindow, 26).Color(t.TextMuted) })
+				}
+			})
+			ui.Row(c).FillWidth().Gap(8).Padding(0, 2).AlignItems(ui.Center).Children(func() {
+				if icon != nil {
+					icon()
+				}
+				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+					ui.Text(c, title).FontSize(13).FontWeight(500).SingleLine()
+					ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
+				})
+				if end != nil {
+					end()
+				}
+			})
+		})
 	})
 }
 
@@ -551,10 +561,8 @@ func homeWindowSubtitle(app protocol.AppEntry, win protocol.WindowInfo) string {
 	return tr("主窗口")
 }
 
-// renderHomeTile is a window's tile: its still on top, then its app and title. The window in
-// front on the computer is ringed in the accent; a click opens the window here.
-func (a *App) renderHomeTile(c *ui.Context, hc homeComputer, it appWinItem, small bool) {
-	t := c.Theme()
+// renderHomeTile is a window's tile; a click opens the window here.
+func (a *App) renderHomeTile(c *ui.Context, hc homeComputer, it appWinItem) {
 	win, app := *it.win, it.app
 	sub := homeWindowSubtitle(app, win)
 	tile := ui.ButtonBase(c.Key(fmt.Sprintf("htile-%s-%d", hc.id, win.WindowID))).Grow(1).Basis(0).MinWidth(0).
@@ -564,62 +572,18 @@ func (a *App) renderHomeTile(c *ui.Context, hc homeComputer, it appWinItem, smal
 	if hc.peek != nil {
 		thumbs = hc.peek.thumbs
 	}
-	h := float32(176)
-	if small {
-		h = 120
+	still := thumbs[win.WindowID]
+	if win.Minimized {
+		still = nil
 	}
-	borderW := float32(1)
-	ring := t.Text.Alpha(0.08)
-	switch {
-	case win.Focused && hc.main && !small:
-		borderW, ring = 2, macAccent(t)
-	case tile.Hovered():
-		borderW, ring = 1.5, t.Text.Alpha(0.22)
-	}
-	tile.Children(func() {
-		ui.Column(c).FillWidth().Gap(small8(small)).Children(func() {
-			shot := ui.Box(c).FillWidth().Height(h).Radius(10).Clip().Background(secondaryFill(t)).Border(borderW, ring)
-			shot.Children(func() {
-				switch bmp := thumbs[win.WindowID]; {
-				case win.Minimized:
-					ui.Box(c).Fill().Center().Children(func() {
-						ui.Text(c, tr("已最小化")).FontSize(11).TextColor(t.TextMuted)
-					})
-				case bmp != nil:
-					ui.Image(c, bmp).Fill().Fit(ui.Cover).ObjectPosition(0.5, 0).Label(app.Name + tr(" 窗口预览"))
-				default:
-					ui.Box(c).Fill().Center().Children(func() { a.renderAppIcon(c, app, 36) })
-				}
-			})
-			if small {
-				ui.Column(c).FillWidth().Gap(2).Padding(0, 2).Children(func() {
-					ui.Text(c, app.Name).FontSize(13).FontWeight(500).SingleLine()
-					ui.Text(c, sub).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
-				})
-				return
-			}
-			ui.Row(c).FillWidth().Gap(8).Padding(0, 2).AlignItems(ui.Center).Children(func() {
-				a.renderAppIcon(c, app, 22)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, app.Name).FontSize(13).FontWeight(500).SingleLine()
-					ui.Text(c, sub).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
-				})
-				if hc.main {
-					aiBadge(c, a.windowShown(win))
-				}
-			})
-		})
+	windowTile(c, tile, still, app.Name, sub, func() { a.renderAppIcon(c, app, 24) }, func() {
+		if hc.main {
+			aiBadge(c, a.windowShown(win))
+		}
 	})
 	if tile.Clicked() {
 		a.openHomeWindow(hc, win, false)
 	}
-}
-
-func small8(small bool) float32 {
-	if small {
-		return 8
-	}
-	return 10
 }
 
 // buildHomeTileMenu is what a window's tile offers on a right click.
@@ -691,6 +655,7 @@ func (a *App) openHomeWindow(hc homeComputer, win protocol.WindowInfo, viewOnly 
 	a.endpointInput = ep
 	a.connectToEndpoint(ep)
 	a.autoOpenWinID = win.WindowID
+	a.deviceSel = "pc:" + p.id
 	a.page = navWindows
 }
 

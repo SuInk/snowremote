@@ -9,10 +9,10 @@ import (
 	"anyremote/internal/protocol"
 )
 
-// MARK: - A viewer's tabs
+// MARK: - The tabs over a picture
 //
-// A viewer shows one picture at a time, and keeps others of the same computer in tabs: its whole
-// desktop, another of its screens, or a window. All share the one connection; the tab chosen is the
+// A viewer, and the main window while it shows a picture, show one at a time and keep others of the
+// same computer in tabs: its whole desktop, another of its screens, or a window. All share the one connection; the tab chosen is the
 // one streamed.
 
 // viewerTabsMax is how many tabs still fit the narrowest bar.

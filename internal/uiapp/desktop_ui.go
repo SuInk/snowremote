@@ -74,6 +74,7 @@ func sidebarBg(t *ui.Theme) ui.Color {
 func (a *App) renderDesktopShell(c *ui.Context, winW, winH, rightInset, bottomSafe float32) {
 	t := c.Theme()
 	mt := desktopMainTheme(t)
+	a.connectWoken()
 	a.registerComputerShortcuts(c) // ⌃1–⌃9, with the sidebar shown or not (mac_sidebar.go)
 	// The sidebar floats as a rounded card inset from the window's edges, over the main area's canvas.
 	ui.Row(c).Grow(1).Basis(0).FillWidth().Background(mt.Background).Children(func() {
@@ -89,10 +90,6 @@ func (a *App) renderDesktopShell(c *ui.Context, winW, winH, rightInset, bottomSa
 				a.renderDesktopStreamBar(c, rightInset)
 				a.renderBanners(c)
 				a.renderDesktopStream(c)
-			} else if a.page == navTerminals && a.conn != nil {
-				// 终端 has its own headers over its two columns (mac_terminal.go).
-				a.renderBanners(c)
-				a.renderMacTerminals(c, rightInset)
 			} else {
 				a.renderMacTopBar(c, rightInset)
 				a.renderBanners(c)
@@ -240,11 +237,13 @@ func (a *App) sidebarComputers() (online []sideComputer) {
 		}
 		return online[i].id+online[i].ep < online[j].id+online[j].ep
 	})
-	// Ordered by hand: as the user dragged them, the ones not placed yet after.
-	byHand := len(a.settings.ComputerOrder) > 0
-	if byHand {
+	mode := a.deviceSort()
+	switch mode {
+	case sortByHand: // as the user dragged them, the ones not placed yet after
 		place := orderPlaces(a.settings.ComputerOrder)
 		sort.SliceStable(online, func(i, j int) bool { return placeOf(place, online[i].id) < placeOf(place, online[j].id) })
+	case sortRecent:
+		sort.SliceStable(online, func(i, j int) bool { return a.settings.LastUsed[online[i].id] > a.settings.LastUsed[online[j].id] })
 	}
 	// The connected one leads, even when reached by an address typed in.
 	if a.conn != nil && !a.isControllingLocalMac() {
@@ -254,7 +253,7 @@ func (a *App) sidebarComputers() (online []sideComputer) {
 				cur = i
 			}
 		}
-		if cur > 0 && !byHand {
+		if cur > 0 && mode == sortOnline {
 			online = append([]sideComputer{online[cur]}, append(online[:cur:cur], online[cur+1:]...)...)
 		} else if cur < 0 {
 			name := a.snapshot.Host.Hostname
@@ -458,6 +457,6 @@ func (a *App) moveComputer(dragged, before string, shown []string) {
 			order = append(order, id)
 		}
 	}
-	a.settings.ComputerOrder = order
+	a.settings.ComputerOrder, a.settings.DeviceSort = order, sortByHand
 	a.saveSettings()
 }
