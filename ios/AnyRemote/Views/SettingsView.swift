@@ -8,7 +8,7 @@ struct MeView: View {
     @EnvironmentObject private var model: AppModel
     @AppStorage("portraitMode") private var portraitMode = PortraitMode.standard().rawValue
     @AppStorage("streamQuality") private var streamQuality = StreamQuality.auto.rawValue
-    @AppStorage(BigBar.key) private var bigButtons = false
+    @AppStorage(BigBar.key) private var bigButtons = BigBar.standard
 
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
