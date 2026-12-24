@@ -54,7 +54,7 @@ func TestStreamBarOrder(t *testing.T) {
 			route := app.connectedRoute() + " · " + app.frameRateText()
 			names := []string{route, "快捷键", "传文件", "更多"}
 			if !viewer {
-				names = []string{app.hostDisplayName() + " · " + route, "切换窗口", "快捷键", "传文件", "聊天", "更多"}
+				names = []string{app.hostDisplayName() + " · " + route, "切换窗口", "快捷键", "传文件", "互传", "更多"}
 			}
 			end := float32(0)
 			for _, n := range names {

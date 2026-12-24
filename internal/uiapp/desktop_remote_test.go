@@ -267,7 +267,7 @@ func TestDesktopAppsByComputer(t *testing.T) {
 	if complaint != "" {
 		t.Fatalf("opening a window complains: %q", complaint)
 	}
-	if !tt.HasText("聊天") || !tt.HasText("Antigravity") {
+	if !tt.HasText("互传") || !tt.HasText("Antigravity") {
 		t.Fatalf("expected the sidebar and the window's bar: %v", tt.Texts())
 	}
 	saveSnap(t, tt, "desk_3_stream.png")

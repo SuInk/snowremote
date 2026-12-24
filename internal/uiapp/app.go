@@ -264,7 +264,7 @@ type App struct {
 
 	peekState                               // the other computers' windows on the desktop 窗口 page (remote_apps.go)
 	desktopStreamState                      // a window open on the desktop, taking the mouse and keys (desktop_stream.go)
-	macChatState                            // 聊天 (mac_chat.go)
+	macChatState                            // 互传 (mac_chat.go)
 	macPortsState                           // 端口转发 (mac_ports.go)
 	macFilesState                           // 电脑文件 (mac_files.go)
 	announceState                           // 公告 (announce_ui.go)
@@ -1872,7 +1872,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				},
 				OnClipboard: func(text string) {
 					a.runUI(func() {
-						// 聊天 shows it (mac_chat.go). The same again isn't put over what was copied here since.
+						// 互传 shows it (mac_chat.go). The same again isn't put over what was copied here since.
 						if a.noteRemoteClipboard(text) && a.settings.AutoClipboardSync && a.hasSvc {
 							a.services.WriteClipboard(text)
 						}
