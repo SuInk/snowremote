@@ -278,7 +278,6 @@ struct ComputerList: View {
 /// While connecting, just a spinner; 断开 is in its long-press menu.
 private struct CurrentConnectionRow: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.arrangingCards) private var arranging
     @State private var photos: [PhotosPickerItem] = []
     @State private var pickingPhotos = false
     @State private var confirmingPower: PowerAction?
@@ -299,15 +298,8 @@ private struct CurrentConnectionRow: View {
                     ScreenThumb(image: model.cardPicture(s.host.hostID.isEmpty ? model.dialing.id : s.host.hostID),
                                 badge: .init(text: "连接中", color: .orange))
                     row(s)
-                    Button("取消") { model.disconnect() }
-                        .font(.subheadline.weight(.semibold))
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
-                        .fixedSize()
-                        .padding(.trailing, 12)
-                        .accessibilityLabel("取消连接")
-                        .opacity(arranging ? 0 : 1) // the handle is in its place
                 }
+                .padding(.trailing, cardMenuWidth)
                 .deviceCard()
             } else {
                 Button { if !CardSwipe.justSwiped { open(s) } } label: { content(s) }
