@@ -1123,6 +1123,7 @@ type clientConn struct {
 	closed      chan struct{}
 	closeOne    sync.Once
 
+	resizeMu     sync.Mutex // held while a window is sized for the device, or given its size back
 	streamOpMu   sync.Mutex // the device's stream requests waiting their turn (queueStreamOp)
 	streamOps    []streamOp
 	streamOpBusy bool
@@ -1746,25 +1747,13 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 	case protocol.MsgResizeWindow:
 		var req protocol.ResizeWindowRequest
 		if json.Unmarshal(env.Payload, &req) == nil && !protocol.IsDisplayStream(req.WindowID) { // a display has no size to change
-			c.srv.recordOriginalBoundsBeforeResize(req.WindowID, req.Width, req.Height, c)
-			c.srv.holdWindow(req.WindowID, resizeMost)
-			err := c.srv.plat.ResizeWindow(req.WindowID, req.Width, req.Height)
-			c.srv.holdWindow(req.WindowID, resizeSettle)
-			if err != nil {
-				c.sendError(env.RequestID, "resize_failed", err.Error())
-			} else {
-				go func() {
-					time.Sleep(120 * time.Millisecond)
-					snap, _ := protocol.NewEnvelope(protocol.MsgStateSnapshot, "", c.srv.Snapshot())
-					_ = c.sendEnvelope(snap)
-				}()
-			}
+			c.resizeWindow(req, env.RequestID)
 		}
 
 	case protocol.MsgRestoreWindows:
 		var req protocol.RestoreWindowsRequest
 		_ = json.Unmarshal(env.Payload, &req)
-		c.srv.RestoreWindows(req.WindowID)
+		c.restoring(req.WindowID, func() { c.srv.RestoreWindows(req.WindowID) })
 
 	case protocol.MsgStartWindowStream:
 		var req protocol.StartWindowStreamRequest
@@ -1791,7 +1780,7 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 				go a.PhoneScreenAway() // it may wait for a screen being made
 			}
 			c.queueStreamOp(streamOp{replaces: true, run: c.stopStream})
-			c.srv.restoreWindowsOwnedBy(c)
+			c.restoring(0, func() { c.srv.restoreWindowsOwnedBy(c) })
 		}
 
 	case protocol.MsgClipboardSync:
@@ -2706,7 +2695,7 @@ func (c *clientConn) close() {
 		c.stopAudio()
 		c.closeUploads()
 		c.ports.Close()
-		c.srv.restoreWindowsOwnedBy(c)
+		c.restoring(0, func() { c.srv.restoreWindowsOwnedBy(c) })
 		c.termMu.Lock()
 		for sid, fn := range c.termUnsub {
 			delete(c.termUnsub, sid)
