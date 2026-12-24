@@ -143,9 +143,9 @@ private fun ServerRow(h: SshHost, onOpen: () -> Unit, onEdit: () -> Unit, onDele
             Icon(if (h.isDesktop) Icons.Outlined.DesktopWindows else Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
-                Text(h.label.ifEmpty { h.target }, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(h.displayTitle, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    if (h.isDesktop) h.kindLabel + " · " + h.target else h.target + if (h.usesKey) " · 本机密钥" else " · 密码",
+                    h.summaryText,
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
@@ -358,10 +358,10 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 2.dp, bottom = 2.dp)) {
             IconButton(onClick = { model.ssh.close() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
             Column(Modifier.weight(1f)) {
-                Text(h.label.ifEmpty { h.target }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(h.displayTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val sub = when (s.phase) {
                     SshSession.Phase.WAITING, SshSession.Phase.CONNECTING -> "正在连接…"
-                    SshSession.Phase.CONNECTED -> h.target
+                    SshSession.Phase.CONNECTED -> h.summaryText
                     SshSession.Phase.CLOSED -> "连接已断开"
                     SshSession.Phase.FAILED -> "没有连上"
                 }
@@ -397,7 +397,7 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
                     Modifier.align(Alignment.BottomCenter), "连接已断开", null,
                 ) { Button(onClick = { s.connect() }) { Text("重新连接") } }
                 SshSession.Phase.FAILED -> Notice(
-                    Modifier.align(Alignment.Center), "没有连上 ${h.target}", s.failure,
+                    Modifier.align(Alignment.Center), "没有连上 ${h.displayTitle}", s.failure,
                 ) {
                     Button(onClick = { s.connect() }) { Text("重试") }
                     if (h.usesKey) {

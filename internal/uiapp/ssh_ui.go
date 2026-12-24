@@ -254,7 +254,7 @@ func (a *App) renderSidebarSSH(c *ui.Context) {
 		selected := a.page == navSSH && a.sshActive == h.ID
 		term := a.sshTerms[h.ID]
 		btn := ui.ButtonBase(c.Key("side-ssh-"+h.ID)).FillWidth().Height(sideRowHeight).Padding(0, 8, 0, 6).Radius(8).Gap(4).
-			AlignItems(ui.Center).Justify(ui.Start).Label(h.Label()).Tooltip(serverKind(h) + " · " + h.Target()).FocusRing(false)
+			AlignItems(ui.Center).Justify(ui.Start).Label(h.DisplayLabel()).Tooltip(h.Summary()).FocusRing(false)
 		sideFill(c, btn, selected)
 		btn.Children(func() {
 			ui.Box(c).Size(12, 12).Shrink(0).Center().Children(func() {
@@ -263,7 +263,7 @@ func (a *App) renderSidebarSSH(c *ui.Context) {
 				}
 			})
 			sshBadge(c, h, 20)
-			ui.Text(c, h.Label()).FontSize(13.5).TextColor(t.Text).Grow(1).MinWidth(0).SingleLine().Margin(0, 0, 0, 5)
+			ui.Text(c, h.DisplayLabel()).FontSize(13.5).TextColor(t.Text).Grow(1).MinWidth(0).SingleLine().Margin(0, 0, 0, 5)
 			if term != nil && term.phase == "connecting" {
 				ui.Spinner(c).Size(12, 12)
 			} else if term != nil && term.phase == "open" {
@@ -329,10 +329,7 @@ func (a *App) renderSSHTopBar(c *ui.Context) {
 	default:
 		statusPill(c, serverKind(h), t.TextMuted)
 	}
-	ui.Text(c, h.Label()).FontSize(15).FontWeight(600).SingleLine().Shrink(1).MinWidth(0)
-	if h.Label() != h.Target() {
-		ui.Text(c, h.Target()).FontSize(11.5).Font("monospace").TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
-	}
+	ui.Text(c, h.DisplayLabel()).FontSize(15).FontWeight(600).SingleLine().Shrink(1).MinWidth(0)
 	more := ui.ButtonBase(c.Key("top-ssh-more")).Size(24, 26).Radius(6).Center().Label(tr("更多")).FocusRing(false)
 	if more.Hovered() {
 		more.Background(t.Text.Alpha(0.07))
@@ -445,12 +442,12 @@ func serverCard(c *ui.Context, h sshconn.Host, body func(title, note func(string
 	ui.Column(c).Grow(1).Basis(0).FillWidth().AlignItems(ui.Center).Justify(ui.Center).Padding(0, 40, 64, 40).Children(func() {
 		ui.Column(c).FillWidth().MaxWidth(440).Gap(12).Padding(22, 24, 20, 24).Radius(14).
 			Background(macGroupFill(t)).Border(1, t.Text.Alpha(0.06)).Children(func() {
-			// Which server this is: its tile, name and user@host.
+			// Which server this is: its tile, name and protocol/auth summary.
 			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Margin(0, 0, 6, 0).Children(func() {
 				sshBadge(c, h, 40)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-					ui.Text(c, h.Label()).FontSize(15).FontWeight(600).SingleLine()
-					ui.Text(c, h.Target()).FontSize(11.5).Font("monospace").TextColor(t.TextMuted).SingleLine()
+					ui.Text(c, h.DisplayLabel()).FontSize(15).FontWeight(600).SingleLine()
+					ui.Text(c, tr(h.Summary())).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 				})
 			})
 			ui.Box(c).FillWidth().Height(1).Background(t.Text.Alpha(0.07))
@@ -681,7 +678,7 @@ func (a *App) renderAllDevicesSSH(c *ui.Context) {
 		for _, h := range hosts {
 			h := h
 			b := ui.ButtonBase(c.Key("all-ssh-"+h.ID)).FillWidth().MinHeight(52).Padding(8, 14).Gap(12).Radius(10).
-				AlignItems(ui.Center).Label(h.Label()).FocusRing(false)
+				AlignItems(ui.Center).Label(h.DisplayLabel()).FocusRing(false)
 			bg := macGroupFill(t)
 			if b.Hovered() {
 				bg = t.Text.Alpha(0.075)
@@ -690,10 +687,10 @@ func (a *App) renderAllDevicesSSH(c *ui.Context) {
 			b.Children(func() {
 				sshBadge(c, h, 30)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, h.Label()).FontSize(13.5).FontWeight(500).SingleLine()
-					sub, col := serverKind(h)+" · "+h.Target(), t.TextMuted
+					ui.Text(c, h.DisplayLabel()).FontSize(13.5).FontWeight(500).SingleLine()
+					sub, col := tr(h.Summary()), t.TextMuted
 					if a.sshOpen(h.ID) {
-						sub, col = tr("已连接")+" · "+h.Target(), t.Success
+						sub, col = tr("已连接")+" · "+tr(h.Summary()), t.Success
 					}
 					ui.Text(c, sub).FontSize(11.5).TextColor(col).SingleLine()
 				})

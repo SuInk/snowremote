@@ -51,7 +51,7 @@ struct SSHServersSection: View {
             }
         }
         .confirmationDialog(
-            "删除「\(deleting?.label ?? "")」？",
+            "删除「\(deleting?.displayTitle ?? "")」？",
             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
             titleVisibility: .visible,
             presenting: deleting
@@ -73,9 +73,9 @@ private struct SSHHostRow: View {
                 .foregroundStyle(Color.accentColor)
                 .frame(width: 36, height: 28)
             VStack(alignment: .leading, spacing: 3) {
-                Text(host.label.isEmpty ? host.target : host.label)
+                Text(host.displayTitle)
                     .font(.body.weight(.medium)).foregroundStyle(Color.primary).lineLimit(1)
-                Text(host.isDesktop ? "\(host.kind.uppercased()) · \(host.target)" : host.auth == "password" ? "\(host.target) · 密码登录" : host.target)
+                Text(host.summaryText)
                     .font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -511,7 +511,7 @@ struct SSHTerminalScreen: View {
                     }
                 }
                 .overlay { overlay }
-                .navigationTitle(host.label.isEmpty ? host.target : host.label)
+                .navigationTitle(host.displayTitle)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarBackground(.visible, for: .navigationBar)
                 .toolbarColorScheme(.dark, for: .navigationBar)
@@ -606,7 +606,7 @@ struct SSHTerminalScreen: View {
             VStack(spacing: 12) {
                 ProgressView().tint(.white)
                 Text("正在连接…").foregroundStyle(.white.opacity(0.8))
-                Text(host.target).font(.footnote.monospaced()).foregroundStyle(.white.opacity(0.5))
+                Text(host.summaryText).font(.footnote).foregroundStyle(.white.opacity(0.5))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.black)
