@@ -1,5 +1,7 @@
 package com.anyremote.app.stream
 
+import androidx.compose.ui.platform.LocalContext
+import android.content.Context
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.background
@@ -103,6 +105,20 @@ val DisplayItem.icon: ImageVector
     }
 
 enum class EditorPart(val title: String) { BAR("底栏"), DISPLAY("「显示」里的选项") }
+
+/// 编辑布局 from 我的, on no picture: what is kept on the phone, and changed there.
+@Composable
+fun SavedStreamBarEditor(big: Boolean, onBig: (Boolean) -> Unit, onDismiss: () -> Unit) {
+    val prefs = LocalContext.current.getSharedPreferences("anyremote", Context.MODE_PRIVATE)
+    var bar by remember { mutableStateOf(StreamBarLayout.of(prefs.getString(StreamBarLayout.KEY, null).orEmpty())) }
+    var display by remember { mutableStateOf(DisplayLayout.of(prefs.getString(DisplayLayout.KEY, null).orEmpty())) }
+    StreamBarEditor(
+        EditorPart.BAR,
+        bar, { bar = it; prefs.edit().putString(StreamBarLayout.KEY, it.saved).apply() },
+        display, { display = it; prefs.edit().putString(DisplayLayout.KEY, it.saved).apply() },
+        big, onBig, onDismiss,
+    )
+}
 
 /// 编辑布局: what the row, and 显示, have, each in a list. Everything is a tap (arrows, hide, add);
 /// the handle drags too. Changes show at once and stay on this phone.

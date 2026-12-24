@@ -136,25 +136,3 @@ fun SignInHistoryGroup(acct: AccountModel) {
     }
     Text("不认识的登录：移除那台设备，再修改密码。", style = MaterialTheme.typography.bodySmall, color = quiet, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp))
 }
-
-/// 设置 › 看电脑画面时: 画质 and the computer's sound, for every computer without its own.
-@Composable
-fun RemoteControlGroup(model: AppModel) {
-    val prefs = LocalContext.current.getSharedPreferences("anyremote", Context.MODE_PRIVATE)
-    var quality by remember { mutableStateOf(StreamQuality.of(prefs.getString(StreamQuality.KEY, null))) }
-    var menu by remember { mutableStateOf(false) }
-    Group("看电脑画面时") {
-        Box {
-            Row2("画质", quality.title) { menu = true }
-            QualityMenu(menu, quality, { menu = false }) { quality = it; prefs.edit().putString(StreamQuality.KEY, it.id).apply() }
-        }
-        Divider()
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-            Text("播放电脑的声音", modifier = Modifier.weight(1f))
-            Switch(checked = model.sound.on, onCheckedChange = { model.sound.turn(it) })
-        }
-        Divider()
-        var big by remember { mutableStateOf(prefs.getBoolean(BigBar.KEY, BigBar.STANDARD)) }
-        BigButtonsRow(big) { big = it; prefs.edit().putBoolean(BigBar.KEY, it).apply() }
-    }
-}

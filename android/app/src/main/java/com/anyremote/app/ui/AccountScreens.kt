@@ -70,13 +70,10 @@ import com.anyremote.app.core.PendingApproval
 
 // 账号: sign in once and the computers on the same account connect without a pairing code.
 
-/// The 账号 group at the top of 设置.
+/// 账号和网络 › AnyRemote 账号: signed in, or waiting to be let into the account.
 @Composable
 fun AccountGroup(model: AppModel) {
     val acct = model.account
-    val tn = model.tailnet
-    val ctx = LocalContext.current
-    var signIn by remember { mutableStateOf(false) }
     var recoveryJoin by remember { mutableStateOf(false) }
     var changePassword by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -86,30 +83,6 @@ fun AccountGroup(model: AppModel) {
 
     Group("") {
         when {
-            !acct.signedIn && tn.status.running -> {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                    Icon(Icons.Outlined.Hub, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(tn.status.login ?: tn.status.tailnet ?: "Tailscale", fontWeight = FontWeight.SemiBold)
-                        Text("通过 Tailscale 登录", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                Divider()
-                Row2("登录 AnyRemote 账号", "", color = MaterialTheme.colorScheme.primary) { signIn = true }
-            }
-            !acct.signedIn -> {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().clickable { signIn = true }.padding(16.dp),
-                ) {
-                    Icon(Icons.Outlined.AccountCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("登录", fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
             acct.pending -> {
                 Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("等另一台设备批准", fontWeight = FontWeight.SemiBold)
@@ -145,7 +118,6 @@ fun AccountGroup(model: AppModel) {
             }
         }
     }
-    Spacer(Modifier.height(20.dp))
 
     if (acct.signedIn && !acct.pending) {
         ProfileGroup(acct)
@@ -173,15 +145,10 @@ fun AccountGroup(model: AppModel) {
             Row2("注销账号", "", color = MaterialTheme.colorScheme.error) { confirmDelete = true }
         }
     }
-    acct.error?.takeIf { acct.mergeOffer == null && !signIn && !recoveryJoin && !changePassword }?.let {
+    acct.error?.takeIf { acct.mergeOffer == null && !recoveryJoin && !changePassword }?.let {
         Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 16.dp, bottom = 16.dp))
     }
 
-    if (signIn) {
-        Dialog(onDismissRequest = { acct.error = null; signIn = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            SignInScreen(model) { acct.error = null; signIn = false }
-        }
-    }
     if (recoveryJoin) RecoveryJoinDialog(acct) { recoveryJoin = false }
     if (changePassword) ChangePasswordDialog(acct) { changePassword = false }
     if (confirmSignOut) {

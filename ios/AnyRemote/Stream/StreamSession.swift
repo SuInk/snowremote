@@ -62,6 +62,12 @@ enum PortraitMode: String, CaseIterable, Identifiable {
     /// How a computer's whole desktop opens: as it last did for that computer, phone-shaped (跟随手机) at first.
     static func desktop(_ own: ComputerPrefs) -> PortraitMode { PortraitMode(rawValue: own.mode ?? "") ?? .reflow }
 
+    /// How a single window of it opens: as last picked for that computer, else as picked for all of them
+    /// up to 0.2.6, when there was one choice.
+    static func window(_ own: ComputerPrefs) -> PortraitMode {
+        PortraitMode(rawValue: own.windowMode ?? UserDefaults.standard.string(forKey: "portraitMode") ?? "") ?? .standard()
+    }
+
     func detail(desktop: Bool) -> String {
         desktop && self == .reflow ? "电脑屏幕临时变成\(Self.onPad ? " iPad " : "手机")的形状，看得更大，退出时自动还原" : detail
     }
@@ -443,17 +449,14 @@ final class StreamSession: ObservableObject {
     @Published var mode: PortraitMode {
         didSet {
             guard mode != oldValue else { return }
-            if target.isDesktop {
-                own.mode = mode.rawValue // each computer keeps its own
-            } else {
-                UserDefaults.standard.set(mode.rawValue, forKey: "portraitMode")
-            }
+            // Each computer keeps its own.
+            if target.isDesktop { own.mode = mode.rawValue } else { own.windowMode = mode.rawValue }
             applyMode(from: oldValue)
         }
     }
     @Published var quality: StreamQuality {
         didSet {
-            if target.isDesktop || own.quality != nil { own.quality = quality.rawValue } else { UserDefaults.standard.set(quality.rawValue, forKey: "streamQuality") }
+            own.quality = quality.rawValue
             pushSettings(restart: false)
         }
     }
@@ -500,7 +503,11 @@ final class StreamSession: ObservableObject {
 
     /// The computer's own settings (编辑): what is set there is also changed there from here.
     private var own: ComputerPrefs {
-        didSet { if own != oldValue { model?.setPrefs(hostID, own) } }
+        didSet {
+            guard own != oldValue, let model else { return }
+            own.sound = model.prefs(hostID).sound // the model's to change (声音)
+            model.setPrefs(hostID, own)
+        }
     }
     private let hostID: String
 
@@ -534,7 +541,7 @@ final class StreamSession: ObservableObject {
         if target.isDesktop {
             mode = PortraitMode.desktop(own)
         } else {
-            mode = PortraitMode(rawValue: UserDefaults.standard.string(forKey: "portraitMode") ?? "") ?? .standard()
+            mode = PortraitMode.window(own)
         }
         quality = StreamQuality(rawValue: own.quality ?? d.string(forKey: "streamQuality") ?? "") ?? .auto
         if let p = own.privacy { privacy = p }

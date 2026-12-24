@@ -81,8 +81,13 @@ type Status struct {
 	IPs        []string `json:"ips,omitempty"`
 	Tailnet    string   `json:"tailnet,omitempty"`
 	Login      string   `json:"login,omitempty"` // the Tailscale account signed in, e.g. someone@github
-	Peers      []Peer   `json:"peers,omitempty"`
-	Error      string   `json:"error,omitempty"`
+	// DisplayName and Picture (an address) are the account's own, as its control server has them.
+	DisplayName string `json:"displayName,omitempty"`
+	Picture     string `json:"picture,omitempty"`
+	Peers       []Peer `json:"peers,omitempty"`
+	Error       string `json:"error,omitempty"`
+
+	dir string // whose node said this (Config.Dir)
 }
 
 type node struct {
@@ -123,6 +128,9 @@ func Start(cfg Config) error {
 	}
 	n.mu.Unlock()
 	stop()
+	n.mu.Lock()
+	n.cfg = cfg // before it can fail: Logout forgets this node's keys, never those of the one before
+	n.mu.Unlock()
 
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return err
@@ -131,7 +139,7 @@ func Start(cfg Config) error {
 	envknob.SetNoLogsNoSupport()
 	// Where Tailscale keeps its log state: its own guesses know no place on Android (it panics
 	// there), so name the node's directory.
-	if os.Getenv("TS_LOGS_DIR") == "" {
+	if d := os.Getenv("TS_LOGS_DIR"); d == "" || !isDir(d) { // gone with an account that was removed
 		os.Setenv("TS_LOGS_DIR", cfg.Dir)
 	}
 	udpPort := cfg.Port
@@ -161,6 +169,11 @@ func Start(cfg Config) error {
 	go n.watch(ctx, srv)
 	go keepNetmap(ctx, cfg.Dir)
 	return nil
+}
+
+func isDir(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
 }
 
 // Stop shuts the node down; it keeps its login for the next Start.
@@ -304,7 +317,7 @@ func (n *node) watch(ctx context.Context, srv *tsnet.Server) {
 		if err == nil {
 			s := convert(st)
 			n.mu.Lock()
-			s.ControlURL = n.cfg.ControlURL
+			s.ControlURL, s.dir = n.cfg.ControlURL, n.cfg.Dir
 			n.mu.Unlock()
 			n.set(s)
 			switch s.State {
@@ -355,10 +368,13 @@ func convert(st *ipnstate.Status) Status {
 	}
 	if st.Self != nil && st.User != nil {
 		if u, ok := st.User[st.Self.UserID]; ok {
-			s.Login = u.LoginName
+			s.Login, s.DisplayName, s.Picture = u.LoginName, u.DisplayName, u.ProfilePicURL
 		}
 	}
 	for _, p := range st.Peer {
+		if len(p.TailscaleIPs) == 0 {
+			continue // nothing to reach it at; and its "ips" would be null, which the iPhone app can't read
+		}
 		pe := Peer{Name: p.HostName, DNSName: strings.TrimSuffix(p.DNSName, "."), OS: p.OS, Online: p.Online}
 		for _, ip := range p.TailscaleIPs {
 			pe.IPs = append(pe.IPs, ip.String())

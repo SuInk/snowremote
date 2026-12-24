@@ -204,16 +204,16 @@ type Core struct {
 	fitW     int                    // the screen whole displays are shaped like (SetDisplayFit), points
 	fitH     int
 
-	tailnetDir     string // tailnet.go
-	tailnetUnwatch func()
-	wgUnwatch      func()
-	sshDir         string // ssh.go
-	sshMu          sync.Mutex
-	sshSt          *sshconn.Store
-	sshS           *sshconn.Session
-	sshGen         uint64 // bumped by OpenSSH and CloseSSH: a dial that comes back after either is dropped
-	sshPaste       bool   // remote TUI in SSH enabled bracketed paste (\x1b[?2004h)
-	sshModeTail    []byte // trailing bytes across SSH reads for mode escape matching
+	tailnets     *tailnet.Accounts // tailnet.go
+	tailnetWatch sync.Once
+	wgUnwatch    func()
+	sshDir       string // ssh.go
+	sshMu        sync.Mutex
+	sshSt        *sshconn.Store
+	sshS         *sshconn.Session
+	sshGen       uint64 // bumped by OpenSSH and CloseSSH: a dial that comes back after either is dropped
+	sshPaste     bool   // remote TUI in SSH enabled bracketed paste (\x1b[?2004h)
+	sshModeTail  []byte // trailing bytes across SSH reads for mode escape matching
 
 	deskMu  sync.Mutex // desktop.go
 	desk    remotedesk.Session
@@ -229,7 +229,7 @@ func NewCore(configDir, deviceName string, listener Listener) (*Core, error) {
 	}
 	store.SetDeviceName(deviceName)
 	c := &Core{store: store, iconDir: filepath.Join(configDir, "icons"), listener: listener, deviceName: deviceName,
-		sshDir: filepath.Join(configDir, "ssh"), tailnetDir: filepath.Join(configDir, "tailnet"),
+		sshDir: filepath.Join(configDir, "ssh"), tailnets: tailnet.OpenAccounts(filepath.Join(configDir, "tailnet"), tailnet.Hostname(deviceName)),
 		state: StateEvent{Phase: PhaseIdle}, frames: make(chan protocol.VideoFrame, 1), video: make(chan protocol.VideoFrame, 120),
 		audio: make(chan protocol.VideoFrame, 32)}
 	go c.pumpAudio()

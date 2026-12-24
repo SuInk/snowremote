@@ -1,14 +1,13 @@
 import PhotosUI
 import SwiftUI
 
-/// 设置: the account, then the settings by when they matter: 看电脑画面时 (how windows show, the
-/// picture, the sound, the buttons) and 连接 (what connects by itself, and with which keys and
-/// passwords; Tailscale and WireGuard are under 登录). 关于 is last, with the version in small print.
+/// 我的: the account, then what goes for this phone whatever computer it is on. What is a computer's own
+/// (how it shows, 画质, 声音…) is in its 编辑 page.
 struct MeView: View {
     @EnvironmentObject private var model: AppModel
-    @AppStorage("portraitMode") private var portraitMode = PortraitMode.standard().rawValue
-    @AppStorage("streamQuality") private var streamQuality = StreamQuality.auto.rawValue
     @AppStorage(BigBar.key) private var bigButtons = BigBar.standard
+    @AppStorage(NetworkStatus.pinnedKey) private var networkPinned = false
+    @State private var arranging = false
 
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
@@ -18,39 +17,49 @@ struct MeView: View {
                 AccountsSection()
 
                 Section {
-                    Picker(selection: $portraitMode) {
-                        ForEach(PortraitMode.allCases) { m in Text(m.title).tag(m.rawValue) }
-                    } label: {
-                        Label("默认显示方式", systemImage: "rectangle.portrait")
-                    }
-                    Picker(selection: $streamQuality) {
-                        ForEach(StreamQuality.allCases) { q in Text(q.title).tag(q.rawValue) }
-                    } label: {
-                        Label("画质", systemImage: "sparkles.tv")
-                    }
-                    Toggle(isOn: $model.soundOn) {
-                        Label("播放电脑的声音", systemImage: "speaker.wave.2")
-                    }
                     BigButtonsToggle(on: $bigButtons, icon: "hand.tap")
-                } header: {
-                    Text("看电脑画面时")
+                    Button { arranging = true } label: {
+                        ChevronRow { Label("底部按钮的顺序", systemImage: "arrow.up.arrow.down") }
+                    }
+                    .buttonStyle(.plain)
+                    Toggle(isOn: $networkPinned) {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("画面上显示网络状态")
+                                Text("左上角一小列：延时、帧率和丢包").font(.footnote).foregroundStyle(Color.secondary)
+                            }
+                        } icon: { Image(systemName: "waveform.path.ecg") }
+                    }
                 } footer: {
-                    Text("显示方式和画质，看画面时也能在底部的「显示」里换。")
+                    Text("显示方式、画质和声音跟着每台电脑走：在「电脑」页点那台电脑的「⋯」›「编辑」。")
                 }
 
                 Section {
                     Toggle(isOn: $model.autoConnect) {
-                        Label("打开时自动连接", systemImage: "bolt.horizontal")
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("打开时自动连接")
+                                Text("连上次那台电脑").font(.footnote).foregroundStyle(Color.secondary)
+                            }
+                        } icon: { Image(systemName: "bolt.horizontal") }
+                    }
+                    if !model.onSomeAccount {
+                        NavigationLink {
+                            OwnNetworksView()
+                        } label: {
+                            Label {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("自己的网络")
+                                    Text("Headscale、WireGuard 等").font(.footnote).foregroundStyle(Color.secondary)
+                                }
+                            } icon: { Image(systemName: "network") }
+                        }
                     }
                     NavigationLink {
                         SSHCredentialsView(core: model.core)
                     } label: {
-                        Label("凭证", systemImage: "key")
+                        Label("服务器密码和密钥", systemImage: "key")
                     }
-                } header: {
-                    Text("连接")
-                } footer: {
-                    Text("自动连接：打开 App 时连上上次那台电脑。看着画面切走的，半小时内回来都会接着看，不用开它。")
                 }
 
                 Section {
@@ -62,44 +71,51 @@ struct MeView: View {
                     NavigationLink {
                         AboutView()
                     } label: {
-                        Label("关于 AnyRemote", systemImage: "info.circle")
+                        LabeledContent {
+                            Text(Self.version)
+                        } label: {
+                            Label("关于 AnyRemote", systemImage: "info.circle")
+                        }
                     }
-                } footer: {
-                    Text("AnyRemote \(Self.version)")
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 24)
                 }
             }
             .navigationTitle("我的")
             .navigationDestination(isPresented: $model.showAccount) { AccountView() }
+            .sheet(isPresented: $arranging) { StreamBarEditor(part: .bar) }
         }
     }
 }
 
-/// 设置 › the one account row: 登录 while on neither account (opening the one sign-in page); else the
-/// picture, the name and the way it signed in: the AnyRemote account, or Tailscale.
+/// A row that opens something, as a NavigationLink's looks.
+struct ChevronRow<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack {
+            content
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Color(.tertiaryLabel))
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+/// 我的 › the one account row: 登录 while on no account (opening the one sign-in page); else who, and
+/// 账号和网络 a tap away.
 struct AccountsSection: View {
     @EnvironmentObject private var model: AppModel
     @State private var signingIn = false
 
     var body: some View {
         Section {
-            if !model.signedIn && !model.tailnet.running {
-                // Signed out: one row, and the ways to sign in in a sheet over 设置.
-                Button { signingIn = true } label: {
-                    HStack {
-                        rowLabel
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(Color(.tertiaryLabel))
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+            if !model.onSomeAccount {
+                Button { signingIn = true } label: { ChevronRow { rowLabel } }
+                    .buttonStyle(.plain)
             } else {
                 NavigationLink {
-                    AccountView()
+                    NetworkAccountsView()
                 } label: {
                     rowLabel
                 }
@@ -109,48 +125,35 @@ struct AccountsSection: View {
     }
 
     private var rowLabel: some View {
-                HStack(spacing: 12) {
-                    if model.signedIn {
-                        AccountAvatar(size: 48)
-                    } else {
-                        Image(systemName: model.tailnet.running ? "point.3.connected.trianglepath.dotted" : "person.crop.circle.fill")
-                            .font(.system(size: 30))
-                            .foregroundStyle(Color.accentColor)
-                            .frame(width: 48, height: 48)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(title).font(.body.weight(.semibold))
-                        if let sub {
-                            Text(sub).font(.subheadline).foregroundStyle(Color.secondary)
-                        }
-                    }
-                }
-                .padding(.vertical, 2)
+        HStack(spacing: 14) {
+            if model.signedIn || !model.onSomeAccount {
+                AccountAvatar(size: 52)
+            } else {
+                TailnetAvatar(account: model.tailnetShown, size: 52)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.body.weight(.semibold))
+                Text(sub).font(.subheadline).foregroundStyle(Color.secondary)
+            }
+        }
+        .padding(.vertical, 4)
     }
 
     private var title: String {
         if model.signedIn { return model.accountName }
-        if model.tailnet.running { return model.tailnet.login ?? model.tailnet.tailnet ?? "Tailscale" }
-        return "登录"
+        return model.tailnetShown?.title ?? "登录"
     }
 
-    private var sub: String? {
-        if model.signedIn {
-            if model.accountPending { return "正在加入账号…" }
+    private var sub: String {
+        if model.signedIn, model.accountPending { return "正在加入账号…" }
+        switch (model.signedIn, model.tailnet.running) {
+        case (true, true): return "2 个账号已连接"
+        case (true, false):
             let p = model.account?.provider ?? ""
             return p.isEmpty ? "AnyRemote 账号" : "通过 \(SignInRecord.wayName(p)) 登录"
+        case (false, true): return "\(model.tailnetShown?.service ?? "Tailscale") 已连接"
+        default: return model.onSomeAccount ? "\(model.tailnetShown?.service ?? "Tailscale") 没连上" : "登录后，在外面也能连电脑"
         }
-        if model.tailnet.running { return "通过 Tailscale 登录" }
-        return nil
-    }
-}
-
-/// 设置 › 高级: the built-in Tailscale node's switch, its control server and devices, and WireGuard.
-struct TailscaleSettingsView: View {
-    var body: some View {
-        List { TailnetSection() }
-            .navigationTitle("Tailscale")
-            .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -165,106 +168,6 @@ struct WireGuardSettingsView: View {
             .sheet(isPresented: $wgEditing) {
                 WireGuardEditor(text: $wgDraft)
             }
-    }
-}
-
-
-/// 账号页的第一组: Tailscale, what reaches the computers from anywhere. Signed in, how many are
-/// online (its page one tap away); not, one prominent button to sign in.
-struct TailscaleFirstSection: View {
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        let st = model.tailnet
-        Section {
-            if st.running {
-                NavigationLink {
-                    TailscaleSettingsView()
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.title2)
-                            .foregroundStyle(.green)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Tailscale 已连接").font(.headline)
-                            Text("\(st.tailnet ?? st.login ?? "") · \(st.onlinePeers.count) 台设备在线")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-            } else {
-                Button {
-                    Task { _ = await model.signIn(with: .tailscale) }
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "circle.grid.3x3.fill")
-                        Text("用 Tailscale 登录")
-                    }
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, minHeight: 50)
-                }
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.roundedRectangle(radius: 14))
-                .tint(.primary)
-                .foregroundStyle(Color(.systemBackground))
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-            }
-        } header: {
-            Text("远程连接")
-        } footer: {
-            Text(st.running ? "同一个 Tailscale 账号里的电脑，在外面也能直接连上，不用配对码。"
-                            : "手机和电脑登录同一个 Tailscale 账号，在外面也能直接连上。")
-        }
-    }
-}
-
-/// WireGuard, for people with their own network: one quiet row near the bottom.
-struct WireGuardLinkSection: View {
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        Section {
-            NavigationLink {
-                WireGuardSettingsView()
-            } label: {
-                LabeledContent {
-                    Text(model.wireguardOn ? "已开启" : "未开启")
-                } label: {
-                    Label("自己的 WireGuard 网络", systemImage: "lock.shield")
-                }
-            }
-        }
-    }
-}
-
-
-/// Signed in with Tailscale only: who, and signing out.
-private struct TailscaleAccountView: View {
-    @EnvironmentObject private var model: AppModel
-    @State private var signingIn = false
-
-    var body: some View {
-        List {
-            Section {
-                LabeledContent("账号", value: model.tailnet.login ?? "Tailscale")
-                if let t = model.tailnet.tailnet { LabeledContent("Tailnet", value: t) }
-                LabeledContent("登录方式", value: "Tailscale")
-            }
-            Section {
-                Button("登录 AnyRemote 账号") { signingIn = true }
-            } footer: {
-                Text("和 Tailscale 是两个账号。登录后，同一个 AnyRemote 账号里的电脑也会出现在这里。")
-            }
-            TailscaleFirstSection()
-            WireGuardLinkSection()
-            Section {
-                Button("退出 Tailscale", role: .destructive) { model.tailnetLogout() }
-            }
-        }
-        .signInSheet($signingIn)
     }
 }
 
@@ -313,9 +216,7 @@ struct AccountView: View {
 
     var body: some View {
         Group {
-            if !model.signedIn && model.tailnet.running {
-                TailscaleAccountView()
-            } else if !model.signedIn {
+            if !model.signedIn {
                 SignInForm()
             } else if model.accountPending {
                 PendingApprovalView()
@@ -323,7 +224,7 @@ struct AccountView: View {
                 SignedInView()
             }
         }
-        .navigationTitle("账号")
+        .navigationTitle("AnyRemote 账号")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -368,8 +269,6 @@ private struct SignedInView: View {
     var body: some View {
         Form {
             ProfileSection()
-
-            TailscaleFirstSection()
 
             SignInMethodsSection()
 
@@ -425,8 +324,6 @@ private struct SignedInView: View {
             } footer: {
                 Text("所有设备都丢了、或者忘了密码时，只能靠恢复码找回账号。生成新的后，旧的就不能用了。")
             }
-
-            WireGuardLinkSection()
 
             Section {
                 Button("退出登录", role: .destructive) { confirmSignOut = true }
@@ -1408,9 +1305,9 @@ private struct SignInHome: View {
                 }
 
                 NavigationLink {
-                    WireGuardSettingsView()
+                    OwnNetworksView()
                 } label: {
-                    Text("使用自己的 WireGuard 网络")
+                    Text("用自己的网络（Headscale、WireGuard 等）")
                         .font(.subheadline)
                 }
                 .padding(.top, 26)
@@ -1582,6 +1479,7 @@ struct AccountAvatar: View {
                         .font(.system(size: size * 0.42, weight: .semibold))
                         .foregroundStyle(.white)
                 } else {
+                    Circle().fill(Color(.systemGray3))
                     Image(systemName: "person.fill")
                         .font(.system(size: size * 0.4))
                         .foregroundStyle(.white)

@@ -184,7 +184,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     val hostId = remember(target.windowId) { model.connection.host.hostId }
     val own = model.prefsOf(hostId)
     var mode by remember(target.windowId) {
-        mutableStateOf(if (isDesktop) PortraitMode.desktop(own.mode) else PortraitMode.of(prefs.getString("portraitMode", null), PortraitMode.COLUMNS))
+        mutableStateOf(if (isDesktop) PortraitMode.desktop(own.mode) else PortraitMode.of(own.windowMode ?: prefs.getString("portraitMode", null), PortraitMode.COLUMNS))
     }
     // 隐私屏保: the computer's own screens go black while this phone watches its whole desktop.
     var privacy by remember { mutableStateOf(own.privacy ?: prefs.getBoolean("desktopPrivacy", true)) }
@@ -275,14 +275,12 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     fun showAs(m: PortraitMode) {
         mode = m
         // Each computer keeps its own.
-        if (isDesktop) model.setPrefs(hostId, model.prefsOf(hostId).copy(mode = m.name))
-        else prefs.edit().putString("portraitMode", m.name).apply()
+        val p = model.prefsOf(hostId)
+        model.setPrefs(hostId, if (isDesktop) p.copy(mode = m.name) else p.copy(windowMode = m.name))
     }
     fun pick(q: StreamQuality) {
         quality = q
-        // As the display mode: a desktop's is the computer's own.
-        if (isDesktop || own.quality != null) model.setPrefs(hostId, model.prefsOf(hostId).copy(quality = q.id))
-        else prefs.edit().putString(StreamQuality.KEY, q.id).apply()
+        model.setPrefs(hostId, model.prefsOf(hostId).copy(quality = q.id)) // as the display mode
     }
     fun togglePrivacy() {
         privacy = !privacy

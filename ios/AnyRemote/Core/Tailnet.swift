@@ -1,4 +1,5 @@
 import Foundation
+import Mobilecore
 import SwiftUI
 
 /// The app's own Tailscale node (mobilecore TailnetStart, Go's tsnet): no Tailscale app and no VPN
@@ -25,11 +26,39 @@ struct TailnetStatus: Codable, Equatable {
     var ips: [String]?
     var tailnet: String?
     var login: String?
+    /// The account's own, as Tailscale has them; the picture is an address.
+    var displayName: String?
+    var picture: String?
     var peers: [Peer]?
     var error: String?
+    /// Every account signed in to on this phone, and the one in use (empty while another is being added).
+    var accounts: [TailnetAccount]?
+    var active: String?
+
+    /// Another account is being added; the ones there are stay signed in.
+    var adding: Bool { !(accounts ?? []).isEmpty && (active ?? "").isEmpty }
+    var account: TailnetAccount? { accounts?.first { $0.id == active } }
 
     var running: Bool { state == "running" }
     var onlinePeers: [Peer] { (peers ?? []).filter(\.online) }
+}
+
+/// One Tailscale or Headscale sign-in kept on this phone (Go's tailnet.Account).
+struct TailnetAccount: Codable, Hashable, Identifiable {
+    var id: String
+    /// Headscale's address, nil for Tailscale's own.
+    var controlURL: String?
+    var login: String?
+    var name: String?
+    var picture: String?
+    var tailnet: String?
+
+    var service: String { (controlURL ?? "").isEmpty ? "Tailscale" : "Headscale" }
+    /// Headscale's address without its scheme.
+    var server: String { (controlURL ?? "").components(separatedBy: "://").last ?? "" }
+    var title: String { [name, login, tailnet].compactMap { $0 }.first { !$0.isEmpty } ?? service }
+    /// Under the title: whose server, and who is signed in there, when the title doesn't say so.
+    var detail: String { server.isEmpty ? (login == title || (login ?? "").isEmpty ? service : "\(service) · \(login ?? "")") : "\(service) · \(server)" }
 }
 
 extension AppModel {
@@ -47,6 +76,7 @@ extension AppModel {
     var tailnetNeedsLogin: Bool {
         // The user's own WireGuard network finds and reaches computers too: no need for Tailscale.
         if wireguardOn && !wireguardConfig.isEmpty { return false }
+        if tailnet.adding { return false } // the accounts there are are a tap away
         switch tailnet.state {
         case "running": return false
         // "off" is also how it stands at launch, before the node said anything.
@@ -76,38 +106,64 @@ extension AppModel {
         }
     }
 
-    /// Opens Tailscale's (or Headscale's) sign-in page, now or as soon as the node hands one out;
-    /// turns the node on first if it was off.
-    func tailnetLogin() {
+    /// Opens Tailscale's (or the Headscale at control's) sign-in page, now or as soon as the node hands
+    /// one out; turns the node on first if it was off. another: beside the account in use, not in it.
+    func tailnetLogin(control: String = "", another: Bool = false) {
+        guard let core else { return }
+        let control = MobilecoreCleanControlURL(control)
         tailnetWantLogin = true
+        tailnetWantControl = control
         tailnetOpened = ""
-        if !tailnetOn { setTailnet(on: true) }
+        UserDefaults.standard.set(true, forKey: Self.tailnetOnKey)
+        // Waiting to be signed in there already, as at the first start.
+        let there = tailnet.state == "off" ? tailnetControlURL : tailnet.controlURL ?? ""
+        if !another, there == control {
+            startTailnetIfOn()
+            openTailnetLoginIfReady()
+            return
+        }
+        tailnet.authURL = nil // the old server's page: wait for the new one's
+        Task.detached { try? core.tailnetAdd(control) }
+    }
+
+    /// The account in use has to sign in again (its key ran out).
+    func tailnetSignInAgain() {
+        tailnetWantLogin = true
+        tailnetWantControl = tailnet.controlURL ?? ""
+        tailnetOpened = ""
         openTailnetLoginIfReady()
     }
 
-    func tailnetLogout() {
-        guard let core else { return }
+    /// Back to the account used before, when adding another was given up.
+    func tailnetCancelAdd() {
         tailnetWantLogin = false
-        UserDefaults.standard.set(false, forKey: Self.tailnetLoggedInKey)
+        guard let core, tailnet.adding else { return }
+        Task.detached { try? core.tailnetCancelAdd() }
+    }
+
+    func useTailnetAccount(_ id: String) {
+        guard let core, id != tailnet.active || !tailnetOn else { return }
+        tailnetWantLogin = false
+        UserDefaults.standard.set(true, forKey: Self.tailnetOnKey)
+        tailnetSwitching = id
         Task.detached {
-            try? core.tailnetLogout()
-            await MainActor.run { self.startTailnetIfOn() } // back to 未登录, ready to sign in again
+            try? core.tailnetUse(id)
+            await MainActor.run { if self.tailnetSwitching == id { self.tailnetSwitching = nil } }
         }
     }
 
-    /// Another control server is another tailnet: sign in there afresh.
-    func setTailnetControl(_ raw: String) {
-        var v = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        while v.hasSuffix("/") { v.removeLast() }
-        if !v.isEmpty && !v.contains("://") { v = "https://" + v }
-        guard v != tailnetControlURL else { return }
-        UserDefaults.standard.set(v, forKey: Self.tailnetControlKey)
-        UserDefaults.standard.set(false, forKey: Self.tailnetLoggedInKey)
-        tailnet.authURL = nil // the old server's page: wait for the new one's
-        guard let core, tailnetOn else { return }
+    /// Signs an account out and forgets it; another one, if there is one, takes its place.
+    func removeTailnetAccount(_ id: String) {
+        guard let core else { return }
+        tailnetWantLogin = false
+        let left = (tailnet.accounts ?? []).contains { $0.id != id }
+        UserDefaults.standard.set(left, forKey: Self.tailnetLoggedInKey)
+        tailnetSwitching = id
+        let on = tailnetOn
         Task.detached {
-            try? core.tailnetLogout()
-            await MainActor.run { self.startTailnetIfOn() }
+            try? core.tailnetRemove(id)
+            if !on { core.tailnetStop() } // it runs again after signing out
+            await MainActor.run { if self.tailnetSwitching == id { self.tailnetSwitching = nil } }
         }
     }
 
@@ -124,106 +180,16 @@ extension AppModel {
     }
 
     private func openTailnetLoginIfReady() {
-        guard tailnetWantLogin, let s = tailnet.authURL, !s.isEmpty, s != tailnetOpened, let url = URL(string: s) else { return }
+        guard tailnetWantLogin, (tailnet.controlURL ?? "") == tailnetWantControl,
+              let s = tailnet.authURL, !s.isEmpty, s != tailnetOpened, let url = URL(string: s) else { return }
         tailnetOpened = s
         Task {
             // The page doesn't come back to the app: the sheet closes once the node is on the tailnet.
-            _ = try? await tailnetWebAuth.start(url, callbackScheme: "anyremote")
-        }
-    }
-}
-
-/// 设置 › 账号 › Tailscale: the built-in node, its sign-in, the devices online and the control server.
-struct TailnetSection: View {
-    @EnvironmentObject private var model: AppModel
-    @State private var on = false
-    @State private var editingControl = false
-    @State private var controlDraft = ""
-
-    var body: some View {
-        let st = model.tailnet
-        Section {
-            Toggle(isOn: $on) {
-                Label("内置 Tailscale", systemImage: "point.3.connected.trianglepath.dotted")
-            }
-            .onChange(of: on) { _, v in
-                if v != model.tailnetOn { model.setTailnet(on: v) }
-            }
-            if on {
-                statusRow(st)
-                if st.running {
-                    ForEach(st.onlinePeers) { p in
-                        LabeledContent {
-                            Text(pathText(p)).font(.footnote).foregroundStyle(.secondary)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(p.name)
-                                Text(p.ips.first ?? "").font(.caption.monospaced()).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-                Button {
-                    controlDraft = model.tailnetControlURL
-                    editingControl = true
-                } label: {
-                    LabeledContent("控制服务器", value: model.tailnetControlURL.isEmpty ? "Tailscale 官方" : model.tailnetControlURL)
-                }
-                .tint(.primary)
-            }
-        } header: {
-            Text("Tailscale")
-        } footer: {
-            Text("不用另装 Tailscale，也不用 VPN 权限。连接时先试局域网，再试 Tailscale。")
-        }
-        .onAppear { on = model.tailnetOn }
-        .alert("控制服务器", isPresented: $editingControl) {
-            TextField("https://headscale.example.com", text: $controlDraft)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .keyboardType(.URL)
-            Button("取消", role: .cancel) {}
-            Button("保存") { model.setTailnetControl(controlDraft) }
-        } message: {
-            Text("自建 Headscale 时填它的地址；留空用 Tailscale 官方。换服务器需要重新登录。")
-        }
-    }
-
-    @ViewBuilder private func statusRow(_ st: TailnetStatus) -> some View {
-        switch st.state {
-        case "running":
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Label("已连上 · \(st.ips?.first ?? "")", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                    Text("\(st.tailnet ?? st.dnsName ?? "") · \(st.onlinePeers.count) 台设备在线")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("退出登录", role: .destructive) { model.tailnetLogout() }
-                    .buttonStyle(.borderless)
-            }
-        case "needs_login":
-            Button {
-                Task { _ = await model.signIn(with: .tailscale) }
-            } label: {
-                Label("登录 Tailscale", systemImage: "person.crop.circle.badge.checkmark")
-            }
-        case "error":
-            Text(st.error ?? "出错了").foregroundStyle(.red).font(.footnote)
-        default:
-            HStack(spacing: 8) {
-                ProgressView()
-                Text("正在启动…").foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func pathText(_ p: TailnetStatus.Peer) -> String {
-        switch p.path {
-        case "direct": return "直连"
-        case "derp": return "经中继 \(p.pathAddr ?? "")"
-        default: return "在线"
+            // Another account: not the browser's, which would sign the same one in again.
+            _ = try? await tailnetWebAuth.start(url, callbackScheme: "anyremote", afresh: tailnet.adding)
+            // Closed: given up, or signed in and the node not told yet. Then the account used before goes on.
+            try? await Task.sleep(for: .seconds(4))
+            if tailnetWantLogin, tailnetOpened == s { tailnetCancelAdd() }
         }
     }
 }

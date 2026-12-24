@@ -21,19 +21,20 @@ import mobilecore.AudioSink
 import java.nio.ByteBuffer
 import java.util.WeakHashMap
 
-/// 远程声音: the computer's sound plays while one of its windows or its desktop is shown. On unless
-/// turned off.
+/// 远程声音: the computer's sound plays while one of its windows or its desktop is shown. Each computer's
+/// own, on unless turned off (or, for one it was never set for, as it was for all of them up to 0.2.6).
 class SoundModel private constructor(private val model: AppModel) {
     private val prefs = model.getApplication<Application>().getSharedPreferences("anyremote", Context.MODE_PRIVATE)
-    var on by mutableStateOf(prefs.getBoolean(KEY, true))
-        private set
+    val on: Boolean get() = of(model.connection.host.hostId)
+    fun of(hostId: String): Boolean = model.prefsOf(hostId).sound ?: prefs.getBoolean(KEY, true)
+
     /// The microphone is on: the sound pauses, or it would be recorded too.
     var listening by mutableStateOf(false)
     private var player: AudioPlayer? = null
 
     fun turn(v: Boolean) {
-        on = v
-        prefs.edit().putBoolean(KEY, v).apply()
+        val id = model.connection.host.hostId
+        model.setPrefs(id, model.prefsOf(id).copy(sound = v))
     }
 
     internal fun play() {

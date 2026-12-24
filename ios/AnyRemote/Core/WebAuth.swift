@@ -9,7 +9,7 @@ final class WebAuth: NSObject, ASWebAuthenticationPresentationContextProviding {
 
     private var session: ASWebAuthenticationSession?
 
-    func start(_ url: URL, callbackScheme: String) async throws -> URL {
+    func start(_ url: URL, callbackScheme: String, afresh: Bool = false) async throws -> URL {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<URL, Error>) in
             let s = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { [weak self] callback, error in
                 Task { @MainActor in self?.session = nil }
@@ -22,7 +22,7 @@ final class WebAuth: NSObject, ASWebAuthenticationPresentationContextProviding {
                 }
             }
             s.presentationContextProvider = self
-            s.prefersEphemeralWebBrowserSession = false
+            s.prefersEphemeralWebBrowserSession = afresh // else signed in there at once as last time
             session = s
             if !s.start() {
                 session = nil

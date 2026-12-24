@@ -182,7 +182,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             reconnectJob = null
             reconnectTries = 1 // the short waits again, should this try fail
             redial(reconnectHostId)
-        } else {
+        } else if (autoConnect || lastOpen != null) {
             // Connecting by itself: the app stays on 电脑.
             saved.maxByOrNull { it.lastConnected }?.takeIf { it.endpoints.isNotBlank() }?.let { connect(it.endpoints, auto = true) }
         }
@@ -421,6 +421,28 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     // endregion
 
     // region Connecting
+
+    /// 我的 › 打开时自动连接. What was on screen when the app was put away comes back either way.
+    var autoConnect by mutableStateOf(prefs.getBoolean("autoConnect", true))
+        private set
+
+    fun turnAutoConnect(v: Boolean) {
+        autoConnect = v
+        prefs.edit().putBoolean("autoConnect", v).apply()
+    }
+
+    /// A computer at an address typed in, as on a ZeroTier or EasyTier network: null, or what is wrong
+    /// with it. The first time, the person at the computer is asked; from then on it is in the list.
+    fun connectTo(address: String): String? {
+        val ep = Mobilecore.addressEndpoint(address)
+        if (ep.isEmpty()) return "这不像一个地址，应该像 10.147.17.20 这样"
+        streaming = null
+        connect(ep, ask = true)
+        return null
+    }
+
+    /// On the AnyRemote account, or with a Tailscale or Headscale one kept on this phone.
+    val onSomeAccount: Boolean get() = account.signedIn || tailnet.status.running || !tailnet.status.accounts.isNullOrEmpty()
 
     /// The connection under way was started by the app itself (at launch), not by a tap.
     private var autoConnecting = false

@@ -28,7 +28,7 @@ struct ComputerList: View {
     @State private var drag: CardDrag?
     /// Where the titles ("g:…") and the cards ("c:…") are in the list, to tell where a dragged card goes.
     @State private var frames = CardFrames()
-    @State private var addingSSH = false
+    @State private var adding: Adding?
     @State private var signingIn = false
     @State private var failure: ConnectFailure?
     /// 编辑 is shown by the list, not by the row: rows are made anew as computers come and go, which
@@ -63,6 +63,10 @@ struct ComputerList: View {
             }
         }
         drag = nil
+    }
+
+    private var addingSSH: Binding<Bool> {
+        Binding(get: { adding == .ssh }, set: { adding = $0 ? .ssh : nil })
     }
 
     /// Looks for computers afresh; the spinner turns for a moment so the pull is seen.
@@ -166,7 +170,7 @@ struct ComputerList: View {
                     .modifier(NotArranged(on: arranging))
                 }
 
-                SSHServersSection(adding: $addingSSH).modifier(NotArranged(on: arranging))
+                SSHServersSection(adding: addingSSH).modifier(NotArranged(on: arranging))
 
                 // A failure no row owns: its label, and the panel, as a card has them.
                 if let f = model.unlistedFailure {
@@ -259,19 +263,27 @@ struct ComputerList: View {
                             Button { withAnimation { CardSwipes.shared.open = nil; arranging = true } } label: { Image(systemName: "checklist") }
                                 .accessibilityLabel("编辑")
                         }
-                        // The one thing to add: its page at once, not a menu of one.
-                        Button { addingSSH = true } label: { Image(systemName: "plus") }
-                            .accessibilityLabel("添加 SSH 服务器")
+                        Button { adding = .computer } label: { Image(systemName: "plus") }
+                            .accessibilityLabel("添加电脑")
                     }
                 }
             }
             .signInSheet($signingIn)
             .sheet(item: $failure) { f in FailureSheet(name: model.dialing.name, failure: f) { model.retryUnlisted() } }
-            .sheet(isPresented: $addingSSH) {
-                SSHHostEditor(host: SSHHost())
+            .sheet(item: $adding) { what in
+                switch what {
+                case .computer: NavigationStack { AddComputerView(ssh: { adding = .ssh }, close: { adding = nil }) }
+                case .ssh: SSHHostEditor(host: SSHHost())
+                }
             }
         }
     }
+}
+
+/// What + adds.
+private enum Adding: String, Identifiable {
+    case computer, ssh
+    var id: Self { self }
 }
 
 /// The connected computer, marked, with its screen: tap to go into its whole desktop.
@@ -766,26 +778,27 @@ struct EditedComputer: Identifiable {
     let name: String
 }
 
-/// 编辑: a computer's name on this phone, and how its desktop is watched from here.
+/// 编辑: a computer's name on this phone, and how it is watched and unlocked from here.
 struct ComputerEditView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     let id: String
     private let shown: String
     @State private var name: String
-    @State private var privacy = true
-    @State private var screen = Self.phone
-    @State private var quality = StreamQuality.auto
+    @State private var edit = Edit()
     /// What the page opened with: only what was changed becomes the computer's own.
-    @State private var before: (privacy: Bool, screen: String, quality: StreamQuality)?
+    @State private var before: Edit?
+    @State private var unlock: AppModel.UnlockEntry?
 
-    @State private var customWidth = "1440"
-    @State private var customHeight = "900"
-
-    private static let phone = "phone", native = "native", custom = "custom"
-    /// What a side of a picked resolution can be: the Mac's virtual screen goes no further (platform.exactScreenMax).
-    private static let sides = 640...1920
-    static let sizes = ["1280x720", "1280x800", "1440x900", "1600x1000", "1920x1080"]
+    /// What the page changes of a computer's settings.
+    struct Edit: Equatable {
+        var mode = PortraitMode.reflow
+        /// Its desktop's resolution while watched, "1440x900"; "" its own.
+        var size = ""
+        var quality = StreamQuality.auto
+        var sound = true
+        var privacy = true
+    }
 
     init(id: String, name: String) {
         self.id = id
@@ -802,87 +815,168 @@ struct ComputerEditView: View {
                     Text("只改这台手机上显示的名字，留空就用电脑自己的名字。")
                 }
                 Section {
-                    Toggle("隐私屏保", isOn: $privacy)
-                } footer: {
-                    Text("看整个桌面时，电脑自己的屏幕保持黑屏。")
-                }
-                Section {
-                    Picker("桌面分辨率", selection: $screen) {
-                        Text(PortraitMode.deviceShape).tag(Self.phone)
-                        Text("电脑原来的").tag(Self.native)
-                        ForEach(Self.sizes, id: \.self) { Text($0.replacingOccurrences(of: "x", with: " × ")).tag($0) }
-                        Text("自定义").tag(Self.custom)
+                    NavigationLink {
+                        DisplayModeView(mode: $edit.mode, size: $edit.size, name: name.isEmpty ? shown : name)
+                    } label: {
+                        LabeledContent("显示方式", value: edit.mode.title)
                     }
-                    if screen == Self.custom {
-                        HStack {
-                            TextField("宽", text: $customWidth).accessibilityLabel("宽")
-                            Text("×").foregroundStyle(.secondary)
-                            TextField("高", text: $customHeight).accessibilityLabel("高")
-                        }
-                        .keyboardType(.numberPad)
-                        .multilineTextAlignment(.center)
-                        if customSize == nil {
-                            Text("宽和高都要在 \(String(Self.sides.lowerBound)) 到 \(String(Self.sides.upperBound)) 之间").font(.footnote).foregroundStyle(.red)
-                        }
-                    }
-                    Picker("画质", selection: $quality) {
+                    Picker("画质", selection: $edit.quality) {
                         ForEach(StreamQuality.allCases) { Text($0.title).tag($0) }
                     }
+                    Toggle("播放它的声音", isOn: $edit.sound)
+                    Toggle(isOn: $edit.privacy) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("隐私屏保")
+                            Text("看整个桌面时，它自己的屏幕保持黑屏").font(.footnote).foregroundStyle(Color.secondary)
+                        }
+                    }
+                } header: {
+                    Text("看它的画面时")
                 } footer: {
-                    Text("“电脑原来的”打开最快；其他的要等几秒，电脑屏幕会黑一下，退出后自动还原。目前只支持 Mac，电脑上的 AnyRemote 也要是新版。")
+                    Text("在画面底部的「显示」里换了，也会记在这台电脑上。")
+                }
+                if let unlock {
+                    Section("锁屏时") {
+                        NavigationLink {
+                            UnlockPasswordDetail(entry: unlock)
+                        } label: {
+                            LabeledContent("开机密码", value: unlock.saved ? "已保存" : "未保存")
+                        }
+                    }
                 }
             }
+            .listRowSpacing(0) // not that of the computers' cards, which this page opens from
             .navigationTitle("编辑电脑")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("保存") { save(); dismiss() }.disabled(screen == Self.custom && customSize == nil) }
+                ToolbarItem(placement: .confirmationAction) { Button("保存") { save(); dismiss() } }
             }
         }
         .onAppear(perform: load)
+        .onAppear(perform: loadUnlock)
+        .onChange(of: model.unlockSettings) { _, _ in loadUnlock() }
     }
 
-    /// The resolution typed in, "1500x1000", nil when it can't be had. Even sides, as the computer makes them.
-    private var customSize: String? {
-        guard let w = Int(customWidth), let h = Int(customHeight), Self.sides.contains(w), Self.sides.contains(h) else { return nil }
-        return "\(w & ~1)x\(h & ~1)"
-    }
-
-    /// The resolution picked, as it is kept: "phone", "native" or a size.
-    private var picked: String { screen == Self.custom ? customSize ?? Self.native : screen }
+    private func loadUnlock() { unlock = model.unlockEntries().first { $0.id == id } }
 
     private func load() {
         guard before == nil else { return }
         let d = UserDefaults.standard, p = model.prefs(id)
-        privacy = p.privacy ?? d.object(forKey: "desktopPrivacy") as? Bool ?? true
-        let mode = PortraitMode.desktop(p)
-        screen = mode == .reflow ? Self.phone : p.screen ?? Self.native
-        quality = StreamQuality(rawValue: p.quality ?? d.string(forKey: "streamQuality") ?? "") ?? .auto
-        before = (privacy, screen, quality)
-        if let (w, h) = p.screenSize, mode != .reflow, !Self.sizes.contains(screen) {
-            (customWidth, customHeight) = (String(w), String(h))
-            screen = Self.custom
-        }
+        edit.mode = PortraitMode.desktop(p)
+        edit.size = p.screen ?? ""
+        edit.quality = StreamQuality(rawValue: p.quality ?? d.string(forKey: "streamQuality") ?? "") ?? .auto
+        edit.sound = model.sound(of: id)
+        edit.privacy = p.privacy ?? d.object(forKey: "desktopPrivacy") as? Bool ?? true
+        before = edit
     }
 
     private func save() {
         if name != shown { model.rename(id: id, to: name) } // unchanged: keeps following the computer's own
         guard let before else { return }
-        var p = model.prefs(id)
-        if privacy != before.privacy { p.privacy = privacy }
-        if quality != before.quality { p.quality = quality.rawValue }
-        if picked != before.screen {
-            p.screen = picked == Self.phone || picked == Self.native ? nil : picked
-            if picked == Self.phone {
-                p.mode = PortraitMode.reflow.rawValue
-            } else {
-                // A wide screen on an upright phone: all of it at once, unless another way was picked.
-                let was = PortraitMode.desktop(p)
-                p.mode = (was == .reflow ? .fitWidth : was).rawValue
+        model.setPrefs(id, edit.applied(to: model.prefs(id), from: before))
+    }
+}
+
+extension ComputerEditView.Edit {
+    /// The computer's settings with what changed on the page, since it opened as `from`.
+    func applied(to prefs: ComputerPrefs, from: Self) -> ComputerPrefs {
+        var p = prefs
+        if mode != from.mode { // picked for the computer: its desktop and its windows
+            p.mode = mode.rawValue
+            p.windowMode = mode.rawValue
+        }
+        if mode == .reflow { p.screen = nil } else if size != from.size { p.screen = size.isEmpty ? nil : size }
+        if quality != from.quality { p.quality = quality.rawValue }
+        if sound != from.sound { p.sound = sound }
+        if privacy != from.privacy { p.privacy = privacy }
+        return p
+    }
+}
+
+/// 编辑 › 显示方式: how the computer fits the phone, each way with what it does; and, for the ways that
+/// don't reshape it, its desktop's resolution.
+private struct DisplayModeView: View {
+    @Binding var mode: PortraitMode
+    @Binding var size: String
+    let name: String
+    @State private var custom = false
+    @State private var width = "1440"
+    @State private var height = "900"
+
+    /// What a side of a picked resolution can be: the Mac's virtual screen goes no further (platform.exactScreenMax).
+    private static let sides = 640...1920
+    private static let sizes = ["1280x720", "1280x800", "1440x900", "1600x1000", "1920x1080"]
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(PortraitMode.allCases) { m in
+                    Button { mode = m } label: {
+                        HStack(spacing: 14) {
+                            Image(systemName: m.symbol).foregroundStyle(Color.accentColor).frame(width: 26)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(m.title).foregroundStyle(Color.primary)
+                                Text(m.detail).font(.footnote).foregroundStyle(Color.secondary)
+                            }
+                            Spacer(minLength: 0)
+                            if mode == m { Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Color.accentColor) }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(mode == m ? .isSelected : [])
+                }
+            } footer: {
+                Text("只对「\(name)」有效。")
+            }
+            if mode != .reflow {
+                Section {
+                    Picker("桌面分辨率", selection: Binding(get: { custom ? "custom" : size }, set: pick)) {
+                        Text("电脑原来的").tag("")
+                        ForEach(Self.sizes, id: \.self) { Text($0.replacingOccurrences(of: "x", with: " × ")).tag($0) }
+                        Text("自定义").tag("custom")
+                    }
+                    if custom {
+                        HStack {
+                            TextField("宽", text: $width).accessibilityLabel("宽")
+                            Text("×").foregroundStyle(.secondary)
+                            TextField("高", text: $height).accessibilityLabel("高")
+                        }
+                        .keyboardType(.numberPad)
+                        .multilineTextAlignment(.center)
+                        .onChange(of: width) { typed() }
+                        .onChange(of: height) { typed() }
+                        if typedSize == nil {
+                            Text("宽和高都要在 \(String(Self.sides.lowerBound)) 到 \(String(Self.sides.upperBound)) 之间").font(.footnote).foregroundStyle(.red)
+                        }
+                    }
+                } footer: {
+                    Text("“电脑原来的”打开最快；其他的要等几秒，电脑屏幕会黑一下，退出后自动还原。目前只支持 Mac，电脑上的 AnyRemote 也要是新版。")
+                }
             }
         }
-        model.setPrefs(id, p)
+        .navigationTitle("显示方式")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            guard !size.isEmpty, !Self.sizes.contains(size) else { return }
+            let p = size.split(separator: "x")
+            if p.count == 2 { (width, height, custom) = (String(p[0]), String(p[1]), true) }
+        }
     }
+
+    private func pick(_ s: String) {
+        custom = s == "custom"
+        if custom { typed() } else { size = s }
+    }
+
+    /// The resolution typed in, "1500x1000", nil when it can't be had. Even sides, as the computer makes them.
+    private var typedSize: String? {
+        guard let w = Int(width), let h = Int(height), Self.sides.contains(w), Self.sides.contains(h) else { return nil }
+        return "\(w & ~1)x\(h & ~1)"
+    }
+
+    private func typed() { if custom, let s = typedSize { size = s } }
 }
 
 /// A button a card shows when swiped left.

@@ -4,7 +4,7 @@ import SwiftUI
 import UIKit
 
 // SSH servers: machines that don't run AnyRemote, reached with this phone's keys or a password
-// (asked each time unless remembered; 设置 › SSH 凭证). One SSH terminal is open at a time (mobilecore/ssh.go).
+// (asked each time unless remembered; 我的 › 服务器密码和密钥). One SSH terminal is open at a time (mobilecore/ssh.go).
 
 /// The 服务器 section of the computers list: the servers added, and a way to add one.
 struct SSHServersSection: View {

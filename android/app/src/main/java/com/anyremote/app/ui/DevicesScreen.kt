@@ -79,6 +79,10 @@ import com.anyremote.app.core.ConnectFailure
 import com.anyremote.app.core.tools
 import com.anyremote.app.core.Computer
 import com.anyremote.app.stream.PortraitMode
+import com.anyremote.app.stream.QualityMenu
+import com.anyremote.app.stream.StreamQuality
+import com.anyremote.app.stream.sound
+import com.anyremote.app.core.ComputerPrefs
 import com.anyremote.app.stream.streamEvents
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
@@ -115,6 +119,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Unit) {
+    var adding by remember { mutableStateOf(false) }
     var addingSsh by remember { mutableStateOf(false) }
     // 编辑: computers are dragged by their handles to another place or group, and ticked to be moved or
     // deleted together; 完成 puts the cards back.
@@ -142,8 +147,7 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
                     if (all.isNotEmpty() || model.computerGroups.isNotEmpty()) {
                         IconButton(onClick = { arrange(true) }) { Icon(Icons.Filled.Checklist, "编辑") }
                     }
-                    // The one thing to add: its page at once, not a menu of one.
-                    IconButton(onClick = { addingSsh = true }) { Icon(Icons.Filled.Add, "添加服务器（SSH / VNC / RDP）") }
+                    IconButton(onClick = { adding = true }) { Icon(Icons.Filled.Add, "添加电脑") }
                 },
             )
         },
@@ -165,6 +169,7 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
             ComputerList(model, servers = true, arranging = arranging, ticked = ticked) { ticked = if (it in ticked) ticked - it else ticked + it }
         }
     }
+    if (adding) AddComputerPage(model, ssh = { adding = false; addingSsh = true }) { adding = false }
     if (addingSsh) SshHostSheet(model, null) { addingSsh = false }
 }
 
@@ -382,7 +387,7 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
     var menu by remember { mutableStateOf(false) }
     var groups by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
-    if (editing) ComputerEditSheet(model, c) { editing = false }
+    if (editing) ComputerEditPage(model, c) { editing = false }
     val isCurrent = c.id == currentId
     val conn = model.connection
     val events = model.streamEvents
@@ -663,8 +668,7 @@ private fun FailureLabel(text: String, color: Color = MaterialTheme.colorScheme.
 private fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, close: () -> Unit, retry: () -> Unit) {
     var signingIn by remember { mutableStateOf(false) }
     if (signingIn) {
-        val done = { model.account.error = null; signingIn = false }
-        Dialog(onDismissRequest = done, properties = DialogProperties(usePlatformDefaultWidth = false)) { SignInScreen(model, done) }
+        SignInPage(model) { signingIn = false }
     }
     ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 16.dp)) {
@@ -691,88 +695,145 @@ private fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, close
     }
 }
 
-/// 编辑: a computer's name on this phone, and how its desktop is watched from here. Only what was
-/// changed becomes the computer's own; the rest follows the app's.
-@OptIn(ExperimentalMaterial3Api::class)
+/// The choices of 桌面分辨率: 手机比例, the computer's own, a few sizes, and one typed in.
+private val screenSizes = listOf("1280x720", "1280x800", "1440x900", "1600x1000", "1920x1080")
+
+/// 编辑: a computer's name on this phone, and how it is watched from here. Only what was changed becomes
+/// the computer's own; the rest follows what the app starts with.
 @Composable
-private fun ComputerEditSheet(model: AppModel, c: Computer, close: () -> Unit) {
+private fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
     val prefs = LocalContext.current.getSharedPreferences("anyremote", android.content.Context.MODE_PRIVATE)
     val own = remember { model.prefsOf(c.id) }
-    val mode0 = remember { PortraitMode.desktop(own.mode) }
-    val privacy0 = remember { own.privacy ?: prefs.getBoolean("desktopPrivacy", true) }
-    val screen0 = remember { if (mode0 == PortraitMode.REFLOW) "phone" else own.screen ?: "native" }
-    var name by remember { mutableStateOf(c.name) }
-    var privacy by remember { mutableStateOf(privacy0) }
-    val sizes = listOf("1280x720", "1280x800", "1440x900", "1600x1000", "1920x1080")
-    var screen by remember { mutableStateOf(if (screen0 == "phone" || screen0 == "native" || screen0 in sizes) screen0 else "custom") }
-    // A resolution typed in (自定义). The Mac's virtual screen goes no further (platform.exactScreenMax).
-    val sides = 640L..1920L
-    var customW by remember { mutableStateOf((own.screenSize?.first ?: 1440L).toString()) }
-    var customH by remember { mutableStateOf((own.screenSize?.second ?: 900L).toString()) }
-    val customSize = run {
-        val w = customW.toLongOrNull()
-        val h = customH.toLongOrNull()
-        if (w != null && h != null && w in sides && h in sides) "${w / 2 * 2}x${h / 2 * 2}" else null
+    val was = remember {
+        ComputerEdit(
+            name = c.name, mode = PortraitMode.desktop(own.mode), screen = own.screen ?: "native",
+            quality = StreamQuality.of(own.quality ?: prefs.getString(StreamQuality.KEY, null)),
+            sound = model.sound.of(c.id), privacy = own.privacy ?: prefs.getBoolean("desktopPrivacy", true),
+        )
     }
-    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-
-    fun save() {
-        var p = own
-        if (name.trim() != c.name) p = p.copy(name = name.trim().ifEmpty { null })
-        if (privacy != privacy0) p = p.copy(privacy = privacy)
-        val picked = if (screen == "custom") customSize ?: return else screen
-        if (picked != screen0) {
-            // A wide screen on an upright phone: all of it at once, unless another way was picked.
-            val mode = if (picked == "phone") PortraitMode.REFLOW else if (mode0 == PortraitMode.REFLOW) PortraitMode.FIT_WIDTH else mode0
-            p = p.copy(mode = mode.name, screen = picked.takeIf { it != "phone" && it != "native" })
-        }
-        model.setPrefs(c.id, p)
+    var e by remember { mutableStateOf(was) }
+    var showing by remember { mutableStateOf(false) }
+    var qualities by remember { mutableStateOf(false) }
+    var password by remember { mutableStateOf(false) }
+    // From the latest: the connection may have changed something of this computer's meanwhile.
+    val save = {
+        model.setPrefs(c.id, e.applied(model.prefsOf(c.id), was))
         close()
     }
-
-    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)
-                .imePadding().navigationBarsPadding().padding(bottom = 16.dp),
-        ) {
-            Text("编辑电脑", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
-                name, { name = it }, label = { Text("名字") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                supportingText = { Text("只改这台手机上显示的名字，留空就用电脑自己的名字。") },
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("隐私屏保")
-                    Text("看整个桌面时，电脑自己的屏幕保持黑屏", style = MaterialTheme.typography.bodySmall, color = quiet)
-                }
-                Switch(privacy, { privacy = it })
+    SubPage("编辑电脑", close, back = "取消", action = { TextButton(onClick = save) { Text("保存", fontWeight = FontWeight.SemiBold) } }) {
+        item {
+            Group("") {
+                OutlinedTextField(
+                    e.name, { e = e.copy(name = it) }, label = { Text("名字") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                )
             }
-            Spacer(Modifier.height(16.dp))
-            Text("桌面分辨率")
-            Text("“电脑原来的”打开最快；其他的要等几秒，电脑屏幕会黑一下，退出后自动还原。目前只支持 Mac，电脑上的 AnyRemote 也要是新版。", style = MaterialTheme.typography.bodySmall, color = quiet)
-            (listOf("phone" to "手机比例", "native" to "电脑原来的") + sizes.map { it to it.replace("x", " × ") } + ("custom" to "自定义")).forEach { (v, label) ->
-                Row(Modifier.fillMaxWidth().clickable { screen = v }, verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = screen == v, onClick = { screen = v })
-                    Text(label)
+            Note("只改这台手机上显示的名字，留空就用电脑自己的名字。")
+        }
+        item {
+            Group("看它的画面时") {
+                Row2("显示方式", "${e.mode.title} ›") { showing = true }
+                Divider()
+                Box {
+                    Row2("画质", "${e.quality.title} ›") { qualities = true }
+                    QualityMenu(qualities, e.quality, { qualities = false }) { e = e.copy(quality = it); qualities = false }
                 }
+                Divider()
+                SwitchRow("播放它的声音", null, e.sound) { e = e.copy(sound = it) }
+                Divider()
+                SwitchRow("隐私屏保", "看整个桌面时，它自己的屏幕保持黑屏", e.privacy) { e = e.copy(privacy = it) }
             }
-            if (screen == "custom") {
-                val number = KeyboardOptions(keyboardType = KeyboardType.Number)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(customW, { customW = it }, Modifier.weight(1f), label = { Text("宽") }, singleLine = true, keyboardOptions = number, isError = customSize == null)
-                    Text("×")
-                    OutlinedTextField(customH, { customH = it }, Modifier.weight(1f), label = { Text("高") }, singleLine = true, keyboardOptions = number, isError = customSize == null)
-                }
-                if (customSize == null) {
-                    Text("宽和高都要在 ${sides.first} 到 ${sides.last} 之间", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                }
-            }
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = close) { Text("取消") }
-                FilledTonalButton(onClick = { save() }, enabled = screen != "custom" || customSize != null) { Text("保存") }
-            }
+            Note("在画面底部的「显示」里换了，也会记在这台电脑上。")
+        }
+        if (c.saved != null) item {
+            val saved = remember(password, model.unlock.settings) { model.unlock.entries().any { it.hostId == c.id && it.saved } }
+            Group("锁屏时") { Row2("开机密码", if (saved) "已保存 ›" else "未保存 ›") { password = true } }
         }
     }
+    if (showing) DisplayModePage(e, e.name.ifBlank { c.name }, { e = it }) { showing = false }
+    if (password) UnlockPasswordDialog(model, c.id, save) { password = false }
+}
+
+/// What 编辑 shows of a computer.
+internal data class ComputerEdit(
+    val name: String, val mode: PortraitMode, val screen: String,
+    val quality: StreamQuality, val sound: Boolean, val privacy: Boolean,
+) {
+    /// The computer's settings with what was changed since was.
+    fun applied(to: ComputerPrefs, was: ComputerEdit): ComputerPrefs {
+        var p = to
+        if (name.trim() != was.name) p = p.copy(name = name.trim().ifEmpty { null })
+        if (mode != was.mode) p = p.copy(mode = mode.name, windowMode = mode.name) // for its desktop and its windows
+        if (mode == PortraitMode.REFLOW) p = p.copy(screen = null)
+        else if (screen != was.screen) p = p.copy(screen = screen.takeIf { it != "native" })
+        if (quality != was.quality) p = p.copy(quality = quality.id)
+        if (sound != was.sound) p = p.copy(sound = sound)
+        if (privacy != was.privacy) p = p.copy(privacy = privacy)
+        return p
+    }
+}
+
+/// 编辑 › 显示方式: how the computer fits the phone, each way with what it does; and, for the ways that
+/// don't reshape it, its desktop's resolution.
+@Composable
+private fun DisplayModePage(e: ComputerEdit, name: String, change: (ComputerEdit) -> Unit, close: () -> Unit) {
+    // The Mac's virtual screen goes no further (platform.exactScreenMax).
+    val sides = 640L..1920L
+    var custom by remember { mutableStateOf(e.screen != "native" && e.screen !in screenSizes) }
+    var w by remember { mutableStateOf(e.screen.substringBefore("x").toLongOrNull()?.toString() ?: "1440") }
+    var h by remember { mutableStateOf(e.screen.substringAfter("x", "").toLongOrNull()?.toString() ?: "900") }
+    fun size(): String? {
+        val a = w.toLongOrNull()
+        val b = h.toLongOrNull()
+        return if (a != null && b != null && a in sides && b in sides) "${a / 2 * 2}x${b / 2 * 2}" else null
+    }
+    SubPage("显示方式", close) {
+        item {
+            Group("") {
+                PortraitMode.entries.forEachIndexed { i, m ->
+                    if (i > 0) Divider()
+                    PickRow(m.title, m.detail, e.mode == m) { change(e.copy(mode = m)) }
+                }
+            }
+            Note("只对「$name」有效。")
+        }
+        if (e.mode != PortraitMode.REFLOW) item {
+            Group("桌面分辨率") {
+                (listOf("native" to "电脑原来的") + screenSizes.map { it to it.replace("x", " × ") }).forEach { (v, label) ->
+                    PickRow(label, null, !custom && e.screen == v) { custom = false; change(e.copy(screen = v)) }
+                    Divider()
+                }
+                PickRow("自定义", null, custom) { custom = true; size()?.let { change(e.copy(screen = it)) } }
+                if (custom) {
+                    val number = KeyboardOptions(keyboardType = KeyboardType.Number)
+                    val bad = size() == null
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    ) {
+                        OutlinedTextField(w, { w = it; size()?.let { s -> change(e.copy(screen = s)) } }, Modifier.weight(1f), label = { Text("宽") }, singleLine = true, keyboardOptions = number, isError = bad)
+                        Text("×")
+                        OutlinedTextField(h, { h = it; size()?.let { s -> change(e.copy(screen = s)) } }, Modifier.weight(1f), label = { Text("高") }, singleLine = true, keyboardOptions = number, isError = bad)
+                    }
+                    Text(
+                        "宽和高都要在 ${sides.first} 到 ${sides.last} 之间", style = MaterialTheme.typography.bodySmall,
+                        color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp, 8.dp),
+                    )
+                }
+            }
+            Note("“电脑原来的”打开最快；其他的要等几秒，电脑屏幕会黑一下，退出后自动还原。目前只支持 Mac，电脑上的 AnyRemote 也要是新版。")
+        }
+    }
+}
+
+@Composable
+private fun PickRow(title: String, sub: String?, on: Boolean, pick: () -> Unit) = Row(
+    verticalAlignment = Alignment.CenterVertically,
+    modifier = Modifier.fillMaxWidth().clickable(role = Role.RadioButton, onClick = pick).padding(horizontal = 16.dp, vertical = 12.dp),
+) {
+    Column(Modifier.weight(1f)) {
+        Text(title)
+        if (sub != null) Small(sub)
+    }
+    if (on) Icon(Icons.Filled.Check, "已选", tint = MaterialTheme.colorScheme.primary)
 }

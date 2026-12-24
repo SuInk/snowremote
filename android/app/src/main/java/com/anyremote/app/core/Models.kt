@@ -193,8 +193,12 @@ data class ComputerPrefs(
     val mode: String? = null,
     /// Its desktop's resolution while watched, "1440x900" in points; null: phone-shaped or its own, by mode.
     val screen: String? = null,
+    /// How a single window of it shows (PortraitMode).
+    val windowMode: String? = null,
     /// 画质 (StreamQuality).
     val quality: String? = null,
+    /// Its sound plays on the phone while its picture is watched.
+    val sound: Boolean? = null,
 ) {
     val screenSize: Pair<Long, Long>?
         get() = screen?.split("x")?.mapNotNull { it.toLongOrNull() }?.takeIf { it.size == 2 }?.let { it[0] to it[1] }

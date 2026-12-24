@@ -679,8 +679,12 @@ struct ComputerPrefs: Codable, Equatable {
     var mode: String?
     /// Its desktop's resolution while watched, "1440x900" in points; nil: phone-shaped or its own, by mode.
     var screen: String?
+    /// How a single window of it shows (PortraitMode).
+    var windowMode: String?
     /// 画质 (StreamQuality).
     var quality: String?
+    /// Its sound plays on the phone while its picture is watched.
+    var sound: Bool?
 
     var screenSize: (Int, Int)? {
         let p = (screen ?? "").split(separator: "x").compactMap { Int($0) }
