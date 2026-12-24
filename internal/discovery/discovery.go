@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"anyremote/internal/protocol"
+	"anyremote/internal/quietexec"
 	"anyremote/internal/tailnet"
 	"anyremote/internal/wgnet"
 )
@@ -599,7 +600,7 @@ func tailscalePeerIPs() []string {
 	if tailscaleBinPath == "" {
 		return nil
 	}
-	raw, err := exec.Command(tailscaleBinPath, "status", "--json").Output()
+	raw, err := quietexec.Command(tailscaleBinPath, "status", "--json").Output()
 	if err != nil || len(raw) == 0 {
 		return nil
 	}

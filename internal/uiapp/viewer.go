@@ -31,6 +31,10 @@ import (
 
 // viewerSpawns says whether this app opens remote windows in viewers: any desktop main window does
 // when running as a real app window (not a viewer itself, phone layout, or headless go test).
+//
+// On Windows and Linux not when only the app's own Tailscale node reaches the computer: a viewer
+// would start that node a second time, the two would take the connection from each other, and it
+// would load for good. The window opens in this one then, over the connection there is.
 func (a *App) viewerSpawns() bool {
 	if a.viewer || !a.desktop || a.conn == nil || a.win == nil {
 		return false
@@ -39,7 +43,7 @@ func (a *App) viewerSpawns() bool {
 		return viewerBundle() != ""
 	}
 	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
-		return viewerExecutable() != ""
+		return viewerExecutable() != "" && !viewerNeedsTailnet(a.conn.Endpoint())
 	}
 	return false
 }

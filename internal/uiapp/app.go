@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
+	"log"
 	"math"
 	"net"
 	"os/exec"
@@ -220,6 +221,7 @@ type App struct {
 	videoQ            chan protocol.VideoFrame // HEVC/H.264 pictures: every one, in order
 	activeStreamCodec string                   // codec currently requested on conn ("hevc444", "hevc", "")
 	cantFullColor     bool                     // host or local hardware failed HEVC 4:4:4; fall back to 4:2:0
+	cantVideo         bool                     // this computer's decoder failed: pictures come as JPEG
 	useRGBADecode     atomic.Bool              // decode HEVC 4:4:4 directly to 32-bit RGBA to preserve colored UI text
 	lastKeyReq        time.Time
 	slowDecode        bool        // decoding 120 pictures a second took too long here: ask for 60
@@ -388,7 +390,7 @@ func (a *App) wantFullColorVideo() bool {
 }
 
 func (a *App) desiredStreamCodec() string {
-	if !platform.CanDecodeVideo() {
+	if a.cantVideo || !platform.CanDecodeVideo() {
 		return ""
 	}
 	if a.wantFullColorVideo() {
@@ -2266,6 +2268,16 @@ func (a *App) noteDecode(p *decodePace, began time.Time) {
 	})
 }
 
+// videoFailed asks for JPEG pictures from now on: slower, but they show, where a decoder that
+// can't decode would leave the window loading for good.
+func (a *App) videoFailed() {
+	if !a.cantVideo {
+		a.cantVideo = true
+		log.Printf("video: the decoder does not work here, JPEG pictures instead")
+		a.pushStreamSettings()
+	}
+}
+
 // videoDecodeWorker decodes video pictures with VideoToolbox:
 // - Full-chroma 32-bit RGBA when HEVC 4:4:4 is active (razor-sharp colored UI text & code);
 // - Zero-copy GPU NV12 when 4:2:0 video is active (流畅 / 省流 / H.264).
@@ -2273,7 +2285,7 @@ func (a *App) videoDecodeWorker() {
 	var pics [4]platform.VideoPicture
 	var rgbas [4]*image.RGBA
 	next := 0
-	rgbaFailStreak := 0
+	keyFails := 0 // keyframes in a row that didn't decode; what follows one can't either
 	var pace decodePace
 	for {
 		select {
@@ -2287,9 +2299,11 @@ func (a *App) videoDecodeWorker() {
 				slot := &rgbas[next]
 				switch platform.DecodeVideoRGBA(vf.Data, true, slot) {
 				case -1:
-					rgbaFailStreak++
-					if rgbaFailStreak >= 4 {
-						rgbaFailStreak = 0
+					if protocol.VideoIsKeyframe(vf.Codec, vf.Data) {
+						keyFails++
+					}
+					if keyFails >= 2 {
+						keyFails = 0
 						a.runUI(func() {
 							if !a.cantFullColor {
 								a.cantFullColor = true
@@ -2302,7 +2316,7 @@ func (a *App) videoDecodeWorker() {
 				case 0:
 					continue
 				}
-				rgbaFailStreak = 0
+				keyFails = 0
 				a.noteDecode(&pace, began)
 				rgba := *slot
 				next = (next + 1) % len(rgbas)
@@ -2328,11 +2342,19 @@ func (a *App) videoDecodeWorker() {
 			pic := &pics[next]
 			switch platform.DecodeVideo(vf.Data, vf.Codec != protocol.CodecH264, pic) {
 			case -1:
+				if protocol.VideoIsKeyframe(vf.Codec, vf.Data) {
+					keyFails++
+				}
+				if keyFails >= 3 {
+					keyFails = 0
+					a.runUI(a.videoFailed)
+				}
 				a.askKeyframe(vf.WindowID)
 				continue
 			case 0:
 				continue
 			}
+			keyFails = 0
 			a.noteDecode(&pace, began)
 			next = (next + 1) % len(pics)
 			img := &ui.YUVImage{Format: ui.NV12, Width: pic.W, Height: pic.H,
