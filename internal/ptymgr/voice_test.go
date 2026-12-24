@@ -77,6 +77,27 @@ func TestSendPrompt(t *testing.T) {
 	}
 }
 
+// Codex says only in its title that it waits for an answer once it has waited a while: speech must not
+// answer it then either.
+func TestSendPromptLeavesCodexsQuestionAlone(t *testing.T) {
+	m := NewManager(nil)
+	defer m.CloseAll()
+	codex, err := m.Create(protocol.TermCreateRequest{PresetID: "codex", Args: []string{"-c",
+		`printf 'Allow Computer Use?'; i=0; while [ $i -lt 400 ]; do printf '\033[?2026h\033[39m\033[49m\033[0m\033[?2026l'; i=$((i+1)); done; ` +
+			`printf '\033]0;[ ! ] Action Required | project\007'; read y; echo "ANSWERED"`}}, "/bin/sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the question", 3*time.Second, func() bool { return codex.Info().AIStatus == protocol.AIApproval })
+	if err := codex.SendPrompt("继续"); err == nil {
+		t.Fatal("speech was typed into the question")
+	}
+	time.Sleep(300 * time.Millisecond)
+	if strings.Contains(screenOf(codex), "ANSWERED") {
+		t.Fatal("the question was answered")
+	}
+}
+
 // A plain shell automatically enables VoiceText while an AI CLI agent runs in its foreground,
 // wraps prompts in bracketed paste only when DECSET 2004 is active, and disables Voice as soon as
 // the agent exits back to the shell prompt.

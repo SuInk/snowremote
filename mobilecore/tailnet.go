@@ -64,5 +64,6 @@ func (c *Core) refreshRoute() {
 	withRoute(&s, cli)
 	if s.TailnetPath != before.TailnetPath || s.TailnetAddr != before.TailnetAddr {
 		c.setState(s)
+		go cli.MeasureRTT()
 	}
 }

@@ -975,7 +975,12 @@ final class AppModel: ObservableObject {
 
     func refreshState() {
         core?.refreshState()
+        core?.measureLatency()
     }
+
+    /// Times the way to the computer once (rttMs). It is done all the time only while a picture is
+    /// watched: otherwise that would cost traffic for nothing.
+    func measureLatency() { core?.measureLatency() }
 
     func launchApp(_ app: AppEntry) {
         core?.launchApp(app.id)

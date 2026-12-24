@@ -382,6 +382,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint, fallback string, 
 		ICEServers:          stunServers,
 		PreDialedConn:       preConn,
 		PreDialedViaTailnet: preVia,
+		RTTOnAsk:            true,
 		Callbacks: clientconn.Callbacks{
 			OnSnapshot: func(s protocol.StateSnapshot) {
 				if c.current(seq) {
@@ -458,6 +459,10 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint, fallback string, 
 			OnRTT: func(ms int64) {
 				if c.current(seq) {
 					c.emit(EventRTT, map[string]int64{"ms": ms})
+				}
+			},
+			OnBeat: func() {
+				if c.current(seq) {
 					c.refreshRoute()
 				}
 			},
@@ -586,6 +591,15 @@ func splitList(s string) []string {
 func (c *Core) RefreshState() {
 	if cli := c.client(); cli != nil {
 		_ = cli.RefreshState()
+	}
+}
+
+// MeasureLatency times the way to the computer once; EventRTT brings the result. It also happens on
+// connecting, on coming back to the app, when the way there changes and, every few seconds, while a
+// picture is watched, and not otherwise.
+func (c *Core) MeasureLatency() {
+	if cli := c.client(); cli != nil {
+		go cli.MeasureRTT()
 	}
 }
 

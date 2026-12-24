@@ -1,6 +1,7 @@
 package clientconn
 
 import (
+	"context"
 	"time"
 
 	"anyremote/internal/protocol"
@@ -51,6 +52,42 @@ func (c *Client) CheckAlive(wait, quietFor time.Duration, quiet func()) bool {
 			return false
 		case <-tk.C:
 		}
+	}
+}
+
+// MeasureRTT times three round trips to the computer and tells OnRTT the quickest: the first after a
+// quiet while is slow when the phone's Wi-Fi was dozing. While one is under way another does nothing.
+func (c *Client) MeasureRTT() {
+	if !c.measuring.CompareAndSwap(false, true) {
+		return
+	}
+	defer c.measuring.Store(false)
+	ctx, cancel := context.WithTimeout(context.Background(), clientReadTimeout)
+	defer cancel()
+	best := int64(-1)
+	for range 3 {
+		sent := time.Now()
+		ch, forget, err := c.ask(protocol.MsgPing, protocol.PingPayload{ClientTimeMs: sent.UnixMilli()})
+		if err != nil {
+			break
+		}
+		var p protocol.PingPayload
+		err = c.await(ctx, ch, &p)
+		took := time.Since(sent).Milliseconds()
+		forget()
+		if err != nil {
+			break
+		}
+		if best < 0 || took < best {
+			best = took
+		}
+	}
+	if best < 0 {
+		return
+	}
+	c.rttMs.Store(best)
+	if c.cb.OnRTT != nil {
+		c.cb.OnRTT(best)
 	}
 }
 

@@ -310,6 +310,7 @@ private struct CurrentConnectionRow: View {
         .onAppear {
             model.loadScreenStill(s.host.hostID)
             model.requestScreenStill()
+            model.measureLatency()
         }
         .cardSwipe([CardAction("断开", "xmark", .red) { model.disconnect() }])
         // Long press: straight to what the computer is used for, without going through its desktop.
@@ -392,18 +393,53 @@ private struct CurrentConnectionRow: View {
                         Text(s.phase == .connected ? "正在打开…" : "正在连接…").font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
                     }
                 } else {
-                    Text(statusText(s)).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
+                    RouteLine(route: model.route(), short: model.route(short: true), ms: model.rttMs, wraps: !s.route.isEmpty)
                 }
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, 4)
     }
+}
 
-    private func statusText(_ s: ConnectionState) -> String {
-        var parts = [model.route()]
-        if let ms = model.rttMs { parts.append("\(ms) ms") }
-        return parts.joined(separator: " · ")
+/// How the connected computer is reached, and how long it takes. The time is never cut off: where the
+/// two don't fit side by side the route is said shorter, then the time goes under it — or, for a short
+/// one (局域网, P2P), stays beside it in smaller letters.
+struct RouteLine: View {
+    let route: String
+    let short: String
+    let ms: Int?
+    /// Tailscale and WireGuard: too long for one line on a narrow phone.
+    let wraps: Bool
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            line(route)
+            line(short)
+            if wraps {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(short).lineLimit(1)
+                    if let ms { Text("\(ms) ms").lineLimit(1) }
+                }
+            } else {
+                line(short).dynamicTypeSize(...DynamicTypeSize.xLarge).minimumScaleFactor(0.5)
+            }
+        }
+        .font(.subheadline.monospacedDigit())
+        .foregroundStyle(Color.secondary)
+    }
+
+    private func line(_ route: String) -> some View {
+        // Room for three digits whatever the time is now, so it doesn't jump about as the time changes.
+        ZStack(alignment: .leading) {
+            if let ms {
+                Text("\(route) · \(max(ms, 888)) ms").hidden()
+                Text("\(route) · \(ms) ms")
+            } else {
+                Text(route)
+            }
+        }
+        .lineLimit(1)
     }
 }
 

@@ -189,6 +189,17 @@ func (w *watcher) result() (p50, p95 float64, n, gaps int, via string) {
 	return s[len(s)/2], s[len(s)*95/100], len(s), w.gaps, w.via
 }
 
+// noteStats keeps the numbers of the last second with pictures that came: over a WebSocket losing
+// packets a whole second may have none, and then there is no delay to tell.
+func (w *watcher) noteStats(st protocol.StreamStats) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.via = st.Via
+	if st.FPS > 0 && st.DeliveryMs > 0 {
+		w.stats = st
+	}
+}
+
 func (w *watcher) viaIs(want string) func() bool {
 	return func() bool { w.mu.Lock(); defer w.mu.Unlock(); return w.via == want }
 }
@@ -234,7 +245,7 @@ func goAway(t *testing.T, l *awayLink, hostUDP bool) *watcher {
 		},
 		Callbacks: clientconn.Callbacks{
 			OnVideoFrame:  w.onVideo,
-			OnStreamStats: func(st protocol.StreamStats) { w.mu.Lock(); w.via, w.stats = st.Via, st; w.mu.Unlock() },
+			OnStreamStats: w.noteStats,
 		},
 	})
 	if err != nil {
