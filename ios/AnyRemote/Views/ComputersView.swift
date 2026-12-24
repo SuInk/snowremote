@@ -1079,6 +1079,7 @@ private struct ArrangeBar: View {
     let current: String
     let clear: () -> Void
     @State private var deleting = false
+    @State private var deletingGroup: String?
 
     var body: some View {
         let plan = DeletePlan(picked: picked, current: current)
@@ -1087,6 +1088,26 @@ private struct ArrangeBar: View {
                 .frame(maxWidth: .infinity, minHeight: 50)
                 .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
                 .disabled(picked.isEmpty)
+            Menu {
+                ForEach(model.computerGroups, id: \.self) { g in
+                    Button(g, role: .destructive) { deletingGroup = g }
+                }
+            } label: {
+                Label("删除分组", systemImage: "folder.badge.minus")
+                    .frame(maxWidth: .infinity, minHeight: 50).contentShape(Capsule())
+            }
+            .foregroundStyle(model.computerGroups.isEmpty ? Color.secondary : Color.red)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+            .disabled(model.computerGroups.isEmpty)
+            .confirmationDialog("删除分组「\(deletingGroup ?? "")」？", isPresented: Binding(
+                get: { deletingGroup != nil },
+                set: { if !$0 { deletingGroup = nil } }
+            ), titleVisibility: .visible) {
+                Button("删除", role: .destructive) { if let g = deletingGroup { model.deleteGroup(g) } }
+                Button("取消", role: .cancel) { deletingGroup = nil }
+            } message: {
+                Text("分组里的电脑不会被删除，会回到「我的设备」。")
+            }
             Button(role: .destructive) { deleting = true } label: {
                 Label("删除", systemImage: "trash").frame(maxWidth: .infinity, minHeight: 50).contentShape(Capsule())
             }
