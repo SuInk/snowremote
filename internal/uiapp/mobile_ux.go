@@ -577,7 +577,7 @@ func (a *App) renderMobileStreamSheet(c *ui.Context, winInfo protocol.WindowInfo
 					if modeIdx < 0 || modeIdx > 3 {
 						modeIdx = 1
 					}
-					if i := macSelect(c, "ms-layout", []string{tr("竖屏重排"), tr("等高分栏"), tr("掌机触控"), tr("90°满屏")}, modeIdx, 0); i >= 0 {
+					if i := macSelect(c, "ms-layout", []string{tr("跟随手机"), tr("等高分栏"), tr("掌机触控"), tr("90°满屏")}, modeIdx, 0); i >= 0 {
 						a.SetPortraitConvertMode(PortraitConvertMode(i))
 					}
 				})

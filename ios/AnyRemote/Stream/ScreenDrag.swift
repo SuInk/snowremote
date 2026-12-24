@@ -36,7 +36,7 @@ enum ScreenDrag: Equatable {
     }
 }
 
-/// 手机比例 and 竖屏重排 with an app that won't go as narrow as the phone (QQ, for one): the picture
+/// 跟随手机 with an app that won't go as narrow as the phone (QQ, for one): the picture
 /// fills the screen's height and slides sideways, so that text is as large as in any other app.
 /// Showing all of it made text and buttons too small. The Android app has the same rules (ScreenDrag.kt).
 enum WideFill {

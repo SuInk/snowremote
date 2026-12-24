@@ -336,7 +336,7 @@ func (a *App) buildWindowActionMenu(m *ui.Menu, app protocol.AppEntry, win proto
 		a.saveSettings()
 		a.openWindowStream(win, false)
 	}
-	if m.Item(tr("以「竖屏满屏重排」模式打开")).Chosen() {
+	if m.Item(tr("以「跟随手机」模式打开")).Chosen() {
 		a.settings.ViewOnly = false
 		a.saveSettings()
 		a.openWindowStream(win, true)

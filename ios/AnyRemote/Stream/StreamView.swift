@@ -922,7 +922,7 @@ private struct StreamControls<Split: View, Back: View>: View {
         switch item {
         case .reflow, .columns, .handheld, .rotate, .fitWidth:
             if let m = item.mode {
-                cell(m.symbol, m.title(desktop: session.target.isDesktop), selected: session.mode == m) { session.mode = m }
+                cell(m.symbol, m.title, selected: session.mode == m) { session.mode = m }
             }
         case .quality:
             Menu {

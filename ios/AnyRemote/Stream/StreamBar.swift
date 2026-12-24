@@ -173,7 +173,7 @@ enum DisplayItem: String, EditableItem {
         case .privacy: return "隐私屏保"
         case .home: return "主屏幕"
         case .share: return "分享"
-        default: return mode?.title(desktop: true) ?? rawValue
+        default: return mode?.title ?? rawValue
         }
     }
 
@@ -189,10 +189,7 @@ enum DisplayItem: String, EditableItem {
     }
 
     var note: String? {
-        switch self {
-        case .reflow: return "看单个窗口时叫「\(PortraitMode.reflow.title)」"
-        default: return forDesktop.map { $0 ? "看整个桌面时才有" : "看单个窗口时才有" }
-        }
+        forDesktop.map { $0 ? "看整个桌面时才有" : "看单个窗口时才有" }
     }
 
     var startsHidden: Bool { false }

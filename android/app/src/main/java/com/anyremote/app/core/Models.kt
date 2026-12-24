@@ -185,7 +185,7 @@ data class ComputerPrefs(
     val name: String? = null,
     /// 隐私屏保 while watching its whole desktop.
     val privacy: Boolean? = null,
-    /// How its whole desktop fits the phone (PortraitMode); with screen, never 手机比例.
+    /// How its whole desktop fits the phone (PortraitMode); with screen, never 跟随手机.
     val mode: String? = null,
     /// Its desktop's resolution while watched, "1440x900" in points; null: phone-shaped or its own, by mode.
     val screen: String? = null,

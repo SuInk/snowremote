@@ -1195,7 +1195,7 @@ func (a *App) renderStreamStudio(c *ui.Context, winW, winH, bottomSafe float32) 
 						lbl string
 						m   PortraitConvertMode
 					}{
-						{tr("竖屏重排"), ConvertPortraitReflow},
+						{tr("跟随手机"), ConvertPortraitReflow},
 						{tr("等高分栏"), ConvertColumnSlice},
 						{tr("掌机半屏"), ConvertHandheldSplit},
 						{tr("90°满屏"), ConvertRotate90},

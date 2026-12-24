@@ -650,7 +650,7 @@ struct SavedComputer: Codable, Identifiable, Equatable {
 struct ComputerPrefs: Codable, Equatable {
     /// 隐私屏保 while watching its whole desktop.
     var privacy: Bool?
-    /// How its whole desktop fits the phone (PortraitMode); with `screen`, never 手机比例.
+    /// How its whole desktop fits the phone (PortraitMode); with `screen`, never 跟随手机.
     var mode: String?
     /// Its desktop's resolution while watched, "1440x900" in points; nil: phone-shaped or its own, by mode.
     var screen: String?

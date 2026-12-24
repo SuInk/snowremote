@@ -33,7 +33,7 @@ const (
 type PortraitConvertMode int
 
 const (
-	ConvertPortraitReflow PortraitConvertMode = iota // 竖屏重排：将远端流式窗口重设为手机竖向比例，退出自动还原
+	ConvertPortraitReflow PortraitConvertMode = iota // 跟随手机：将远端流式窗口重设为手机竖向比例，退出自动还原
 	ConvertColumnSlice                               // 等高分栏：高度撑满竖屏零黑边，左/中/右三栏横向切换（适合宽屏多栏 IDE）
 	ConvertHandheldSplit                             // 掌机半屏：上屏无黑边全景 + 下屏磨砂大拇指触控板与滚轮滑槽
 	ConvertRotate90                                  // 90° 满屏：免解系统方向锁，画面旋转 90° 铺满整块竖屏并逆向映射触控

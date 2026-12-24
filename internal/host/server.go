@@ -1140,6 +1140,7 @@ type clientConn struct {
 	streamMu sync.Mutex
 	streams  map[uint32]*winStream // the windows being watched, by window ID
 	primary  uint32                // the one opened first or alone
+	clicks   atomic.Uint32         // clicks played, to know the last one (reportTextFocus)
 	abr      *adaptiveController
 	boost    streamBoost
 	wantFPS  atomic.Int32 // pictures a second the device's screen can show
@@ -2206,6 +2207,9 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	c.srv.syncSleepAssertion()
 
 	go c.watchAppPopupsAndClipboard(ctx, req.WindowID)
+	if fi, ok := c.srv.plat.(platform.FocusInspector); ok {
+		go fi.TextInputAt(req.WindowID, -1, -1) // nowhere: only so the app has its text boxes ready by the first click
+	}
 	if first {
 		go c.sendStreamStats(ctx)
 	}
@@ -2432,15 +2436,40 @@ func (c *clientConn) injectInput(ev protocol.InputEvent) {
 	}
 }
 
-// reportTextFocus tells the phone whether a click put the focus in a text box.
+// How long after a click to look for the focus in a text box: some apps take a moment to move it, and
+// one just asked for its accessibility tree takes seconds to build it (the answer is then unknown).
+var (
+	textFocusFirst   = 80 * time.Millisecond // the window comes to the front with the click
+	textFocusEvery   = 150 * time.Millisecond
+	textFocusFor     = 600 * time.Millisecond
+	textFocusUnknown = 5 * time.Second
+)
+
+// reportTextFocus tells the phone whether a click put the focus in a text box. A later click ends it.
 func (c *clientConn) reportTextFocus(windowID uint32, rx, ry float64) {
 	fi, ok := c.srv.plat.(platform.FocusInspector)
 	if !ok {
 		return
 	}
-	time.Sleep(80 * time.Millisecond) // the window comes to the front with the click
+	click := c.clicks.Add(1)
+	start := time.Now()
+	time.Sleep(textFocusFirst)
 	editable, known := fi.TextInputAt(windowID, rx, ry)
-	if !known {
+	for !editable {
+		limit := textFocusFor
+		if !known {
+			limit = textFocusUnknown
+		}
+		if time.Since(start) >= limit {
+			break
+		}
+		time.Sleep(textFocusEvery)
+		if c.clicks.Load() != click {
+			return
+		}
+		editable, known = fi.TextInputAt(windowID, rx, ry)
+	}
+	if !known || c.clicks.Load() != click {
 		return
 	}
 	out, _ := protocol.NewEnvelope(protocol.MsgTextFocus, "", protocol.TextFocus{WindowID: windowID, Editable: editable})

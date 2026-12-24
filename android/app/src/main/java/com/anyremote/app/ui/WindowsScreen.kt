@@ -596,7 +596,7 @@ fun PermissionBanner(host: HostInfo, modifier: Modifier = Modifier, compact: Boo
         }
         Spacer(Modifier.height(6.dp))
         if (!host.screenRecordingGranted) PermissionLine("屏幕录制", "看不到窗口画面和缩略图")
-        if (!host.accessibilityGranted) PermissionLine("辅助功能", "点击、打字、竖屏重排都用不了")
+        if (!host.accessibilityGranted) PermissionLine("辅助功能", "点击、打字、「跟随手机」都用不了")
         if (!compact) {
             Spacer(Modifier.height(6.dp))
             Text(

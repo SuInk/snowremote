@@ -37,7 +37,7 @@ enum class StreamBarItem(
 
 /// A choice in 显示. The iPhone has two more ways for the picture to lie: 掌机半屏 and 90° 满屏.
 enum class DisplayItem(override val id: String, override val title: String, val kind: Kind, override val note: String? = null) : EditableItem {
-    REFLOW("reflow", "手机比例", Kind.SHAPE, "看单个窗口时叫「竖屏重排」"),
+    REFLOW("reflow", "跟随手机", Kind.SHAPE),
     COLUMNS("columns", "等高分栏", Kind.SHAPE),
     FIT_WIDTH("fitWidth", "宽度占满", Kind.SHAPE),
     QUALITY("quality", "画质", Kind.QUALITY),

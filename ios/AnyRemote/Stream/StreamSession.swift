@@ -26,7 +26,7 @@ enum PortraitMode: String, CaseIterable, Identifiable {
     /// window, an iPad isn't.
     static func standard(pad: Bool = onPad) -> PortraitMode { pad ? .fitWidth : .columns }
 
-    /// The name of 手机比例, after what it is shaped like.
+    /// What the picture size of a new screen is called when it is the device's own.
     static let deviceShape = onPad ? "iPad 比例" : "手机比例"
 
     /// How much a picture w × h is scaled in `space`, before any zoom.
@@ -41,7 +41,7 @@ enum PortraitMode: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .reflow: return Self.onPad ? "窗口重排" : "竖屏重排"
+        case .reflow: return Self.onPad ? "跟随 iPad" : "跟随手机"
         case .columns: return "等高分栏"
         case .handheld: return "掌机半屏"
         case .rotate: return "90° 满屏"
@@ -59,11 +59,8 @@ enum PortraitMode: String, CaseIterable, Identifiable {
         }
     }
 
-    /// How a computer's whole desktop opens: as it last did for that computer, phone-shaped (手机比例) at first.
+    /// How a computer's whole desktop opens: as it last did for that computer, phone-shaped (跟随手机) at first.
     static func desktop(_ own: ComputerPrefs) -> PortraitMode { PortraitMode(rawValue: own.mode ?? "") ?? .reflow }
-
-    /// The name in the menu: for a whole screen, reflow makes the screen itself phone-shaped.
-    func title(desktop: Bool) -> String { desktop && self == .reflow ? Self.deviceShape : title }
 
     func detail(desktop: Bool) -> String {
         desktop && self == .reflow ? "电脑屏幕临时变成\(Self.onPad ? " iPad " : "手机")的形状，看得更大，退出时自动还原" : detail
@@ -71,7 +68,7 @@ enum PortraitMode: String, CaseIterable, Identifiable {
 
     var detail: String {
         switch self {
-        case .reflow: return "把电脑上的窗口调成\(Self.deviceShape)，退出时自动还原"
+        case .reflow: return "把电脑上的窗口变成\(Self.onPad ? " iPad " : "手机")屏幕的形状，退出时自动还原"
         case .columns: return "铺满高度，左右滑动看窗口的不同部分"
         case .handheld: return "上面看画面，下面当触控板用"
         case .rotate: return "横过来铺满屏幕"
@@ -576,7 +573,7 @@ final class StreamSession: ObservableObject {
         running = true
         core?.setWindowSink(windowID, s: receiver)
         if awaitsViewport {
-            // 手机比例: the first measure of the picture area starts the stream (viewport's didSet).
+            // 跟随手机: the first measure of the picture area starts the stream (viewport's didSet).
             // Asked for before that, the computer would show the screen as it is, and then have to
             // start all over. Should no measure come, it starts anyway.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
@@ -654,7 +651,7 @@ final class StreamSession: ObservableObject {
         return quality.fullColour(direct: !c.throughRelay) ? "hevc444" : "hevc"
     }
 
-    /// The picture area a whole screen is shaped like (手机比例), in points; zero: the screen as it is.
+    /// The picture area a whole screen is shaped like (跟随手机), in points; zero: the screen as it is.
     private var displayFit: (Int, Int) {
         guard target.isDesktop, mode == .reflow, viewport.width > 0, viewport.height > 0 else { return (0, 0) }
         return (Int(viewport.width.rounded()), Int(viewport.height.rounded()))
@@ -705,7 +702,7 @@ final class StreamSession: ObservableObject {
 
     private func applyMode(from old: PortraitMode) {
         if target.isDesktop {
-            // 手机比例 on or off: the computer makes or drops its phone-shaped screen with a new stream.
+            // 跟随手机 on or off: the computer makes or drops its phone-shaped screen with a new stream.
             if (mode == .reflow) != (old == .reflow), running { pushSettings(restart: true) }
             if mode == .handheld { cursor = CGPoint(x: 0.5, y: 0.5) }
             return

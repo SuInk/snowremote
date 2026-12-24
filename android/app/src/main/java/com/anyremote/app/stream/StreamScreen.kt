@@ -300,7 +300,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     PortraitMode.COLUMNS -> Icons.Outlined.ViewColumn
                     PortraitMode.FIT_WIDTH -> Icons.Outlined.SwapHoriz
                 }
-                RowButton(cell, icon, "显示方式：${mode.title(isDesktop)}", label = "显示") { menu = true }
+                RowButton(cell, icon, "显示方式：${mode.title}", label = "显示") { menu = true }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     // How the connection is.
                     speedText(model, events.stats)?.let {
@@ -318,7 +318,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                             DisplayItem.PRIVACY -> MenuChoice(privacyIcon, d.title, "看整个桌面时，电脑自己的屏幕保持黑屏", privacy) { menu = false; togglePrivacy() }
                             DisplayItem.HOME -> MenuChoice(d.icon, "放到主屏幕") { menu = false; pinHome() }
                             DisplayItem.SHARE -> MenuChoice(d.icon, "分享直达链接") { menu = false; shareLink() }
-                            else -> if (m != null) MenuChoice(d.icon, m.title(isDesktop), m.detail(isDesktop), m == mode) { menu = false; showAs(m) }
+                            else -> if (m != null) MenuChoice(d.icon, m.title, m.detail(isDesktop), m == mode) { menu = false; showAs(m) }
                         }
                     }
                     HorizontalDivider()
@@ -815,7 +815,7 @@ private fun ColumnScope.StreamPane(
     }
     fun update() { core?.setBoost(boost()); core?.updateStream(target.windowId, fps(), maxW(), q.quality, q.adaptive) }
 
-    /// Hands the settings to the core: the phone-shaped screen asked for (手机比例 on the whole
+    /// Hands the settings to the core: the phone-shaped screen asked for (跟随手机 on the whole
     /// desktop, in points), 隐私屏保, then a new stream or the running one's new settings.
     fun push(restart: Boolean) {
         val vp = viewport // the state itself: a copy is a frame behind at the first measure
@@ -839,7 +839,7 @@ private fun ColumnScope.StreamPane(
     DisposableEffect(target.windowId) {
         core?.setWindowSink(target.windowId, decoder)
         core?.setStreamCodec(VideoDecoder.preferredCodec())
-        // 手机比例 on the whole desktop: the first measure of the picture area starts the stream (below).
+        // 跟随手机 on the whole desktop: the first measure of the picture area starts the stream (below).
         // Asked for before that, the computer would show the screen as it is, then start all over.
         if (!isDesktop || currentMode != PortraitMode.REFLOW || viewport.width > 0) push(restart = true)
         onDispose {
@@ -894,7 +894,7 @@ private fun ColumnScope.StreamPane(
         }
     }
 
-    // The whole desktop: 手机比例 on or off makes or drops the computer's phone-shaped screen with
+    // The whole desktop: 跟随手机 on or off makes or drops the computer's phone-shaped screen with
     // a new stream; turning the phone (or the bars changing) reshapes it.
     if (isDesktop) {
         val reflow = mode == PortraitMode.REFLOW
