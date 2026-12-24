@@ -11,11 +11,11 @@ import (
 // macSettingRow is a title, an optional note under it, and a control at the trailing edge.
 func macSettingRow(c *ui.Context, title, sub string, trailing func()) {
 	t := c.Theme()
-	ui.Row(c).FillWidth().MinHeight(44).Padding(8, 12).Gap(12).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().MinHeight(48).Padding(9, 16).Gap(14).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(13)
+			ui.Text(c, title).FontSize(13.5)
 			if sub != "" {
-				ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted)
+				ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted)
 			}
 		})
 		if trailing != nil {
@@ -24,7 +24,7 @@ func macSettingRow(c *ui.Context, title, sub string, trailing func()) {
 	})
 }
 
-func macRowDivider(c *ui.Context) { ui.Divider(c).Margin(0, 12, 0, 12) }
+func macRowDivider(c *ui.Context) { ui.Divider(c).Margin(0, 16, 0, 16) }
 
 // renderMacPermSummary is one line while both permissions are granted, the full rows otherwise.
 func (a *App) renderMacPermSummary(c *ui.Context) {
@@ -33,7 +33,7 @@ func (a *App) renderMacPermSummary(c *ui.Context) {
 		return
 	}
 	if a.permScreenOK && a.permAccessOK {
-		ui.Row(c).FillWidth().MinHeight(40).Padding(8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().MinHeight(40).Padding(8, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tr("系统权限")).FontSize(13)
 			ui.Spacer(c)
 			statusDot(c, t.Success)
@@ -54,7 +54,7 @@ func (a *App) renderMacAddrRow(c *ui.Context) {
 	if len(addrs) > 0 {
 		first = addrs[0]
 	}
-	b := ui.ButtonBase(c.Key("host-addr")).FillWidth().MinHeight(40).Padding(8, 12).Gap(8).AlignItems(ui.Center).Label(tr("本机地址")).FocusRing(false)
+	b := ui.ButtonBase(c.Key("host-addr")).FillWidth().MinHeight(40).Padding(8, 16).Gap(8).AlignItems(ui.Center).Label(tr("本机地址")).FocusRing(false)
 	b.Children(func() {
 		ui.Text(c, tr("本机地址")).FontSize(13)
 		ui.Spacer(c)

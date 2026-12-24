@@ -133,7 +133,7 @@ func (a *App) renderWireGuardSection(c *ui.Context) {
 			if a.wg.err != "" {
 				title, col, sub = tr("出错了"), t.Danger, a.wg.err
 			}
-			ui.Row(c).FillWidth().MinHeight(44).Padding(8, 12).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().MinHeight(44).Padding(8, 16).Gap(10).AlignItems(ui.Center).Children(func() {
 				statusDot(c, col)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 					ui.Text(c, title).FontSize(13)
@@ -163,7 +163,7 @@ func (a *App) renderWireGuardSection(c *ui.Context) {
 			}
 			if a.wg.editing {
 				macRowDivider(c)
-				ui.Column(c).FillWidth().Padding(10, 12).Gap(8).Children(func() {
+				ui.Column(c).FillWidth().Padding(10, 16).Gap(8).Children(func() {
 					macField(c, ui.TextArea(c.Key("wg-text"), &a.wg.draft).
 						Placeholder(tr("粘贴 wg-quick 配置：[Interface] 和 [Peer]")).Label(tr("WireGuard 配置")).
 						Font("monospace").FontSize(11)).Height(220).FillWidth()
@@ -206,7 +206,7 @@ func (a *App) renderWireGuardPeers(c *ui.Context, st wgnet.Status) {
 				if i > 0 {
 					macRowDivider(c)
 				}
-				ui.Row(c).FillWidth().MinHeight(40).Padding(6, 12).Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).FillWidth().MinHeight(40).Padding(6, 16).Gap(10).AlignItems(ui.Center).Children(func() {
 					sf(c, "laptopcomputer", svgLaptop, 15).Color(t.TextMuted)
 					ui.Text(c, p.Name).FontSize(13).SingleLine().Shrink(1).MinWidth(0)
 					ui.Spacer(c)

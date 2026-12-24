@@ -56,7 +56,7 @@ func desktopPrefsTitle(page string) string {
 	case "tailnet-account":
 		return tr("Tailscale 账号")
 	case "tailnet-add":
-		return tr("添加账号")
+		return tr("自建服务器")
 	case "anyremote":
 		return tr("AnyRemote 账号")
 	case "signin-ways":
@@ -90,11 +90,7 @@ func (a *App) renderDesktopPrefs(c *ui.Context) {
 				a.prefsSub = up
 			}
 		}
-		title := desktopPrefsTitle(page)
-		if page == "tailnet-account" {
-			title = a.shownTailnetTitle()
-		}
-		ui.Text(c, title).FontSize(26).FontWeight(700)
+		ui.Text(c, desktopPrefsTitle(page)).FontSize(26).FontWeight(700)
 	})
 	switch page {
 	case "account":

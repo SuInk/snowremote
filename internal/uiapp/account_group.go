@@ -66,7 +66,7 @@ func (a *App) renderAccountGroup(c *ui.Context) {
 		sub = tr("通过 Tailscale 登录")
 	}
 	groupedCard(c, func() {
-		ui.Row(c).FillWidth().MinHeight(52).Padding(8, 12).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().MinHeight(52).Padding(8, 16).Gap(12).AlignItems(ui.Center).Children(func() {
 			icon := "person.crop.circle.fill"
 			if !a.signedIn() && a.tailnetSignedIn() {
 				icon = "network"

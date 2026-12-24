@@ -47,7 +47,7 @@ func (a *App) renderAnyRemotePrefs(c *ui.Context) {
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		groupedCard(c, func() {
 			if a.acctNameEdit {
-				ui.Row(c).FillWidth().MinHeight(64).Padding(10, 12).Gap(12).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).FillWidth().MinHeight(64).Padding(10, 16).Gap(12).AlignItems(ui.Center).Children(func() {
 					a.accountPictureButton(c, 48, active)
 					in := macField(c, ui.TextInput(c.Key("acct-name"), &a.acctNameDraft).Autocorrect(false).
 						Placeholder(tr("最多 32 个字")).Label(tr("昵称"))).Height(28).Grow(1)
@@ -114,7 +114,7 @@ func (a *App) renderAccountDevices(c *ui.Context) {
 // prefsLinkRow is a row that opens a page; all of it is the button.
 func prefsLinkRow(c *ui.Context, key, title, sub string) bool {
 	t := c.Theme()
-	b := ui.ButtonBase(c.Key(key)).FillWidth().MinHeight(44).Padding(8, 12).Gap(12).
+	b := ui.ButtonBase(c.Key(key)).FillWidth().MinHeight(44).Padding(8, 16).Gap(12).
 		AlignItems(ui.Center).Label(title).FocusRing(false)
 	if b.Hovered() {
 		b.Background(t.Text.Alpha(0.04))
@@ -134,27 +134,22 @@ func prefsLinkRow(c *ui.Context, key, title, sub string) bool {
 // accountsMark is the picture for who is signed in, on either account; nobody's is a person.
 func (a *App) accountsMark(c *ui.Context, size float32) {
 	if !a.signedIn() && a.tailnetSignedIn() {
-		list, active := a.tailnetAccounts()
-		for _, x := range list {
-			if x.ID == active {
-				circlePicture(c, size, a.tailnetPicture(x), tailnetAccountName(x))
-				return
-			}
+		if x, ok := a.tailnetAccount(); ok {
+			circlePicture(c, size, a.tailnetPicture(x), tailnetAccountName(x))
+			return
 		}
-		circlePicture(c, size, nil, a.tailnetName())
-		return
 	}
 	a.accountAvatar(c, size)
 }
 
 // renderAccountsPrefs is 账号, as on the phones: whether this computer can be reached from outside, the
-// Tailscale and Headscale accounts, and the AnyRemote one, which nobody needs beside them.
+// Tailscale account, and the AnyRemote one, which nobody needs beside it.
 func (a *App) renderAccountsPrefs(c *ui.Context) {
 	t := c.Theme()
 	if !a.settings.HostOff {
 		on := a.tailnetSignedIn() || a.signedIn()
 		groupedCard(c, func() {
-			ui.Row(c).FillWidth().MinHeight(56).Padding(10, 12).Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().MinHeight(56).Padding(10, 16).Gap(12).AlignItems(ui.Center).Children(func() {
 				title, sub, col := tr("在外面还连不上这台电脑"), tr("登录下面任意一个账号就能连"), t.TextMuted
 				sym, ic := "wifi", svgNetwork
 				if on {
@@ -174,7 +169,7 @@ func (a *App) renderAccountsPrefs(c *ui.Context) {
 			})
 		})
 	}
-	a.renderTailnetAccounts(c)
+	a.renderTailnetSummary(c)
 	prefsSection(c, tr("AnyRemote 账号"), func() {
 		groupedCard(c, func() {
 			if !a.signedIn() {
@@ -186,7 +181,7 @@ func (a *App) renderAccountsPrefs(c *ui.Context) {
 				return
 			}
 			name := firstNonEmpty(a.accountName(), a.settings.AccountUser, tr("AnyRemote 账号"))
-			b := ui.ButtonBase(c.Key("prefs-anyremote")).FillWidth().MinHeight(52).Padding(8, 12).Gap(12).
+			b := ui.ButtonBase(c.Key("prefs-anyremote")).FillWidth().MinHeight(52).Padding(8, 16).Gap(12).
 				AlignItems(ui.Center).Label(name).FocusRing(false)
 			if b.Hovered() {
 				b.Background(t.Text.Alpha(0.04))

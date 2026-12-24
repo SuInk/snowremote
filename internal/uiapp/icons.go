@@ -14,6 +14,8 @@ func fallbackSVG(shapes string) *ui.SVG {
 // Clean minimal SVG fallbacks for non-macOS platforms (Windows / Linux) where SF Symbols aren't built-in.
 var (
 	svgSidebar      = fallbackSVG(`<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>`)
+	svgSearch       = fallbackSVG(`<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>`)
+	svgSort         = fallbackSVG(`<path d="M7 4v16"/><path d="m3 16 4 4 4-4"/><path d="M17 20V4"/><path d="m13 8 4-4 4 4"/>`)
 	svgUser         = fallbackSVG(`<circle cx="12" cy="12" r="10"/><circle cx="12" cy="10" r="3"/><path d="M7 20.66V19a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1.66"/>`)
 	svgLaptop       = fallbackSVG(`<path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/>`)
 	svgServer       = fallbackSVG(`<rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/>`)
@@ -200,7 +202,7 @@ func statusDot(c *ui.Context, col ui.Color) {
 func groupedCard(c *ui.Context, fn func()) {
 	t := c.Theme()
 	if macStyle {
-		ui.Column(c).FillWidth().Radius(12).Clip().Background(macGroupFill(t)).Children(fn)
+		ui.Column(c).FillWidth().Radius(12).Clip().Background(macGroupFill(t)).Border(0.5, macCardEdge(t)).Children(fn)
 		return
 	}
 	ui.Column(c).FillWidth().Radius(18).Clip().

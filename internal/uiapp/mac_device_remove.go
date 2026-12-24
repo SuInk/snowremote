@@ -79,14 +79,11 @@ func (a *App) removeDevice(r deviceRemoval) {
 		return
 	}
 	for _, id := range r.accounts {
-		if _, ok := a.settings.LastTerminals[id]; ok {
-			delete(a.settings.LastTerminals, id)
-			a.saveSettings()
-		}
 		if a.connectedTo(id) {
 			a.disconnectRemote()
 			a.page = navDevices
 		}
+		a.clearRecords(id)
 	}
 	if a.acctBusy { // accountCall would drop it without a word
 		a.errorBanner = tr("账号正忙，请稍后再移除")
@@ -133,11 +130,10 @@ func (a *App) renderRemoveDeviceSheet(c *ui.Context) {
 
 // dangerButton is a sheet's red button.
 func dangerButton(c *ui.Context, key, label string) bool {
-	t := c.Theme()
-	b := ui.ButtonBase(c.Key(key)).Height(32).Padding(0, 16).Radius(999).Center().Label(label).FocusRing(false)
-	bg := t.Danger
+	b := ui.ButtonBase(c.Key(key)).Height(28).Padding(0, 14).Radius(8).Center().Label(label).FocusRing(false)
+	bg := ui.Hex("#D0342C") // white text reads on it in both themes
 	if b.Hovered() {
-		bg = t.Danger.Alpha(0.85)
+		bg = ui.Hex("#B82A23")
 	}
 	b.Background(bg).Children(func() {
 		ui.Text(c, label).FontSize(13).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()

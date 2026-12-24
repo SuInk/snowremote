@@ -380,7 +380,7 @@ func (a *App) buildWindowActionMenu(m *ui.Menu, app protocol.AppEntry, win proto
 
 func (a *App) renderPermStatusRow(c *ui.Context, title, desc string, ok bool, p permissionflow.Permission, showRestart bool) {
 	t := c.Theme()
-	ui.Column(c.Key("perm-row-"+title)).FillWidth().Padding(12, 14).Gap(10).Children(func() {
+	ui.Column(c.Key("perm-row-"+title)).FillWidth().Padding(12, 16).Gap(10).Children(func() {
 		col := t.Warning
 		stateTxt := tr("待开启")
 		if ok {
@@ -400,7 +400,19 @@ func (a *App) renderPermStatusRow(c *ui.Context, title, desc string, ok bool, p 
 				ui.Text(c, desc).FontSize(11.5).TextColor(t.TextMuted)
 			})
 		})
-		if !ok {
+		if !ok && macStyle {
+			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
+				if macButton(c.Key("rst-"+title), tr("重置缓存"), false).Clicked() {
+					a.resetStaleTCCAndGuide(p)
+				}
+				if showRestart && macButton(c.Key("rel-"+title), tr("重启生效"), false).Clicked() {
+					a.relaunchSelf(0)
+				}
+				if macButton(c.Key("open-"+title), tr("系统设置…"), true).Clicked() {
+					a.triggerPermissionGuide(p)
+				}
+			})
+		} else if !ok {
 			ui.Row(c).FillWidth().Gap(8).Children(func() {
 				if ui.Button(c.Key("rst-"+title), tr("重置缓存")).Grow(1).Basis(0).Clicked() {
 					a.resetStaleTCCAndGuide(p)

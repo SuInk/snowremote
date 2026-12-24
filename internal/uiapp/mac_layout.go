@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"anyremote/internal/devname"
-	"anyremote/internal/protocol"
 	"anyremote/internal/tailnet"
 
 	"github.com/egoist/mygo/ui"
@@ -19,30 +18,6 @@ import (
 //
 // The sidebar is drawn in mac_sidebar.go. The main area has the page's name on the left of its bar
 // and what can be done to it on the right.
-
-// onAllDevices is whether the main area shows 全部设备: chosen, or no computer is open.
-func (a *App) onAllDevices() bool {
-	if a.page == navDevices {
-		return true
-	}
-	return a.onComputerPage() && a.conn == nil && !a.reconnecting && !a.connecting
-}
-
-// computerBadge is a computer's small tile: a white symbol on blue, gray while it can't be reached.
-func computerBadge(c *ui.Context, server, reachable bool, size float32) {
-	t := c.Theme()
-	bg := macAccent(t)
-	if !reachable {
-		bg = t.Text.Alpha(0.28)
-	}
-	sym, ic := "laptopcomputer", svgLaptop
-	if server {
-		sym, ic = "terminal", svgTerminal
-	}
-	ui.Box(c).Size(size, size).Radius(size * 0.26).Shrink(0).Center().Background(bg).Children(func() {
-		sf(c, sym, ic, size*0.6).Color(ui.RGB(255, 255, 255))
-	})
-}
 
 // computerStatus says how a computer is now, and in what color.
 func (a *App) computerStatus(c *ui.Context, sc sideComputer, reachable bool) (string, ui.Color) {
@@ -88,197 +63,6 @@ func (a *App) openComputer(sc sideComputer, reachable bool) {
 	}
 }
 
-// renderMacSubpageNav draws a compact back button and quick subpage switcher on connected subpages
-// (窗口 / 终端 / 互传 / 端口转发) now that the sidebar focuses purely on devices and active sessions.
-func (a *App) renderMacSubpageNav(c *ui.Context) {
-	t := c.Theme()
-	back := ui.ButtonBase(c.Key("top-back-dev")).Height(28).Padding(0, 9, 0, 7).Radius(7).Gap(4).Shrink(0).
-		AlignItems(ui.Center).Label(tr("返回我的设备")).Tooltip(tr("返回我的设备")).FocusRing(false)
-	if back.Hovered() {
-		back.Background(t.Text.Alpha(0.07))
-	}
-	back.Children(func() {
-		sf(c, "chevron.left", svgBack, 13).Color(t.Text.Alpha(0.85))
-		ui.Text(c, a.hostDisplayName()).FontSize(12.5).FontWeight(500).TextColor(t.Text.Alpha(0.85)).SingleLine()
-	})
-	if back.Clicked() {
-		if a.conn != nil && a.snapshot.Host.HostID != "" {
-			a.deviceSel = "pc:" + a.snapshot.Host.HostID
-		}
-		a.page = navDevices
-		return
-	}
-	ui.Box(c).Width(0.5).Height(16).Shrink(0).Background(t.Text.Alpha(0.12))
-	a.renderComputerTabs(c, "top-sub", true, func(pg navPage) { a.page = pg })
-}
-
-// renderComputerTabs is a computer's pages, 终端 / 互传 / 文件 / 端口转发, in one switcher: atop each of
-// them, and atop the computer's own page, where none is chosen. The dot and the count are the
-// connected computer's (live).
-func (a *App) renderComputerTabs(c *ui.Context, key string, live bool, open func(navPage)) {
-	t := c.Theme()
-	type tab struct {
-		pg    navPage
-		label string
-	}
-	tabs := []tab{
-		{navTerminals, tr("终端")},
-		{navChat, tr("互传")},
-		{navFiles, tr("文件")},
-		{navPorts, tr("端口转发")},
-	}
-	if a.page == navWindows {
-		tabs = append(tabs, tab{navWindows, tr("窗口")})
-	}
-	ui.Row(c.Key(key)).Height(28).Padding(2).Radius(8).Gap(2).Shrink(0).AlignItems(ui.Center).Background(t.Text.Alpha(0.055)).Children(func() {
-		for _, tb := range tabs {
-			active := a.page == tb.pg
-			b := ui.ButtonBase(c.Key(fmt.Sprintf("%s-%d", key, tb.pg))).Height(24).Padding(0, 10).Radius(6).Gap(5).Center().
-				Label(tb.label).Selected(active).FocusRing(false)
-			if active {
-				bg := ui.RGB(255, 255, 255)
-				if t.Dark {
-					bg = ui.RGBA(255, 255, 255, 0.14)
-				}
-				b.Background(bg)
-			} else if b.Hovered() {
-				b.Background(t.Text.Alpha(0.05))
-			}
-			b.Children(func() {
-				weight := 400
-				col := t.TextMuted
-				if active {
-					weight = 600
-					col = t.Text
-				}
-				ui.Text(c, tb.label).FontSize(12).FontWeight(weight).TextColor(col).SingleLine()
-				switch {
-				case live && tb.pg == navChat && !active && a.chatUnread > 0:
-					ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(t.Danger)
-				case live && tb.pg == navPorts && a.forwardCount() > 0:
-					ui.Text(c, fmt.Sprint(a.forwardCount())).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
-				}
-			})
-			if b.Clicked() {
-				open(tb.pg)
-			}
-		}
-	})
-}
-
-// renderMacTopBar is the strip level with the traffic lights: the page's name, with the computer and
-// how it is reached under it on a computer's page; the page's actions on the right. With the sidebar
-// hidden, the computer capsule switches computers from here.
-func (a *App) renderMacTopBar(c *ui.Context, rightInset float32) {
-	t := c.Theme()
-	onComputer := a.onComputerPage()
-	connected := a.conn != nil && onComputer
-	// On the redesigned device dashboard (navDevices) with the sidebar visible, the dashboard draws
-	// its own spacious header with chips and actions, which drags the window too; leave only a slim
-	// strip at the top, taller on the pages without that header.
-	if a.page == navDevices && !a.sideHidden {
-		h := float32(14)
-		if a.showingAllDevices() || a.chosenDevice().kind != devPC {
-			h = 38
-		}
-		ui.Box(c).FillWidth().Height(h).Shrink(0).DragWindow()
-		return
-	}
-	ui.Box(c).FillWidth().Height(desktopBarH).Shrink(0).DragWindow().Children(func() {
-		ui.Row(c).FillWidth().FillHeight().Padding(0, rightInset+12, 0, 20).Gap(10).AlignItems(ui.Center).Children(func() {
-			if a.sideHidden {
-				a.renderHiddenSideControls(c)
-			}
-			title := func(s, sub string) {
-				ui.Column(c).Shrink(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, s).FontSize(15).FontWeight(600).SingleLine()
-					if sub != "" {
-						ui.Text(c, sub).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
-					}
-				})
-			}
-			pageName := map[navPage]string{navWindows: tr("窗口"), navTerminals: tr("终端"), navChat: tr("互传"), navFiles: tr("文件"), navPorts: tr("端口转发")}
-			who := a.hostDisplayName() + " · "
-			if a.sideHidden {
-				who = ""
-			}
-			switch {
-			case connected:
-				a.renderMacSubpageNav(c)
-			case a.reconnecting && onComputer:
-				title(pageName[a.page], who+tr("正在重新连接…"))
-			case a.page == navSSH:
-				a.renderSSHTopBar(c)
-			case a.page == navSSHCreds:
-				title(tr("凭证"), "")
-			case onComputer && a.connecting:
-				title(a.connectingName(), tr("正在连接…"))
-			case a.page == navPreferences:
-				// The page heads itself, in line with its content.
-			case a.page == navAccount:
-				title(tr("账号"), "")
-			default:
-				d := a.chosenDevice()
-				if d.kind == devSelf && !a.sideHidden {
-					// This Mac's own hero page already shows its name and status centered.
-				} else {
-					sub, _ := a.deviceStatus(c, d)
-					title(d.name, sub)
-				}
-			}
-			ui.Spacer(c)
-			switch {
-			case connected && a.page == navWindows:
-				ui.SearchField(c.Key("top-search"), &a.searchQuery).Placeholder(tr("搜索窗口")).Width(200).Height(28).Shrink(1)
-				toolbarGroup(c, func() {
-					if toolbarGroupButton(c, "top-send", "square.and.arrow.up", svgUpload, tr("发送文件到电脑")).Clicked() {
-						a.pickAndSendFiles()
-					}
-					if toolbarGroupButton(c, "top-ref", "arrow.clockwise", svgRefresh, tr("刷新")+" "+keyLabel("R")).Clicked() {
-						_ = a.conn.RefreshState()
-					}
-				})
-			case connected && a.page == navTerminals:
-				ui.PopoverMenuButton(c.Key("top-newterm"), tr("新建终端"), func(m *ui.Menu) {
-					if m.Item(tr("系统默认 Shell")).Chosen() {
-						a.createAndOpenTerm("shell", tr("终端"))
-					}
-					for _, app := range a.snapshot.Apps {
-						if !app.InstalledCLI || app.Category == protocol.CategoryTerminal {
-							continue
-						}
-						app := app
-						if m.Item(app.Name + " CLI").Chosen() {
-							a.createAndOpenTerm(app.ID, app.Name)
-						}
-					}
-				})
-			case connected && a.page == navChat:
-				a.renderChatToolbar(c)
-			case connected && a.page == navFiles:
-				a.renderFilesToolbar(c)
-			}
-		})
-	})
-}
-
-// toolbarGroup is a run of toolbar buttons on one soft capsule, as macOS groups related actions.
-func toolbarGroup(c *ui.Context, buttons func()) {
-	t := c.Theme()
-	ui.Row(c).Height(28).Radius(8).Shrink(0).Clip().Background(t.Text.Alpha(0.07)).Children(buttons)
-}
-
-// toolbarGroupButton is one button of a toolbarGroup.
-func toolbarGroupButton(c *ui.Context, key, symbol string, fallback *ui.SVG, tip string) ui.Element {
-	t := c.Theme()
-	b := ui.ButtonBase(c.Key(key)).Size(36, 28).Shrink(0).Center().Label(tip).Tooltip(tip).FocusRing(false)
-	if b.Hovered() {
-		b.Background(t.Text.Alpha(0.06))
-	}
-	b.Children(func() { sf(c, symbol, fallback, 15).Color(t.Text.Alpha(0.8)) })
-	return b
-}
-
 // statusPill is a small dark capsule with a colored dot: 已连接, 在线.
 func statusPill(c *ui.Context, text string, dot ui.Color) {
 	t := c.Theme()
@@ -299,8 +83,8 @@ func macPage(c *ui.Context, body func()) {
 		side, bottom = 16, tabBarHeight+32
 	}
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(12, side, bottom, side).Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(640).Gap(22).Children(body)
+		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(20, side, bottom, side).Children(func() {
+			ui.Column(c).FillWidth().MaxWidth(680).Gap(22).Children(body)
 		})
 	})
 }

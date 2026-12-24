@@ -108,6 +108,12 @@ type UserSettings struct {
 	// ComputerOrder is the sidebar's computers in the order the user dragged them to, by host ID.
 	// Empty: the connected one first, the rest by name.
 	ComputerOrder []string `json:"computer_order,omitempty"`
+	// DeviceSort orders the computers (device_sort.go); LastUsed is when each was last connected to, by
+	// host ID; GroupsOff lists them without their groups. PageSort is each page's own order (desk_bar.go).
+	DeviceSort string            `json:"device_sort,omitempty"`
+	LastUsed   map[string]int64  `json:"last_used,omitempty"`
+	GroupsOff  bool              `json:"groups_off,omitempty"`
+	PageSort   map[string]string `json:"page_sort,omitempty"`
 	// ComputerGroups are the user's groups of computers, in their order; GroupOf is each computer's
 	// group, by host ID (none: 我的设备); FoldedGroups the ones folded in the sidebar.
 	ComputerGroups []string          `json:"computer_groups,omitempty"`

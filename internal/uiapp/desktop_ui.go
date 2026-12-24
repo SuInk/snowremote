@@ -40,8 +40,7 @@ func (a *App) mainWidth(c *ui.Context) float32 {
 	return w
 }
 
-// desktopMainTheme is the main area's palette: a lighter canvas than the sidebar, with cards and
-// controls as soft fills on it rather than white boxes on gray.
+// desktopMainTheme is the main area's palette: a quiet canvas with the cards a step lighter on it.
 func desktopMainTheme(t *ui.Theme) *ui.Theme {
 	m := *t
 	if t.Dark {
@@ -53,13 +52,13 @@ func desktopMainTheme(t *ui.Theme) *ui.Theme {
 		m.Text = ui.Hex("#f5f5f7")
 		m.TextMuted = ui.RGBA(235, 235, 245, 0.56)
 	} else {
-		m.Background = ui.Hex("#FFFFFF")
-		m.Surface = ui.RGBA(0, 0, 0, 0.03)
-		m.SurfaceHover = ui.RGBA(0, 0, 0, 0.04)
-		m.SurfacePressed = ui.RGBA(0, 0, 0, 0.08)
-		m.Border = ui.RGBA(0, 0, 0, 0.07)
+		m.Background = ui.Hex("#F4F4F6")
+		m.Surface = ui.Hex("#FFFFFF")
+		m.SurfaceHover = ui.RGBA(0, 0, 0, 0.05)
+		m.SurfacePressed = ui.RGBA(0, 0, 0, 0.09)
+		m.Border = ui.RGBA(0, 0, 0, 0.08)
 		m.Text = ui.Hex("#1d1d1f")
-		m.TextMuted = ui.RGBA(60, 60, 67, 0.62)
+		m.TextMuted = ui.Hex("#66666C")
 	}
 	return &m
 }
@@ -69,12 +68,13 @@ func sidebarBg(t *ui.Theme) ui.Color {
 	if t.Dark {
 		return ui.Hex("#2C2C30")
 	}
-	return ui.Hex("#F1F1F3")
+	return ui.Hex("#E9E9ED")
 }
 
 func (a *App) renderDesktopShell(c *ui.Context, winW, winH, rightInset, bottomSafe float32) {
 	t := c.Theme()
 	mt := desktopMainTheme(t)
+	a.connectWoken()
 	a.registerComputerShortcuts(c) // ⌃1–⌃9, with the sidebar shown or not (mac_sidebar.go)
 	// The sidebar floats as a rounded card inset from the window's edges, over the main area's canvas.
 	ui.Row(c).Grow(1).Basis(0).FillWidth().Background(mt.Background).Children(func() {
@@ -90,10 +90,6 @@ func (a *App) renderDesktopShell(c *ui.Context, winW, winH, rightInset, bottomSa
 				a.renderDesktopStreamBar(c, rightInset)
 				a.renderBanners(c)
 				a.renderDesktopStream(c)
-			} else if a.page == navTerminals && a.conn != nil {
-				// 终端 has its own headers over its two columns (mac_terminal.go).
-				a.renderBanners(c)
-				a.renderMacTerminals(c, rightInset)
 			} else {
 				a.renderMacTopBar(c, rightInset)
 				a.renderBanners(c)
@@ -241,11 +237,13 @@ func (a *App) sidebarComputers() (online []sideComputer) {
 		}
 		return online[i].id+online[i].ep < online[j].id+online[j].ep
 	})
-	// Ordered by hand: as the user dragged them, the ones not placed yet after.
-	byHand := len(a.settings.ComputerOrder) > 0
-	if byHand {
+	mode := a.deviceSort()
+	switch mode {
+	case sortByHand: // as the user dragged them, the ones not placed yet after
 		place := orderPlaces(a.settings.ComputerOrder)
 		sort.SliceStable(online, func(i, j int) bool { return placeOf(place, online[i].id) < placeOf(place, online[j].id) })
+	case sortRecent:
+		sort.SliceStable(online, func(i, j int) bool { return a.settings.LastUsed[online[i].id] > a.settings.LastUsed[online[j].id] })
 	}
 	// The connected one leads, even when reached by an address typed in.
 	if a.conn != nil && !a.isControllingLocalMac() {
@@ -255,7 +253,7 @@ func (a *App) sidebarComputers() (online []sideComputer) {
 				cur = i
 			}
 		}
-		if cur > 0 && !byHand {
+		if cur > 0 && mode == sortOnline {
 			online = append([]sideComputer{online[cur]}, append(online[:cur:cur], online[cur+1:]...)...)
 		} else if cur < 0 {
 			name := a.snapshot.Host.Hostname
@@ -459,6 +457,6 @@ func (a *App) moveComputer(dragged, before string, shown []string) {
 			order = append(order, id)
 		}
 	}
-	a.settings.ComputerOrder = order
+	a.settings.ComputerOrder, a.settings.DeviceSort = order, sortByHand
 	a.saveSettings()
 }

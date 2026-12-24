@@ -20,36 +20,20 @@ func macAccent(t *ui.Theme) ui.Color {
 	return ui.RGB(0, 122, 255)
 }
 
-// macButton is a macOS push button: the default (primary) one is blue, the others are a light bezel.
+// macBlue fills the one button to press; white text on it reads in both themes.
+var macBlue = ui.Hex("#0A6FE0")
+
+// macButton is a push button: the primary one is blue, the others a soft gray fill. Both deepen under
+// the pointer and give a little as they are pressed.
 func macButton(c *ui.Context, label string, primary bool) ui.Element {
 	t := c.Theme()
-	// A soft capsule, as in Apple's newer apps: a fill that deepens under the pointer and gives a
-	// little as it is pressed, rather than a bordered white box.
-	b := ui.ButtonBase(c).Height(28).Padding(0, 14).Radius(999).Center().Shrink(0).Label(label).FocusRing(false)
-	// Neutral, like the rest of the window: the default button is solid ink (white on dark, black on
-	// light), the others an outline that fills in under the pointer. No saturated color to clash.
-	fg := t.Text
-	var bg ui.Color
-	weight := 400
+	b := ui.ButtonBase(c).Height(28).Padding(0, 14).Radius(8).Center().Shrink(0).Label(label).FocusRing(false)
+	fg, bg, weight := t.Text, macButtonFill(t, b.Hovered()), 400
 	if primary {
-		weight = 500
-		if t.Dark {
-			bg, fg = ui.RGB(242, 242, 244), ui.RGB(29, 29, 31)
-			if b.Hovered() {
-				bg = ui.RGB(255, 255, 255)
-			}
-		} else {
-			bg, fg = ui.RGB(29, 29, 31), ui.RGB(255, 255, 255)
-			if b.Hovered() {
-				bg = ui.RGB(58, 58, 62)
-			}
-		}
-	} else {
-		bg = t.Text.Alpha(0)
+		fg, bg, weight = ui.RGB(255, 255, 255), macBlue, 500
 		if b.Hovered() {
-			bg = t.Text.Alpha(0.07)
+			bg = ui.Hex("#0862C7")
 		}
-		b.Border(0.5, t.Text.Alpha(0.18))
 	}
 	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
 	pose := ui.Pose{}
@@ -63,6 +47,19 @@ func macButton(c *ui.Context, label string, primary bool) ui.Element {
 	return b
 }
 
+// macButtonFill is the gray of a button or a drop-down on a card.
+func macButtonFill(t *ui.Theme, hovered bool) ui.Color {
+	switch {
+	case t.Dark && hovered:
+		return ui.RGBA(255, 255, 255, 0.18)
+	case t.Dark:
+		return ui.RGBA(255, 255, 255, 0.12)
+	case hovered:
+		return ui.RGBA(0, 0, 0, 0.10)
+	}
+	return ui.RGBA(0, 0, 0, 0.06)
+}
+
 // macHairline is the border of grouped boxes and bezels.
 func macHairline(t *ui.Theme) ui.Color {
 	if t.Dark {
@@ -71,12 +68,21 @@ func macHairline(t *ui.Theme) ui.Color {
 	return ui.RGBA(0, 0, 0, 0.10)
 }
 
-// macGroupFill is the fill of a System Settings group.
+// macGroupFill is the fill of a group of rows, a step lighter than the page in both themes: white on
+// gray, and gray on near black.
 func macGroupFill(t *ui.Theme) ui.Color {
 	if t.Dark {
-		return ui.RGBA(255, 255, 255, 0.045)
+		return ui.RGBA(255, 255, 255, 0.06)
 	}
-	return ui.RGBA(0, 0, 0, 0.028)
+	return ui.RGB(255, 255, 255)
+}
+
+// macCardEdge outlines a white card on the light page; the dark one needs none.
+func macCardEdge(t *ui.Theme) ui.Color {
+	if t.Dark {
+		return ui.Transparent
+	}
+	return ui.RGBA(0, 0, 0, 0.07)
 }
 
 // macField styles a text input as a macOS text field.

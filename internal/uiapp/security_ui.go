@@ -198,7 +198,7 @@ func prefsSection(c *ui.Context, title string, body func()) {
 func (a *App) renderPhonePrefs(c *ui.Context) {
 	t := c.Theme()
 	row := func(key, title, value string) bool {
-		b := ui.ButtonBase(c.Key(key)).FillWidth().MinHeight(44).Padding(8, 12).Gap(12).
+		b := ui.ButtonBase(c.Key(key)).FillWidth().MinHeight(44).Padding(8, 16).Gap(12).
 			AlignItems(ui.Center).Label(title).FocusRing(false)
 		b.Children(func() {
 			ui.Text(c, title).FontSize(13).Grow(1)
@@ -286,7 +286,7 @@ func (a *App) renderControlPrefs(c *ui.Context) {
 func prefsSubTitles() map[string]string {
 	return map[string]string{"general": tr("通用"), "host": tr("权限和共享"), "control": tr("声音和服务器"),
 		"tailscale": "Tailscale", "wireguard": "WireGuard", "creds": tr("凭证"), "connlog": tr("连接记录"),
-		"tailnet-account": tr("Tailscale 账号"), "tailnet-add": tr("添加账号"), "feedback": tr("反馈")}
+		"tailnet-account": tr("Tailscale 账号"), "tailnet-add": tr("自建服务器"), "feedback": tr("反馈")}
 }
 
 // prefsGroup is a titled run of 设置's pages.
@@ -464,10 +464,10 @@ func (a *App) hostControlRow(c *ui.Context) {
 		sub, col = fmt.Sprintf(tr("还差系统权限：%s"), strings.Join(missing, tr("、"))), t.Warning
 	}
 	title := tr("允许其他设备控制这台 Mac")
-	ui.Row(c.Key("mac-status")).FillWidth().MinHeight(44).Padding(8, 12).Gap(12).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("mac-status")).FillWidth().MinHeight(48).Padding(9, 16).Gap(14).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(13)
-			ui.Text(c, sub).FontSize(11.5).TextColor(col)
+			ui.Text(c, title).FontSize(13.5)
+			ui.Text(c, sub).FontSize(12).TextColor(col)
 		})
 		switch {
 		case len(missing) > 0:

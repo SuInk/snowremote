@@ -22,11 +22,9 @@ type tailnetUI struct {
 	err       string
 
 	accounts *tailnet.Accounts // the sign-ins kept here (tailnet_accounts_ui.go)
-	adding   bool              // another one is being signed in to
+	adding   bool              // one is being signed in to
 	addSeq   int
-	ask      tailnetAsk
-	askOpen  bool
-	shown    string                // the account whose page is open
+	askOpen  bool                  // whether to sign out
 	pictures map[string]*ui.Bitmap // by address; nil while on its way
 }
 
@@ -90,7 +88,7 @@ func (a *App) watchTailnet() {
 	})
 }
 
-// renderTailnetSection is the narrow layout's Tailscale page: the switch, the accounts and the devices
+// renderTailnetSection is the narrow layout's Tailscale page: the switch, the account and the devices
 // online.
 func (a *App) renderTailnetSection(c *ui.Context) {
 	st := a.tn.status
@@ -101,7 +99,7 @@ func (a *App) renderTailnetSection(c *ui.Context) {
 			a.tailnetSwitchRow(c, tr("内置 Tailscale"), tr("不用另装 Tailscale，同一账号的设备直接点对点连这台 Mac。"))
 		})
 		ui.Box(c).Height(8)
-		a.renderTailnetAccounts(c)
+		a.renderTailnetSummary(c)
 		if peers := onlinePeers(st); a.settings.TailnetOn && len(peers) > 0 {
 			ui.Column(c).FillWidth().Gap(8).Padding(16, 0, 0, 0).Children(func() {
 				sectionHeader(c, tr("在线设备"), fmt.Sprint(len(peers)))
@@ -167,7 +165,7 @@ func renderTailnetPeers(c *ui.Context, peers []tailnet.Peer) {
 			if i > 0 {
 				macRowDivider(c)
 			}
-			ui.Row(c).FillWidth().MinHeight(40).Padding(6, 12).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().MinHeight(40).Padding(6, 16).Gap(10).AlignItems(ui.Center).Children(func() {
 				sf(c, "laptopcomputer", svgLaptop, 15).Color(t.TextMuted)
 				ui.Text(c, p.Name).FontSize(13).SingleLine().Shrink(1).MinWidth(0)
 				ui.Spacer(c)
