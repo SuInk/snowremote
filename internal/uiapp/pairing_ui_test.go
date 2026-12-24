@@ -300,13 +300,16 @@ func TestPreferencesAreFew(t *testing.T) {
 	click("反馈问题或建议", "提交反馈")
 	click("返回 关于", "反馈问题或建议")
 	a.settings.TailnetOn = true
-	click("账号", "Tailscale 和 Headscale", "其他网络", "WireGuard")
+	if tt.HasText("AnyRemote " + shownVersion()) {
+		t.Error("the version is at the foot of 设置's sidebar; it is in 关于")
+	}
+	click("账号", "登录 Tailscale", "用自建服务器", "其他网络", "WireGuard")
 	click("WireGuard", "返回 账号", "用你自己的网络连接，一般不用开")
 	snap(t, tt, "desktop_prefs_wireguard.png")
 	click("返回 账号", "其他网络")
 
 	// The narrow layout's page names open the page each is part of here.
-	for sub, want := range map[string]string{"host": "保持唤醒", "control": "保持唤醒", "tailscale": "Tailscale 和 Headscale", "wireguard": "WireGuard", "connlog": "共享剪贴板"} {
+	for sub, want := range map[string]string{"host": "保持唤醒", "control": "保持唤醒", "tailscale": "登录 Tailscale", "wireguard": "WireGuard", "connlog": "共享剪贴板"} {
 		a.prefsSub = sub
 		if tt.Frame(); !tt.HasText(want) {
 			t.Errorf("%s: no %q; texts: %v", sub, want, tt.Texts())

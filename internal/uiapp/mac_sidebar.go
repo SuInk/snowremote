@@ -103,9 +103,10 @@ func (a *App) renderSidebarCard(c *ui.Context, barH float32) {
 			})
 		})
 		a.renderSidebarAnnouncement(c)
-		if !(a.page == navPreferences && a.mode != modeWindowStream) {
-			a.renderSidebarAllDevicesRow(c)
+		if a.page == navPreferences && a.mode != modeWindowStream {
+			return // 我的设备 at the top goes back, and 关于 has the version
 		}
+		a.renderSidebarAllDevicesRow(c)
 		// Padding, not a margin, which would push the full-width line out over the card's right edge.
 		ui.Box(c).FillWidth().Shrink(0).Padding(0, sideInset+4).Children(func() {
 			ui.Box(c).FillWidth().Height(0.5).Background(t.Text.Alpha(0.07))
@@ -272,7 +273,7 @@ func (a *App) computerStatusText(sc sideComputer, reachable bool) (string, bool)
 // sidePlace is one of the connected computer's places: a symbol, a name and something at its end.
 func (a *App) sidePlace(c *ui.Context, key, sym string, ic *ui.SVG, label string, selected bool, trailing func()) bool {
 	t := c.Theme()
-	b := ui.ButtonBase(c.Key(key)).FillWidth().Height(30).Padding(0, 10).Radius(7).Gap(9).
+	b := ui.ButtonBase(c.Key(key)).FillWidth().Height(34).Padding(0, 10).Radius(8).Gap(10).
 		AlignItems(ui.Center).Label(label).Selected(selected).FocusRing(false)
 	sideFill(c, b, selected)
 	b.Children(func() {
@@ -512,7 +513,7 @@ func (a *App) renderSidebarAI(c *ui.Context) {
 				label = app.Name + " — " + win.Title
 			}
 			selected := a.mode == modeWindowStream && a.activeWindow != nil && a.activeWindow.WindowID == win.WindowID
-			b := ui.ButtonBase(c.Key(fmt.Sprintf("side-ai-%d", win.WindowID))).FillWidth().Height(30).Padding(0, 10).Radius(7).Gap(9).
+			b := ui.ButtonBase(c.Key(fmt.Sprintf("side-ai-%d", win.WindowID))).FillWidth().Height(34).Padding(0, 10).Radius(8).Gap(10).
 				AlignItems(ui.Center).Label(label).Tooltip(app.Name + " — " + win.Title).Selected(selected).FocusRing(false)
 			sideFill(c, b, selected)
 			b.ContextMenu(func(m *ui.Menu) { a.buildWindowActionMenu(m, app, win) })
@@ -596,20 +597,6 @@ func (a *App) localMacFootStatus(c *ui.Context) (string, ui.Color) {
 // sidebar, with 设置 alongside it, so 这台 Mac no longer takes a separate row in the computer list.
 func (a *App) renderSidebarFoot(c *ui.Context) {
 	t := c.Theme()
-	if a.page == navPreferences && a.mode != modeWindowStream {
-		ui.Row(c).FillWidth().Padding(6, sideInset+6, 10, sideInset+8).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "AnyRemote "+shownVersion()).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
-			gear := ui.ButtonBase(c.Key("side-prefs")).Size(30, 30).Radius(8).Shrink(0).Center().Label(tr("设置")).Tooltip(tr("返回我的设备")).FocusRing(false)
-			sideFill(c, gear, true)
-			gear.Children(func() { sf(c, "gearshape", svgGear, 15).Color(macAccent(t)) })
-			if gear.Clicked() {
-				a.page = navDevices
-				a.prefsSub = ""
-				a.deviceSearch = ""
-			}
-		})
-		return
-	}
 	running := a.tailnetSignedIn()
 	signed := a.signedIn() || running
 	name := tr("登录")

@@ -40,8 +40,7 @@ func (a *App) mainWidth(c *ui.Context) float32 {
 	return w
 }
 
-// desktopMainTheme is the main area's palette: a lighter canvas than the sidebar, with cards and
-// controls as soft fills on it rather than white boxes on gray.
+// desktopMainTheme is the main area's palette: a quiet canvas with the cards a step lighter on it.
 func desktopMainTheme(t *ui.Theme) *ui.Theme {
 	m := *t
 	if t.Dark {
@@ -53,13 +52,13 @@ func desktopMainTheme(t *ui.Theme) *ui.Theme {
 		m.Text = ui.Hex("#f5f5f7")
 		m.TextMuted = ui.RGBA(235, 235, 245, 0.56)
 	} else {
-		m.Background = ui.Hex("#FFFFFF")
-		m.Surface = ui.RGBA(0, 0, 0, 0.03)
-		m.SurfaceHover = ui.RGBA(0, 0, 0, 0.04)
-		m.SurfacePressed = ui.RGBA(0, 0, 0, 0.08)
-		m.Border = ui.RGBA(0, 0, 0, 0.07)
+		m.Background = ui.Hex("#F4F4F6")
+		m.Surface = ui.Hex("#FFFFFF")
+		m.SurfaceHover = ui.RGBA(0, 0, 0, 0.05)
+		m.SurfacePressed = ui.RGBA(0, 0, 0, 0.09)
+		m.Border = ui.RGBA(0, 0, 0, 0.08)
 		m.Text = ui.Hex("#1d1d1f")
-		m.TextMuted = ui.RGBA(60, 60, 67, 0.62)
+		m.TextMuted = ui.Hex("#66666C")
 	}
 	return &m
 }
@@ -69,7 +68,7 @@ func sidebarBg(t *ui.Theme) ui.Color {
 	if t.Dark {
 		return ui.Hex("#2C2C30")
 	}
-	return ui.Hex("#F1F1F3")
+	return ui.Hex("#E9E9ED")
 }
 
 func (a *App) renderDesktopShell(c *ui.Context, winW, winH, rightInset, bottomSafe float32) {

@@ -676,7 +676,7 @@ func (a *App) renderAllDevicesSSH(c *ui.Context, q string) {
 				if i > 0 {
 					macRowDivider(c)
 				}
-				b := ui.ButtonBase(c.Key("all-ssh-"+h.ID)).FillWidth().MinHeight(54).Padding(8, 14).Gap(12).
+				b := ui.ButtonBase(c.Key("all-ssh-"+h.ID)).FillWidth().MinHeight(54).Padding(8, 16).Gap(12).
 					AlignItems(ui.Center).Label(h.DisplayLabel()).FocusRing(false)
 				if b.Hovered() {
 					b.Background(t.Text.Alpha(0.04))

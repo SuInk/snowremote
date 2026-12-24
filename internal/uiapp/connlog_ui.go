@@ -118,7 +118,7 @@ func (a *App) renderConnectionLog(c *ui.Context) {
 			if r.Addr != "" {
 				sub += " " + r.Addr
 			}
-			ui.Row(c.Key(fmt.Sprintf("connlog-%d", i))).FillWidth().MinHeight(44).Padding(8, 12).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Row(c.Key(fmt.Sprintf("connlog-%d", i))).FillWidth().MinHeight(44).Padding(8, 16).Gap(10).AlignItems(ui.Center).Children(func() {
 				col := t.TextMuted
 				if r.End.IsZero() {
 					col = t.Success

@@ -200,7 +200,7 @@ func statusDot(c *ui.Context, col ui.Color) {
 func groupedCard(c *ui.Context, fn func()) {
 	t := c.Theme()
 	if macStyle {
-		ui.Column(c).FillWidth().Radius(12).Clip().Background(macGroupFill(t)).Children(fn)
+		ui.Column(c).FillWidth().Radius(12).Clip().Background(macGroupFill(t)).Border(0.5, macCardEdge(t)).Children(fn)
 		return
 	}
 	ui.Column(c).FillWidth().Radius(18).Clip().

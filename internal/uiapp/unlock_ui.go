@@ -285,7 +285,7 @@ func (a *App) renderMacLockCard(c *ui.Context, keyPrefix string, autoUnlock, sav
 	t := c.Theme()
 	h := a.snapshot.Host
 	groupedCard(c, func() {
-		ui.Row(c.Key(keyPrefix+"-card")).FillWidth().MinHeight(52).Padding(10, 12).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key(keyPrefix+"-card")).FillWidth().MinHeight(52).Padding(10, 16).Gap(12).AlignItems(ui.Center).Children(func() {
 			lockGlyph(c, keyPrefix+"-lock", 16, t.Text.Alpha(0.7), a.unlockInProgress, false)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 				title := tr("已锁屏")
@@ -330,7 +330,7 @@ func (a *App) renderMacLockCard(c *ui.Context, keyPrefix string, autoUnlock, sav
 			}
 		})
 		macRowDivider(c)
-		ui.Row(c).FillWidth().MinHeight(40).Padding(6, 12).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().MinHeight(40).Padding(6, 16).Gap(12).AlignItems(ui.Center).Children(func() {
 			if saved && !a.unlockEditorOpen {
 				ui.Text(c, tr("锁屏时自动解锁")).FontSize(12.5).Grow(1)
 				au := autoUnlock

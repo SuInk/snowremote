@@ -13,21 +13,34 @@ import (
 	"anyremote/internal/tailnet"
 )
 
-// 账号 lists the Tailscale and Headscale accounts signed in to: a click on another uses it, ⓘ opens
-// its page, 添加账号 takes Tailscale's own sign-in or a Headscale address, and signing out asks first.
-func TestDesktopTailnetAccounts(t *testing.T) {
+// 账号 shows the one Tailscale account signed in to: a click opens its page, signing out asks first, and
+// then there are Tailscale's own sign-in and a self-hosted server's.
+func TestDesktopTailnetAccount(t *testing.T) {
+	a := newTestApp(t)
 	var did []string
+	file := filepath.Join(a.configDir, "tailnet-accounts.json")
 	real := tailnetDo
-	tailnetDo = func(_ *tailnet.Accounts, op, arg string) error { did = append(did, op+" "+arg); return nil }
+	tailnetDo = func(_ *tailnet.Accounts, op, arg string) error {
+		a.runUI(func() {
+			did = append(did, op+" "+arg)
+			if op == "remove" {
+				_ = os.Remove(file)
+				a.tn.accounts, a.tn.status = nil, tailnet.Status{State: tailnet.StateNeedsLogin}
+			}
+		})
+		return nil
+	}
 	t.Cleanup(func() { tailnetDo = real })
 
-	a := newTestApp(t)
 	a.simulateMobile = false
-	if err := os.WriteFile(filepath.Join(a.configDir, "tailnet-accounts.json"), []byte(`{"active":"1","accounts":[
-		{"id":"1","login":"ming@example.com","name":"小明"},
-		{"id":"b","controlURL":"https://hs.example.com","login":"work","name":"公司"}]}`), 0o600); err != nil {
-		t.Fatal(err)
+	account := func(json string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(`{"active":"1","accounts":[`+json+`]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		a.tn.accounts = nil
 	}
+	account(`{"id":"1","login":"ming@example.com","name":"小明"}`)
 	a.settings.TailnetOn, a.settings.TailnetLogin = true, "ming@example.com"
 	a.tn.status = tailnet.Status{State: tailnet.StateRunning, Peers: []tailnet.Peer{
 		{Name: "studio", IPs: []string{"100.64.0.2"}, Online: true, Path: "direct"},
@@ -58,11 +71,21 @@ func TestDesktopTailnetAccounts(t *testing.T) {
 		did = nil
 	}
 
-	see("在外面也能连上这台电脑", "Tailscale · 2 台在线", "Headscale · hs.example.com", "添加账号", "AnyRemote 账号（可选）")
+	see("在外面也能连上这台电脑", "Tailscale", "小明", "2 台在线", "AnyRemote 账号（可选）")
 	snap(t, tt, "desktop_accounts.png")
 
-	click("小明 详情")
-	see("ming@example.com", "Tailscale 官方", "studio", "直连", "中继", "退出这个账号")
+	a.settings.TailnetOn = false // its page, with the switch, is still there
+	see("小明", "已关闭")
+	a.settings.TailnetOn = true
+
+	account(`{"id":"1","controlURL":"https://hs.example.com","login":"work","name":"公司"}`)
+	see("公司", "hs.example.com · 2 台在线")
+	snap(t, tt, "desktop_accounts_own.png")
+	account(`{"id":"1","login":"ming@example.com","name":"小明"}`)
+
+	see("小明", "2 台在线")
+	click("小明")
+	see("ming@example.com", "Tailscale 官方", "studio", "直连", "中继", "退出这个账号", "要换一个账号，先退出再登录。")
 	snap(t, tt, "desktop_tailnet_account.png")
 	click("退出这个账号")
 	see("退出这个 Tailscale 账号？")
@@ -70,37 +93,29 @@ func TestDesktopTailnetAccounts(t *testing.T) {
 		t.Fatalf("signed out without asking: %q", did)
 	}
 	snap(t, tt, "desktop_tailnet_signout_ask.png")
-	click("取消")
-	click("返回 账号")
-
-	see("公司")
-	click("公司")
-	ran("use b")
-	if a.settings.TailnetLogin != "work" {
-		t.Errorf("remembers %q as signed in", a.settings.TailnetLogin)
+	click("退出")
+	ran("remove 1")
+	see("登录 Tailscale", "用自建服务器")
+	if a.settings.TailnetLogin != "" || a.prefsSub != "account" {
+		t.Fatalf("remembers %q on %q", a.settings.TailnetLogin, a.prefsSub)
 	}
+	snap(t, tt, "desktop_tailnet_out.png")
 
-	click("添加账号")
-	see("或者用自己的 Headscale", "手机和电脑要填同一个。")
-	snap(t, tt, "desktop_tailnet_add.png")
+	click("用自建服务器")
+	see("自建服务器", "填 Headscale 的地址，手机和电脑要填同一个。")
 	a.tn.ctrlDraft = "hs2.example.com/"
 	tt.Frame()
-	hs, _ := tt.Find("手机和电脑要填同一个。") // the second 登录… is in the card above it
-	add, ok := tt.Find("登录…")
-	if !ok {
-		t.Fatal("no 登录…")
-	}
-	tt.ClickAt(add.X+add.W/2, hs.Y-30)
-	tt.Frame()
+	snap(t, tt, "desktop_tailnet_add.png")
+	click("登录…")
 	ran("add https://hs2.example.com")
-	see("正在添加账号", "请在浏览器里完成登录…")
+	see("正在登录", "请在浏览器里完成登录…")
 	if !a.tn.adding || a.prefsSub != "account" {
 		t.Fatalf("adding %v on %q", a.tn.adding, a.prefsSub)
 	}
 	snap(t, tt, "desktop_tailnet_adding.png")
 	click("取消")
 	ran("cancel ")
-	see("添加账号")
+	see("登录 Tailscale")
 }
 
 // 关于's update button is plain text until there is a newer version, and pressing either answers.

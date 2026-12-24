@@ -644,7 +644,7 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 						selfName := hostDisplayName()
 						if q == "" || strings.Contains(strings.ToLower(selfName+" "+thisComputerName()), q) {
 							selfStatus, selfCol := a.selfStatus(c)
-							b := ui.ButtonBase(c.Key("all-dev-self")).FillWidth().MinHeight(54).Padding(8, 14).Gap(12).
+							b := ui.ButtonBase(c.Key("all-dev-self")).FillWidth().MinHeight(54).Padding(8, 16).Gap(12).
 								AlignItems(ui.Center).Label(selfName).FocusRing(false)
 							if b.Hovered() {
 								b.Background(t.Text.Alpha(0.04))
@@ -685,7 +685,7 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 							d := sideDevice{key: pcKey(sc), kind: devPC, name: sc.name, pc: sc}
 							sub, dotCol := a.deviceRowMeta(c, d)
 							sym, ic := deviceSymbol(d)
-							b := ui.ButtonBase(c.Key("all-dev-"+d.key)).FillWidth().MinHeight(54).Padding(8, 14).Gap(12).
+							b := ui.ButtonBase(c.Key("all-dev-"+d.key)).FillWidth().MinHeight(54).Padding(8, 16).Gap(12).
 								AlignItems(ui.Center).Label(sc.name).FocusRing(false)
 							if b.Hovered() {
 								b.Background(t.Text.Alpha(0.04))
@@ -722,7 +722,7 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 							rowIdx++
 							d := sideDevice{key: "off:" + off.DeviceID, kind: devOffline, name: name, offline: off}
 							sub, _ := a.deviceStatus(c, d)
-							b := ui.ButtonBase(c.Key("all-dev-"+d.key)).FillWidth().MinHeight(54).Padding(8, 14).Gap(12).
+							b := ui.ButtonBase(c.Key("all-dev-"+d.key)).FillWidth().MinHeight(54).Padding(8, 16).Gap(12).
 								AlignItems(ui.Center).Label(name).FocusRing(false)
 							if b.Hovered() {
 								b.Background(t.Text.Alpha(0.04))
@@ -764,7 +764,7 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 									macRowDivider(c)
 								}
 								d := sideDevice{key: "phone:" + firstNonEmpty(p.id, p.name), kind: devPhone, name: p.name, phone: p}
-								row := ui.ButtonBase(c.Key("all-"+d.key)).FillWidth().MinHeight(52).Padding(8, 14).Gap(12).
+								row := ui.ButtonBase(c.Key("all-"+d.key)).FillWidth().MinHeight(52).Padding(8, 16).Gap(12).
 									AlignItems(ui.Center).Label(p.name).FocusRing(false)
 								if row.Hovered() {
 									row.Background(t.Text.Alpha(0.04))

@@ -14,32 +14,27 @@ import (
 	"anyremote/internal/tailnet"
 )
 
-// MARK: - Tailscale and Headscale accounts
+// MARK: - The Tailscale account
 //
-// This computer keeps several sign-ins and uses one at a time, as the phones do (tailnet.Accounts): a
-// click goes to another without signing in again, and a Headscale one is added with its address.
+// This computer is signed in to one, at Tailscale's own server or a self-hosted one (Headscale). To use
+// another, sign out of it first. The phones keep several (tailnet.Accounts).
 
 // tailnetAddWait is how long a sign-in in the browser may take. This computer can't be reached over
-// Tailscale meanwhile, so one given up on goes back to the account used before.
+// Tailscale meanwhile, so one given up on is dropped.
 const tailnetAddWait = 10 * time.Minute
 
-// tailnetDo runs a change of accounts. Tests replace it, so that no test starts a real node.
+// tailnetDo signs in to an account, gives that up, or signs out. Tests replace it, so that no test starts a real node.
 var tailnetDo = func(accts *tailnet.Accounts, op, arg string) error {
 	switch op {
 	case "add":
 		return accts.Add(arg)
 	case "cancel":
 		return accts.Cancel()
-	case "use":
-		return accts.Use(arg)
 	case "remove":
 		return accts.Remove(arg)
 	}
 	return nil
 }
-
-// tailnetAsk is a change that waits for an answer: op "use", "add" or "remove", and what it is for.
-type tailnetAsk struct{ op, arg string }
 
 func (a *App) tailnets() *tailnet.Accounts {
 	if a.tn.accounts == nil {
@@ -48,42 +43,33 @@ func (a *App) tailnets() *tailnet.Accounts {
 	return a.tn.accounts
 }
 
-// tailnetAccounts are the accounts signed in to, and the one in use ("" while off or adding one).
-func (a *App) tailnetAccounts() (list []tailnet.Account, active string) {
-	list, active = a.tailnets().List()
-	if len(list) == 0 && a.tailnetSignedIn() {
-		// Signed in before there were several: the node hasn't said who yet.
-		return []tailnet.Account{{Login: a.tailnetName(), ControlURL: a.settings.TailnetControlURL}}, ""
+// tailnetAccount is the account signed in to, also while Tailscale is switched off.
+func (a *App) tailnetAccount() (x tailnet.Account, ok bool) {
+	list, active := a.tailnets().List()
+	for _, y := range list {
+		if y.ID == active {
+			return y, true
+		}
 	}
-	if !a.settings.TailnetOn {
-		active = ""
+	if len(list) > 0 {
+		return list[0], true
 	}
-	return list, active
+	if a.tailnetSignedIn() { // the node hasn't said who yet
+		return tailnet.Account{Login: a.tailnetName(), ControlURL: a.settings.TailnetControlURL}, true
+	}
+	return x, false
 }
 
 func tailnetAccountName(x tailnet.Account) string {
 	return firstNonEmpty(x.Name, x.Login, x.Tailnet, "Tailscale")
 }
 
-// tailnetAccountKind is "Tailscale", or "Headscale · hs.example.com".
-func tailnetAccountKind(x tailnet.Account) string {
-	if x.ControlURL == "" {
-		return "Tailscale"
-	}
+// tailnetServer is the self-hosted server the account is on, without its scheme; "" on Tailscale's own.
+func tailnetServer(x tailnet.Account) string {
 	if u, err := url.Parse(x.ControlURL); err == nil && u.Host != "" {
-		return "Headscale · " + u.Host
+		return u.Host
 	}
-	return "Headscale · " + x.ControlURL
-}
-
-// askTailnet does op, asking first when devices are connected to this computer: they may be cut off.
-// Signing out always asks.
-func (a *App) askTailnet(op, arg string) {
-	if op == "remove" || a.localHost != nil && len(a.localHost.ActiveClients()) > 0 && a.tailnetSignedIn() {
-		a.tn.ask, a.tn.askOpen = tailnetAsk{op, arg}, true
-		return
-	}
-	a.changeTailnet(op, arg)
+	return x.ControlURL
 }
 
 func (a *App) changeTailnet(op, arg string) {
@@ -107,26 +93,9 @@ func (a *App) changeTailnet(op, arg string) {
 				}
 			})
 		})
-	case "use":
-		list, _ := a.tailnets().List()
-		for _, x := range list {
-			if x.ID == arg { // shown while its node starts
-				a.settings.TailnetLogin = firstNonEmpty(x.Login, x.Tailnet)
-				a.saveSettings()
-			}
-		}
 	case "remove":
-		list, active := a.tailnets().List()
-		if arg == active { // the first of the others takes its place
-			a.settings.TailnetLogin = ""
-			for _, x := range list {
-				if x.ID != arg {
-					a.settings.TailnetLogin = firstNonEmpty(x.Login, x.Tailnet)
-					break
-				}
-			}
-			a.saveSettings()
-		}
+		a.settings.TailnetLogin = ""
+		a.saveSettings()
 	}
 	accts := a.tailnets()
 	go func() {
@@ -147,10 +116,10 @@ func (a *App) tailnetPrefsSub() string {
 	return "tailscale"
 }
 
-// tailnetSignOut leaves the account in use.
+// tailnetSignOut leaves the account signed in to.
 func (a *App) tailnetSignOut() {
-	if _, active := a.tailnets().List(); active != "" {
-		a.askTailnet("remove", active)
+	if x, _ := a.tailnetAccount(); x.ID != "" {
+		a.changeTailnet("remove", x.ID)
 		return
 	}
 	go func() {
@@ -164,25 +133,18 @@ func (a *App) tailnetSignOut() {
 }
 
 func (a *App) renderTailnetAsk(c *ui.Context) {
-	title, note, label := tr("切换 Tailscale 账号？"), tr("正在通过 Tailscale 连着这台电脑的设备会断开。换了账号，只有新账号里的设备能这样连上它。"), tr("切换")
-	switch a.tn.ask.op {
-	case "remove":
-		title, note, label = tr("退出这个 Tailscale 账号？"), tr("这个账号里的设备在外面时，可能就连不上这台电脑了。再用它要重新登录。"), tr("退出")
-	case "add":
-		title, label = tr("添加 Tailscale 账号？"), tr("继续")
-	}
-	macDialog(c, &a.tn.askOpen, title, note, func() {
+	macDialog(c, &a.tn.askOpen, tr("退出这个 Tailscale 账号？"), tr("这个账号里的设备在外面时，可能就连不上这台电脑了。再用它要重新登录。"), func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Spacer(c)
 			if macButton(c.Key("tailnet-ask-cancel"), tr("取消"), false).Clicked() {
 				a.tn.askOpen = false
 			}
-			if dangerButton(c, "tailnet-ask-go", label) {
+			if dangerButton(c, "tailnet-ask-go", tr("退出")) {
 				a.tn.askOpen = false
-				if a.tn.ask.op == "remove" && a.prefsSub == "tailnet-account" {
+				if a.prefsSub == "tailnet-account" {
 					a.prefsSub = a.tailnetPrefsSub()
 				}
-				a.changeTailnet(a.tn.ask.op, a.tn.ask.arg)
+				a.tailnetSignOut()
 			}
 		})
 	})
@@ -238,56 +200,41 @@ func circlePicture(c *ui.Context, size float32, bmp *ui.Bitmap, name string) {
 	})
 }
 
-// renderTailnetAccounts lists the accounts: a click uses one, ⓘ opens its page, and 添加账号 adds one.
-func (a *App) renderTailnetAccounts(c *ui.Context) {
-	t := c.Theme()
-	st := a.tn.status
-	a.followTailnetLogin(c, st)
-	list, active := a.tailnetAccounts()
+// renderTailnetSummary is the account signed in to, which opens its page, or else the two ways to sign
+// in: with Tailscale, or on a self-hosted server.
+func (a *App) renderTailnetSummary(c *ui.Context) {
+	a.followTailnetLogin(c, a.tn.status)
+	x, ok := a.tailnetAccount()
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		sectionHeader(c, tr("Tailscale 和 Headscale"), "")
-		var rows []func(*ui.Context)
-		for _, x := range list {
-			rows = append(rows, func(c *ui.Context) { a.tailnetAccountRow(c, x, x.ID == active) })
-		}
-		if a.tn.adding {
-			rows = append(rows, func(c *ui.Context) {
-				sub := tr("请在浏览器里完成登录…")
-				if msg := a.tailnetTrouble(); msg != "" {
-					sub = msg
-				}
-				macSettingRow(c, tr("正在添加账号"), sub, func() {
+		sectionHeader(c, "Tailscale", "")
+		switch {
+		case ok:
+			prefsRows(c, func(c *ui.Context) { a.tailnetAccountRow(c, x) })
+		case a.tn.adding:
+			prefsRows(c, func(c *ui.Context) {
+				sub := firstNonEmpty(a.tailnetTrouble(), tr("请在浏览器里完成登录…"))
+				macSettingRow(c, tr("正在登录"), sub, func() {
 					if macButton(c.Key("tailnet-add-cancel"), tr("取消"), false).Clicked() {
 						a.changeTailnet("cancel", "")
 					}
 				})
 			})
-		} else {
-			rows = append(rows, func(c *ui.Context) {
-				label := tr("添加账号")
-				if len(list) == 0 {
-					label = tr("登录 Tailscale 或 Headscale")
-				}
-				b := ui.ButtonBase(c.Key("tailnet-add")).FillWidth().MinHeight(44).Padding(8, 12).Gap(12).
-					AlignItems(ui.Center).Label(label).FocusRing(false)
-				if b.Hovered() {
-					b.Background(t.Text.Alpha(0.04))
-				}
-				b.Children(func() {
-					ui.Box(c).Size(32, 20).Center().Shrink(0).Children(func() { sf(c, "plus", svgPlus, 14).Color(macAccent(t)) })
-					ui.Text(c, label).FontSize(13).TextColor(macAccent(t)).Grow(1).SingleLine()
+		default:
+			prefsRows(c, func(c *ui.Context) {
+				macSettingRow(c, tr("登录 Tailscale"), tr("用 Google、GitHub、Apple 等登录"), func() {
+					if macButton(c.Key("tailnet-add"), tr("登录…"), true).Clicked() {
+						a.changeTailnet("add", "")
+					}
 				})
-				if b.Clicked() {
+			}, func(c *ui.Context) {
+				if prefsLinkRow(c, "tailnet-own", tr("用自建服务器"), tr("自己用 Headscale 搭的")) {
 					a.prefsSub = "tailnet-add"
 				}
 			})
 		}
-		prefsRows(c, rows...)
-		note := tr("同一个账号里的设备，在外面也能连上这台电脑。")
-		if len(list) > 0 {
-			note = tr("一次用一个，点一下就切换，不用重新登录。")
+		if !ok {
+			ui.Text(c, tr("同一个账号里的设备，在外面也能连上这台电脑。")).FontSize(12).TextColor(c.Theme().TextMuted).Padding(0, 2)
 		}
-		ui.Text(c, note).FontSize(12).TextColor(t.TextMuted).Padding(0, 2)
 	})
 }
 
@@ -309,26 +256,28 @@ func (a *App) tailnetLapsed() bool {
 	return a.settings.TailnetOn && a.tn.status.State == tailnet.StateNeedsLogin
 }
 
-func (a *App) tailnetAccountRow(c *ui.Context, x tailnet.Account, active bool) {
+func (a *App) tailnetAccountRow(c *ui.Context, x tailnet.Account) {
 	t := c.Theme()
-	name, sub := tailnetAccountName(x), tailnetAccountKind(x)
-	if active {
-		switch msg := a.tailnetTrouble(); {
-		case msg != "":
-			sub = msg
-		case a.tailnetLapsed():
-			sub += " · " + tr("需要重新登录")
-			if a.tn.wantLogin {
-				sub = tr("请在浏览器里完成登录…")
-			}
-		case a.tn.status.State == tailnet.StateRunning:
-			sub += " · " + fmt.Sprintf(tr("%d 台在线"), len(onlinePeers(a.tn.status)))
-		default:
-			sub += " · " + tr("正在连接…")
-		}
+	name, state, lapsed := tailnetAccountName(x), "", a.tailnetLapsed()
+	switch msg := a.tailnetTrouble(); {
+	case msg != "":
+		state = msg
+	case !a.settings.TailnetOn:
+		state = tr("已关闭")
+	case lapsed && a.tn.wantLogin:
+		state = tr("请在浏览器里完成登录…")
+	case lapsed:
+		state = tr("需要重新登录")
+	case a.tn.status.State == tailnet.StateRunning:
+		state = fmt.Sprintf(tr("%d 台在线"), len(onlinePeers(a.tn.status)))
+	default:
+		state = tr("正在连接…")
 	}
-	ui.Row(c.Key("tailnet-acct-" + x.ID)).FillWidth().AlignItems(ui.Center).Children(func() {
-		b := ui.ButtonBase(c.Key("use")).Grow(1).MinWidth(0).MinHeight(52).Padding(8, 4, 8, 12).Gap(12).
+	if host := tailnetServer(x); host != "" {
+		state = host + " · " + state
+	}
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+		b := ui.ButtonBase(c.Key("tailnet-acct")).Grow(1).MinWidth(0).MinHeight(52).Padding(8, 16).Gap(12).
 			AlignItems(ui.Center).Label(name).FocusRing(false)
 		if b.Hovered() {
 			b.Background(t.Text.Alpha(0.04))
@@ -337,49 +286,29 @@ func (a *App) tailnetAccountRow(c *ui.Context, x tailnet.Account, active bool) {
 			circlePicture(c, 32, a.tailnetPicture(x), name)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Text(c, name).FontSize(13).FontWeight(500).SingleLine()
-				ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+				ui.Text(c, state).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 			})
-			if active {
-				sf(c, "checkmark", svgCheck, 13).Color(macAccent(t))
+			if !lapsed {
+				sf(c, "chevron.right", svgChevronRight, 11).Color(t.TextMuted)
 			}
 		})
-		open := func() { a.tn.shown, a.prefsSub = x.ID, "tailnet-account" }
 		if b.Clicked() {
-			switch {
-			case active && a.tailnetLapsed():
-				a.tailnetLogin(c)
-			case active:
-				open()
-			default:
-				a.askTailnet("use", x.ID)
-			}
+			a.prefsSub = "tailnet-account"
 		}
-		info := ui.ButtonBase(c.Key("info")).Size(44, 44).Shrink(0).Center().Label(name + " " + tr("详情")).Tooltip(tr("详情")).FocusRing(false)
-		if info.Hovered() {
-			info.Background(t.Text.Alpha(0.04))
-		}
-		info.Children(func() { sf(c, "info.circle", svgInfo, 15).Color(macAccent(t)) })
-		if info.Clicked() {
-			open()
+		if lapsed {
+			ui.Box(c).Padding(0, 16, 0, 0).Shrink(0).Children(func() {
+				if macButton(c.Key("tailnet-again"), tr("登录…"), true).Clicked() {
+					a.tailnetLogin(c)
+				}
+			})
 		}
 	})
-}
-
-// shownTailnetTitle heads the page of the account opened: "Tailscale 账号" or "Headscale 账号".
-func (a *App) shownTailnetTitle() string {
-	list, _ := a.tailnetAccounts()
-	for _, x := range list {
-		if x.ID == a.tn.shown && x.ControlURL != "" {
-			return tr("Headscale 账号")
-		}
-	}
-	return tr("Tailscale 账号")
 }
 
 // accountHeadRow is the first row of an account's page: its picture, with its name and address beside it.
 func accountHeadRow(c *ui.Context, picture func(), name, sub string, trailing func()) {
 	t := c.Theme()
-	ui.Row(c).FillWidth().MinHeight(64).Padding(10, 12).Gap(12).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().MinHeight(64).Padding(10, 16).Gap(12).AlignItems(ui.Center).Children(func() {
 		picture()
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, name).FontSize(15).FontWeight(600).SingleLine()
@@ -393,88 +322,56 @@ func accountHeadRow(c *ui.Context, picture func(), name, sub string, trailing fu
 	})
 }
 
-// renderTailnetAccount is one account's page: who it is, the devices online on it, and signing out.
+// renderTailnetAccount is the account's page: who it is, the devices online on it, and signing out.
 func (a *App) renderTailnetAccount(c *ui.Context) {
 	t := c.Theme()
-	list, active := a.tailnetAccounts()
-	var x tailnet.Account
-	found := false
-	for _, y := range list {
-		if y.ID == a.tn.shown {
-			x, found = y, true
-		}
-	}
-	if !found { // signed out meanwhile
-		a.renderTailnetAccounts(c)
+	x, ok := a.tailnetAccount()
+	if !ok { // signed out meanwhile
+		a.renderTailnetSummary(c)
 		return
 	}
-	on := x.ID == active
 	name := tailnetAccountName(x)
-	rows := []func(*ui.Context){
-		func(c *ui.Context) {
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		prefsRows(c, func(c *ui.Context) {
 			accountHeadRow(c, func() { circlePicture(c, 48, a.tailnetPicture(x), name) }, name, x.Login, nil)
-		},
-		func(c *ui.Context) {
+		}, func(c *ui.Context) {
 			macSettingRow(c, tr("服务器"), firstNonEmpty(x.ControlURL, tr("Tailscale 官方")), nil)
-		},
-	}
-	if on {
-		rows = append(rows, func(c *ui.Context) {
+		}, func(c *ui.Context) {
 			a.tailnetSwitchRow(c, tr("使用 Tailscale"), tr("关掉后仍然保持登录"))
 		})
-	} else {
-		rows = append(rows, func(c *ui.Context) {
-			macSettingRow(c, tr("没在用"), tr("已经登录过，切换过来不用重新登录"), func() {
-				if macButton(c.Key("tailnet-use"), tr("切换到它"), true).Clicked() {
-					a.askTailnet("use", x.ID)
-				}
-			})
-		})
-	}
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		prefsRows(c, rows...)
 		if x.Name != "" || x.Picture != "" {
-			ui.Text(c, fmt.Sprintf(tr("头像和昵称来自 %s，在这里不能改"), strings.Split(tailnetAccountKind(x), " ")[0])).
+			from := "Tailscale"
+			if x.ControlURL != "" {
+				from = tr("自建服务器")
+			}
+			ui.Text(c, fmt.Sprintf(tr("头像和昵称来自 %s，在这里不能改"), from)).
 				FontSize(12).TextColor(t.TextMuted).Padding(0, 2)
 		}
 	})
-	if peers := onlinePeers(a.tn.status); on && len(peers) > 0 {
+	if peers := onlinePeers(a.tn.status); a.settings.TailnetOn && len(peers) > 0 {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			sectionHeader(c, tr("在线的设备"), "")
 			renderTailnetPeers(c, peers)
 		})
 	}
-	if dangerRow(c, "tailnet-logout", tr("退出这个账号")) {
-		if x.ID == "" {
-			a.tailnetSignOut()
-			a.prefsSub = a.tailnetPrefsSub()
-			return
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		if dangerRow(c, "tailnet-logout", tr("退出这个账号")) {
+			a.tn.askOpen = true
 		}
-		a.askTailnet("remove", x.ID)
-	}
+		ui.Text(c, tr("要换一个账号，先退出再登录。")).FontSize(12).TextColor(t.TextMuted).Padding(0, 2)
+	})
 }
 
-// renderTailnetAdd is adding an account: Tailscale's own sign-in, or a Headscale server's.
+// renderTailnetAdd is signing in on a self-hosted server.
 func (a *App) renderTailnetAdd(c *ui.Context) {
-	add := func(addr string) {
-		a.prefsSub = a.tailnetPrefsSub()
-		a.askTailnet("add", addr)
-	}
-	prefsRows(c, func(c *ui.Context) {
-		macSettingRow(c, "Tailscale", tr("用 Google、GitHub、Apple 等登录"), func() {
-			if macButton(c.Key("tailnet-add-ts"), tr("登录…"), true).Clicked() {
-				add("")
-			}
-		})
-	})
-	prefsSection(c, tr("或者用自己的 Headscale"), func() {
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		groupedCard(c, func() {
 			ui.Row(c).FillWidth().Padding(12).Gap(8).AlignItems(ui.Center).Children(func() {
 				in := macField(c, ui.TextInput(c.Key("tailnet-hs"), &a.tn.ctrlDraft).Autocorrect(false).
 					Capitalize(ui.CapitalizeNone).Placeholder("https://headscale.example.com").
 					Label(tr("服务器地址"))).Height(30).Grow(1)
 				addr := tailnet.CleanControlURL(a.tn.ctrlDraft)
-				b := macButton(c.Key("tailnet-add-hs"), tr("登录…"), false)
+				b := macButton(c.Key("tailnet-add-hs"), tr("登录…"), true)
 				if addr == "" {
 					b.Disabled(true)
 				}
@@ -484,11 +381,12 @@ func (a *App) renderTailnetAdd(c *ui.Context) {
 						return
 					}
 					a.tn.ctrlDraft = ""
-					add(addr)
+					a.prefsSub = a.tailnetPrefsSub()
+					a.changeTailnet("add", addr)
 				}
 			})
 		})
-		ui.Text(c, tr("手机和电脑要填同一个。")).FontSize(12).TextColor(c.Theme().TextMuted).Padding(0, 2)
+		ui.Text(c, tr("填 Headscale 的地址，手机和电脑要填同一个。")).FontSize(12).TextColor(c.Theme().TextMuted).Padding(0, 2)
 	})
 }
 

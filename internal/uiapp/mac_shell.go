@@ -62,10 +62,7 @@ func macSelect(c *ui.Context, key string, labels []string, sel int, w float32) i
 		trig.FillWidth()
 	}
 	trig.Height(26).Padding(0, 8, 0, 10).Radius(7).Gap(6).AlignItems(ui.Center).
-		Background(t.Text.Alpha(0.08)).FocusRing(false)
-	if trig.Hovered() || s.Open() {
-		trig.Background(t.Text.Alpha(0.12))
-	}
+		Background(macButtonFill(t, trig.Hovered() || s.Open())).FocusRing(false)
 	shown := ""
 	if sel >= 0 && sel < len(labels) {
 		shown = labels[sel]
@@ -131,7 +128,7 @@ func macSheet(c *ui.Context, open *bool, w float32, body func()) {
 		back.Background(ui.RGBA(0, 0, 0, 0.42))
 		bg := ui.Hex("#2A2A2D")
 		if !t.Dark {
-			bg = ui.Hex("#FFFFFF")
+			bg = ui.Hex("#F4F4F6")
 		}
 		winW, _ := c.Size()
 		panel.Width(min(w, winW-32)).Padding(20, 20, 18, 20).Gap(14).Radius(14).Background(bg).
@@ -210,7 +207,7 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 				}
 				busy := a.connecting && a.desiredEndpoint == dh.Endpoint
 				rowKey := firstNonEmpty(dh.Host.HostID, dh.Endpoint) + "-" + dh.Endpoint
-				row := ui.ButtonBase(c.Key("add-"+rowKey)).FillWidth().MinHeight(52).Padding(8, 12).Gap(12).
+				row := ui.ButtonBase(c.Key("add-"+rowKey)).FillWidth().MinHeight(52).Padding(8, 16).Gap(12).
 					AlignItems(ui.Center).Label(dh.Host.Hostname).FocusRing(false)
 				if row.Hovered() {
 					row.Background(t.Text.Alpha(0.04))
@@ -241,7 +238,7 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 			if n > 0 {
 				macRowDivider(c)
 			}
-			ui.Row(c).FillWidth().MinHeight(40).Padding(8, 12).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().MinHeight(40).Padding(8, 16).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Spinner(c).Size(12, 12)
 				msg := tr("还在找…")
 				if n == 0 {
@@ -251,7 +248,7 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 			})
 		})
 		groupedCard(c, func() {
-			b := ui.ButtonBase(c.Key("add-ssh")).FillWidth().MinHeight(44).Padding(8, 12).Gap(12).
+			b := ui.ButtonBase(c.Key("add-ssh")).FillWidth().MinHeight(44).Padding(8, 16).Gap(12).
 				AlignItems(ui.Center).Label(tr("用 SSH、VNC 或 RDP 连接")).FocusRing(false)
 			if b.Hovered() {
 				b.Background(t.Text.Alpha(0.04))
@@ -273,7 +270,7 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 				a.openSignIn()
 			}
 			ui.Spacer(c)
-			if deviceAction(c, "add-cancel", "xmark", svgClose, tr("取消"), false) {
+			if macButton(c.Key("add-cancel"), tr("取消"), false).Clicked() {
 				a.addOpen = false
 			}
 		})
