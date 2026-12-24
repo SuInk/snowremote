@@ -1282,6 +1282,7 @@ final class AppModel: ObservableObject {
         guard let p = pendingTerminal else { return }
         if let new = s.sessions.last(where: { !p.after.contains($0.sessionID) }) {
             pendingTerminal = nil
+            SavedTerminals.add(new.sessionID, in: s)
             terminalPath = [new]
         }
     }

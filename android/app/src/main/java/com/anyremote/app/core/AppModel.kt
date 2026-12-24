@@ -136,7 +136,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         unlock = UnlockModel(core, this)
         forwards = PortForwardModel(core)
         clipboard = ClipboardShare(app, this)
-        prefs.getString("lastTerminals", null)?.let {
+        prefs.getString("keptTerminals", null)?.let {
             savedTerminals = runCatching { json.decodeFromString(savedTerminalsJson, it) }.getOrDefault(emptyMap())
         }
         prefs.getString("savedComputers", null)?.let {
@@ -306,7 +306,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 if (snapshot == null) core?.requestThumbnails(WALLPAPER_ID.toString(), 640)
                 unlock.noteLocked(snapshot?.host, s.host)
                 snapshot = s
-                keepTerminals(s.host.hostId, SavedTerminal.from(s.sessions))
+                keepTerminals(s.host.hostId, SavedTerminal.from(s.sessions, savedTerminals[s.host.hostId].orEmpty().map { it.id }.toSet()))
                 lists.saw(s)
                 openCreated(s)
                 openWanted(s)
@@ -696,13 +696,22 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         core?.createTerminal(preset, title, 80, 24)
     }
 
-    /// Takes one from last time off the list. Still running, it is back the next time its computer is connected.
-    fun removeSaved(t: SavedTerminal, c: Computer) = keepTerminals(c.id, savedTerminals[c.id].orEmpty().filter { it.id != t.id })
+    /// Takes a kept terminal off the list. It goes on running on its computer.
+    fun removeSaved(id: String, hostId: String) = keepTerminals(hostId, savedTerminals[hostId].orEmpty().filter { it.id != id })
+
+    /// Keeps one of the connected computer's terminals in the list for when it isn't.
+    fun keepTerminal(t: TermSession) {
+        val s = snapshot ?: return
+        val kept = savedTerminals[s.host.hostId].orEmpty().map { it.id }.toSet() + t.sessionId
+        keepTerminals(s.host.hostId, SavedTerminal.from(s.sessions, kept))
+    }
+
+    fun isKept(t: TermSession) = savedTerminals[snapshot?.host?.hostId].orEmpty().any { it.id == t.sessionId }
 
     private fun keepTerminals(hostId: String, list: List<SavedTerminal>) {
         if (hostId.isEmpty() || savedTerminals[hostId].orEmpty() == list) return
         savedTerminals = if (list.isEmpty()) savedTerminals - hostId else savedTerminals + (hostId to list)
-        prefs.edit().putString("lastTerminals", json.encodeToString(savedTerminalsJson, savedTerminals)).apply()
+        prefs.edit().putString("keptTerminals", json.encodeToString(savedTerminalsJson, savedTerminals)).apply()
     }
 
     /// Goes back to a terminal from last time: connects to its computer (waking it when it sleeps) and
@@ -762,6 +771,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val before = openNewAfter ?: return
         val made = s.sessions.firstOrNull { it.running && it.sessionId !in before } ?: return
         openNewAfter = null
+        keepTerminal(made)
         openTerminal(made) // from a terminal's tabs too: the new one takes its place
     }
 

@@ -1,20 +1,32 @@
 import XCTest
 @testable import AnyRemote
 
-// The same cases as the Android app's SavedTerminalsTest.kt and the Mac's last_terminals_test.go.
+// The same cases as the Android app's SavedTerminalsTest.kt.
 final class SavedTerminalsTests: XCTestCase {
     private func session(_ id: String, _ title: String, running: Bool = true) -> TermSession {
         try! JSONDecoder().decode(TermSession.self, from: Data("{\"session_id\":\"\(id)\",\"title\":\"\(title)\",\"running\":\(running)}".utf8))
     }
 
     func testRunningOnesAreKeptAndSameNamesNumbered() {
-        let got = SavedTerminals.from([session("a", "终端"), session("b", "Claude"), session("c", "旧的", running: false), session("d", "")])
+        let got = SavedTerminals.from([session("a", "终端"), session("b", "Claude"), session("c", "旧的", running: false), session("d", "")], kept: ["a", "b", "c", "d"])
         XCTAssertEqual(got.map(\.id), ["a", "b", "d"])
         XCTAssertEqual(got.map(\.name), ["终端 1", "Claude", "终端 2"])
     }
 
-    func testOnlyTheNewestAreKept() {
-        let got = SavedTerminals.from("abcdefghij".map { session(String($0), String($0)) })
-        XCTAssertEqual(got.map(\.id).joined(), "cdefghij")
+    func testOnlyTheAddedAreKept() {
+        let now = [session("a", "终端"), session("b", "终端"), session("c", "Claude")]
+        XCTAssertEqual(SavedTerminals.from(now, kept: []), [])
+        // Named as the list names it while connected; one that ended elsewhere is gone.
+        XCTAssertEqual(SavedTerminals.from(now, kept: ["b", "ended"]), [SavedTerminal(id: "b", name: "终端 2")])
+    }
+
+    func testOnlyAddedAppsAreListedWhileNotConnected() {
+        func raw(_ ids: [String]) -> String {
+            String(data: try! JSONEncoder().encode(ids.map { RemoteAppLink(hostID: "h", hostName: "Mac", appID: $0, appName: $0) }), encoding: .utf8)!
+        }
+        let c = Computer(id: "h", name: "Mac", reach: .tailscale)
+        XCTAssertEqual(PinnedApps.listed("[]", raw(["qq", "word"]), c).map(\.appID), [])
+        XCTAssertEqual(PinnedApps.listed(raw(["word"]), raw(["qq"]), c).map(\.appID), ["word"])
+        XCTAssertEqual(PinnedApps.listed("[]", raw(["qq", "word"]), c, query: "qq").map(\.appID), ["qq"]) // a search still finds it
     }
 }

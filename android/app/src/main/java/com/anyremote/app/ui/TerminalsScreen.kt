@@ -154,7 +154,7 @@ private fun TerminalList(model: AppModel, snap: StateSnapshot?, others: List<Com
         }
         up.forEach { (c, list) ->
             ComputerHeader(c.name, headerState(model, c), c.found) { if (q.isEmpty()) TerminalActions(model, c) }
-            TerminalCard(list) { SavedTerminalRow(model, c, it, q) }
+            TerminalCard(list) { t -> SwipeRow(t.id, "删除", action = { model.removeSaved(t.id, c.id) }) { SavedTerminalRow(model, c, t, q) } }
         }
         if (servers.isNotEmpty()) Column(Modifier.padding(horizontal = 16.dp)) { ServersSection(model, q, model.lists.terminalSort, plain = true) }
         if (asleep.isNotEmpty()) {
@@ -179,14 +179,14 @@ private fun TerminalActions(model: AppModel, c: Computer) = Row {
     }
 }
 
-/// A terminal from when its computer was last connected: a tap connects and goes back into it.
+/// A terminal kept from when its computer was connected: a tap connects and goes back into it.
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SavedTerminalRow(model: AppModel, c: Computer, t: SavedTerminal, q: String) {
     val opening = model.wantedTerminal?.let { it.first == c.id && it.second.id == t.id } == true
-    var menu by remember { mutableStateOf(false) }
+    var menu by remember(t.id) { mutableStateOf(false) }
     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-        DropdownMenuItem(text = { Text("从列表移除", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; model.removeSaved(t, c) })
+        DropdownMenuItem(text = { Text("从列表移除", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; model.removeSaved(t.id, c.id) })
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -211,7 +211,8 @@ private fun SessionRow(model: AppModel, s: TermSession, q: String) {
     var menu by remember { mutableStateOf(false) }
     var ending by remember { mutableStateOf(false) }
     if (ending) EndTerminalDialog(s.title.ifEmpty { "终端" }, { ending = false }) { model.killTerminal(s) }
-    Box {
+    val end = { if (s.running) ending = true else model.killTerminal(s) } // ended already: nothing in it to lose
+    SwipeRow(s.sessionId, "结束", action = end) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -237,10 +238,14 @@ private fun SessionRow(model: AppModel, s: TermSession, q: String) {
                 ?: Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text("结束这个终端", color = MaterialTheme.colorScheme.error) }, onClick = {
-                menu = false
-                if (s.running) ending = true else model.killTerminal(s) // ended already: nothing in it to lose
-            })
+            if (s.running) {
+                val kept = model.isKept(s)
+                DropdownMenuItem(text = { Text(if (kept) "不留在列表" else "留在列表") }, onClick = {
+                    menu = false
+                    if (kept) model.removeSaved(s.sessionId, model.snapshot?.host?.hostId.orEmpty()) else model.keepTerminal(s)
+                })
+            }
+            DropdownMenuItem(text = { Text("结束这个终端", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; end() })
         }
     }
 }

@@ -205,7 +205,7 @@ private struct NewTerminalButton: View {
     }
 }
 
-/// A terminal from the last time its computer was connected: a tap connects and goes back into it.
+/// A terminal kept from when its computer was connected: a tap connects and goes back into it.
 private struct SavedTerminalRow: View {
     @EnvironmentObject private var model: AppModel
     let terminal: SavedTerminal
@@ -230,7 +230,7 @@ private struct SavedTerminalRow: View {
         }
         .disabled(opening)
         .swipeActions {
-            Button("移除", role: .destructive) { SavedTerminals.remove(terminal.id, of: computer.id) }
+            Button("删除", role: .destructive) { SavedTerminals.remove(terminal.id, of: computer.id) }
         }
         .contextMenu {
             Button(role: .destructive) { SavedTerminals.remove(terminal.id, of: computer.id) } label: { Label("从列表移除", systemImage: "trash") }
@@ -243,9 +243,12 @@ private struct SessionRow: View {
     @EnvironmentObject private var model: AppModel
     let session: TermSession
     @State private var ending = false
+    @AppStorage(SavedTerminals.key) private var savedRaw = ""
 
     var body: some View {
         let s = session
+        let host = model.snapshot?.host.hostID ?? ""
+        let kept = SavedTerminals.decode(savedRaw)[host]?.contains { $0.id == s.sessionID } == true
         NavigationLink(value: s) {
             HStack(spacing: 12) {
                 Image(systemName: "apple.terminal")
@@ -268,6 +271,9 @@ private struct SessionRow: View {
             Button("结束") { ending = true }.tint(.red)
         }
         .contextMenu {
+            Button {
+                if kept { SavedTerminals.remove(s.sessionID, of: host) } else if let snap = model.snapshot { SavedTerminals.add(s.sessionID, in: snap) }
+            } label: { Label(kept ? "不留在列表" : "留在列表", systemImage: kept ? "pin.slash" : "pin") }
             Button(role: .destructive) { ending = true } label: { Label("结束这个终端", systemImage: "xmark.circle") }
         }
         .endTerminalConfirmation($ending, name: s.title.isEmpty ? "终端" : s.title) { model.killTerminal(s) }

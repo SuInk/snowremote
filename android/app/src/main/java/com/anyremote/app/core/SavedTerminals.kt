@@ -8,17 +8,14 @@ import kotlinx.serialization.builtins.serializer
 /// Every computer's, by host ID, as kept on the phone.
 internal val savedTerminalsJson = MapSerializer(String.serializer(), ListSerializer(SavedTerminal.serializer()))
 
-/// A terminal that ran on a computer when it was last connected. 终端 lists them while no computer is
-/// connected, so going back to one is a single tap. The iPhone app (SavedTerminals.swift) and the Mac
-/// (last_terminals.go) keep the same.
+/// A terminal kept in the list: one started from this phone, or picked with 留在列表. 终端 lists them while
+/// their computer isn't connected, so going back to one is a single tap. The iPhone app
+/// (SavedTerminals.swift) does the same.
 @Serializable
 data class SavedTerminal(val id: String, val name: String) {
     companion object {
-        /// How many are kept of a computer, the newest ones.
-        const val LIMIT = 8
-
-        /// What to keep of a computer's sessions: the running ones, names told apart by number.
-        fun from(sessions: List<TermSession>): List<SavedTerminal> {
+        /// The kept ones as they are now: those still running, names told apart by number.
+        fun from(sessions: List<TermSession>, kept: Set<String>): List<SavedTerminal> {
             val list = sessions.filter { it.running }.map { SavedTerminal(it.sessionId, it.title.ifEmpty { "终端" }) }
             val count = list.groupingBy { it.name }.eachCount()
             val at = mutableMapOf<String, Int>()
@@ -27,7 +24,7 @@ data class SavedTerminal(val id: String, val name: String) {
                 val n = (at[t.name] ?: 0) + 1
                 at[t.name] = n
                 t.copy(name = "${t.name} $n")
-            }.takeLast(LIMIT)
+            }.filter { it.id in kept }
         }
     }
 }

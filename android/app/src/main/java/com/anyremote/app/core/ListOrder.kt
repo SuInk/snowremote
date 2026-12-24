@@ -90,12 +90,14 @@ val RemoteFolder.crumbs: List<Pair<String, String>>
 @Serializable
 data class SeenApp(val id: String, val name: String, val title: String = "") {
     companion object {
-        /// How many 窗口 lists of a computer that isn't connected; a search looks through all that are kept.
-        const val LISTED = 5
         const val LIMIT = 30
 
         fun from(apps: List<AppEntry>): List<SeenApp> = apps.filter { it.category != "terminal" && it.windows.isNotEmpty() }
             .take(LIMIT).map { a -> SeenApp(a.id, a.name, a.windows.first().title.takeIf { it != a.name }.orEmpty()) }
+
+        /// The open ones, and the added ones that were open before.
+        fun keeping(open: List<SeenApp>, before: List<SeenApp>, added: List<String>): List<SeenApp> =
+            open + before.filter { b -> b.id in added && open.none { it.id == b.id } }
     }
 }
 
@@ -158,15 +160,17 @@ class PageLists private constructor(model: AppModel) {
     fun <T> onPage(host: String, open: List<T>, id: (T) -> String): List<T> =
         open.filter { id(it) in pickedOn(host) }.ifEmpty { open }
 
-    /// The apps of a computer that isn't connected. A search looks through all, and through the titles.
+    /// The apps of a computer that isn't connected: the ones added. A search looks through all that were
+    /// open there, and through the titles.
     fun seenOn(c: Computer, query: String): List<SeenApp> {
         val all = seen[c.id].orEmpty()
-        return if (query.isEmpty()) onPage(c.id, all) { it.id }.take(SeenApp.LISTED)
+        return if (query.isEmpty()) all.filter { it.id in pickedOn(c.id) }
         else all.filter { a -> listOf(c.name, a.name, a.title).any { it.contains(query, ignoreCase = true) } }
     }
 
     fun saw(s: StateSnapshot) {
-        val now = SeenApp.from(s.apps)
+        // An added one stays listed when it is closed.
+        val now = SeenApp.keeping(SeenApp.from(s.apps), seen[s.host.hostId].orEmpty(), pickedOn(s.host.hostId))
         if (s.host.hostId.isEmpty() || now.isEmpty() || seen[s.host.hostId] == now) return
         keepSeen(seen + (s.host.hostId to now))
     }
