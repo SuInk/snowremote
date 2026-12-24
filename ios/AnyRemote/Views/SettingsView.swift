@@ -55,6 +55,11 @@ struct MeView: View {
 
                 Section {
                     NavigationLink {
+                        FeedbackView()
+                    } label: {
+                        Label("反馈", systemImage: "bubble.left.and.text.bubble.right")
+                    }
+                    NavigationLink {
                         AboutView()
                     } label: {
                         Label("关于 AnyRemote", systemImage: "info.circle")

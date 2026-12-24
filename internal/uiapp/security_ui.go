@@ -182,6 +182,8 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 		a.renderTailnetSection(c, "")
 	case "wireguard":
 		a.renderWireGuardSection(c)
+	case "feedback":
+		a.renderFeedbackPrefs(c)
 	}
 }
 
@@ -286,7 +288,8 @@ func (a *App) renderControlPrefs(c *ui.Context) {
 // prefsSubTitles names 设置's own pages, by prefsSub.
 func prefsSubTitles() map[string]string {
 	return map[string]string{"general": tr("通用"), "host": tr("权限和共享"), "control": tr("声音和服务器"),
-		"tailscale": "Tailscale", "wireguard": "WireGuard", "creds": tr("凭证"), "connlog": tr("连接记录")}
+		"tailscale": "Tailscale", "wireguard": "WireGuard", "creds": tr("凭证"), "connlog": tr("连接记录"),
+		"feedback": tr("反馈")}
 }
 
 // prefsGroup is a titled run of 设置's pages.
@@ -308,6 +311,7 @@ func prefsGroups() []prefsGroup {
 		{controlled, []string{"host", "connlog"}},
 		{tr("控制别的电脑"), []string{"control", "creds"}},
 		{tr("网络"), []string{"tailscale", "wireguard"}},
+		{"", []string{"feedback"}},
 	}
 }
 

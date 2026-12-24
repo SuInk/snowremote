@@ -327,3 +327,8 @@ func (c *Client) Announcements(ctx context.Context, platform string) ([]Announce
 	err := c.call(ctx, http.MethodGet, "/v1/announcements?platform="+url.QueryEscape(platform), "", nil, &out)
 	return out.Announcements, err
 }
+
+// SendFeedback submits user feedback. Works without authentication.
+func (c *Client) SendFeedback(ctx context.Context, f FeedbackView) error {
+	return c.call(ctx, http.MethodPost, "/v1/feedback", "", f, nil)
+}

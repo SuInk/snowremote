@@ -102,6 +102,7 @@ type App struct {
 	profileState                    // 昵称和头像 (account_profile.go)
 	emailState                      // 邮箱注册和登录 (email_ui.go)
 	accountState                    // sign-in form and the account's devices (account_ui.go)
+	feedbackState                   // 反馈 (feedback_ui.go)
 
 	configDir string // where ui_settings.json lives; "" for the default config directory
 	desktop   bool   // this frame uses the sidebar layout (see desktop_ui.go)
