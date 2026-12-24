@@ -243,7 +243,7 @@ func TestDesktopAppsByComputer(t *testing.T) {
 	pill := func() {
 		t.Helper()
 		for _, s := range tt.Texts() {
-			if strings.HasPrefix(s, app.hostDisplayName()+" · ") && strings.Contains(s, " ms") && tt.Click(s) == nil {
+			if strings.HasPrefix(s, app.connectedRoute()+" · ") && strings.Contains(s, " ms") && tt.Click(s) == nil {
 				tt.Frame()
 				return
 			}
@@ -269,7 +269,7 @@ func TestDesktopAppsByComputer(t *testing.T) {
 	if complaint != "" {
 		t.Fatalf("opening a window complains: %q", complaint)
 	}
-	if !tt.HasText("互传") || !tt.HasText("Antigravity") {
+	if !tt.HasText("返回电脑") || !tt.HasText("Antigravity") {
 		t.Fatalf("expected the sidebar and the window's bar: %v", tt.Texts())
 	}
 	saveSnap(t, tt, "desk_3_stream.png")
@@ -347,7 +347,7 @@ func TestDesktopAppsByComputer(t *testing.T) {
 	}
 
 	// Back to the list, then open B's window: this app connects to B and opens it.
-	if err := tt.Click("返回窗口列表"); err != nil {
+	if err := tt.Click("返回电脑"); err != nil {
 		t.Fatal(err)
 	}
 	if !pump(2*time.Second, func() bool { return app.mode != modeWindowStream && tt.HasText("Claude — Notes") }) {

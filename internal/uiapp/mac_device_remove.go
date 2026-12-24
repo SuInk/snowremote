@@ -79,14 +79,11 @@ func (a *App) removeDevice(r deviceRemoval) {
 		return
 	}
 	for _, id := range r.accounts {
-		if _, ok := a.settings.LastTerminals[id]; ok {
-			delete(a.settings.LastTerminals, id)
-			a.saveSettings()
-		}
 		if a.connectedTo(id) {
 			a.disconnectRemote()
 			a.page = navDevices
 		}
+		a.clearRecords(id)
 	}
 	if a.acctBusy { // accountCall would drop it without a word
 		a.errorBanner = tr("账号正忙，请稍后再移除")

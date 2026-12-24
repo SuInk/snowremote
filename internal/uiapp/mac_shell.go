@@ -163,6 +163,9 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.hostOffAsk {
 		a.renderHostOffSheet(c)
 	}
+	if a.clearRecordsAsk.open {
+		a.renderClearRecordsSheet(c)
+	}
 	if a.removeAskOpen {
 		a.renderRemoveDeviceSheet(c)
 	}
@@ -182,7 +185,7 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 
 func (a *App) renderMacAddDialog(c *ui.Context) {
 	t := c.Theme()
-	macDialog(c, &a.addOpen, tr("添加电脑"), tr("选一台附近的电脑。那台电脑要开着 AnyRemote。"), func() {
+	macDialog(c, &a.addOpen, tr("添加电脑"), tr("那台电脑要开着 AnyRemote。"), func() {
 		localEP := fmt.Sprintf("127.0.0.1:%d", protocol.DefaultPort)
 		selfID := a.authStore.Identity().DeviceID
 		n := 0
@@ -197,34 +200,34 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 				}
 				n++
 				dh := dh
-				via := tr("附近 · 局域网")
+				via := tr("局域网")
 				switch dh.Source {
 				case "tailscale":
-					via = tr("附近 · Tailscale")
+					via = "Tailscale"
 				}
 				if f := a.failureAt(dh.Endpoint); f != "" {
 					via = f
 				}
 				busy := a.connecting && a.desiredEndpoint == dh.Endpoint
 				rowKey := firstNonEmpty(dh.Host.HostID, dh.Endpoint) + "-" + dh.Endpoint
-				row := ui.ButtonBase(c.Key("add-"+rowKey)).FillWidth().MinHeight(52).Padding(8, 16).Gap(12).
+				row := ui.ButtonBase(c.Key("add-"+rowKey)).FillWidth().MinHeight(52).Padding(8, 14).Gap(12).
 					AlignItems(ui.Center).Label(dh.Host.Hostname).FocusRing(false)
 				if row.Hovered() {
 					row.Background(t.Text.Alpha(0.04))
 				}
 				row.Children(func() {
-					ui.Box(c).Size(32, 32).Radius(16).Shrink(0).Center().Background(t.Accent.Alpha(0.12)).Children(func() {
-						sf(c, "laptopcomputer", svgLaptop, 16).Color(t.Accent)
-					})
+					deviceTile(c, sideDevice{kind: devPC, pc: sideComputer{server: !dh.Host.HasGUI}}, 32)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 						ui.Text(c, dh.Host.Hostname).FontSize(13).FontWeight(500).SingleLine()
 						ui.Text(c, via).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 					})
 					if busy {
 						ui.Spinner(c).Size(14, 14)
-					} else {
-						softCapsule(c, tr("连接"))
+						return
 					}
+					ui.Box(c).Height(28).Padding(0, 12).Radius(8).Center().Shrink(0).Background(macButtonFill(t, row.Hovered())).Children(func() {
+						ui.Text(c, tr("连接")).FontSize(12.5).FontWeight(500).SingleLine()
+					})
 				})
 				if row.Clicked() && !busy {
 					a.addOpen = false
@@ -249,14 +252,14 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 		})
 		groupedCard(c, func() {
 			b := ui.ButtonBase(c.Key("add-ssh")).FillWidth().MinHeight(44).Padding(8, 16).Gap(12).
-				AlignItems(ui.Center).Label(tr("用 SSH、VNC 或 RDP 连接")).FocusRing(false)
+				AlignItems(ui.Center).Label(tr("SSH、VNC、RDP")).FocusRing(false)
 			if b.Hovered() {
 				b.Background(t.Text.Alpha(0.04))
 			}
 			b.Children(func() {
 				sf(c, "terminal", svgTerminal, 15).Color(t.Text.Alpha(0.75))
 				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, tr("用 SSH、VNC 或 RDP 连接")).FontSize(13)
+					ui.Text(c, tr("SSH、VNC、RDP")).FontSize(13)
 					ui.Text(c, tr("没装 AnyRemote 的电脑和服务器")).FontSize(11.5).TextColor(t.TextMuted)
 				})
 				sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted)
@@ -274,14 +277,5 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 				a.addOpen = false
 			}
 		})
-	})
-}
-
-// softCapsule is a small capsule label inside a clickable row: the row is the button, this says
-// what it does, in the app's soft fill rather than black.
-func softCapsule(c *ui.Context, label string) {
-	t := c.Theme()
-	ui.Box(c).Height(26).Padding(0, 12).Radius(999).Shrink(0).Center().Background(t.Text.Alpha(0.07)).Children(func() {
-		ui.Text(c, label).FontSize(12.5).FontWeight(500).SingleLine()
 	})
 }

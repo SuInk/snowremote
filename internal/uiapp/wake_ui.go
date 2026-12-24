@@ -3,9 +3,8 @@ package uiapp
 import (
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
-
-	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/protocol"
 	"anyremote/internal/wakeup"
@@ -78,32 +77,28 @@ func (a *App) connectWoken() {
 		}
 		waited := a.isWaking(sc.id)
 		delete(a.waking, sc.id)
-		if waited && a.deviceSel == "off:"+sc.id && !a.connecting {
-			a.deviceSel = pcKey(sc)
-			a.wantStayOnDevice = true
-			a.openComputer(sc, true)
-			a.page = navDevices
+		if !waited || a.connecting || !strings.HasSuffix(a.deviceSel, ":"+sc.id) {
+			continue
 		}
-	}
-}
-
-// renderWakeAction is the 唤醒 button on an offline computer's page.
-func (a *App) renderWakeAction(c *ui.Context, d sideDevice) {
-	id := d.offline.DeviceID
-	if !a.canWake(id) {
+		d := sideDevice{key: pcKey(sc), kind: devPC, name: sc.name, pc: sc}
+		w := a.wakeWant
+		a.wakeWant = wakeWish{}
+		switch {
+		case w.host != sc.id:
+			a.connectAndStay(d)
+		case w.desktop:
+			a.enterDeviceDesktop(d, false)
+		case w.window != 0:
+			a.openDevicePage(d, navWindows)
+			a.autoOpenWinID = w.window
+		case w.page == navDevices:
+			a.connectAndStay(d)
+		default:
+			a.openDevicePage(d, w.page)
+			if w.term != nil {
+				a.wantTerm = &wantedTerm{sc.id, *w.term}
+			}
+		}
 		return
-	}
-	waking := a.isWaking(id)
-	label := tr("唤醒")
-	if waking {
-		label = tr("正在唤醒…")
-	}
-	ui.Box(c).Height(18)
-	if deviceAction(c, "off-wake", "power", svgPower, label, waking) {
-		a.wakeComputer(id, d.name)
-	}
-	if waking {
-		ui.Box(c).Height(8)
-		ui.Text(c, tr("已经发出唤醒信号。它上线后会自动连上，关机的电脑可能要等一两分钟。")).FontSize(12).TextColor(c.Theme().TextMuted).TextAlign(ui.Center)
 	}
 }

@@ -1,0 +1,348 @@
+package uiapp
+
+import (
+	"bytes"
+	"image/color"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"anyremote/internal/account"
+	"anyremote/internal/accountsession"
+	"anyremote/internal/discovery"
+	"anyremote/internal/protocol"
+)
+
+// deskWithAway is the desktop app with one computer on the account, away, that was connected to before.
+func deskWithAway(t *testing.T, dark bool) (*App, *ui.Tester) {
+	t.Helper()
+	a := newTestApp(t)
+	a.simulateMobile = false
+	self := a.authStore.Identity().DeviceID
+	a.settings.AccountService = "http://127.0.0.1:1" // nothing listens: refreshes fail quietly
+	if err := a.acct.Restore(accountsession.Saved{ServiceURL: a.settings.AccountService, AccountID: "acct", RefreshToken: "r", Username: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	a.acctFetchedAt = time.Now()
+	a.acctStatus = accountsession.Status{AccountID: "acct", DeviceID: self, DeviceStatus: account.StatusActive, Devices: []account.AccountDevice{
+		{DeviceID: self, Name: "This Mac", Platform: "mac", IsSelf: true},
+		{DeviceID: "imac", Name: "客厅 iMac", Platform: "mac", LastSeen: time.Now().Add(-2 * time.Hour).Unix()},
+	}}
+	a.records = newRecordStore(a.configDir)
+	pic := newFakeComputer(color.RGBA{120, 90, 60, 255}).frame
+	a.writeRecord("imac", recScreen, savedScreen{time.Now().Add(-2 * time.Hour), pic})
+	a.writeRecord("imac", recConn, savedConn{Route: "局域网 · 3 ms", At: time.Now()})
+	a.writeRecord("imac", recWindows, savedWindows{At: time.Now().Add(-2 * time.Hour), Windows: []savedWindow{
+		{ID: 11, App: "照片", Title: "12 月", Still: pic}, {ID: 12, App: "Safari", Title: "菜谱"},
+	}})
+	a.writeRecord("imac", recTerms, map[string]savedTermText{"t1": {Text: "$ ls 照片\n一月 二月", Cwd: "/Users/me/照片", At: time.Now().Add(-2 * time.Hour)}})
+	a.settings.LastTerminals = map[string][]SavedTerminal{"imac": {{"t2", "终端"}, {"t1", "整理照片"}}}
+	a.deviceSel, a.page = "off:imac", navDevices
+	tt := ui.NewTesterWith(a.View, 1200, 760, ui.TesterOptions{Dark: dark})
+	tt.SetScale(2)
+	for range 3 {
+		tt.Frame()
+	}
+	return a, tt
+}
+
+// A computer that is away still has its pages, with what was last seen, and messages wait for it.
+func TestAwayComputerPages(t *testing.T) {
+	a, tt := deskWithAway(t, true)
+	want := func(page string, texts ...string) {
+		t.Helper()
+		for range 3 {
+			tt.Frame()
+		}
+		snap(t, tt, "away_"+page+".png")
+		for _, s := range texts {
+			if !tt.HasText(s) {
+				t.Errorf("%s: no %q in %v", page, s, tt.Texts())
+			}
+		}
+	}
+	tab := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want("home", "客厅 iMac", "2 小时前的画面", "上次开着", "整理照片", "局域网 · 3 ms")
+	if tt.HasText("唤醒并进入桌面") {
+		t.Error("offers to wake a computer it can't")
+	}
+	a.settings.WakeTargets = map[string][]protocol.WakeTarget{"imac": {{}}}
+	want("home_wake", "唤醒并进入桌面", "唤醒")
+	tab("窗口")
+	want("windows", "照片", "菜谱", "点一个，会先唤醒电脑再打开它")
+	tab("终端")
+	want("terminals", "终端", "唤醒后接着用")
+	a.awayTerm = "t1"
+	want("terminal", "2 小时前的内容，只能看", "$ ls 照片\n一月 二月")
+	tab("会话")
+	want("chat", "发送")
+	a.chatDraft = "先写着"
+	tt.Frame()
+	tab("发送")
+	want("chat_queued", "先写着", "等它上线就发")
+	if got := a.chatOf("imac"); len(got) != 1 || got[0].state != chatQueued {
+		t.Fatalf("queued: %+v", got)
+	}
+	tab("不发了")
+	if len(a.chatOf("imac")) != 0 {
+		t.Error("still queued")
+	}
+	tab("文件")
+	want("files", "它上线后才能看它的文件")
+	tab("主页")
+	want("home_again", "上次在线")
+	a.clearRecords("imac")
+	want("cleared", "客厅 iMac")
+	if tt.HasText("2 小时前的画面") {
+		t.Error("the picture is kept")
+	}
+}
+
+// 全部设备: search in place, and the order chosen from 排序.
+func TestAllDevicesSearchAndSort(t *testing.T) {
+	a, tt := deskWithAway(t, true)
+	a.acctStatus.Devices = append(a.acctStatus.Devices, account.AccountDevice{DeviceID: "air", Name: "Air", Platform: "mac", LastSeen: time.Now().Add(-time.Hour).Unix()})
+	a.settings.LastUsed = map[string]int64{"imac": 20, "air": 10}
+	a.deviceSel = "all"
+	ids := func() (out []string) {
+		for _, sec := range a.computerSections() {
+			for _, d := range sec.rows {
+				out = append(out, orderID(d))
+			}
+		}
+		return
+	}
+	for mode, want := range map[string][]string{sortRecent: {"imac", "air"}, sortByName: {"air", "imac"}} {
+		a.settings.DeviceSort = mode
+		if got := ids(); !slices.Equal(got, want) {
+			t.Errorf("%s: %v", mode, got)
+		}
+	}
+	a.moveComputer("air", "imac", []string{"imac", "air"})
+	if got := ids(); a.deviceSort() != sortByHand || !slices.Equal(got, []string{"air", "imac"}) {
+		t.Errorf("by hand: %v %s", got, a.deviceSort())
+	}
+	tt.Frame()
+	tt.Frame()
+	snap(t, tt, "all_devices.png")
+	listed := func(s string) bool { _, ok := tt.Access("更多 " + s); return ok }
+	if !listed("Air") || !listed("客厅 iMac") {
+		t.Fatalf("devices: %v", tt.Texts())
+	}
+	a.searchOpen = map[string]bool{"all-search": true}
+	a.devicesQuery = "air"
+	tt.Frame()
+	tt.Frame()
+	snap(t, tt, "all_devices_search.png")
+	if !listed("Air") || listed("客厅 iMac") {
+		t.Errorf("searched: %v", tt.Texts())
+	}
+}
+
+func TestCrumbs(t *testing.T) {
+	for _, tc := range []struct{ dir, home, want string }{
+		{"/Users/me/Downloads/a", "/Users/me", "主目录=/Users/me Downloads=/Users/me/Downloads a=/Users/me/Downloads/a"},
+		{"/Users/me2", "/Users/me", "/=/ Users=/Users me2=/Users/me2"},
+		{`C:\Users\me\Docs`, `C:\Users\me`, `主目录=C:\Users\me Docs=C:\Users\me\Docs`},
+		{`D:\x\y`, `C:\Users\me`, `D:=D:\ x=D:\x y=D:\x\y`},
+	} {
+		var got []string
+		for _, cr := range crumbsOf(tc.dir, tc.home) {
+			got = append(got, cr.name+"="+cr.path)
+		}
+		if s := strings.Join(got, " "); s != tc.want {
+			t.Errorf("%s: %s", tc.dir, s)
+		}
+	}
+}
+
+// The connected computer's pages share one bar, whose tabs keep their places.
+func TestComputerTabsStay(t *testing.T) {
+	plat := newFakeComputer(color.RGBA{40, 90, 160, 255},
+		protocol.WindowInfo{WindowID: 701, PID: 9001, AppName: "Claude", BundleID: "com.anthropic.claudefordesktop", Title: "修登录页", Bounds: protocol.Rect{Width: 1600, Height: 1000}},
+		protocol.WindowInfo{WindowID: 702, PID: 9002, AppName: "Safari", BundleID: "com.apple.Safari", Title: "菜谱", Bounds: protocol.Rect{Width: 1600, Height: 1000}})
+	_, ep := startFakeHost(t, plat)
+	for _, dark := range []bool{true, false} {
+		a := newTestApp(t)
+		a.simulateMobile = false
+		a.records = newRecordStore(a.configDir)
+		a.downloadsDir = filepath.Join(a.configDir, "dl")
+		trustOn(t, a, ep, "886644")
+		tt := ui.NewTesterWith(a.View, 1200, 760, ui.TesterOptions{Dark: dark})
+		tt.SetScale(2)
+		tt.Frame()
+		a.connectToEndpoint(ep)
+		if !pump(t, tt, 8*time.Second, func() bool { return a.conn != nil && len(a.snapshot.Apps) > 0 }) {
+			t.Fatalf("not connected: %v", tt.Texts())
+		}
+		a.discovered = []discovery.DiscoveredHost{{Host: protocol.HostInfo{HostID: a.snapshot.Host.HostID, Hostname: "Studio", HasGUI: true}, Endpoint: ep, Source: "lan"}}
+		a.addChat(chatItem{kind: chatText, text: "写好的文字", state: chatDone})
+		a.addChat(chatItem{kind: chatClip, text: "npm run dev", state: chatDone})
+		at := map[string]float32{}
+		for name, pg := range map[string]navPage{"home": navDevices, "windows": navWindows, "terminals": navTerminals, "chat": navChat, "files": navFiles, "ports": navPorts} {
+			a.selectConnected()
+			a.page = pg
+			end := time.Now().Add(700 * time.Millisecond)
+			pump(t, tt, time.Second, func() bool { return time.Now().After(end) })
+			snap(t, tt, "page_"+name+map[bool]string{true: "", false: "_light"}[dark]+".png")
+			for _, label := range []string{"主页", "端口转发"} {
+				info, ok := tt.Access(label)
+				if !ok {
+					t.Fatalf("%s: no %s: %v", name, label, tt.Texts())
+				}
+				if x, seen := at[label]; seen && x != info.Bounds.X {
+					t.Errorf("%s: %s at %v, was at %v", name, label, info.Bounds.X, x)
+				}
+				at[label] = info.Bounds.X
+			}
+			for _, text := range tt.Texts() {
+				if strings.Contains(text, "互传文字") && name != "chat" {
+					t.Errorf("%s: %q", name, text)
+				}
+			}
+		}
+		// Leaving keeps its windows and messages; they show while it is away.
+		host := a.chatHost()
+		a.disconnectRemote()
+		a.records.flush()
+		b := &App{records: newRecordStore(a.configDir)}
+		b.settings = a.settings
+		if len(b.chatOf(host)) != 2 || b.windowsOf(host) == nil || b.connOf(host) == nil {
+			t.Errorf("kept: %d messages, windows %v", len(b.chatOf(host)), b.windowsOf(host))
+		}
+		if a.records != nil && bytes.Contains(a.records.get(host, recChat), []byte("写好的文字")) == false {
+			t.Error("the chat doesn't read back")
+		}
+	}
+}
+
+// With nobody signed in and no other device, 全部设备 is the ways to sign in and nothing else.
+func TestSignedOutWelcome(t *testing.T) {
+	a := newTestApp(t)
+	a.simulateMobile = false
+	a.settings.AccountService = "http://127.0.0.1:1"
+	a.oauth.providersAt = time.Now()
+	a.page, a.deviceSel = navDevices, "all"
+	p := &account.GitHubProvider{ClientID: "id", RedirectURI: "http://127.0.0.1:1/cb"}
+	a.oauth.providers = &account.Providers{GitHub: p, Discord: p, Vercel: p, Passkey: true}
+	tt := ui.NewTesterWith(a.View, 1200, 760, ui.TesterOptions{Dark: true})
+	tt.SetScale(2)
+	for range 3 {
+		tt.Frame()
+	}
+	snap(t, tt, "welcome.png")
+	if !tt.HasText("登录 AnyRemote") || !tt.HasText("用 Tailscale 登录") || tt.HasText("（这台）") {
+		t.Fatalf("%v", tt.Texts())
+	}
+	if err := tt.Click("不登录，直接连附近的电脑"); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		tt.Frame()
+	}
+	tt.Advance(400 * time.Millisecond)
+	snap(t, tt, "add.png")
+	if !a.addOpen || !tt.HasText("SSH、VNC、RDP") {
+		t.Fatalf("%v", tt.Texts())
+	}
+	a.addOpen = false
+	a.editSSH("")
+	for range 3 {
+		tt.Frame()
+	}
+	tt.Advance(400 * time.Millisecond)
+	snap(t, tt, "server.png")
+	if err := tt.Click("VNC 桌面"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.sshForm.kind != 1 || a.sshForm.port != "5900" {
+		t.Errorf("VNC: %+v", a.sshForm)
+	}
+}
+
+// A computer woken for one of its pages opens there once it is up; for another computer's sake nothing opens.
+func TestWokenComputerOpensWhatWasAsked(t *testing.T) {
+	srv, ep := startFakeHost(t, newFakeComputer(color.RGBA{40, 90, 160, 255}))
+	id := srv.HostInfo().HostID
+	a, tt := deskWithAway(t, true)
+	trustOn(t, a, ep, "886644")
+	a.acctStatus.Devices = append(a.acctStatus.Devices, account.AccountDevice{DeviceID: id, Name: "Studio", Platform: "mac", LastSeen: 1})
+	a.deviceSel, a.page = "off:"+id, navDevices
+	a.waking = map[string]time.Time{id: time.Now()} // as if the packet had just gone out
+	a.wakeWant = wakeWish{host: id, page: navChat}
+	tt.Frame()
+	if a.conn != nil || a.connecting {
+		t.Fatal("connected before it was up")
+	}
+	if !pump(t, tt, 8*time.Second, func() bool {
+		a.discovered = []discovery.DiscoveredHost{{Host: protocol.HostInfo{HostID: id, Hostname: "Studio", HasGUI: true}, Endpoint: ep, Source: "tailscale", LastSeen: time.Now().Add(time.Hour)}}
+		return a.conn != nil
+	}) || a.page != navChat || a.wakeWant.host != "" {
+		t.Fatalf("connected %v on page %v, still wants %+v", a.conn != nil, a.page, a.wakeWant)
+	}
+}
+
+// 清除记录 asks first, and takes only that computer's.
+func TestClearRecordsFromMenu(t *testing.T) {
+	a, tt := deskWithAway(t, true)
+	a.writeRecord("other", recConn, savedConn{Route: "x", At: time.Now()})
+	if err := tt.RightClick("客厅 iMac"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("清除记录…"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("清除“客厅 iMac”的记录？") || !a.hasRecords("imac") {
+		t.Fatalf("not asked: %v", tt.Texts())
+	}
+	tt.Advance(400 * time.Millisecond)
+	if err := tt.Click("清除"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.hasRecords("imac") || a.screenOf("imac") != nil || a.connOf("other") == nil || a.records.get("other", recConn) == nil {
+		t.Error("cleared the wrong records")
+	}
+}
+
+// With the sidebar away, the computer's name is what switches computers, and is there once.
+func TestHiddenSidebarSwitchesFromTheName(t *testing.T) {
+	a, tt := deskWithAway(t, true)
+	a.sideHidden = true
+	tt.Frame()
+	tt.Frame()
+	snap(t, tt, "side_hidden.png")
+	if tt.HasText("选择电脑") || !tt.HasText("切换电脑，当前 客厅 iMac") {
+		t.Fatalf("%v", tt.Texts())
+	}
+	if err := tt.Click("切换电脑，当前 客厅 iMac"); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		tt.Frame()
+	}
+	tt.Advance(400 * time.Millisecond)
+	snap(t, tt, "side_hidden_menu.png")
+	if !tt.HasText("不在线") || !tt.HasText("添加电脑…") {
+		t.Fatalf("no menu: %v", tt.Texts())
+	}
+	if err := tt.Click("全部设备"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.deviceSel != "all" {
+		t.Errorf("全部设备 led to %q", a.deviceSel)
+	}
+}

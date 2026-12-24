@@ -59,7 +59,7 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 		}
 	}
 
-	stage, ok := tt.Find("进入桌面") // the whole preview, which enters the desktop too
+	stage, ok := tt.Find("点画面进入桌面") // the whole preview
 	if !ok {
 		t.Fatal("no preview")
 	}
