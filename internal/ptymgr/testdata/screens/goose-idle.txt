@@ -1,0 +1,9 @@
+title: 🪿 web
+me@mac ~/web /opt/agents/goose/goose session
+
+    __( O)>  ● new session · openai mock
+   \____)    20261224_1 · /Users/me/projects/goose/web
+     L L     goose is ready
+  ⏳ loading extensions in background...
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ 0% 0/128k
+> Enter to send · Ctrl+J newline

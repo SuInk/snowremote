@@ -1,6 +1,9 @@
 {
+  "%s · %d 台设备在用": "%s · in use on %d devices",
   "反馈": "Feedback",
   "告诉我们你的想法、遇到的问题，或希望加入的功能。": "Tell us what you think, what went wrong, or what you'd like added.",
+  "等你回复": "Waiting for you",
+  "等你确认": "Needs your OK",
   "类型": "Type",
   "问题反馈": "Problem",
   "功能建议": "Feature request",
@@ -737,7 +740,6 @@
   "拷贝目录": "Copy Folder Path",
   "运行中": "Running",
   "已结束": "Ended",
-  "运行中 · %d 台设备在用": "Running · in use on %d devices",
   "终端（Shell）": "Terminal (Shell)",
   "终端里的 AI": "AI in the Terminal",
   "调整窗口尺寸": "Resize Window",

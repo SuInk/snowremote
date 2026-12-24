@@ -1,0 +1,13 @@
+title: 
+me@mac ~/web /opt/agents/npm/cline/node_modules/cline/bin/cline
+┌  /Users/me/projects/cline/web
+│
+│  Cline automatically loads rules, skills, hooks, and plugins from this
+│  folder, and can read, edit, and run its files. Only continue if you
+│  trust where it came from.
+│
+◆  Do you trust the files in this folder?
+│  ● Yes, I trust this folder
+│  ○ No, exit
+│  ↑/↓ to navigate • Enter: confirm
+└

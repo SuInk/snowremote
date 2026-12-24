@@ -96,47 +96,60 @@ type ptyBackend interface {
 	Resize(cols, rows uint16) error
 	Wait() int
 	Kill() error
-	AgentActive() (agent, remote bool)
+	// Foreground tells what runs in front of the terminal.
+	Foreground() foreground
+	// ForegroundID identifies it as Foreground does, cheaply.
+	ForegroundID() int
+}
+
+// foreground is what runs in front of a terminal, as far as the system tells.
+type foreground struct {
+	id       int  // its process group; 0 when that isn't known
+	agent    bool // a known AI agent's CLI
+	remote   bool // ssh, tmux and the like, where an agent may run on the far end
+	atPrompt bool // nothing: the shell waits for a command
 }
 
 // Session represents a persistent pseudo-terminal session decoupled from network connections.
 type Session struct {
-	mu             sync.Mutex
-	info           protocol.TermSessionInfo
-	pty            ptyBackend
-	ring           *ringBuffer
-	subs           map[uint64]chan []byte
-	sizes          map[uint64][2]uint16 // each attached device's screen, cols × rows
-	nextSubID      uint64
-	done           chan struct{}
-	onExit         func(sessionID string, code int)
-	codex          *codexServer // Codex's app server behind the screen, which takes speech; nil without
-	bracketedPaste bool         // program enabled DECSET 2004 (\x1b[?2004h) and hasn't turned it off
-	altScreen      bool         // program entered alternate screen (\x1b[?1049h / 1047h / 47h)
-	modeTail       []byte       // trailing escape bytes from previous read chunk
+	mu        sync.Mutex
+	info      protocol.TermSessionInfo
+	pty       ptyBackend
+	ring      *ringBuffer
+	subs      map[uint64]chan []byte
+	sizes     map[uint64][2]uint16 // each attached device's screen, cols × rows
+	nextSubID uint64
+	done      chan struct{}
+	onExit    func(sessionID string, code int)
+	codex     *codexServer // Codex's app server behind the screen, which takes speech; nil without
+	screen    *vtScreen    // what the terminal shows
+	watch     agentWatch
+	lastInput time.Time
+	replying  atomic.Bool
 }
 
 func (s *Session) Info() protocol.TermSessionInfo {
 	s.mu.Lock()
+	pty := s.pty
+	running := s.info.Running
+	s.mu.Unlock()
+	var front foreground
+	if running && pty != nil {
+		front = pty.Foreground() // asks the system: not with the lock held
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	cp := s.info
 	cp.Clients = len(s.subs)
-	tail := s.ring.Tail(8 * 1024)
-	codex := s.codex
-	pty := s.pty
-	altScreen := s.altScreen
-	s.mu.Unlock()
 	if cp.Running {
-		// An AI agent's session says what it's doing; a plain shell only when an agent runs in it.
-		st, known := ClassifyAgentScreen(tail)
 		agent := (cp.PresetID != "" && cp.PresetID != "shell") || isAgentCommand(cp.Command)
-		if !agent && pty != nil {
-			fgAgent, fgRemote := pty.AgentActive()
-			agent = fgAgent || (fgRemote && (known || ScreenShowsAgent(tail, altScreen)))
+		if agent {
+			front.atPrompt = false
 		}
-		if known || agent {
-			cp.AIStatus = st
-		}
-		cp.Voice = voiceMode(codex, agent)
+		agent = agent || front.agent
+		cp.AIStatus = s.watch.update(s.screen, front, agent, s.lastInput)
+		cp.AtPrompt = s.watch.atPrompt
+		cp.Voice = voiceMode(s.codex, agent || s.watch.agent || front.remote && cp.AIStatus != "" && !cp.AtPrompt)
 	}
 	return cp
 }
@@ -145,6 +158,7 @@ func (s *Session) WriteInput(data []byte) error {
 	s.mu.Lock()
 	pty := s.pty
 	running := s.info.Running
+	s.lastInput = time.Now()
 	s.mu.Unlock()
 	if !running || pty == nil {
 		return errors.New("terminal session is not running")
@@ -161,6 +175,7 @@ func (s *Session) Resize(cols, rows uint16) error {
 	defer s.mu.Unlock()
 	s.info.Cols = cols
 	s.info.Rows = rows
+	s.screen.resize(int(cols), int(rows))
 	if s.pty == nil || !s.info.Running {
 		return nil
 	}
@@ -243,14 +258,17 @@ func (s *Session) Kill() error {
 
 func (s *Session) readLoop() {
 	buf := make([]byte, 16*1024)
+	pty := s.pty
 	for {
-		n, err := s.pty.Read(buf)
+		n, err := pty.Read(buf)
 		if n > 0 {
 			chunk := make([]byte, n)
 			copy(chunk, buf[:n])
 
 			s.mu.Lock()
-			s.updateTermModes(chunk)
+			s.screen.Write(chunk)
+			probed := s.screen.probed
+			s.screen.probed = false
 			s.ring.Write(chunk)
 			for _, ch := range s.subs {
 				select {
@@ -268,6 +286,13 @@ func (s *Session) readLoop() {
 				}
 			}
 			s.mu.Unlock()
+			// Not from here: a program that doesn't read its input must not hold up its output.
+			if probed && s.replying.CompareAndSwap(false, true) {
+				go func() {
+					_, _ = pty.Write([]byte(programReply))
+					s.replying.Store(false)
+				}()
+			}
 		}
 		if err != nil {
 			break
@@ -296,48 +321,6 @@ func (s *Session) readLoop() {
 	if onExit != nil {
 		onExit(sid, exitCode)
 	}
-}
-
-// updateTermModes tracks DECSET/DECRST sequences emitted by TUI apps (bracketed paste 2004 and
-// alternate screen 1049/1047/47) across chunk boundaries. Must be called with s.mu held.
-func (s *Session) updateTermModes(chunk []byte) {
-	buf := chunk
-	if len(s.modeTail) > 0 {
-		buf = make([]byte, 0, len(s.modeTail)+len(chunk))
-		buf = append(buf, s.modeTail...)
-		buf = append(buf, chunk...)
-	}
-	for i := 0; i < len(buf); i++ {
-		if buf[i] != 0x1b {
-			continue
-		}
-		rest := buf[i:]
-		if len(rest) >= 2 && rest[1] == 'c' { // RIS full terminal reset
-			s.bracketedPaste = false
-			s.altScreen = false
-			continue
-		}
-		switch {
-		case hasPrefixBytes(rest, "\x1b[?2004h"):
-			s.bracketedPaste = true
-		case hasPrefixBytes(rest, "\x1b[?2004l"):
-			s.bracketedPaste = false
-		case hasPrefixBytes(rest, "\x1b[?1049h"), hasPrefixBytes(rest, "\x1b[?1047h"), hasPrefixBytes(rest, "\x1b[?47h"):
-			s.altScreen = true
-		case hasPrefixBytes(rest, "\x1b[?1049l"), hasPrefixBytes(rest, "\x1b[?1047l"), hasPrefixBytes(rest, "\x1b[?47l"):
-			s.altScreen = false
-		}
-	}
-	const keep = 12
-	if len(buf) > keep {
-		s.modeTail = append(s.modeTail[:0], buf[len(buf)-keep:]...)
-	} else {
-		s.modeTail = append(s.modeTail[:0], buf...)
-	}
-}
-
-func hasPrefixBytes(b []byte, prefix string) bool {
-	return len(b) >= len(prefix) && string(b[:len(prefix)]) == prefix
 }
 
 // Manager maintains all active and recently exited headless CLI sessions on the Host.
@@ -425,7 +408,9 @@ func (m *Manager) Create(req protocol.TermCreateRequest, resolvedCommand string)
 		done:   make(chan struct{}),
 		onExit: m.onExit,
 		codex:  codex,
+		screen: newVTScreen(int(cols), int(rows)),
 	}
+	sess.screen.foreground = backend.ForegroundID
 
 	m.mu.Lock()
 	m.sessions[sid] = sess

@@ -198,12 +198,12 @@ func (a *App) renderTermRow(c *ui.Context, s protocol.TermSessionInfo) {
 				fg = t.TextMuted
 			}
 			ui.Text(c, s.Title).FontSize(13).FontWeight(500).TextColor(fg).SingleLine()
-			sub := tr("运行中")
+			sub := termDoing(s)
 			switch {
 			case !s.Running:
 				sub = tr("已结束")
 			case s.Clients > 1:
-				sub = fmt.Sprintf(tr("运行中 · %d 台设备在用"), s.Clients)
+				sub = fmt.Sprintf(tr("%s · %d 台设备在用"), sub, s.Clients)
 			}
 			ui.Text(c, sub).FontSize(11).TextColor(t.TextMuted).SingleLine()
 		})

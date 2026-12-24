@@ -1,0 +1,34 @@
+title: crush /Users/me/projects/crush/web
+
+   Charm™ CRUSH ╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱ ~/.../a/w/c/web • 0% • ctrl+d open
+
+ │ RUNIT please
+
+   ✓ Bash Create a.txt
+
+     touch a.txt
+
+   All done, the file is there.
+
+   ◇ Mock via Mock in 11s • 02:50 ─────────────────────────────────────────────────────────────────────────
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   > Ready for instructions
+ :::
+ :::
+
+  ▼ NORMAL   tab focus chat • shift+tab mode • / or ctrl+p commands • ctrl+l models • ctrl+j newline …

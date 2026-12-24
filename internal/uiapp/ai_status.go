@@ -47,6 +47,32 @@ func (s aiShown) color(t *ui.Theme) ui.Color {
 	return t.TextMuted
 }
 
+// sideText is the status in the sidebar's 进行中.
+func (s aiShown) sideText() string {
+	switch s {
+	case aiApproval:
+		return tr("等你确认")
+	case aiWaiting:
+		return tr("等你回复")
+	}
+	return s.text()
+}
+
+func (s aiShown) sideColor(t *ui.Theme) ui.Color {
+	if s.needsYou() {
+		return aiApproval.color(t)
+	}
+	return s.color(t)
+}
+
+// termDoing is a running terminal without an AI at work in it: a command runs, or nothing does.
+func termDoing(s protocol.TermSessionInfo) string {
+	if s.AtPrompt || s.AIStatus == protocol.AIIdle {
+		return tr("空闲")
+	}
+	return tr("运行中")
+}
+
 func (s aiShown) needsYou() bool { return s == aiApproval || s == aiWaiting }
 
 func windowKey(id uint32) string { return fmt.Sprintf("w:%d", id) }
@@ -54,8 +80,8 @@ func termKey(id string) string   { return "t:" + id }
 
 // noteAIStatus remembers what was working and has now finished while not open here.
 func (a *App) noteAIStatus(s protocol.StateSnapshot) {
-	if a.aiUnseen == nil {
-		a.aiUnseen = map[string]bool{}
+	if a.aiUnseen == nil || a.aiHost != s.Host.HostID { // another computer has the same window numbers
+		a.aiUnseen, a.aiLast, a.aiHost = map[string]bool{}, nil, s.Host.HostID
 	}
 	now := map[string]protocol.AIStatus{}
 	for _, app := range s.Apps {
@@ -71,14 +97,18 @@ func (a *App) noteAIStatus(s protocol.StateSnapshot) {
 		}
 	}
 	open := ""
-	if a.activeWindow != nil {
-		open = windowKey(a.activeWindow.WindowID)
+	if a.mode == modeWindowStream {
+		if a.activeWindow != nil {
+			open = windowKey(a.activeWindow.WindowID)
+		}
+	} else if a.page == navTerminals && a.activeTermID != "" {
+		open = termKey(a.activeTermID)
 	}
 	for key, st := range now {
 		switch {
 		case st == protocol.AIWorking || st == protocol.AIApproval:
 			delete(a.aiUnseen, key)
-		case a.aiLast[key] == protocol.AIWorking && key != open && key != termKey(a.activeTermID):
+		case (a.aiLast[key] == protocol.AIWorking || a.aiLast[key] == protocol.AIApproval) && key != open:
 			a.aiUnseen[key] = true
 		}
 	}
@@ -109,6 +139,9 @@ func (a *App) windowShown(w protocol.WindowInfo) aiShown {
 	return a.shown(windowKey(w.WindowID), w.AIStatus)
 }
 func (a *App) termShown(t protocol.TermSessionInfo) aiShown {
+	if t.SessionID == a.activeTermID && a.page == navTerminals && a.mode != modeWindowStream {
+		delete(a.aiUnseen, termKey(t.SessionID)) // back on its page
+	}
 	return a.shown(termKey(t.SessionID), t.AIStatus)
 }
 
