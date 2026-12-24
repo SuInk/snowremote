@@ -707,7 +707,13 @@ private struct StreamControls<Split: View, Back: View>: View {
             case .mouse where !session.target.isDesktop, .rightClick where !session.target.isDesktop,
                  .privacy where !session.target.isDesktop: return false
             case .home where session.target.isDesktop, .share where session.target.isDesktop: return false
-            case .voice where model.snapshot?.host.windowVoice != true: return false
+            case .voice:
+                if model.snapshot?.host.windowVoice != true {
+                    if session.target.isDesktop { return false }
+                    let app = model.snapshot?.apps.first(where: { $0.id == session.target.app.id }) ?? session.target.app
+                    if app.effectiveWindowVoice == nil { return false }
+                }
+                return !l.hidden.contains(item)
             case .keyboard where typing: return true
             default: return !l.hidden.contains(item)
             }
