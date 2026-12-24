@@ -6,7 +6,7 @@ final class StreamBarTests: XCTestCase {
     func testNeverEditedIsTheRowAsItComes() {
         let l = StreamBarLayout(saved: "")
         XCTAssertEqual(l, .standard)
-        XCTAssertEqual(l.visible, [.apps, .display, .mouse, .keys, .split, .files, .voice, .keyboard]) // and 返回
+        XCTAssertEqual(l.visible, [.apps, .display, .files, .voice, .keyboard]) // and 返回
         XCTAssertEqual(l.saved, "")
     }
 
@@ -17,15 +17,14 @@ final class StreamBarTests: XCTestCase {
         l.hide(.apps)
         let again = StreamBarLayout(saved: l.saved)
         XCTAssertEqual(again, l)
-        XCTAssertEqual(again.visible, [.display, .mouse, .keys, .split, .files, .voice, .paste, .keyboard])
+        XCTAssertEqual(again.visible, [.display, .files, .voice, .paste, .keyboard])
         XCTAssertEqual(again.hiddenItems.first, .apps)
     }
 
     func testMovesPastHiddenOnesAndStopsAtTheEnds() {
         var l = StreamBarLayout.standard
-        l.hide(.mouse)
-        l.move(.keys, by: -1)
-        XCTAssertEqual(Array(l.visible.prefix(3)), [.apps, .keys, .display])
+        l.move(.files, by: -1) // over 鼠标, 快捷键 and 分屏
+        XCTAssertEqual(Array(l.visible.prefix(3)), [.apps, .files, .display])
         l.move(.apps, by: -1)
         XCTAssertEqual(l.visible.first, .apps)
         l.move(.keyboard, by: 1)
@@ -34,8 +33,8 @@ final class StreamBarTests: XCTestCase {
 
     func testAHiddenOneComesBackToItsPlace() {
         var l = StreamBarLayout.standard
-        l.hide(.split)
-        l.show(.split)
+        l.hide(.files)
+        l.show(.files)
         XCTAssertEqual(l, .standard)
         XCTAssertEqual(l.saved, "") // as it comes again: nothing kept
     }
@@ -43,7 +42,7 @@ final class StreamBarTests: XCTestCase {
     func testAButtonAddedToTheAppComesAfterTheOneItFollows() {
         // Saved by an app without 说话 and 粘贴.
         let l = StreamBarLayout(saved: "files,keyboard,-apps,display,mouse,keys,split")
-        XCTAssertEqual(l.visible, [.files, .voice, .keyboard, .display, .mouse, .keys, .split])
+        XCTAssertEqual(l.visible, [.files, .voice, .keyboard, .display, .mouse, .keys, .split]) // an edited row stays
         XCTAssertTrue(l.hidden.contains(.paste)) // one that starts hidden is there to add
         XCTAssertEqual(Set(l.order), Set(StreamBarItem.allCases))
     }
@@ -90,7 +89,10 @@ final class StreamBarTests: XCTestCase {
         XCTAssertEqual(BigBar.columns(9, width: 377), 5)
         XCTAssertEqual(BigBar.columns(4, width: 377), 4) // all in one
         XCTAssertEqual(BigBar.columns(7, width: 377), 4) // 4 and 3, not 6 and 1
-        XCTAssertEqual(BigBar.columns(12, width: 344), 4) // three lines
+        XCTAssertEqual(BigBar.columns(6, width: 344), 6) // as the row comes: one line
+        XCTAssertEqual(BigBar.columns(6, width: 347), 6)
+        XCTAssertEqual(BigBar.columns(12, width: 344), 6)
+        XCTAssertEqual(BigBar.columns(13, width: 344), 5) // three lines
         XCTAssertEqual(BigBar.columns(3, width: 20), 1)
         XCTAssertEqual(BigBar.columns(9, width: 800), 9)
         XCTAssertEqual(BigBar.height(9, width: 377), 2 * BigBar.line)

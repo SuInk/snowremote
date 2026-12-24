@@ -59,6 +59,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -245,7 +246,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         }
     }
     // 大按钮, and how many lines of them there are.
-    var big by remember { mutableStateOf(prefs.getBoolean(BigBar.KEY, false)) }
+    var big by remember { mutableStateOf(prefs.getBoolean(BigBar.KEY, BigBar.STANDARD)) }
     val editInRow = StreamBarItem.DISPLAY in bar.hidden
     val rowCount = 1 + shownItems.size + if (editInRow) 1 else 0
     val bigColumns = BigBar.columns(rowCount, LocalConfiguration.current.screenWidthDp - 16f)
@@ -287,20 +288,70 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     val soundIcon = if (model.sound.on) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff
     val privacyIcon = if (privacy) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility
 
+    // 分屏's choices and 鼠标's, by their own button, or by 切换 and 显示 when they have none.
+    var splitMenu by remember { mutableStateOf(false) }
+    var mouseMenu by remember { mutableStateOf(false) }
+    val splitChoices: @Composable () -> Unit = {
+        DropdownMenu(expanded = splitMenu, onDismissRequest = { splitMenu = false }) {
+            if (split != null) {
+                DropdownMenuItem(
+                    text = { Text("关闭分屏", color = MaterialTheme.colorScheme.error) },
+                    onClick = { splitMenu = false; split = null; splitActive = false },
+                )
+                HorizontalDivider()
+            }
+            Text(
+                if (split == null) "分屏：下半屏显示" else "下半屏换成",
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+            val apps = model.snapshot?.apps?.filter { it.windows.isNotEmpty() } ?: emptyList()
+            apps.forEach { app ->
+                app.windows.filter { it.windowId != target.windowId }.forEach { w ->
+                    DropdownMenuItem(
+                        text = { Text(if (w.title.isEmpty() || w.title == app.name) app.name else "${app.name} · ${w.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        trailingIcon = { if (w.windowId == split?.windowId) Icon(Icons.Filled.Check, null) },
+                        onClick = {
+                            splitMenu = false
+                            if (w.minimized || w.otherSpace) model.focus(w)
+                            split = StreamTarget(w.windowId, w.title.ifEmpty { app.name }, app.id, w.bounds)
+                            splitActive = true
+                        },
+                    )
+                }
+            }
+        }
+    }
+    val mouseChoices: @Composable () -> Unit = {
+        DropdownMenu(expanded = mouseMenu, onDismissRequest = { mouseMenu = false }) {
+            listOf(true, false).forEach { on ->
+                MenuChoice(
+                    if (on) Icons.Outlined.Mouse else Icons.Outlined.TouchApp, if (on) "鼠标" else "触摸",
+                    if (on) "单指移动 · 轻点点击 · 双指滚动 · 长按拖动" else "点哪里就点哪里 · 长按右键", pointer == on,
+                ) {
+                    mouseMenu = false
+                    pointer = on
+                    prefs.edit().putBoolean("desktopPointer", on).apply()
+                }
+            }
+            HorizontalDivider()
+            DropdownMenuItem(text = { Text("右键") }, onClick = { mouseMenu = false; mainInput.click(cursor.value, 1) })
+            DropdownMenuItem(text = { Text("双击") }, onClick = { mouseMenu = false; mainInput.doubleClick(cursor.value) })
+        }
+    }
+
     // One button of the row, in a cell this wide.
     val button: @Composable (StreamBarItem, Dp) -> Unit = { item, cell ->
         when (item) {
             // The computer's desktops, every open window, and the apps to open.
-            StreamBarItem.APPS -> RowButton(cell, item.icon, item.title) { keys = false; switching = true }
+            StreamBarItem.APPS -> Box {
+                RowButton(cell, item.icon, item.title) { keys = false; switching = true }
+                if (StreamBarItem.SPLIT in bar.hidden) splitChoices()
+            }
             StreamBarItem.DISPLAY -> Box {
                 var menu by remember { mutableStateOf(false) }
                 var qualityMenu by remember { mutableStateOf(false) }
-                val icon = when (mode) {
-                    PortraitMode.REFLOW -> Icons.Outlined.StayCurrentPortrait
-                    PortraitMode.COLUMNS -> Icons.Outlined.ViewColumn
-                    PortraitMode.FIT_WIDTH -> Icons.Outlined.SwapHoriz
-                }
-                RowButton(cell, icon, "显示方式：${mode.title}", label = "显示") { menu = true }
+                RowButton(cell, item.icon, "显示方式：${mode.title}", label = "显示") { menu = true }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     // How the connection is.
                     speedText(model, events.stats)?.let {
@@ -308,6 +359,12 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                             it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                         )
+                    }
+                    if (isDesktop && StreamBarItem.MOUSE in bar.hidden) {
+                        MenuChoice(
+                            if (pointer) Icons.Outlined.Mouse else Icons.Outlined.TouchApp, "鼠标", if (pointer) "现在是鼠标，可换成触摸" else "现在是触摸，可换成鼠标",
+                        ) { menu = false; mouseMenu = true }
+                        HorizontalDivider()
                     }
                     shownDisplay.forEachIndexed { i, d ->
                         if (i > 0 && shownDisplay[i - 1].kind != d.kind) HorizontalDivider()
@@ -325,61 +382,18 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     MenuChoice(Icons.Outlined.Tune, "编辑布局") { menu = false; editing = EditorPart.DISPLAY }
                 }
                 QualityMenu(qualityMenu, quality, { qualityMenu = false }, ::pick)
+                if (StreamBarItem.MOUSE in bar.hidden) mouseChoices()
             }
             StreamBarItem.MOUSE -> Box {
                 // 鼠标 or 触摸, and the clicks a single tap can't give.
-                var menu by remember { mutableStateOf(false) }
-                RowButton(cell, if (pointer) Icons.Outlined.Mouse else Icons.Outlined.TouchApp, if (pointer) "鼠标" else "触摸") { menu = true }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    listOf(true, false).forEach { on ->
-                        MenuChoice(
-                            if (on) Icons.Outlined.Mouse else Icons.Outlined.TouchApp, if (on) "鼠标" else "触摸",
-                            if (on) "单指移动 · 轻点点击 · 双指滚动 · 长按拖动" else "点哪里就点哪里 · 长按右键", pointer == on,
-                        ) {
-                            menu = false
-                            pointer = on
-                            prefs.edit().putBoolean("desktopPointer", on).apply()
-                        }
-                    }
-                    HorizontalDivider()
-                    DropdownMenuItem(text = { Text("右键") }, onClick = { menu = false; mainInput.click(cursor.value, 1) })
-                    DropdownMenuItem(text = { Text("双击") }, onClick = { menu = false; mainInput.doubleClick(cursor.value) })
-                }
+                RowButton(cell, if (pointer) Icons.Outlined.Mouse else Icons.Outlined.TouchApp, if (pointer) "鼠标" else "触摸") { mouseMenu = true }
+                mouseChoices()
             }
             StreamBarItem.KEYS -> RowButton(cell, item.icon, item.title, on = keys) { typing = false; keys = !keys }
             StreamBarItem.SPLIT -> Box {
-                var splitMenu by remember { mutableStateOf(false) }
                 // 分屏: another window of the computer below this one, both live.
                 RowButton(cell, item.icon, item.title, on = split != null) { splitMenu = true }
-                DropdownMenu(expanded = splitMenu, onDismissRequest = { splitMenu = false }) {
-                    if (split != null) {
-                        DropdownMenuItem(
-                            text = { Text("关闭分屏", color = MaterialTheme.colorScheme.error) },
-                            onClick = { splitMenu = false; split = null; splitActive = false },
-                        )
-                        HorizontalDivider()
-                    }
-                    Text(
-                        if (split == null) "分屏：下半屏显示" else "下半屏换成",
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                    )
-                    val apps = model.snapshot?.apps?.filter { it.windows.isNotEmpty() } ?: emptyList()
-                    apps.forEach { app ->
-                        app.windows.filter { it.windowId != target.windowId }.forEach { w ->
-                            DropdownMenuItem(
-                                text = { Text(if (w.title.isEmpty() || w.title == app.name) app.name else "${app.name} · ${w.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                trailingIcon = { if (w.windowId == split?.windowId) Icon(Icons.Filled.Check, null) },
-                                onClick = {
-                                    splitMenu = false
-                                    if (w.minimized || w.otherSpace) model.focus(w)
-                                    split = StreamTarget(w.windowId, w.title.ifEmpty { app.name }, app.id, w.bounds)
-                                    splitActive = true
-                                },
-                            )
-                        }
-                    }
-                }
+                splitChoices()
             }
             // Pasted into the window shown; the whole desktop only saves.
             StreamBarItem.FILES -> RowButton(cell, item.icon, item.title) { pickFiles.launch("*/*") }
@@ -514,6 +528,14 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                         Button(onClick = submit, modifier = Modifier.weight(1f).height(48.dp)) { Text(if (text.isEmpty()) "回车" else "发送") }
                     }
                 }
+                // 快捷键 while typing, when they have no button of their own.
+                if (typing && voice.isIdle && StreamBarItem.KEYS in bar.hidden) Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                ) {
+                    KeyChip("粘贴") { model.clipboard.pasteToComputer { input.key("v", listOf("cmd")) } }
+                    KEYS.forEach { (label, key, mods) -> KeyChip(label) { input.key(key, mods) } }
+                }
                 if (voice.isIdle && big) Column(Modifier.fillMaxWidth().padding(8.dp)) {
                     val back: @Composable (Dp) -> Unit = { RowButton(it, Icons.AutoMirrored.Filled.ArrowBack, backName, label = "返回", big = true) { model.streaming = null } }
                     val edit: @Composable (Dp) -> Unit = { RowButton(it, Icons.Outlined.Tune, "编辑布局", label = "编辑", big = true) { editing = EditorPart.BAR } }
@@ -556,7 +578,11 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             // The phone's copied text, onto the computer's clipboard and pasted into the window.
             PanelRow { KeyTile("粘贴手机里复制的文字") { model.clipboard.pasteToComputer { input.key("v", listOf("cmd")) } } }
         }
-        if (switching) SwitcherSheet(model, target) { switching = false }
+        if (switching) SwitcherSheet(
+            model, target,
+            // Its choices are by 切换, so only while that is in the row.
+            onSplit = { switching = false; splitMenu = true }.takeIf { StreamBarItem.SPLIT in bar.hidden && StreamBarItem.APPS !in bar.hidden },
+        ) { switching = false }
         editing?.let { part ->
             StreamBarEditor(
                 part,
@@ -691,6 +717,15 @@ private fun RowScope.KeyTile(label: String, onClick: () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.1f)).tapped(label, false, onClick),
+    ) { Text(label, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1) }
+}
+
+@Composable
+private fun KeyChip(label: String, onClick: () -> Unit) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.widthIn(min = 52.dp).height(48.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.1f)).tapped(label, false, onClick)
+            .padding(horizontal = 12.dp),
     ) { Text(label, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1) }
 }
 

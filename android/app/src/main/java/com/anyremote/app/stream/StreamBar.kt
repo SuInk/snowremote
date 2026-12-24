@@ -15,12 +15,13 @@ interface EditableItem {
 enum class StreamBarItem(
     override val id: String, override val title: String, override val note: String? = null, override val startsHidden: Boolean = false,
 ) : EditableItem {
-    // In the order the row has until it is edited.
+    // In the order the row has until it is edited. Those that start hidden among them are then
+    // elsewhere: 分屏 in 切换, 鼠标 in 显示, and 快捷键 come with the keyboard.
     APPS("apps", "切换"),
     DISPLAY("display", "显示"),
-    MOUSE("mouse", "鼠标", "看整个桌面时才有"),
-    KEYS("keys", "快捷键"),
-    SPLIT("split", "分屏"),
+    MOUSE("mouse", "鼠标", "不单独放时在「显示」里", true),
+    KEYS("keys", "快捷键", "不单独放时，打字时就在键盘上方", true),
+    SPLIT("split", "分屏", "不单独放时在「切换」里", true),
     FILES("files", "传文件"),
     VOICE("voice", "说话", "电脑支持时才有"),
     KEYBOARD("keyboard", "键盘"),
@@ -119,10 +120,12 @@ data class EditableLayout<T : EditableItem>(val all: List<T>, val order: List<T>
 /// take. The same rules as the iPhone app's (StreamBar.swift).
 object BigBar {
     const val KEY = "streamBigButtons"
+    /// Until it is turned off.
+    const val STANDARD = true
     const val NOTE = "底部的按钮更大，放不下就排成两行"
 
     /// The least width of a button, and how tall a line is, in dp.
-    const val CELL = 60f
+    const val CELL = 56f // six in a line, as the row comes, on a phone 360 wide
     const val LINE = 60f
 
     /// How many buttons go in a line: as even as can be, so that the last isn't left with one.

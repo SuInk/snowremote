@@ -44,7 +44,7 @@ import com.anyremote.app.ui.AppIcon
 /// is watched, a pick comes to the front there; on a window, the picture goes to it.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SwitcherSheet(model: AppModel, target: StreamTarget, onDismiss: () -> Unit) {
+fun SwitcherSheet(model: AppModel, target: StreamTarget, onSplit: (() -> Unit)? = null, onDismiss: () -> Unit) {
     var query by remember { mutableStateOf("") }
     val q = query.trim()
     fun match(vararg s: String) = q.isEmpty() || s.any { it.contains(q, ignoreCase = true) }
@@ -79,6 +79,9 @@ fun SwitcherSheet(model: AppModel, target: StreamTarget, onDismiss: () -> Unit) 
         )
         LazyColumn(Modifier.fillMaxWidth().padding(top = 8.dp)) {
             if (q.isEmpty()) {
+                if (onSplit != null) item {
+                    Line("分屏", "下半屏再放一个窗口", false, { Icon(StreamBarItem.SPLIT.icon, null, Modifier.size(28.dp)) }, onSplit)
+                }
                 item { Header("桌面") }
                 items(displays, key = { "d${it.displayId}" }) { d ->
                     // Its number changes on a Mac without a monitor: the only one is the one shown.

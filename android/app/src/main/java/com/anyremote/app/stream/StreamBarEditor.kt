@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardCommandKey
 import androidx.compose.material.icons.outlined.Mouse
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.StayCurrentPortrait
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.ViewColumn
@@ -73,7 +74,7 @@ val StreamBarItem.icon: ImageVector
         StreamBarItem.VOICE -> Icons.Filled.Mic
         StreamBarItem.QUALITY -> Icons.Outlined.HighQuality
         StreamBarItem.SOUND -> Icons.AutoMirrored.Outlined.VolumeUp
-        StreamBarItem.DISPLAY -> Icons.Outlined.StayCurrentPortrait
+        StreamBarItem.DISPLAY -> Icons.Outlined.DesktopWindows
         StreamBarItem.MOUSE -> Icons.Outlined.Mouse
         StreamBarItem.SPLIT -> Icons.Outlined.HorizontalSplit
         StreamBarItem.KEYS -> Icons.Outlined.KeyboardCommandKey

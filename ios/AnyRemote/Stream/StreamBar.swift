@@ -20,7 +20,8 @@ extension EditableItem {
 enum StreamBarItem: String, EditableItem {
     // In the order the row has until it is edited.
     case apps, display, mouse, keys, split, files, voice, keyboard
-    // Not in the row until added (startsHidden).
+    // Not in the row until added (startsHidden); 分屏 is then in 切换, 鼠标 in 显示, and 快捷键 come
+    // with the keyboard.
     case paste, enter, rightClick, quality, sound, privacy, home, share
 
     /// Not "streamBar", which 0.2.3 kept: its row had 操作 in place of most of these.
@@ -50,7 +51,7 @@ enum StreamBarItem: String, EditableItem {
     var symbol: String {
         switch self {
         case .apps: return "square.grid.2x2"
-        case .display: return "rectangle.portrait"
+        case .display: return "display"
         case .mouse: return "cursorarrow"
         case .keys: return "command"
         case .split: return "rectangle.split.1x2"
@@ -70,7 +71,10 @@ enum StreamBarItem: String, EditableItem {
 
     var note: String? {
         switch self {
-        case .mouse, .rightClick, .privacy: return "看整个桌面时才有"
+        case .mouse: return "不单独放时在「显示」里"
+        case .keys: return "不单独放时，打字时就在键盘上方"
+        case .split: return "不单独放时在「切换」里"
+        case .rightClick, .privacy: return "看整个桌面时才有"
         case .home, .share: return "看单个窗口时才有"
         case .voice: return "电脑支持时才有"
         case .paste: return "把手机剪贴板粘贴到电脑"
@@ -80,7 +84,7 @@ enum StreamBarItem: String, EditableItem {
 
     var startsHidden: Bool {
         switch self {
-        case .paste, .enter, .rightClick, .quality, .sound, .privacy, .home, .share: return true
+        case .mouse, .keys, .split, .paste, .enter, .rightClick, .quality, .sound, .privacy, .home, .share: return true
         default: return false
         }
     }
@@ -90,9 +94,11 @@ enum StreamBarItem: String, EditableItem {
 /// take. The same rules as the Android app's (StreamBar.kt).
 enum BigBar {
     static let key = "streamBigButtons"
+    /// Until it is turned off.
+    static let standard = true
     static let note = "底部的按钮更大，放不下就排成两行"
     /// The least width of a button, and how tall a line is.
-    static let cell: CGFloat = 60
+    static let cell: CGFloat = 56 // six in a line, as the row comes, on a phone 375 wide
     static let line: CGFloat = 60
 
     /// How many buttons go in a line: as even as can be, so that the last isn't left with one.
@@ -115,7 +121,7 @@ struct BarIcon: View {
     let symbol: String
     let name: String
     var on = false
-    @AppStorage(BigBar.key) private var big = false
+    @AppStorage(BigBar.key) private var big = BigBar.standard
 
     var body: some View {
         if big {
@@ -271,7 +277,7 @@ struct StreamBarEditor: View {
     }
 
     @State var part: Part
-    @AppStorage(BigBar.key) private var big = false
+    @AppStorage(BigBar.key) private var big = BigBar.standard
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
