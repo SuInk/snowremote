@@ -21,20 +21,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Hub
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.VpnLock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -58,8 +52,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -77,15 +69,13 @@ import java.net.URL
 
 private val green = Color(0xFF30D158)
 
-/// 我的 › 账号和网络: what reaches the computers from anywhere. The Tailscale and Headscale accounts, one
-/// in use at a time and a tap to change; the AnyRemote account; and a person's own networks.
+/// 设置 › 账号和网络: what reaches the computers from anywhere. One Tailscale account
+/// (or Headscale), the AnyRemote account, and a person's own networks.
 @Composable
 internal fun NetworkAccountsPage(model: AppModel, close: () -> Unit) {
     val tn = model.tailnet
     val st = tn.status
-    val accounts = st.accounts.orEmpty()
     val ctx = LocalContext.current
-    var shown by remember { mutableStateOf<String?>(null) }
     var page by remember { mutableStateOf<String?>(null) }
     SubPage("账号和网络", close) {
         item {
@@ -103,14 +93,18 @@ internal fun NetworkAccountsPage(model: AppModel, close: () -> Unit) {
             }
         }
         item {
-            Group("Tailscale 和 Headscale") {
-                accounts.forEach { a ->
-                    TailnetRow(model, a) { shown = a.id }
-                    Divider(68.dp)
+            Group("Tailscale") {
+                val a = st.shown
+                when {
+                    a != null -> AccountRow({ TailnetAvatar(a, 40.dp) }, a.title, if (tn.leaving) "正在退出…" else a.detail) { page = "tailnet" }
+                    tn.leaving -> TwoLines("正在退出…", "", MaterialTheme.colorScheme.onSurfaceVariant) {}
+                    else -> {
+                        TwoLines("登录 Tailscale", if (tn.wantLogin) "正在等待登录…" else "用 Google、GitHub、Apple 等", MaterialTheme.colorScheme.primary) { tn.login(ctx) }
+                        Divider()
+                        IconRow(Icons.Outlined.Dns, "用自建服务器", "自己用 Headscale 搭的") { page = "headscale" }
+                    }
                 }
-                IconRow(Icons.Filled.Add, "添加账号", chevron = false) { page = "add" }
             }
-            if (accounts.size > 1) Note("一次用一个，点一下就切换，不用重新登录。")
         }
         item {
             Group("AnyRemote 账号") {
@@ -129,9 +123,9 @@ internal fun NetworkAccountsPage(model: AppModel, close: () -> Unit) {
             }
         }
     }
-    shown?.let { id -> TailnetAccountPage(model, id) { shown = null } }
     when (page) {
-        "add" -> AddTailnetAccountPage(model) { page = null }
+        "tailnet" -> TailnetAccountPage(model) { page = null }
+        "headscale" -> HeadscaleSignInPage(model) { page = null }
         "account" -> SubPage("AnyRemote 账号", { page = null }) { item { AccountGroup(model) } }
         "signin" -> SignInPage(model) { page = null }
         "wireguard" -> WireGuardPage(model) { page = null }
@@ -159,32 +153,6 @@ internal fun accountSub(model: AppModel): String {
     return if (ways.isEmpty()) "AnyRemote 账号" else ways.joinToString("、") { wayName(it) } + " 登录"
 }
 
-@Composable
-private fun TailnetRow(model: AppModel, a: TailnetAccount, details: () -> Unit) {
-    val tn = model.tailnet
-    val inUse = a.id == tn.status.active && tn.on
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.weight(1f)
-                .clickable(enabled = tn.switching == null, role = Role.RadioButton) { tn.use(a.id) }
-                .semantics { stateDescription = if (inUse) "正在使用" else "点一下切换到这个账号" }
-                .padding(start = 16.dp, top = 10.dp, bottom = 10.dp),
-        ) {
-            TailnetAvatar(a, 40.dp)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(a.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Small(a.detail, lines = 1)
-            }
-            Spacer(Modifier.width(8.dp))
-            if (tn.switching == a.id || inUse && tn.status.state == "starting") CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            else if (inUse) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary)
-        }
-        IconButton(onClick = details) { Icon(Icons.Outlined.Info, "${a.title} 的详情", tint = MaterialTheme.colorScheme.primary) }
-    }
-}
-
 /// Pictures by their address, for as long as the app runs.
 private val pictures = mutableStateMapOf<String, Bitmap>()
 
@@ -210,12 +178,12 @@ internal fun TailnetAvatar(a: TailnetAccount?, size: Dp) {
     }
 }
 
-/// One Tailscale or Headscale account: who, its switch and the devices on it while in use, signing out.
+/// The Tailscale or Headscale account: who, its switch, the devices on it, signing out.
 @Composable
-private fun TailnetAccountPage(model: AppModel, id: String, close: () -> Unit) {
+private fun TailnetAccountPage(model: AppModel, close: () -> Unit) {
     val tn = model.tailnet
     val st = tn.status
-    val a = st.accounts?.firstOrNull { it.id == id }
+    val a = st.shown
     val service = a?.service ?: "Tailscale"
     var confirming by remember { mutableStateOf(false) }
     LaunchedEffect(a == null) { if (a == null) close() } // signed out, here or by the server
@@ -231,7 +199,7 @@ private fun TailnetAccountPage(model: AppModel, id: String, close: () -> Unit) {
                 Small("头像和昵称来自 $service，在这里不能改。")
             }
         }
-        if (id == st.active) {
+        run {
             item {
                 Group("") {
                     SwitchRow("使用 $service", null, tn.on) { tn.turn(it) }
@@ -256,18 +224,16 @@ private fun TailnetAccountPage(model: AppModel, id: String, close: () -> Unit) {
                     }
                 }
             }
-        } else item {
-            Group("") { Row2("切换到这个账号", "", color = MaterialTheme.colorScheme.primary) { if (tn.switching == null) tn.use(id) } }
         }
         item {
-            Group("") { Row2("退出 $service", "", color = MaterialTheme.colorScheme.error) { if (tn.switching == null) confirming = true } }
+            Group("") { Row2("退出 $service", "", color = MaterialTheme.colorScheme.error) { if (!tn.leaving) confirming = true } }
         }
     }
     if (confirming) AlertDialog(
         onDismissRequest = { confirming = false },
         title = { Text("退出「${a?.title ?: service}」？") },
-        text = { Text("以后再用这个账号，要重新登录。") },
-        confirmButton = { TextButton(onClick = { confirming = false; tn.remove(id); close() }) { Text("退出", color = MaterialTheme.colorScheme.error) } },
+        text = { Text("退出后可以登录另一个账号。再用这个账号要重新登录。") },
+        confirmButton = { TextButton(onClick = { confirming = false; tn.signOut(); close() }) { Text("退出", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { confirming = false }) { Text("取消") } },
     )
 }
@@ -278,59 +244,49 @@ private fun pathText(p: TailnetStatus.Peer): String = when (p.path) {
     else -> "在线"
 }
 
-/// Another Tailscale account, or one on the person's own Headscale server. Those signed in stay so.
+/// 用自建服务器: signing in on the person's own Headscale server.
 @Composable
-private fun AddTailnetAccountPage(model: AppModel, close: () -> Unit) {
+private fun HeadscaleSignInPage(model: AppModel, close: () -> Unit) {
     val tn = model.tailnet
     val st = tn.status
     val ctx = LocalContext.current
-    val some = !st.accounts.isNullOrEmpty()
     var server by remember { mutableStateOf("") }
     /// Signing in from here: the page goes away once that is done.
     var began by remember { mutableStateOf(false) }
-    fun begin(control: String) {
+    val ready = server.isNotBlank()
+    fun begin() {
         began = true
-        tn.login(ctx, control, another = some)
+        tn.login(ctx, server)
     }
-    // The node that is up now is the old account's, until the new one's sign-in begins.
-    var left by remember { mutableStateOf(false) }
-    LaunchedEffect(began, st.running) {
-        if (!began) left = false
-        else if (!st.running) left = true
-        else if (left) close()
-    }
+    LaunchedEffect(began, st.running) { if (began && st.running) close() }
     // Its page in the browser can't tell it was closed, so leaving this one is what gives up.
     val waiting by rememberUpdatedState(began && !st.running)
-    DisposableEffect(Unit) { onDispose { if (waiting) tn.cancelAdd() } }
-    SubPage("添加账号", close) {
+    DisposableEffect(Unit) { onDispose { if (waiting) tn.giveUp() } }
+    SubPage("用自建服务器", close, action = {
+        TextButton(onClick = { begin() }, enabled = ready) { Text("登录", fontWeight = FontWeight.SemiBold) }
+    }) {
         item {
-            Group("") { IconRow(Icons.Outlined.Hub, "登录 Tailscale", "用 Google、GitHub、Apple 等") { begin("") } }
-        }
-        item {
-            Group("或者用自己的 Headscale") {
+            Group("") {
                 Column(Modifier.padding(16.dp)) {
                     OutlinedTextField(
                         server, { server = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                         label = { Text("服务器地址") }, placeholder = { Text("https://headscale.example.com") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                        keyboardActions = KeyboardActions(onGo = { if (server.isNotBlank()) begin(server) }),
+                        keyboardActions = KeyboardActions(onGo = { if (ready) begin() }),
                     )
-                    Spacer(Modifier.height(12.dp))
-                    FilledTonalButton(onClick = { begin(server) }, enabled = server.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("登录 Headscale") }
                 }
             }
             Note("手机和电脑要填同一个服务器地址。")
         }
         if (began) item {
             Group("") {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)) {
-                    if (st.state == "error") Text(st.error ?: "出错了", color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                    if (st.state == "error") Text(st.error ?: "出错了", color = MaterialTheme.colorScheme.error)
                     else {
                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(12.dp))
-                        Text("正在等待登录…", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        Text("正在等待登录…", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    TextButton(onClick = { began = false; tn.cancelAdd() }) { Text("取消") }
                 }
             }
         }
@@ -344,7 +300,7 @@ internal fun OwnNetworksPage(model: AppModel, close: () -> Unit) {
     SubPage("自己的网络", close) {
         item {
             Group("") {
-                IconRow(Icons.Outlined.Dns, "Headscale", "自己搭的 Tailscale 服务器") { page = "add" }
+                IconRow(Icons.Outlined.Dns, "Headscale", "自己搭的 Tailscale 服务器") { page = "headscale" }
                 Divider(56.dp)
                 IconRow(Icons.Outlined.VpnLock, "WireGuard", if (model.wireguard.on) "已开启" else "未开启") { page = "wireguard" }
                 Divider(56.dp)
@@ -353,7 +309,7 @@ internal fun OwnNetworksPage(model: AppModel, close: () -> Unit) {
         }
     }
     when (page) {
-        "add" -> AddTailnetAccountPage(model) { page = null }
+        "headscale" -> HeadscaleSignInPage(model) { page = null }
         "wireguard" -> WireGuardPage(model) { page = null }
         "address" -> OtherNetworkPage(model) { page = null }
     }
@@ -405,7 +361,7 @@ private fun OtherNetworkPage(model: AppModel, close: () -> Unit) {
     }
 }
 
-// The rows of these pages and of 我的.
+// The rows of these pages and of 设置.
 
 @Composable
 internal fun Small(text: String, lines: Int = Int.MAX_VALUE) = Text(

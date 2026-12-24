@@ -31,7 +31,7 @@ func (a *App) onComputerPage() bool {
 	return false
 }
 
-// connectedRoute says how the connected computer is reached and how far away it is: 附近 · 3 ms.
+// connectedRoute says how the connected computer is reached and how far away it is: 局域网 · 3 ms.
 func (a *App) connectedRoute() string {
 	if a.conn == nil {
 		return ""

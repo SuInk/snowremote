@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
 
 private val kinds = listOf("bug" to "问题反馈", "feature" to "功能建议", "other" to "其他")
 
-/// 我的 › 反馈, as on the iPhone.
+/// 设置 › 反馈, as on the iPhone.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FeedbackPage(model: AppModel, close: () -> Unit) {

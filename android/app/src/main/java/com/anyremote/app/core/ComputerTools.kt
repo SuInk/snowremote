@@ -31,8 +31,6 @@ enum class PowerAction(val id: String, val title: String, val confirm: String? =
 class ComputerTools private constructor(private val model: AppModel) {
     var chatSheet by mutableStateOf(false)
     var filesSheet by mutableStateOf(false)
-    /// 传文件: the phone's files are to be picked.
-    var sending by mutableStateOf(false)
     /// The 电源 choices are up, or one of them is being asked about.
     var powerSheet by mutableStateOf(false)
     var confirming by mutableStateOf<PowerAction?>(null)

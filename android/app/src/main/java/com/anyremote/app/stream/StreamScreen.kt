@@ -1,5 +1,11 @@
 package com.anyremote.app.stream
 
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.toRect
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -384,7 +390,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             // The computer's desktops, every open window, and the apps to open.
             StreamBarItem.APPS -> RowButton(
                 cell, item.icon, "应用，正在看${if (isDesktop) "整个桌面" else target.title}", label = item.title, on = over == Over.APPS,
-                face = { if (cell != null) AppFace(model, target, 28.dp) else Icon(item.icon, null, tint = Color.White, modifier = Modifier.size(24.dp)) },
+                face = { on -> BarFace(model, target, on) },
             ) { toggle(Over.APPS) }
             StreamBarItem.DISPLAY -> RowButton(cell, item.icon, "显示方式：${mode.title}", label = "显示", on = over == Over.DISPLAY) { toggle(Over.DISPLAY) }
             // 鼠标 or 触摸, and the clicks a single tap can't give.
@@ -754,7 +760,7 @@ private val ROW_HEIGHT = 56.dp
 @Composable
 private fun RowButton(
     cell: Dp?, icon: ImageVector, name: String, label: String = name, on: Boolean = false, main: Boolean = false,
-    face: (@Composable () -> Unit)? = null,
+    face: (@Composable (on: Boolean) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     if (cell == null) { // in 更多
@@ -768,22 +774,29 @@ private fun RowButton(
         verticalArrangement = Arrangement.Center,
         modifier = Modifier.size(cell, ROW_HEIGHT).clip(RoundedCornerShape(16.dp)).tapped(name, on, LocalRowHeld.current, onClick),
     ) {
-        if (face != null) Box(contentAlignment = Alignment.Center, modifier = Modifier.size(minOf(36.dp, cell - 2.dp))) { face() }
-        else Box(
+        Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier.size(minOf(36.dp, cell - 2.dp)).background(if (main) scheme.primary else Color.White.copy(alpha = 0.1f), CircleShape),
-        ) { Icon(icon, null, tint = if (main) scheme.onPrimary else tint, modifier = Modifier.size(20.dp)) }
+        ) { if (face != null) face(on) else Icon(icon, null, tint = if (main) scheme.onPrimary else tint, modifier = Modifier.size(20.dp)) }
         // In dp, not sp: the cell doesn't grow with the phone's text size.
         val size = with(LocalDensity.current) { 10.dp.toSp() }
         Text(label, color = tint, fontSize = size, lineHeight = size * 1.3f, maxLines = 1, softWrap = false)
     }
 }
 
-/// What is on screen: the app's own icon, or the desktop's.
+/// 应用 in the row: what is on screen, drawn like the buttons beside it. The desktop's is a symbol as
+/// theirs, an app's its own icon without the colors.
 @Composable
-private fun AppFace(model: AppModel, target: StreamTarget, size: Dp) {
-    if (target.appId.isEmpty()) DesktopFace(size)
-    else AppIcon(model, target.appId, model.snapshot?.apps?.firstOrNull { it.id == target.appId }?.name ?: target.title, size)
+private fun BarFace(model: AppModel, target: StreamTarget, on: Boolean = false) {
+    if (target.appId.isEmpty()) {
+        Icon(Icons.Outlined.DesktopWindows, null, tint = if (on) MaterialTheme.colorScheme.primary else Color.White, modifier = Modifier.size(20.dp))
+    } else Box(Modifier.drawWithContent {
+        drawIntoCanvas { c ->
+            c.saveLayer(size.toRect(), Paint().apply { colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) })
+            drawContent()
+            c.restore()
+        }
+    }) { AppIcon(model, target.appId, model.snapshot?.apps?.firstOrNull { it.id == target.appId }?.name ?: target.title, 22.dp) }
 }
 
 @Composable
@@ -858,7 +871,7 @@ private fun CustomRow(
         val size = with(LocalDensity.current) { 10.dp.toSp() }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.size(36.dp)) {
-                if (face) AppFace(model, target, 28.dp) else Icon(icon, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                if (face) BarFace(model, target) else Icon(icon, null, tint = Color.White, modifier = Modifier.size(20.dp))
             }
             Text(name, color = Color.White, fontSize = size, lineHeight = size * 1.3f, maxLines = 1, softWrap = false)
         }

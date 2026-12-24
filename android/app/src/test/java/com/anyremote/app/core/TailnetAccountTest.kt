@@ -1,9 +1,7 @@
 package com.anyremote.app.core
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 // The same cases as the iPhone app's TailnetAccountTests.swift.
@@ -23,11 +21,7 @@ class TailnetAccountTest {
         val b = TailnetAccount("2", name = "B")
         val st = TailnetStatus(state = "running", accounts = listOf(a, b), active = "2")
         assertEquals(b, st.shown)
-        assertFalse(st.adding)
-        // Another is being added: the first of those there.
-        val adding = st.copy(state = "needs_login", active = "")
-        assertTrue(adding.adding)
-        assertEquals(a, adding.shown)
+        assertEquals(a, st.copy(state = "needs_login", active = "").shown)
         assertNull(TailnetStatus().shown)
     }
 }

@@ -1,19 +1,13 @@
 package com.anyremote.app.ui
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.DarkMode
@@ -22,7 +16,6 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -30,15 +23,11 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AppModel
-import com.anyremote.app.core.HostInfo
 import com.anyremote.app.core.PowerAction
-import com.anyremote.app.core.chat
-import com.anyremote.app.core.files
 import com.anyremote.app.core.tools
 
 /// Shown once at the root: the pages and questions those open.
@@ -46,13 +35,6 @@ import com.anyremote.app.core.tools
 @Composable
 fun ComputerToolsHost(model: AppModel) {
     val tools = model.tools
-    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { if (it.isNotEmpty()) model.files.send(it, null) }
-    LaunchedEffect(tools.sending) {
-        if (tools.sending) {
-            tools.sending = false
-            pickFiles.launch("*/*")
-        }
-    }
     if (tools.chatSheet) ChatScreen(model)
     if (tools.filesSheet) RemoteFilesScreen(model)
     val name = model.connection.host.hostname

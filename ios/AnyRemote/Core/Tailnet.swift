@@ -31,12 +31,10 @@ struct TailnetStatus: Codable, Equatable {
     var picture: String?
     var peers: [Peer]?
     var error: String?
-    /// Every account signed in to on this phone, and the one in use (empty while another is being added).
+    /// The account signed in to (a list, as the core can keep several), and the id of the one in use.
     var accounts: [TailnetAccount]?
     var active: String?
 
-    /// Another account is being added; the ones there are stay signed in.
-    var adding: Bool { !(accounts ?? []).isEmpty && (active ?? "").isEmpty }
     var account: TailnetAccount? { accounts?.first { $0.id == active } }
 
     var running: Bool { state == "running" }
@@ -67,6 +65,8 @@ extension AppModel {
     /// Set once the node got on a tailnet, cleared on logging out: while it starts at launch, the
     /// computers list shows rather than the welcome.
     static let tailnetLoggedInKey = "tailnetLoggedIn"
+    /// Set on signing out, until signed in again.
+    static let tailnetLeftKey = "tailnetLeft"
 
     /// On unless turned off in 设置: the tailnet is how this phone finds and reaches computers.
     var tailnetOn: Bool { UserDefaults.standard.object(forKey: Self.tailnetOnKey) as? Bool ?? true }
@@ -76,7 +76,6 @@ extension AppModel {
     var tailnetNeedsLogin: Bool {
         // The user's own WireGuard network finds and reaches computers too: no need for Tailscale.
         if wireguardOn && !wireguardConfig.isEmpty { return false }
-        if tailnet.adding { return false } // the accounts there are are a tap away
         switch tailnet.state {
         case "running": return false
         // "off" is also how it stands at launch, before the node said anything.
@@ -107,8 +106,8 @@ extension AppModel {
     }
 
     /// Opens Tailscale's (or the Headscale at control's) sign-in page, now or as soon as the node hands
-    /// one out; turns the node on first if it was off. another: beside the account in use, not in it.
-    func tailnetLogin(control: String = "", another: Bool = false) {
+    /// one out; turns the node on first if it was off.
+    func tailnetLogin(control: String = "") {
         guard let core else { return }
         let control = MobilecoreCleanControlURL(control)
         tailnetWantLogin = true
@@ -117,7 +116,7 @@ extension AppModel {
         UserDefaults.standard.set(true, forKey: Self.tailnetOnKey)
         // Waiting to be signed in there already, as at the first start.
         let there = tailnet.state == "off" ? tailnetControlURL : tailnet.controlURL ?? ""
-        if !another, there == control {
+        if there == control {
             startTailnetIfOn()
             openTailnetLoginIfReady()
             return
@@ -134,36 +133,21 @@ extension AppModel {
         openTailnetLoginIfReady()
     }
 
-    /// Back to the account used before, when adding another was given up.
-    func tailnetCancelAdd() {
+    /// Signs out of Tailscale, or Headscale. Up to 0.2.7's test versions a phone could keep several
+    /// accounts: any others are signed out too, so that none takes its place.
+    func tailnetSignOut() {
+        guard let core, !tailnetLeaving else { return }
         tailnetWantLogin = false
-        guard let core, tailnet.adding else { return }
-        Task.detached { try? core.tailnetCancelAdd() }
-    }
-
-    func useTailnetAccount(_ id: String) {
-        guard let core, id != tailnet.active || !tailnetOn else { return }
-        tailnetWantLogin = false
-        UserDefaults.standard.set(true, forKey: Self.tailnetOnKey)
-        tailnetSwitching = id
-        Task.detached {
-            try? core.tailnetUse(id)
-            await MainActor.run { if self.tailnetSwitching == id { self.tailnetSwitching = nil } }
-        }
-    }
-
-    /// Signs an account out and forgets it; another one, if there is one, takes its place.
-    func removeTailnetAccount(_ id: String) {
-        guard let core else { return }
-        tailnetWantLogin = false
-        let left = (tailnet.accounts ?? []).contains { $0.id != id }
-        UserDefaults.standard.set(left, forKey: Self.tailnetLoggedInKey)
-        tailnetSwitching = id
+        UserDefaults.standard.set(false, forKey: Self.tailnetLoggedInKey)
+        UserDefaults.standard.set(true, forKey: Self.tailnetLeftKey)
+        let active = tailnet.active
+        let ids = (tailnet.accounts ?? []).map(\.id).filter { $0 != active } + [active].compactMap { $0 }.filter { !$0.isEmpty }
+        tailnetLeaving = true
         let on = tailnetOn
         Task.detached {
-            try? core.tailnetRemove(id)
+            for id in ids { try? core.tailnetRemove(id) }
             if !on { core.tailnetStop() } // it runs again after signing out
-            await MainActor.run { if self.tailnetSwitching == id { self.tailnetSwitching = nil } }
+            await MainActor.run { self.tailnetLeaving = false }
         }
     }
 
@@ -171,7 +155,8 @@ extension AppModel {
         guard let st = try? JSONDecoder().decode(TailnetStatus.self, from: data) else { return }
         tailnet = st
         if st.running {
-            UserDefaults.standard.set(true, forKey: Self.tailnetLoggedInKey)
+            if !tailnetLeaving { UserDefaults.standard.set(true, forKey: Self.tailnetLoggedInKey) }
+            UserDefaults.standard.set(tailnetLeaving, forKey: Self.tailnetLeftKey)
             if tailnetWantLogin { tailnetWebAuth.cancel() }
             tailnetWantLogin = false
             core?.startDiscovery() // look for computers on the tailnet now
@@ -185,11 +170,11 @@ extension AppModel {
         tailnetOpened = s
         Task {
             // The page doesn't come back to the app: the sheet closes once the node is on the tailnet.
-            // Another account: not the browser's, which would sign the same one in again.
-            _ = try? await tailnetWebAuth.start(url, callbackScheme: "anyremote", afresh: tailnet.adding)
-            // Closed: given up, or signed in and the node not told yet. Then the account used before goes on.
+            // After signing out: not the browser's account, which would sign the same one in again.
+            _ = try? await tailnetWebAuth.start(url, callbackScheme: "anyremote", afresh: UserDefaults.standard.bool(forKey: Self.tailnetLeftKey))
+            // Closed: given up, or signed in and the node not told yet.
             try? await Task.sleep(for: .seconds(4))
-            if tailnetWantLogin, tailnetOpened == s { tailnetCancelAdd() }
+            if tailnetWantLogin, tailnetOpened == s { tailnetWantLogin = false }
         }
     }
 }

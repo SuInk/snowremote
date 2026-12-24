@@ -188,7 +188,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             reconnectJob = null
             reconnectTries = 1 // the short waits again, should this try fail
             redial(reconnectHostId)
-        } else if (autoConnect || lastOpen != null) {
+        } else {
             // Connecting by itself: the app stays on 电脑.
             saved.maxByOrNull { it.lastConnected }?.takeIf { it.endpoints.isNotBlank() }?.let { connect(it.endpoints, auto = true) }
         }
@@ -432,15 +432,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     // endregion
 
     // region Connecting
-
-    /// 我的 › 打开时自动连接. What was on screen when the app was put away comes back either way.
-    var autoConnect by mutableStateOf(prefs.getBoolean("autoConnect", true))
-        private set
-
-    fun turnAutoConnect(v: Boolean) {
-        autoConnect = v
-        prefs.edit().putBoolean("autoConnect", v).apply()
-    }
 
     /// A computer at an address typed in, as on a ZeroTier or EasyTier network: null, or what is wrong
     /// with it. The first time, the person at the computer is asked; from then on it is in the list.
@@ -729,7 +720,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             ComputerPlace.WINDOWS -> tab = Tab.WINDOWS
             ComputerPlace.TERMINALS -> tab = Tab.TERMINALS
             ComputerPlace.NEW_TERMINAL -> { tab = Tab.TERMINALS; newTerminalSheet = true }
-            ComputerPlace.SEND -> tools.sending = true
             ComputerPlace.CHAT -> tools.chatSheet = true
             ComputerPlace.BROWSE -> tools.filesSheet = true
             ComputerPlace.FORWARDS -> forwards.sheet = true

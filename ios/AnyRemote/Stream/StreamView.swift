@@ -973,7 +973,7 @@ private struct StreamControls<Split: View, Back: View>: View {
 
     private func customButton(_ item: StreamBarItem, width: CGFloat, swiped: Bool) -> some View {
         Group {
-            if item == .apps { appFace(24).frame(width: 36, height: 36) } else { BarIcon(symbol: item.symbol) }
+            if item == .apps { barFace(on: false) } else { BarIcon(symbol: item.symbol) }
         }
         .named(item.title)
         .frame(width: width, height: streamRowHeight - 4)
@@ -1062,8 +1062,7 @@ private struct StreamControls<Split: View, Back: View>: View {
                 over = nil
                 panel = shown ? nil : .apps
             } label: {
-                appFace(26).frame(width: 36, height: 36)
-                    .background(panel == .apps ? Color.white.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                barFace(on: panel == .apps)
             }
             .glassButtonStyle()
             .accessibilityLabel("应用，正在看\(session.target.isDesktop ? "整个桌面" : session.target.app.name)")
@@ -1258,10 +1257,16 @@ private struct StreamControls<Split: View, Back: View>: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    /// What is on screen: the app's own icon, or the desktop's.
+    /// 应用 in the bar: what is on screen, drawn like the buttons beside it. The desktop's is a symbol as
+    /// theirs, an app's its own icon without the colors.
     @ViewBuilder
-    private func appFace(_ size: CGFloat) -> some View {
-        if session.target.isDesktop { desktopFace(size) } else { appIcon(session.target.app, size: size) }
+    private func barFace(on: Bool) -> some View {
+        if session.target.isDesktop {
+            BarIcon(symbol: "dock.rectangle", on: on)
+        } else {
+            appIcon(session.target.app, size: 22).saturation(0).frame(width: 36, height: 36)
+                .background(on ? Color.white.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
     }
 
     private func desktopFace(_ size: CGFloat) -> some View {

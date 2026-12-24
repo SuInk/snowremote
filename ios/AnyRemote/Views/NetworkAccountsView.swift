@@ -1,10 +1,10 @@
 import SwiftUI
 
 extension AppModel {
-    /// On the AnyRemote account, or with a Tailscale or Headscale one kept on this phone.
+    /// On the AnyRemote account, or a Tailscale or Headscale one.
     var onSomeAccount: Bool { signedIn || tailnet.running || !(tailnet.accounts ?? []).isEmpty }
 
-    /// The Tailscale account to show: the one in use, else (one is being added) the first.
+    /// The Tailscale or Headscale account signed in to, also while it is switched off.
     var tailnetShown: TailnetAccount? {
         if let a = tailnet.account ?? tailnet.accounts?.first { return a }
         guard tailnet.running else { return nil }
@@ -13,27 +13,61 @@ extension AppModel {
     }
 }
 
-/// 我的 › 账号和网络: what reaches the computers from anywhere. The Tailscale and Headscale accounts, one
-/// in use at a time and a tap to change; the AnyRemote account; and a person's own networks.
+/// 设置 › 账号和网络: what reaches the computers from anywhere. One Tailscale account
+/// (or Headscale), the AnyRemote account, and a person's own networks.
 struct NetworkAccountsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var signingIn = false
-    @State private var shown: TailnetAccount?
-    @State private var adding = false
 
     var body: some View {
         let st = model.tailnet
-        let accounts = st.accounts ?? []
         List {
             Section { status(st) }
 
             Section {
-                ForEach(accounts) { a in row(a, st) }
-                Button { adding = true } label: { Label("添加账号", systemImage: "plus") }
+                if let a = model.tailnetShown {
+                    NavigationLink {
+                        TailnetAccountView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            TailnetAvatar(account: a, size: 40)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(a.title)
+                                Text(a.detail).font(.footnote).foregroundStyle(Color.secondary)
+                            }
+                            .lineLimit(1)
+                            if model.tailnetLeaving || model.tailnetOn && st.state == "starting" {
+                                Spacer(minLength: 0)
+                                ProgressView()
+                            }
+                        }
+                    }
+                } else {
+                    Button { model.tailnetLogin() } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("登录 Tailscale")
+                                Text("用 Google、GitHub、Apple 等").font(.footnote).foregroundStyle(Color.secondary)
+                            }
+                            if model.tailnetWantLogin || model.tailnetLeaving {
+                                Spacer(minLength: 0)
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(model.tailnetLeaving)
+                    NavigationLink {
+                        HeadscaleSignInView()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("用自建服务器")
+                            Text("自己用 Headscale 搭的").font(.footnote).foregroundStyle(Color.secondary)
+                        }
+                    }
+                    .disabled(model.tailnetLeaving)
+                }
             } header: {
-                Text("Tailscale 和 Headscale")
-            } footer: {
-                if accounts.count > 1 { Text("一次用一个，点一下就切换，不用重新登录。") }
+                Text("Tailscale")
             }
 
             Section("AnyRemote 账号") {
@@ -74,8 +108,6 @@ struct NetworkAccountsView: View {
         }
         .navigationTitle("账号和网络")
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(item: $shown) { TailnetAccountView(id: $0.id) }
-        .navigationDestination(isPresented: $adding) { AddTailnetAccountView() }
         .signInSheet($signingIn)
     }
 
@@ -85,36 +117,6 @@ struct NetworkAccountsView: View {
         let ways = (model.account?.identities ?? []).map { SignInRecord.wayName($0.provider) }
         let names = ways.isEmpty ? (p.isEmpty ? [] : [SignInRecord.wayName(p)]) : ways.enumerated().filter { ways.firstIndex(of: $1) == $0 }.map(\.element)
         return names.isEmpty ? "已登录" : "\(names.joined(separator: "、")) 登录"
-    }
-
-    private func row(_ a: TailnetAccount, _ st: TailnetStatus) -> some View {
-        let inUse = a.id == st.active && model.tailnetOn
-        return HStack(spacing: 12) {
-            Button { model.useTailnetAccount(a.id) } label: {
-                HStack(spacing: 12) {
-                    TailnetAvatar(account: a, size: 40)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(a.title).foregroundStyle(Color.primary)
-                        Text(a.detail).font(.footnote).foregroundStyle(Color.secondary)
-                    }
-                    .lineLimit(1)
-                    Spacer(minLength: 0)
-                    if model.tailnetSwitching == a.id || inUse && st.state == "starting" {
-                        ProgressView()
-                    } else if inUse {
-                        Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Color.accentColor)
-                    }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(model.tailnetSwitching != nil)
-            .accessibilityAddTraits(inUse ? .isSelected : [])
-            .accessibilityHint(inUse ? "" : "切换到这个账号")
-            Button { shown = a } label: { Image(systemName: "info.circle").font(.title3) }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("\(a.title) 的详情")
-        }
     }
 
     @ViewBuilder private func status(_ st: TailnetStatus) -> some View {
@@ -167,16 +169,15 @@ struct TailnetAvatar: View {
     }
 }
 
-/// One Tailscale or Headscale account: who, its switch and the devices on it while in use, signing out.
+/// The Tailscale or Headscale account: who, its switch, the devices on it, signing out.
 struct TailnetAccountView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    let id: String
     @State private var confirming = false
 
     var body: some View {
         let st = model.tailnet
-        let account = st.accounts?.first { $0.id == id }
+        let account = model.tailnetShown
         let service = account?.service ?? "Tailscale"
         List {
             Section {
@@ -199,7 +200,7 @@ struct TailnetAccountView: View {
                 Text("头像和昵称来自 \(service)，在这里不能改。").multilineTextAlignment(.center).frame(maxWidth: .infinity)
             }
 
-            if id == st.active {
+            Group {
                 Section {
                     Toggle("使用 \(service)", isOn: Binding(get: { model.tailnetOn }, set: { model.setTailnet(on: $0) }))
                     if st.running, let ip = st.ips?.first { LabeledContent("这台手机的地址", value: ip) }
@@ -218,8 +219,6 @@ struct TailnetAccountView: View {
                         }
                     }
                 }
-            } else {
-                Section { Button("切换到这个账号") { model.useTailnetAccount(id) } }
             }
 
             Section {
@@ -227,14 +226,14 @@ struct TailnetAccountView: View {
             }
             .confirmationDialog("退出「\(account?.title ?? service)」？", isPresented: $confirming, titleVisibility: .visible) {
                 Button("退出", role: .destructive) {
-                    model.removeTailnetAccount(id)
+                    model.tailnetSignOut()
                     dismiss()
                 }
             } message: {
-                Text("以后再用这个账号，要重新登录。")
+                Text("退出后可以登录另一个账号。再用这个账号要重新登录。")
             }
         }
-        .disabled(model.tailnetSwitching != nil)
+        .disabled(model.tailnetLeaving)
         .navigationTitle(service)
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -248,45 +247,28 @@ struct TailnetAccountView: View {
     }
 }
 
-/// Another Tailscale account, or one on the person's own Headscale server. Those signed in stay so.
-struct AddTailnetAccountView: View {
+/// 用自建服务器: signing in on the person's own Headscale server.
+struct HeadscaleSignInView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var server = ""
     /// Signing in from here: the page goes away once that is done.
     @State private var began = false
-    /// The accounts there were when it began: back on one of them means it was given up.
-    @State private var before: Set<String> = []
     @FocusState private var typing: Bool
-
-    private var some: Bool { !(model.tailnet.accounts ?? []).isEmpty }
 
     var body: some View {
         Form {
-            Section {
-                Button { begin("") } label: {
-                    ChevronRow {
-                        Label {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("登录 Tailscale").foregroundStyle(Color.primary)
-                                Text("用 Google、GitHub、Apple 等").font(.footnote).foregroundStyle(Color.secondary)
-                            }
-                        } icon: { Image(systemName: "network") }
-                    }
-                }
-            }
             Section {
                 TextField("https://headscale.example.com", text: $server)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
                     .submitLabel(.go)
-                    .onSubmit { if ready { begin(server) } }
+                    .onSubmit { if ready { begin() } }
                     .focused($typing)
                     .accessibilityLabel("Headscale 服务器地址")
-                Button("登录 Headscale") { begin(server) }.disabled(!ready)
             } header: {
-                Text("或者用自己的 Headscale")
+                Text("服务器地址")
             } footer: {
                 Text("手机和电脑要填同一个服务器地址。")
             }
@@ -300,24 +282,25 @@ struct AddTailnetAccountView: View {
                             Text("正在等待登录…").foregroundStyle(Color.secondary)
                         }
                     }
-                    if some { Button("取消") { began = false; model.tailnetCancelAdd() } }
                 }
             }
         }
-        .navigationTitle("添加账号")
+        .navigationTitle("用自建服务器")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) { Button("登录", action: begin).disabled(!ready) }
+        }
         .onChange(of: model.tailnet.running) { _, on in if on, began { dismiss() } }
-        .onChange(of: model.tailnet.adding) { was, now in if was, !now, before.contains(model.tailnet.active ?? "") { began = false } }
-        .onDisappear { if began, !model.tailnet.running { model.tailnetCancelAdd() } }
+        .onChange(of: model.tailnetWantLogin) { _, on in if !on, model.tailnet.state != "error" { began = false } } // its page was closed
+        .onDisappear { if began, !model.tailnet.running { model.tailnetWantLogin = false } }
     }
 
     private var ready: Bool { !server.trimmingCharacters(in: .whitespaces).isEmpty }
 
-    private func begin(_ control: String) {
+    private func begin() {
         typing = false
-        before = Set((model.tailnet.accounts ?? []).map(\.id))
         began = true
-        model.tailnetLogin(control: control, another: some)
+        model.tailnetLogin(control: server)
     }
 }
 
@@ -327,7 +310,7 @@ struct OwnNetworksView: View {
         List {
             Section {
                 NavigationLink {
-                    AddTailnetAccountView()
+                    HeadscaleSignInView()
                 } label: {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {

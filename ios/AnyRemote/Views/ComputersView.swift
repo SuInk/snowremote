@@ -268,8 +268,11 @@ struct ComputerList: View {
                             Button { withAnimation { CardSwipes.shared.open = nil; arranging = true } } label: { Image(systemName: "checklist") }
                                 .accessibilityLabel("排序和多选")
                         }
-                        Button { adding = true } label: { Image(systemName: "plus") }
-                            .accessibilityLabel("添加电脑")
+                        Menu {
+                            Button { adding = true } label: { Label("添加电脑", systemImage: "laptopcomputer") }
+                            Button { model.groupPrompt = GroupPrompt() } label: { Label("新建分组", systemImage: "folder.badge.plus") }
+                        } label: { Image(systemName: "plus") }
+                            .accessibilityLabel("添加电脑或分组")
                     }
                 }
             }
@@ -447,12 +450,9 @@ struct ComputerMenu: View {
         }
     }
 
-    /// 新建终端 on 终端; on 窗口 each of several displays, and the windows made the phone's size.
+    /// On 窗口 each of several displays, and the windows made the phone's size.
     @ViewBuilder private var extras: some View {
-        if page == .terminals {
-            Button { pick { open(.newTerminal) } } label: { Label("新建终端", systemImage: "plus.rectangle") }
-            Divider()
-        } else if page == .windows, live, model.connection.phase == .connected, let snap = model.snapshot, snap.host.hostID == id {
+        if page == .windows, live, model.connection.phase == .connected, let snap = model.snapshot, snap.host.hostID == id {
             let several = snap.displays.count > 1, resized = snap.host.resizedWindows
             if several {
                 ForEach(snap.displays) { d in
@@ -466,7 +466,7 @@ struct ComputerMenu: View {
         }
     }
 
-    private static let rows: [[ComputerMenuItem]] = [[.desktop, .windows, .terminals], [.send, .chat, .browse]]
+    private static let rows: [[ComputerMenuItem]] = [[.desktop, .windows, .terminals], [.chat, .browse, .forwards]]
 
     private func open(_ place: ComputerPlace) {
         if let computer { model.open(place, on: computer) } else if model.connection.phase == .connected { model.go(to: place) }
@@ -479,13 +479,6 @@ struct ComputerMenu: View {
         case .desktop: Button { pick { open(.desktop) } } label: { Label("桌面", systemImage: "display") }
         case .windows: Button { pick { open(.windows) } } label: { Label("窗口", systemImage: "macwindow.on.rectangle") }
         case .terminals: Button { pick { open(.terminals) } } label: { Label("终端", systemImage: "apple.terminal") }
-        case .send:
-            Menu {
-                Button { pick { open(.photos) } } label: { Label("照片或视频", systemImage: "photo.on.rectangle") }
-                Button { pick { open(.files) } } label: { Label("文件", systemImage: "doc") }
-            } label: {
-                Label("传文件", systemImage: "doc.on.doc")
-            }
         case .chat:
             Button { pick { open(.chat) } } label: {
                 Label(live && model.chat.unread ? "会话（有新内容）" : "会话", systemImage: "bubble.left.and.bubble.right")
@@ -504,7 +497,7 @@ struct ComputerMenu: View {
     }
 }
 
-/// ⋯ by a computer's name on 窗口 and 终端.
+/// ⋯ by a computer's name on 窗口 and 终端, and ＋ for a new terminal on it on 终端.
 struct ComputerDots: View {
     @EnvironmentObject private var model: AppModel
     let id: String
@@ -516,9 +509,27 @@ struct ComputerDots: View {
 
     var body: some View {
         let computer = (model.computers.mine + model.computers.nearbyOnly).first { $0.id == id }
-        HeaderDots(name: name) {
-            ComputerMenu(id: id, name: name, computer: computer, live: model.live(id), editing: $editing,
-                         confirmingPower: $confirmingPower, delete: { deleting = true }, page: page)
+        HStack(spacing: 0) {
+            HeaderDots(name: name) {
+                ComputerMenu(id: id, name: name, computer: computer, live: model.live(id), editing: $editing,
+                             confirmingPower: $confirmingPower, delete: { deleting = true }, page: page)
+            }
+            .padding(.trailing, page == .terminals ? 10 : 0) // only the last one hangs over the edge
+            if page == .terminals {
+                Button {
+                    if let computer { model.open(.newTerminal, on: computer) } else { model.go(to: .newTerminal) }
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.vertical, -6)
+                .padding(.trailing, -10)
+                .accessibilityLabel("在 \(name) 上新建终端")
+            }
         }
         .sheet(item: $editing) { ComputerEditView(id: $0.id, name: $0.name) }
         .powerConfirmation($confirmingPower, host: name, model: model)
