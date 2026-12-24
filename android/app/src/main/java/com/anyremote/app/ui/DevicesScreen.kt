@@ -460,10 +460,7 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
             }
             when {
                 edit != null -> {}
-                isCurrent && conn.connecting -> {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    TextButton(onClick = { model.disconnect() }) { Text("取消") }
-                }
+                isCurrent && conn.connecting -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 isCurrent -> Icon(Icons.Filled.Check, "已连接", tint = MaterialTheme.colorScheme.primary)
             }
             // What holding the card opens, in plain sight.
@@ -619,9 +616,11 @@ private fun NewComputerRow(model: AppModel, c: Computer, edit: RowEdit? = null) 
     val failed = model.failure(c)
     var why by remember { mutableStateOf<ConnectFailure?>(null) }
     why?.let { f -> FailureSheet(model, c.name, f, { why = null }) { model.switchTo(c) } }
+    val dialing = model.dialing(c)
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().then(if (edit != null) Modifier.toggleable(edit.ticked, role = Role.Checkbox) { edit.toggle() } else Modifier.clickable(enabled = failed != null) { why = failed }).padding(horizontal = 16.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth().then(if (edit != null) Modifier.toggleable(edit.ticked, role = Role.Checkbox) { edit.toggle() } else Modifier.clickable(enabled = failed != null) { why = failed })
+            .padding(start = 16.dp, end = if (dialing && edit == null) 4.dp else 16.dp, top = 10.dp, bottom = 10.dp), // ⋯ brings its own room
     ) {
         if (edit != null) RowTick(edit) else Icon(Icons.Outlined.Laptop, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
         Spacer(Modifier.width(16.dp))
@@ -629,10 +628,21 @@ private fun NewComputerRow(model: AppModel, c: Computer, edit: RowEdit? = null) 
             if (failed != null) FailureLabel(failed.label)
             Text(c.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val code = if (model.connection.host.hostId == c.id) model.connection.approvalCode else ""
-            if (failed == null) Text(if (code.isNotEmpty()) "在电脑上点允许，核对数字 $code" else if (model.dialing(c)) "正在连接…" else c.reachText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (failed == null) Text(if (code.isNotEmpty()) "在电脑上点允许，核对数字 $code" else if (dialing) "正在连接…" else c.reachText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (edit != null) RowHandle(edit, c.name)
-        else if (model.dialing(c)) FilledTonalButton(onClick = { model.disconnect() }) { Text("取消") }
+        else if (dialing) {
+            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            Box {
+                var menu by remember { mutableStateOf(false) }
+                IconButton(onClick = { menu = true }) {
+                    Icon(Icons.Filled.MoreVert, "${c.name} 的更多操作", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("断开连接") }, onClick = { menu = false; model.disconnect() })
+                }
+            }
+        }
         else FilledTonalButton(onClick = { model.switchTo(c) }) { Text("连接") }
     }
 }

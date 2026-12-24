@@ -496,11 +496,6 @@ func (a *App) renderMacConnecting(c *ui.Context) {
 		ui.Box(c).Height(2)
 		ui.Text(c, fmt.Sprintf(tr("正在连接 %s"), a.connectingName())).FontSize(14).FontWeight(500).SingleLine()
 		ui.Text(c, tr("第一次连接可能要几秒")).FontSize(12).TextColor(t.TextMuted)
-		ui.Box(c).Height(4)
-		if macButton(c.Key("conn-cancel"), tr("取消"), false).Clicked() {
-			a.disconnectRemote()
-			a.page = navDevices
-		}
 	})
 }
 

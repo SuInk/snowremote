@@ -368,10 +368,7 @@ func (a *App) renderComputerCard(c *ui.Context, d sideDevice) {
 		ui.Row(c).Shrink(0).Padding(0, 16, 0, 0).Children(func() {
 			switch {
 			case dialing:
-				if pillButton(c.Key("pc-stop-"+d.key), tr("取消"), false, 30).Clicked() {
-					a.wantDesktop = false
-					a.disconnectRemote()
-				}
+				ui.Spinner(c).Size(14, 14)
 			case !off:
 				sf(c, "chevron.right", svgChevronRight, 12).Color(t.TextMuted)
 			}
