@@ -435,6 +435,28 @@ struct AccountStatus: Codable, Equatable {
     var nameSet: Bool
     /// The account's picture: AppModel.avatar holds it once fetched.
     var avatarURL: String
+    /// The way this phone signed in ("github", …); "" when not known.
+    var provider: String
+    /// Set, and nothing else, when a sign-in's way has no account yet: the phone is not signed in.
+    var newWay: NewWay?
+    /// The way AppModel.useExistingAccount's sign-in added, or why it couldn't be.
+    var linked: String
+    var linkError: String
+    /// Set when binding a way to sign in found that it is another account's: nothing was added.
+    var merge: MergeOffer?
+
+    /// The other account, which can be merged into this one.
+    struct MergeOffer: Codable, Equatable {
+        var provider: String
+        var identities: [AccountIdentity]
+        var devices: [String]
+    }
+
+    /// A way to sign in that no account has yet; label is whose it is (an address or a name).
+    struct NewWay: Codable, Equatable {
+        var provider: String
+        var label: String?
+    }
 
     var active: Bool { deviceStatus == "active" }
 
@@ -444,6 +466,7 @@ struct AccountStatus: Codable, Equatable {
     enum CodingKeys: String, CodingKey {
         case deviceStatus = "device_status", approvalCode = "approval_code", recoveryCode = "recovery_code", usernames, identities, devices
         case name, nameSet = "name_set", avatarURL = "avatar_url"
+        case provider, newWay = "new_way", linked, linkError = "link_error", merge
     }
 
     init(from decoder: Decoder) throws {
@@ -457,6 +480,11 @@ struct AccountStatus: Codable, Equatable {
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
         nameSet = try c.decodeIfPresent(Bool.self, forKey: .nameSet) ?? false
         avatarURL = try c.decodeIfPresent(String.self, forKey: .avatarURL) ?? ""
+        provider = try c.decodeIfPresent(String.self, forKey: .provider) ?? ""
+        newWay = try c.decodeIfPresent(NewWay.self, forKey: .newWay)
+        linked = try c.decodeIfPresent(String.self, forKey: .linked) ?? ""
+        linkError = try c.decodeIfPresent(String.self, forKey: .linkError) ?? ""
+        merge = try c.decodeIfPresent(MergeOffer.self, forKey: .merge)
     }
 }
 
@@ -784,9 +812,12 @@ struct ConnectFailure: Identifiable, Equatable {
     let offerSignIn: Bool
     /// The computer was reached: it isn't offline, whatever the list knows.
     let answered: Bool
+    /// Not reached, and the phone isn't on Tailscale: away from home that is the way there; the
+    /// account's relay is only a fallback, with little bandwidth.
+    let offerTailscale: Bool
     var id: String { label + reason }
 
-    init(_ s: ConnectionState, signedOut: Bool) {
+    init(_ s: ConnectionState, signedOut: Bool, onTailscale: Bool = false) {
         let lan = "在同一个 Wi-Fi 下，也可以在电脑的 AnyRemote 设置里打开「允许局域网设备请求连接」。"
         switch s.errorCode {
         case MobilecoreErrCodeNotOnAccount:
@@ -795,18 +826,22 @@ struct ConnectFailure: Identifiable, Equatable {
             tip = (signedOut ? "手机和电脑登录同一个账号，就能连上。" : "在这台电脑的 AnyRemote 里登录你的账号，就能连上。") + lan
             offerSignIn = signedOut
             answered = true
+            offerTailscale = false
         case MobilecoreErrCodeDenied:
             label = "连不上"
             reason = s.errorMessage
             tip = "要连的话，过半分钟点「重新连接」，再在电脑上点「允许」。"
             offerSignIn = false
             answered = true
+            offerTailscale = false
         default:
             var t = s.errorMessage
             for p in ["连不上：", "连接失败："] where t.hasPrefix(p) { t.removeFirst(p.count) }
             label = "连不上"
             reason = t
-            tip = s.errorCode == MobilecoreErrCodeSelf ? "" : "看看电脑有没有开机、联网，AnyRemote 是不是开着。"
+            let self_ = s.errorCode == MobilecoreErrCodeSelf
+            offerTailscale = !self_ && !onTailscale
+            tip = self_ ? "" : "看看电脑有没有开机、联网，AnyRemote 是不是开着。" + (offerTailscale ? "人在外面的话，推荐手机和电脑都登录 Tailscale：直接连上，比经过中继快得多。" : "")
             offerSignIn = false
             answered = false
         }
