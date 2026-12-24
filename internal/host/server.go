@@ -93,9 +93,10 @@ type Server struct {
 	clients   map[*clientConn]struct{}
 	connLog   *connLog
 
-	aiMu     sync.Mutex
-	aiStatus map[uint32]protocol.AIStatus // what each AI app window is doing, by window ID
-	unlockMu sync.Mutex
+	skydiveMu sync.Mutex // one composer shared by all clients
+	aiMu      sync.Mutex
+	aiStatus  map[uint32]protocol.AIStatus // what each AI app window is doing, by window ID
+	unlockMu  sync.Mutex
 
 	winRestoreMu sync.Mutex
 	origWindows  map[uint32]savedWindowBounds
@@ -476,6 +477,7 @@ func (s *Server) HostInfo() protocol.HostInfo {
 	wake, wakeReady := wakeTargets()
 	_, spaces := s.plat.(platform.SpaceSwitcher)
 	_, appList := s.plat.(platform.AppLister)
+	sky, hasSky := s.plat.(platform.SkydiveController)
 	return protocol.HostInfo{
 		Spaces:                 spaces,
 		AppList:                appList,
@@ -498,6 +500,7 @@ func (s *Server) HostInfo() protocol.HostInfo {
 		Port:                   s.cfg.Port,
 		Power:                  s.powerActions(),
 		WindowVoice:            true,
+		Skydive:                hasSky && sky.HasSkydive(),
 		InputAck:               true,
 		Wake:                   wake,
 		WakeReady:              wakeReady,

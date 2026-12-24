@@ -4558,3 +4558,222 @@ public func ar_vdec_reset() {
     defer { arVideoDecoderLock.unlock() }
     arVideoDecoder.reset()
 }
+
+// MARK: - Skydive
+
+// The floating composer belongs to a separate process. Work only with its
+// named controls, even when the app underneath it has the keyboard focus.
+private enum Skydive {
+    static let chatID = "com.openai.codex"
+    static let skyID = "com.openai.sky.dive"
+
+    static func running(_ id: String) -> NSRunningApplication? {
+        let apps = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+        return apps.count == 1 ? apps.first : nil
+    }
+
+    static func attr(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+        var result: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, key as CFString, &result)
+        return result
+    }
+
+    static func nodes(_ element: AXUIElement, _ key: String = "AXChildren") -> [AXUIElement] {
+        attr(element, key) as? [AXUIElement] ?? []
+    }
+
+    static func find(_ roots: [AXUIElement], role: String, labels: Set<String>) -> AXUIElement? {
+        var queue = roots, index = 0
+        while index < min(queue.count, 1500) {
+            let node = queue[index]
+            index += 1
+            if axString(node, "AXRole") == role {
+                if ["AXDescription", "AXTitle"].contains(where: { labels.contains(axString(node, $0) ?? "") }) {
+                    return node
+                }
+            } else {
+                queue += nodes(node)
+            }
+        }
+        return nil
+    }
+
+    static func press(_ item: AXUIElement) -> Bool {
+        !isScreenLockedNow() && AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+    }
+
+    static func wait(_ seconds: Double, until ready: () -> Bool) -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + seconds
+        repeat {
+            if ready() { return true }
+            usleep(80_000)
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        return false
+    }
+
+    // ChatGPT starts Skydive with the signed-in account and workspace.
+    static func launch() -> Bool {
+        if running(chatID) == nil, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: chatID) {
+            NSWorkspace.shared.openApplication(at: url, configuration: .init(), completionHandler: nil)
+        }
+        guard wait(5, until: { running(chatID)?.isFinishedLaunching == true }),
+              let chat = running(chatID) else { return false }
+        let app = AXUIElementCreateApplication(chat.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, 0.35)
+        enableAppAX(chat.processIdentifier, app)
+        // Some ChatGPT builds expose the native window before the sidebar's
+        // accessibility tree has loaded.
+        AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        var button: AXUIElement?
+        guard wait(10, until: {
+            button = find(nodes(app, "AXWindows"), role: "AXButton",
+                          labels: ["Open Skydive", "打开 Skydive", "開啟 Skydive"])
+            return button != nil || running(skyID) != nil
+        }) else { return false }
+        if running(skyID) == nil {
+            guard let button, press(button) else { return false }
+        }
+        return wait(6) { running(skyID)?.isFinishedLaunching == true }
+    }
+
+    static func menu(_ app: AXUIElement, _ labels: Set<String>) -> AXUIElement? {
+        guard let bar = attr(app, "AXMenuBar"), CFGetTypeID(bar) == AXUIElementGetTypeID() else { return nil }
+        for section in nodes(bar as! AXUIElement) {
+            guard ["Session", "会话", "會話", "工作階段"].contains(axString(section, "AXTitle") ?? "") else { continue }
+            for menu in nodes(section) {
+                for item in nodes(menu) where labels.contains(axString(item, "AXTitle") ?? "") {
+                    if attr(item, "AXEnabled") as? Bool == true { return item }
+                }
+            }
+        }
+        return nil
+    }
+
+    static func stopItem(_ app: AXUIElement) -> AXUIElement? {
+        menu(app, ["Stop Skydive", "停止 Skydive"])
+            ?? menu(app, ["Stop Skydive and Hide Composer", "停止 Skydive 并隐藏输入框"])
+    }
+
+    static func launcher(_ app: AXUIElement) -> [AXUIElement] {
+        let windows = nodes(app, "AXWindows").filter { axString($0, "AXTitle") == "Skydive Launcher" }
+        return windows.count == 1 ? windows : []
+    }
+
+    static func editor(_ app: AXUIElement) -> AXUIElement? {
+        find(launcher(app), role: "AXTextArea", labels: ["Instructions", "指令", "说明", "說明"])
+    }
+
+    static func paused(_ app: AXUIElement) -> Bool {
+        find(launcher(app), role: "AXButton", labels: ["Continue", "继续", "繼續"]) != nil
+    }
+
+    static func perform(_ action: String, _ text: String) -> String? {
+        guard AXIsProcessTrusted() else { return "请在 Mac 的辅助功能中允许 AnyRemote" }
+        guard !isScreenLockedNow() else { return "请先解锁 Mac" }
+        if action == "open", running(skyID) == nil, !launch() {
+            return "请在 ChatGPT 侧栏打开 Skydive，完成首次设置后再试"
+        }
+        guard let sky = running(skyID) else { return "未找到 Skydive，请先在 ChatGPT 中打开" }
+        let pid = sky.processIdentifier
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.35)
+        switch action {
+        case "stop":
+            // Working can appear almost a second before the Session menu
+            // enables Stop. Wait for that item, but never press it twice.
+            var stop: AXUIElement?
+            guard wait(1.6, until: {
+                stop = stopItem(app)
+                return stop != nil
+            }), let stop, press(stop) else {
+                return "未找到可用的停止按钮，请查看桌面并手动停止"
+            }
+            guard wait(2, until: {
+                sky.isTerminated || (stopItem(app) == nil &&
+                    menu(app, ["Hide Composer", "Show Composer", "显示输入框", "隐藏输入框"]) != nil)
+            }) else {
+                return "已请求停止，请在桌面确认 Skydive 是否已停止"
+            }
+            return nil
+        case "open":
+            var showed = false, muted = false
+            let ready = wait(4) {
+                if stopItem(app) != nil { return true } // a task is already running
+                if !showed, let show = menu(app, ["Show Composer", "显示输入框"]) {
+                    showed = press(show)
+                    return false
+                }
+                if let voice = menu(app, ["Stop Voice", "停止语音"]) {
+                    if !muted { muted = press(voice) }
+                    return false
+                }
+                return editor(app) != nil
+            }
+            if paused(app) { return "Skydive 已暂停，请在 Mac 上确认是否继续" }
+            return ready ? nil : "请展开 Skydive，切换到打字模式并完成设置"
+        case "send":
+            if paused(app) { return "Skydive 已暂停，请在 Mac 上确认是否继续" }
+            guard stopItem(app) == nil, menu(app, ["Stop Voice", "停止语音"]) == nil else {
+                return "Skydive 正在运行或聆听，请先停止"
+            }
+            guard let field = editor(app) else { return "请在 Skydive 中展开文字输入框" }
+            guard axString(field, "AXValue") == "" else { return "Skydive 有草稿或无法读取，请先检查输入框" }
+            // Stop can leave focus on the launcher window. Restore its editor
+            // locally, without activating Skydive over the Mac user's app.
+            if attr(field, "AXFocused") as? Bool != true,
+               let window = attr(field, "AXWindow"), let focus = attr(app, "AXFocusedUIElement"),
+               CFEqual(window, focus) {
+                AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            }
+            func focused(_ expected: String) -> Bool {
+                guard !sky.isTerminated, !isScreenLockedNow(), let current = editor(app),
+                      CFEqual(field, current), attr(current, "AXFocused") as? Bool == true,
+                      let window = attr(current, "AXWindow"), let key = attr(app, "AXFocusedWindow"),
+                      CFEqual(window, key) else { return false }
+                return axString(current, "AXValue") == expected
+            }
+            guard wait(0.6, until: { focused("") }) else { return "请点一下 Skydive 的空白输入框再发送" }
+            // A newly focused composer may show an AX edit without processing
+            // it as keyboard input. Start it with a real, PID-only text event.
+            guard let first = text.unicodeScalars.first else { return "指令为空" }
+            let prefix = String(first)
+            postUnicodeText(prefix, pid: pid, toPIDOnly: true)
+            guard wait(0.8, until: { focused(prefix) }) else {
+                return "Skydive 没有接收键盘输入，未发送，请检查输入框"
+            }
+            let rest = String(text.unicodeScalars.dropFirst())
+            // Filling an empty composer can transiently enable Stop before
+            // Return. Only the verified draft and focus tell us it is ready.
+            guard rest.isEmpty || AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, rest as CFString) == .success,
+                  wait(0.8, until: { focused(text) }), focused(text) else {
+                return "未能核对 Skydive 草稿，没有按回车，请检查输入框"
+            }
+            for down in [true, false] {
+                postKeyEvent(pid: pid, toPIDOnly: true, code: 36, down: down, isRepeat: false, flags: [])
+            }
+            guard wait(2, until: {
+                if let current = editor(app) { return axString(current, "AXValue") == "" }
+                return stopItem(app) != nil
+            }) else {
+                return "无法确认是否发出，请先查看桌面，避免重复发送"
+            }
+            if paused(app) { return "指令已提交，Skydive 暂停中，请在 Mac 上确认继续，勿重复发送" }
+            return nil
+        default: return "未知的 Skydive 操作"
+        }
+    }
+}
+
+@_cdecl("ar_skydive_available")
+public func ar_skydive_available() -> Int32 {
+    guard #available(macOS 26, *),
+          let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Skydive.chatID) else { return 0 }
+    return FileManager.default.fileExists(atPath: url.appendingPathComponent("Contents/Resources/Skydive.app").path) ? 1 : 0
+}
+
+@_cdecl("ar_skydive")
+public func ar_skydive(_ action: UnsafePointer<CChar>, _ text: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
+    autoreleasepool {
+        Skydive.perform(String(cString: action), String(cString: text)).flatMap(allocCString)
+    }
+}

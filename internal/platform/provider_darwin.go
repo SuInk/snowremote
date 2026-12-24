@@ -71,6 +71,8 @@ type darwinProvider struct {
 	windowThumbnail     func(windowID uint32, maxWidth int32, outW *uint32, outH *uint32, outLen *int32) uintptr
 	appIcon             func(path string, size int32, outLen *int32) uintptr
 	focusedTextInput    func(windowID uint32, rx, ry float64) int32
+	skyAvailable        func() int32
+	skyAction           func(action, text string) uintptr
 	typingTarget        func(windowID uint32) int32 // nil: an older library
 	aiStatus            func(windowID uint32) int32
 	bonjourRegister     func(name, regtype string, port int32, txt string) int64
@@ -145,6 +147,10 @@ func NewProvider() (Provider, error) {
 	if _, err := purego.Dlsym(cachedLib, "ar_switch_space"); err == nil {
 		purego.RegisterLibFunc(&p.switchSpace, cachedLib, "ar_switch_space")
 		purego.RegisterLibFunc(&p.listAppsJSON, cachedLib, "ar_list_apps_json")
+	}
+	if _, err := purego.Dlsym(cachedLib, "ar_skydive"); err == nil {
+		purego.RegisterLibFunc(&p.skyAvailable, cachedLib, "ar_skydive_available")
+		purego.RegisterLibFunc(&p.skyAction, cachedLib, "ar_skydive")
 	}
 	if _, err := purego.Dlsym(cachedLib, "ar_typing_target"); err == nil {
 		purego.RegisterLibFunc(&p.typingTarget, cachedLib, "ar_typing_target")
@@ -375,6 +381,21 @@ func (p *darwinProvider) TextInputAt(windowID uint32, rx, ry float64) (editable,
 		return false, true
 	}
 	return false, false
+}
+
+func (p *darwinProvider) HasSkydive() bool {
+	return p.skyAvailable != nil && p.skyAvailable() != 0
+}
+
+func (p *darwinProvider) Skydive(action, text string) error {
+	if p.skyAction == nil {
+		return errors.New("请更新 Mac 上的 AnyRemote")
+	}
+	if ptr := p.skyAction(action, text); ptr != 0 {
+		defer p.freeBuffer(ptr)
+		return errors.New(string(cStringBytes(ptr)))
+	}
+	return nil
 }
 
 // TypingTarget says what typing into windowID would go into now.

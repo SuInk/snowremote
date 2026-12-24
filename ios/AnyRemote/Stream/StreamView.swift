@@ -7,6 +7,7 @@ struct StreamView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var session: StreamSession
     @State private var typing = false
+    @State private var skydive = false
     @StateObject private var voice = VoiceInput()
     /// A second window shown below the first (split screen), and whether it's the one being
     /// operated (keys, typing, files go to the active pane).
@@ -64,13 +65,15 @@ struct StreamView: View {
             // it shows, the mouse, keys, split screen, files and typing. While typing, it rides on
             // the keyboard and every key goes straight to the computer.
             Group {
-                if voice.phase != .idle {
+                if skydive {
+                    SkydiveBar { skydive = false }
+                } else if voice.phase != .idle {
                     // Speaking to the window, in the row's place and as tall: a picture that changed
                     // height would have the computer reshape its window or screen.
                     VoiceBar(voice: voice, target: voiceTarget, pressEnter: { active.key("enter") }, onToggleAutoSubmit: { voiceToggleTick &+= 1 })
                         .frame(height: rowHeight + 12)
                 } else {
-                    StreamControls(session: session, active: active, voice: voice, typing: $typing, panel: $panel, rowHeight: $rowHeight,
+                    StreamControls(session: session, active: active, voice: voice, skydive: $skydive, typing: $typing, panel: $panel, rowHeight: $rowHeight,
                                    status: connectionText, appLink: appLink, homeScreenHelp: $homeScreenHelp) {
                         splitMenu
                     } back: {
@@ -110,6 +113,7 @@ struct StreamView: View {
         .onChange(of: active.target.id) { _, _ in voice.cancel() } // what was said was for the other window
         .onChange(of: model.textBoxClicked.count) { _, _ in
             // Tapped into a text box on the computer: bring up the keyboard to type into it.
+            guard !skydive else { return }
             let w = model.textBoxClicked.window
             if w == session.target.window.windowID {
                 splitActive = false
@@ -524,6 +528,7 @@ private struct StreamControls<Split: View, Back: View>: View {
     @ObservedObject var session: StreamSession
     @ObservedObject var active: StreamSession
     @ObservedObject var voice: VoiceInput
+    @Binding var skydive: Bool
     @Binding var typing: Bool
     @Binding var panel: StreamPanel?
     @Binding var rowHeight: CGFloat
@@ -682,6 +687,7 @@ private struct StreamControls<Split: View, Back: View>: View {
             case .mouse where !session.target.isDesktop, .rightClick where !session.target.isDesktop,
                  .privacy where !session.target.isDesktop: return false
             case .home where session.target.isDesktop, .share where session.target.isDesktop: return false
+            case .skydive where !session.target.isDesktop || model.snapshot?.host.skydive != true: return false
             case .voice where model.snapshot?.host.windowVoice != true: return false
             case .keyboard where typing: return true
             default: return !l.hidden.contains(item)
@@ -699,6 +705,10 @@ private struct StreamControls<Split: View, Back: View>: View {
         case .split: split.named("分屏")
         case .files:
             AttachMenu(symbol: "paperclip", barName: "传文件") { model.send(files: $0, pasteInto: active.target.window.windowID) }.named("传文件")
+        case .skydive: action(item.symbol, item.title) {
+            typing = false
+            skydive = true
+        }
         case .voice: action("mic", "说话") { voice.start(model) }
         case .keyboard:
             Button {
@@ -1014,5 +1024,110 @@ private struct Named: ViewModifier {
             }
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// The desktop remains interactive. Dictation only changes this phone's draft.
+private struct SkydiveBar: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.scenePhase) private var scene
+    @StateObject private var voice = VoiceInput()
+    @State private var draft = ""
+    @State private var notice = ""
+    @State private var busy = ""
+    @State private var pressed: Date?
+    @FocusState private var editing: Bool
+    let close: () -> Void
+
+    var body: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 10) {
+                Button(action: close) { Image(systemName: "xmark").frame(width: 36, height: 40) }
+                    .accessibilityLabel("收起 Skydive 控制栏，任务继续")
+                Button("Skydive") { run("open") }
+                    .font(.subheadline.bold()).disabled(!busy.isEmpty)
+                    .accessibilityLabel("唤起 Skydive")
+                Text(notice).font(.caption).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
+                Button("停止") {
+                    editing = false
+                    voice.cancel()
+                    run("stop")
+                }
+                .buttonStyle(.borderedProminent).tint(.red).disabled(busy == "stop")
+                .accessibilityLabel("停止 Skydive 任务")
+            }
+            HStack(spacing: 10) {
+                TextField("给 Skydive 的指令", text: $draft, axis: .vertical)
+                    .lineLimit(1...3).textFieldStyle(.roundedBorder).focused($editing)
+                    .disabled(busy == "send")
+                Image(systemName: pressed == nil ? "mic.fill" : "waveform")
+                    .frame(width: 44, height: 44)
+                    .background(pressed == nil ? Color.gray.opacity(0.35) : Color.red, in: Circle())
+                    .gesture(DragGesture(minimumDistance: 0)
+                        .onChanged { _ in
+                            guard pressed == nil, voice.phase == .idle else { return }
+                            pressed = Date()
+                            notice = "松开转文字"
+                            voice.start(model)
+                        }
+                        .onEnded { _ in
+                            guard pressed != nil else { return }
+                            pressed = nil
+                            if case .recording = voice.phase {
+                                voice.send(to: .draft, core: model.core)
+                            } else if voice.phase == .idle {
+                                voice.cancel()
+                                notice = "按住说话，松开转文字"
+                            }
+                        })
+                    .accessibilityLabel("按住说话，松开转文字")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction {
+                        if case .recording = voice.phase { voice.send(to: .draft, core: model.core) }
+                        else { voice.start(model) }
+                    }
+                Button("发送") { editing = false; run("send") }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!busy.isEmpty || voice.phase != .idle || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(.horizontal, 12).padding(.bottom, 6)
+        .onAppear { run("open") }
+        .onDisappear { voice.cancel() }
+        .onChange(of: scene) { _, phase in
+            if phase == .background { pressed = nil; voice.cancel() }
+        }
+        .onChange(of: voice.phase) { _, phase in
+            switch phase {
+            case .working(let message): notice = message
+            case .typed(let words):
+                draft += (draft.isEmpty ? "" : " ") + words
+                notice = "核对后发送"
+                voice.cancel()
+            case .failed(let message, _):
+                notice = message
+                voice.cancel()
+            default: break
+            }
+        }
+    }
+
+    private func run(_ action: String) {
+        guard let core = model.core else { notice = "还没有连接电脑"; return }
+        let text = action == "send" ? draft : ""
+        busy = action
+        notice = action == "open" ? "正在唤起…" : action == "stop" ? "正在停止…" : "正在发送…"
+        Task {
+            do {
+                try await Task.detached { try core.skydive(action, text: text) }.value
+                if action == "send", draft == text { draft = "" }
+                guard busy == action else { return }
+                notice = action == "open" ? "按住麦克风说话" : action == "stop" ? "已请求停止，请确认桌面" : "已发送"
+            } catch {
+                guard busy == action else { return }
+                notice = error.localizedDescription
+            }
+            busy = ""
+        }
     }
 }

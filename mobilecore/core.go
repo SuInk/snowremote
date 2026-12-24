@@ -823,6 +823,12 @@ func (c *Core) SendVoiceToWindow(windowID int64, text string, submit, force bool
 	return "typed", nil
 }
 
+// Skydive controls the Mac's composer without sending keystrokes to the desktop.
+func (c *Core) Skydive(action, text string) error {
+	_, err := c.voice(protocol.AgentVoice{Skydive: action, Text: text})
+	return err
+}
+
 func (c *Core) sendVoice(v protocol.AgentVoice) (bool, error) {
 	res, err := c.voice(v)
 	return res.OK, err

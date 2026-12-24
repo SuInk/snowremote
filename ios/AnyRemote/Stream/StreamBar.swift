@@ -19,7 +19,7 @@ extension EditableItem {
 /// A button of the row under a remote screen (StreamControls). 返回 isn't one: it always stays.
 enum StreamBarItem: String, EditableItem {
     // In the order the row has until it is edited.
-    case apps, display, mouse, keys, split, files, voice, keyboard
+    case apps, display, mouse, keys, split, files, skydive, voice, keyboard
     // Not in the row until added (startsHidden).
     case paste, enter, rightClick, quality, sound, privacy, home, share
 
@@ -34,6 +34,7 @@ enum StreamBarItem: String, EditableItem {
         case .keys: return "快捷键"
         case .split: return "分屏"
         case .files: return "传文件"
+        case .skydive: return "Skydive"
         case .voice: return "说话"
         case .keyboard: return "键盘"
         case .paste: return "粘贴"
@@ -55,6 +56,7 @@ enum StreamBarItem: String, EditableItem {
         case .keys: return "command"
         case .split: return "rectangle.split.1x2"
         case .files: return "paperclip"
+        case .skydive: return "sparkles"
         case .voice: return "mic"
         case .keyboard: return "keyboard"
         case .paste: return "doc.on.clipboard"
@@ -72,6 +74,7 @@ enum StreamBarItem: String, EditableItem {
         switch self {
         case .mouse, .rightClick, .privacy: return "看整个桌面时才有"
         case .home, .share: return "看单个窗口时才有"
+        case .skydive: return "看装有 Skydive 的 Mac 桌面时才有"
         case .voice: return "电脑支持时才有"
         case .paste: return "把手机剪贴板粘贴到电脑"
         default: return nil

@@ -12,7 +12,7 @@ class StreamBarTest {
 
     @Test fun neverEditedIsTheRowAsItComes() {
         assertEquals(standard.standard, standard)
-        assertEquals(listOf(APPS, DISPLAY, MOUSE, KEYS, SPLIT, FILES, VOICE, KEYBOARD), standard.visible) // and 返回
+        assertEquals(listOf(APPS, DISPLAY, MOUSE, KEYS, SPLIT, FILES, SKYDIVE, VOICE, KEYBOARD), standard.visible) // and 返回
         assertEquals("", standard.saved)
     }
 
@@ -20,7 +20,7 @@ class StreamBarTest {
         val l = standard.show(PASTE).move(PASTE, -1).hide(APPS)
         val again = StreamBarLayout.of(l.saved)
         assertEquals(l, again)
-        assertEquals(listOf(DISPLAY, MOUSE, KEYS, SPLIT, FILES, VOICE, PASTE, KEYBOARD), again.visible)
+        assertEquals(listOf(DISPLAY, MOUSE, KEYS, SPLIT, FILES, SKYDIVE, VOICE, PASTE, KEYBOARD), again.visible)
         assertEquals(APPS, again.hiddenItems.first())
     }
 
@@ -40,7 +40,7 @@ class StreamBarTest {
     @Test fun aButtonAddedToTheAppComesAfterTheOneItFollows() {
         // Saved by an app without 说话 and 粘贴.
         val l = StreamBarLayout.of("files,keyboard,-apps,display,mouse,keys,split")
-        assertEquals(listOf(FILES, VOICE, KEYBOARD, DISPLAY, MOUSE, KEYS, SPLIT), l.visible)
+        assertEquals(listOf(FILES, SKYDIVE, VOICE, KEYBOARD, DISPLAY, MOUSE, KEYS, SPLIT), l.visible)
         assertTrue(PASTE in l.hidden) // one that starts hidden is there to add
         assertEquals(StreamBarItem.entries.toSet(), l.order.toSet())
     }
