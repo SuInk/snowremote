@@ -28,6 +28,9 @@ func (c *Core) resumed() {
 	tailnet.Resume()
 	if cli := c.client(); cli != nil {
 		cli.RestartDirect()
-		go cli.CheckAlive(aliveWait)
+		go func() {
+			cli.CheckAlive(aliveWait)
+			cli.MeasureRTT()
+		}()
 	}
 }

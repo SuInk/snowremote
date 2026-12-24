@@ -970,7 +970,11 @@ final class AppModel: ObservableObject {
 
     func refreshState() {
         core?.refreshState()
+        core?.measureLatency()
     }
+
+    /// Times the way to the computer once (rttMs). It isn't done all the time: that would cost traffic.
+    func measureLatency() { core?.measureLatency() }
 
     func launchApp(_ app: AppEntry) {
         core?.launchApp(app.id)
