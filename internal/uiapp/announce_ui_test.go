@@ -2,7 +2,12 @@ package uiapp
 
 import (
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/draw"
 	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -68,6 +73,17 @@ func TestAnnouncementPreview(t *testing.T) {
 	defer app.cleanup()
 	short := account.AnnouncementView{ID: "n", Title: "今晚 23:00 账号服务维护", Body: "大约 10 分钟，期间不能登录新设备。", Link: "https://anyremote.0oq.net"}
 	long := account.AnnouncementView{ID: "l", Title: "0.2.4 发布了", Body: strings.Repeat("画面更清晰，连接更快，手机和电脑都要更新。\n", 8), Link: "https://anyremote.0oq.net"}
+	rich := account.AnnouncementView{ID: "r", Title: "AnyRemote 0.2.5 来了", Body: "更新说明", Link: "https://anyremote.0oq.net",
+		MD: "让**看电脑画面**更顺手，说明在[更新日志](https://anyremote.0oq.net)。\n\n## 新功能\n\n- 按钮可以放大\n- 卡片都有「⋯」\n  - 改名字\n\n![](/v1/announcements/images/x)\n\n> 先保存好工作。\n\n1. 打开设置\n2. `make update`，~~旧方法~~"}
+	served := make(chan bool, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		im := image.NewRGBA(image.Rect(0, 0, 800, 300))
+		draw.Draw(im, im.Bounds(), image.NewUniform(color.RGBA{58, 123, 255, 255}), image.Point{}, draw.Src)
+		_ = png.Encode(w, im)
+		served <- r.URL.Path == "/v1/announcements/images/x"
+	}))
+	defer srv.Close()
+	app.settings.AccountService = srv.URL
 	for _, v := range []struct {
 		name   string
 		n      account.AnnouncementView
@@ -79,11 +95,24 @@ func TestAnnouncementPreview(t *testing.T) {
 		{"side-dark", long, false, false, ui.DarkTheme()},
 		{"top", short, true, false, ui.LightTheme()},
 		{"dialog", long, false, true, ui.LightTheme()},
+		{"rich", rich, false, true, ui.LightTheme()},
+		{"rich-dark", rich, false, true, ui.DarkTheme()},
 	} {
 		app.announcements = []account.AnnouncementView{v.n}
 		app.sideHidden, app.announceOpen, app.announceRead = v.hidden, v.open, v.n
 		view := func(c *ui.Context) { c.SetTheme(v.theme); app.View(c) }
 		_ = ui.Render(view, 1000, 640, 1)
+		if v.name == "rich" {
+			select {
+			case ok := <-served:
+				if !ok {
+					t.Error("asked for another image")
+				}
+				time.Sleep(200 * time.Millisecond) // for it to be read
+			case <-time.After(5 * time.Second):
+				t.Error("the image was not fetched")
+			}
+		}
 		img := ui.Render(view, 1000, 640, 1)
 		if out == "" {
 			continue
@@ -94,5 +123,13 @@ func TestAnnouncementPreview(t *testing.T) {
 		}
 		_ = png.Encode(f, img)
 		f.Close()
+	}
+}
+
+func TestAnnouncementImageAddresses(t *testing.T) {
+	for _, addr := range []string{"http://example.com/a.png", "file:///etc/hosts", "//example.com/a.png", "a.png"} {
+		if _, err := announcementImage("https://a.invalid", addr); err == nil || err.Error() != "not an https address" {
+			t.Errorf("%s: %v", addr, err)
+		}
 	}
 }

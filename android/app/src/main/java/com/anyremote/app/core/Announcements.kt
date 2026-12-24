@@ -18,10 +18,35 @@ import java.net.URL
 data class Announcement(
     val id: String,
     val title: String = "",
+    /// The words alone. blocks has them with their looks; null from a service from before Markdown.
     val body: String = "",
+    val blocks: List<AnnouncementBlock>? = null,
     val link: String = "",
     /// Unix seconds; 0: until deleted.
     @SerialName("expires_at") val expiresAt: Long = 0,
+)
+
+/// A piece of the body, which the service reads from Markdown (internal/account/announcemd.go).
+@Serializable
+data class AnnouncementBlock(
+    val kind: String, // text, heading, code, image or rule; others are skipped
+    val level: Int = 0,
+    val indent: Int = 0,
+    val marker: String = "",
+    val quote: Boolean = false,
+    val runs: List<AnnouncementRun> = emptyList(),
+    val text: String = "",
+    val url: String = "",
+)
+
+@Serializable
+data class AnnouncementRun(
+    val text: String,
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val strike: Boolean = false,
+    val code: Boolean = false,
+    val url: String = "",
 )
 
 @Serializable

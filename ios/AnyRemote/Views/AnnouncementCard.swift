@@ -51,17 +51,19 @@ private struct AnnouncementSheet: View {
     let close: () -> Void
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(announcement.title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                if !announcement.body.isEmpty {
-                    Text(announcement.body).font(.body).lineSpacing(3).textSelection(.enabled)
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(announcement.title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                    if let blocks = announcement.blocks {
+                        ForEach(Array(blocks.enumerated()), id: \.offset) { AnnouncementBlockView(block: $0.element) }
+                    } else if !announcement.body.isEmpty {
+                        Text(announcement.body).font(.body).lineSpacing(3).textSelection(.enabled)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 24).padding(.top, 32).padding(.bottom, 16)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 24).padding(.top, 32).padding(.bottom, 16)
-        }
-        .safeAreaInset(edge: .bottom) {
             VStack(spacing: 4) {
                 Button(action: close) { Text("知道了").fontWeight(.semibold).frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent).controlSize(.large)
@@ -69,9 +71,84 @@ private struct AnnouncementSheet: View {
                     Link(destination: url) { Text("查看详情").frame(maxWidth: .infinity, minHeight: 44) }
                 }
             }
-            .padding(.horizontal, 24).padding(.bottom, 8)
+            .padding(.horizontal, 24).padding(.vertical, 12)
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+    }
+}
+
+private struct AnnouncementBlockView: View {
+    let block: Announcement.Block
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if let indent = block.indent, indent > 0 {
+                Text(block.marker ?? "").foregroundStyle(Color.secondary).monospacedDigit()
+                    .frame(minWidth: 18, alignment: .trailing).padding(.leading, CGFloat(indent - 1) * 22)
+            }
+            content
+        }
+        .foregroundStyle(block.quote == true ? Color.secondary : Color.primary)
+        .padding(.leading, block.quote == true ? 14 : 0)
+        .overlay(alignment: .leading) {
+            if block.quote == true { Capsule().fill(Color.secondary.opacity(0.4)).frame(width: 3) }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch block.kind {
+        case "text":
+            Text(block.styled).font(.body).lineSpacing(3).textSelection(.enabled)
+        case "heading":
+            Text(block.styled).font((block.level ?? 1) <= 2 ? .title3.weight(.semibold) : .headline)
+                .padding(.top, 4).accessibilityAddTraits(.isHeader)
+        case "code":
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(block.text ?? "").font(.footnote.monospaced()).textSelection(.enabled).padding(12)
+            }
+            .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        case "image":
+            if let url = block.url.flatMap(URL.init(string:)) {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFit()
+                    } else {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.secondary.opacity(0.12)).frame(height: 160)
+                            .overlay {
+                                if phase.error == nil { ProgressView() } else {
+                                    Label(block.text.flatMap { $0.isEmpty ? nil : $0 } ?? "图片加载失败", systemImage: "photo")
+                                        .font(.footnote).foregroundStyle(Color.secondary)
+                                }
+                            }
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .accessibilityLabel(block.text ?? "图片")
+            }
+        case "rule":
+            Divider()
+        default: // from a newer service
+            EmptyView()
+        }
+    }
+}
+
+extension Announcement.Block {
+    /// The runs as one text; a tap on a link in it opens the browser.
+    var styled: AttributedString {
+        var out = AttributedString()
+        for run in runs ?? [] {
+            var part = AttributedString(run.text)
+            var looks: InlinePresentationIntent = []
+            if run.bold == true { looks.insert(.stronglyEmphasized) }
+            if run.italic == true { looks.insert(.emphasized) }
+            if run.strike == true { looks.insert(.strikethrough) }
+            if run.code == true { looks.insert(.code) }
+            if !looks.isEmpty { part.inlinePresentationIntent = looks }
+            if let url = run.url.flatMap(URL.init(string:)), ["https", "http", "mailto"].contains(url.scheme ?? "") { part.link = url }
+            out += part
+        }
+        return out
     }
 }
