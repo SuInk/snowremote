@@ -699,6 +699,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         core?.createTerminal(preset, title, 80, 24)
     }
 
+    /// Takes one from last time off the list. Still running, it is back the next time its computer is connected.
+    fun removeSaved(t: SavedTerminal, c: Computer) = keepTerminals(c.id, savedTerminals[c.id].orEmpty().filter { it.id != t.id })
+
     private fun keepTerminals(hostId: String, list: List<SavedTerminal>) {
         if (hostId.isEmpty() || savedTerminals[hostId].orEmpty() == list) return
         savedTerminals = if (list.isEmpty()) savedTerminals - hostId else savedTerminals + (hostId to list)
