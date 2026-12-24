@@ -164,6 +164,8 @@ type HostInfo struct {
 	WakeReady bool         `json:"wake_ready,omitempty"`
 	// WindowVoice: the computer types speech into windows (AgentVoice with WindowID).
 	WindowVoice bool `json:"window_voice,omitempty"`
+	// Skydive is available through the Mac's ChatGPT desktop app.
+	Skydive bool `json:"skydive,omitempty"`
 	// InputAck: the computer answers for numbered keys and text (InputEvent.Seq).
 	InputAck bool `json:"input_ack,omitempty"`
 	// Spaces: the computer switches between its desktops (SwitchSpaceRequest).
@@ -893,9 +895,18 @@ const (
 // MaxVoiceBytes is the longest recording AgentVoice carries: over ten minutes at the phone's 32 kbit/s.
 const MaxVoiceBytes = 3 << 20
 
+// Skydive actions use the same request/acknowledgement as a spoken prompt, but
+// never specify a session or window. An older host cannot type into another app.
+const (
+	SkydiveOpen = "open"
+	SkydiveSend = "send"
+	SkydiveStop = "stop"
+)
+
 // AgentVoice is something said to the agent in a terminal: the recording (Audio) or, for an agent
 // that can't hear, its text. The computer sends it to the agent as a message.
 type AgentVoice struct {
+	Skydive   string `json:"skydive,omitempty"`
 	ID        string `json:"id"` // names the answer
 	SessionID string `json:"session_id"`
 	Audio     []byte `json:"audio,omitempty"`

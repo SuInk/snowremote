@@ -80,6 +80,7 @@ class VoiceController(
     sealed interface Target {
         data class Agent(val session: TermSession) : Target
         data object Ssh : Target
+        data object Draft : Target // local review only
         data class Window(val windowId: Long, val submit: Boolean, val toggleAppId: String? = null) : Target
     }
 
@@ -355,6 +356,10 @@ class VoiceController(
                                 phase = Phase.Typed(words)
                             }
                         }
+                    }
+                    Target.Draft -> {
+                        savedText = null
+                        phase = Phase.Typed(words)
                     }
                     is Target.Ssh -> {
                         withContext(Dispatchers.IO) { core.sendSSHVoiceText(words) }

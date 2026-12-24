@@ -6,6 +6,12 @@ import (
 	"anyremote/internal/protocol"
 )
 
+// SkydiveController targets the dedicated Skydive composer, independent of desktop focus.
+type SkydiveController interface {
+	HasSkydive() bool
+	Skydive(action, text string) error
+}
+
 // PermissionStatus reports OS-level capture and input injection permissions.
 type PermissionStatus struct {
 	HasGUI          bool

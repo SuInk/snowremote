@@ -206,6 +206,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     val input = if (splitActive && splitInput != null) splitInput else mainInput
     val activeTarget = if (splitActive && split != null) split!! else target
     val activeWindow = activeTarget.windowId
+    var skydive by remember(target.windowId) { mutableStateOf(false) }
     val voice = rememberVoiceController()
     var voiceToggleTick by remember { mutableIntStateOf(0) }
     val activeApp = remember(model.snapshot, activeTarget.appId) {
@@ -253,6 +254,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         when (item) {
             StreamBarItem.MOUSE, StreamBarItem.RIGHT_CLICK, StreamBarItem.PRIVACY -> isDesktop && item !in bar.hidden
             StreamBarItem.HOME, StreamBarItem.SHARE -> link != null && item !in bar.hidden
+            StreamBarItem.SKYDIVE -> isDesktop && model.snapshot?.host?.skydive == true && item !in bar.hidden
             StreamBarItem.VOICE -> (model.snapshot?.host?.windowVoice == true ||
                 (!isDesktop && activeApp?.effectiveWindowVoice?.isNotEmpty() == true)) && item !in bar.hidden
             StreamBarItem.KEYBOARD -> typing || item !in bar.hidden
@@ -410,6 +412,11 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             }
             // Pasted into the window shown; the whole desktop only saves.
             StreamBarItem.FILES -> RowButton(cell, item.icon, item.title) { pickFiles.launch("*/*") }
+            StreamBarItem.SKYDIVE -> RowButton(cell, item.icon, item.title) {
+                keys = false
+                typing = false
+                skydive = true
+            }
             StreamBarItem.VOICE -> RowButton(cell, item.icon, item.title) { keys = false; speak() }
             StreamBarItem.KEYBOARD -> RowButton(
                 cell, if (typing) Icons.Outlined.KeyboardHide else item.icon, if (typing) "收起键盘" else "打字", label = if (typing) "收起" else "键盘",
@@ -452,7 +459,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     val seenClicks = remember { events.textBoxClicked.second }
     LaunchedEffect(events.textBoxClicked) {
         val (w, n) = events.textBoxClicked
-        if (n == seenClicks) return@LaunchedEffect
+        if (skydive || n == seenClicks) return@LaunchedEffect
         if (w == target.windowId) {
             splitActive = false
             typing = true
@@ -509,7 +516,9 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
 
             // Keys, typing, and leaving.
             Column(Modifier.fillMaxWidth().onSizeChanged { barHeight = it.height }.background(Color(0xFF111113)).navigationBarsPadding().imePadding()) {
-                if (!voice.isIdle) {
+                if (skydive) {
+                    SkydiveBar(model) { skydive = false }
+                } else if (!voice.isIdle) {
                     VoiceBar(
                         voice = voice,
                         target = voiceTarget,
@@ -556,14 +565,14 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     }
                 }
                 // 快捷键 while typing, when they have no button of their own.
-                if (typing && voice.isIdle && StreamBarItem.KEYS in bar.hidden) Row(
+                if (!skydive && typing && voice.isIdle && StreamBarItem.KEYS in bar.hidden) Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
                 ) {
                     KeyChip("粘贴") { model.clipboard.pasteToComputer { input.key("v", listOf("cmd")) } }
                     KEYS.forEach { (label, key, mods) -> KeyChip(label) { input.key(key, mods) } }
                 }
-                if (voice.isIdle && big) Column(Modifier.fillMaxWidth().padding(8.dp)) {
+                if (!skydive && voice.isIdle && big) Column(Modifier.fillMaxWidth().padding(8.dp)) {
                     val back: @Composable (Dp) -> Unit = { RowButton(it, Icons.AutoMirrored.Filled.ArrowBack, backName, label = "返回", big = true) { model.streaming = null } }
                     val edit: @Composable (Dp) -> Unit = { RowButton(it, Icons.Outlined.Tune, "编辑布局", label = "编辑", big = true) { editing = EditorPart.BAR } }
                     val cells = listOf(back) + shownItems.map { item -> @Composable { w: Dp -> key2(item) { CompositionLocalProvider(LocalBigBar provides true) { button(item, w) } } } } + if (editInRow) listOf(edit) else emptyList()
@@ -572,7 +581,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                         Column { cells.chunked(bigColumns).forEach { line -> Row { line.forEach { it(w) } } } }
                     }
                 }
-                if (voice.isIdle && !big) BoxWithConstraints(Modifier.fillMaxWidth().padding(8.dp)) {
+                if (!skydive && voice.isIdle && !big) BoxWithConstraints(Modifier.fillMaxWidth().padding(8.dp)) {
                     // On a small phone the buttons move closer together; with more of them added than
                     // fit even so, the row is swiped through.
                     val count = rowCount

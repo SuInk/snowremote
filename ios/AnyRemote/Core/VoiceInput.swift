@@ -11,6 +11,7 @@ final class VoiceInput: NSObject, ObservableObject {
     enum Target: Equatable {
         case agent(TermSession)
         case ssh
+        case draft // transcribe for local review, without sending
         /// submit: press Enter after it. toggleAppID: an AI IDE window where the user can toggle
         /// between type-only (safe around code editors) and one-tap auto-submit ("直发").
         case window(UInt32, submit: Bool, toggleAppID: String? = nil)
@@ -47,7 +48,7 @@ final class VoiceInput: NSObject, ObservableObject {
 
     private var recorder: AVAudioRecorder?
     private var file: URL?
-    private var starting = false
+    private var starting: Task<Void, Never>?
     /// What was said, once made into text: trying again needn't listen again.
     private var text: String?
     private weak var model: AppModel?
@@ -55,7 +56,7 @@ final class VoiceInput: NSObject, ObservableObject {
 
     func start(_ model: AppModel) {
         self.model = model
-        guard !starting else { return }
+        guard starting == nil else { return }
         switch phase {
         case .recording, .working: return
         default: break
@@ -67,14 +68,16 @@ final class VoiceInput: NSObject, ObservableObject {
             return
         }
         #endif
-        starting = true
-        Task {
-            defer { starting = false }
-            guard await AVAudioApplication.requestRecordPermission() else {
+        starting = Task {
+            defer { starting = nil }
+            let granted = await AVAudioApplication.requestRecordPermission()
+            guard !Task.isCancelled else { return }
+            guard granted else {
                 phase = .failed("没有麦克风权限，请在系统设置里打开", canRetry: false)
                 return
             }
             await model.startListening()
+            guard !Task.isCancelled else { model.stopListening(); return }
             do {
                 let s = AVAudioSession.sharedInstance()
                 try s.setCategory(.playAndRecord, mode: .default, options: [.duckOthers, .defaultToSpeaker, .allowBluetoothHFP])
@@ -99,6 +102,7 @@ final class VoiceInput: NSObject, ObservableObject {
     }
 
     func cancel() {
+        starting?.cancel()
         sending?.cancel() // nothing is typed or sent after this
         sending = nil
         if let r = recorder {
@@ -112,6 +116,7 @@ final class VoiceInput: NSObject, ObservableObject {
 
     /// Leaving the terminal or the app: the microphone goes off, and nothing half said is sent.
     func cancelRecording() {
+        if starting != nil { cancel() }
         if case .recording = phase { cancel() }
     }
 
@@ -137,6 +142,12 @@ final class VoiceInput: NSObject, ObservableObject {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         sending = Task {
             do {
+                if case .draft = target {
+                    let draft = try await words(file)
+                    dropFile()
+                    phase = .typed(draft)
+                    return
+                }
                 if case .window(let id, let submit, _) = target {
                     try await type(file, into: id, submit: submit, force: force, core: core)
                     return

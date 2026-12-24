@@ -26,8 +26,13 @@ func (c *clientConn) createTerm(req protocol.TermCreateRequest, reqID string) {
 
 // agentVoice passes something said on the phone to the agent in a terminal (对 agent 说话).
 func (c *clientConn) agentVoice(req protocol.AgentVoice) {
-	if req.WindowID != 0 {
-		res := c.srv.windowVoice(req)
+	if req.Skydive != "" || req.WindowID != 0 {
+		var res protocol.AgentVoiceResult
+		if req.Skydive != "" {
+			res = c.srv.skydive(req)
+		} else {
+			res = c.srv.windowVoice(req)
+		}
 		out, _ := protocol.NewEnvelope(protocol.MsgAgentVoiceResult, "", res)
 		_ = c.sendEnvelope(out)
 		return

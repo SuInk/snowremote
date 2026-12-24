@@ -23,6 +23,7 @@ enum class StreamBarItem(
     KEYS("keys", "快捷键", "不单独放时，打字时就在键盘上方", true),
     SPLIT("split", "分屏", "不单独放时在「切换」里", true),
     FILES("files", "传文件"),
+    SKYDIVE("skydive", "Skydive", "看装有 Skydive 的 Mac 桌面时才有"),
     VOICE("voice", "说话", "电脑支持时才有"),
     KEYBOARD("keyboard", "键盘"),
     // Not in the row until added.
