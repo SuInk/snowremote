@@ -67,6 +67,9 @@ class ScreenDragTest {
         assertEquals(780f / 2400f, WideFill.scale(1640f, 2400f, 390f, 780f)!!, 1e-6f)
         assertEquals(null, WideFill.scale(1920f, 1080f, 390f, 780f)) // a monitor
         assertEquals(null, WideFill.scale(1640f, 600f, 780f, 390f)) // turned
+        // One window that can't be sized (UU远程) is as readable as the others.
+        assertEquals(780f / 1360f, WideFill.scale(1840f, 1360f, 390f, 780f, window = true)!!, 1e-6f)
+        assertEquals(null, WideFill.scale(1200f, 2400f, 390f, 780f, window = true))
     }
 
     @Test fun aWideWindowGetsNoTallerThanReadable() {

@@ -5,9 +5,7 @@ import SwiftUI
 /// (how it shows, 画质, 声音…) is in its 编辑 page.
 struct MeView: View {
     @EnvironmentObject private var model: AppModel
-    @AppStorage(BigBar.key) private var bigButtons = BigBar.standard
     @AppStorage(NetworkStatus.pinnedKey) private var networkPinned = false
-    @State private var arranging = false
 
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
@@ -17,11 +15,6 @@ struct MeView: View {
                 AccountsSection()
 
                 Section {
-                    BigButtonsToggle(on: $bigButtons, icon: "hand.tap")
-                    Button { arranging = true } label: {
-                        ChevronRow { Label("底部按钮的顺序", systemImage: "arrow.up.arrow.down") }
-                    }
-                    .buttonStyle(.plain)
                     Toggle(isOn: $networkPinned) {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
@@ -31,7 +24,7 @@ struct MeView: View {
                         } icon: { Image(systemName: "waveform.path.ecg") }
                     }
                 } footer: {
-                    Text("显示方式、画质和声音跟着每台电脑走：在「电脑」页点那台电脑的「⋯」›「编辑」。")
+                    Text("显示方式、画质和声音跟着每台电脑走：在「电脑」页点那台电脑的「⋯」›「编辑」。底部按钮的顺序，看画面时长按那排按钮就能改。")
                 }
 
                 Section {
@@ -80,8 +73,8 @@ struct MeView: View {
                 }
             }
             .navigationTitle("我的")
+            .toolbarTitleDisplayMode(.inlineLarge)
             .navigationDestination(isPresented: $model.showAccount) { AccountView() }
-            .sheet(isPresented: $arranging) { StreamBarEditor(part: .bar) }
         }
     }
 }
@@ -313,7 +306,15 @@ private struct SignedInView: View {
             }
 
             if !model.signIns.isEmpty {
-                SignInHistorySection()
+                Section {
+                    NavigationLink {
+                        Form { SignInHistorySection() }
+                            .navigationTitle("登录记录")
+                            .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        Label("登录记录", systemImage: "clock.arrow.circlepath")
+                    }
+                }
             }
 
             Section {
@@ -363,11 +364,16 @@ private struct SignedInView: View {
 /// The account's ways to sign in: each bound one can be unbound (not the last), each missing one bound.
 private struct SignInMethodsSection: View {
     @EnvironmentObject private var model: AppModel
+    /// The page of those not bound yet; else the bound ones, with a row to that page.
+    var adding = false
     @State private var unlinking: AccountIdentity?
     @State private var settingPassword = false
 
     var body: some View {
         let ids = model.account?.identities ?? []
+        let p = model.accountProviders
+        let missing = [("Apple", "apple", p.apple), ("GitHub", "github", p.github), ("Google", "google", p.google), ("Discord", "discord", p.discord),
+                       ("X", "x", p.x), ("Vercel", "vercel", p.vercel)].filter { $0.2 && model.account?.identity($0.1) == nil }.map(\.0) + (p.passkey ? ["Passkey"] : [])
         Section {
             // Signing in with a password is no longer offered: the row stays only for an account that has one.
             if model.account?.identity("password") != nil {
@@ -401,10 +407,10 @@ private struct SignInMethodsSection: View {
                     }
                 }
             }
-            ForEach(Array(ids.filter { $0.provider == "passkey" }.enumerated()), id: \.element.id) { n, ident in
+            if !adding { ForEach(Array(ids.filter { $0.provider == "passkey" }.enumerated()), id: \.element.id) { n, ident in
                 passkeyRow(ident, number: n + 1, removable: ids.count > 1)
-            }
-            if model.accountProviders.passkey {
+            } }
+            if adding, model.accountProviders.passkey {
                 Button {
                     Task { await model.addPasskey() }
                 } label: {
@@ -420,13 +426,30 @@ private struct SignInMethodsSection: View {
                 row(provider: "email", title: "邮箱", symbol: "envelope.fill", available: false) {}
             }
             // After a merge the account can have two of a kind; the rows above show the first.
-            ForEach(ids.filter { i in i.provider != "passkey" && model.account?.identity(i.provider)?.id != i.id }) { i in
+            if !adding { ForEach(ids.filter { i in i.provider != "passkey" && model.account?.identity(i.provider)?.id != i.id }) { i in
                 boundRow(i, symbol: "person.crop.circle", title: name(i.provider), sub: i.detail, removable: true)
+            } }
+            if !adding, !missing.isEmpty {
+                NavigationLink {
+                    Form { SignInMethodsSection(adding: true) }
+                        .navigationTitle("绑定其他登录方式")
+                        .navigationBarTitleDisplayMode(.inline)
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "plus").foregroundStyle(Color.accentColor).frame(width: 28)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("绑定其他登录方式")
+                            Text(missing.joined(separator: "、")).font(.subheadline).foregroundStyle(Color.secondary)
+                        }
+                    }
+                }
             }
         } header: {
-            Text("登录方式")
+            if !adding { Text("登录方式") }
         } footer: {
+            if adding { Text("绑定后，用哪一个登录，进的都是这个账号。") } else {
             Text(ids.count <= 1 ? "绑定后，用其中任何一种都能登录这个账号。" : "用其中任何一种都能登录这个账号。左滑可以解绑，至少要留一种。")
+            }
         }
         .task { await model.fetchAccountProviders() }
         .confirmationDialog("解绑\(name(unlinking?.provider ?? ""))？", isPresented: Binding(get: { unlinking != nil }, set: { if !$0 { unlinking = nil } }), titleVisibility: .visible) {
@@ -486,6 +509,7 @@ private struct SignInMethodsSection: View {
     private func row(provider: String, title: String, symbol: String, available: Bool, bind: @escaping () -> Void) -> some View {
         let bound = model.account?.identity(provider)
         let only = (model.account?.identities.count ?? 0) <= 1
+        if (bound == nil) == adding {
         HStack(spacing: 12) {
             Image(systemName: symbol)
                 .foregroundStyle(Color.accentColor)
@@ -516,6 +540,7 @@ private struct SignInMethodsSection: View {
             if let bound, !only {
                 Button("解绑", role: .destructive) { unlinking = bound }
             }
+        }
         }
     }
 }
@@ -1130,8 +1155,6 @@ private struct SignInHistorySection: View {
                 Button(all ? "收起" : "显示全部 \(model.signIns.count) 条") { all.toggle() }
                     .font(.subheadline)
             }
-        } header: {
-            Text("登录记录")
         } footer: {
             Text("不认识的登录：移除那台设备，再修改密码。")
         }
@@ -1501,23 +1524,11 @@ private struct ProfileSection: View {
 
     var body: some View {
         Section {
-            HStack(spacing: 16) {
-                AccountAvatar(size: 64)
-                VStack(alignment: .leading, spacing: 8) {
-                    PhotosPicker(selection: $photo, matching: .images) {
-                        Text("更换头像")
-                    }
-                    if model.account?.avatarURL.isEmpty == false {
-                        Button("移除头像", role: .destructive) { Task { await model.setAccountAvatar(nil) } }
-                    }
-                }
-                .buttonStyle(.borderless)
-                Spacer()
-                if model.accountBusy { ProgressView() }
-            }
-            .padding(.vertical, 4)
             HStack {
-                TextField("昵称", text: $name, onEditingChanged: { if $0 { editing = true } })
+                Text("昵称")
+                TextField("没有设置", text: $name, onEditingChanged: { if $0 { editing = true } })
+                    .multilineTextAlignment(.trailing)
+                    .accessibilityLabel("昵称")
                     .submitLabel(.done)
                     .onSubmit { save() }
                 if editing {
@@ -1526,8 +1537,24 @@ private struct ProfileSection: View {
                         .disabled(model.accountBusy)
                 }
             }
-        } header: {
-            Text("个人资料")
+        } header: { // over the name's own rounded box
+            VStack(spacing: 10) {
+                AccountAvatar(size: 84)
+                    .overlay { if model.accountBusy { ProgressView() } }
+                HStack(spacing: 20) {
+                    PhotosPicker(selection: $photo, matching: .images) {
+                        Text("更换头像")
+                    }
+                    if model.account?.avatarURL.isEmpty == false {
+                        Button("移除头像", role: .destructive) { Task { await model.setAccountAvatar(nil) } }
+                    }
+                }
+                .font(.body)
+                .buttonStyle(.borderless)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, 12)
+            .textCase(nil)
         } footer: {
             Text("昵称和头像只在你自己的设备上显示，最多 32 个字。")
         }

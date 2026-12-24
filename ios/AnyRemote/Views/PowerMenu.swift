@@ -55,6 +55,7 @@ extension AppModel {
 /// The 电源 submenu, for the computer's menus. Actions that end the connection are confirmed.
 struct PowerMenu: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.menuPick) private var pick
     let host: HostInfo
     @Binding var confirming: PowerAction?
 
@@ -64,7 +65,7 @@ struct PowerMenu: View {
             Menu {
                 ForEach(actions) { a in
                     Button(role: a.confirm != nil ? .destructive : nil) {
-                        if a.confirm != nil { confirming = a } else { model.power(a) }
+                        pick { if a.confirm != nil { confirming = a } else { model.power(a) } }
                     } label: { Label(a.title, systemImage: a.symbol) }
                 }
             } label: { Label("电源", systemImage: "power") }

@@ -155,9 +155,11 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     /// size without the keyboard: that coming up leaves text as large as it was.
     private var wideFill: CGFloat? {
         guard mode == .reflow else { return nil }
-        return WideFill.scale(picture: frameSize, screen: keyboardUp ? reportedViewport : bounds.size)
+        return WideFill.scale(picture: frameSize, screen: keyboardUp ? reportedViewport : bounds.size, window: singleWindow)
     }
     private var wasWide = false
+    /// One window shows, not a whole screen.
+    var singleWindow = false { didSet { if singleWindow != oldValue { setNeedsLayout() } } }
 
     /// How far out a pinch goes: to where all of the picture shows.
     private var minZoom: CGFloat {
@@ -579,6 +581,7 @@ struct RemoteScreen: UIViewRepresentable {
     }
 
     func updateUIView(_ v: RemoteScreenUIView, context: Context) {
+        v.singleWindow = !session.target.isDesktop
         v.mode = session.mode
         let w = session.liveWindow.bounds
         if w.width > 0, w.height > 0 { v.windowPoints = CGSize(width: w.width, height: w.height) }

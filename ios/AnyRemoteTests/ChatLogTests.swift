@@ -35,6 +35,19 @@ final class ChatLogTests: XCTestCase {
         XCTAssertEqual(log.items.filter { $0.status == .done }.count, 1)
     }
 
+    func testDeletingAndClearing() {
+        var log = ChatLog()
+        XCTAssertTrue(log.arrived("a", "x"))
+        let id = log.add(text("a", "mine"))
+        XCTAssertTrue(log.arrived("b", "y"))
+        log.remove(id)
+        XCTAssertEqual(log.of("a").map(\.text), ["x"])
+        log.clear("a")
+        XCTAssertTrue(log.of("a").isEmpty)
+        XCTAssertEqual(log.of("b").count, 1)
+        XCTAssertFalse(log.arrived("a", "x")) // still on the clipboard: stays deleted
+    }
+
     func testPaths() {
         XCTAssertEqual(shortHomePath("/Users/me/Downloads/AnyRemote/a.png"), "~/Downloads/AnyRemote/a.png")
         XCTAssertEqual(shortHomePath("/tmp/a"), "/tmp/a")

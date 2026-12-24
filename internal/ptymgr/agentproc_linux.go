@@ -7,49 +7,43 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
-
-	"golang.org/x/sys/unix"
 )
 
-func (u *unixPTY) AgentActive() (agent, remote bool) {
+func (u *unixPTY) Foreground() foreground {
 	if u.ptmx == nil || u.cmd == nil || u.cmd.Process == nil {
-		return false, false
+		return foreground{}
 	}
-	rootPID := u.cmd.Process.Pid
-	fgPGID, err := unix.IoctlGetInt(int(u.ptmx.Fd()), unix.TIOCGPGRP)
-	if err != nil || fgPGID <= 0 {
-		fgPGID = rootPID
+	root := u.cmd.Process.Pid
+	f := foreground{id: u.ForegroundID()}
+	if f.id == 0 {
+		f.id = root
 	}
+	if c, ok := u.cachedForeground(f.id); ok {
+		return c
+	}
+	defer func() { u.cacheForeground(f) }()
 
-	now := time.Now()
-	u.agentMu.Lock()
-	if fgPGID == u.agentPGID && now.Sub(u.agentAt) < 400*time.Millisecond {
-		a, r := u.cachedAgent, u.cachedRemote
-		u.agentMu.Unlock()
-		return a, r
-	}
-	u.agentMu.Unlock()
-
-	checkPID := func(pid int) (a, r bool) {
-		if pid <= 0 || pid == rootPID || linuxIsZombie(pid) {
-			return false, false
+	if f.id == root {
+		// The shell itself, unless it was replaced by a program (exec) or runs one without job control.
+		args := linuxProcArgs(root)
+		if isWaitingShell(args) {
+			f.atPrompt = true
+			return f
 		}
-		return classifyArgv(linuxProcArgs(pid))
-	}
-
-	if fgPGID != rootPID {
-		if a, r := checkPID(fgPGID); a {
-			u.storeAgentCache(fgPGID, now, true, false)
-			return true, false
-		} else if r {
-			remote = true
+		if len(args) > 0 && !isRuntimeWrapper(cleanBinName(args[0])) {
+			f.agent, f.remote = classifyArgv(args)
 		}
+	} else if !linuxIsZombie(f.id) {
+		// A job's leader is usually the command itself.
+		f.agent, f.remote = classifyArgv(linuxProcArgs(f.id))
+	}
+	if f.agent || f.remote {
+		return f
 	}
 
-	// Walk descendants of rootPID up to depth 4 via /proc/<pid>/task/<pid>/children.
-	queue := []int{rootPID}
-	seen := map[int]bool{rootPID: true}
+	// Walk root's descendants up to depth 4 via /proc/<pid>/task/<pid>/children.
+	queue := []int{root}
+	seen := map[int]bool{root: true}
 	for depth := 0; depth < 4 && len(queue) > 0; depth++ {
 		var next []int
 		for _, p := range queue {
@@ -59,31 +53,20 @@ func (u *unixPTY) AgentActive() (agent, remote bool) {
 				}
 				seen[child] = true
 				next = append(next, child)
-				if fgPGID != rootPID && linuxPGRP(child) != fgPGID {
-					continue // background job, not reading from the TTY
+				if f.id != root && linuxPGRP(child) != f.id || linuxIsZombie(child) {
+					continue // a background job, not reading from the TTY
 				}
-				if a, r := checkPID(child); a {
-					u.storeAgentCache(fgPGID, now, true, false)
-					return true, false
-				} else if r {
-					remote = true
+				a, r := classifyArgv(linuxProcArgs(child))
+				if a {
+					f.agent, f.remote = true, false
+					return f
 				}
+				f.remote = f.remote || r
 			}
 		}
 		queue = next
 	}
-
-	u.storeAgentCache(fgPGID, now, false, remote)
-	return false, remote
-}
-
-func (u *unixPTY) storeAgentCache(pgid int, at time.Time, agent, remote bool) {
-	u.agentMu.Lock()
-	u.agentPGID = pgid
-	u.agentAt = at
-	u.cachedAgent = agent
-	u.cachedRemote = remote
-	u.agentMu.Unlock()
+	return f
 }
 
 func linuxChildren(pid int) []int {

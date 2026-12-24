@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Laptop
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.WebAsset
 import androidx.compose.material3.AlertDialog
@@ -24,6 +25,7 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -116,44 +118,4 @@ private fun androidx.compose.foundation.layout.RowScope.TabItem(
         },
         label = { Text(label) },
     )
-}
-
-/// The connected computer, how it's reached, and a dot when a new computer nearby wants pairing.
-/// Tapping it opens the 电脑 panel; holding it offers to disconnect.
-@Composable
-fun ComputerCapsule(model: AppModel, host: HostInfo) {
-    var menu by remember { mutableStateOf(false) }
-    Box {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .combinedClickable(onClick = { model.tab = AppModel.Tab.DEVICES }, onLongClick = { menu = true })
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-        ) {
-            Icon(Icons.Outlined.Laptop, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(7.dp))
-            Text(
-                host.hostname, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f, fill = false),
-            )
-            Text(" · ", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleSmall)
-            Box(Modifier.size(7.dp).background(Color(0xFF30D158), CircleShape))
-            Spacer(Modifier.width(5.dp))
-            Text(model.route(), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, style = MaterialTheme.typography.bodyMedium)
-            Icon(Icons.Filled.KeyboardArrowDown, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-            if (model.newNearby) {
-                Spacer(Modifier.width(4.dp))
-                Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
-            }
-        }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            if (host.canUnlock || model.unlock.settings.canUnlock) DropdownMenuItem(text = { Text("解锁电脑") }, onClick = { menu = false; model.unlock.unlockNow() })
-            ComputerToolItems(model, host) { menu = false }
-            DropdownMenuItem(text = { Text("断开连接", color = MaterialTheme.colorScheme.error) }, onClick = {
-                menu = false
-                model.disconnect()
-            })
-        }
-    }
 }

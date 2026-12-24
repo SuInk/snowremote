@@ -3,8 +3,10 @@ package host
 import (
 	"context"
 	"sync/atomic"
+	"time"
 
 	"anyremote/internal/platform"
+	"anyremote/internal/protocol"
 )
 
 // winStream is one window's picture going to a device. A device may watch several windows at
@@ -41,6 +43,7 @@ type streamOp struct {
 	// starts: it starts a stream; replaces: it ends every stream there was, so starts that are
 	// still waiting before it needn't be made at all.
 	starts, replaces bool
+	resizes          uint32 // the window it sizes, 0 for none
 }
 
 // queueStreamOp runs the device's stream requests one after another, in order, apart from its other
@@ -63,6 +66,49 @@ func (c *clientConn) queueStreamOp(op streamOp) {
 		c.streamOpBusy = true
 		go c.runStreamOps()
 	}
+}
+
+// resizeWindow sizes a window for the device, in its turn behind the stream started before it: that
+// brings a window that is minimized or on another desktop here, and until then it can't be sized.
+func (c *clientConn) resizeWindow(req protocol.ResizeWindowRequest, requestID string) {
+	c.srv.holdWindow(req.WindowID, resizeMost)
+	c.queueStreamOp(streamOp{resizes: req.WindowID, run: func() {
+		c.resizeMu.Lock()
+		defer c.resizeMu.Unlock()
+		if c.isClosed() {
+			return // its windows have been given back their sizes
+		}
+		c.srv.recordOriginalBoundsBeforeResize(req.WindowID, req.Width, req.Height, c)
+		c.srv.holdWindow(req.WindowID, resizeMost)
+		err := c.srv.plat.ResizeWindow(req.WindowID, req.Width, req.Height)
+		c.srv.holdWindow(req.WindowID, resizeSettle)
+		if err != nil {
+			c.sendError(requestID, "resize_failed", err.Error())
+			return
+		}
+		go func() {
+			time.Sleep(120 * time.Millisecond)
+			snap, _ := protocol.NewEnvelope(protocol.MsgStateSnapshot, "", c.srv.Snapshot())
+			_ = c.sendEnvelope(snap)
+		}()
+	}})
+}
+
+// restoring gives windows back their sizes with restore, after any resize under way, and calls off
+// the device's resizes of window id (0: of all) that still wait, which would come after it.
+func (c *clientConn) restoring(id uint32, restore func()) {
+	c.streamOpMu.Lock()
+	kept := c.streamOps[:0]
+	for _, o := range c.streamOps {
+		if o.resizes == 0 || id != 0 && o.resizes != id {
+			kept = append(kept, o)
+		}
+	}
+	c.streamOps = kept
+	c.streamOpMu.Unlock()
+	c.resizeMu.Lock()
+	defer c.resizeMu.Unlock()
+	restore()
 }
 
 func (c *clientConn) runStreamOps() {

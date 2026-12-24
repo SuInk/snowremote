@@ -1,0 +1,35 @@
+title: π - web
+
+ Warning: fd not found. Offline mode enabled, skipping download.
+ Warning: ripgrep not found. Offline mode enabled, skipping download.
+
+
+ RUNIT please
+
+
+
+ $ touch a.txt
+
+ (no output)
+
+ Took 0.0s
+
+
+ All done, the file is there.
+
+
+ ASKME please
+
+
+ I found two ways to fix it.
+
+ 1. Yes, rewrite it
+ 2. No, keep it
+
+ Do you want to proceed with the first one?
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/Users/me/projects/pi/web
+↑15 ↓15 0.0%/100k (auto)                                                                                  mock

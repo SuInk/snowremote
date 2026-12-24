@@ -71,6 +71,9 @@ final class TailscaleAddressTests: XCTestCase {
         XCTAssertEqual(WideFill.scale(picture: CGSize(width: 1640, height: 2400), screen: phone)!, 780.0 / 2400, accuracy: 1e-6)
         XCTAssertNil(WideFill.scale(picture: CGSize(width: 1920, height: 1080), screen: phone)) // a monitor
         XCTAssertNil(WideFill.scale(picture: CGSize(width: 1640, height: 600), screen: CGSize(width: 780, height: 390))) // turned
+        // One window that can't be sized (UU远程) is as readable as the others.
+        XCTAssertEqual(WideFill.scale(picture: CGSize(width: 1840, height: 1360), screen: phone, window: true)!, 780.0 / 1360, accuracy: 1e-6)
+        XCTAssertNil(WideFill.scale(picture: CGSize(width: 1200, height: 2400), screen: phone, window: true))
     }
 
     func testAWideWindowGetsNoTallerThanReadable() {

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 切换 in full, over a remote screen: the computer's screens and desktops, every open window
+/// 应用 in full, over a remote screen: the computer's screens and desktops, every open window
 /// (minimized ones and those on another desktop too), and its installed apps to open. While the
 /// whole desktop is watched, a pick comes to the front there; on a window, the picture goes to it.
 struct SwitcherSheet: View {
@@ -69,7 +69,7 @@ struct SwitcherSheet: View {
             .listStyle(.insetGrouped)
             .buttonStyle(.plain)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索应用或窗口")
-            .navigationTitle("切换")
+            .navigationTitle("应用")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }

@@ -135,7 +135,7 @@ internal fun NetworkAccountsPage(model: AppModel, close: () -> Unit) {
         "account" -> SubPage("AnyRemote 账号", { page = null }) { item { AccountGroup(model) } }
         "signin" -> SignInPage(model) { page = null }
         "wireguard" -> WireGuardPage(model) { page = null }
-        "address" -> AddComputerPage(model, null) { page = null }
+        "address" -> OtherNetworkPage(model) { page = null }
     }
     // Signed out of the account from its page: that page has nothing left to show.
     LaunchedEffect(model.account.signedIn) { if (!model.account.signedIn && page == "account") page = null }
@@ -154,7 +154,9 @@ private fun why(model: AppModel): String {
 /// Under the AnyRemote account's name: how it was signed in to.
 internal fun accountSub(model: AppModel): String {
     if (model.account.pending) return "等另一台设备批准"
-    return model.account.status?.provider?.takeIf { it.isNotEmpty() }?.let { "通过 ${wayName(it)} 登录" } ?: "AnyRemote 账号"
+    val st = model.account.status
+    val ways = st?.identities.orEmpty().map { it.provider }.ifEmpty { listOfNotNull(st?.provider?.takeIf { it.isNotEmpty() }) }.distinct()
+    return if (ways.isEmpty()) "AnyRemote 账号" else ways.joinToString("、") { wayName(it) } + " 登录"
 }
 
 @Composable
@@ -219,18 +221,15 @@ private fun TailnetAccountPage(model: AppModel, id: String, close: () -> Unit) {
     LaunchedEffect(a == null) { if (a == null) close() } // signed out, here or by the server
     SubPage(service, close) {
         item {
-            Group("") {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                    TailnetAvatar(a, 56.dp)
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(a?.title.orEmpty(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        a?.login?.takeIf { it.isNotEmpty() && it != a.title }?.let { Small(it) }
-                        a?.server?.takeIf { it.isNotEmpty() }?.let { Small(it) }
-                    }
-                }
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 20.dp)) {
+                TailnetAvatar(a, 84.dp)
+                Spacer(Modifier.height(10.dp))
+                Text(a?.title.orEmpty(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                a?.login?.takeIf { it.isNotEmpty() && it != a.title }?.let { Small(it) }
+                a?.server?.takeIf { it.isNotEmpty() }?.let { Small(it) }
+                Spacer(Modifier.height(8.dp))
+                Small("头像和昵称来自 $service，在这里不能改。")
             }
-            Note("头像和昵称来自 $service，在这里不能改。")
         }
         if (id == st.active) {
             item {
@@ -356,7 +355,7 @@ internal fun OwnNetworksPage(model: AppModel, close: () -> Unit) {
     when (page) {
         "add" -> AddTailnetAccountPage(model) { page = null }
         "wireguard" -> WireGuardPage(model) { page = null }
-        "address" -> AddComputerPage(model, null) { page = null }
+        "address" -> OtherNetworkPage(model) { page = null }
     }
 }
 
@@ -366,62 +365,44 @@ private fun WireGuardPage(model: AppModel, close: () -> Unit) = SubPage("WireGua
 @Composable
 private fun OtherNetworksRow(open: () -> Unit) = IconRow(Icons.Outlined.Hub, "其他组网方式", "ZeroTier、EasyTier、NetBird 等", onClick = open)
 
-/// 添加电脑: one that doesn't turn up by itself, by its address on a network another app makes.
-/// ssh: 添加服务器, where that can be added too.
+/// 其他组网方式: a computer with AnyRemote on a network another app makes, by its address there.
 @Composable
-internal fun AddComputerPage(model: AppModel, ssh: (() -> Unit)?, close: () -> Unit) {
+private fun OtherNetworkPage(model: AppModel, close: () -> Unit) {
     var address by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
     var wrong by remember { mutableStateOf<String?>(null) }
     var tried by remember { mutableStateOf(false) }
     val c = model.connection
     val busy = tried && c.connecting
+    val ready = address.isNotBlank() && !busy
     fun connect() {
-        wrong = model.connectTo(address)
+        wrong = model.connectTo(address, name)
         tried = wrong == null
     }
     LaunchedEffect(tried, c.phase) { if (tried && c.connected) close() }
-    SubPage("添加电脑", close) {
+    SubPage("其他组网方式", close, action = {
+        if (busy) CircularProgressIndicator(Modifier.padding(end = 16.dp).size(20.dp), strokeWidth = 2.dp)
+        else TextButton(onClick = { connect() }, enabled = ready) { Text("连接", fontWeight = FontWeight.SemiBold) }
+    }) {
+        item { Note("手机和电脑都连上 ZeroTier、EasyTier、NetBird 等同一个网络，电脑上装好 AnyRemote，再填它的地址。") }
         item {
             Group("") {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                    Step(1, "手机和电脑装同一个组网 App，都连上")
-                    Step(2, "填上电脑在那个网络里的地址")
-                    Step(3, "第一次连，在电脑上点「允许」")
-                }
-            }
-            Note("ZeroTier、EasyTier、NetBird 等都可以。在同一个 Wi‑Fi 下的电脑会自己出现，不用添加。")
-        }
-        item {
-            Group("电脑的地址") {
                 Column(Modifier.padding(16.dp)) {
                     val failed = wrong ?: c.errorMessage.takeIf { tried && c.phase == ConnectionState.PHASE_FAILED }
                     OutlinedTextField(
                         address, { address = it; wrong = null; tried = false }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("例如 10.147.17.20") }, isError = failed != null,
-                        supportingText = { Text(failed ?: if (busy) "正在连接。电脑上弹出询问时，点「允许」。" else "在电脑的 AnyRemote「设置」里看「本机地址」。") },
+                        label = { Text("地址") }, placeholder = { Text("例如 10.147.17.20") }, isError = failed != null,
+                        supportingText = if (failed != null) { { Text(failed) } } else null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                        keyboardActions = KeyboardActions(onGo = { if (address.isNotBlank() && !busy) connect() }),
+                        keyboardActions = KeyboardActions(onGo = { if (ready) connect() }),
                     )
                     Spacer(Modifier.height(8.dp))
-                    FilledTonalButton(onClick = { connect() }, enabled = address.isNotBlank() && !busy, modifier = Modifier.fillMaxWidth()) {
-                        if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("连接")
-                    }
+                    OutlinedTextField(name, { name = it }, singleLine = true, modifier = Modifier.fillMaxWidth(), label = { Text("名称（可不填）") })
                 }
             }
-        }
-        if (ssh != null) item {
-            Group("") { IconRow(Icons.Outlined.Terminal, "添加服务器", "SSH、VNC 或远程桌面（RDP）", onClick = ssh) }
+            Note(if (busy) "正在连接。电脑上弹出询问时，点「允许」。" else "地址在电脑的「设置」›「设备连接」›「本机地址」里。第一次连，要在电脑上点「允许」。")
         }
     }
-}
-
-@Composable
-private fun Step(n: Int, text: String) = Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
-    Box(Modifier.size(24.dp).background(MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) {
-        Text("$n", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-    }
-    Spacer(Modifier.width(12.dp))
-    Text(text)
 }
 
 // The rows of these pages and of 我的.

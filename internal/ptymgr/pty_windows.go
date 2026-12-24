@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -28,9 +29,9 @@ type winConPTY struct {
 	waitDone chan struct{}
 	exitCode int
 
-	agentMu                   sync.Mutex
-	agentAt                   time.Time
-	cachedAgent, cachedRemote bool
+	frontMu sync.Mutex
+	front   foreground // what Foreground last found, at frontAt
+	frontAt time.Time
 }
 
 func ptyStart(cmdPath string, args []string, cwd string, env []string, cols, rows uint16) (ptyBackend, error) {
@@ -215,29 +216,25 @@ func (c *winConPTY) Close() error {
 	return nil
 }
 
-func (c *winConPTY) AgentActive() (agent, remote bool) {
+// ForegroundID: Windows has no process groups in front of a console.
+func (c *winConPTY) ForegroundID() int { return 0 }
+
+func (c *winConPTY) Foreground() (f foreground) {
 	if c.procPID == 0 {
-		return false, false
+		return f
 	}
-	now := time.Now()
-	c.agentMu.Lock()
-	if now.Sub(c.agentAt) < 400*time.Millisecond {
-		a, r := c.cachedAgent, c.cachedRemote
-		c.agentMu.Unlock()
-		return a, r
+	c.frontMu.Lock()
+	defer c.frontMu.Unlock()
+	if time.Since(c.frontAt) < 400*time.Millisecond {
+		return c.front
 	}
-	c.agentMu.Unlock()
 
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
-		return false, false
+		return f
 	}
 	defer windows.CloseHandle(snap)
 
-	type procNode struct {
-		ppid uint32
-		exe  string
-	}
 	children := map[uint32][]uint32{}
 	exes := map[uint32]string{}
 	var pe windows.ProcessEntry32
@@ -253,37 +250,26 @@ func (c *winConPTY) AgentActive() (agent, remote bool) {
 		}
 	}
 
+	running := false
 	queue := []uint32{c.procPID}
 	seen := map[uint32]bool{c.procPID: true}
-	for depth := 0; depth < 4 && len(queue) > 0; depth++ {
+	for depth := 0; depth < 4 && len(queue) > 0 && !f.agent; depth++ {
 		var next []uint32
 		for _, p := range queue {
 			for _, child := range children[p] {
-				if seen[child] {
+				if seen[child] || strings.EqualFold(exes[child], "conhost.exe") {
 					continue
 				}
-				seen[child] = true
+				seen[child], running = true, true
 				next = append(next, child)
 				a, r := classifyArgv([]string{exes[child]})
-				if a {
-					c.storeAgentCache(now, true, false)
-					return true, false
-				}
-				if r {
-					remote = true
-				}
+				f.agent, f.remote = f.agent || a, f.remote || r
 			}
 		}
 		queue = next
 	}
-	c.storeAgentCache(now, false, remote)
-	return false, remote
-}
-
-func (c *winConPTY) storeAgentCache(at time.Time, agent, remote bool) {
-	c.agentMu.Lock()
-	c.agentAt = at
-	c.cachedAgent = agent
-	c.cachedRemote = remote
-	c.agentMu.Unlock()
+	f.remote = f.remote && !f.agent
+	f.atPrompt = !running && isWaitingShell([]string{exes[c.procPID]})
+	c.front, c.frontAt = f, time.Now()
+	return f
 }

@@ -1,0 +1,32 @@
+title: 
+main.py:1:8: E999 SyntaxError: invalid syntax
+touch a.txt
+       ^
+
+## See relevant line below marked with █.
+
+main.py:
+  1█touch a.txt
+
+
+Attempt to fix lint errors? (Y)es/(N)o [Yes]:
+ok
+
+
+Tokens: 853 sent, 1 received.
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+main.py
+> ASKME please
+
+I found two ways to fix it.
+
+ 1 Yes, rewrite it
+ 2 No, keep it
+
+Do you want to proceed with the first one?
+
+
+Tokens: 866 sent, 32 received.
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+main.py
+>

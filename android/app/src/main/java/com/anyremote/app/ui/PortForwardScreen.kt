@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,16 +19,19 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.SwapHoriz
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,6 +49,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -83,35 +86,51 @@ fun PortForwardScreen(model: AppModel) {
         }.onFailure { error = it.message }
     }
 
-    Dialog(onDismissRequest = { pf.sheet = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = { pf.sheet = false }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        PageStatusBar()
         Scaffold(topBar = {
-            TopAppBar(title = { Text("端口转发") }, actions = { TextButton(onClick = { pf.sheet = false }) { Text("完成") } })
+            ComputerPageBar("端口转发", model.connection.host.hostname, { pf.sheet = false })
         }) { inner ->
             Column(Modifier.padding(inner).padding(16.dp).fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = portText, onValueChange = { s -> portText = s.filter { it.isDigit() }.take(5) }, singleLine = true,
-                        placeholder = { Text("电脑上的端口，如 3000") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
-                        keyboardActions = KeyboardActions(onGo = { add() }),
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Button(onClick = { add() }, enabled = portText.toIntOrNull() != null) { Text("转发") }
-                }
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(3000, 5173, 8000, 8080, 4200).forEach { p ->
-                        OutlinedButton(onClick = { portText = p.toString(); add() }) { Text(p.toString()) }
+                val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+                Text("打开电脑上的网页", style = MaterialTheme.typography.titleSmall, color = quiet, modifier = Modifier.padding(horizontal = 16.dp))
+                Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer, contentColor = MaterialTheme.colorScheme.onSurface) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 12.dp)) {
+                        TextField(
+                            value = portText, onValueChange = { s -> portText = s.filter { it.isDigit() }.take(5) }, singleLine = true,
+                            placeholder = { Text("电脑上的端口，如 3000") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
+                            keyboardActions = KeyboardActions(onGo = { add() }),
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { add() }, enabled = portText.toIntOrNull() != null) { Text("打开") }
                     }
                 }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp)) }
                 Text(
-                    "只能转发电脑本机（localhost）上的端口，数据走和画面同一条端到端加密连接。手机上的端口只在 AnyRemote 处于前台时开着，切到后台就全部关闭。",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    "比如电脑上正在开发的网站。会在 AnyRemote 里打开，走同一条加密连接。",
+                    style = MaterialTheme.typography.bodySmall, color = quiet, modifier = Modifier.padding(horizontal = 16.dp),
                 )
+                Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(3000, 5173, 8000, 8080).forEach { p ->
+                        PlaceChip(p.toString(), false, Modifier.weight(1f)) { portText = p.toString(); add() }
+                    }
+                }
                 if (mine.isNotEmpty()) {
-                    Text("已转发", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
-                    mine.forEach { f -> ForwardRow(f, open = { browsing = f }, stop = { pf.stop(f) }) }
+                    Text("正在转发", style = MaterialTheme.typography.titleSmall, color = quiet, modifier = Modifier.padding(horizontal = 16.dp))
+                    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer, contentColor = MaterialTheme.colorScheme.onSurface) {
+                        Column {
+                            mine.forEachIndexed { i, f ->
+                                if (i > 0) HorizontalDivider(Modifier.padding(start = 52.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                                ForwardRow(f, open = { browsing = f }, stop = { pf.stop(f) })
+                            }
+                        }
+                    }
+                    Text("切到别的 App 时会停止。", style = MaterialTheme.typography.bodySmall, color = quiet, modifier = Modifier.padding(horizontal = 16.dp))
                 }
             }
         }
@@ -126,23 +145,23 @@ private fun ForwardRow(f: PortForward, open: () -> Unit, stop: () -> Unit) {
     Box {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().combinedClickable(onClick = open, onLongClick = { menu = true }).padding(vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().combinedClickable(onClick = open, onLongClick = { menu = true }).padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         ) {
-            Icon(Icons.Outlined.SwapHoriz, null, tint = if (f.connections > 0) Color(0xFF30D158) else MaterialTheme.colorScheme.primary)
+            Icon(Icons.Outlined.Language, null, tint = if (f.connections > 0) Color(0xFF30D158) else MaterialTheme.colorScheme.primary)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text("电脑 :${f.remotePort} → 手机 :${f.localPort}")
+                Text("端口 ${f.remotePort}")
                 val (sub, bad) = when {
                     f.lastError.isNotEmpty() && f.connections == 0 -> f.lastError to true
                     f.connections > 0 -> "${f.connections} 个连接" to false
-                    else -> f.url to false
+                    else -> "点一下打开" to false
                 }
                 Text(
                     sub, maxLines = 1, style = MaterialTheme.typography.bodySmall,
                     color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            IconButton(onClick = stop) { Icon(Icons.Outlined.Close, "停止转发") }
+            TextButton(onClick = stop) { Text("停止", color = MaterialTheme.colorScheme.error) }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text("在 App 内打开") }, onClick = { menu = false; open() })
@@ -158,7 +177,8 @@ private fun ForwardRow(f: PortForward, open: () -> Unit, stop: () -> Unit) {
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun ForwardBrowser(f: PortForward, close: () -> Unit) {
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        PageStatusBar()
         Scaffold(topBar = {
             TopAppBar(
                 title = { Text(f.url, maxLines = 1, style = MaterialTheme.typography.titleSmall) },
@@ -179,3 +199,11 @@ private fun ForwardBrowser(f: PortForward, close: () -> Unit) {
         }
     }
 }
+
+/// One of a few places or ports across the page.
+@Composable
+fun PlaceChip(label: String, on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) = Surface(
+    selected = on, onClick = onClick, shape = RoundedCornerShape(50), modifier = modifier,
+    color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
+    contentColor = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+) { Text(label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.padding(vertical = 10.dp)) }

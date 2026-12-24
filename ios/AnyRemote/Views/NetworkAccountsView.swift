@@ -82,7 +82,9 @@ struct NetworkAccountsView: View {
     private var accountSub: String {
         if model.accountPending { return "正在加入账号…" }
         let p = model.account?.provider ?? ""
-        return p.isEmpty ? "已登录" : "\(SignInRecord.wayName(p)) 登录"
+        let ways = (model.account?.identities ?? []).map { SignInRecord.wayName($0.provider) }
+        let names = ways.isEmpty ? (p.isEmpty ? [] : [SignInRecord.wayName(p)]) : ways.enumerated().filter { ways.firstIndex(of: $1) == $0 }.map(\.element)
+        return names.isEmpty ? "已登录" : "\(names.joined(separator: "、")) 登录"
     }
 
     private func row(_ a: TailnetAccount, _ st: TailnetStatus) -> some View {
@@ -178,10 +180,10 @@ struct TailnetAccountView: View {
         let service = account?.service ?? "Tailscale"
         List {
             Section {
-                HStack(spacing: 14) {
-                    TailnetAvatar(account: account, size: 56)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(account?.title ?? "").font(.headline)
+                VStack(spacing: 10) {
+                    TailnetAvatar(account: account, size: 84)
+                    VStack(spacing: 2) {
+                        Text(account?.title ?? "").font(.title2.weight(.semibold))
                         if let login = account?.login, login != account?.title {
                             Text(login).font(.subheadline).foregroundStyle(Color.secondary)
                         }
@@ -190,9 +192,11 @@ struct TailnetAccountView: View {
                         }
                     }
                 }
-                .padding(.vertical, 4)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .listRowBackground(Color.clear)
             } footer: {
-                Text("头像和昵称来自 \(service)，在这里不能改。")
+                Text("头像和昵称来自 \(service)，在这里不能改。").multilineTextAlignment(.center).frame(maxWidth: .infinity)
             }
 
             if id == st.active {
@@ -348,7 +352,7 @@ struct OwnNetworksView: View {
 private struct OtherNetworksLink: View {
     var body: some View {
         NavigationLink {
-            AddComputerView(ssh: nil)
+            OtherNetworkView()
         } label: {
             Label {
                 VStack(alignment: .leading, spacing: 2) {
@@ -360,39 +364,35 @@ private struct OtherNetworksLink: View {
     }
 }
 
-/// 添加电脑: one that doesn't turn up by itself, by its address on a network another app makes.
-struct AddComputerView: View {
+/// 其他组网方式: a computer with AnyRemote on a network another app makes, by its address there.
+struct OtherNetworkView: View {
     @EnvironmentObject private var model: AppModel
-    /// 添加 SSH 服务器, where that can be added too.
-    let ssh: (() -> Void)?
-    /// Done: in a sheet of its own.
-    var close: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
     @State private var address = ""
+    @State private var name = ""
     @State private var wrong: String?
     @State private var tried = false
 
     var body: some View {
         Form {
             Section {
-                step(1, "手机和电脑装同一个组网 App，都连上")
-                step(2, "填上电脑在那个网络里的地址")
-                step(3, "第一次连，在电脑上点「允许」")
-            } footer: {
-                Text("ZeroTier、EasyTier、NetBird 等都可以。在同一个 Wi‑Fi 下的电脑会自己出现，不用添加。")
-            }
-            Section {
-                TextField("例如 10.147.17.20", text: $address)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(.numbersAndPunctuation)
-                    .submitLabel(.go)
-                    .onSubmit(connect)
-                    .onChange(of: address) { wrong = nil; tried = false }
-                    .accessibilityLabel("电脑的地址")
-                Button("连接", action: connect)
-                    .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty || busy)
+                LabeledContent("地址") {
+                    TextField("例如 10.147.17.20", text: $address)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.numbersAndPunctuation)
+                        .multilineTextAlignment(.trailing)
+                        .submitLabel(.go)
+                        .onSubmit { if ready { connect() } }
+                        .onChange(of: address) { wrong = nil; tried = false }
+                        .accessibilityLabel("电脑的地址")
+                }
+                LabeledContent("名称") {
+                    TextField("可不填", text: $name).multilineTextAlignment(.trailing).accessibilityLabel("名称")
+                }
             } header: {
-                Text("电脑的地址")
+                Text("手机和电脑都连上 ZeroTier、EasyTier、NetBird 等同一个网络，电脑上装好 AnyRemote，再填它的地址。")
+                    .textCase(nil).font(.subheadline).padding(.bottom, 8)
             } footer: {
                 if let wrong {
                     Text(wrong).foregroundStyle(.red)
@@ -401,38 +401,27 @@ struct AddComputerView: View {
                 } else if busy {
                     Text("正在连接。电脑上弹出询问时，点「允许」。")
                 } else {
-                    Text("在电脑的 AnyRemote「设置」里看「本机地址」。")
-                }
-            }
-            if let ssh {
-                Section {
-                    Button(action: ssh) {
-                        ChevronRow { Label("添加 SSH 服务器", systemImage: "terminal").foregroundStyle(Color.primary) }
-                    }
+                    Text("地址在电脑的「设置」›「设备连接」›「本机地址」里。第一次连，要在电脑上点「允许」。")
                 }
             }
         }
-        .navigationTitle("添加电脑")
+        .navigationTitle("其他组网方式")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let close { ToolbarItem(placement: .cancellationAction) { Button("取消", action: close) } }
+            ToolbarItem(placement: .confirmationAction) {
+                if busy { ProgressView() } else { Button("连接", action: connect).disabled(!ready) }
+            }
         }
         .onChange(of: model.connection.phase) { _, p in
-            if tried, p == .connected { close?() }
+            if tried, p == .connected { dismiss() }
         }
     }
 
     private var busy: Bool { tried && model.connection.isConnecting }
+    private var ready: Bool { !address.trimmingCharacters(in: .whitespaces).isEmpty && !busy }
 
     private func connect() {
-        wrong = model.connect(address: address)
+        wrong = model.connect(address: address, named: name)
         tried = wrong == nil
-    }
-
-    private func step(_ n: Int, _ text: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "\(n).circle.fill").font(.title2).foregroundStyle(Color.accentColor)
-            Text(text)
-        }
     }
 }
