@@ -71,6 +71,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// Finished while you weren't looking: "w:<window>" or "t:<session>", until opened.
     private var unseen by mutableStateOf<Set<String>>(emptySet())
     private var lastAIStatus = mapOf<String, String>()
+    private var aiHost = "" // the computer both are about
 
     val core: Core?
     /// The app's own Tailscale node: how this phone finds and reaches its computers.
@@ -400,14 +401,19 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     // region AI status
 
     private fun noteAIStatus(s: StateSnapshot) {
+        if (aiHost != s.host.hostId) { // another computer has the same window numbers
+            aiHost = s.host.hostId
+            unseen = emptySet()
+            lastAIStatus = emptyMap()
+        }
         val now = mutableMapOf<String, String>()
         s.apps.flatMap { it.windows }.forEach { w -> w.aiStatus?.let { now["w:${w.windowId}"] = it } }
         s.sessions.forEach { t -> t.aiStatus?.let { now["t:${t.sessionId}"] = it } }
-        val open = streaming?.let { "w:${it.windowId}" }
+        val open = setOfNotNull(streaming?.let { "w:${it.windowId}" }, terminal?.let { "t:${it.session.sessionId}" })
         val next = unseen.toMutableSet()
         for ((key, st) in now) {
             if (st == "working" || st == "approval") next.remove(key)
-            else if (lastAIStatus[key] == "working" && key != open) next.add(key)
+            else if ((lastAIStatus[key] == "working" || lastAIStatus[key] == "approval") && key !in open) next.add(key)
         }
         unseen = next.filter { now.containsKey(it) }.toSet()
         lastAIStatus = now

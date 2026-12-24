@@ -125,7 +125,7 @@ func (a *App) handleUnlockResult(res protocol.UnlockHostResult) {
 		}
 		if a.mode == modeWindowStream && a.activeWindow != nil {
 			fps, maxW, qual, adaptive, _, _ := a.presetParams()
-			_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, maxW, qual, a.effectiveShowCursor(), adaptive)
+			_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, a.effectiveStreamMaxW(maxW), qual, a.effectiveShowCursor(), adaptive)
 		}
 	}
 }

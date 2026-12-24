@@ -254,7 +254,7 @@ private struct SessionRow: View {
                     .frame(width: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(s.title.isEmpty ? "终端" : s.title).foregroundStyle(Color.primary)
-                    Text(s.clients > 1 ? "运行中 · \(s.clients) 台设备在用" : "运行中")
+                    Text(s.clients > 1 ? "\(s.doing) · \(s.clients) 台设备在用" : s.doing)
                         .font(.subheadline).foregroundStyle(Color.secondary)
                 }
                 Spacer(minLength: 0)

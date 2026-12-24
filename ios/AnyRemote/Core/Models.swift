@@ -269,6 +269,10 @@ struct TermSession: Codable, Identifiable, Hashable {
     var aiStatus: AIStatus? // an AI agent in the terminal: what it's doing, read from its screen
     var clients = 0 // devices attached to it right now (phones, iPads, the computer)
     var voice: Voice?
+    var atPrompt = false // the shell waits for a command, nothing runs in it
+
+    /// Without an AI at work in it: a command runs, or nothing does.
+    var doing: String { atPrompt || aiStatus == .idle ? "空闲" : "运行中" }
 
     var id: String { sessionID }
 
@@ -279,6 +283,7 @@ struct TermSession: Codable, Identifiable, Hashable {
     enum CodingKeys: String, CodingKey {
         case sessionID = "session_id", title, running, clients, voice
         case aiStatus = "ai_status"
+        case atPrompt = "at_prompt"
     }
 
     init(from decoder: Decoder) throws {
@@ -288,6 +293,7 @@ struct TermSession: Codable, Identifiable, Hashable {
         running = try c.decodeIfPresent(Bool.self, forKey: .running) ?? false
         aiStatus = AIStatus(rawValue: try c.decodeIfPresent(String.self, forKey: .aiStatus) ?? "")
         clients = try c.decodeIfPresent(Int.self, forKey: .clients) ?? 0
+        atPrompt = try c.decodeIfPresent(Bool.self, forKey: .atPrompt) ?? false
         voice = Voice(rawValue: try c.decodeIfPresent(String.self, forKey: .voice) ?? "")
     }
 
