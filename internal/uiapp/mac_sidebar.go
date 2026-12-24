@@ -382,6 +382,7 @@ func (a *App) renderSidebarSettings(c *ui.Context) {
 			"creds":     {"key", svgKey, tr("密钥 密码 SSH") + " " + tr("安全")},
 			"tailscale": {"network", svgNetwork, tr("远程连接 控制服务器")},
 			"wireguard": {"lock.shield", svgShield, tr("远程连接 自己的网络")},
+			"feedback":  {"bubble.left.and.text.bubble.right", svgChat, tr("意见 建议 问题 联系")},
 		}
 		shown := 0
 		cur := firstNonEmpty(a.prefsSub, "general")

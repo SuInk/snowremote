@@ -264,7 +264,7 @@ func TestPreferencesAreFew(t *testing.T) {
 		}
 	}
 	// Grouped by who controls whom: who connected is with being controlled, keys with controlling.
-	order := []string{"通用", prefsGroups()[1].title, "权限和共享", "连接记录", "控制别的电脑", "声音和服务器", "凭证", "网络", "Tailscale", "WireGuard"}
+	order := []string{"通用", "反馈", prefsGroups()[1].title, "权限和共享", "连接记录", "控制别的电脑", "声音和服务器", "凭证", "网络", "Tailscale", "WireGuard"}
 	texts, at := tt.Texts(), -1
 	for _, want := range order {
 		i := slices.Index(texts[at+1:], want)

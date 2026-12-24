@@ -43,7 +43,7 @@ struct FeedbackView: View {
             } header: {
                 Text("联系方式（选填）")
             } footer: {
-                Text("留下联系方式，方便我们回复你。")
+                Text("留下联系方式，方便我们回复你。反馈会附带版本、平台和设备 ID（登录后还有账号 ID），帮助我们定位问题。")
             }
 
             Section {
@@ -90,7 +90,7 @@ struct FeedbackView: View {
             "platform": "ios",
             "version": MeView.version,
             "device_id": model.deviceID,
-            "account_id": model.signedIn ? (model.account?.id ?? "") : "",
+            "account_id": model.signedIn ? (model.account?.accountID ?? "") : "",
         ]
         guard let url = URL(string: AppModel.accountService + "/v1/feedback"),
               let json = try? JSONSerialization.data(withJSONObject: body) else {

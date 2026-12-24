@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -67,12 +68,12 @@ func (a *App) renderFeedbackPrefs(c *ui.Context) {
 	})
 
 	groupedCard(c, func() {
-		macSettingRow(c, tr("AnyRemote "+shownVersion()), tr("反馈会附带版本和平台信息，帮助我们定位问题。"), nil)
+		macSettingRow(c, "AnyRemote "+shownVersion(), tr("反馈会附带版本、平台和设备 ID（登录后还有账号 ID），帮助我们定位问题。"), nil)
 	})
 }
 
 func (a *App) submitFeedback() {
-	if a.fbMessage == "" {
+	if strings.TrimSpace(a.fbMessage) == "" {
 		a.fbErr = tr("请填写反馈内容")
 		return
 	}

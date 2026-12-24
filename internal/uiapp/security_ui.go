@@ -307,11 +307,10 @@ func prefsGroups() []prefsGroup {
 		controlled = tr("其他设备控制这台 Mac")
 	}
 	return []prefsGroup{
-		{"", []string{"general"}},
+		{"", []string{"general", "feedback"}},
 		{controlled, []string{"host", "connlog"}},
 		{tr("控制别的电脑"), []string{"control", "creds"}},
 		{tr("网络"), []string{"tailscale", "wireguard"}},
-		{"", []string{"feedback"}},
 	}
 }
 

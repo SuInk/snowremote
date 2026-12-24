@@ -447,6 +447,7 @@ struct AccountIdentity: Codable, Equatable, Identifiable {
 
 /// What the account calls answer (mobilecore.AccountStatus).
 struct AccountStatus: Codable, Equatable {
+    var accountID: String
     var deviceStatus: String
     var approvalCode: String
     var recoveryCode: String
@@ -487,13 +488,14 @@ struct AccountStatus: Codable, Equatable {
     func identity(_ provider: String) -> AccountIdentity? { identities.first { $0.provider == provider } }
 
     enum CodingKeys: String, CodingKey {
-        case deviceStatus = "device_status", approvalCode = "approval_code", recoveryCode = "recovery_code", usernames, identities, devices
+        case accountID = "account_id", deviceStatus = "device_status", approvalCode = "approval_code", recoveryCode = "recovery_code", usernames, identities, devices
         case name, nameSet = "name_set", avatarURL = "avatar_url"
         case provider, newWay = "new_way", linked, linkError = "link_error", merge
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        accountID = try c.decodeIfPresent(String.self, forKey: .accountID) ?? ""
         deviceStatus = try c.decodeIfPresent(String.self, forKey: .deviceStatus) ?? ""
         approvalCode = try c.decodeIfPresent(String.self, forKey: .approvalCode) ?? ""
         recoveryCode = try c.decodeIfPresent(String.self, forKey: .recoveryCode) ?? ""
