@@ -37,20 +37,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
-import android.content.Context
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
-import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material3.Icon
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.anyremote.app.stream.NetworkStatus
 import com.anyremote.app.core.AppModel
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.remember
@@ -63,15 +59,13 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.TextButton
 
-/// 我的: the account, then what goes for this phone whatever computer it is on. What is a computer's own
+/// 设置: the account, then what goes for this phone whatever computer it is on. What is a computer's own
 /// (how it shows, 画质, 声音…) is in its 编辑.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(model: AppModel) {
-    val prefs = LocalContext.current.getSharedPreferences("anyremote", Context.MODE_PRIVATE)
     var page by remember { mutableStateOf<String?>(null) }
-    var pinned by remember { mutableStateOf(prefs.getBoolean(NetworkStatus.PINNED, false)) }
-    Scaffold(topBar = { TopAppBar(title = { Text("我的", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold) }) }) { inner ->
+    Scaffold(topBar = { TopAppBar(title = { Text("设置", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold) }) }) { inner ->
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = inner.calculateTopPadding() + 8.dp, bottom = 24.dp)) {
             item {
                 val acct = model.account
@@ -93,25 +87,16 @@ fun SettingsScreen(model: AppModel) {
                     ) { page = if (model.onSomeAccount) "network" else "signin" }
                 }
             }
+            item { DevicesGroup(model) }
             item {
                 Group("") {
-                    SwitchRow("画面上显示网络状态", "左上角一小列：延时、帧率和丢包", pinned, Icons.Outlined.NetworkCheck) {
-                        pinned = it
-                        prefs.edit().putBoolean(NetworkStatus.PINNED, it).apply()
-                    }
-                }
-                Note("显示方式、画质和声音跟着每台电脑走：在「电脑」页点那台电脑的「⋯」›「编辑」。底部按钮的顺序，看画面时长按那排按钮就能改。")
-            }
-            item {
-                Group("") {
-                    SwitchRow("打开时自动连接", "连上次那台电脑", model.autoConnect, Icons.Outlined.Bolt) { model.turnAutoConnect(it) }
-                    Divider(56.dp)
                     if (!model.onSomeAccount) {
                         IconRow(Icons.Outlined.Hub, "自己的网络", "Headscale、WireGuard 等") { page = "own" }
                         Divider(56.dp)
                     }
                     IconRow(Icons.Outlined.Key, "服务器密码和密钥") { page = "keys" }
                 }
+                Note("显示方式、画质和声音跟着每台电脑走：在「电脑」页点那台电脑的「⋯」›「编辑」。底部按钮的顺序，看画面时长按那排按钮就能改。")
             }
             item {
                 Group("") {

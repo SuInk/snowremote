@@ -2,7 +2,7 @@ import Mobilecore
 import SwiftUI
 import UniformTypeIdentifiers
 
-// 我的 › 服务器密码和密钥: what this phone signs in to servers with. Its own key (to copy to a server), keys
+// 设置 › 服务器密码和密钥: what this phone signs in to servers with. Its own key (to copy to a server), keys
 // added from elsewhere, the passwords remembered, and the servers whose fingerprints it trusts.
 
 struct SSHKeyInfo: Decodable, Identifiable, Hashable {

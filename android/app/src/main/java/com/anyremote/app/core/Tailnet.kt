@@ -35,7 +35,7 @@ data class TailnetStatus(
     val picture: String? = null,
     val peers: List<Peer>? = null,
     val error: String? = null,
-    /// Every account signed in to on this phone, and the one in use (empty while another is being added).
+    /// The account signed in to (a list, as the core can keep several), and the id of the one in use.
     val accounts: List<TailnetAccount>? = null,
     val active: String? = null,
 ) {
@@ -51,10 +51,7 @@ data class TailnetStatus(
         val pathAddr: String? = null,
     )
 
-    /// Another account is being added; the ones there are stay signed in.
-    val adding: Boolean get() = !accounts.isNullOrEmpty() && active.isNullOrEmpty()
-
-    /// The account to show: the one in use, else (one is being added) the first.
+    /// The account signed in to, also while it is switched off.
     val shown: TailnetAccount?
         get() = accounts?.firstOrNull { it.id == active } ?: accounts?.firstOrNull()
             ?: if (running) TailnetAccount("", controlURL, login, displayName, picture, tailnet) else null
@@ -90,15 +87,16 @@ class TailnetModel(private val core: Core?, private val prefs: SharedPreferences
         private set
     var on by mutableStateOf(prefs.getBoolean(KEY_ON, true))
         private set
-    /// The account being switched to, or signed out.
-    var switching by mutableStateOf<String?>(null)
+    /// Signing out.
+    var leaving by mutableStateOf(false)
         private set
     /// The control server set up to 0.2.6, when there was one account: for the first start since.
     private val controlURL = prefs.getString(KEY_CONTROL, "") ?: ""
     private var loggedIn: Boolean
         get() = prefs.getBoolean(KEY_LOGGED_IN, false)
         set(v) { prefs.edit().putBoolean(KEY_LOGGED_IN, v).apply() }
-    private var wantLogin = false
+    var wantLogin by mutableStateOf(false)
+        private set
     /// Whose sign-in page is wanted: Headscale's address, "" for Tailscale's.
     private var wantControl = ""
     private var opened = ""
@@ -117,7 +115,7 @@ class TailnetModel(private val core: Core?, private val prefs: SharedPreferences
     /// The welcome (登录 Tailscale) instead of the computers: not on a tailnet, and not just starting
     /// up after having been on one.
     val needsLogin: Boolean
-        get() = if (skipLogin || status.adding) false else when (status.state) {
+        get() = if (skipLogin) false else when (status.state) {
             "running" -> false
             // "off" is also how it stands at launch, before the node said anything.
             "off", "starting" -> !(on && loggedIn)
@@ -150,8 +148,7 @@ class TailnetModel(private val core: Core?, private val prefs: SharedPreferences
 
     /// Opens Tailscale's (or the Headscale at control's) sign-in page in a Custom Tab, now or as soon as
     /// the node hands one out. The page doesn't come back to the app: the node going on the tailnet does.
-    /// another: beside the account in use, not in it.
-    fun login(context: Context, control: String = "", another: Boolean = false) {
+    fun login(context: Context, control: String = "") {
         val c = core ?: return
         val server = Mobilecore.cleanControlURL(control)
         this.context = context
@@ -161,7 +158,7 @@ class TailnetModel(private val core: Core?, private val prefs: SharedPreferences
         keepOn()
         // Waiting to be signed in there already, as at the first start.
         val there = if (status.state == "off") controlURL else status.controlURL.orEmpty()
-        if (!another && there == server) {
+        if (there == server) {
             startIfOn()
             openIfReady()
             return
@@ -179,38 +176,26 @@ class TailnetModel(private val core: Core?, private val prefs: SharedPreferences
         openIfReady()
     }
 
-    /// Back to the account used before, when adding another was given up.
-    fun cancelAdd() {
+    /// Waits for a sign-in no longer: its page in the browser can't tell it was closed.
+    fun giveUp() {
         wantLogin = false
         context = null
-        val c = core ?: return
-        if (status.adding) scope.launch(Dispatchers.IO) { runCatching { c.tailnetCancelAdd() } }
     }
 
-    fun use(id: String) {
+    /// Signs out of Tailscale, or Headscale. Up to 0.2.7's test versions a phone could keep several
+    /// accounts: any others are signed out too, so that none takes its place.
+    fun signOut() {
         val c = core ?: return
-        if (id == status.active && on) return
-        keepOn()
-        change(id) { c.tailnetUse(id) }
-    }
-
-    /// Signs an account out and forgets it; another one, if there is one, takes its place.
-    fun remove(id: String) {
-        val c = core ?: return
-        loggedIn = status.accounts.orEmpty().any { it.id != id }
+        if (leaving) return
+        giveUp()
+        loggedIn = false
+        leaving = true
         val stay = on
-        change(id) {
-            c.tailnetRemove(id)
-            if (!stay) c.tailnetStop() // it runs again after signing out
-        }
-    }
-
-    private fun change(id: String, f: () -> Unit) {
-        wantLogin = false
-        switching = id
+        val ids = status.accounts.orEmpty().map { it.id }.sortedBy { it == status.active }
         scope.launch(Dispatchers.IO) {
-            runCatching(f)
-            scope.launch(Dispatchers.Main) { if (switching == id) switching = null }
+            for (id in ids) runCatching { c.tailnetRemove(id) }
+            if (!stay) runCatching { c.tailnetStop() } // it runs again after signing out
+            scope.launch(Dispatchers.Main) { leaving = false }
         }
     }
 
@@ -220,7 +205,7 @@ class TailnetModel(private val core: Core?, private val prefs: SharedPreferences
         val wasRunning = status.running
         status = st
         if (st.running) {
-            loggedIn = true
+            if (!leaving) loggedIn = true
             wantLogin = false
             context = null
         }

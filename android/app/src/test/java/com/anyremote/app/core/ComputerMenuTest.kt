@@ -16,7 +16,7 @@ class ComputerMenuTest {
         assertEquals(on.dropLast(1), off.dropLast(1))
         assertEquals(listOf(DISCONNECT), on.last())
         assertEquals(listOf(FORGET), off.last())
-        assertEquals(listOf(DESKTOP, WINDOWS, TERMINALS, SEND, CHAT, BROWSE, FORWARDS), on.first())
+        assertEquals(listOf(DESKTOP, WINDOWS, TERMINALS, CHAT, BROWSE, FORWARDS), on.first())
     }
 
     @Test

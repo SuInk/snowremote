@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -81,7 +82,6 @@ fun AccountGroup(model: AppModel) {
     var confirmDelete by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
-    var removing by remember { mutableStateOf<AccountDevice?>(null) }
     val st = acct.status
 
     if (acct.pending) Group("") {
@@ -110,16 +110,6 @@ fun AccountGroup(model: AppModel) {
     if (acct.signedIn && !acct.pending) {
         ProfileGroup(acct)
         SignInMethodsGroup(acct)
-        Group("账号下的设备") {
-            val devices = st?.devices.orEmpty().sortedWith(compareByDescending<AccountDevice> { it.isSelf }.thenBy { it.name })
-            if (devices.isEmpty()) {
-                Row2(if (st == null) "正在读取…" else "还没有设备", "")
-            }
-            devices.forEachIndexed { i, d ->
-                if (i > 0) Divider()
-                DeviceRow(d, model.title(d)) { removing = d }
-            }
-        }
         if (acct.profile.signIns.isNotEmpty()) Group("") { IconRow(Icons.Outlined.History, "登录记录") { history = true } }
         Group("安全") {
             Row2("生成新的恢复码", "") { acct.newRecoveryCode() }
@@ -156,15 +146,6 @@ fun AccountGroup(model: AppModel) {
             text = { Text("登录方式、设备列表、昵称和头像会立即删除，不能恢复。账号里的 ${maxOf(1, st?.devices?.size ?: 1)} 台设备都会退出登录，之后要重新配对才能互相连接。") },
             confirmButton = { TextButton(onClick = { confirmDelete = false; acct.deleteAccount() }) { Text("注销", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } },
-        )
-    }
-    removing?.let { d ->
-        AlertDialog(
-            onDismissRequest = { removing = null },
-            title = { Text("移除「${model.title(d)}」？") },
-            text = { Text("它会被退出登录，之后连接要重新输配对码。") },
-            confirmButton = { TextButton(onClick = { removing = null; acct.removeDevice(d) }) { Text("移除", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } },
         )
     }
 }
@@ -259,22 +240,54 @@ private fun SignInMethodsGroup(acct: AccountModel, adding: Boolean = false) {
     }
 }
 
+/// 设置 › 设备: what is on the AnyRemote account; without one, what is online on Tailscale.
 @Composable
-private fun DeviceRow(d: AccountDevice, name: String, onRemove: () -> Unit) {
-    val icon: ImageVector = when (d.platform) {
+internal fun DevicesGroup(model: AppModel) {
+    val acct = model.account
+    var removing by remember { mutableStateOf<AccountDevice?>(null) }
+    LaunchedEffect(acct.signedIn) { if (acct.signedIn) acct.refresh() }
+    val devices = if (acct.signedIn && !acct.pending) acct.status?.devices.orEmpty() else emptyList()
+    val tn = model.tailnet.status
+    if (devices.isNotEmpty()) {
+        val online = model.computers.first.filter { it.found }.map { it.id }.toSet()
+        Group("设备") {
+            devices.sortedWith(compareByDescending<AccountDevice> { it.isSelf }.thenBy { it.name }).forEachIndexed { i, d ->
+                if (i > 0) Divider(50.dp)
+                DeviceRow(d.platform, model.title(d).ifEmpty { d.deviceId.take(8) }, if (d.isSelf) "本机" else if (d.deviceId in online) "在线" else "", if (d.isSelf) null else ({ removing = d }))
+            }
+        }
+    } else if (!acct.signedIn && tn.running && tn.onlinePeers.isNotEmpty()) {
+        Group("在线的设备") {
+            tn.onlinePeers.forEachIndexed { i, p ->
+                if (i > 0) Divider(50.dp)
+                DeviceRow(p.os.orEmpty().lowercase(), p.name, p.ips.firstOrNull().orEmpty(), null)
+            }
+        }
+    }
+    removing?.let { d ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("移除「${model.title(d)}」？") },
+            text = { Text("它会被退出登录，之后连接要重新输配对码。") },
+            confirmButton = { TextButton(onClick = { removing = null; acct.removeDevice(d) }) { Text("移除", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } },
+        )
+    }
+}
+
+@Composable
+private fun DeviceRow(platform: String, name: String, value: String, remove: (() -> Unit)?) {
+    val icon: ImageVector = when (platform) {
         "ios" -> Icons.Outlined.PhoneIphone
         "android" -> Icons.Outlined.PhoneAndroid
         else -> Icons.Outlined.Laptop
     }
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 16.dp, end = if (remove == null) 16.dp else 4.dp)) {
         Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(12.dp))
-        Text(name.ifEmpty { d.deviceId.take(8) }, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (d.isSelf) {
-            Text("本机", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
-            TextButton(onClick = onRemove) { Text("移除", color = MaterialTheme.colorScheme.error) }
-        }
+        Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Small(value)
+        if (remove != null) TextButton(onClick = remove) { Text("移除", color = MaterialTheme.colorScheme.error) }
     }
 }
 

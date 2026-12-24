@@ -1,6 +1,5 @@
 package com.anyremote.app.ui
 
-import androidx.compose.material.icons.outlined.AddBox
 import com.anyremote.app.core.ComputerPlace
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
@@ -9,11 +8,11 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Window
 import androidx.compose.material.icons.outlined.Terminal
-import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.SwapHoriz
@@ -150,6 +149,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 @Composable
 fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Unit) {
     var adding by remember { mutableStateOf(false) }
+    var newGroup by remember { mutableStateOf(false) }
     // 编辑: computers are dragged by their handles to another place or group, and ticked to be moved or
     // deleted together; 完成 puts the cards back.
     var ticked by remember { mutableStateOf(emptySet<String>()) }
@@ -167,7 +167,14 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
                 if (all.isNotEmpty() || model.computerGroups.isNotEmpty()) {
                     IconButton(onClick = { arrange(true) }) { Icon(Icons.Filled.Checklist, "排序和多选") }
                 }
-                IconButton(onClick = { adding = true }) { Icon(Icons.Filled.Add, "添加电脑") }
+                Box {
+                    var plus by remember { mutableStateOf(false) }
+                    IconButton(onClick = { plus = true }) { Icon(Icons.Filled.Add, "添加电脑或分组") }
+                    DropdownMenu(expanded = plus, onDismissRequest = { plus = false }) {
+                        DropdownMenuItem(text = { Text("添加电脑") }, leadingIcon = { Icon(Icons.Outlined.Laptop, null) }, onClick = { plus = false; adding = true })
+                        DropdownMenuItem(text = { Text("新建分组") }, leadingIcon = { Icon(Icons.Outlined.Folder, null) }, onClick = { plus = false; newGroup = true })
+                    }
+                }
             } else CenterAlignedTopAppBar(
                 title = { Text(if (picked.isEmpty()) "选择电脑" else "已选 ${picked.size} 台") },
                 navigationIcon = {
@@ -198,6 +205,7 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
         }
     }
     if (adding) SshHostSheet(model, null) { adding = false }
+    if (newGroup) GroupNameDialog(GroupPrompt(), { newGroup = false }) { model.addGroup(it, emptyList()) }
 }
 
 /// The connected computer's ID, "" when none. While it is being dialed, before it says who it is, the
@@ -573,11 +581,11 @@ private fun ComputerMenu(model: AppModel, c: Computer, open: Boolean, close: () 
         }
         sections.forEachIndexed { i, items ->
             if (i > 0) HorizontalDivider()
-            // What it is used for: by their pictures, four in a row, as on the iPhone.
-            if (items.any { it.place != null }) items.chunked(4).forEach { row ->
+            // What it is used for: by their pictures, three in a row, as on the iPhone.
+            if (items.any { it.place != null }) items.chunked(3).forEach { row ->
                 Row(Modifier.width(296.dp).padding(horizontal = 8.dp)) {
                     row.forEach { item -> MenuTile(item, item == ComputerMenuItem.CHAT && live && model.chat.unread) { pick(item) } }
-                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             } else items.forEach { item ->
                 DropdownMenuItem(
@@ -596,7 +604,6 @@ private val ComputerMenuItem.icon: ImageVector
         ComputerMenuItem.DESKTOP -> Icons.Outlined.DesktopWindows
         ComputerMenuItem.WINDOWS -> Icons.Outlined.Window
         ComputerMenuItem.TERMINALS -> Icons.Outlined.Terminal
-        ComputerMenuItem.SEND -> Icons.Outlined.AttachFile
         ComputerMenuItem.CHAT -> Icons.Outlined.ChatBubbleOutline
         ComputerMenuItem.BROWSE -> Icons.Outlined.Folder
         ComputerMenuItem.FORWARDS -> Icons.Outlined.SwapHoriz

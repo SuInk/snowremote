@@ -155,12 +155,6 @@ final class AppModel: ObservableObject {
 
     /// 远程声音: the computer's sound plays while one of its windows or its desktop is shown.
     /// On unless turned off.
-    /// 设置 › 连接 › 打开时自动连接: connect by itself to the last computer (or the only one
-    /// online). Off by default: the person picks. What was on screen when the app was put away comes
-    /// back either way (reopenLastWindow).
-    @Published var autoConnect: Bool = UserDefaults.standard.bool(forKey: "autoConnect") {
-        didSet { UserDefaults.standard.set(autoConnect, forKey: "autoConnect") }
-    }
     /// The connected computer's sound plays here: each computer's own, on unless turned off (or, for one
     /// it was never set for, as it was for all of them up to 0.2.6).
     var soundOn: Bool {
@@ -271,8 +265,6 @@ final class AppModel: ObservableObject {
     @Published private(set) var wantedTerminal: (hostID: String, hostName: String, terminal: SavedTerminal)?
     /// What was picked in the ⋯ of a computer not connected yet, to open once it is.
     private var wantedPlace: (hostID: String, place: ComputerPlace)?
-    /// 传文件 to the connected computer: picking what (.photos or .files).
-    @Published var sending: ComputerPlace?
     /// Icons of the connected computer's apps, by app ID.
     @Published private(set) var icons: [String: UIImage] = [:]
     /// The connected computer's installed apps, once 切换 asked for them.
@@ -318,11 +310,11 @@ final class AppModel: ObservableObject {
     /// This app's own Tailscale node (Tailnet.swift).
     @Published var tailnet = TailnetStatus()
     @Published var wireguard = WireGuardStatus()
-    var tailnetWantLogin = false
+    @Published var tailnetWantLogin = false
     /// Whose sign-in page is wanted: Headscale's address, "" for Tailscale's.
     var tailnetWantControl = ""
-    /// The account being switched to, or signed out.
-    @Published var tailnetSwitching: String?
+    /// Signing out of Tailscale.
+    @Published var tailnetLeaving = false
     var tailnetOpened = ""
     let tailnetWebAuth = WebAuth()
     /// The endpoints of the computer being connected to, remembered with it once connected.
@@ -455,7 +447,7 @@ final class AppModel: ObservableObject {
                 reconnectTask = nil
                 reconnectTries = 1 // the short waits again, should this try fail
                 redial(reconnectHostID)
-            } else if autoConnect, let last = saved.max(by: { $0.lastConnected < $1.lastConnected }), !last.endpoints.isEmpty {
+            } else if let last = saved.max(by: { $0.lastConnected < $1.lastConnected }), !last.endpoints.isEmpty {
                 connect(endpoints: last.endpoints, name: last.name, hostID: last.hostID, auto: true)
             }
         }
@@ -969,7 +961,7 @@ final class AppModel: ObservableObject {
     /// connect by itself when exactly one of the person's computers is online, as there is nothing
     /// to choose.
     private func connectToOnlyComputer() {
-        guard autoConnect, active, !autoPicked, Date().timeIntervalSince(activeSince) < 20 else { return }
+        guard active, !autoPicked, Date().timeIntervalSince(activeSince) < 20 else { return }
         switch connection.phase {
         case .connected, .connecting: return
         case .failed where connection.errorCode != MobilecoreErrCodeNetwork && connection.errorCode != MobilecoreErrCodeLost:
@@ -1290,6 +1282,7 @@ final class AppModel: ObservableObject {
         guard let p = pendingTerminal else { return }
         if let new = s.sessions.last(where: { !p.after.contains($0.sessionID) }) {
             pendingTerminal = nil
+            SavedTerminals.add(new.sessionID, in: s)
             terminalPath = [new]
         }
     }
@@ -1327,7 +1320,6 @@ final class AppModel: ObservableObject {
         case .newTerminal:
             tab = .terminals
             newTerminalSheet = true
-        case .photos, .files: sending = place
         case .chat: chatSheet = true
         case .browse: filesSheet = true
         case .forwards: portForwardSheet = true
@@ -2184,9 +2176,9 @@ final class AppModel: ObservableObject {
     /// The kind of the last account error, when the screen does something about it.
     @Published private(set) var accountErrorKind: AccountErrorKind?
     /// Set when anyremote://auth/email opens the app (the verification or new-password page's button):
-    /// 我的 › 账号 opens, and its form switches to the email sign-in and clears this.
+    /// 设置 › 账号 opens, and its form switches to the email sign-in and clears this.
     @Published var emailLinkPending = false
-    /// 我的 › 账号 is open by the app's doing (the email link), not a tap.
+    /// 设置 › 账号 is open by the app's doing (the email link), not a tap.
     @Published var showAccount = false
 
     func openedEmailLink() {

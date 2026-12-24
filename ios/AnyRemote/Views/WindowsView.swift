@@ -118,7 +118,7 @@ enum PinnedApps {
 
     static let recentKey = "windowsRecent"
 
-    /// Keeps which apps were open on a computer, to show while it isn't connected and none are added.
+    /// Keeps which apps were open on a computer, for a search to find while it isn't connected.
     static func saw(_ s: StateSnapshot) {
         sawTitles(s)
         let open = s.apps.filter { $0.category != "terminal" && !$0.windows.isEmpty }.prefix(5).map {
@@ -181,12 +181,12 @@ enum PinnedApps {
         }
     }
 
-    /// The apps of a computer that isn't connected: the ones added, else the ones last seen open there.
-    /// A search looks through both, and through the titles their windows had.
+    /// The apps of a computer that isn't connected: the ones added. A search looks through the ones last
+    /// seen open there too, and through the titles their windows had.
     static func listed(_ raw: String, _ recentRaw: String, _ c: Computer, query q: String = "") -> [RemoteAppLink] {
         let added = decode(raw).filter { $0.hostID == c.id }
         let recent = decode(recentRaw).filter { $0.hostID == c.id }
-        if q.isEmpty { return added.isEmpty ? recent : added }
+        if q.isEmpty { return added }
         let titles = titles()
         return (added + recent.filter { r in !added.contains { $0.appID == r.appID } }).filter { l in
             [c.name, l.appName, titles[l.id] ?? ""].contains { $0.localizedCaseInsensitiveContains(q) }
@@ -264,7 +264,7 @@ private struct OtherComputersPinned: View {
                     Text(found(query, in: link.appName))
                         .font(.body.weight(.semibold))
                         .foregroundStyle(off ? Color.secondary : Color.primary)
-                    Text(found(query, in: title.isEmpty ? "上次开着" : title + " · 上次开着"))
+                    Text(found(query, in: !title.isEmpty ? title + " · 上次开着" : added ? "点一下连接并打开" : "上次开着"))
                         .font(.subheadline).foregroundStyle(Color.secondary)
                 }
                 .lineLimit(1)
@@ -275,6 +275,9 @@ private struct OtherComputersPinned: View {
         }
         .buttonStyle(.plain)
         .disabled(off && !model.canWake(c))
+        .swipeActions {
+            if added { Button("删除", role: .destructive) { PinnedApps.remove(&pinnedRaw, link) } }
+        }
         .contextMenu {
             if added {
                 Button(role: .destructive) { PinnedApps.remove(&pinnedRaw, link) } label: {
@@ -473,6 +476,12 @@ private struct WindowList: View {
                                 Divider().padding(.leading, 46).padding(.top, 10)
                                 SubWindowRow(app: g.app, window: w, index: g.app.windows.firstIndex(where: { $0.windowID == w.windowID }) ?? 0)
                                     .padding(.top, 10)
+                            }
+                        }
+                        // Added to the page: it comes off, its windows stay open.
+                        .swipeActions {
+                            if pinned.contains(g.app.id) {
+                                Button("删除") { PinnedApps.toggle(&pinnedRaw, host: snapshot.host, app: g.app) }.tint(.red)
                             }
                         }
                     }

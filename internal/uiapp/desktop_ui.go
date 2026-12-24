@@ -199,7 +199,7 @@ func (a *App) sidebarRow(c *ui.Context, it sidebarItem) {
 type sideComputer struct {
 	id, name, ep string
 	eps          []string // all known addresses (LAN first, then Tailscale/WireGuard) for racing
-	via          string   // how it is reached: 附近 or Tailscale
+	via          string   // how it is reached: 局域网 or Tailscale
 	server       bool     // no screen to show: terminals only
 }
 
@@ -217,7 +217,7 @@ func (a *App) sidebarComputers() (online []sideComputer) {
 			continue
 		}
 		seen[dh.Host.HostID] = true
-		via := tr("附近")
+		via := tr("局域网")
 		switch dh.Source {
 		case "tailscale":
 			via = "Tailscale"
@@ -364,7 +364,7 @@ func sideFill(c *ui.Context, b ui.Element, selected bool) {
 
 // bestRoutes keeps one entry per computer: the one on the same network over Tailscale, in the
 // order found. Found both ways, a computer used to take whichever its scan listed first, so its row
-// flipped between 附近 and Tailscale, and its address with it, at every scan.
+// flipped between 局域网 and Tailscale, and its address with it, at every scan.
 func bestRoutes(found []discovery.DiscoveredHost) []discovery.DiscoveredHost {
 	rank := func(src string) int {
 		switch src {

@@ -268,8 +268,11 @@ struct ComputerList: View {
                             Button { withAnimation { CardSwipes.shared.open = nil; arranging = true } } label: { Image(systemName: "checklist") }
                                 .accessibilityLabel("排序和多选")
                         }
-                        Button { adding = true } label: { Image(systemName: "plus") }
-                            .accessibilityLabel("添加电脑")
+                        Menu {
+                            Button { adding = true } label: { Label("添加电脑", systemImage: "laptopcomputer") }
+                            Button { model.groupPrompt = GroupPrompt() } label: { Label("新建分组", systemImage: "folder.badge.plus") }
+                        } label: { Image(systemName: "plus") }
+                            .accessibilityLabel("添加电脑或分组")
                     }
                 }
             }
@@ -466,7 +469,7 @@ struct ComputerMenu: View {
         }
     }
 
-    private static let rows: [[ComputerMenuItem]] = [[.desktop, .windows, .terminals], [.send, .chat, .browse]]
+    private static let rows: [[ComputerMenuItem]] = [[.desktop, .windows, .terminals], [.chat, .browse, .forwards]]
 
     private func open(_ place: ComputerPlace) {
         if let computer { model.open(place, on: computer) } else if model.connection.phase == .connected { model.go(to: place) }
@@ -479,11 +482,6 @@ struct ComputerMenu: View {
         case .desktop: Button { pick { open(.desktop) } } label: { Label("桌面", systemImage: "display") }
         case .windows: Button { pick { open(.windows) } } label: { Label("窗口", systemImage: "macwindow.on.rectangle") }
         case .terminals: Button { pick { open(.terminals) } } label: { Label("终端", systemImage: "apple.terminal") }
-        case .send:
-            CardSubmenu(title: "传文件", symbol: "doc.on.doc", chevron: false) {
-                Button { pick { open(.photos) } } label: { Label("照片或视频", systemImage: "photo.on.rectangle") }
-                Button { pick { open(.files) } } label: { Label("文件", systemImage: "doc") }
-            }
         case .chat:
             Button { pick { open(.chat) } } label: {
                 Label(live && model.chat.unread ? "会话（有新内容）" : "会话", systemImage: "bubble.left.and.bubble.right")

@@ -318,9 +318,12 @@ private fun WindowList(model: AppModel, snapshot: StateSnapshot?, others: List<C
                     CardPart(i == 0, i == rows.size - 1) {
                         if (first) {
                             val st = model.status(w)
-                            AppRow(model, app, w,
-                                subtitle = st?.takeIf { it != AIStatus.IDLE }?.doing() ?: w.title.takeIf { it != app.name }.orEmpty(),
-                                status = st, query = query, onClick = { model.open(w) }, onLongClick = { sheetFor = app to w })
+                            // Added to the page: a swipe takes it off, its windows stay open.
+                            SwipeRow(app.id, "删除", enabled = app.id in lists.pickedOn(snapshot.host.hostId), action = { lists.togglePicked(snapshot.host.hostId, app.id) }) {
+                                AppRow(model, app, w,
+                                    subtitle = st?.takeIf { it != AIStatus.IDLE }?.doing() ?: w.title.takeIf { it != app.name }.orEmpty(),
+                                    status = st, query = query, onClick = { model.open(w) }, onLongClick = { sheetFor = app to w })
+                            }
                         } else SubRow(w, query, onClick = { model.open(w) }, onLongClick = { sheetFor = app to w })
                     }
                 }
@@ -332,7 +335,11 @@ private fun WindowList(model: AppModel, snapshot: StateSnapshot?, others: List<C
             elsewhere.forEach { (c, apps) ->
                 item(key = "h:${c.id}") { ComputerHeader(c.name, headerState(model, c), c.found) { if (query.isEmpty()) ComputerDots(model, c, AppModel.Tab.WINDOWS) } }
                 itemsIndexed(apps, key = { _, it -> "o:${c.id}/${it.id}" }) { i, app ->
-                    CardPart(i == 0, i == apps.size - 1) { SeenAppRow(model, c, app, query) }
+                    CardPart(i == 0, i == apps.size - 1) {
+                        val added = app.id in lists.pickedOn(c.id)
+                        val remove = { lists.togglePicked(c.id, app.id) }
+                        SwipeRow(app.id, "删除", enabled = added, action = remove) { SeenAppRow(model, c, app, query, remove.takeIf { added }) }
+                    }
                 }
             }
         }
@@ -392,14 +399,19 @@ private fun AppRow(
     }
 }
 
-/// An app last seen open on a computer that isn't connected: a tap connects and opens it.
+/// An app added on a computer that isn't connected, or found by a search: a tap connects and opens it.
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SeenAppRow(model: AppModel, c: Computer, app: SeenApp, query: String) {
+private fun SeenAppRow(model: AppModel, c: Computer, app: SeenApp, query: String, remove: (() -> Unit)?) {
+    var menu by remember { mutableStateOf(false) }
+    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+        DropdownMenuItem(text = { Text("从窗口页移除", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; remove?.invoke() })
+    }
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth()
-            .clickable(enabled = c.reach != Computer.Reach.OFFLINE, onClickLabel = "在 ${c.name} 上打开") { model.appLinks.open(RemoteAppLink(c.id, c.name, app.id, app.name)) }
+            .combinedClickable(enabled = c.reach != Computer.Reach.OFFLINE, onClickLabel = "在 ${c.name} 上打开", onLongClick = { menu = remove != null }) { model.appLinks.open(RemoteAppLink(c.id, c.name, app.id, app.name)) }
             .padding(horizontal = 16.dp, vertical = 8.dp).alpha(if (c.reach == Computer.Reach.OFFLINE) 0.55f else 1f),
     ) {
         AppIcon(model, app.id, app.name, 40.dp)

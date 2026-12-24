@@ -1,11 +1,12 @@
 import PhotosUI
 import SwiftUI
 
-/// 我的: the account, then what goes for this phone whatever computer it is on. What is a computer's own
+/// 设置: the account, then what goes for this phone whatever computer it is on. What is a computer's own
 /// (how it shows, 画质, 声音…) is in its 编辑 page.
 struct MeView: View {
     @EnvironmentObject private var model: AppModel
-    @AppStorage(NetworkStatus.pinnedKey) private var networkPinned = false
+
+    @State private var removing: AccountDevice?
 
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
@@ -14,28 +15,9 @@ struct MeView: View {
             List {
                 AccountsSection()
 
-                Section {
-                    Toggle(isOn: $networkPinned) {
-                        Label {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("画面上显示网络状态")
-                                Text("左上角一小列：延时、帧率和丢包").font(.footnote).foregroundStyle(Color.secondary)
-                            }
-                        } icon: { Image(systemName: "waveform.path.ecg") }
-                    }
-                } footer: {
-                    Text("显示方式、画质和声音跟着每台电脑走：在「电脑」页点那台电脑的「⋯」›「编辑」。底部按钮的顺序，看画面时长按那排按钮就能改。")
-                }
+                DevicesSection(removing: $removing)
 
                 Section {
-                    Toggle(isOn: $model.autoConnect) {
-                        Label {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("打开时自动连接")
-                                Text("连上次那台电脑").font(.footnote).foregroundStyle(Color.secondary)
-                            }
-                        } icon: { Image(systemName: "bolt.horizontal") }
-                    }
                     if !model.onSomeAccount {
                         NavigationLink {
                             OwnNetworksView()
@@ -53,6 +35,8 @@ struct MeView: View {
                     } label: {
                         Label("服务器密码和密钥", systemImage: "key")
                     }
+                } footer: {
+                    Text("显示方式、画质和声音跟着每台电脑走：在「电脑」页点那台电脑的「⋯」›「编辑」。底部按钮的顺序，看画面时长按那排按钮就能改。")
                 }
 
                 Section {
@@ -72,9 +56,18 @@ struct MeView: View {
                     }
                 }
             }
-            .navigationTitle("我的")
+            .navigationTitle("设置")
             .toolbarTitleDisplayMode(.inlineLarge)
             .navigationDestination(isPresented: $model.showAccount) { AccountView() }
+            .refreshable { if model.signedIn { await model.refreshAccount(showError: true) } }
+            .task { if model.signedIn { await model.refreshAccount() } }
+            .confirmationDialog("移除「\(removing.map(model.title) ?? "")」？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
+                Button("移除", role: .destructive) {
+                    if let d = removing { Task { await model.removeFromAccount(d) } }
+                }
+            } message: {
+                Text("它会被退出登录，之后连接要重新输配对码。")
+            }
         }
     }
 }
@@ -95,7 +88,7 @@ struct ChevronRow<Content: View>: View {
     }
 }
 
-/// 我的 › the one account row: 登录 while on no account (opening the one sign-in page); else who, and
+/// 设置 › the one account row: 登录 while on no account (opening the one sign-in page); else who, and
 /// 账号和网络 a tap away.
 struct AccountsSection: View {
     @EnvironmentObject private var model: AppModel
@@ -146,6 +139,46 @@ struct AccountsSection: View {
             return p.isEmpty ? "AnyRemote 账号" : "通过 \(SignInRecord.wayName(p)) 登录"
         case (false, true): return "\(model.tailnetShown?.service ?? "Tailscale") 已连接"
         default: return model.onSomeAccount ? "\(model.tailnetShown?.service ?? "Tailscale") 没连上" : "登录后，在外面也能连电脑"
+        }
+    }
+}
+
+/// 设置 › 设备: what is on the AnyRemote account; without one, what is online on Tailscale.
+private struct DevicesSection: View {
+    @EnvironmentObject private var model: AppModel
+    @Binding var removing: AccountDevice?
+
+    var body: some View {
+        let devices = model.signedIn && !model.accountPending ? model.account?.devices ?? [] : []
+        if !devices.isEmpty {
+            let online = Set(model.computers.mine.filter(\.found).map(\.id))
+            Section {
+                ForEach(devices.sorted { ($0.isSelf ? 0 : 1, $0.deviceName) < ($1.isSelf ? 0 : 1, $1.deviceName) }) { d in
+                    let name = model.title(d)
+                    row(d.symbol, name.isEmpty ? "设备" : name, d.isSelf ? "本机" : online.contains(d.deviceID) ? "在线" : "")
+                        .swipeActions {
+                            if !d.isSelf { Button("移除", role: .destructive) { removing = d } }
+                        }
+                }
+            } header: {
+                Text("设备")
+            } footer: {
+                if devices.count > 1 { Text("左滑可以移除一台设备。") }
+            }
+        } else if !model.signedIn, model.tailnet.running, !model.tailnet.onlinePeers.isEmpty {
+            Section("在线的设备") {
+                ForEach(model.tailnet.onlinePeers) { p in
+                    row(["iOS", "android"].contains(p.os ?? "") ? "iphone" : "laptopcomputer", p.name, p.ips.first ?? "")
+                }
+            }
+        }
+    }
+
+    private func row(_ symbol: String, _ name: String, _ value: String) -> some View {
+        LabeledContent {
+            Text(value)
+        } label: {
+            Label(name, systemImage: symbol).lineLimit(1)
         }
     }
 }
@@ -256,7 +289,6 @@ private struct SignedInView: View {
     @EnvironmentObject private var model: AppModel
     @State private var confirmSignOut = false
     @State private var confirmDelete = false
-    @State private var removing: AccountDevice?
     @State private var changePassword = false
 
     var body: some View {
@@ -273,36 +305,8 @@ private struct SignedInView: View {
                 }
             }
 
-            Section {
-                if let devices = model.account?.devices {
-                    ForEach(devices.sorted { ($0.isSelf ? 0 : 1, $0.deviceName) < ($1.isSelf ? 0 : 1, $1.deviceName) }) { d in
-                        HStack(spacing: 12) {
-                            Image(systemName: d.symbol)
-                                .foregroundStyle(d.isSelf ? Color.accentColor : Color.secondary)
-                                .frame(width: 28)
-                            Text(d.deviceName.isEmpty ? "设备" : model.title(d))
-                            Spacer()
-                            if d.isSelf {
-                                Text("本机").font(.subheadline).foregroundStyle(.secondary)
-                            }
-                        }
-                        .swipeActions {
-                            if !d.isSelf {
-                                Button("移除", role: .destructive) { removing = d }
-                            }
-                        }
-                    }
-                } else {
-                    ProgressView()
-                }
-            } header: {
-                Text("账号下的设备")
-            } footer: {
-                if let err = model.accountError {
-                    Text(err).foregroundStyle(.red)
-                } else {
-                    Text("左滑可以移除一台设备。移除后它会被退出登录，之后连接要重新输配对码。")
-                }
+            if let err = model.accountError {
+                Section { Text(err).foregroundStyle(.red) }
             }
 
             if !model.signIns.isEmpty {
@@ -346,13 +350,6 @@ private struct SignedInView: View {
         .task { await model.refreshAccount(showError: true) }
         .confirmationDialog("退出后，这台手机会离开账号，连电脑时又要输配对码。", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("退出登录", role: .destructive) { Task { await model.signOut() } }
-        }
-        .confirmationDialog("移除「\(removing.map(model.title) ?? "")」？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
-            Button("移除", role: .destructive) {
-                if let d = removing { Task { await model.removeFromAccount(d) } }
-            }
-        } message: {
-            Text("它会被退出登录，之后连接要重新输配对码。")
         }
         .sheet(isPresented: $changePassword) { ChangePasswordSheet() }
         .sheet(isPresented: Binding(get: { model.mergeOffer != nil }, set: { if !$0 { model.mergeOffer = nil } })) {

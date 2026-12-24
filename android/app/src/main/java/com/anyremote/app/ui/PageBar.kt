@@ -1,5 +1,9 @@
 package com.anyremote.app.ui
 
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.runtime.key
 import com.anyremote.app.core.HostInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -198,6 +202,27 @@ fun CardPart(first: Boolean, last: Boolean, modifier: Modifier = Modifier, conte
         if (!first) HorizontalDivider(Modifier.padding(start = 16.dp, end = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
         content()
     }
+}
+
+/// A row that a swipe to the left acts on: takes it off the list, or asks first. id: whose row it is,
+/// so that the one after it doesn't take over a swipe.
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SwipeRow(id: Any, label: String, enabled: Boolean = true, action: () -> Unit, content: @Composable () -> Unit) = key(id) {
+    val now by rememberUpdatedState(action)
+    // Never settles open: the list redraws without the row, or the question is asked over it.
+    val state = rememberSwipeToDismissBoxState(
+        confirmValueChange = { if (it == SwipeToDismissBoxValue.EndToStart) now(); false },
+        positionalThreshold = { it / 2 }, // not by a brush of the finger
+    )
+    SwipeToDismissBox(
+        state, enableDismissFromStartToEnd = false, gesturesEnabled = enabled,
+        backgroundContent = {
+            Box(contentAlignment = Alignment.CenterEnd, modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.error).padding(end = 20.dp)) {
+                Text(label, color = Color.White)
+            }
+        },
+    ) { Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)) { content() } }
 }
 
 /// The part of a name a search found, marked.

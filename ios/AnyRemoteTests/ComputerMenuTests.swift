@@ -11,7 +11,7 @@ final class ComputerMenuTests: XCTestCase {
         XCTAssertEqual(on.dropLast(), off.dropLast())
         XCTAssertEqual(on.last, [.disconnect])
         XCTAssertEqual(off.last, [.delete])
-        XCTAssertEqual(on.first, [.desktop, .windows, .terminals, .send, .chat, .browse, .forwards])
+        XCTAssertEqual(on.first, [.desktop, .windows, .terminals, .chat, .browse, .forwards])
     }
 
     func testWakingIsWherePowerIs() {

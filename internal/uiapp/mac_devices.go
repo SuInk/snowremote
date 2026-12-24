@@ -213,7 +213,7 @@ func (a *App) deviceRowMeta(c *ui.Context, d sideDevice) (string, ui.Color) {
 		if fail := a.failureAt(d.pc.ep); fail != "" {
 			return fail, t.Danger
 		}
-		via := firstNonEmpty(d.pc.via, tr("附近"))
+		via := firstNonEmpty(d.pc.via, tr("局域网"))
 		if locked {
 			return tr("已锁屏") + " · " + via, t.Warning
 		}
@@ -587,7 +587,7 @@ func (a *App) computerRouteSummary(d sideDevice, connected bool) string {
 		}
 		return "TCP"
 	}
-	return firstNonEmpty(d.pc.via, tr("附近"))
+	return firstNonEmpty(d.pc.via, tr("局域网"))
 }
 
 func (a *App) runRemotePower(c *ui.Context, action, doneToast string) {
