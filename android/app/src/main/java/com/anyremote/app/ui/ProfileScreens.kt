@@ -48,8 +48,6 @@ import androidx.compose.ui.unit.sp
 import com.anyremote.app.core.AccountModel
 import com.anyremote.app.core.AppModel
 import com.anyremote.app.stream.QualityMenu
-import com.anyremote.app.stream.BigBar
-import com.anyremote.app.stream.BigButtonsRow
 import com.anyremote.app.stream.StreamQuality
 import com.anyremote.app.stream.sound
 
@@ -75,16 +73,17 @@ fun ProfileGroup(acct: AccountModel) {
     val st = acct.status
     var editing by remember { mutableStateOf(false) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { acct.profile.setAvatar(app, it) } }
-    Group("个人资料") {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(16.dp, 10.dp)) {
-            AccountAvatar(acct, 56.dp)
-            Spacer(Modifier.width(8.dp))
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp)) {
+        Box(contentAlignment = Alignment.Center) {
+            AccountAvatar(acct, 84.dp)
+            if (acct.busy) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+        }
+        Row {
             TextButton(enabled = st?.active == true && !acct.working, onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text("更换头像") }
             if (!st?.avatarUrl.isNullOrEmpty()) TextButton(enabled = !acct.working, onClick = { acct.profile.removeAvatar() }) { Text("移除头像", color = MaterialTheme.colorScheme.error) }
-            Spacer(Modifier.weight(1f))
-            if (acct.busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
         }
-        Divider()
+    }
+    Group("") {
         Row2("昵称", st?.name?.takeIf { st.nameSet && it.isNotEmpty() } ?: "未设置") { if (st?.active == true) editing = true }
     }
     if (editing) {
@@ -115,7 +114,7 @@ fun SignInHistoryGroup(acct: AccountModel) {
     if (list.isEmpty()) return
     var all by remember { mutableStateOf(false) }
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-    Group("登录记录") {
+    Group("") {
         (if (all) list else list.take(6)).forEachIndexed { i, s ->
             if (i > 0) Divider()
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {

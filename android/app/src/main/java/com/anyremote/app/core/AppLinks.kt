@@ -53,10 +53,6 @@ class AppLinks private constructor(private val model: AppModel) {
     private data class Pending(val link: RemoteAppLink, val since: Long, var launched: Boolean, var dialed: Boolean)
     private var pending: Pending? = null
 
-    init {
-        model.onEvent(Mobilecore.EventSnapshot) { model.snapshot?.let { openPending(it) } }
-    }
-
     /// Opens one app of a computer full screen: connects to that computer if it isn't the one
     /// connected, launches the app if it has no window, then shows its window.
     fun open(link: RemoteAppLink) {
@@ -80,7 +76,9 @@ class AppLinks private constructor(private val model: AppModel) {
         }
     }
 
-    private fun openPending(s: StateSnapshot) {
+    /// Called with each snapshot once the model has it: onEvent's are told before, and would open the app
+    /// only at the one after, which on a quiet computer may be long in coming.
+    fun openPending(s: StateSnapshot) {
         val p = pending ?: return
         if (p.link.hostId.isNotEmpty() && s.host.hostId != p.link.hostId) {
             if (p.dialed) return // the old computer's last news; the app's one is on its way

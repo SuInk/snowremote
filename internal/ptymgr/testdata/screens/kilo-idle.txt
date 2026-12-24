@@ -1,0 +1,34 @@
+title: Kilo CLI
+
+
+
+
+
+
+
+                              ██  ██ ██🬺🬏   ██  ██   ██🬺🬏     ████ ██     ██🬺🬏
+                              ████🬺🬏 ▀▀██   ██  ▀▀ ██▀▀██   ██▀▀▀▀ ██     ▀▀██
+                              ██  ██ ██████ 🬁🬬████ 🬁🬬██▀▀   🬁🬬████ 🬁🬬████ ██████
+                              ▀▀  ▀▀ ▀▀▀▀▀▀   ▀▀▀▀   ▀▀       ▀▀▀▀   ▀▀▀▀ ▀▀▀▀▀▀
+
+
+                  ┃
+                  ┃  Ask anything... "Fix a TODO in the codebase"
+                  ┃
+                  ┃  Code  · Mock Mock
+                  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                                                  tab agents  ctrl+p commands
+
+
+
+
+
+
+
+
+                          ● Tip Override global tool settings per agent configuration
+
+
+
+
+  /Users/me/projects/kilo/web                              7.11.3

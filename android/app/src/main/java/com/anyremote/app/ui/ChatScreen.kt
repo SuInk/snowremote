@@ -3,6 +3,7 @@ package com.anyremote.app.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -81,6 +83,7 @@ fun ChatScreen(model: AppModel) {
     val items = chat.log.of(chat.currentHost())
     val connected = model.connection.connected
     val list = rememberLazyListState()
+    var clearing by remember { mutableStateOf(false) }
     LaunchedEffect(connected) {
         if (connected) chat.opened()
         // The computer tells of a new copy by itself only while a window is shown: ask.
@@ -88,19 +91,18 @@ fun ChatScreen(model: AppModel) {
     }
     LaunchedEffect(items.lastOrNull()?.id) { if (items.isNotEmpty()) list.animateScrollToItem(items.size - 1) }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        PageStatusBar()
+        if (clearing) AlertDialog(
+            onDismissRequest = { clearing = false },
+            title = { Text("清空和这台电脑的会话？") },
+            text = { Text("只清掉这里的记录，已经存到电脑的文件还在。") },
+            confirmButton = { TextButton(onClick = { clearing = false; chat.clear() }) { Text("清空", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { clearing = false }) { Text("取消") } },
+        )
         Scaffold(topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("聊天")
-                        Text(
-                            model.connection.host.hostname + if (connected) "" else "（未连接）",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
-                        )
-                    }
-                },
-                actions = { TextButton(onClick = close) { Text("完成") } },
-            )
+            ComputerPageBar("会话", model.connection.host.hostname + if (connected) " · 已连接" else " · 未连接", close) {
+                if (items.isNotEmpty()) TextButton(onClick = { clearing = true }) { Text("清空") }
+            }
         }) { inner ->
             Column(Modifier.padding(inner).consumeWindowInsets(inner).imePadding().fillMaxSize()) {
                 if (items.isEmpty()) {
@@ -145,18 +147,21 @@ private fun ChatRow(model: AppModel, it: ChatItem) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (it.mine) Alignment.End else Alignment.Start) {
         when (it.kind) {
             ChatItem.Kind.CLIP -> {
-                Text("${model.connection.host.hostname} 的剪贴板", style = small, color = quiet)
-                Box(Modifier.padding(top = 4.dp).widthIn(max = 300.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, shape).padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    SelectionContainer { Text(it.text, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium) }
+                Box(Modifier.widthIn(max = 300.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, shape).padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    SelectionContainer { Text(it.text) }
                 }
                 var copied by remember { mutableStateOf(false) }
-                TextButton(onClick = { model.chat.copy(it); copied = true }) { Text(if (copied) "已拷贝" else "拷贝") }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("电脑的剪贴板", style = small, color = quiet)
+                    TextButton(onClick = { model.chat.copy(it); copied = true }) { Text(if (copied) "已拷贝" else "拷贝") }
+                    DeleteButton(model, it)
+                }
             }
             ChatItem.Kind.TEXT -> {
                 Box(Modifier.widthIn(max = 300.dp).background(MaterialTheme.colorScheme.primary, shape).padding(horizontal = 14.dp, vertical = 10.dp)) {
                     SelectionContainer { Text(it.text, color = MaterialTheme.colorScheme.onPrimary) }
                 }
-                Status(it, "已放到电脑的剪贴板")
+                Status(model, it, "已放到电脑的剪贴板")
             }
             ChatItem.Kind.FILE -> {
                 val picture = it.picture
@@ -175,14 +180,18 @@ private fun ChatRow(model: AppModel, it: ChatItem) {
                     }
                     if (it.state == ChatItem.State.SENDING) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 }
-                Status(it, if (it.savedAs.isNotEmpty()) "已存到电脑：" + shortHomePath(it.savedAs) else "已存到电脑的 下载/AnyRemote")
+                Status(model, it, if (it.savedAs.isNotEmpty()) "已存到电脑：" + shortHomePath(it.savedAs) else "已存到电脑的 下载/AnyRemote")
             }
         }
     }
 }
 
 @Composable
-private fun Status(it: ChatItem, done: String) {
+private fun DeleteButton(model: AppModel, it: ChatItem) =
+    TextButton(onClick = { model.chat.delete(it) }) { Text("删除", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+
+@Composable
+private fun Status(model: AppModel, it: ChatItem, done: String) = Row(verticalAlignment = Alignment.CenterVertically) {
     Text(
         when (it.state) {
             ChatItem.State.SENDING -> if (it.size > 0 && it.sent > 0) "正在发送… ${it.sent * 100 / it.size}%" else "正在发送…"
@@ -192,8 +201,9 @@ private fun Status(it: ChatItem, done: String) {
         style = MaterialTheme.typography.labelSmall,
         color = if (it.state == ChatItem.State.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 2, overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(top = 4.dp).widthIn(max = 300.dp),
+        modifier = Modifier.widthIn(max = 240.dp),
     )
+    if (it.state != ChatItem.State.SENDING) DeleteButton(model, it)
 }
 
 /// The box at the bottom: attach, send the clipboard, type.
@@ -204,20 +214,25 @@ private fun Composer(model: AppModel, connected: Boolean) {
     var attach by remember { mutableStateOf(false) }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { chat.sendFiles(it) }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { chat.sendFiles(it) }
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 10.dp)) {
+    // The three buttons are the same circle; only 发送 is coloured.
+    val quiet = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest, contentColor = MaterialTheme.colorScheme.onSurface)
+    val round = Modifier.size(40.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
+    ) {
         Box {
-            IconButton(onClick = { attach = true }, enabled = connected) { Icon(Icons.Filled.Add, "发送文件或图片") }
+            FilledIconButton(onClick = { attach = true }, enabled = connected, colors = quiet, modifier = round) { Icon(Icons.Filled.Add, "发送文件或图片") }
             DropdownMenu(expanded = attach, onDismissRequest = { attach = false }) {
                 DropdownMenuItem(text = { Text("照片或视频") }, onClick = { attach = false; photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) })
                 DropdownMenuItem(text = { Text("文件") }, onClick = { attach = false; files.launch("*/*") })
             }
         }
-        IconButton(onClick = { if (!chat.sendClipboard()) model.alert = "手机剪贴板是空的" }, enabled = connected) { Icon(Icons.Outlined.ContentPaste, "发送剪贴板") }
+        FilledIconButton(onClick = { if (!chat.sendClipboard()) model.alert = "手机剪贴板是空的" }, enabled = connected, colors = quiet, modifier = round) { Icon(Icons.Outlined.ContentPaste, "发送剪贴板") }
         OutlinedTextField(
             draft, { draft = it }, placeholder = { Text("发到电脑的剪贴板", maxLines = 1) },
             maxLines = 4, shape = RoundedCornerShape(24.dp), modifier = Modifier.weight(1f),
         )
-        Spacer(Modifier.width(8.dp))
-        FilledIconButton(onClick = { chat.sendText(draft); draft = "" }, enabled = connected && draft.isNotBlank()) { Icon(Icons.Filled.ArrowUpward, "发送") }
+        FilledIconButton(onClick = { chat.sendText(draft); draft = "" }, enabled = connected && draft.isNotBlank(), modifier = round) { Icon(Icons.Filled.ArrowUpward, "发送") }
     }
 }

@@ -1,5 +1,7 @@
 package com.anyremote.app.ui
 
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
@@ -77,46 +79,32 @@ fun AccountGroup(model: AppModel) {
     var recoveryJoin by remember { mutableStateOf(false) }
     var changePassword by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var history by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<AccountDevice?>(null) }
     val st = acct.status
 
-    Group("") {
-        when {
-            acct.pending -> {
-                Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("等另一台设备批准", fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "已登录 ${acct.username}。在账号下的任意一台电脑或手机上批准这台手机，核对两边显示的数字一致。",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    Text(st?.approvalCode.orEmpty().ifEmpty { "··" }, fontSize = 44.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, letterSpacing = 8.sp)
-                    Spacer(Modifier.height(10.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text("等待中…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                Divider()
-                Row2("手边没有别的设备？用恢复码加入", "", color = MaterialTheme.colorScheme.primary) { recoveryJoin = true }
-                Divider()
-                Row2("退出登录", "", color = MaterialTheme.colorScheme.error) { acct.signOut() }
-            }
-            else -> {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                    AccountAvatar(acct, 40.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(acct.profile.name.ifEmpty { "已登录" }, fontWeight = FontWeight.SemiBold)
-                        val way = st?.provider?.takeIf { it.isNotEmpty() }?.let { wayName(it) }
-                        Text(way?.let { "通过 $it 登录" } ?: "AnyRemote 账号", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
+    if (acct.pending) Group("") {
+        Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("等另一台设备批准", fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "已登录 ${acct.username}。在账号下的任意一台电脑或手机上批准这台手机，核对两边显示的数字一致。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(14.dp))
+            Text(st?.approvalCode.orEmpty().ifEmpty { "··" }, fontSize = 44.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, letterSpacing = 8.sp)
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("等待中…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        Divider()
+        Row2("手边没有别的设备？用恢复码加入", "", color = MaterialTheme.colorScheme.primary) { recoveryJoin = true }
+        Divider()
+        Row2("退出登录", "", color = MaterialTheme.colorScheme.error) { acct.signOut() }
     }
 
     if (acct.signedIn && !acct.pending) {
@@ -132,7 +120,7 @@ fun AccountGroup(model: AppModel) {
                 DeviceRow(d, model.title(d)) { removing = d }
             }
         }
-        SignInHistoryGroup(acct)
+        if (acct.profile.signIns.isNotEmpty()) Group("") { IconRow(Icons.Outlined.History, "登录记录") { history = true } }
         Group("安全") {
             Row2("生成新的恢复码", "") { acct.newRecoveryCode() }
             Divider()
@@ -149,6 +137,7 @@ fun AccountGroup(model: AppModel) {
         Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 16.dp, bottom = 16.dp))
     }
 
+    if (history) SubPage("登录记录", { history = false }) { item { SignInHistoryGroup(acct) } }
     if (recoveryJoin) RecoveryJoinDialog(acct) { recoveryJoin = false }
     if (changePassword) ChangePasswordDialog(acct) { changePassword = false }
     if (confirmSignOut) {
@@ -182,11 +171,12 @@ fun AccountGroup(model: AppModel) {
 
 /// The account's ways to sign in: each bound one can be unbound (not the last), each missing one bound.
 @Composable
-private fun SignInMethodsGroup(acct: AccountModel) {
+private fun SignInMethodsGroup(acct: AccountModel, adding: Boolean = false) {
     val context = LocalContext.current
     val st = acct.status
     val only = (st?.identities?.size ?: 0) <= 1
     var unlinking by remember { mutableStateOf<AccountIdentity?>(null) }
+    var more by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { acct.loadProviders() }
 
     @Composable
@@ -218,25 +208,31 @@ private fun SignInMethodsGroup(acct: AccountModel) {
         }
     }
 
-    Group("登录方式") {
+    // adding: the page of those not bound yet; else the bound ones, with a row to that page.
+    val missing = mutableListOf<String>()
+    Group(if (adding) "" else "登录方式") {
         val p = acct.providers
         val rows = buildList<@Composable () -> Unit> {
             fun add(provider: String, on: Boolean, bind: () -> Unit) {
-                if (on || st?.identity(provider) != null) add { method(provider, wayName(provider), on, bind) }
+                val bound = st?.identity(provider) != null
+                if (!bound && on) missing += wayName(provider)
+                if (if (adding) on && !bound else bound) add { method(provider, wayName(provider), on, bind) }
             }
-            if (st?.identity("password") != null) add { method("password", "用户名和密码", false) {} }
+            if (!adding && st?.identity("password") != null) add { method("password", "用户名和密码", false) {} }
             add("github", p?.gitHubOn == true) { acct.signInWithGitHub(context, link = true) }
             add("google", p?.googleWebClientId != null) { acct.signInWithGoogle(context, link = true) }
             add("apple", p?.appleOn == true) { acct.signInWithApple(context, link = true) }
             add("discord", p?.discordOn == true) { acct.signInWithDiscord(context, link = true) }
             add("vercel", p?.vercelOn == true) { acct.signInWithVercel(context, link = true) }
-            if (st?.identity("email") != null) add { method("email", "邮箱", false) {} }
+            if (!adding && st?.identity("email") != null) add { method("email", "邮箱", false) {} }
             val keys = st?.identities.orEmpty().filter { it.provider == "passkey" }
-            keys.forEachIndexed { n, i -> add { boundRow(i, "Passkey ${n + 1}", "已添加") } }
+            if (!adding) keys.forEachIndexed { n, i -> add { boundRow(i, "Passkey ${n + 1}", "已添加") } }
             // After a merge the account can have two of a kind; the rows above show the first.
-            st?.identities.orEmpty().filter { it.provider != "passkey" && st?.identity(it.provider)?.id != it.id }
+            if (!adding) st?.identities.orEmpty().filter { it.provider != "passkey" && st?.identity(it.provider)?.id != it.id }
                 .forEach { i -> add { boundRow(i, wayName(i.provider), i.detail) } }
-            if (p?.passkey == true) add {
+            if (p?.passkey == true) missing += "Passkey"
+            if (!adding && missing.isNotEmpty()) add { IconRow(Icons.Outlined.Add, "绑定其他登录方式", missing.joinToString("、")) { more = true } }
+            if (adding && p?.passkey == true) add {
                 Row2(if (keys.isEmpty()) "添加 Passkey" else "再添加一个 Passkey", "", color = MaterialTheme.colorScheme.primary) { acct.addPasskey(context) }
             }
         }
@@ -246,11 +242,12 @@ private fun SignInMethodsGroup(acct: AccountModel) {
         }
     }
     Text(
-        "用其中任何一种都能登录这个账号，至少要留一种。",
+        if (adding) "绑定后，用哪一个登录，进的都是这个账号。" else "用其中任何一种都能登录这个账号，至少要留一种。",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
     )
 
+    if (more) SubPage("绑定其他登录方式", { more = false }) { item { SignInMethodsGroup(acct, adding = true) } }
     unlinking?.let { i ->
         AlertDialog(
             onDismissRequest = { unlinking = null },

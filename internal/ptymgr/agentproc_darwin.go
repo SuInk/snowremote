@@ -5,74 +5,59 @@ package ptymgr
 import (
 	"bytes"
 	"encoding/binary"
-	"time"
 
 	"golang.org/x/sys/unix"
 )
 
 const darwinSZOMB = 5 // zombie process state in ExternProc.P_stat
 
-func (u *unixPTY) AgentActive() (agent, remote bool) {
+func (u *unixPTY) Foreground() foreground {
 	if u.ptmx == nil || u.cmd == nil || u.cmd.Process == nil {
-		return false, false
+		return foreground{}
 	}
-	rootPID := u.cmd.Process.Pid
-	fgPGID, err := unix.IoctlGetInt(int(u.ptmx.Fd()), unix.TIOCGPGRP)
-	if err != nil || fgPGID <= 0 {
-		fgPGID = rootPID
+	root := u.cmd.Process.Pid
+	f := foreground{id: u.ForegroundID()}
+	if f.id == 0 {
+		f.id = root
 	}
+	if c, ok := u.cachedForeground(f.id); ok {
+		return c
+	}
+	defer func() { u.cacheForeground(f) }()
 
-	now := time.Now()
-	u.agentMu.Lock()
-	if fgPGID == u.agentPGID && now.Sub(u.agentAt) < 400*time.Millisecond {
-		a, r := u.cachedAgent, u.cachedRemote
-		u.agentMu.Unlock()
-		return a, r
-	}
-	u.agentMu.Unlock()
-
-	// Fast path: when an interactive shell puts a foreground job in its own process group, the
-	// process group leader (PID == fgPGID) is usually the command itself.
-	if fgPGID != rootPID {
-		if args := darwinProcArgs(fgPGID); len(args) > 0 {
-			a, r := classifyArgv(args)
-			if a || r {
-				u.storeAgentCache(fgPGID, now, a, r)
-				return a, r
-			}
+	if f.id == root {
+		// The shell itself, unless it was replaced by a program (exec) or runs one without job control.
+		args := darwinProcArgs(root)
+		if isWaitingShell(args) {
+			f.atPrompt = true
+			return f
 		}
+		if len(args) > 0 && !isRuntimeWrapper(cleanBinName(args[0])) {
+			f.agent, f.remote = classifyArgv(args)
+		}
+	} else {
+		// A job's leader is usually the command itself.
+		f.agent, f.remote = classifyArgv(darwinProcArgs(f.id))
 	}
-
-	// Inspect all processes in the PTY's foreground process group (catches wrapper scripts and
-	// non-job-control shells whose children share rootPID's process group).
-	if procs, err := unix.SysctlKinfoProcSlice("kern.proc.pgrp", fgPGID); err == nil {
+	if f.agent || f.remote {
+		return f
+	}
+	// The rest of the group: what wrapper scripts and shells without job control started.
+	if procs, err := unix.SysctlKinfoProcSlice("kern.proc.pgrp", f.id); err == nil {
 		for i := range procs {
-			if procs[i].Proc.P_stat == darwinSZOMB {
-				continue
-			}
 			pid := int(procs[i].Proc.P_pid)
-			if pid <= 0 || pid == rootPID {
+			if procs[i].Proc.P_stat == darwinSZOMB || pid <= 0 || pid == root {
 				continue
 			}
-			if a, r := classifyArgv(darwinProcArgs(pid)); a {
-				u.storeAgentCache(fgPGID, now, true, false)
-				return true, false
-			} else if r {
-				remote = true
+			a, r := classifyArgv(darwinProcArgs(pid))
+			if a {
+				f.agent, f.remote = true, false
+				return f
 			}
+			f.remote = f.remote || r
 		}
 	}
-	u.storeAgentCache(fgPGID, now, false, remote)
-	return false, remote
-}
-
-func (u *unixPTY) storeAgentCache(pgid int, at time.Time, agent, remote bool) {
-	u.agentMu.Lock()
-	u.agentPGID = pgid
-	u.agentAt = at
-	u.cachedAgent = agent
-	u.cachedRemote = remote
-	u.agentMu.Unlock()
+	return f
 }
 
 // darwinProcArgs reads a process's argv via sysctl kern.procargs2 without spawning any subprocess.

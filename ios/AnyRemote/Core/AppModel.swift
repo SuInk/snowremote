@@ -123,7 +123,9 @@ final class AppModel: ObservableObject {
     @Published var portForwardSheet = false
     /// The computer's files (电脑文件) sheet is up.
     @Published var filesSheet = false
-    /// The conversation with the computer (互传), and its sheet is up.
+    /// 新建终端 on the connected computer: what it starts with is being picked, over 终端.
+    @Published var newTerminalSheet = false
+    /// The conversation with the computer (会话), and its sheet is up.
     let chat = ChatModel()
     @Published var chatSheet = false
     /// Downloads and uploads of the file browser, by id: how far along (0–1).
@@ -239,6 +241,7 @@ final class AppModel: ObservableObject {
     /// they show 待回复 until opened, and count in the tab badges.
     @Published private(set) var unseen: Set<String> = []
     private var lastAIStatus: [String: AIStatus] = [:]
+    private var aiHost = "" // the computer both are about
 
     /// A file on its way to the computer (the progress capsule), and files shared in from other apps.
     @Published var upload: Upload?
@@ -266,6 +269,10 @@ final class AppModel: ObservableObject {
     private var pendingTerminal: (title: String, after: Set<String>)?
     /// A terminal from last time that was tapped, to open once its computer is connected.
     @Published private(set) var wantedTerminal: (hostID: String, hostName: String, terminal: SavedTerminal)?
+    /// What was picked in the ⋯ of a computer not connected yet, to open once it is.
+    private var wantedPlace: (hostID: String, place: ComputerPlace)?
+    /// 传文件 to the connected computer: picking what (.photos or .files).
+    @Published var sending: ComputerPlace?
     /// Icons of the connected computer's apps, by app ID.
     @Published private(set) var icons: [String: UIImage] = [:]
     /// The connected computer's installed apps, once 切换 asked for them.
@@ -570,6 +577,8 @@ final class AppModel: ObservableObject {
                 // 电脑 or 设置, on to 窗口; switching from 窗口 or 终端 stays put).
                 if was != .connected, !reconnected {
                     showComputers = false
+                    if !wantedName.isEmpty { rename(id: s.host.hostID, to: wantedName) }
+                    wantedName = ""
                 }
             case .failed:
                 enteringDesktop = false
@@ -580,6 +589,7 @@ final class AppModel: ObservableObject {
                     scheduleReconnect() // not back yet: try again in a while
                 } else {
                     stopReconnecting()
+                    if let w = wantedPlace, waking[w.hostID] == nil { wantedPlace = nil } // its card says why
                     // One being woken is tried a few times before it answers.
                     if let w = wantedTerminal, waking[w.hostID] == nil {
                         wantedTerminal = nil
@@ -617,6 +627,7 @@ final class AppModel: ObservableObject {
                 SavedTerminals.saw(s)
                 openPendingTerminal(in: s)
                 openWantedTerminal(in: s)
+                openWantedPlace(in: s)
                 openPendingApp(in: s)
                 openDesktopIfNew(s)
                 loadIcons(for: s)
@@ -720,6 +731,9 @@ final class AppModel: ObservableObject {
     /// Something that was working and now isn't finished while you weren't looking: remember it
     /// until you open it.
     private func noteAIStatus(_ s: StateSnapshot) {
+        if aiHost != s.host.hostID { // another computer has the same window numbers
+            (aiHost, unseen, lastAIStatus) = (s.host.hostID, [], [:])
+        }
         var now: [String: AIStatus] = [:]
         for w in s.apps.flatMap(\.windows) { if let st = w.aiStatus { now["w:\(w.windowID)"] = st } }
         for t in s.sessions { if let st = t.aiStatus { now["t:\(t.sessionID)"] = st } }
@@ -727,7 +741,7 @@ final class AppModel: ObservableObject {
         for (key, st) in now {
             if st == .working || st == .approval {
                 unseen.remove(key)
-            } else if lastAIStatus[key] == .working, key != open, !terminalPath.contains(where: { "t:\($0.sessionID)" == key }) {
+            } else if lastAIStatus[key] == .working || lastAIStatus[key] == .approval, key != open, !terminalPath.contains(where: { "t:\($0.sessionID)" == key }) {
                 unseen.insert(key)
             }
         }
@@ -765,8 +779,10 @@ final class AppModel: ObservableObject {
 
     /// ask: a computer that doesn't know this phone may ask its person to let it in. Only for one tapped.
     func connect(endpoints: String, name: String = "", hostID: String = "", auto: Bool = false, ask: Bool = false) {
+        wantedName = ""
         stopReconnecting()
         if wantedTerminal?.hostID != hostID { wantedTerminal = nil }
+        if wantedPlace?.hostID != hostID { wantedPlace = nil }
         if !auto { restoreDesktopOn = "" } // another computer picked
         autoDialed = auto
         dialing = (hostID, name)
@@ -780,6 +796,7 @@ final class AppModel: ObservableObject {
     /// A computer tapped in the list: its whole desktop, connecting first when it isn't yet.
     func switchTo(_ c: Computer) {
         wantedTerminal = nil
+        wantedPlace = nil
         // The one already connected (or connecting) isn't dialed again: after a failure or a
         // disconnect the last computer is still in `connection.host`, and tapping it must try again.
         let live = connection.phase == .connected || connection.isConnecting
@@ -804,16 +821,22 @@ final class AppModel: ObservableObject {
 
     /// A computer at an address typed in, as on a ZeroTier or EasyTier network: nil, or what is wrong
     /// with it. The first time, the person at the computer is asked; from then on it is in the list.
-    func connect(address: String) -> String? {
+    /// `named`: what to call it on this phone, once connected; "" its own name.
+    func connect(address: String, named: String = "") -> String? {
         let ep = MobilecoreAddressEndpoint(address)
         if ep.isEmpty { return "这不像一个地址，应该像 10.147.17.20 这样" }
         wantedTerminal = nil
+        wantedPlace = nil
         streaming = nil
         terminalPath = []
         openDesktopNext = true
         connect(endpoints: ep, name: address.trimmingCharacters(in: .whitespaces), ask: true)
+        wantedName = named.trimmingCharacters(in: .whitespacesAndNewlines)
         return nil
     }
+
+    /// What to call the computer being connected to by its address, once it answers.
+    private var wantedName = ""
 
     /// Set when the computer a try failed on turns up again, so its row stops showing the failure.
     @Published private(set) var failureCleared = false
@@ -879,6 +902,7 @@ final class AppModel: ObservableObject {
         enteringDesktop = false
         pendingApp = nil // cancelled on the way to an app: the next computer doesn't open it
         wantedTerminal = nil
+        wantedPlace = nil
         core?.disconnect()
     }
 
@@ -1273,7 +1297,52 @@ final class AppModel: ObservableObject {
     /// Goes back to a terminal from last time: connects to its computer (waking it when it sleeps) and
     /// opens it there, not the desktop.
     func open(terminal t: SavedTerminal, on c: Computer) {
+        wantedPlace = nil
         wantedTerminal = (c.id, c.name, t)
+        dialToOpen(c)
+    }
+
+    /// Something in a computer's ⋯: at once when it is connected, else once it is (waking it when it
+    /// sleeps), so that ⋯ has the same in it either way.
+    func open(_ place: ComputerPlace, on c: Computer) {
+        if connection.phase == .connected, connection.host.hostID == c.id, snapshot != nil {
+            go(to: place)
+        } else if place == .desktop, !(c.reach == .offline && canWake(c)) {
+            switchTo(c) // as tapping the card
+        } else {
+            wantedTerminal = nil
+            wantedPlace = (c.id, place)
+            dialToOpen(c)
+        }
+    }
+
+    /// Something of the computer connected.
+    func go(to place: ComputerPlace) {
+        showComputers = false
+        switch place {
+        case .desktop:
+            if let s = snapshot, let d = preferredDisplay(s.displays) { streaming = .desktop(d) }
+        case .windows: tab = .windows
+        case .terminals: tab = .terminals
+        case .newTerminal:
+            tab = .terminals
+            newTerminalSheet = true
+        case .photos, .files: sending = place
+        case .chat: chatSheet = true
+        case .browse: filesSheet = true
+        case .forwards: portForwardSheet = true
+        }
+    }
+
+    private func openWantedPlace(in s: StateSnapshot) {
+        // Another computer's: the last news of the one being left.
+        guard let w = wantedPlace, w.hostID == s.host.hostID, connection.phase == .connected else { return }
+        wantedPlace = nil
+        go(to: w.place)
+    }
+
+    /// Connects for what is to be opened there, in place of its desktop.
+    private func dialToOpen(_ c: Computer) {
         pendingApp = nil
         restoringLastOpen = false
         restoreDesktopOn = ""
@@ -1563,11 +1632,13 @@ final class AppModel: ObservableObject {
             }
             waking[id] = nil
             if wantedTerminal?.hostID == id, !connection.isConnecting { wantedTerminal = nil } // it never came up
+            if wantedPlace?.hostID == id, !connection.isConnecting { wantedPlace = nil }
         }
     }
 
     func forget(_ c: Computer) {
         SavedTerminals.forget(c.id)
+        PinnedApps.forget(c.id)
         saved.removeAll { $0.hostID == c.id }
         persistSaved()
         if !nearby.contains(where: { $0.hostID == c.id }) {

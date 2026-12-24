@@ -4,7 +4,7 @@ import Mobilecore
 import SwiftUI
 import UIKit
 
-// 互传: everything that goes between this phone and the connected computer, as a conversation: text
+// 会话: everything that goes between this phone and the connected computer, as a conversation: text
 // typed here lands on the computer's clipboard; photos and files are saved in its 下载/AnyRemote;
 // what the computer copies arrives here, ready to copy. The Mac app has the same (mac_chat.go), and
 // the Android app (Chat.kt). Kept in memory only: what was copied is never saved.
@@ -53,6 +53,11 @@ struct ChatLog {
         if let i = items.firstIndex(where: { $0.id == id }) { change(&items[i]) }
     }
 
+    /// Takes one away. What the clipboards held stays known, so that it doesn't arrive again.
+    mutating func remove(_ id: Int) { items.removeAll { $0.id == id } }
+
+    mutating func clear(_ hostID: String) { items.removeAll { $0.hostID == hostID } }
+
     /// The last text either side put on a clipboard, so that an echo isn't shown as an arrival.
     mutating func sent(_ hostID: String, _ text: String) { lastText[hostID] = text }
 
@@ -73,7 +78,7 @@ struct ChatLog {
 @MainActor
 final class ChatModel: ObservableObject {
     @Published private(set) var log = ChatLog()
-    /// Something arrived while 互传 wasn't open.
+    /// Something arrived while 会话 wasn't open.
     @Published private(set) var unread = false
     var isOpen = false
     private var hostID = ""
@@ -92,7 +97,7 @@ final class ChatModel: ObservableObject {
         quietUntil = Date().addingTimeInterval(3)
     }
 
-    /// 互传 came on screen, or the computer connected with it open.
+    /// 会话 came on screen, or the computer connected with it open.
     func opened(_ model: AppModel) {
         unread = false
         quietUntil = Date().addingTimeInterval(3)
@@ -100,7 +105,7 @@ final class ChatModel: ObservableObject {
     }
 
     func arrived(_ text: String, from id: String) {
-        // Asked every few seconds: the same again must not publish, which would redraw 互传.
+        // Asked every few seconds: the same again must not publish, which would redraw 会话.
         guard log.isNew(id, text) else { return }
         if log.arrived(id, text), !isOpen, Date() > quietUntil { unread = true }
     }
@@ -176,7 +181,7 @@ final class ChatModel: ObservableObject {
         }
     }
 
-    /// How far an upload is; answers whether it is one of 互传's.
+    /// How far an upload is; answers whether it is one of 会话's.
     func progress(_ id: String, sent: Int64, total: Int64) -> Bool {
         guard let u = uploading, u.id == id else { return false }
         log.update(u.item) {
@@ -202,6 +207,10 @@ final class ChatModel: ObservableObject {
             }
         }
     }
+
+    /// 删除 and 清空: only what is listed here. Files stay on the computer.
+    func delete(_ item: ChatItem) { log.remove(item.id) }
+    func clear(_ hostID: String) { log.clear(hostID) }
 
     /// 拷贝: an arrived text onto this phone's clipboard.
     func copy(_ item: ChatItem) { UIPasteboard.general.string = item.text }

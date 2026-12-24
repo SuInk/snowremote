@@ -1,8 +1,11 @@
 package com.anyremote.app.ui
 
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -42,15 +46,11 @@ import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.NetworkCheck
-import androidx.compose.material.icons.outlined.SwapVert
-import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material3.Icon
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.anyremote.app.stream.BigBar
 import com.anyremote.app.stream.NetworkStatus
-import com.anyremote.app.stream.SavedStreamBarEditor
 import com.anyremote.app.core.AppModel
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.remember
@@ -70,10 +70,8 @@ import androidx.compose.material3.TextButton
 fun SettingsScreen(model: AppModel) {
     val prefs = LocalContext.current.getSharedPreferences("anyremote", Context.MODE_PRIVATE)
     var page by remember { mutableStateOf<String?>(null) }
-    var big by remember { mutableStateOf(prefs.getBoolean(BigBar.KEY, BigBar.STANDARD)) }
-    fun turnBig(v: Boolean) { big = v; prefs.edit().putBoolean(BigBar.KEY, v).apply() }
     var pinned by remember { mutableStateOf(prefs.getBoolean(NetworkStatus.PINNED, false)) }
-    Scaffold(topBar = { CenterAlignedTopAppBar(title = { Text("我的") }) }) { inner ->
+    Scaffold(topBar = { TopAppBar(title = { Text("我的", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold) }) }) { inner ->
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = inner.calculateTopPadding() + 8.dp, bottom = 24.dp)) {
             item {
                 val acct = model.account
@@ -97,16 +95,12 @@ fun SettingsScreen(model: AppModel) {
             }
             item {
                 Group("") {
-                    SwitchRow("大按钮", BigBar.NOTE, big, Icons.Outlined.TouchApp) { turnBig(it) }
-                    Divider(56.dp)
-                    IconRow(Icons.Outlined.SwapVert, "底部按钮的顺序") { page = "bar" }
-                    Divider(56.dp)
                     SwitchRow("画面上显示网络状态", "左上角一小列：延时、帧率和丢包", pinned, Icons.Outlined.NetworkCheck) {
                         pinned = it
                         prefs.edit().putBoolean(NetworkStatus.PINNED, it).apply()
                     }
                 }
-                Note("显示方式、画质和声音跟着每台电脑走：在「电脑」页点那台电脑的「⋯」›「编辑」。")
+                Note("显示方式、画质和声音跟着每台电脑走：在「电脑」页点那台电脑的「⋯」›「编辑」。底部按钮的顺序，看画面时长按那排按钮就能改。")
             }
             item {
                 Group("") {
@@ -119,15 +113,21 @@ fun SettingsScreen(model: AppModel) {
                     IconRow(Icons.Outlined.Key, "服务器密码和密钥") { page = "keys" }
                 }
             }
-            item { Group("") { IconRow(Icons.Outlined.Info, "关于 AnyRemote", value = appVersion()) { page = "about" } } }
+            item {
+                Group("") {
+                    IconRow(Icons.Outlined.ChatBubbleOutline, "反馈") { page = "feedback" }
+                    Divider(56.dp)
+                    IconRow(Icons.Outlined.Info, "关于 AnyRemote", value = appVersion()) { page = "about" }
+                }
+            }
         }
     }
     val back = { page = null }
     when (page) {
         "network" -> NetworkAccountsPage(model, back)
+        "feedback" -> FeedbackPage(model, back)
         "own" -> OwnNetworksPage(model, back)
         "signin" -> SignInPage(model, back)
-        "bar" -> SavedStreamBarEditor(big, { turnBig(it) }, back)
         "keys" -> Dialog(onDismissRequest = back, properties = DialogProperties(usePlatformDefaultWidth = false)) { SshCredentialsScreen(model, back) }
         "about" -> SubPage("关于", back) {
             item {
@@ -153,7 +153,8 @@ internal fun SignInPage(model: AppModel, close: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SubPage(title: String, onClose: () -> Unit, back: String = "返回", action: @Composable () -> Unit = {}, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        PageStatusBar()
         BackHandler(onBack = onClose)
         Scaffold(topBar = {
             CenterAlignedTopAppBar(
@@ -163,8 +164,8 @@ internal fun SubPage(title: String, onClose: () -> Unit, back: String = "返回"
             )
         }) { inner ->
             LazyColumn(
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = inner.calculateTopPadding() + 8.dp, bottom = 24.dp),
-                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = inner.calculateTopPadding() + 8.dp, bottom = inner.calculateBottomPadding() + 24.dp),
+                modifier = Modifier.consumeWindowInsets(inner).imePadding().fillMaxSize(),
                 content = content,
             )
         }
@@ -201,7 +202,7 @@ internal fun Row2(label: String, value: String, color: Color = Color.Unspecified
 
 /// The version this app was built as (build.gradle.kts).
 @Composable
-private fun appVersion(): String {
+internal fun appVersion(): String {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     return remember { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName.orEmpty() }
 }

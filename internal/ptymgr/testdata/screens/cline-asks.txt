@@ -1,0 +1,35 @@
+title: > RUNIT please
+
+ ❯ RUNIT please
+
+ ⠧ run_commands(touch a.txt)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ Cline needs permission
+
+ Approve tool call?
+
+ run_commands
+
+   $ touch a.txt
+
+  [y] Approve   [n] Deny
+
+
+ mock (5) $0.00                                                                            ○ Plan ● Act (Tab)
+ web
+ Auto-approve all disabled (Shift+Tab)

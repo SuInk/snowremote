@@ -1,5 +1,10 @@
 package com.anyremote.app.ui
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.AddBox
+import androidx.compose.material.icons.outlined.MoreHoriz
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -81,6 +86,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AppModel
+import com.anyremote.app.core.ListSort
+import com.anyremote.app.core.ManualOrder
+import com.anyremote.app.core.lists
 import com.anyremote.app.core.SshHost
 import com.anyremote.app.core.SshSession
 import com.anyremote.app.core.VoiceBar
@@ -94,17 +102,23 @@ import kotlinx.coroutines.launch
 // region The 服务器 list on 设备
 
 /// Servers reached over SSH, under the computers: tap for a terminal, hold to edit or delete.
+internal fun orderedServers(model: AppModel, sort: ListSort, query: String = ""): List<SshHost> = model.lists.sorted(
+    model.ssh.hosts.filter { query.isEmpty() || it.label.contains(query, true) || it.addr.contains(query, true) },
+    sort, ManualOrder.SERVERS, false, { it.id }, { it.displayTitle },
+)
+
 @Composable
-internal fun ServersSection(model: AppModel) {
+internal fun ServersSection(model: AppModel, query: String = "", sort: ListSort = ListSort.MANUAL, plain: Boolean = false) {
     var editing by remember { mutableStateOf<SshHost?>(null) }
     var deleting by remember { mutableStateOf<SshHost?>(null) }
-    val hosts = model.ssh.hosts
+    val hosts = orderedServers(model, sort, query)
 
     // Only once a server is added: adding one is in the + menu.
     if (hosts.isEmpty()) return
-    Text("服务器", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, top = 20.dp, bottom = 6.dp))
+    Text("服务器", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = if (plain) 16.dp else 8.dp, top = 20.dp, bottom = 6.dp))
     run {
-        Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f), modifier = Modifier.padding(bottom = 12.dp)) {
+        // plain: as the cards of 终端, not those of 电脑.
+        Surface(shape = RoundedCornerShape(14.dp), color = if (plain) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f), contentColor = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(bottom = 12.dp)) {
             Column {
                 hosts.forEachIndexed { i, h ->
                     if (i > 0) HorizontalDivider(Modifier.padding(start = 60.dp), color = MaterialTheme.colorScheme.outlineVariant)
@@ -138,7 +152,7 @@ private fun ServerRow(h: SshHost, onOpen: () -> Unit, onEdit: () -> Unit, onDele
             modifier = Modifier
                 .fillMaxWidth()
                 .combinedClickable(onClick = onOpen, onLongClick = { menu = true })
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp).heightIn(min = 48.dp),
         ) {
             Icon(if (h.isDesktop) Icons.Outlined.DesktopWindows else Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
             Spacer(Modifier.width(16.dp))
@@ -150,10 +164,21 @@ private fun ServerRow(h: SshHost, onOpen: () -> Unit, onEdit: () -> Unit, onDele
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text("编辑") }, onClick = { menu = false; onEdit() })
-            DropdownMenuItem(text = { Text("删除", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; onDelete() })
+            Box {
+                val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreHoriz, "${h.displayTitle} 的更多操作", tint = quiet) }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text(if (h.isDesktop) "桌面" else "新建终端") },
+                        leadingIcon = { Icon(if (h.isDesktop) Icons.Outlined.DesktopWindows else Icons.Outlined.AddBox, null, tint = quiet) },
+                        onClick = { menu = false; onOpen() },
+                    )
+                    DropdownMenuItem(text = { Text("编辑") }, leadingIcon = { Icon(Icons.Outlined.Edit, null, tint = quiet) }, onClick = { menu = false; onEdit() })
+                    HorizontalDivider()
+                    val red = MaterialTheme.colorScheme.error
+                    DropdownMenuItem(text = { Text("删除", color = red) }, leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = red) }, onClick = { menu = false; onDelete() })
+                }
+            }
         }
     }
 }
@@ -202,8 +227,13 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, close: () -> Unit)
                 .navigationBarsPadding()
                 .padding(bottom = 16.dp),
         ) {
-            Text(if (editing == null) "添加服务器" else "编辑服务器", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(if (editing == null) "添加电脑" else "编辑", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                else TextButton(onClick = { submit() }, enabled = addr.isNotBlank() && (user.isNotBlank() || kind == "vnc")) {
+                    Text(if (editing == null) "添加" else "保存", fontWeight = FontWeight.SemiBold)
+                }
+            }
             Text(
                 when (kind) {
                     "vnc" -> "看整个桌面：Mac 的「屏幕共享」、Linux 的 VNC、树莓派。"
@@ -226,11 +256,6 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, close: () -> Unit)
                 }
             }
             Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
-                name, { name = it }, label = { Text("名称（可不填）") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-            )
-            Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth()) {
                 OutlinedTextField(
                     addr, { addr = it }, label = { Text("地址") }, singleLine = true, modifier = Modifier.weight(1f),
@@ -246,8 +271,12 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, close: () -> Unit)
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 user, { user = it }, label = { Text(if (kind == "vnc") "用户名（连 Mac 时填，其他可不填）" else "用户名") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { submit() }),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next),
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                name, { name = it }, label = { Text("名称（可不填）") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             )
             if (kind != "ssh") {
                 Spacer(Modifier.height(12.dp))
@@ -271,12 +300,6 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, close: () -> Unit)
                 Spacer(Modifier.height(8.dp))
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
-            Spacer(Modifier.height(16.dp))
-            Button(onClick = { submit() }, enabled = !busy && addr.isNotBlank() && (user.isNotBlank() || kind == "vnc"), modifier = Modifier.fillMaxWidth().height(50.dp)) {
-                if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                else Text(if (editing == null) "添加" else "保存")
-            }
-            TextButton(onClick = close, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("取消") }
         }
     }
 }

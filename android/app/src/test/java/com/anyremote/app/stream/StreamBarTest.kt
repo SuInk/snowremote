@@ -56,6 +56,19 @@ class StreamBarTest {
         assertEquals(standard, standard.arrange(listOf(KEYBOARD, APPS)))
     }
 
+    @Test fun rearrangeLeavesTheOthersWhereTheyAre() {
+        // Skydive has nothing to do on this screen.
+        val l = standard.rearrange(listOf(DISPLAY, APPS, FILES, KEYBOARD, VOICE))
+        assertEquals(listOf(DISPLAY, APPS, FILES, SKYDIVE, KEYBOARD, VOICE), l.visible)
+        assertEquals(l, l.rearrange(listOf(APPS, PASTE))) // 粘贴 isn't shown
+    }
+
+    @Test fun anAddedOneGoesLast() {
+        val l = standard.append(MOUSE)
+        assertEquals(MOUSE, l.visible.last())
+        assertEquals(l, StreamBarLayout.of(l.saved))
+    }
+
     @Test fun displayIsEditedTheSameWay() {
         val first = DisplayLayout.of("")
         assertEquals(emptyList<DisplayItem>(), first.hiddenItems)
@@ -68,7 +81,7 @@ class StreamBarTest {
         )
         assertEquals(listOf(DisplayItem.COLUMNS), again.hiddenItems)
         val none = again.visible.fold(again) { a, i -> a.hide(i) }
-        assertEquals(emptyList<DisplayItem>(), DisplayLayout.of(none.saved).visible) // 编辑布局 is there all the same
+        assertEquals(emptyList<DisplayItem>(), DisplayLayout.of(none.saved).visible) // 编辑 is there all the same
     }
 
     @Test fun displayComesSortedByKind() {
@@ -80,19 +93,5 @@ class StreamBarTest {
     @Test fun theTwoAreKeptApart() {
         assertNotEquals(StreamBarLayout.KEY, DisplayLayout.KEY)
         assertNotEquals("streamBar", StreamBarLayout.KEY) // 0.2.3's, a row with other buttons
-    }
-
-    @Test
-    fun bigButtonsShareTheLinesEvenly() {
-        assertEquals(5, BigBar.columns(9, 344f)) // 360 dp: 5 and 4
-        assertEquals(5, BigBar.columns(9, 377f)) // 393
-        assertEquals(4, BigBar.columns(4, 377f)) // all in one
-        assertEquals(4, BigBar.columns(7, 377f)) // 4 and 3, not 6 and 1
-        assertEquals(6, BigBar.columns(6, 344f)) // as the row comes: one line
-        assertEquals(6, BigBar.columns(6, 347f))
-        assertEquals(6, BigBar.columns(12, 344f))
-        assertEquals(5, BigBar.columns(13, 344f)) // three lines
-        assertEquals(1, BigBar.columns(3, 20f))
-        assertEquals(9, BigBar.columns(9, 800f))
     }
 }

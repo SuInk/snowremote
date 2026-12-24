@@ -1,9 +1,5 @@
 package com.anyremote.app.stream
 
-import androidx.compose.ui.platform.LocalContext
-import android.content.Context
-import androidx.compose.ui.semantics.Role
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Column
@@ -46,10 +42,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -106,58 +98,17 @@ val DisplayItem.icon: ImageVector
         DisplayItem.SHARE -> Icons.Outlined.Share
     }
 
-enum class EditorPart(val title: String) { BAR("底栏"), DISPLAY("「显示」里的选项") }
-
-/// 编辑布局 from 我的, on no picture: what is kept on the phone, and changed there.
-@Composable
-fun SavedStreamBarEditor(big: Boolean, onBig: (Boolean) -> Unit, onDismiss: () -> Unit) {
-    val prefs = LocalContext.current.getSharedPreferences("anyremote", Context.MODE_PRIVATE)
-    var bar by remember { mutableStateOf(StreamBarLayout.of(prefs.getString(StreamBarLayout.KEY, null).orEmpty())) }
-    var display by remember { mutableStateOf(DisplayLayout.of(prefs.getString(DisplayLayout.KEY, null).orEmpty())) }
-    StreamBarEditor(
-        EditorPart.BAR,
-        bar, { bar = it; prefs.edit().putString(StreamBarLayout.KEY, it.saved).apply() },
-        display, { display = it; prefs.edit().putString(DisplayLayout.KEY, it.saved).apply() },
-        big, onBig, onDismiss,
-    )
-}
-
-/// 编辑布局: what the row, and 显示, have, each in a list. Everything is a tap (arrows, hide, add);
-/// the handle drags too. Changes show at once and stay on this phone.
+/// What 显示 has, in a list. Everything is a tap (arrows, hide, add); the handle drags too. Changes
+/// show at once and stay on this phone.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StreamBarEditor(
-    start: EditorPart,
-    bar: EditableLayout<StreamBarItem>, onBar: (EditableLayout<StreamBarItem>) -> Unit,
-    display: EditableLayout<DisplayItem>, onDisplay: (EditableLayout<DisplayItem>) -> Unit,
-    big: Boolean, onBig: (Boolean) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var part by remember { mutableStateOf(start) }
+fun DisplayEditor(display: EditableLayout<DisplayItem>, onDisplay: (EditableLayout<DisplayItem>) -> Unit, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp)) {
-            Text("编辑布局", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            Text("「显示」里的选项", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             TextButton(onClick = onDismiss) { Text("完成") }
         }
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
-            EditorPart.entries.forEachIndexed { i, p ->
-                SegmentedButton(selected = part == p, onClick = { part = p }, shape = SegmentedButtonDefaults.itemShape(i, EditorPart.entries.size)) {
-                    Text(p.title, maxLines = 1)
-                }
-            }
-        }
-        if (part == EditorPart.BAR) {
-            BigButtonsRow(big, onBig)
-        }
-        when (part) {
-            EditorPart.BAR -> LayoutList(
-                bar, StreamBarItem::icon,
-                "越靠上越靠左。点箭头换位置，也可以按住拖动。按钮多了可以左右滑。「返回」一直都在；藏起「显示」后，底栏上会有「编辑布局」。", onBar,
-            )
-            EditorPart.DISPLAY -> LayoutList(
-                display, DisplayItem::icon, "点箭头换位置，也可以按住拖动。「编辑布局」一直都在。", onDisplay,
-            )
-        }
+        LayoutList(display, DisplayItem::icon, "点箭头换位置，也可以按住拖动。「编辑」一直都在。", onDisplay)
     }
 }
 
@@ -253,20 +204,5 @@ private fun Name(item: EditableItem, icon: ImageVector, modifier: Modifier) {
             Text(item.title)
             item.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
-    }
-}
-
-/// 大按钮's switch, in 编辑布局 and in 我的: tapping anywhere on the row turns it.
-@Composable
-internal fun BigButtonsRow(on: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onChange).padding(horizontal = 16.dp, vertical = 10.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text("大按钮")
-            Text(BigBar.NOTE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(checked = on, onCheckedChange = null)
     }
 }

@@ -1,0 +1,34 @@
+title: Kilo CLI | ok
+  ┃
+  ┃  RUNIT please
+  ┃
+
+  ┃
+  ┃  $ touch a.txt
+  ┃
+  ┃  (no output)
+  ┃
+
+     All done, the file is there.
+
+     ▣  Code · Mock · 11.5s
+
+  ┃
+  ┃  ASKME please
+  ┃
+
+     I found two ways to fix it.
+
+     1. Yes, rewrite it
+     2. No, keep it
+
+     Do you want to proceed with the first one?
+
+     ▣  Code · Mock · 4.1s
+
+  ┃
+  ┃
+  ┃
+  ┃  Code  · Mock Mock
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                                                                    10 (0%)  ctrl+p commands

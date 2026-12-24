@@ -34,6 +34,16 @@ class ChatLogTest {
         assertEquals(1, log.items.count { it.state == ChatItem.State.DONE })
     }
 
+    @Test fun `deleting and clearing`() {
+        val (two, id) = ChatLog().arrived("a", "x", 1)!!.add(text("a", "mine"))
+        val log = two.arrived("b", "y", 2)!!.remove(id)
+        assertEquals(listOf("x"), log.of("a").map { it.text })
+        val cleared = log.clear("a")
+        assertEquals(0, cleared.of("a").size)
+        assertEquals(1, cleared.of("b").size)
+        assertNull(cleared.arrived("a", "x", 3)) // still on the clipboard: stays deleted
+    }
+
     @Test fun `paths and sizes`() {
         assertEquals("~/Downloads/AnyRemote/a.png", shortHomePath("/Users/me/Downloads/AnyRemote/a.png"))
         assertEquals("/tmp/a", shortHomePath("/tmp/a"))

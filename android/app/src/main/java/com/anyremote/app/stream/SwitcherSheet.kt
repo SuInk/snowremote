@@ -13,13 +13,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.DesktopWindows
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
+import com.anyremote.app.ui.SearchBar
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,12 +38,12 @@ import com.anyremote.app.core.WindowInfo
 import com.anyremote.app.core.appLinks
 import com.anyremote.app.ui.AppIcon
 
-/// 切换, over a remote screen: the computer's screens and desktops, every open window (minimized
+/// 应用 in full, over a remote screen: the computer's screens and desktops, every open window (minimized
 /// ones and those on another desktop too), and its installed apps to open. While the whole desktop
 /// is watched, a pick comes to the front there; on a window, the picture goes to it.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SwitcherSheet(model: AppModel, target: StreamTarget, onSplit: (() -> Unit)? = null, onDismiss: () -> Unit) {
+fun SwitcherSheet(model: AppModel, target: StreamTarget, onDismiss: () -> Unit) {
     var query by remember { mutableStateOf("") }
     val q = query.trim()
     fun match(vararg s: String) = q.isEmpty() || s.any { it.contains(q, ignoreCase = true) }
@@ -72,16 +71,10 @@ fun SwitcherSheet(model: AppModel, target: StreamTarget, onSplit: (() -> Unit)? 
         model.requestInstalledApps()
     }
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        OutlinedTextField(
-            value = query, onValueChange = { query = it }, singleLine = true,
-            placeholder = { Text("搜索应用或窗口") }, leadingIcon = { Icon(Icons.Outlined.Search, null) },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        )
+        Text("应用", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 20.dp, bottom = 8.dp))
+        SearchBar(query, "搜索应用或窗口") { query = it }
         LazyColumn(Modifier.fillMaxWidth().padding(top = 8.dp)) {
             if (q.isEmpty()) {
-                if (onSplit != null) item {
-                    Line("分屏", "下半屏再放一个窗口", false, { Icon(StreamBarItem.SPLIT.icon, null, Modifier.size(28.dp)) }, onSplit)
-                }
                 item { Header("桌面") }
                 items(displays, key = { "d${it.displayId}" }) { d ->
                     // Its number changes on a Mac without a monitor: the only one is the one shown.

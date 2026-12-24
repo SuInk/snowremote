@@ -1,0 +1,35 @@
+title: 🪿 web
+  ✓ extensions ready
+
+
+  ────────────────────────────────────────
+  ▸ shell
+    command: touch a.txt
+
+
+  Tool approval request
+    {
+      "tool_name": "shell",
+      "arguments": {
+        "command": "touch a.txt"
+      }
+    }
+
+◇  Goose would like to call the above tool, do you allow?
+│  Allow
+│
+    (no output)
+All done, the file is there.
+  ⏱ 11.77s
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ 0% 10/128k
+> ASKME please
+
+I found two ways to fix it.
+
+1. Yes, rewrite it
+2. No, keep it
+
+Do you want to proceed with the first one?
+  ⏱ 4.40s
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ 0% 10/128k
+> Enter to send · Ctrl+J newline

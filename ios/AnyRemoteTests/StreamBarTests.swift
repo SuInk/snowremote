@@ -60,6 +60,22 @@ final class StreamBarTests: XCTestCase {
         XCTAssertEqual(l, .standard)
     }
 
+    func testRearrangeLeavesTheOthersWhereTheyAre() {
+        var l = StreamBarLayout.standard // Skydive has nothing to do on this screen
+        l.rearrange([.display, .apps, .files, .keyboard, .voice])
+        XCTAssertEqual(l.visible, [.display, .apps, .files, .skydive, .keyboard, .voice])
+        let before = l
+        l.rearrange([.apps, .paste]) // 粘贴 isn't shown
+        XCTAssertEqual(l, before)
+    }
+
+    func testAnAddedOneGoesLast() {
+        var l = StreamBarLayout.standard
+        l.append(.mouse)
+        XCTAssertEqual(l.visible.last, .mouse)
+        XCTAssertEqual(StreamBarLayout(saved: l.saved), l)
+    }
+
     func testDisplayIsEditedTheSameWay() {
         var l = DisplayLayout(saved: "")
         XCTAssertEqual(l.hiddenItems, [])
@@ -82,21 +98,6 @@ final class StreamBarTests: XCTestCase {
     func testTheTwoAreKeptApart() {
         XCTAssertNotEqual(StreamBarLayout.key, DisplayLayout.key)
         XCTAssertNotEqual(StreamBarLayout.key, "streamBar") // 0.2.3's, a row with other buttons
-    }
-
-    func testBigButtonsShareTheLinesEvenly() {
-        XCTAssertEqual(BigBar.columns(9, width: 344), 5) // 5 and 4
-        XCTAssertEqual(BigBar.columns(9, width: 377), 5)
-        XCTAssertEqual(BigBar.columns(4, width: 377), 4) // all in one
-        XCTAssertEqual(BigBar.columns(7, width: 377), 4) // 4 and 3, not 6 and 1
-        XCTAssertEqual(BigBar.columns(6, width: 344), 6) // as the row comes: one line
-        XCTAssertEqual(BigBar.columns(6, width: 347), 6)
-        XCTAssertEqual(BigBar.columns(12, width: 344), 6)
-        XCTAssertEqual(BigBar.columns(13, width: 344), 5) // three lines
-        XCTAssertEqual(BigBar.columns(3, width: 20), 1)
-        XCTAssertEqual(BigBar.columns(9, width: 800), 9)
-        XCTAssertEqual(BigBar.height(9, width: 377), 2 * BigBar.line)
-        XCTAssertEqual(BigBar.height(4, width: 377), BigBar.line)
     }
 
     func testWindowsPageIsNeverEmptyWithAppsOpen() {

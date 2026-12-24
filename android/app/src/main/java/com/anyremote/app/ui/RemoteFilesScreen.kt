@@ -20,17 +20,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material3.AlertDialog
@@ -42,7 +44,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -63,7 +64,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import com.anyremote.app.core.AppModel
+import com.anyremote.app.core.FileSort
 import com.anyremote.app.core.RemoteFile
+import com.anyremote.app.core.RemoteFolder
+import com.anyremote.app.core.crumbs
+import com.anyremote.app.core.lists
+import com.anyremote.app.core.shown
 import com.anyremote.app.core.humanSize
 import com.anyremote.app.core.remoteFiles
 import com.anyremote.app.core.tools
@@ -80,26 +86,29 @@ fun RemoteFilesScreen(model: AppModel) {
     val close = { model.tools.filesSheet = false }
     var showHidden by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    val bar = rememberPageBar()
+    LaunchedEffect(rf.folder?.path) { bar.endSearch() }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { rf.upload(it) }
     val saveAs = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri -> uri?.let { rf.save(it) } }
     LaunchedEffect(Unit) { rf.opened() }
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        PageStatusBar()
         val folder = rf.folder
         // Back goes up a folder, and out from the home folder.
         BackHandler(enabled = folder != null && folder.parent.isNotEmpty() && folder.path != folder.home) { rf.load(folder!!.parent) }
         Scaffold(
             topBar = {
-                TopAppBar(title = { Text("电脑文件") }, actions = {
+                if (bar.searching) SearchTopBar(bar, "搜索这个文件夹") else ComputerPageBar("电脑文件", model.connection.host.hostname, close) {
+                    IconButton(onClick = { bar.searching = true }) { Icon(Icons.Outlined.Search, "搜索这个文件夹") }
                     IconButton(onClick = { pick.launch("*/*") }, enabled = folder != null && rf.transfer == null) { Icon(Icons.Outlined.FileUpload, "上传到这个文件夹") }
                     Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "更多") }
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreHoriz, "更多") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text(if (showHidden) "不显示隐藏文件" else "显示隐藏文件") }, onClick = { menu = false; showHidden = !showHidden })
                             DropdownMenuItem(text = { Text("刷新") }, onClick = { menu = false; rf.load(folder?.path ?: "~") })
                         }
                     }
-                    TextButton(onClick = close) { Text("完成") }
-                })
+                }
             },
             bottomBar = {
                 rf.transfer?.let { t ->
@@ -116,9 +125,10 @@ fun RemoteFilesScreen(model: AppModel) {
             },
         ) { inner ->
             Column(Modifier.padding(inner).fillMaxSize()) {
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("主目录" to "~", "桌面" to "~/Desktop", "下载" to "~/Downloads", "文稿" to "~/Documents").forEach { (label, path) ->
-                        OutlinedButton(onClick = { rf.load(path) }) { Text(label) }
+                if (!bar.searching) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val at = folder?.crumbs?.takeIf { it.first().first == "主目录" }?.drop(1)?.map { it.first }
+                    listOf("主目录" to "", "桌面" to "Desktop", "下载" to "Downloads", "文稿" to "Documents").forEach { (label, dir) ->
+                        PlaceChip(label, at == listOfNotNull(dir.ifEmpty { null }), Modifier.weight(1f)) { rf.load(if (dir.isEmpty()) "~" else "~/$dir") }
                     }
                 }
                 rf.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
@@ -126,23 +136,14 @@ fun RemoteFilesScreen(model: AppModel) {
                     if (rf.loading) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     return@Column
                 }
-                Text(
-                    folder.display(), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-                val shown = folder.entries.filter { showHidden || !it.hidden }
+                PathBar(folder, model.lists.fileSort, { model.lists.fileSort = it }) { rf.load(it) }
+                val shown = folder.shown(model.lists.fileSort, showHidden, bar.q)
                 LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
-                    if (folder.parent.isNotEmpty()) item(key = "..") {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { rf.load(folder.parent) }.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                            Icon(Icons.Outlined.ArrowUpward, null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(14.dp))
-                            Text("上一级", color = MaterialTheme.colorScheme.primary)
+                    if (shown.isEmpty()) item(key = "empty") { Text(if (bar.q.isEmpty()) "空文件夹" else "这个文件夹里没有「${bar.q}」", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 32.dp, vertical = 16.dp)) }
+                    itemsIndexed(shown, key = { _, it -> "f:" + it.name }) { i, f ->
+                        CardPart(i == 0, i == shown.size - 1) {
+                            FileRow(f, enabled = f.dir || rf.transfer == null) { if (f.dir) rf.load(folder.child(f.name)) else rf.download(f) }
                         }
-                    }
-                    if (shown.isEmpty()) item(key = "empty") { Text("空文件夹", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
-                    items(shown, key = { "f:" + it.name }) { f ->
-                        FileRow(f, enabled = f.dir || rf.transfer == null) { if (f.dir) rf.load(folder.child(f.name)) else rf.download(f) }
                     }
                 }
             }
@@ -164,6 +165,39 @@ fun RemoteFilesScreen(model: AppModel) {
                     }) { Text("分享…") }
                 },
             )
+        }
+    }
+}
+
+/// Where this folder is, each one above it a tap away, and the order at the right.
+@Composable
+private fun PathBar(folder: RemoteFolder, sort: FileSort, onSort: (FileSort) -> Unit, open: (String) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    LaunchedEffect(folder.path, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+    val style = MaterialTheme.typography.labelLarge
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f).horizontalScroll(scroll)) {
+            val crumbs = folder.crumbs
+            crumbs.forEachIndexed { i, (name, path) ->
+                if (i > 0) Text("›", style = style, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val here = i == crumbs.size - 1
+                Text(
+                    name, style = style, color = if (here) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary, maxLines = 1,
+                    modifier = Modifier.clickable(enabled = !here) { open(path) }.padding(horizontal = 8.dp, vertical = 12.dp),
+                )
+            }
+        }
+        Box {
+            TextButton(onClick = { menu = true }) {
+                Text(sort.label)
+                Icon(Icons.Outlined.UnfoldMore, null, Modifier.size(16.dp))
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                FileSort.entries.forEach { s ->
+                    DropdownMenuItem(text = { Text(s.label) }, trailingIcon = { if (s == sort) Icon(Icons.Outlined.Check, null) }, onClick = { menu = false; onSort(s) })
+                }
+            }
         }
     }
 }

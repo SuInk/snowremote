@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 互传 in a computer's menus, with a mark when something arrived.
+/// 会话 in a computer's menus, with a mark when something arrived.
 struct ChatButton: View {
     let model: AppModel
     @ObservedObject var chat: ChatModel
@@ -13,17 +13,18 @@ struct ChatButton: View {
 
     var body: some View {
         Button { model.chatSheet = true } label: {
-            Label(chat.unread ? "互传（有新内容）" : "互传", systemImage: "bubble.left.and.bubble.right")
+            Label(chat.unread ? "会话（有新内容）" : "会话", systemImage: "bubble.left.and.bubble.right")
         }
     }
 }
 
-/// 互传: the conversation with the connected computer, and the box to send from.
+/// 会话: the conversation with the connected computer, and the box to send from.
 struct ChatView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var chat: ChatModel
     @Environment(\.dismiss) private var dismiss
     @State private var draft = ""
+    @State private var clearing = false
 
     private var connected: Bool { model.connection.phase == .connected }
     private var items: [ChatItem] { chat.log.of(model.connection.host.hostID) }
@@ -35,17 +36,20 @@ struct ChatView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .safeAreaInset(edge: .bottom) { composer }
-            .navigationTitle("互传")
+            .navigationTitle("会话")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    VStack(spacing: 0) {
-                        Text("互传").font(.headline)
-                        Text(model.connection.host.hostname + (connected ? "" : "（未连接）"))
-                            .font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
+                ComputerPageBar(title: "会话", computer: model.connection.host.hostname + (connected ? " · 已连接" : " · 未连接")) { dismiss() }
+                if !items.isEmpty {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("清空") { clearing = true }
+                            .confirmationDialog("清空和这台电脑的会话？", isPresented: $clearing, titleVisibility: .visible) {
+                                Button("清空", role: .destructive) { chat.clear(model.connection.host.hostID) }
+                            } message: {
+                                Text("只清掉这里的记录，已经存到电脑的文件还在。")
+                            }
                     }
                 }
-                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
         }
         .modelPrompts(when: true)
@@ -78,7 +82,7 @@ struct ChatView: View {
                             if i == 0 || item.at.timeIntervalSince(items[i - 1].at) > 600 {
                                 Text(item.at, style: .time).font(.caption2).foregroundStyle(Color.secondary)
                             }
-                            ChatRow(item: item, host: model.connection.host.hostname) { chat.copy(item) }
+                            ChatRow(item: item, copy: { chat.copy(item) }, delete: { withAnimation { chat.delete(item) } })
                         }
                         .id(item.id)
                     }
@@ -95,54 +99,75 @@ struct ChatView: View {
 
     /// The box at the bottom: attach, send the clipboard, type.
     private var composer: some View {
-        HStack(spacing: 8) {
-            AttachMenu { chat.send(files: $0, model) }
+        let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return HStack(spacing: 8) {
+            AttachMenu(tile: AnyView(Self.round("plus", Color(.systemGray)))) { chat.send(files: $0, model) }
+                .environment(\.inGlassBar, true) // the circle is the button: no other one around it
+            // The system's own button (it pastes without asking first), over a circle like the others.
             PasteButton(supportedContentTypes: [.image, .plainText]) { providers in
                 chat.send(pasted: providers, model)
             }
             .labelStyle(.iconOnly)
             .buttonBorderShape(.circle)
+            .controlSize(.small)
+            .tint(Color(.systemGray))
+            .frame(width: Self.side, height: Self.side)
+            .background(Color(.systemGray), in: Circle())
+            .clipShape(Circle())
             .accessibilityLabel("发送剪贴板")
             TextField("发到电脑的剪贴板", text: $draft, axis: .vertical)
                 .lineLimit(1...4)
                 .padding(.horizontal, 14).padding(.vertical, 8)
+                .frame(minHeight: Self.side)
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20))
             Button {
                 chat.send(text: draft, model)
                 draft = ""
             } label: {
-                Image(systemName: "arrow.up.circle.fill").font(.system(size: 34))
+                Self.round("arrow.up", empty ? Color(.systemGray3) : .accentColor)
             }
-            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .buttonStyle(.plain)
+            .disabled(empty)
             .accessibilityLabel("发送")
         }
         .disabled(!connected)
+        .opacity(connected ? 1 : 0.5)
         .padding(.horizontal, 12).padding(.vertical, 8)
         .background(.bar)
+    }
+
+    /// Its three buttons are the same circle, as tall as the box with one line.
+    private static let side: CGFloat = 40
+
+    private static func round(_ symbol: String, _ color: Color) -> some View {
+        Image(systemName: symbol).font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+            .frame(width: side, height: side).background(color, in: Circle()).contentShape(Circle())
     }
 }
 
 private struct ChatRow: View {
     let item: ChatItem
-    let host: String
     let copy: () -> Void
+    let delete: () -> Void
     @State private var copied = false
 
     var body: some View {
         VStack(alignment: item.mine ? .trailing : .leading, spacing: 4) {
             switch item.kind {
             case .clip:
-                Text("\(host) 的剪贴板").font(.caption2).foregroundStyle(Color.secondary)
                 Text(item.text)
-                    .font(.callout.monospaced())
                     .textSelection(.enabled)
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
-                Button(copied ? "已拷贝" : "拷贝") {
-                    copy()
-                    copied = true
+                HStack(spacing: 10) {
+                    note("电脑的剪贴板")
+                    Button(copied ? "已拷贝" : "拷贝") {
+                        copy()
+                        copied = true
+                    }
+                    .font(.footnote)
+                    deleteButton
                 }
-                .font(.footnote)
             case .text:
                 Text(item.text)
                     .textSelection(.enabled)
@@ -179,7 +204,18 @@ private struct ChatRow: View {
         .frame(maxWidth: .infinity, alignment: item.mine ? .trailing : .leading)
     }
 
-    @ViewBuilder private func status(_ done: String) -> some View {
+    private var deleteButton: some View {
+        Button("删除", action: delete).font(.footnote).tint(.secondary)
+    }
+
+    private func status(_ done: String) -> some View {
+        HStack(spacing: 10) {
+            state(done)
+            if item.status != .sending { deleteButton }
+        }
+    }
+
+    @ViewBuilder private func state(_ done: String) -> some View {
         switch item.status {
         case .sending:
             note(item.size > 0 && item.sent > 0 ? "正在发送… \(item.sent * 100 / item.size)%" : "正在发送…")

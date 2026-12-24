@@ -1,4 +1,3 @@
-import PhotosUI
 import SwiftUI
 
 /// The 电脑 panel: the connected computer, the computers found on the LAN and the tailnet, the
@@ -22,13 +21,15 @@ struct ComputerList: View {
     /// 编辑: computers are dragged by their handles to another place or group, and ticked to be moved
     /// or deleted together.
     @State private var arranging = false
+    @State private var query = ""
+    @State private var searching = false
     /// The ones ticked, by host ID.
     @State private var picked: Set<String> = []
     /// The card being dragged by its handle, and how far.
     @State private var drag: CardDrag?
     /// Where the titles ("g:…") and the cards ("c:…") are in the list, to tell where a dragged card goes.
     @State private var frames = CardFrames()
-    @State private var adding: Adding?
+    @State private var adding = false
     @State private var signingIn = false
     @State private var failure: ConnectFailure?
     /// 编辑 is shown by the list, not by the row: rows are made anew as computers come and go, which
@@ -65,10 +66,6 @@ struct ComputerList: View {
         drag = nil
     }
 
-    private var addingSSH: Binding<Bool> {
-        Binding(get: { adding == .ssh }, set: { adding = $0 ? .ssh : nil })
-    }
-
     /// Looks for computers afresh; the spinner turns for a moment so the pull is seen.
     private func refresh() async {
         model.refreshComputers()
@@ -88,15 +85,16 @@ struct ComputerList: View {
             // the offline ones, each in the place the user dragged it to.
             let placed = model.inOrder(lists.mine + lists.nearbyOnly)
             let up = { (c: Computer) in model.onTop.contains(c.id) || c.id == current }
-            let all = placed.filter(up) + placed.filter { !up($0) }
+            let q = query.trimmingCharacters(in: .whitespaces)
+            let all = (placed.filter(up) + placed.filter { !up($0) }).filter { q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) }
             // Dialed by address, or gone from the list: the current one still gets a row, at its group's end.
-            let unlisted = active && !all.contains { $0.id == current }
+            let unlisted = active && q.isEmpty && !all.contains { $0.id == current }
             // Names shown more than once get a short ID, to tell the computers apart.
             let names = Dictionary(grouping: all, by: \.name).filter { $0.value.count > 1 }.keys
             let sections: [String?] = model.computerGroups.map { Optional($0) } + [nil]
             // The same list in 编辑: a tick and a handle come onto the cards, and nothing moves.
             List {
-                if embedded, let a = announcements.shown {
+                if embedded, q.isEmpty, let a = announcements.shown {
                     Section { AnnouncementCard(announcement: a).cardRow() }
                 }
                 ForEach(sections, id: \.self) { group in
@@ -105,9 +103,9 @@ struct ComputerList: View {
                     let count = rows.count + (extra ? 1 : 0)
                     // The ungrouped section is left out when every computer is in a group.
                     // In 编辑 it is there to drag to, last, so no card moves for it.
-                    if arranging || !(group == nil && count == 0 && !model.computerGroups.isEmpty) {
+                    if arranging || (q.isEmpty ? !(group == nil && count == 0 && !model.computerGroups.isEmpty) : count > 0) {
                         Section {
-                            if model.groupOpen(group) {
+                            if model.groupOpen(group) || !q.isEmpty {
                                 ForEach(rows) { c in
                                     Group {
                                         if c.id == current {
@@ -148,7 +146,7 @@ struct ComputerList: View {
                     }
                 }
 
-                if model.signedOut {
+                if model.signedOut, q.isEmpty {
                     Section {
                         if all.isEmpty && !unlisted {
                             Text("手机和电脑连同一个 Wi-Fi，电脑上开着 AnyRemote，就会出现在这里。")
@@ -170,7 +168,7 @@ struct ComputerList: View {
                     .modifier(NotArranged(on: arranging))
                 }
 
-                SSHServersSection(adding: addingSSH).modifier(NotArranged(on: arranging))
+                SSHServersSection(adding: $adding, query: q).modifier(NotArranged(on: arranging))
 
                 // A failure no row owns: its label, and the panel, as a card has them.
                 if let f = model.unlistedFailure {
@@ -194,6 +192,11 @@ struct ComputerList: View {
                 }
             }
             .environment(\.arrangingCards, arranging)
+            .overlay {
+                if !q.isEmpty, all.isEmpty, !model.sshHosts.contains(where: { $0.matches(q) }) {
+                    ContentUnavailableView.search(text: q)
+                }
+            }
             .overlay {
               GeometryReader { list in
                 let origin = list.frame(in: .global).origin
@@ -226,7 +229,7 @@ struct ComputerList: View {
             .listStyle(.plain)
             .refreshable { await refresh() }
             .sheet(item: $editing) { ComputerEditView(id: $0.id, name: $0.name) }
-            .groupNamePrompt()
+            .groupNamePrompt(on: .computers)
             .listRowSpacing(10)
             .scrollDisabled(CardSwipes.shared.dragging || drag != nil)
             .scrollContentBackground(.hidden)
@@ -237,7 +240,8 @@ struct ComputerList: View {
                 if arranging { ArrangeBar(picked: all.filter { picked.contains($0.id) }, current: current) { picked = [] } }
             }
             .navigationTitle(arranging ? (picked.isEmpty ? "选择电脑" : "已选 \(picked.count) 台") : embedded ? title : "电脑")
-            .navigationBarTitleDisplayMode(.inline)
+            .toolbarTitleDisplayMode(embedded && !arranging ? .inlineLarge : .inline)
+            .pageSearch($query, $searching, prompt: "搜索电脑或服务器")
             .toolbar {
                 if !embedded, !arranging {
                     ToolbarItem(placement: .cancellationAction) {
@@ -258,42 +262,29 @@ struct ComputerList: View {
                     }
                 } else {
                     ToolbarItemGroup(placement: .topBarTrailing) {
+                        SearchButton(label: "搜索电脑或服务器", searching: $searching)
                         // Of the whole list, so here and not in a card's ⋯.
                         if !all.isEmpty || !model.computerGroups.isEmpty {
                             Button { withAnimation { CardSwipes.shared.open = nil; arranging = true } } label: { Image(systemName: "checklist") }
-                                .accessibilityLabel("编辑")
+                                .accessibilityLabel("排序和多选")
                         }
-                        Button { adding = .computer } label: { Image(systemName: "plus") }
+                        Button { adding = true } label: { Image(systemName: "plus") }
                             .accessibilityLabel("添加电脑")
                     }
                 }
             }
             .signInSheet($signingIn)
             .sheet(item: $failure) { f in FailureSheet(name: model.dialing.name, failure: f) { model.retryUnlisted() } }
-            .sheet(item: $adding) { what in
-                switch what {
-                case .computer: NavigationStack { AddComputerView(ssh: { adding = .ssh }, close: { adding = nil }) }
-                case .ssh: SSHHostEditor(host: SSHHost())
-                }
-            }
+            .sheet(isPresented: $adding) { SSHHostEditor(host: SSHHost()) }
         }
     }
-}
-
-/// What + adds.
-private enum Adding: String, Identifiable {
-    case computer, ssh
-    var id: Self { self }
 }
 
 /// The connected computer, marked, with its screen: tap to go into its whole desktop.
 /// While connecting, just a spinner; 断开 is in its long-press menu.
 private struct CurrentConnectionRow: View {
     @EnvironmentObject private var model: AppModel
-    @State private var photos: [PhotosPickerItem] = []
-    @State private var pickingPhotos = false
     @State private var confirmingPower: PowerAction?
-    @State private var pickingFiles = false
     @Binding var editing: EditedComputer?
 
     private func shownName(_ s: ConnectionState) -> String {
@@ -328,47 +319,14 @@ private struct CurrentConnectionRow: View {
         // Long press: straight to what the computer is used for, without going through its desktop.
         .contextMenu { menu(s) }
         .powerConfirmation($confirmingPower, host: s.host.hostname, model: model)
-        .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
-        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result { model.send(files: urls, pasteInto: nil) }
-        }
-        .onChange(of: photos) { _, items in
-            guard !items.isEmpty else { return }
-            photos = []
-            Task {
-                var urls: [URL] = []
-                for item in items {
-                    if let f = try? await item.loadTransferable(type: PickedFile.self) { urls.append(f.url) }
-                }
-                model.send(files: urls, pasteInto: nil)
-            }
-        }
     }
 
     /// What the card's ⋯ has, and holding it.
-    @ViewBuilder
     private func menu(_ s: ConnectionState) -> some View {
-        if s.phase == .connected {
-            Button { open(s) } label: { Label("桌面", systemImage: "display") }
-            Button { model.tab = .windows } label: { Label("窗口", systemImage: "macwindow.on.rectangle") }
-            Button { model.tab = .terminals } label: { Label("终端", systemImage: "apple.terminal") }
-            Menu {
-                Button { pickingPhotos = true } label: { Label("照片或视频", systemImage: "photo.on.rectangle") }
-                Button { pickingFiles = true } label: { Label("文件", systemImage: "doc") }
-            } label: {
-                Label("传文件", systemImage: "doc.on.doc")
-            }
-            ChatButton(model: model)
-            Button { model.filesSheet = true } label: { Label("电脑文件", systemImage: "folder") }
-            PowerMenu(host: s.host, confirming: $confirmingPower)
-            Divider()
-        }
-        if !s.host.hostID.isEmpty {
-            Button { editing = EditedComputer(id: s.host.hostID, name: shownName(s)) } label: { Label("编辑", systemImage: "pencil") }
-            GroupMenu(ids: [s.host.hostID])
-        }
-        Button { model.refreshState() } label: { Label("刷新", systemImage: "arrow.clockwise") }
-        Button(role: .destructive) { model.disconnect() } label: { Label("断开", systemImage: "xmark.circle") }
+        let lists = model.computers
+        return ComputerMenu(id: s.host.hostID, name: shownName(s),
+                            computer: (lists.mine + lists.nearbyOnly).first { $0.id == s.host.hostID },
+                            live: true, editing: $editing, confirmingPower: $confirmingPower)
     }
 
     private func open(_ s: ConnectionState) {
@@ -455,6 +413,171 @@ struct RouteLine: View {
     }
 }
 
+/// A computer's ⋯, on its card and by its name in 窗口 and 终端, and what holding its card opens: the
+/// same whether it is connected or not.
+struct ComputerMenu: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.menuPick) private var pick
+    let id: String
+    let name: String
+    /// nil: dialed by address, and not in the list yet.
+    let computer: Computer?
+    /// Connected, or on the way.
+    let live: Bool
+    @Binding var editing: EditedComputer?
+    @Binding var confirmingPower: PowerAction?
+    var delete: () -> Void = {}
+    /// The page it is on, for what comes first there.
+    var page: AppModel.Tab?
+
+    var body: some View {
+        extras
+        let connected = live && model.connection.phase == .connected
+        let sections = ComputerMenuItem.sections(
+            live: live, failed: computer.map { model.failure($0) != nil } ?? false, gui: computer?.nearby?.hasGUI != false,
+            power: connected && !model.connection.host.power.isEmpty, wakes: computer.map(model.canWake) ?? false,
+            saved: computer?.saved != nil)
+        ForEach(Array(sections.enumerated()), id: \.offset) { i, items in
+            if i > 0 { Divider() }
+            // Its pages, and what goes between it and the phone, each side by side in one row: as a list
+            // the menu is too long to fit below ⋯ on most cards.
+            let rows = Self.rows.map { row in items.filter(row.contains) }.filter { $0.count > 1 }
+            ForEach(rows, id: \.self) { row in CardMenuTiles { ForEach(row, id: \.self) { item($0) } } }
+            ForEach(items.filter { i in !rows.contains { $0.contains(i) } }, id: \.self) { item($0) }
+        }
+    }
+
+    /// 新建终端 on 终端; on 窗口 each of several displays, and the windows made the phone's size.
+    @ViewBuilder private var extras: some View {
+        if page == .terminals {
+            Button { pick { open(.newTerminal) } } label: { Label("新建终端", systemImage: "plus.rectangle") }
+            Divider()
+        } else if page == .windows, live, model.connection.phase == .connected, let snap = model.snapshot, snap.host.hostID == id {
+            let several = snap.displays.count > 1, resized = snap.host.resizedWindows
+            if several {
+                ForEach(snap.displays) { d in
+                    Button { pick { model.streaming = .desktop(d) } } label: { Label(model.displayLabel(d, in: snap.displays), systemImage: "desktopcomputer") }
+                }
+            }
+            if resized > 0 {
+                Button { pick { model.restore(nil) } } label: { Label("还原 \(resized) 个调整过的窗口", systemImage: "arrow.uturn.backward") }
+            }
+            if several || resized > 0 { Divider() }
+        }
+    }
+
+    private static let rows: [[ComputerMenuItem]] = [[.desktop, .windows, .terminals], [.send, .chat, .browse]]
+
+    private func open(_ place: ComputerPlace) {
+        if let computer { model.open(place, on: computer) } else if model.connection.phase == .connected { model.go(to: place) }
+    }
+
+    @ViewBuilder
+    private func item(_ item: ComputerMenuItem) -> some View {
+        switch item {
+        case .reconnect: Button { pick { if let computer { model.switchTo(computer) } } } label: { Label("重新连接", systemImage: "arrow.clockwise") }
+        case .desktop: Button { pick { open(.desktop) } } label: { Label("桌面", systemImage: "display") }
+        case .windows: Button { pick { open(.windows) } } label: { Label("窗口", systemImage: "macwindow.on.rectangle") }
+        case .terminals: Button { pick { open(.terminals) } } label: { Label("终端", systemImage: "apple.terminal") }
+        case .send:
+            Menu {
+                Button { pick { open(.photos) } } label: { Label("照片或视频", systemImage: "photo.on.rectangle") }
+                Button { pick { open(.files) } } label: { Label("文件", systemImage: "doc") }
+            } label: {
+                Label("传文件", systemImage: "doc.on.doc")
+            }
+        case .chat:
+            Button { pick { open(.chat) } } label: {
+                Label(live && model.chat.unread ? "会话（有新内容）" : "会话", systemImage: "bubble.left.and.bubble.right")
+            }
+        case .browse: Button { pick { open(.browse) } } label: { Label("电脑文件", systemImage: "folder") }
+        case .forwards: Button { pick { open(.forwards) } } label: { Label("端口转发", systemImage: "arrow.left.arrow.right") }
+        case .power: PowerMenu(host: model.connection.host, confirming: $confirmingPower).modifier(SubmenuChevron())
+        case .wake: Button { pick { if let computer { model.wake(computer) } } } label: { Label("唤醒", systemImage: "power") }
+        case .edit:
+            if !id.isEmpty { Button { pick { editing = EditedComputer(id: id, name: name) } } label: { Label("编辑", systemImage: "pencil") } }
+        case .group:
+            if !id.isEmpty { GroupMenu(ids: [id]).modifier(SubmenuChevron()) }
+        case .disconnect: Button(role: .destructive) { pick { model.disconnect() } } label: { Label("断开", systemImage: "xmark.circle") }
+        case .delete: Button(role: .destructive) { pick(delete) } label: { Label("删除", systemImage: "trash") }
+        }
+    }
+}
+
+/// ⋯ by a computer's name on 窗口 and 终端.
+struct ComputerDots: View {
+    @EnvironmentObject private var model: AppModel
+    let id: String
+    let name: String
+    let page: AppModel.Tab
+    @State private var editing: EditedComputer?
+    @State private var confirmingPower: PowerAction?
+    @State private var deleting = false
+
+    var body: some View {
+        let computer = (model.computers.mine + model.computers.nearbyOnly).first { $0.id == id }
+        HeaderDots(name: name) {
+            ComputerMenu(id: id, name: name, computer: computer, live: model.live(id), editing: $editing,
+                         confirmingPower: $confirmingPower, delete: { deleting = true }, page: page)
+        }
+        .sheet(item: $editing) { ComputerEditView(id: $0.id, name: $0.name) }
+        .powerConfirmation($confirmingPower, host: name, model: model)
+        .modifier(DeleteComputer(computer: computer, asking: $deleting))
+    }
+}
+
+/// ⋯ in a list, with what it opens drawn as on a computer's card.
+struct HeaderDots<Items: View>: View {
+    let name: String
+    @ViewBuilder var items: Items
+    @State private var shown = false
+
+    var body: some View {
+        Button { shown = true } label: {
+            Image(systemName: "ellipsis")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Color.secondary)
+                .frame(width: 30, height: 30)
+                .modifier(CardPopover(shown: $shown) { items.font(.body).textCase(nil) })
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, -6)
+        .padding(.trailing, -10)
+        .accessibilityLabel("\(name) 的更多操作")
+    }
+}
+
+/// Asked before a computer is taken off the phone.
+private struct DeleteComputer: ViewModifier {
+    @EnvironmentObject private var model: AppModel
+    let computer: Computer?
+    @Binding var asking: Bool
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog("删除「\(computer?.name ?? "")」？", isPresented: $asking, titleVisibility: .visible, presenting: computer) { c in
+            Button("删除", role: .destructive) { model.forget(c) }
+            Button("取消", role: .cancel) {}
+        } message: { c in
+            Text(c.onAccount ? "手机不再记住它。它还在你的账号里，所以仍会显示在列表中。" : "手机不再记住它，下次要重新连接。")
+        }
+    }
+}
+
+extension AppModel {
+    /// Connected to it, or on the way.
+    func live(_ id: String) -> Bool {
+        connection.phase != .idle && connection.phase != .failed && !id.isEmpty
+            && id == (connection.host.hostID.isEmpty ? dialing.id : connection.host.hostID)
+    }
+
+    /// How a computer is, by its name on 窗口 and 终端.
+    func headerState(_ c: Computer) -> String {
+        waking[c.id] != nil ? "正在唤醒…" : live(c.id) && connection.isConnecting ? "正在连接…" : c.reach.text
+    }
+}
+
 private struct ComputerRow: View {
     @EnvironmentObject private var model: AppModel
     let computer: Computer
@@ -490,39 +613,16 @@ private struct ComputerRow: View {
         )
         .accessibilityHint(model.failure(computer) == nil ? "" : "查看连不上的原因")
         .contextMenu { menu }
-        .confirmationDialog("删除「\(computer.name)」？", isPresented: $deleting, titleVisibility: .visible) {
-            Button("删除", role: .destructive) { model.forget(computer) }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text(computer.onAccount ? "手机不再记住它。它还在你的账号里，所以仍会显示在列表中。" : "手机不再记住它，下次要重新连接。")
-        }
+        .modifier(DeleteComputer(computer: computer, asking: $deleting))
         .sheet(item: $failure) { f in FailureSheet(name: computer.name, failure: f) { model.switchTo(computer) } }
     }
     @State private var failure: ConnectFailure?
     @State private var deleting = false
     @Binding var editing: EditedComputer?
 
-    /// What the card's ⋯ has, and holding it: getting to the computer first, then arranging it, then
-    /// 删除. The Android app's is in the same order.
-    @ViewBuilder
     private var menu: some View {
-        let failed = model.failure(computer), wakes = model.canWake(computer)
-        if failed != nil {
-            Button { model.switchTo(computer) } label: { Label("重新连接", systemImage: "arrow.clockwise") }
-        }
-        if wakes {
-            Button { model.wake(computer) } label: { Label("唤醒", systemImage: "power") }
-        }
-        if let failed {
-            Button { failure = failed } label: { Label("连不上的原因", systemImage: "exclamationmark.circle") }
-        }
-        if failed != nil || wakes { Divider() }
-        Button { editing = EditedComputer(id: computer.id, name: computer.name) } label: { Label("编辑", systemImage: "pencil") }
-        GroupMenu(ids: [computer.id])
-        if computer.saved != nil {
-            Divider()
-            Button(role: .destructive) { deleting = true } label: { Label("删除", systemImage: "trash") }
-        }
+        ComputerMenu(id: computer.id, name: computer.name, computer: computer, live: false,
+                     editing: $editing, confirmingPower: .constant(nil)) { deleting = true }
     }
 
     private var row: some View {
@@ -662,19 +762,21 @@ struct CardMenu<Items: View>: ViewModifier {
     @Environment(\.arrangingCards) private var arranging
     let name: String
     @ViewBuilder var items: Items
+    @State private var shown = false
 
     func body(content: Content) -> some View {
         content.overlay(alignment: .trailing) {
-            Menu { items } label: {
+            Button { shown = true } label: {
                 Image(systemName: "ellipsis")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(Color.secondary)
+                    .frame(width: 30, height: 30)
+                    .modifier(CardPopover(shown: $shown) { items })
                     .frame(width: cardMenuWidth)
                     .frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .menuOrder(.fixed) // the same way round when it opens upwards
             .opacity(arranging ? 0 : 1) // the handle is in its place
             .accessibilityLabel("\(name) 的更多操作")
         }
@@ -810,7 +912,21 @@ struct ComputerEditView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("名字", text: $name)
+                    VStack(spacing: 6) {
+                        Image(systemName: "laptopcomputer").font(.system(size: 44)).foregroundStyle(Color.accentColor)
+                        Text(name.isEmpty ? shown : name).font(.title3.weight(.semibold))
+                        Text(status).font(.subheadline).foregroundStyle(Color.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+                    .accessibilityElement(children: .combine)
+                }
+                Section {
+                    LabeledContent {
+                        TextField(shown, text: $name).multilineTextAlignment(.trailing).accessibilityLabel("名字")
+                    } label: {
+                        Label("名字", systemImage: "pencil")
+                    }
                 } footer: {
                     Text("只改这台手机上显示的名字，留空就用电脑自己的名字。")
                 }
@@ -818,17 +934,21 @@ struct ComputerEditView: View {
                     NavigationLink {
                         DisplayModeView(mode: $edit.mode, size: $edit.size, name: name.isEmpty ? shown : name)
                     } label: {
-                        LabeledContent("显示方式", value: edit.mode.title)
+                        LabeledContent { Text(edit.mode.title) } label: { Label("显示方式", systemImage: "rectangle.portrait") }
                     }
-                    Picker("画质", selection: $edit.quality) {
+                    Picker(selection: $edit.quality) {
                         ForEach(StreamQuality.allCases) { Text($0.title).tag($0) }
+                    } label: {
+                        Label("画质", systemImage: "sparkles.tv")
                     }
-                    Toggle("播放它的声音", isOn: $edit.sound)
+                    Toggle(isOn: $edit.sound) { Label("播放它的声音", systemImage: "speaker.wave.2") }
                     Toggle(isOn: $edit.privacy) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("隐私屏保")
-                            Text("看整个桌面时，它自己的屏幕保持黑屏").font(.footnote).foregroundStyle(Color.secondary)
-                        }
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("隐私屏保")
+                                Text("看整个桌面时，它自己的屏幕保持黑屏").font(.footnote).foregroundStyle(Color.secondary)
+                            }
+                        } icon: { Image(systemName: "eye.slash") }
                     }
                 } header: {
                     Text("看它的画面时")
@@ -840,7 +960,7 @@ struct ComputerEditView: View {
                         NavigationLink {
                             UnlockPasswordDetail(entry: unlock)
                         } label: {
-                            LabeledContent("开机密码", value: unlock.saved ? "已保存" : "未保存")
+                            LabeledContent { Text(unlock.saved ? "已保存" : "未保存") } label: { Label("开机密码", systemImage: "lock") }
                         }
                     }
                 }
@@ -856,6 +976,11 @@ struct ComputerEditView: View {
         .onAppear(perform: load)
         .onAppear(perform: loadUnlock)
         .onChange(of: model.unlockSettings) { _, _ in loadUnlock() }
+    }
+
+    private var status: String {
+        if model.connection.phase == .connected, model.connection.host.hostID == id { return "已连接" }
+        return model.computers.mine.first { $0.id == id }?.reach.text ?? "离线"
     }
 
     private func loadUnlock() { unlock = model.unlockEntries().first { $0.id == id } }
@@ -914,7 +1039,7 @@ private struct DisplayModeView: View {
                 ForEach(PortraitMode.allCases) { m in
                     Button { mode = m } label: {
                         HStack(spacing: 14) {
-                            Image(systemName: m.symbol).foregroundStyle(Color.accentColor).frame(width: 26)
+                            ModePicture(mode: m)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(m.title).foregroundStyle(Color.primary)
                                 Text(m.detail).font(.footnote).foregroundStyle(Color.secondary)
@@ -977,6 +1102,41 @@ private struct DisplayModeView: View {
     }
 
     private func typed() { if custom, let s = typedSize { size = s } }
+}
+
+/// A way for the picture to lie, drawn: a small phone, and what of the computer is on it.
+private struct ModePicture: View {
+    let mode: PortraitMode
+
+    var body: some View {
+        let shown = RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Color.accentColor)
+        ZStack {
+            switch mode {
+            case .reflow: shown
+            case .columns:
+                shown.overlay {
+                    HStack {
+                        Spacer()
+                        Rectangle().fill(Color(.secondarySystemGroupedBackground)).frame(width: 2)
+                        Spacer()
+                        Rectangle().fill(Color(.secondarySystemGroupedBackground)).frame(width: 2)
+                        Spacer()
+                    }
+                }
+            case .handheld:
+                VStack(spacing: 4) {
+                    shown
+                    RoundedRectangle(cornerRadius: 3, style: .continuous).stroke(Color.secondary, lineWidth: 1.5)
+                }
+            case .rotate: shown.overlay { Image(systemName: "rotate.right").font(.system(size: 13, weight: .bold)).foregroundStyle(.white) }
+            case .fitWidth: shown.frame(height: 17)
+            }
+        }
+        .frame(width: 26, height: 54)
+        .padding(5)
+        .overlay { RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Color.secondary, lineWidth: 2) }
+        .accessibilityHidden(true)
+    }
 }
 
 /// A button a card shows when swiped left.
@@ -1143,20 +1303,21 @@ private struct ShortID: View {
 /// 移到分组: the user's groups, 不分组, and 新建分组… that puts the computers in the new one.
 private struct GroupMenu: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.menuPick) private var pick
     let ids: [String]
     var moved: () -> Void = {}
 
     var body: some View {
         Menu {
             ForEach(model.computerGroups, id: \.self) { g in
-                Button { model.move(ids, toGroup: g); moved() } label: {
+                Button { pick { model.move(ids, toGroup: g); moved() } } label: {
                     if ids.allSatisfy({ model.groupOf[$0] == g }) { Label(g, systemImage: "checkmark") } else { Text(g) }
                 }
             }
             if ids.contains(where: { model.groupOf[$0] != nil }) {
-                Button { model.move(ids, toGroup: nil); moved() } label: { Text("不分组") }
+                Button { pick { model.move(ids, toGroup: nil); moved() } } label: { Text("不分组") }
             }
-            Button { model.groupPrompt = GroupPrompt(computers: ids) } label: { Label("新建分组…", systemImage: "folder.badge.plus") }
+            Button { pick { model.groupPrompt = GroupPrompt(computers: ids) } } label: { Label("新建分组…", systemImage: "folder.badge.plus") }
         } label: {
             Label("移到分组", systemImage: "folder")
         }
@@ -1172,12 +1333,16 @@ struct GroupPrompt: Identifiable {
 
 private struct GroupNamePrompt: ViewModifier {
     @EnvironmentObject private var model: AppModel
+    let tab: AppModel.Tab
     @State private var name = ""
+
+    /// One page only asks: the one in front.
+    private var here: Bool { model.showComputers ? tab == .computers : model.tab == tab }
 
     func body(content: Content) -> some View {
         content
             .alert(model.groupPrompt?.renaming == nil ? "新建分组" : "重命名分组",
-                   isPresented: Binding(get: { model.groupPrompt != nil }, set: { if !$0 { model.groupPrompt = nil } }),
+                   isPresented: Binding(get: { here && model.groupPrompt != nil }, set: { if !$0, here { model.groupPrompt = nil } }),
                    presenting: model.groupPrompt) { p in
                 TextField("比如 家里、公司", text: $name)
                 Button("取消", role: .cancel) { model.groupPrompt = nil }
@@ -1191,7 +1356,7 @@ private struct GroupNamePrompt: ViewModifier {
 }
 
 extension View {
-    func groupNamePrompt() -> some View { modifier(GroupNamePrompt()) }
+    func groupNamePrompt(on tab: AppModel.Tab) -> some View { modifier(GroupNamePrompt(tab: tab)) }
 }
 
 /// Under 编辑's list: what is done to the computers ticked, together.

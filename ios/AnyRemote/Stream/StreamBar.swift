@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Something 编辑布局 orders, hides and adds back. The raw values are what the phone keeps; the
+/// Something 定制工具栏 orders, hides and adds back. The raw values are what the phone keeps; the
 /// Android app has the same ones and the same rules (StreamBar.kt).
 protocol EditableItem: RawRepresentable, CaseIterable, Identifiable, Hashable where RawValue == String {
     /// Where the phone keeps the layout.
@@ -16,12 +16,11 @@ extension EditableItem {
     var id: String { rawValue }
 }
 
-/// A button of the row under a remote screen (StreamControls). 返回 isn't one: it always stays.
+/// A button of the row under a remote screen (StreamControls). 返回 and 更多 aren't: they always stay.
 enum StreamBarItem: String, EditableItem {
     // In the order the row has until it is edited.
     case apps, display, mouse, keys, split, files, skydive, voice, keyboard
-    // Not in the row until added (startsHidden); 分屏 is then in 切换, 鼠标 in 显示, and 快捷键 come
-    // with the keyboard.
+    // Not in the row until added (startsHidden): in 更多, and 快捷键 come with the keyboard too.
     case paste, enter, rightClick, quality, sound, privacy, home, share
 
     /// Not "streamBar", which 0.2.3 kept: its row had 操作 in place of most of these.
@@ -29,7 +28,7 @@ enum StreamBarItem: String, EditableItem {
 
     var title: String {
         switch self {
-        case .apps: return "切换"
+        case .apps: return "应用"
         case .display: return "显示"
         case .mouse: return "鼠标"
         case .keys: return "快捷键"
@@ -71,19 +70,7 @@ enum StreamBarItem: String, EditableItem {
         }
     }
 
-    var note: String? {
-        switch self {
-        case .mouse: return "不单独放时在「显示」里"
-        case .keys: return "不单独放时，打字时就在键盘上方"
-        case .split: return "不单独放时在「切换」里"
-        case .rightClick, .privacy: return "看整个桌面时才有"
-        case .home, .share: return "看单个窗口时才有"
-        case .skydive: return "看装有 Skydive 的 Mac 桌面时才有"
-        case .voice: return "电脑支持时才有"
-        case .paste: return "把手机剪贴板粘贴到电脑"
-        default: return nil
-        }
-    }
+    var note: String? { nil }
 
     var startsHidden: Bool {
         switch self {
@@ -93,55 +80,16 @@ enum StreamBarItem: String, EditableItem {
     }
 }
 
-/// 大按钮: the row under a remote screen with wider buttons and larger names, in as many lines as they
-/// take. The same rules as the Android app's (StreamBar.kt).
-enum BigBar {
-    static let key = "streamBigButtons"
-    /// Until it is turned off.
-    static let standard = true
-    static let note = "底部的按钮更大，放不下就排成两行"
-    /// The least width of a button, and how tall a line is.
-    static let cell: CGFloat = 56 // six in a line, as the row comes, on a phone 375 wide
-    static let line: CGFloat = 60
-
-    /// How many buttons go in a line: as even as can be, so that the last isn't left with one.
-    static func columns(_ count: Int, width: CGFloat) -> Int {
-        let fit = max(1, Int(width / cell))
-        let lines = max(1, (count + fit - 1) / fit)
-        return max(1, (count + lines - 1) / lines)
-    }
-
-    /// How tall the lines are together.
-    static func height(_ count: Int, width: CGFloat) -> CGFloat {
-        let n = columns(count, width: width)
-        return line * CGFloat(max(1, (count + n - 1) / n))
-    }
-}
-
-/// What a button of the row shows: its picture, and with 大按钮 its name too, all of it the button.
-/// Otherwise the name goes under it (named).
+/// What a button of the row shows: its picture. Its name goes under it (named).
 struct BarIcon: View {
     let symbol: String
-    let name: String
     var on = false
-    @AppStorage(BigBar.key) private var big = BigBar.standard
 
     var body: some View {
-        if big {
-            VStack(spacing: 4) {
-                Image(systemName: symbol).font(.system(size: 22, weight: .semibold)).frame(height: 28)
-                Text(name).font(.system(size: 13, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
-            }
+        Image(systemName: symbol)
+            .font(.system(size: 16, weight: .semibold))
             .foregroundStyle(on ? Color.accentColor : .white)
-            .frame(maxWidth: .infinity)
-            .frame(height: BigBar.line)
-            .contentShape(Rectangle())
-        } else {
-            Image(systemName: symbol)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(on ? Color.accentColor : .white)
-                .frame(width: 36, height: 36)
-        }
+            .frame(width: 36, height: 36)
     }
 }
 
@@ -236,6 +184,22 @@ struct EditableLayout<Item: EditableItem>: Equatable {
         arrange(shown)
     }
 
+    /// Puts some of the shown buttons in this order, in the places they have among them: the others,
+    /// those with nothing to do on this screen, stay where they are.
+    mutating func rearrange(_ some: [Item]) {
+        let set = Set(some)
+        guard set.count == some.count, set.isSubset(of: visible) else { return }
+        var next = some.makeIterator()
+        order = order.map { set.contains($0) ? next.next()! : $0 }
+    }
+
+    /// Shows one, after all the others.
+    mutating func append(_ item: Item) {
+        order.removeAll { $0 == item }
+        order.append(item)
+        hidden.remove(item)
+    }
+
     mutating func hide(_ item: Item) { hidden.insert(item) }
     mutating func show(_ item: Item) { hidden.remove(item) }
 
@@ -273,68 +237,17 @@ struct EditableLayout<Item: EditableItem>: Equatable {
     }
 }
 
-/// 编辑布局: what the row, and 显示, have, each in a list. Everything is a tap (arrows, hide, add);
-/// dragging works too. Changes show at once and stay on this phone.
-struct StreamBarEditor: View {
-    enum Part: String, CaseIterable, Identifiable {
-        case bar = "底栏", display = "「显示」里的选项"
-        var id: Self { self }
-    }
-
-    @State var part: Part
-    @AppStorage(BigBar.key) private var big = BigBar.standard
+/// What 显示 has, in a list. Everything is a tap (arrows, hide, add); dragging works too. Changes
+/// show at once and stay on this phone.
+struct DisplayEditor: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            Group {
-                switch part {
-                case .bar:
-                    LayoutList<StreamBarItem>(footer: "越靠上越靠左。点箭头换位置，也可以按住拖动。按钮多了可以左右滑。「返回」一直都在；藏起「显示」后，底栏上会有「编辑」。")
-                case .display:
-                    LayoutList<DisplayItem>(footer: "越靠上越靠左。点箭头换位置，也可以按住拖动。放不下时可以左右滑。「编辑」一直都在。")
-                }
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                VStack(spacing: 10) {
-                    Picker("编辑哪里", selection: $part) {
-                        ForEach(Part.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .controlSize(.large)
-                    if part == .bar { BigButtonsToggle(on: $big) }
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 8)
-                .background(.bar)
-            }
-            .navigationTitle("编辑布局")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
-        }
-    }
-}
-
-/// 大按钮's switch, in 编辑布局 and in 我的.
-struct BigButtonsToggle: View {
-    @Binding var on: Bool
-    /// Among rows that have one, as in 我的.
-    var icon: String?
-
-    var body: some View {
-        Toggle(isOn: $on) {
-            if let icon {
-                Label { words } icon: { Image(systemName: icon) }
-            } else {
-                words
-            }
-        }
-    }
-
-    private var words: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("大按钮")
-            Text(BigBar.note).font(.footnote).foregroundStyle(Color.secondary)
+            LayoutList<DisplayItem>(footer: "越靠上越靠左。点箭头换位置，也可以按住拖动。放不下时可以左右滑。「编辑」一直都在。")
+                .navigationTitle("「显示」里的选项")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
     }
 }
