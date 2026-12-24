@@ -59,6 +59,9 @@ func (a *App) onThumbnail(th protocol.WindowThumbnail) {
 			a.thumbs = map[uint32]*ui.Bitmap{}
 		}
 		a.thumbs[th.WindowID] = bmp
+		if !protocol.IsDisplayStream(th.WindowID) && th.WindowID != protocol.WallpaperStillID {
+			a.noteStill(th.WindowID, th.JPEG, bmp, false)
+		}
 		if (protocol.IsDisplayStream(th.WindowID) || th.WindowID == protocol.WallpaperStillID) && a.conn != nil {
 			if a.screenPeek == nil {
 				a.screenPeek = map[string]*ui.Bitmap{}
@@ -69,6 +72,7 @@ func (a *App) onThumbnail(th protocol.WindowThumbnail) {
 			if real || (th.WindowID == protocol.WallpaperStillID && (a.screenPeek[ep] == nil || a.snapshot.Host.ScreenLocked)) {
 				a.screenPeek[ep] = bmp
 				go saveScreenPeek(ep, th.JPEG)
+				a.noteStill(th.WindowID, th.JPEG, bmp, true)
 			}
 		}
 	})

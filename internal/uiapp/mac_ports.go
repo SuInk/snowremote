@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -38,20 +39,6 @@ type macPortsState struct {
 	fwdRemote  string              // the form: the computer's port
 	fwdLocal   string              // and this Mac's, empty for the same number
 	fwdFormErr string
-}
-
-// forwardCount is how many ports are carried for the connected computer.
-func (a *App) forwardCount() int {
-	host := a.snapshot.Host.HostID
-	a.fwdMu.Lock()
-	defer a.fwdMu.Unlock()
-	n := 0
-	for _, f := range a.fwds {
-		if f.hostID == host {
-			n++
-		}
-	}
-	return n
 }
 
 // forwardList is a copy of the forwards, by computer and port.
@@ -213,11 +200,75 @@ func (a *App) renderMacPorts(c *ui.Context) {
 	t := c.Theme()
 	host := a.snapshot.Host.HostID
 	macPage(c, func() {
+		list := a.forwardList()
+		switch a.pageSort("ports", portSorts()) {
+		case "local":
+			slices.SortStableFunc(list, func(x, y macForward) int { return x.localPort - y.localPort })
+		case "busy":
+			slices.SortStableFunc(list, func(x, y macForward) int { return y.conns - x.conns })
+		}
+		away := a.conn == nil
+		ui.Column(c).FillWidth().Gap(10).Children(func() {
+			ui.Text(c, tr("已转发")).FontSize(13).FontWeight(600).Padding(0, 4)
+			if len(list) == 0 {
+				groupedCard(c, func() {
+					ui.Text(c, tr("还没有转发的端口。")).FontSize(12.5).TextColor(t.TextMuted).Padding(14, 16)
+				})
+				return
+			}
+			groupedCard(c, func() {
+				for i, f := range list {
+					f := f
+					if i > 0 {
+						macDivider(c)
+					}
+					ui.Row(c.Key(fmt.Sprintf("fwd-%d", f.localPort))).FillWidth().MinHeight(52).Padding(8, 14).Gap(10).AlignItems(ui.Center).Children(func() {
+						dot := t.Success
+						if f.hostID != host {
+							dot = t.TextMuted
+						}
+						ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(dot)
+						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+							ui.Text(c, fmt.Sprintf(tr("电脑 :%d → 本机 :%d"), f.remotePort, f.localPort)).FontSize(13).Font("monospace").SingleLine()
+							sub := f.hostName
+							switch {
+							case f.lastErr != "":
+								sub += " · " + f.lastErr
+							case f.conns > 0:
+								sub += fmt.Sprintf(tr(" · %d 个连接"), f.conns)
+							case f.hostID != host:
+								sub += tr(" · 连上它时才通")
+							}
+							col := t.TextMuted
+							if f.lastErr != "" {
+								col = t.Danger
+							}
+							ui.Text(c, sub).FontSize(11.5).TextColor(col).SingleLine()
+						})
+						if barButton(c, fmt.Sprintf("fwd-open-%d", f.localPort), "", nil, tr("在浏览器打开"), "").Clicked() {
+							c.Services().OpenURL(forwardURL(f.localPort))
+						}
+						if barIcon(c, fmt.Sprintf("fwd-copy-%d", f.localPort), "doc.on.doc", svgCopy, tr("拷贝地址"), false).Clicked() {
+							c.WriteClipboard(forwardURL(f.localPort))
+							c.Toast(tr("已拷贝"))
+						}
+						stop := barIcon(c, fmt.Sprintf("fwd-stop-%d", f.localPort), "xmark", svgClose, tr("停止"), false)
+						if stop.Clicked() {
+							a.stopForward(f.localPort)
+						}
+					})
+				}
+			})
+			ui.Text(c, tr("只有这台 Mac 能打开，退出 AnyRemote 就停止。")).FontSize(11.5).TextColor(t.TextMuted).Padding(0, 4)
+		})
+		if away { // the form needs the computer
+			return
+		}
 		groupedCard(c, func() {
 			ui.Column(c).FillWidth().Padding(14, 16, 16, 16).Gap(12).Children(func() {
 				ui.Column(c).FillWidth().Gap(2).Children(func() {
 					ui.Text(c, tr("转发一个端口")).FontSize(15).FontWeight(600)
-					ui.Text(c, tr("把电脑本机（localhost）上的端口接到这台 Mac 的同一个端口，比如电脑上跑的 dev server。")).FontSize(12).TextColor(t.TextMuted)
+					ui.Text(c, tr("电脑上跑的网页或服务，在这台 Mac 上用同一个端口打开。")).FontSize(12).TextColor(t.TextMuted)
 				})
 				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.End).Children(func() {
 					field := func(key, label, ph string, v *string) ui.Element {
@@ -256,63 +307,6 @@ func (a *App) renderMacPorts(c *ui.Context) {
 					ui.Text(c, a.fwdFormErr).FontSize(12).TextColor(t.Danger)
 				}
 			})
-		})
-
-		list := a.forwardList()
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
-			ui.Text(c, tr("已转发")).FontSize(13).FontWeight(600).Padding(0, 4)
-			if len(list) == 0 {
-				groupedCard(c, func() {
-					ui.Text(c, tr("还没有转发的端口。")).FontSize(12.5).TextColor(t.TextMuted).Padding(14, 16)
-				})
-				return
-			}
-			groupedCard(c, func() {
-				for i, f := range list {
-					f := f
-					if i > 0 {
-						macDivider(c)
-					}
-					ui.Row(c.Key(fmt.Sprintf("fwd-%d", f.localPort))).FillWidth().MinHeight(52).Padding(8, 14).Gap(10).AlignItems(ui.Center).Children(func() {
-						dot := t.Success
-						if f.hostID != host {
-							dot = t.TextMuted
-						}
-						ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(dot)
-						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-							ui.Text(c, fmt.Sprintf(tr("电脑 :%d → 本机 :%d"), f.remotePort, f.localPort)).FontSize(13).Font("monospace").SingleLine()
-							sub := f.hostName
-							switch {
-							case f.lastErr != "":
-								sub += " · " + f.lastErr
-							case f.conns > 0:
-								sub += fmt.Sprintf(tr(" · %d 个连接"), f.conns)
-							case f.hostID != host:
-								sub += tr(" · 连上它时才通")
-							}
-							col := t.TextMuted
-							if f.lastErr != "" {
-								col = t.Danger
-							}
-							ui.Text(c, sub).FontSize(11.5).TextColor(col).SingleLine()
-						})
-						if macButton(c.Key(fmt.Sprintf("fwd-open-%d", f.localPort)), tr("在浏览器打开"), false).Height(26).Clicked() {
-							c.Services().OpenURL(forwardURL(f.localPort))
-						}
-						if macButton(c.Key(fmt.Sprintf("fwd-copy-%d", f.localPort)), tr("拷贝地址"), false).Height(26).Clicked() {
-							c.WriteClipboard(forwardURL(f.localPort))
-							c.Toast(tr("已拷贝"))
-						}
-						stop := ui.ButtonBase(c.Key(fmt.Sprintf("fwd-stop-%d", f.localPort))).Height(26).Padding(0, 12).Radius(999).Shrink(0).Center().Label(tr("停止")).FocusRing(false)
-						stop.Background(map[bool]ui.Color{true: t.Danger.Alpha(0.2), false: t.Danger.Alpha(0.12)}[stop.Hovered()])
-						stop.Children(func() { ui.Text(c, tr("停止")).FontSize(13).TextColor(t.Danger) })
-						if stop.Clicked() {
-							a.stopForward(f.localPort)
-						}
-					})
-				}
-			})
-			ui.Text(c, tr("只能转发电脑本机上的端口，数据和画面走同一条端到端加密连接。本机端口只在 127.0.0.1 上，退出 AnyRemote 时全部关闭。")).FontSize(11.5).TextColor(t.TextMuted).Padding(0, 4)
 		})
 	})
 }

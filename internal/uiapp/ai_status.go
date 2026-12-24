@@ -101,7 +101,7 @@ func (a *App) noteAIStatus(s protocol.StateSnapshot) {
 		if a.activeWindow != nil {
 			open = windowKey(a.activeWindow.WindowID)
 		}
-	} else if a.page == navTerminals && a.activeTermID != "" {
+	} else if a.termOnScreen() {
 		open = termKey(a.activeTermID)
 	}
 	for key, st := range now {
@@ -135,11 +135,20 @@ func (a *App) shown(key string, st protocol.AIStatus) aiShown {
 	return aiNone
 }
 
+// termOnScreen: 终端 shows the open terminal, not the records of a computer that is away.
+func (a *App) termOnScreen() bool {
+	if a.mode == modeWindowStream || a.page != navTerminals || a.activeTermID == "" {
+		return false
+	}
+	_, away := a.awayDevice()
+	return !away
+}
+
 func (a *App) windowShown(w protocol.WindowInfo) aiShown {
 	return a.shown(windowKey(w.WindowID), w.AIStatus)
 }
 func (a *App) termShown(t protocol.TermSessionInfo) aiShown {
-	if t.SessionID == a.activeTermID && a.page == navTerminals && a.mode != modeWindowStream {
+	if t.SessionID == a.activeTermID && a.termOnScreen() {
 		delete(a.aiUnseen, termKey(t.SessionID)) // back on its page
 	}
 	return a.shown(termKey(t.SessionID), t.AIStatus)

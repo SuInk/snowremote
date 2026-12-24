@@ -17,7 +17,7 @@ import (
 //
 //  1. The computer you're on: a larger tile, its name, how it is reached. A click opens the menu that
 //     switches computers (⌃1–⌃9), manages them or adds one. Other computers don't sit in the sidebar.
-//  2. What that computer has: 窗口, 终端, 互传 and 端口转发 with no heading, then its AI apps under
+//  2. What that computer has: 窗口, 终端, 会话 and 端口转发 with no heading, then its AI apps under
 //     AI 编程. Only the chosen row's symbol is tinted; statuses are small text, and only 待确认 has a
 //     color of its own.
 //  3. This computer: 共享这台 Mac (phones connecting here), then Tailscale and 设置.
@@ -84,6 +84,14 @@ func (a *App) renderSidebarCard(c *ui.Context, barH float32) {
 		ui.Row(c).FillWidth().Height(max(float32(desktopBarH)-sideMargin, barH-sideMargin)).Shrink(0).Padding(0, sideInset, 0, 0).
 			AlignItems(ui.Center).Gap(2).DragWindow().Children(func() {
 			ui.Spacer(c)
+			if barIcon(c, "side-find", "magnifyingglass", svgSearch, tr("搜索设备"), false).Clicked() {
+				if a.searchOpen == nil {
+					a.searchOpen = map[string]bool{}
+				}
+				a.searchOpen["all-search"] = true
+				a.deviceSel, a.page = "all", navDevices
+				a.leaveStreamIfOpen()
+			}
 			add := ui.ButtonBase(c.Key("side-add")).Size(28, 28).Radius(7).Center().Shrink(0).Label(tr("添加电脑")).Tooltip(tr("添加电脑") + " " + keyLabel("K")).FocusRing(false)
 			sideFill(c, add, false)
 			add.Children(func() { sf(c, "plus", svgPlus, 15).Color(t.Text.Alpha(0.75)) })
@@ -94,9 +102,11 @@ func (a *App) renderSidebarCard(c *ui.Context, barH float32) {
 				a.sideHidden = true
 			}
 		})
-		ui.Box(c).FillWidth().Padding(2, sideInset+2, 4, sideInset+2).Shrink(0).Children(func() {
-			ui.SearchField(c.Key("side-search"), &a.deviceSearch).Placeholder(a.sideSearchHint()).FillWidth().Height(30)
-		})
+		if a.page == navPreferences && a.mode != modeWindowStream {
+			ui.Box(c).FillWidth().Padding(2, sideInset+2, 4, sideInset+2).Shrink(0).Children(func() {
+				ui.SearchField(c.Key("side-search"), &a.deviceSearch).Placeholder(tr("搜索设置")).FillWidth().Height(30)
+			})
+		}
 		ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().Padding(12, sideInset, 12, sideInset).Children(func() {
 				a.renderSidebarDevices(c)
@@ -113,54 +123,6 @@ func (a *App) renderSidebarCard(c *ui.Context, barH float32) {
 		})
 		a.renderSidebarFoot(c)
 	}
-}
-
-// renderComputerHeader is the connected computer at the top of the sidebar, and the menu that
-// switches to another.
-func (a *App) renderComputerHeader(c *ui.Context) {
-	t := c.Theme()
-	name, sub := tr("未连接"), tr("选择一台电脑")
-	dot := ui.Transparent
-	switch {
-	case a.conn != nil && a.reconnecting:
-		name, sub, dot = a.hostDisplayName(), tr("正在重新连接…"), t.Warning
-	case a.conn != nil:
-		name, sub, dot = a.hostDisplayName(), a.connectedRoute(), t.Success
-	case a.connecting:
-		name, sub, dot = a.connectingName(), tr("正在连接…"), t.Warning
-	}
-	b := ui.ButtonBase(c.Key("side-computer")).FillWidth().Height(50).Padding(0, 10, 0, 8).Radius(10).Gap(10).
-		AlignItems(ui.Center).Label(tr("切换电脑，当前 ") + name).Tooltip(tr("切换电脑")).FocusRing(false)
-	sideFill(c, b, false) // a menu, never a place: only the hover shows
-	b.Children(func() {
-		ui.Box(c).Size(32, 32).Shrink(0).Children(func() {
-			ui.Box(c).Fill().Radius(8).Center().Background(t.Text.Alpha(0.08)).Children(func() {
-				sym, ic := "laptopcomputer", svgLaptop
-				if a.conn != nil && !a.snapshot.Host.HasGUI && a.snapshot.Host.HostID != "" {
-					sym, ic = "terminal", svgTerminal
-				}
-				sf(c, sym, ic, 17).Color(t.Text.Alpha(0.85))
-			})
-			if dot != ui.Transparent {
-				ring := sidebarBg(t)
-				ui.Box(c).Absolute().Right(-2).Bottom(-2).Size(10, 10).Radius(5).Background(dot).Border(2, ring)
-			}
-		})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, name).FontSize(13).FontWeight(600).SingleLine()
-			ui.Text(c, sub).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
-		})
-		if a.connecting && a.conn == nil {
-			ui.Spinner(c).Size(12, 12)
-		} else {
-			sf(c, "chevron.up.chevron.down", svgChevronDown, 10).Color(t.TextMuted)
-		}
-	})
-	b.PopoverMenuButton(func(m *ui.Menu) { a.buildComputerSwitchMenu(m) }, ui.PopoverMenuButtonOptions{
-		At: ui.AnchorBottomStart, Self: ui.AnchorTopStart,
-		Panel: func(p ui.Element) { p.Width(sidebarWidth + 24).Radius(12) },
-		Item:  func(it ui.Element) { it.Radius(7) },
-	})
 }
 
 // switchTargets are the computers ⌃1–⌃9 reach, in the menu's order: the online ones.
@@ -202,7 +164,7 @@ func (a *App) buildComputerSwitchMenu(m *ui.Menu) {
 	keys := []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7, ui.Key8, ui.Key9}
 	for i, sc := range online {
 		sc := sc
-		it := m.Item(sc.name).Radio(a.sideConnected(sc))
+		it := m.Item(sc.name).Radio(a.pageDevice().key == pcKey(sc))
 		if status, _ := a.computerStatusText(sc, true); status != "" {
 			it.Trailing(status)
 		}
@@ -211,6 +173,14 @@ func (a *App) buildComputerSwitchMenu(m *ui.Menu) {
 		}
 		if it.Chosen() {
 			a.openComputer(sc, true)
+		}
+	}
+	away := a.offlineSidebarComputers(online)
+	for _, o := range away {
+		d := sideDevice{key: "off:" + o.DeviceID, kind: devOffline, name: firstNonEmpty(o.DeviceName, o.DeviceID), offline: o}
+		if m.Item(d.name).Radio(a.pageDevice().key == d.key).Trailing(tr("不在线")).Chosen() {
+			a.leaveStreamIfOpen()
+			a.chooseDevice(d)
 		}
 	}
 	if hosts := a.sshHosts(); len(hosts) > 0 {
@@ -222,12 +192,12 @@ func (a *App) buildComputerSwitchMenu(m *ui.Menu) {
 			}
 		}
 	}
-	if len(online) == 0 && len(a.sshHosts()) == 0 {
+	if len(online)+len(away) == 0 && len(a.sshHosts()) == 0 {
 		m.Item(tr("还没有电脑")).Disabled(true)
 	}
 	m.Separator()
-	if m.Item(tr("管理电脑")).Chosen() {
-		a.page = navDevices
+	if m.Item(tr("全部设备")).Chosen() {
+		a.page, a.deviceSel = navDevices, "all"
 		a.leaveStreamIfOpen()
 	}
 	if m.Item(tr("添加电脑…")).Shortcut(ui.Cmd, ui.KeyK).Chosen() {
@@ -235,6 +205,7 @@ func (a *App) buildComputerSwitchMenu(m *ui.Menu) {
 	}
 	if a.conn != nil {
 		if m.Item(tr("端口转发…")).Chosen() {
+			a.selectConnected()
 			a.page = navPorts
 			a.leaveStreamIfOpen()
 		}
@@ -288,56 +259,6 @@ func (a *App) sidePlace(c *ui.Context, key, sym string, ic *ui.SVG, label string
 	return b.Clicked()
 }
 
-// renderSidebarPlaces is the connected computer's places, or 全部设备 while none is connected.
-func (a *App) renderSidebarPlaces(c *ui.Context) {
-	t := c.Theme()
-	onPage := func(pg navPage) bool { return a.page == pg && a.mode != modeWindowStream }
-	ui.Column(c).FillWidth().Gap(1).Children(func() {
-		if a.conn == nil && !a.reconnecting {
-			if a.sidePlace(c, "side-all", "square.grid.2x2", svgGrid, tr("我的设备"), a.onAllDevices() && a.mode != modeWindowStream, nil) {
-				a.page = navDevices
-			}
-			return
-		}
-		if len(a.snapshot.Displays) > 0 {
-			onDesk := a.mode == modeWindowStream && a.activeWindow != nil && protocol.IsDisplayStream(a.activeWindow.WindowID)
-			if a.sidePlace(c, "side-desktop", "display", svgDisplay, tr("整个桌面"), onDesk, nil) && !onDesk {
-				a.openDesktop()
-			}
-		}
-		if a.sidePlace(c, "side-windows", "macwindow.on.rectangle", svgWindow, tr("窗口"), onPage(navWindows), nil) {
-			a.page = navWindows
-			a.leaveStreamIfOpen()
-		}
-		if a.sidePlace(c, "side-terms", "apple.terminal", svgTerminal, tr("终端"), onPage(navTerminals), nil) {
-			a.page = navTerminals
-			a.leaveStreamIfOpen()
-		}
-		unread := a.chatUnread
-		if a.sidePlace(c, "side-chat", "bubble.left.and.text.bubble.right", svgChat, tr("互传"), onPage(navChat), func() {
-			if unread > 0 {
-				ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(macAccent(t))
-			}
-		}) {
-			a.page = navChat
-			a.leaveStreamIfOpen()
-		}
-		if a.sidePlace(c, "side-files", "folder", svgFolder, tr("文件"), onPage(navFiles), nil) {
-			a.page = navFiles
-			a.leaveStreamIfOpen()
-		}
-		n := a.forwardCount()
-		if a.sidePlace(c, "side-ports", "arrow.left.arrow.right", svgArrows, tr("端口转发"), onPage(navPorts), func() {
-			if n > 0 {
-				ui.Text(c, fmt.Sprint(n)).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum")
-			}
-		}) {
-			a.page = navPorts
-			a.leaveStreamIfOpen()
-		}
-	})
-}
-
 // renderSidebarSettings is 设置's pages in the sidebar while 设置 is open, the account above them;
 // 我的设备 goes back to the devices.
 func (a *App) renderSidebarSettings(c *ui.Context) {
@@ -379,17 +300,9 @@ func (a *App) renderSidebarSettings(c *ui.Context) {
 	})
 }
 
-// sideSearchHint is the sidebar search field's placeholder: 搜索设置 while 设置 is open.
-func (a *App) sideSearchHint() string {
-	if a.page == navPreferences && a.mode != modeWindowStream {
-		return tr("搜索设置")
-	}
-	return tr("搜索设备")
-}
-
 // renderSidebarInProgress lists only manually added windows and running terminal sessions on the
 // connected computer under 进行中 — keeping the sidebar quiet until the user chooses windows to pin.
-func (a *App) renderSidebarInProgress(c *ui.Context, q string) {
+func (a *App) renderSidebarInProgress(c *ui.Context) {
 	if a.conn == nil {
 		return
 	}
@@ -397,9 +310,6 @@ func (a *App) renderSidebarInProgress(c *ui.Context, q string) {
 	hostID := a.snapshot.Host.HostID
 	var pinnedItems []appWinItem
 	for _, it := range a.pinnedOpenWindows(a.snapshot) {
-		if q != "" && !strings.Contains(strings.ToLower(it.app.Name+" "+it.win.Title), q) {
-			continue
-		}
 		pinnedItems = append(pinnedItems, it)
 	}
 	var terms []protocol.TermSessionInfo
@@ -407,17 +317,13 @@ func (a *App) renderSidebarInProgress(c *ui.Context, q string) {
 		if !s.Running {
 			continue
 		}
-		title := firstNonEmpty(s.Title, s.Command, "shell")
-		if q != "" && !strings.Contains(strings.ToLower(title+" "+s.Cwd), q) {
-			continue
-		}
 		terms = append(terms, s)
 	}
 	if len(pinnedItems) == 0 && len(terms) == 0 {
 		return
 	}
-	ui.Column(c).FillWidth().Gap(2).Padding(12, 0, 0, 0).Children(func() {
-		ui.Text(c, tr("进行中")).FontSize(11).FontWeight(600).TextColor(t.TextMuted).Padding(0, 10, 4, 10)
+	ui.Column(c).FillWidth().Gap(2).Padding(16, 0, 0, 0).Children(func() {
+		ui.Text(c, tr("进行中")).FontSize(12).FontWeight(600).TextColor(t.TextMuted).Padding(0, 8, 4, 8)
 		for _, it := range pinnedItems {
 			win, app := *it.win, it.app
 			label := app.Name
@@ -425,7 +331,7 @@ func (a *App) renderSidebarInProgress(c *ui.Context, q string) {
 				label = app.Name + " — " + clean
 			}
 			selected := a.mode == modeWindowStream && a.activeWindow != nil && a.activeWindow.WindowID == win.WindowID
-			b := ui.ButtonBase(c.Key(fmt.Sprintf("side-ai-%d", win.WindowID))).FillWidth().Height(32).Padding(0, 10).Radius(8).Gap(9).
+			b := ui.ButtonBase(c.Key(fmt.Sprintf("side-ai-%d", win.WindowID))).FillWidth().Height(34).Padding(0, 9).Radius(9).Gap(10).
 				AlignItems(ui.Center).Label(label).Tooltip(windowMenuLabel(app, win)).Selected(selected).FocusRing(false)
 			sideFill(c, b, selected)
 			b.ContextMenu(func(m *ui.Menu) {
@@ -460,7 +366,7 @@ func (a *App) renderSidebarInProgress(c *ui.Context, q string) {
 				label = title + " · " + cwd
 			}
 			selected := a.page == navTerminals && a.activeTermID == s.SessionID && a.mode != modeWindowStream
-			b := ui.ButtonBase(c.Key("side-ip-term-"+s.SessionID)).FillWidth().Height(32).Padding(0, 10).Radius(8).Gap(9).
+			b := ui.ButtonBase(c.Key("side-ip-term-"+s.SessionID)).FillWidth().Height(34).Padding(0, 9).Radius(9).Gap(10).
 				AlignItems(ui.Center).Label(label).Tooltip(label).Selected(selected).FocusRing(false)
 			sideFill(c, b, selected)
 			b.Children(func() {
@@ -478,54 +384,9 @@ func (a *App) renderSidebarInProgress(c *ui.Context, q string) {
 			})
 			if b.Clicked() {
 				a.leaveStreamIfOpen()
+				a.selectConnected()
 				a.page = navTerminals
 				a.attachRemoteTerm(s.SessionID, title)
-			}
-		}
-	})
-}
-
-// renderSidebarAI is the connected computer's AI apps, each window with what it is doing.
-func (a *App) renderSidebarAI(c *ui.Context) {
-	if a.conn == nil {
-		return
-	}
-	t := c.Theme()
-	var items []appWinItem
-	for _, app := range a.snapshot.Apps {
-		if app.Category != protocol.CategoryAICoding {
-			continue
-		}
-		for _, w := range app.Windows {
-			cp := w
-			items = append(items, appWinItem{app: app, win: &cp})
-		}
-	}
-	if len(items) == 0 {
-		return
-	}
-	ui.Column(c).FillWidth().Gap(1).Children(func() {
-		ui.Text(c, tr("AI 编程")).FontSize(11).FontWeight(600).TextColor(t.TextMuted).Padding(0, 10, 5, 10)
-		for _, it := range items {
-			win, app := *it.win, it.app
-			label := app.Name
-			if win.Title != "" && win.Title != app.Name && countAppWindows(items, app.ID) > 1 {
-				label = app.Name + " — " + win.Title
-			}
-			selected := a.mode == modeWindowStream && a.activeWindow != nil && a.activeWindow.WindowID == win.WindowID
-			b := ui.ButtonBase(c.Key(fmt.Sprintf("side-ai-%d", win.WindowID))).FillWidth().Height(34).Padding(0, 10).Radius(8).Gap(10).
-				AlignItems(ui.Center).Label(label).Tooltip(app.Name + " — " + win.Title).Selected(selected).FocusRing(false)
-			sideFill(c, b, selected)
-			b.ContextMenu(func(m *ui.Menu) { a.buildWindowActionMenu(m, app, win) })
-			b.Children(func() {
-				ui.Box(c).Size(18, 18).Shrink(0).Center().Children(func() { a.renderAppIcon(c, app, 16) })
-				ui.Text(c, label).FontSize(13).TextColor(t.Text.Alpha(0.92)).Grow(1).MinWidth(0).SingleLine()
-				if st := a.windowShown(win); st != aiNone && st != aiIdle {
-					ui.Text(c, st.sideText()).FontSize(11).FontWeight(500).TextColor(st.sideColor(t)).Shrink(0).SingleLine()
-				}
-			})
-			if b.Clicked() {
-				a.openWindowStreamWithMode(win, ConvertColumnSlice)
 			}
 		}
 	})
@@ -698,7 +559,7 @@ func (a *App) buildAccountMenu(m *ui.Menu) {
 // it is, its name, and the same switcher menu.
 func (a *App) computerCapsule(c *ui.Context) {
 	t := c.Theme()
-	name, dot := tr("选择电脑"), t.TextMuted
+	name, dot := tr("切换电脑"), t.TextMuted
 	switch {
 	case a.conn != nil && a.reconnecting:
 		name, dot = a.hostDisplayName(), t.Warning
@@ -713,13 +574,19 @@ func (a *App) computerCapsule(c *ui.Context) {
 	}
 	b.Background(bg).Border(0.5, t.Text.Alpha(0.1))
 	b.Children(func() {
-		ui.Box(c).Size(7, 7).Radius(3.5).Background(dot)
+		if a.conn != nil {
+			ui.Box(c).Size(7, 7).Radius(3.5).Background(dot)
+		}
 		ui.Text(c, name).FontSize(12.5).FontWeight(500).SingleLine()
 		sf(c, "chevron.down", svgChevronDown, 9).Color(t.TextMuted)
 	})
-	b.PopoverMenuButton(func(m *ui.Menu) { a.buildComputerSwitchMenu(m) }, ui.PopoverMenuButtonOptions{
+	b.PopoverMenuButton(a.buildComputerSwitchMenu, computerMenuOptions())
+}
+
+func computerMenuOptions() ui.PopoverMenuButtonOptions {
+	return ui.PopoverMenuButtonOptions{
 		At: ui.AnchorBottomStart, Self: ui.AnchorTopStart,
 		Panel: func(p ui.Element) { p.Width(280).Radius(12) },
 		Item:  func(it ui.Element) { it.Radius(7) },
-	})
+	}
 }

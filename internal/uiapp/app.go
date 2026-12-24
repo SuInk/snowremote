@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
+	"log"
 	"math"
 	"net"
 	"os/exec"
@@ -221,6 +222,7 @@ type App struct {
 	videoQ            chan protocol.VideoFrame // HEVC/H.264 pictures: every one, in order
 	activeStreamCodec string                   // codec currently requested on conn ("hevc444", "hevc", "")
 	cantFullColor     bool                     // host or local hardware failed HEVC 4:4:4; fall back to 4:2:0
+	cantVideo         bool                     // this computer's decoder failed: pictures come as JPEG
 	useRGBADecode     atomic.Bool              // decode HEVC 4:4:4 directly to 32-bit RGBA to preserve colored UI text
 	lastKeyReq        time.Time
 	slowDecode        bool        // decoding 120 pictures a second took too long here: ask for 60
@@ -267,7 +269,9 @@ type App struct {
 
 	peekState                               // the other computers' windows on the desktop 窗口 page (remote_apps.go)
 	desktopStreamState                      // a window open on the desktop, taking the mouse and keys (desktop_stream.go)
-	macChatState                            // 互传 (mac_chat.go)
+	macChatState                            // 会话 (mac_chat.go)
+	deskPageState                           // the pages' searches (desk_bar.go)
+	recordState                             // what was last seen of each computer (records.go)
 	macPortsState                           // 端口转发 (mac_ports.go)
 	macFilesState                           // 电脑文件 (mac_files.go)
 	announceState                           // 公告 (announce_ui.go)
@@ -343,6 +347,10 @@ func New(opts Options) (*App, error) {
 		unlockSaveChecked: true,
 	}
 
+	if !isRemoteOnly && !opts.Viewer { // a viewer is the same computer again: one of them keeps the records
+		a.records = newRecordStore(opts.ConfigDir)
+		go a.records.cipher() // the Keychain takes a moment
+	}
 	a.setupAccount()
 	if a.settings.TailnetOn && tailnetAutoStart && (!opts.Viewer || viewerNeedsTailnet(ep)) {
 		a.startTailnet()
@@ -389,7 +397,7 @@ func (a *App) wantFullColorVideo() bool {
 }
 
 func (a *App) desiredStreamCodec() string {
-	if !platform.CanDecodeVideo() {
+	if a.cantVideo || !platform.CanDecodeVideo() {
 		return ""
 	}
 	if a.wantFullColorVideo() {
@@ -656,6 +664,7 @@ func (a *App) cleanup() {
 	a.stopAllPeeks()
 	a.stopAllForwards()
 	a.disconnectRemote()
+	a.records.flush()
 	a.stopEmbeddedHost()
 	for _, t := range a.sshTerms {
 		a.closeSSHTerm(t)
@@ -987,6 +996,10 @@ func (a *App) renderPage(c *ui.Context) {
 		return
 	}
 	if a.desktop {
+		if d, ok := a.awayDevice(); ok && a.onComputerPage() {
+			a.renderAwayPage(c, d)
+			return
+		}
 		switch {
 		case a.onComputerPage() && a.conn == nil && !a.reconnecting && a.connecting:
 			a.renderMacConnecting(c)
@@ -994,6 +1007,9 @@ func (a *App) renderPage(c *ui.Context) {
 		case a.page == navDevices,
 			a.onComputerPage() && a.conn == nil && !a.reconnecting:
 			a.renderMacAllDevices(c)
+			return
+		case a.page == navTerminals:
+			a.renderMacTerminals(c)
 			return
 		case a.page == navChat:
 			a.renderMacChat(c)
@@ -1099,7 +1115,7 @@ type appWinItem struct {
 // renderDesktopWindowsPage is the sidebar layout's 窗口 page.
 func (a *App) renderDesktopWindowsPage(c *ui.Context) {
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().Padding(14, 16, 28, 16).Gap(16).Children(func() {
+		ui.Column(c).FillWidth().Padding(20).Gap(18).Children(func() {
 			if a.hasAnyShrunkRemoteWindows() {
 				a.renderMacRestoreBanner(c)
 			}
@@ -1811,6 +1827,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 						a.noteAIStatus(s)
 						a.snapshot = s
 						a.rememberTerminals(s)
+						a.keepRecords()
 						a.noteUnlocked(was)
 						if !wasLocked && s.Host.ScreenLocked {
 							a.unlockFailedThisLock = false
@@ -1875,7 +1892,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				},
 				OnClipboard: func(text string) {
 					a.runUI(func() {
-						// 互传 shows it (mac_chat.go). The same again isn't put over what was copied here since.
+						// 会话 shows it (mac_chat.go). The same again isn't put over what was copied here since.
 						if a.noteRemoteClipboard(text) && a.settings.AutoClipboardSync && a.hasSvc {
 							a.services.WriteClipboard(text)
 						}
@@ -1927,6 +1944,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 						if a.conn == nil || seq != a.reconnectSeq {
 							return
 						}
+						a.keepRecordsNow()
 						a.conn = nil
 						a.rtcConnected = false
 						a.streamStats = protocol.StreamStats{}
@@ -2033,6 +2051,9 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			a.snapshot = snap
 			a.rememberWake(snap.Host)
 			a.rememberTerminals(snap)
+			a.noteUsed(snap.Host.HostID)
+			a.forgetEndedTerms(snap)
+			a.sendQueued()
 			a.reconnecting = false
 			a.reconnectAttempt = 0
 			a.unlockInProgress = false
@@ -2267,6 +2288,16 @@ func (a *App) noteDecode(p *decodePace, began time.Time) {
 	})
 }
 
+// videoFailed asks for JPEG pictures from now on: slower, but they show, where a decoder that
+// can't decode would leave the window loading for good.
+func (a *App) videoFailed() {
+	if !a.cantVideo {
+		a.cantVideo = true
+		log.Printf("video: the decoder does not work here, JPEG pictures instead")
+		a.pushStreamSettings()
+	}
+}
+
 // videoDecodeWorker decodes video pictures with VideoToolbox:
 // - Full-chroma 32-bit RGBA when HEVC 4:4:4 is active (razor-sharp colored UI text & code);
 // - Zero-copy GPU NV12 when 4:2:0 video is active (流畅 / 省流 / H.264).
@@ -2274,7 +2305,7 @@ func (a *App) videoDecodeWorker() {
 	var pics [4]platform.VideoPicture
 	var rgbas [4]*image.RGBA
 	next := 0
-	rgbaFailStreak := 0
+	keyFails := 0 // keyframes in a row that didn't decode; what follows one can't either
 	var pace decodePace
 	for {
 		select {
@@ -2288,9 +2319,11 @@ func (a *App) videoDecodeWorker() {
 				slot := &rgbas[next]
 				switch platform.DecodeVideoRGBA(vf.Data, true, slot) {
 				case -1:
-					rgbaFailStreak++
-					if rgbaFailStreak >= 4 {
-						rgbaFailStreak = 0
+					if protocol.VideoIsKeyframe(vf.Codec, vf.Data) {
+						keyFails++
+					}
+					if keyFails >= 2 {
+						keyFails = 0
 						a.runUI(func() {
 							if !a.cantFullColor {
 								a.cantFullColor = true
@@ -2303,7 +2336,7 @@ func (a *App) videoDecodeWorker() {
 				case 0:
 					continue
 				}
-				rgbaFailStreak = 0
+				keyFails = 0
 				a.noteDecode(&pace, began)
 				rgba := *slot
 				next = (next + 1) % len(rgbas)
@@ -2329,11 +2362,19 @@ func (a *App) videoDecodeWorker() {
 			pic := &pics[next]
 			switch platform.DecodeVideo(vf.Data, vf.Codec != protocol.CodecH264, pic) {
 			case -1:
+				if protocol.VideoIsKeyframe(vf.Codec, vf.Data) {
+					keyFails++
+				}
+				if keyFails >= 3 {
+					keyFails = 0
+					a.runUI(a.videoFailed)
+				}
 				a.askKeyframe(vf.WindowID)
 				continue
 			case 0:
 				continue
 			}
+			keyFails = 0
 			a.noteDecode(&pace, began)
 			next = (next + 1) % len(pics)
 			img := &ui.YUVImage{Format: ui.NV12, Width: pic.W, Height: pic.H,
@@ -2372,6 +2413,7 @@ func (a *App) disconnectRemote() {
 	a.wantTerm = nil
 	a.askingCode = ""
 	a.reconnectSeq++
+	a.keepRecordsNow()
 	a.closeActiveTermWidget()
 	a.releaseDesktopInput()
 	if a.conn != nil {
@@ -2483,6 +2525,9 @@ func (a *App) leaveStreamToBrowser() {
 		a.activeWindow = nil
 		a.streamBitmap = nil
 		a.composePreview = ""
+		if !a.viewer { // the next picture opened starts with its own tab
+			a.viewerTabs, a.viewerTab, a.viewerStills = nil, 0, nil
+		}
 	}
 	a.mode = modeBrowser
 }
@@ -2491,6 +2536,7 @@ func (a *App) createAndOpenTerm(presetID, name string) {
 	if a.conn == nil {
 		return
 	}
+	a.selectConnected()
 	a.closeActiveTermWidget()
 	a.page = navTerminals
 	a.mode = modeBrowser
@@ -2595,6 +2641,7 @@ func stripANSICodes(s string) string {
 }
 
 func (a *App) closeActiveTermWidget() {
+	a.keepTermText(true)
 	if a.termWidget != nil {
 		_ = a.termWidget.Close()
 		a.termWidget = nil

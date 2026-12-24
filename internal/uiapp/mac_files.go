@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -287,30 +289,105 @@ func (a *App) renderFilesToolbar(c *ui.Context) {
 	if d == nil || a.filesHost != a.chatHost() {
 		return
 	}
-	toolbarGroup(c, func() {
-		eye, ic, tip := "eye.slash", svgEyeSlash, tr("显示隐藏文件")
-		if a.filesHidden {
-			eye, ic, tip = "eye", svgEye, tr("不显示隐藏文件")
+	a.barSearch(c, "files-search", &a.filesQuery, tr("在这个文件夹里找"))
+	a.barSort(c, "files", fileSorts(), nil)
+	eye, ic, tip := "eye.slash", svgEyeSlash, tr("显示隐藏文件")
+	if a.filesHidden {
+		eye, ic, tip = "eye", svgEye, tr("不显示隐藏文件")
+	}
+	if barIcon(c, "files-hidden", eye, ic, tip, a.filesHidden).Clicked() {
+		a.filesHidden = !a.filesHidden
+	}
+	if barIcon(c, "files-ref", "arrow.clockwise", svgRefresh, tr("刷新"), false).Clicked() {
+		a.openRemoteDir(d.Path)
+	}
+	if barIcon(c, "files-send", "square.and.arrow.up", svgUpload, tr("发送到这个文件夹"), false).Clicked() {
+		a.pickAndSendToDir(d.Path)
+	}
+}
+
+// crumb is a folder on the way to the one shown.
+type crumb struct{ name, path string }
+
+// crumbsOf is the way to dir: from the home folder when it is in there, else from the top.
+func crumbsOf(dir, home string) []crumb {
+	sep := "/"
+	if strings.Contains(dir, `\`) {
+		sep = `\`
+	}
+	var out []crumb
+	at, rest := "", dir
+	if r, ok := strings.CutPrefix(dir, home); ok && home != "" && (r == "" || strings.HasPrefix(r, sep)) {
+		out, at, rest = append(out, crumb{tr("主目录"), home}), home, r
+	} else if strings.HasPrefix(dir, "/") {
+		out = append(out, crumb{"/", "/"})
+	}
+	for _, name := range strings.Split(rest, sep) {
+		if name == "" {
+			continue
 		}
-		if toolbarGroupButton(c, "files-hidden", eye, ic, tip).Clicked() {
-			a.filesHidden = !a.filesHidden
+		if at == "" && sep == `\` { // C:
+			at = name
+			out = append(out, crumb{name, name + sep})
+			continue
 		}
-		if toolbarGroupButton(c, "files-ref", "arrow.clockwise", svgRefresh, tr("刷新")).Clicked() {
-			a.openRemoteDir(d.Path)
-		}
-		if toolbarGroupButton(c, "files-send", "square.and.arrow.up", svgUpload, tr("发送到这个文件夹")).Clicked() {
-			a.pickAndSendToDir(d.Path)
+		at = strings.TrimSuffix(at, sep) + sep + name
+		out = append(out, crumb{name, at})
+	}
+	return out
+}
+
+// renderFilePlaces is the folders most gone to, on the left.
+func (a *App) renderFilePlaces(c *ui.Context, d *protocol.FileList) {
+	t := c.Theme()
+	ui.Column(c).Width(168).Shrink(0).FillHeight().Padding(12, 10).Gap(2).Children(func() {
+		for _, p := range []struct {
+			name, dir, sym string
+			ic             *ui.SVG
+		}{
+			{tr("主目录"), "", "house", svgFolder},
+			{tr("桌面"), "Desktop", "menubar.dock.rectangle", svgDisplay},
+			{tr("下载"), "Downloads", "arrow.down.circle", svgDownload},
+			{tr("文稿"), "Documents", "doc", svgFile},
+		} {
+			path := "~"
+			if p.dir != "" {
+				path = joinRemote(d.Home, p.dir)
+			}
+			on := d.Path == path || p.dir == "" && d.Path == d.Home
+			b := ui.ButtonBase(c.Key("files-place-"+p.dir)).FillWidth().Height(32).Padding(0, 9).Radius(8).Gap(9).
+				AlignItems(ui.Center).Label(p.name).Selected(on).FocusRing(false)
+			deviceRowFill(c, b, on)
+			b.Children(func() {
+				ui.Box(c).Size(16, 16).Shrink(0).Center().Children(func() { sf(c, p.sym, p.ic, 13).Color(t.Text.Alpha(0.75)) })
+				ui.Text(c, p.name).FontSize(13).Grow(1).MinWidth(0).SingleLine()
+			})
+			if b.Clicked() {
+				a.openRemoteDir(path)
+			}
 		}
 	})
+	ui.Box(c).Width(0.5).FillHeight().Shrink(0).Background(t.Text.Alpha(0.1))
 }
 
 func (a *App) renderMacFiles(c *ui.Context) {
-	t := c.Theme()
 	if a.filesHost != a.chatHost() { // another computer than the one listed last
 		a.filesDir, a.filesErr = nil, ""
 		a.openRemoteDir("~")
 	}
-	area := ui.Column(c.Key("files-area")).Grow(1).Basis(0).FillWidth().Margin(0, 8, 8, 8).Radius(12).Clip().Background(t.Text.Alpha(0.025))
+	if d := a.filesDir; d != nil && d.Home != "" {
+		ui.Row(c).Grow(1).Basis(0).FillWidth().Children(func() {
+			a.renderFilePlaces(c, d)
+			a.renderFilesArea(c)
+		})
+		return
+	}
+	a.renderFilesArea(c)
+}
+
+func (a *App) renderFilesArea(c *ui.Context) {
+	t := c.Theme()
+	area := ui.Column(c.Key("files-area")).Grow(1).Basis(0).MinWidth(0).MinHeight(0).AlignSelf(ui.Stretch)
 	if files := area.DroppedFiles(); len(files) > 0 && a.filesDir != nil {
 		a.sendToRemoteDir(a.filesDir.Path, files)
 	}
@@ -330,19 +407,33 @@ func (a *App) renderMacFiles(c *ui.Context) {
 			})
 			return
 		}
-		ui.Row(c).FillWidth().Padding(8, 14, 8, 10).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-			up := toolbarIconButton(c.Key("files-up"), "chevron.up", svgChevronUp, tr("上一级"), false).Disabled(d.Parent == "")
-			if up.Clicked() && d.Parent != "" {
+		ui.Row(c).FillWidth().Height(44).Padding(0, 16, 0, 12).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
+			if barIcon(c, "files-up", "chevron.up", svgChevronUp, tr("上一级"), false).Disabled(d.Parent == "").Clicked() && d.Parent != "" {
 				a.openRemoteDir(d.Parent)
 			}
-			if toolbarIconButton(c.Key("files-home"), "house", svgFolder, tr("个人文件夹"), false).Clicked() {
-				a.openRemoteDir("~")
+			way := crumbsOf(d.Path, d.Home)
+			if len(way) > 5 { // the ends say where it is
+				way = append(way[:1:1], append([]crumb{{"…", way[len(way)-4].path}}, way[len(way)-3:]...)...)
 			}
-			shown := d.Path
-			if rest, ok := strings.CutPrefix(shown, d.Home); ok && d.Home != "" && (rest == "" || strings.ContainsAny(rest[:1], `/\`)) {
-				shown = "~" + rest
+			for i, cr := range way {
+				last := i == len(way)-1
+				if i > 0 {
+					sf(c, "chevron.right", svgChevronRight, 9).Color(t.TextMuted)
+				}
+				b := ui.ButtonBase(c.Key("files-way-"+cr.path)).Height(26).Padding(0, 7).Radius(7).Center().Shrink(1).MinWidth(0).Label(cr.name).FocusRing(false)
+				if b.Hovered() && !last {
+					b.Background(t.Text.Alpha(0.07))
+				}
+				weight, col := 400, t.TextMuted
+				if last {
+					weight, col = 600, t.Text
+				}
+				b.Children(func() { ui.Text(c, cr.name).FontSize(13).FontWeight(weight).TextColor(col).SingleLine() })
+				if b.Clicked() && !last {
+					a.openRemoteDir(cr.path)
+				}
 			}
-			ui.Text(c, shown).FontSize(13).FontWeight(500).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+			ui.Spacer(c)
 			if a.filesLoading {
 				ui.Spinner(c).Size(14, 14)
 			}
@@ -351,18 +442,26 @@ func (a *App) renderMacFiles(c *ui.Context) {
 		if a.filesErr != "" {
 			ui.Text(c, a.filesErr).FontSize(12).TextColor(t.Danger).Padding(8, 14)
 		}
-		list := d.Entries
-		if !a.filesHidden {
-			list = nil
-			for _, f := range d.Entries {
-				if !f.Hidden {
-					list = append(list, f)
-				}
+		q := queryOf(a.filesQuery)
+		var list []protocol.FileEntry
+		for _, f := range d.Entries {
+			if (a.filesHidden || !f.Hidden) && nameMatches(f.Name, q) {
+				list = append(list, f)
 			}
+		}
+		switch a.pageSort("files", fileSorts()) { // the computer lists them by name, folders first
+		case "time":
+			slices.SortStableFunc(list, func(x, y protocol.FileEntry) int { return cmp.Compare(y.ModTime, x.ModTime) })
+		case "size":
+			slices.SortStableFunc(list, func(x, y protocol.FileEntry) int { return cmp.Compare(y.Size, x.Size) })
 		}
 		if len(list) == 0 {
 			ui.Column(c).Grow(1).Basis(0).FillWidth().Center().Children(func() {
-				ui.Text(c, tr("这个文件夹是空的")).FontSize(12.5).TextColor(t.TextMuted)
+				msg := tr("这个文件夹是空的")
+				if q != "" {
+					msg = tr("没有符合的文件")
+				}
+				ui.Text(c, msg).FontSize(12.5).TextColor(t.TextMuted)
 			})
 		} else {
 			ui.List(c.Key("files-list"), &a.filesScroll, len(list), func(i int) {

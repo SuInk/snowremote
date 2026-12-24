@@ -94,7 +94,7 @@ func TestSidebarInProgress(t *testing.T) {
 	a.noteAIStatus(terms(protocol.AIWorking))
 	a.snapshot = terms(protocol.AIIdle)
 	a.noteAIStatus(a.snapshot)
-	tt := ui.NewTesterWith(func(c *ui.Context) { a.renderSidebarInProgress(c, "") }, 280, 220, ui.TesterOptions{})
+	tt := ui.NewTesterWith(func(c *ui.Context) { a.renderSidebarInProgress(c) }, 280, 220, ui.TesterOptions{})
 	tt.SetScale(2)
 	tt.Frame()
 	for _, want := range []string{"等你回复", "等你确认", "工作中", "运行中", "空闲"} {
