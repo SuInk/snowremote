@@ -221,6 +221,7 @@ type App struct {
 	videoQ            chan protocol.VideoFrame // HEVC/H.264 pictures: every one, in order
 	activeStreamCodec string                   // codec currently requested on conn ("hevc444", "hevc", "")
 	cantFullColor     bool                     // host or local hardware failed HEVC 4:4:4; fall back to 4:2:0
+	decodeMaxW        int                      // widest picture the decoder takes of the window now shown; 0: not found out
 	cantVideo         bool                     // this computer's decoder failed: pictures come as JPEG
 	useRGBADecode     atomic.Bool              // decode HEVC 4:4:4 directly to 32-bit RGBA to preserve colored UI text
 	lastKeyReq        time.Time
@@ -396,6 +397,9 @@ func (a *App) desiredStreamCodec() string {
 	if a.wantFullColorVideo() {
 		return "hevc444"
 	}
+	if !platform.CanDecodeHEVC() {
+		return "h264"
+	}
 	return "hevc"
 }
 
@@ -403,6 +407,43 @@ func (a *App) desiredStreamCodec() string {
 // stage in Auto / HD presets so 1x monitors (e.g. 2560×1440 @ 1x) receive 1:1 native pixels
 // instead of round-tripping through 2x upscale + CPU box-halving blur. Retina preset stays uncapped.
 func (a *App) effectiveStreamMaxW(presetMaxW int) int {
+	maxW := a.stageStreamMaxW(presetMaxW)
+	if a.activeWindow != nil {
+		b := a.activeWindow.Bounds
+		maxW = min(maxW, decoderMaxW(int(b.Width), int(b.Height)))
+	}
+	if a.decodeMaxW > 0 {
+		maxW = min(maxW, a.decodeMaxW)
+	}
+	return maxW
+}
+
+// decoderMaxW is how wide a picture shaped w×h may be for the decoder here to take it.
+func decoderMaxW(w, h int) int {
+	maxW, maxH := platform.MaxVideoSize()
+	return fitVideo(w, h, maxW, maxH)
+}
+
+func fitVideo(w, h, maxW, maxH int) int {
+	if maxW <= 0 || maxH <= 0 {
+		return math.MaxInt
+	}
+	if w > 0 && h > 0 {
+		// Less a little: the computer rounds the height its own way.
+		maxW = min(maxW, (maxH-2)*w/h)
+	}
+	return max(maxW&^1, 2)
+}
+
+// videoTooLarge asks for smaller pictures: one shaped w×h was more than the decoder takes.
+func (a *App) videoTooLarge(w, h int) {
+	if fit := decoderMaxW(w, h); a.decodeMaxW == 0 || fit < a.decodeMaxW {
+		a.decodeMaxW = fit
+		a.pushStreamSettings()
+	}
+}
+
+func (a *App) stageStreamMaxW(presetMaxW int) int {
 	if !a.isDesktopClient() || a.stagePhysW < 640 {
 		return presetMaxW
 	}
@@ -744,7 +785,7 @@ func (a *App) refreshPermissionsUI() {
 		a.awaitingScreenGrant = false
 		a.errorBanner = ""
 		fps, maxW, qual, adaptive, _, _ := a.presetParams()
-		_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, maxW, qual, a.effectiveShowCursor(), adaptive)
+		_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, a.effectiveStreamMaxW(maxW), qual, a.effectiveShowCursor(), adaptive)
 	}
 }
 
@@ -1822,7 +1863,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 							a.unlockInProgress = false
 							if a.mode == modeWindowStream && a.activeWindow != nil && a.conn != nil {
 								fps, maxW, qual, adaptive, _, _ := a.presetParams()
-								_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, maxW, qual, a.effectiveShowCursor(), adaptive)
+								_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, a.effectiveStreamMaxW(maxW), qual, a.effectiveShowCursor(), adaptive)
 							}
 						}
 						// The phone layout's 终端 is a list to pick from: it opens none by itself.
@@ -2075,7 +2116,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					platform.ResetVideoDecoder()
 					a.syncStreamCodec(cli)
 					fps, maxW, qual, adaptive, _, _ := a.presetParams()
-					_ = cli.StartWindowStreamEx(resumedWin.WindowID, fps, maxW, qual, a.effectiveShowCursor(), adaptive)
+					_ = cli.StartWindowStreamEx(resumedWin.WindowID, fps, a.effectiveStreamMaxW(maxW), qual, a.effectiveShowCursor(), adaptive)
 				}
 				if a.termConn != nil && a.activeTermID != "" {
 					if a.termWidget != nil {
@@ -2294,6 +2335,10 @@ func (a *App) videoDecodeWorker() {
 		case vf := <-a.videoQ:
 			n := len(vf.Data)
 			began := time.Now()
+			if mw, mh := platform.MaxVideoSize(); mw > 0 && (int(vf.Width) > mw || int(vf.Height) > mh) {
+				a.runUI(func() { a.videoTooLarge(int(vf.Width), int(vf.Height)) })
+				continue
+			}
 			platform.SetVideoFrameHint(int(vf.Width), int(vf.Height))
 			if a.useRGBADecode.Load() && vf.Codec != protocol.CodecH264 {
 				slot := &rgbas[next]
@@ -2459,6 +2504,7 @@ func (a *App) openWindowStreamWithMode(win protocol.WindowInfo, mode PortraitCon
 	}
 	a.computeInitialStagePhysW(cp)
 	fps, maxW, qual, adaptive, _, _ := a.presetParams()
+	a.decodeMaxW = 0
 	maxW = a.effectiveStreamMaxW(maxW)
 	platform.ResetVideoDecoder()
 	a.syncStreamCodec(a.conn)
