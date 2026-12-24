@@ -16,8 +16,8 @@ android {
         minSdk = 26
         targetSdk = 36
         // scripts/build-android.sh release sets these from the version in mygo.json.
-        versionCode = providers.gradleProperty("anyremote.versionCode").orNull?.toInt() ?: 2006
-        versionName = providers.gradleProperty("anyremote.versionName").orNull ?: "0.2.6"
+        versionCode = providers.gradleProperty("anyremote.versionCode").orNull?.toInt() ?: 2007
+        versionName = providers.gradleProperty("anyremote.versionName").orNull ?: "0.2.7"
     }
 
     // The release key lives outside the repo, in ~/Library/Application Support/AnyRemote-signing
