@@ -243,7 +243,7 @@ func (m *Mux) HandleClose(p protocol.PortClose) {
 	}
 	s.mu.Lock()
 	up := s.up
-	if up && p.Error == "" {
+	if !up || p.Error == "" {
 		s.eof = true
 		s.cond.Broadcast()
 	}
@@ -252,11 +252,10 @@ func (m *Mux) HandleClose(p protocol.PortClose) {
 	case !up: // still waiting for the open's answer: this is it
 		select {
 		case s.opened <- firstNonEmpty(p.Error, "closed"):
-		default: // the answer came and Open hasn't read it yet: the stream starts, then drains
-			s.mu.Lock()
-			s.eof = true
-			s.mu.Unlock()
+		default:
 		}
+		// When the answer had come, Open is about to start the stream (it may have read the answer
+		// already, and won't read this one): eof, set above, drains and ends it.
 	case p.Error != "":
 		s.close(false, "")
 	}

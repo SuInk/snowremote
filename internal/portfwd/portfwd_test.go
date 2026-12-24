@@ -205,6 +205,31 @@ func TestComputerClosingEndsStreamOnPhone(t *testing.T) {
 	}
 }
 
+// The computer's close can come right after Open read the answer, before the stream runs: it must
+// still end the stream.
+func TestCloseBetweenAnswerAndStart(t *testing.T) {
+	m := New(func(protocol.MessageType, any) error { return nil }, nil)
+	_, mine := net.Pipe()
+	s, err := m.add("s", mine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.HandleOpened(protocol.PortOpened{StreamID: "s"})
+	if why := <-s.opened; why != "" {
+		t.Fatalf("the answer is %q", why)
+	}
+	m.HandleClose(protocol.PortClose{StreamID: "s"})
+	s.mu.Lock()
+	s.up = true
+	s.mu.Unlock()
+	s.run()
+	select {
+	case <-s.ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream didn't end")
+	}
+}
+
 func TestPhoneMuxRefusesOpens(t *testing.T) {
 	var sent []protocol.MessageType
 	m := New(func(t protocol.MessageType, _ any) error { sent = append(sent, t); return nil }, nil)
