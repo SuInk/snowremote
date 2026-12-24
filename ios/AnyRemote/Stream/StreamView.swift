@@ -546,7 +546,7 @@ private struct StreamControls<Split: View, Back: View>: View {
     @Binding var typing: Bool
     @Binding var panel: StreamPanel?
     @Binding var rowHeight: CGFloat
-    @AppStorage(BigBar.key) private var big = false
+    @AppStorage(BigBar.key) private var big = BigBar.standard
     /// The width the buttons have.
     @State private var width: CGFloat = 365
     let status: String
@@ -571,6 +571,8 @@ private struct StreamControls<Split: View, Back: View>: View {
     ]
 
     var body: some View {
+        VStack(spacing: 0) {
+        if typing, panel == nil, layout.hidden.contains(.keys) { keysAbove }
         // One row: the buttons, or, once one is picked, its choices in their place.
         Group {
             if let p = panel {
@@ -655,6 +657,7 @@ private struct StreamControls<Split: View, Back: View>: View {
             .padding(.vertical, 6)
             }
         }
+        }
         .animation(.easeOut(duration: 0.15), value: panel)
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 - 28 }
@@ -715,7 +718,7 @@ private struct StreamControls<Split: View, Back: View>: View {
     private func button(_ item: StreamBarItem) -> some View {
         switch item {
         case .apps: tab(.apps, "square.grid.2x2", "切换").named("切换")
-        case .display: tab(.display, session.mode.symbol, "显示").named("显示")
+        case .display: tab(.display, item.symbol, "显示").named("显示")
         case .mouse: tab(.mouse, session.pointer ? "cursorarrow" : "hand.point.up.left", "鼠标", name: session.pointer ? "鼠标" : "触摸").named(session.pointer ? "鼠标" : "触摸")
         case .keys: tab(.keys, "command", "按键", name: "快捷键").named("快捷键")
         case .split: split.named("分屏")
@@ -809,7 +812,7 @@ private struct StreamControls<Split: View, Back: View>: View {
             Text(title)
                 .font(.system(big ? .title3 : .subheadline, design: .rounded).weight(.semibold))
                 .padding(.horizontal, big ? 10 : 6)
-                .frame(minWidth: big ? 52 : 34, minHeight: big ? BigBar.line : 34)
+                .frame(minWidth: big ? 52 : 34, minHeight: big ? 48 : 34)
                 .contentShape(Rectangle())
         }
         .glassButtonStyle()
@@ -868,6 +871,9 @@ private struct StreamControls<Split: View, Back: View>: View {
         let displays = model.screens(model.snapshot?.displays ?? [])
         // Everything, with a search: windows not on screen, apps not open.
         cell("magnifyingglass", "全部") { switching = true }
+        if layout.hidden.contains(.split) {
+            split.named("分屏").frame(minWidth: big ? BigBar.cell : 40)
+        }
         if current.isDesktop, model.snapshot?.host.spaces == true {
             cell("chevron.left.square", "左桌面") { model.switchSpace(-1) }.accessibilityLabel("切到左边的桌面")
             cell("chevron.right.square", "右桌面") { model.switchSpace(1) }.accessibilityLabel("切到右边的桌面")
@@ -936,6 +942,12 @@ private struct StreamControls<Split: View, Back: View>: View {
     @ViewBuilder
     private var display: some View {
         let shown = DisplayLayout(saved: savedDisplay).visible.filter { $0.forDesktop.map { $0 == session.target.isDesktop } ?? true }
+        // First, where it is seen without swiping.
+        if session.target.isDesktop, layout.hidden.contains(.mouse) {
+            cell(session.pointer ? "cursorarrow" : "hand.point.up.left", session.pointer ? "鼠标" : "触摸") { panel = .mouse }
+                .accessibilityLabel("鼠标")
+            Divider().frame(height: 22).overlay(Color.white.opacity(0.2)).padding(.horizontal, 2)
+        }
         ForEach(shown) { item in
             if let i = shown.firstIndex(of: item), i > 0, shown[i - 1].kind != item.kind {
                 Divider().frame(height: 22).overlay(Color.white.opacity(0.2)).padding(.horizontal, 2)
@@ -990,6 +1002,20 @@ private struct StreamControls<Split: View, Back: View>: View {
             .padding(.leading, 6)
     }
 
+    /// 快捷键 above the row while typing, when they have no button of their own.
+    private var keysAbove: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 0) { keyChips }.padding(.horizontal, 10)
+        }
+        .foregroundStyle(.white)
+        .frame(height: 48)
+        .clipShape(Capsule())
+        .environment(\.inGlassBar, true)
+        .barGlass(Capsule())
+        .padding(.horizontal, 8)
+        .padding(.top, 6)
+    }
+
     @ViewBuilder
     private var keyChips: some View {
         // The phone's copied text, onto the computer's clipboard and pasted into the window.
@@ -1022,7 +1048,7 @@ private extension View {
 private struct Named: ViewModifier {
     let name: String
     let always: Bool
-    @AppStorage(BigBar.key) private var big = false
+    @AppStorage(BigBar.key) private var big = BigBar.standard
 
     func body(content: Content) -> some View {
         Group {

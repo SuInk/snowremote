@@ -154,7 +154,7 @@ fun RemoteControlGroup(model: AppModel) {
             Switch(checked = model.sound.on, onCheckedChange = { model.sound.turn(it) })
         }
         Divider()
-        var big by remember { mutableStateOf(prefs.getBoolean(BigBar.KEY, false)) }
+        var big by remember { mutableStateOf(prefs.getBoolean(BigBar.KEY, BigBar.STANDARD)) }
         BigButtonsRow(big) { big = it; prefs.edit().putBoolean(BigBar.KEY, it).apply() }
     }
 }
