@@ -96,6 +96,8 @@ type mediaSender struct {
 	loss      float64 // recent share of packets lost: up at once, down slowly
 	lossN     int
 	lostN     int
+	toldN     int // the same two since the last takeLoss
+	toldLost  int
 	ackBytes  int
 	ackAt     time.Time
 	got       float64 // bytes a second arriving
@@ -336,6 +338,15 @@ func (s *mediaSender) resend(p *mediaPkt, now time.Time) {
 	s.waiting += len(p.body)
 }
 
+// takeLoss is how many packets were lost, of how many settled, since it was last asked.
+func (s *mediaSender) takeLoss() (lost, of int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lost, of = s.toldLost, s.toldN
+	s.toldLost, s.toldN = 0, 0
+	return lost, of
+}
+
 // mediaReport is what the receiving side tells, some 60 times a second while packets come: the
 // newest packet (4), its send time (4), how long ago it came in µs (4), the least one-way delay
 // since the last report (4), which of the last mediaSeen packets came (64), then per window the
@@ -373,11 +384,14 @@ func (s *mediaSender) onReport(r []byte) {
 		if r[16+back/8]&(1<<(back%8)) != 0 {
 			e.open = false
 			s.lossN++
+			s.toldN++
 			s.ackBytes += len(e.p.body)
 		} else if back >= 3 || now.Sub(e.at) > s.rtt+15*time.Millisecond {
 			e.open = false
 			s.lossN++
 			s.lostN++
+			s.toldN++
+			s.toldLost++
 			s.resend(e.p, now)
 		}
 	}

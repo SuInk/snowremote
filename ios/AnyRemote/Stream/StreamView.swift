@@ -154,6 +154,10 @@ struct StreamView: View {
     private func pane(_ s: StreamSession, isActive: Bool) -> some View {
         ZStack(alignment: .topTrailing) {
             RemoteScreen(session: s)
+            if networkPinned, s === session, s.hasPicture, !lockCovers {
+                NetworkStatusCorner(status: NetworkStatus(model: model, session: s))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
             if lockCovers {
                 if !s.hasPicture, s.target.isDesktop { backdrop }
             } else if !s.hasPicture || model.connection.phase != .connected { // no old picture passing for a live one
@@ -264,6 +268,8 @@ struct StreamView: View {
         splitActive = false
     }
 
+    @AppStorage(NetworkStatus.pinnedKey) private var networkPinned = false
+
     private var backButton: some View {
         Button {
             dismiss()
@@ -282,8 +288,8 @@ struct StreamView: View {
             if let st = model.streamStats, st.fps > 0 {
                 // The picture: how long a frame takes to arrive (and decode here), how many come,
                 // and how big each is — enough to tell what makes it lag.
-                parts.append("画面 \(Int(st.deliveryMs + session.decodeMs)) ms")
-                parts.append("\(Int(st.fps.rounded())) fps")
+                parts.append("画面 \(Int(((st.frameMs ?? st.deliveryMs) + session.decodeMs).rounded())) ms")
+                parts.append("\(Int((st.recvFPS ?? st.fps).rounded())) fps")
                 parts.append(st.kbPerFrame < 10 ? String(format: "%.1f KB", st.kbPerFrame) : "\(Int(st.kbPerFrame)) KB")
             } else if let ms = model.rttMs {
                 parts.append("\(ms) ms")
@@ -534,6 +540,8 @@ private struct StreamControls<Split: View, Back: View>: View {
     let appLink: RemoteAppLink
     @Binding var homeScreenHelp: Bool
     @State private var switching = false
+    @State private var networkShown = false
+    @AppStorage(NetworkStatus.pinnedKey) private var networkPinned = false
     /// The row as edited (StreamBarLayout), and its editor.
     @AppStorage(StreamBarLayout.key) private var savedBar = ""
     /// What 显示 has, edited the same way.
@@ -639,6 +647,7 @@ private struct StreamControls<Split: View, Back: View>: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 - 28 }
         .onChange(of: height, initial: true) { _, h in rowHeight = h }
         .sheet(isPresented: $switching) { SwitcherSheet(current: session.target) }
+        .sheet(isPresented: $networkShown) { NetworkStatusSheet(session: session) }
         .sheet(item: $editing) { StreamBarEditor(part: $0) }
     }
 
@@ -821,8 +830,14 @@ private struct StreamControls<Split: View, Back: View>: View {
         .contentShape(Rectangle())
     }
 
-    /// How the connection is, just above the bar.
+    /// How the connection is, just above the bar; all its numbers with a tap, as 网络状态 may be past the row's end.
     private var statusLine: some View {
+        Button { networkShown = true } label: { statusText }
+            .buttonStyle(.plain)
+            .accessibilityHint("打开网络状态")
+    }
+
+    private var statusText: some View {
         Text(status)
             .font(.caption2.monospacedDigit())
             .foregroundStyle(Color.white.opacity(0.8))
@@ -830,7 +845,6 @@ private struct StreamControls<Split: View, Back: View>: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(Color.black.opacity(0.55), in: Capsule())
-            .allowsHitTesting(false)
     }
 
     // 切换: the whole desktop and the computer's open apps. On the desktop an app comes to the
@@ -938,6 +952,7 @@ private struct StreamControls<Split: View, Back: View>: View {
         case .privacy:
             cell(session.privacy ? "eye.slash" : "eye", "隐私", selected: session.privacy) { session.privacy.toggle() }
                 .accessibilityLabel(item.title)
+        case .network: cell(item.symbol, "网络", selected: networkPinned) { networkShown = true }.accessibilityLabel(item.title)
         case .home: cell(item.symbol, item.title) { homeScreenHelp = true }
         case .share:
             ShareLink(item: appLink.url) { cellLabel(item.symbol, item.title) }

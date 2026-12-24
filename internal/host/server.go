@@ -52,6 +52,7 @@ type Config struct {
 	ICEServers []string
 	Advertise  bool
 	Platform   platform.Provider
+	AppVersion string // the program's own version, for the devices' numbers
 }
 
 // Server runs the anyremoted host service (native semantic AI sessions + per-app GUI streaming + persistent PTY).
@@ -1135,7 +1136,9 @@ type clientConn struct {
 	// What the picture did since the last StreamStats: frames and bytes sent, and how long frames
 	// took to arrive (sum and count, in microseconds).
 	statFrames, statBytes, statDeliveryUs, statAcks, statWay atomic.Int64
-	statW, statH                                             atomic.Uint32
+	statMadeUs, statMade                                     atomic.Int64 // from taking a picture to having it encoded: sum and count
+	lossWas                                                  [2]int       // packets lost, and settled, in the second before (describeStream)
+	statW, statH, statCodec                                  atomic.Uint32
 
 	streamMu sync.Mutex
 	streams  map[uint32]*winStream // the windows being watched, by window ID
@@ -1551,10 +1554,7 @@ func (c *clientConn) asyncWriterLoop() {
 			ws.needKey.Store(false)
 			c.inFlightWS.Add(1)
 			c.lastWSFrameAt.Store(time.Now().UnixMilli())
-			c.statFrames.Add(1)
-			c.statBytes.Add(int64(len(vf.Data)))
-			c.abr.NoteFrame(len(vf.Data))
-			c.statWay.Store(int64(wayWebSocket))
+			c.noteSent(vf, wayWebSocket)
 			if c.writeRawSync(websocket.BinaryMessage, protocol.EncodeVideoFrame(vf)) != nil {
 				c.close()
 				return
@@ -1575,10 +1575,7 @@ func (c *clientConn) asyncWriterLoop() {
 			}
 			c.inFlightWS.Add(1)
 			c.lastWSFrameAt.Store(time.Now().UnixMilli())
-			c.statFrames.Add(1)
-			c.statBytes.Add(int64(len(vf.Data)))
-			c.abr.NoteFrame(len(vf.Data))
-			c.statWay.Store(int64(wayWebSocket))
+			c.noteSent(vf, wayWebSocket)
 			if c.writeRawSync(websocket.BinaryMessage, protocol.EncodeVideoFrame(vf)) != nil {
 				c.close()
 				return
@@ -2142,6 +2139,7 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	ws.sent = initOpts
 	c.optsMu.Unlock()
 	onFrame := func(cf platform.CapturedFrame) {
+		c.noteMade(cf)
 		if protocol.IsVideo(cf.Codec) {
 			c.sendH264(ws, cf)
 			return
@@ -2346,6 +2344,10 @@ func (c *clientConn) sendStreamStats(ctx context.Context) {
 			if acks > 0 {
 				st.DeliveryMs = float64(dUs) / float64(acks) / 1000
 			}
+			if us, n := c.statMadeUs.Swap(0), c.statMade.Swap(0); n > 0 {
+				st.HostMs = float64(us) / float64(n) / 1000
+			}
+			c.describeStream(&st, way)
 			out, _ := protocol.NewEnvelope(protocol.MsgStreamStats, "", st)
 			_ = c.sendEnvelope(out)
 		}

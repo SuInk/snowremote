@@ -248,6 +248,8 @@ final class AppModel: ObservableObject {
 
     /// How the picture is doing, from the computer, once a second while streaming.
     @Published var streamStats: StreamStats?
+    /// Nothing came in the last second: the picture doesn't move.
+    @Published var streamStill = false
     /// The terminals tab's navigation: the open terminal, if any.
     @Published var terminalPath: [TermSession] = [] {
         didSet { for t in terminalPath { markSeen(session: t.sessionID) } }
@@ -664,7 +666,10 @@ final class AppModel: ObservableObject {
             computerClipboard(data)
         case MobilecoreEventStreamStats:
             // A still picture sends nothing: keep showing the last second that had frames.
-            if let st = try? dec.decode(StreamStats.self, from: data), st.fps > 0 { streamStats = st }
+            if let st = try? dec.decode(StreamStats.self, from: data) {
+                if st.fps > 0 { streamStats = st }
+                if streamStill != (st.fps <= 0) { streamStill = st.fps <= 0 }
+            }
         case MobilecoreEventTextFocus:
             if let t = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                t["editable"] as? Bool == true, let id = (t["window_id"] as? NSNumber)?.uint32Value {

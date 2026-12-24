@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.RemoveCircle
 import androidx.compose.material.icons.outlined.AddToHomeScreen
 import androidx.compose.material.icons.outlined.AdsClick
+import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.GridView
@@ -95,6 +96,7 @@ val DisplayItem.icon: ImageVector
         DisplayItem.QUALITY -> Icons.Outlined.HighQuality
         DisplayItem.SOUND -> Icons.AutoMirrored.Outlined.VolumeUp
         DisplayItem.PRIVACY -> Icons.Outlined.VisibilityOff
+        DisplayItem.NETWORK -> Icons.Outlined.NetworkCheck
         DisplayItem.HOME -> Icons.Outlined.AddToHomeScreen
         DisplayItem.SHARE -> Icons.Outlined.Share
     }

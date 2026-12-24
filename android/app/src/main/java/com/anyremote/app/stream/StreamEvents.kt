@@ -26,12 +26,31 @@ data class StreamStats(
     val width: Int = 0,
     val height: Int = 0,
     val direct: Boolean = false,
+    // Older computers send fewer of these.
+    val via: String = "",
+    /// From a picture taken to here, not yet decoded; and what came a second.
+    @SerialName("frame_ms") val frameMs: Double = 0.0,
+    @SerialName("recv_fps") val recvFps: Double = 0.0,
+    @SerialName("recv_kbps") val recvKBps: Double = 0.0,
+    @SerialName("loss_pct") val lossPct: Double? = null,
+    val codec: String = "",
+    val encoder: String = "",
+    val capture: String = "",
+    @SerialName("app_version") val appVersion: String = "",
+    val system: String = "",
+    @SerialName("client_ip") val clientIp: String = "",
+    @SerialName("host_ip") val hostIp: String = "",
+    val route: String = "",
+    val sealed: Boolean = false,
 )
 
 /// The remote screen's share of the core's news: the picture's stats, clicks into text boxes, and
 /// each computer's last whole-screen still for the computers list.
 class StreamEvents private constructor(private val model: AppModel) {
     var stats by mutableStateOf<StreamStats?>(null)
+    /// Nothing came in the last second: the picture doesn't move.
+    var still by mutableStateOf(false)
+        private set
     /// A click landed in a text box: which window, and a count that changes each time.
     var textBoxClicked by mutableStateOf(0L to 0)
         private set
@@ -44,6 +63,7 @@ class StreamEvents private constructor(private val model: AppModel) {
             // A still picture sends nothing: keep showing the last second that had frames.
             val st = runCatching { lenient.decodeFromString(StreamStats.serializer(), payload) }.getOrNull()
             if (st != null && st.fps > 0) stats = st
+            if (st != null) still = st.fps <= 0
         }
         model.onEvent(Mobilecore.EventTextFocus) { payload ->
             val o = runCatching { lenient.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return@onEvent

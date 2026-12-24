@@ -815,3 +815,6 @@ func (e *darwinH264Encoder) Encode(bgra []byte, width, height, stride, quality, 
 }
 
 func (e *darwinH264Encoder) Close() { e.p.h264Free(e.handle) }
+
+// CaptureName: every stream is an SCStream.
+func (p *darwinProvider) CaptureName() string { return "ScreenCaptureKit" }

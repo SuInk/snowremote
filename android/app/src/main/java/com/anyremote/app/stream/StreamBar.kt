@@ -43,6 +43,7 @@ enum class DisplayItem(override val id: String, override val title: String, val 
     QUALITY("quality", "画质", Kind.QUALITY),
     SOUND("sound", "声音", Kind.TOGGLE),
     PRIVACY("privacy", "隐私屏保", Kind.TOGGLE, "看整个桌面时才有"),
+    NETWORK("network", "网络状态", Kind.TOGGLE),
     HOME("home", "主屏幕", Kind.WINDOW, "看单个窗口时才有"),
     SHARE("share", "分享", Kind.WINDOW, "看单个窗口时才有");
 

@@ -140,7 +140,7 @@ func (a *App) buildDisplayMenu(m *ui.Menu, winID uint32) {
 
 	m.Separator()
 
-	if m.Item(tr("显示帧率、分辨率、延迟")).Checked(a.settings.ShowStatsHUD).Chosen() {
+	if m.Item(tr("显示画面统计")).Checked(a.settings.ShowStatsHUD).Chosen() {
 		a.settings.ShowStatsHUD = !a.settings.ShowStatsHUD
 		a.saveSettings()
 	}
@@ -319,7 +319,7 @@ func (a *App) buildNetworkMenu(m *ui.Menu) {
 
 	m.Separator()
 
-	if m.Item(tr("显示帧率、分辨率、延迟")).Checked(a.settings.ShowStatsHUD).Chosen() {
+	if m.Item(tr("显示画面统计")).Checked(a.settings.ShowStatsHUD).Chosen() {
 		a.settings.ShowStatsHUD = !a.settings.ShowStatsHUD
 		a.saveSettings()
 	}

@@ -180,6 +180,8 @@ final class H264Decoder {
     private var format: CMVideoFormatDescription?
     private var vps = Data(), sps = Data(), pps = Data()
     private var hevc = false
+    /// Whether the chip decodes the video; nil before any, or when the system doesn't tell.
+    private(set) var hardware: Bool?
 
     deinit { reset() }
 
@@ -244,6 +246,9 @@ final class H264Decoder {
                                            imageBufferAttributes: attrs, outputCallback: nil,
                                            decompressionSessionOut: &s) == noErr, let s else { return false }
         VTSessionSetProperty(s, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
+        var hw: CFTypeRef?
+        hardware = VTSessionCopyProperty(s, key: kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder,
+                                         allocator: nil, valueOut: &hw) == noErr ? hw as? Bool : nil
         session = s
         format = fmt
         return true
@@ -359,6 +364,7 @@ private final class FrameReceiver: NSObject, MobilecoreFrameSinkProtocol {
     private var failures = 0
     /// How long decoding a picture takes, smoothed, in milliseconds.
     private(set) var decodeMs: Double = 0
+    var hardware: Bool? { decoder.hardware }
 
     private func noteDecode(_ t0: CFTimeInterval) {
         let ms = (CACurrentMediaTime() - t0) * 1000
@@ -504,6 +510,8 @@ final class StreamSession: ObservableObject {
     private weak var model: AppModel?
     private let receiver = FrameReceiver()
     var decodeMs: Double { receiver.decodeMs }
+    /// Whether the chip decodes the video (H264Decoder.hardware).
+    var hardwareDecoding: Bool? { receiver.hardware }
     private var resized = false // this session resized the window (reflow): restore it on the way out
     private(set) var running = false
     var onImage: ((Picture) -> Void)?

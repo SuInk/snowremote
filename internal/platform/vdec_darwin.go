@@ -23,6 +23,7 @@ type vdecFuncs struct {
 	decodeRGBA func(data unsafe.Pointer, n, hevc int32, rgba unsafe.Pointer, rgbaCap int32, info unsafe.Pointer) int32
 	reset      func()
 	maxHz      func() int32
+	hardware   func() int32
 }
 
 var (
@@ -49,6 +50,9 @@ func vdec() *vdecFuncs {
 		if _, err := purego.Dlsym(lib, "ar_max_screen_hz"); err == nil {
 			purego.RegisterLibFunc(&f.maxHz, lib, "ar_max_screen_hz")
 		}
+		if _, err := purego.Dlsym(lib, "ar_vdec_hardware"); err == nil {
+			purego.RegisterLibFunc(&f.hardware, lib, "ar_vdec_hardware")
+		}
 		vdecLib = f
 	})
 	return vdecLib
@@ -64,6 +68,19 @@ func CanDecodeVideo() bool { return vdec() != nil }
 func CanDecodeVideoRGBA() bool {
 	f := vdec()
 	return f != nil && f.decodeRGBA != nil
+}
+
+// VideoDecoderKind says what decoded the last video: "hardware", "software", or "" when unknown.
+func VideoDecoderKind() string {
+	if f := vdec(); f != nil && f.hardware != nil {
+		switch f.hardware() {
+		case 1:
+			return "hardware"
+		case 0:
+			return "software"
+		}
+	}
+	return ""
 }
 
 // ScreenHz is how often this computer's fastest screen refreshes.

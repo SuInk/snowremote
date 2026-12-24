@@ -4286,6 +4286,7 @@ private final class ARVideoDecoder {
     private var vps = Data(), sps = Data(), pps = Data()
     private var hevc = false
     private var bgra = false
+    private(set) var hardware: Int32 = -1 // ar_vdec_hardware
     private var pendingImage: CVPixelBuffer?
 
     func reset() {
@@ -4346,6 +4347,10 @@ private final class ARVideoDecoder {
                                            imageBufferAttributes: attrs, outputCallback: nil,
                                            decompressionSessionOut: &s) == noErr, let s else { return false }
         VTSessionSetProperty(s, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
+        var hw: CFTypeRef?
+        let told = VTSessionCopyProperty(s, key: kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder,
+                                         allocator: nil, valueOut: &hw) == noErr
+        hardware = told ? ((hw as? Bool) == true ? 1 : 0) : -1
         session = s
         format = fmt
         return true
@@ -4525,6 +4530,14 @@ public func ar_vdec_decode_rgba(_ data: UnsafePointer<UInt8>?, _ n: Int32, _ hev
     let buf = (data != nil && n > 0) ? UnsafeBufferPointer(start: data, count: Int(n)) : UnsafeBufferPointer(start: nil, count: 0)
     return arVideoDecoder.decodeRGBA(buf, hevc: hevc != 0,
                                      rgba: rgba, rgbaCap: Int(rgbaCap), info: info)
+}
+
+/// 1: the last video was decoded by the chip; 0: in software; -1: none decoded yet.
+@_cdecl("ar_vdec_hardware")
+public func ar_vdec_hardware() -> Int32 {
+    arVideoDecoderLock.lock()
+    defer { arVideoDecoderLock.unlock() }
+    return arVideoDecoder.hardware
 }
 
 @_cdecl("ar_vdec_reset")
