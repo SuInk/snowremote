@@ -87,6 +87,9 @@ type StateEvent struct {
 	P2P          bool              `json:"p2p"`
 	ErrorCode    string            `json:"error_code,omitempty"`
 	ErrorMessage string            `json:"error_message,omitempty"`
+	// Checking, while connected: the app is back from the background and the computer hasn't
+	// answered yet, so the connection may be gone.
+	Checking bool `json:"checking,omitempty"`
 	// ApprovalCode, while connecting: the computer is asking its person to let this device in and shows
 	// these same four digits.
 	ApprovalCode string `json:"approval_code,omitempty"`
@@ -1404,8 +1407,8 @@ func (c *Core) StartDiscovery() {
 	}
 	sc := c.scanner
 	c.mu.Unlock()
-	if wasAway(left, time.Now()) {
-		c.resumed()
+	if !left.IsZero() {
+		c.resumed(wasAway(left, time.Now()))
 	}
 	sc.Start(ctx, protocol.DefaultPort)
 	self := c.DeviceID()

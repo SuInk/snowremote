@@ -156,8 +156,8 @@ struct StreamView: View {
             RemoteScreen(session: s)
             if lockCovers {
                 if !s.hasPicture, s.target.isDesktop { backdrop }
-            } else if !s.hasPicture || model.connection.phase != .connected { // no old picture passing for a live one
-                waiting
+            } else if !s.hasPicture, let host = model.snapshot?.host, host.screenLocked || model.lockOpening || !host.screenRecordingGranted {
+                noPicture(host)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background { if s.target.isDesktop { backdrop } }
             }
@@ -174,22 +174,26 @@ struct StreamView: View {
                 }
             }
             .animation(LockMotion.fading, value: lockCovers)
-            if !lockCovers, s.arranging, s.hasPicture, model.connection.phase == .connected {
-                // Takes the touches meant for the picture until the windows are where they go.
-                ZStack {
-                    Color.black.opacity(0.35)
-                    HStack(spacing: 10) {
-                        ProgressView().tint(.white)
-                        Text("正在调整窗口…").font(.subheadline.weight(.medium)).foregroundStyle(.white)
+            ZStack {
+                if let busy = busyText(s) {
+                    // Over an old picture, or none: takes the touches meant for it, which would do nothing.
+                    ZStack {
+                        if !s.hasPicture, s.target.isDesktop { backdrop }
+                        Color.black.opacity(0.35)
+                        HStack(spacing: 10) {
+                            ProgressView().tint(.white)
+                            Text(busy).font(.subheadline.weight(.medium)).foregroundStyle(.white)
+                        }
+                        .padding(.horizontal, 18).padding(.vertical, 12)
+                        .background(.ultraThinMaterial, in: Capsule())
                     }
-                    .padding(.horizontal, 18).padding(.vertical, 12)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .contentShape(Rectangle())
+                    .onTapGesture {}
+                    .transition(.opacity)
+                    .accessibilityElement(children: .combine)
                 }
-                .contentShape(Rectangle())
-                .onTapGesture {}
-                .transition(.opacity)
-                .accessibilityElement(children: .combine)
             }
+            .animation(LockMotion.fading, value: busyText(s))
             if split != nil {
                 RoundedRectangle(cornerRadius: 4)
                     .stroke(isActive ? Color.accentColor : Color.clear, lineWidth: 2)
@@ -277,6 +281,7 @@ struct StreamView: View {
 
     private var connectionText: String {
         switch model.connection.phase {
+        case .connected where model.connection.checking: return "正在重新连接…"
         case .connected:
             var parts = [model.route(short: true)]
             if let st = model.streamStats, st.fps > 0 {
@@ -311,20 +316,28 @@ struct StreamView: View {
         return host.canUnlock && (host.screenLocked || model.lockOpening)
     }
 
+    /// What the picture waits for: the computer to answer, the first picture, or its windows going into place.
+    private func busyText(_ s: StreamSession) -> String? {
+        if lockCovers { return nil }
+        if !model.connection.answers { return "正在重新连接…" }
+        if !s.hasPicture {
+            guard let host = model.snapshot?.host else { return "正在接收画面…" }
+            return host.screenLocked || model.lockOpening || !host.screenRecordingGranted ? nil : "正在接收画面…"
+        }
+        return s.arranging ? "正在调整窗口…" : nil
+    }
+
+    /// Why no picture comes from the computer.
     @ViewBuilder
-    private var waiting: some View {
-        let host = model.snapshot?.host
+    private func noPicture(_ host: HostInfo) -> some View {
         VStack(spacing: 12) {
-            if let host, host.screenLocked || model.lockOpening {
+            if host.screenLocked || model.lockOpening {
                 LockPage(asks: false)
-            } else if let host, !host.screenRecordingGranted {
+            } else {
                 Image(systemName: "exclamationmark.shield.fill").font(.largeTitle).foregroundStyle(.orange)
                 Text("电脑没有开启屏幕录制权限")
                 Text("在电脑的「系统设置 › 隐私与安全性 › 屏幕录制」里打开 AnyRemote")
                     .font(.footnote).foregroundStyle(Color.secondary).multilineTextAlignment(.center)
-            } else {
-                ProgressView().controlSize(.large)
-                Text(model.connection.phase == .connected ? "正在接收画面…" : "正在重新连接…")
             }
         }
         .foregroundStyle(Color.white)
