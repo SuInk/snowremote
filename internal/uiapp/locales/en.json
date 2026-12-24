@@ -4,7 +4,7 @@
   "有公告时通知": "Notify about announcements",
   "AnyRemote 发布重要公告时，在通知中心提示一下。关闭后公告仍显示在窗口里。": "Shows a notification when AnyRemote posts an important announcement. When off, announcements still appear in the window.",
   "允许局域网设备请求连接": "Let local devices ask to connect",
-  "同一局域网里没登录你账号的设备可以请求控制这台电脑，每台第一次都要你在这里点允许。关闭后，这样连上的设备会断开。": "Devices on the same network that aren't on your account can ask to control this computer. You allow each one here the first time. Turning this off disconnects them.",
+  "同一局域网，或者 ZeroTier、EasyTier 这类组网里，没登录你账号的设备可以请求控制这台电脑，每台第一次都要你在这里点允许。关闭后，这样连上的设备会断开。": "Devices on the same network, or on one made by ZeroTier, EasyTier and the like, that aren't on your account can ask to control this computer. You allow each one here the first time. Turning this off disconnects them.",
   "允许“%s”控制这台电脑吗？": "Let “%s” control this computer?",
   "它在同一个局域网里，但不在你的账号上。允许后，它能看到并操作这台电脑，以后不再询问。": "It is on the same network but not on your account. Once allowed, it can see and operate this computer, and won't ask again.",
   "先核对：对方设备上显示的也是这四个数字": "Check first: the other device shows these same four digits",

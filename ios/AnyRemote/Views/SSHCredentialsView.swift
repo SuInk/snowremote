@@ -2,7 +2,7 @@ import Mobilecore
 import SwiftUI
 import UniformTypeIdentifiers
 
-// 设置 › SSH 凭证: what this phone signs in to servers with. Its own key (to copy to a server), keys
+// 我的 › 服务器密码和密钥: what this phone signs in to servers with. Its own key (to copy to a server), keys
 // added from elsewhere, the passwords remembered, and the servers whose fingerprints it trusts.
 
 struct SSHKeyInfo: Decodable, Identifiable, Hashable {
@@ -94,8 +94,6 @@ struct SSHCredentialsView: View {
 
     var body: some View {
         List {
-            UnlockPasswordsSection()
-
             Section {
                 ForEach(creds.keys) { k in
                     NavigationLink {
@@ -161,8 +159,10 @@ struct SSHCredentialsView: View {
             } footer: {
                 Text("第一次连接时核对过指纹的服务器。忘记后，下次连接会重新让你核对。")
             }
+
+            UnlockPasswordsSection()
         }
-        .navigationTitle("凭证")
+        .navigationTitle("服务器密码和密钥")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { creds.load() }
         .sheet(isPresented: $adding) {

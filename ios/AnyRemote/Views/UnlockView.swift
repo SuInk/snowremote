@@ -251,41 +251,42 @@ struct LockPage: View {
     }
 }
 
-/// 凭证 › 电脑登录密码: every computer this phone knows, saved or not. A password is saved while
-/// connected to that computer (it keeps the password sealed, this phone only the key); taking one away
-/// or turning auto-unlock on and off works any time.
+/// 服务器密码和密钥 › 已删除的电脑: login passwords still saved for computers no longer in the list, to be
+/// taken away. The others' are in each computer's 编辑 page.
 struct UnlockPasswordsSection: View {
     @EnvironmentObject private var model: AppModel
     @State private var entries: [AppModel.UnlockEntry] = []
 
     var body: some View {
-        Section {
-            if entries.isEmpty {
-                Text("还没有连接过电脑").foregroundStyle(Color.secondary)
-            }
-            ForEach(entries) { e in
-                NavigationLink {
-                    UnlockPasswordDetail(entry: e)
-                } label: {
-                    LabeledContent {
-                        Text(e.saved ? "已保存" : "未保存")
-                    } label: {
-                        Label(e.name, systemImage: "laptopcomputer")
+        Group {
+            if !entries.isEmpty {
+                Section {
+                    ForEach(entries) { e in
+                        NavigationLink {
+                            UnlockPasswordDetail(entry: e)
+                        } label: {
+                            Label(e.name, systemImage: "laptopcomputer")
+                        }
                     }
+                } header: {
+                    Text("已删除的电脑")
+                } footer: {
+                    Text("还留着这些电脑的开机密码，不用了可以删掉。")
                 }
             }
-        } header: {
-            Text("电脑登录密码")
-        } footer: {
-            Text("电脑锁屏时，手机用它帮电脑解锁。密码加密存在电脑上，这台手机只留打开它的钥匙。")
         }
-        .onAppear { entries = model.unlockEntries() }
-        .onChange(of: model.unlockSettings) { _, _ in entries = model.unlockEntries() }
+        .onAppear(perform: load)
+        .onChange(of: model.unlockSettings) { _, _ in load() }
+    }
+
+    private func load() {
+        entries = model.unlockEntries().filter { e in e.saved && !model.saved.contains { $0.hostID == e.id } }
     }
 }
 
-/// One computer's unlock password: save or change it (while connected to it), auto-unlock, delete.
-private struct UnlockPasswordDetail: View {
+/// 编辑 › 开机密码: one computer's: save or change it (while connected to it: the computer keeps it sealed,
+/// this phone only the key), auto-unlock, delete.
+struct UnlockPasswordDetail: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     let entry: AppModel.UnlockEntry
@@ -304,6 +305,8 @@ private struct UnlockPasswordDetail: View {
             } footer: {
                 if !connectedHere {
                     Text("连上这台电脑后才能保存或修改密码：密码要交给电脑加密保管。")
+                } else {
+                    Text("电脑锁屏时，手机用它帮电脑解锁。密码加密存在电脑上，这台手机只留打开它的钥匙。")
                 }
             }
             if entry.saved {

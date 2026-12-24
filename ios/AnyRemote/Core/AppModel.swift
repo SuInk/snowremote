@@ -159,11 +159,19 @@ final class AppModel: ObservableObject {
     @Published var autoConnect: Bool = UserDefaults.standard.bool(forKey: "autoConnect") {
         didSet { UserDefaults.standard.set(autoConnect, forKey: "autoConnect") }
     }
-    @Published var soundOn: Bool = UserDefaults.standard.object(forKey: "remoteSound") as? Bool ?? true {
-        didSet {
-            UserDefaults.standard.set(soundOn, forKey: "remoteSound")
-            syncAudio()
+    /// The connected computer's sound plays here: each computer's own, on unless turned off (or, for one
+    /// it was never set for, as it was for all of them up to 0.2.6).
+    var soundOn: Bool {
+        get { sound(of: connection.host.hostID) }
+        set {
+            var p = prefs(connection.host.hostID)
+            p.sound = newValue
+            setPrefs(connection.host.hostID, p)
         }
+    }
+
+    func sound(of hostID: String) -> Bool {
+        prefs(hostID).sound ?? UserDefaults.standard.object(forKey: "remoteSound") as? Bool ?? true
     }
     private let audioPlayer = AudioPlayer()
     private var audioWanted = false
@@ -304,6 +312,10 @@ final class AppModel: ObservableObject {
     @Published var tailnet = TailnetStatus()
     @Published var wireguard = WireGuardStatus()
     var tailnetWantLogin = false
+    /// Whose sign-in page is wanted: Headscale's address, "" for Tailscale's.
+    var tailnetWantControl = ""
+    /// The account being switched to, or signed out.
+    @Published var tailnetSwitching: String?
     var tailnetOpened = ""
     let tailnetWebAuth = WebAuth()
     /// The endpoints of the computer being connected to, remembered with it once connected.
@@ -790,6 +802,19 @@ final class AppModel: ObservableObject {
         connect(endpoints: endpoints(for: c), name: c.name, hostID: c.id, ask: ask)
     }
 
+    /// A computer at an address typed in, as on a ZeroTier or EasyTier network: nil, or what is wrong
+    /// with it. The first time, the person at the computer is asked; from then on it is in the list.
+    func connect(address: String) -> String? {
+        let ep = MobilecoreAddressEndpoint(address)
+        if ep.isEmpty { return "这不像一个地址，应该像 10.147.17.20 这样" }
+        wantedTerminal = nil
+        streaming = nil
+        terminalPath = []
+        openDesktopNext = true
+        connect(endpoints: ep, name: address.trimmingCharacters(in: .whitespaces), ask: true)
+        return nil
+    }
+
     /// Set when the computer a try failed on turns up again, so its row stops showing the failure.
     @Published private(set) var failureCleared = false
 
@@ -1075,7 +1100,7 @@ final class AppModel: ObservableObject {
         loadUnlockSettings()
     }
 
-    /// Every computer's unlock password, for 凭证: the computers connected to before, and any other
+    /// Every computer's unlock password, for 编辑 and 服务器密码和密钥: the computers connected to before, and any other
     /// with a password saved. Saving one needs that computer connected (it seals the password itself).
     struct UnlockEntry: Identifiable, Equatable {
         var id: String // host ID
@@ -1575,6 +1600,7 @@ final class AppModel: ObservableObject {
         guard !hostID.isEmpty else { return }
         computerPrefs[hostID] = p == ComputerPrefs() ? nil : p
         UserDefaults.standard.set(try? JSONEncoder().encode(computerPrefs), forKey: "computerPrefs")
+        if hostID == connection.host.hostID { syncAudio() }
     }
 
     /// The computers' places in the list, by host ID. Only grows (and drops forgotten ones): connecting
