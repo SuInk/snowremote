@@ -89,7 +89,7 @@ func (a *App) openComputer(sc sideComputer, reachable bool) {
 }
 
 // renderMacSubpageNav draws a compact back button and quick subpage switcher on connected subpages
-// (窗口 / 终端 / 聊天 / 端口转发) now that the sidebar focuses purely on devices and active sessions.
+// (窗口 / 终端 / 互传 / 端口转发) now that the sidebar focuses purely on devices and active sessions.
 func (a *App) renderMacSubpageNav(c *ui.Context) {
 	t := c.Theme()
 	back := ui.ButtonBase(c.Key("top-back-dev")).Height(28).Padding(0, 9, 0, 7).Radius(7).Gap(4).Shrink(0).
@@ -112,7 +112,7 @@ func (a *App) renderMacSubpageNav(c *ui.Context) {
 	a.renderComputerTabs(c, "top-sub", true, func(pg navPage) { a.page = pg })
 }
 
-// renderComputerTabs is a computer's pages, 终端 / 聊天 / 文件 / 端口转发, in one switcher: atop each of
+// renderComputerTabs is a computer's pages, 终端 / 互传 / 文件 / 端口转发, in one switcher: atop each of
 // them, and atop the computer's own page, where none is chosen. The dot and the count are the
 // connected computer's (live).
 func (a *App) renderComputerTabs(c *ui.Context, key string, live bool, open func(navPage)) {
@@ -123,7 +123,7 @@ func (a *App) renderComputerTabs(c *ui.Context, key string, live bool, open func
 	}
 	tabs := []tab{
 		{navTerminals, tr("终端")},
-		{navChat, tr("聊天")},
+		{navChat, tr("互传")},
 		{navFiles, tr("文件")},
 		{navPorts, tr("端口转发")},
 	}
@@ -197,7 +197,7 @@ func (a *App) renderMacTopBar(c *ui.Context, rightInset float32) {
 					}
 				})
 			}
-			pageName := map[navPage]string{navWindows: tr("窗口"), navTerminals: tr("终端"), navChat: tr("聊天"), navFiles: tr("文件"), navPorts: tr("端口转发")}
+			pageName := map[navPage]string{navWindows: tr("窗口"), navTerminals: tr("终端"), navChat: tr("互传"), navFiles: tr("文件"), navPorts: tr("端口转发")}
 			who := a.hostDisplayName() + " · "
 			if a.sideHidden {
 				who = ""

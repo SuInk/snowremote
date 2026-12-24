@@ -67,6 +67,7 @@ class VideoDecoder(
                     c.configure(fmt, s, null, 0)
                     c.start()
                     codec = c
+                    hardware = isHardware(c)
                     mime = m
                     width = w
                     height = h
@@ -149,6 +150,15 @@ class VideoDecoder(
 
     companion object {
         private const val TAG = "AnyRemoteVideo"
+
+        /// Whether the chip decodes the video now on screen; null before any.
+        @Volatile var hardware: Boolean? = null
+            private set
+
+        private fun isHardware(c: MediaCodec): Boolean =
+            if (android.os.Build.VERSION.SDK_INT >= 29) c.codecInfo.isHardwareAccelerated
+            else !c.name.startsWith("OMX.google.") && !c.name.startsWith("c2.android.")
+
         const val CODEC_JPEG = 1
         const val CODEC_H264 = 2
         const val CODEC_HEVC = 4

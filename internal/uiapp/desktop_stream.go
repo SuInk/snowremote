@@ -234,7 +234,7 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 			// Clickable live route & latency pill.
 			hudOn := a.settings.ShowStatsHUD
 			hudPill := ui.ButtonBase(c.Key("ds-hud")).Height(24).Padding(0, 9).Radius(999).Gap(5).Shrink(0).
-				AlignItems(ui.Center).Label(label).Tooltip(tr("点击显示/隐藏画面右下角的分辨率与码率详情")).FocusRing(false)
+				AlignItems(ui.Center).Label(label).Tooltip(tr("点击显示/隐藏网络、编码等统计")).FocusRing(false)
 			hudBg := t.Text.Alpha(0.05)
 			if hudOn {
 				hudBg = macAccent(t).Alpha(0.16)
@@ -296,7 +296,7 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 			if barPill("ds-send", "square.and.arrow.up", svgUpload, tr("传文件"), false, false).Clicked() {
 				a.pickAndSendFiles()
 			}
-			if !a.viewer && barPill("ds-chat", "bubble.left.and.text.bubble.right", svgChat, tr("聊天"), a.chatUnread > 0, false).Clicked() {
+			if !a.viewer && barPill("ds-chat", "bubble.left.and.text.bubble.right", svgChat, tr("互传"), a.chatUnread > 0, false).Clicked() {
 				a.leaveStreamToBrowser()
 				a.page = navChat
 				return
@@ -407,7 +407,7 @@ func (a *App) buildDesktopStreamMenu(m *ui.Menu, win protocol.WindowInfo) {
 			a.fitViewerWindow(float64(fw), float64(fh), false)
 		}
 	}
-	if m.Item(tr("显示帧率、分辨率、延迟")).Checked(a.settings.ShowStatsHUD).Chosen() {
+	if m.Item(tr("显示画面统计")).Checked(a.settings.ShowStatsHUD).Chosen() {
 		a.settings.ShowStatsHUD = !a.settings.ShowStatsHUD
 		a.saveSettings()
 	}
@@ -560,7 +560,7 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 			return
 		}
 		if a.settings.ShowStatsHUD {
-			a.renderStreamStats(c, b.W, b.H)
+			a.renderStreamStats(c)
 		}
 		if a.dsCompose != "" {
 			ui.Row(c).Absolute().Left(16).Bottom(16).Padding(6, 10).Radius(8).
@@ -569,35 +569,12 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 			})
 		}
 		if a.reconnecting {
-			ui.Row(c).Absolute().Right(12).Top(12).Padding(6, 10).Radius(8).Gap(6).AlignItems(ui.Center).
+			ui.Row(c).Absolute().Left(12).Top(12).Padding(6, 10).Radius(8).Gap(6).AlignItems(ui.Center).
 				Background(t.Surface).Border(1, t.Border).Children(func() {
 				ui.Spinner(c)
 				ui.Text(c, tr("重连中…")).FontSize(11.5)
 			})
 		}
-	})
-}
-
-// renderStreamStats is the picture's numbers over its top left corner: the way it comes, the frame's
-// size and how big it shows here, frames a second, the delay and the data rate.
-func (a *App) renderStreamStats(c *ui.Context, w, h float32) {
-	ch := "TCP"
-	if a.rtcConnected && !a.settings.ForceTCP {
-		ch = "P2P"
-	}
-	// Drawn contained in w×h points: on a Retina screen a point is two pixels, so a frame twice as
-	// wide as shown is sharp.
-	shown := 0
-	if a.lastFrameW > 0 && a.lastFrameH > 0 {
-		k := min(w/float32(a.lastFrameW), h/float32(a.lastFrameH))
-		shown = int(float32(a.lastFrameW) * k)
-	}
-	// One small line in the bottom right corner, where remote apps rarely put anything.
-	ui.Row(c).Absolute().Right(8).Bottom(8).Padding(2, 7).Radius(5).
-		Background(ui.RGBA(18, 18, 20, 0.6)).Children(func() {
-		ui.Textf(c, tr("%s %dfps %dms · %d×%d→%dpt · %.1fMbps"), ch, a.lastFPS, a.rttMs,
-			a.lastFrameW, a.lastFrameH, shown, float64(a.bitrateKBps)*8/1024).
-			Font("monospace").FontSize(9.5).TextColor(ui.RGBA(235, 235, 240, 0.9)).SingleLine()
 	})
 }
 

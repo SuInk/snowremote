@@ -123,7 +123,7 @@ final class AppModel: ObservableObject {
     @Published var portForwardSheet = false
     /// The computer's files (电脑文件) sheet is up.
     @Published var filesSheet = false
-    /// The conversation with the computer (聊天), and its sheet is up.
+    /// The conversation with the computer (互传), and its sheet is up.
     let chat = ChatModel()
     @Published var chatSheet = false
     /// Downloads and uploads of the file browser, by id: how far along (0–1).
@@ -248,6 +248,8 @@ final class AppModel: ObservableObject {
 
     /// How the picture is doing, from the computer, once a second while streaming.
     @Published var streamStats: StreamStats?
+    /// Nothing came in the last second: the picture doesn't move.
+    @Published var streamStill = false
     /// The terminals tab's navigation: the open terminal, if any.
     @Published var terminalPath: [TermSession] = [] {
         didSet { for t in terminalPath { markSeen(session: t.sessionID) } }
@@ -664,7 +666,10 @@ final class AppModel: ObservableObject {
             computerClipboard(data)
         case MobilecoreEventStreamStats:
             // A still picture sends nothing: keep showing the last second that had frames.
-            if let st = try? dec.decode(StreamStats.self, from: data), st.fps > 0 { streamStats = st }
+            if let st = try? dec.decode(StreamStats.self, from: data) {
+                if st.fps > 0 { streamStats = st }
+                if streamStill != (st.fps <= 0) { streamStill = st.fps <= 0 }
+            }
         case MobilecoreEventTextFocus:
             if let t = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                t["editable"] as? Bool == true, let id = (t["window_id"] as? NSNumber)?.uint32Value {
@@ -973,7 +978,8 @@ final class AppModel: ObservableObject {
         core?.measureLatency()
     }
 
-    /// Times the way to the computer once (rttMs). It isn't done all the time: that would cost traffic.
+    /// Times the way to the computer once (rttMs). It is done all the time only while a picture is
+    /// watched: otherwise that would cost traffic for nothing.
     func measureLatency() { core?.measureLatency() }
 
     func launchApp(_ app: AppEntry) {

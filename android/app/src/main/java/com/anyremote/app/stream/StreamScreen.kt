@@ -230,6 +230,12 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     }
 
     val link = remember(target, model.snapshot) { model.appLinks.linkFor(target) }
+    var networkShown by remember { mutableStateOf(false) }
+    var networkPinned by remember { mutableStateOf(prefs.getBoolean(NetworkStatus.PINNED, false)) }
+    val clientVersion = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
+    fun networkStatus() = NetworkStatus(
+        events.stats, events.still, model.rttMs?.toInt(), VideoDecoder.hardware, clientVersion, "Android ${Build.VERSION.RELEASE}",
+    )
     // The bottom row and 显示 as edited (编辑布局), less what has nothing to do here. While typing, the
     // button that puts the keyboard away is there even when hidden.
     var bar by remember { mutableStateOf(StreamBarLayout.of(prefs.getString(StreamBarLayout.KEY, null).orEmpty())) }
@@ -316,6 +322,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                             DisplayItem.QUALITY -> MenuChoice(d.icon, d.title, quality.title) { menu = false; qualityMenu = true }
                             DisplayItem.SOUND -> MenuChoice(soundIcon, d.title, "电脑的声音在手机上放", model.sound.on) { menu = false; model.sound.turn(!model.sound.on) }
                             DisplayItem.PRIVACY -> MenuChoice(privacyIcon, d.title, "看整个桌面时，电脑自己的屏幕保持黑屏", privacy) { menu = false; togglePrivacy() }
+                            DisplayItem.NETWORK -> MenuChoice(d.icon, d.title, "延时、丢包、线路和编码", networkPinned) { menu = false; networkShown = true }
                             DisplayItem.HOME -> MenuChoice(d.icon, "放到主屏幕") { menu = false; pinHome() }
                             DisplayItem.SHARE -> MenuChoice(d.icon, "分享直达链接") { menu = false; shareLink() }
                             else -> if (m != null) MenuChoice(d.icon, m.title, m.detail(isDesktop), m == mode) { menu = false; showAs(m) }
@@ -456,6 +463,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     onActivate = { if (split != null) splitActive = false },
                     onStarted = { mainStarts++ },
                     onResized = { mainResized = it },
+                    network = if (networkPinned) networkStatus() else null,
                     input = mainInput,
                 )
                 split?.let { s ->
@@ -472,6 +480,12 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     }
                 }
             }
+
+            if (networkShown) NetworkStatusSheet(
+                networkStatus(), networkPinned,
+                onPinned = { networkPinned = it; prefs.edit().putBoolean(NetworkStatus.PINNED, it).apply() },
+                onDismiss = { networkShown = false },
+            )
 
             // Keys, typing, and leaving.
             Column(Modifier.fillMaxWidth().onSizeChanged { barHeight = it.height }.background(Color(0xFF111113)).navigationBarsPadding().imePadding()) {
@@ -700,7 +714,7 @@ private fun key2(k: Any, content: @Composable () -> Unit) = androidx.compose.run
 /// Pictures a second and how long one takes to arrive, on top of 显示.
 private fun speedText(model: AppModel, st: StreamStats?): String? = when {
     !model.connection.answers -> "正在重新连接…"
-    st != null && st.fps > 0 -> "${Math.round(st.fps)} 帧 · ${st.deliveryMs.toInt()} ms"
+    st != null && st.fps > 0 -> "${Math.round(st.recvFps)} 帧 · ${Math.round(st.frameMs)} ms"
     else -> model.rttMs?.let { "$it ms" }
 }
 
@@ -762,6 +776,7 @@ private fun ColumnScope.StreamPane(
     onStarted: () -> Unit = {},
     onResized: (Boolean) -> Unit = {},
     followStarts: Int = 0,
+    network: NetworkStatus? = null,
 ) {
     val core = model.core
     val haptic = LocalHapticFeedback.current
@@ -1310,6 +1325,9 @@ private fun ColumnScope.StreamPane(
                     drawPath(arrow, Color.Black, style = Stroke(width = 1.2f * u))
                 }
             }
+        }
+        if (network != null && !lockShown && (videoSize != IntSize.Zero || jpeg != null)) {
+            NetworkStatusCorner(network, Modifier.align(Alignment.TopStart))
         }
         // The window's name, small, over the top of the picture.
         Text(

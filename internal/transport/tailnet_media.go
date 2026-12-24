@@ -115,6 +115,14 @@ func (u *UDPSender) BufferedFramesBytes() uint64 {
 	return 0
 }
 
+// TakeLoss is how many packets were lost, of how many settled, since it was last asked.
+func (u *UDPSender) TakeLoss() (lost, of int) {
+	if m := u.sender(); m != nil {
+		return m.takeLoss()
+	}
+	return 0, 0
+}
+
 // TrySendVideoFrame sends a frame, or returns ErrFrameSkipped with too much still waiting.
 func (u *UDPSender) TrySendVideoFrame(vf protocol.VideoFrame) error {
 	m := u.sender()

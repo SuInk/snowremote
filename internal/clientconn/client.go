@@ -81,7 +81,8 @@ type Client struct {
 	cb         Callbacks
 	iceServers []protocol.ICEServer // the host's gateway's first (with TURN credentials), then ours
 	rttMs      atomic.Int64
-	rttOnAsk   bool // ConnectOptions.RTTOnAsk
+	rttOnAsk   bool         // ConnectOptions.RTTOnAsk
+	pictureAt  atomic.Int64 // when the computer last told the numbers of a picture being watched
 	measuring  atomic.Bool
 
 	unlockKeyMu      sync.RWMutex
@@ -114,6 +115,7 @@ type Client struct {
 	dialUDP     func(ctx context.Context, addr netip.AddrPort, viaNode bool) (net.Conn, error)
 	udpMu       sync.Mutex
 	udp         *transport.UDPReceiver // pictures over UDP on the tailnet (pictures.go)
+	recv        received               // the pictures that came, for the numbers
 	shownMu     sync.Mutex
 	shownUs     map[uint32]uint64 // when the newest video picture of each window was sent
 	streamCodec atomic.Value      // string: "h264" or ""
@@ -160,8 +162,9 @@ type ConnectOptions struct {
 	Peek bool
 	// DialUDP replaces tailnet.DialUDP, for tests with a network of their own.
 	DialUDP func(ctx context.Context, addr netip.AddrPort, viaNode bool) (net.Conn, error)
-	// RTTOnAsk times the way to the computer only after connecting and when asked to (MeasureRTT), not
-	// with every ping: for phones, which pay for what they send. The pings that notice a lost
+	// RTTOnAsk times the way to the computer only after connecting, when asked to (MeasureRTT) and,
+	// with every ping, while a picture is watched: for phones, which pay for what they send. Next to a
+	// picture it costs nothing, and the picture's numbers need it. The pings that notice a lost
 	// connection go on, as small as they get.
 	RTTOnAsk bool
 	// DialTimeout overrides clientHandshakeTimeout for the TCP/WebSocket dial when > 0.
@@ -1149,6 +1152,8 @@ func (c *Client) acknowledgeAndDeliverFrame(vf protocol.VideoFrame) {
 		}
 		return
 	}
+	c.recv.frames.Add(1)
+	c.recv.bytes.Add(int64(len(vf.Data)))
 	// Immediately send lightweight FrameAck so Host paces TCP in-flight window & runs ABR!
 	_ = c.sendControl(protocol.MsgFrameAck, protocol.FrameAckPayload{
 		WindowID:   vf.WindowID,
@@ -1335,7 +1340,7 @@ func (c *Client) readLoop() {
 					rtt = 0
 				}
 				c.rttMs.Store(rtt)
-				if c.cb.OnRTT != nil && !c.rttOnAsk {
+				if c.cb.OnRTT != nil && c.timesPings() {
 					c.cb.OnRTT(rtt)
 				}
 			}
@@ -1426,8 +1431,11 @@ func (c *Client) readLoop() {
 				}
 			}
 		case protocol.MsgStreamStats:
+			c.pictureAt.Store(time.Now().UnixNano())
 			var p protocol.StreamStats
 			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnStreamStats != nil {
+				c.measure(&p, time.Now())
+				c.describeRoute(&p)
 				c.cb.OnStreamStats(p)
 			}
 		case protocol.MsgTextFocus:
@@ -1507,10 +1515,16 @@ func (c *Client) readLoop() {
 	}
 }
 
+// timesPings says whether every ping times the way to the computer now.
+func (c *Client) timesPings() bool {
+	// The numbers come every second while there is a picture.
+	return !c.rttOnAsk || time.Since(time.Unix(0, c.pictureAt.Load())) < 4*time.Second
+}
+
 func (c *Client) pingLoop() {
 	beat := 0
 	send := func() bool {
-		if !c.rttOnAsk || beat%quietWordEvery == 0 {
+		if c.timesPings() || beat%quietWordEvery == 0 {
 			if err := c.sendControl(protocol.MsgPing, protocol.PingPayload{ClientTimeMs: time.Now().UnixMilli()}); err != nil {
 				_ = c.Close()
 				return false

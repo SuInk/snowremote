@@ -7,10 +7,11 @@ import (
 
 	"anyremote/internal/auth"
 	"anyremote/internal/clientconn"
+	"anyremote/internal/protocol"
 )
 
-// A phone hears how long the way to the computer takes after connecting and when it asks, not all the
-// time.
+// A phone hears how long the way to the computer takes after connecting, when it asks and while it
+// watches a picture, not all the time.
 func TestPhoneTimesTheWayOnlyWhenAsked(t *testing.T) {
 	t.Parallel()
 	srv, err := NewServer(Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir(), FixedPIN: "24681357"})
@@ -59,4 +60,17 @@ func TestPhoneTimesTheWayOnlyWhenAsked(t *testing.T) {
 	}
 	cli.MeasureRTT()
 	told("when asked")
+
+	// A picture's numbers come every second, and the way's time is among what is shown with them.
+	stop := time.After(6 * time.Second)
+	for heard := 0; heard < 2; {
+		srv.broadcastEnvelope(protocol.MsgStreamStats, protocol.StreamStats{})
+		select {
+		case <-rtt:
+			heard++
+		case <-time.After(time.Second):
+		case <-stop:
+			t.Fatal("not told while watching a picture")
+		}
+	}
 }

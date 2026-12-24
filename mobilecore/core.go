@@ -595,7 +595,8 @@ func (c *Core) RefreshState() {
 }
 
 // MeasureLatency times the way to the computer once; EventRTT brings the result. It also happens on
-// connecting, on coming back to the app and when the way there changes, and not otherwise.
+// connecting, on coming back to the app, when the way there changes and, every few seconds, while a
+// picture is watched, and not otherwise.
 func (c *Core) MeasureLatency() {
 	if cli := c.client(); cli != nil {
 		go cli.MeasureRTT()

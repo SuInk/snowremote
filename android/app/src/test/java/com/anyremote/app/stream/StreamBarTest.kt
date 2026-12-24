@@ -63,8 +63,8 @@ class StreamBarTest {
         val again = DisplayLayout.of(l.saved)
         assertEquals(l, again)
         assertEquals(
-            listOf(DisplayItem.SOUND, DisplayItem.QUALITY, DisplayItem.PRIVACY, DisplayItem.HOME, DisplayItem.SHARE),
-            again.visible.takeLast(5),
+            listOf(DisplayItem.SOUND, DisplayItem.QUALITY, DisplayItem.PRIVACY, DisplayItem.NETWORK, DisplayItem.HOME, DisplayItem.SHARE),
+            again.visible.takeLast(6),
         )
         assertEquals(listOf(DisplayItem.COLUMNS), again.hiddenItems)
         val none = again.visible.fold(again) { a, i -> a.hide(i) }

@@ -30,7 +30,7 @@ func (a *App) enterDeviceDesktop(d sideDevice, viewOnly bool) {
 	a.page = navDevices
 }
 
-// openDevicePage shows one of a computer's pages (终端, 聊天…), connecting to it first when it isn't.
+// openDevicePage shows one of a computer's pages (终端, 互传…), connecting to it first when it isn't.
 func (a *App) openDevicePage(d sideDevice, pg navPage) {
 	a.deviceSel = d.key
 	if a.sideConnected(d.pc) && a.conn != nil {
@@ -119,7 +119,7 @@ func (a *App) computerMenu(c *ui.Context, m *ui.Menu, d sideDevice) {
 				}
 			}
 		}
-		if m.Item(tr("聊天")).Chosen() {
+		if m.Item(tr("互传")).Chosen() {
 			a.openDevicePage(d, navChat)
 		}
 		if m.Item(tr("浏览电脑文件")).Chosen() {
