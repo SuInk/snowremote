@@ -211,12 +211,15 @@ fun CardPart(first: Boolean, last: Boolean, modifier: Modifier = Modifier, conte
 fun SwipeRow(id: Any, label: String, enabled: Boolean = true, action: () -> Unit, content: @Composable () -> Unit) = key(id) {
     val now by rememberUpdatedState(action)
     // Never settles open: the list redraws without the row, or the question is asked over it.
-    val state = rememberSwipeToDismissBoxState(confirmValueChange = { if (it == SwipeToDismissBoxValue.EndToStart) now(); false })
+    val state = rememberSwipeToDismissBoxState(
+        confirmValueChange = { if (it == SwipeToDismissBoxValue.EndToStart) now(); false },
+        positionalThreshold = { it / 2 }, // not by a brush of the finger
+    )
     SwipeToDismissBox(
         state, enableDismissFromStartToEnd = false, gesturesEnabled = enabled,
         backgroundContent = {
             Box(contentAlignment = Alignment.CenterEnd, modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.error).padding(end = 20.dp)) {
-                Text(label, color = MaterialTheme.colorScheme.onError)
+                Text(label, color = Color.White)
             }
         },
     ) { Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)) { content() } }
