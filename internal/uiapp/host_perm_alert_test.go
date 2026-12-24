@@ -32,7 +32,7 @@ func TestHostPermAlert(t *testing.T) {
 		tt.Frame()
 	}
 	frame(false, false)
-	if !tt.HasText("还没授权 「"+screenRecordingTitle()+"」和「"+accessibilityTitle()+"」") || !tt.HasText("需要授权") || !tt.HasText("去授权…") {
+	if !tt.HasText("还没授权 「"+screenRecordingTitle()+"」和「"+accessibilityTitle()+"」") || !tt.HasText("需授权") || !tt.HasText("去授权…") {
 		t.Fatalf("no alert: %v", tt.Texts())
 	}
 	saveSnap(t, tt, "perm_1_missing.png")
@@ -44,12 +44,12 @@ func TestHostPermAlert(t *testing.T) {
 		t.Fatalf("accessibility only: %v", tt.Texts())
 	}
 	frame(true, true)
-	if tt.HasText("需要授权") || tt.HasText("去授权…") {
+	if tt.HasText("需授权") || tt.HasText("去授权…") {
 		t.Fatalf("alert stays after granting: %v", tt.Texts())
 	}
 	app.localHost = nil
 	frame(false, false)
-	if tt.HasText("需要授权") {
+	if tt.HasText("需授权") {
 		t.Fatalf("alert while this Mac lets nobody in: %v", tt.Texts())
 	}
 }

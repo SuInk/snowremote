@@ -57,11 +57,33 @@ func SetVideoFrameHint(w, h int) {
 	}
 }
 
-// VideoDecoderKind: ffmpeg is run without the graphics card.
-func VideoDecoderKind() string { return "software" }
+// Windows' own decoder (vdec_mf_windows.go) goes first; ffmpeg, where it is installed, decodes for
+// Linux and for a Windows without one.
 
-func CanDecodeVideo() bool     { return findFFmpeg() != "" }
-func CanDecodeVideoRGBA() bool { return findFFmpeg() != "" }
+// The largest pictures Windows' decoder takes.
+const nativeMaxW, nativeMaxH = 4096, 2304
+
+// VideoDecoderKind: ffmpeg is run without the graphics card.
+func VideoDecoderKind() string {
+	if nativeVideo() && nativeOnGPU() {
+		return "hardware"
+	}
+	return "software"
+}
+
+func CanDecodeVideo() bool     { return nativeVideo() || findFFmpeg() != "" }
+func CanDecodeVideoRGBA() bool { return !nativeVideo() && findFFmpeg() != "" }
+
+// CanDecodeHEVC says whether to ask for HEVC; H.264 otherwise.
+func CanDecodeHEVC() bool { return !nativeVideo() && findFFmpeg() != "" }
+
+// MaxVideoSize is the largest picture the decoder takes; 0, 0 when it has no limit to mind.
+func MaxVideoSize() (w, h int) {
+	if nativeVideo() {
+		return nativeMaxW, nativeMaxH
+	}
+	return 0, 0
+}
 
 var (
 	ffDecMu sync.Mutex // held while a picture is decoded
@@ -72,6 +94,7 @@ var (
 // ResetVideoDecoder ends the decoder; the next one starts with a keyframe. It doesn't wait for a
 // picture being decoded: the window's own thread calls it.
 func ResetVideoDecoder() {
+	nativeReset()
 	d := ffNow.Load()
 	if d == nil {
 		return
@@ -131,6 +154,12 @@ func decodeWithFFmpeg(data []byte, hevc, rgba bool) ([]byte, int, int, int) {
 func DecodeVideo(data []byte, hevc bool, pic *VideoPicture) int {
 	if pic == nil {
 		return -1
+	}
+	if len(data) == 0 {
+		return -1
+	}
+	if !hevc && nativeVideo() {
+		return nativeDecode(data, int(vdecHintW.Load()), int(vdecHintH.Load()), pic)
 	}
 	raw, w, h, rc := decodeWithFFmpeg(data, hevc, false)
 	if rc != 1 {

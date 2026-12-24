@@ -70,6 +70,12 @@ func CanDecodeVideoRGBA() bool {
 	return f != nil && f.decodeRGBA != nil
 }
 
+// CanDecodeHEVC says whether to ask for HEVC; H.264 otherwise.
+func CanDecodeHEVC() bool { return vdec() != nil }
+
+// MaxVideoSize is the largest picture the decoder takes; 0, 0 when it has no limit to mind.
+func MaxVideoSize() (w, h int) { return 0, 0 }
+
 // VideoDecoderKind says what decoded the last video: "hardware", "software", or "" when unknown.
 func VideoDecoderKind() string {
 	if f := vdec(); f != nil && f.hardware != nil {

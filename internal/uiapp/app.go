@@ -221,6 +221,7 @@ type App struct {
 	videoQ            chan protocol.VideoFrame // HEVC/H.264 pictures: every one, in order
 	activeStreamCodec string                   // codec currently requested on conn ("hevc444", "hevc", "")
 	cantFullColor     bool                     // host or local hardware failed HEVC 4:4:4; fall back to 4:2:0
+	decodeMaxW        int                      // widest picture the decoder takes of the window now shown; 0: not found out
 	cantVideo         bool                     // this computer's decoder failed: pictures come as JPEG
 	useRGBADecode     atomic.Bool              // decode HEVC 4:4:4 directly to 32-bit RGBA to preserve colored UI text
 	lastKeyReq        time.Time
@@ -268,7 +269,9 @@ type App struct {
 
 	peekState                               // the other computers' windows on the desktop 窗口 page (remote_apps.go)
 	desktopStreamState                      // a window open on the desktop, taking the mouse and keys (desktop_stream.go)
-	macChatState                            // 互传 (mac_chat.go)
+	macChatState                            // 会话 (mac_chat.go)
+	deskPageState                           // the pages' searches (desk_bar.go)
+	recordState                             // what was last seen of each computer (records.go)
 	macPortsState                           // 端口转发 (mac_ports.go)
 	macFilesState                           // 电脑文件 (mac_files.go)
 	announceState                           // 公告 (announce_ui.go)
@@ -344,6 +347,10 @@ func New(opts Options) (*App, error) {
 		unlockSaveChecked: true,
 	}
 
+	if !isRemoteOnly && !opts.Viewer { // a viewer is the same computer again: one of them keeps the records
+		a.records = newRecordStore(opts.ConfigDir)
+		go a.records.cipher() // the Keychain takes a moment
+	}
 	a.setupAccount()
 	if a.settings.TailnetOn && tailnetAutoStart && (!opts.Viewer || viewerNeedsTailnet(ep)) {
 		a.startTailnet()
@@ -396,6 +403,9 @@ func (a *App) desiredStreamCodec() string {
 	if a.wantFullColorVideo() {
 		return "hevc444"
 	}
+	if !platform.CanDecodeHEVC() {
+		return "h264"
+	}
 	return "hevc"
 }
 
@@ -403,6 +413,43 @@ func (a *App) desiredStreamCodec() string {
 // stage in Auto / HD presets so 1x monitors (e.g. 2560×1440 @ 1x) receive 1:1 native pixels
 // instead of round-tripping through 2x upscale + CPU box-halving blur. Retina preset stays uncapped.
 func (a *App) effectiveStreamMaxW(presetMaxW int) int {
+	maxW := a.stageStreamMaxW(presetMaxW)
+	if a.activeWindow != nil {
+		b := a.activeWindow.Bounds
+		maxW = min(maxW, decoderMaxW(int(b.Width), int(b.Height)))
+	}
+	if a.decodeMaxW > 0 {
+		maxW = min(maxW, a.decodeMaxW)
+	}
+	return maxW
+}
+
+// decoderMaxW is how wide a picture shaped w×h may be for the decoder here to take it.
+func decoderMaxW(w, h int) int {
+	maxW, maxH := platform.MaxVideoSize()
+	return fitVideo(w, h, maxW, maxH)
+}
+
+func fitVideo(w, h, maxW, maxH int) int {
+	if maxW <= 0 || maxH <= 0 {
+		return math.MaxInt
+	}
+	if w > 0 && h > 0 {
+		// Less a little: the computer rounds the height its own way.
+		maxW = min(maxW, (maxH-2)*w/h)
+	}
+	return max(maxW&^1, 2)
+}
+
+// videoTooLarge asks for smaller pictures: one shaped w×h was more than the decoder takes.
+func (a *App) videoTooLarge(w, h int) {
+	if fit := decoderMaxW(w, h); a.decodeMaxW == 0 || fit < a.decodeMaxW {
+		a.decodeMaxW = fit
+		a.pushStreamSettings()
+	}
+}
+
+func (a *App) stageStreamMaxW(presetMaxW int) int {
 	if !a.isDesktopClient() || a.stagePhysW < 640 {
 		return presetMaxW
 	}
@@ -657,6 +704,7 @@ func (a *App) cleanup() {
 	a.stopAllPeeks()
 	a.stopAllForwards()
 	a.disconnectRemote()
+	a.records.flush()
 	a.stopEmbeddedHost()
 	for _, t := range a.sshTerms {
 		a.closeSSHTerm(t)
@@ -744,7 +792,7 @@ func (a *App) refreshPermissionsUI() {
 		a.awaitingScreenGrant = false
 		a.errorBanner = ""
 		fps, maxW, qual, adaptive, _, _ := a.presetParams()
-		_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, maxW, qual, a.effectiveShowCursor(), adaptive)
+		_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, a.effectiveStreamMaxW(maxW), qual, a.effectiveShowCursor(), adaptive)
 	}
 }
 
@@ -988,6 +1036,10 @@ func (a *App) renderPage(c *ui.Context) {
 		return
 	}
 	if a.desktop {
+		if d, ok := a.awayDevice(); ok && a.onComputerPage() {
+			a.renderAwayPage(c, d)
+			return
+		}
 		switch {
 		case a.onComputerPage() && a.conn == nil && !a.reconnecting && a.connecting:
 			a.renderMacConnecting(c)
@@ -995,6 +1047,9 @@ func (a *App) renderPage(c *ui.Context) {
 		case a.page == navDevices,
 			a.onComputerPage() && a.conn == nil && !a.reconnecting:
 			a.renderMacAllDevices(c)
+			return
+		case a.page == navTerminals:
+			a.renderMacTerminals(c)
 			return
 		case a.page == navChat:
 			a.renderMacChat(c)
@@ -1100,7 +1155,7 @@ type appWinItem struct {
 // renderDesktopWindowsPage is the sidebar layout's 窗口 page.
 func (a *App) renderDesktopWindowsPage(c *ui.Context) {
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().Padding(14, 16, 28, 16).Gap(16).Children(func() {
+		ui.Column(c).FillWidth().Padding(20).Gap(18).Children(func() {
 			if a.hasAnyShrunkRemoteWindows() {
 				a.renderMacRestoreBanner(c)
 			}
@@ -1812,6 +1867,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 						a.noteAIStatus(s)
 						a.snapshot = s
 						a.rememberTerminals(s)
+						a.keepRecords()
 						a.noteUnlocked(was)
 						if !wasLocked && s.Host.ScreenLocked {
 							a.unlockFailedThisLock = false
@@ -1822,7 +1878,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 							a.unlockInProgress = false
 							if a.mode == modeWindowStream && a.activeWindow != nil && a.conn != nil {
 								fps, maxW, qual, adaptive, _, _ := a.presetParams()
-								_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, maxW, qual, a.effectiveShowCursor(), adaptive)
+								_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, a.effectiveStreamMaxW(maxW), qual, a.effectiveShowCursor(), adaptive)
 							}
 						}
 						// The phone layout's 终端 is a list to pick from: it opens none by itself.
@@ -1876,7 +1932,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				},
 				OnClipboard: func(text string) {
 					a.runUI(func() {
-						// 互传 shows it (mac_chat.go). The same again isn't put over what was copied here since.
+						// 会话 shows it (mac_chat.go). The same again isn't put over what was copied here since.
 						if a.noteRemoteClipboard(text) && a.settings.AutoClipboardSync && a.hasSvc {
 							a.services.WriteClipboard(text)
 						}
@@ -1928,6 +1984,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 						if a.conn == nil || seq != a.reconnectSeq {
 							return
 						}
+						a.keepRecordsNow()
 						a.conn = nil
 						a.rtcConnected = false
 						a.streamStats = protocol.StreamStats{}
@@ -2034,6 +2091,9 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			a.snapshot = snap
 			a.rememberWake(snap.Host)
 			a.rememberTerminals(snap)
+			a.noteUsed(snap.Host.HostID)
+			a.forgetEndedTerms(snap)
+			a.sendQueued()
 			a.reconnecting = false
 			a.reconnectAttempt = 0
 			a.unlockInProgress = false
@@ -2075,7 +2135,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					platform.ResetVideoDecoder()
 					a.syncStreamCodec(cli)
 					fps, maxW, qual, adaptive, _, _ := a.presetParams()
-					_ = cli.StartWindowStreamEx(resumedWin.WindowID, fps, maxW, qual, a.effectiveShowCursor(), adaptive)
+					_ = cli.StartWindowStreamEx(resumedWin.WindowID, fps, a.effectiveStreamMaxW(maxW), qual, a.effectiveShowCursor(), adaptive)
 				}
 				if a.termConn != nil && a.activeTermID != "" {
 					if a.termWidget != nil {
@@ -2294,6 +2354,10 @@ func (a *App) videoDecodeWorker() {
 		case vf := <-a.videoQ:
 			n := len(vf.Data)
 			began := time.Now()
+			if mw, mh := platform.MaxVideoSize(); mw > 0 && (int(vf.Width) > mw || int(vf.Height) > mh) {
+				a.runUI(func() { a.videoTooLarge(int(vf.Width), int(vf.Height)) })
+				continue
+			}
 			platform.SetVideoFrameHint(int(vf.Width), int(vf.Height))
 			if a.useRGBADecode.Load() && vf.Codec != protocol.CodecH264 {
 				slot := &rgbas[next]
@@ -2393,6 +2457,7 @@ func (a *App) disconnectRemote() {
 	a.wantTerm = nil
 	a.askingCode = ""
 	a.reconnectSeq++
+	a.keepRecordsNow()
 	a.closeActiveTermWidget()
 	a.releaseDesktopInput()
 	if a.conn != nil {
@@ -2459,6 +2524,7 @@ func (a *App) openWindowStreamWithMode(win protocol.WindowInfo, mode PortraitCon
 	}
 	a.computeInitialStagePhysW(cp)
 	fps, maxW, qual, adaptive, _, _ := a.presetParams()
+	a.decodeMaxW = 0
 	maxW = a.effectiveStreamMaxW(maxW)
 	platform.ResetVideoDecoder()
 	a.syncStreamCodec(a.conn)
@@ -2504,6 +2570,9 @@ func (a *App) leaveStreamToBrowser() {
 		a.activeWindow = nil
 		a.streamBitmap = nil
 		a.composePreview = ""
+		if !a.viewer { // the next picture opened starts with its own tab
+			a.viewerTabs, a.viewerTab, a.viewerStills = nil, 0, nil
+		}
 	}
 	a.mode = modeBrowser
 }
@@ -2512,6 +2581,7 @@ func (a *App) createAndOpenTerm(presetID, name string) {
 	if a.conn == nil {
 		return
 	}
+	a.selectConnected()
 	a.closeActiveTermWidget()
 	a.page = navTerminals
 	a.mode = modeBrowser
@@ -2616,6 +2686,7 @@ func stripANSICodes(s string) string {
 }
 
 func (a *App) closeActiveTermWidget() {
+	a.keepTermText(true)
 	if a.termWidget != nil {
 		_ = a.termWidget.Close()
 		a.termWidget = nil
