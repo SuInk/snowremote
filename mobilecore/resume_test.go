@@ -98,24 +98,50 @@ func TestResumedNoticesALostConnection(t *testing.T) {
 		}
 	}
 
-	c.resumed()
+	c.resumed(true)
 	time.Sleep(aliveWait + 500*time.Millisecond)
 	if s := r.last(); s.Phase != PhaseConnected {
 		t.Fatalf("a working connection was dropped: %+v", s)
 	}
+	if n := r.checked(); n != 0 {
+		t.Fatalf("a working connection was called in doubt %d times", n)
+	}
 
+	// Away for a moment only, and the connection died in it.
+	c.StopDiscovery()
 	frozen.Store(true)
 	began := time.Now()
-	c.resumed()
+	c.StartDiscovery()
+	defer c.StopDiscovery()
+	for !r.last().Checking && time.Since(began) < 5*time.Second {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if took := time.Since(began); took > quietFor+500*time.Millisecond {
+		t.Fatalf("the apps were told only after %v that the computer doesn't answer", took)
+	}
 	for r.last().Phase == PhaseConnected && time.Since(began) < 10*time.Second {
 		time.Sleep(20 * time.Millisecond)
 	}
 	if s := r.last(); s.Phase != PhaseFailed || s.ErrorCode != ErrCodeLost {
 		t.Fatalf("state = %+v, want failed/lost", s)
+	} else if s.Checking {
+		t.Fatal("lost, and still being looked at")
 	}
 	took := time.Since(began)
 	t.Logf("noticed after %v", took)
 	if took > aliveWait+time.Second {
 		t.Fatalf("noticed only after %v", took)
 	}
+}
+
+// checked is how many times the apps were told that a connection is in doubt.
+func (r *recorder) checked() (n int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, s := range r.states {
+		if s.Checking {
+			n++
+		}
+	}
+	return n
 }

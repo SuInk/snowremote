@@ -309,6 +309,8 @@ struct ConnectionState: Codable, Equatable {
     var p2p: Bool = false
     var errorCode: String = ""
     var errorMessage: String = ""
+    /// While connected: back from the background, and the computer hasn't answered yet.
+    var checking: Bool = false
     /// While connecting: the computer is asking its person to let this phone in, showing these digits too.
     var approvalCode: String = ""
     /// "tailnet": through this app's own Tailscale node; then tailnetPath is "direct" or "derp" (a
@@ -318,9 +320,11 @@ struct ConnectionState: Codable, Equatable {
     var tailnetAddr: String = ""
 
     var isConnecting: Bool { phase == .connecting }
+    /// Connected, and the computer answers.
+    var answers: Bool { phase == .connected && !checking }
 
     enum CodingKeys: String, CodingKey {
-        case phase, endpoint, host, p2p
+        case phase, endpoint, host, p2p, checking
         case errorCode = "error_code", errorMessage = "error_message", approvalCode = "approval_code"
         case route, tailnetPath = "tailnet_path", tailnetAddr = "tailnet_addr"
     }
@@ -335,6 +339,7 @@ struct ConnectionState: Codable, Equatable {
         p2p = try c.decodeIfPresent(Bool.self, forKey: .p2p) ?? false
         errorCode = try c.decodeIfPresent(String.self, forKey: .errorCode) ?? ""
         errorMessage = try c.decodeIfPresent(String.self, forKey: .errorMessage) ?? ""
+        checking = try c.decodeIfPresent(Bool.self, forKey: .checking) ?? false
         approvalCode = try c.decodeIfPresent(String.self, forKey: .approvalCode) ?? ""
         route = try c.decodeIfPresent(String.self, forKey: .route) ?? ""
         tailnetPath = try c.decodeIfPresent(String.self, forKey: .tailnetPath) ?? ""

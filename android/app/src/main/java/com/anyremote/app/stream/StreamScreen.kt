@@ -453,7 +453,6 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     active = split != null && !splitActive,
                     cursor = if (pointer) cursor else null,
                     label = target.title,
-                    notice = if (!model.connection.connected) "正在重新连接…" else null,
                     onActivate = { if (split != null) splitActive = false },
                     onStarted = { mainStarts++ },
                     onResized = { mainResized = it },
@@ -700,7 +699,7 @@ private fun key2(k: Any, content: @Composable () -> Unit) = androidx.compose.run
 
 /// Pictures a second and how long one takes to arrive, on top of 显示.
 private fun speedText(model: AppModel, st: StreamStats?): String? = when {
-    !model.connection.connected -> "正在重新连接…"
+    !model.connection.answers -> "正在重新连接…"
     st != null && st.fps > 0 -> "${Math.round(st.fps)} 帧 · ${st.deliveryMs.toInt()} ms"
     else -> model.rttMs?.let { "$it ms" }
 }
@@ -756,7 +755,6 @@ private fun ColumnScope.StreamPane(
     typing: Boolean,
     active: Boolean,
     label: String,
-    notice: String? = null,
     cursor: MutableState<Offset>? = null,
     onActivate: () -> Unit,
     input: InputSender,
@@ -1313,24 +1311,13 @@ private fun ColumnScope.StreamPane(
                 }
             }
         }
-        notice?.let {
-            Text(
-                it, color = Color.White.copy(alpha = 0.85f), maxLines = 1,
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(6.dp)
-                    .background(Color(0xFF333333).copy(alpha = 0.75f), RoundedCornerShape(50))
-                    .padding(horizontal = 7.dp, vertical = 2.dp),
-            )
-        }
         // The window's name, small, over the top of the picture.
         Text(
             label, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.labelMedium,
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 6.dp, start = 104.dp, end = 104.dp) // clear of the corner's notice
+                .padding(top = 6.dp, start = 104.dp, end = 104.dp) // clear of the corner
                 .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
                 .padding(horizontal = 10.dp, vertical = 3.dp),
         )
@@ -1348,12 +1335,18 @@ private fun ColumnScope.StreamPane(
                 LockPage(model, asks = !alongside)
             }
         }
-        if (lockShown) {
-            // the lock says it
-        } else if (videoSize == IntSize.Zero && jpeg == null) {
-            CircularProgressIndicator(color = Color.White.copy(alpha = 0.7f))
-        } else if (target.windowId in model.arranging) {
-            // Takes the touches meant for the picture until the windows are where they go.
+        // What the picture waits for. Over an old one, or none: takes the touches meant for it, which
+        // would do nothing.
+        val busy = when {
+            lockShown -> null // the lock says it
+            !model.connection.answers -> "正在重新连接…"
+            videoSize == IntSize.Zero && jpeg == null -> "正在接收画面…"
+            target.windowId in model.arranging -> "正在调整窗口…"
+            else -> null
+        }
+        var lastBusy by remember { mutableStateOf("") } // still there while it fades
+        LaunchedEffect(busy) { if (busy != null) lastBusy = busy }
+        androidx.compose.animation.AnimatedVisibility(busy != null, enter = fadeIn(tween(LockMotion.FADE)), exit = fadeOut(tween(LockMotion.FADE))) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).pointerInput(Unit) {
@@ -1365,7 +1358,7 @@ private fun ColumnScope.StreamPane(
                     modifier = Modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(50)).padding(horizontal = 18.dp, vertical = 12.dp),
                 ) {
                     CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                    Text("正在调整窗口…", color = Color.White)
+                    Text(busy ?: lastBusy, color = Color.White)
                 }
             }
         }
