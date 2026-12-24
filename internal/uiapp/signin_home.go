@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+
+	"anyremote/internal/tailnet"
 )
 
 // MARK: - 登录首页
@@ -31,10 +33,6 @@ func appIcon() *ui.Bitmap {
 	return appIconBitmap
 }
 
-// bigLabelWidth is the icon-and-name block in each large button: wide enough for the longest name
-// ("Sign in with Passkey").
-const bigLabelWidth = 160
-
 type signInWay struct {
 	key, name string
 	icon      func(c *ui.Context, size float32)
@@ -47,8 +45,6 @@ func (a *App) signInWays(c *ui.Context) []signInWay {
 	svg := func(s *ui.SVG) func(*ui.Context, float32) {
 		return func(c *ui.Context, size float32) { ui.Icon(c, s).Size(size, size).TextColor(t.Text) }
 	}
-	// GitHub, Google, then Apple (once the apps sign in with it), then the rest; the first three are
-	// the large buttons, so Passkey moves into the small row when Apple comes.
 	var ways []signInWay
 	if a.githubOn() {
 		ways = append(ways, signInWay{"oauth-github", "GitHub", svg(svgGitHubMark), func() { a.signInWithGitHub(c, false) }})
@@ -70,17 +66,7 @@ func (a *App) signInWays(c *ui.Context) []signInWay {
 	if a.vercelOn() {
 		ways = append(ways, signInWay{"oauth-vercel", "Vercel", svg(svgVercel), func() { a.signInWithCode(c, "vercel", false) }})
 	}
-	// Tailscale is not the AnyRemote account but the other one a computer takes: the built-in node
-	// signs in on Tailscale's own page. Offered once the service has answered, so it never stands alone.
-	if len(ways) > 0 && !a.tailnetSignedIn() && !a.acctUseExisting {
-		ways = append(ways, signInWay{"oauth-tailscale", "Tailscale", func(c *ui.Context, size float32) {
-			sf(c, "network", svgNetwork, size).Color(t.Text)
-		}, func() {
-			a.tailnetLogin(c)
-			a.signInOpen = false
-		}})
-	}
-	// The way used last comes first, so it is one of the large buttons.
+	// The way used last comes first.
 	for i, w := range ways {
 		if w.key == "oauth-"+a.settings.LastSignInWay {
 			copy(ways[1:i+1], ways[:i])
@@ -97,117 +83,116 @@ func (a *App) signInHome(c *ui.Context) bool {
 	return !a.signInMore && !a.acctResetMode && a.emailSent == "" && (a.oauth.providers == nil || len(a.signInWays(c)) > 0)
 }
 
-// renderSignInHome is the page with the big buttons.
+// tailscaleOffered: Tailscale is not a way into the AnyRemote account but the other one a computer
+// takes, and what reaches it from anywhere. It comes first, as on the phones.
+func (a *App) tailscaleOffered() bool { return !a.tailnetSignedIn() && !a.acctUseExisting }
+
+// tailscaleSub is what signing in to Tailscale is for, or how it is going.
+func (a *App) tailscaleSub() string {
+	if a.tn.wantLogin {
+		return tr("请在浏览器里完成登录…")
+	}
+	if st := tailnet.Current(); st.State == tailnet.StateError && st.Error != "" {
+		return st.Error
+	}
+	return tr("两台电脑登录同一个 Tailscale 账号，在外面也能直接连上")
+}
+
+// tailscaleButton signs in to Tailscale on its own page, and closes the sheet it is in.
+func (a *App) tailscaleButton(c *ui.Context) ui.Element {
+	b := barButton(c, "oauth-tailscale", "circle.grid.3x3.fill", svgGrid, tr("用 Tailscale 登录"), "blue")
+	if b.Clicked() {
+		a.tailnetLogin(c)
+		a.signInOpen = false
+	}
+	return b
+}
+
+// renderSignInHome is the sheet's first page.
 func (a *App) renderSignInHome(c *ui.Context) {
 	t := c.Theme()
-	a.openPendingOAuthPage(c)
-	ways := a.signInWays(c)
-	big, small := ways, []signInWay(nil)
-	if len(ways) > 3 {
-		big, small = ways[:3], ways[3:]
+	if a.tailscaleOffered() {
+		ui.Text(c, a.tailscaleSub()).FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).FillWidth()
 	}
-
-	ui.Box(c).Height(14)
-	if bmp := appIcon(); bmp != nil {
-		ui.Image(c, bmp).Size(76, 76).AlignSelf(ui.Center).Shrink(0).Label("AnyRemote")
-	}
-	ui.Box(c).Height(26)
-
-	if len(ways) == 0 && a.oauth.providersFailed {
-		ui.Column(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr("连不上账号服务")).FontSize(13).TextColor(t.TextMuted)
-			b := ui.ButtonBase(c.Key("providers-retry")).FillWidth().Height(38).Radius(10).Center().Label(tr("重试")).FocusRing(false)
-			bg := t.Text.Alpha(0.04)
-			if b.Hovered() {
-				bg = t.Text.Alpha(0.09)
-			}
-			b.Background(bg).Border(0.5, t.Text.Alpha(0.16))
-			b.Children(func() { ui.Text(c, tr("重试")).FontSize(13).FontWeight(500) })
-			if b.Clicked() {
-				a.retryProviders()
-			}
-		})
-	} else if len(ways) == 0 {
-		// The buttons' places, with a spinner, while the service is asked which ways it takes.
-		ui.Box(c).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().Gap(10).Children(func() {
-				for i := 0; i < 3; i++ {
-					ui.Box(c).FillWidth().Height(38).Radius(10).Background(t.Text.Alpha(0.04))
-				}
-			})
-			ui.Box(c).Absolute().Fill().Center().Children(func() { ui.Spinner(c).Size(16, 16) })
-		})
-	} else {
-		// While a browser page is out, the buttons stay where they are: the one used turns its icon
-		// into a spinner, the others dim, and the foot says what to do (waitingFoot).
-		waiting := a.oauth.busy != "" && !a.oauth.link
-		icon := func(w signInWay, size float32) {
-			if waiting && w.key == "oauth-"+a.oauth.busy {
-				ui.Spinner(c).Size(size-2, size-2)
-				return
-			}
-			w.icon(c, size)
-		}
-		dim := func(b ui.Element, w signInWay) {
-			if waiting {
-				b.Disabled(true)
-				if w.key != "oauth-"+a.oauth.busy {
-					b.Opacity(0.45)
-				}
-			}
-		}
-		outline := func(b ui.Element) ui.Element {
-			bg := t.Text.Alpha(0.04)
-			if b.Hovered() {
-				bg = t.Text.Alpha(0.09)
-			}
-			return b.Background(bg).Border(0.5, t.Text.Alpha(0.16)).FocusRing(false)
-		}
-		for _, w := range big {
-			label := fmt.Sprintf(tr("使用 %s 登录"), w.name)
-			b := outline(ui.ButtonBase(c.Key(w.key)).FillWidth().Height(38).Radius(10).Center().Label(label))
-			dim(b, w)
-			// Icon and name as one block of a fixed width, centered: the icons line up down the
-			// buttons, and so do the names' left edges.
-			b.Children(func() {
-				ui.Row(c).Width(bigLabelWidth).Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(18, 18).Shrink(0).Center().Children(func() { icon(w, 16) })
-					ui.Text(c, label).FontSize(13).FontWeight(500).SingleLine().Grow(1).MinWidth(0)
-				})
-				if w.key == "oauth-"+a.settings.LastSignInWay {
-					ui.Row(c).Absolute().Top(0).Right(12).Height(38).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, tr("上次使用")).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
-					})
-				}
-			})
-			if b.Clicked() && !a.acctBusy && !waiting {
-				w.start()
-			}
-		}
-		if len(small) > 0 {
-			ui.Box(c).Height(2)
-			ui.Row(c).FillWidth().Gap(8).Children(func() {
-				for _, w := range small {
-					label := fmt.Sprintf(tr("使用 %s 登录"), w.name)
-					b := outline(ui.ButtonBase(c.Key(w.key)).Grow(1).Basis(0).Height(38).Radius(10).Center().Label(label).Tooltip(label))
-					dim(b, w)
-					b.Children(func() { icon(w, 16) })
-					if b.Clicked() && !a.acctBusy && !waiting {
-						w.start()
-					}
-				}
-			})
-		}
-	}
-	if a.acctErr != "" {
-		ui.Text(c, a.acctErr).FontSize(12).LineHeight(1.4).TextColor(t.Danger).Padding(0, 2)
-	}
-
-	ui.Box(c).Height(16)
+	ui.Box(c).Height(8)
+	a.renderSignInChoices(c)
+	ui.Box(c).Height(12)
 	if a.oauth.busy != "" && !a.oauth.link {
 		a.renderWaitingFoot(c)
 	} else {
 		a.renderLegalLinks(c)
+	}
+}
+
+// renderSignInChoices is laid out as the phones' sign-in: Tailscale on its own, then the ways into the
+// AnyRemote account in a row of icons.
+func (a *App) renderSignInChoices(c *ui.Context) {
+	t := c.Theme()
+	a.openPendingOAuthPage(c)
+	ways := a.signInWays(c)
+	if a.tailscaleOffered() {
+		a.tailscaleButton(c).Height(34).FillWidth()
+		ui.Row(c).FillWidth().Gap(10).Padding(10, 0, 4, 0).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Grow(1).Height(0.5).Background(t.Text.Alpha(0.14))
+			ui.Text(c, tr("或者用 AnyRemote 账号同步电脑列表")).FontSize(12).TextColor(t.TextMuted).SingleLine()
+			ui.Box(c).Grow(1).Height(0.5).Background(t.Text.Alpha(0.14))
+		})
+	}
+	const rowH = 76
+	switch {
+	case len(ways) == 0 && a.oauth.providersFailed:
+		ui.Column(c).FillWidth().Height(rowH).Gap(8).Center().Children(func() {
+			ui.Text(c, tr("连不上账号服务")).FontSize(12.5).TextColor(t.TextMuted)
+			if barButton(c, "providers-retry", "", nil, tr("重试"), "").Clicked() {
+				a.retryProviders()
+			}
+		})
+	case len(ways) == 0 && a.oauth.providers != nil: // a password is all the service takes
+		ui.Column(c).FillWidth().Height(rowH).Center().Children(func() {
+			if barButton(c, "account-form", "", nil, tr("用 AnyRemote 账号登录"), "").Clicked() {
+				a.openSignIn()
+			}
+		})
+	case len(ways) == 0:
+		ui.Box(c).FillWidth().Height(rowH).Center().Children(func() { ui.Spinner(c).Size(16, 16) })
+	default:
+		// While a browser page is out, the buttons stay where they are: the one used turns its icon
+		// into a spinner, the others dim, and the foot says what to do (waitingFoot).
+		waiting := a.oauth.busy != "" && !a.oauth.link
+		ui.Row(c).FillWidth().MinHeight(rowH).AlignItems(ui.Start).Children(func() {
+			for _, w := range ways {
+				label := fmt.Sprintf(tr("使用 %s 登录"), w.name)
+				b := ui.ButtonBase(c.Key(w.key)).Grow(1).Basis(0).MinWidth(0).Padding(4, 0).Label(label).Tooltip(label).FocusRing(false)
+				mine := w.key == "oauth-"+a.oauth.busy
+				if waiting {
+					b.Disabled(true)
+					if !mine {
+						b.Opacity(0.45)
+					}
+				}
+				b.Children(func() {
+					ui.Column(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
+						ui.Box(c).Size(38, 38).Radius(19).Center().Background(macButtonFill(t, b.Hovered())).Children(func() {
+							if waiting && mine {
+								ui.Spinner(c).Size(15, 15)
+							} else {
+								w.icon(c, 17)
+							}
+						})
+						ui.Text(c, w.name).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+						if w.key == "oauth-"+a.settings.LastSignInWay {
+							ui.Text(c, tr("上次使用")).FontSize(10.5).TextColor(macAccent(t)).SingleLine()
+						}
+					})
+				})
+				if b.Clicked() && !a.acctBusy && !waiting {
+					w.start()
+				}
+			}
+		})
+	}
+	if a.acctErr != "" {
+		ui.Text(c, a.acctErr).FontSize(12).LineHeight(1.4).TextColor(t.Danger).Padding(0, 2)
 	}
 }
 
