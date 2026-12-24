@@ -179,7 +179,7 @@ struct RemoteDesktopScreen: View {
                 if session.phase == .connected { keyBar }
             }
             .background(Color.black)
-            .navigationTitle(host.label.isEmpty ? host.target : host.label)
+            .navigationTitle(host.displayTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbarColorScheme(.dark, for: .navigationBar)
@@ -220,10 +220,10 @@ struct RemoteDesktopScreen: View {
         case .connecting:
             VStack(spacing: 12) {
                 ProgressView().tint(.white)
-                Text("正在连接 \(host.target)…").foregroundStyle(.gray)
+                Text("正在连接 \(host.displayTitle)…").foregroundStyle(.gray)
             }
         case let .failed(message):
-            notice("没有连上 \(host.target)", message, button: "重试")
+            notice("没有连上 \(host.displayTitle)", message, button: "重试")
         case let .closed(message):
             notice("连接已断开", message, button: "重新连接")
         case .connected, .needPassword:
