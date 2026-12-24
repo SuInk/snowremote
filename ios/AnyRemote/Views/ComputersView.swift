@@ -480,11 +480,9 @@ struct ComputerMenu: View {
         case .windows: Button { pick { open(.windows) } } label: { Label("窗口", systemImage: "macwindow.on.rectangle") }
         case .terminals: Button { pick { open(.terminals) } } label: { Label("终端", systemImage: "apple.terminal") }
         case .send:
-            Menu {
+            CardSubmenu(title: "传文件", symbol: "doc.on.doc", chevron: false) {
                 Button { pick { open(.photos) } } label: { Label("照片或视频", systemImage: "photo.on.rectangle") }
                 Button { pick { open(.files) } } label: { Label("文件", systemImage: "doc") }
-            } label: {
-                Label("传文件", systemImage: "doc.on.doc")
             }
         case .chat:
             Button { pick { open(.chat) } } label: {
@@ -492,12 +490,12 @@ struct ComputerMenu: View {
             }
         case .browse: Button { pick { open(.browse) } } label: { Label("电脑文件", systemImage: "folder") }
         case .forwards: Button { pick { open(.forwards) } } label: { Label("端口转发", systemImage: "arrow.left.arrow.right") }
-        case .power: PowerMenu(host: model.connection.host, confirming: $confirmingPower).modifier(SubmenuChevron())
+        case .power: PowerMenu(host: model.connection.host, confirming: $confirmingPower)
         case .wake: Button { pick { if let computer { model.wake(computer) } } } label: { Label("唤醒", systemImage: "power") }
         case .edit:
             if !id.isEmpty { Button { pick { editing = EditedComputer(id: id, name: name) } } label: { Label("编辑", systemImage: "pencil") } }
         case .group:
-            if !id.isEmpty { GroupMenu(ids: [id]).modifier(SubmenuChevron()) }
+            if !id.isEmpty { GroupMenu(ids: [id]) }
         case .disconnect: Button(role: .destructive) { pick { model.disconnect() } } label: { Label("断开", systemImage: "xmark.circle") }
         case .delete: Button(role: .destructive) { pick(delete) } label: { Label("删除", systemImage: "trash") }
         }
@@ -1308,18 +1306,16 @@ private struct GroupMenu: View {
     var moved: () -> Void = {}
 
     var body: some View {
-        Menu {
+        CardSubmenu(title: "移到分组", symbol: "folder") {
             ForEach(model.computerGroups, id: \.self) { g in
                 Button { pick { model.move(ids, toGroup: g); moved() } } label: {
-                    if ids.allSatisfy({ model.groupOf[$0] == g }) { Label(g, systemImage: "checkmark") } else { Text(g) }
+                    CardMenuChoice(title: g, on: ids.allSatisfy { model.groupOf[$0] == g })
                 }
             }
             if ids.contains(where: { model.groupOf[$0] != nil }) {
-                Button { pick { model.move(ids, toGroup: nil); moved() } } label: { Text("不分组") }
+                Button { pick { model.move(ids, toGroup: nil); moved() } } label: { CardMenuChoice(title: "不分组") }
             }
             Button { pick { model.groupPrompt = GroupPrompt(computers: ids) } } label: { Label("新建分组…", systemImage: "folder.badge.plus") }
-        } label: {
-            Label("移到分组", systemImage: "folder")
         }
     }
 }
