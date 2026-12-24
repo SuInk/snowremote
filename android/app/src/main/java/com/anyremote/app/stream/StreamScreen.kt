@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.RemoveCircle
+import androidx.compose.material.icons.outlined.AdsClick
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Search
@@ -166,7 +167,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.anyremote.app.core.AppEntry
 import com.anyremote.app.core.AppModel
+import com.anyremote.app.core.DisplayInfo
 import com.anyremote.app.core.StreamTarget
 import com.anyremote.app.core.Upload
 import com.anyremote.app.core.VoiceBar
@@ -213,7 +216,6 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     var pointer by remember { mutableStateOf(isDesktop && prefs.getBoolean("desktopPointer", true)) }
     val cursor = remember(target.windowId) { mutableStateOf(Offset(0.5f, 0.5f)) }
     // 快捷键, open above the bottom row.
-    var keys by remember { mutableStateOf(false) }
     var barHeight by remember { mutableIntStateOf(0) }
     var switching by remember { mutableStateOf(false) }
     var split by remember(target.windowId) { mutableStateOf<StreamTarget?>(null) }
@@ -272,8 +274,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     var editingDisplay by remember { mutableStateOf(false) }
     // 更多 or 定制工具栏, open above the row; the row as the apps' icons, and the app whose windows are above it.
     var over by remember(target.windowId) { mutableStateOf<Over?>(null) }
-    var strip by remember(target.windowId) { mutableStateOf(false) }
-    var stripApp by remember(target.windowId) { mutableStateOf<String?>(null) }
+    // In 应用: the app whose windows are listed.
+    var appAsked by remember(target.windowId) { mutableStateOf<String?>(null) }
     var picked by remember { mutableStateOf<StreamBarItem?>(null) }
     fun useful(item: StreamBarItem) = when (item) {
             StreamBarItem.MOUSE, StreamBarItem.RIGHT_CLICK, StreamBarItem.PRIVACY -> isDesktop
@@ -297,10 +299,14 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         changeBar(bar.rearrange(l))
         return true
     }
+    /// What a button has to choose from, above the row; the button again closes it.
+    fun toggle(what: Over) {
+        typing = false
+        appAsked = null
+        over = if (over == what) null else what
+    }
     fun customize() {
         typing = false
-        keys = false
-        strip = false
         picked = null
         over = Over.CUSTOMIZE
     }
@@ -339,9 +345,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     val soundIcon = if (model.sound.on) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff
     val privacyIcon = if (privacy) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility
 
-    // 分屏's choices and 鼠标's, by their button in the row or in 更多.
+    // 分屏's choices, by its button in the row or in 更多.
     var splitMenu by remember { mutableStateOf(false) }
-    var mouseMenu by remember { mutableStateOf(false) }
     val splitChoices: @Composable () -> Unit = {
         DropdownMenu(expanded = splitMenu, onDismissRequest = { splitMenu = false }) {
             if (split != null) {
@@ -373,73 +378,20 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             }
         }
     }
-    val mouseChoices: @Composable () -> Unit = {
-        DropdownMenu(expanded = mouseMenu, onDismissRequest = { mouseMenu = false }) {
-            listOf(true, false).forEach { on ->
-                MenuChoice(
-                    if (on) Icons.Outlined.Mouse else Icons.Outlined.TouchApp, if (on) "鼠标" else "触摸",
-                    if (on) "单指移动 · 轻点点击 · 双指滚动 · 长按拖动" else "点哪里就点哪里 · 长按右键", pointer == on,
-                ) {
-                    mouseMenu = false
-                    pointer = on
-                    prefs.edit().putBoolean("desktopPointer", on).apply()
-                }
-            }
-            HorizontalDivider()
-            DropdownMenuItem(text = { Text("右键") }, onClick = { mouseMenu = false; mainInput.click(cursor.value, 1) })
-            DropdownMenuItem(text = { Text("双击") }, onClick = { mouseMenu = false; mainInput.doubleClick(cursor.value) })
-        }
-    }
-
     // One button of the row in a cell this wide; or, with none, of 更多.
     val button: @Composable (StreamBarItem, Dp?) -> Unit = { item, cell ->
         when (item) {
             // The computer's desktops, every open window, and the apps to open.
             StreamBarItem.APPS -> RowButton(
-                cell, item.icon, "应用，正在看${if (isDesktop) "整个桌面" else target.title}", label = item.title,
+                cell, item.icon, "应用，正在看${if (isDesktop) "整个桌面" else target.title}", label = item.title, on = over == Over.APPS,
                 face = { if (cell != null) AppFace(model, target, 28.dp) else Icon(item.icon, null, tint = Color.White, modifier = Modifier.size(24.dp)) },
-            ) {
-                keys = false
-                typing = false
-                over = null
-                strip = true
-            }
-            StreamBarItem.DISPLAY -> Box {
-                var menu by remember { mutableStateOf(false) }
-                var qualityMenu by remember { mutableStateOf(false) }
-                RowButton(cell, item.icon, "显示方式：${mode.title}", label = "显示") { menu = true }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    // How the connection is.
-                    speedText(model, events.stats)?.let {
-                        Text(
-                            it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                        )
-                    }
-                    shownDisplay.forEachIndexed { i, d ->
-                        if (i > 0 && shownDisplay[i - 1].kind != d.kind) HorizontalDivider()
-                        val m = d.mode
-                        when (d) {
-                            DisplayItem.QUALITY -> MenuChoice(d.icon, d.title, quality.title) { menu = false; qualityMenu = true }
-                            DisplayItem.SOUND -> MenuChoice(soundIcon, d.title, "电脑的声音在手机上放", model.sound.on) { menu = false; model.sound.turn(!model.sound.on) }
-                            DisplayItem.PRIVACY -> MenuChoice(privacyIcon, d.title, "看整个桌面时，电脑自己的屏幕保持黑屏", privacy) { menu = false; togglePrivacy() }
-                            DisplayItem.NETWORK -> MenuChoice(d.icon, d.title, "延时、丢包、线路和编码", networkPinned) { menu = false; networkShown = true }
-                            DisplayItem.HOME -> MenuChoice(d.icon, "放到主屏幕") { menu = false; pinHome() }
-                            DisplayItem.SHARE -> MenuChoice(d.icon, "分享直达链接") { menu = false; shareLink() }
-                            else -> if (m != null) MenuChoice(d.icon, m.title, m.detail(isDesktop), m == mode) { menu = false; showAs(m) }
-                        }
-                    }
-                    HorizontalDivider()
-                    MenuChoice(Icons.Outlined.Tune, "编辑") { menu = false; editingDisplay = true }
-                }
-                QualityMenu(qualityMenu, quality, { qualityMenu = false }, ::pick)
-            }
-            StreamBarItem.MOUSE -> Box {
-                // 鼠标 or 触摸, and the clicks a single tap can't give.
-                RowButton(cell, if (pointer) Icons.Outlined.Mouse else Icons.Outlined.TouchApp, if (pointer) "鼠标" else "触摸") { mouseMenu = true }
-                mouseChoices()
-            }
-            StreamBarItem.KEYS -> RowButton(cell, item.icon, item.title, on = keys) { typing = false; keys = !keys }
+            ) { toggle(Over.APPS) }
+            StreamBarItem.DISPLAY -> RowButton(cell, item.icon, "显示方式：${mode.title}", label = "显示", on = over == Over.DISPLAY) { toggle(Over.DISPLAY) }
+            // 鼠标 or 触摸, and the clicks a single tap can't give.
+            StreamBarItem.MOUSE -> RowButton(
+                cell, if (pointer) Icons.Outlined.Mouse else Icons.Outlined.TouchApp, if (pointer) "鼠标" else "触摸", on = over == Over.MOUSE,
+            ) { toggle(Over.MOUSE) }
+            StreamBarItem.KEYS -> RowButton(cell, item.icon, item.title, on = over == Over.KEYS) { toggle(Over.KEYS) }
             StreamBarItem.SPLIT -> Box {
                 // 分屏: another window of the computer below this one, both live.
                 RowButton(cell, item.icon, item.title, on = split != null) { splitMenu = true }
@@ -448,11 +400,11 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             // Pasted into the window shown; the whole desktop only saves.
             StreamBarItem.FILES -> RowButton(cell, item.icon, item.title) { pickFiles.launch("*/*") }
             StreamBarItem.SKYDIVE -> RowButton(cell, item.icon, item.title) {
-                keys = false
                 typing = false
+                over = null
                 skydive = true
             }
-            StreamBarItem.VOICE -> RowButton(cell, item.icon, item.title) { keys = false; speak() }
+            StreamBarItem.VOICE -> RowButton(cell, item.icon, item.title) { over = null; speak() }
             StreamBarItem.KEYBOARD -> RowButton(
                 cell, if (typing) Icons.Outlined.KeyboardHide else item.icon, if (typing) "收起键盘" else "打字", label = if (typing) "收起" else "键盘",
             ) { typing = !typing }
@@ -488,11 +440,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     // The computer's sound pauses while the microphone listens, or it would be recorded too.
     LaunchedEffect(voice.isIdle) { model.sound.listening = !voice.isIdle }
     DisposableEffect(Unit) { onDispose { model.sound.listening = false } }
-    LaunchedEffect(typing) { if (typing) keys = false }
-    LaunchedEffect(typing) { if (typing) { over = null; strip = false } }
-    BackHandler(enabled = keys) { keys = false }
-    BackHandler(enabled = strip) { if (stripApp != null) stripApp = null else strip = false }
-    BackHandler(enabled = over != null) { over = null }
+    LaunchedEffect(typing) { if (typing) over = null }
+    BackHandler(enabled = over != null) { if (over == Over.APPS && appAsked != null) appAsked = null else over = null }
     // Tapped into a text box on the computer: bring up the keyboard to type into it.
     val seenClicks = remember { events.textBoxClicked.second }
     LaunchedEffect(events.textBoxClicked) {
@@ -620,15 +569,12 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                         model, target, shownItems, maxWidth, picked, onPick = { picked = if (picked == it) null else it },
                         onMove = ::moveInRow, onTake = { if (picked == it) picked = null; changeBar(bar.hide(it)) },
                     )
-                    else if (strip) AppStrip(
-                        model, target, stripApp, onApp = { stripApp = it }, onAll = { stripApp = null; switching = true }, onClose = { strip = false; stripApp = null },
-                    )
                     else Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                         RowButton(
                             cell, Icons.AutoMirrored.Filled.ArrowBack,
                             backName, label = "返回",
                         ) { model.streaming = null }
-                        RowButton(cell, Icons.Outlined.GridView, "更多", on = over == Over.MORE) { keys = false; over = if (over == Over.MORE) null else Over.MORE }
+                        RowButton(cell, Icons.Outlined.GridView, "更多", on = over == Over.MORE) { toggle(Over.MORE) }
                         if (fits) shownItems.forEach { key2(it) { button(it, cell) } }
                         else Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
                             shownItems.forEach { key2(it) { button(it, 48.dp) } }
@@ -638,8 +584,14 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             }
         }
         val above = with(LocalDensity.current) { barHeight.toDp() } + 8.dp
-        // Stays while the picture is touched: one picks something there, then a key for it.
-        if (keys) Panel(Modifier.align(Alignment.BottomCenter).padding(bottom = above)) {
+        // On its side the phone has little height: what doesn't fit is scrolled to.
+        val panelMax = (LocalConfiguration.current.screenHeightDp.dp - above - 40.dp).coerceAtLeast(160.dp)
+        val overPanel = Modifier.align(Alignment.BottomCenter).padding(bottom = above).widthIn(max = 560.dp)
+        val quiet = voice.isIdle && !skydive
+        val close = { over = null }
+        // Keys, clicks and how the picture shows stay open: one is tried after another.
+        if (over == Over.KEYS && quiet) Panel(overPanel, panelMax) {
+            PanelTitle("快捷键", null, "收起", close)
             KEYS.chunked(4).forEach { row ->
                 PanelRow {
                     row.forEach { (label, key, mods) -> KeyTile(label) { input.key(key, mods) } }
@@ -649,9 +601,50 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             // The phone's copied text, onto the computer's clipboard and pasted into the window.
             PanelRow { KeyTile("粘贴手机里复制的文字") { model.clipboard.pasteToComputer { input.key("v", listOf("cmd")) } } }
         }
-        // On its side the phone has little height: what doesn't fit is scrolled to.
-        val panelMax = (LocalConfiguration.current.screenHeightDp.dp - above - 40.dp).coerceAtLeast(160.dp)
-        val overPanel = Modifier.align(Alignment.BottomCenter).padding(bottom = above).widthIn(max = 560.dp)
+        if (over == Over.MOUSE && quiet) Panel(overPanel, panelMax) {
+            PanelTitle("鼠标", null, "收起", close)
+            fun use(on: Boolean) {
+                pointer = on
+                prefs.edit().putBoolean("desktopPointer", on).apply()
+            }
+            PanelRow {
+                PanelTile(Icons.Outlined.Mouse, "鼠标", pointer) { use(true) }
+                PanelTile(Icons.Outlined.TouchApp, "触摸", !pointer) { use(false) }
+                PanelTile(StreamBarItem.RIGHT_CLICK.icon, "右键") { mainInput.click(cursor.value, 1) }
+                PanelTile(Icons.Outlined.AdsClick, "双击") { mainInput.doubleClick(cursor.value) }
+            }
+            PanelHeading(if (pointer) "单指移动 · 轻点点击 · 双指滚动 · 长按拖动" else "点哪里就点哪里 · 长按右键")
+        }
+        if (over == Over.DISPLAY && quiet) Panel(overPanel, panelMax) {
+            PanelTitle("显示", "编辑" to { editingDisplay = true }, "收起", close)
+            // How the connection is.
+            speedText(model, events.stats)?.let { PanelHeading(it) }
+            shownDisplay.chunked(4).forEach { row ->
+                PanelRow {
+                    row.forEach { d ->
+                        val m = d.mode
+                        when (d) {
+                            DisplayItem.QUALITY -> Box(Modifier.weight(1f)) {
+                                var menu by remember { mutableStateOf(false) }
+                                Row { PanelTile(d.icon, d.title, description = "画质：${quality.title}") { menu = true } }
+                                QualityMenu(menu, quality, { menu = false }, ::pick)
+                            }
+                            DisplayItem.SOUND -> PanelTile(soundIcon, d.title, model.sound.on) { model.sound.turn(!model.sound.on) }
+                            DisplayItem.PRIVACY -> PanelTile(privacyIcon, d.title, privacy) { togglePrivacy() }
+                            DisplayItem.NETWORK -> PanelTile(d.icon, d.title, networkPinned) { networkShown = true }
+                            DisplayItem.HOME -> PanelTile(d.icon, d.title, description = "放到主屏幕") { pinHome() }
+                            DisplayItem.SHARE -> PanelTile(d.icon, d.title, description = "分享直达链接") { shareLink() }
+                            else -> if (m != null) PanelTile(d.icon, m.title, m == mode) { showAs(m) }
+                        }
+                    }
+                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+        if (over == Over.APPS && appAsked == null && quiet) Panel(overPanel, panelMax) {
+            PanelTitle("应用", "全部" to { switching = true }, "收起", close)
+            AppTiles(model, target, onApp = { appAsked = it }, close)
+        }
         if (over == Over.MORE && voice.isIdle && !skydive) Panel(overPanel, panelMax) {
             PanelTitle("更多", null, "收起") { over = null }
             (otherItems + null).chunked(4).forEach { row -> // null: 定制工具栏
@@ -694,16 +687,15 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                 )
             }
         }
-        if (strip) model.snapshot?.apps?.firstOrNull { it.id == stripApp }?.let { app ->
+        if (over == Over.APPS && quiet) model.snapshot?.apps?.firstOrNull { it.id == appAsked }?.let { app ->
             Panel(overPanel, panelMax) {
-                PanelHeading("${app.name}开着 ${app.windows.size} 个窗口")
+                PanelTitle("${app.name} · ${app.windows.size} 个窗口", "应用" to { appAsked = null }, "收起", close)
                 app.windows.forEach { w ->
                     val here = !isDesktop && w.windowId == target.windowId
                     Row(
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(12.dp)).tapped(w.title.ifEmpty { app.name }, here) {
-                            strip = false
-                            stripApp = null
+                            over = null
                             if (isDesktop) model.focus(w) else if (!here) model.open(w)
                         }.padding(horizontal = 4.dp),
                     ) {
@@ -721,7 +713,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         }
         if (switching) SwitcherSheet(
             model, target,
-        ) { switching = false; strip = false }
+        ) { switching = false; over = null }
         if (editingDisplay) DisplayEditor(display, { display = it; prefs.edit().putString(DisplayLayout.KEY, it.saved).apply() }) { editingDisplay = false }
         model.files.upload?.let {
             UploadCapsule(it, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 40.dp, start = 16.dp, end = 16.dp))
@@ -749,7 +741,7 @@ internal fun Modifier.tapped(name: String, on: Boolean, onHeld: (() -> Unit)? = 
 }
 
 /// What is open above the row under a remote screen.
-private enum class Over { MORE, CUSTOMIZE }
+private enum class Over { MORE, CUSTOMIZE, APPS, DISPLAY, MOUSE, KEYS }
 
 /// What holding a button of that row does: opens 定制工具栏.
 private val LocalRowHeld = compositionLocalOf<(() -> Unit)?> { null }
@@ -800,51 +792,52 @@ private fun DesktopFace(size: Dp) = Box(
     modifier = Modifier.size(size).clip(RoundedCornerShape(size * 0.24f)).background(Color(0xFF4A5ED1)),
 ) { Icon(Icons.Outlined.DesktopWindows, null, tint = Color.White, modifier = Modifier.size(size * 0.58f)) }
 
-/// 应用: the row as the computer's open apps, by their icons; 全部 has the rest. One with several
-/// windows shows them above.
+/// 应用: the whole desktop and the computer's open apps, by their icons; 全部 has the rest. One with
+/// several windows is asked which (onApp).
 @Composable
-private fun AppStrip(model: AppModel, target: StreamTarget, asked: String?, onApp: (String?) -> Unit, onAll: () -> Unit, onClose: () -> Unit) {
+private fun AppTiles(model: AppModel, target: StreamTarget, onApp: (String) -> Unit, close: () -> Unit) {
     val isDesktop = target.appId.isEmpty()
-    val snap = model.snapshot
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().height(ROW_HEIGHT)) {
-        RowButton(44.dp, Icons.Filled.Close, "收起", onClick = onClose)
-        RowButton(48.dp, Icons.Outlined.Search, "全部应用和窗口", label = "全部", onClick = onAll)
-        Box(Modifier.padding(horizontal = 5.dp).size(1.dp, 30.dp).background(Color.White.copy(alpha = 0.2f)))
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
-            val displays = snap?.displays ?: emptyList()
-            displays.forEach { d ->
-                val here = isDesktop && (displays.size == 1 || d.displayId == target.windowId)
-                StripIcon(if (displays.size > 1) d.name.ifEmpty { "显示器" } else "整个桌面", here, here && asked == null, { DesktopFace(38.dp) }) {
-                    onClose()
-                    if (!here) model.open(d)
-                }
-            }
-            snap?.apps?.filter { it.windows.isNotEmpty() }?.forEach { a ->
-                key2(a.id) {
-                    val here = !isDesktop && a.id == target.appId
-                    StripIcon(
-                        if (a.windows.size > 1) "${a.name}，${a.windows.size} 个窗口" else a.name, here, asked == a.id || (here && asked == null),
-                        { AppIcon(model, a.id, a.name, 38.dp) },
+    val displays = model.snapshot?.displays ?: emptyList()
+    val apps = model.snapshot?.apps?.filter { it.windows.isNotEmpty() } ?: emptyList()
+    (displays + apps).chunked(4).forEach { row ->
+        PanelRow {
+            row.forEach { x ->
+                when (x) {
+                    is DisplayInfo -> {
+                        val here = isDesktop && (displays.size == 1 || x.displayId == target.windowId)
+                        AppTile(if (displays.size > 1) x.name.ifEmpty { "显示器" } else "整个桌面", here, { DesktopFace(40.dp) }) {
+                            close()
+                            if (!here) model.open(x)
+                        }
+                    }
+                    is AppEntry -> AppTile(
+                        x.name, !isDesktop && x.id == target.appId, { AppIcon(model, x.id, x.name, 40.dp) },
+                        if (x.windows.size > 1) "${x.name}，${x.windows.size} 个窗口" else x.name,
                     ) {
-                        val w = a.windows.first()
-                        if (a.windows.size > 1) onApp(if (asked == a.id) null else a.id)
+                        val w = x.windows.first()
+                        if (x.windows.size > 1) onApp(x.id)
                         else {
-                            onClose()
+                            close()
                             if (isDesktop) model.focus(w) else if (w.windowId != target.windowId) model.open(w)
                         }
                     }
                 }
             }
+            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
         }
     }
 }
 
 @Composable
-private fun StripIcon(name: String, here: Boolean, lit: Boolean, face: @Composable () -> Unit, onClick: () -> Unit) = Box(
-    contentAlignment = Alignment.Center,
-    modifier = Modifier.padding(horizontal = 2.dp).size(48.dp).clip(RoundedCornerShape(12.dp))
-        .background(if (lit) Color.White.copy(alpha = 0.22f) else Color.Transparent).tapped(name, here, onClick = onClick),
-) { face() }
+private fun RowScope.AppTile(name: String, here: Boolean, face: @Composable () -> Unit, description: String = name, onClick: () -> Unit) = Column(
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
+    modifier = Modifier.weight(1f).height(74.dp).clip(RoundedCornerShape(16.dp))
+        .background(if (here) Color.White.copy(alpha = 0.22f) else Color.Transparent).tapped(description, here, onClick = onClick),
+) {
+    face()
+    Text(name, color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
+}
 
 /// The row while it is changed: 返回 and 更多 stay, the others are tapped, dragged or taken away.
 @Composable
@@ -948,22 +941,6 @@ private fun CustomizeTile(onClick: () -> Unit) {
         Icon(Icons.Outlined.Tune, null, tint = color)
         Text("定制工具栏", color = color, fontSize = 12.sp, maxLines = 1, softWrap = false)
     }
-}
-
-/// A choice in a menu of that row, ticked when it is on.
-@Composable
-private fun MenuChoice(icon: ImageVector, name: String, detail: String? = null, on: Boolean = false, onClick: () -> Unit) {
-    DropdownMenuItem(
-        text = {
-            Column(Modifier.padding(vertical = 6.dp)) {
-                Text(name)
-                detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            }
-        },
-        leadingIcon = { Icon(icon, null) },
-        trailingIcon = { if (on) Icon(Icons.Filled.Check, "已选") },
-        onClick = onClick,
-    )
 }
 
 /// A button of the row under a terminal: a picture with its name under it.

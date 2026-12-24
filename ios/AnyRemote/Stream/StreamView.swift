@@ -512,10 +512,10 @@ struct HomeScreenHelp: View {
     }
 }
 
-/// What the row under a remote screen shows in place of its buttons.
+/// What a button of the row under a remote screen opens above it.
 enum StreamPanel: Hashable { case apps, display, mouse, keys }
 
-/// The row under a remote screen is as tall with a panel's choices as with its buttons: nothing jumps.
+/// The row under a remote screen.
 private let streamRowHeight: CGFloat = 54
 
 /// The row under a terminal.
@@ -560,8 +560,8 @@ struct PanelTile: View {
 
 /// The bottom of a remote screen, in one row: 返回, 更多 (everything not in the row, and 定制工具栏), then
 /// the buttons 定制工具栏 put there, as it comes 应用 (the app shown, and the others to go to), 显示 (how
-/// it shows, quality, sound), files, speech and the keyboard. The part picked shows its choices in
-/// the row's place; 更多 and a list of windows open above it, over the picture, whose size stays.
+/// it shows, quality, sound), files, speech and the keyboard. What a button has to choose from opens
+/// above the row, over the picture, whose size stays; the row stays too, the button lit.
 private struct StreamControls<Split: View, Back: View>: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var session: StreamSession
@@ -592,7 +592,15 @@ private struct StreamControls<Split: View, Back: View>: View {
     @ViewBuilder var split: (AnyView?) -> Split
     @ViewBuilder var back: Back
 
-    private enum Over: Equatable { case more, customize, windows(String) }
+    private enum Over: Equatable { case more, customize, windows(String), choices(StreamPanel) }
+
+    /// What is above the row: an app's windows over 应用, which they were opened from.
+    private var open: Over? { over ?? panel.map { .choices($0) } }
+
+    private func close() {
+        panel = nil
+        over = nil
+    }
 
     private let keys: [(String, String, [String])] = [
         ("esc", "escape", []), ("tab", "tab", []), ("⌫", "backspace", []), ("↩\u{FE0E}", "enter", []),
@@ -604,50 +612,9 @@ private struct StreamControls<Split: View, Back: View>: View {
     var body: some View {
         VStack(spacing: 0) {
         if typing, panel == nil, layout.hidden.contains(.keys) { keysAbove }
-        // One row: the buttons, or, once one is picked, its choices in their place.
         Group {
             if over == .customize {
                 customRow
-            } else if let p = panel {
-                HStack(spacing: p == .display ? 0 : 2) { // 显示 as it comes just fits
-                    Button {
-                        panel = nil
-                        over = nil
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 15, weight: .semibold))
-                            .frame(width: 36, height: 36)
-                    }
-                    .glassButtonStyle()
-                    .accessibilityLabel("收起")
-                    // Spread over the row when everything fits, else swiped through.
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 0) { strip(p) }
-                            .padding(.trailing, p == .display ? 0 : 10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 0) { strip(p) }
-                                .padding(.trailing, p == .display ? 0 : 14)
-                        }
-                    }
-                    if p == .display { // outside what is swiped through: always in sight
-                        cell("slider.horizontal.3", "编辑") {
-                            editingDisplay = true
-                        }
-                        .accessibilityLabel("编辑「显示」里的选项")
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.trailing, 8)
-                    }
-                }
-                .foregroundStyle(.white)
-                .padding(.leading, 6)
-                .frame(height: streamRowHeight)
-                .clipShape(Capsule()) // what's swiped past ends with the bar's round end
-                .environment(\.inGlassBar, true)
-                .barGlass(Capsule())
-                .overlay(alignment: .top) { if p == .display { statusLine.offset(y: -26) } }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
             } else {
             // Side by side while they fit; with more buttons added than that, swiped through.
             ViewThatFits(in: .horizontal) {
@@ -674,12 +641,12 @@ private struct StreamControls<Split: View, Back: View>: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if let over { above(over).padding(.bottom, streamRowHeight + 12) } // over the row and its margins
+            if let open { above(open).padding(.bottom, streamRowHeight + 12) } // over the row and its margins
         }
         }
-        .animation(.easeOut(duration: 0.15), value: panel)
-        .animation(.easeOut(duration: 0.15), value: over)
-        .onChange(of: active.target.id) { _, _ in over = nil }
+        .animation(.easeOut(duration: 0.15), value: open)
+        .onChange(of: active.target.id) { _, _ in close() }
+        .onChange(of: typing) { _, on in if on, panel != .keys { close() } } // the keyboard needs the room
         .frame(maxWidth: .infinity)
         .sheet(isPresented: $switching) { SwitcherSheet(current: session.target) }
         .sheet(isPresented: $networkShown) { NetworkStatusSheet(session: session) }
@@ -728,6 +695,7 @@ private struct StreamControls<Split: View, Back: View>: View {
     private var moreButton: some View {
         Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            panel = nil
             over = over == .more ? nil : .more
         } label: {
             BarIcon(symbol: "square.grid.2x2", on: over == .more)
@@ -774,6 +742,10 @@ private struct StreamControls<Split: View, Back: View>: View {
             case .more: morePanel
             case .customize: customPanel
             case .windows(let id): windowsPanel(id)
+            case .choices(.apps): appsPanel
+            case .choices(.display): displayPanel
+            case .choices(.mouse): mousePanel
+            case .choices(.keys): keysPanel
             }
         }
         .foregroundStyle(.white)
@@ -783,7 +755,7 @@ private struct StreamControls<Split: View, Back: View>: View {
         .padding(.bottom, 14)
         Group {
             if height == .compact { // on its side: what doesn't fit is scrolled to
-                ScrollView { content }.frame(height: 220)
+                ScrollView { content }.frame(maxHeight: 220)
             } else {
                 content
             }
@@ -1038,8 +1010,8 @@ private struct StreamControls<Split: View, Back: View>: View {
     private func windowsPanel(_ id: String) -> some View {
         if let app = model.snapshot?.apps.first(where: { $0.id == id }) {
             let list = app.windows
-            VStack(alignment: .leading, spacing: 0) {
-                Text("\(app.name)开着 \(list.count) 个窗口").font(.footnote.weight(.medium)).foregroundStyle(Color.white.opacity(0.65)).padding(.vertical, 8)
+            VStack(spacing: 0) {
+                heading("\(app.name) · \(list.count) 个窗口", left: ("应用", { over = nil }), right: "收起", done: close)
                 if list.count > 6 { ScrollView { windowRows(app, list) }.frame(height: 330) } else { windowRows(app, list) }
             }
         }
@@ -1074,8 +1046,7 @@ private struct StreamControls<Split: View, Back: View>: View {
     /// To one window: on the desktop it comes to the front, else the picture goes to it.
     private func go(_ app: AppEntry, _ w: WindowInfo) {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        panel = nil
-        over = nil
+        close()
         if session.target.isDesktop { model.focus(w) } else if w.windowID != session.target.window.windowID { model.show(app, w) }
     }
 
@@ -1087,10 +1058,12 @@ private struct StreamControls<Split: View, Back: View>: View {
         case .apps:
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                let shown = panel == .apps
                 over = nil
-                panel = .apps
+                panel = shown ? nil : .apps
             } label: {
                 appFace(26).frame(width: 36, height: 36)
+                    .background(panel == .apps ? Color.white.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             .glassButtonStyle()
             .accessibilityLabel("应用，正在看\(session.target.isDesktop ? "整个桌面" : session.target.app.name)")
@@ -1164,21 +1137,12 @@ private struct StreamControls<Split: View, Back: View>: View {
             over = nil
             panel = panel == p ? nil : p
         } label: {
-            BarIcon(symbol: symbol)
+            BarIcon(symbol: symbol, on: panel == p)
         }
         .glassButtonStyle()
         .buttonBorderShape(.circle)
         .accessibilityLabel(label)
-    }
-
-    @ViewBuilder
-    private func strip(_ p: StreamPanel) -> some View {
-        switch p {
-        case .apps: apps
-        case .display: display
-        case .mouse: mouse
-        case .keys: keyChips
-        }
+        .accessibilityAddTraits(panel == p ? .isSelected : [])
     }
 
     private func chip(_ title: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
@@ -1197,33 +1161,27 @@ private struct StreamControls<Split: View, Back: View>: View {
         .tint(selected ? .accentColor : .white)
     }
 
-    /// A choice as the closed row shows its buttons: a picture with its name under it, so that a
-    /// phone's width holds a whole panel.
-    private func cell(_ symbol: String, _ name: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
+    // MARK: - What a button opens
+
+    /// A choice that is on, or that does something.
+    private func choice(_ symbol: String, _ name: String, on: Bool = false, _ f: @escaping () -> Void) -> some View {
         Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            action()
+            f()
         } label: {
-            cellLabel(symbol, name, selected: selected)
+            PanelTile(symbol: symbol, name: name, on: on)
         }
-        .glassButtonStyle()
+        .buttonStyle(.plain)
         .accessibilityLabel(name)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    private func cellLabel(_ symbol: String, _ name: String, selected: Bool = false) -> some View {
-        VStack(spacing: 3) {
-            Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).frame(height: 22)
-            Text(name).font(.system(size: 9, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8).opacity(selected ? 1 : 0.75)
-        }
-        .foregroundStyle(selected ? Color.accentColor : .white)
-        .padding(.horizontal, 1)
-        .frame(minWidth: 34, maxWidth: .infinity)
-        .frame(height: 44)
-        .contentShape(Rectangle())
+    /// As tall as what is in it, scrolled once that is more than most of the picture.
+    private func scrolled(rows: Int, _ content: some View) -> some View {
+        Group { if rows > 4 { ScrollView { content }.frame(height: 340) } else { content } }
     }
 
-    /// How the connection is, just above the bar; all its numbers with a tap, as 网络状态 may be past the row's end.
+    /// How the connection is; all its numbers with a tap.
     private var statusLine: some View {
         Button { networkShown = true } label: { statusText }
             .buttonStyle(.plain)
@@ -1232,77 +1190,72 @@ private struct StreamControls<Split: View, Back: View>: View {
 
     private var statusText: some View {
         Text(status)
-            .font(.caption2.monospacedDigit())
-            .foregroundStyle(Color.white.opacity(0.8))
+            .font(.footnote.monospacedDigit())
+            .foregroundStyle(Color.white.opacity(0.65))
             .lineLimit(1)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Color.black.opacity(0.55), in: Capsule())
+            .frame(maxWidth: .infinity, minHeight: 28)
+            .contentShape(Rectangle())
     }
 
     // 应用: the whole desktop and the computer's open apps, by their icons. On the desktop an app
     // comes to the front; on a window, the picture switches to the app's. With several windows, which.
-    @ViewBuilder
-    private var apps: some View {
+    private var appsPanel: some View {
         let current = session.target
         let displays = model.screens(model.snapshot?.displays ?? [])
-        // Everything, with a search: windows not on screen, apps not open.
-        cell("magnifyingglass", "全部") { switching = true }
-        Divider().frame(height: 30).overlay(Color.white.opacity(0.2)).padding(.horizontal, 3)
-        if current.isDesktop, model.snapshot?.host.spaces == true {
-            cell("chevron.left.square", "左桌面") { model.switchSpace(-1) }.accessibilityLabel("切到左边的桌面")
-            cell("chevron.right.square", "右桌面") { model.switchSpace(1) }.accessibilityLabel("切到右边的桌面")
-            cell("rectangle.3.group", "所有窗口") { model.switchSpace(0) }
-        }
-        if displays.count > 1 {
-            // Several screens: one each, the one shown lit; from a window, each opens it.
-            ForEach(displays) { d in
-                cell(d.main ? "display" : "display.2", d.name, selected: current.isDesktop && current.window.windowID == d.displayID) {
-                    if !(current.isDesktop && current.window.windowID == d.displayID) { model.streaming = .desktop(d) }
+        let apps = (model.snapshot?.apps ?? []).filter { !$0.windows.isEmpty }
+        return VStack(spacing: 6) {
+            // Everything, with a search: windows not on screen, apps not open.
+            heading("应用", left: ("全部", { switching = true }), right: "收起", done: close)
+            scrolled(rows: (apps.count + max(displays.count, 1) + 3) / 4, LazyVGrid(columns: columns, spacing: 8) {
+                if displays.count > 1 {
+                    ForEach(displays) { d in
+                        let here = current.isDesktop && current.window.windowID == d.displayID
+                        appTile(desktopFace(40), d.name, on: here) {
+                            close()
+                            if !here { model.streaming = .desktop(d) }
+                        }
+                        .accessibilityLabel("看屏幕 \(model.displayLabel(d, in: displays))")
+                    }
+                } else if current.isDesktop || model.preferredDisplay(model.snapshot?.displays ?? []) != nil {
+                    appTile(desktopFace(40), "整个桌面", on: current.isDesktop) {
+                        close()
+                        if !current.isDesktop, let d = model.preferredDisplay(model.snapshot?.displays ?? []) { model.streaming = .desktop(d) }
+                    }
                 }
-                .frame(maxWidth: 64) // a long name is cut short
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel("看屏幕 \(model.displayLabel(d, in: displays))")
-            }
-            Divider().frame(height: 22).overlay(Color.white.opacity(0.2)).padding(.horizontal, 4)
-        } else if current.isDesktop || model.preferredDisplay(model.snapshot?.displays ?? []) != nil {
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                panel = nil
-                over = nil
-                if !current.isDesktop, let d = model.preferredDisplay(model.snapshot?.displays ?? []) { model.streaming = .desktop(d) }
-            } label: {
-                stripIcon(desktopFace(38), lit: current.isDesktop && over == nil)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("整个桌面")
-            .accessibilityAddTraits(current.isDesktop ? .isSelected : [])
-        }
-        ForEach((model.snapshot?.apps ?? []).filter { !$0.windows.isEmpty }) { app in
-            let here = !current.isDesktop && app.id == current.app.id
-            let asked = over == .windows(app.id)
-            Button {
-                if app.windows.count > 1 {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    over = asked ? nil : .windows(app.id)
-                } else if let w = app.windows.first {
-                    go(app, w)
+                ForEach(apps) { app in
+                    appTile(appIcon(app, size: 40), app.name, on: !current.isDesktop && app.id == current.app.id) {
+                        if app.windows.count > 1 { over = .windows(app.id) } else if let w = app.windows.first { go(app, w) }
+                    }
+                    .accessibilityLabel(app.windows.count > 1 ? "\(app.name)，\(app.windows.count) 个窗口" : app.name)
                 }
-            } label: {
-                stripIcon(appIcon(app, size: 38), lit: asked || (here && over == nil))
+            })
+            if current.isDesktop, model.snapshot?.host.spaces == true {
+                HStack(spacing: 8) {
+                    customAction("左桌面") { model.switchSpace(-1) }.accessibilityLabel("切到左边的桌面")
+                    customAction("所有窗口") { model.switchSpace(0) }
+                    customAction("右桌面") { model.switchSpace(1) }.accessibilityLabel("切到右边的桌面")
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(app.windows.count > 1 ? "\(app.name)，\(app.windows.count) 个窗口" : app.name)
-            .accessibilityAddTraits(here ? .isSelected : [])
         }
     }
 
-    private func stripIcon(_ icon: some View, lit: Bool) -> some View {
-        icon
-            .padding(4)
-            .background(lit ? Color.white.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .padding(.horizontal, 2)
+    private func appTile(_ icon: some View, _ name: String, on: Bool, _ f: @escaping () -> Void) -> some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            f()
+        } label: {
+            VStack(spacing: 5) {
+                icon
+                Text(name).font(.system(size: 12, weight: .medium)).foregroundStyle(.white).lineLimit(1)
+            }
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity)
+            .frame(height: 74)
+            .background(on ? Color.white.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     /// What is on screen: the app's own icon, or the desktop's.
@@ -1332,63 +1285,61 @@ private struct StreamControls<Split: View, Back: View>: View {
         }
     }
 
-    // 显示: how the picture fits, its quality, sound and the privacy curtain, as edited. A thin line
-    // where one kind of thing ends and the next begins.
-    @ViewBuilder
-    private var display: some View {
+    // 显示: how the picture fits, its quality, sound and the privacy curtain, as edited. It stays open:
+    // what is picked shows behind it.
+    private var displayPanel: some View {
         let shown = DisplayLayout(saved: savedDisplay).visible.filter { $0.forDesktop.map { $0 == session.target.isDesktop } ?? true }
-        ForEach(shown) { item in
-            if let i = shown.firstIndex(of: item), i > 0, shown[i - 1].kind != item.kind {
-                Divider().frame(height: 22).overlay(Color.white.opacity(0.2)).padding(.horizontal, 2)
-            }
-            choice(item)
+        return VStack(spacing: 6) {
+            heading("显示", left: ("编辑", { editingDisplay = true }), right: "收起", done: close)
+            statusLine
+            LazyVGrid(columns: columns, spacing: 8) { ForEach(shown) { displayTile($0) } }
         }
     }
 
     @ViewBuilder
-    private func choice(_ item: DisplayItem) -> some View {
+    private func displayTile(_ item: DisplayItem) -> some View {
         switch item {
         case .reflow, .columns, .handheld, .rotate, .fitWidth:
-            if let m = item.mode {
-                cell(m.symbol, m.title, selected: session.mode == m) { session.mode = m }
-            }
-        case .quality:
-            Menu {
-                Picker("画质", selection: $session.quality) {
-                    ForEach(StreamQuality.allCases) { Text($0.title).tag($0) }
-                }
-            } label: {
-                cellLabel(item.symbol, item.title)
-            }
-            .accessibilityLabel("画质 \(session.quality.title)")
-        case .sound:
-            cell(model.soundOn ? "speaker.wave.2" : "speaker.slash", item.title, selected: model.soundOn) { model.soundOn.toggle() }
-        case .privacy:
-            cell(session.privacy ? "eye.slash" : "eye", "隐私", selected: session.privacy) { session.privacy.toggle() }
-                .accessibilityLabel(item.title)
-        case .network: cell(item.symbol, "网络", selected: networkPinned) { networkShown = true }.accessibilityLabel(item.title)
-        case .home: cell(item.symbol, item.title) { homeScreenHelp = true }
-        case .share:
-            ShareLink(item: appLink.url) { cellLabel(item.symbol, item.title) }
-                .glassButtonStyle()
-                .accessibilityLabel("分享直达链接")
+            if let m = item.mode { choice(m.symbol, m.title, on: session.mode == m) { session.mode = m } }
+        case .quality: tile(.quality)
+        case .sound: choice(model.soundOn ? "speaker.wave.2" : "speaker.slash", item.title, on: model.soundOn) { model.soundOn.toggle() }
+        case .privacy: choice(session.privacy ? "eye.slash" : "eye", item.title, on: session.privacy) { session.privacy.toggle() }
+        case .network: choice(item.symbol, item.title, on: networkPinned) { networkShown = true }
+        case .home: choice(item.symbol, item.title) { homeScreenHelp = true }
+        case .share: tile(.share)
         }
     }
 
     // 鼠标 (whole desktop): a cursor moved like a trackpad, or taps where the finger is; and the
     // clicks a single tap can't give.
-    @ViewBuilder
-    private var mouse: some View {
-        cell("cursorarrow", "鼠标", selected: session.pointer) { session.pointer = true }
-        cell("hand.point.up.left", "触摸", selected: !session.pointer) { session.pointer = false }
-        Divider().frame(height: 22).overlay(Color.white.opacity(0.2)).padding(.horizontal, 4)
-        cell("contextualmenu.and.cursorarrow", "右键") { session.click(at: session.cursor, button: 1) }
-        cell("cursorarrow.click.2", "双击") { session.doubleClick(at: session.cursor) }
-        Text(session.pointer ? "单指移动 · 轻点点击 · 双指滚动 · 长按拖动" : "点哪里就点哪里 · 长按右键")
-            .font(.caption)
-            .foregroundStyle(Color.white.opacity(0.5))
-            .lineLimit(1)
-            .padding(.leading, 6)
+    private var mousePanel: some View {
+        VStack(spacing: 6) {
+            heading("鼠标", left: nil, right: "收起", done: close)
+            LazyVGrid(columns: columns, spacing: 8) {
+                choice("cursorarrow", "鼠标", on: session.pointer) { session.pointer = true }
+                choice("hand.point.up.left", "触摸", on: !session.pointer) { session.pointer = false }
+                choice("contextualmenu.and.cursorarrow", "右键") { session.click(at: session.cursor, button: 1) }
+                choice("cursorarrow.click.2", "双击") { session.doubleClick(at: session.cursor) }
+            }
+            Text(session.pointer ? "单指移动 · 轻点点击 · 双指滚动 · 长按拖动" : "点哪里就点哪里 · 长按右键")
+                .font(.footnote).foregroundStyle(Color.white.opacity(0.65)).padding(.top, 4)
+        }
+    }
+
+    // 快捷键: it stays open, one is pressed after another.
+    private var keysPanel: some View {
+        VStack(spacing: 6) {
+            heading("快捷键", left: nil, right: "收起", done: close)
+            LazyVGrid(columns: columns, spacing: 8) {
+                ForEach(keys.indices, id: \.self) { i in
+                    let k = keys[i]
+                    customAction(k.0) { active.key(k.1, modifiers: k.2) }
+                }
+            }
+            // The phone's copied text, onto the computer's clipboard and pasted into the window.
+            PasteToComputerButton { active.key("v", modifiers: ["cmd"]) }
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
     }
 
     /// 快捷键 above the row while typing, when they have no button of their own.

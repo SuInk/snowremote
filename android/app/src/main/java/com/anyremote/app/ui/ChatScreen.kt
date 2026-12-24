@@ -3,6 +3,7 @@ package com.anyremote.app.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -196,20 +197,25 @@ private fun Composer(model: AppModel, connected: Boolean) {
     var attach by remember { mutableStateOf(false) }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { chat.sendFiles(it) }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { chat.sendFiles(it) }
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 10.dp)) {
+    // The three buttons are the same circle; only 发送 is coloured.
+    val quiet = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest, contentColor = MaterialTheme.colorScheme.onSurface)
+    val round = Modifier.size(40.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
+    ) {
         Box {
-            IconButton(onClick = { attach = true }, enabled = connected) { Icon(Icons.Filled.Add, "发送文件或图片") }
+            FilledIconButton(onClick = { attach = true }, enabled = connected, colors = quiet, modifier = round) { Icon(Icons.Filled.Add, "发送文件或图片") }
             DropdownMenu(expanded = attach, onDismissRequest = { attach = false }) {
                 DropdownMenuItem(text = { Text("照片或视频") }, onClick = { attach = false; photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) })
                 DropdownMenuItem(text = { Text("文件") }, onClick = { attach = false; files.launch("*/*") })
             }
         }
-        IconButton(onClick = { if (!chat.sendClipboard()) model.alert = "手机剪贴板是空的" }, enabled = connected) { Icon(Icons.Outlined.ContentPaste, "发送剪贴板") }
+        FilledIconButton(onClick = { if (!chat.sendClipboard()) model.alert = "手机剪贴板是空的" }, enabled = connected, colors = quiet, modifier = round) { Icon(Icons.Outlined.ContentPaste, "发送剪贴板") }
         OutlinedTextField(
             draft, { draft = it }, placeholder = { Text("发到电脑的剪贴板", maxLines = 1) },
             maxLines = 4, shape = RoundedCornerShape(24.dp), modifier = Modifier.weight(1f),
         )
-        Spacer(Modifier.width(8.dp))
-        FilledIconButton(onClick = { chat.sendText(draft); draft = "" }, enabled = connected && draft.isNotBlank()) { Icon(Icons.Filled.ArrowUpward, "发送") }
+        FilledIconButton(onClick = { chat.sendText(draft); draft = "" }, enabled = connected && draft.isNotBlank(), modifier = round) { Icon(Icons.Filled.ArrowUpward, "发送") }
     }
 }

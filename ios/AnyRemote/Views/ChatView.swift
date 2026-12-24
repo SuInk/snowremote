@@ -88,30 +88,49 @@ struct ChatView: View {
 
     /// The box at the bottom: attach, send the clipboard, type.
     private var composer: some View {
-        HStack(spacing: 8) {
-            AttachMenu { chat.send(files: $0, model) }
+        let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return HStack(spacing: 8) {
+            AttachMenu(tile: AnyView(Self.round("plus", Color(.systemGray)))) { chat.send(files: $0, model) }
+                .environment(\.inGlassBar, true) // the circle is the button: no other one around it
+            // The system's own button (it pastes without asking first), over a circle like the others.
             PasteButton(supportedContentTypes: [.image, .plainText]) { providers in
                 chat.send(pasted: providers, model)
             }
             .labelStyle(.iconOnly)
             .buttonBorderShape(.circle)
+            .controlSize(.small)
+            .tint(Color(.systemGray))
+            .frame(width: Self.side, height: Self.side)
+            .background(Color(.systemGray), in: Circle())
+            .clipShape(Circle())
             .accessibilityLabel("发送剪贴板")
             TextField("发到电脑的剪贴板", text: $draft, axis: .vertical)
                 .lineLimit(1...4)
                 .padding(.horizontal, 14).padding(.vertical, 8)
+                .frame(minHeight: Self.side)
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20))
             Button {
                 chat.send(text: draft, model)
                 draft = ""
             } label: {
-                Image(systemName: "arrow.up.circle.fill").font(.system(size: 34))
+                Self.round("arrow.up", empty ? Color(.systemGray3) : .accentColor)
             }
-            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .buttonStyle(.plain)
+            .disabled(empty)
             .accessibilityLabel("发送")
         }
         .disabled(!connected)
+        .opacity(connected ? 1 : 0.5)
         .padding(.horizontal, 12).padding(.vertical, 8)
         .background(.bar)
+    }
+
+    /// Its three buttons are the same circle, as tall as the box with one line.
+    private static let side: CGFloat = 40
+
+    private static func round(_ symbol: String, _ color: Color) -> some View {
+        Image(systemName: symbol).font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+            .frame(width: side, height: side).background(color, in: Circle()).contentShape(Circle())
     }
 }
 
