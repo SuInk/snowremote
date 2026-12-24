@@ -123,7 +123,7 @@ final class AppModel: ObservableObject {
     @Published var portForwardSheet = false
     /// The computer's files (电脑文件) sheet is up.
     @Published var filesSheet = false
-    /// The conversation with the computer (聊天), and its sheet is up.
+    /// The conversation with the computer (互传), and its sheet is up.
     let chat = ChatModel()
     @Published var chatSheet = false
     /// Downloads and uploads of the file browser, by id: how far along (0–1).

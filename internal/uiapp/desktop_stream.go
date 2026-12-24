@@ -296,7 +296,7 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 			if barPill("ds-send", "square.and.arrow.up", svgUpload, tr("传文件"), false, false).Clicked() {
 				a.pickAndSendFiles()
 			}
-			if !a.viewer && barPill("ds-chat", "bubble.left.and.text.bubble.right", svgChat, tr("聊天"), a.chatUnread > 0, false).Clicked() {
+			if !a.viewer && barPill("ds-chat", "bubble.left.and.text.bubble.right", svgChat, tr("互传"), a.chatUnread > 0, false).Clicked() {
 				a.leaveStreamToBrowser()
 				a.page = navChat
 				return

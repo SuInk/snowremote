@@ -2168,7 +2168,7 @@ func (a *App) renderSessionsRailCard(c *ui.Context, d sideDevice, connected, con
 	})
 }
 
-// renderToolsRailCard is 工具: 发送文件 (sendFiles). 聊天, 文件 and 端口转发 are in the header's tabs.
+// renderToolsRailCard is 工具: 发送文件 (sendFiles). 互传, 文件 and 端口转发 are in the header's tabs.
 func (a *App) renderToolsRailCard(c *ui.Context, connecting bool, sendFiles func()) {
 	t := c.Theme()
 	railCard(c, func() {

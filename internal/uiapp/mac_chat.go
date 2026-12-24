@@ -17,7 +17,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// MARK: - 聊天
+// MARK: - 互传
 //
 // Everything that goes between this Mac and the connected computer, as a conversation: text typed
 // here lands on the computer's clipboard; files and pictures (picked, dropped, or copied here) are
@@ -112,7 +112,7 @@ func (a *App) noteRemoteClipboard(text string) bool {
 	return true
 }
 
-// askChatClipboard asks for what the computer copied every few seconds while 聊天 is shown: the
+// askChatClipboard asks for what the computer copied every few seconds while 互传 is shown: the
 // computer tells of a new copy by itself only while a window is watched.
 func (a *App) askChatClipboard() {
 	if a.chatAsking {
@@ -187,7 +187,7 @@ func (a *App) sendChatClipboard(c *ui.Context) {
 	c.Toast(tr("本机剪贴板是空的"))
 }
 
-// pickAndSendFiles asks for files and sends them, logging them in 聊天.
+// pickAndSendFiles asks for files and sends them, logging them in 互传.
 func (a *App) pickAndSendFiles() {
 	if a.conn == nil {
 		return
@@ -274,7 +274,7 @@ func loadPictureBitmap(p string) *ui.Bitmap {
 	return ui.NewBitmap(img)
 }
 
-// renderChatToolbar is 聊天's bar: whether the clipboards follow each other.
+// renderChatToolbar is 互传's bar: whether the clipboards follow each other.
 func (a *App) renderChatToolbar(c *ui.Context) {
 	t := c.Theme()
 	ui.Text(c, tr("同步剪贴板")).FontSize(12.5).TextColor(t.TextMuted).Shrink(0)
@@ -285,7 +285,7 @@ func (a *App) renderChatToolbar(c *ui.Context) {
 	}
 }
 
-// renderMacChat is 聊天: the conversation, and the box to send from.
+// renderMacChat is 互传: the conversation, and the box to send from.
 func (a *App) renderMacChat(c *ui.Context) {
 	t := c.Theme()
 	a.chatUnread = 0
