@@ -1,6 +1,6 @@
 package com.anyremote.app.stream
 
-/// Something 编辑布局 orders, hides and adds back. The ids are what the phone keeps; the iPhone app
+/// Something 定制工具栏 orders, hides and adds back. The ids are what the phone keeps; the iPhone app
 /// has the same ones and the same rules (StreamBar.swift).
 interface EditableItem {
     val id: String
@@ -11,30 +11,30 @@ interface EditableItem {
     val startsHidden: Boolean
 }
 
-/// A button of the row under a remote screen (StreamScreen). 返回 isn't one: it always stays.
+/// A button of the row under a remote screen (StreamScreen). 返回 and 更多 aren't: they always stay.
 enum class StreamBarItem(
     override val id: String, override val title: String, override val note: String? = null, override val startsHidden: Boolean = false,
 ) : EditableItem {
-    // In the order the row has until it is edited. Those that start hidden among them are then
-    // elsewhere: 分屏 in 切换, 鼠标 in 显示, and 快捷键 come with the keyboard.
-    APPS("apps", "切换"),
+    // In the order the row has until it is edited. Those that start hidden are in 更多 until then,
+    // and 快捷键 come with the keyboard too.
+    APPS("apps", "应用"),
     DISPLAY("display", "显示"),
-    MOUSE("mouse", "鼠标", "不单独放时在「显示」里", true),
-    KEYS("keys", "快捷键", "不单独放时，打字时就在键盘上方", true),
-    SPLIT("split", "分屏", "不单独放时在「切换」里", true),
+    MOUSE("mouse", "鼠标", null, true),
+    KEYS("keys", "快捷键", null, true),
+    SPLIT("split", "分屏", null, true),
     FILES("files", "传文件"),
-    SKYDIVE("skydive", "Skydive", "看装有 Skydive 的 Mac 桌面时才有"),
-    VOICE("voice", "说话", "电脑支持时才有"),
+    SKYDIVE("skydive", "Skydive"),
+    VOICE("voice", "说话"),
     KEYBOARD("keyboard", "键盘"),
     // Not in the row until added.
-    PASTE("paste", "粘贴", "把手机剪贴板粘贴到电脑", true),
+    PASTE("paste", "粘贴", null, true),
     ENTER("enter", "回车", null, true),
-    RIGHT_CLICK("rightClick", "右键", "看整个桌面时才有", true),
+    RIGHT_CLICK("rightClick", "右键", null, true),
     QUALITY("quality", "画质", null, true),
     SOUND("sound", "声音", null, true),
-    PRIVACY("privacy", "隐私屏保", "看整个桌面时才有", true),
-    HOME("home", "主屏幕", "看单个窗口时才有", true),
-    SHARE("share", "分享", "看单个窗口时才有", true),
+    PRIVACY("privacy", "隐私屏保", null, true),
+    HOME("home", "主屏幕", null, true),
+    SHARE("share", "分享", null, true),
 }
 
 /// A choice in 显示. The iPhone has two more ways for the picture to lie: 掌机半屏 and 90° 满屏.
@@ -89,6 +89,18 @@ data class EditableLayout<T : EditableItem>(val all: List<T>, val order: List<T>
         return arrange(shown)
     }
 
+    /// Puts some of the shown ones in this order, in the places they have among them: the others, those
+    /// with nothing to do on this screen, stay where they are.
+    fun rearrange(some: List<T>): EditableLayout<T> {
+        val set = some.toSet()
+        if (set.size != some.size || !visible.containsAll(set)) return this
+        val next = some.iterator()
+        return copy(order = order.map { if (it in set) next.next() else it })
+    }
+
+    /// Shows one, after all the others.
+    fun append(item: T) = copy(order = order - item + item, hidden = hidden - item)
+
     fun hide(item: T) = copy(hidden = hidden + item)
     fun show(item: T) = copy(hidden = hidden - item)
 
@@ -115,26 +127,6 @@ data class EditableLayout<T : EditableItem>(val all: List<T>, val order: List<T>
             }
             return EditableLayout(all, order, hidden)
         }
-    }
-}
-
-/// 大按钮: the row under a remote screen with wider buttons and larger names, in as many lines as they
-/// take. The same rules as the iPhone app's (StreamBar.swift).
-object BigBar {
-    const val KEY = "streamBigButtons"
-    /// Until it is turned off.
-    const val STANDARD = true
-    const val NOTE = "底部的按钮更大，放不下就排成两行"
-
-    /// The least width of a button, and how tall a line is, in dp.
-    const val CELL = 56f // six in a line, as the row comes, on a phone 360 wide
-    const val LINE = 60f
-
-    /// How many buttons go in a line: as even as can be, so that the last isn't left with one.
-    fun columns(count: Int, width: Float): Int {
-        val fit = maxOf(1, (width / CELL).toInt())
-        val lines = maxOf(1, (count + fit - 1) / fit)
-        return maxOf(1, (count + lines - 1) / lines)
     }
 }
 

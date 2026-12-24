@@ -1,5 +1,7 @@
 package com.anyremote.app.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -28,6 +30,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -35,26 +38,21 @@ import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.HostInfo
 import com.anyremote.app.core.PowerAction
 import com.anyremote.app.core.chat
+import com.anyremote.app.core.files
 import com.anyremote.app.core.tools
-
-/// What the connected computer can do, in its menus: 聊天, 电脑文件, 端口转发, 电源.
-@Composable
-fun ComputerToolItems(model: AppModel, host: HostInfo, close: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text("聊天") },
-        trailingIcon = { if (model.chat.unread) Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.error, CircleShape)) },
-        onClick = { close(); model.tools.chatSheet = true },
-    )
-    DropdownMenuItem(text = { Text("电脑文件") }, onClick = { close(); model.tools.filesSheet = true })
-    DropdownMenuItem(text = { Text("端口转发") }, onClick = { close(); model.forwards.sheet = true })
-    if (PowerAction.of(host).isNotEmpty()) DropdownMenuItem(text = { Text("电源") }, onClick = { close(); model.tools.powerSheet = true })
-}
 
 /// Shown once at the root: the pages and questions those open.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ComputerToolsHost(model: AppModel) {
     val tools = model.tools
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { if (it.isNotEmpty()) model.files.send(it, null) }
+    LaunchedEffect(tools.sending) {
+        if (tools.sending) {
+            tools.sending = false
+            pickFiles.launch("*/*")
+        }
+    }
     if (tools.chatSheet) ChatScreen(model)
     if (tools.filesSheet) RemoteFilesScreen(model)
     val name = model.connection.host.hostname

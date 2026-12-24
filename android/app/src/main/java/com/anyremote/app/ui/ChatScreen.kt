@@ -88,19 +88,9 @@ fun ChatScreen(model: AppModel) {
     }
     LaunchedEffect(items.lastOrNull()?.id) { if (items.isNotEmpty()) list.animateScrollToItem(items.size - 1) }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        PageStatusBar()
         Scaffold(topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("聊天")
-                        Text(
-                            model.connection.host.hostname + if (connected) "" else "（未连接）",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
-                        )
-                    }
-                },
-                actions = { TextButton(onClick = close) { Text("完成") } },
-            )
+            ComputerPageBar("会话", model.connection.host.hostname + if (connected) " · 已连接" else " · 未连接", close)
         }) { inner ->
             Column(Modifier.padding(inner).consumeWindowInsets(inner).imePadding().fillMaxSize()) {
                 if (items.isEmpty()) {
@@ -145,12 +135,14 @@ private fun ChatRow(model: AppModel, it: ChatItem) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (it.mine) Alignment.End else Alignment.Start) {
         when (it.kind) {
             ChatItem.Kind.CLIP -> {
-                Text("${model.connection.host.hostname} 的剪贴板", style = small, color = quiet)
-                Box(Modifier.padding(top = 4.dp).widthIn(max = 300.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, shape).padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    SelectionContainer { Text(it.text, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium) }
+                Box(Modifier.widthIn(max = 300.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, shape).padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    SelectionContainer { Text(it.text) }
                 }
                 var copied by remember { mutableStateOf(false) }
-                TextButton(onClick = { model.chat.copy(it); copied = true }) { Text(if (copied) "已拷贝" else "拷贝") }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("电脑的剪贴板", style = small, color = quiet)
+                    TextButton(onClick = { model.chat.copy(it); copied = true }) { Text(if (copied) "已拷贝" else "拷贝") }
+                }
             }
             ChatItem.Kind.TEXT -> {
                 Box(Modifier.widthIn(max = 300.dp).background(MaterialTheme.colorScheme.primary, shape).padding(horizontal = 14.dp, vertical = 10.dp)) {

@@ -87,6 +87,7 @@ struct SSHCredentialsView: View {
     @StateObject private var creds: SSHCredentials
     @State private var adding = false
     @State private var removing: SSHKeyInfo?
+    @State private var copied = false
 
     init(core: MobilecoreCore?) {
         _creds = StateObject(wrappedValue: SSHCredentials(core: core))
@@ -94,6 +95,25 @@ struct SSHCredentialsView: View {
 
     var body: some View {
         List {
+            Section {
+                if creds.passwords.isEmpty {
+                    Text("没有记住的密码").foregroundStyle(Color.secondary)
+                }
+                ForEach(creds.passwords) { p in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(p.label)
+                        Text(p.target).font(.footnote).foregroundStyle(Color.secondary)
+                    }
+                    .swipeActions {
+                        Button("忘记", role: .destructive) { creds.forget(p) }
+                    }
+                }
+            } header: {
+                Text("记住的密码")
+            } footer: {
+                Text("输入密码时选「连接并记住」，下次就不用再输。密码只存在这台手机上，左滑可以忘记。")
+            }
+
             Section {
                 ForEach(creds.keys) { k in
                     NavigationLink {
@@ -115,49 +135,15 @@ struct SSHCredentialsView: View {
             } header: {
                 Text("SSH 密钥")
             } footer: {
-                Text("连接用密钥登录的服务器时，这些密钥都会试一遍。把这台手机的公钥加到服务器的 ~/.ssh/authorized_keys，或添加服务器已经认的私钥。")
+                Text("把公钥加到服务器的 ~/.ssh/authorized_keys 里，以后登录不用输密码。")
             }
 
             Section {
-                if creds.passwords.isEmpty {
-                    Text("没有记住的密码").foregroundStyle(Color.secondary)
+                NavigationLink {
+                    TrustedServers(creds: creds)
+                } label: {
+                    LabeledContent { Text("\(creds.known.count) 台") } label: { Label("信任的服务器", systemImage: "checkmark.shield") }
                 }
-                ForEach(creds.passwords) { p in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(p.label)
-                        Text(p.target).font(.footnote).foregroundStyle(Color.secondary)
-                    }
-                    .swipeActions {
-                        Button("忘记", role: .destructive) { creds.forget(p) }
-                    }
-                }
-            } header: {
-                Text("记住的密码")
-            } footer: {
-                Text("输入密码时选「连接并记住」，下次就不用再输。密码只存在这台手机上，左滑可以忘记。")
-            }
-
-            Section {
-                if creds.known.isEmpty {
-                    Text("还没有信任的服务器").foregroundStyle(Color.secondary)
-                }
-                ForEach(creds.known) { s in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(s.server)
-                        Text(s.fingerprint)
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(Color.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    .swipeActions {
-                        Button("忘记", role: .destructive) { creds.forget(s) }
-                    }
-                }
-            } header: {
-                Text("信任的服务器")
-            } footer: {
-                Text("第一次连接时核对过指纹的服务器。忘记后，下次连接会重新让你核对。")
             }
 
             UnlockPasswordsSection()
@@ -193,7 +179,47 @@ struct SSHCredentialsView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
+            if k.isDevice {
+                Spacer(minLength: 0)
+                Button(copied ? "已复制" : "复制公钥") {
+                    UIPasteboard.general.string = k.publicKey
+                    copied = true
+                }
+                .buttonStyle(.borderless)
+            }
         }
+    }
+}
+
+/// 信任的服务器: those whose fingerprint was checked on the first connection.
+private struct TrustedServers: View {
+    @ObservedObject var creds: SSHCredentials
+
+    var body: some View {
+        List {
+            Section {
+                if creds.known.isEmpty {
+                    Text("还没有信任的服务器").foregroundStyle(Color.secondary)
+                }
+                ForEach(creds.known) { s in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(s.server)
+                        Text(s.fingerprint)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(Color.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .swipeActions {
+                        Button("忘记", role: .destructive) { creds.forget(s) }
+                    }
+                }
+            } footer: {
+                Text("第一次连接时核对过指纹的服务器。忘记后，下次连接会重新让你核对。")
+            }
+        }
+        .navigationTitle("信任的服务器")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

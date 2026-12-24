@@ -1,5 +1,31 @@
 package com.anyremote.app.ui
 
+import androidx.compose.material.icons.outlined.AddBox
+import com.anyremote.app.core.ComputerPlace
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.Window
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.PowerSettingsNew
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.LinkOff
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.StayCurrentPortrait
+import androidx.compose.material.icons.outlined.HighQuality
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.rememberCoroutineScope
@@ -70,14 +96,18 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.offset
 import com.anyremote.app.core.cardsPlaced
+import com.anyremote.app.core.chat
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import com.anyremote.app.core.DeletePlan
 import com.anyremote.app.core.AppModel
+import com.anyremote.app.core.ListSort
 import com.anyremote.app.core.ConnectFailure
 import com.anyremote.app.core.tools
 import com.anyremote.app.core.Computer
+import com.anyremote.app.core.ComputerMenuItem
+import com.anyremote.app.core.PowerAction
 import com.anyremote.app.stream.PortraitMode
 import com.anyremote.app.stream.QualityMenu
 import com.anyremote.app.stream.StreamQuality
@@ -109,7 +139,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.material.icons.filled.DragHandle
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -120,7 +150,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 @Composable
 fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Unit) {
     var adding by remember { mutableStateOf(false) }
-    var addingSsh by remember { mutableStateOf(false) }
     // 编辑: computers are dragged by their handles to another place or group, and ticked to be moved or
     // deleted together; 完成 puts the cards back.
     var ticked by remember { mutableStateOf(emptySet<String>()) }
@@ -130,24 +159,23 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
     val done = { arrange(false); ticked = emptySet() }
     BackHandler(arranging) { done() }
     DisposableEffect(Unit) { onDispose { arrange(false) } }
+    val bar = rememberPageBar()
     Scaffold(
         topBar = {
-            CenterAlignedTopAppBar(
-                title = { Text(if (!arranging) "电脑" else if (picked.isEmpty()) "选择电脑" else "已选 ${picked.size} 台") },
+            if (!arranging) TabTopBar("电脑", bar, "搜索电脑或服务器", sorts = false) {
+                // Of the whole list, so here and not in a card's ⋯.
+                if (all.isNotEmpty() || model.computerGroups.isNotEmpty()) {
+                    IconButton(onClick = { arrange(true) }) { Icon(Icons.Filled.Checklist, "排序和多选") }
+                }
+                IconButton(onClick = { adding = true }) { Icon(Icons.Filled.Add, "添加电脑") }
+            } else CenterAlignedTopAppBar(
+                title = { Text(if (picked.isEmpty()) "选择电脑" else "已选 ${picked.size} 台") },
                 navigationIcon = {
                     val every = all.isNotEmpty() && picked.size == all.size
-                    if (arranging) TextButton(onClick = { ticked = if (every) emptySet() else all.map { it.id }.toSet() }) { Text(if (every) "全不选" else "全选") }
+                    TextButton(onClick = { ticked = if (every) emptySet() else all.map { it.id }.toSet() }) { Text(if (every) "全不选" else "全选") }
                 },
                 actions = {
-                    if (arranging) {
-                        TextButton(onClick = done) { Text("完成", fontWeight = FontWeight.SemiBold) }
-                        return@CenterAlignedTopAppBar
-                    }
-                    // Of the whole list, so here and not in a card's ⋯.
-                    if (all.isNotEmpty() || model.computerGroups.isNotEmpty()) {
-                        IconButton(onClick = { arrange(true) }) { Icon(Icons.Filled.Checklist, "编辑") }
-                    }
-                    IconButton(onClick = { adding = true }) { Icon(Icons.Filled.Add, "添加电脑") }
+                    TextButton(onClick = done) { Text("完成", fontWeight = FontWeight.SemiBold) }
                 },
             )
         },
@@ -166,16 +194,15 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
             // The bottom one only for 编辑's bar: the tabs have made room for themselves.
             modifier = Modifier.padding(top = inner.calculateTopPadding(), bottom = if (arranging) inner.calculateBottomPadding() else 0.dp).fillMaxSize(),
         ) {
-            ComputerList(model, servers = true, arranging = arranging, ticked = ticked) { ticked = if (it in ticked) ticked - it else ticked + it }
+            ComputerList(model, query = bar.q, servers = true, arranging = arranging, ticked = ticked) { ticked = if (it in ticked) ticked - it else ticked + it }
         }
     }
-    if (adding) AddComputerPage(model, ssh = { adding = false; addingSsh = true }) { adding = false }
-    if (addingSsh) SshHostSheet(model, null) { addingSsh = false }
+    if (adding) SshHostSheet(model, null) { adding = false }
 }
 
 /// The connected computer's ID, "" when none. While it is being dialed, before it says who it is, the
 /// one whose addresses are tried.
-private fun currentComputer(model: AppModel): String {
+internal fun currentComputer(model: AppModel): String {
     val c = model.connection
     val (mine, nearbyOnly) = model.computers
     return if (!c.live) "" else c.host.hostId.ifEmpty { (mine + nearbyOnly).firstOrNull { model.dialing(it) }?.id.orEmpty() }
@@ -211,7 +238,7 @@ private fun ArrangeBar(model: AppModel, picked: List<Computer>, clear: () -> Uni
 
 /// The computers to pick from: the 设备 tab, and 窗口 while no computer is picked.
 @Composable
-fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolean = false, arranging: Boolean = false, terminals: Boolean = false, ticked: Set<String> = emptySet(), tick: (String) -> Unit = {}) {
+fun ComputerList(model: AppModel, modifier: Modifier = Modifier, query: String = "", servers: Boolean = false, arranging: Boolean = false, ticked: Set<String> = emptySet(), tick: (String) -> Unit = {}) {
     var prompt by remember { mutableStateOf<GroupPrompt?>(null) }
     prompt?.let { p ->
         GroupNameDialog(p, { prompt = null }) { name ->
@@ -235,7 +262,7 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-            AnnouncementCard(model.announcements)
+            if (query.isEmpty()) AnnouncementCard(model.announcements)
             // The one connected but not found nearby right now still gets a row, after the ones online.
             val current = if (currentId.isNotEmpty() && (mine + nearbyOnly).none { it.id == currentId }) {
                 listOf(Computer(currentId, c.host.hostname, Computer.Reach.LAN))
@@ -245,8 +272,9 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
             @Suppress("UNUSED_VARIABLE") val v = model.orderVersion
             val placed = model.inOrder(mine + nearbyOnly)
             val (up, down) = placed.partition { it.id in model.onTop || it.id == currentId }
-            val all = up + current + down
-            if (terminals) SavedTerminalSections(model, all)
+            val all = (up + current + down).filter { c ->
+                query.isEmpty() || c.name.contains(query, true)
+            }
             // The same list in 编辑: a tick and a handle come onto the cards, and nothing moves.
             val arrange = remember(arranging) { ArrangeState() }
             val shownNow by rememberUpdatedState(all)
@@ -283,7 +311,7 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
                     for (g in model.computerGroups.map<String, String?> { it } + listOf(null)) {
                         val rows = all.filter { model.groupOf[it.id] == g }
                         // The ungrouped one is left out when empty; in 编辑 it is there to drag to, last, so no card moves for it.
-                        if (g == null && rows.isEmpty() && (!arranging || all.isEmpty())) continue
+                        if (rows.isEmpty() && (query.isNotEmpty() || g == null && (!arranging || all.isEmpty()))) continue
                         GroupSection(model, g, rows, ask, if (arranging) arrange.place("g:" + g.orEmpty()) else Modifier) {
                             Box(if (arranging) arrange.place("c:" + it.id).alpha(if (arrange.id == it.id) 0.3f else 1f) else Modifier) { row(it) }
                         }
@@ -301,7 +329,11 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
                     ) { row(lifted) }
                 }
             }
-            if (mine.isEmpty() && nearbyOnly.isEmpty() && current.isEmpty()) {
+            if (query.isNotEmpty() && all.isEmpty() && (!servers || orderedServers(model, ListSort.MANUAL, query).isEmpty())) Text(
+                "没有找到「$query」", color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+            )
+            if (query.isEmpty() && mine.isEmpty() && nearbyOnly.isEmpty() && current.isEmpty()) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(top = 96.dp)) {
                     Icon(Icons.Outlined.Laptop, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(44.dp))
                     Spacer(Modifier.height(12.dp))
@@ -318,14 +350,14 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, servers: Boolea
             model.unlistedFailure?.let { f ->
                 Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable { failure = f }.padding(horizontal = 8.dp, vertical = 12.dp)) { FailureLabel(f.label) }
             }
-            if (model.offAccounts) TextButton(enabled = !arranging, onClick = { signingIn = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("登录，在外面也能连") }
+            if (model.offAccounts && query.isEmpty()) TextButton(enabled = !arranging, onClick = { signingIn = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("登录，在外面也能连") }
             // Servers without AnyRemote, over SSH: only on 设备.
             // In 编辑 they stay, but a stray tap doesn't open one.
             if (servers) Box(
                 if (!arranging) Modifier else Modifier.alpha(0.4f).pointerInput(Unit) {
                     awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { if (it.changedToUp()) it.consume() } }
                 },
-            ) { Column { ServersSection(model) } }
+            ) { Column { ServersSection(model, query) } }
             Spacer(Modifier.height(16.dp))
     }
 }
@@ -471,32 +503,120 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
             // What holding the card opens, in plain sight.
             if (edit != null) RowHandle(edit, c.name) else Box {
                 IconButton(onClick = { menu = true }) {
-                    Icon(Icons.Filled.MoreVert, "${c.name} 的更多操作", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(Icons.Outlined.MoreHoriz, "${c.name} 的更多操作", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    // Getting to the computer and using it first, then arranging it, then letting it go: as on the iPhone.
-                    val tools = isCurrent && conn.connected
-                    val wakes = model.tools.canWake(c)
-                    if (failed != null) DropdownMenuItem(text = { Text("重新连接") }, onClick = { menu = false; model.switchTo(c) })
-                    if (wakes) DropdownMenuItem(text = { Text("唤醒") }, onClick = { menu = false; model.tools.wake(c) })
-                    if (failed != null) DropdownMenuItem(text = { Text("连不上的原因") }, onClick = { menu = false; why = failed })
-                    if (tools) ComputerToolItems(model, conn.host) { menu = false }
-                    if (failed != null || wakes || tools) HorizontalDivider()
-                    DropdownMenuItem(text = { Text("编辑") }, onClick = { menu = false; editing = true })
-                    DropdownMenuItem(text = { Text("移到分组…") }, onClick = { menu = false; groups = true })
-                    if (isCurrent || c.saved != null) HorizontalDivider()
-                    if (isCurrent) {
-                        DropdownMenuItem(text = { Text("断开连接") }, onClick = { menu = false; model.disconnect() })
-                    }
-                    if (c.saved != null) {
-                        DropdownMenuItem(text = { Text("忘记这台电脑", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; model.forget(c) })
-                    }
-                }
+                ComputerMenu(model, c, menu, { menu = false }, edit = { editing = true }, group = { groups = true })
                 GroupMenu(model, listOf(c.id), groups, { groups = false }, ask)
             }
         }
       }
     }
+}
+
+/// ⋯ by a computer's name on 窗口 and 终端: what its card's has, and first what is the page's own.
+@Composable
+fun ComputerDots(model: AppModel, c: Computer, page: AppModel.Tab) {
+    var menu by remember { mutableStateOf(false) }
+    var groups by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var prompt by remember { mutableStateOf<GroupPrompt?>(null) }
+    prompt?.let { p -> GroupNameDialog(p, { prompt = null }) { model.addGroup(it, p.computers) } }
+    if (editing) ComputerEditPage(model, c) { editing = false }
+    Box {
+        IconButton(onClick = { menu = true }) {
+            Icon(Icons.Outlined.MoreHoriz, "${c.name} 的更多操作", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        ComputerMenu(model, c, menu, { menu = false }, edit = { editing = true }, group = { groups = true }, page = page)
+        GroupMenu(model, listOf(c.id), groups, { groups = false }, { prompt = it })
+    }
+}
+
+/// A computer's ⋯: the same connected or not, as what isn't connected yet is, first.
+@Composable
+private fun ComputerMenu(model: AppModel, c: Computer, open: Boolean, close: () -> Unit, edit: () -> Unit, group: () -> Unit, page: AppModel.Tab? = null) {
+    DropdownMenu(expanded = open, onDismissRequest = close) {
+        val conn = model.connection
+        val live = c.id == currentComputer(model)
+        val displays = model.snapshot?.displays.orEmpty()
+        if (page == AppModel.Tab.TERMINALS) {
+            DropdownMenuItem(
+                text = { Text("新建终端") }, leadingIcon = { Icon(Icons.Outlined.AddBox, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                onClick = { close(); model.open(ComputerPlace.NEW_TERMINAL, c) },
+            )
+            HorizontalDivider()
+        } else if (page == AppModel.Tab.WINDOWS && live && conn.connected && displays.size > 1) {
+            displays.forEach { d ->
+                DropdownMenuItem(
+                    text = { Text(d.name.ifEmpty { "显示器" } + if (d.main) "（主屏）" else "") },
+                    leadingIcon = { Icon(Icons.Outlined.DesktopWindows, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    onClick = { close(); model.open(d) },
+                )
+            }
+            HorizontalDivider()
+        }
+        val sections = ComputerMenuItem.sections(
+            live = live, failed = model.failure(c) != null, gui = c.nearby?.hasGui != false,
+            power = live && conn.connected && PowerAction.of(conn.host).isNotEmpty(), wakes = model.tools.canWake(c), saved = c.saved != null,
+        )
+        val pick = { item: ComputerMenuItem ->
+            close()
+            when (item) {
+                ComputerMenuItem.RECONNECT -> model.switchTo(c)
+                ComputerMenuItem.POWER -> model.tools.powerSheet = true
+                ComputerMenuItem.WAKE -> model.tools.wake(c)
+                ComputerMenuItem.EDIT -> edit()
+                ComputerMenuItem.GROUP -> group()
+                ComputerMenuItem.DISCONNECT -> model.disconnect()
+                ComputerMenuItem.FORGET -> model.forget(c)
+                else -> item.place?.let { model.open(it, c) } ?: Unit
+            }
+        }
+        sections.forEachIndexed { i, items ->
+            if (i > 0) HorizontalDivider()
+            // What it is used for: by their pictures, four in a row, as on the iPhone.
+            if (items.any { it.place != null }) items.chunked(4).forEach { row ->
+                Row(Modifier.width(296.dp).padding(horizontal = 8.dp)) {
+                    row.forEach { item -> MenuTile(item, item == ComputerMenuItem.CHAT && live && model.chat.unread) { pick(item) } }
+                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            } else items.forEach { item ->
+                DropdownMenuItem(
+                    text = { Text(item.title, color = if (item == ComputerMenuItem.FORGET) MaterialTheme.colorScheme.error else Color.Unspecified) },
+                    leadingIcon = { Icon(item.icon, null, tint = if (item == ComputerMenuItem.FORGET) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) },
+                    onClick = { pick(item) },
+                )
+            }
+        }
+    }
+}
+
+private val ComputerMenuItem.icon: ImageVector
+    get() = when (this) {
+        ComputerMenuItem.RECONNECT -> Icons.Outlined.Refresh
+        ComputerMenuItem.DESKTOP -> Icons.Outlined.DesktopWindows
+        ComputerMenuItem.WINDOWS -> Icons.Outlined.Window
+        ComputerMenuItem.TERMINALS -> Icons.Outlined.Terminal
+        ComputerMenuItem.SEND -> Icons.Outlined.AttachFile
+        ComputerMenuItem.CHAT -> Icons.Outlined.ChatBubbleOutline
+        ComputerMenuItem.BROWSE -> Icons.Outlined.Folder
+        ComputerMenuItem.FORWARDS -> Icons.Outlined.SwapHoriz
+        ComputerMenuItem.POWER, ComputerMenuItem.WAKE -> Icons.Outlined.PowerSettingsNew
+        ComputerMenuItem.EDIT -> Icons.Outlined.Edit
+        ComputerMenuItem.GROUP -> Icons.Outlined.Folder
+        ComputerMenuItem.DISCONNECT -> Icons.Outlined.LinkOff
+        ComputerMenuItem.FORGET -> Icons.Outlined.Delete
+    }
+
+@Composable
+private fun RowScope.MenuTile(item: ComputerMenuItem, dot: Boolean, onClick: () -> Unit) = Column(
+    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
+    modifier = Modifier.weight(1f).height(64.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onClick),
+) {
+    Box {
+        Icon(item.icon, null, modifier = Modifier.size(24.dp))
+        if (dot) Box(Modifier.align(Alignment.TopEnd).size(8.dp).background(MaterialTheme.colorScheme.error, CircleShape))
+    }
+    Text(item.title, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
 }
 
 /// What a group's name is asked for: a new group (for computers, which go into it), or a new name.
@@ -641,7 +761,7 @@ private fun NewComputerRow(model: AppModel, c: Computer, edit: RowEdit? = null) 
             Box {
                 var menu by remember { mutableStateOf(false) }
                 IconButton(onClick = { menu = true }) {
-                    Icon(Icons.Filled.MoreVert, "${c.name} 的更多操作", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(Icons.Outlined.MoreHoriz, "${c.name} 的更多操作", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("断开连接") }, onClick = { menu = false; model.disconnect() })
@@ -722,6 +842,13 @@ private fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
     }
     SubPage("编辑电脑", close, back = "取消", action = { TextButton(onClick = save) { Text("保存", fontWeight = FontWeight.SemiBold) } }) {
         item {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 20.dp)) {
+                Icon(Icons.Outlined.Laptop, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(56.dp))
+                Text(e.name.ifBlank { c.name }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Small(if (model.connection.connected && model.connection.host.hostId == c.id) "已连接 · " + model.route() else c.reachText)
+            }
+        }
+        item {
             Group("") {
                 OutlinedTextField(
                     e.name, { e = e.copy(name = it) }, label = { Text("名字") }, singleLine = true,
@@ -732,22 +859,22 @@ private fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
         }
         item {
             Group("看它的画面时") {
-                Row2("显示方式", "${e.mode.title} ›") { showing = true }
-                Divider()
+                IconRow(Icons.Outlined.StayCurrentPortrait, "显示方式", value = e.mode.title) { showing = true }
+                Divider(56.dp)
                 Box {
-                    Row2("画质", "${e.quality.title} ›") { qualities = true }
+                    IconRow(Icons.Outlined.HighQuality, "画质", value = e.quality.title) { qualities = true }
                     QualityMenu(qualities, e.quality, { qualities = false }) { e = e.copy(quality = it); qualities = false }
                 }
-                Divider()
-                SwitchRow("播放它的声音", null, e.sound) { e = e.copy(sound = it) }
-                Divider()
-                SwitchRow("隐私屏保", "看整个桌面时，它自己的屏幕保持黑屏", e.privacy) { e = e.copy(privacy = it) }
+                Divider(56.dp)
+                SwitchRow("播放它的声音", null, e.sound, Icons.AutoMirrored.Outlined.VolumeUp) { e = e.copy(sound = it) }
+                Divider(56.dp)
+                SwitchRow("隐私屏保", "看整个桌面时，它自己的屏幕保持黑屏", e.privacy, Icons.Outlined.VisibilityOff) { e = e.copy(privacy = it) }
             }
             Note("在画面底部的「显示」里换了，也会记在这台电脑上。")
         }
         if (c.saved != null) item {
             val saved = remember(password, model.unlock.settings) { model.unlock.entries().any { it.hostId == c.id && it.saved } }
-            Group("锁屏时") { Row2("开机密码", if (saved) "已保存 ›" else "未保存 ›") { password = true } }
+            Group("锁屏时") { IconRow(Icons.Outlined.Lock, "开机密码", value = if (saved) "已保存" else "未保存") { password = true } }
         }
     }
     if (showing) DisplayModePage(e, e.name.ifBlank { c.name }, { e = it }) { showing = false }
@@ -792,7 +919,7 @@ private fun DisplayModePage(e: ComputerEdit, name: String, change: (ComputerEdit
             Group("") {
                 PortraitMode.entries.forEachIndexed { i, m ->
                     if (i > 0) Divider()
-                    PickRow(m.title, m.detail, e.mode == m) { change(e.copy(mode = m)) }
+                    PickRow(m.title, m.detail, e.mode == m, { ModePicture(m) }) { change(e.copy(mode = m)) }
                 }
             }
             Note("只对「$name」有效。")
@@ -826,11 +953,36 @@ private fun DisplayModePage(e: ComputerEdit, name: String, change: (ComputerEdit
     }
 }
 
+/// A way for the picture to lie, drawn: a small phone, and what of the computer is on it.
 @Composable
-private fun PickRow(title: String, sub: String?, on: Boolean, pick: () -> Unit) = Row(
+private fun ModePicture(m: PortraitMode) {
+    val frame = MaterialTheme.colorScheme.onSurfaceVariant
+    val fill = MaterialTheme.colorScheme.primary
+    val gap = MaterialTheme.colorScheme.surfaceContainer
+    Canvas(Modifier.size(36.dp, 64.dp)) {
+        val u = size.width / 36
+        fun box(x: Float, y: Float, w: Float, h: Float) = drawRoundRect(fill, Offset(x * u, y * u), Size(w * u, h * u), CornerRadius(3 * u))
+        drawRoundRect(frame, Offset(1.5f * u, 1.5f * u), Size(33 * u, 61 * u), CornerRadius(6 * u), Stroke(2 * u))
+        when (m) {
+            PortraitMode.REFLOW -> box(5f, 5f, 26f, 54f)
+            PortraitMode.COLUMNS -> {
+                box(5f, 5f, 26f, 54f)
+                listOf(13.5f, 22.5f).forEach { drawLine(gap, Offset(it * u, 5 * u), Offset(it * u, 59 * u), 2 * u) }
+            }
+            PortraitMode.FIT_WIDTH -> box(5f, 23f, 26f, 18f)
+        }
+    }
+}
+
+@Composable
+private fun PickRow(title: String, sub: String?, on: Boolean, picture: (@Composable () -> Unit)? = null, pick: () -> Unit) = Row(
     verticalAlignment = Alignment.CenterVertically,
     modifier = Modifier.fillMaxWidth().clickable(role = Role.RadioButton, onClick = pick).padding(horizontal = 16.dp, vertical = 12.dp),
 ) {
+    if (picture != null) {
+        picture()
+        Spacer(Modifier.width(16.dp))
+    }
     Column(Modifier.weight(1f)) {
         Text(title)
         if (sub != null) Small(sub)

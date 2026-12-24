@@ -9,46 +9,101 @@ struct WindowsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var query = ""
     @State private var searching = false
+    @State private var sorting = false
     @State private var adding = false
+    @AppStorage("windowOrder") private var sort: ListSort = .manual
+    @AppStorage(ManualOrder.key) private var orderRaw = ""
     @AppStorage(PinnedApps.key) private var pinnedRaw = "[]"
+    @AppStorage(PinnedApps.recentKey) private var recentRaw = "[]"
+
+    private var connected: StateSnapshot? {
+        model.connection.phase == .connected && !model.enteringDesktop ? model.snapshot : nil
+    }
 
     var body: some View {
         NavigationStack {
-            Group {
-                if let snap = model.snapshot, model.connection.phase == .connected, !model.enteringDesktop {
-                    WindowList(snapshot: snap, query: query, adding: $adding)
-                        .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索应用或窗口标题")
-                        .refreshable {
-                            model.refreshState()
-                            model.requestThumbnails(force: true)
-                            try? await Task.sleep(for: .milliseconds(500))
-                        }
-                        .task {
-                            // Fresh stills while the page is in view (not under a remote window).
-                            while !Task.isCancelled {
-                                if model.streaming == nil { model.requestThumbnails() }
-                                try? await Task.sleep(for: model.thumbnailInterval)
+            // No computer to list windows of: the computers, with their own bar.
+            if connected == nil, PinnedApps.computers(model, pinnedRaw, except: nil).isEmpty {
+                ComputerList(embedded: true)
+            } else {
+                page
+                    .groupNamePrompt(on: .windows)
+                    .navigationTitle("窗口")
+                    .toolbarTitleDisplayMode(.inlineLarge)
+                    .toolbar {
+                        if sorting {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("完成") { withAnimation { sorting = false } }.fontWeight(.semibold)
+                            }
+                        } else {
+                            ToolbarItemGroup(placement: .topBarTrailing) {
+                                SearchButton(label: "搜索应用或窗口", searching: $searching)
+                                SortButton(sorting: $sorting)
+                                Button { adding = true } label: { Image(systemName: "plus") }
+                                    .accessibilityLabel("选要显示的应用")
+                                    .disabled(connected == nil)
                             }
                         }
-                        .onChange(of: searching) { _, on in if !on { query = "" } }
-                } else {
-                    // No computer picked: windows added from any computer (a tap connects), else
-                    // the computers, one tap from their windows.
-                    let links = PinnedApps.decode(pinnedRaw)
-                    let shown = model.computers.mine.filter { c in
-                        c.reach != .offline || model.canWake(c) || links.contains(where: { $0.hostID == c.id })
                     }
-                    if shown.isEmpty {
-                        ComputerList(embedded: true)
-                    } else {
-                        List { OtherComputersPinned(except: nil) }
-                            .listStyle(.insetGrouped)
+                    .pageSearch($query, $searching, prompt: "搜索应用或窗口")
+                    .sheet(isPresented: $adding) { if let snap = connected { AddWindowsSheet(snapshot: snap) } }
+            }
+        }
+    }
+
+    @ViewBuilder private var page: some View {
+        if sorting {
+            SortPage(sort: $sort, orderRaw: $orderRaw, groups: groups)
+        } else if let snap = connected {
+            WindowList(snapshot: snap, query: query)
+                .refreshable {
+                    model.refreshState()
+                    model.requestThumbnails(force: true)
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+                .task {
+                    // Fresh stills while the page is in view (not under a remote window).
+                    while !Task.isCancelled {
+                        if model.streaming == nil { model.requestThumbnails() }
+                        try? await Task.sleep(for: model.thumbnailInterval)
                     }
                 }
-            }
-            .navigationTitle("窗口")
-            .navigationBarTitleDisplayMode(.inline)
+        } else {
+            // No computer picked: each computer's apps, a tap connects and opens one.
+            let q = query.trimmingCharacters(in: .whitespaces)
+            List { OtherComputersPinned(except: nil, query: q) }
+                .listStyle(.insetGrouped)
+                .overlay {
+                    if !q.isEmpty, !PinnedApps.computers(model, pinnedRaw, except: nil)
+                        .contains(where: { !PinnedApps.listed(pinnedRaw, recentRaw, $0, query: q).isEmpty }) {
+                        ContentUnavailableView.search(text: q)
+                    }
+                }
         }
+    }
+
+    /// What 排序 lists: each computer's apps, as the page has them.
+    private var groups: [SortPage.Group] {
+        var out: [SortPage.Group] = []
+        if let snap = connected {
+            let host = snap.host.hostID
+            let apps = WindowList.onPage(snap, pinnedRaw)
+            out.append(.init(
+                id: ManualOrder.windows(host),
+                header: AnyView(ComputerHeader(name: model.computerNames[host] ?? (snap.host.hostname.isEmpty ? "这台电脑" : snap.host.hostname), state: "已连接", on: true)),
+                items: PinnedApps.sorted(apps, sort, orderRaw, pinnedRaw, host: host, id: \.id, name: \.name)
+                    .map { .init(id: $0.id, name: $0.name, icon: AnyView(AppIconView(app: $0, size: 34))) }))
+        }
+        for c in PinnedApps.computers(model, pinnedRaw, except: connected?.host.hostID) {
+            let links = PinnedApps.listed(pinnedRaw, recentRaw, c)
+            if links.isEmpty { continue }
+            out.append(.init(
+                id: ManualOrder.windows(c.id),
+                header: AnyView(ComputerHeader(name: c.name, state: c.reach.text, on: c.found)),
+                items: PinnedApps.sorted(links, sort, orderRaw, pinnedRaw, host: c.id, id: \.appID, name: \.appName)
+                    .map { .init(id: $0.appID, name: $0.appName, icon: AnyView(SavedAppIcon(link: $0))) }))
+        }
+        return out
     }
 }
 
@@ -65,6 +120,7 @@ enum PinnedApps {
 
     /// Keeps which apps were open on a computer, to show while it isn't connected and none are added.
     static func saw(_ s: StateSnapshot) {
+        sawTitles(s)
         let open = s.apps.filter { $0.category != "terminal" && !$0.windows.isEmpty }.prefix(5).map {
             RemoteAppLink(hostID: s.host.hostID, hostName: s.host.hostname, appID: $0.id, appName: $0.name)
         }
@@ -105,19 +161,57 @@ enum PinnedApps {
         decode(raw).filter { $0.hostID == host }.map(\.appID)
     }
 
-    /// Moves apps of one computer as a list showing ids did; the other computers' keep their places.
-    static func move(_ raw: inout String, host: String, ids: [String], from: IndexSet, to: Int) {
-        var shown = ids
-        shown.move(fromOffsets: from, toOffset: to)
-        var all = decode(raw)
-        let mine = all.filter { $0.hostID == host }
-        let rank = Dictionary(uniqueKeysWithValues: shown.enumerated().map { ($1, $0) })
-        let sorted = mine.sorted { (rank[$0.appID] ?? .max) < (rank[$1.appID] ?? .max) }
-        var k = 0
-        for i in all.indices where all[i].hostID == host {
-            all[i] = sorted[k]; k += 1
+    /// Those apps in the order picked: 手动 as dragged, before that as they were added.
+    static func sorted<T>(_ items: [T], _ sort: ListSort, _ orderRaw: String, _ pinnedRaw: String, host: String,
+                          id: (T) -> String, name: (T) -> String) -> [T] {
+        switch sort {
+        case .recent: return items
+        case .name: return items.sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }
+        case .manual:
+            let dragged = ManualOrder.decode(orderRaw)[ManualOrder.windows(host)] ?? []
+            return ManualOrder.apply(items, dragged + order(pinnedRaw, host: host).filter { !dragged.contains($0) }, id: id)
         }
-        raw = (try? String(data: JSONEncoder().encode(all), encoding: .utf8)) ?? raw
+    }
+
+    /// The computers with a section of their own, besides the connected one.
+    @MainActor static func computers(_ model: AppModel, _ raw: String, except: String?) -> [Computer] {
+        let links = decode(raw)
+        return model.computers.mine.filter { c in
+            c.id != except && (c.reach != .offline || model.canWake(c) || links.contains(where: { $0.hostID == c.id }))
+        }
+    }
+
+    /// The apps of a computer that isn't connected: the ones added, else the ones last seen open there.
+    /// A search looks through both, and through the titles their windows had.
+    static func listed(_ raw: String, _ recentRaw: String, _ c: Computer, query q: String = "") -> [RemoteAppLink] {
+        let added = decode(raw).filter { $0.hostID == c.id }
+        let recent = decode(recentRaw).filter { $0.hostID == c.id }
+        if q.isEmpty { return added.isEmpty ? recent : added }
+        let titles = titles()
+        return (added + recent.filter { r in !added.contains { $0.appID == r.appID } }).filter { l in
+            [c.name, l.appName, titles[l.id] ?? ""].contains { $0.localizedCaseInsensitiveContains(q) }
+        }
+    }
+
+    static let titlesKey = "windowsTitles"
+
+    /// The title of the window each app last had in front, by RemoteAppLink.id. Kept on this phone only.
+    static func titles() -> [String: String] {
+        UserDefaults.standard.dictionary(forKey: titlesKey) as? [String: String] ?? [:]
+    }
+
+    private static func sawTitles(_ s: StateSnapshot) {
+        guard !s.host.hostID.isEmpty else { return }
+        let was = titles()
+        var now = was.filter { !$0.key.hasPrefix(s.host.hostID + "/") }
+        for a in s.apps where a.category != "terminal" {
+            if let t = a.windows.first?.title, !t.isEmpty, t != a.name { now[s.host.hostID + "/" + a.id] = t }
+        }
+        if now != was { UserDefaults.standard.set(now, forKey: titlesKey) }
+    }
+
+    static func forget(_ hostID: String) {
+        UserDefaults.standard.set(titles().filter { !$0.key.hasPrefix(hostID + "/") }, forKey: titlesKey)
     }
 
     static func remove(_ raw: inout String, _ link: RemoteAppLink) {
@@ -126,61 +220,69 @@ enum PinnedApps {
     }
 }
 
-/// Every other computer (or every computer, while none is connected) as a section with the apps
-/// added on it; a tap connects to that computer and opens the app, 添加应用 connects to it.
+/// Every other computer (or every computer, while none is connected) as a section with its apps; a tap
+/// connects to that computer and opens the app.
 private struct OtherComputersPinned: View {
     @EnvironmentObject private var model: AppModel
+    @AppStorage("windowOrder") private var sort: ListSort = .manual
+    @AppStorage(ManualOrder.key) private var orderRaw = ""
     @AppStorage(PinnedApps.key) private var pinnedRaw = "[]"
     @AppStorage(PinnedApps.recentKey) private var recentRaw = "[]"
     let except: String?
+    var query = ""
 
     var body: some View {
-        let links = PinnedApps.decode(pinnedRaw)
-        let candidates = model.computers.mine.filter { c in
-            c.id != except && (c.reach != .offline || model.canWake(c) || links.contains(where: { $0.hostID == c.id }))
-        }
+        let candidates = PinnedApps.computers(model, pinnedRaw, except: except)
         let dupNames = Set(Dictionary(grouping: candidates, by: \.name).filter { $0.value.count > 1 }.keys)
+        let pinned = Set(PinnedApps.decode(pinnedRaw).map(\.id))
+        let titles = PinnedApps.titles()
         ForEach(candidates) { c in
-            let added = links.filter { $0.hostID == c.id }
-            // None added: the ones last seen open there.
-            let mine = added.isEmpty ? PinnedApps.decode(recentRaw).filter { $0.hostID == c.id } : added
-            let headerName = dupNames.contains(c.name) ? "\(c.name) · \(c.id.prefix(4))" : c.name
-            Section {
-                ForEach(mine) { link in
-                    Button { model.open(app: link) } label: {
-                        HStack(spacing: 12) {
-                            SavedAppIcon(link: link)
-                                .frame(width: 34, height: 34)
-                            .opacity(c.reach == .offline ? 0.55 : 1)
-                            Text(link.appName)
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(c.reach == .offline ? .secondary : .primary)
-                            Spacer()
-                        }
+            let mine = PinnedApps.sorted(PinnedApps.listed(pinnedRaw, recentRaw, c, query: query), sort, orderRaw, pinnedRaw,
+                                         host: c.id, id: \.appID, name: \.appName)
+            if query.isEmpty || !mine.isEmpty {
+                Section {
+                    ForEach(mine) { link in
+                        row(link, c, title: titles[link.id] ?? "", added: pinned.contains(link.id))
                     }
-                    .disabled(c.reach == .offline && !model.canWake(c))
-                    .contextMenu {
-                        if !added.isEmpty {
-                            Button(role: .destructive) { PinnedApps.remove(&pinnedRaw, link) } label: {
-                                Label("从窗口页移除", systemImage: "minus.circle")
-                            }
-                        }
-                    }
-                    .accessibilityLabel("在 \(c.name) 上打开 \(link.appName)")
-                }
-                if c.reach != .offline {
-                    Button { model.connect(c) } label: {
-                        Label(added.isEmpty ? "连接后添加应用" : "连接", systemImage: "plus.circle")
-                    }
-                } else if model.canWake(c) {
-                    Button { model.wake(c) } label: {
-                        Label("唤醒电脑", systemImage: "power")
+                } header: {
+                    ComputerHeader(name: dupNames.contains(c.name) ? "\(c.name) · \(c.id.prefix(4))" : c.name, state: model.headerState(c), on: c.found) {
+                        if query.isEmpty { ComputerDots(id: c.id, name: c.name, page: .windows) }
                     }
                 }
-            } header: {
-                ComputerHeader(name: headerName, state: c.reach.text, on: c.found)
             }
         }
+    }
+
+    private func row(_ link: RemoteAppLink, _ c: Computer, title: String, added: Bool) -> some View {
+        let off = c.reach == .offline
+        return Button { model.open(app: link) } label: {
+            HStack(spacing: 12) {
+                SavedAppIcon(link: link)
+                    .frame(width: 34, height: 34)
+                    .opacity(off ? 0.55 : 1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(found(query, in: link.appName))
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(off ? Color.secondary : Color.primary)
+                    Text(found(query, in: title.isEmpty ? "上次开着" : title + " · 上次开着"))
+                        .font(.subheadline).foregroundStyle(Color.secondary)
+                }
+                .lineLimit(1)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color(uiColor: .tertiaryLabel))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(off && !model.canWake(c))
+        .contextMenu {
+            if added {
+                Button(role: .destructive) { PinnedApps.remove(&pinnedRaw, link) } label: {
+                    Label("从窗口页移除", systemImage: "minus.circle")
+                }
+            }
+        }
+        .accessibilityLabel("在 \(c.name) 上打开 \(link.appName)")
     }
 }
 
@@ -213,25 +315,30 @@ extension Computer.Reach {
     }
 }
 
-/// A computer's section header on 窗口: a dot, its name, and whether it is reachable.
-struct ComputerHeader: View {
+/// A computer's section header on 窗口 and 终端: a dot, its name, whether it is reachable, and what can
+/// be done with it at the right.
+struct ComputerHeader<Trailing: View>: View {
     let name: String
     let state: String
     let on: Bool
+    @ViewBuilder var trailing: Trailing
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 7) {
             Circle().fill(on ? Color.green : Color(.tertiaryLabel)).frame(width: 7, height: 7)
-            Image(systemName: "laptopcomputer")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-            Spacer()
-            Text(state)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(on ? Color.green : .secondary)
+            Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary).lineLimit(1)
+            Text(state).font(.footnote).foregroundStyle(Color.secondary).layoutPriority(1)
+            Spacer(minLength: 8)
+            trailing
         }
+        .frame(minHeight: 32)
         .textCase(nil)
+    }
+}
+
+extension ComputerHeader where Trailing == EmptyView {
+    init(name: String, state: String, on: Bool) {
+        self.init(name: name, state: state, on: on) { EmptyView() }
     }
 }
 
@@ -285,10 +392,6 @@ private struct AddWindowsSheet: View {
     }
 }
 
-private enum WindowSort: String, CaseIterable {
-    case manual = "手动排序", recent = "按最近", name = "按应用名"
-}
-
 /// One app's open windows, as shown in the list (terminal and need-you windows left out).
 private struct AppGroup: Identifiable {
     let app: AppEntry
@@ -300,9 +403,17 @@ private struct WindowList: View {
     @EnvironmentObject private var model: AppModel
     let snapshot: StateSnapshot
     let query: String
-    @AppStorage("windowOrder") private var sort: WindowSort = .manual
+    @AppStorage("windowOrder") private var sort: ListSort = .manual
+    @AppStorage(ManualOrder.key) private var orderRaw = ""
     @AppStorage(PinnedApps.key) private var pinnedRaw = "[]"
-    @Binding var adding: Bool
+    @AppStorage(PinnedApps.recentKey) private var recentRaw = "[]"
+
+    /// The apps the page lists: the ones put on it, or all with windows while there are none.
+    static func onPage(_ s: StateSnapshot, _ pinnedRaw: String) -> [AppEntry] {
+        let open = s.apps.filter { $0.category != "terminal" && !$0.windows.isEmpty }
+        let ids = PinnedApps.shown(open: open.map(\.id), added: PinnedApps.ids(pinnedRaw, host: s.host.hostID))
+        return open.filter { ids.contains($0.id) }
+    }
 
     var body: some View {
         let q = query.trimmingCharacters(in: .whitespaces)
@@ -324,15 +435,10 @@ private struct WindowList: View {
             let ws = app.windows.filter { !urgentIDs.contains($0.windowID) && match(app.name, $0.title) }
             return ws.isEmpty ? nil : AppGroup(app: app, windows: ws)
         }
-        switch sort {
-        case .name:
-            groups.sort { $0.app.name.localizedStandardCompare($1.app.name) == .orderedAscending }
-        case .manual:
-            // In the order they were added, or dragged into; ones found by a search but not added last.
-            let order = PinnedApps.order(pinnedRaw, host: snapshot.host.hostID)
-            groups.sort { (order.firstIndex(of: $0.app.id) ?? .max) < (order.firstIndex(of: $1.app.id) ?? .max) }
-        case .recent: break
-        }
+        // Ones found by a search but not on the page come last.
+        groups = PinnedApps.sorted(groups, sort, orderRaw, pinnedRaw, host: snapshot.host.hostID, id: \.app.id, name: \.app.name)
+        let elsewhere = q.isEmpty ? [] : PinnedApps.computers(model, pinnedRaw, except: snapshot.host.hostID)
+            .filter { !PinnedApps.listed(pinnedRaw, recentRaw, $0, query: q).isEmpty }
         // AI apps on the computer that aren't open, for the empty state.
         let idle = snapshot.apps.filter { $0.isAICoding && $0.windows.isEmpty && ($0.installedGUI || $0.installedCLI) }
         let nothingOpen = snapshot.apps.allSatisfy { $0.windows.isEmpty || $0.category == "terminal" } 
@@ -353,7 +459,7 @@ private struct WindowList: View {
             if !urgentWins.isEmpty {
                 Section("等你处理") {
                     ForEach(urgentWins, id: \.1.windowID) { app, w in
-                        AppRow(app: app, window: w, showStatus: true)
+                        AppRow(app: app, window: w, showStatus: true, query: q)
                     }
                 }
             }
@@ -362,26 +468,20 @@ private struct WindowList: View {
                 Section {
                     ForEach(groups) { g in
                         VStack(spacing: 0) {
-                            AppRow(app: g.app, window: g.windows[0], showStatus: true)
+                            AppRow(app: g.app, window: g.windows[0], showStatus: true, query: q)
                             ForEach(g.windows.dropFirst()) { w in
-                                Divider().padding(.leading, 46)
+                                Divider().padding(.leading, 46).padding(.top, 10)
                                 SubWindowRow(app: g.app, window: w, index: g.app.windows.firstIndex(where: { $0.windowID == w.windowID }) ?? 0)
-                                    .padding(.vertical, 8)
+                                    .padding(.top, 10)
                             }
                         }
                     }
-                    // 手动排序: long press and drag an app to its place.
-                    .onMove(perform: sort == .manual && q.isEmpty && !everything ? { from, to in
-                        PinnedApps.move(&pinnedRaw, host: snapshot.host.hostID, ids: groups.map(\.app.id), from: from, to: to)
-                    } : nil)
-                    Button { adding = true } label: {
-                        Label(pinned.isEmpty ? "只显示常用的应用…" : "添加应用", systemImage: pinned.isEmpty ? "line.3.horizontal.decrease.circle" : "plus.circle")
-                    }
                 } header: {
-                    HStack {
-                        ComputerHeader(name: snapshot.host.hostname.isEmpty ? "这台电脑" : snapshot.host.hostname, state: "已连接", on: true)
-                        Spacer()
-                        ConnectedComputerMenu(snapshot: snapshot, sort: $sort)
+                    ComputerHeader(name: model.computerNames[snapshot.host.hostID] ?? (snapshot.host.hostname.isEmpty ? "这台电脑" : snapshot.host.hostname),
+                                   state: "已连接", on: true) {
+                        if q.isEmpty {
+                            ComputerDots(id: snapshot.host.hostID, name: model.computerNames[snapshot.host.hostID] ?? snapshot.host.hostname, page: .windows)
+                        }
                     }
                 } footer: {
                     if everything, !pinned.isEmpty, !groups.isEmpty, q.isEmpty {
@@ -390,7 +490,7 @@ private struct WindowList: View {
                 }
             }
 
-            if q.isEmpty { OtherComputersPinned(except: snapshot.host.hostID) }
+            OtherComputersPinned(except: snapshot.host.hostID, query: q)
 
             if nothingOpen && q.isEmpty {
                 Section {
@@ -411,13 +511,12 @@ private struct WindowList: View {
                         ForEach(idle) { IdleAIRow(app: $0) }
                     }
                 }
-            } else if !q.isEmpty && groups.isEmpty && urgentWins.isEmpty {
+            } else if !q.isEmpty && groups.isEmpty && urgentWins.isEmpty && elsewhere.isEmpty {
                 ContentUnavailableView.search(text: q)
                     .listRowBackground(Color.clear)
             }
         }
         .listStyle(.insetGrouped)
-        .sheet(isPresented: $adding) { AddWindowsSheet(snapshot: snapshot) }
     }
 }
 
@@ -428,6 +527,7 @@ private struct AppRow: View {
     let app: AppEntry
     let window: WindowInfo
     var showStatus = false
+    var query = ""
 
     var body: some View {
         let w = window
@@ -439,10 +539,10 @@ private struct AppRow: View {
                 AppIconView(app: app, size: 34)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text(app.name).font(.body.weight(.semibold)).lineLimit(1)
+                        Text(found(query, in: app.name)).font(.body.weight(.semibold)).lineLimit(1)
                         if showStatus, let status { AIStatusBadge(status: status) }
                     }
-                    Text(w.minimized ? "已最小化" : w.otherSpace ? "\(subtitle) · 在别的桌面" : subtitle)
+                    Text(found(query, in: w.minimized ? "已最小化" : w.otherSpace ? "\(subtitle) · 在别的桌面" : subtitle))
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 8)
@@ -719,7 +819,7 @@ struct NotConnectedView: View {
         ContentUnavailableView {
             Label(model.connection.isConnecting ? "正在连接…" : "还没连接电脑", systemImage: "laptopcomputer")
         } description: {
-            Text("选一台电脑，或者扫电脑上的二维码。")
+            Text("先选一台电脑。")
         } actions: {
             Button("选择电脑") { model.showComputers = true }
                 .glassProminentButtonStyle()
@@ -815,49 +915,3 @@ struct AIStatusBadge: View {
         .onAppear { pulse = true }
     }
 }
-
-/// The whole screen (menu bar and Dock included), as a button in the top bar; a menu when there are
-/// several displays.
-/// The connected computer's ⋯ on 窗口, in place of the toolbar's capsule and buttons: the whole
-/// desktop, the order, what it can do (files, ports, power), windows to restore, and 断开连接.
-private struct ConnectedComputerMenu: View {
-    @EnvironmentObject private var model: AppModel
-    let snapshot: StateSnapshot
-    @Binding var sort: WindowSort
-    @State private var confirming: PowerAction?
-
-    var body: some View {
-        let host = snapshot.host
-        Menu {
-            ForEach(snapshot.displays) { d in
-                Button { model.streaming = .desktop(d) } label: {
-                    Label(snapshot.displays.count > 1 ? model.displayLabel(d, in: snapshot.displays) : "整个桌面",
-                          systemImage: "desktopcomputer")
-                }
-            }
-            Picker(selection: $sort) {
-                ForEach(WindowSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            } label: { Label("排序：\(sort.rawValue)", systemImage: "arrow.up.arrow.down") }
-            .pickerStyle(.menu)
-            if host.resizedWindows > 0 {
-                Button { model.restore(nil) } label: {
-                    Label("还原 \(host.resizedWindows) 个调成手机尺寸的窗口", systemImage: "arrow.uturn.backward")
-                }
-            }
-            Divider()
-            ChatButton(model: model)
-            Button { model.filesSheet = true } label: { Label("电脑文件", systemImage: "folder") }
-            Button { model.portForwardSheet = true } label: { Label("端口转发", systemImage: "arrow.left.arrow.right") }
-            PowerMenu(host: host, confirming: $confirming)
-            Button(role: .destructive) { model.disconnect() } label: { Label("断开连接", systemImage: "xmark.circle") }
-        } label: {
-            Image(systemName: host.resizedWindows > 0 ? "ellipsis.circle.fill" : "ellipsis.circle")
-                .foregroundStyle(host.resizedWindows > 0 ? Color.orange : Color.accentColor)
-                .imageScale(.large)
-        }
-        .textCase(nil)
-        .accessibilityLabel("\(host.hostname.isEmpty ? "这台电脑" : host.hostname) 的更多操作")
-        .powerConfirmation($confirming, host: host.hostname, model: model)
-    }
-}
-

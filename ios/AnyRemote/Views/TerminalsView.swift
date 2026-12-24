@@ -5,26 +5,89 @@ import SwiftUI
 struct TerminalsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var query = ""
-    @State private var newOn = false
+    @State private var searching = false
+    @State private var sorting = false
     @State private var addingSSH = false
     @AppStorage(SavedTerminals.key) private var savedRaw = ""
+    @AppStorage("terminalOrder") private var sort: ListSort = .manual
+    @AppStorage(ManualOrder.key) private var orderRaw = ""
 
     var body: some View {
         NavigationStack(path: $model.terminalPath) {
-            list
-                .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索终端或服务器")
+            Group {
+                if sorting { SortPage(sort: $sort, orderRaw: $orderRaw, groups: groups) } else { list }
+            }
                 .navigationTitle("终端")
-                .navigationBarTitleDisplayMode(.inline)
+                .toolbarTitleDisplayMode(.inlineLarge)
+                .toolbar {
+                    if sorting {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { withAnimation { sorting = false } }.fontWeight(.semibold)
+                        }
+                    } else {
+                        ToolbarItemGroup(placement: .topBarTrailing) {
+                            SearchButton(label: "搜索终端或服务器", searching: $searching)
+                            SortButton(sorting: $sorting)
+                            Button { addingSSH = true } label: { Image(systemName: "plus") }
+                                .accessibilityLabel("添加 SSH 服务器")
+                        }
+                    }
+                }
+                .pageSearch($query, $searching, prompt: "搜索终端或服务器")
                 .navigationDestination(for: TermSession.self) { s in
                     TerminalScreen(session: s)
                 }
-                .sheet(isPresented: $newOn) { NewTerminalSheet() }
+                .sheet(isPresented: Binding(get: { model.newTerminalSheet && model.streaming == nil }, set: { model.newTerminalSheet = $0 })) { NewTerminalSheet() }
+                .groupNamePrompt(on: .terminals)
                 .sheet(isPresented: $addingSSH) { SSHHostEditor(host: SSHHost()) }
         }
     }
 
     private var connected: StateSnapshot? {
         model.connection.phase == .connected ? model.snapshot : nil
+    }
+
+    /// A computer's terminals in the order picked. They come oldest first: 按最近 turns them round.
+    private func ordered<T>(_ items: [T], _ list: String, id: (T) -> String, name: (T) -> String) -> [T] {
+        switch sort {
+        case .manual: ManualOrder.apply(items, ManualOrder.decode(orderRaw)[list] ?? [], id: id)
+        case .recent: items.reversed()
+        case .name: items.sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }
+        }
+    }
+
+    private static func title(_ s: TermSession) -> String { s.title.isEmpty ? "终端" : s.title }
+
+    /// What 排序 lists: each computer's terminals, then the servers.
+    private var groups: [SortPage.Group] {
+        func icon(_ name: String) -> AnyView { AnyView(Image(systemName: name).font(.title3).foregroundStyle(Color.accentColor)) }
+        var out: [SortPage.Group] = []
+        let here = connected?.host.hostID ?? ""
+        if let snap = connected {
+            let list = ManualOrder.terminals(here)
+            let mine = ordered(snap.sessions.filter(\.running), list, id: \.sessionID, name: Self.title)
+            if !mine.isEmpty {
+                out.append(.init(id: list, header: AnyView(ComputerHeader(name: name(of: snap), state: "已连接", on: true)),
+                                 items: mine.map { .init(id: $0.sessionID, name: Self.title($0), icon: icon("apple.terminal")) }))
+            }
+        }
+        let last = SavedTerminals.decode(savedRaw)
+        for c in model.computers.mine where c.id != here && (c.reach != .offline || model.canWake(c)) {
+            guard let mine = last[c.id], !mine.isEmpty else { continue }
+            let list = ManualOrder.terminals(c.id)
+            out.append(.init(id: list, header: AnyView(ComputerHeader(name: c.name, state: c.reach.text, on: c.found)),
+                             items: ordered(mine, list, id: \.id, name: \.name).map { .init(id: $0.id, name: $0.name, icon: icon("apple.terminal")) }))
+        }
+        if !model.sshHosts.isEmpty {
+            out.append(.init(id: ManualOrder.servers, header: AnyView(Text("服务器")),
+                             items: ordered(model.sshHosts, ManualOrder.servers, id: \.id, name: \.displayTitle)
+                                 .map { .init(id: $0.id, name: $0.displayTitle, icon: icon($0.isDesktop ? "display" : "terminal")) }))
+        }
+        return out
+    }
+
+    private func name(of snap: StateSnapshot) -> String {
+        model.computerNames[snap.host.hostID] ?? (snap.host.hostname.isEmpty ? "这台电脑" : snap.host.hostname)
     }
 
     private func match(_ s: String) -> Bool {
@@ -34,10 +97,13 @@ struct TerminalsView: View {
 
     private var list: some View {
         let snap = connected
-        let sessions = (snap?.sessions ?? []).filter { $0.running && match($0.title.isEmpty ? "终端" : $0.title) }
+        let q = query.trimmingCharacters(in: .whitespaces)
+        let hereID = snap?.host.hostID ?? ""
+        let sessions = ordered((snap?.sessions ?? []).filter { $0.running && match(Self.title($0)) },
+                               ManualOrder.terminals(hereID), id: \.sessionID, name: Self.title)
         let urgent = sessions.filter { model.status(of: $0)?.needsYou == true }
         let calm = sessions.filter { model.status(of: $0)?.needsYou != true }
-        let here = snap?.host.hostID ?? ""
+        let here = hereID
         let last = SavedTerminals.decode(savedRaw)
         let others = model.computers.mine.filter { c in
             c.id != here && (match(c.name) || last[c.id]?.contains { match($0.name) } == true)
@@ -54,13 +120,13 @@ struct TerminalsView: View {
                     ForEach(urgent) { SessionRow(session: $0) }
                 }
             }
-            if let snap {
+            if let snap, q.isEmpty || !calm.isEmpty {
                 Section {
                     ForEach(calm) { SessionRow(session: $0) }
-                    Button { newOn = true } label: { Label("新建终端", systemImage: "plus.circle") }
                 } header: {
-                    ComputerHeader(name: model.computerNames[here] ?? (snap.host.hostname.isEmpty ? "这台电脑" : snap.host.hostname),
-                                   state: "已连接", on: true)
+                    ComputerHeader(name: name(of: snap), state: "已连接", on: true) {
+                        if q.isEmpty { ComputerDots(id: here, name: name(of: snap), page: .terminals) }
+                    }
                 } footer: {
                     if sessions.isEmpty {
                         Text("终端在电脑上一直运行，手机断开后再连上还能接着用。")
@@ -69,17 +135,15 @@ struct TerminalsView: View {
             }
             ForEach(actionable) { c in
                 Section {
-                    ForEach((last[c.id] ?? []).filter { match($0.name) || match(c.name) }) { SavedTerminalRow(terminal: $0, computer: c) }
-                    if c.reach != .offline {
-                        Button { model.switchTo(c) } label: { Label("连接", systemImage: "bolt.horizontal") }
-                    } else {
-                        Button { model.wake(c) } label: { Label("唤醒电脑", systemImage: "power") }
-                    }
+                    ForEach(ordered((last[c.id] ?? []).filter { match($0.name) || match(c.name) },
+                                    ManualOrder.terminals(c.id), id: \.id, name: \.name)) { SavedTerminalRow(terminal: $0, computer: c) }
                 } header: {
-                    ComputerHeader(name: displayName(c), state: c.reach.text, on: c.found)
+                    ComputerHeader(name: displayName(c), state: model.headerState(c), on: c.found) {
+                        if q.isEmpty { ComputerDots(id: c.id, name: displayName(c), page: .terminals) }
+                    }
                 }
             }
-            SSHServersSection(adding: $addingSSH)
+            SSHServersSection(adding: $addingSSH, query: q, sort: sort)
             if !sleeping.isEmpty {
                 Section("离线电脑") {
                     ForEach(sleeping) { c in
@@ -97,13 +161,13 @@ struct TerminalsView: View {
                     }
                 }
             }
-            Section {
-                Button { addingSSH = true } label: { Label("添加 SSH 服务器", systemImage: "server.rack") }
-            } footer: {
-                Text("没装 AnyRemote 的服务器，用 SSH 打开它的终端。")
-            }
         }
         .listStyle(.insetGrouped)
+        .overlay {
+            if !q.isEmpty, sessions.isEmpty, others.isEmpty, !model.sshHosts.contains(where: { $0.matches(q) }) {
+                ContentUnavailableView.search(text: q)
+            }
+        }
         .refreshable {
             model.refreshState()
             try? await Task.sleep(for: .milliseconds(400))

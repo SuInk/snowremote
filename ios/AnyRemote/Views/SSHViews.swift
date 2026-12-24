@@ -10,56 +10,94 @@ import UIKit
 struct SSHServersSection: View {
     @EnvironmentObject private var model: AppModel
     @Binding var adding: Bool
-    @State private var editing: SSHHost?
-    @State private var deleting: SSHHost?
-    @State private var opened: SSHHost?
+    var query = ""
+    var sort: ListSort = .manual
+    @AppStorage(ManualOrder.key) private var orderRaw = ""
+
+    private var shown: [SSHHost] {
+        let list = model.sshHosts.filter { query.isEmpty || $0.matches(query) }
+        switch sort {
+        case .manual: return ManualOrder.apply(list, ManualOrder.decode(orderRaw)[ManualOrder.servers] ?? [], id: \.id)
+        case .recent: return list.reversed()
+        case .name: return list.sorted { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }
+        }
+    }
 
     var body: some View {
         // Only once a server is added: adding one is in the + menu.
-        if !model.sshHosts.isEmpty { section }
+        if !shown.isEmpty { section }
     }
 
     private var section: some View {
         Section {
-            ForEach(model.sshHosts) { h in
-                Button {
-                    opened = h
-                } label: {
-                    SSHHostRow(host: h)
-                }
-                .swipeActions {
-                    Button("删除", role: .destructive) { deleting = h }
-                    Button("编辑") { editing = h }.tint(.gray)
-                }
-                .contextMenu {
-                    Button { opened = h } label: { Label("连接", systemImage: "terminal") }
-                    Button { editing = h } label: { Label("编辑", systemImage: "pencil") }
-                    Button(role: .destructive) { deleting = h } label: { Label("删除", systemImage: "trash") }
-                }
-            }
+            ForEach(shown) { ServerRow(host: $0, dots: query.isEmpty) }
         } header: {
             Text("服务器")
         }
-        .sheet(item: $editing) { h in
-            SSHHostEditor(host: h)
+    }
+}
+
+/// One server, and what its menu opens. The row presents them itself: on the section, 编辑 closed again at once.
+private struct ServerRow: View {
+    @EnvironmentObject private var model: AppModel
+    let host: SSHHost
+    let dots: Bool
+    @State private var editing = false
+    @State private var deleting = false
+    @State private var opened = false
+
+    private var menu: some View {
+        ServerMenu(host: host, open: { opened = true }, edit: { editing = true }, delete: { deleting = true })
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button { opened = true } label: { SSHHostRow(host: host).contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+            if dots { HeaderDots(name: host.displayTitle) { menu } }
         }
-        .fullScreenCover(item: $opened) { h in
-            if h.isDesktop {
-                RemoteDesktopScreen(host: h, core: model.core)
+        .swipeActions {
+            Button("删除", role: .destructive) { deleting = true }
+            Button("编辑") { editing = true }.tint(.gray)
+        }
+        .contextMenu { menu }
+        .sheet(isPresented: $editing) { SSHHostEditor(host: host) }
+        .fullScreenCover(isPresented: $opened) {
+            if host.isDesktop {
+                RemoteDesktopScreen(host: host, core: model.core)
             } else {
-                SSHTerminalScreen(host: h, core: model.core)
+                SSHTerminalScreen(host: host, core: model.core)
             }
         }
-        .confirmationDialog(
-            "删除「\(deleting?.displayTitle ?? "")」？",
-            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-            titleVisibility: .visible,
-            presenting: deleting
-        ) { h in
-            Button("删除服务器", role: .destructive) { model.removeSSHHost(h) }
-        } message: { _ in
+        .confirmationDialog("删除「\(host.displayTitle)」？", isPresented: $deleting, titleVisibility: .visible) {
+            Button("删除服务器", role: .destructive) { model.removeSSHHost(host) }
+        } message: {
             Text("服务器上的东西不受影响，以后可以再添加。")
         }
+    }
+}
+
+extension SSHHost {
+    func matches(_ q: String) -> Bool { [displayTitle, addr].contains { $0.localizedCaseInsensitiveContains(q) } }
+}
+
+/// A server's ⋯, and what holding it opens.
+private struct ServerMenu: View {
+    @Environment(\.menuPick) private var pick
+    let host: SSHHost
+    let open: () -> Void
+    let edit: () -> Void
+    let delete: () -> Void
+
+    var body: some View {
+        if host.isDesktop {
+            Button { pick(open) } label: { Label("桌面", systemImage: "display") }
+        } else {
+            Button { pick(open) } label: { Label("新建终端", systemImage: "plus.rectangle") }
+        }
+        Button { pick(edit) } label: { Label("编辑", systemImage: "pencil") }
+        Divider()
+        Button(role: .destructive) { pick(delete) } label: { Label("删除", systemImage: "trash") }
     }
 }
 
@@ -138,22 +176,17 @@ struct SSHHostEditor: View {
                     }
                 }
                 Section {
-                    TextField("名称（可不填）", text: $name)
-                    TextField("地址，例如 192.168.1.20 或 example.com", text: $addr)
+                    field("地址", "192.168.1.20 或 example.com", $addr)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    LabeledContent("端口") {
-                        TextField(String(Self.defaultPort(kind)), text: $port)
-                            .keyboardType(.numberPad)
-                            .multilineTextAlignment(.trailing)
-                    }
-                    TextField(kind == "vnc" ? "用户名（连 Mac 时填）" : "用户名", text: $user)
+                    field("端口", String(Self.defaultPort(kind)), $port)
+                        .keyboardType(.numberPad)
+                    field("用户名", kind == "vnc" ? "连 Mac 时填" : "必填", $user)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .textContentType(.username)
-                } header: {
-                    Text("服务器")
+                    field("名称", "可不填", $name)
                 }
 
                 if kind == "ssh" {
@@ -191,7 +224,7 @@ struct SSHHostEditor: View {
                     }
                 }
             }
-            .navigationTitle(isNew ? "添加服务器" : "编辑服务器")
+            .navigationTitle(isNew ? "添加电脑" : "编辑")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -204,6 +237,12 @@ struct SSHHostEditor: View {
             }
         }
         .presentationDetents([.large])
+    }
+
+    private func field(_ title: String, _ hint: String, _ text: Binding<String>) -> some View {
+        LabeledContent(title) {
+            TextField(hint, text: text).multilineTextAlignment(.trailing).accessibilityLabel(title)
+        }
     }
 
     private func save() {

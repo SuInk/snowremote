@@ -102,6 +102,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// One of those that was tapped (host ID, terminal), to open once its computer is connected.
     var wantedTerminal by mutableStateOf<Pair<String, SavedTerminal>?>(null)
         private set
+    /// What was picked in the ⋮ of a computer not connected yet (its host ID), to open once it is.
+    private var wantedPlace: Pair<String, ComputerPlace>? = null
+    /// 新建终端 on the connected computer: what it starts with is being picked, over 终端.
+    var newTerminalSheet by mutableStateOf(false)
+    /// The computer something is to be opened on once it is connected.
+    val wantedHost: String? get() = wantedTerminal?.first ?: wantedPlace?.first
     private var active = false
     private var reconnectHostId = ""
     private var reconnectTries = 0
@@ -255,9 +261,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                         stopReconnecting()
                         val auto = autoConnecting
                         autoConnecting = false
+                        if (wantedName.isNotEmpty()) setPrefs(s.host.hostId, prefsOf(s.host.hostId).copy(name = wantedName))
+                        wantedName = ""
                         if (was != ConnectionState.PHASE_CONNECTED && !reconnected && !auto) {
-                            // Picked from 设备 (or 设置): on to its windows.
-                            if (tab == Tab.SETTINGS || tab == Tab.DEVICES) tab = Tab.WINDOWS
+                            // Picked from 设备 (or 设置): on to its windows, unless something else of it was.
+                            if (wantedPlace?.first == s.host.hostId) Unit
+                            else if (tab == Tab.SETTINGS || tab == Tab.DEVICES) tab = Tab.WINDOWS
                         }
                     }
                     ConnectionState.PHASE_FAILED -> {
@@ -272,7 +281,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                                 stopReconnecting()
                                 streaming = null
                                 // One being woken is tried a few times before it answers.
-                                if (wantedTerminal?.first !in tools.waking) wantedTerminal = null
+                                if (wantedHost !in tools.waking) { wantedTerminal = null; wantedPlace = null }
                             }
                         }
                         icons.clear()
@@ -297,8 +306,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 unlock.noteLocked(snapshot?.host, s.host)
                 snapshot = s
                 keepTerminals(s.host.hostId, SavedTerminal.from(s.sessions))
+                lists.saw(s)
                 openCreated(s)
                 openWanted(s)
+                appLinks.openPending(s)
                 reopenLast(s)
                 loadIcons(s)
                 loadThumbnails(s)
@@ -433,13 +444,18 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /// A computer at an address typed in, as on a ZeroTier or EasyTier network: null, or what is wrong
     /// with it. The first time, the person at the computer is asked; from then on it is in the list.
-    fun connectTo(address: String): String? {
+    /// named: what to call it on this phone, once connected; "" its own name.
+    fun connectTo(address: String, named: String = ""): String? {
         val ep = Mobilecore.addressEndpoint(address)
         if (ep.isEmpty()) return "这不像一个地址，应该像 10.147.17.20 这样"
         streaming = null
         connect(ep, ask = true)
+        wantedName = named.trim()
         return null
     }
+
+    /// What to call the computer being connected to by its address, once it answers.
+    private var wantedName = ""
 
     /// On the AnyRemote account, or with a Tailscale or Headscale one kept on this phone.
     val onSomeAccount: Boolean get() = account.signedIn || tailnet.status.running || !tailnet.status.accounts.isNullOrEmpty()
@@ -451,10 +467,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val offAccounts: Boolean get() = tailnet.needsLogin && !account.signedIn && !wireguard.inUse
 
     /// ask: a computer that doesn't know this phone may ask its person to let it in. Only for one tapped.
-    /// keepWanted: on the way to the terminal tapped, not to another computer.
+    /// keepWanted: on the way to the terminal tapped or what was picked in ⋮, not to another computer.
     fun connect(endpoints: String, auto: Boolean = false, ask: Boolean = false, keepWanted: Boolean = false) {
         stopReconnecting()
-        if (!keepWanted) wantedTerminal = null
+        wantedName = ""
+        if (!keepWanted) { wantedTerminal = null; wantedPlace = null }
         if (!auto) lastOpen = null // another computer picked: not back to the last picture
         autoConnecting = auto
         pendingEndpoints = endpoints
@@ -519,6 +536,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun disconnect() {
         stopReconnecting()
         wantedTerminal = null
+        wantedPlace = null
         core?.disconnect()
     }
 
@@ -690,8 +708,37 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// Goes back to a terminal from last time: connects to its computer (waking it when it sleeps) and
     /// opens it there.
     fun openSaved(t: SavedTerminal, c: Computer) {
-        lastOpen = null
+        wantedPlace = null
         wantedTerminal = c.id to t
+        dialToOpen(c)
+    }
+
+    /// Something in a computer's ⋮: at once when it is connected, else once it is (waking it when it
+    /// sleeps), so that ⋮ has the same in it either way.
+    fun open(place: ComputerPlace, c: Computer) {
+        if (connection.connected && connection.host.hostId == c.id && snapshot != null) return go(place)
+        wantedTerminal = null
+        wantedPlace = c.id to place
+        dialToOpen(c)
+    }
+
+    /// Something of the computer connected.
+    private fun go(place: ComputerPlace) {
+        when (place) {
+            ComputerPlace.DESKTOP -> snapshot?.displays?.let { d -> d.firstOrNull { it.main } ?: d.firstOrNull() }?.let { open(it) }
+            ComputerPlace.WINDOWS -> tab = Tab.WINDOWS
+            ComputerPlace.TERMINALS -> tab = Tab.TERMINALS
+            ComputerPlace.NEW_TERMINAL -> { tab = Tab.TERMINALS; newTerminalSheet = true }
+            ComputerPlace.SEND -> tools.sending = true
+            ComputerPlace.CHAT -> tools.chatSheet = true
+            ComputerPlace.BROWSE -> tools.filesSheet = true
+            ComputerPlace.FORWARDS -> forwards.sheet = true
+        }
+    }
+
+    /// Connects for what is to be opened there.
+    private fun dialToOpen(c: Computer) {
+        lastOpen = null
         when {
             c.reach == Computer.Reach.OFFLINE && tools.canWake(c) -> tools.wake(c)
             dialing(c) -> autoConnecting = false
@@ -700,6 +747,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun openWanted(s: StateSnapshot) {
+        wantedPlace?.takeIf { it.first == s.host.hostId && connection.connected }?.let { (_, place) ->
+            wantedPlace = null
+            go(place)
+        }
         val (host, want) = wantedTerminal ?: return
         if (host != s.host.hostId) return // the last news of the computer being left
         wantedTerminal = null
@@ -1070,6 +1121,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun forget(c: Computer) {
         keepTerminals(c.id, emptyList())
+        lists.forget(c.id)
         saved = saved.filter { it.hostId != c.id }
         persistSaved()
         lookAtSaved()

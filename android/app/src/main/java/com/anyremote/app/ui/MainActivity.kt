@@ -1,6 +1,7 @@
 package com.anyremote.app.ui
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -28,6 +29,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             AnyRemoteTheme { Root(model) }
         }
+    }
+
+    /// Dark mode switched while open (the manifest keeps the activity): the clock and signal follow.
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (model.streaming == null) enableEdgeToEdge()
     }
 
     override fun onNewIntent(intent: Intent) {

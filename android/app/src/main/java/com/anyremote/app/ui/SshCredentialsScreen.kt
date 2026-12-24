@@ -1,5 +1,7 @@
 package com.anyremote.app.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.Switch
 import com.anyremote.app.core.UnlockModel
 import android.content.ClipData
@@ -103,12 +105,16 @@ internal fun SshCredentialsScreen(model: AppModel, onClose: () -> Unit) {
         }
     }
 
-    BackHandler { if (detail != null) detail = null else onClose() }
+    var trusted by remember { mutableStateOf(false) }
+    var copied by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val back = { if (detail != null) detail = null else if (trusted) trusted = false else onClose() }
+    BackHandler(onBack = back)
 
     Scaffold(topBar = {
         CenterAlignedTopAppBar(
-            title = { Text(detail?.name ?: "服务器密码和密钥", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            navigationIcon = { TextButton(onClick = { if (detail != null) detail = null else onClose() }) { Text("返回") } },
+            title = { Text(detail?.name ?: if (trusted) "信任的服务器" else "服务器密码和密钥", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            navigationIcon = { TextButton(onClick = back) { Text("返回") } },
         )
     }) { inner ->
         val pad = PaddingValues(start = 16.dp, end = 16.dp, top = inner.calculateTopPadding() + 8.dp, bottom = 24.dp)
@@ -117,7 +123,32 @@ internal fun SshCredentialsScreen(model: AppModel, onClose: () -> Unit) {
             LazyColumn(contentPadding = pad) { item { KeyDetail(d) } }
             return@Scaffold
         }
+        if (trusted) {
+            LazyColumn(contentPadding = pad) {
+                item {
+                    Group("") {
+                        if (known.isEmpty()) Row2("还没有信任的服务器", "", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        known.forEachIndexed { i, s ->
+                            if (i > 0) Divider()
+                            ForgetRow(s.server, s.fingerprint, mono = true) { core?.forgetSSHKnown(s.server); load() }
+                        }
+                    }
+                    Footer("第一次连接时核对过指纹的服务器。忘记后，下次连接会重新让你核对。")
+                }
+            }
+            return@Scaffold
+        }
         LazyColumn(contentPadding = pad, modifier = Modifier.fillMaxSize()) {
+            item {
+                Group("记住的密码") {
+                    if (passwords.isEmpty()) Row2("没有记住的密码", "", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    passwords.forEachIndexed { i, p ->
+                        if (i > 0) Divider()
+                        ForgetRow(p.label, p.target, mono = false) { core?.setSSHPassword(p.id, ""); load() }
+                    }
+                }
+                Footer("输入密码时选「连接并记住」，下次就不用再输。密码只存在这台手机上，点「忘记」可以删掉。")
+            }
             item {
                 Group("SSH 密钥") {
                     keys.forEachIndexed { i, k ->
@@ -134,34 +165,20 @@ internal fun SshCredentialsScreen(model: AppModel, onClose: () -> Unit) {
                                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            if (!k.isDevice) TextButton(onClick = { removing = k }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                            if (k.isDevice) TextButton(onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("SSH 公钥", k.publicKey))
+                                copied = true
+                            }) { Text(if (copied) "已复制" else "复制公钥") }
+                            else TextButton(onClick = { removing = k }) { Text("删除", color = MaterialTheme.colorScheme.error) }
                         }
                     }
                     if (keys.isNotEmpty()) Divider()
                     Row2("添加密钥", "＋", color = MaterialTheme.colorScheme.primary, onClick = { adding = true })
                 }
-                Footer("连接用密钥登录的服务器时，这些密钥都会试一遍。把这台手机的公钥加到服务器的 ~/.ssh/authorized_keys，或添加服务器已经认的私钥。")
+                Footer("把公钥加到服务器的 ~/.ssh/authorized_keys 里，以后登录不用输密码。")
             }
-            item {
-                Group("记住的密码") {
-                    if (passwords.isEmpty()) Row2("没有记住的密码", "", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    passwords.forEachIndexed { i, p ->
-                        if (i > 0) Divider()
-                        ForgetRow(p.label, p.target, mono = false) { core?.setSSHPassword(p.id, ""); load() }
-                    }
-                }
-                Footer("输入密码时选「连接并记住」，下次就不用再输。密码只存在这台手机上，点「忘记」可以删掉。")
-            }
-            item {
-                Group("信任的服务器") {
-                    if (known.isEmpty()) Row2("还没有信任的服务器", "", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    known.forEachIndexed { i, s ->
-                        if (i > 0) Divider()
-                        ForgetRow(s.server, s.fingerprint, mono = true) { core?.forgetSSHKnown(s.server); load() }
-                    }
-                }
-                Footer("第一次连接时核对过指纹的服务器。忘记后，下次连接会重新让你核对。")
-            }
+            item { Group("") { IconRow(Icons.Outlined.VerifiedUser, "信任的服务器", value = "${known.size} 台") { trusted = true } } }
         }
     }
 

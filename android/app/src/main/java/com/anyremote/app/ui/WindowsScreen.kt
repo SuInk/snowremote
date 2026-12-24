@@ -67,7 +67,22 @@ import com.anyremote.app.core.AIStatus
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.Checkbox
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import com.anyremote.app.core.Computer
+import com.anyremote.app.core.ManualOrder
+import com.anyremote.app.core.RemoteAppLink
+import com.anyremote.app.core.SeenApp
+import com.anyremote.app.core.byName
+import com.anyremote.app.core.lists
+import com.anyremote.app.core.tools
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -104,71 +119,34 @@ import com.anyremote.app.core.WindowInfo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/// The connected computer's windows, one row per app (direction B). The top bar holds the computer
-/// (it opens the 电脑 panel), search and the whole desktop; AI work that needs you sits on top.
+/// 窗口: each computer's apps, one row each: the connected one's live, the others' as last seen, a tap
+/// from opening. AI work that needs you sits on top.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WindowsScreen(model: AppModel) {
-    val snap = model.snapshot
-    val connected = snap != null && model.connection.connected
-    var searching by rememberSaveable { mutableStateOf(false) }
-    var query by rememberSaveable { mutableStateOf("") }
+    val snap = model.snapshot?.takeIf { model.connection.connected }
+    val bar = rememberPageBar()
+    var picking by remember { mutableStateOf(false) }
+    val others = otherComputers(model, snap?.host?.hostId)
+    // No computer to list windows of: the computers, one tap from their windows.
+    val none = snap == null && others.isEmpty()
     Scaffold(
         topBar = {
-            if (connected && searching) {
-                TopAppBar(
-                    title = {
-                        val focus = remember { FocusRequester() }
-                        TextField(
-                            value = query, onValueChange = { query = it },
-                            placeholder = { Text("搜索应用或窗口标题") },
-                            singleLine = true,
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
-                                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                            ),
-                            modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                        )
-                        LaunchedEffect(Unit) { focus.requestFocus() }
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = { searching = false; query = "" }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "关闭搜索") }
-                    },
-                    actions = {
-                        if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Outlined.Close, "清除") }
-                    },
-                )
-            } else {
-                CenterAlignedTopAppBar(
-                    title = { if (connected) ComputerCapsule(model, snap!!.host) else Text("窗口") },
-                    navigationIcon = {
-                        if (connected) IconButton(onClick = { searching = true }) { Icon(Icons.Outlined.Search, "搜索") }
-                    },
-                    actions = {
-                        if (connected) {
-                            if (snap!!.host.screenLocked) {
-                                Icon(Icons.Outlined.Lock, "电脑已锁屏", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 4.dp))
-                            }
-                            if (snap.displays.isNotEmpty()) DesktopButton(model, snap.displays)
-                        }
-                    },
-                )
+            TabTopBar("窗口", bar, "搜索应用或窗口", sorts = !none) {
+                IconButton(onClick = { picking = true }, enabled = snap != null) { Icon(Icons.Filled.Add, "选要显示的应用") }
             }
         },
     ) { inner ->
         Box(Modifier.padding(top = inner.calculateTopPadding()).fillMaxSize()) {
-            if (connected) {
-                WindowList(model, snap!!, if (searching) query.trim() else "")
-                // Fresh stills while the page is in view (not under a remote window).
-                LaunchedEffect(Unit) {
-                    while (true) {
-                        if (model.streaming == null) model.requestThumbnails()
-                        delay(model.thumbnailIntervalMs)
-                    }
+            if (none) ComputerList(model, query = bar.q)
+            else if (bar.sorting) SortPage(model, model.lists.windowSort, { model.lists.windowSort = it }, sortGroups(model, snap, others))
+            else WindowList(model, snap, others, bar.q)
+            // Fresh stills while the page is in view (not under a remote window).
+            if (snap != null) LaunchedEffect(Unit) {
+                while (true) {
+                    if (model.streaming == null) model.requestThumbnails()
+                    delay(model.thumbnailIntervalMs)
                 }
-            } else {
-                // No computer picked: the computers, one tap from their windows.
-                ComputerList(model)
             }
             // A file from the share sheet on its way to the computer.
             model.files.upload?.let {
@@ -178,9 +156,66 @@ fun WindowsScreen(model: AppModel) {
             }
         }
     }
+    if (picking && snap != null) PickAppsSheet(model, snap) { picking = false }
 }
 
-private enum class SortOrder(val label: String) { RECENT("按最近"), NAME("按应用名") }
+/// The computers with a section of their own, besides the connected one.
+private fun otherComputers(model: AppModel, except: String?): List<Computer> = model.computers.first.filter {
+    it.id != except && (it.reach != Computer.Reach.OFFLINE || model.tools.canWake(it))
+}
+
+/// The connected computer's apps with windows, less terminals (they live in their own tab), the latest first.
+private fun openApps(snapshot: StateSnapshot): List<AppEntry> = snapshot.apps
+    .filter { it.windows.isNotEmpty() && it.category != "terminal" }
+    .sortedByDescending { a -> a.windows.any { it.focused } }
+
+private fun nameOf(model: AppModel, h: HostInfo): String =
+    model.computers.first.firstOrNull { it.id == h.hostId }?.name ?: h.hostname.ifEmpty { "这台电脑" }
+
+/// What 排序 lists: each computer's apps, as the page has them.
+private fun sortGroups(model: AppModel, snap: StateSnapshot?, others: List<Computer>): List<SortGroup> = buildList {
+    val lists = model.lists
+    if (snap != null) {
+        val list = ManualOrder.windows(snap.host.hostId)
+        val apps = lists.sorted(lists.onPage(snap.host.hostId, openApps(snap)) { it.id }, lists.windowSort, list, true, { it.id }, { it.name })
+        if (apps.isNotEmpty()) add(SortGroup(list, { ComputerHeader(nameOf(model, snap.host), "已连接", true) },
+            apps.map { a -> SortItem(a.id, a.name) { AppIcon(model, a.id, a.name, 34.dp) } }))
+    }
+    for (c in others) {
+        val list = ManualOrder.windows(c.id)
+        val apps = lists.sorted(lists.seenOn(c, ""), lists.windowSort, list, true, { it.id }, { it.name })
+        if (apps.isNotEmpty()) add(SortGroup(list, { ComputerHeader(c.name, c.stateText, c.found) },
+            apps.map { a -> SortItem(a.id, a.name) { AppIcon(model, a.id, a.name, 34.dp) } }))
+    }
+}
+
+/// 窗口 › +: every app with a window open on the computer, a tick on the ones on the page.
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PickAppsSheet(model: AppModel, snapshot: StateSnapshot, close: () -> Unit) {
+    val host = snapshot.host.hostId
+    ModalBottomSheet(onDismissRequest = close) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp)) {
+            Text("选要显示的应用", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+            openApps(snapshot).sortedWith(compareBy(byName) { it.name }).forEach { app ->
+                val on = app.id in model.lists.pickedOn(host)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().toggleable(on, role = Role.Checkbox) { model.lists.togglePicked(host, app.id) }.padding(horizontal = 24.dp, vertical = 8.dp),
+                ) {
+                    AppIcon(model, app.id, app.name, 34.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Text(app.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Checkbox(on, null)
+                }
+            }
+            Text(
+                "选了应用后，窗口页只显示它们；一个都不选，就显示所有打开的窗口。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
 
 /// What the AI in a window is doing, as the row's second line.
 private fun AIStatus.doing(): String = when (this) {
@@ -195,35 +230,34 @@ private fun matches(app: AppEntry, w: WindowInfo?, q: String) =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun WindowList(model: AppModel, snapshot: StateSnapshot, query: String) {
-    var sort by rememberSaveable { mutableStateOf(SortOrder.RECENT) }
+private fun WindowList(model: AppModel, snapshot: StateSnapshot?, others: List<Computer>, query: String) {
     var refreshing by remember { mutableStateOf(false) }
     var sheetFor by remember { mutableStateOf<Pair<AppEntry, WindowInfo>?>(null) }
     var resizeFor by remember { mutableStateOf<WindowInfo?>(null) }
     val scope = rememberCoroutineScope()
+    val lists = model.lists
+    val host = snapshot?.host
 
-    // Apps with windows, minus terminals (they live in their own tab, and come back here only when
-    // their agent needs you). The host lists the most recent first; the focused one leads.
-    val withWindows = snapshot.apps.filter { it.windows.isNotEmpty() && it.category != "terminal" }
+    val withWindows = snapshot?.let { openApps(it) }.orEmpty()
     val needWindows = withWindows.flatMap { a -> a.windows.filter { model.status(it)?.needsYou == true }.map { a to it } }
         .filter { (a, w) -> matches(a, w, query) }
-    val needTerms = snapshot.sessions.filter { it.running && model.status(it)?.needsYou == true }
+    val needTerms = snapshot?.sessions.orEmpty().filter { it.running && model.status(it)?.needsYou == true }
         .filter { query.isEmpty() || it.title.contains(query, ignoreCase = true) || "终端".contains(query) }
     // The ones waiting on you are listed once, up there, not again below.
     val waiting = needWindows.map { it.second.windowId }.toSet()
-    val shown = withWindows.mapNotNull { a ->
+    // The apps picked for the page; a search looks through all.
+    val onPage = if (query.isEmpty() && host != null) lists.onPage(host.hostId, withWindows) { it.id } else withWindows
+    val shown = onPage.mapNotNull { a ->
         val ws = (if (matches(a, null, query)) a.windows else a.windows.filter { it.title.contains(query, ignoreCase = true) })
             .filter { it.windowId !in waiting }
         if (ws.isEmpty()) null else a.copy(windows = ws)
-    }.let { list ->
-        when (sort) {
-            SortOrder.RECENT -> list.sortedByDescending { a -> a.windows.any { it.focused } }
-            SortOrder.NAME -> list.sortedBy { it.name.lowercase() }
-        }
-    }
+    }.let { lists.sorted(it, lists.windowSort, ManualOrder.windows(host?.hostId.orEmpty()), true, { a -> a.id }, { a -> a.name }) }
+    val rows = shown.flatMap { a -> a.windows.mapIndexed { i, w -> Triple(a, w, i == 0) } }
     // AI apps on the computer that aren't open.
-    val idle = snapshot.apps.filter { it.isAICoding && it.windows.isEmpty() && (it.installedGui || it.installedCli) }
-    val nothing = withWindows.isEmpty() && snapshot.sessions.none { it.running && it.aiStatus != null }
+    val idle = if (query.isNotEmpty()) emptyList() else snapshot?.apps.orEmpty().filter { it.isAICoding && it.windows.isEmpty() && (it.installedGui || it.installedCli) }
+    val nothing = snapshot != null && query.isEmpty() && withWindows.isEmpty() && snapshot.sessions.none { it.running && it.aiStatus != null }
+    val elsewhere = others.map { c -> c to lists.sorted(lists.seenOn(c, query), lists.windowSort, ManualOrder.windows(c.id), true, { it.id }, { it.name }) }
+        .filter { query.isEmpty() || it.second.isNotEmpty() }
 
     PullToRefreshBox(
         isRefreshing = refreshing,
@@ -246,76 +280,60 @@ private fun WindowList(model: AppModel, snapshot: StateSnapshot, query: String) 
             if (needCount > 0 && listState.firstVisibleItemIndex <= 3) listState.scrollToItem(0)
         }
         LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
-            // Locked: what's happening and the way to unlock, above the windows.
-            if (snapshot.host.screenLocked || model.unlock.opening) item(key = "lock") {
-                LockBanner(model, Modifier.animateItem(fadeOutSpec = tween(LockMotion.FADE)).padding(horizontal = 16.dp, vertical = 8.dp))
+            if (query.isNotEmpty() && rows.isEmpty() && needWindows.isEmpty() && needTerms.isEmpty() && elsewhere.isEmpty()) item(key = "nomatch") {
+                Text(
+                    "没有找到「$query」", color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 48.dp),
+                )
             }
-            if (permissionsMissing(snapshot.host)) item(key = "permissions") { PermissionBanner(snapshot.host, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+            if (snapshot != null) {
+                // Locked: what's happening and the way to unlock, above the windows.
+                if (snapshot.host.screenLocked || model.unlock.opening) item(key = "lock") {
+                    LockBanner(model, Modifier.animateItem(fadeOutSpec = tween(LockMotion.FADE)).padding(horizontal = 16.dp, vertical = 8.dp))
+                }
+                if (permissionsMissing(snapshot.host)) item(key = "permissions") { PermissionBanner(snapshot.host, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
 
-            if (nothing) {
-                item(key = "empty") { EmptyWindows(model, snapshot) }
+                val need = needWindows.size + needTerms.size
+                if (need > 0) {
+                    item(key = "h:need") { SectionHeader("等你处理") }
+                    itemsIndexed(needWindows, key = { _, it -> "n:w${it.second.windowId}" }) { i, (a, w) ->
+                        CardPart(i == 0, i == need - 1) {
+                            AppRow(model, a, w, subtitle = model.status(w)?.doing() ?: w.title, status = model.status(w), query = query,
+                                onClick = { model.open(w) }, onLongClick = { sheetFor = a to w })
+                        }
+                    }
+                    itemsIndexed(needTerms, key = { _, it -> "n:t${it.sessionId}" }) { i, t ->
+                        CardPart(needWindows.isEmpty() && i == 0, i == needTerms.size - 1) { TerminalRow(model, t) }
+                    }
+                }
+
+                if (query.isEmpty() || rows.isNotEmpty()) item(key = "h:windows") {
+                    ComputerHeader(nameOf(model, snapshot.host), "已连接", true) { if (query.isEmpty()) ComputerDots(model, computerOf(model, snapshot.host), AppModel.Tab.WINDOWS) }
+                }
+                if (nothing) item(key = "empty") { EmptyWindows(model, snapshot) }
+                else if (rows.isEmpty() && query.isEmpty()) item(key = "none") {
+                    Text("没有其他窗口", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 32.dp, vertical = 8.dp))
+                }
+                itemsIndexed(rows, key = { _, r -> "w:${r.second.windowId}" }) { i, (app, w, first) ->
+                    CardPart(i == 0, i == rows.size - 1) {
+                        if (first) {
+                            val st = model.status(w)
+                            AppRow(model, app, w,
+                                subtitle = st?.takeIf { it != AIStatus.IDLE }?.doing() ?: w.title.takeIf { it != app.name }.orEmpty(),
+                                status = st, query = query, onClick = { model.open(w) }, onLongClick = { sheetFor = app to w })
+                        } else SubRow(w, query, onClick = { model.open(w) }, onLongClick = { sheetFor = app to w })
+                    }
+                }
                 if (idle.isNotEmpty()) {
                     item(key = "h:idle") { SectionHeader("AI 编程 · 未打开") }
-                    items(idle, key = { "idle:${it.id}" }) { app -> IdleAppRow(model, app) }
-                }
-                return@LazyColumn
-            }
-
-            if (needWindows.isNotEmpty() || needTerms.isNotEmpty()) {
-                item(key = "h:need") { SectionHeader("等你处理") }
-                items(needWindows, key = { "n:w${it.second.windowId}" }) { (a, w) ->
-                    AppRow(model, a, w, subtitle = model.status(w)?.doing() ?: w.title, status = model.status(w),
-                        onClick = { model.open(w) }, onLongClick = { sheetFor = a to w })
-                }
-                items(needTerms, key = { "n:t${it.sessionId}" }) { t -> TerminalRow(model, t) }
-            }
-
-            item(key = "h:windows") {
-                SectionHeader("窗口") {
-                    var menu by remember { mutableStateOf(false) }
-                    Box {
-                        TextButton(onClick = { menu = true }) {
-                            Text(sort.label, style = MaterialTheme.typography.labelLarge)
-                            Icon(Icons.Outlined.ArrowDropDown, null, modifier = Modifier.size(18.dp))
-                        }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            SortOrder.entries.forEach { o ->
-                                DropdownMenuItem(
-                                    text = { Text(o.label) },
-                                    trailingIcon = { if (o == sort) Icon(Icons.Outlined.Check, null) },
-                                    onClick = { menu = false; sort = o },
-                                )
-                            }
-                        }
-                    }
+                    itemsIndexed(idle, key = { _, it -> "idle:${it.id}" }) { i, app -> CardPart(i == 0, i == idle.size - 1) { IdleAppRow(model, app) } }
                 }
             }
-            if (shown.isEmpty()) {
-                item(key = "nomatch") {
-                    Text(
-                        if (query.isNotEmpty()) "没有找到「$query」" else "没有其他窗口",
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-                    )
+            elsewhere.forEach { (c, apps) ->
+                item(key = "h:${c.id}") { ComputerHeader(c.name, headerState(model, c), c.found) { if (query.isEmpty()) ComputerDots(model, c, AppModel.Tab.WINDOWS) } }
+                itemsIndexed(apps, key = { _, it -> "o:${c.id}/${it.id}" }) { i, app ->
+                    CardPart(i == 0, i == apps.size - 1) { SeenAppRow(model, c, app, query) }
                 }
-            }
-            shown.forEach { app ->
-                val first = app.windows.first()
-                item(key = "a:${app.id}") {
-                    val st = model.status(first)
-                    AppRow(model, app, first,
-                        subtitle = st?.takeIf { it != AIStatus.IDLE }?.doing() ?: first.title.takeIf { it != app.name }.orEmpty(),
-                        status = st, onClick = { model.open(first) }, onLongClick = { sheetFor = app to first })
-                }
-                if (app.windows.size > 1) {
-                    items(app.windows.drop(1), key = { "s:${it.windowId}" }) { w ->
-                        SubRow(w, onClick = { model.open(w) }, onLongClick = { sheetFor = app to w })
-                    }
-                }
-            }
-            if (idle.isNotEmpty() && query.isEmpty()) {
-                item(key = "h:idle") { SectionHeader("AI 编程 · 未打开") }
-                items(idle, key = { "idle:${it.id}" }) { app -> IdleAppRow(model, app) }
             }
         }
     }
@@ -328,7 +346,7 @@ private fun WindowList(model: AppModel, snapshot: StateSnapshot, query: String) 
 private fun SectionHeader(title: String, trailing: @Composable () -> Unit = {}) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 10.dp).height(36.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 32.dp, end = 16.dp, top = 10.dp).height(36.dp),
     ) {
         Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
         trailing()
@@ -339,7 +357,7 @@ private fun SectionHeader(title: String, trailing: @Composable () -> Unit = {}) 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AppRow(
-    model: AppModel, app: AppEntry, w: WindowInfo, subtitle: String, status: AIStatus?,
+    model: AppModel, app: AppEntry, w: WindowInfo, subtitle: String, status: AIStatus?, query: String,
     onClick: () -> Unit, onLongClick: () -> Unit,
 ) {
     Row(
@@ -354,7 +372,7 @@ private fun AppRow(
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(app.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Text(found(query, app.name), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 if (status != null && status != AIStatus.IDLE) {
                     Spacer(Modifier.width(6.dp))
                     StatusBadge(status)
@@ -362,7 +380,7 @@ private fun AppRow(
             }
             val sub = if (w.minimized) listOf(subtitle, "已最小化").filter { it.isNotEmpty() }.joinToString(" · ") else subtitle
             if (sub.isNotEmpty()) {
-                Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(found(query, sub), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Spacer(Modifier.width(10.dp))
@@ -374,10 +392,34 @@ private fun AppRow(
     }
 }
 
+/// An app last seen open on a computer that isn't connected: a tap connects and opens it.
+@Composable
+private fun SeenAppRow(model: AppModel, c: Computer, app: SeenApp, query: String) {
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+            .clickable(enabled = c.reach != Computer.Reach.OFFLINE, onClickLabel = "在 ${c.name} 上打开") { model.appLinks.open(RemoteAppLink(c.id, c.name, app.id, app.name)) }
+            .padding(horizontal = 16.dp, vertical = 8.dp).alpha(if (c.reach == Computer.Reach.OFFLINE) 0.55f else 1f),
+    ) {
+        AppIcon(model, app.id, app.name, 40.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(found(query, app.name), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                found(query, if (app.title.isEmpty()) "上次开着" else app.title + " · 上次开着"),
+                style = MaterialTheme.typography.bodySmall, color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = quiet, modifier = Modifier.size(20.dp))
+    }
+}
+
 /// Another window of the same app: its title and a chevron.
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SubRow(w: WindowInfo, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun SubRow(w: WindowInfo, query: String, onClick: () -> Unit, onLongClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -387,7 +429,7 @@ private fun SubRow(w: WindowInfo, onClick: () -> Unit, onLongClick: () -> Unit) 
             .alpha(if (w.minimized) 0.55f else 1f),
     ) {
         Text(
-            w.title.ifEmpty { "无标题窗口" } + if (w.minimized) " · 已最小化" else "",
+            found(query, w.title.ifEmpty { "无标题窗口" } + if (w.minimized) " · 已最小化" else ""),
             style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
         )
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
@@ -556,7 +598,7 @@ fun AppIcon(model: AppModel, appId: String, name: String, size: Dp) {
             contentAlignment = Alignment.Center,
             modifier = Modifier.size(size).background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(size * 0.22f)),
         ) {
-            Text(name.take(1), style = if (size > 24.dp) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelSmall)
+            Text(name.take(1), color = MaterialTheme.colorScheme.onSurface, style = if (size > 24.dp) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -613,25 +655,6 @@ private fun PermissionLine(name: String, effect: String) {
         Text(name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
         Spacer(Modifier.width(6.dp))
         Text(effect, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-/// The whole desktop: one button, or a menu when the computer has several screens.
-@Composable
-private fun DesktopButton(model: AppModel, displays: List<DisplayInfo>) {
-    var menu by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { if (displays.size == 1) model.open(displays[0]) else menu = true }) {
-            Icon(Icons.Outlined.DesktopWindows, "整个桌面")
-        }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            displays.forEach { d ->
-                DropdownMenuItem(
-                    text = { Text(d.name.ifEmpty { "显示器" } + if (d.main) "（主屏）" else "") },
-                    onClick = { menu = false; model.open(d) },
-                )
-            }
-        }
     }
 }
 

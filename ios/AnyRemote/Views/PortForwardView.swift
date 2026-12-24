@@ -49,7 +49,7 @@ struct PortForwardView: View {
     @State private var browsing: PortForward?
     @FocusState private var portFocused: Bool
 
-    private let common = [3000, 5173, 8000, 8080, 4200]
+    private let common = [3000, 5173, 8000, 8080]
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     private var hostID: String { model.connection.host.hostID }
@@ -64,38 +64,53 @@ struct PortForwardView: View {
                             .keyboardType(.numberPad)
                             .focused($portFocused)
                             .onSubmit(add)
-                        Button("转发", action: add)
-                            .buttonStyle(.borderedProminent)
+                        Button("打开", action: add)
+                            .buttonStyle(.borderless)
+                            .font(.subheadline.weight(.semibold))
                             .disabled(Int(portText) == nil)
-                    }
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack {
-                            ForEach(common, id: \.self) { p in
-                                Button(String(p)) { portText = String(p); add() }
-                                    .buttonStyle(.bordered)
-                                    .font(.footnote.monospacedDigit())
-                            }
-                        }
                     }
                     if let error {
                         Text(error).font(.footnote).foregroundStyle(.red)
                     }
+                } header: {
+                    Text("打开电脑上的网页")
                 } footer: {
-                    Text("只能转发电脑本机（localhost）上的端口，数据走和画面同一条端到端加密连接。手机上的端口只在 AnyRemote 处于前台时开着，切到后台就全部关闭。")
+                    Text("比如电脑上正在开发的网站。会在 AnyRemote 里打开，走同一条加密连接。")
+                }
+
+                Section {
+                    HStack(spacing: 8) {
+                        ForEach(common, id: \.self) { p in
+                            Button { portText = String(p); add() } label: {
+                                Text(String(p))
+                                    .font(.subheadline.monospacedDigit())
+                                    .frame(maxWidth: .infinity, minHeight: 36)
+                                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("打开端口 \(String(p))")
+                        }
+                    }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
                 }
 
                 if !mine.isEmpty {
-                    Section("已转发") {
+                    Section {
                         ForEach(mine) { f in
                             row(f)
                         }
+                    } header: {
+                        Text("正在转发")
+                    } footer: {
+                        Text("切到别的 App 时会停止。")
                     }
                 }
             }
             .navigationTitle("端口转发")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } }
+                ComputerPageBar(title: "端口转发", computer: model.connection.host.hostname) { dismiss() }
             }
             .onAppear(perform: reload)
             .onReceive(tick) { _ in reload() }
@@ -106,34 +121,34 @@ struct PortForwardView: View {
     }
 
     private func row(_ f: PortForward) -> some View {
-        Button { browsing = f } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "arrow.left.arrow.right.circle.fill")
-                    .font(.title2)
-                    .foregroundStyle(f.connections > 0 ? Color.green : Color.accentColor)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("电脑 :\(String(f.remotePort)) → 手机 :\(String(f.localPort))")
-                        .font(.body.monospacedDigit())
-                        .foregroundStyle(Color.primary)
-                    Group {
-                        if !f.lastError.isEmpty && f.connections == 0 {
-                            Text(f.lastError).foregroundStyle(.red)
-                        } else if f.connections > 0 {
-                            Text("\(f.connections) 个连接")
-                        } else {
-                            Text(f.url.absoluteString)
+        HStack(spacing: 12) {
+            Button { browsing = f } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "globe")
+                        .font(.title2)
+                        .foregroundStyle(f.connections > 0 ? Color.green : Color.accentColor)
+                        .frame(width: 32)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("端口 \(String(f.remotePort))").foregroundStyle(Color.primary)
+                        Group {
+                            if !f.lastError.isEmpty && f.connections == 0 {
+                                Text(f.lastError).foregroundStyle(.red)
+                            } else {
+                                Text(f.connections > 0 ? "\(f.connections) 个连接" : "点一下打开")
+                            }
                         }
+                        .font(.subheadline)
+                        .foregroundStyle(Color.secondary)
+                        .lineLimit(1)
                     }
-                    .font(.footnote)
-                    .foregroundStyle(Color.secondary)
-                    .lineLimit(1)
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
-                Image(systemName: "safari").foregroundStyle(Color.secondary)
+                .contentShape(Rectangle())
             }
-        }
-        .swipeActions {
+            .buttonStyle(.plain)
             Button("停止", role: .destructive) { stop(f) }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("停止转发端口 \(String(f.remotePort))")
         }
         .contextMenu {
             Button { browsing = f } label: { Label("在 App 内打开", systemImage: "safari") }

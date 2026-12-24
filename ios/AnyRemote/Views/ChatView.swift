@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 互传 in a computer's menus, with a mark when something arrived.
+/// 会话 in a computer's menus, with a mark when something arrived.
 struct ChatButton: View {
     let model: AppModel
     @ObservedObject var chat: ChatModel
@@ -13,12 +13,12 @@ struct ChatButton: View {
 
     var body: some View {
         Button { model.chatSheet = true } label: {
-            Label(chat.unread ? "互传（有新内容）" : "互传", systemImage: "bubble.left.and.bubble.right")
+            Label(chat.unread ? "会话（有新内容）" : "会话", systemImage: "bubble.left.and.bubble.right")
         }
     }
 }
 
-/// 互传: the conversation with the connected computer, and the box to send from.
+/// 会话: the conversation with the connected computer, and the box to send from.
 struct ChatView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var chat: ChatModel
@@ -35,17 +35,10 @@ struct ChatView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .safeAreaInset(edge: .bottom) { composer }
-            .navigationTitle("互传")
+            .navigationTitle("会话")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    VStack(spacing: 0) {
-                        Text("互传").font(.headline)
-                        Text(model.connection.host.hostname + (connected ? "" : "（未连接）"))
-                            .font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+                ComputerPageBar(title: "会话", computer: model.connection.host.hostname + (connected ? " · 已连接" : " · 未连接")) { dismiss() }
             }
         }
         .modelPrompts(when: true)
@@ -78,7 +71,7 @@ struct ChatView: View {
                             if i == 0 || item.at.timeIntervalSince(items[i - 1].at) > 600 {
                                 Text(item.at, style: .time).font(.caption2).foregroundStyle(Color.secondary)
                             }
-                            ChatRow(item: item, host: model.connection.host.hostname) { chat.copy(item) }
+                            ChatRow(item: item) { chat.copy(item) }
                         }
                         .id(item.id)
                     }
@@ -124,7 +117,6 @@ struct ChatView: View {
 
 private struct ChatRow: View {
     let item: ChatItem
-    let host: String
     let copy: () -> Void
     @State private var copied = false
 
@@ -132,17 +124,18 @@ private struct ChatRow: View {
         VStack(alignment: item.mine ? .trailing : .leading, spacing: 4) {
             switch item.kind {
             case .clip:
-                Text("\(host) 的剪贴板").font(.caption2).foregroundStyle(Color.secondary)
                 Text(item.text)
-                    .font(.callout.monospaced())
                     .textSelection(.enabled)
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
-                Button(copied ? "已拷贝" : "拷贝") {
-                    copy()
-                    copied = true
+                HStack(spacing: 10) {
+                    note("电脑的剪贴板")
+                    Button(copied ? "已拷贝" : "拷贝") {
+                        copy()
+                        copied = true
+                    }
+                    .font(.footnote)
                 }
-                .font(.footnote)
             case .text:
                 Text(item.text)
                     .textSelection(.enabled)

@@ -1,29 +1,26 @@
 package com.anyremote.app.ui
 
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,101 +43,157 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.Computer
+import com.anyremote.app.core.ManualOrder
+import com.anyremote.app.core.SavedTerminal
+import com.anyremote.app.core.StateSnapshot
 import com.anyremote.app.core.TermSession
+import com.anyremote.app.core.lists
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Laptop
+import androidx.compose.ui.text.style.TextAlign
 import com.anyremote.app.core.tools
 
-/// The computer's terminals: shells and AI agents that keep running when the phone leaves.
+private val TermSession.name: String get() = title.ifEmpty { "终端" }
+
+/// 终端, like 窗口: what waits for you on top, then each computer with its terminals (the connected one's
+/// live, the others' a tap from going back into), then the servers. They keep running when the phone leaves.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TerminalsScreen(model: AppModel) {
-    val snap = model.snapshot
-    val connected = snap != null && model.connection.connected
+    val snap = model.snapshot?.takeIf { model.connection.connected }
+    val bar = rememberPageBar()
+    var addingSsh by remember { mutableStateOf(false) }
+    val others = model.computers.first.filter { it.id != snap?.host?.hostId }
+    val none = snap == null && others.isEmpty() && model.ssh.hosts.isEmpty()
     Scaffold(
         topBar = {
-            CenterAlignedTopAppBar(
-                title = { if (connected) ComputerCapsule(model, snap!!.host) else Text("终端") },
-                actions = { if (connected) NewTerminalMenu(model, prominent = false) },
-            )
+            TabTopBar("终端", bar, "搜索终端或服务器", sorts = !none) {
+                IconButton(onClick = { addingSsh = true }) { Icon(Icons.Filled.Add, "添加 SSH 服务器") }
+            }
         },
     ) { inner ->
         Box(Modifier.padding(top = inner.calculateTopPadding()).fillMaxSize()) {
-            if (!connected) {
-                // No computer picked: the terminals from last time, then the computers.
-                ComputerList(model, terminals = true)
-            } else if (snap!!.sessions.isEmpty()) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.fillMaxSize().padding(top = 140.dp),
-                ) {
-                    Icon(Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(44.dp))
-                    Spacer(Modifier.height(12.dp))
-                    Text("还没有终端", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(6.dp))
-                    Text("终端在电脑上一直运行，手机离开也不会断。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(20.dp))
-                    NewTerminalMenu(model, prominent = true)
-                }
-            } else {
-                LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                    item {
-                        Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-                            Column {
-                                snap.sessions.forEachIndexed { i, s ->
-                                    if (i > 0) HorizontalDivider(Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                                    SessionRow(model, s)
-                                }
-                            }
-                        }
-                    }
+            if (none) ComputerList(model, query = bar.q)
+            else if (bar.sorting) SortPage(model, model.lists.terminalSort, { model.lists.terminalSort = it }, sortGroups(model, snap, others))
+            else TerminalList(model, snap, others, bar.q)
+        }
+    }
+    if (model.newTerminalSheet && snap != null) NewTerminalSheet(model) { model.newTerminalSheet = false }
+    if (addingSsh) SshHostSheet(model, null) { addingSsh = false }
+}
+
+private fun nameOf(model: AppModel, snap: StateSnapshot): String =
+    model.computers.first.firstOrNull { it.id == snap.host.hostId }?.name ?: snap.host.hostname.ifEmpty { "这台电脑" }
+
+private fun ordered(model: AppModel, snap: StateSnapshot): List<TermSession> = model.lists.run {
+    sorted(snap.sessions, terminalSort, ManualOrder.terminals(snap.host.hostId), false, { it.sessionId }, { it.name })
+}
+
+private fun saved(model: AppModel, c: Computer): List<SavedTerminal> = model.lists.run {
+    sorted(model.savedTerminals[c.id].orEmpty(), terminalSort, ManualOrder.terminals(c.id), false, { it.id }, { it.name })
+}
+
+/// Can be reached, or woken, now.
+private fun usable(model: AppModel, c: Computer) = c.reach != Computer.Reach.OFFLINE || model.tools.canWake(c)
+
+/// What 排序 lists: each computer's terminals, then the servers.
+private fun sortGroups(model: AppModel, snap: StateSnapshot?, others: List<Computer>): List<SortGroup> = buildList {
+    val icon = @Composable { Icon(Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.primary) }
+    if (snap != null && snap.sessions.isNotEmpty()) add(SortGroup(
+        ManualOrder.terminals(snap.host.hostId), { ComputerHeader(nameOf(model, snap), "已连接", true) },
+        ordered(model, snap).map { SortItem(it.sessionId, it.name, icon) }))
+    for (c in others) if (usable(model, c) && saved(model, c).isNotEmpty()) add(SortGroup(
+        ManualOrder.terminals(c.id), { ComputerHeader(c.name, c.stateText, c.found) }, saved(model, c).map { SortItem(it.id, it.name, icon) }))
+    val servers = orderedServers(model, model.lists.terminalSort)
+    if (servers.isNotEmpty()) add(SortGroup(ManualOrder.SERVERS, { GroupTitle("服务器") }, servers.map { SortItem(it.id, it.displayTitle, icon) }))
+}
+
+@Composable
+private fun GroupTitle(text: String) = Text(
+    text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.padding(start = 32.dp, top = 20.dp, bottom = 8.dp),
+)
+
+@Composable
+private fun <T> TerminalCard(items: List<T>, row: @Composable (T) -> Unit) {
+    if (items.isEmpty()) return
+    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer, contentColor = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(horizontal = 16.dp)) {
+        Column {
+            items.forEachIndexed { i, it ->
+                if (i > 0) HorizontalDivider(Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                row(it)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TerminalList(model: AppModel, snap: StateSnapshot?, others: List<Computer>, q: String) {
+    val sessions = snap?.let { ordered(model, it) }.orEmpty().filter { it.name.contains(q, ignoreCase = true) }
+    val (urgent, calm) = sessions.partition { it.running && model.status(it)?.needsYou == true }
+    val shown = others.map { c -> c to saved(model, c).filter { it.name.contains(q, true) || c.name.contains(q, true) } }
+        .filter { (c, list) -> q.isEmpty() || list.isNotEmpty() || c.name.contains(q, true) }
+    val (up, asleep) = shown.partition { usable(model, it.first) }
+    val servers = orderedServers(model, model.lists.terminalSort, q)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+        if (q.isNotEmpty() && sessions.isEmpty() && shown.isEmpty() && servers.isEmpty()) Text(
+            "没有找到「$q」", color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 48.dp),
+        )
+        if (urgent.isNotEmpty()) {
+            GroupTitle("等你处理")
+            TerminalCard(urgent) { SessionRow(model, it, q) }
+        }
+        if (snap != null && (q.isEmpty() || calm.isNotEmpty())) {
+            ComputerHeader(nameOf(model, snap), "已连接", true) { if (q.isEmpty()) ComputerDots(model, computerOf(model, snap.host), AppModel.Tab.TERMINALS) }
+            TerminalCard(calm) { SessionRow(model, it, q) }
+            if (sessions.isEmpty()) Text(
+                "终端在电脑上一直运行，手机断开后再连上还能接着用。", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 32.dp),
+            )
+        }
+        up.forEach { (c, list) ->
+            ComputerHeader(c.name, headerState(model, c), c.found) { if (q.isEmpty()) ComputerDots(model, c, AppModel.Tab.TERMINALS) }
+            TerminalCard(list) { SavedTerminalRow(model, c, it, q) }
+        }
+        if (servers.isNotEmpty()) Column(Modifier.padding(horizontal = 16.dp)) { ServersSection(model, q, model.lists.terminalSort, plain = true) }
+        if (asleep.isNotEmpty()) {
+            GroupTitle("离线电脑")
+            TerminalCard(asleep) { (c, _) ->
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Icon(Icons.Outlined.Laptop, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(16.dp))
+                    Text(found(q, c.name), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
     }
 }
 
-/// Each computer's terminals from when it was last connected: a tap connects and goes back into one.
-/// A computer that can't be reached or woken now has none to go back to.
+/// A terminal from when its computer was last connected: a tap connects and goes back into it.
 @Composable
-internal fun SavedTerminalSections(model: AppModel, computers: List<Computer>) {
-    for (c in computers) {
-        val list = model.savedTerminals[c.id].orEmpty()
-        if (list.isEmpty() || c.reach == Computer.Reach.OFFLINE && !model.tools.canWake(c)) continue
-        Text(
-            "${c.name} · 上次的终端",
-            style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
-        )
-        Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.padding(bottom = 12.dp)) {
-            Column {
-                list.forEachIndexed { i, t ->
-                    if (i > 0) HorizontalDivider(Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    val opening = model.wantedTerminal?.let { it.first == c.id && it.second.id == t.id } == true
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = !opening) { model.openSaved(t, c) }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                    ) {
-                        Icon(Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
-                        Spacer(Modifier.width(16.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(t.name, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                if (!opening) "上次开着" else if (c.id in model.tools.waking) "正在唤醒电脑…" else "正在打开…",
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
+private fun SavedTerminalRow(model: AppModel, c: Computer, t: SavedTerminal, q: String) {
+    val opening = model.wantedTerminal?.let { it.first == c.id && it.second.id == t.id } == true
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().clickable(enabled = !opening) { model.openSaved(t, c) }.padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Icon(Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(found(q, t.name), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                if (!opening) "上次开着" else if (c.id in model.tools.waking) "正在唤醒电脑…" else "正在打开…",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SessionRow(model: AppModel, s: TermSession) {
+private fun SessionRow(model: AppModel, s: TermSession, q: String) {
     var menu by remember { mutableStateOf(false) }
     var ending by remember { mutableStateOf(false) }
     if (ending) EndTerminalDialog(s.title.ifEmpty { "终端" }, { ending = false }) { model.killTerminal(s) }
@@ -160,13 +213,14 @@ private fun SessionRow(model: AppModel, s: TermSession) {
             Icon(Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
-                Text(s.title.ifEmpty { "终端" }, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(found(q, s.name), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val sub = if (!s.running) "已结束" else s.cwd.ifEmpty { s.command }
                 if (sub.isNotEmpty()) {
                     Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             model.status(s)?.let { StatusBadge(it) }
+                ?: Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text("结束这个终端", color = MaterialTheme.colorScheme.error) }, onClick = {
@@ -189,22 +243,13 @@ internal fun EndTerminalDialog(name: String, onDismiss: () -> Unit, onEnd: () ->
     )
 }
 
+/// 新建终端: what it starts with, picked at the bottom of the page.
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NewTerminalMenu(model: AppModel, prominent: Boolean) {
-    var menu by remember { mutableStateOf(false) }
-    Box {
-        if (prominent) {
-            Button(onClick = { menu = true }) {
-                Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("新建终端")
-            }
-        } else {
-            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.Add, "新建终端") }
-        }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            NewTerminalItems(model) { menu = false }
-        }
+private fun NewTerminalSheet(model: AppModel, close: () -> Unit) = ModalBottomSheet(onDismissRequest = close) {
+    Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
+        Text("在 ${model.snapshot?.let { nameOf(model, it) }.orEmpty()} 上新建终端", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+        NewTerminalItems(model, close)
     }
 }
 

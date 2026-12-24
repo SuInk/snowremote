@@ -109,6 +109,7 @@ struct RootView: View {
         .sheet(isPresented: Binding(get: { model.chatSheet && model.streaming == nil && !model.showComputers }, set: { model.chatSheet = $0 })) {
             ChatView(chat: model.chat)
         }
+        .modifier(SendPicker(when: !model.showComputers && model.streaming == nil))
         .modelPrompts(when: !model.showComputers && model.streaming == nil) // over a remote screen, StreamView shows it
         .sheet(item: Binding(get: { model.recoveryToShow.map { RecoveryCode(code: $0) } }, set: { if $0 == nil { model.recoveryToShow = nil } })) { r in
             RecoveryCodeSheet(code: r.code)
