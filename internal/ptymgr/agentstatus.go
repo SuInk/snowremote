@@ -9,7 +9,8 @@ import (
 
 // What an AI agent running in a terminal is doing, read from the bottom of its screen the way
 // tmux session managers for coding agents do (claude-tmux, bosun-tmux, ccmanager, tmux-overmind):
-//   - a yes/no question ("Do you want to proceed?", "[y/n]", "❯ 1. Yes") — waiting for approval;
+//   - a yes/no question ("Do you want to proceed?", "[y/n]", "❯ 1. Yes"), or a window title that
+//     says so (Codex) — waiting for approval;
 //   - "esc to interrupt" / "ctrl+c to interrupt", or a spinner in the screen or the window title
 //     — working;
 //   - otherwise its input prompt is waiting for the next message — idle.
@@ -45,6 +46,15 @@ var idleAgentHints = []string{
 
 const spinnerRunes = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⠁⠂⠄⡀⢀⠠⠐⠈✻✽✶✳✢·◐◓◑◒"
 
+// asksInTitle reports whether the title says that the agent waits for an answer. Codex's does, for
+// every kind of question, blinking between "[ ! ] Action Required | folder" and "[ . ] …". The
+// question itself can't be relied on: Codex draws it word by word, and the redraws while it waits
+// push it out of the output that is looked at within some ten seconds.
+func asksInTitle(title string) bool {
+	t := strings.TrimSpace(title)
+	return strings.HasPrefix(t, "[ ! ] Action Required") || strings.HasPrefix(t, "[ . ] Action Required")
+}
+
 // screenLines turns raw terminal output into its last lines of plain text, roughly as shown
 // (escape sequences dropped, a carriage return overwriting the line).
 func screenLines(raw []byte, n int) (lines []string, title string) {
@@ -73,6 +83,9 @@ func screenLines(raw []byte, n int) (lines []string, title string) {
 // on screen looks like an agent's (a plain shell): then idle can't be told from "not an agent".
 func ClassifyAgentScreen(raw []byte) (status protocol.AIStatus, known bool) {
 	lines, title := screenLines(raw, 30)
+	if asksInTitle(title) {
+		return protocol.AIApproval, true
+	}
 	text := strings.ToLower(strings.Join(lines, "\n"))
 	for _, p := range approvalPhrases {
 		if strings.Contains(text, p) {
