@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/plugins/terminal"
@@ -12,116 +13,159 @@ import (
 
 // MARK: - 终端 (desktop)
 //
-// The connected computer's terminals as a column of sessions beside the open one, as in the design:
-// the column has its own header (终端, the computer, and +), the open terminal its own (its title,
-// folder and size, and 结束终端), and the screen sits on a dark rounded card. Terminals run on the
-// computer, so they outlive this Mac's connection.
+// The connected computer's terminals as a column beside the open one, whose title, folder and size are
+// over its dark rounded card, with 结束. Terminals run on the computer, so they outlive this Mac's
+// connection.
 
-const termListWidth = 250
+const termListWidth = 216
 
 // termCardBg is the dark card the terminal's screen sits on, and the screen's own background.
 var termCardBg = ui.Hex("#0C0C0D")
 
 // renderMacTerminals is the desktop 终端 page while a computer is connected.
-func (a *App) renderMacTerminals(c *ui.Context, rightInset float32) {
+func (a *App) renderMacTerminals(c *ui.Context) {
 	t := c.Theme()
 	a.ensureDefaultTerminal()
 	c.OnShortcut(ui.Cmd, ui.KeyT, func() { a.createAndOpenTerm("shell", tr("终端")) })
-	ui.Row(c).Grow(1).Basis(0).FillWidth().Children(func() {
-		// The sessions.
-		ui.Column(c).Width(termListWidth).Shrink(0).FillHeight().Children(func() {
-			ui.Row(c).FillWidth().Height(desktopBarH).Shrink(0).Padding(0, 12, 0, 12).Gap(6).AlignItems(ui.Center).DragWindow().Children(func() {
-				if a.sideHidden {
-					a.renderHiddenSideControls(c)
+	q := queryOf(a.termQuery)
+	var running, ended []protocol.TermSessionInfo
+	for _, s := range a.snapshot.Sessions {
+		switch {
+		case !nameMatches(s.Title+" "+s.Command+" "+s.Cwd, q):
+		case s.Running:
+			running = append(running, s)
+		default:
+			ended = append(ended, s)
+		}
+	}
+	switch a.pageSort("terms", termSorts()) {
+	case "name":
+		byText(running, func(s protocol.TermSessionInfo) string { return firstNonEmpty(s.Title, s.Command) })
+	case "waiting":
+		slices.SortStableFunc(running, func(x, y protocol.TermSessionInfo) int {
+			rank := func(s protocol.TermSessionInfo) int {
+				if a.termShown(s).needsYou() {
+					return 0
 				}
-				back := ui.ButtonBase(c.Key("term-back-dev")).Size(26, 26).Radius(6).Shrink(0).Center().
-					Label(tr("返回我的设备")).Tooltip(tr("返回我的设备")).FocusRing(false)
-				if back.Hovered() {
-					back.Background(t.Text.Alpha(0.07))
-				}
-				back.Children(func() { sf(c, "chevron.left", svgBack, 13).Color(t.Text.Alpha(0.85)) })
-				if back.Clicked() {
-					if a.conn != nil && a.snapshot.Host.HostID != "" {
-						a.deviceSel = "pc:" + a.snapshot.Host.HostID
-					}
-					a.page = navDevices
-				}
-				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, tr("终端")).FontSize(15).FontWeight(600).SingleLine()
-					ui.Text(c, fmt.Sprintf(tr("在 %s 上一直运行"), a.hostDisplayName())).FontSize(11).TextColor(t.TextMuted).SingleLine()
-				})
-				a.renderNewTermButton(c)
-			})
-			ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
-				ui.Column(c).FillWidth().Padding(4, 8).Gap(2).Children(func() {
-					for _, s := range a.snapshot.Sessions {
-						a.renderTermRow(c, s)
-					}
-					if len(a.snapshot.Sessions) == 0 {
-						ui.Text(c, tr("还没有终端。")).FontSize(12).TextColor(t.TextMuted).Padding(8, 10)
-					}
-				})
-			})
-			ui.Text(c, tr("终端跑在电脑上，这台 Mac 或手机断开后再连上，还能接着用。")).FontSize(11).LineHeight(1.5).
-				TextColor(t.TextMuted).Padding(8, 16, 16, 16)
+				return 1
+			}
+			return rank(x) - rank(y)
 		})
-		ui.Box(c).Width(0.5).FillHeight().Shrink(0).Background(t.Text.Alpha(0.07))
-
-		// The open terminal.
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).FillHeight().Children(func() {
-			cur, ok := a.activeTermSession()
-			ui.Row(c).FillWidth().Height(desktopBarH).Shrink(0).Padding(0, rightInset+16, 0, 16).Gap(10).AlignItems(ui.Center).DragWindow().Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-					if !ok {
-						return
-					}
-					ui.Text(c, cur.Title).FontSize(13).FontWeight(600).SingleLine()
-					sub := shortHomePath(cur.Cwd)
-					if cur.Cols > 0 && cur.Rows > 0 {
-						if sub != "" {
-							sub += " · "
-						}
-						sub += fmt.Sprintf("%d × %d", cur.Cols, cur.Rows)
-					}
-					if sub != "" {
-						ui.Text(c, sub).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
+	}
+	renderTermColumns(c, func() {
+		for _, s := range running {
+			a.renderTermRow(c, s)
+		}
+		if len(ended) > 0 {
+			ui.Text(c, tr("已结束")).FontSize(12).FontWeight(600).TextColor(t.TextMuted).Padding(12, 8, 4, 8).SingleLine()
+			for _, s := range ended {
+				a.renderTermRow(c, s)
+			}
+		}
+		if len(running)+len(ended) == 0 {
+			msg := tr("还没有终端。")
+			if q != "" {
+				msg = tr("没有符合的终端")
+			}
+			ui.Text(c, msg).FontSize(12).TextColor(t.TextMuted).Padding(8, 8)
+		}
+	}, func() {
+		cur, ok := a.activeTermSession()
+		sub := shortHomePath(cur.Cwd)
+		if cur.Cols > 0 && cur.Rows > 0 {
+			if sub != "" {
+				sub += " · "
+			}
+			sub += fmt.Sprintf("%d × %d", cur.Cols, cur.Rows)
+		}
+		termHeader(c, cur.Title, sub, func() {
+			if ok && a.conn != nil && barButton(c, "term-kill", "", nil, tr("结束"), "danger").Tooltip(tr("结束终端")).Clicked() {
+				a.killTerm(cur.SessionID)
+			}
+		})
+		ui.Box(c).Grow(1).Basis(0).FillWidth().Radius(12).Clip().Background(termCardBg).Children(func() {
+			switch {
+			case a.termWidget != nil:
+				ui.Box(c).Fill().Padding(12, 14).Children(func() {
+					terminal.View(c, a.termWidget).Fill()
+				})
+			case len(a.snapshot.Sessions) == 0 && a.conn != nil:
+				ui.Column(c).Fill().Center().Gap(10).Children(func() {
+					ui.Text(c, tr("没有打开的终端")).FontSize(13).TextColor(ui.RGBA(235, 235, 245, 0.6))
+					if macButton(c.Key("term-empty-new"), tr("新建终端"), true).Clicked() {
+						a.createAndOpenTerm("shell", tr("终端"))
 					}
 				})
-				if ok && a.conn != nil {
-					if macPillButton(c, "term-kill", tr("结束终端"), true).Clicked() {
-						a.killTerm(cur.SessionID)
-					}
-				}
-			})
-			ui.Box(c).Grow(1).Basis(0).FillWidth().Margin(0, 8, 8, 0).Radius(12).Clip().Background(termCardBg).Children(func() {
-				switch {
-				case a.termWidget != nil:
-					ui.Box(c).Fill().Padding(12, 14).Children(func() {
-						terminal.View(c, a.termWidget).Fill()
-					})
-				case len(a.snapshot.Sessions) == 0 && a.conn != nil:
-					ui.Column(c).Fill().Center().Gap(10).Children(func() {
-						ui.Text(c, tr("没有打开的终端")).FontSize(13).TextColor(ui.RGBA(235, 235, 245, 0.6))
-						if macButton(c.Key("term-empty-new"), tr("新建终端"), true).Clicked() {
-							a.createAndOpenTerm("shell", tr("终端"))
-						}
-					})
-				default:
-					ui.Column(c).Fill().Center().Children(func() { ui.Spinner(c) })
-				}
-			})
+			default:
+				ui.Column(c).Fill().Center().Children(func() { ui.Spinner(c) })
+			}
 		})
 	})
+}
+
+// renderTermColumns is the page's two columns: the terminals, and the one shown.
+func renderTermColumns(c *ui.Context, list, shown func()) {
+	t := c.Theme()
+	ui.Row(c).Grow(1).Basis(0).FillWidth().Children(func() {
+		ui.Scroll(c).Width(termListWidth).Shrink(0).FillHeight().Children(func() {
+			ui.Column(c).FillWidth().Padding(12, 10).Gap(2).Children(list)
+		})
+		ui.Box(c).Width(0.5).FillHeight().Shrink(0).Background(t.Text.Alpha(0.1))
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).FillHeight().Padding(12, 14, 14, 14).Gap(10).Children(shown)
+	})
+}
+
+// termHeader is what is over the terminal shown.
+func termHeader(c *ui.Context, title, sub string, actions func()) {
+	ui.Row(c).FillWidth().MinHeight(34).Padding(0, 2).Gap(10).Shrink(0).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+			ui.Text(c, title).FontSize(13.5).FontWeight(600).SingleLine()
+			if sub != "" {
+				ui.Text(c, sub).FontSize(12).TextColor(c.Theme().TextMuted).FontFeatures("tnum").SingleLine()
+			}
+		})
+		actions()
+	})
+}
+
+// termListRow is a terminal in the list: icon (nil for a terminal's own), two lines, something at its end.
+func termListRow(c *ui.Context, key, title, sub string, selected bool, icon, end func()) ui.Element {
+	t := c.Theme()
+	row := ui.ButtonBase(c.Key(key)).FillWidth().MinHeight(44).Padding(5, 8).Radius(9).Gap(9).AlignItems(ui.Center).
+		Label(title).Selected(selected).FocusRing(false)
+	deviceRowFill(c, row, selected)
+	row.Children(func() {
+		if icon != nil {
+			icon()
+		} else {
+			ui.Box(c).Size(26, 26).Radius(7).Shrink(0).Center().Background(t.Text.Alpha(0.09)).Children(func() {
+				sf(c, "apple.terminal", svgTerminal, 13).Color(t.Text.Alpha(0.75))
+			})
+		}
+		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+			ui.Text(c, title).FontSize(13).FontWeight(500).SingleLine()
+			ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+		})
+		if end != nil {
+			end()
+		}
+	})
+	return row
+}
+
+// renderSideShowButton is room for the traffic lights and the button that brings the sidebar back.
+func (a *App) renderSideShowButton(c *ui.Context) {
+	ui.Box(c).Width(56).Shrink(0)
+	if sideToggleButton(c, "side-show", tr("展开侧栏")).Clicked() {
+		a.sideHidden = false
+	}
 }
 
 // renderHiddenSideControls is what stands for the sidebar while it is hidden: room for the traffic
 // lights, the button that brings it back, and the computer capsule.
 func (a *App) renderHiddenSideControls(c *ui.Context) {
 	t := c.Theme()
-	ui.Box(c).Width(56).Shrink(0)
-	if sideToggleButton(c, "side-show", tr("展开侧栏")).Clicked() {
-		a.sideHidden = false
-	}
+	a.renderSideShowButton(c)
 	a.computerCapsule(c)
 	ui.Box(c).Width(0.5).Height(18).Shrink(0).Background(t.Text.Alpha(0.12))
 }
@@ -144,6 +188,7 @@ func (a *App) killTerm(id string) {
 		a.closeActiveTermWidget()
 	}
 	_ = a.conn.KillTerm(id)
+	a.forgetTermText(a.snapshot.Host.HostID, id)
 }
 
 // termApp is the AI app a terminal runs, by its preset, if any.
@@ -159,19 +204,27 @@ func (a *App) termApp(s protocol.TermSessionInfo) (protocol.AppEntry, bool) {
 	return protocol.AppEntry{}, false
 }
 
-// renderTermRow is one session in the column: its app's tile, title, whether it runs and on how many
+// renderTermRow is one session in the column: its app's icon, title, whether it runs and on how many
 // devices, and what an AI in it is doing.
 func (a *App) renderTermRow(c *ui.Context, s protocol.TermSessionInfo) {
-	t := c.Theme()
-	sel := s.SessionID == a.activeTermID
-	row := ui.ButtonBase(c.Key("tsess-"+s.SessionID)).FillWidth().Padding(8, 10).Radius(8).Gap(10).AlignItems(ui.Center).
-		Label(s.Title).FocusRing(false)
+	sub := firstNonEmpty(shortHomePath(s.Cwd), tr("运行中"))
 	switch {
-	case sel:
-		row.Background(macAccent(t).Alpha(0.22))
-	case row.Hovered():
-		row.Background(t.Text.Alpha(0.05))
+	case !s.Running:
+		sub = tr("已结束")
+	case s.Clients > 1:
+		sub = fmt.Sprintf(tr("%d 台设备在用"), s.Clients)
 	}
+	var icon func()
+	if app, ok := a.termApp(s); ok {
+		icon = func() {
+			ui.Box(c).Size(26, 26).Radius(7).Clip().Shrink(0).Center().Children(func() { a.renderAppIcon(c, app, 26) })
+		}
+	}
+	row := termListRow(c, "tsess-"+s.SessionID, s.Title, sub, s.SessionID == a.activeTermID, icon, func() {
+		if st := a.termShown(s); st != aiNone && st != aiIdle {
+			aiBadge(c, st)
+		}
+	})
 	row.ContextMenu(func(m *ui.Menu) {
 		if m.Item(tr("打开")).Chosen() {
 			a.attachRemoteTerm(s.SessionID, s.Title)
@@ -184,34 +237,7 @@ func (a *App) renderTermRow(c *ui.Context, s protocol.TermSessionInfo) {
 			a.killTerm(s.SessionID)
 		}
 	})
-	row.Children(func() {
-		if app, ok := a.termApp(s); ok {
-			ui.Box(c).Size(28, 28).Radius(7).Clip().Shrink(0).Center().Children(func() { a.renderAppIcon(c, app, 28) })
-		} else {
-			ui.Box(c).Size(28, 28).Radius(7).Shrink(0).Center().Background(t.Text.Alpha(0.12)).Children(func() {
-				sf(c, "apple.terminal", svgTerminal, 14).Color(t.Text.Alpha(0.6))
-			})
-		}
-		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			fg := t.Text
-			if !s.Running {
-				fg = t.TextMuted
-			}
-			ui.Text(c, s.Title).FontSize(13).FontWeight(500).TextColor(fg).SingleLine()
-			sub := tr("运行中")
-			switch {
-			case !s.Running:
-				sub = tr("已结束")
-			case s.Clients > 1:
-				sub = fmt.Sprintf(tr("运行中 · %d 台设备在用"), s.Clients)
-			}
-			ui.Text(c, sub).FontSize(11).TextColor(t.TextMuted).SingleLine()
-		})
-		if st := a.termShown(s); st != aiNone && st != aiIdle {
-			aiBadge(c, st)
-		}
-	})
-	if row.Clicked() && !sel {
+	if row.Clicked() && s.SessionID != a.activeTermID {
 		a.attachRemoteTerm(s.SessionID, s.Title)
 	}
 }
@@ -219,10 +245,7 @@ func (a *App) renderTermRow(c *ui.Context, s protocol.TermSessionInfo) {
 // renderNewTermButton is + with its menu: a shell, then the AI that runs in a terminal, the ones the
 // computer doesn't have grayed out.
 func (a *App) renderNewTermButton(c *ui.Context) {
-	t := c.Theme()
-	b := ui.ButtonBase(c.Key("term-new")).Size(30, 28).Radius(8).Shrink(0).Center().Label(tr("新建终端")).Tooltip(tr("新建终端") + " " + keyLabel("T")).FocusRing(false)
-	b.Background(t.Text.Alpha(map[bool]float32{true: 0.16, false: 0.1}[b.Hovered()]))
-	b.Children(func() { sf(c, "plus", svgPlus, 12).Color(t.Text) })
+	b := barIcon(c, "term-new", "plus", svgPlus, tr("新建终端"), false).Tooltip(tr("新建终端") + " " + keyLabel("T"))
 	b.PopoverMenuButton(func(m *ui.Menu) {
 		if m.Item(tr("终端（Shell）")).Shortcut(ui.Cmd, ui.KeyT).Chosen() {
 			a.createAndOpenTerm("shell", tr("终端"))
@@ -254,7 +277,7 @@ func (a *App) renderNewTermButton(c *ui.Context) {
 			}
 		}
 	}, ui.PopoverMenuButtonOptions{
-		At: ui.AnchorBottomStart, Self: ui.AnchorTopStart,
+		At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd,
 		Panel: func(p ui.Element) { p.Width(220).Radius(10) },
 		Item:  func(it ui.Element) { it.Radius(5) },
 	})
@@ -272,24 +295,4 @@ func cliName(app protocol.AppEntry) string {
 		return app.Name
 	}
 	return app.Name + " CLI"
-}
-
-// macPillButton is a soft rounded toolbar button with text; danger tints it red.
-func macPillButton(c *ui.Context, key, label string, danger bool) ui.Element {
-	t := c.Theme()
-	fg, bg := t.Text.Alpha(0.85), t.Text.Alpha(0.07)
-	if danger {
-		fg, bg = t.Danger, t.Danger.Alpha(0.15)
-	}
-	b := ui.ButtonBase(c.Key(key)).Height(28).Padding(0, 12).Radius(8).Shrink(0).Center().Label(label).FocusRing(false)
-	if b.Hovered() {
-		if danger {
-			bg = t.Danger.Alpha(0.22)
-		} else {
-			bg = t.Text.Alpha(0.11)
-		}
-	}
-	b.Background(bg)
-	b.Children(func() { ui.Text(c, label).FontSize(12).TextColor(fg) })
-	return b
 }

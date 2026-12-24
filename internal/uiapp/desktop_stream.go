@@ -107,11 +107,6 @@ func (a *App) chosenDisplay() (protocol.DisplayInfo, bool) {
 	return ds[0], true
 }
 
-// openDesktop shows the computer's chosen (or main) screen whole, beside the sidebar.
-func (a *App) openDesktop() {
-	a.openChosenDesktop(a.settings.ViewOnly)
-}
-
 // openChosenDesktop opens the chosen display with an explicit view-only preference.
 func (a *App) openChosenDesktop(viewOnly bool) {
 	a.wantDesktop = false
@@ -147,70 +142,53 @@ func displayWindow(d protocol.DisplayInfo) protocol.WindowInfo {
 	}
 }
 
-// renderDesktopStreamBar is the main area's bar while a window is open. What is being looked at is on
-// the left (back, the window or a viewer's tabs, 仅观看). On the right is how it is doing (the route,
-// delay and frame rate), then what can be done to it, the most used first, ⋯ last. Beside the sidebar
-// in a narrow window the buttons lose their words.
+// renderDesktopStreamBar is the main area's bar while a window is open: back and the tabs on the left,
+// then how it is doing (the delay and frame rate; click it for the rest), 快捷键, 传文件 and ⋯.
 func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 	t := c.Theme()
-	win := *a.activeWindow
-	barH := float32(desktopBarH)
+	if !a.viewer { // a viewer does it itself, once its window is up
+		a.syncViewerTabs()
+	}
+	barH := float32(44)
 	if a.viewer {
 		barH = ViewerBarHeight // a window of its own: a slim bar, the picture gets the rest
 	}
 	bar := ui.Box(c.Key("ds-bar")).FillWidth().Height(barH).Shrink(0).DragWindow()
-	// Beside the sidebar the words may not fit, nor beside a viewer's tabs. The width is 0 before the
-	// first layout.
-	w := bar.Bounds().W
-	full := float32(760)
-	if a.viewer {
-		full = 420 + 130*float32(len(a.viewerTabs))
-	}
-	compact := w > 0 && w-rightInset < full
+	w := bar.Bounds().W // 0 before the first layout
+	compact := w > 0 && w-rightInset < 520
 	bar.Children(func() {
-		ui.Row(c).FillWidth().FillHeight().Padding(0, rightInset+12, 0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-			if a.viewer {
+		ui.Row(c).FillWidth().FillHeight().Padding(0, rightInset+10, 0, 12).Gap(6).AlignItems(ui.Center).Children(func() {
+			taken := float32(330) // what the rest of the bar takes, at most
+			if compact {
+				taken = 280
+			}
+			switch {
+			case a.viewer:
 				ui.Box(c).Width(60).Shrink(0) // the traffic lights
-			} else if a.sideHidden {
-				ui.Box(c).Width(56).Shrink(0) // the traffic lights
+				taken += 60
+			case a.sideHidden:
+				ui.Box(c).Width(56).Shrink(0)
 				if sideToggleButton(c, "side-show", tr("展开侧栏")).Clicked() {
 					a.sideHidden = false
 				}
+				taken += 90
 			}
 			if !a.viewer { // a viewer is closed, not left
-				back := ui.ButtonBase(c.Key("ds-back")).Size(28, 28).Radius(6).Center().Label(tr("返回窗口列表")).Tooltip(tr("返回窗口列表")).FocusRing(false)
-				if back.Hovered() {
-					back.Background(t.Text.Alpha(0.07))
-				}
-				back.Children(func() { sf(c, "chevron.left", svgBack, 14).Color(t.Text) })
-				if back.Clicked() {
+				if barIcon(c, "ds-back", "chevron.left", svgBack, tr("返回电脑"), false).Clicked() {
 					a.leaveStreamToBrowser()
 					return
 				}
-			}
-			if a.sideHidden && !a.viewer {
-				// The sidebar's switcher is out of sight: the same menu, from the bar.
-				a.computerCapsule(c)
-				ui.Box(c).Width(0.5).Height(18).Shrink(0).Background(t.Text.Alpha(0.12))
-			}
-			if a.viewer {
-				// What the lights, the + and the rest of the bar take, at most.
-				taken := float32(580)
-				if compact {
-					taken = 430
-				}
-				a.renderViewerTabs(c, w-rightInset-taken)
-				win = *a.activeWindow // the tab just chosen
-			} else {
-				if app, ok := a.appOf(win); ok {
-					a.renderAppIcon(c, app, 20)
-				}
-				name := win.AppName
-				ui.Text(c, name).FontSize(14).FontWeight(600).SingleLine().Shrink(0)
-				if win.Title != "" && win.Title != name {
-					ui.Text(c, win.Title).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+				taken += 36
+				if a.sideHidden {
+					// The sidebar's switcher is out of sight: the same menu, from the bar.
+					a.computerCapsule(c)
+					taken += 150
 				}
 			}
+			if a.settings.ViewOnly {
+				taken += 56
+			}
+			a.renderViewerTabs(c, w-rightInset-taken)
 			if a.settings.ViewOnly {
 				ui.Box(c).Padding(2, 6).Radius(5).Shrink(0).Background(t.Warning.Alpha(0.16)).Children(func() {
 					ui.Text(c, tr("仅观看")).FontSize(10.5).Bold().TextColor(t.Warning).SingleLine()
@@ -218,95 +196,44 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 			}
 			ui.Spacer(c)
 			label := a.connectedRoute()
-			if !a.sideHidden && !a.viewer {
-				label = a.hostDisplayName() + " · " + label
-			}
-			shown := label
-			if compact && a.conn != nil {
-				shown = fmt.Sprintf("%d ms", a.rttMs)
-			}
+			shown := fmt.Sprintf("%d ms", a.rttMs)
 			if a.streamBitmap != nil {
 				label += " · " + a.frameRateText()
-				if !compact || w-rightInset >= 520 {
+				if !compact {
 					shown += " · " + a.frameRateText()
 				}
 			}
-			// Clickable live route & latency pill.
 			hudOn := a.settings.ShowStatsHUD
-			hudPill := ui.ButtonBase(c.Key("ds-hud")).Height(24).Padding(0, 9).Radius(999).Gap(5).Shrink(0).
-				AlignItems(ui.Center).Label(label).Tooltip(tr("点击显示/隐藏网络、编码等统计")).FocusRing(false)
-			hudBg := t.Text.Alpha(0.05)
-			if hudOn {
-				hudBg = macAccent(t).Alpha(0.16)
-			} else if hudPill.Hovered() {
-				hudBg = t.Text.Alpha(0.09)
+			pill := ui.ButtonBase(c.Key("ds-hud")).Height(26).Padding(0, 10).Radius(13).Gap(6).Shrink(0).
+				AlignItems(ui.Center).Label(label).Tooltip(label + "\n" + tr("点击显示/隐藏网络、编码等统计")).FocusRing(false)
+			switch {
+			case hudOn:
+				pill.Background(t.Text.Alpha(0.17))
+			case pill.Hovered():
+				pill.Background(t.Text.Alpha(0.11))
+			default:
+				pill.Background(t.Text.Alpha(0.07))
 			}
-			hudPill.Background(hudBg)
-			hudPill.Children(func() {
-				dotCol := t.Success
+			pill.Children(func() {
+				dot := t.Success
 				if a.reconnecting {
-					dotCol = t.Warning
+					dot = t.Warning
 				}
-				ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(dotCol)
-				txtCol := t.TextMuted
-				if hudOn {
-					txtCol = t.Text
-				}
-				ui.Text(c, shown).FontSize(11.5).FontWeight(map[bool]int{true: 600, false: 400}[hudOn]).
-					TextColor(txtCol).FontFeatures("tnum").SingleLine()
+				statusDotSmall(c, dot)
+				ui.Text(c, shown).FontSize(12).TextColor(t.Text.Alpha(0.9)).FontFeatures("tnum").SingleLine()
 			})
-			if hudPill.Clicked() {
+			if pill.Clicked() {
 				a.settings.ShowStatsHUD = !a.settings.ShowStatsHUD
 				a.saveSettings()
 			}
-
-			barPill := func(key, sym string, ic *ui.SVG, text string, active, menu bool) ui.Element {
-				b := ui.ButtonBase(c.Key(key)).Height(24).Padding(0, 9).Radius(6).Gap(5).Shrink(0).
-					AlignItems(ui.Center).Label(text).FocusRing(false)
-				if compact {
-					b.Tooltip(text)
+			win := *a.activeWindow // maybe the tab just chosen
+			ui.Row(c).Gap(2).Shrink(0).AlignItems(ui.Center).Children(func() {
+				barMenu(barIcon(c, "ds-keys", "keyboard", svgKeyboard, tr("快捷键"), false), 200, func(m *ui.Menu) { a.buildShortcutsMenu(m, win) })
+				if barIcon(c, "ds-send", "square.and.arrow.up", svgUpload, tr("传文件"), false).Clicked() {
+					a.pickAndSendFiles()
 				}
-				bg := t.Text.Alpha(0.06)
-				if active {
-					bg = macAccent(t).Alpha(0.16)
-				} else if b.Hovered() {
-					bg = t.Text.Alpha(0.10)
-				}
-				b.Background(bg).Border(0.5, t.Text.Alpha(0.10))
-				b.Children(func() {
-					sf(c, sym, ic, 12).Color(t.Text.Alpha(0.82))
-					if !compact {
-						ui.Text(c, text).FontSize(12).FontWeight(500).TextColor(t.Text.Alpha(0.9)).SingleLine()
-					}
-					if menu {
-						sf(c, "chevron.down", svgChevronDown, 9).Color(t.TextMuted)
-					}
-				})
-				return b
-			}
-
-			if !a.viewer {
-				barPill("ds-switch", "macwindow.on.rectangle", svgWindow, tr("切换窗口"), false, true).Menu(func(m *ui.Menu) {
-					a.buildDesktopSwitchMenu(m, win)
-				})
-			}
-			barPill("ds-keys", "keyboard", svgKeyboard, tr("快捷键"), false, true).Menu(func(m *ui.Menu) {
-				a.buildShortcutsMenu(m, win)
+				barMenu(barIcon(c, "ds-more", "ellipsis", svgMore, tr("更多"), false), 228, func(m *ui.Menu) { a.buildDesktopStreamMenu(c, m, win) })
 			})
-			if barPill("ds-send", "square.and.arrow.up", svgUpload, tr("传文件"), false, false).Clicked() {
-				a.pickAndSendFiles()
-			}
-			if !a.viewer && barPill("ds-chat", "bubble.left.and.text.bubble.right", svgChat, tr("互传"), a.chatUnread > 0, false).Clicked() {
-				a.leaveStreamToBrowser()
-				a.page = navChat
-				return
-			}
-			more := ui.ButtonBase(c.Key("ds-more")).Size(26, 24).Radius(6).Center().Label(tr("更多")).FocusRing(false)
-			if more.Hovered() {
-				more.Background(t.Text.Alpha(0.07))
-			}
-			more.Children(func() { sf(c, "ellipsis", svgMore, 14).Color(t.Text.Alpha(0.8)) })
-			more.Menu(func(m *ui.Menu) { a.buildDesktopStreamMenu(m, win) })
 		})
 	})
 }
@@ -335,48 +262,8 @@ func (a *App) appOf(win protocol.WindowInfo) (protocol.AppEntry, bool) {
 	return protocol.AppEntry{}, false
 }
 
-// buildDesktopSwitchMenu lists the connected computer's other windows, those on the page first.
-func (a *App) buildDesktopSwitchMenu(m *ui.Menu, cur protocol.WindowInfo) {
-	hc := homeComputer{main: true, snap: a.snapshot}
-	home := homeWindows(hc, "", a.onHome)
-	rest := homeWindows(hc, "", func(app protocol.AppEntry) bool { return !a.onHome(app) })
-	item := func(it appWinItem) {
-		label := it.app.Name
-		if it.win.Title != "" && it.win.Title != it.app.Name {
-			label += " — " + it.win.Title
-		}
-		w := *it.win
-		if m.Item(label).Radio(w.WindowID == cur.WindowID).Chosen() && w.WindowID != cur.WindowID {
-			a.openWindowStreamWithMode(w, ConvertColumnSlice)
-		}
-	}
-	for _, it := range home {
-		item(it)
-	}
-	if len(rest) > 0 {
-		if len(home) > 0 {
-			m.Separator()
-		}
-		m.Submenu(tr("其他窗口"), func(sub *ui.Menu) {
-			for _, it := range rest {
-				label := it.app.Name
-				if it.win.Title != "" && it.win.Title != it.app.Name {
-					label += " — " + it.win.Title
-				}
-				w := *it.win
-				if sub.Item(label).Chosen() {
-					a.openWindowStreamWithMode(w, ConvertColumnSlice)
-				}
-			}
-		})
-	}
-	if len(home)+len(rest) == 0 {
-		m.Item(tr("没有打开的窗口")).Disabled(true)
-	}
-}
-
 // buildDesktopStreamMenu is the window's ⋯ menu: the picture, then control, the clipboard, and the connection.
-func (a *App) buildDesktopStreamMenu(m *ui.Menu, win protocol.WindowInfo) {
+func (a *App) buildDesktopStreamMenu(c *ui.Context, m *ui.Menu, win protocol.WindowInfo) {
 	m.Submenu(tr("画质"), func(sub *ui.Menu) {
 		presets := []struct {
 			p   qualityPreset
@@ -395,69 +282,69 @@ func (a *App) buildDesktopStreamMenu(m *ui.Menu, win protocol.WindowInfo) {
 				a.pushStreamSettings()
 			}
 		}
-	})
-	if a.viewer && a.win != nil && a.streamBitmap != nil {
-		if win.Bounds.Width > 0 && win.Bounds.Height > 0 {
-			if m.Item(tr("1:1 原始大小（最清晰）")).Chosen() {
-				a.fitViewerWindow(win.Bounds.Width, win.Bounds.Height, true)
+		if a.streamBitmap != nil {
+			fw, fh := a.streamBitmap.Size()
+			if fw > 0 && fh > 0 && a.stagePhysW > 0 && a.stagePhysH > 0 {
+				sub.Separator()
+				sub.Item(fmt.Sprintf(tr("画面像素：%d×%d → 窗口 %d×%d"), fw, fh, a.stagePhysW, a.stagePhysH)).Disabled(true)
 			}
 		}
-		if m.Item(tr("贴合画面比例（消除黑边）")).Chosen() {
-			fw, fh := a.streamBitmap.Size()
-			a.fitViewerWindow(float64(fw), float64(fh), false)
-		}
-	}
-	if m.Item(tr("显示画面统计")).Checked(a.settings.ShowStatsHUD).Chosen() {
-		a.settings.ShowStatsHUD = !a.settings.ShowStatsHUD
-		a.saveSettings()
+	})
+	if a.viewer && a.win != nil && a.streamBitmap != nil {
+		m.Submenu(tr("画面大小"), func(sub *ui.Menu) {
+			if win.Bounds.Width > 0 && win.Bounds.Height > 0 && sub.Item(tr("1:1 原始大小（最清晰）")).Chosen() {
+				a.fitViewerWindow(win.Bounds.Width, win.Bounds.Height, true)
+			}
+			if sub.Item(tr("贴合画面比例（消除黑边）")).Chosen() {
+				fw, fh := a.streamBitmap.Size()
+				a.fitViewerWindow(float64(fw), float64(fh), false)
+			}
+		})
 	}
 	if m.Item(tr("刷新画面")).Chosen() && a.conn != nil {
 		_ = a.conn.RequestKeyframe(win.WindowID)
 	}
-	if a.streamBitmap != nil {
-		fw, fh := a.streamBitmap.Size()
-		if fw > 0 && fh > 0 && a.stagePhysW > 0 && a.stagePhysH > 0 {
-			m.Item(fmt.Sprintf(tr("画面像素：%d×%d → 窗口 %d×%d"), fw, fh, a.stagePhysW, a.stagePhysH)).Disabled(true)
-		}
+	if m.Item(tr("在电脑上置于最前")).Chosen() && a.conn != nil {
+		_ = a.conn.FocusWindow(win.WindowID)
+	}
+	if m.Item(tr("发送剪贴板")).Disabled(a.conn == nil).Chosen() {
+		a.PushClipboardToRemote()
+	}
+	if !a.viewer && m.Item(tr("会话")).Chosen() {
+		a.leaveStreamToBrowser()
+		a.selectConnected()
+		a.page = navChat
 	}
 	m.Separator()
-	if m.Item(tr("仅观看（不操作）")).Checked(a.settings.ViewOnly).Chosen() {
-		a.settings.ViewOnly = !a.settings.ViewOnly
-		a.saveSettings()
-	}
-	if protocol.IsDisplayStream(win.WindowID) && a.snapshot.Host.OS == "darwin" {
-		if m.Item(tr("隐私屏保（那边的屏幕变黑）")).Checked(a.settings.PrivacyCurtain).Chosen() {
-			a.settings.PrivacyCurtain = !a.settings.PrivacyCurtain
+	check := func(label string, on bool, set func()) {
+		if m.Item(label).Checked(on).Chosen() {
+			set()
 			a.saveSettings()
+		}
+	}
+	check(tr("播放电脑的声音"), !a.settings.SoundOff, func() { a.settings.SoundOff = !a.settings.SoundOff })
+	check(tr("显示远端鼠标指针"), a.settings.ShowRemoteCursor, func() {
+		a.settings.ShowRemoteCursor = !a.settings.ShowRemoteCursor
+		a.pushStreamSettings()
+	})
+	check(tr("粘贴时同步剪贴板"), a.settings.AutoClipboardSync, func() { a.settings.AutoClipboardSync = !a.settings.AutoClipboardSync })
+	check(tr("仅观看（不操作）"), a.settings.ViewOnly, func() { a.settings.ViewOnly = !a.settings.ViewOnly })
+	if protocol.IsDisplayStream(win.WindowID) && a.snapshot.Host.OS == "darwin" {
+		check(tr("隐私屏保（那边的屏幕变黑）"), a.settings.PrivacyCurtain, func() {
+			a.settings.PrivacyCurtain = !a.settings.PrivacyCurtain
 			if a.conn != nil {
 				a.conn.SetPrivacy(a.settings.PrivacyCurtain)
 			}
 			a.pushStreamSettings()
-		}
-	}
-	if m.Item(tr("显示远端鼠标指针")).Checked(a.settings.ShowRemoteCursor).Chosen() {
-		a.settings.ShowRemoteCursor = !a.settings.ShowRemoteCursor
-		a.saveSettings()
-		a.pushStreamSettings()
-	}
-	if m.Item(tr("播放电脑的声音")).Checked(!a.settings.SoundOff).Chosen() {
-		a.settings.SoundOff = !a.settings.SoundOff
-		a.saveSettings()
-	}
-	if m.Item(tr("在电脑上置于最前")).Chosen() && a.conn != nil {
-		_ = a.conn.FocusWindow(win.WindowID)
-	}
-	m.Separator()
-	if m.Item(tr("粘贴时同步剪贴板")).Checked(a.settings.AutoClipboardSync).Chosen() {
-		a.settings.AutoClipboardSync = !a.settings.AutoClipboardSync
-		a.saveSettings()
-	}
-	if m.Item(tr("把电脑剪贴板换成本机的")).Disabled(a.conn == nil).Chosen() {
-		a.PushClipboardToRemote()
+		})
 	}
 	m.Separator()
 	m.Submenu(tr("网络"), func(sub *ui.Menu) { a.buildNetworkMenu(sub) })
-	if m.Item(tr("断开连接")).Chosen() {
+	if a.conn != nil && a.hasPowerMenu() {
+		m.Submenu(tr("电源"), func(sub *ui.Menu) { a.buildPowerMenu(c, sub) })
+	}
+	m.Separator()
+	if m.Item(tr("断开连接")).Danger().Chosen() {
 		a.disconnectRemote()
 	}
 }
