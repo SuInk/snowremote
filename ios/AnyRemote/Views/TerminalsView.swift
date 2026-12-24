@@ -125,7 +125,12 @@ struct TerminalsView: View {
                     ForEach(calm) { SessionRow(session: $0) }
                 } header: {
                     ComputerHeader(name: name(of: snap), state: "已连接", on: true) {
-                        if q.isEmpty { ComputerDots(id: here, name: name(of: snap), page: .terminals) }
+                        if q.isEmpty {
+                            HStack(spacing: 0) {
+                                ComputerDots(id: here, name: name(of: snap), page: .terminals).padding(.trailing, 6)
+                                NewTerminalButton(name: name(of: snap)) { model.go(to: .newTerminal) }
+                            }
+                        }
                     }
                 } footer: {
                     if sessions.isEmpty {
@@ -139,7 +144,12 @@ struct TerminalsView: View {
                                     ManualOrder.terminals(c.id), id: \.id, name: \.name)) { SavedTerminalRow(terminal: $0, computer: c) }
                 } header: {
                     ComputerHeader(name: displayName(c), state: model.headerState(c), on: c.found) {
-                        if q.isEmpty { ComputerDots(id: c.id, name: displayName(c), page: .terminals) }
+                        if q.isEmpty {
+                            HStack(spacing: 0) {
+                                ComputerDots(id: c.id, name: displayName(c), page: .terminals).padding(.trailing, 6)
+                                NewTerminalButton(name: displayName(c)) { model.open(.newTerminal, on: c) }
+                            }
+                        }
                     }
                 }
             }
@@ -175,6 +185,26 @@ struct TerminalsView: View {
     }
 }
 
+/// + by a computer's ⋯: a new terminal there. Not connected yet, it connects first.
+private struct NewTerminalButton: View {
+    let name: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "plus")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Color.secondary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, -6)
+        .padding(.trailing, -10)
+        .accessibilityLabel("在 \(name) 上新建终端")
+    }
+}
+
 /// A terminal from the last time its computer was connected: a tap connects and goes back into it.
 private struct SavedTerminalRow: View {
     @EnvironmentObject private var model: AppModel
@@ -199,6 +229,12 @@ private struct SavedTerminalRow: View {
             }
         }
         .disabled(opening)
+        .swipeActions {
+            Button("移除", role: .destructive) { SavedTerminals.remove(terminal.id, of: computer.id) }
+        }
+        .contextMenu {
+            Button(role: .destructive) { SavedTerminals.remove(terminal.id, of: computer.id) } label: { Label("从列表移除", systemImage: "trash") }
+        }
     }
 }
 
@@ -218,7 +254,7 @@ private struct SessionRow: View {
                     .frame(width: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(s.title.isEmpty ? "终端" : s.title).foregroundStyle(Color.primary)
-                    Text(s.clients > 1 ? "运行中 · \(s.clients) 台设备在用" : "运行中")
+                    Text(s.clients > 1 ? "\(s.doing) · \(s.clients) 台设备在用" : s.doing)
                         .font(.subheadline).foregroundStyle(Color.secondary)
                 }
                 Spacer(minLength: 0)

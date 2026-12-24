@@ -38,6 +38,12 @@ enum SavedTerminals {
 
     static func forget(_ hostID: String) { keep([], of: hostID) }
 
+    /// Takes one off the list. Still running, it is back the next time its computer is connected.
+    static func remove(_ id: String, of hostID: String) {
+        let all = decode(UserDefaults.standard.string(forKey: key) ?? "")
+        keep((all[hostID] ?? []).filter { $0.id != id }, of: hostID)
+    }
+
     private static func keep(_ list: [SavedTerminal], of hostID: String) {
         var all = decode(UserDefaults.standard.string(forKey: key) ?? "")
         guard !hostID.isEmpty, all[hostID] ?? [] != list else { return }

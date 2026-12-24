@@ -33,9 +33,11 @@ func TestClassifyAgentScreen(t *testing.T) {
 		{"shell", "plan@mac ~ % ls\r\nfoo bar\r\nplan@mac ~ % ", protocol.AIIdle, false},
 	}
 	for _, c := range cases {
-		got, known := ClassifyAgentScreen([]byte(c.raw))
-		if got != c.want || known != c.known {
-			t.Errorf("%s: got %q known=%v, want %q known=%v", c.name, got, known, c.want, c.known)
+		v := newVTScreen(120, 36)
+		v.Write([]byte(c.raw))
+		got := v.view().read()
+		if got.status != c.want || got.known != c.known {
+			t.Errorf("%s: got %q known=%v, want %q known=%v", c.name, got.status, got.known, c.want, c.known)
 		}
 	}
 }

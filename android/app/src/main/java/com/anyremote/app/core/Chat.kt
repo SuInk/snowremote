@@ -61,6 +61,11 @@ data class ChatLog(val items: List<ChatItem> = emptyList(), private val nextId: 
 
     fun update(id: Long, f: (ChatItem) -> ChatItem): ChatLog = copy(items = items.map { if (it.id == id) f(it) else it })
 
+    /// Takes one away. What the clipboards held stays known, so that it doesn't arrive again.
+    fun remove(id: Long): ChatLog = copy(items = items.filter { it.id != id })
+
+    fun clear(hostId: String): ChatLog = copy(items = items.filter { it.hostId != hostId })
+
     /// The last text either side put on a clipboard, so that an echo isn't shown as an arrival.
     fun sent(hostId: String, text: String): ChatLog = copy(lastText = lastText + (hostId to text))
 
@@ -197,6 +202,10 @@ class ChatModel private constructor(private val model: AppModel) {
         sendText(text)
         return true
     }
+
+    /// 删除 and 清空: only what is listed here. Files stay on the computer.
+    fun delete(item: ChatItem) { log = log.remove(item.id) }
+    fun clear() { log = log.clear(currentHost()) }
 
     /// 拷贝: an arrived text onto this phone's clipboard.
     fun copy(item: ChatItem) = clipboard.setPrimaryClip(ClipData.newPlainText("AnyRemote", item.text))

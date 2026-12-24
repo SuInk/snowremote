@@ -2,4 +2,4 @@
 
 package ptymgr
 
-func (u *unixPTY) AgentActive() (agent, remote bool) { return false, false }
+func (u *unixPTY) Foreground() foreground { return foreground{} }

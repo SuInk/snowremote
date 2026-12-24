@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -82,6 +83,7 @@ fun ChatScreen(model: AppModel) {
     val items = chat.log.of(chat.currentHost())
     val connected = model.connection.connected
     val list = rememberLazyListState()
+    var clearing by remember { mutableStateOf(false) }
     LaunchedEffect(connected) {
         if (connected) chat.opened()
         // The computer tells of a new copy by itself only while a window is shown: ask.
@@ -90,8 +92,17 @@ fun ChatScreen(model: AppModel) {
     LaunchedEffect(items.lastOrNull()?.id) { if (items.isNotEmpty()) list.animateScrollToItem(items.size - 1) }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         PageStatusBar()
+        if (clearing) AlertDialog(
+            onDismissRequest = { clearing = false },
+            title = { Text("清空和这台电脑的会话？") },
+            text = { Text("只清掉这里的记录，已经存到电脑的文件还在。") },
+            confirmButton = { TextButton(onClick = { clearing = false; chat.clear() }) { Text("清空", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { clearing = false }) { Text("取消") } },
+        )
         Scaffold(topBar = {
-            ComputerPageBar("会话", model.connection.host.hostname + if (connected) " · 已连接" else " · 未连接", close)
+            ComputerPageBar("会话", model.connection.host.hostname + if (connected) " · 已连接" else " · 未连接", close) {
+                if (items.isNotEmpty()) TextButton(onClick = { clearing = true }) { Text("清空") }
+            }
         }) { inner ->
             Column(Modifier.padding(inner).consumeWindowInsets(inner).imePadding().fillMaxSize()) {
                 if (items.isEmpty()) {
@@ -143,13 +154,14 @@ private fun ChatRow(model: AppModel, it: ChatItem) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("电脑的剪贴板", style = small, color = quiet)
                     TextButton(onClick = { model.chat.copy(it); copied = true }) { Text(if (copied) "已拷贝" else "拷贝") }
+                    DeleteButton(model, it)
                 }
             }
             ChatItem.Kind.TEXT -> {
                 Box(Modifier.widthIn(max = 300.dp).background(MaterialTheme.colorScheme.primary, shape).padding(horizontal = 14.dp, vertical = 10.dp)) {
                     SelectionContainer { Text(it.text, color = MaterialTheme.colorScheme.onPrimary) }
                 }
-                Status(it, "已放到电脑的剪贴板")
+                Status(model, it, "已放到电脑的剪贴板")
             }
             ChatItem.Kind.FILE -> {
                 val picture = it.picture
@@ -168,14 +180,18 @@ private fun ChatRow(model: AppModel, it: ChatItem) {
                     }
                     if (it.state == ChatItem.State.SENDING) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 }
-                Status(it, if (it.savedAs.isNotEmpty()) "已存到电脑：" + shortHomePath(it.savedAs) else "已存到电脑的 下载/AnyRemote")
+                Status(model, it, if (it.savedAs.isNotEmpty()) "已存到电脑：" + shortHomePath(it.savedAs) else "已存到电脑的 下载/AnyRemote")
             }
         }
     }
 }
 
 @Composable
-private fun Status(it: ChatItem, done: String) {
+private fun DeleteButton(model: AppModel, it: ChatItem) =
+    TextButton(onClick = { model.chat.delete(it) }) { Text("删除", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+
+@Composable
+private fun Status(model: AppModel, it: ChatItem, done: String) = Row(verticalAlignment = Alignment.CenterVertically) {
     Text(
         when (it.state) {
             ChatItem.State.SENDING -> if (it.size > 0 && it.sent > 0) "正在发送… ${it.sent * 100 / it.size}%" else "正在发送…"
@@ -185,8 +201,9 @@ private fun Status(it: ChatItem, done: String) {
         style = MaterialTheme.typography.labelSmall,
         color = if (it.state == ChatItem.State.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 2, overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(top = 4.dp).widthIn(max = 300.dp),
+        modifier = Modifier.widthIn(max = 240.dp),
     )
+    if (it.state != ChatItem.State.SENDING) DeleteButton(model, it)
 }
 
 /// The box at the bottom: attach, send the clipboard, type.

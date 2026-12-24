@@ -35,6 +35,29 @@ var knownAgentBins = map[string]bool{
 	"openhands":          true,
 	"plandex":            true,
 	"mentat":             true,
+	"kimi-code":          true,
+	"pi":                 true,
+	"grok":               true,
+	"vibe":               true, // Mistral Vibe
+	"devin":              true,
+	"auggie":             true,
+	"kilo":               true,
+	"kilocode":           true,
+	"qodercli":           true,
+	"trae-cli":           true,
+	"junie":              true,
+	"rovodev":            true,
+	"mcode":              true, // MiniMax Code
+	"omp":                true, // Oh My Pi
+	"dsh":                true, // DeepSeek Harness
+	"command-code":       true,
+	"kimchi":             true,
+	"codebuff":           true,
+	"nanocoder":          true,
+	"openclaw":           true,
+	"hermes-agent":       true,
+	"claurst":            true,
+	"prime-agent":        true,
 }
 
 // knownRemoteBins are terminal multiplexers and remote shells where an AI agent may run on the far end.
@@ -66,6 +89,14 @@ var agentPackageHints = []string{
 	"/goose/",
 	"/droid/",
 	"/iflow",
+	"pi-coding-agent",
+	"mistral-vibe",
+	"@augmentcode/auggie",
+	"@kilocode/cli",
+	"@github/copilot",
+	"@minimax-ai/code",
+	"command-code",
+	"/codebuff",
 }
 
 func cleanBinName(arg string) string {
@@ -125,6 +156,32 @@ func classifyArgv(args []string) (agent, remote bool) {
 		}
 	}
 	return false, false
+}
+
+// isWaitingShell reports whether args are those of a shell that takes commands from the user, rather
+// than one that runs a script or a single command.
+func isWaitingShell(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch base := strings.TrimPrefix(cleanBinName(args[0]), "-"); base {
+	case "sh", "bash", "zsh", "dash", "fish", "ksh", "tcsh", "csh", "nu", "xonsh", "elvish":
+		for _, a := range args[1:] {
+			if !strings.HasPrefix(a, "-") || !strings.HasPrefix(a, "--") && strings.Contains(a, "c") {
+				return false
+			}
+		}
+		return true
+	case "pwsh", "powershell", "cmd":
+		for _, a := range args[1:] {
+			low := strings.ToLower(strings.TrimLeft(a, "-/"))
+			if low == "c" || low == "k" || strings.HasPrefix(low, "command") || strings.HasPrefix(low, "file") || low == "f" {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // isAgentCommand reports whether a session's root command line directly launches a known AI agent CLI.

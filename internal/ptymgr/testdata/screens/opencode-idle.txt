@@ -1,0 +1,34 @@
+title: OpenCode
+
+
+
+
+
+
+
+
+
+
+                                                                     ▄
+                                    █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█
+                                    █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀
+                                    ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀
+
+
+                  ┃
+                  ┃  Ask anything… "What is the tech stack of this project?"
+                  ┃
+                  ┃  Build · Mock Mock
+                  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                                                  tab agents  ctrl+p commands
+
+
+
+
+
+
+
+
+
+
+  /Users/me/projects/opencode/web                          1.19.6

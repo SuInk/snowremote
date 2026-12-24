@@ -1,0 +1,35 @@
+title: RUNIT please
+
+
+ ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │                                                                                                          │
+ │  ▐█▛█▛█▌  Welcome to Kimi Code!                                                                          │
+ │  ▐█████▌  Send /help for help information.                                                               │
+ │                                                                                                          │
+ │  Directory: /Users/me/projects/kimi/web                       │
+ │  Session:   session_ab31212f-e2cd-4fd0-8352-f0107e4ec700                                                 │
+ │  Model:     mock                                                                                         │
+ │  Version:   2.9.1                                                                                        │
+ │                                                                                                          │
+ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ ✦ Kimi K3.2 Flash is ready - balancing speed, cost efficiency, and performance
+   Run /model to switch and use it in a fresh session for best results
+
+   No session yet — one will be created on your first message.
+
+ ❯ RUNIT please
+
+   $ touch a.txt
+
+   Approved: Running: touch a.txt
+
+ ● All done, the file is there.
+
+
+  Worked for 11s · done 2:51 AM
+ ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ >                                                                                                        │
+ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ mock  …/work/kimi/web                                     /goal for multi-step work with a clear finish line
+                                                                                      context: 1% (107/97.7k)

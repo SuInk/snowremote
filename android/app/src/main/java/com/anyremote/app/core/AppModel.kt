@@ -71,6 +71,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// Finished while you weren't looking: "w:<window>" or "t:<session>", until opened.
     private var unseen by mutableStateOf<Set<String>>(emptySet())
     private var lastAIStatus = mapOf<String, String>()
+    private var aiHost = "" // the computer both are about
 
     val core: Core?
     /// The app's own Tailscale node: how this phone finds and reaches its computers.
@@ -400,14 +401,19 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     // region AI status
 
     private fun noteAIStatus(s: StateSnapshot) {
+        if (aiHost != s.host.hostId) { // another computer has the same window numbers
+            aiHost = s.host.hostId
+            unseen = emptySet()
+            lastAIStatus = emptyMap()
+        }
         val now = mutableMapOf<String, String>()
         s.apps.flatMap { it.windows }.forEach { w -> w.aiStatus?.let { now["w:${w.windowId}"] = it } }
         s.sessions.forEach { t -> t.aiStatus?.let { now["t:${t.sessionId}"] = it } }
-        val open = streaming?.let { "w:${it.windowId}" }
+        val open = setOfNotNull(streaming?.let { "w:${it.windowId}" }, terminal?.let { "t:${it.session.sessionId}" })
         val next = unseen.toMutableSet()
         for ((key, st) in now) {
             if (st == "working" || st == "approval") next.remove(key)
-            else if (lastAIStatus[key] == "working" && key != open) next.add(key)
+            else if ((lastAIStatus[key] == "working" || lastAIStatus[key] == "approval") && key !in open) next.add(key)
         }
         unseen = next.filter { now.containsKey(it) }.toSet()
         lastAIStatus = now
@@ -698,6 +704,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         openNewAfter = snapshot?.sessions?.map { it.sessionId }?.toSet() ?: emptySet()
         core?.createTerminal(preset, title, 80, 24)
     }
+
+    /// Takes one from last time off the list. Still running, it is back the next time its computer is connected.
+    fun removeSaved(t: SavedTerminal, c: Computer) = keepTerminals(c.id, savedTerminals[c.id].orEmpty().filter { it.id != t.id })
 
     private fun keepTerminals(hostId: String, list: List<SavedTerminal>) {
         if (hostId.isEmpty() || savedTerminals[hostId].orEmpty() == list) return

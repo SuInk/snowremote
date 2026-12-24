@@ -24,6 +24,7 @@ struct ChatView: View {
     @ObservedObject var chat: ChatModel
     @Environment(\.dismiss) private var dismiss
     @State private var draft = ""
+    @State private var clearing = false
 
     private var connected: Bool { model.connection.phase == .connected }
     private var items: [ChatItem] { chat.log.of(model.connection.host.hostID) }
@@ -39,6 +40,16 @@ struct ChatView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ComputerPageBar(title: "会话", computer: model.connection.host.hostname + (connected ? " · 已连接" : " · 未连接")) { dismiss() }
+                if !items.isEmpty {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("清空") { clearing = true }
+                            .confirmationDialog("清空和这台电脑的会话？", isPresented: $clearing, titleVisibility: .visible) {
+                                Button("清空", role: .destructive) { chat.clear(model.connection.host.hostID) }
+                            } message: {
+                                Text("只清掉这里的记录，已经存到电脑的文件还在。")
+                            }
+                    }
+                }
             }
         }
         .modelPrompts(when: true)
@@ -71,7 +82,7 @@ struct ChatView: View {
                             if i == 0 || item.at.timeIntervalSince(items[i - 1].at) > 600 {
                                 Text(item.at, style: .time).font(.caption2).foregroundStyle(Color.secondary)
                             }
-                            ChatRow(item: item) { chat.copy(item) }
+                            ChatRow(item: item, copy: { chat.copy(item) }, delete: { withAnimation { chat.delete(item) } })
                         }
                         .id(item.id)
                     }
@@ -137,6 +148,7 @@ struct ChatView: View {
 private struct ChatRow: View {
     let item: ChatItem
     let copy: () -> Void
+    let delete: () -> Void
     @State private var copied = false
 
     var body: some View {
@@ -154,6 +166,7 @@ private struct ChatRow: View {
                         copied = true
                     }
                     .font(.footnote)
+                    deleteButton
                 }
             case .text:
                 Text(item.text)
@@ -191,7 +204,18 @@ private struct ChatRow: View {
         .frame(maxWidth: .infinity, alignment: item.mine ? .trailing : .leading)
     }
 
-    @ViewBuilder private func status(_ done: String) -> some View {
+    private var deleteButton: some View {
+        Button("删除", action: delete).font(.footnote).tint(.secondary)
+    }
+
+    private func status(_ done: String) -> some View {
+        HStack(spacing: 10) {
+            state(done)
+            if item.status != .sending { deleteButton }
+        }
+    }
+
+    @ViewBuilder private func state(_ done: String) -> some View {
         switch item.status {
         case .sending:
             note(item.size > 0 && item.sent > 0 ? "正在发送… \(item.sent * 100 / item.size)%" : "正在发送…")

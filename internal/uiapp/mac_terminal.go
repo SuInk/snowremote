@@ -207,7 +207,7 @@ func (a *App) termApp(s protocol.TermSessionInfo) (protocol.AppEntry, bool) {
 // renderTermRow is one session in the column: its app's icon, title, whether it runs and on how many
 // devices, and what an AI in it is doing.
 func (a *App) renderTermRow(c *ui.Context, s protocol.TermSessionInfo) {
-	sub := firstNonEmpty(shortHomePath(s.Cwd), tr("运行中"))
+	sub := firstNonEmpty(shortHomePath(s.Cwd), termDoing(s))
 	switch {
 	case !s.Running:
 		sub = tr("已结束")
