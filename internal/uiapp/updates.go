@@ -162,10 +162,26 @@ func (a *App) versionRow(c *ui.Context) {
 		sub = tr("已是最新版本") + " · " + fmt.Sprintf(tr("上次检查：%s"), formatRelativeTime(last.Unix()))
 	}
 	macSettingRow(c, fmt.Sprintf(tr("版本 %s"), shownVersion()), sub, func() {
-		if macButton(c.Key("pref-update-check"), tr("检查更新…"), newer != "").Clicked() {
+		if updateButton(c, newer) {
 			updater.CheckForUpdates()
 		}
 	})
+}
+
+// updateButton is 检查更新 in plain accent text beside the switches, and a filled 更新 once there is a newer
+// version.
+func updateButton(c *ui.Context, newer string) bool {
+	if newer != "" {
+		return macButton(c.Key("pref-update-check"), tr("更新"), true).Clicked()
+	}
+	b := ui.ButtonBase(c.Key("pref-update-check")).Height(28).Padding(0, 6).Radius(6).AlignItems(ui.Center).
+		Label(tr("检查更新")).FocusRing(false)
+	col := macAccent(c.Theme())
+	if b.Hovered() {
+		b.Background(col.Alpha(0.10))
+	}
+	b.Children(func() { ui.Text(c, tr("检查更新")).FontSize(13).TextColor(col).SingleLine() })
+	return b.Clicked()
 }
 
 // updateRows is how updates come; none in a development build, which never updates.

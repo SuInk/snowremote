@@ -160,6 +160,9 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.deleteAsk {
 		a.renderDeleteAccountSheet(c)
 	}
+	if a.tn.askOpen {
+		a.renderTailnetAsk(c)
+	}
 	if a.hostOffAsk {
 		a.renderHostOffSheet(c)
 	}

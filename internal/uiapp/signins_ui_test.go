@@ -18,17 +18,22 @@ func TestMacSignInHistory(t *testing.T) {
 	a.page = navAccount
 	tt := ui.NewTesterWith(a.View, 1120, 900, ui.TesterOptions{})
 	tt.SetScale(2)
-	// The history is folded under 高级, below the profile and the ways to sign in.
-	if !pump(t, tt, 5*time.Second, func() bool { return tt.HasText("登录方式") && tt.HasText("高级") }) {
+	// The history and the ways not bound yet are on pages of their own; nothing is folded.
+	if !pump(t, tt, 5*time.Second, func() bool {
+		return tt.HasText("登录方式") && tt.HasText("登录记录") && tt.HasText("注销账号…")
+	}) {
 		t.Fatalf("no account page; texts: %v", tt.Texts())
 	}
-	if tt.HasText("登录记录") || tt.HasText("GitHub") {
-		t.Fatalf("登录记录 or unbound sign-ins showing before 高级 / 添加登录方式; texts: %v", tt.Texts())
+	if tt.HasText("高级") || tt.HasText("GitHub") {
+		t.Fatalf("something folded, or an unbound sign-in listed; texts: %v", tt.Texts())
 	}
-	if err := tt.Click("高级"); err != nil {
+	snap(t, tt, "desktop_account_anyremote.png")
+	if err := tt.Click("登录记录"); err != nil {
 		t.Fatal(err)
 	}
-	if !pump(t, tt, 2*time.Second, func() bool { return tt.HasText("登录记录") }) {
+	if !pump(t, tt, 2*time.Second, func() bool {
+		return tt.HasText("返回 AnyRemote 账号") || tt.HasText("AnyRemote 账号") && a.prefsSub == "signins"
+	}) {
 		t.Fatalf("no sign-in history; texts: %v", tt.Texts())
 	}
 	if len(a.acctSignIns) != 1 || !a.acctSignIns[0].ThisDevice || !tt.HasText("用户名密码") {

@@ -51,7 +51,6 @@ type accountState struct {
 	acctShowPassword  bool   // the change-password form is open
 	acctLinkPassword  bool   // the set-a-password form (for an account made with GitHub/Google) is open
 	acctConfirmUnlink string // the sign-in whose 解绑 was clicked once: the next click removes it
-	acctAllMethods    bool   // a Mac's 登录方式 lists the unbound ones too (添加登录方式…)
 
 	acctNewWay      *accountsession.NewWay // the way just signed in with has no account yet (newway_ui.go)
 	acctUseExisting bool                   // … and the person has one: they sign in to it the old way
@@ -542,11 +541,17 @@ func (a *App) renderMacSignInDialog(c *ui.Context) {
 	})
 }
 
+// openAccountPage shows the AnyRemote account: beside the sidebar on its page of 设置.
 func (a *App) openAccountPage() {
 	if a.mode == modeWindowStream {
 		a.leaveStreamToBrowser()
 	}
-	a.page = navAccount
+	if a.desktop && a.signedIn() {
+		a.OpenPreferences()
+		a.prefsSub = "anyremote"
+	} else {
+		a.page = navAccount
+	}
 	if a.signedIn() {
 		a.refreshAccount()
 	}
@@ -593,16 +598,27 @@ func (a *App) accountInput(c *ui.Context, key, label string, v *string, placehol
 	return in
 }
 
+// freshenAccount reads the account again when what its page shows is old.
+func (a *App) freshenAccount() {
+	if !a.signedIn() || a.acctLoading {
+		return
+	}
+	stale := a.acctFetchedAt.IsZero() || time.Since(a.acctFetchedAt) > accountRefreshAfter
+	waiting := a.acctStatus.DeviceStatus == account.StatusPending && time.Since(a.acctFetchedAt) > accountPendingPoll
+	if stale || waiting {
+		a.refreshAccount()
+	}
+}
+
 func (a *App) renderAccountPage(c *ui.Context) {
 	t := c.Theme()
 	_, _, bottomSafe, _ := c.SafeArea()
-	if a.signedIn() && !a.acctLoading {
-		stale := a.acctFetchedAt.IsZero() || time.Since(a.acctFetchedAt) > accountRefreshAfter
-		waiting := a.acctStatus.DeviceStatus == account.StatusPending && time.Since(a.acctFetchedAt) > accountPendingPoll
-		if stale || waiting {
-			a.refreshAccount()
-		}
+	if a.desktop && a.signedIn() { // signed in on this page: the account is one of 设置's
+		a.openAccountPage()
+		a.renderPreferencesPage(c)
+		return
 	}
+	a.freshenAccount()
 
 	if macStyle && !a.signedIn() {
 		// A Mac's sign-in, as macOS shows one: a narrow form in the middle, links under the button.
@@ -632,9 +648,9 @@ func (a *App) renderAccountPage(c *ui.Context) {
 	})
 }
 
-func (a *App) renderSignedIn(c *ui.Context) {
+// renderNewRecoveryCode is the recovery code, once, right after it was made.
+func (a *App) renderNewRecoveryCode(c *ui.Context) {
 	t := c.Theme()
-
 	if a.acctNewCode != "" {
 		card(c, func() {
 			ui.Text(c, tr("请抄下恢复码")).FontSize(17).Bold()
@@ -647,6 +663,11 @@ func (a *App) renderSignedIn(c *ui.Context) {
 		})
 	}
 
+}
+
+func (a *App) renderSignedIn(c *ui.Context) {
+	t := c.Theme()
+	a.renderNewRecoveryCode(c)
 	// Who is signed in
 	card(c, func() {
 		a.renderProfileCard(c)
@@ -665,28 +686,15 @@ func (a *App) renderSignedIn(c *ui.Context) {
 		return
 	}
 
-	if !macStyle { // a Mac lists them in 我的设备, where a right click removes one
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			sectionHeader(c, tr("账号里的设备"), "")
-			groupedCard(c, func() {
-				for i, d := range a.accountDevices() {
-					if i > 0 {
-						ui.Divider(c).Margin(0, 0, 0, 52)
-					}
-					a.accountDeviceRow(c, d, true)
-				}
-			})
-			ui.Text(c, tr("移除后，那台设备会退出账号，本机也不再免码信任它。")).FontSize(12.5).TextColor(t.TextMuted).Padding(0, 4)
-		})
-	}
-
-	a.renderSignInMethods(c)
-	// A Mac folds the rest away: the sign-in history, the password and the recovery code.
-	if macStyle && !a.foldHeaderClosed(c, "acct-advanced", tr("高级")) {
-		return
-	}
+	a.renderAccountDevices(c)
+	a.renderSignInMethods(c, waysAll)
 	a.renderSignInHistory(c)
+	a.renderAccountSecurity(c)
+}
 
+// renderAccountSecurity is the password, the recovery code and deleting the account.
+func (a *App) renderAccountSecurity(c *ui.Context) {
+	t := c.Theme()
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		sectionHeader(c, tr("安全"), "")
 		card(c, func() {

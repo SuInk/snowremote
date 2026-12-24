@@ -160,6 +160,10 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 		a.renderConnectionLog(c)
 	case "tailscale":
 		a.renderTailnetSection(c)
+	case "tailnet-account":
+		a.renderTailnetAccount(c)
+	case "tailnet-add":
+		a.renderTailnetAdd(c)
 	case "wireguard":
 		a.renderWireGuardSection(c)
 	case "feedback":
@@ -225,7 +229,8 @@ func (a *App) renderPhonePrefs(c *ui.Context) {
 		}
 	}
 	a.renderAccountGroup(c)
-	a.renderMacStatusCard(c)
+	prefsRows(c, a.hostControlRow)
+	a.renderPermsMissing(c)
 	for _, g := range prefsGroups() {
 		g := g
 		card := func() {
@@ -281,7 +286,7 @@ func (a *App) renderControlPrefs(c *ui.Context) {
 func prefsSubTitles() map[string]string {
 	return map[string]string{"general": tr("通用"), "host": tr("权限和共享"), "control": tr("声音和服务器"),
 		"tailscale": "Tailscale", "wireguard": "WireGuard", "creds": tr("凭证"), "connlog": tr("连接记录"),
-		"feedback": tr("反馈")}
+		"tailnet-account": tr("Tailscale 账号"), "tailnet-add": tr("添加账号"), "feedback": tr("反馈")}
 }
 
 // prefsGroup is a titled run of 设置's pages.
@@ -442,60 +447,56 @@ func (a *App) credsRow(c *ui.Context, open func()) {
 	})
 }
 
-// renderMacStatusCard is the top of 设置 › 这台 Mac: one line on whether other devices can control
-// this Mac, and the one thing to do when they can't (grant a permission, sign in to Tailscale).
-func (a *App) renderMacStatusCard(c *ui.Context) {
+// hostControlRow is whether other devices may control this Mac: a switch like the others. Under its name
+// is how that stands, in color when something is wrong, and beside it the one thing to do then (grant a
+// permission, sign in to Tailscale).
+func (a *App) hostControlRow(c *ui.Context) {
 	t := c.Theme()
-	sub, col := a.selfStatus(c)
+	sub, _ := a.selfStatus(c)
+	col := t.TextMuted
 	missing := a.hostPermsMissing()
-	title, sym, ic := tr("其他设备可以控制这台 Mac"), "checkmark.circle.fill", svgCheck
 	switch {
 	case a.settings.HostOff:
-		title, sym, ic = tr("其他设备不能控制这台 Mac"), "pause.circle.fill", svgShield
-		sub, col = tr("已关闭。这台 Mac 仍然可以去连别的电脑。"), t.TextMuted
+		sub = tr("已关闭。这台 Mac 仍然可以去连别的电脑。")
 	case a.localHost == nil && a.localHostErr != "":
-		title, sym, ic = tr("这台 Mac 现在不能被连接"), "exclamationmark.triangle.fill", svgShield
-	case a.localHost == nil:
-		title, sym, ic = tr("正在启动…"), "clock", svgShield
-	case len(missing) > 0:
-		title, sym, ic = tr("还差系统权限"), "exclamationmark.triangle.fill", svgShield
-		sub, col = tr("打开后，其他设备才能看到和操作这台 Mac：")+strings.Join(missing, tr("、")), t.Warning
-	case !a.tailnetSignedIn():
-		title, sym, ic = tr("还没登录 Tailscale"), "person.crop.circle", svgUser
+		col = t.Danger
+	case a.localHost != nil && len(missing) > 0:
+		sub, col = fmt.Sprintf(tr("还差系统权限：%s"), strings.Join(missing, tr("、"))), t.Warning
 	}
-	groupedCard(c, func() {
-		ui.Row(c.Key("mac-status")).FillWidth().MinHeight(56).Padding(10, 12).Gap(12).AlignItems(ui.Center).Children(func() {
-			sf(c, sym, ic, 22).Color(col)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, title).FontSize(13.5).FontWeight(600)
-				ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted)
-			})
-			switch {
-			case len(missing) > 0:
-				if macButton(c.Key("mac-status-perm"), tr("去开启…"), true).Clicked() {
-					if a.permScreenOK {
-						a.triggerPermissionGuide(permissionflow.Accessibility)
-					} else {
-						a.triggerPermissionGuide(permissionflow.ScreenRecording)
-					}
-				}
-			case !a.tailnetSignedIn() && a.localHost != nil && !a.settings.HostOff:
-				if macButton(c.Key("mac-status-signin"), tr("登录…"), true).Clicked() {
-					a.tailnetLogin(c)
-				}
-			}
-			on := !a.settings.HostOff
-			if macSwitch(c.Key("mac-status-sw"), &on).Label(tr("允许其他设备控制这台 Mac")).Changed() {
-				if on {
-					a.setHostOff(false)
-				} else {
-					a.confirmHostOff()
-				}
-			}
+	title := tr("允许其他设备控制这台 Mac")
+	ui.Row(c.Key("mac-status")).FillWidth().MinHeight(44).Padding(8, 12).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Text(c, title).FontSize(13)
+			ui.Text(c, sub).FontSize(11.5).TextColor(col)
 		})
+		switch {
+		case len(missing) > 0:
+			if macButton(c.Key("mac-status-perm"), tr("去开启…"), true).Clicked() {
+				if a.permScreenOK {
+					a.triggerPermissionGuide(permissionflow.Accessibility)
+				} else {
+					a.triggerPermissionGuide(permissionflow.ScreenRecording)
+				}
+			}
+		case !a.tailnetSignedIn() && a.localHost != nil && !a.settings.HostOff:
+			if macButton(c.Key("mac-status-signin"), tr("登录…"), true).Clicked() {
+				a.tailnetLogin(c)
+			}
+		}
+		on := !a.settings.HostOff
+		if macSwitch(c.Key("mac-status-sw"), &on).Label(title).Changed() {
+			if on {
+				a.setHostOff(false)
+			} else {
+				a.confirmHostOff()
+			}
+		}
 	})
-	// Granted, yet macOS still says no: the reset and restart are here, out of the way.
-	if len(missing) > 0 && a.foldHeaderClosed(c, "perm-trouble", tr("开了还是不行？")) {
+}
+
+// renderPermsMissing has the reset and restart, for when macOS still says no after granting.
+func (a *App) renderPermsMissing(c *ui.Context) {
+	if len(a.hostPermsMissing()) > 0 {
 		groupedCard(c, func() { a.renderMacPermSummary(c) })
 	}
 }
@@ -576,26 +577,6 @@ func (a *App) addServerRow(c *ui.Context) {
 			a.editSSH("")
 		}
 	})
-}
-
-// foldHeaderClosed is a heading that starts folded ("› 高级"); it reports whether it is open.
-func (a *App) foldHeaderClosed(c *ui.Context, key, title string) bool {
-	t := c.Theme()
-	open := a.sideFolded["open:"+key]
-	b := ui.ButtonBase(c.Key("fold-"+key)).AlignSelf(ui.Start).Padding(2, 2).Gap(6).AlignItems(ui.Center).Label(title).FocusRing(false)
-	b.Children(func() {
-		chev, ic := "chevron.right", svgChevronRight
-		if open {
-			chev, ic = "chevron.down", svgChevronDown
-		}
-		sf(c, chev, ic, 10).Color(t.TextMuted)
-		ui.Text(c, title).FontSize(13).FontWeight(600)
-	})
-	if b.Clicked() {
-		a.toggleFold("open:" + key)
-		open = !open
-	}
-	return open
 }
 
 func isDesktopOS() bool {

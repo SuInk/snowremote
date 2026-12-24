@@ -1,0 +1,214 @@
+package uiapp
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"anyremote/internal/account"
+)
+
+// MARK: - 设置 › 账号 › AnyRemote 账号, beside the sidebar
+//
+// Laid out as the phones' page: the picture in the middle, the nickname, the ways to sign in, the
+// account's devices, and on pages of their own the other ways and the sign-in history. The narrow
+// layout has renderAccountPage.
+
+// accountWays names the ways the account signs in: "GitHub、Google 登录".
+func (a *App) accountWays() string {
+	var ways []string
+	for _, i := range a.acctStatus.Identities {
+		if n := signInMethodName(i.Provider); n != "" && !slices.Contains(ways, n) {
+			ways = append(ways, n)
+		}
+	}
+	if len(ways) == 0 {
+		_, sub, _ := a.accountSummary()
+		return sub
+	}
+	return fmt.Sprintf(tr("%s 登录"), strings.Join(ways, tr("、")))
+}
+
+// accountNotes says what the last change came to, if there is something to say.
+func (a *App) accountNotes(c *ui.Context) {
+	if a.acctErr != "" || a.acctNote != "" {
+		ui.Column(c).FillWidth().Gap(4).Padding(0, 2).Children(func() { a.accountMessages(c) })
+	}
+}
+
+func (a *App) renderAnyRemotePrefs(c *ui.Context) {
+	a.freshenAccount()
+	t := c.Theme()
+	a.renderNewRecoveryCode(c)
+	active := a.accountActive()
+	a.accountNotes(c)
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		groupedCard(c, func() {
+			if a.acctNameEdit {
+				ui.Row(c).FillWidth().MinHeight(64).Padding(10, 12).Gap(12).AlignItems(ui.Center).Children(func() {
+					a.accountPictureButton(c, 48, active)
+					in := macField(c, ui.TextInput(c.Key("acct-name"), &a.acctNameDraft).Autocorrect(false).
+						Placeholder(tr("最多 32 个字")).Label(tr("昵称"))).Height(28).Grow(1)
+					if macButton(c.Key("acct-name-cancel"), tr("取消"), false).Clicked() {
+						a.acctNameEdit = false
+					}
+					if macButton(c.Key("acct-name-save"), tr("保存"), true).Clicked() || in.Submitted() {
+						a.saveName(a.acctNameDraft)
+					}
+				})
+				return
+			}
+			accountHeadRow(c, func() { a.accountPictureButton(c, 48, active) }, a.accountName(), "", func() {
+				if active && macButton(c.Key("acct-name-edit"), tr("编辑"), false).Clicked() {
+					a.editAccountName()
+				}
+			})
+		})
+		ui.Text(c, tr("点头像更换。头像和昵称只在你自己的设备上显示。")).FontSize(12).TextColor(t.TextMuted).Padding(0, 2)
+	})
+	if a.acctHostErr != "" && active {
+		ui.Text(c, tr("本机被控还没用上账号设备列表：")+a.acctHostErr).FontSize(12.5).TextColor(t.Warning)
+	}
+
+	switch a.acctStatus.DeviceStatus {
+	case "":
+		ui.Text(c, tr("正在读取账号…")).FontSize(13).TextColor(t.TextMuted).Padding(0, 2)
+	case account.StatusPending:
+		a.renderPendingDevice(c)
+	default:
+		a.renderSignInMethods(c, waysBound)
+		a.renderAccountDevices(c)
+		if len(a.acctSignIns) > 0 {
+			prefsRows(c, func(c *ui.Context) {
+				if prefsLinkRow(c, "acct-signins", tr("登录记录"), tr("谁在什么时候登录过这个账号")) {
+					a.OpenPreferences()
+					a.prefsSub = "signins"
+				}
+			})
+		}
+		a.renderAccountSecurity(c)
+	}
+	if dangerRow(c, "acct-out", tr("退出登录")) {
+		a.askSignOut()
+	}
+}
+
+// renderAccountDevices lists the account's devices, to remove one.
+func (a *App) renderAccountDevices(c *ui.Context) {
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		sectionHeader(c, tr("账号里的设备"), "")
+		groupedCard(c, func() {
+			for i, d := range a.accountDevices() {
+				if i > 0 {
+					ui.Divider(c).Margin(0, 0, 0, 52)
+				}
+				a.accountDeviceRow(c, d, true)
+			}
+		})
+		ui.Text(c, tr("移除后，那台设备会退出账号，本机也不再免码信任它。")).FontSize(macOr(12, 12.5)).TextColor(c.Theme().TextMuted).Padding(0, macOr(2, 4))
+	})
+}
+
+// prefsLinkRow is a row that opens a page; all of it is the button.
+func prefsLinkRow(c *ui.Context, key, title, sub string) bool {
+	t := c.Theme()
+	b := ui.ButtonBase(c.Key(key)).FillWidth().MinHeight(44).Padding(8, 12).Gap(12).
+		AlignItems(ui.Center).Label(title).FocusRing(false)
+	if b.Hovered() {
+		b.Background(t.Text.Alpha(0.04))
+	}
+	b.Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Text(c, title).FontSize(13)
+			if sub != "" {
+				ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+			}
+		})
+		sf(c, "chevron.right", svgChevronRight, 11).Color(t.TextMuted)
+	})
+	return b.Clicked()
+}
+
+// accountsMark is the picture for who is signed in, on either account; nobody's is a person.
+func (a *App) accountsMark(c *ui.Context, size float32) {
+	if !a.signedIn() && a.tailnetSignedIn() {
+		list, active := a.tailnetAccounts()
+		for _, x := range list {
+			if x.ID == active {
+				circlePicture(c, size, a.tailnetPicture(x), tailnetAccountName(x))
+				return
+			}
+		}
+		circlePicture(c, size, nil, a.tailnetName())
+		return
+	}
+	a.accountAvatar(c, size)
+}
+
+// renderAccountsPrefs is 账号, as on the phones: whether this computer can be reached from outside, the
+// Tailscale and Headscale accounts, and the AnyRemote one, which nobody needs beside them.
+func (a *App) renderAccountsPrefs(c *ui.Context) {
+	t := c.Theme()
+	if !a.settings.HostOff {
+		on := a.tailnetSignedIn() || a.signedIn()
+		groupedCard(c, func() {
+			ui.Row(c).FillWidth().MinHeight(56).Padding(10, 12).Gap(12).AlignItems(ui.Center).Children(func() {
+				title, sub, col := tr("在外面还连不上这台电脑"), tr("登录下面任意一个账号就能连"), t.TextMuted
+				sym, ic := "wifi", svgNetwork
+				if on {
+					title, sub, col = tr("在外面也能连上这台电脑"), tr("手机登录同一个账号就行"), t.Success
+					sym, ic = "checkmark", svgCheck
+					if n := len(onlinePeers(a.tn.status)); n > 0 {
+						sub = fmt.Sprintf(tr("%d 台设备在线"), n)
+					}
+				}
+				ui.Box(c).Size(32, 32).Radius(16).Shrink(0).Center().Background(col.Alpha(0.18)).Children(func() {
+					sf(c, sym, ic, 14).Color(col)
+				})
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Text(c, title).FontSize(13.5).FontWeight(600)
+					ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted)
+				})
+			})
+		})
+	}
+	a.renderTailnetAccounts(c)
+	prefsSection(c, tr("AnyRemote 账号"), func() {
+		groupedCard(c, func() {
+			if !a.signedIn() {
+				macSettingRow(c, tr("AnyRemote 账号（可选）"), tr("不登录也能用；登录后，同一账号的设备也互相信任"), func() {
+					if macButton(c.Key("tailnet-anyremote"), tr("登录…"), false).Clicked() {
+						a.openSignIn()
+					}
+				})
+				return
+			}
+			name := firstNonEmpty(a.accountName(), a.settings.AccountUser, tr("AnyRemote 账号"))
+			b := ui.ButtonBase(c.Key("prefs-anyremote")).FillWidth().MinHeight(52).Padding(8, 12).Gap(12).
+				AlignItems(ui.Center).Label(name).FocusRing(false)
+			if b.Hovered() {
+				b.Background(t.Text.Alpha(0.04))
+			}
+			b.Children(func() {
+				a.accountAvatar(c, 32)
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Text(c, name).FontSize(13).FontWeight(500).SingleLine()
+					ui.Text(c, a.accountWays()).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+				})
+				sf(c, "chevron.right", svgChevronRight, 11).Color(t.TextMuted)
+			})
+			if b.Clicked() {
+				a.openAccountPage()
+			}
+		})
+	})
+	prefsSection(c, tr("其他网络"), func() {
+		prefsRows(c, func(c *ui.Context) {
+			if prefsLinkRow(c, "prefs-wireguard", "WireGuard", a.wireguardSummary()) {
+				a.prefsSub = "wireguard"
+			}
+		})
+	})
+}

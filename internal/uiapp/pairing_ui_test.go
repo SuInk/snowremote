@@ -6,7 +6,6 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -250,10 +249,11 @@ func TestPreferencesAreFew(t *testing.T) {
 	a.page = navPreferences
 	tt := ui.NewTesterWith(a.View, 1120, 1100, ui.TesterOptions{})
 	tt.SetScale(2)
-	// 设置 opens on 通用 with whether this computer can be controlled and what people do change; the
-	// sidebar lists two more pages. The rest is under 高级, and 公告 have no switch.
+	// 设置 opens on 通用 with whether this computer can be controlled and every setting in its group,
+	// nothing folded; the sidebar lists three more pages. 公告 have no switch.
+	stay, _ := closeStaysText()
 	if !pump(t, tt, 2*time.Second, func() bool {
-		for _, w := range []string{"通用", "服务器", "网络", "保持唤醒", "共享剪贴板", "连接记录", "本机地址", "开机时打开", "语言", "高级", "反馈问题或建议"} {
+		for _, w := range []string{"账号", "通用", "保持唤醒", "开机时打开", "语言", "设备连接", "关于", stay} {
 			if !tt.HasText(w) {
 				return false
 			}
@@ -270,7 +270,7 @@ func TestPreferencesAreFew(t *testing.T) {
 			}
 		}
 	}
-	gone("通用", "有公告时通知", "播放电脑的声音", "有设备连上时通知", "合盖也保持唤醒", "关闭窗口后留在菜单栏", "局域网里的陌生设备可以请求连接",
+	gone("通用", "共享剪贴板", "连接记录", "本机地址", "局域网里的陌生设备可以请求连接", "服务器", "网络", "高级", "反馈问题或建议", "检查更新…", "有公告时通知", "播放电脑的声音", "有设备连上时通知", "合盖也保持唤醒",
 		"Tailscale 账号", "WireGuard", "画质", "网关", "Connect 网关", "滚轮速度倍率", "恢复出厂默认偏好设置", srv.PIN())
 	if n := strings.Count(strings.Join(tt.Texts(), "\n"), "去授权…"); n > 0 {
 		t.Errorf("the permission banner doubles the status card; texts: %v", tt.Texts())
@@ -292,49 +292,37 @@ func TestPreferencesAreFew(t *testing.T) {
 			t.Fatalf("%s did not open; texts: %v", label, tt.Texts())
 		}
 	}
-	a.hasBattery = true
-	stay, _ := closeStaysText()
-	advanced := []string{"局域网里的陌生设备可以请求连接", stay}
-	if runtime.GOOS == "darwin" {
-		advanced = append(advanced, "合盖也保持唤醒")
-	}
-	click("高级", advanced...)
-	snap(t, tt, "desktop_prefs_advanced.png")
-	click("高级")
-
 	// What opens from a page has a link back to it.
-	click("连接记录", "有设备连上时通知", "还没有设备连过这台 Mac")
-	snap(t, tt, "desktop_prefs_connlog.png")
-	click("返回 通用", "保持唤醒")
+	click("设备连接", "局域网里的陌生设备可以请求连接", "共享剪贴板", "有设备连上时通知", "本机地址", "连接记录", "还没有设备连过这台 Mac")
+	snap(t, tt, "desktop_prefs_connections.png")
+	click("关于", "反馈问题或建议")
+	snap(t, tt, "desktop_prefs_about.png")
 	click("反馈问题或建议", "提交反馈")
-	click("返回 通用", "保持唤醒")
-	click("服务器", "添加服务器", "密钥和密码")
-	snap(t, tt, "desktop_prefs_servers.png")
-	click("管理…", "记住的密码")
-	snap(t, tt, "desktop_prefs_creds.png")
-	click("返回 服务器", "添加服务器")
+	click("返回 关于", "反馈问题或建议")
 	a.settings.TailnetOn = true
-	click("网络", "Tailscale", "WireGuard", "控制服务器")
-	snap(t, tt, "desktop_prefs_network.png")
+	click("账号", "Tailscale 和 Headscale", "其他网络", "WireGuard")
+	click("WireGuard", "返回 账号", "用你自己的网络连接，一般不用开")
+	snap(t, tt, "desktop_prefs_wireguard.png")
+	click("返回 账号", "其他网络")
 
 	// The narrow layout's page names open the page each is part of here.
-	for sub, want := range map[string]string{"host": "保持唤醒", "control": "添加服务器", "tailscale": "控制服务器", "wireguard": "WireGuard"} {
+	for sub, want := range map[string]string{"host": "保持唤醒", "control": "保持唤醒", "tailscale": "Tailscale 和 Headscale", "wireguard": "WireGuard", "connlog": "共享剪贴板"} {
 		a.prefsSub = sub
 		if tt.Frame(); !tt.HasText(want) {
 			t.Errorf("%s: no %q; texts: %v", sub, want, tt.Texts())
 		}
 	}
 
-	// Searching finds a page by what is on it, and opens 高级 for what is folded there.
+	// Searching finds a page by what is on it.
 	a.prefsSub, a.deviceSearch = "", "测试版"
 	tt.Frame()
-	if !tt.HasText("局域网里的陌生设备可以请求连接") {
-		t.Errorf("search leaves 高级 folded; texts: %v", tt.Texts())
-	}
-	gone("a search for 测试版", "服务器", "网络")
+	gone("a search for 测试版", "账号")
 	a.deviceSearch = "剪贴板"
 	tt.Frame()
-	gone("a search for 剪贴板", "服务器", "网络", "局域网里的陌生设备可以请求连接")
+	gone("a search for 剪贴板", "账号", "关于")
+	a.deviceSearch = "headscale"
+	tt.Frame()
+	gone("a search for headscale", "关于", "没有符合的设置")
 }
 
 func TestProxyIP(t *testing.T) {

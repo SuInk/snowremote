@@ -30,17 +30,11 @@ func TestSSHServerFromSidebar(t *testing.T) {
 	tt := ui.NewTesterWith(a.View, 1120, 760, ui.TesterOptions{})
 	tt.SetScale(2)
 	tt.Frame()
-	if tt.HasText("nas") {
-		t.Fatalf("server on 我的设备; texts: %v", tt.Texts())
-	}
-	a.page = navPreferences
-	a.prefsSub = "control"
-	tt.Frame()
-	if !pump(t, tt, 2*time.Second, func() bool { return tt.HasText("nas") && tt.HasText("添加服务器") }) {
+	if !pump(t, tt, 2*time.Second, func() bool { return tt.HasText("nas") && tt.HasText("服务器") && tt.HasText("密钥和密码") }) {
 		t.Fatalf("server not listed; texts: %v", tt.Texts())
 	}
 	snap(t, tt, "desktop_ssh_list.png")
-	if err := tt.Click("打开"); err != nil {
+	if err := tt.Click("nas"); err != nil {
 		t.Fatal(err)
 	}
 	if !pump(t, tt, 2*time.Second, func() bool { return a.page == navSSH && tt.HasText("输入密码") }) {

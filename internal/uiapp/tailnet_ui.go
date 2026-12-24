@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/auth"
-	"anyremote/internal/devname"
 	"anyremote/internal/tailnet"
 )
 
@@ -19,9 +18,16 @@ type tailnetUI struct {
 	unwatch   func()
 	wantLogin bool   // 登录 was pressed: open the sign-in page once it comes
 	opened    string // the sign-in page already opened
-	ctrlDraft string
-	editing   bool // the control server field is showing
+	ctrlDraft string // the Headscale address being typed
 	err       string
+
+	accounts *tailnet.Accounts // the sign-ins kept here (tailnet_accounts_ui.go)
+	adding   bool              // another one is being signed in to
+	addSeq   int
+	ask      tailnetAsk
+	askOpen  bool
+	shown    string                // the account whose page is open
+	pictures map[string]*ui.Bitmap // by address; nil while on its way
 }
 
 // tailnetAutoStart: New brings the node up when the settings say so (they do by default). Tests turn
@@ -39,15 +45,25 @@ func (a *App) tailnetDir() string {
 // startTailnet runs the app's own Tailscale node with the saved settings. The computer side serves on
 // it too (host.Server registers with tailnet.Serve), so devices on the tailnet reach this Mac.
 func (a *App) startTailnet() {
-	if a.tn.unwatch == nil {
-		a.tn.unwatch = tailnet.Watch(func(st tailnet.Status) {
-			a.runUI(func() { a.tn.status = st })
-		})
+	a.watchTailnet()
+	accts, first := a.tailnets(), a.settings.TailnetControlURL
+	back := ""
+	if list, active := accts.List(); active == "" && len(list) > 0 {
+		// The app quit while another account was being added: back to the one before.
+		back = list[0].ID
+		for _, x := range list {
+			if x.Login != "" && x.Login == a.settings.TailnetLogin {
+				back = x.ID
+			}
+		}
 	}
-	name := devname.Get()
-	cfg := tailnet.Config{Dir: a.tailnetDir(), Hostname: tailnet.Hostname(name), ControlURL: a.settings.TailnetControlURL}
 	go func() {
-		err := tailnet.Start(cfg)
+		var err error
+		if back != "" {
+			err = accts.Use(back)
+		} else {
+			err = accts.Start(first)
+		}
 		a.runUI(func() {
 			a.tn.err = ""
 			if err != nil {
@@ -57,8 +73,25 @@ func (a *App) startTailnet() {
 	}()
 }
 
-// renderTailnetSection is the narrow layout's Tailscale page: the switch, the sign-in, the control
-// server and the devices online.
+// watchTailnet follows the node: its status, and who is signed in.
+func (a *App) watchTailnet() {
+	if a.tn.unwatch != nil {
+		return
+	}
+	accts := a.tailnets()
+	a.tn.unwatch = tailnet.Watch(func(st tailnet.Status) {
+		news := accts.Note(st)
+		a.runUI(func() {
+			a.tn.status = st
+			if news { // the account being added is signed in
+				a.tn.adding, a.tn.wantLogin = false, false
+			}
+		})
+	})
+}
+
+// renderTailnetSection is the narrow layout's Tailscale page: the switch, the accounts and the devices
+// online.
 func (a *App) renderTailnetSection(c *ui.Context) {
 	st := a.tn.status
 	a.followTailnetLogin(c, st)
@@ -66,11 +99,9 @@ func (a *App) renderTailnetSection(c *ui.Context) {
 		sectionHeader(c, "Tailscale", "")
 		groupedCard(c, func() {
 			a.tailnetSwitchRow(c, tr("内置 Tailscale"), tr("不用另装 Tailscale，同一账号的设备直接点对点连这台 Mac。"))
-			if a.settings.TailnetOn {
-				macRowDivider(c)
-				a.renderTailnetAccountRows(c, st)
-			}
 		})
+		ui.Box(c).Height(8)
+		a.renderTailnetAccounts(c)
 		if peers := onlinePeers(st); a.settings.TailnetOn && len(peers) > 0 {
 			ui.Column(c).FillWidth().Gap(8).Padding(16, 0, 0, 0).Children(func() {
 				sectionHeader(c, tr("在线设备"), fmt.Sprint(len(peers)))
@@ -100,148 +131,17 @@ func (a *App) tailnetSwitchRow(c *ui.Context, title, sub string) {
 			if on {
 				a.startTailnet()
 			} else {
-				a.tn.wantLogin = false
-				go tailnet.Stop()
+				accts, adding := a.tailnets(), a.tn.adding
+				a.tn.wantLogin, a.tn.adding = false, false
+				go func() {
+					if adding {
+						_ = tailnetDo(accts, "cancel", "")
+					}
+					tailnet.Stop()
+				}()
 			}
 		}
 	})
-}
-
-// renderTailnetSwitch is Tailscale on 设置 › 网络: the switch, saying what is wrong if something is, and
-// the control server. The sign-in is under 账号; the devices online are folded away.
-func (a *App) renderTailnetSwitch(c *ui.Context) {
-	st := a.tn.status
-	sub := tr("同一账号的设备，在外面也能直接连")
-	if a.settings.TailnetOn {
-		switch {
-		case a.tn.err != "":
-			sub = a.tn.err
-		case st.State == tailnet.StateError && st.Error != "":
-			sub = st.Error
-		case st.State == tailnet.StateNeedsLogin:
-			sub = tr("还没登录，点左上角的账号登录")
-		}
-	}
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		groupedCard(c, func() {
-			a.tailnetSwitchRow(c, "Tailscale", sub)
-			if a.settings.TailnetOn {
-				macRowDivider(c)
-				a.renderControlServerRow(c)
-			}
-		})
-		peers := onlinePeers(st)
-		if a.settings.TailnetOn && len(peers) > 0 && a.foldHeaderClosed(c, "net-peers", tr("在线设备")+" "+fmt.Sprint(len(peers))) {
-			renderTailnetPeers(c, peers)
-		}
-	})
-}
-
-// tailnetSignOut leaves the tailnet; the node starts again, ready for another sign-in.
-func (a *App) tailnetSignOut() {
-	go func() {
-		_ = tailnet.Logout()
-		a.runUI(func() {
-			if a.settings.TailnetOn {
-				a.startTailnet()
-			}
-		})
-	}()
-}
-
-// renderTailnetAccountRows is the sign-in state with 登录/退出登录, and the control server.
-func (a *App) renderTailnetAccountRows(c *ui.Context, st tailnet.Status) {
-	t := c.Theme()
-	{
-		{
-			title, sub, col := tr("正在启动…"), "", t.Warning
-			switch st.State {
-			case tailnet.StateRunning:
-				title, col = tr("已连上"), t.Success
-				if len(st.IPs) > 0 {
-					title += " · " + st.IPs[0]
-				}
-				online := 0
-				for _, p := range st.Peers {
-					if p.Online {
-						online++
-					}
-				}
-				sub = fmt.Sprintf(tr("%s · %d 台设备在线"), firstNonEmpty(st.Tailnet, st.DNSName), online)
-			case tailnet.StateNeedsLogin:
-				title, col = tr("未登录"), t.Warning
-				sub = tr("在设置最上面的「登录」里选 Tailscale。")
-				if a.tn.wantLogin {
-					sub = tr("请在浏览器里完成登录…")
-				}
-			case tailnet.StateError:
-				title, col = tr("出错了"), t.Danger
-				sub = st.Error
-			case tailnet.StateOff:
-				title = tr("已关闭")
-			}
-			if a.tn.err != "" {
-				sub = a.tn.err
-			}
-			ui.Row(c).FillWidth().MinHeight(44).Padding(8, 12).Gap(10).AlignItems(ui.Center).Children(func() {
-				statusDot(c, col)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, title).FontSize(13)
-					if sub != "" {
-						ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted)
-					}
-				})
-				switch st.State {
-				case tailnet.StateRunning:
-					if macButton(c.Key("tailnet-logout"), tr("退出登录"), false).Clicked() {
-						a.tailnetSignOut()
-					}
-				}
-			})
-			macRowDivider(c)
-			a.renderControlServerRow(c)
-		}
-	}
-}
-
-// renderControlServerRow is Tailscale's own server or a Headscale one, and the field to change it.
-func (a *App) renderControlServerRow(c *ui.Context) {
-	ctrl := a.settings.TailnetControlURL
-	ctrlSub := tr("Tailscale 官方")
-	if ctrl != "" {
-		ctrlSub = ctrl
-	}
-	macSettingRow(c, tr("控制服务器"), ctrlSub, func() {
-		if !a.tn.editing && macButton(c.Key("tailnet-ctrl-edit"), tr("更改…"), false).Clicked() {
-			a.tn.editing, a.tn.ctrlDraft = true, ctrl
-		}
-	})
-	if a.tn.editing {
-		ui.Row(c).FillWidth().Padding(0, 12, 10, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-			in := macField(c, ui.TextInput(c.Key("tailnet-ctrl"), &a.tn.ctrlDraft).Autocorrect(false).
-				Capitalize(ui.CapitalizeNone).Font("monospace").Placeholder(tr("留空用官方，或填 https://headscale.example.com")).
-				Label(tr("控制服务器"))).Height(30).Grow(1)
-			if macButton(c.Key("tailnet-ctrl-cancel"), tr("取消"), false).Clicked() {
-				a.tn.editing = false
-			}
-			if macButton(c.Key("tailnet-ctrl-save"), tr("保存"), true).Clicked() || in.Submitted() {
-				a.tn.editing = false
-				v := strings.TrimRight(strings.TrimSpace(a.tn.ctrlDraft), "/")
-				if v != "" && !strings.Contains(v, "://") {
-					v = "https://" + v
-				}
-				if v != a.settings.TailnetControlURL {
-					a.settings.TailnetControlURL = v
-					a.saveSettings()
-					// Another control server is another tailnet: sign in there afresh.
-					go func() {
-						_ = tailnet.Logout()
-						a.runUI(func() { a.startTailnet() })
-					}()
-				}
-			}
-		})
-	}
 }
 
 // onlinePeers are the devices online on the tailnet.
@@ -293,7 +193,7 @@ func (a *App) followTailnetLogin(c *ui.Context, st tailnet.Status) {
 		a.tn.opened = st.AuthURL
 		c.OpenURL(st.AuthURL)
 	}
-	if st.State == tailnet.StateRunning {
+	if st.State == tailnet.StateRunning && !a.tn.adding { // adding: still the account before
 		a.tn.wantLogin = false
 	}
 }
@@ -401,6 +301,9 @@ func (a *App) tailnetSignedIn() bool {
 	case tailnet.StateStarting, tailnet.StateOff, "":
 		return true
 	case tailnet.StateNeedsLogin:
+		if a.tn.adding { // still signed in to the one before
+			return true
+		}
 		a.settings.TailnetLogin = "" // signed out on Tailscale's side: show 登录 from now on
 		a.saveSettings()
 	}

@@ -58,21 +58,19 @@ func TestAccountMenu(t *testing.T) {
 	}
 	a.signInOpen = false
 
-	// On Tailscale alone: signed in, so nothing says 登录…; its account opens 设置 › 账号, which
-	// has the AnyRemote account under its own name.
+	// On Tailscale alone: signed in, so nothing says 登录…, and the menu starts with 设置.
 	a.settings.TailnetOn, a.settings.TailnetLogin = true, "SuInk@github"
 	open()
-	if !tt.HasText("Tailscale 账号") || tt.HasText("登录…") {
+	if tt.HasText("Tailscale 账号") || tt.HasText("登录…") || !tt.HasText("反馈问题或建议") {
 		t.Fatalf("on Tailscale; texts: %v", tt.Texts())
 	}
 	saveSnap(t, tt, "account_menu_tailscale.png")
 	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyDown) // 反馈问题或建议, under 设置
 	tt.Key(0, ui.KeyEnter)
-	tt.Frame()
-	if tt.Frame(); a.signInOpen || a.page != navPreferences || a.prefsSub != "account" || !tt.HasText("AnyRemote 账号（可选）") {
-		t.Fatalf("Tailscale 账号: page %v %q, texts: %v", a.page, a.prefsSub, tt.Texts())
+	if tt.Frame(); a.page != navPreferences || a.prefsSub != "feedback" {
+		t.Fatalf("反馈: page %v %q, texts: %v", a.page, a.prefsSub, tt.Texts())
 	}
-	saveSnap(t, tt, "account_tailscale_page.png")
 	a.settings.TailnetOn, a.settings.TailnetLogin = false, ""
 	a.page, a.prefsSub = navDevices, ""
 
@@ -82,14 +80,12 @@ func TestAccountMenu(t *testing.T) {
 	}
 	a.acctStatus.Name = "SuInk@github"
 	open()
-	if !tt.HasText("账号与设备") || !tt.HasText("退出登录") {
+	if tt.HasText("账号与设备") || !tt.HasText("退出登录") {
 		t.Fatalf("signed in; texts: %v", tt.Texts())
 	}
 	picture("-signed-in")
 	a.prefsSub = "host"
-	for range 3 { // past 账号与设备 and 这台 Mac (the gear beside is 设置 too)
-		tt.Key(0, ui.KeyDown)
-	}
+	tt.Key(0, ui.KeyDown) // the first item (the gear beside is 设置 too)
 	tt.Key(0, ui.KeyEnter)
 	if tt.Frame(); a.page != navPreferences || a.prefsSub != "" {
 		t.Fatalf("设置: page %v %q", a.page, a.prefsSub)

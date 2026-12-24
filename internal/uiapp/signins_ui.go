@@ -65,12 +65,14 @@ func (a *App) renderSignInHistory(c *ui.Context) {
 	}
 	t := c.Theme()
 	list := a.acctSignIns
-	if !a.acctSignInsAll && len(list) > signInsShown {
+	if !macStyle && !a.acctSignInsAll && len(list) > signInsShown {
 		list = list[:signInsShown]
 	}
 	now := time.Now()
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		sectionHeader(c, tr("登录记录"), "")
+		if !macStyle { // there on a page of its own, all of it
+			sectionHeader(c, tr("登录记录"), "")
+		}
 		groupedCard(c, func() {
 			for i, s := range list {
 				if i > 0 {
@@ -93,11 +95,8 @@ func (a *App) renderSignInHistory(c *ui.Context) {
 		})
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(0, 4).Children(func() {
 			hint := tr("不认识的登录：移除那台设备，再修改密码。")
-			if macStyle {
-				hint = tr("不认识的登录：在“全部设备”里右键移除那台设备，再修改密码。")
-			}
 			ui.Text(c, hint).FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
-			if len(a.acctSignIns) > signInsShown {
+			if !macStyle && len(a.acctSignIns) > signInsShown {
 				label := fmt.Sprintf(tr("显示全部 %d 条"), len(a.acctSignIns))
 				if a.acctSignInsAll {
 					label = tr("收起")

@@ -744,6 +744,8 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 					})
 				})
 
+				a.renderAllDevicesSSH(c, q)
+
 				// 2. Phones & tablets (account, Tailscale, paired, or currently connected)
 				var phoneList []myPhone
 				for _, p := range phones {

@@ -22,40 +22,38 @@ type feedbackState struct {
 func (a *App) renderFeedbackPrefs(c *ui.Context) {
 	t := c.Theme()
 	groupedCard(c, func() {
-		ui.Column(c).FillWidth().Padding(12).Gap(12).Children(func() {
-			ui.Text(c, tr("告诉我们你的想法、遇到的问题，或希望加入的功能。")).FontSize(12.5).TextColor(t.TextMuted).LineHeight(1.45)
-
-			// Category
-			ui.Text(c, tr("类型")).FontSize(12.5).FontWeight(500)
+		ui.Column(c).FillWidth().Padding(14).Gap(14).Children(func() {
 			cats := []string{tr("问题反馈"), tr("功能建议"), tr("其他")}
-			if i := macSelect(c, "fb-cat", cats, a.fbCategory, 160); i >= 0 {
-				a.fbCategory = i
-			}
+			ui.Row(c).FillWidth().Children(func() { // as wide as its three choices
+				if i := macSegment(c, "fb-cat", cats, a.fbCategory, 90); i >= 0 {
+					a.fbCategory = i
+				}
+			})
 
-			// Message
-			ui.Text(c, tr("内容")).FontSize(12.5).FontWeight(500)
-			macField(c, ui.TextArea(c.Key("fb-msg"), &a.fbMessage).
-				Placeholder(tr("请描述你的反馈…")).
-				Label(tr("反馈内容")).FontSize(13)).Height(120).FillWidth()
-
-			// Contact
-			ui.Text(c, tr("联系方式（选填）")).FontSize(12.5).FontWeight(500)
-			macField(c, ui.TextInput(c.Key("fb-contact"), &a.fbContact).
-				Placeholder(tr("邮箱或其他联系方式")).
-				Label(tr("联系方式")).
-				Autocorrect(false).Capitalize(ui.CapitalizeNone).FontSize(13)).FillWidth()
+			ui.Column(c).FillWidth().Gap(6).Children(func() {
+				ui.Text(c, tr("反馈内容")).FontSize(12.5).FontWeight(500)
+				macField(c, ui.TextArea(c.Key("fb-msg"), &a.fbMessage).
+					Placeholder(tr("遇到了什么问题，或者想要什么功能")).
+					Label(tr("反馈内容")).FontSize(13)).Height(140).FillWidth()
+			})
+			ui.Column(c).FillWidth().Gap(6).Children(func() {
+				ui.Text(c, tr("联系方式（选填）")).FontSize(12.5).FontWeight(500)
+				macField(c, ui.TextInput(c.Key("fb-contact"), &a.fbContact).
+					Placeholder(tr("邮箱或其他联系方式")).
+					Label(tr("联系方式")).
+					Autocorrect(false).Capitalize(ui.CapitalizeNone).FontSize(13)).FillWidth()
+			})
 
 			if a.fbErr != "" {
 				ui.Text(c, a.fbErr).FontSize(12).TextColor(ui.RGB(255, 59, 48))
 			}
-
 			if a.fbSent {
 				ui.Text(c, tr("感谢你的反馈！")).FontSize(13).FontWeight(500).TextColor(ui.RGB(52, 199, 89))
 			}
 
-			// Submit button
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Spacer(c)
+			ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tr("会附带版本、平台和设备 ID（登录后还有账号 ID），方便我们找到问题。")).
+					FontSize(12).TextColor(t.TextMuted).LineHeight(1.45).Grow(1).MinWidth(0)
 				btn := macButton(c.Key("fb-send"), tr("提交反馈"), true)
 				if a.fbBusy {
 					btn.Disabled(true)
@@ -65,10 +63,6 @@ func (a *App) renderFeedbackPrefs(c *ui.Context) {
 				}
 			})
 		})
-	})
-
-	groupedCard(c, func() {
-		macSettingRow(c, "AnyRemote "+shownVersion(), tr("反馈会附带版本、平台和设备 ID（登录后还有账号 ID），帮助我们定位问题。"), nil)
 	})
 }
 

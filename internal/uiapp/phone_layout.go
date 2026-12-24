@@ -45,7 +45,11 @@ func (a *App) phoneBack() func() {
 	case a.page == navAccount, a.page == navHostSharing, a.page == navSSHCreds:
 		return to(navPreferences)
 	case a.page == navPreferences && a.prefsSub != "":
-		return func() { a.prefsSub = "" }
+		up := ""
+		if a.prefsSub == "tailnet-account" || a.prefsSub == "tailnet-add" {
+			up = "tailscale"
+		}
+		return func() { a.prefsSub = up }
 	}
 	return nil
 }

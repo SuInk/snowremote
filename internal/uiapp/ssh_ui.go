@@ -651,58 +651,55 @@ func (a *App) saveSSHForm() {
 	}
 }
 
-// renderAllDevicesSSH is 全部设备's 服务器 section.
-func (a *App) renderAllDevicesSSH(c *ui.Context) {
+// renderAllDevicesSSH is 全部设备's 服务器 section, once there is a server: click one to open it, right click
+// for the rest. The first is added from 添加电脑.
+func (a *App) renderAllDevicesSSH(c *ui.Context, q string) {
 	t := c.Theme()
-	hosts := a.sshHosts()
-	ui.Column(c).FillWidth().Gap(10).Children(func() {
-		open := a.foldHeader(c, "all-ssh", tr("服务器"), len(hosts), func() {
-			if macLink(c, "all-ssh-creds", tr("凭证…")) {
+	var hosts []sshconn.Host
+	for _, h := range a.sshHosts() {
+		if q == "" || strings.Contains(strings.ToLower(h.DisplayLabel()+" "+h.Addr), q) {
+			hosts = append(hosts, h)
+		}
+	}
+	if len(hosts) == 0 {
+		return
+	}
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Grow(1).MinWidth(0).Children(func() { sectionHeader(c, tr("服务器"), strconv.Itoa(len(hosts))) })
+			if macLink(c, "all-ssh-creds", tr("密钥和密码")) {
 				a.openSSHCreds()
 			}
-			if macLink(c, "all-ssh-add", tr("添加服务器…")) {
-				a.editSSH("")
+		})
+		groupedCard(c, func() {
+			for i, h := range hosts {
+				if i > 0 {
+					macRowDivider(c)
+				}
+				b := ui.ButtonBase(c.Key("all-ssh-"+h.ID)).FillWidth().MinHeight(54).Padding(8, 14).Gap(12).
+					AlignItems(ui.Center).Label(h.DisplayLabel()).FocusRing(false)
+				if b.Hovered() {
+					b.Background(t.Text.Alpha(0.04))
+				}
+				b.Children(func() {
+					ui.Box(c).Size(34, 34).Radius(9).Shrink(0).Center().Background(t.Text.Alpha(0.06)).Children(func() {
+						sf(c, "server.rack", svgServer, 17).Color(t.Text.Alpha(0.8))
+					})
+					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+						ui.Text(c, h.DisplayLabel()).FontSize(13.5).FontWeight(600).SingleLine()
+						sub, col := tr(h.Summary()), t.TextMuted
+						if a.sshOpen(h.ID) {
+							sub, col = tr("已连接")+" · "+tr(h.Summary()), t.Success
+						}
+						ui.Text(c, sub).FontSize(11.5).TextColor(col).SingleLine()
+					})
+					sf(c, "chevron.right", svgChevronRight, 11).Color(t.TextMuted)
+				})
+				b.ContextMenu(func(m *ui.Menu) { a.buildSSHMenu(m, h.ID) })
+				if b.Clicked() {
+					a.openSSH(h.ID)
+				}
 			}
 		})
-		if !open {
-			return
-		}
-		if len(hosts) == 0 {
-			groupedCard(c, func() {
-				ui.Row(c).FillWidth().Padding(14, 14).Children(func() {
-					ui.Text(c, tr("没装 AnyRemote 的电脑和服务器：SSH 打开终端，VNC 和 RDP 看整个桌面。")).FontSize(12.5).TextColor(t.TextMuted)
-				})
-			})
-			return
-		}
-		for _, h := range hosts {
-			h := h
-			b := ui.ButtonBase(c.Key("all-ssh-"+h.ID)).FillWidth().MinHeight(52).Padding(8, 14).Gap(12).Radius(10).
-				AlignItems(ui.Center).Label(h.DisplayLabel()).FocusRing(false)
-			bg := macGroupFill(t)
-			if b.Hovered() {
-				bg = t.Text.Alpha(0.075)
-			}
-			b.Background(bg)
-			b.Children(func() {
-				sshBadge(c, h, 30)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, h.DisplayLabel()).FontSize(13.5).FontWeight(500).SingleLine()
-					sub, col := tr(h.Summary()), t.TextMuted
-					if a.sshOpen(h.ID) {
-						sub, col = tr("已连接")+" · "+tr(h.Summary()), t.Success
-					}
-					ui.Text(c, sub).FontSize(11.5).TextColor(col).SingleLine()
-				})
-				if b.Hovered() {
-					ui.Text(c, tr("打开")).FontSize(12.5).FontWeight(500).TextColor(macAccent(t))
-					sf(c, "arrow.right", svgChevronRight, 11).Color(macAccent(t))
-				}
-			})
-			b.ContextMenu(func(m *ui.Menu) { a.buildSSHMenu(m, h.ID) })
-			if b.Clicked() {
-				a.openSSH(h.ID)
-			}
-		}
 	})
 }

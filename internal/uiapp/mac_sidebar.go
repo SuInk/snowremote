@@ -350,35 +350,16 @@ func (a *App) renderSidebarSettings(c *ui.Context) {
 			a.deviceSearch = ""
 		}
 		ui.Box(c).Height(6)
-		// The account first, as in Claude's settings: the picture, the name and how it signed in.
-		if q == "" {
-			title, sub, icon := a.accountSummary()
-			b := ui.ButtonBase(c.Key("side-account")).FillWidth().Height(52).Padding(0, 10).Radius(10).Gap(10).
-				AlignItems(ui.Center).Label(title).FocusRing(false)
-			sideFill(c, b, cur == "account")
-			b.Children(func() {
-				sf(c, icon, svgUser, 30).Color(macAccent(t))
-				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, title).FontSize(13).FontWeight(600).SingleLine()
-					if sub != "" {
-						ui.Text(c, sub).FontSize(11).TextColor(t.TextMuted).SingleLine()
-					}
-				})
-			})
-			if b.Clicked() {
-				a.openAccount()
-			}
-			ui.Box(c).Height(6)
-		}
 		type place struct {
 			sym   string
 			ic    *ui.SVG
 			words string // what searching finds it by, besides its name
 		}
 		places := map[string]place{
-			"general": {"gearshape", svgGear, tr("被控制 远程控制 权限 保持唤醒 剪贴板 连接记录 通知 本机地址 开机时打开 语言 更新 版本 反馈 意见 建议 问题") + " " + advancedPrefsWords() + " " + thisComputerName()},
-			"servers": {"server.rack", svgServer, tr("SSH VNC RDP 远程桌面 密钥 密码 凭证")},
-			"network": {"globe", svgGlobe, "Tailscale Headscale WireGuard " + tr("控制服务器 在线设备 自己的网络")},
+			"account":     {"person.crop.circle", svgUser, tr("账号 登录 退出登录 昵称 头像 登录方式 登录记录 恢复码 控制服务器 在线设备") + " Tailscale Headscale WireGuard AnyRemote " + tr("自己的网络")},
+			"general":     {"gearshape", svgGear, tr("被控制 远程控制 权限 保持唤醒 合盖 开机时打开 菜单栏 关闭窗口 语言") + " " + thisComputerName()},
+			"connections": {"laptopcomputer.and.iphone", svgLaptop, tr("共享剪贴板 局域网 陌生设备 请求连接 连接记录 有设备连上时通知 本机地址")},
+			"about":       {"info.circle", svgInfo, tr("版本 检查更新 自动安装更新 测试版 反馈 意见 建议 问题")},
 		}
 		shown := 0
 		for _, key := range desktopPrefsPages {
@@ -646,15 +627,7 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 		sideFill(c, b, selfSelected)
 		b.Children(func() {
 			if signed {
-				initial := "A"
-				for _, r := range strings.TrimSpace(name) {
-					initial = strings.ToUpper(string(r))
-					break
-				}
-				ui.Box(c).Size(28, 28).Radius(14).Shrink(0).Center().
-					Gradient(ui.Hex("#5E5CE6"), ui.Hex("#0A84FF"), 135).Children(func() {
-					ui.Text(c, initial).FontSize(12.5).FontWeight(700).TextColor(ui.RGB(255, 255, 255)).SingleLine()
-				})
+				a.accountsMark(c, 28)
 			} else {
 				ui.Box(c).Size(28, 28).Radius(14).Shrink(0).Center().Background(t.Text.Alpha(0.07)).Children(func() {
 					sf(c, "person.crop.circle", svgUser, 16).Color(t.Text.Alpha(0.72))
@@ -668,7 +641,7 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 				})
 			})
 		})
-		b.PopoverMenuButton(func(m *ui.Menu) { a.buildAccountMenu(m, name) }, ui.PopoverMenuButtonOptions{
+		b.PopoverMenuButton(func(m *ui.Menu) { a.buildAccountMenu(m) }, ui.PopoverMenuButtonOptions{
 			At: ui.AnchorTopStart, Self: ui.AnchorBottomStart,
 			Panel: func(p ui.Element) { p.MinWidth(232).Radius(12) },
 			Item:  func(it ui.Element) { it.Radius(7) },
@@ -682,10 +655,10 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 	})
 }
 
-// buildAccountMenu is the menu of the account at the foot of the sidebar, in groups: the account
-// (or signing in) and this computer; the settings, the language and updates; signing out, last.
-// Signed in with Tailscale alone there is no 登录…, and signing out is on the account's page.
-func (a *App) buildAccountMenu(m *ui.Menu, name string) {
+// buildAccountMenu is the menu of the account at the foot of the sidebar: signing in, while signed out;
+// the settings, feedback, the language and updates; signing out, last. The accounts are in 设置 and this
+// computer is under 全部设备, so neither is here.
+func (a *App) buildAccountMenu(m *ui.Menu) {
 	item := func(it *ui.MenuItem, label, symbol string, svg *ui.SVG) *ui.MenuItem {
 		return it.Content(func(x ui.MenuItemContent) {
 			ui.Row(x.Context).Gap(9).AlignItems(ui.Center).Children(func() {
@@ -696,29 +669,19 @@ func (a *App) buildAccountMenu(m *ui.Menu, name string) {
 			})
 		})
 	}
-	if a.signedIn() || a.tailnetSignedIn() {
-		m.Item(name).Disabled(true)
-	}
-	if a.signedIn() {
-		if item(m.Item(tr("账号与设备")), tr("账号与设备"), "person.crop.circle", svgUser).Chosen() {
-			a.openAccountPage()
+	if !a.signedIn() && !a.tailnetSignedIn() {
+		if item(m.Item(tr("登录…")), tr("登录…"), "person.crop.circle", svgUser).Chosen() {
+			a.openSignIn()
 		}
-	} else if a.tailnetSignedIn() {
-		if item(m.Item(tr("Tailscale 账号")), tr("Tailscale 账号"), "person.crop.circle", svgUser).Chosen() {
-			a.openAccount()
-		}
-	} else if item(m.Item(tr("登录…")), tr("登录…"), "person.crop.circle", svgUser).Chosen() {
-		a.openSignIn()
+		m.Separator()
 	}
-	if item(m.Item(thisComputerName()), thisComputerName(), "desktopcomputer", svgDevices).Chosen() {
-		a.deviceSel = "self"
-		a.page = navDevices
-		a.leaveStreamIfOpen()
-	}
-	m.Separator()
 	if item(m.Item(tr("设置")), tr("设置"), "gearshape", svgGear).Shortcut(ui.Cmd, ui.KeyComma).Chosen() {
 		a.prefsSub = ""
 		a.OpenPreferences()
+	}
+	if item(m.Item(tr("反馈问题或建议")), tr("反馈问题或建议"), "bubble.left", svgChat).Chosen() {
+		a.OpenPreferences()
+		a.prefsSub = "feedback"
 	}
 	item(m.Submenu(tr("语言"), func(m *ui.Menu) {
 		for _, tag := range languageChoices {

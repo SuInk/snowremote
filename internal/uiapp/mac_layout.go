@@ -305,32 +305,6 @@ func macPage(c *ui.Context, body func()) {
 	})
 }
 
-// foldHeader is a page section's heading, "∨ 电脑 5", that folds the section away.
-func (a *App) foldHeader(c *ui.Context, key, title string, n int, trailing func()) bool {
-	t := c.Theme()
-	folded := a.sideFolded[key]
-	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		b := ui.ButtonBase(c.Key("fold-"+key)).Padding(2, 2).Gap(6).AlignItems(ui.Center).Label(title).FocusRing(false)
-		b.Children(func() {
-			chev, ic := "chevron.down", svgChevronDown
-			if folded {
-				chev, ic = "chevron.right", svgChevronRight
-			}
-			sf(c, chev, ic, 10).Color(t.TextMuted)
-			ui.Text(c, title).FontSize(13).FontWeight(600)
-			ui.Text(c, fmt.Sprint(n)).FontSize(12.5).TextColor(t.TextMuted)
-		})
-		if b.Clicked() {
-			a.toggleFold(key)
-		}
-		ui.Spacer(c)
-		if trailing != nil {
-			trailing()
-		}
-	})
-	return !folded
-}
-
 // renderMacAllDevices is 我的设备: the device chosen in the sidebar, large (mac_devices.go).
 func (a *App) renderMacAllDevices(c *ui.Context) {
 	a.renderMacDeviceDetail(c)
