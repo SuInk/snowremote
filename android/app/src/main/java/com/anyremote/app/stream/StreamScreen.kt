@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.RemoveCircle
+import androidx.compose.material.icons.outlined.CallToAction
 import androidx.compose.material.icons.outlined.AdsClick
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.GridView
@@ -785,11 +786,11 @@ private fun RowButton(
 }
 
 /// 应用 in the row: what is on screen, drawn like the buttons beside it. The desktop's is a symbol as
-/// theirs, an app's its own icon without the colors.
+/// theirs, not 显示's, an app's its own icon without the colors.
 @Composable
 private fun BarFace(model: AppModel, target: StreamTarget, on: Boolean = false) {
     if (target.appId.isEmpty()) {
-        Icon(Icons.Outlined.DesktopWindows, null, tint = if (on) MaterialTheme.colorScheme.primary else Color.White, modifier = Modifier.size(20.dp))
+        Icon(Icons.Outlined.CallToAction, null, tint = if (on) MaterialTheme.colorScheme.primary else Color.White, modifier = Modifier.size(20.dp))
     } else Box(Modifier.drawWithContent {
         drawIntoCanvas { c ->
             c.saveLayer(size.toRect(), Paint().apply { colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) })
