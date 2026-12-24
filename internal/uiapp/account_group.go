@@ -34,15 +34,21 @@ func (a *App) accountSummary() (title, sub, icon string) {
 	return
 }
 
-// openAccount opens the account this device is signed in to, whichever it is: the AnyRemote account's
-// page, Tailscale's, or the sign-in while on neither.
+// openAccount opens the account this device is signed in to, or the sign-in while on neither. Beside
+// the sidebar 设置 › 账号 has both accounts; the narrow layout opens the one's own page.
 func (a *App) openAccount() {
-	if a.signedIn() || !a.tailnetSignedIn() {
+	switch {
+	case !a.signedIn() && !a.tailnetSignedIn():
 		a.openSignIn()
-		return
+	case a.desktop:
+		a.OpenPreferences()
+		a.prefsSub = "account"
+	case a.signedIn():
+		a.openAccountPage()
+	default:
+		a.OpenPreferences()
+		a.prefsSub = "tailscale"
 	}
-	a.OpenPreferences()
-	a.prefsSub = "tailscale"
 }
 
 func (a *App) renderAccountGroup(c *ui.Context) {

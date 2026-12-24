@@ -81,11 +81,15 @@ func (a *App) renderWireGuardSection(c *ui.Context) {
 	st := a.wg.status
 	conf := a.wireguardConfig()
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		sectionHeader(c, "WireGuard", "")
+		title, sub := "WireGuard", tr("用你自己的网络连接，一般不用开")
+		if !a.desktop {
+			sectionHeader(c, "WireGuard", "")
+			title, sub = tr("内置 WireGuard"), tr("配置里列出的设备直接连这台 Mac，不用配对码。")
+		}
 		groupedCard(c, func() {
-			macSettingRow(c, tr("内置 WireGuard"), tr("配置里列出的设备直接连这台 Mac，不用配对码。"), func() {
+			macSettingRow(c, title, sub, func() {
 				on := a.settings.WireGuardOn
-				if macSwitch(c.Key("wg-sw"), &on).Label(tr("内置 WireGuard")).Changed() {
+				if macSwitch(c.Key("wg-sw"), &on).Label(title).Changed() {
 					a.settings.WireGuardOn = on
 					a.saveSettings()
 					if on {

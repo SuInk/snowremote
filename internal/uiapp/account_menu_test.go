@@ -58,7 +58,7 @@ func TestAccountMenu(t *testing.T) {
 	}
 	a.signInOpen = false
 
-	// On Tailscale alone: signed in, so nothing says 登录…; its account opens Tailscale's page, which
+	// On Tailscale alone: signed in, so nothing says 登录…; its account opens 设置 › 账号, which
 	// has the AnyRemote account under its own name.
 	a.settings.TailnetOn, a.settings.TailnetLogin = true, "SuInk@github"
 	open()
@@ -69,7 +69,7 @@ func TestAccountMenu(t *testing.T) {
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if tt.Frame(); a.signInOpen || a.page != navPreferences || a.prefsSub != "tailscale" || !tt.HasText("AnyRemote 账号（可选）") {
+	if tt.Frame(); a.signInOpen || a.page != navPreferences || a.prefsSub != "account" || !tt.HasText("AnyRemote 账号（可选）") {
 		t.Fatalf("Tailscale 账号: page %v %q, texts: %v", a.page, a.prefsSub, tt.Texts())
 	}
 	saveSnap(t, tt, "account_tailscale_page.png")

@@ -100,7 +100,7 @@ func (a *App) gotAnnouncements(list []account.AnnouncementView, now time.Time) [
 			continue
 		}
 		a.announceMem.Notified = append(a.announceMem.Notified, n.ID)
-		if !a.settings.AnnounceNotifyOff && !slices.Contains(a.announceMem.Closed, n.ID) && now.Sub(time.Unix(n.CreatedAt, 0)) < announceFresh {
+		if !slices.Contains(a.announceMem.Closed, n.ID) && now.Sub(time.Unix(n.CreatedAt, 0)) < announceFresh {
 			out = append(out, n)
 		}
 	}

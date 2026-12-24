@@ -110,7 +110,8 @@ type App struct {
 	win            *mygo.Window
 	pendingUI      chan func()
 	simulateMobile bool
-	// prefsSub is the 设置 page open, a key of prefsSubTitles; "" is the first one.
+	// prefsSub is the 设置 page open: a key of prefsSubTitles, or beside the sidebar one of
+	// desktopPrefsPage's; "" is the first one.
 	prefsSub  string
 	services  ui.Services
 	hasSvc    bool

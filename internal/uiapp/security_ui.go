@@ -20,11 +20,9 @@ import (
 
 // MARK: - Settings
 //
-// A Mac lets in the devices on its Tailscale account (and the ones paired before): there is no switch
-// to share it. Settings is one card saying whether other devices can control it (and the permission it
-// still needs), then three rows — 账号 (Tailscale and WireGuard), 凭证, 通用 — each opening its page; 通用 has the two
-// switches (开机时打开, 保持唤醒) and 高级 (SSH servers, language, updates and the rest).
-// 清晰度 and the clipboard are in a remote window's ⋯ menu, where they're changed while connected.
+// Beside the sidebar 设置 is three pages (prefs_desktop.go): 通用 with whether other devices can control
+// this computer, 服务器 and 网络. 清晰度 and the sound are in a remote window's ⋯ menu, where they're
+// changed while connected. 公告 have no switch: they are few, and important when one notifies.
 
 // keepHostUp starts this computer's host again when it isn't running (the port was taken at launch,
 // say), so nothing has to be switched on for other devices to come in.
@@ -126,41 +124,29 @@ func (a *App) applyKeepAwake() {
 	}
 }
 
-// renderMacThisMacPrefs is 设置. Its pages, by prefsSub, each about one thing, are grouped by who
-// controls whom (prefsGroups). With the sidebar, which lists them, 设置 opens on 通用; the phone layout has a
-// page of its own listing them (renderPhonePrefs).
+// renderMacThisMacPrefs is 设置. Beside the sidebar it is three pages (renderDesktopPrefs); the narrow
+// layout has a page listing finer ones, by prefsSub, grouped by who controls whom (prefsGroups).
 func (a *App) renderMacThisMacPrefs(c *ui.Context) {
-	sub := a.prefsSub
-	if _, ok := prefsSubTitles()[sub]; !ok {
-		sub = ""
-	}
-	if sub == "" && !a.desktop {
-		a.renderPhonePrefs(c)
+	if a.desktop {
+		a.renderDesktopPrefs(c)
 		return
 	}
-	if sub == "" {
-		sub = "general"
-	}
-	// The sidebar lists the pages while 设置 is open, so no back link here; the phone layout has its
-	// title and back in the bar.
-	if a.desktop {
-		ui.Text(c, prefsSubTitles()[sub]).FontSize(26).FontWeight(700).Padding(0, 2)
-	}
-	switch sub {
+	switch a.prefsSub {
 	case "general":
 		if isDesktopOS() && !a.simulateMobile {
-			prefsSection(c, tr("启动和关闭"), func() { a.renderStartupSwitches(c) })
+			prefsSection(c, tr("启动和关闭"), func() {
+				prefsRows(c, a.loginRow, a.stayRow)
+			})
 		}
-		if isDesktopOS() && !a.simulateMobile {
-			prefsSection(c, tr("通知"), func() { a.renderAnnounceSwitch(c) })
-		}
-		a.renderMacGeneralPrefs(c)
+		prefsSection(c, tr("语言"), func() { prefsRows(c, a.languageRow) })
+		prefsSection(c, tr("更新"), func() { prefsRows(c, append([]func(*ui.Context){a.versionRow}, a.updateRows()...)...) })
 	case "host":
-		if a.desktop { // above its row in the phone layout
-			a.renderMacStatusCard(c)
-		}
 		if isDesktopOS() && !a.simulateMobile {
-			a.renderHostSwitches(c)
+			rows := []func(*ui.Context){a.awakeRow}
+			if a.lidRowShows() {
+				rows = append(rows, a.lidRow)
+			}
+			prefsRows(c, append(rows, a.connectNotifyRow, a.clipboardRow, a.lanAskRow)...)
 		}
 		if a.localHost != nil {
 			groupedCard(c, func() { a.renderMacAddrRow(c) })
@@ -169,22 +155,30 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 		a.renderControlPrefs(c)
 		prefsSection(c, tr("服务器"), func() { a.renderSSHServersCard(c) })
 	case "creds":
-		groupedCard(c, func() {
-			macSettingRow(c, tr("密钥和密码"), tr("登录服务器用的密钥、记住的密码、信任的服务器，和解锁电脑用的登录密码。"), func() {
-				if macButton(c.Key("prefs-ssh-creds"), tr("打开…"), false).Clicked() {
-					a.openSSHCreds()
-				}
-			})
-		})
+		groupedCard(c, func() { a.credsRow(c, a.openSSHCreds) })
 	case "connlog":
 		a.renderConnectionLog(c)
 	case "tailscale":
-		a.renderTailnetSection(c, "")
+		a.renderTailnetSection(c)
 	case "wireguard":
 		a.renderWireGuardSection(c)
 	case "feedback":
 		a.renderFeedbackPrefs(c)
+	default:
+		a.renderPhonePrefs(c)
 	}
+}
+
+// prefsRows is a card of rows with a line between each two.
+func prefsRows(c *ui.Context, rows ...func(*ui.Context)) {
+	groupedCard(c, func() {
+		for i, row := range rows {
+			if i > 0 {
+				macRowDivider(c)
+			}
+			row(c)
+		}
+	})
 }
 
 // prefsSection is a titled group of settings.
@@ -254,7 +248,8 @@ func (a *App) renderPhonePrefs(c *ui.Context) {
 	ui.Text(c, "AnyRemote "+shownVersion()).FontSize(11.5).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
 }
 
-// renderControlPrefs is how other computers are shown and heard here.
+// renderControlPrefs is how other computers are shown and heard here, in the narrow layout; beside
+// the sidebar both are in a remote window's ⋯ menu.
 func (a *App) renderControlPrefs(c *ui.Context) {
 	groupedCard(c, func() {
 		macSettingRow(c, tr("播放电脑的声音"), tr("看别的电脑时，把它的声音也放出来。"), func() {
@@ -265,9 +260,6 @@ func (a *App) renderControlPrefs(c *ui.Context) {
 				a.syncAudio()
 			}
 		})
-		if a.desktop {
-			return // 画质 is in a remote window's ⋯ menu there
-		}
 		macRowDivider(c)
 		macSettingRow(c, tr("画质"), "", func() {
 			presets, sel := []qualityPreset{qualityAuto, qualityDataSaver, qualityHD60}, 0
@@ -285,7 +277,7 @@ func (a *App) renderControlPrefs(c *ui.Context) {
 	})
 }
 
-// prefsSubTitles names 设置's own pages, by prefsSub.
+// prefsSubTitles names the narrow layout's pages of 设置, by prefsSub.
 func prefsSubTitles() map[string]string {
 	return map[string]string{"general": tr("通用"), "host": tr("权限和共享"), "control": tr("声音和服务器"),
 		"tailscale": "Tailscale", "wireguard": "WireGuard", "creds": tr("凭证"), "connlog": tr("连接记录"),
@@ -298,7 +290,7 @@ type prefsGroup struct {
 	keys  []string
 }
 
-// prefsGroups is how the pages are listed, in the sidebar and in the phone layout alike: the app
+// prefsGroups is how the narrow layout lists them: the app
 // itself, others controlling this computer (and who did), this one controlling others (and the keys it
 // signs in to servers with), and the networks both go over.
 func prefsGroups() []prefsGroup {
@@ -346,98 +338,107 @@ func (a *App) wireguardSummary() string {
 	return tr("正在启动…")
 }
 
-// renderStartupSwitches is 开机时打开 and what closing the window does.
-func (a *App) renderStartupSwitches(c *ui.Context) {
-	groupedCard(c, func() {
-		macSettingRow(c, tr("开机时打开"), openAtLoginHint(), func() {
-			on := a.openAtLogin()
-			if macSwitch(c.Key("gen-login"), &on).Label(tr("开机时打开")).Changed() {
-				if a.win != nil { // a real app, not a test
-					if err := mygo.App.SetOpenAtLogin(on); err != nil {
-						c.Toast(err.Error())
-					}
+func (a *App) loginRow(c *ui.Context) {
+	macSettingRow(c, tr("开机时打开"), "", func() {
+		on := a.openAtLogin()
+		if macSwitch(c.Key("gen-login"), &on).Label(tr("开机时打开")).Changed() {
+			if a.win != nil { // a real app, not a test
+				if err := mygo.App.SetOpenAtLogin(on); err != nil {
+					c.Toast(err.Error())
 				}
-				a.loginItem = &on
-				a.settings.LoginItemSet = true
-				a.saveSettings()
 			}
-		})
-		macRowDivider(c)
-		stay, hint := closeStaysText()
-		macSettingRow(c, stay, hint, func() {
-			on := !a.settings.QuitOnClose
-			if macSwitch(c.Key("gen-stay"), &on).Label(stay).Changed() {
-				a.settings.QuitOnClose = !on
-				a.saveSettings()
-			}
-		})
-	})
-}
-
-// renderAnnounceSwitch is 有公告时通知: about the app, not about who controls this Mac.
-func (a *App) renderAnnounceSwitch(c *ui.Context) {
-	groupedCard(c, func() {
-		macSettingRow(c, tr("有公告时通知"), tr("AnyRemote 发布重要公告时，在通知中心提示一下。关闭后公告仍显示在窗口里。"), func() {
-			on := !a.settings.AnnounceNotifyOff
-			if macSwitch(c.Key("gen-announce"), &on).Label(tr("有公告时通知")).Changed() {
-				a.settings.AnnounceNotifyOff = !on
-				a.saveSettings()
-			}
-		})
-	})
-}
-
-// renderHostSwitches is what this Mac does for the devices controlling it: 保持唤醒, 通知,
-// 共享剪贴板 and 允许局域网设备请求连接.
-func (a *App) renderHostSwitches(c *ui.Context) {
-	groupedCard(c, func() {
-		macSettingRow(c, tr("保持唤醒"), tr("不自动睡眠，免得连不上；屏幕照常关闭。笔记本没接电源、电量低于 20% 时允许睡眠。"), func() {
-			on := !a.settings.KeepAwakeOff
-			if macSwitch(c.Key("gen-awake"), &on).Label(tr("保持唤醒")).Changed() {
-				a.settings.KeepAwakeOff = !on
-				a.saveSettings()
-				a.applyKeepAwake()
-			}
-		})
-		if runtime.GOOS == "darwin" && a.hasBattery && !a.settings.KeepAwakeOff {
-			macRowDivider(c)
-			macSettingRow(c, tr("合盖也保持唤醒"), a.lidSubtitle(), func() {
-				on := a.settings.LidAwake || a.lidAsking
-				if macSwitch(c.Key("gen-lid"), &on).Label(tr("合盖也保持唤醒")).Changed() {
-					a.setLidAwake(!a.settings.LidAwake)
-				}
-			})
+			a.loginItem = &on
+			a.settings.LoginItemSet = true
+			a.saveSettings()
 		}
-		macRowDivider(c)
-		macSettingRow(c, tr("有设备连上时通知"), tr("手机或别的电脑连上这台 Mac 时，在通知中心提示一下。"), func() {
-			on := !a.settings.ConnectNotifyOff
-			if macSwitch(c.Key("gen-notify"), &on).Label(tr("有设备连上时通知")).Changed() {
-				a.settings.ConnectNotifyOff = !on
-				a.saveSettings()
+	})
+}
+
+// stayRow is what closing the window does.
+func (a *App) stayRow(c *ui.Context) {
+	stay, hint := closeStaysText()
+	macSettingRow(c, stay, hint, func() {
+		on := !a.settings.QuitOnClose
+		if macSwitch(c.Key("gen-stay"), &on).Label(stay).Changed() {
+			a.settings.QuitOnClose = !on
+			a.saveSettings()
+		}
+	})
+}
+
+func (a *App) awakeRow(c *ui.Context) {
+	hint := tr("屏幕照常关闭")
+	if a.hasBattery {
+		hint = tr("屏幕照常关闭；没接电源、电量低于 20% 时允许睡眠")
+	}
+	macSettingRow(c, tr("保持唤醒"), hint, func() {
+		on := !a.settings.KeepAwakeOff
+		if macSwitch(c.Key("gen-awake"), &on).Label(tr("保持唤醒")).Changed() {
+			a.settings.KeepAwakeOff = !on
+			a.saveSettings()
+			a.applyKeepAwake()
+		}
+	})
+}
+
+// lidRowShows: 合盖也保持唤醒 is for a MacBook that is kept awake.
+func (a *App) lidRowShows() bool {
+	return runtime.GOOS == "darwin" && a.hasBattery && !a.settings.KeepAwakeOff
+}
+
+func (a *App) lidRow(c *ui.Context) {
+	macSettingRow(c, tr("合盖也保持唤醒"), a.lidSubtitle(), func() {
+		on := a.settings.LidAwake || a.lidAsking
+		if macSwitch(c.Key("gen-lid"), &on).Label(tr("合盖也保持唤醒")).Changed() {
+			a.setLidAwake(!a.settings.LidAwake)
+		}
+	})
+}
+
+func (a *App) connectNotifyRow(c *ui.Context) {
+	macSettingRow(c, tr("有设备连上时通知"), "", func() {
+		on := !a.settings.ConnectNotifyOff
+		if macSwitch(c.Key("gen-notify"), &on).Label(tr("有设备连上时通知")).Changed() {
+			a.settings.ConnectNotifyOff = !on
+			a.saveSettings()
+		}
+	})
+}
+
+func (a *App) clipboardRow(c *ui.Context) {
+	macSettingRow(c, tr("共享剪贴板"), tr("连上的设备可以互相复制粘贴文字"), func() {
+		on := !a.settings.ClipboardShareOff
+		if macSwitch(c.Key("gen-clip"), &on).Label(tr("共享剪贴板")).Changed() {
+			a.settings.ClipboardShareOff = !on
+			a.saveSettings()
+			if a.localHost != nil {
+				a.localHost.SetClipboardSharing(on)
 			}
-		})
-		macRowDivider(c)
-		macSettingRow(c, tr("共享剪贴板"), tr("已连接的手机可以拿到这台 Mac 复制的文字，也可以把文字粘贴过来。"), func() {
-			on := !a.settings.ClipboardShareOff
-			if macSwitch(c.Key("gen-clip"), &on).Label(tr("共享剪贴板")).Changed() {
-				a.settings.ClipboardShareOff = !on
-				a.saveSettings()
-				if a.localHost != nil {
-					a.localHost.SetClipboardSharing(on)
-				}
+		}
+	})
+}
+
+// lanAskRow is for devices on none of this computer's accounts, on the same network or on one made
+// by ZeroTier, EasyTier and the like. Off, the ones connected so are cut off.
+func (a *App) lanAskRow(c *ui.Context) {
+	macSettingRow(c, tr("局域网里的陌生设备可以请求连接"), tr("每台第一次都要你点允许，ZeroTier 这类组网里的也算"), func() {
+		on := !a.settings.LANAskOff
+		if macSwitch(c.Key("gen-lanask"), &on).Label(tr("局域网里的陌生设备可以请求连接")).Changed() {
+			a.settings.LANAskOff = !on
+			a.saveSettings()
+			if a.localHost != nil {
+				a.localHost.SetLANAsking(on)
 			}
-		})
-		macRowDivider(c)
-		macSettingRow(c, tr("允许局域网设备请求连接"), tr("同一局域网，或者 ZeroTier、EasyTier 这类组网里，没登录你账号的设备可以请求控制这台电脑，每台第一次都要你在这里点允许。关闭后，这样连上的设备会断开。"), func() {
-			on := !a.settings.LANAskOff
-			if macSwitch(c.Key("gen-lanask"), &on).Label(tr("允许局域网设备请求连接")).Changed() {
-				a.settings.LANAskOff = !on
-				a.saveSettings()
-				if a.localHost != nil {
-					a.localHost.SetLANAsking(on)
-				}
-			}
-		})
+		}
+	})
+}
+
+// credsRow leads to the keys and passwords; open goes there.
+func (a *App) credsRow(c *ui.Context, open func()) {
+	macSettingRow(c, tr("密钥和密码"), tr("服务器密钥、记住的密码、解锁密码"), func() {
+		if macButton(c.Key("prefs-ssh-creds"), tr("管理…"), false).Clicked() {
+			open()
+		}
 	})
 }
 
@@ -543,15 +544,15 @@ func (a *App) openAtLogin() bool {
 	return *a.loginItem
 }
 
-// renderSSHServersCard lists the SSH servers, to open, edit and add.
+// renderSSHServersCard lists the servers, to open, edit and add.
 func (a *App) renderSSHServersCard(c *ui.Context) {
-	groupedCard(c, func() {
-		hosts := a.sshHosts()
-		for i, h := range hosts {
-			h := h
-			if i > 0 {
-				macRowDivider(c)
-			}
+	prefsRows(c, append(a.sshServerRows(), a.addServerRow)...)
+}
+
+func (a *App) sshServerRows() []func(*ui.Context) {
+	var rows []func(*ui.Context)
+	for _, h := range a.sshHosts() {
+		rows = append(rows, func(c *ui.Context) {
 			sub := tr(h.Summary())
 			if a.sshOpen(h.ID) {
 				sub = tr("已连接") + " · " + tr(h.Summary())
@@ -564,15 +565,16 @@ func (a *App) renderSSHServersCard(c *ui.Context) {
 					a.editSSH(h.ID)
 				}
 			})
-		}
-		if len(hosts) > 0 {
-			macRowDivider(c)
-		}
-		macSettingRow(c, tr("添加服务器"), tr("没装 AnyRemote 的电脑和服务器：SSH 打开终端，VNC 和 RDP 看整个桌面。"), func() {
-			if macButton(c.Key("adv-ssh-add"), tr("添加…"), false).Clicked() {
-				a.editSSH("")
-			}
 		})
+	}
+	return rows
+}
+
+func (a *App) addServerRow(c *ui.Context) {
+	macSettingRow(c, tr("添加服务器"), tr("没装 AnyRemote 的电脑：SSH、VNC 或远程桌面"), func() {
+		if macButton(c.Key("adv-ssh-add"), tr("添加…"), true).Clicked() {
+			a.editSSH("")
+		}
 	})
 }
 
@@ -624,16 +626,9 @@ func macText(mac, other string) string {
 func closeStaysText() (title, hint string) {
 	switch runtime.GOOS {
 	case "darwin":
-		return tr("关闭窗口后留在菜单栏"), tr("关闭窗口只是收起来，其他设备仍能控制这台 Mac。要完全退出，点菜单栏图标里的退出。")
+		return tr("关闭窗口后留在菜单栏"), tr("其他设备仍能控制这台 Mac；要退出，点菜单栏图标里的退出")
 	case "windows":
-		return tr("关闭窗口后留在系统托盘"), tr("关闭窗口只是收起来，其他设备仍能控制这台电脑。要完全退出，点任务栏右下角图标里的退出。")
+		return tr("关闭窗口后留在系统托盘"), tr("其他设备仍能控制这台电脑；要退出，点任务栏右下角图标里的退出")
 	}
-	return tr("关闭窗口时最小化"), tr("关闭窗口只是最小化，其他设备仍能控制这台电脑。要完全退出，按 Ctrl+Q。")
-}
-
-func openAtLoginHint() string {
-	if runtime.GOOS == "darwin" {
-		return tr("登录这台 Mac 时自动打开 AnyRemote。")
-	}
-	return tr("登录这台电脑时自动打开 AnyRemote。")
+	return tr("关闭窗口时最小化"), tr("其他设备仍能控制这台电脑；要退出，按 Ctrl+Q")
 }

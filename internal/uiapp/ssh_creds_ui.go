@@ -25,6 +25,11 @@ type sshKeyForm struct {
 func (a *App) openSSHCreds() { a.page = navSSHCreds }
 
 func (a *App) renderSSHCredsPage(c *ui.Context) {
+	macPage(c, func() { a.renderSSHCreds(c) })
+}
+
+// renderSSHCreds is what is on it, also a page of 设置 beside the sidebar.
+func (a *App) renderSSHCreds(c *ui.Context) {
 	t := c.Theme()
 	st := a.sshStore()
 	if st == nil {
@@ -46,101 +51,99 @@ func (a *App) renderSSHCredsPage(c *ui.Context) {
 		}
 	}
 
-	macPage(c, func() {
-		a.renderSavedUnlockVaultSection(c)
-		// Keys.
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				heading(tr("密钥"))
-				ui.Spacer(c)
-				if !a.sshKeyF.open && macLink(c, "creds-add-key", tr("添加密钥…")) {
-					a.sshKeyF = sshKeyForm{open: true}
-				}
-			})
-			groupedCard(c, func() {
-				for i, k := range st.Keys() {
-					k := k
-					divider(i)
-					line := k.PublicKey
-					if k.ID == sshconn.DeviceKeyID {
-						line = a.sshPublicKey()
-					}
-					row("creds-key-"+k.ID, func() {
-						name := k.Name
-						if k.ID == sshconn.DeviceKeyID {
-							name = tr("这台电脑的密钥")
-						}
-						ui.Text(c, name).FontSize(13.5).FontWeight(500).SingleLine()
-						ui.Text(c, strings.TrimPrefix(k.Type, "ssh-")+" · "+k.Fingerprint).Font("monospace").FontSize(11).TextColor(t.TextMuted).SingleLine()
-					}, func() {
-						if macLink(c, "creds-copy-"+k.ID, tr("复制公钥")) {
-							c.WriteClipboard(line)
-							c.Toast(tr("已复制公钥"))
-						}
-						if k.ID != sshconn.DeviceKeyID && macLink(c, "creds-rm-"+k.ID, tr("删除")) {
-							_ = st.RemoveKey(k.ID)
-							c.Toast(tr("已删除密钥"))
-						}
-					})
-				}
-			})
-			muted(tr("连接用密钥登录的服务器时，这些密钥都会试一遍，~/.ssh 里的密钥和 ssh-agent 也会一起试。"))
-			if a.sshKeyF.open {
-				a.renderSSHKeyForm(c, st)
+	a.renderSavedUnlockVaultSection(c)
+	// Keys.
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			heading(tr("密钥"))
+			ui.Spacer(c)
+			if !a.sshKeyF.open && macLink(c, "creds-add-key", tr("添加密钥…")) {
+				a.sshKeyF = sshKeyForm{open: true}
 			}
 		})
-
-		// Remembered passwords.
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			heading(tr("记住的密码"))
-			groupedCard(c, func() {
-				n := 0
-				for _, h := range st.Hosts() {
-					if _, ok := st.Password(h.ID); !ok {
-						continue
+		groupedCard(c, func() {
+			for i, k := range st.Keys() {
+				k := k
+				divider(i)
+				line := k.PublicKey
+				if k.ID == sshconn.DeviceKeyID {
+					line = a.sshPublicKey()
+				}
+				row("creds-key-"+k.ID, func() {
+					name := k.Name
+					if k.ID == sshconn.DeviceKeyID {
+						name = tr("这台电脑的密钥")
 					}
-					h := h
-					divider(n)
-					n++
-					row("creds-pw-"+h.ID, func() {
-						ui.Text(c, h.Label()).FontSize(13.5).FontWeight(500).SingleLine()
-						ui.Text(c, h.Target()).Font("monospace").FontSize(11).TextColor(t.TextMuted).SingleLine()
-					}, func() {
-						if macLink(c, "creds-pw-rm-"+h.ID, tr("忘记")) {
-							_ = st.SetPassword(h.ID, "")
-						}
-					})
-				}
-				if n == 0 {
-					row("creds-pw-none", func() { muted(tr("没有记住的密码")) }, nil)
-				}
-			})
-			muted(tr("输入密码时勾上「记住密码」，下次就不用再输。密码只存在这台 Mac 上。"))
+					ui.Text(c, name).FontSize(13.5).FontWeight(500).SingleLine()
+					ui.Text(c, strings.TrimPrefix(k.Type, "ssh-")+" · "+k.Fingerprint).Font("monospace").FontSize(11).TextColor(t.TextMuted).SingleLine()
+				}, func() {
+					if macLink(c, "creds-copy-"+k.ID, tr("复制公钥")) {
+						c.WriteClipboard(line)
+						c.Toast(tr("已复制公钥"))
+					}
+					if k.ID != sshconn.DeviceKeyID && macLink(c, "creds-rm-"+k.ID, tr("删除")) {
+						_ = st.RemoveKey(k.ID)
+						c.Toast(tr("已删除密钥"))
+					}
+				})
+			}
 		})
+		muted(tr("连接用密钥登录的服务器时，这些密钥都会试一遍，~/.ssh 里的密钥和 ssh-agent 也会一起试。"))
+		if a.sshKeyF.open {
+			a.renderSSHKeyForm(c, st)
+		}
+	})
 
-		// Trusted servers.
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			heading(tr("信任的服务器"))
-			groupedCard(c, func() {
-				known := st.KnownServers()
-				for i, k := range known {
-					k := k
-					divider(i)
-					row("creds-known-"+k.Server, func() {
-						ui.Text(c, k.Server).FontSize(13.5).FontWeight(500).SingleLine()
-						ui.Text(c, k.Fingerprint).Font("monospace").FontSize(11).TextColor(t.TextMuted).SingleLine()
-					}, func() {
-						if macLink(c, "creds-known-rm-"+k.Server, tr("忘记")) {
-							_ = st.ForgetServer(k.Server)
-						}
-					})
+	// Remembered passwords.
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		heading(tr("记住的密码"))
+		groupedCard(c, func() {
+			n := 0
+			for _, h := range st.Hosts() {
+				if _, ok := st.Password(h.ID); !ok {
+					continue
 				}
-				if len(known) == 0 {
-					row("creds-known-none", func() { muted(tr("还没有信任的服务器")) }, nil)
-				}
-			})
-			muted(tr("第一次连接时核对过指纹的服务器。忘记后，下次连接会重新让你核对。"))
+				h := h
+				divider(n)
+				n++
+				row("creds-pw-"+h.ID, func() {
+					ui.Text(c, h.Label()).FontSize(13.5).FontWeight(500).SingleLine()
+					ui.Text(c, h.Target()).Font("monospace").FontSize(11).TextColor(t.TextMuted).SingleLine()
+				}, func() {
+					if macLink(c, "creds-pw-rm-"+h.ID, tr("忘记")) {
+						_ = st.SetPassword(h.ID, "")
+					}
+				})
+			}
+			if n == 0 {
+				row("creds-pw-none", func() { muted(tr("没有记住的密码")) }, nil)
+			}
 		})
+		muted(tr("输入密码时勾上「记住密码」，下次就不用再输。密码只存在这台 Mac 上。"))
+	})
+
+	// Trusted servers.
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		heading(tr("信任的服务器"))
+		groupedCard(c, func() {
+			known := st.KnownServers()
+			for i, k := range known {
+				k := k
+				divider(i)
+				row("creds-known-"+k.Server, func() {
+					ui.Text(c, k.Server).FontSize(13.5).FontWeight(500).SingleLine()
+					ui.Text(c, k.Fingerprint).Font("monospace").FontSize(11).TextColor(t.TextMuted).SingleLine()
+				}, func() {
+					if macLink(c, "creds-known-rm-"+k.Server, tr("忘记")) {
+						_ = st.ForgetServer(k.Server)
+					}
+				})
+			}
+			if len(known) == 0 {
+				row("creds-known-none", func() { muted(tr("还没有信任的服务器")) }, nil)
+			}
+		})
+		muted(tr("第一次连接时核对过指纹的服务器。忘记后，下次连接会重新让你核对。"))
 	})
 }
 

@@ -35,7 +35,7 @@ func (a *App) hostPermsMissing() []string {
 func (a *App) renderHostPermAlert(c *ui.Context) {
 	missing := a.hostPermsMissing()
 	if len(missing) == 0 || a.onThisMacPrefs() {
-		return // 设置 › 这台 Mac says it in its own card
+		return // 设置 › 通用 says it in its own card
 	}
 	t := c.Theme()
 	for i, m := range missing {
@@ -69,7 +69,7 @@ func (a *App) renderHostPermAlert(c *ui.Context) {
 	})
 }
 
-// onThisMacPrefs: the page is 设置 › 这台 Mac, whose top card speaks of the permissions.
+// onThisMacPrefs: the page is 设置 › 通用, whose top card speaks of the permissions.
 func (a *App) onThisMacPrefs() bool {
-	return a.desktop && macStyle && a.page == navPreferences && a.prefsSub == "host"
+	return a.desktop && macStyle && a.page == navPreferences && desktopPrefsPage(a.prefsSub) == "general"
 }

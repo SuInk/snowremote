@@ -135,6 +135,7 @@ func TestLidSwitch(t *testing.T) {
 		t.Fatalf("without a battery: %v", tt.Texts())
 	}
 	a.hasBattery = true
+	a.toggleFold("open:prefs-advanced")
 	if !pump(t, tt, time.Second, func() bool { return tt.HasText("合盖也保持唤醒") }) {
 		t.Fatalf("on a laptop: %v", tt.Texts())
 	}

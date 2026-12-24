@@ -337,11 +337,12 @@ func (a *App) renderSidebarPlaces(c *ui.Context) {
 	})
 }
 
-// renderSidebarSettings is 设置's categories in the sidebar while 设置 is open, as in System
-// Settings: each opens its page; 我的设备 goes back to the devices.
+// renderSidebarSettings is 设置's pages in the sidebar while 设置 is open, the account above them;
+// 我的设备 goes back to the devices.
 func (a *App) renderSidebarSettings(c *ui.Context) {
 	t := c.Theme()
 	q := strings.ToLower(strings.TrimSpace(a.deviceSearch))
+	cur := desktopPrefsParent(desktopPrefsPage(a.prefsSub))
 	ui.Column(c).FillWidth().Gap(1).Children(func() {
 		if a.sidePlace(c, "side-back", "chevron.left", svgChevronLeft, tr("我的设备"), false, nil) {
 			a.page = navDevices
@@ -354,7 +355,7 @@ func (a *App) renderSidebarSettings(c *ui.Context) {
 			title, sub, icon := a.accountSummary()
 			b := ui.ButtonBase(c.Key("side-account")).FillWidth().Height(52).Padding(0, 10).Radius(10).Gap(10).
 				AlignItems(ui.Center).Label(title).FocusRing(false)
-			sideFill(c, b, false)
+			sideFill(c, b, cur == "account")
 			b.Children(func() {
 				sf(c, icon, svgUser, 30).Color(macAccent(t))
 				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
@@ -375,32 +376,19 @@ func (a *App) renderSidebarSettings(c *ui.Context) {
 			words string // what searching finds it by, besides its name
 		}
 		places := map[string]place{
-			"general":   {"gearshape", svgGear, tr("开机时打开 菜单栏 关闭 公告 通知 语言 更新 版本")},
-			"host":      {"laptopcomputer", svgLaptop, tr("被控制 权限 保持唤醒 合盖 通知 剪贴板 局域网 本机地址") + " " + thisComputerName()},
-			"connlog":   {"list.bullet", svgList, tr("安全")},
-			"control":   {"display", svgDisplay, tr("远程控制 声音 SSH VNC RDP 服务器 远程桌面")},
-			"creds":     {"key", svgKey, tr("密钥 密码 SSH") + " " + tr("安全")},
-			"tailscale": {"network", svgNetwork, tr("远程连接 控制服务器")},
-			"wireguard": {"lock.shield", svgShield, tr("远程连接 自己的网络")},
-			"feedback":  {"bubble.left.and.text.bubble.right", svgChat, tr("意见 建议 问题 联系")},
+			"general": {"gearshape", svgGear, tr("被控制 远程控制 权限 保持唤醒 剪贴板 连接记录 通知 本机地址 开机时打开 语言 更新 版本 反馈 意见 建议 问题") + " " + advancedPrefsWords() + " " + thisComputerName()},
+			"servers": {"server.rack", svgServer, tr("SSH VNC RDP 远程桌面 密钥 密码 凭证")},
+			"network": {"globe", svgGlobe, "Tailscale Headscale WireGuard " + tr("控制服务器 在线设备 自己的网络")},
 		}
 		shown := 0
-		cur := firstNonEmpty(a.prefsSub, "general")
-		for _, g := range prefsGroups() {
-			titled := g.title == ""
-			for _, key := range g.keys {
-				it, label := places[key], prefsSubTitles()[key]
-				if q != "" && !strings.Contains(strings.ToLower(g.title+" "+label+" "+it.words), q) {
-					continue
-				}
-				if !titled {
-					titled = true
-					ui.Text(c, g.title).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Padding(14, 10, 4, 10)
-				}
-				shown++
-				if a.sidePlace(c, "side-pref-"+key, it.sym, it.ic, label, cur == key, nil) {
-					a.prefsSub = key
-				}
+		for _, key := range desktopPrefsPages {
+			it, label := places[key], desktopPrefsTitle(key)
+			if q != "" && !strings.Contains(strings.ToLower(label+" "+it.words), q) {
+				continue
+			}
+			shown++
+			if a.sidePlace(c, "side-pref-"+key, it.sym, it.ic, label, cur == key, nil) {
+				a.prefsSub = key
 			}
 		}
 		if shown == 0 {

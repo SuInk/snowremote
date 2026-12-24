@@ -57,59 +57,96 @@ func (a *App) startTailnet() {
 	}()
 }
 
-// part is "account" (the sign-in and the control server), "network" (the switch and the devices
-// online), or "" for all of it.
-func (a *App) renderTailnetSection(c *ui.Context, part string) {
-	showNet, showAcct := part != "account", part != "network"
+// renderTailnetSection is the narrow layout's Tailscale page: the switch, the sign-in, the control
+// server and the devices online.
+func (a *App) renderTailnetSection(c *ui.Context) {
 	st := a.tn.status
 	a.followTailnetLogin(c, st)
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		sectionHeader(c, "Tailscale", "")
 		groupedCard(c, func() {
-			if showNet {
-				macSettingRow(c, tr("内置 Tailscale"), tr("不用另装 Tailscale，同一账号的设备直接点对点连这台 Mac。"), func() {
-					on := a.settings.TailnetOn
-					if macSwitch(c.Key("tailnet-sw"), &on).Label(tr("内置 Tailscale")).Changed() {
-						a.settings.TailnetOn = on
-						a.saveSettings()
-						if on {
-							a.startTailnet()
-						} else {
-							a.tn.wantLogin = false
-							go tailnet.Stop()
-						}
-					}
-				})
-			}
-			if !showAcct {
-				return
-			}
-			if !a.settings.TailnetOn {
-				if !showNet {
-					macSettingRow(c, tr("内置 Tailscale 已关闭"), tr("到「网络」里打开。"), nil)
-				}
-				return
-			}
-			if showNet {
+			a.tailnetSwitchRow(c, tr("内置 Tailscale"), tr("不用另装 Tailscale，同一账号的设备直接点对点连这台 Mac。"))
+			if a.settings.TailnetOn {
 				macRowDivider(c)
+				a.renderTailnetAccountRows(c, st)
 			}
-			a.renderTailnetAccountRows(c, st)
 		})
-		if showNet && a.settings.TailnetOn && st.State == tailnet.StateRunning {
-			a.renderTailnetPeers(c, st)
+		if peers := onlinePeers(st); a.settings.TailnetOn && len(peers) > 0 {
+			ui.Column(c).FillWidth().Gap(8).Padding(16, 0, 0, 0).Children(func() {
+				sectionHeader(c, tr("在线设备"), fmt.Sprint(len(peers)))
+				renderTailnetPeers(c, peers)
+			})
 		}
 	})
 	// The AnyRemote account is another one, and not needed beside Tailscale: by its own name here, so
 	// that nothing asks someone signed in to sign in.
-	if showNet && a.tailnetSignedIn() && !a.signedIn() {
+	if a.tailnetSignedIn() && !a.signedIn() {
 		groupedCard(c, func() {
-			macSettingRow(c, tr("AnyRemote 账号（可选）"), tr("已经用 Tailscale 登录，不登录它也能用。登录后，同一个 AnyRemote 账号的设备也互相信任。"), func() {
+			macSettingRow(c, tr("AnyRemote 账号（可选）"), tr("不登录也能用；登录后，同一账号的设备也互相信任"), func() {
 				if macButton(c.Key("tailnet-anyremote"), tr("登录…"), false).Clicked() {
 					a.openSignIn()
 				}
 			})
 		})
 	}
+}
+
+func (a *App) tailnetSwitchRow(c *ui.Context, title, sub string) {
+	macSettingRow(c, title, sub, func() {
+		on := a.settings.TailnetOn
+		if macSwitch(c.Key("tailnet-sw"), &on).Label(title).Changed() {
+			a.settings.TailnetOn = on
+			a.saveSettings()
+			if on {
+				a.startTailnet()
+			} else {
+				a.tn.wantLogin = false
+				go tailnet.Stop()
+			}
+		}
+	})
+}
+
+// renderTailnetSwitch is Tailscale on 设置 › 网络: the switch, saying what is wrong if something is, and
+// the control server. The sign-in is under 账号; the devices online are folded away.
+func (a *App) renderTailnetSwitch(c *ui.Context) {
+	st := a.tn.status
+	sub := tr("同一账号的设备，在外面也能直接连")
+	if a.settings.TailnetOn {
+		switch {
+		case a.tn.err != "":
+			sub = a.tn.err
+		case st.State == tailnet.StateError && st.Error != "":
+			sub = st.Error
+		case st.State == tailnet.StateNeedsLogin:
+			sub = tr("还没登录，点左上角的账号登录")
+		}
+	}
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		groupedCard(c, func() {
+			a.tailnetSwitchRow(c, "Tailscale", sub)
+			if a.settings.TailnetOn {
+				macRowDivider(c)
+				a.renderControlServerRow(c)
+			}
+		})
+		peers := onlinePeers(st)
+		if a.settings.TailnetOn && len(peers) > 0 && a.foldHeaderClosed(c, "net-peers", tr("在线设备")+" "+fmt.Sprint(len(peers))) {
+			renderTailnetPeers(c, peers)
+		}
+	})
+}
+
+// tailnetSignOut leaves the tailnet; the node starts again, ready for another sign-in.
+func (a *App) tailnetSignOut() {
+	go func() {
+		_ = tailnet.Logout()
+		a.runUI(func() {
+			if a.settings.TailnetOn {
+				a.startTailnet()
+			}
+		})
+	}()
 }
 
 // renderTailnetAccountRows is the sign-in state with 登录/退出登录, and the control server.
@@ -157,96 +194,96 @@ func (a *App) renderTailnetAccountRows(c *ui.Context, st tailnet.Status) {
 				switch st.State {
 				case tailnet.StateRunning:
 					if macButton(c.Key("tailnet-logout"), tr("退出登录"), false).Clicked() {
-						go func() {
-							_ = tailnet.Logout()
-							a.runUI(func() {
-								if a.settings.TailnetOn {
-									a.startTailnet() // back to 未登录, ready to sign in again
-								}
-							})
-						}()
+						a.tailnetSignOut()
 					}
 				}
 			})
 			macRowDivider(c)
-			ctrl := a.settings.TailnetControlURL
-			ctrlSub := tr("Tailscale 官方")
-			if ctrl != "" {
-				ctrlSub = ctrl
-			}
-			macSettingRow(c, tr("控制服务器"), ctrlSub, func() {
-				if !a.tn.editing && macButton(c.Key("tailnet-ctrl-edit"), tr("更改…"), false).Clicked() {
-					a.tn.editing, a.tn.ctrlDraft = true, ctrl
-				}
-			})
-			if a.tn.editing {
-				ui.Row(c).FillWidth().Padding(0, 12, 10, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-					in := macField(c, ui.TextInput(c.Key("tailnet-ctrl"), &a.tn.ctrlDraft).Autocorrect(false).
-						Capitalize(ui.CapitalizeNone).Font("monospace").Placeholder(tr("留空用官方，或填 https://headscale.example.com")).
-						Label(tr("控制服务器"))).Height(30).Grow(1)
-					if macButton(c.Key("tailnet-ctrl-cancel"), tr("取消"), false).Clicked() {
-						a.tn.editing = false
-					}
-					if macButton(c.Key("tailnet-ctrl-save"), tr("保存"), true).Clicked() || in.Submitted() {
-						a.tn.editing = false
-						v := strings.TrimRight(strings.TrimSpace(a.tn.ctrlDraft), "/")
-						if v != "" && !strings.Contains(v, "://") {
-							v = "https://" + v
-						}
-						if v != a.settings.TailnetControlURL {
-							a.settings.TailnetControlURL = v
-							a.saveSettings()
-							// Another control server is another tailnet: sign in there afresh.
-							go func() {
-								_ = tailnet.Logout()
-								a.runUI(func() { a.startTailnet() })
-							}()
-						}
-					}
-				})
-			}
+			a.renderControlServerRow(c)
 		}
 	}
 }
 
-// renderTailnetPeers lists the devices online on the tailnet: the name and its Tailscale address,
-// and on the right whether the way there is direct or through a Tailscale relay.
-func (a *App) renderTailnetPeers(c *ui.Context, st tailnet.Status) {
-	t := c.Theme()
+// renderControlServerRow is Tailscale's own server or a Headscale one, and the field to change it.
+func (a *App) renderControlServerRow(c *ui.Context) {
+	ctrl := a.settings.TailnetControlURL
+	ctrlSub := tr("Tailscale 官方")
+	if ctrl != "" {
+		ctrlSub = ctrl
+	}
+	macSettingRow(c, tr("控制服务器"), ctrlSub, func() {
+		if !a.tn.editing && macButton(c.Key("tailnet-ctrl-edit"), tr("更改…"), false).Clicked() {
+			a.tn.editing, a.tn.ctrlDraft = true, ctrl
+		}
+	})
+	if a.tn.editing {
+		ui.Row(c).FillWidth().Padding(0, 12, 10, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+			in := macField(c, ui.TextInput(c.Key("tailnet-ctrl"), &a.tn.ctrlDraft).Autocorrect(false).
+				Capitalize(ui.CapitalizeNone).Font("monospace").Placeholder(tr("留空用官方，或填 https://headscale.example.com")).
+				Label(tr("控制服务器"))).Height(30).Grow(1)
+			if macButton(c.Key("tailnet-ctrl-cancel"), tr("取消"), false).Clicked() {
+				a.tn.editing = false
+			}
+			if macButton(c.Key("tailnet-ctrl-save"), tr("保存"), true).Clicked() || in.Submitted() {
+				a.tn.editing = false
+				v := strings.TrimRight(strings.TrimSpace(a.tn.ctrlDraft), "/")
+				if v != "" && !strings.Contains(v, "://") {
+					v = "https://" + v
+				}
+				if v != a.settings.TailnetControlURL {
+					a.settings.TailnetControlURL = v
+					a.saveSettings()
+					// Another control server is another tailnet: sign in there afresh.
+					go func() {
+						_ = tailnet.Logout()
+						a.runUI(func() { a.startTailnet() })
+					}()
+				}
+			}
+		})
+	}
+}
+
+// onlinePeers are the devices online on the tailnet.
+func onlinePeers(st tailnet.Status) []tailnet.Peer {
+	if st.State != tailnet.StateRunning {
+		return nil
+	}
 	var peers []tailnet.Peer
 	for _, p := range st.Peers {
 		if p.Online && len(p.IPs) > 0 {
 			peers = append(peers, p)
 		}
 	}
-	if len(peers) == 0 {
-		return
-	}
-	ui.Column(c).FillWidth().Gap(8).Padding(16, 0, 0, 0).Children(func() {
-		sectionHeader(c, tr("在线设备"), fmt.Sprint(len(peers)))
-		groupedCard(c, func() {
-			for i, p := range peers {
-				if i > 0 {
-					macRowDivider(c)
-				}
-				ui.Row(c).FillWidth().MinHeight(40).Padding(6, 12).Gap(10).AlignItems(ui.Center).Children(func() {
-					sf(c, "laptopcomputer", svgLaptop, 15).Color(t.TextMuted)
-					ui.Text(c, p.Name).FontSize(13).SingleLine().Shrink(1).MinWidth(0)
-					ui.Spacer(c)
-					ui.Text(c, p.IPs[0]).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
-					way, col := tr("在线"), t.TextMuted
-					switch p.Path {
-					case "direct":
-						way, col = tr("直连"), t.Success
-					case "derp":
-						way, col = tr("中继"), t.Warning
-					}
-					ui.Box(c).Padding(2, 8).Radius(999).Background(col.Alpha(0.14)).Shrink(0).Children(func() {
-						ui.Text(c, way).FontSize(11).FontWeight(500).TextColor(col).SingleLine()
-					})
-				})
+	return peers
+}
+
+// renderTailnetPeers lists them: the name and its Tailscale address, and on the right whether the way
+// there is direct or through a Tailscale relay.
+func renderTailnetPeers(c *ui.Context, peers []tailnet.Peer) {
+	t := c.Theme()
+	groupedCard(c, func() {
+		for i, p := range peers {
+			if i > 0 {
+				macRowDivider(c)
 			}
-		})
+			ui.Row(c).FillWidth().MinHeight(40).Padding(6, 12).Gap(10).AlignItems(ui.Center).Children(func() {
+				sf(c, "laptopcomputer", svgLaptop, 15).Color(t.TextMuted)
+				ui.Text(c, p.Name).FontSize(13).SingleLine().Shrink(1).MinWidth(0)
+				ui.Spacer(c)
+				ui.Text(c, p.IPs[0]).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+				way, col := tr("在线"), t.TextMuted
+				switch p.Path {
+				case "direct":
+					way, col = tr("直连"), t.Success
+				case "derp":
+					way, col = tr("中继"), t.Warning
+				}
+				ui.Box(c).Padding(2, 8).Radius(999).Background(col.Alpha(0.14)).Shrink(0).Children(func() {
+					ui.Text(c, way).FontSize(11).FontWeight(500).TextColor(col).SingleLine()
+				})
+			})
+		}
 	})
 }
 

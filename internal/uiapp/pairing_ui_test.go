@@ -6,7 +6,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	"slices"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -250,63 +250,98 @@ func TestPreferencesAreFew(t *testing.T) {
 	a.page = navPreferences
 	tt := ui.NewTesterWith(a.View, 1120, 1100, ui.TesterOptions{})
 	tt.SetScale(2)
-	// 设置 opens on 通用, and the sidebar lists the rest in groups, each page about one thing; no
-	// pairing code or gateway.
+	// 设置 opens on 通用 with whether this computer can be controlled and what people do change; the
+	// sidebar lists two more pages. The rest is under 高级, and 公告 have no switch.
 	if !pump(t, tt, 2*time.Second, func() bool {
-		return tt.HasText("开机时打开") && tt.HasText("语言") && tt.HasText("更新") && tt.HasText("控制别的电脑") &&
-			tt.HasText("有公告时通知") && tt.HasText("网络") && tt.HasText("WireGuard") && tt.HasText("连接记录")
+		for _, w := range []string{"通用", "服务器", "网络", "保持唤醒", "共享剪贴板", "连接记录", "本机地址", "开机时打开", "语言", "高级", "反馈问题或建议"} {
+			if !tt.HasText(w) {
+				return false
+			}
+		}
+		return true
 	}) {
 		t.Fatalf("preferences; texts: %v", tt.Texts())
 	}
-	for _, gone := range []string{"高级", "内置 Tailscale", "内置 WireGuard", "画质", "保持唤醒", "粘贴时同步剪贴板", "网关", "Connect 网关", "允许同账号设备控制这台 Mac", "滚轮速度倍率", "恢复出厂默认偏好设置", "允许他人用配对码协助", srv.PIN()} {
-		if tt.HasText(gone) {
-			t.Errorf("%q is still on the settings page", gone)
+	gone := func(where string, texts ...string) {
+		t.Helper()
+		for _, g := range texts {
+			if tt.HasText(g) {
+				t.Errorf("%q is on %s; texts: %v", g, where, tt.Texts())
+			}
 		}
 	}
-	// Grouped by who controls whom: who connected is with being controlled, keys with controlling.
-	order := []string{"通用", "反馈", prefsGroups()[1].title, "权限和共享", "连接记录", "控制别的电脑", "声音和服务器", "凭证", "网络", "Tailscale", "WireGuard"}
-	texts, at := tt.Texts(), -1
-	for _, want := range order {
-		i := slices.Index(texts[at+1:], want)
-		if i < 0 {
-			t.Fatalf("%q is not listed after the ones before it; texts: %v", want, texts)
-		}
-		at += 1 + i
+	gone("通用", "有公告时通知", "播放电脑的声音", "有设备连上时通知", "合盖也保持唤醒", "关闭窗口后留在菜单栏", "局域网里的陌生设备可以请求连接",
+		"Tailscale 账号", "WireGuard", "画质", "网关", "Connect 网关", "滚轮速度倍率", "恢复出厂默认偏好设置", srv.PIN())
+	if n := strings.Count(strings.Join(tt.Texts(), "\n"), "去授权…"); n > 0 {
+		t.Errorf("the permission banner doubles the status card; texts: %v", tt.Texts())
 	}
 	snap(t, tt, "desktop_prefs.png")
-	for _, p := range []struct {
-		row, file string
-		want      []string
-	}{
-		{"权限和共享", "desktop_prefs_host.png", []string{"保持唤醒", "共享剪贴板", "允许局域网设备请求连接", "本机地址"}},
-		{"声音和服务器", "desktop_prefs_control.png", []string{"播放电脑的声音", "添加服务器"}},
-		{"Tailscale", "desktop_prefs_tailscale.png", []string{"内置 Tailscale"}},
-		{"WireGuard", "desktop_prefs_wireguard.png", []string{"内置 WireGuard"}},
-		{"凭证", "desktop_prefs_creds.png", []string{"密钥和密码"}},
-	} {
-		if err := tt.Click(p.row); err != nil {
+	click := func(label string, want ...string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
 			t.Fatal(err)
 		}
 		if !pump(t, tt, time.Second, func() bool {
-			for _, w := range p.want {
+			for _, w := range want {
 				if !tt.HasText(w) {
 					return false
 				}
 			}
 			return true
 		}) {
-			t.Fatalf("%s did not open; texts: %v", p.row, tt.Texts())
+			t.Fatalf("%s did not open; texts: %v", label, tt.Texts())
 		}
-		if n := strings.Count(strings.Join(tt.Texts(), "\n"), "去授权…"); p.want[0] == "保持唤醒" && n > 0 {
-			t.Errorf("the permission banner doubles the status card; texts: %v", tt.Texts())
-		}
-		snap(t, tt, p.file)
 	}
-	// Searching finds a page by what is on it.
+	a.hasBattery = true
+	stay, _ := closeStaysText()
+	advanced := []string{"局域网里的陌生设备可以请求连接", stay}
+	if runtime.GOOS == "darwin" {
+		advanced = append(advanced, "合盖也保持唤醒")
+	}
+	click("高级", advanced...)
+	snap(t, tt, "desktop_prefs_advanced.png")
+	click("高级")
+
+	// What opens from a page has a link back to it.
+	click("连接记录", "有设备连上时通知", "还没有设备连过这台 Mac")
+	snap(t, tt, "desktop_prefs_connlog.png")
+	click("返回 通用", "保持唤醒")
+	click("反馈问题或建议", "提交反馈")
+	click("返回 通用", "保持唤醒")
+	click("服务器", "添加服务器", "密钥和密码")
+	snap(t, tt, "desktop_prefs_servers.png")
+	click("管理…", "记住的密码")
+	snap(t, tt, "desktop_prefs_creds.png")
+	click("返回 服务器", "添加服务器")
+	a.settings.TailnetOn = true
+	click("网络", "Tailscale", "WireGuard", "控制服务器")
+	snap(t, tt, "desktop_prefs_network.png")
+
+	// The narrow layout's page names open the page each is part of here.
+	for sub, want := range map[string]string{"host": "保持唤醒", "control": "添加服务器", "tailscale": "控制服务器", "wireguard": "WireGuard"} {
+		a.prefsSub = sub
+		if tt.Frame(); !tt.HasText(want) {
+			t.Errorf("%s: no %q; texts: %v", sub, want, tt.Texts())
+		}
+	}
+
+	// Searching finds a page by what is on it, and opens 高级 for what is folded there.
+	a.prefsSub, a.deviceSearch = "", "测试版"
+	tt.Frame()
+	if !tt.HasText("局域网里的陌生设备可以请求连接") {
+		t.Errorf("search leaves 高级 folded; texts: %v", tt.Texts())
+	}
+	gone("a search for 测试版", "服务器", "网络")
 	a.deviceSearch = "剪贴板"
 	tt.Frame()
-	if !tt.HasText("权限和共享") || tt.HasText("连接记录") || tt.HasText("网络") {
-		t.Errorf("search; texts: %v", tt.Texts())
+	gone("a search for 剪贴板", "服务器", "网络", "局域网里的陌生设备可以请求连接")
+}
+
+func TestProxyIP(t *testing.T) {
+	for ip, want := range map[string]bool{"198.18.0.1": true, "198.19.255.1": true, "198.20.0.1": false, "192.168.1.8": false, "100.64.0.8": false, "fd00::1": false, "": false} {
+		if proxyIP(ip) != want {
+			t.Errorf("proxyIP(%q) = %v", ip, !want)
+		}
 	}
 }
 

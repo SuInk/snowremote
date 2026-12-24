@@ -130,77 +130,76 @@ func shownVersion() string {
 	return appVersion
 }
 
-// renderMacGeneralPrefs is the top of the 通用 tab: the language and updates.
-func (a *App) renderMacGeneralPrefs(c *ui.Context) {
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		sectionHeader(c, tr("语言"), "")
-		groupedCard(c, func() {
-			macSettingRow(c, tr("语言"), "", func() {
-				chosen := chosenLanguage()
-				sel := 0
-				labels := make([]string, len(languageChoices))
-				for i, tag := range languageChoices {
-					labels[i] = languageChoiceLabel(tag)
-					if tag == chosen {
-						sel = i
-					}
-				}
-				if i := macSelect(c, "pref-lang", labels, sel, 140); i >= 0 && i != sel {
-					chooseLanguage(languageChoices[i])
+func (a *App) languageRow(c *ui.Context) {
+	macSettingRow(c, tr("语言"), "", func() {
+		chosen := chosenLanguage()
+		sel := 0
+		labels := make([]string, len(languageChoices))
+		for i, tag := range languageChoices {
+			labels[i] = languageChoiceLabel(tag)
+			if tag == chosen {
+				sel = i
+			}
+		}
+		if i := macSelect(c, "pref-lang", labels, sel, 140); i >= 0 && i != sel {
+			chooseLanguage(languageChoices[i])
+		}
+	})
+}
+
+// versionRow is the version, whether there is a newer one, and 检查更新.
+func (a *App) versionRow(c *ui.Context) {
+	if !updatesOn.Load() || !mygo.Updater.Enabled() {
+		macSettingRow(c, fmt.Sprintf(tr("版本 %s"), shownVersion()), tr("开发版本不会自动更新"), nil)
+		return
+	}
+	a.watchUpdates()
+	sub := tr("从未检查")
+	newer, last := updateStatus()
+	if newer != "" {
+		sub = fmt.Sprintf(tr("有新版本 %s"), newer)
+	} else if !last.IsZero() {
+		sub = tr("已是最新版本") + " · " + fmt.Sprintf(tr("上次检查：%s"), formatRelativeTime(last.Unix()))
+	}
+	macSettingRow(c, fmt.Sprintf(tr("版本 %s"), shownVersion()), sub, func() {
+		if macButton(c.Key("pref-update-check"), tr("检查更新…"), newer != "").Clicked() {
+			updater.CheckForUpdates()
+		}
+	})
+}
+
+// updateRows is how updates come; none in a development build, which never updates.
+func (a *App) updateRows() []func(*ui.Context) {
+	if !updatesOn.Load() || !mygo.Updater.Enabled() {
+		return nil
+	}
+	prefs := currentUpdatePrefs()
+	rows := []func(*ui.Context){func(c *ui.Context) {
+		macSettingRow(c, tr("自动安装更新"), tr("没有人在远控时才安装"), func() {
+			on := !prefs.ManualInstall
+			if macSwitch(c.Key("pref-update-install"), &on).Label(tr("自动安装更新")).Changed() {
+				setUpdatePrefs(func(p *updatePrefs) { p.ManualInstall = !on })
+			}
+		})
+	}}
+	if prefs.ManualInstall {
+		rows = append(rows, func(c *ui.Context) {
+			macSettingRow(c, tr("自动检查更新"), tr("有新版本时提醒你"), func() {
+				on := updater.AutomaticChecks()
+				if macSwitch(c.Key("pref-update-auto"), &on).Label(tr("自动检查更新")).Changed() {
+					updater.SetAutomaticChecks(on)
 				}
 			})
 		})
-	})
-
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		sectionHeader(c, tr("更新"), "")
-		groupedCard(c, func() {
-			if !updatesOn.Load() || !mygo.Updater.Enabled() {
-				macSettingRow(c, fmt.Sprintf(tr("版本 %s"), shownVersion()), tr("开发版本不会自动更新"), nil)
-				return
-			}
-			a.watchUpdates()
-			sub := tr("从未检查")
-			newer, last := updateStatus()
-			if newer != "" {
-				sub = fmt.Sprintf(tr("有新版本 %s"), newer)
-			} else if !last.IsZero() {
-				sub = tr("已是最新版本") + " · " + fmt.Sprintf(tr("上次检查：%s"), formatRelativeTime(last.Unix()))
-			}
-			macSettingRow(c, fmt.Sprintf(tr("版本 %s"), shownVersion()), sub, func() {
-				if macButton(c.Key("pref-update-check"), tr("检查更新…"), newer != "").Clicked() {
-					updater.CheckForUpdates()
-				}
-			})
-			prefs := currentUpdatePrefs()
-			macRowDivider(c)
-			macSettingRow(c, tr("更新通道"), tr("测试版每次改动后都会发布，更早拿到新功能，也可能不稳定。"), func() {
-				sel := 0
-				if prefs.Channel == channelCanary {
-					sel = 1
-				}
-				if i := macSelect(c, "pref-update-channel", []string{tr("正式版"), tr("测试版")}, sel, 140); i >= 0 && i != sel {
-					setUpdatePrefs(func(p *updatePrefs) {
-						p.Channel = channelStable
-						if i == 1 {
-							p.Channel = channelCanary
-						}
-					})
-				}
-			})
-			macRowDivider(c)
-			macSettingRow(c, tr("自动安装更新"), tr("每 30 分钟检查一次，在后台下载好，等没有远控时自动安装并重启。新版本启动不正常会自动退回旧版本。"), func() {
-				on := !prefs.ManualInstall
-				if macSwitch(c.Key("pref-update-install"), &on).Label(tr("自动安装更新")).Changed() {
-					setUpdatePrefs(func(p *updatePrefs) { p.ManualInstall = !on })
-				}
-			})
-			if prefs.ManualInstall {
-				macRowDivider(c)
-				macSettingRow(c, tr("自动检查更新"), tr("AnyRemote 会在后台检查更新，有新版本时提醒你。"), func() {
-					on := updater.AutomaticChecks()
-					if macSwitch(c.Key("pref-update-auto"), &on).Label(tr("自动检查更新")).Changed() {
-						updater.SetAutomaticChecks(on)
+	}
+	return append(rows, func(c *ui.Context) {
+		macSettingRow(c, tr("抢先用测试版"), tr("新功能更早，但可能不稳定"), func() {
+			on := prefs.Channel == channelCanary
+			if macSwitch(c.Key("pref-update-channel"), &on).Label(tr("抢先用测试版")).Changed() {
+				setUpdatePrefs(func(p *updatePrefs) {
+					p.Channel = channelStable
+					if on {
+						p.Channel = channelCanary
 					}
 				})
 			}

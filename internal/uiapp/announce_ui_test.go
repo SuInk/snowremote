@@ -49,13 +49,8 @@ func TestAnnouncementsShownAndNotifiedOnce(t *testing.T) {
 		t.Fatalf("after a relaunch shows %+v", n)
 	}
 
-	// Turned off: none, nor later when turned on again.
-	c := &App{configDir: t.TempDir()}
-	c.settings.AnnounceNotifyOff = true
-	if got := c.gotAnnouncements(list, now); len(got) != 0 {
-		t.Fatalf("notified while off of %+v", got)
-	}
 	// One over by now goes away without another fetch.
+	c := &App{configDir: t.TempDir()}
 	c.announcements = []account.AnnouncementView{{ID: "x", ExpiresAt: now.Unix() - 1}}
 	if n, ok := c.shownAnnouncement(now); ok {
 		t.Fatalf("shows one that is over: %+v", n)
