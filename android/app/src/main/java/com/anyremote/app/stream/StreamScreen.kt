@@ -118,6 +118,13 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -531,12 +538,19 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     OutlinedTextField(
                         value = text,
                         onValueChange = { text = it },
-                        placeholder = { Text("输入要发到电脑上的文字") },
+                        placeholder = { Text("输入文字，或在这里滑动移光标") },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { submit() }),
                         singleLine = false,
                         maxLines = 4,
-                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp).focusRequester(focus),
+                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp).focusRequester(focus)
+                            .onPreviewKeyEvent { e ->
+                                // Nothing typed here: an arrow (some keyboards send them for a slide) moves the computer's caret.
+                                val arrow = if (text.isEmpty()) arrowName(e.key) else null
+                                if (arrow != null && e.type == KeyEventType.KeyDown) input.key(arrow, emptyList())
+                                arrow != null
+                            }
+                            .pointerInput(input, text.isEmpty()) { if (text.isEmpty()) detectCaretSlide { input.key(it, emptyList()) } },
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp)) {
                         FilledTonalButton(onClick = fill, enabled = text.isNotEmpty(), modifier = Modifier.weight(1f).height(48.dp)) { Text("填入") }
@@ -1437,6 +1451,36 @@ private val KEYS = listOf(
     Triple("↓", "down", emptyList()),
     Triple("→", "right", emptyList()),
 )
+
+/// A finger slid on the empty text box, as the arrow keys it stands for. A tap or a long press is
+/// still the box's own.
+private suspend fun PointerInputScope.detectCaretSlide(onKey: (String) -> Unit) = awaitEachGesture {
+    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+    var slide: CaretSlide? = null
+    while (true) {
+        val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+        if (!c.pressed) {
+            if (slide != null) c.consume()
+            break
+        }
+        if (slide == null && (c.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+            slide = CaretSlide(c.position.x / density, c.position.y / density)
+        }
+        slide?.let {
+            it.move(c.position.x / density, c.position.y / density).forEach(onKey)
+            c.consume()
+        }
+    }
+}
+
+/// The computer's name for an arrow key; null for any other key.
+internal fun arrowName(k: Key): String? = when (k) {
+    Key.DirectionLeft -> "left"
+    Key.DirectionRight -> "right"
+    Key.DirectionUp -> "up"
+    Key.DirectionDown -> "down"
+    else -> null
+}
 
 /// How fast a scroll goes, in the window's points a second, for when the finger lets go.
 private class ScrollSpeed {

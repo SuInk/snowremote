@@ -14,6 +14,7 @@ import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -118,7 +119,7 @@ class TerminalHandle(val emulator: TerminalEmulator, val send: (ByteArray) -> Un
 }
 
 /// The terminal's text on black, sized to fit: tells [onSize] how many columns and rows fit.
-/// Tap for the keyboard, drag to scroll back, hold to paste.
+/// Tap for the keyboard, drag up and down to scroll back, sideways to move the caret, hold to paste.
 @Composable
 fun TerminalView(handle: TerminalHandle, modifier: Modifier = Modifier, onSize: (cols: Int, rows: Int) -> Unit) {
     val density = LocalDensity.current
@@ -173,6 +174,20 @@ fun TerminalView(handle: TerminalHandle, modifier: Modifier = Modifier, onSize: 
                                 dragAcc -= lines * cellH
                                 scroll = (scroll + lines).coerceIn(0, synchronized(emu) { emu.historySize })
                             }
+                        },
+                    )
+                }
+                // The caret goes along with the finger, a letter for each letter's width. Not while
+                // scrolled back, where it isn't in sight.
+                .pointerInput(handle, cellW) {
+                    var acc = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { acc = 0f },
+                        onHorizontalDrag = { _, dx ->
+                            acc += dx
+                            val letters = (acc / cellW).toInt()
+                            acc -= letters * cellW
+                            if (scroll == 0 && letters != 0) handle.key(emu.arrow(if (letters < 0) 'D' else 'C').repeat(kotlin.math.abs(letters)))
                         },
                     )
                 },

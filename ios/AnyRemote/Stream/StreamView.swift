@@ -352,8 +352,8 @@ struct StreamView: View {
 }
 
 /// The phone's own keyboard, typing straight into the computer's window: no text box of its own.
-/// Letters go as they're typed; Chinese and other input methods go once a word is chosen; delete
-/// and return are the computer's.
+/// Letters go as they're typed; Chinese and other input methods go once a word is chosen; delete,
+/// return and the caret moved by sliding on the space bar are the computer's.
 private struct DirectTyping: UIViewRepresentable {
     let session: StreamSession
     @Binding var active: Bool
@@ -420,6 +420,27 @@ final class KeyCatcher: UITextField, UITextFieldDelegate {
         } else {
             onKey?("backspace")
         }
+    }
+
+    // The space bar held and slid moves the caret. The field is empty, so there is nothing to move
+    // it over here: it's the computer's that moves. In a word still being chosen, it's the word's.
+    private var slide: CaretSlide?
+
+    override func beginFloatingCursor(at point: CGPoint) {
+        if markedTextRange != nil { super.beginFloatingCursor(at: point) } else { slide = CaretSlide(at: point) }
+    }
+
+    override func updateFloatingCursor(at point: CGPoint) {
+        if let keys = slide?.move(to: point) {
+            keys.forEach { onKey?($0) }
+        } else if markedTextRange != nil {
+            super.updateFloatingCursor(at: point)
+        }
+    }
+
+    override func endFloatingCursor() {
+        if slide == nil { super.endFloatingCursor() }
+        slide = nil
     }
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
