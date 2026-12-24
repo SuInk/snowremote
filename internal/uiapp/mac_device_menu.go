@@ -137,6 +137,7 @@ func (a *App) computerMenu(c *ui.Context, m *ui.Menu, d sideDevice) {
 	if connected || connecting {
 		m.Separator()
 		if m.Item(tr("断开连接")).Danger().Chosen() {
+			a.wantDesktop = false
 			a.disconnectRemote()
 			a.deviceSel = d.key
 			a.page = navDevices

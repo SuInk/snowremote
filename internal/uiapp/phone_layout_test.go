@@ -42,8 +42,8 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 	until("电脑", func() bool { return tt.HasText("在线 1") && tt.HasText("miku.local") && tt.HasText("我的") })
 	snap(t, tt, "phone_computers.png")
 
-	// A card goes into the computer's desktop once connected; 取消 stops that. The computer doesn't
-	// answer yet: on this machine it would be connected before 取消 is clicked.
+	// A card goes into the computer's desktop once connected; 断开连接 in its menu stops that. The
+	// computer doesn't answer yet: on this machine it would be connected before the menu is open.
 	silent, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -55,9 +55,19 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 	if !a.connecting || !a.wantDesktop || a.page != navDevices {
 		t.Fatalf("the card did not head for the desktop: connecting %v, wantDesktop %v, page %d", a.connecting, a.wantDesktop, a.page)
 	}
-	click("取消")
+	until("the card connecting", func() bool { return tt.HasText("连接中") })
+	if tt.HasText("取消") {
+		t.Fatal("the card has a 取消 while connecting")
+	}
+	snap(t, tt, "phone_connecting.png")
+	if err := tt.RightClick("miku.local"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("断开连接"); err != nil {
+		t.Fatalf("%v; menu: %v", err, tt.Menu())
+	}
 	if a.connecting || a.wantDesktop || a.conn != nil {
-		t.Fatal("取消 did not stop it")
+		t.Fatal("断开连接 did not stop it")
 	}
 	found[0].Endpoint = ep
 

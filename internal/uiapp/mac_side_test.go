@@ -3,6 +3,7 @@ package uiapp
 import (
 	"fmt"
 	"image/color"
+	"net"
 	"slices"
 	"testing"
 	"time"
@@ -39,6 +40,44 @@ func macApp(t *testing.T) (*App, *host.Server, *ui.Tester) {
 	tt := ui.NewTesterWith(a.View, 1120, 760, ui.TesterOptions{})
 	tt.SetScale(2)
 	return a, srv, tt
+}
+
+// The page of a computer being connected to only says so; the computer's right click stops it.
+func TestConnectingPageHasNoCancel(t *testing.T) {
+	a, _, tt := macApp(t)
+	a.localHost = nil // the computer is on 127.0.0.1 here, which the app refuses while it has its own host
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	found := []discovery.DiscoveredHost{{Endpoint: silent.Addr().String(), Source: "lan",
+		Host: protocol.HostInfo{HostID: "0123456789abcdef", Hostname: "miku.local", HasGUI: true, OS: "darwin"}}}
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		if !pump(t, tt, 3*time.Second, func() bool { a.discovered = found; return ok() }) {
+			t.Fatalf("%s; page %d; texts: %v", what, a.page, tt.Texts())
+		}
+	}
+	until("the computer", func() bool { return tt.HasText("miku.local") })
+	if err := tt.RightClick("miku.local"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("打开终端"); err != nil {
+		t.Fatalf("%v; menu: %v", err, tt.Menu())
+	}
+	until("the connecting page", func() bool { return a.connecting && tt.HasText("第一次连接可能要几秒") })
+	saveSnap(t, tt, "connecting.png")
+	if tt.HasText("取消") {
+		t.Fatal("the page has a 取消 while connecting")
+	}
+	if err := tt.RightClick("miku.local"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("断开连接"); err != nil {
+		t.Fatalf("%v; menu: %v", err, tt.Menu())
+	}
+	until("stopped, back at the devices", func() bool { return !a.connecting && a.conn == nil && a.page == navDevices })
 }
 
 // A paired phone is removed from its row's right click or its page; the older pairing of the same
