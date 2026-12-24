@@ -62,13 +62,13 @@ struct PowerMenu: View {
     var body: some View {
         let actions = PowerAction.allCases.filter { host.power.contains($0.rawValue) }
         if !actions.isEmpty {
-            Menu {
+            CardSubmenu(title: "电源", symbol: "power") {
                 ForEach(actions) { a in
                     Button(role: a.confirm != nil ? .destructive : nil) {
                         pick { if a.confirm != nil { confirming = a } else { model.power(a) } }
                     } label: { Label(a.title, systemImage: a.symbol) }
                 }
-            } label: { Label("电源", systemImage: "power") }
+            }
         }
     }
 }
