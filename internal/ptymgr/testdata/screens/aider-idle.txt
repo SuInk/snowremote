@@ -1,0 +1,14 @@
+title: 
+me@mac ~/web /opt/agents/bin/aider --model openai/mock --no-show-
+model-warnings --no-check-update --analytics-disable --no-git --no-gitignore main.py
+Analytics have been permanently disabled.
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+Aider v0.86.2
+Model: openai/mock with whole edit format
+Git repo: none
+Repo-map: disabled
+Added main.py to the chat.
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+WARNING: your terminal doesn't support cursor position requests (CPR).
+main.py
+>

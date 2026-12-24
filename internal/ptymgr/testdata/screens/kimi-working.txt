@@ -1,0 +1,35 @@
+title: RUNIT please
+
+
+ ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │                                                                                                          │
+ │  ▐█▛█▛█▌  Welcome to Kimi Code!                                                                          │
+ │  ▐█████▌  Send /help for help information.                                                               │
+ │                                                                                                          │
+ │  Directory: /Users/me/projects/kimi/web                       │
+ │  Session:   session_87c6eb3e-be48-4ded-a8b2-3d123dc3cc2b                                                 │
+ │  Model:     mock                                                                                         │
+ │  Version:   2.9.1                                                                                        │
+ │                                                                                                          │
+ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ ✦ Kimi K3.2 Flash is ready - balancing speed, cost efficiency, and performance
+   Run /model to switch and use it in a fresh session for best results
+
+   No session yet — one will be created on your first message.
+
+ ❯ RUNIT please
+
+
+
+
+
+
+
+
+  🌘 · Tip: @: mention files
+ ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ >                                                                                                        │
+ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ mock  …/work/kimi/web                 shift-tab to Plan mode to review the approach before Kimi edits files.
+                                                                                        context: 0% (0/97.7k)

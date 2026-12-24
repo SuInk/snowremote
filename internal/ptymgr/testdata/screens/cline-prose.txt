@@ -1,0 +1,35 @@
+title: > ASKME please
+
+ ❯ ASKME please
+
+ * I found two ways to fix it.
+
+   1. Yes, rewrite it
+   2. No, keep it
+
+   Do you want to proceed with the first one?
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Ask anything...
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ mock (5) $0.00                                                                            ○ Plan ● Act (Tab)
+ web
+ ⏵⏵ Auto-approve all enabled (Shift+Tab)

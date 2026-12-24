@@ -60,7 +60,7 @@ func (s *Session) SendPrompt(text string) error {
 	// Wrap in bracketed paste only when the TUI asked for DECSET 2004 (\x1b[?2004h); plain REPLs
 	// and shells without it would receive literal "^[[200~" escape characters around the prompt.
 	s.mu.Lock()
-	paste := s.bracketedPaste
+	paste := s.screen.bracketedPaste
 	s.mu.Unlock()
 	if paste {
 		if err := s.WriteInput([]byte("\x1b[200~" + text + "\x1b[201~")); err != nil {

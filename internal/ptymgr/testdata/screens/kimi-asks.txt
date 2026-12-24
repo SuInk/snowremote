@@ -1,0 +1,35 @@
+title: RUNIT please
+ ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │                                                                                                          │
+ │  ▐█▛█▛█▌  Welcome to Kimi Code!                                                                          │
+ │  ▐█████▌  Send /help for help information.                                                               │
+ │                                                                                                          │
+ │  Directory: /Users/me/projects/kimi/web                       │
+ │  Session:   session_87c6eb3e-be48-4ded-a8b2-3d123dc3cc2b                                                 │
+ │  Model:     mock                                                                                         │
+ │  Version:   2.9.1                                                                                        │
+ │                                                                                                          │
+ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ ✦ Kimi K3.2 Flash is ready - balancing speed, cost efficiency, and performance
+   Run /model to switch and use it in a fresh session for best results
+
+   No session yet — one will be created on your first message.
+
+ ❯ RUNIT please
+
+   Running commands
+
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   ▶ Run this command?
+
+   cwd: /Users/me/projects/kimi/web
+   $ touch a.txt
+
+   ▶ 1. Approve once
+     2. Approve for this session
+     3. Reject
+     4. Reject with feedback
+
+   ↑/↓ select · 1/2/3/4 choose · ↵ confirm
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────────

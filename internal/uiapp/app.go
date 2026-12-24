@@ -75,6 +75,7 @@ type App struct {
 	tn                   tailnetUI                    // tailnet_ui.go: the app's own Tailscale node
 	wg                   wireguardUI                  // wireguard_ui.go: the app's own WireGuard network
 	aiLast               map[string]protocol.AIStatus // what each AI window/terminal was doing at the last snapshot
+	aiHost               string                       // the computer both are about
 	aiUnseen             map[string]bool              // finished while not open here: shown as 待回复
 	showOfflineComputers bool
 	sideFolded           map[string]bool // sidebar sections folded away, by key
@@ -2485,11 +2486,11 @@ func (a *App) openWindowStreamWithMode(win protocol.WindowInfo, mode PortraitCon
 	if a.conn == nil {
 		return
 	}
+	delete(a.aiUnseen, windowKey(win.WindowID))
 	if a.viewerSpawns() {
 		a.spawnViewer(win)
 		return
 	}
-	delete(a.aiUnseen, windowKey(win.WindowID))
 	a.disablePortraitReflowAndRestore()
 	a.refreshPermissionsUI()
 	cp := win

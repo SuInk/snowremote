@@ -976,7 +976,11 @@ func (s *Server) hasAuthedClient() bool {
 func (s *Server) watchAIStatusLoop(ctx context.Context) {
 	ai, _ := s.plat.(platform.AIStatusInspector)
 	quiet := map[uint32]int{} // readings in a row a working window has looked idle
-	var lastTerms map[string]protocol.AIStatus
+	type termState struct {
+		ai       protocol.AIStatus
+		atPrompt bool
+	}
+	var lastTerms map[string]termState
 	tk := time.NewTicker(2 * time.Second)
 	defer tk.Stop()
 	for {
@@ -1038,9 +1042,9 @@ func (s *Server) watchAIStatusLoop(ctx context.Context) {
 			s.aiStatus = next
 			s.aiMu.Unlock()
 		}
-		terms := map[string]protocol.AIStatus{}
+		terms := map[string]termState{}
 		for _, t := range s.pty.List() {
-			terms[t.SessionID] = t.AIStatus
+			terms[t.SessionID] = termState{t.AIStatus, t.AtPrompt}
 		}
 		if !maps.Equal(terms, lastTerms) {
 			changed = true
