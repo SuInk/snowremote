@@ -84,7 +84,10 @@ private fun AnnouncementSheet(a: Announcement, dismiss: () -> Unit, close: () ->
         Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 12.dp)) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(bottom = 20.dp)) {
                 Text(a.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                if (a.body.isNotEmpty()) {
+                val blocks = a.blocks
+                if (blocks != null) {
+                    SelectionContainer(Modifier.padding(top = 10.dp)) { AnnouncementBlocks(blocks) }
+                } else if (a.body.isNotEmpty()) {
                     SelectionContainer(Modifier.padding(top = 10.dp)) { Text(a.body, style = MaterialTheme.typography.bodyLarge) }
                 }
             }

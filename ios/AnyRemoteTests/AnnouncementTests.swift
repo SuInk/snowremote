@@ -12,5 +12,16 @@ final class AnnouncementTests: XCTestCase {
         XCTAssertEqual(shown([], 100), "b")
         XCTAssertEqual(shown(["a", "b"], 50), "c")
         XCTAssertNil(shown(["b", "c"], 100))
+        XCTAssertNil(list[1].blocks)
+    }
+
+    func testBlocks() throws {
+        let raw = #"{"id":"a","title":"A","body":"看 说明","md":"x","blocks":[{"kind":"text","indent":1,"marker":"•","runs":[{"text":"看","bold":true},{"text":" "},{"text":"说明","url":"https://example.com"},{"text":"坏","url":"javascript:x"}]},{"kind":"image","url":"https://example.com/a.png"},{"kind":"later"}]}"#
+        let blocks = try XCTUnwrap(JSONDecoder().decode(Announcement.self, from: Data(raw.utf8)).blocks)
+        XCTAssertEqual(blocks.map(\.kind), ["text", "image", "later"])
+        let text = blocks[0].styled
+        XCTAssertEqual(String(text.characters), "看 说明坏")
+        XCTAssertEqual(text.runs.compactMap(\.link?.absoluteString), ["https://example.com"])
+        XCTAssertEqual(text.runs.first?.inlinePresentationIntent, .stronglyEmphasized)
     }
 }

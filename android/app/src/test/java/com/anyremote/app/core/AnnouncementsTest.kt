@@ -1,5 +1,7 @@
 package com.anyremote.app.core
 
+import androidx.compose.ui.graphics.Color
+import com.anyremote.app.ui.announcementText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -14,5 +16,18 @@ class AnnouncementsTest {
         assertEquals("b", shownAnnouncement(list, emptyList(), 100)?.id)
         assertEquals("c", shownAnnouncement(list, listOf("a", "b"), 50)?.id)
         assertNull(shownAnnouncement(list, listOf("b", "c"), 100))
+        assertNull(list[1].blocks)
+    }
+
+    @Test fun blocks() {
+        val a = json.decodeFromString(
+            Announcement.serializer(),
+            """{"id":"a","title":"A","body":"看说明","md":"x","blocks":[{"kind":"text","indent":1,"marker":"•","runs":[{"text":"看","bold":true},{"text":"说明","url":"https://example.com"},{"text":"坏","url":"javascript:x"}]},{"kind":"image","url":"https://example.com/a.png"}]}""",
+        )
+        val blocks = a.blocks!!
+        assertEquals(listOf("text", "image"), blocks.map { it.kind })
+        val text = announcementText(blocks[0].runs, Color.Blue, Color.Gray)
+        assertEquals("看说明坏", text.text)
+        assertEquals(listOf(1 to 3), text.getLinkAnnotations(0, text.length).map { it.start to it.end })
     }
 }

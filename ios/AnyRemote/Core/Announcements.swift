@@ -4,14 +4,37 @@ import Foundation
 struct Announcement: Codable, Equatable, Identifiable {
     var id: String
     var title: String
+    /// The words alone. blocks has them with their looks; nil from a service from before Markdown.
     var body: String
+    var blocks: [Block]?
     var link: String?
     /// Unix seconds; nil or 0: until deleted.
     var expiresAt: Int64?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, body, link
+        case id, title, body, blocks, link
         case expiresAt = "expires_at"
+    }
+
+    /// A piece of the body, which the service reads from Markdown (internal/account/announcemd.go).
+    struct Block: Codable, Equatable {
+        var kind: String // text, heading, code, image or rule; others are skipped
+        var level: Int?
+        var indent: Int?
+        var marker: String?
+        var quote: Bool?
+        var runs: [Run]?
+        var text: String?
+        var url: String?
+    }
+
+    struct Run: Codable, Equatable {
+        var text: String
+        var bold: Bool?
+        var italic: Bool?
+        var strike: Bool?
+        var code: Bool?
+        var url: String?
     }
 
     /// The newest of list (newest first) neither closed nor over.

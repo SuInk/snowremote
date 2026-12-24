@@ -3,7 +3,11 @@ package uiapp
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"log"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +17,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"anyremote/internal/account"
 )
@@ -40,6 +46,7 @@ type announceState struct {
 	announceMem   announceMemory
 	announceRead  account.AnnouncementView // in the dialog while announceOpen
 	announceOpen  bool
+	announceText  markdown.Options // the dialog's, with the images it loaded
 }
 
 func (a *App) announcePath() string {
@@ -145,9 +152,10 @@ func (a *App) renderSidebarAnnouncement(c *ui.Context) {
 	}
 }
 
-// announcementLong is whether a card may cut the text short.
+// announcementLong is whether a card may cut the text short, or leaves out more than that: a link, an
+// image, bold text.
 func announcementLong(n account.AnnouncementView) bool {
-	return utf8.RuneCountInString(n.Body) > 45 || utf8.RuneCountInString(n.Title) > 24 || strings.Contains(n.Body, "\n")
+	return n.MD != "" && n.MD != n.Body || utf8.RuneCountInString(n.Body) > 45 || utf8.RuneCountInString(n.Title) > 24 || strings.Contains(n.Body, "\n")
 }
 
 func (a *App) announcementCard(c *ui.Context, n account.AnnouncementView) {
@@ -188,6 +196,54 @@ func announcementLink(c *ui.Context, key, text string) bool {
 	return b.Clicked()
 }
 
+// announcementImage loads an image of an announcement. One uploaded with it is a path on service.
+func announcementImage(service, addr string) (ui.ImageSource, error) {
+	if strings.HasPrefix(addr, "/") && !strings.HasPrefix(addr, "//") {
+		addr = strings.TrimSuffix(service, "/") + addr
+	} else if !strings.HasPrefix(addr, "https://") {
+		return nil, errors.New("not an https address")
+	}
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Get(addr)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, errors.New(resp.Status)
+	}
+	const most = 10 << 20
+	b, err := io.ReadAll(io.LimitReader(resp.Body, most+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > most {
+		return nil, errors.New("too large")
+	}
+	return ui.DecodeBitmap(b)
+}
+
+// announcementOptions reads what the service does (internal/account/announcemd.go), no more.
+func (a *App) announcementOptions(c *ui.Context) *markdown.Options {
+	o := &a.announceText
+	th := markdown.DefaultTheme(c.Theme())
+	th.FontSize, th.Link = 13, macAccent(c.Theme())
+	for i, size := range []float32{1.4, 1.25, 1.1} {
+		th.Headings[i].Size, th.Headings[i].Rule = size, false
+	}
+	o.Theme = th
+	o.Extensions = parser.ExtStrikethrough | parser.ExtAutolinks
+	o.OnLink = func(dest string) {
+		if u, err := url.Parse(dest); err == nil && (u.Scheme == "https" || u.Scheme == "http" || u.Scheme == "mailto") {
+			c.OpenURL(dest)
+		}
+	}
+	if o.LoadImage == nil {
+		service := a.accountService()
+		o.LoadImage = func(addr string) (ui.ImageSource, error) { return announcementImage(service, addr) }
+	}
+	return o
+}
+
 // renderAnnouncementDialog is a long announcement in full.
 func (a *App) renderAnnouncementDialog(c *ui.Context) {
 	n := a.announceRead
@@ -195,7 +251,11 @@ func (a *App) renderAnnouncementDialog(c *ui.Context) {
 		_, winH := c.Size()
 		if n.Body != "" {
 			ui.Scroll(c).FillWidth().MaxHeight(max(120, winH-240)).Children(func() {
-				ui.Text(c, n.Body).FontSize(13).LineHeight(1.5).Selectable()
+				if n.MD != "" {
+					markdown.View(c, n.MD, a.announcementOptions(c))
+				} else { // a service from before Markdown
+					ui.Text(c, n.Body).FontSize(13).LineHeight(1.5).Selectable()
+				}
 			})
 		}
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
