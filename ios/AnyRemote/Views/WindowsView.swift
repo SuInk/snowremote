@@ -759,7 +759,7 @@ struct PermissionBanner: View {
     private var lines: [(String, String)] {
         var l: [(String, String)] = []
         if !host.screenRecordingGranted { l.append(("屏幕录制", "看不到窗口画面和缩略图")) }
-        if !host.accessibilityGranted { l.append(("辅助功能", "点击、打字、竖屏重排都用不了")) }
+        if !host.accessibilityGranted { l.append(("辅助功能", "点击、打字、「\(PortraitMode.reflow.title)」都用不了")) }
         return l
     }
 

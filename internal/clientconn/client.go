@@ -65,7 +65,8 @@ type Callbacks struct {
 // - FrameAck pacing feedback for zero TCP bufferbloat & Host Adaptive Bitrate (ABR)
 // - Priority input delivery with high-RTT mouse/scroll coalescing
 type Client struct {
-	heard atomic.Int64 // when the computer last sent something, by the clock on the wall (CheckAlive)
+	heard    atomic.Int64 // when the computer last sent something, by the clock on the wall (CheckAlive)
+	answered atomic.Int64 // when the newest ping it has answered was sent, in milliseconds
 
 	endpoint   string
 	ws         *websocket.Conn
@@ -1318,6 +1319,9 @@ func (c *Client) readLoop() {
 		case protocol.MsgPong:
 			var p protocol.PingPayload
 			if json.Unmarshal(env.Payload, &p) == nil && p.ClientTimeMs > 0 {
+				if p.ClientTimeMs > c.answered.Load() { // only the read loop writes it
+					c.answered.Store(p.ClientTimeMs)
+				}
 				rtt := time.Now().UnixMilli() - p.ClientTimeMs
 				if rtt < 0 {
 					rtt = 0

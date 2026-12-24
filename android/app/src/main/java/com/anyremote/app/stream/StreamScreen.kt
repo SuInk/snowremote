@@ -306,7 +306,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     PortraitMode.COLUMNS -> Icons.Outlined.ViewColumn
                     PortraitMode.FIT_WIDTH -> Icons.Outlined.SwapHoriz
                 }
-                RowButton(cell, icon, "显示方式：${mode.title(isDesktop)}", label = "显示") { menu = true }
+                RowButton(cell, icon, "显示方式：${mode.title}", label = "显示") { menu = true }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     // How the connection is.
                     speedText(model, events.stats)?.let {
@@ -325,7 +325,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                             DisplayItem.NETWORK -> MenuChoice(d.icon, d.title, "延时、丢包、线路和编码", networkPinned) { menu = false; networkShown = true }
                             DisplayItem.HOME -> MenuChoice(d.icon, "放到主屏幕") { menu = false; pinHome() }
                             DisplayItem.SHARE -> MenuChoice(d.icon, "分享直达链接") { menu = false; shareLink() }
-                            else -> if (m != null) MenuChoice(d.icon, m.title(isDesktop), m.detail(isDesktop), m == mode) { menu = false; showAs(m) }
+                            else -> if (m != null) MenuChoice(d.icon, m.title, m.detail(isDesktop), m == mode) { menu = false; showAs(m) }
                         }
                     }
                     HorizontalDivider()
@@ -460,7 +460,6 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     active = split != null && !splitActive,
                     cursor = if (pointer) cursor else null,
                     label = target.title,
-                    notice = if (!model.connection.connected) "正在重新连接…" else null,
                     onActivate = { if (split != null) splitActive = false },
                     onStarted = { mainStarts++ },
                     onResized = { mainResized = it },
@@ -714,7 +713,7 @@ private fun key2(k: Any, content: @Composable () -> Unit) = androidx.compose.run
 
 /// Pictures a second and how long one takes to arrive, on top of 显示.
 private fun speedText(model: AppModel, st: StreamStats?): String? = when {
-    !model.connection.connected -> "正在重新连接…"
+    !model.connection.answers -> "正在重新连接…"
     st != null && st.fps > 0 -> "${Math.round(st.recvFps)} 帧 · ${Math.round(st.frameMs)} ms"
     else -> model.rttMs?.let { "$it ms" }
 }
@@ -770,7 +769,6 @@ private fun ColumnScope.StreamPane(
     typing: Boolean,
     active: Boolean,
     label: String,
-    notice: String? = null,
     cursor: MutableState<Offset>? = null,
     onActivate: () -> Unit,
     input: InputSender,
@@ -830,7 +828,7 @@ private fun ColumnScope.StreamPane(
     }
     fun update() { core?.setBoost(boost()); core?.updateStream(target.windowId, fps(), maxW(), q.quality, q.adaptive) }
 
-    /// Hands the settings to the core: the phone-shaped screen asked for (手机比例 on the whole
+    /// Hands the settings to the core: the phone-shaped screen asked for (跟随手机 on the whole
     /// desktop, in points), 隐私屏保, then a new stream or the running one's new settings.
     fun push(restart: Boolean) {
         val vp = viewport // the state itself: a copy is a frame behind at the first measure
@@ -854,7 +852,7 @@ private fun ColumnScope.StreamPane(
     DisposableEffect(target.windowId) {
         core?.setWindowSink(target.windowId, decoder)
         core?.setStreamCodec(VideoDecoder.preferredCodec())
-        // 手机比例 on the whole desktop: the first measure of the picture area starts the stream (below).
+        // 跟随手机 on the whole desktop: the first measure of the picture area starts the stream (below).
         // Asked for before that, the computer would show the screen as it is, then start all over.
         if (!isDesktop || currentMode != PortraitMode.REFLOW || viewport.width > 0) push(restart = true)
         onDispose {
@@ -909,7 +907,7 @@ private fun ColumnScope.StreamPane(
         }
     }
 
-    // The whole desktop: 手机比例 on or off makes or drops the computer's phone-shaped screen with
+    // The whole desktop: 跟随手机 on or off makes or drops the computer's phone-shaped screen with
     // a new stream; turning the phone (or the bars changing) reshapes it.
     if (isDesktop) {
         val reflow = mode == PortraitMode.REFLOW
@@ -1328,17 +1326,6 @@ private fun ColumnScope.StreamPane(
                 }
             }
         }
-        notice?.let {
-            Text(
-                it, color = Color.White.copy(alpha = 0.85f), maxLines = 1,
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(6.dp)
-                    .background(Color(0xFF333333).copy(alpha = 0.75f), RoundedCornerShape(50))
-                    .padding(horizontal = 7.dp, vertical = 2.dp),
-            )
-        }
         if (network != null && !lockShown && (videoSize != IntSize.Zero || jpeg != null)) {
             NetworkStatusCorner(network, Modifier.align(Alignment.TopStart))
         }
@@ -1348,7 +1335,7 @@ private fun ColumnScope.StreamPane(
             style = MaterialTheme.typography.labelMedium,
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 6.dp, start = 104.dp, end = 104.dp) // clear of the corner's notice
+                .padding(top = 6.dp, start = 104.dp, end = 104.dp) // clear of the corner
                 .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
                 .padding(horizontal = 10.dp, vertical = 3.dp),
         )
@@ -1366,12 +1353,18 @@ private fun ColumnScope.StreamPane(
                 LockPage(model, asks = !alongside)
             }
         }
-        if (lockShown) {
-            // the lock says it
-        } else if (videoSize == IntSize.Zero && jpeg == null) {
-            CircularProgressIndicator(color = Color.White.copy(alpha = 0.7f))
-        } else if (target.windowId in model.arranging) {
-            // Takes the touches meant for the picture until the windows are where they go.
+        // What the picture waits for. Over an old one, or none: takes the touches meant for it, which
+        // would do nothing.
+        val busy = when {
+            lockShown -> null // the lock says it
+            !model.connection.answers -> "正在重新连接…"
+            videoSize == IntSize.Zero && jpeg == null -> "正在接收画面…"
+            target.windowId in model.arranging -> "正在调整窗口…"
+            else -> null
+        }
+        var lastBusy by remember { mutableStateOf("") } // still there while it fades
+        LaunchedEffect(busy) { if (busy != null) lastBusy = busy }
+        androidx.compose.animation.AnimatedVisibility(busy != null, enter = fadeIn(tween(LockMotion.FADE)), exit = fadeOut(tween(LockMotion.FADE))) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).pointerInput(Unit) {
@@ -1383,7 +1376,7 @@ private fun ColumnScope.StreamPane(
                     modifier = Modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(50)).padding(horizontal = 18.dp, vertical = 12.dp),
                 ) {
                     CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                    Text("正在调整窗口…", color = Color.White)
+                    Text(busy ?: lastBusy, color = Color.White)
                 }
             }
         }

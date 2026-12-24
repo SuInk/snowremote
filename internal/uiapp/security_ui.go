@@ -549,11 +549,11 @@ func (a *App) renderSSHServersCard(c *ui.Context) {
 			if i > 0 {
 				macRowDivider(c)
 			}
-			sub := serverKind(h) + " · " + h.Target()
+			sub := tr(h.Summary())
 			if a.sshOpen(h.ID) {
-				sub = tr("已连接") + " · " + h.Target()
+				sub = tr("已连接") + " · " + tr(h.Summary())
 			}
-			macSettingRow(c, h.Label(), sub, func() {
+			macSettingRow(c, h.DisplayLabel(), sub, func() {
 				if macButton(c.Key("adv-ssh-open-"+h.ID), tr("打开"), false).Clicked() {
 					a.openSSH(h.ID)
 				}

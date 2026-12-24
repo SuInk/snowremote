@@ -1118,7 +1118,7 @@ final class AppModel: ObservableObject {
     /// Adds or changes a server; the core's message (in Chinese) when it can't.
     func saveSSHHost(_ h: SSHHost) -> String? {
         guard let core else { return "核心未启动" }
-        let obj: [String: Any] = ["id": h.id, "name": h.name, "addr": h.addr, "port": h.port, "user": h.user, "auth": h.auth]
+        let obj: [String: Any] = ["id": h.id, "name": h.name, "addr": h.addr, "port": h.port, "user": h.user, "auth": h.auth, "kind": h.kind]
         guard let data = try? JSONSerialization.data(withJSONObject: obj), let json = String(data: data, encoding: .utf8) else {
             return "保存失败"
         }

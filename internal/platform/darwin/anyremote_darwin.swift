@@ -3571,7 +3571,7 @@ public func ar_bonjour_unregister(_ handle: Int64) {
 /// buffer (free with ar_free_buffer) and its size, or nil.
 // Apps built on Chromium (Electron: Claude, VS Code, Slack…) build their accessibility tree only
 // when asked; ask once per process so their text boxes can be seen.
-private var axEnabledPIDs = Set<pid_t>()
+private var axEnabledPIDs = [pid_t: CFAbsoluteTime]() // when each was asked
 private let axEnabledLock = NSLock()
 
 private func axString(_ el: AXUIElement, _ attr: String) -> String? {
@@ -3642,7 +3642,7 @@ public func ar_typing_target(_ windowID: UInt32) -> Int32 {
     let err = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focused)
     if err == .cannotComplete || err == .apiDisabled || err == .notImplemented { return -1 }
     guard err == .success, let f = focused, CFGetTypeID(f) == AXUIElementGetTypeID() else {
-        return customCanvas ? -1 : 0
+        return customCanvas || axStillBuilding(pid) ? -1 : 0
     }
     let el = f as! AXUIElement
     if let bounds {
@@ -3656,27 +3656,51 @@ public func ar_typing_target(_ windowID: UInt32) -> Int32 {
 }
 
 /// Whether the phone's click at (rx, ry) of windowID went into a text box: 1 yes, 0 no, -1 can't
-/// tell. The focused element must be a text box and the click inside it: many apps keep their
-/// input box focused while you click elsewhere.
+/// tell (yet). The focused element must be a text box and the click inside it: many apps keep their
+/// input box focused while you click elsewhere. Apps that don't show their text boxes go by the
+/// pointer, which the click left there.
 @_cdecl("ar_focused_text_input")
 public func ar_focused_text_input(_ windowID: UInt32, _ rx: Double, _ ry: Double) -> Int32 {
     guard AXIsProcessTrusted(), let info = findWindowBoundsAndPID(windowID: windowID), info.pid > 0 else { return -1 }
     let app = AXUIElementCreateApplication(info.pid)
     AXUIElementSetMessagingTimeout(app, 0.3)
+    if isVSCodeFamily(info.pid) { return pointerIsIBeam() ? 1 : 0 }
     enableAppAX(info.pid, app)
+    let none: Int32 = isCustomCanvasApp(info.pid) && pointerIsIBeam() ? 1 : (axStillBuilding(info.pid) ? -1 : 0)
     var focused: CFTypeRef?
     guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
-          let f = focused, CFGetTypeID(f) == AXUIElementGetTypeID() else { return 0 }
+          let f = focused, CFGetTypeID(f) == AXUIElementGetTypeID() else { return none }
     let box = textBox(around: f as! AXUIElement)
-    guard let box, let frame = axFrame(box) else { return 0 }
+    guard let box, let frame = axFrame(box) else { return none }
     let pt = CGPoint(x: info.bounds.minX + info.bounds.width * rx, y: info.bounds.minY + info.bounds.height * ry)
     return frame.insetBy(dx: -6, dy: -6).contains(pt) ? 1 : 0
+}
+
+/// Whether the pointer on the screen is the one shown over text. It is recognised by its size and
+/// hot spot: the picture itself comes back drawn differently.
+private func pointerIsIBeam() -> Bool {
+    guard let now = NSCursor.currentSystem else { return false }
+    let beam = NSCursor.iBeam
+    return beam.image.size.width > 0 && now.image.size == beam.image.size && now.hotSpot == beam.hotSpot
+}
+
+/// Whether pid was asked for its accessibility tree so lately that it may still be building it
+/// (Antigravity took one to four seconds).
+private func axStillBuilding(_ pid: pid_t) -> Bool {
+    axEnabledLock.lock()
+    defer { axEnabledLock.unlock() }
+    guard let at = axEnabledPIDs[pid] else { return false }
+    return CFAbsoluteTimeGetCurrent() - at < 5
 }
 
 /// Editors built on VS Code take an accessibility client for a screen reader: they offer (or switch
 /// to) "Screen Reader Optimized" mode, which changes how the editor behaves. Leave them alone.
 private func isVSCodeFamily(_ pid: pid_t) -> Bool {
-    guard let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier?.lowercased() else { return false }
+    guard let running = NSRunningApplication(processIdentifier: pid), let id = running.bundleIdentifier?.lowercased() else { return false }
+    // Antigravity was such an editor; since 2.0 the app of that name is an ordinary one.
+    if id == "com.google.antigravity", let app = running.bundleURL {
+        return FileManager.default.fileExists(atPath: app.appendingPathComponent("Contents/Resources/app/product.json").path)
+    }
     let family = ["com.microsoft.vscode", "com.exafunction.windsurf", "com.todesktop.230313mzl4w4u92", "com.google.antigravity",
                   "com.trae.", "cn.trae.", "dev.kiro.", "qoder", "codebuddy", "com.vscodium"]
     return family.contains { id.hasPrefix($0) || id.contains($0) }
@@ -3685,7 +3709,8 @@ private func isVSCodeFamily(_ pid: pid_t) -> Bool {
 private func enableAppAX(_ pid: pid_t, _ app: AXUIElement) {
     if isVSCodeFamily(pid) { return }
     axEnabledLock.lock()
-    let first = axEnabledPIDs.insert(pid).inserted
+    let first = axEnabledPIDs[pid] == nil
+    if first { axEnabledPIDs[pid] = CFAbsoluteTimeGetCurrent() }
     axEnabledLock.unlock()
     if first {
         AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)

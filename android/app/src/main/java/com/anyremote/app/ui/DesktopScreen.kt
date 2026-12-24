@@ -115,10 +115,10 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 2.dp, bottom = 2.dp)) {
                 IconButton(onClick = { model.ssh.close() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
                 Column(Modifier.weight(1f)) {
-                    Text(h.label.ifEmpty { h.target }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(h.displayTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val sub = when (s.phase) {
                         DesktopSession.Phase.CONNECTING -> "正在连接…"
-                        DesktopSession.Phase.CONNECTED -> h.kindLabel + " · " + h.target
+                        DesktopSession.Phase.CONNECTED -> h.summaryText
                         DesktopSession.Phase.CLOSED -> "连接已断开"
                         DesktopSession.Phase.FAILED -> "没有连上"
                     }
@@ -162,12 +162,12 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
                     DesktopSession.Phase.CONNECTING -> Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.align(Alignment.Center)) {
                         CircularProgressIndicator()
                         Spacer(Modifier.height(12.dp))
-                        Text("正在连接 ${h.target}…", color = Color(0xFFAAAAAA))
+                        Text("正在连接 ${h.displayTitle}…", color = Color(0xFFAAAAAA))
                     }
                     DesktopSession.Phase.CLOSED -> DeskNotice(Modifier.align(Alignment.BottomCenter), "连接已断开", s.failure) {
                         Button(onClick = { s.connect() }) { Text("重新连接") }
                     }
-                    DesktopSession.Phase.FAILED -> if (s.askPassword == null) DeskNotice(Modifier.align(Alignment.Center), "没有连上 ${h.target}", s.failure) {
+                    DesktopSession.Phase.FAILED -> if (s.askPassword == null) DeskNotice(Modifier.align(Alignment.Center), "没有连上 ${h.displayTitle}", s.failure) {
                         Button(onClick = { s.connect() }) { Text("重试") }
                     }
                     DesktopSession.Phase.CONNECTED -> Unit

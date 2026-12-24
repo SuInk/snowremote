@@ -43,6 +43,41 @@ data class SshHost(
     /// A remote desktop (VNC or RDP) rather than an SSH terminal.
     val isDesktop: Boolean get() = kind == "vnc" || kind == "rdp"
     val kindLabel: String get() = kind.uppercase()
+
+    val displayTitle: String
+        get() {
+            val n = name.trim()
+            if (n.isNotEmpty()) return n
+            val rawHost = addr.trim().ifEmpty {
+                val base = label.ifEmpty { target }
+                val noUser = base.substringAfter('@', base)
+                if (noUser.startsWith("[") && noUser.contains("]")) {
+                    noUser.substringAfter('[').substringBefore(']')
+                } else if (noUser.count { it == ':' } == 1) {
+                    noUser.substringBefore(':')
+                } else {
+                    noUser
+                }
+            }
+            return maskIp(rawHost)
+        }
+
+    val summaryText: String
+        get() = if (isDesktop) "$kindLabel · 远程桌面" else if (usesKey) "SSH · 本机密钥" else "SSH · 密码登录"
+
+    companion object {
+        private fun maskIp(host: String): String {
+            val parts = host.split('.')
+            if (parts.size == 4 && parts.all { it.isNotEmpty() && it.all(Char::isDigit) }) {
+                return "${parts[0]}.•••.${parts[3]}"
+            }
+            if (host.contains(':')) {
+                val first = host.split(':').firstOrNull { it.isNotEmpty() }.orEmpty()
+                return if (first.isEmpty()) "IPv6 主机" else "$first:•••"
+            }
+            return host.ifEmpty { "服务器" }
+        }
+    }
 }
 
 @Serializable

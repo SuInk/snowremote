@@ -129,6 +129,8 @@ data class ConnectionState(
     val p2p: Boolean = false,
     @SerialName("error_code") val errorCode: String = "",
     @SerialName("error_message") val errorMessage: String = "",
+    /// While connected: back from the background, and the computer hasn't answered yet.
+    val checking: Boolean = false,
     /// While connecting: the computer is asking its person to let this phone in, showing these digits too.
     @SerialName("approval_code") val approvalCode: String = "",
     /// "tailnet" when the connection goes through this app's own Tailscale node.
@@ -141,6 +143,8 @@ data class ConnectionState(
     val isForwarded: Boolean get() = endpoint.contains("/f/")
     val connected: Boolean get() = phase == PHASE_CONNECTED
     val connecting: Boolean get() = phase == PHASE_CONNECTING
+    /// Connected, and the computer answers.
+    val answers: Boolean get() = connected && !checking
     val live: Boolean get() = phase == PHASE_CONNECTED || connecting
 
     companion object {
@@ -185,7 +189,7 @@ data class ComputerPrefs(
     val name: String? = null,
     /// 隐私屏保 while watching its whole desktop.
     val privacy: Boolean? = null,
-    /// How its whole desktop fits the phone (PortraitMode); with screen, never 手机比例.
+    /// How its whole desktop fits the phone (PortraitMode); with screen, never 跟随手机.
     val mode: String? = null,
     /// Its desktop's resolution while watched, "1440x900" in points; null: phone-shaped or its own, by mode.
     val screen: String? = null,

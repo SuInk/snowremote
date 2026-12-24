@@ -3,6 +3,7 @@ package mobilecore
 import (
 	"time"
 
+	"anyremote/internal/clientconn"
 	"anyremote/internal/tailnet"
 )
 
@@ -16,6 +17,9 @@ const (
 	// aliveWait is how long the computer has to answer once the app is back, before the connection
 	// counts as lost and is made again (it took up to 8 seconds to notice otherwise).
 	aliveWait = 3 * time.Second
+	// quietFor is how long it may take before the apps say that the connection is being looked at
+	// (StateEvent.Checking): the picture is an old one until then, and touches do nothing.
+	quietFor = 300 * time.Millisecond
 )
 
 // wasAway reports whether the app was in the background from left until now, by the clock on the
@@ -24,10 +28,35 @@ func wasAway(left, now time.Time) bool {
 	return !left.IsZero() && now.Round(0).Sub(left.Round(0)) >= awayMin
 }
 
-func (c *Core) resumed() {
-	tailnet.Resume()
-	if cli := c.client(); cli != nil {
-		cli.RestartDirect()
-		go cli.CheckAlive(aliveWait)
+// resumed looks after the connection on coming back. away: long enough for the sockets to be gone.
+// Even after a moment the computer is asked: the network may have changed meanwhile, and nothing
+// else would notice for 8 seconds.
+func (c *Core) resumed(away bool) {
+	if away {
+		tailnet.Resume()
 	}
+	if cli := c.client(); cli != nil {
+		if away {
+			cli.RestartDirect()
+		}
+		go func() {
+			if cli.CheckAlive(aliveWait, quietFor, func() { c.setChecking(cli, true) }) {
+				c.setChecking(cli, false)
+			}
+		}()
+	}
+}
+
+// setChecking tells the apps that cli's computer hasn't answered yet, or that it has. A connection
+// that turns out to be lost is news of its own.
+func (c *Core) setChecking(cli *clientconn.Client, on bool) {
+	c.mu.Lock()
+	if c.cli != cli || c.state.Phase != PhaseConnected || c.state.Checking == on {
+		c.mu.Unlock()
+		return
+	}
+	c.state.Checking = on
+	s := c.state
+	c.mu.Unlock()
+	c.emit(EventState, s)
 }

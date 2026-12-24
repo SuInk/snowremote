@@ -83,6 +83,43 @@ func (h Host) Label() string {
 	return h.Target()
 }
 
+// DisplayLabel is the server's UI title without exposing raw IP addresses or usernames.
+func (h Host) DisplayLabel() string {
+	if n := strings.TrimSpace(h.Name); n != "" {
+		return n
+	}
+	addr := strings.TrimSpace(h.Addr)
+	if ip := net.ParseIP(addr); ip != nil {
+		if v4 := ip.To4(); v4 != nil {
+			return strconv.Itoa(int(v4[0])) + ".•••." + strconv.Itoa(int(v4[3]))
+		}
+		parts := strings.Split(addr, ":")
+		if len(parts) > 0 && parts[0] != "" {
+			return parts[0] + ":•••"
+		}
+		return "IPv6 主机"
+	}
+	if addr != "" {
+		return addr
+	}
+	return "服务器"
+}
+
+// Summary describes the server's protocol and sign-in mode without exposing raw IP addresses.
+func (h Host) Summary() string {
+	switch h.Proto() {
+	case KindRDP:
+		return "RDP · 远程桌面"
+	case KindVNC:
+		return "VNC · 远程桌面"
+	default:
+		if h.Auth == "password" {
+			return "SSH · 密码登录"
+		}
+		return "SSH · 本机密钥"
+	}
+}
+
 // Target is user@addr, with the port when it isn't 22.
 func (h Host) Target() string {
 	t := h.Addr

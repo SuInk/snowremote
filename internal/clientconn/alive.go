@@ -10,19 +10,47 @@ import (
 // computer ends one it hears nothing on for 28 seconds (wsReadTimeout in internal/host).
 const surelyGone = 40 * time.Second
 
-// CheckAlive asks the computer for an answer and ends the connection (OnDisconnect) when nothing
-// comes from it within wait, or at once when it must be gone. Anything that comes gives it the usual
-// time again.
-func (c *Client) CheckAlive(wait time.Duration) {
+// leftoverFor is how long after the check began what is read may still be from before: the system
+// kept it for the app while that slept, and it says nothing of the connection now.
+const leftoverFor = 500 * time.Millisecond
+
+// CheckAlive asks the computer for an answer and ends the connection (OnDisconnect) when none comes
+// within wait, or at once when it must be gone. quiet is called, once, if there is none within
+// quietFor. It returns whether the connection still works.
+func (c *Client) CheckAlive(wait, quietFor time.Duration, quiet func()) bool {
 	// By the clock on the wall: the other one, which the read deadline goes by, may stand still
 	// while the phone sleeps.
 	if at := c.heard.Load(); at != 0 && time.Now().UnixNano()-at > int64(surelyGone) {
 		_ = c.ws.SetReadDeadline(time.Now())
-		return
+		return false
 	}
-	_ = c.ws.SetReadDeadline(time.Now().Add(wait))
-	if err := c.sendControl(protocol.MsgPing, protocol.PingPayload{ClientTimeMs: time.Now().UnixMilli()}); err != nil {
-		_ = c.Close()
+	began := time.Now()
+	asked := began.UnixMilli()
+	go func() { // into a dead connection it may wait
+		if err := c.sendControl(protocol.MsgPing, protocol.PingPayload{ClientTimeMs: asked}); err != nil {
+			_ = c.Close()
+		}
+	}()
+	tk := time.NewTicker(20 * time.Millisecond)
+	defer tk.Stop()
+	for {
+		if c.answered.Load() >= asked || c.heard.Load() > began.Add(leftoverFor).UnixNano() {
+			return true
+		}
+		gone := time.Since(began)
+		if gone >= wait {
+			_ = c.ws.SetReadDeadline(time.Now())
+			return false
+		}
+		if quiet != nil && gone >= quietFor {
+			quiet()
+			quiet = nil
+		}
+		select {
+		case <-c.closed:
+			return false
+		case <-tk.C:
+		}
 	}
 }
 

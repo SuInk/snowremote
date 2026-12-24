@@ -30,10 +30,58 @@ func TestCheckAliveKnowsWhatIsGone(t *testing.T) {
 	ended := make(chan struct{})
 	go func() { _, _, _ = ws.ReadMessage(); close(ended) }()
 	time.Sleep(50 * time.Millisecond)
-	c.CheckAlive(3 * time.Second)
+	c.CheckAlive(3*time.Second, time.Second, nil)
 	select {
 	case <-ended:
 	case <-time.After(time.Second):
 		t.Fatal("still waiting for an answer that can't come")
+	}
+}
+
+// What the computer sent before the app slept is still there to read afterwards. It is no answer: a
+// dead connection was given another 8 seconds for it.
+func TestCheckAliveIsNotFooledByLeftovers(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		leftover bool // something read right after the check began
+		later    bool // something new well after that, though no pong
+		want     bool
+	}{
+		{"nothing", false, false, false},
+		{"leftovers only", true, false, false},
+		{"slow but there", true, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			up := websocket.Upgrader{}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if ws, err := up.Upgrade(w, r, nil); err == nil {
+					defer ws.Close()
+					_, _, _ = ws.ReadMessage()
+					_, _, _ = ws.ReadMessage()
+				}
+			}))
+			defer srv.Close()
+			ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ws.Close()
+			c := &Client{ws: ws, closed: make(chan struct{})}
+			c.heard.Store(time.Now().UnixNano())
+			if tc.leftover {
+				time.AfterFunc(50*time.Millisecond, func() { c.heard.Store(time.Now().UnixNano()) })
+			}
+			if tc.later {
+				time.AfterFunc(700*time.Millisecond, func() { c.heard.Store(time.Now().UnixNano()) })
+			}
+			doubts := 0
+			if got := c.CheckAlive(time.Second, 200*time.Millisecond, func() { doubts++ }); got != tc.want {
+				t.Fatalf("alive = %v, want %v", got, tc.want)
+			}
+			if doubts != 1 {
+				t.Fatalf("called in doubt %d times, want once", doubts)
+			}
+		})
 	}
 }

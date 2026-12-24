@@ -327,6 +327,8 @@ struct ConnectionState: Codable, Equatable {
     var p2p: Bool = false
     var errorCode: String = ""
     var errorMessage: String = ""
+    /// While connected: back from the background, and the computer hasn't answered yet.
+    var checking: Bool = false
     /// While connecting: the computer is asking its person to let this phone in, showing these digits too.
     var approvalCode: String = ""
     /// "tailnet": through this app's own Tailscale node; then tailnetPath is "direct" or "derp" (a
@@ -336,9 +338,11 @@ struct ConnectionState: Codable, Equatable {
     var tailnetAddr: String = ""
 
     var isConnecting: Bool { phase == .connecting }
+    /// Connected, and the computer answers.
+    var answers: Bool { phase == .connected && !checking }
 
     enum CodingKeys: String, CodingKey {
-        case phase, endpoint, host, p2p
+        case phase, endpoint, host, p2p, checking
         case errorCode = "error_code", errorMessage = "error_message", approvalCode = "approval_code"
         case route, tailnetPath = "tailnet_path", tailnetAddr = "tailnet_addr"
     }
@@ -353,6 +357,7 @@ struct ConnectionState: Codable, Equatable {
         p2p = try c.decodeIfPresent(Bool.self, forKey: .p2p) ?? false
         errorCode = try c.decodeIfPresent(String.self, forKey: .errorCode) ?? ""
         errorMessage = try c.decodeIfPresent(String.self, forKey: .errorMessage) ?? ""
+        checking = try c.decodeIfPresent(Bool.self, forKey: .checking) ?? false
         approvalCode = try c.decodeIfPresent(String.self, forKey: .approvalCode) ?? ""
         route = try c.decodeIfPresent(String.self, forKey: .route) ?? ""
         tailnetPath = try c.decodeIfPresent(String.self, forKey: .tailnetPath) ?? ""
@@ -668,7 +673,7 @@ struct SavedComputer: Codable, Identifiable, Equatable {
 struct ComputerPrefs: Codable, Equatable {
     /// 隐私屏保 while watching its whole desktop.
     var privacy: Bool?
-    /// How its whole desktop fits the phone (PortraitMode); with `screen`, never 手机比例.
+    /// How its whole desktop fits the phone (PortraitMode); with `screen`, never 跟随手机.
     var mode: String?
     /// Its desktop's resolution while watched, "1440x900" in points; nil: phone-shaped or its own, by mode.
     var screen: String?
@@ -738,6 +743,45 @@ struct SSHHost: Codable, Identifiable, Hashable {
 
     /// A remote desktop (VNC or RDP) rather than an SSH terminal.
     var isDesktop: Bool { kind == "vnc" || kind == "rdp" }
+
+    /// Name shown in lists and headers without exposing raw server IPs or usernames.
+    var displayTitle: String {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !n.isEmpty { return n }
+        let rawHost: String = {
+            if !addr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return addr.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            let base = label.isEmpty ? target : label
+            let noUser = base.split(separator: "@", maxSplits: 1).last.map(String.init) ?? base
+            if noUser.hasPrefix("["), let end = noUser.firstIndex(of: "]") {
+                return String(noUser[noUser.index(after: noUser.startIndex)..<end])
+            }
+            if let colon = noUser.lastIndex(of: ":"), noUser.firstIndex(of: ":") == colon {
+                return String(noUser[..<colon])
+            }
+            return noUser
+        }()
+        return Self.maskIP(rawHost)
+    }
+
+    /// Clean protocol/auth summary for server rows (keeps raw IP/user@host out of home lists).
+    var summaryText: String {
+        if isDesktop { return "\(kind.uppercased()) · 远程桌面" }
+        return auth == "password" ? "SSH · 密码登录" : "SSH · 本机密钥"
+    }
+
+    private static func maskIP(_ host: String) -> String {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        if parts.count == 4, parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }) {
+            return "\(parts[0]).•••.\(parts[3])"
+        }
+        if host.contains(":") {
+            let first = host.split(separator: ":").first.map(String.init) ?? ""
+            return first.isEmpty ? "IPv6 主机" : "\(first):•••"
+        }
+        return host.isEmpty ? "服务器" : host
+    }
 
     init() {}
 

@@ -431,7 +431,7 @@ func (a *App) renderPhoneSSH(c *ui.Context) {
 				if i > 0 {
 					phoneRowDivider(c)
 				}
-				b := ui.ButtonBase(c.Key("ph-ssh-" + h.ID)).FillWidth().Label(h.Label()).FocusRing(false)
+				b := ui.ButtonBase(c.Key("ph-ssh-" + h.ID)).FillWidth().Label(h.DisplayLabel()).FocusRing(false)
 				if b.Hovered() {
 					b.Background(t.SurfaceHover)
 				}
@@ -441,11 +441,11 @@ func (a *App) renderPhoneSSH(c *ui.Context) {
 					}
 				})
 				b.Children(func() {
-					sub := h.Target()
+					sub := tr(h.Summary())
 					if a.sshOpen(h.ID) {
 						sub = tr("已连接") + " · " + sub
 					}
-					a.deviceRowBody(c, "server.rack", svgServer, h.Label(), sub, func() {
+					a.deviceRowBody(c, "server.rack", svgServer, h.DisplayLabel(), sub, func() {
 						sf(c, "chevron.right", svgChevronRight, 12).Color(t.TextMuted)
 					})
 				})

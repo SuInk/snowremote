@@ -77,7 +77,7 @@ func newRecordingDesktopProvider(t *testing.T) *recordingDesktopProvider {
 		ui.Column(c).Fill().Padding(18).Gap(12).Background(ui.Hex("#1E1F22")).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "Antigravity Agent").FontSize(16).Bold().Grow(1)
-				ui.Text(c, "500×820 竖屏重排").FontSize(11.5).TextColor(ui.RGB(88, 166, 255))
+				ui.Text(c, "500×820 跟随手机").FontSize(11.5).TextColor(ui.RGB(88, 166, 255))
 			})
 			ui.Divider(c)
 			ui.Column(c).FillWidth().Padding(12).Radius(10).Background(ui.Hex("#27292E")).Gap(6).Children(func() {
@@ -403,9 +403,9 @@ func TestMobileClientControllingDesktopHostEndToEnd(t *testing.T) {
 	tt.Frame()
 	savePNGIfRequested(t, snapDir, "m_conv_4_rotate90.png", tt.Image())
 
-	// 6. Mode D: Switch top segmented bar to "竖屏重排" -> Resizes remote window to 500×820 Portrait Reflow!
-	if err := tt.Click("竖屏重排"); err != nil {
-		t.Fatalf("Click 竖屏重排: %v", err)
+	// 6. Mode D: Switch top segmented bar to "跟随手机" -> Resizes remote window to 500×820 Portrait Reflow!
+	if err := tt.Click("跟随手机"); err != nil {
+		t.Fatalf("Click 跟随手机: %v", err)
 	}
 	if !pumpMobileUntil(t, tt, 4*time.Second, func() bool {
 		resizes := spy.snapshotResizes()
@@ -462,16 +462,16 @@ func TestMobileClientControllingDesktopHostEndToEnd(t *testing.T) {
 		t.Fatalf("leaving portrait reflow did not auto-restore original 1600×1000 desktop window! resizes=%v", spy.snapshotResizes())
 	}
 
-	// 9. Re-enter "竖屏重排" (500×820), then simulate abrupt iPhone app swipe-away / background suspend
+	// 9. Re-enter "跟随手机" (500×820), then simulate abrupt iPhone app swipe-away / background suspend
 	//    (OnAppSuspendOrExit) — MUST immediately restore 1600×1000!
 	if err := tt.Click("anyremote — mobile_ux.go"); err != nil {
 		t.Fatalf("Re-open window row: %v", err)
 	}
-	if !pumpMobileUntil(t, tt, 3*time.Second, func() bool { return tt.HasText("竖屏重排") }) {
+	if !pumpMobileUntil(t, tt, 3*time.Second, func() bool { return tt.HasText("跟随手机") }) {
 		t.Fatalf("stream did not reopen; texts: %v", tt.Texts())
 	}
-	if err := tt.Click("竖屏重排"); err != nil {
-		t.Fatalf("Re-enter 竖屏重排: %v", err)
+	if err := tt.Click("跟随手机"); err != nil {
+		t.Fatalf("Re-enter 跟随手机: %v", err)
 	}
 	if !pumpMobileUntil(t, tt, 3*time.Second, func() bool {
 		resizes := spy.snapshotResizes()

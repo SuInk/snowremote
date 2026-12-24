@@ -9,7 +9,7 @@ import (
 )
 
 // While the computer puts windows in place for a phone (making its phone-shaped screen, filling it,
-// 竖屏重排 of one window), what is under a finger isn't what the phone still shows. The phone is told,
+// 跟随手机 of one window), what is under a finger isn't what the phone still shows. The phone is told,
 // and its clicks are dropped until that is over.
 
 // resizeSettle is how long a window takes to draw itself at a size it was given; resizeMost is how
