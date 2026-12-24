@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -236,12 +237,37 @@ func TestDesktopAppsByComputer(t *testing.T) {
 	}
 	if !pump(4*time.Second, func() bool { watch(); return app.mode == modeWindowStream && app.streamBitmap != nil }) {
 		t.Fatalf("window did not open: %v", tt.Texts())
+	} // The numbers come up from the switch in the bar, with the computer's side of them.
+	pill := func() {
+		t.Helper()
+		for _, s := range tt.Texts() {
+			if strings.Contains(s, " ms") && !strings.Contains(s, "网络延时") && tt.Click(s) == nil {
+				tt.Frame()
+				return
+			}
+		}
+		t.Fatalf("no delay in the picture's bar: %v", tt.Texts())
 	}
+	pill()
+	if !pump(4*time.Second, func() bool { return app.settings.ShowStatsHUD && app.streamStats.Via != "" }) {
+		t.Fatalf("the picture's numbers didn't come: on %v, %+v", app.settings.ShowStatsHUD, app.streamStats)
+	}
+	tt.Frame()
+	saveSnap(t, tt, "stream-stats.png")
+	if st := app.streamStats; st.HostIP == "" || st.ClientIP == "" || st.Codec != "jpeg" || st.System == "" || !st.Sealed {
+		t.Errorf("the picture's numbers: %+v", st)
+	}
+	if !tt.HasText("丢包率") || !tt.HasText("采集方式") && app.streamStats.Capture != "" {
+		t.Errorf("the numbers aren't shown: %v", tt.Texts())
+	}
+	app.settings.ShowStatsHUD = false
+	tt.Frame()
+
 	pump(300*time.Millisecond, func() bool { watch(); return false })
 	if complaint != "" {
 		t.Fatalf("opening a window complains: %q", complaint)
 	}
-	if !tt.HasText("聊天") || !tt.HasText("Antigravity") {
+	if !tt.HasText("互传") || !tt.HasText("Antigravity") {
 		t.Fatalf("expected the sidebar and the window's bar: %v", tt.Texts())
 	}
 	saveSnap(t, tt, "desk_3_stream.png")

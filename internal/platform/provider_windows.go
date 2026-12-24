@@ -882,3 +882,6 @@ func (p *winProvider) Power(action string) error {
 	}
 	return errors.New("unknown power action " + action)
 }
+
+// CaptureName: PrintWindow and BitBlt are both GDI.
+func (p *winProvider) CaptureName() string { return "GDI" }

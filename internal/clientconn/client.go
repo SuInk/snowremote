@@ -108,6 +108,7 @@ type Client struct {
 	dialUDP     func(ctx context.Context, addr netip.AddrPort, viaNode bool) (net.Conn, error)
 	udpMu       sync.Mutex
 	udp         *transport.UDPReceiver // pictures over UDP on the tailnet (pictures.go)
+	recv        received               // the pictures that came, for the numbers
 	shownMu     sync.Mutex
 	shownUs     map[uint32]uint64 // when the newest video picture of each window was sent
 	streamCodec atomic.Value      // string: "h264" or ""
@@ -1138,6 +1139,8 @@ func (c *Client) acknowledgeAndDeliverFrame(vf protocol.VideoFrame) {
 		}
 		return
 	}
+	c.recv.frames.Add(1)
+	c.recv.bytes.Add(int64(len(vf.Data)))
 	// Immediately send lightweight FrameAck so Host paces TCP in-flight window & runs ABR!
 	_ = c.sendControl(protocol.MsgFrameAck, protocol.FrameAckPayload{
 		WindowID:   vf.WindowID,
@@ -1417,6 +1420,8 @@ func (c *Client) readLoop() {
 		case protocol.MsgStreamStats:
 			var p protocol.StreamStats
 			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnStreamStats != nil {
+				c.measure(&p, time.Now())
+				c.describeRoute(&p)
 				c.cb.OnStreamStats(p)
 			}
 		case protocol.MsgTextFocus:

@@ -126,6 +126,11 @@ type CapturedFrame struct {
 	Data        []byte
 }
 
+// CaptureNamer is a Provider that tells what it takes the pictures of the screen with.
+type CaptureNamer interface {
+	CaptureName() string
+}
+
 // StreamController allows live dynamic FPS/quality/cursor adjustments without restarting capture.
 type StreamController interface {
 	Update(opts StreamOptions)

@@ -502,6 +502,24 @@ type StreamStats struct {
 	Height     uint32  `json:"height"`
 	Direct     bool    `json:"direct"` // sent over the direct (WebRTC) channel
 	Via        string  `json:"via"`    // "webrtc", "tailnet-udp" or "websocket"
+
+	// Older computers send none of these.
+	HostMs     float64  `json:"host_ms,omitempty"`     // from a picture taken to sent: mostly encoding; Macs' video only
+	LossPct    *float64 `json:"loss_pct,omitempty"`    // share of packets lost in the last two seconds, before any is made good, 0–100; nil over TCP, which hides it, and with nothing sent
+	Codec      string   `json:"codec,omitempty"`       // "hevc444", "hevc", "h264" or "jpeg"
+	Encoder    string   `json:"encoder,omitempty"`     // "hardware" or "software"
+	Capture    string   `json:"capture,omitempty"`     // what takes the pictures: "ScreenCaptureKit", "X11", "GDI"…
+	AppVersion string   `json:"app_version,omitempty"` // the computer's AnyRemote
+	System     string   `json:"system,omitempty"`      // the computer's system: "macOS 15.1 (arm64)"
+	ClientIP   string   `json:"client_ip,omitempty"`   // the device's address, as the computer sees it
+
+	// Filled in by the device's own end of the connection (clientconn).
+	FrameMs  float64 `json:"frame_ms,omitempty"`  // from a picture taken to here, not yet decoded
+	RecvFPS  float64 `json:"recv_fps,omitempty"`  // pictures that came a second, over the last two
+	RecvKBps float64 `json:"recv_kbps,omitempty"` // and their KB a second
+	HostIP   string  `json:"host_ip,omitempty"`   // the computer's address, as the device sees it
+	Route    string  `json:"route,omitempty"`     // "direct", "tailnet-direct", "tailnet-relay", "tailnet" (either) or "wireguard"
+	Sealed   bool    `json:"sealed,omitempty"`    // end-to-end encrypted
 }
 
 // Arranging tells the phone that the computer is putting the watched window, or the windows of the

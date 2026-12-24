@@ -449,6 +449,31 @@ func (p *Peer) BufferedFramesBytes() uint64 {
 	return dc.BufferedAmount()
 }
 
+// TakeLoss is how many packets were lost, of how many settled, since it was last asked; none of
+// none on the data channel, which doesn't tell.
+func (p *Peer) TakeLoss() (lost, of int) {
+	p.mu.RLock()
+	media := p.media
+	p.mu.RUnlock()
+	if media == nil {
+		return 0, 0
+	}
+	return media.takeLoss()
+}
+
+// RemoteIP is the other side's address on the path in use; "" while there is none.
+func (p *Peer) RemoteIP() string {
+	sctp := p.pc.SCTP()
+	if !p.IsConnected() || sctp == nil || sctp.Transport() == nil {
+		return ""
+	}
+	pair, err := sctp.Transport().ICETransport().GetSelectedCandidatePair()
+	if err != nil || pair == nil || pair.Remote == nil {
+		return ""
+	}
+	return pair.Remote.Address
+}
+
 // ErrFrameSkipped: the channel is still busy with earlier frames, so this one wasn't sent.
 var ErrFrameSkipped = errors.New("frame skipped: channel busy")
 

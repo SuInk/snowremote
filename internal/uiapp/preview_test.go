@@ -5,6 +5,7 @@ import (
 	"image/png"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -229,6 +230,10 @@ func TestVisualSnapshotPreview(t *testing.T) {
 		app.lastFrameH = 1240
 		app.settings.AutoFitRemoteWin = false
 		app.settings.ShowStatsHUD = true
+		loss := 1.2
+		app.rttMs, app.lastFPS, app.bitrateKBps, app.fpsTick = 23, 58, 420, time.Now().Add(time.Hour)
+		app.streamStats = protocol.StreamStats{FPS: 58, FrameMs: 26, Via: "tailnet-udp", LossPct: &loss, Codec: "hevc", Encoder: "hardware",
+			Capture: "ScreenCaptureKit", AppVersion: "0.2.5", System: "macOS 15.1 (arm64)", ClientIP: "100.64.0.8", HostIP: "100.64.0.9", Route: "tailnet-relay", Sealed: true}
 		save(outStream, ui.DarkTheme())
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"log"
 	"net"
 	"net/netip"
+	"sync/atomic"
+	"time"
 
 	"anyremote/internal/protocol"
 	"anyremote/internal/tailnet"
@@ -107,4 +109,74 @@ func (c *Client) inTime(vf protocol.VideoFrame) bool {
 	}
 	c.shownUs[vf.WindowID] = vf.TimestampUs
 	return true
+}
+
+// received counts the pictures that came; what the computer sent may not all have.
+type received struct {
+	frames, bytes atomic.Int64
+	// Only for the goroutine that reads the connection: when it was last counted, and that count.
+	at  time.Time
+	was receivedCount
+}
+
+type receivedCount struct{ frames, bytes, secs float64 }
+
+// measure adds what this end alone can tell: what came, over the last two of the computer's reports,
+// and how old a picture is when it comes. The computer times a picture until it hears that it came,
+// so the way of that answer, half a round trip, is taken off.
+func (c *Client) measure(st *protocol.StreamStats, now time.Time) {
+	r := &c.recv
+	n := receivedCount{frames: float64(r.frames.Swap(0)), bytes: float64(r.bytes.Swap(0))}
+	if !r.at.IsZero() {
+		n.secs = now.Sub(r.at).Seconds()
+	}
+	if n.secs > 5 { // a stream begun again: that time had none
+		n.secs, r.was = 1, receivedCount{}
+	}
+	r.at = now
+	if n.secs > 0 {
+		secs := n.secs + r.was.secs
+		st.RecvFPS = (n.frames + r.was.frames) / secs
+		st.RecvKBps = (n.bytes + r.was.bytes) / 1024 / secs
+		r.was = n
+	} else { // the first report
+		st.RecvFPS, st.RecvKBps = st.FPS, st.FPS*st.KBPerFrame
+	}
+	if st.DeliveryMs > 0 {
+		st.FrameMs = st.HostMs + max(st.DeliveryMs-float64(c.rttMs.Load())/2, 0.1) // round trips are told in whole ms
+	}
+}
+
+// describeRoute adds this end's view of the connection to the computer's numbers.
+func (c *Client) describeRoute(st *protocol.StreamStats) {
+	st.Sealed = c.sec != nil
+	c.rtcMu.Lock()
+	peer := c.rtc
+	c.rtcMu.Unlock()
+	if st.Via == "webrtc" { // no TURN servers are used: it is always the direct way
+		st.Route = "direct"
+		if peer != nil {
+			st.HostIP = peer.RemoteIP()
+		}
+		return
+	}
+	if ta, ok := c.ws.RemoteAddr().(*net.TCPAddr); ok {
+		st.HostIP = ta.AddrPort().Addr().Unmap().WithZone("").String()
+	} else if host, _, err := net.SplitHostPort(c.endpoint); err == nil {
+		st.HostIP = host
+	}
+	switch {
+	case wgnet.Usable(c.endpoint):
+		st.Route = "wireguard"
+	case tailnet.IsTailnetHost(st.HostIP):
+		st.Route = "tailnet"
+		switch path, _ := tailnet.PeerPath(st.HostIP); path {
+		case "direct":
+			st.Route = "tailnet-direct"
+		case "derp":
+			st.Route = "tailnet-relay"
+		}
+	default:
+		st.Route = "direct"
+	}
 }

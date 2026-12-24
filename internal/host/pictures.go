@@ -3,7 +3,9 @@ package host
 import (
 	"log"
 	"net"
+	"time"
 
+	"anyremote/internal/platform"
 	"anyremote/internal/protocol"
 	"anyremote/internal/tailnet"
 	"anyremote/internal/transport"
@@ -24,6 +26,7 @@ var wayNames = map[int32]string{wayWebSocket: "websocket", wayUDP: "tailnet-udp"
 type picturePath interface {
 	TrySendVideoFrame(protocol.VideoFrame) error
 	BufferedFramesBytes() uint64
+	TakeLoss() (lost, of int)
 }
 
 // picturePath is the best way for a picture now; nil with wayWebSocket.
@@ -46,6 +49,82 @@ func (c *clientConn) noteSent(vf protocol.VideoFrame, way int32) {
 	c.statBytes.Add(int64(len(vf.Data)))
 	c.abr.NoteFrame(len(vf.Data))
 	c.statWay.Store(int64(way))
+	codec := vf.Codec
+	if codec == protocol.CodecHEVC {
+		if full, known := hevcFullColor(vf.Data); full || !known && uint8(c.statCodec.Load()) == protocol.CodecHEVC444 {
+			codec = protocol.CodecHEVC444
+		}
+	}
+	c.statCodec.Store(uint32(codec))
+}
+
+// hevcFullColor tells from a keyframe whether the video has full colour detail (4:4:4): its
+// parameter set is of the range extensions profile, where plain video is Main. A picture without
+// one, not a keyframe, says nothing.
+func hevcFullColor(b []byte) (full, known bool) {
+	b = b[:min(len(b), 512)] // the parameter sets come first
+	for i := 0; i+6 < len(b); i++ {
+		if b[i] == 0 && b[i+1] == 0 && b[i+2] == 1 && (b[i+3]>>1)&0x3f == 33 {
+			return b[i+6]&0x1f == 4, true
+		}
+	}
+	return false, false
+}
+
+// noteMade counts how long a picture took from the screen to here. A video picture's time is when
+// its encoding began.
+func (c *clientConn) noteMade(cf platform.CapturedFrame) {
+	if !protocol.IsVideo(cf.Codec) || cf.TimestampUs == 0 {
+		return
+	}
+	if us := time.Now().UnixMicro() - int64(cf.TimestampUs); us >= 0 && us < 2e6 { // else the clock was set
+		c.statMadeUs.Add(us)
+		c.statMade.Add(1)
+	}
+}
+
+var codecNames = map[uint8]string{protocol.CodecJPEG: "jpeg", protocol.CodecH264: "h264", protocol.CodecHEVC: "hevc", protocol.CodecHEVC444: "hevc444"}
+
+// describeStream adds how the pictures are made and what they go through to the numbers.
+func (c *clientConn) describeStream(st *protocol.StreamStats, way int32) {
+	codec := uint8(c.statCodec.Load())
+	st.Codec = codecNames[codec]
+	switch {
+	case protocol.IsVideo(codec) || codec == protocol.CodecHEVC444:
+		st.Encoder = "hardware" // only Macs make video, and only with the chip's encoder
+	case st.Codec != "":
+		st.Encoder = "software"
+	}
+	if n, ok := c.srv.plat.(platform.CaptureNamer); ok {
+		st.Capture = n.CaptureName()
+	}
+	st.AppVersion, st.System = c.srv.cfg.AppVersion, platform.SystemName()
+
+	c.rtcMu.Lock()
+	peer, udp := c.rtc, c.udp
+	c.rtcMu.Unlock()
+	var path picturePath
+	switch {
+	case way == wayWebRTC && peer != nil:
+		path, st.ClientIP = peer, peer.RemoteIP()
+	case way == wayUDP && udp != nil:
+		path = udp
+	}
+	if path != nil {
+		// Over two seconds: one alone has too few packets to tell a share steadily.
+		lost, of := path.TakeLoss()
+		was := c.lossWas
+		c.lossWas = [2]int{lost, of}
+		if lost, of = lost+was[0], of+was[1]; of > 0 {
+			pct := 100 * float64(lost) / float64(of)
+			st.LossPct = &pct
+		}
+	}
+	if st.ClientIP == "" {
+		if ta, ok := c.ws.RemoteAddr().(*net.TCPAddr); ok {
+			st.ClientIP = ta.AddrPort().Addr().Unmap().WithZone("").String()
+		}
+	}
 }
 
 // handlePictureUDP opens a socket for the pictures of a device that is on this connection over the

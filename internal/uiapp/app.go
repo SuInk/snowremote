@@ -227,6 +227,8 @@ type App struct {
 	fpsCounter        int
 	bytesCounter      int
 	bitrateKBps       int
+	streamStats       protocol.StreamStats // the computer's side of the numbers (stream_stats.go)
+	decodeUs          atomic.Int64         // how long decoding a picture takes, smoothed
 	lastFrameW        int
 	lastFrameH        int
 	fpsTick           time.Time
@@ -262,7 +264,7 @@ type App struct {
 
 	peekState                               // the other computers' windows on the desktop 窗口 page (remote_apps.go)
 	desktopStreamState                      // a window open on the desktop, taking the mouse and keys (desktop_stream.go)
-	macChatState                            // 聊天 (mac_chat.go)
+	macChatState                            // 互传 (mac_chat.go)
 	macPortsState                           // 端口转发 (mac_ports.go)
 	macFilesState                           // 电脑文件 (mac_files.go)
 	announceState                           // 公告 (announce_ui.go)
@@ -755,6 +757,7 @@ func (a *App) startEmbeddedHost() {
 		ConfigDir:  a.configDir, // the app's own identity: client and host are one device
 		ICEServers: protocol.DefaultSTUN(),
 		Advertise:  true,
+		AppVersion: shownVersion(),
 	})
 	if err != nil {
 		a.localHostErr = err.Error()
@@ -1869,7 +1872,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				},
 				OnClipboard: func(text string) {
 					a.runUI(func() {
-						// 聊天 shows it (mac_chat.go). The same again isn't put over what was copied here since.
+						// 互传 shows it (mac_chat.go). The same again isn't put over what was copied here since.
 						if a.noteRemoteClipboard(text) && a.settings.AutoClipboardSync && a.hasSvc {
 							a.services.WriteClipboard(text)
 						}
@@ -1889,6 +1892,9 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 							a.pushStreamSettings()
 						}
 					})
+				},
+				OnStreamStats: func(st protocol.StreamStats) {
+					a.runUI(func() { a.noteStreamStats(st) })
 				},
 				OnRTCState: func(connected bool) {
 					a.runUI(func() {
@@ -1920,6 +1926,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 						}
 						a.conn = nil
 						a.rtcConnected = false
+						a.streamStats = protocol.StreamStats{}
 						if a.desiredEndpoint != "" {
 							a.reconnecting = true
 							a.reconnectAttempt = 1
@@ -2245,6 +2252,7 @@ func (p *decodePace) note(began, done time.Time) bool {
 
 // noteDecode goes back to 60 pictures a second when this computer can't decode 120.
 func (a *App) noteDecode(p *decodePace, began time.Time) {
+	a.decodeUs.Store((a.decodeUs.Load()*4 + time.Since(began).Microseconds()) / 5)
 	if !p.note(began, time.Now()) {
 		return
 	}

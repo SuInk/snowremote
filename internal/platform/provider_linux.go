@@ -585,3 +585,11 @@ func (p *linuxProvider) Power(action string) error {
 	}
 	return errors.New("unknown power action " + action)
 }
+
+// CaptureName is X11, or the Wayland tool that takes the pictures.
+func (p *linuxProvider) CaptureName() string {
+	if p.wl != nil {
+		return "Wayland (" + p.wl.captureTool + ")"
+	}
+	return "X11"
+}

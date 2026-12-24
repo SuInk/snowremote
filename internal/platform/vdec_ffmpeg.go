@@ -59,6 +59,9 @@ func SetVideoFrameHint(w, h int) {
 	}
 }
 
+// VideoDecoderKind: ffmpeg is run without the graphics card.
+func VideoDecoderKind() string { return "software" }
+
 func CanDecodeVideo() bool     { return findFFmpeg() != "" }
 func CanDecodeVideoRGBA() bool { return findFFmpeg() != "" }
 

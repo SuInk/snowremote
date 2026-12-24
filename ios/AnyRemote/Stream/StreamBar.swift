@@ -146,7 +146,7 @@ struct BarIcon: View {
 enum DisplayItem: String, EditableItem {
     // How the picture lies on the phone, one of them at a time; then its quality; then what is
     // on or off; then what is done with the window.
-    case reflow, columns, handheld, rotate, fitWidth, quality, sound, privacy, home, share
+    case reflow, columns, handheld, rotate, fitWidth, quality, sound, privacy, network, home, share
 
     enum Kind { case shape, quality, toggle, window }
 
@@ -158,7 +158,7 @@ enum DisplayItem: String, EditableItem {
         switch self {
         case .reflow, .columns, .handheld, .rotate, .fitWidth: return .shape
         case .quality: return .quality
-        case .sound, .privacy: return .toggle
+        case .sound, .privacy, .network: return .toggle
         case .home, .share: return .window
         }
     }
@@ -177,6 +177,7 @@ enum DisplayItem: String, EditableItem {
         case .quality: return "画质"
         case .sound: return "声音"
         case .privacy: return "隐私屏保"
+        case .network: return "网络状态"
         case .home: return "主屏幕"
         case .share: return "分享"
         default: return mode?.title ?? rawValue
@@ -190,6 +191,7 @@ enum DisplayItem: String, EditableItem {
         case .privacy: return "eye.slash"
         case .home: return "plus.app"
         case .share: return "square.and.arrow.up"
+        case .network: return "chart.bar"
         default: return mode?.symbol ?? "rectangle"
         }
     }

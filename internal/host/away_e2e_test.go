@@ -21,6 +21,7 @@ import (
 	"anyremote/internal/host"
 	"anyremote/internal/platform"
 	"anyremote/internal/protocol"
+	"anyremote/internal/tailnet"
 )
 
 // Away from home: the phone and the computer reach each other over the tailnet only. Two network
@@ -144,13 +145,14 @@ func (m *movie) StartWindowStream(ctx context.Context, opts platform.StreamOptio
 
 // watcher is a phone, noting how late each picture it can show comes.
 type watcher struct {
-	cli  *clientconn.Client
-	mu   sync.Mutex
-	late []float64
-	gaps int
-	seq  uint32
-	wait bool
-	via  string
+	stats protocol.StreamStats
+	cli   *clientconn.Client
+	mu    sync.Mutex
+	late  []float64
+	gaps  int
+	seq   uint32
+	wait  bool
+	via   string
 }
 
 func (w *watcher) onVideo(vf protocol.VideoFrame) {
@@ -232,7 +234,7 @@ func goAway(t *testing.T, l *awayLink, hostUDP bool) *watcher {
 		},
 		Callbacks: clientconn.Callbacks{
 			OnVideoFrame:  w.onVideo,
-			OnStreamStats: func(st protocol.StreamStats) { w.mu.Lock(); w.via = st.Via; w.mu.Unlock() },
+			OnStreamStats: func(st protocol.StreamStats) { w.mu.Lock(); w.via, w.stats = st.Via, st; w.mu.Unlock() },
 		},
 	})
 	if err != nil {
@@ -266,6 +268,20 @@ func TestPicturesStayQuickOverALossyTailnet(t *testing.T) {
 		}
 		if via != want {
 			t.Errorf("pictures went over %s, want %s", via, want)
+		}
+		w.mu.Lock()
+		st := w.stats
+		w.mu.Unlock()
+		if st.Codec != "h264" || st.Encoder != "hardware" || st.FrameMs <= 0 || st.FrameMs > st.DeliveryMs || !st.Sealed || st.Route != "tailnet" || st.System == "" ||
+			st.HostIP != l.port.Addr().String() || !tailnet.IsTailnetHost(st.ClientIP) || st.ClientIP == st.HostIP {
+			t.Errorf("the numbers tell the wrong things: %+v", st)
+		}
+		if udp && (st.LossPct == nil || *st.LossPct > 8) || !udp && st.LossPct != nil {
+			told := -1.0
+			if st.LossPct != nil {
+				told = *st.LossPct
+			}
+			t.Errorf("one packet in a hundred is lost, UDP %v, told %.1f%%", udp, told)
 		}
 		if l.largest.Load() > 1280 {
 			t.Errorf("a packet of %d bytes is too large for a tailnet", l.largest.Load())

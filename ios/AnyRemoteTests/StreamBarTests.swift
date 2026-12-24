@@ -67,7 +67,7 @@ final class StreamBarTests: XCTestCase {
         l.hide(.columns)
         let again = DisplayLayout(saved: l.saved)
         XCTAssertEqual(again, l)
-        XCTAssertEqual(Array(again.visible.suffix(5)), [.sound, .quality, .privacy, .home, .share])
+        XCTAssertEqual(Array(again.visible.suffix(6)), [.sound, .quality, .privacy, .network, .home, .share])
         XCTAssertEqual(again.hiddenItems, [.columns])
         again.visible.forEach { l.hide($0) }
         XCTAssertEqual(DisplayLayout(saved: l.saved).visible, []) // 编辑 is there all the same

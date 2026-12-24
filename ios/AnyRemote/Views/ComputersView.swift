@@ -278,7 +278,6 @@ struct ComputerList: View {
 /// While connecting, just a spinner; 断开 is in its long-press menu.
 private struct CurrentConnectionRow: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.arrangingCards) private var arranging
     @State private var photos: [PhotosPickerItem] = []
     @State private var pickingPhotos = false
     @State private var confirmingPower: PowerAction?
@@ -299,15 +298,8 @@ private struct CurrentConnectionRow: View {
                     ScreenThumb(image: model.cardPicture(s.host.hostID.isEmpty ? model.dialing.id : s.host.hostID),
                                 badge: .init(text: "连接中", color: .orange))
                     row(s)
-                    Button("取消") { model.disconnect() }
-                        .font(.subheadline.weight(.semibold))
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
-                        .fixedSize()
-                        .padding(.trailing, 12)
-                        .accessibilityLabel("取消连接")
-                        .opacity(arranging ? 0 : 1) // the handle is in its place
                 }
+                .padding(.trailing, cardMenuWidth)
                 .deviceCard()
             } else {
                 Button { if !CardSwipe.justSwiped { open(s) } } label: { content(s) }
@@ -1079,6 +1071,7 @@ private struct ArrangeBar: View {
     let current: String
     let clear: () -> Void
     @State private var deleting = false
+    @State private var deletingGroup: String?
 
     var body: some View {
         let plan = DeletePlan(picked: picked, current: current)
@@ -1087,6 +1080,26 @@ private struct ArrangeBar: View {
                 .frame(maxWidth: .infinity, minHeight: 50)
                 .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
                 .disabled(picked.isEmpty)
+            Menu {
+                ForEach(model.computerGroups, id: \.self) { g in
+                    Button(g, role: .destructive) { deletingGroup = g }
+                }
+            } label: {
+                Label("删除分组", systemImage: "folder.badge.minus")
+                    .frame(maxWidth: .infinity, minHeight: 50).contentShape(Capsule())
+            }
+            .foregroundStyle(model.computerGroups.isEmpty ? Color.secondary : Color.red)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+            .disabled(model.computerGroups.isEmpty)
+            .confirmationDialog("删除分组「\(deletingGroup ?? "")」？", isPresented: Binding(
+                get: { deletingGroup != nil },
+                set: { if !$0 { deletingGroup = nil } }
+            ), titleVisibility: .visible) {
+                Button("删除", role: .destructive) { if let g = deletingGroup { model.deleteGroup(g) } }
+                Button("取消", role: .cancel) { deletingGroup = nil }
+            } message: {
+                Text("分组里的电脑不会被删除，会回到「我的设备」。")
+            }
             Button(role: .destructive) { deleting = true } label: {
                 Label("删除", systemImage: "trash").frame(maxWidth: .infinity, minHeight: 50).contentShape(Capsule())
             }
