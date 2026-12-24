@@ -41,11 +41,11 @@ enum ScreenDrag: Equatable {
 /// Showing all of it made text and buttons too small. The Android app has the same rules (ScreenDrag.kt).
 enum WideFill {
     /// The scale that does so, or nil when the picture isn't one of these: the phone's own shape, or a
-    /// whole monitor.
-    static func scale(picture: CGSize, screen: CGSize) -> CGFloat? {
+    /// whole monitor. A single window does however wide it is: some can't be sized at all.
+    static func scale(picture: CGSize, screen: CGSize, window: Bool = false) -> CGFloat? {
         guard picture.width > 0, picture.height > 0, screen.width > 0, screen.height > screen.width else { return nil }
         let r = (picture.width / picture.height) / (screen.width / screen.height)
-        return r > 1.04 && r <= 2.2 ? screen.height / picture.height : nil
+        return r > 1.04 && (window || r <= 2.2) ? screen.height / picture.height : nil
     }
 
     /// How tall to make a window that stays width points wide, in points: the screen's shape, but no

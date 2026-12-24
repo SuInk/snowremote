@@ -763,6 +763,13 @@ final class StreamSession: ObservableObject {
             let b = self.liveWindow.bounds
             let unchanged = abs(b.width - before.width) < 2 && abs(b.height - before.height) < 2
             if unchanged {
+                // It may have come too early: the computer was still bringing the window from another
+                // desktop or out of the Dock. Asked twice more; a window that can't be sized stays.
+                let (w, h) = self.reflowSize
+                if tries == 6 || tries == 4, abs(b.width - w) > 2 || abs(b.height - h) > 2 {
+                    self.model?.resize(self.target.window, width: w, height: h)
+                    self.followResize()
+                }
                 if tries > 1 {
                     self.model?.refreshState()
                     self.checkFit(gen: gen, before: before, tries: tries - 1)
