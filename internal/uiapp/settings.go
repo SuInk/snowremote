@@ -136,6 +136,8 @@ type UserSettings struct {
 	ClipboardShareOff bool `json:"clipboard_share_off,omitempty"`
 	// 通用: no notification when a device connects to this Mac (on by default).
 	ConnectNotifyOff bool `json:"connect_notify_off,omitempty"`
+	// 设备连接: no notification when a device sends this Mac a file (on by default).
+	FileNotifyOff bool `json:"file_notify_off,omitempty"`
 	// 通用: closing the window quits the app, instead of putting it away (menu_bar_stay.go).
 	QuitOnClose bool `json:"quit_on_close,omitempty"`
 	// LoginItemSet: 开机时打开 was turned on by default, or set by the user; it is left alone since

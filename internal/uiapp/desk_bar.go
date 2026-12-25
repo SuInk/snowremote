@@ -271,7 +271,7 @@ func (a *App) renderComputerTabs(c *ui.Context, d sideDevice, cur navPage) {
 	}
 	tabs := []tab{
 		{navDevices, tr("主页")}, {navWindows, tr("窗口")}, {navTerminals, tr("终端")},
-		{navChat, tr("会话")}, {navFiles, tr("文件")}, {navPorts, tr("端口转发")},
+		{navChat, tr("传输")}, {navFiles, tr("文件")}, {navPorts, tr("端口转发")},
 	}
 	if d.kind == devPC && d.pc.server {
 		tabs = slices.DeleteFunc(tabs, func(tb tab) bool { return tb.pg == navWindows })
@@ -347,7 +347,7 @@ func (a *App) renderBarActions(c *ui.Context, d sideDevice, cur navPage) {
 				a.renderNewTermButton(c)
 			}
 		case navChat:
-			a.barSearch(c, "chat-search", &a.chatQuery, tr("搜索会话"))
+			a.barSearch(c, "chat-search", &a.chatQuery, tr("搜索传输记录"))
 			if connected {
 				ui.Box(c).Width(4)
 				a.renderChatToolbar(c)

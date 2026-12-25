@@ -274,7 +274,8 @@ type App struct {
 
 	peekState                               // the other computers' windows on the desktop 窗口 page (remote_apps.go)
 	desktopStreamState                      // a window open on the desktop, taking the mouse and keys (desktop_stream.go)
-	macChatState                            // 会话 (mac_chat.go)
+	macChatState                            // 传输 (mac_chat.go)
+	gotFiles           map[string]*gotFiles // files devices sent lately, by device (files_between.go)
 	besideState                             // the pictures in windows of this app beside the main one (beside.go)
 	deskPageState                           // the pages' searches (desk_bar.go)
 	recordState                             // what was last seen of each computer (records.go)
@@ -859,6 +860,7 @@ func (a *App) startEmbeddedHost() {
 	srv.SetChainRefresh(func() { a.runUI(a.refreshAccount) })
 	srv.SetClipboardSharing(!a.settings.ClipboardShareOff)
 	srv.OnDeviceConnected(a.noteDeviceConnected)
+	srv.OnFileReceived(a.noteFileReceived)
 	a.localHost = srv
 	a.localHostCtx = ctx
 	a.localHostCancel = cancel
@@ -1914,6 +1916,10 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 	dialCtx, dialCancel := context.WithCancel(a.scanCtx)
 	a.dialCancel = dialCancel
 	rowEP := endpoint
+	takeOffers := a.noteOffer
+	if a.viewer {
+		takeOffers = nil
+	}
 	expect := a.desiredHost
 	go func() {
 		defer dialCancel()
@@ -1957,6 +1963,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 						}
 					})
 				},
+				OnFileOffer: takeOffers,
 				OnAudio: func(vf protocol.VideoFrame) {
 					if a.audioPlaying.Load() {
 						platform.PlayAudioPacket(int(vf.Width), int(vf.Height), vf.Data)
@@ -2001,7 +2008,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				},
 				OnClipboard: func(text string) {
 					a.runUI(func() {
-						// 会话 shows it (mac_chat.go). The same again isn't put over what was copied here since.
+						// 传输 shows it (mac_chat.go). The same again isn't put over what was copied here since.
 						if a.noteRemoteClipboard(text) && a.settings.AutoClipboardSync && a.hasSvc {
 							a.services.WriteClipboard(text)
 						}

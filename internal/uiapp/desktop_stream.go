@@ -311,7 +311,7 @@ func (a *App) buildDesktopStreamMenu(c *ui.Context, m *ui.Menu, win protocol.Win
 	if m.Item(tr("发送剪贴板")).Disabled(a.conn == nil).Chosen() {
 		a.PushClipboardToRemote()
 	}
-	if !a.viewer && m.Item(tr("会话")).Chosen() {
+	if !a.viewer && m.Item(tr("传输")).Chosen() {
 		a.leaveStreamToBrowser()
 		a.selectConnected()
 		a.page = navChat

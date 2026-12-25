@@ -252,7 +252,16 @@ func goAway(t *testing.T, l *awayLink, hostUDP bool) *watcher {
 		t.Fatal(err)
 	}
 	w.cli = cli
-	t.Cleanup(func() { _ = cli.Close() })
+	t.Cleanup(func() {
+		_ = cli.Close()
+		// The computer notes the end of the connection in its folder, which is deleted next.
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			if log := srv.ConnectionLog(); len(log) > 0 && !log[0].End.IsZero() {
+				return
+			}
+		}
+		t.Error("the computer didn't notice that the phone left")
+	})
 	time.Sleep(500 * time.Millisecond)
 	cli.SetStreamCodec("h264")
 	if err := cli.StartWindowStreamEx(fakeDisplay, 60, 1200, 80, false, false); err != nil {

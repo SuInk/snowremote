@@ -176,26 +176,26 @@ func TestDeviceMenus(t *testing.T) {
 			}
 		}
 	}
-	far1 := []string{"进入桌面", "仅观看", "打开终端", "会话", "浏览电脑文件", "端口转发", "复制名称", "复制地址", "移到分组"}
+	far1 := []string{"进入桌面", "仅观看", "打开终端", "传输", "浏览电脑文件", "端口转发", "复制名称", "复制地址", "移到分组"}
 	menu("Pixel", []string{"设备详情", "复制名称", "移除设备…"}, []string{"断开连接", "移到分组"})
 	menu(hostDisplayName(), []string{"共享与权限", "复制名称"}, []string{"移除设备…", "移到分组"})
 	menu("Studio", append(far1, "连接"), []string{"断开连接", "发送文件"})
 
-	// 会话 on a computer not connected to connects, and lands there.
+	// 传输 on a computer not connected to connects, and lands there.
 	trustOn(t, a, ep, "886644")
 	a.localHost, a.localHostOn = nil, false // Studio is on this machine too, which it wouldn't connect to
-	if err := tt.ChooseMenuItem("会话"); err != nil {
+	if err := tt.ChooseMenuItem("传输"); err != nil {
 		t.Fatal(err)
 	}
 	if !pump(t, tt, 5*time.Second, func() bool { return a.conn != nil && len(a.snapshot.Displays) > 0 }) || a.page != navChat {
-		t.Fatalf("会话 led to page %v, connected %v: %q %q connecting %v, wants %q", a.page, a.conn != nil, a.failedMsg, a.errorBanner, a.connecting, a.desiredEndpoint)
+		t.Fatalf("传输 led to page %v, connected %v: %q %q connecting %v, wants %q", a.page, a.conn != nil, a.failedMsg, a.errorBanner, a.connecting, a.desiredEndpoint)
 	}
 
 	// The computer's own page has the same tabs at its top, level with its name, or right under it in
 	// a narrow window; each leads to its page.
 	for _, w := range []int{1280, 760} {
 		tt.SetSize(w, 800)
-		for label, pg := range map[string]navPage{"会话": navChat, "文件": navFiles, "端口转发": navPorts} {
+		for label, pg := range map[string]navPage{"传输": navChat, "文件": navFiles, "端口转发": navPorts} {
 			a.page = navDevices
 			for _, sc := range a.sidebarComputers() {
 				a.deviceSel = pcKey(sc)

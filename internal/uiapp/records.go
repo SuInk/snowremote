@@ -19,7 +19,7 @@ import (
 
 // MARK: - 离线记录
 //
-// What was last seen of each computer stays on this one, sealed (record_store.go), so its 会话, 终端
+// What was last seen of each computer stays on this one, sealed (record_store.go), so its 传输, 终端
 // and 窗口 pages still show it while it is away: the conversation, the text of the terminals opened
 // here, its windows with their stills, and its screen. Messages written meanwhile wait and go out
 // once it is back. 清除记录 in the computer's ⋯ menu, or removing the computer, deletes all of it.
@@ -123,7 +123,7 @@ func (a *App) writeRecord(host, kind string, v any) {
 	}
 }
 
-// MARK: 会话
+// MARK: 传输
 
 // loadChat brings a computer's kept messages in, before the ones of this run.
 func (a *App) loadChat(host string) {

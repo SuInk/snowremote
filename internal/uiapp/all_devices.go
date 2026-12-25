@@ -261,7 +261,7 @@ func (a *App) clearRecordsItem(m *ui.Menu, d sideDevice) {
 func (a *App) renderClearRecordsSheet(c *ui.Context) {
 	ask := &a.clearRecordsAsk
 	macDialog(c, &ask.open, fmt.Sprintf(tr("清除“%s”的记录？"), ask.name),
-		tr("这台 Mac 上存的会话、终端内容和窗口画面会删掉，还没发出去的消息也会删掉，不能恢复。那台电脑上的东西不受影响。"), func() {
+		tr("这台 Mac 上存的传输记录、终端内容和窗口画面会删掉，还没发出去的消息也会删掉，不能恢复。那台电脑上的东西不受影响。"), func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)
 				if macButton(c.Key("clrec-cancel"), tr("取消"), false).Clicked() {
