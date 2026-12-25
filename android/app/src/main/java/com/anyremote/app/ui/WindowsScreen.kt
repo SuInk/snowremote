@@ -707,6 +707,11 @@ fun NotConnected(model: AppModel) {
                 CircularProgressIndicator(Modifier.size(36.dp))
                 Spacer(Modifier.height(16.dp))
                 Text(if (c.host.hostname.isNotEmpty()) "正在连接 ${c.host.hostname}…" else "正在连接…", style = MaterialTheme.typography.titleMedium)
+                val why = c.note.ifEmpty { model.retryReason }
+                if (why.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(why, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
             }
             else -> {
                 Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.size(72.dp)) {

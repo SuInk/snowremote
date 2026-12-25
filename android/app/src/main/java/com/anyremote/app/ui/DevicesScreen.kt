@@ -492,7 +492,7 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
                 }
                 val sub = when {
                     isCurrent && conn.approvalCode.isNotEmpty() -> "在电脑上点允许，核对数字 ${conn.approvalCode}"
-                    isCurrent && conn.connecting -> "正在连接…"
+                    isCurrent && conn.connecting -> model.connectingText
                     c.id in model.tools.waking && !isCurrent -> "正在唤醒…"
                     isCurrent -> "已连接 · " + model.route()
                     else -> c.reachText
@@ -762,7 +762,7 @@ private fun NewComputerRow(model: AppModel, c: Computer, edit: RowEdit? = null) 
             if (failed != null) FailureLabel(failed.label)
             Text(c.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val code = if (model.connection.host.hostId == c.id) model.connection.approvalCode else ""
-            if (failed == null) Text(if (code.isNotEmpty()) "在电脑上点允许，核对数字 $code" else if (dialing) "正在连接…" else c.reachText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (failed == null) Text(if (code.isNotEmpty()) "在电脑上点允许，核对数字 $code" else if (dialing) model.connectingText else c.reachText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (edit != null) RowHandle(edit, c.name)
         else if (dialing) {

@@ -1,6 +1,7 @@
 package tailnet
 
 import (
+	"context"
 	"log"
 	"sync"
 	"time"
@@ -8,6 +9,23 @@ import (
 	"tailscale.com/ipn/ipnlocal"
 	"tailscale.com/net/netmon"
 )
+
+// resumeWait is the longest a Dial waits for Resume: should that hang, the dial goes on and fails with a
+// reason instead of never ending.
+const resumeWait = 5 * time.Second
+
+func waitResumed(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, resumeWait)
+	defer cancel()
+	for !resuming.TryLock() {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	resuming.Unlock()
+}
 
 // settleTime is how long after coming back a change of network is still expected.
 const settleTime = 3 * time.Second
