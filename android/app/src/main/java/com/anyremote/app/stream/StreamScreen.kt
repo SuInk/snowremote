@@ -1877,17 +1877,17 @@ private fun ColumnScope.StreamPane(
 }
 
 private val KEYS = listOf(
+    Triple("Esc", "escape", emptyList()),
+    Triple("Tab", "tab", emptyList()),
     Triple("⌘C", "c", listOf("cmd")),
     Triple("⌘V", "v", listOf("cmd")),
     Triple("⌘Z", "z", listOf("cmd")),
     Triple("⌘A", "a", listOf("cmd")),
     Triple("⌘K", "k", listOf("cmd")),
     Triple("⌘Tab", "tab", listOf("cmd")),
-    Triple("⌘↩", "enter", listOf("cmd")),
     Triple("^C", "c", listOf("ctrl")),
-    Triple("Esc", "escape", emptyList()),
-    Triple("Tab", "tab", emptyList()),
     Triple("⌫", "backspace", emptyList()),
+    Triple("⌘↩", "enter", listOf("cmd")),
     Triple("↩", "enter", emptyList()),
     Triple("←", "left", emptyList()),
     Triple("↑", "up", emptyList()),
