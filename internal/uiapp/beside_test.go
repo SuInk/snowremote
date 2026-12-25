@@ -3,6 +3,8 @@ package uiapp
 import (
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"anyremote/internal/protocol"
 )
 
@@ -51,5 +53,22 @@ func TestSoundGoesToOneWindow(t *testing.T) {
 	second.letSoundGo()
 	if soundOwner != first {
 		t.Fatal("the other picture should be heard again")
+	}
+}
+
+// Two desktops share a process: one leaving the front doesn't take back what the other says it shows.
+func TestBesideSaysWhatItShowsForItself(t *testing.T) {
+	dir := t.TempDir()
+	viewer := func(id uint32) *App {
+		return &App{viewer: true, besideState: besideState{beside: true}, configDir: dir, mode: modeWindowStream,
+			snapshot:     protocol.StateSnapshot{Host: protocol.HostInfo{HostID: "a"}},
+			activeWindow: &protocol.WindowInfo{WindowID: id}, streamBitmap: new(ui.Bitmap)}
+	}
+	one, two := viewer(5), viewer(6)
+	one.noteViewerSeen(true)
+	two.noteViewerSeen(true)
+	one.noteViewerSeen(false)
+	if got := readViewerSeen(one.viewerSeenDir()); len(got) != 1 || got[0].Window != 6 {
+		t.Fatalf("in front: %v, want window 6", got)
 	}
 }

@@ -2,15 +2,15 @@ package uiapp
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"time"
 )
 
 // MARK: - What is being looked at in a viewer
 //
-// A viewer is another process, so the main window can't see what is read in it and would go on
+// A viewer is another process, or at least another App, so the main window can't see what is read in it and would go on
 // marking 待回复 what was. A viewer whose window is in front keeps a file of its own saying which
 // window it shows, touched every second and gone once it isn't in front. One left by a viewer that
 // crashed goes stale.
@@ -32,7 +32,7 @@ func (a *App) noteViewerSeen(front bool) {
 	if front && a.mode == modeWindowStream && a.activeWindow != nil && a.streamBitmap != nil {
 		now = viewerSeen{Host: a.snapshot.Host.HostID, Window: a.activeWindow.WindowID}
 	}
-	path := filepath.Join(a.viewerSeenDir(), strconv.Itoa(os.Getpid())+".json")
+	path := filepath.Join(a.viewerSeenDir(), fmt.Sprintf("%d-%p.json", os.Getpid(), a)) // desktops share a process (beside.go)
 	switch {
 	case now == viewerSeen{}:
 		if a.viewerSaid != now {
