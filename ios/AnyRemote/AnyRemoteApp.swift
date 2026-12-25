@@ -94,12 +94,20 @@ struct RootView: View {
         .overlay(alignment: .top) {
             if let up = model.upload, model.streaming == nil {
                 UploadCapsule(upload: up).padding(.top, 8)
+            } else if let n = model.gotNotice, model.streaming == nil {
+                Button {
+                    model.gotNotice = nil
+                    model.chatSheet = true
+                } label: { ClipCapsule(text: n + " · 查看", symbol: "tray.and.arrow.down") }
+                    .buttonStyle(.plain)
+                    .padding(.top, 8)
             } else if let n = model.clipNotice, model.streaming == nil {
                 ClipCapsule(text: n).padding(.top, 8)
             }
         }
         .animation(.spring(response: 0.35), value: model.upload)
         .animation(.spring(response: 0.35), value: model.clipNotice)
+        .animation(.spring(response: 0.35), value: model.gotNotice)
         .sheet(isPresented: Binding(get: { model.portForwardSheet && model.streaming == nil && !model.showComputers }, set: { model.portForwardSheet = $0 })) {
             PortForwardView()
         }

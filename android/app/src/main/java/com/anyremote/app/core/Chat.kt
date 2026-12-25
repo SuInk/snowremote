@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -21,6 +22,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import mobilecore.Mobilecore
+import java.io.File
 import java.util.UUID
 import java.util.WeakHashMap
 
@@ -40,15 +42,17 @@ data class ChatItem(
     val sent: Long = 0,
     /// Where the computer put a file.
     val savedAs: String = "",
+    /// A file that arrived, on this phone.
+    val local: Uri? = null,
     val picture: Bitmap? = null,
     val state: State = State.SENDING,
     val error: String = "",
 ) {
-    /// TEXT and FILE were sent from here; CLIP is the computer's clipboard, arrived here.
-    enum class Kind { TEXT, CLIP, FILE }
+    /// TEXT and FILE were sent from here; CLIP is the computer's clipboard and GOT a file it sent, arrived here.
+    enum class Kind { TEXT, CLIP, FILE, GOT }
     enum class State { SENDING, DONE, FAILED }
 
-    val mine: Boolean get() = kind != Kind.CLIP
+    val mine: Boolean get() = kind != Kind.CLIP && kind != Kind.GOT
 }
 
 /// The conversations' rules, apart from Android and the core.
@@ -92,6 +96,12 @@ class ChatModel private constructor(private val model: AppModel) {
     private val sending = Mutex()
     /// The upload under way and its item.
     private var uploading: Pair<String, Long>? = null
+    /// Files on their way here and their items, by offer.
+    private val taking = mutableMapOf<String, Long>()
+    /// What the computer sent, in a line at the top that opens 传输; clears itself.
+    var gotNotice by mutableStateOf<String?>(null)
+    private var gotCount = 0
+    private var gotAt = 0L
     private var hostId = ""
     /// Until then an arrival is the answer to being asked, copied before: no news.
     private var quietUntil = 0L
@@ -111,11 +121,49 @@ class ChatModel private constructor(private val model: AppModel) {
             if (s.host.hostId != hostId || !model.connection.connected) quietUntil = System.currentTimeMillis() + 3000
             hostId = s.host.hostId
         }
+        model.onEvent(Mobilecore.EventFileOffer) { offered(it) }
         model.onEvent(Mobilecore.EventFileProgress) { payload ->
-            val (upload, item) = uploading ?: return@onEvent
             val o = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return@onEvent
-            if (o["upload_id"]?.jsonPrimitive?.content != upload) return@onEvent
+            val id = o["upload_id"]?.jsonPrimitive?.content
+            val item = taking[id] ?: uploading?.takeIf { it.first == id }?.second ?: return@onEvent
             log = log.update(item) { it.copy(sent = o["sent"]?.jsonPrimitive?.long ?: 0, size = o["total"]?.jsonPrimitive?.long ?: it.size) }
+        }
+    }
+
+    /// The computer sends a file: it goes in the phone's 下载/AnyRemote, and a notice says so.
+    private fun offered(payload: String) {
+        val core = model.core ?: return
+        val o = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return
+        fun field(k: String) = o[k]?.jsonPrimitive?.content.orEmpty()
+        val offer = field("id")
+        val name = field("name")
+        val from = model.connection.host.hostname
+        val (next, id) = log.add(ChatItem(0, currentHost(), ChatItem.Kind.GOT, System.currentTimeMillis(), name = name, size = o["size"]?.jsonPrimitive?.long ?: 0))
+        log = next
+        taking[offer] = id
+        model.viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) {
+                val part = File(app.cacheDir, "incoming/${UUID.randomUUID()}")
+                runCatching {
+                    val kept = keepFile(app, File(core.takeOffer(offer, field("path"), name, part.path)))
+                    kept to thumbnail(kept.uri)
+                }.also { part.deleteRecursively() }
+            }
+            taking.remove(offer)
+            r.onSuccess { (kept, picture) ->
+                log = log.update(id) { it.copy(state = ChatItem.State.DONE, local = kept.uri, savedAs = kept.where, picture = picture) }
+            }.onFailure { fail(id, it.message ?: "接收失败") }
+            if (model.tools.chatSheet) return@launch // it is there to see
+            unread = true
+            val now = System.currentTimeMillis()
+            if (r.isSuccess) {
+                gotCount = if (now - gotAt < 60_000) gotCount + 1 else 1
+                gotAt = now
+            }
+            val line = if (r.isSuccess) gotLine(from, name, gotCount) else "没收下 $from 发来的 $name"
+            gotNotice = line
+            delay(5000)
+            if (gotNotice == line) gotNotice = null
         }
     }
 
@@ -228,6 +276,8 @@ class ChatModel private constructor(private val model: AppModel) {
     }.getOrNull()
 
     companion object {
+        fun gotLine(from: String, name: String, count: Int) = if (count > 1) "$from 发来 $count 个文件" else "$from 发来 $name"
+
         private val all = WeakHashMap<AppModel, ChatModel>()
         fun of(model: AppModel): ChatModel = all.getOrPut(model) { ChatModel(model) }
     }

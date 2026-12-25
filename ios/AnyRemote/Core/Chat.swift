@@ -4,14 +4,15 @@ import Mobilecore
 import SwiftUI
 import UIKit
 
-// 会话: everything that goes between this phone and the connected computer, as a conversation: text
+// 传输: everything that goes between this phone and the connected computer, as a conversation: text
 // typed here lands on the computer's clipboard; photos and files are saved in its 下载/AnyRemote;
 // what the computer copies arrives here, ready to copy. The Mac app has the same (mac_chat.go), and
 // the Android app (Chat.kt). Kept in memory only: what was copied is never saved.
 
 struct ChatItem: Identifiable {
-    /// text and file were sent from here; clip is the computer's clipboard, arrived here.
-    enum Kind { case text, clip, file }
+    /// text and file were sent from here; clip is the computer's clipboard and got a file it sent,
+    /// arrived here.
+    enum Kind { case text, clip, file, got }
     enum Status: Equatable { case sending, done, failed(String) }
 
     var id = 0
@@ -24,10 +25,20 @@ struct ChatItem: Identifiable {
     var sent: Int64 = 0
     /// Where the computer put a file.
     var savedAs = ""
+    /// A file that arrived, on this phone.
+    var local: URL?
     var picture: UIImage?
     var status = Status.sending
 
-    var mine: Bool { kind != .clip }
+    var mine: Bool { kind != .clip && kind != .got }
+}
+
+/// protocol.FileOffer: a file the computer sends.
+struct FileOffer: Decodable {
+    var id: String
+    var name: String
+    var size: Int64
+    var path: String
 }
 
 /// The conversations' rules, apart from the app and the core.
@@ -78,7 +89,7 @@ struct ChatLog {
 @MainActor
 final class ChatModel: ObservableObject {
     @Published private(set) var log = ChatLog()
-    /// Something arrived while 会话 wasn't open.
+    /// Something arrived while 传输 wasn't open.
     @Published private(set) var unread = false
     var isOpen = false
     private var hostID = ""
@@ -88,6 +99,10 @@ final class ChatModel: ObservableObject {
     private var queue: Task<Void, Never>?
     /// The upload under way and its item.
     private var uploading: (id: String, item: Int)?
+    /// Files on their way here and their items, by offer.
+    private var taking: [String: Int] = [:]
+    /// What arrived lately, for one notice.
+    private var gotLately: (count: Int, last: Date) = (0, .distantPast)
 
     /// A computer connected.
     func connected(_ id: String) {
@@ -97,7 +112,7 @@ final class ChatModel: ObservableObject {
         quietUntil = Date().addingTimeInterval(3)
     }
 
-    /// 会话 came on screen, or the computer connected with it open.
+    /// 传输 came on screen, or the computer connected with it open.
     func opened(_ model: AppModel) {
         unread = false
         quietUntil = Date().addingTimeInterval(3)
@@ -105,7 +120,7 @@ final class ChatModel: ObservableObject {
     }
 
     func arrived(_ text: String, from id: String) {
-        // Asked every few seconds: the same again must not publish, which would redraw 会话.
+        // Asked every few seconds: the same again must not publish, which would redraw 传输.
         guard log.isNew(id, text) else { return }
         if log.arrived(id, text), !isOpen, Date() > quietUntil { unread = true }
     }
@@ -181,14 +196,79 @@ final class ChatModel: ObservableObject {
         }
     }
 
-    /// How far an upload is; answers whether it is one of 会话's.
+    /// How far an upload is; answers whether it is one of 传输's.
     func progress(_ id: String, sent: Int64, total: Int64) -> Bool {
-        guard let u = uploading, u.id == id else { return false }
-        log.update(u.item) {
+        guard let item = taking[id] ?? (uploading?.id == id ? uploading?.item : nil) else { return false }
+        log.update(item) {
             $0.sent = sent
             $0.size = total
         }
         return true
+    }
+
+    /// The computer sends a file: it goes in the app's folder in 文件, and a notice says so.
+    func offered(_ data: Data, _ model: AppModel) {
+        guard let core = model.core, let o = try? JSONDecoder().decode(FileOffer.self, from: data) else { return }
+        let host = model.connection.host.hostID, from = model.connection.host.hostname
+        let item = log.add(ChatItem(hostID: host, kind: .got, name: o.name, size: o.size))
+        taking[o.id] = item
+        Task { [weak self, weak model] in
+            let result: Result<(URL, UIImage?), Error> = await Task.detached {
+                do {
+                    let part = FileManager.default.temporaryDirectory.appendingPathComponent("incoming/\(UUID().uuidString)", isDirectory: true)
+                    defer { try? FileManager.default.removeItem(at: part) }
+                    var err: NSError?
+                    let path = core.takeOffer(o.id, remotePath: o.path, name: o.name, localDir: part.path, error: &err)
+                    if let err { throw err }
+                    let kept = try Self.keep(URL(fileURLWithPath: path))
+                    return .success((kept, Self.thumbnail(kept)))
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+            guard let self else { return }
+            self.taking[o.id] = nil
+            self.log.update(item) {
+                switch result {
+                case .success(let (url, picture)):
+                    $0.status = .done
+                    $0.local = url
+                    $0.name = url.lastPathComponent
+                    $0.picture = picture
+                case .failure(let e):
+                    $0.status = .failed(e.localizedDescription)
+                }
+            }
+            guard !self.isOpen else { return } // it is there to see
+            self.unread = true
+            switch result {
+            case .success(let (url, _)):
+                self.gotLately = (Date().timeIntervalSince(self.gotLately.last) < 60 ? self.gotLately.count + 1 : 1, Date())
+                model?.gotNotice = Self.gotLine(from: from, name: url.lastPathComponent, count: self.gotLately.count)
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            case .failure:
+                model?.gotNotice = "没收下 \(from) 发来的 \(o.name)"
+            }
+        }
+    }
+
+    nonisolated static func gotLine(from: String, name: String, count: Int) -> String {
+        count > 1 ? "\(from) 发来 \(count) 个文件" : "\(from) 发来 \(name)"
+    }
+
+    /// Moves a file that arrived into the app's folder in 文件, beside any of that name there.
+    nonisolated static func keep(_ file: URL, in folder: URL? = nil) throws -> URL {
+        let dir = folder ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let ext = file.pathExtension, base = file.deletingPathExtension().lastPathComponent
+        var to = dir.appendingPathComponent(file.lastPathComponent)
+        var n = 2
+        while FileManager.default.fileExists(atPath: to.path) {
+            to = dir.appendingPathComponent(ext.isEmpty ? "\(base) (\(n))" : "\(base) (\(n)).\(ext)")
+            n += 1
+        }
+        try FileManager.default.moveItem(at: file, to: to)
+        return to
     }
 
     /// 发送剪贴板: what the system's paste button hands over, pictures as files, else text.

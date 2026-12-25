@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 会话 in a computer's menus, with a mark when something arrived.
+/// 传输 in a computer's menus, with a mark when something arrived.
 struct ChatButton: View {
     let model: AppModel
     @ObservedObject var chat: ChatModel
@@ -13,12 +13,12 @@ struct ChatButton: View {
 
     var body: some View {
         Button { model.chatSheet = true } label: {
-            Label(chat.unread ? "会话（有新内容）" : "会话", systemImage: "bubble.left.and.bubble.right")
+            Label(chat.unread ? "传输（有新内容）" : "传输", systemImage: "bubble.left.and.bubble.right")
         }
     }
 }
 
-/// 会话: the conversation with the connected computer, and the box to send from.
+/// 传输: the conversation with the connected computer, and the box to send from.
 struct ChatView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var chat: ChatModel
@@ -36,14 +36,14 @@ struct ChatView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .safeAreaInset(edge: .bottom) { composer }
-            .navigationTitle("会话")
+            .navigationTitle("传输")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ComputerPageBar(title: "会话", computer: model.connection.host.hostname + (connected ? " · 已连接" : " · 未连接")) { dismiss() }
+                ComputerPageBar(title: "传输", computer: model.connection.host.hostname + (connected ? " · 已连接" : " · 未连接")) { dismiss() }
                 if !items.isEmpty {
                     ToolbarItem(placement: .primaryAction) {
                         Button("清空") { clearing = true }
-                            .confirmationDialog("清空和这台电脑的会话？", isPresented: $clearing, titleVisibility: .visible) {
+                            .confirmationDialog("清空和这台电脑的传输记录？", isPresented: $clearing, titleVisibility: .visible) {
                                 Button("清空", role: .destructive) { chat.clear(model.connection.host.hostID) }
                             } message: {
                                 Text("只清掉这里的记录，已经存到电脑的文件还在。")
@@ -66,7 +66,7 @@ struct ChatView: View {
     private var empty: some View {
         VStack(spacing: 8) {
             Text("和这台电脑互传文字、图片和文件").fontWeight(.semibold)
-            Text("发出的文字会放到电脑的剪贴板，文件存到电脑的 下载/AnyRemote。电脑上复制的文字会出现在这里。")
+            Text("发出的文字会放到电脑的剪贴板，文件存到电脑的 下载/AnyRemote。电脑上复制的文字和它发来的文件会出现在这里。")
                 .font(.footnote).foregroundStyle(Color.secondary)
         }
         .multilineTextAlignment(.center)
@@ -175,7 +175,7 @@ private struct ChatRow: View {
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 16))
                 status("已放到电脑的剪贴板")
-            case .file:
+            case .file, .got:
                 if let picture = item.picture {
                     Image(uiImage: picture).resizable().scaledToFill()
                         .frame(width: 240, height: 160)
@@ -197,11 +197,28 @@ private struct ChatRow: View {
                     .frame(width: 280)
                     .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
                 }
-                status(item.savedAs.isEmpty ? "已存到电脑的 下载/AnyRemote" : "已存到电脑：" + shortHomePath(item.savedAs))
+                if item.kind == .got { gotStatus } else { status(item.savedAs.isEmpty ? "已存到电脑的 下载/AnyRemote" : "已存到电脑：" + shortHomePath(item.savedAs)) }
             }
         }
         .frame(maxWidth: 300, alignment: item.mine ? .trailing : .leading)
         .frame(maxWidth: .infinity, alignment: item.mine ? .trailing : .leading)
+    }
+
+    @ViewBuilder private var gotStatus: some View {
+        switch item.status {
+        case .sending: note(item.size > 0 && item.sent > 0 ? "正在接收… \(item.sent * 100 / item.size)%" : "正在接收…")
+        case .done:
+            note("已存到「文件」App 的 AnyRemote 文件夹")
+            HStack(spacing: 16) {
+                if let url = item.local { ShareLink("存储或分享", item: url).labelStyle(.titleOnly).font(.footnote) }
+                deleteButton
+            }
+        case .failed(let why):
+            HStack(spacing: 10) {
+                note("没收下：" + why).foregroundStyle(.red)
+                deleteButton
+            }
+        }
     }
 
     private var deleteButton: some View {

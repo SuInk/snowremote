@@ -84,10 +84,12 @@ struct StreamView: View {
         }
         .overlay(alignment: .top) {
             if let up = model.upload { UploadCapsule(upload: up).padding(.top, 52) }
+            else if let n = model.gotNotice { ClipCapsule(text: n + "，在「传输」里", symbol: "tray.and.arrow.down").padding(.top, 52) }
             else if let n = model.clipNotice { ClipCapsule(text: n).padding(.top, 52) }
         }
         .animation(.spring(response: 0.35), value: model.upload)
         .animation(.spring(response: 0.35), value: model.clipNotice)
+        .animation(.spring(response: 0.35), value: model.gotNotice)
         .background(Color.black)
         .preferredColorScheme(.dark) // the phone's own status bar above the picture, light on black
         .sheet(isPresented: $model.unlockSheet) { UnlockSheet() }

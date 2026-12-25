@@ -214,6 +214,9 @@ func (a *App) renderActiveClientsSection(c *ui.Context) {
 				}
 				parts = append(parts, formatRelativeTime(cl.ConnectedAt.Unix())+tr("连接"))
 				a.deviceRow(c, "cl-"+cl.DeviceID, "iphone", svgPhone, name, strings.Join(parts, " · "), func() {
+					if pillButton(c.Key("cl-send-"+cl.DeviceID), tr("发送文件"), false, 32).Clicked() {
+						a.askSendTo(cl.DeviceID, name)
+					}
 					if pillButton(c.Key("cl-off-"+cl.DeviceID), tr("断开"), false, 32).Clicked() {
 						a.localHost.DisconnectClient(cl.DeviceID)
 						c.Toast(tr("已断开 ") + name)

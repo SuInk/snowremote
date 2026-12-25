@@ -138,7 +138,7 @@ func (a *App) renderGeneralPrefs(c *ui.Context) {
 func (a *App) renderConnectPrefs(c *ui.Context) {
 	rows := []func(*ui.Context){a.lanAskRow, a.clipboardRow}
 	if isDesktopOS() {
-		rows = append(rows, a.connectNotifyRow)
+		rows = append(rows, a.connectNotifyRow, a.fileNotifyRow)
 	}
 	if a.localHost != nil {
 		rows = append(rows, a.addressRow)

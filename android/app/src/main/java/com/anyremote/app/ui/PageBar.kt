@@ -149,7 +149,7 @@ fun TabTopBar(title: String, state: PageBarState, hint: String, sorts: Boolean =
     )
 }
 
-/// The bar of a page opened over another for one computer (会话, 电脑文件, 端口转发): back, and whose it is.
+/// The bar of a page opened over another for one computer (传输, 电脑文件, 端口转发): back, and whose it is.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ComputerPageBar(title: String, computer: String, back: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) = TopAppBar(

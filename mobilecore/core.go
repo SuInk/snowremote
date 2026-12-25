@@ -56,6 +56,7 @@ const (
 	EventStreamStats  = "stream_stats"  // protocol.StreamStats: how the picture is doing, once a second
 	EventFileProgress = "file_progress" // {"upload_id","sent","total"}: a file on its way to the computer
 	EventClipboard    = "clipboard"     // {"text"}: what the computer copied, for this device's clipboard
+	EventFileOffer    = "file_offer"    // protocol.FileOffer: the computer sends a file, for TakeOffer to take
 )
 
 // Listener hears the core's events.
@@ -463,6 +464,11 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 			OnClipboard: func(text string) {
 				if c.current(seq) {
 					c.emit(EventClipboard, map[string]string{"text": text})
+				}
+			},
+			OnFileOffer: func(o protocol.FileOffer) {
+				if c.current(seq) {
+					c.emit(EventFileOffer, o)
 				}
 			},
 			OnAppList: func(l protocol.AppList) {

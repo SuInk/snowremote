@@ -89,6 +89,7 @@ fun Root(model: AppModel) {
 
     if (target != null) com.anyremote.app.stream.RemoteSound(model)
     ComputerToolsHost(model)
+    GotNotice(model)
 
     model.account.linkResult?.let { LinkResultDialog(model.account, it) }
     model.account.mergeOffer?.let { MergeDialog(model.account, it) }

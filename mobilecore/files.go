@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+
+	"anyremote/internal/clientconn"
 )
 
 // 文件传输: browse the computer's folders, take files from it, and send files into a folder.
@@ -42,11 +46,44 @@ func (c *Core) DownloadFile(downloadID, remotePath, localDir string) (string, er
 	if err := os.MkdirAll(localDir, 0o755); err != nil {
 		return "", err
 	}
-	name := filepath.Base(remotePath)
+	dst := filepath.Join(localDir, filepath.Base(remotePath))
+	if err := c.download(cli, downloadID, remotePath, dst); err != nil {
+		return "", err
+	}
+	return dst, nil
+}
+
+// TakeOffer takes the file the computer sent (EventFileOffer) into localDir as name, tells the
+// computer how it went, and returns the saved file's path. Progress as for DownloadFile, under
+// offerID. localDir should be one of its own: a file of that name there is replaced.
+func (c *Core) TakeOffer(offerID, remotePath, name, localDir string) (string, error) {
+	cli := c.client()
+	if cli == nil {
+		return "", errors.New("还没有连接电脑")
+	}
+	name = filepath.Base(filepath.Clean("/" + strings.ReplaceAll(name, "\\", "/")))
+	if name == "/" || name == "." {
+		name = "file"
+	}
 	dst := filepath.Join(localDir, name)
-	f, err := os.Create(dst + ".part")
+	err := os.MkdirAll(localDir, 0o755)
+	if err == nil {
+		err = c.download(cli, offerID, remotePath, dst)
+	}
+	if aerr := cli.AnswerOffer(offerID, err); err == nil && aerr != nil {
+		log.Printf("[mobilecore] the computer wasn't told its file arrived: %v", aerr)
+	}
 	if err != nil {
 		return "", err
+	}
+	return dst, nil
+}
+
+// download copies remotePath of the computer to dst.
+func (c *Core) download(cli *clientconn.Client, downloadID, remotePath, dst string) error {
+	f, err := os.Create(dst + ".part")
+	if err != nil {
+		return err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	downloads.mu.Lock()
@@ -71,15 +108,15 @@ func (c *Core) DownloadFile(downloadID, remotePath, localDir string) (string, er
 	if err != nil {
 		_ = os.Remove(dst + ".part")
 		if errors.Is(err, context.Canceled) {
-			return "", errors.New("已取消")
+			return errors.New("已取消")
 		}
-		return "", err
+		return err
 	}
 	_ = os.Remove(dst)
 	if err := os.Rename(dst+".part", dst); err != nil {
-		return "", err
+		return err
 	}
-	return dst, nil
+	return nil
 }
 
 // CancelDownload stops a DownloadFile in progress.

@@ -1,5 +1,10 @@
 package com.anyremote.app.ui
 
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.clickable
+import android.content.Intent
+import android.content.ClipData
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -62,13 +67,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.DialogProperties
 import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.ChatItem
 import com.anyremote.app.core.chat
 import com.anyremote.app.core.humanSize
+import com.anyremote.app.core.mimeOf
 import com.anyremote.app.core.shortHomePath
 import com.anyremote.app.core.tools
+import com.anyremote.app.stream.ClipCapsule
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -94,13 +102,13 @@ fun ChatScreen(model: AppModel) {
         PageStatusBar()
         if (clearing) AlertDialog(
             onDismissRequest = { clearing = false },
-            title = { Text("清空和这台电脑的会话？") },
+            title = { Text("清空和这台电脑的传输记录？") },
             text = { Text("只清掉这里的记录，已经存到电脑的文件还在。") },
             confirmButton = { TextButton(onClick = { clearing = false; chat.clear() }) { Text("清空", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { clearing = false }) { Text("取消") } },
         )
         Scaffold(topBar = {
-            ComputerPageBar("会话", model.connection.host.hostname + if (connected) " · 已连接" else " · 未连接", close) {
+            ComputerPageBar("传输", model.connection.host.hostname + if (connected) " · 已连接" else " · 未连接", close) {
                 if (items.isNotEmpty()) TextButton(onClick = { clearing = true }) { Text("清空") }
             }
         }) { inner ->
@@ -112,7 +120,7 @@ fun ChatScreen(model: AppModel) {
                     ) {
                         Text("和这台电脑互传文字、图片和文件", fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                         Text(
-                            "发出的文字会放到电脑的剪贴板，文件存到电脑的 下载/AnyRemote。电脑上复制的文字会出现在这里。",
+                            "发出的文字会放到电脑的剪贴板，文件存到电脑的 下载/AnyRemote。电脑上复制的文字和它发来的文件会出现在这里。",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp),
                         )
@@ -163,7 +171,7 @@ private fun ChatRow(model: AppModel, it: ChatItem) {
                 }
                 Status(model, it, "已放到电脑的剪贴板")
             }
-            ChatItem.Kind.FILE -> {
+            ChatItem.Kind.FILE, ChatItem.Kind.GOT -> {
                 val picture = it.picture
                 if (picture != null) Image(
                     remember(picture) { picture.asImageBitmap() }, it.name, contentScale = ContentScale.Crop,
@@ -180,9 +188,52 @@ private fun ChatRow(model: AppModel, it: ChatItem) {
                     }
                     if (it.state == ChatItem.State.SENDING) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 }
-                Status(model, it, if (it.savedAs.isNotEmpty()) "已存到电脑：" + shortHomePath(it.savedAs) else "已存到电脑的 下载/AnyRemote")
+                if (it.kind == ChatItem.Kind.GOT) GotStatus(model, it)
+                else Status(model, it, if (it.savedAs.isNotEmpty()) "已存到电脑：" + shortHomePath(it.savedAs) else "已存到电脑的 下载/AnyRemote")
             }
         }
+    }
+}
+
+@Composable
+private fun GotStatus(model: AppModel, it: ChatItem) {
+    val context = LocalContext.current
+    Text(
+        when (it.state) {
+            ChatItem.State.SENDING -> if (it.size > 0 && it.sent > 0) "正在接收… ${it.sent * 100 / it.size}%" else "正在接收…"
+            ChatItem.State.DONE -> it.savedAs
+            ChatItem.State.FAILED -> "没收下：" + it.error
+        },
+        style = MaterialTheme.typography.labelSmall,
+        color = if (it.state == ChatItem.State.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.widthIn(max = 280.dp).padding(top = 4.dp),
+    )
+    if (it.state != ChatItem.State.SENDING) Row {
+        it.local?.let { uri ->
+            fun start(intent: Intent) {
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                runCatching { context.startActivity(intent) }.onFailure { model.alert = "手机上没有能打开这个文件的应用" }
+            }
+            TextButton(onClick = { start(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mimeOf(it.name))) }) { Text("打开") }
+            TextButton(onClick = {
+                val send = Intent(Intent.ACTION_SEND).setType(mimeOf(it.name)).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                send.clipData = ClipData.newRawUri(null, uri)
+                start(Intent.createChooser(send, it.name))
+            }) { Text("分享…") }
+        }
+        DeleteButton(model, it)
+    }
+}
+
+/// The computer sent a file: a line at the top of whatever is shown, which opens 传输.
+@Composable
+fun GotNotice(model: AppModel) {
+    val text = model.chat.gotNotice ?: return
+    Popup(alignment = Alignment.TopCenter) {
+        ClipCapsule("$text · 查看", Modifier.statusBarsPadding().padding(top = 8.dp, start = 16.dp, end = 16.dp).clickable {
+            model.chat.gotNotice = null
+            model.tools.chatSheet = true
+        })
     }
 }
 

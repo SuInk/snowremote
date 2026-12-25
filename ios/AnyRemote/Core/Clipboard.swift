@@ -94,10 +94,11 @@ struct PasteToComputerButton: View {
 /// A short line at the top saying what happened to the clipboard; it goes by itself.
 struct ClipCapsule: View {
     let text: String
+    var symbol = "doc.on.clipboard"
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "doc.on.clipboard").foregroundStyle(.tint)
+            Image(systemName: symbol).foregroundStyle(.tint)
             Text(text).lineLimit(1)
         }
         .font(.footnote.weight(.medium))

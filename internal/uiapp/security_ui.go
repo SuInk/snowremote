@@ -146,7 +146,7 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 			if a.lidRowShows() {
 				rows = append(rows, a.lidRow)
 			}
-			prefsRows(c, append(rows, a.connectNotifyRow, a.clipboardRow, a.lanAskRow)...)
+			prefsRows(c, append(rows, a.connectNotifyRow, a.fileNotifyRow, a.clipboardRow, a.lanAskRow)...)
 		}
 		if a.localHost != nil {
 			groupedCard(c, func() { a.renderMacAddrRow(c) })

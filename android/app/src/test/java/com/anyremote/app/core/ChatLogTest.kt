@@ -50,4 +50,16 @@ class ChatLogTest {
         assertEquals("2 KB", humanSize(2048))
         assertEquals("12 B", humanSize(12))
     }
+
+    @Test fun `a file that arrived is not mine, and is told of with the others`() {
+        assertEquals(false, ChatItem(0, "a", ChatItem.Kind.GOT, 1).mine)
+        assertEquals("Mac 发来 a.txt", ChatModel.gotLine("Mac", "a.txt", 1))
+        assertEquals("Mac 发来 3 个文件", ChatModel.gotLine("Mac", "a.txt", 3))
+        val dir = java.nio.file.Files.createTempDirectory("got").toFile()
+        java.io.File(dir, "照片.jpg").writeText("1")
+        assertEquals("照片 (2).jpg", freeFile(dir, "照片.jpg").name)
+        java.io.File(dir, "README").writeText("1")
+        assertEquals("README (2)", freeFile(dir, "README").name)
+        dir.deleteRecursively()
+    }
 }

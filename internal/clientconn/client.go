@@ -56,6 +56,7 @@ type Callbacks struct {
 	OnStreamStats  func(protocol.StreamStats)
 	OnFileProgress func(uploadID string, sent, total int64)
 	OnClipboard    func(text string)
+	OnFileOffer    func(protocol.FileOffer) // the computer sends a file: DownloadFile its Path, then AnswerOffer
 	OnRTT          func(rttMs int64)
 	OnBeat         func() // every 2.5 seconds while connected
 	OnTermExit     func(protocol.TermExitNotice)
@@ -449,10 +450,11 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		}
 	}
 	authEnv, _ := protocol.NewEnvelope(protocol.MsgHelloAuth, "init-2", protocol.HelloAuth{
-		Signature: sig,
-		PIN:       strings.TrimSpace(opts.PIN),
-		ChainTail: authTail,
-		CodeNonce: codeNonce,
+		Signature:  sig,
+		PIN:        strings.TrimSpace(opts.PIN),
+		ChainTail:  authTail,
+		CodeNonce:  codeNonce,
+		TakesFiles: opts.Callbacks.OnFileOffer != nil && !opts.Peek,
 	})
 	if err := writeJSONEnvelope(ws, sec, authEnv); err != nil {
 		_ = ws.Close()
@@ -1407,6 +1409,11 @@ func (c *Client) readLoop() {
 			var cp protocol.ClipboardPayload
 			if json.Unmarshal(env.Payload, &cp) == nil && cp.Text != "" && len(cp.Text) <= protocol.MaxClipboardText && c.cb.OnClipboard != nil {
 				c.cb.OnClipboard(cp.Text)
+			}
+		case protocol.MsgFileOffer:
+			var o protocol.FileOffer
+			if json.Unmarshal(env.Payload, &o) == nil && o.ID != "" && o.Path != "" && c.cb.OnFileOffer != nil {
+				c.cb.OnFileOffer(o)
 			}
 		case protocol.MsgStateSnapshot:
 			var snap protocol.StateSnapshot
