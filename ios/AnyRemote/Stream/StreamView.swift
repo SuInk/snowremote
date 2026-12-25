@@ -1261,14 +1261,14 @@ private struct StreamControls<Back: View>: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    /// 应用 in the bar: what is on screen, drawn like the buttons beside it. The desktop's is a symbol as
-    /// theirs, an app's its own icon without the colors.
+    /// 应用 in the bar: what is on screen. The desktop's is a symbol like the buttons beside it, an app's
+    /// its own icon in its colors, to tell which app it is.
     @ViewBuilder
     private func barFace(on: Bool) -> some View {
         if session.target.isDesktop {
             BarIcon(symbol: "dock.rectangle", on: on)
         } else {
-            appIcon(session.target.app, size: 22).saturation(0).frame(width: 36, height: 36)
+            appIcon(session.target.app, size: 22).frame(width: 36, height: 36)
                 .background(on ? Color.white.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
     }

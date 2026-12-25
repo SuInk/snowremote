@@ -1,11 +1,5 @@
 package com.anyremote.app.stream
 
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.toRect
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -849,19 +843,13 @@ private fun RowButton(
     }
 }
 
-/// 应用 in the row: what is on screen, drawn like the buttons beside it. The desktop's is a symbol as
-/// theirs, not 显示's, an app's its own icon without the colors.
+/// 应用 in the row: what is on screen. The desktop's is a symbol like the buttons beside it, not 显示's,
+/// an app's its own icon in its colors, to tell which app it is.
 @Composable
 private fun BarFace(model: AppModel, target: StreamTarget, on: Boolean = false) {
     if (target.appId.isEmpty()) {
         Icon(Icons.Outlined.CallToAction, null, tint = if (on) MaterialTheme.colorScheme.primary else Color.White, modifier = Modifier.size(20.dp))
-    } else Box(Modifier.drawWithContent {
-        drawIntoCanvas { c ->
-            c.saveLayer(size.toRect(), Paint().apply { colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) })
-            drawContent()
-            c.restore()
-        }
-    }) { AppIcon(model, target.appId, model.snapshot?.apps?.firstOrNull { it.id == target.appId }?.name ?: target.title, 22.dp) }
+    } else AppIcon(model, target.appId, model.snapshot?.apps?.firstOrNull { it.id == target.appId }?.name ?: target.title, 22.dp)
 }
 
 @Composable
