@@ -30,9 +30,11 @@ const (
 	recWindows = "windows"
 	recScreen  = "screen"
 	recConn    = "conn"
+
+	recWallpaper = "wallpaper"
 )
 
-var recordKinds = []string{recChat, recTerms, recWindows, recScreen, recConn}
+var recordKinds = []string{recChat, recTerms, recWindows, recScreen, recConn, recWallpaper}
 
 const (
 	chatKept      = 200              // of a computer's messages
@@ -97,6 +99,9 @@ type recordState struct {
 	stillHost   string            // whose they are
 	termsAt     time.Time
 	windowsAt   time.Time
+
+	wallpapers     map[string]*ui.Bitmap // by computer
+	wallpaperAsked map[string]time.Time
 }
 
 type lastScreen struct {
@@ -471,6 +476,8 @@ func (a *App) clearRecords(host string) {
 	delete(a.termTexts, host)
 	delete(a.lastWindows, host)
 	delete(a.lastScreens, host)
+	delete(a.wallpapers, host)
+	delete(a.wallpaperAsked, host)
 	delete(a.lastConns, host)
 	if a.stillHost == host {
 		a.stillJPEG = nil

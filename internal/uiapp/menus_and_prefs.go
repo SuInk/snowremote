@@ -674,7 +674,7 @@ func (a *App) InstallAppMenuBar() {
 					},
 				},
 				{
-					Label: tr("唤醒并解锁远端 Mac"),
+					Label: tr("唤醒并解锁远端电脑"),
 					Click: func(*mygo.MenuItem, *mygo.Window) {
 						a.runUI(func() { a.TriggerSavedUnlockNow() })
 					},
