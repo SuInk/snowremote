@@ -60,7 +60,8 @@ type PhoneScreenReadier interface {
 }
 
 // PhoneScreenAwayer is a Provider that keeps a display's phone-shaped screen for longer when the
-// device watching it only went to its background, so that coming back is quick.
+// device watching it only went to its background, so that coming back is quick. Windows; a Mac keeps
+// it for a while anyway.
 type PhoneScreenAwayer interface {
 	PhoneScreenAway()
 }
