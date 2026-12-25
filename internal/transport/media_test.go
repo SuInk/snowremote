@@ -5,9 +5,11 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math/rand"
+	"slices"
 	"sort"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/pion/logging"
@@ -61,7 +63,9 @@ type link struct {
 	host, phone *Peer
 	mu          sync.Mutex
 	late        []float64 // ms from sending a picture to having it
-	gaps        int       // pictures the phone was not given in order
+	settling    []float64 // the same of the pictures sent before settled
+	settled     time.Time
+	gaps        int // pictures the phone was not given in order
 	last        uint32
 	bad         int
 }
@@ -69,7 +73,7 @@ type link struct {
 type netShape struct {
 	oneWay time.Duration
 	loss   int // of 1000
-	bps    int // 0: unlimited
+	bps    int // towards the phone, with 300 ms of room for what waits; 0: unlimited
 }
 
 func dial(t *testing.T, shape netShape) *link {
@@ -81,33 +85,31 @@ func dial(t *testing.T, shape netShape) *link {
 	rnd := rand.New(rand.NewSource(7))
 	var mu sync.Mutex
 	lossy := false
-	free := time.Now() // when the narrow way has sent all it was given
 	wan.AddChunkFilter(func(c vnet.Chunk) bool {
 		mu.Lock()
 		defer mu.Unlock()
 		return !lossy || rnd.Intn(1000) >= shape.loss
 	})
-	if shape.bps > 0 {
-		wan.AddChunkFilter(func(c vnet.Chunk) bool {
-			mu.Lock()
-			defer mu.Unlock()
-			now := time.Now()
-			if free.Before(now) {
-				free = now
-			}
-			if free.Sub(now) > 300*time.Millisecond {
-				return false // the router's buffer is full
-			}
-			free = free.Add(time.Duration(float64(len(c.UserData())+28) * 8 / float64(shape.bps) * 1e9))
-			return true
-		})
+	// A chunk filter can only drop packets. The narrow way has to hold them back as well, or a queue
+	// building up there never shows as delay, which is what the sender goes by.
+	narrow := func(n vnet.NIC) vnet.NIC {
+		q, err := vnet.NewQueue(n, vnet.NewTBFQueue(shape.bps, 6000, int64(shape.bps/8*3/10)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = q.Close() })
+		return q
 	}
-	api := func(ip string) *webrtc.API {
+	api := func(ip string, narrowed bool) *webrtc.API {
 		n, err := vnet.NewNet(&vnet.NetConfig{StaticIPs: []string{ip}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := wan.AddNet(n); err != nil {
+		var nic vnet.NIC = n
+		if narrowed {
+			nic = narrow(n)
+		}
+		if err := wan.AddNet(nic); err != nil {
 			t.Fatal(err)
 		}
 		var se webrtc.SettingEngine
@@ -115,7 +117,7 @@ func dial(t *testing.T, shape netShape) *link {
 		se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
 		return newWebRTCAPI(se)
 	}
-	phoneAPI, hostAPI := api("10.0.0.1"), api("10.0.0.2")
+	phoneAPI, hostAPI := api("10.0.0.1", shape.bps > 0), api("10.0.0.2", false)
 	if err := wan.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +132,12 @@ func dial(t *testing.T, shape netShape) *link {
 		OnFrame: func(vf protocol.VideoFrame) {
 			l.mu.Lock()
 			defer l.mu.Unlock()
-			l.late = append(l.late, float64(time.Now().UnixMicro()-int64(vf.TimestampUs))/1000)
+			ms := float64(time.Now().UnixMicro()-int64(vf.TimestampUs)) / 1000
+			if int64(vf.TimestampUs) < l.settled.UnixMicro() {
+				l.settling = append(l.settling, ms)
+			} else {
+				l.late = append(l.late, ms)
+			}
 			if vf.FrameSeq != l.last+1 {
 				l.gaps++
 			}
@@ -254,16 +261,31 @@ func TestPicturesStayQuickOnALossyNetwork(t *testing.T) {
 }
 
 // With less bandwidth than the pictures want, the sending gives way: what does go isn't seconds late.
+// It starts at 14 Mbit/s over 8 with a keyframe on top, so a queue at first is a given: the pictures
+// can't get smaller before 600 ms. After that one may only build up for a moment, as they try a
+// bigger size again (some 14 s in they are over 8 Mbit/s once more).
+// The clock is made up: on the real one a busy computer sends and receives late, which counts as a queue.
 func TestPicturesGiveWayOnANarrowNetwork(t *testing.T) {
-	l := dial(t, netShape{20 * time.Millisecond, 0, 8e6})
-	p50, p95, sent, skipped := l.stream(t, 15*time.Second, 29000, true) // 14 Mbit/s over 8
-	t.Logf("p50 %.0f ms, p95 %.0f ms, sent %d, skipped %d, came %d, gaps %d", p50, p95, sent, skipped, len(l.late), l.gaps)
-	if p50 > 80 || p95 > 400 {
-		t.Error("a queue built up")
-	}
-	if len(l.late) < 600 {
-		t.Error("too few pictures came")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		l := dial(t, netShape{20 * time.Millisecond, 0, 8e6})
+		const start = 3 * time.Second
+		l.mu.Lock()
+		l.settled = time.Now().Add(start)
+		l.mu.Unlock()
+		p50, p95, sent, skipped := l.stream(t, 20*time.Second, 29000, true)
+		came := len(l.settling) + len(l.late)
+		t.Logf("p50 %.0f ms, p95 %.0f ms, at most %.0f ms at the start and %.0f ms later, sent %d, skipped %d, came %d, gaps %d",
+			p50, p95, slices.Max(l.settling), l.late[len(l.late)-1], sent, skipped, came, l.gaps)
+		if p50 > 80 || p95 > 200 {
+			t.Error("a queue built up")
+		}
+		if slices.Max(l.settling) > 2000 {
+			t.Error("the queue at the start got too long")
+		}
+		if came < 900 {
+			t.Error("too few pictures came")
+		}
+	})
 }
 
 // A keyframe is shown at once, whatever is still missing before it.
