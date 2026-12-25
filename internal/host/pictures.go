@@ -3,6 +3,7 @@ package host
 import (
 	"log"
 	"net"
+	"runtime"
 	"time"
 
 	"anyremote/internal/platform"
@@ -91,7 +92,10 @@ func (c *clientConn) describeStream(st *protocol.StreamStats, way int32) {
 	st.Codec = codecNames[codec]
 	switch {
 	case protocol.IsVideo(codec) || codec == protocol.CodecHEVC444:
-		st.Encoder = "hardware" // only Macs make video, and only with the chip's encoder
+		st.Encoder = "hardware" // a Mac's is the chip's; Windows' own runs on the processor
+		if runtime.GOOS == "windows" {
+			st.Encoder = "software"
+		}
 	case st.Codec != "":
 		st.Encoder = "software"
 	}

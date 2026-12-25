@@ -32,6 +32,9 @@ data class HostInfo(
     /// It goes between its desktops (Spaces) when asked, and lists its installed apps.
     val spaces: Boolean = false,
     @SerialName("app_list") val appList: Boolean = false,
+    /// The window in front when its system lets no mouse or keys through because of it: on Windows,
+    /// one that runs as administrator.
+    @SerialName("input_blocked_by") val inputBlockedBy: String = "",
     /// The power actions the computer can do (PowerAction ids).
     val power: List<String> = emptyList(),
     /// How to wake it over its network when it sleeps or is off (远程唤醒).
@@ -134,6 +137,8 @@ data class ConnectionState(
     val checking: Boolean = false,
     /// While connecting: the computer is asking its person to let this phone in, showing these digits too.
     @SerialName("approval_code") val approvalCode: String = "",
+    /// While connecting: what is being tried now, when the first way didn't work.
+    val note: String = "",
     /// "tailnet" when the connection goes through this app's own Tailscale node.
     val route: String = "",
     /// Through the tailnet: "direct" or "derp" (Tailscale's relay, in region tailnetAddr).
@@ -192,12 +197,8 @@ data class ComputerPrefs(
     val privacy: Boolean? = null,
     /// How its whole desktop fits the phone (PortraitMode).
     val mode: String? = null,
-    /// 画面比例 of its desktop while watched (DisplayRatio), "1440x900" in points; null: phone-shaped or its own, by mode.
-    val screen: String? = null,
     /// How a single window of it shows (PortraitMode).
     val windowMode: String? = null,
-    /// 画面比例 of a single window, as screen; null: phone-shaped or its own, by windowMode.
-    val windowScreen: String? = null,
     /// 显示方向: turned a quarter, for an upright phone held sideways.
     val turned: Boolean? = null,
     /// 画质 (StreamQuality).
@@ -324,11 +325,15 @@ data class ConnectFailure(
         fun of(s: ConnectionState, signedOut: Boolean, onTailscale: Boolean = false): ConnectFailure = when (s.errorCode) {
             Mobilecore.ErrCodeNotOnAccount -> ConnectFailure(
                 "需登录", "这部手机和电脑不在同一个账号，电脑没让它连。",
-                (if (signedOut) "手机和电脑登录同一个账号，就能连上。" else "在这台电脑的 AnyRemote 里登录你的账号，就能连上。") +
-                    "在同一个 Wi-Fi 下，也可以在电脑的 AnyRemote 设置里打开「允许局域网设备请求连接」。",
+                (if (signedOut) "手机和电脑登录同一个账号，再在电脑上点「允许」，就能连上。" else "在这台电脑的 AnyRemote 里登录你的账号，再在电脑上点「允许」，就能连上。") +
+                    "在同一个 Wi-Fi 下，点「重新连接」，电脑上就会询问；没有询问的话，在电脑的 AnyRemote 设置里打开「允许局域网设备请求连接」。",
                 offerSignIn = signedOut, answered = true,
             )
-            Mobilecore.ErrCodeDenied -> ConnectFailure("连不上", s.errorMessage, "要连的话，过半分钟点「重新连接」，再在电脑上点「允许」。", answered = true)
+            Mobilecore.ErrCodeWrongHost -> ConnectFailure(
+                "不是这台", "这个地址上回应的不是你要连的那台电脑，已停止连接。",
+                "可能是地址换给了别的设备，也可能有人在冒充。如果这台电脑刚重装过，请从列表里删掉它，再重新添加。",
+            )
+            Mobilecore.ErrCodeDenied -> ConnectFailure("连不上", s.errorMessage, if ("太旧" in s.errorMessage) "" else "要连的话，过半分钟点「重新连接」，再在电脑上点「允许」。", answered = true)
             Mobilecore.ErrCodeSelf -> ConnectFailure("连不上", s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："), "")
             else -> ConnectFailure(
                 "连不上", s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："),

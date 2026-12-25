@@ -29,6 +29,7 @@ func (a *App) stayInMenuBar(win *mygo.Window) {
 			return
 		}
 		e.PreventDefault()
+		besides.quitAfter = a.settings.QuitOnClose
 		if !hasTray(runtime.GOOS) {
 			win.Minimize()
 			return
@@ -45,7 +46,10 @@ func (a *App) stayInMenuBar(win *mygo.Window) {
 		}
 		a.hideWindow()
 	})
-	win.OnShow(func() { windowHidden.Store(false) })
+	win.OnShow(func() {
+		windowHidden.Store(false)
+		besides.quitAfter = false
+	})
 	// Opened again on Windows and Linux (main.go lets one instance run).
 	mygo.App.OnSecondInstance(func([]string, string) { a.runUI(a.bringForward) })
 	mygo.App.OnActivate(func(visible bool) {
@@ -57,6 +61,9 @@ func (a *App) stayInMenuBar(win *mygo.Window) {
 
 // closeHides is whether closing the window only puts it away.
 func (a *App) closeHides(quitting bool) bool {
+	if besides.n.Load() > 0 && !quitting {
+		return true // it isn't the last window: with QuitOnClose the app quits once those are closed
+	}
 	return !quitting && !a.settings.QuitOnClose && (a.tray != nil || !hasTray(runtime.GOOS))
 }
 

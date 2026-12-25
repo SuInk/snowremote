@@ -3,15 +3,17 @@
 // An account's devices are not whatever the account service says they are: they are what a chain of
 // signed records says. The first record (genesis) names the first device and the account's recovery
 // key; every later record adds a device, removes one or replaces the recovery key, and is signed by a
-// device already on the chain or by the recovery key. Each record carries the hash of the one before
-// it, so the chain can't be reordered or forked without the signatures breaking.
+// device already on the chain or by the recovery key. The one exception: a device that signs in adds
+// itself, signed with its own key. Each record carries the hash of the one before it, so the chain can't
+// be reordered or forked without the signatures breaking.
 //
 // Every signature is a hybrid: Ed25519 and ML-DSA-65 over the same bytes, and a record counts only when
 // both verify, so the chain stays sound as long as either scheme does.
 //
-// A device that trusts the account's other devices (a computer letting the account's phones in without
-// a pairing code) verifies the chain itself, pins its genesis and remembers the furthest record it has
-// seen: the service, or anyone who takes it over, can't slip a device in or roll a removal back.
+// A device verifies the chain itself, pins its genesis and remembers the furthest record it has seen, so
+// nobody can roll a removal back. But since a device adds itself, being on the chain only says that
+// someone signed in to the account, or that the service made it up: whoever controls something for it
+// (a computer) must have its person allow a device that added itself (auth/account_chain.go).
 package devicechain
 
 import (

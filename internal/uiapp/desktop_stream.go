@@ -38,6 +38,7 @@ type desktopStreamState struct {
 	// Silky password & unlock flow state
 	unlockShowPwd     bool      // reveal password characters while typing
 	unlockErrAt       time.Time // timestamp of last wrong-password failure (drives macOS horizontal shake)
+	blockedClosed     string    // whose notice was closed (input_blocked_ui.go)
 	lockOpenedAt      time.Time // when the connected computer was last seen unlocking (lock_motion.go)
 	pendingUnlockPwd  string    // password typed before TCP/WS handshake completed, sent right on connect
 	pendingUnlockKeep bool      // remember-password flag captured alongside pendingUnlockPwd
@@ -310,7 +311,7 @@ func (a *App) buildDesktopStreamMenu(c *ui.Context, m *ui.Menu, win protocol.Win
 	if m.Item(tr("发送剪贴板")).Disabled(a.conn == nil).Chosen() {
 		a.PushClipboardToRemote()
 	}
-	if !a.viewer && m.Item(tr("会话")).Chosen() {
+	if !a.viewer && m.Item(tr("传输")).Chosen() {
 		a.leaveStreamToBrowser()
 		a.selectConnected()
 		a.page = navChat

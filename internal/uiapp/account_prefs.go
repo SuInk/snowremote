@@ -107,7 +107,7 @@ func (a *App) renderAccountDevices(c *ui.Context) {
 				a.accountDeviceRow(c, d, true)
 			}
 		})
-		ui.Text(c, tr("移除后，那台设备会退出账号，本机也不再免码信任它。")).FontSize(macOr(12, 12.5)).TextColor(c.Theme().TextMuted).Padding(0, macOr(2, 4))
+		ui.Text(c, tr("移除后，那台设备会退出账号，也不能再连接这台电脑。没允许过这台电脑的其他电脑不会照做，要到那台电脑上移除。")).FontSize(macOr(12, 12.5)).TextColor(c.Theme().TextMuted).Padding(0, macOr(2, 4))
 	})
 }
 
@@ -173,7 +173,7 @@ func (a *App) renderAccountsPrefs(c *ui.Context) {
 	prefsSection(c, tr("AnyRemote 账号"), func() {
 		groupedCard(c, func() {
 			if !a.signedIn() {
-				macSettingRow(c, tr("AnyRemote 账号（可选）"), tr("不登录也能用；登录后，同一账号的设备也互相信任"), func() {
+				macSettingRow(c, tr("AnyRemote 账号（可选）"), tr("不登录也能用；登录后，同一账号的设备会自动出现，第一次连接在电脑上点允许"), func() {
 					if macButton(c.Key("tailnet-anyremote"), tr("登录…"), false).Clicked() {
 						a.openSignIn()
 					}

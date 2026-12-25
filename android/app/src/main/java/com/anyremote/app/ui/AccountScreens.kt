@@ -268,7 +268,7 @@ internal fun DevicesGroup(model: AppModel) {
         AlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("移除「${model.title(d)}」？") },
-            text = { Text("它会被退出登录，之后连接要重新输配对码。") },
+            text = { Text("它会退出账号，允许过这台手机的电脑也不再让它连接。没允许过这台手机的电脑不会照做，要到那台电脑上移除它。") },
             confirmButton = { TextButton(onClick = { removing = null; acct.removeDevice(d) }) { Text("移除", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } },
         )
@@ -380,7 +380,7 @@ fun ApprovalDialog(acct: AccountModel, a: PendingApproval) {
                     Text(a.code, fontSize = 36.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, letterSpacing = 6.sp)
                 }
                 Spacer(Modifier.height(10.dp))
-                Text("批准后，它连你账号下的电脑不用配对码。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("批准后，它就加入你的账号；第一次连每台电脑，还要在电脑上点允许。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = { TextButton(enabled = !acct.busy, onClick = { acct.approve(a) }) { Text("批准") } },
@@ -392,12 +392,9 @@ fun ApprovalDialog(acct: AccountModel, a: PendingApproval) {
 /// After 以前用过: whether the new way was added to the account.
 @Composable
 fun LinkResultDialog(acct: AccountModel, r: AccountModel.LinkResult) {
-    AlertDialog(
-        onDismissRequest = { acct.linkResult = null },
-        title = { Text("已登录") },
-        text = { Text(if (r.error.isEmpty()) "已绑定 ${wayName(r.provider)}，以后也可以用它登录。" else "没能绑定 ${wayName(r.provider)}：${r.error}") },
-        confirmButton = { TextButton(onClick = { acct.linkResult = null }) { Text("好") } },
-    )
+    NoticeSheet("已登录", if (r.error.isEmpty()) "已绑定 ${wayName(r.provider)}，以后也可以用它登录。" else "没能绑定 ${wayName(r.provider)}：${r.error}") {
+        acct.linkResult = null
+    }
 }
 
 /// The way just bound was used with AnyRemote on its own: shows what comes along, and merges the two.

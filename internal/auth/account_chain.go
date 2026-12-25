@@ -9,21 +9,35 @@ import (
 	"anyremote/internal/devicechain"
 )
 
-// Devices on one account trust each other through the account's device chain (devicechain): a signed,
-// hash-linked list of the account's devices that this device checks itself. A computer lets a device in
-// without a pairing code when the device's key is active on the chain it holds; the account service is
-// not asked, so this works offline and a compromised service can't slip a device in.
+// The devices on one account know each other through its device chain (devicechain): a signed, hash-linked
+// list this device checks itself. Whoever signs in to the account can put a device of theirs on it, and
+// so could the account service, so being listed is not enough to control a computer: it lets a device ask
+// the person there. A computer lets in on its own (account_access.go) a device that
+//
+//   - the person at the computer allowed when it asked (TrustAllowed), or
+//   - was put on the list by this computer itself, or
+//   - was listed already when a version that asked nobody (up to 0.2.10) last wrote the list here.
+//
+// Never because another device vouches for it, not even an allowed one: whoever got one device in could
+// bring the next. And it stays in until a device let in here, or this computer, removes it: a stranger on
+// the account can't take it off. The service is not asked for any of this, so it works offline.
 //
 // The chain is pinned: once this device holds its account's chain (SetAccountChain), only records that
 // extend it are taken, so nobody can swap in another account's chain or roll it back to before a
-// device was removed. A device that is not itself active on its chain trusts nobody through it.
+// device was removed.
 
 // ErrNotOnChain means a chain doesn't have this device on it (yet): it can't be this device's account.
 var ErrNotOnChain = errors.New("这台设备不在账号的设备列表里，还没被允许加入账号")
 
+// ErrChainFromService: records brought by a device that this computer takes only from the account service.
+var ErrChainFromService = errors.New("records not signed by a device let in here")
+
 type savedChain struct {
 	AccountID string               `json:"account_id"`
 	Records   []devicechain.Record `json:"records"`
+	// AskAfter: devices listed after this record have to be allowed here first. Missing in a file from
+	// before computers asked: everything in it was let in, and still is.
+	AskAfter *uint64 `json:"ask_after,omitempty"`
 }
 
 const chainFile = "account_chain.json"
@@ -51,16 +65,20 @@ func (s *Store) SetAccountChain(accountID string, recs []devicechain.Record) err
 			return err
 		}
 	}
+	if s.chain == nil || s.chain.AccountID != accountID {
+		s.askAfter = 0 // an account new to this computer
+	}
 	return s.keepChainLocked(st, recs)
 }
 
-// ClearAccountChain forgets the account chain (signed out): nobody is trusted through it any more.
+// ClearAccountChain forgets the account chain (the person signed out here): nobody is trusted through it
+// any more.
 func (s *Store) ClearAccountChain() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.chainLoaded = true
-	s.chain, s.chainRecs = nil, nil
-	_ = os.Remove(filepath.Join(s.dir, chainFile))
+	s.dropChainLocked()
+	s.access = nil
+	_ = os.Remove(filepath.Join(s.dir, accessFile))
 }
 
 // AccountChain is the chain this device holds, nil when none.
@@ -98,7 +116,10 @@ func (s *Store) AccountChainTail(seq uint64) []devicechain.Record {
 }
 
 // ExtendAccountChain takes records another device on the account brought along: they must follow this
-// device's chain exactly, from its last record on. It reports whether the chain grew.
+// device's chain exactly, from its last record on, and be signed by a device let in here (or with the
+// recovery code): one that merely signed in, or listens in and lists itself, must not be able to take
+// others off or lead this computer's list astray. Its own listing comes from the account service.
+// It reports whether the chain grew.
 func (s *Store) ExtendAccountChain(tail []devicechain.Record) (bool, error) {
 	if len(tail) == 0 {
 		return false, nil
@@ -110,12 +131,21 @@ func (s *Store) ExtendAccountChain(tail []devicechain.Record) (bool, error) {
 		return false, errors.New("no account chain to extend")
 	}
 	st := s.chain.Clone()
+	recs := append([]devicechain.Record(nil), s.chainRecs...)
+	if s.access == nil || s.access.Seq != st.Seq || s.access.Head != st.Head() {
+		return false, ErrChainFromService // not settled: nobody's word counts
+	}
+	j := s.judgeLocked(s.access.clone(), recs)
 	for _, r := range tail {
+		if !j.counts(r) {
+			return false, ErrChainFromService
+		}
 		if err := st.Apply(r); err != nil {
 			return false, err
 		}
+		j.take(r)
+		recs = append(recs, r)
 	}
-	recs := append(append([]devicechain.Record(nil), s.chainRecs...), tail...)
 	return true, s.keepChainLocked(st, recs)
 }
 
@@ -129,7 +159,7 @@ func (s *Store) ChainWants(seq uint64, head string) bool {
 }
 
 // IsChainPeer reports whether a device is active, with this key, on the account chain this device holds,
-// while this device is active on it too.
+// while this device is active on it too. That lets it ask, not in (IsAccountPeer).
 func (s *Store) IsChainPeer(deviceID, pubKeyB64 string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -153,10 +183,11 @@ func (s *Store) selfActiveLocked(st *devicechain.State) bool {
 func (s *Store) keepChainLocked(st *devicechain.State, recs []devicechain.Record) error {
 	s.chainLoaded = true
 	s.chain, s.chainRecs = st, recs
+	defer s.settleLocked()
 	if s.dir == "" {
 		return nil
 	}
-	raw, err := json.Marshal(savedChain{AccountID: st.AccountID, Records: recs})
+	raw, err := json.Marshal(savedChain{AccountID: st.AccountID, Records: recs, AskAfter: &s.askAfter})
 	if err != nil {
 		return err
 	}
@@ -189,5 +220,8 @@ func (s *Store) loadChainLocked() {
 	if err != nil {
 		return
 	}
-	s.chain, s.chainRecs = st, saved.Records
+	s.chain, s.chainRecs, s.askAfter = st, saved.Records, st.Seq
+	if saved.AskAfter != nil {
+		s.askAfter = *saved.AskAfter
+	}
 }

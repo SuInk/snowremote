@@ -19,7 +19,6 @@ import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.WebAsset
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DropdownMenu
@@ -31,7 +30,6 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -89,6 +87,7 @@ fun Root(model: AppModel) {
 
     if (target != null) com.anyremote.app.stream.RemoteSound(model)
     ComputerToolsHost(model)
+    GotNotice(model)
 
     model.account.linkResult?.let { LinkResultDialog(model.account, it) }
     model.account.mergeOffer?.let { MergeDialog(model.account, it) }
@@ -97,13 +96,7 @@ fun Root(model: AppModel) {
     UnlockHost(model)
     PortForwardHost(model)
 
-    model.alert?.let { msg ->
-        AlertDialog(
-            onDismissRequest = { model.alert = null },
-            confirmButton = { TextButton(onClick = { model.alert = null }) { Text("好") } },
-            text = { Text(msg) },
-        )
-    }
+    model.alert?.let { NoticeSheet("", it) { model.alert = null } }
 }
 
 @Composable

@@ -14,6 +14,7 @@ import (
 	"anyremote/internal/clientconn"
 	"anyremote/internal/discovery"
 	"anyremote/internal/host"
+	"anyremote/internal/platform"
 	"anyremote/internal/protocol"
 )
 
@@ -175,26 +176,26 @@ func TestDeviceMenus(t *testing.T) {
 			}
 		}
 	}
-	far1 := []string{"进入桌面", "仅观看", "打开终端", "会话", "浏览电脑文件", "端口转发", "复制名称", "复制地址", "移到分组"}
+	far1 := []string{"进入桌面", "仅观看", "打开终端", "传输", "浏览电脑文件", "端口转发", "复制名称", "复制地址", "移到分组"}
 	menu("Pixel", []string{"设备详情", "复制名称", "移除设备…"}, []string{"断开连接", "移到分组"})
 	menu(hostDisplayName(), []string{"共享与权限", "复制名称"}, []string{"移除设备…", "移到分组"})
 	menu("Studio", append(far1, "连接"), []string{"断开连接", "发送文件"})
 
-	// 会话 on a computer not connected to connects, and lands there.
+	// 传输 on a computer not connected to connects, and lands there.
 	trustOn(t, a, ep, "886644")
 	a.localHost, a.localHostOn = nil, false // Studio is on this machine too, which it wouldn't connect to
-	if err := tt.ChooseMenuItem("会话"); err != nil {
+	if err := tt.ChooseMenuItem("传输"); err != nil {
 		t.Fatal(err)
 	}
 	if !pump(t, tt, 5*time.Second, func() bool { return a.conn != nil && len(a.snapshot.Displays) > 0 }) || a.page != navChat {
-		t.Fatalf("会话 led to page %v, connected %v: %q %q connecting %v, wants %q", a.page, a.conn != nil, a.failedMsg, a.errorBanner, a.connecting, a.desiredEndpoint)
+		t.Fatalf("传输 led to page %v, connected %v: %q %q connecting %v, wants %q", a.page, a.conn != nil, a.failedMsg, a.errorBanner, a.connecting, a.desiredEndpoint)
 	}
 
 	// The computer's own page has the same tabs at its top, level with its name, or right under it in
 	// a narrow window; each leads to its page.
 	for _, w := range []int{1280, 760} {
 		tt.SetSize(w, 800)
-		for label, pg := range map[string]navPage{"会话": navChat, "文件": navFiles, "端口转发": navPorts} {
+		for label, pg := range map[string]navPage{"传输": navChat, "文件": navFiles, "端口转发": navPorts} {
 			a.page = navDevices
 			for _, sc := range a.sidebarComputers() {
 				a.deviceSel = pcKey(sc)
@@ -295,4 +296,68 @@ func TestSidebarDrag(t *testing.T) {
 	if width() != sidebarWidth {
 		t.Fatalf("a double click left it at %v", width())
 	}
+}
+
+// noScreen is a fakeComputer without a screen, as a server is.
+type noScreen struct{ *fakeComputer }
+
+func (noScreen) Permissions() platform.PermissionStatus { return platform.PermissionStatus{} }
+
+// The + atop the sidebar adds a computer; connected to one, it also has a new terminal there and the
+// windows to keep under 进行中. A computer without a screen has no windows to add.
+func TestSidebarAddMenu(t *testing.T) {
+	connect := func(t *testing.T, computer platform.Provider, ready func(a *App) bool) (*App, *ui.Tester) {
+		a, _, tt := macApp(t)
+		a.localHost, a.localHostOn = nil, false // the computer is on this machine too, which it wouldn't connect to
+		_, ep := startFakeHost(t, computer)
+		trustOn(t, a, ep, "886644")
+		a.connectToEndpoint(ep)
+		if !pump(t, tt, 5*time.Second, func() bool { return a.conn != nil && a.snapshot.Host.HostID != "" && ready(a) }) {
+			t.Fatalf("not connected: %+v", a.snapshot)
+		}
+		return a, tt
+	}
+	click := func(t *testing.T, tt *ui.Tester, label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("%v: %v", err, tt.Texts())
+		}
+		tt.Advance(400 * time.Millisecond)
+	}
+
+	t.Run("windows", func(t *testing.T) {
+		notes := protocol.WindowInfo{WindowID: 7, AppName: "Notes", Title: "Shopping"}
+		a, tt := connect(t, newFakeComputer(color.RGBA{40, 90, 160, 255}, notes), func(a *App) bool {
+			return slices.ContainsFunc(a.snapshot.Apps, func(app protocol.AppEntry) bool { return len(app.Windows) > 0 })
+		})
+		click(t, tt, "添加")
+		saveSnap(t, tt, "side_add_menu.png")
+		if !tt.HasText("新建终端") {
+			t.Fatalf("no 新建终端 in the menu: %v", tt.Texts())
+		}
+		// A window chosen there is kept under 进行中.
+		click(t, tt, "添加窗口")
+		saveSnap(t, tt, "side_add_windows.png")
+		click(t, tt, "Notes — Shopping")
+		if len(a.settings.PinnedWindows) != 1 || !tt.HasText("进行中") {
+			t.Fatalf("kept %v: %v", a.settings.PinnedWindows, tt.Texts())
+		}
+		saveSnap(t, tt, "side_add_kept.png")
+		click(t, tt, "添加")
+		click(t, tt, "添加电脑…")
+		if !a.addOpen {
+			t.Fatal("添加电脑 did not open")
+		}
+	})
+	t.Run("no screen", func(t *testing.T) {
+		a, tt := connect(t, noScreen{newFakeComputer(color.RGBA{40, 90, 160, 255})}, func(*App) bool { return true })
+		click(t, tt, "添加")
+		if tt.HasText("添加窗口") {
+			t.Fatalf("windows to add without a screen: %v", tt.Texts())
+		}
+		click(t, tt, "新建终端")
+		if a.page != navTerminals {
+			t.Fatalf("新建终端 led to page %v", a.page)
+		}
+	})
 }

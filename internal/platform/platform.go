@@ -59,6 +59,13 @@ type PhoneScreenReadier interface {
 	PhoneScreenReady(windowID uint32) bool
 }
 
+// PhoneScreenAwayer is a Provider that keeps a display's phone-shaped screen for longer when the
+// device watching it only went to its background, so that coming back is quick. Windows; a Mac keeps
+// it for a while anyway.
+type PhoneScreenAwayer interface {
+	PhoneScreenAway()
+}
+
 type DisplayFitter interface {
 	SetDisplayFit(width, height int, exact bool)
 }
@@ -168,6 +175,12 @@ type AppIconProvider interface {
 // DisplayLister is a Provider that can stream whole displays (protocol.DisplayInfo).
 type DisplayLister interface {
 	ListDisplays() ([]protocol.DisplayInfo, error)
+}
+
+// InputBlocker is a Provider that can tell when the system keeps the input sent from reaching any
+// window: the name of the window in front that is the reason, "" when there is none.
+type InputBlocker interface {
+	InputBlockedBy() string
 }
 
 // PointerShaper is a Provider that can tell what the mouse pointer looks like; ok is false when it

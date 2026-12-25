@@ -23,6 +23,7 @@ const (
 	MsgHello          MessageType = "hello"
 	MsgHelloChallenge MessageType = "hello_challenge"
 	MsgHelloAuth      MessageType = "hello_auth"
+	MsgHelloCode      MessageType = "hello_code" // the computer's part of the approval code
 	MsgHelloAck       MessageType = "hello_ack"
 	MsgError          MessageType = "error"
 	MsgPing           MessageType = "ping"
@@ -60,10 +61,14 @@ const (
 	MsgFileResult         MessageType = "file_result"
 	// The computer's files (文件传输): a client lists a folder and reads a file in pieces; each
 	// answer carries the request's RequestID.
-	MsgFileList         MessageType = "file_list"        // FileListRequest, client to host
-	MsgFileListResult   MessageType = "file_list_result" // FileList, host to client
-	MsgFileRead         MessageType = "file_read"        // FileReadRequest, client to host
-	MsgFileReadResult   MessageType = "file_read_result" // FileReadResult, host to client
+	MsgFileList       MessageType = "file_list"        // FileListRequest, client to host
+	MsgFileListResult MessageType = "file_list_result" // FileList, host to client
+	MsgFileRead       MessageType = "file_read"        // FileReadRequest, client to host
+	MsgFileReadResult MessageType = "file_read_result" // FileReadResult, host to client
+	// A file the computer sends a device: it tells of it, the device takes it with MsgFileRead and says
+	// how that went.
+	MsgFileOffer        MessageType = "file_offer"        // FileOffer, host to client
+	MsgFileOfferResult  MessageType = "file_offer_result" // FileOfferResult, client to host
 	MsgClipboardSync    MessageType = "clipboard_sync"
 	MsgClipboardGet     MessageType = "clipboard_get" // the computer answers with its clipboard_sync
 	MsgUnlockHost       MessageType = "unlock_host"
@@ -156,7 +161,10 @@ type HostInfo struct {
 	UnlockEscrow      bool     `json:"unlock_escrow,omitempty"` // keeps unlock passwords itself (Keep / EscrowKey)
 	ResizedWindows    int      `json:"resized_windows,omitempty"`
 	Addresses         []string `json:"addresses,omitempty"`
-	Port              int      `json:"port"`
+	// PublicKey is the computer's identity key, only in the answer to /api/v1/info: the person's other
+	// devices check with it over Tailscale who they are connected to (clientconn.SameAccount).
+	PublicKey string `json:"public_key,omitempty"`
+	Port      int    `json:"port"`
 	// Power lists the PowerRequest actions the computer can do.
 	Power []string `json:"power,omitempty"`
 	// Wake is how to wake the computer over its network when it sleeps or is off: one entry a
@@ -173,6 +181,9 @@ type HostInfo struct {
 	Spaces bool `json:"spaces,omitempty"`
 	// AppList: the computer lists its installed apps (MsgListApps).
 	AppList bool `json:"app_list,omitempty"`
+	// InputBlockedBy is the name of the window in front when the computer's system lets no mouse or
+	// keys through because of it: on Windows, one that runs as administrator. Only in a StateSnapshot.
+	InputBlockedBy string `json:"input_blocked_by,omitempty"`
 }
 
 // WakeTarget is one network interface to send Wake-on-LAN packets to.
@@ -315,8 +326,8 @@ type HelloRequest struct {
 	PQKexPublicKey string `json:"pq_kex_public_key,omitempty"`
 
 	// The client's account device chain, if it holds one: the seq and hash of its last record. A
-	// computer on the same account lets the client in without a pairing code when the client is active
-	// on the chain the computer holds (auth/account_chain.go).
+	// computer on the same account lets the client ask the person there when the client is active on
+	// the chain the computer holds, and lets it in once allowed (auth/account_chain.go).
 	ChainSeq  uint64 `json:"chain_seq,omitempty"`
 	ChainHead string `json:"chain_head,omitempty"`
 	// ChainTail is the records after the computer's last one, sent on a second try when the computer
@@ -325,6 +336,9 @@ type HelloRequest struct {
 	// AskApproval asks a computer that doesn't trust this device yet to ask the person at it instead of
 	// wanting a pairing code. HelloChallenge.Approval says whether it will.
 	AskApproval bool `json:"ask_approval,omitempty"`
+	// CodeVersion is ApprovalCodeVersion: how the device makes the code both screens show. A computer
+	// asks its person only for a device that makes it the same way.
+	CodeVersion int `json:"code_version,omitempty"`
 	// Peek marks a short connection that only fetches a screen still for the app's device page:
 	// the computer keeps it out of 连接记录 and doesn't tell its person a device connected.
 	Peek bool `json:"peek,omitempty"`
@@ -351,9 +365,21 @@ type HelloChallenge struct {
 	ChainWanted bool   `json:"chain_wanted,omitempty"`
 	ChainSeq    uint64 `json:"chain_seq,omitempty"`
 	// Approval answers HelloRequest.AskApproval: the computer will ask the person at it (who sees the
-	// same auth.ApprovalCode the device shows) after HelloAuth, so no code goes into the channel key.
+	// same securechan.ApprovalCode the device shows) after HelloAuth, so no code goes into the channel key.
 	// The HelloAck can take as long as that person does, up to PairingApprovalTimeout.
 	Approval bool `json:"approval,omitempty"`
+	// CodeCommit commits the computer to its part of that code (securechan.CodeCommit). A device refuses
+	// an Approval without it.
+	CodeCommit string `json:"code_commit,omitempty"`
+}
+
+// ApprovalCodeVersion 2 has both sides' random values in the code; version 1 (up to 0.2.10) could be made
+// to match by someone in between and is no longer accepted.
+const ApprovalCodeVersion = 2
+
+// HelloCode follows HelloAuth when HelloChallenge.Approval was set, before the person is asked.
+type HelloCode struct {
+	Nonce string `json:"nonce"` // the computer's value
 }
 
 // PairingApprovalTimeout is how long a computer waits for its person to allow a device.
@@ -368,6 +394,10 @@ const ErrCodePairingDenied = "pairing_denied"
 type HelloAuth struct {
 	Signature string `json:"signature"` // base64 Ed25519 signature over the securechan transcript hash
 	PIN       string `json:"pin,omitempty"`
+	// CodeNonce is the device's part of the approval code, when the challenge had Approval.
+	CodeNonce string `json:"code_nonce,omitempty"`
+	// TakesFiles means the device answers MsgFileOffer.
+	TakesFiles bool `json:"takes_files,omitempty"`
 	// ChainTail answers HelloChallenge.ChainWanted when no code was asked for. At most MaxChainTail.
 	ChainTail []devicechain.Record `json:"chain_tail,omitempty"`
 }
@@ -707,8 +737,7 @@ func (r StartWindowStreamRequest) WithPrivacy(on bool) StartWindowStreamRequest 
 // StopWindowStreamRequest stops one window's stream (a pane closed); no window ID stops all.
 type StopWindowStreamRequest struct {
 	WindowID uint32 `json:"window_id,omitempty"`
-	// Away: the device's app went to the background, and will likely be back soon. Macs up to 0.2.10
-	// keep their phone-shaped screen longer then; later ones keep it anyway.
+	// Away: the device's app went to the background, and will likely be back soon.
 	Away bool `json:"away,omitempty"`
 }
 
@@ -767,6 +796,23 @@ type FileReadResult struct {
 	Data   []byte `json:"data"`
 	EOF    bool   `json:"eof,omitempty"`
 	Error  string `json:"error,omitempty"`
+}
+
+// FileOffer is a file the computer sends the device, which reads it at Path.
+type FileOffer struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+	Path string `json:"path"`
+	// Tailnet is where the computer's own Tailscale has it, for the device to check whose it is.
+	Tailnet []string `json:"tailnet,omitempty"`
+}
+
+// FileOfferResult is how taking an offered file went.
+type FileOfferResult struct {
+	ID    string `json:"id"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
 }
 
 // FileResult answers a file's last chunk: where it was saved, and whether it was pasted.

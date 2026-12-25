@@ -66,7 +66,7 @@ struct MeView: View {
                     if let d = removing { Task { await model.removeFromAccount(d) } }
                 }
             } message: {
-                Text("它会被退出登录，之后连接要重新输配对码。")
+                Text("它会退出账号，允许过这台手机的电脑也不再让它连接。没允许过这台手机的电脑不会照做，要到那台电脑上移除它。")
             }
         }
     }
@@ -957,13 +957,13 @@ struct SignInForm: View {
             Text(note).foregroundStyle(.green)
         } else if currentWay == .email {
             switch mode {
-            case .signIn: Text("同一账号下的电脑和手机互相认识，连接时不用配对码。")
+            case .signIn: Text("同一账号下的电脑和手机不用配对码，第一次连接在电脑上点允许就行。")
             case .register: Text("注册后去邮箱点验证链接，验证过才能登录。")
             case .reset: Text("填写注册时的邮箱，我们会发一个设置新密码的链接。")
             }
         } else {
             switch mode {
-            case .signIn: Text("同一账号下的电脑和手机互相认识，连接时不用配对码。")
+            case .signIn: Text("同一账号下的电脑和手机不用配对码，第一次连接在电脑上点允许就行。")
             case .register: Text("注册后会给你一个恢复码，请抄下来：忘了密码或设备都丢了时靠它找回。")
             case .reset: Text("恢复码是注册时给你的那串字符。")
             }
@@ -1478,7 +1478,7 @@ struct ApprovalAlert: ViewModifier {
                 Button("稍后", role: .cancel) { dismissed.insert(a.id) }
             }
         } message: {
-            Text("先确认那台设备上显示的也是 \(current?.code ?? "")。批准后，它连你账号下的电脑不用配对码。")
+            Text("先确认那台设备上显示的也是 \(current?.code ?? "")。批准后，它就加入你的账号；第一次连每台电脑，还要在电脑上点允许。")
         }
     }
 }

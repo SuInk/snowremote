@@ -34,7 +34,6 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.StayCurrentPortrait
 import androidx.compose.material.icons.outlined.SwapHoriz
-import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -90,7 +89,6 @@ val StreamBarItem.icon: ImageVector
 val DisplayItem.icon: ImageVector
     get() = when (this) {
         DisplayItem.REFLOW -> Icons.Outlined.StayCurrentPortrait
-        DisplayItem.RATIO -> Icons.Outlined.AspectRatio
         DisplayItem.TURN -> Icons.Outlined.ScreenRotation
         DisplayItem.FIT_WIDTH -> Icons.Outlined.SwapHoriz
         DisplayItem.QUALITY -> Icons.Outlined.HighQuality

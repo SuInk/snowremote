@@ -27,6 +27,9 @@ final class SavedTerminalsTests: XCTestCase {
         let c = Computer(id: "h", name: "Mac", reach: .tailscale)
         XCTAssertEqual(PinnedApps.listed("[]", raw(["qq", "word"]), c).map(\.appID), [])
         XCTAssertEqual(PinnedApps.listed(raw(["word"]), raw(["qq"]), c).map(\.appID), ["word"])
+        // + offers both, each once.
+        XCTAssertEqual(PinnedApps.pickable(raw(["word"]), raw(["qq", "word"]), host: "h").map(\.appID), ["qq", "word"])
+        XCTAssertEqual(PinnedApps.pickable(raw(["word"]), raw(["qq"]), host: "other"), [])
         XCTAssertEqual(PinnedApps.listed("[]", raw(["qq", "word"]), c, query: "qq").map(\.appID), ["qq"]) // a search still finds it
     }
 }

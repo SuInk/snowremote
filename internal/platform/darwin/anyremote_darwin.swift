@@ -4608,46 +4608,68 @@ private final class ARVideoDecoder {
     }
 }
 
-private let arVideoDecoder = ARVideoDecoder()
-private let arVideoDecoderLock = NSLock()
+/// The decoders by number, one for each window that shows a stream, made as they are first used.
+private final class ARVideoDecoders {
+    static let shared = ARVideoDecoders()
+    private let lock = NSLock()
+    private var all: [Int32: (ARVideoDecoder, NSLock)] = [:]
+
+    /// Runs body with decoder id, which nothing else uses meanwhile; the others go on decoding.
+    func with<T>(_ id: Int32, _ body: (ARVideoDecoder) -> T) -> T {
+        lock.lock()
+        let (decoder, own) = all[id] ?? (ARVideoDecoder(), NSLock())
+        all[id] = (decoder, own)
+        lock.unlock()
+        own.lock()
+        defer { own.unlock() }
+        return body(decoder)
+    }
+
+    func free(_ id: Int32) {
+        lock.lock()
+        let gone = all.removeValue(forKey: id)
+        lock.unlock()
+        guard let (decoder, own) = gone else { return }
+        own.lock()
+        defer { own.unlock() }
+        decoder.reset()
+    }
+}
 
 @_cdecl("ar_vdec_decode")
-public func ar_vdec_decode(_ data: UnsafePointer<UInt8>?, _ n: Int32, _ hevc: Int32,
+public func ar_vdec_decode(_ id: Int32, _ data: UnsafePointer<UInt8>?, _ n: Int32, _ hevc: Int32,
                            _ y: UnsafeMutablePointer<UInt8>, _ yCap: Int32,
                            _ uv: UnsafeMutablePointer<UInt8>, _ uvCap: Int32,
                            _ info: UnsafeMutablePointer<Int32>) -> Int32 {
-    arVideoDecoderLock.lock()
-    defer { arVideoDecoderLock.unlock() }
     let buf = (data != nil && n > 0) ? UnsafeBufferPointer(start: data, count: Int(n)) : UnsafeBufferPointer(start: nil, count: 0)
-    return arVideoDecoder.decode(buf, hevc: hevc != 0,
-                                 y: y, yCap: Int(yCap), uv: uv, uvCap: Int(uvCap), info: info)
+    return ARVideoDecoders.shared.with(id) {
+        $0.decode(buf, hevc: hevc != 0, y: y, yCap: Int(yCap), uv: uv, uvCap: Int(uvCap), info: info)
+    }
 }
 
 @_cdecl("ar_vdec_decode_rgba")
-public func ar_vdec_decode_rgba(_ data: UnsafePointer<UInt8>?, _ n: Int32, _ hevc: Int32,
+public func ar_vdec_decode_rgba(_ id: Int32, _ data: UnsafePointer<UInt8>?, _ n: Int32, _ hevc: Int32,
                                 _ rgba: UnsafeMutablePointer<UInt8>, _ rgbaCap: Int32,
                                 _ info: UnsafeMutablePointer<Int32>) -> Int32 {
-    arVideoDecoderLock.lock()
-    defer { arVideoDecoderLock.unlock() }
     let buf = (data != nil && n > 0) ? UnsafeBufferPointer(start: data, count: Int(n)) : UnsafeBufferPointer(start: nil, count: 0)
-    return arVideoDecoder.decodeRGBA(buf, hevc: hevc != 0,
-                                     rgba: rgba, rgbaCap: Int(rgbaCap), info: info)
+    return ARVideoDecoders.shared.with(id) {
+        $0.decodeRGBA(buf, hevc: hevc != 0, rgba: rgba, rgbaCap: Int(rgbaCap), info: info)
+    }
 }
 
 /// 1: the last video was decoded by the chip; 0: in software; -1: none decoded yet.
 @_cdecl("ar_vdec_hardware")
-public func ar_vdec_hardware() -> Int32 {
-    arVideoDecoderLock.lock()
-    defer { arVideoDecoderLock.unlock() }
-    return arVideoDecoder.hardware
+public func ar_vdec_hardware(_ id: Int32) -> Int32 {
+    return ARVideoDecoders.shared.with(id) { $0.hardware }
 }
 
 @_cdecl("ar_vdec_reset")
-public func ar_vdec_reset() {
-    arVideoDecoderLock.lock()
-    defer { arVideoDecoderLock.unlock() }
-    arVideoDecoder.reset()
+public func ar_vdec_reset(_ id: Int32) {
+    ARVideoDecoders.shared.with(id) { $0.reset() }
 }
+
+@_cdecl("ar_vdec_free")
+public func ar_vdec_free(_ id: Int32) { ARVideoDecoders.shared.free(id) }
 
 // MARK: - Skydive
 

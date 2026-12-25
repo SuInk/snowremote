@@ -539,8 +539,7 @@ func Dial(ctx context.Context, network, addr string) (conn net.Conn, viaNode boo
 		log.Printf("[tailnet] dial %s through WireGuard: %v; trying the system network", addr, err)
 	}
 	if Usable(addr) {
-		resuming.Lock() // back from the background: not before the node has new sockets
-		resuming.Unlock()
+		waitResumed(ctx) // back from the background: not before the node has new sockets
 		n.mu.Lock()
 		srv := n.srv
 		n.mu.Unlock()
@@ -625,8 +624,8 @@ func Hostname(name string) string {
 type Owned struct {
 	Login string // the Tailscale account it is on
 	Same  bool   // that is this machine's account too
-	// BuiltIn: it is on the tailnet by the Tailscale built into AnyRemote, which someone signed in to
-	// there, and not by a Tailscale app of its own.
+	// BuiltIn: it is named as the Tailscale built into AnyRemote names itself. Anyone can take such a
+	// name, so it is never a reason to let a device in.
 	BuiltIn bool
 }
 

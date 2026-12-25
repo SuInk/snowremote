@@ -138,7 +138,7 @@ struct BarIcon: View {
 /// A choice in 屏幕.
 enum DisplayItem: String, EditableItem {
     // How the picture lies on the phone, one of the first three at a time; then its quality.
-    case reflow, fitWidth, handheld, ratio, turn, quality
+    case reflow, fitWidth, handheld, turn, quality
 
     static let key = "streamDisplay"
 
@@ -147,7 +147,6 @@ enum DisplayItem: String, EditableItem {
     var title: String {
         switch self {
         case .quality: return "画质"
-        case .ratio: return "画面比例"
         case .turn: return "显示方向"
         default: return mode?.title ?? rawValue
         }
@@ -156,7 +155,6 @@ enum DisplayItem: String, EditableItem {
     var symbol: String {
         switch self {
         case .quality: return "sparkles.tv"
-        case .ratio: return "aspectratio"
         case .turn: return "rotate.right"
         default: return mode?.symbol ?? "rectangle"
         }

@@ -30,11 +30,13 @@ type AccountSession struct {
 }
 
 type chainAgent struct {
-	mu      sync.Mutex
-	cancel  context.CancelFunc
-	wake    chan struct{}
-	lastErr string
-	lastOK  time.Time
+	mu       sync.Mutex
+	cancel   context.CancelFunc
+	wake     chan struct{}
+	lastErr  string
+	lastOK   time.Time
+	refresh  func()    // SetChainRefresh
+	caughtUp time.Time // when a connecting device last had the chain read
 }
 
 // SetAccountSession starts keeping the account chain fresh with this sign-in, replacing any before;
@@ -118,9 +120,10 @@ func (s *Server) keepChainFresh(ctx context.Context, sess AccountSession, wake c
 		s.chainAgent.mu.Unlock()
 		if err != nil {
 			if account.IsUnauthorized(err) {
-				// Signed out, or taken off the account: trust nobody through it, and stop.
+				// Taken off the account, or the account is gone. Any device on it can do that, so the
+				// ones let in here stay; no new one can ask through it.
 				log.Printf("account: signed out of the account service (%v); dropping the account chain", err)
-				s.ClearAccountChain()
+				s.LoseAccountChain()
 				return
 			}
 			if !errors.Is(err, account.ErrUnreachable) {
@@ -137,13 +140,54 @@ func (s *Server) keepChainFresh(ctx context.Context, sess AccountSession, wake c
 }
 
 // SetAccountChain gives this computer its account's device chain (from the account service, once the
-// computer is let in): devices active on it connect without a pairing code. See auth.SetAccountChain.
+// computer is let in): devices active on it may ask to connect, and come in once allowed here. See
+// auth/account_chain.go.
 func (s *Server) SetAccountChain(accountID string, recs []devicechain.Record) error {
 	if err := s.auth.SetAccountChain(accountID, recs); err != nil {
 		return err
 	}
 	s.dropUntrustedAccountClients()
 	return nil
+}
+
+// SetChainRefresh sets what reads the account's chain anew from the service, in the background, and hands
+// it to SetAccountChain: used when a device connects that knows of records this computer lacks. Without it
+// the computer's own sign-in (SetAccountSession) does.
+func (s *Server) SetChainRefresh(fn func()) {
+	s.chainAgent.mu.Lock()
+	s.chainAgent.refresh = fn
+	s.chainAgent.mu.Unlock()
+}
+
+const (
+	chainCatchUpWait  = 4 * time.Second  // how long a connecting device waits for the newer chain
+	chainCatchUpEvery = 10 * time.Second // anyone can say they know more: the service isn't asked more often
+)
+
+// catchUpChain has the chain read from the service, and waits until this computer is no longer behind
+// (seq, head) or that takes too long.
+func (s *Server) catchUpChain(seq uint64, head string) {
+	a := &s.chainAgent
+	a.mu.Lock()
+	refresh, own := a.refresh, a.wake != nil
+	due := time.Since(a.caughtUp) >= chainCatchUpEvery
+	if (refresh != nil || own) && due {
+		a.caughtUp = time.Now()
+	}
+	a.mu.Unlock()
+	if refresh == nil && !own {
+		return
+	}
+	if due {
+		if refresh != nil {
+			refresh()
+		} else {
+			s.RefreshAccountChain()
+		}
+	}
+	for end := time.Now().Add(chainCatchUpWait); s.auth.ChainWants(seq, head) && time.Now().Before(end); {
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // IsAccountDevice reports whether a device is active on the account chain this computer holds.
@@ -160,18 +204,26 @@ func (s *Server) IsAccountDevice(deviceID string) bool {
 	return ok
 }
 
-// ClearAccountChain forgets the account chain (signed out) and drops the devices let in through it.
+// LoseAccountChain forgets the account chain when the account service no longer knows this computer's
+// sign-in: the devices let in here stay in (auth.LoseAccountChain).
+func (s *Server) LoseAccountChain() {
+	s.auth.LoseAccountChain()
+	s.dropUntrustedAccountClients()
+}
+
+// ClearAccountChain forgets the account chain (the person signed out here) and drops the devices let in through it.
 func (s *Server) ClearAccountChain() {
 	s.auth.ClearAccountChain()
 	s.dropUntrustedAccountClients()
 }
 
-// dropUntrustedAccountClients disconnects clients that were let in through the account and no longer are on it.
+// dropUntrustedAccountClients disconnects clients that were let in through the account and no longer are,
+// or that a removal from it shut out.
 func (s *Server) dropUntrustedAccountClients() {
 	s.clientsMu.Lock()
 	var drop []*clientConn
 	for c := range s.clients {
-		if c.authed && c.viaAccount && !s.auth.IsTrusted(c.deviceID, c.devicePub) {
+		if c.authed && (c.viaAccount || s.auth.RemovedFromAccount(c.deviceID)) && !s.auth.IsTrusted(c.deviceID, c.devicePub) {
 			drop = append(drop, c)
 		}
 	}

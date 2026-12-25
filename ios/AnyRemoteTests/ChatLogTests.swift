@@ -52,4 +52,22 @@ final class ChatLogTests: XCTestCase {
         XCTAssertEqual(shortHomePath("/Users/me/Downloads/AnyRemote/a.png"), "~/Downloads/AnyRemote/a.png")
         XCTAssertEqual(shortHomePath("/tmp/a"), "/tmp/a")
     }
+
+    func testAFileThatArrivesIsKeptBesideTheOneOfItsName() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let from = dir.appendingPathComponent("from"), to = dir.appendingPathComponent("to")
+        try FileManager.default.createDirectory(at: from, withIntermediateDirectories: true)
+        var names: [String] = []
+        for s in ["1", "2"] {
+            let f = from.appendingPathComponent("照片.jpg")
+            try Data(s.utf8).write(to: f)
+            names.append(try ChatModel.keep(f, in: to).lastPathComponent)
+        }
+        XCTAssertEqual(names, ["照片.jpg", "照片 (2).jpg"])
+        XCTAssertEqual(try String(contentsOf: to.appendingPathComponent("照片.jpg"), encoding: .utf8), "1")
+        XCTAssertFalse(ChatItem(hostID: "a", kind: .got).mine)
+        XCTAssertEqual(ChatModel.gotLine(from: "Mac", name: "a.txt", count: 1), "Mac 发来 a.txt")
+        XCTAssertEqual(ChatModel.gotLine(from: "Mac", name: "a.txt", count: 3), "Mac 发来 3 个文件")
+    }
 }

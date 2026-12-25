@@ -22,7 +22,7 @@ func (c *Client) CheckAlive(wait, quietFor time.Duration, quiet func()) bool {
 	// By the clock on the wall: the other one, which the read deadline goes by, may stand still
 	// while the phone sleeps.
 	if at := c.heard.Load(); at != 0 && time.Now().UnixNano()-at > int64(surelyGone) {
-		_ = c.ws.SetReadDeadline(time.Now())
+		c.wire.giveUp()
 		return false
 	}
 	began := time.Now()
@@ -40,7 +40,7 @@ func (c *Client) CheckAlive(wait, quietFor time.Duration, quiet func()) bool {
 		}
 		gone := time.Since(began)
 		if gone >= wait {
-			_ = c.ws.SetReadDeadline(time.Now())
+			c.wire.giveUp()
 			return false
 		}
 		if quiet != nil && gone >= quietFor {

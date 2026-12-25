@@ -172,11 +172,14 @@ private fun TerminalList(model: AppModel, snap: StateSnapshot?, others: List<Com
 
 /// What is at the right of a computer's name: ⋯, and + for a new terminal there. Not connected yet, it connects first.
 @Composable
-private fun TerminalActions(model: AppModel, c: Computer) = Row {
-    ComputerDots(model, c, AppModel.Tab.TERMINALS)
-    IconButton(onClick = { model.open(ComputerPlace.NEW_TERMINAL, c) }) {
-        Icon(Icons.Filled.Add, "在 ${c.name} 上新建终端", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+private fun TerminalActions(model: AppModel, c: Computer) =
+    HeaderActions(model, c, AppModel.Tab.TERMINALS, "在 ${c.name} 上新建终端") { model.open(ComputerPlace.NEW_TERMINAL, c) }
+
+/// ⋯ and + at the right of a computer's name.
+@Composable
+fun HeaderActions(model: AppModel, c: Computer, page: AppModel.Tab, label: String, add: () -> Unit) = Row {
+    ComputerDots(model, c, page)
+    IconButton(onClick = add) { Icon(Icons.Filled.Add, label, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
 }
 
 /// A terminal kept from when its computer was connected: a tap connects and goes back into it.

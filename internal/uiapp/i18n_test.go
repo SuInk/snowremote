@@ -66,3 +66,27 @@ func TestTrSaysEnglish(t *testing.T) {
 		t.Errorf("unknown text = %q, want it unchanged", got)
 	}
 }
+
+func TestThisMacElsewhere(t *testing.T) {
+	for mac, want := range map[string]string{
+		"其他设备控制这台 Mac":           "其他设备控制这台电脑",
+		"已关闭。这台 Mac 仍然可以去连别的电脑。": "已关闭。这台电脑仍然可以去连别的电脑。",
+		"%s 连上了这台 Mac":           "%s 连上了这台电脑",
+		"此 Mac":                  "这台电脑",
+		"This Mac's public key":  "This computer's public key",
+	} {
+		if got := notMac.Replace(mac); got != want {
+			t.Errorf("%q = %q, want %q", mac, got, want)
+		}
+	}
+	// What the texts say of a Mac otherwise is about Macs, not this computer.
+	var en map[string]string
+	if err := json.Unmarshal(enCatalog, &en); err != nil {
+		t.Fatal(err)
+	}
+	for zh, text := range en {
+		if strings.Contains(notMac.Replace(zh), "这台 Mac") || strings.Contains(notMac.Replace(text), "this Mac") {
+			t.Errorf("%q still says this Mac", zh)
+		}
+	}
+}

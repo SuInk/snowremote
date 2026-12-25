@@ -19,18 +19,9 @@ final class ComputerEditTests: XCTestCase {
     func testTheModeIsForDesktopAndWindows() {
         var e = was
         e.mode = .fitWidth
-        e.size = "1440x900"
         var want = ComputerPrefs()
         want.mode = PortraitMode.fitWidth.rawValue
         want.windowMode = PortraitMode.fitWidth.rawValue
-        want.screen = "1440x900"
-        want.windowScreen = "1440x900"
-        let picked = e.applied(to: ComputerPrefs(), from: was)
-        XCTAssertEqual(picked, want)
-        // Phone-shaped again: no resolution of its own.
-        var back = e
-        back.mode = .reflow
-        XCTAssertNil(back.applied(to: picked, from: e).screen)
-        XCTAssertNil(back.applied(to: picked, from: e).windowScreen)
+        XCTAssertEqual(e.applied(to: ComputerPrefs(), from: was), want)
     }
 }

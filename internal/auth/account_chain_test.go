@@ -39,6 +39,7 @@ func chainFor(t *testing.T, acct string, devs ...*Store) []devicechain.Record {
 func TestAccountChainStore(t *testing.T) {
 	dir := t.TempDir()
 	host, _ := LoadOrCreateStore(dir, "")
+	host.KeepAccess()
 	phone, _ := LoadOrCreateStore(t.TempDir(), "")
 	other, _ := LoadOrCreateStore(t.TempDir(), "")
 	pk := phone.Identity().PublicKeyBase64()
@@ -66,6 +67,7 @@ func TestAccountChainStore(t *testing.T) {
 
 	// Kept across restarts; a chain edited on disk is ignored.
 	again, _ := LoadOrCreateStore(dir, "")
+	again.KeepAccess()
 	if !again.IsTrusted(phone.Identity().DeviceID, pk) {
 		t.Fatal("chain not kept")
 	}
@@ -73,8 +75,9 @@ func TestAccountChainStore(t *testing.T) {
 	raw, _ := os.ReadFile(path)
 	_ = os.WriteFile(path, []byte(strings.Replace(string(raw), `"seq":2`, `"seq":3`, 1)), 0o600)
 	tampered, _ := LoadOrCreateStore(dir, "")
-	if tampered.IsTrusted(phone.Identity().DeviceID, pk) {
-		t.Fatal("trusted through a tampered chain")
+	tampered.KeepAccess()
+	if tampered.IsChainPeer(phone.Identity().DeviceID, pk) {
+		t.Fatal("took a tampered chain")
 	}
 
 	host.ClearAccountChain()

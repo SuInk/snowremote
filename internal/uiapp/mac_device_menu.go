@@ -30,7 +30,7 @@ func (a *App) enterDeviceDesktop(d sideDevice, viewOnly bool) {
 	a.page = navDevices
 }
 
-// openDevicePage shows one of a computer's pages (终端, 会话…), connecting to it first when it isn't.
+// openDevicePage shows one of a computer's pages (终端, 传输…), connecting to it first when it isn't.
 func (a *App) openDevicePage(d sideDevice, pg navPage) {
 	a.deviceSel = d.key
 	if a.sideConnected(d.pc) && a.conn != nil {
@@ -52,7 +52,7 @@ func (a *App) buildDeviceMenu(c *ui.Context, m *ui.Menu, d sideDevice) {
 		if a.canWake(d.offline.DeviceID) && m.Item(tr("唤醒")).Chosen() {
 			a.wakeAndOpen(d, navDevices)
 		}
-		if m.Item(tr("会话")).Chosen() {
+		if m.Item(tr("传输")).Chosen() {
 			a.openTab(d, navChat)
 		}
 		a.detailsMenuItem(m, d)
@@ -60,6 +60,9 @@ func (a *App) buildDeviceMenu(c *ui.Context, m *ui.Menu, d sideDevice) {
 		a.copyMenuItems(c, m, d.name, nil)
 		a.clearRecordsItem(m, d)
 	case devPhone:
+		if a.phoneControlling(d.phone) && m.Item(tr("发送文件")).Chosen() {
+			a.askSendTo(d.phone.id, d.name)
+		}
 		a.detailsMenuItem(m, d)
 		if a.localHost != nil && m.Item(tr("共享与权限")).Chosen() {
 			a.page, a.prefsSub = navPreferences, "host"
@@ -123,7 +126,7 @@ func (a *App) computerMenu(c *ui.Context, m *ui.Menu, d sideDevice) {
 				}
 			}
 		}
-		if m.Item(tr("会话")).Chosen() {
+		if m.Item(tr("传输")).Chosen() {
 			a.openDevicePage(d, navChat)
 		}
 		if m.Item(tr("浏览电脑文件")).Chosen() {

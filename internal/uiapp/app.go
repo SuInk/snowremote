@@ -12,6 +12,7 @@ import (
 	"net"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,6 +30,7 @@ import (
 	"anyremote/internal/host"
 	"anyremote/internal/platform"
 	"anyremote/internal/protocol"
+	"anyremote/internal/securechan"
 	"anyremote/internal/sshconn"
 	"anyremote/internal/tailnet"
 	"anyremote/internal/wgnet"
@@ -77,6 +79,7 @@ type App struct {
 	aiLast               map[string]protocol.AIStatus // what each AI window/terminal was doing at the last snapshot
 	aiHost               string                       // the computer both are about
 	aiUnseen             map[string]bool              // finished while not open here: shown as 待回复
+	viewerSaid           viewerSeen                   // what this viewer last said it has in front (viewer_seen.go)
 	showOfflineComputers bool
 	sideFolded           map[string]bool // sidebar sections folded away, by key
 	sideHidden           bool            // the Mac sidebar is collapsed (⌘\)
@@ -191,6 +194,7 @@ type App struct {
 	endpointInput    string
 	desiredEndpoint  string
 	desiredEndpoints []string
+	desiredHost      string // the ID of the computer picked, "" when only its address is known
 	dialCancel       context.CancelFunc
 	reconnecting     bool
 	reconnectAttempt int
@@ -270,7 +274,9 @@ type App struct {
 
 	peekState                               // the other computers' windows on the desktop 窗口 page (remote_apps.go)
 	desktopStreamState                      // a window open on the desktop, taking the mouse and keys (desktop_stream.go)
-	macChatState                            // 会话 (mac_chat.go)
+	macChatState                            // 传输 (mac_chat.go)
+	gotFiles           map[string]*gotFiles // files devices sent lately, by device (files_between.go)
+	besideState                             // the pictures in windows of this app beside the main one (beside.go)
 	deskPageState                           // the pages' searches (desk_bar.go)
 	recordState                             // what was last seen of each computer (records.go)
 	macPortsState                           // 端口转发 (mac_ports.go)
@@ -301,6 +307,8 @@ type Options struct {
 	// Viewer starts the app as one remote window's own window (viewer.go): no sidebar, its own
 	// Dock icon, gone when closed.
 	Viewer bool
+	// Beside is a viewer that is another window of the main app, not an app of its own (beside.go).
+	Beside bool
 }
 
 func New(opts Options) (*App, error) {
@@ -339,6 +347,8 @@ func New(opts Options) (*App, error) {
 		endpointInput:     ep,
 		autoOpenWinID:     opts.AutoOpenWindowID,
 		viewer:            opts.Viewer,
+		beside:            opts.Beside,
+		vdec:              platform.NewVideoDecoder(),
 		sideHidden:        opts.Viewer,
 		frameSlot:         make(chan protocol.VideoFrame, 1),
 		videoQ:            make(chan protocol.VideoFrame, 48),
@@ -353,10 +363,11 @@ func New(opts Options) (*App, error) {
 		go a.records.cipher() // the Keychain takes a moment
 	}
 	a.setupAccount()
-	if a.settings.TailnetOn && tailnetAutoStart && (!opts.Viewer || viewerNeedsTailnet(ep)) {
+	// The main app's nodes serve the windows beside it too.
+	if a.settings.TailnetOn && tailnetAutoStart && !opts.Beside && (!opts.Viewer || viewerNeedsTailnet(ep)) {
 		a.startTailnet()
 	}
-	if a.settings.WireGuardOn && tailnetAutoStart {
+	if a.settings.WireGuardOn && tailnetAutoStart && !opts.Beside {
 		a.startWireGuard()
 	}
 
@@ -632,15 +643,30 @@ func (a *App) toggleStreamKeyboard(winW, winH, bottomSafe float32) {
 
 func (a *App) AttachWindow(win *mygo.Window) {
 	a.win = win
-	if !a.viewer {
+	if a.viewer {
+		if !a.beside {
+			besides.first = a
+		}
+		win.OnFocus(func() { a.runUI(func() { a.noteViewerSeen(true) }) })
+		win.OnBlur(func() { a.runUI(func() { a.noteViewerSeen(false) }) })
+	} else {
 		updateBusy = a.remoteBusy
 	}
 	win.OnClosed(func() {
 		a.cleanup()
-		if a.viewer {
+		switch {
+		case a.beside:
+			a.besideClosed()
+		case a.viewer:
+			besides.first = nil
+			if len(besides.list) > 0 {
+				besides.quitAfter = true // the app's other windows stay
+				return
+			}
 			mygo.App.Quit()
 		}
 	})
+	win.OnFocus(a.claimSound)
 	if !a.viewer {
 		a.stayInMenuBar(win)
 		a.runUI(a.syncTray) // there before the window can be closed
@@ -677,6 +703,7 @@ func (a *App) AttachWindow(win *mygo.Window) {
 			case <-a.scanCtx.Done():
 				return
 			case <-secTick.C:
+				a.watchViewerSeen()
 				// The pairing code's countdown on 本机被控 ticks once a second.
 				if a.hostPageVisible.Load() {
 					a.runUI(func() {})
@@ -699,18 +726,21 @@ func (a *App) AttachWindow(win *mygo.Window) {
 }
 
 func (a *App) cleanup() {
+	a.noteViewerSeen(false)
 	a.hostKeep = false
 	a.OnAppSuspendOrExit()
 	a.scanStop()
 	a.stopAllPeeks()
 	a.stopAllForwards()
 	a.disconnectRemote()
+	a.letSoundGo()
 	a.records.flush()
 	a.stopEmbeddedHost()
 	for _, t := range a.sshTerms {
 		a.closeSSHTerm(t)
 	}
 	a.closeAllDesks()
+	a.vdec.Close()
 }
 
 // OnAppSuspendOrExit immediately restores any mobile-resized Mac desktop windows when the iPhone app
@@ -822,13 +852,15 @@ func (a *App) startEmbeddedHost() {
 		a.localHostErr = fmt.Sprintf(tr("端口 %d 已被占用"), protocol.DefaultPort)
 		return
 	}
-	// Devices on this computer's AnyRemote account, or on its Tailscale account: no pairing code, no asking.
+	// Devices on this computer's AnyRemote or Tailscale account, each once allowed here.
 	srv.SetAccess(!a.settings.AccountControlOff, false)
 	srv.SetAccountOnly(true)
 	srv.SetPairingApprover(a.askLANDevice)
 	srv.SetLANAsking(!a.settings.LANAskOff)
+	srv.SetChainRefresh(func() { a.runUI(a.refreshAccount) })
 	srv.SetClipboardSharing(!a.settings.ClipboardShareOff)
 	srv.OnDeviceConnected(a.noteDeviceConnected)
+	srv.OnFileReceived(a.noteFileReceived)
 	a.localHost = srv
 	a.localHostCtx = ctx
 	a.localHostCancel = cancel
@@ -885,7 +917,7 @@ func (a *App) View(c *ui.Context) {
 		}
 	}
 drained:
-	if windowHidden.Load() {
+	if windowHidden.Load() && !a.viewer {
 		ui.Box(c) // put away in the menu bar: nothing to draw, nor pictures to fetch for it
 		return
 	}
@@ -1193,20 +1225,39 @@ func (a *App) renderWindowsNotices(c *ui.Context) {
 		a.renderRemoteLockCard(c, "winhome-ulk")
 	}
 
-	if runtime.GOOS == "darwin" && a.isControllingLocalMac() && (!a.permScreenOK || !a.permAccessOK) {
-		groupedCard(c, func() {
-			if !a.permScreenOK {
-				a.renderPermStatusRow(c, screenRecordingTitle(), tr("点下方窗口将直接弹系统授权框"), a.permScreenOK, permissionflow.ScreenRecording, true)
-			}
-			if !a.permScreenOK && !a.permAccessOK {
-				ui.Divider(c)
-			}
-			if !a.permAccessOK {
-				a.renderPermStatusRow(c, accessibilityTitle(), tr("开启后允许触控点击与打字"), a.permAccessOK, permissionflow.Accessibility, false)
-			}
-		})
-	}
+	a.renderPermsNeeded(c, tr("点下方窗口将直接弹系统授权框"))
+}
 
+// permsNeeded: the computer shown lacks a permission that renderPermsNeeded tells of.
+func (a *App) permsNeeded() bool {
+	if a.isControllingLocalMac() {
+		return !a.permScreenOK || !a.permAccessOK
+	}
+	return remotePermsNeeded(a.snapshot.Host)
+}
+
+// renderPermsNeeded is the permissions macOS hasn't granted on the computer shown, on its 主页's
+// picture and atop its windows: on this Mac with the way to grant them, on another one in words, as only someone there
+// can. screenDesc is what 屏幕录制 is for there.
+func (a *App) renderPermsNeeded(c *ui.Context, screenDesc string) {
+	if !a.isControllingLocalMac() {
+		renderRemotePermsNeeded(c, a.snapshot.Host)
+		return
+	}
+	if !a.permsNeeded() {
+		return
+	}
+	groupedCard(c, func() {
+		if !a.permScreenOK {
+			a.renderPermStatusRow(c, screenRecordingTitle(), screenDesc, false, permissionflow.ScreenRecording, true)
+		}
+		if !a.permScreenOK && !a.permAccessOK {
+			ui.Divider(c)
+		}
+		if !a.permAccessOK {
+			a.renderPermStatusRow(c, accessibilityTitle(), tr("开启后允许触控点击与打字"), false, permissionflow.Accessibility, false)
+		}
+	})
 }
 
 // hostDisplayName names the computer this app is connected to, for the top of the windows page.
@@ -1780,6 +1831,7 @@ func (a *App) connectToEndpoints(rawCands []string) {
 	a.disconnectRemote()
 	a.desiredEndpoint = endpoint
 	a.desiredEndpoints = cands
+	a.desiredHost = a.hostAt(cands)
 	a.connecting = true
 	a.connectingSince = time.Now()
 	if a.win != nil {
@@ -1792,6 +1844,23 @@ func (a *App) connectToEndpoints(rawCands []string) {
 	a.reconnectSeq++
 	seq := a.reconnectSeq
 	a.dialEndpointAsync(endpoint, false, seq)
+}
+
+// hostAt is the ID of the computer listed at cands, "" when none is, or several are: whoever answers
+// there must be that one (clientconn.ConnectOptions.ExpectedHostID).
+func (a *App) hostAt(cands []string) string {
+	found := ""
+	for _, dh := range a.discovered {
+		id := dh.Host.HostID
+		if !securechan.IsHostID(id) || !slices.ContainsFunc(append([]string{dh.Endpoint}, dh.Others...), func(ep string) bool { return slices.Contains(cands, ep) }) {
+			continue
+		}
+		if found != "" && found != id {
+			return ""
+		}
+		found = id
+	}
+	return found
 }
 
 // isOwnEndpoint reports whether an endpoint is this device's own host: a loopback address. The host
@@ -1847,6 +1916,11 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 	dialCtx, dialCancel := context.WithCancel(a.scanCtx)
 	a.dialCancel = dialCancel
 	rowEP := endpoint
+	takeOffers := a.noteOffer
+	if a.viewer {
+		takeOffers = nil
+	}
+	expect := a.desiredHost
 	go func() {
 		defer dialCancel()
 		ep, preConn, preVia := clientconn.RaceEndpoints(dialCtx, cands)
@@ -1889,6 +1963,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 						}
 					})
 				},
+				OnFileOffer: takeOffers,
 				OnAudio: func(vf protocol.VideoFrame) {
 					if a.audioPlaying.Load() {
 						platform.PlayAudioPacket(int(vf.Width), int(vf.Height), vf.Data)
@@ -1933,7 +2008,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				},
 				OnClipboard: func(text string) {
 					a.runUI(func() {
-						// 会话 shows it (mac_chat.go). The same again isn't put over what was copied here since.
+						// 传输 shows it (mac_chat.go). The same again isn't put over what was copied here since.
 						if a.noteRemoteClipboard(text) && a.settings.AutoClipboardSync && a.hasSvc {
 							a.services.WriteClipboard(text)
 						}
@@ -2015,6 +2090,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			ForceTCP:            forceTCP,
 			PreDialedConn:       preConn,
 			PreDialedViaTailnet: preVia,
+			ExpectedHostID:      expect,
 			Callbacks:           makeCallbacks(),
 			Context:             dialCtx,
 			// Only for a computer the user picked, never for a connection the app makes by itself.
@@ -2023,14 +2099,21 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			OnApproval:  onApproval,
 		})
 		if err != nil && !errors.Is(err, clientconn.ErrSelfConnect) && dialCtx.Err() == nil {
-			if fb := overlayFallback(cands, ep); fb != "" {
+			fb := overlayFallback(cands, ep)
+			if fb == "" && errors.Is(err, securechan.ErrHostIDMismatch) {
+				// Another computer has this address now (or pretends to): the one picked may be at another.
+				if i := slices.IndexFunc(cands, func(c string) bool { return c != ep }); i >= 0 {
+					fb = cands[i]
+				}
+			}
+			if fb != "" {
 				cli, snap, err = clientconn.Connect(clientconn.ConnectOptions{
 					Endpoint:   fb,
 					Store:      a.authStore,
 					ICEServers: protocol.DefaultSTUN(),
 					ForceTCP:   forceTCP,
 					Callbacks:  makeCallbacks(),
-					Context:    dialCtx, AskApproval: mayAsk, OnApproval: onApproval,
+					Context:    dialCtx, ExpectedHostID: expect, AskApproval: mayAsk, OnApproval: onApproval,
 				})
 			}
 		}
@@ -2061,10 +2144,18 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					a.desiredEndpoint = ""
 					a.desiredEndpoints = nil
 					a.wantTerm, a.failedEP = nil, rowEP
-					a.failedMsg = tr("这台电脑没有接受连接：两台设备要登录同一个 Tailscale 账号")
+					a.failedMsg = tr("这台电脑没有接受连接：第一次连接，要有人在那台电脑上点允许")
 					if denied != nil {
 						a.failedMsg = denied.Reason
 					}
+					a.page = navDevices
+					return
+				}
+				if errors.Is(err, securechan.ErrHostIDMismatch) {
+					a.reconnecting = false
+					a.desiredEndpoint, a.desiredEndpoints = "", nil
+					a.wantTerm, a.failedEP = nil, rowEP
+					a.failedMsg = tr("这个地址上回应的不是你要连的那台电脑，已停止连接。可能是地址换给了别的设备，也可能有人在冒充")
 					a.page = navDevices
 					return
 				}
@@ -2093,6 +2184,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			a.rememberWake(snap.Host)
 			a.rememberTerminals(snap)
 			a.noteUsed(snap.Host.HostID)
+			a.desiredHost = snap.Host.HostID // reconnecting goes to this one only
 			a.forgetEndedTerms(snap)
 			a.sendQueued()
 			a.reconnecting = false
@@ -2133,7 +2225,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				if a.mode == modeWindowStream && a.activeWindow != nil {
 					resumedWin := resolveMatchingWindow(snap, *a.activeWindow)
 					a.activeWindow = &resumedWin
-					platform.ResetVideoDecoder()
+					a.vdec.Reset()
 					a.syncStreamCodec(cli)
 					fps, maxW, qual, adaptive, _, _ := a.presetParams()
 					_ = cli.StartWindowStreamEx(resumedWin.WindowID, fps, a.effectiveStreamMaxW(maxW), qual, a.effectiveShowCursor(), adaptive)
@@ -2359,10 +2451,10 @@ func (a *App) videoDecodeWorker() {
 				a.runUI(func() { a.videoTooLarge(int(vf.Width), int(vf.Height)) })
 				continue
 			}
-			platform.SetVideoFrameHint(int(vf.Width), int(vf.Height))
+			a.vdec.FrameHint(int(vf.Width), int(vf.Height))
 			if a.useRGBADecode.Load() && vf.Codec != protocol.CodecH264 {
 				slot := &rgbas[next]
-				switch platform.DecodeVideoRGBA(vf.Data, true, slot) {
+				switch a.vdec.DecodeRGBA(vf.Data, true, slot) {
 				case -1:
 					if protocol.VideoIsKeyframe(vf.Codec, vf.Data) {
 						keyFails++
@@ -2405,7 +2497,7 @@ func (a *App) videoDecodeWorker() {
 			}
 
 			pic := &pics[next]
-			switch platform.DecodeVideo(vf.Data, vf.Codec != protocol.CodecH264, pic) {
+			switch a.vdec.Decode(vf.Data, vf.Codec != protocol.CodecH264, pic) {
 			case -1:
 				if protocol.VideoIsKeyframe(vf.Codec, vf.Data) {
 					keyFails++
@@ -2527,10 +2619,11 @@ func (a *App) openWindowStreamWithMode(win protocol.WindowInfo, mode PortraitCon
 	fps, maxW, qual, adaptive, _, _ := a.presetParams()
 	a.decodeMaxW = 0
 	maxW = a.effectiveStreamMaxW(maxW)
-	platform.ResetVideoDecoder()
+	a.vdec.Reset()
 	a.syncStreamCodec(a.conn)
 	_ = a.conn.FocusWindow(win.WindowID)
 	_ = a.conn.StartWindowStreamEx(win.WindowID, fps, maxW, qual, a.effectiveShowCursor(), adaptive)
+	a.claimSound()
 }
 
 func (a *App) pushStreamSettings() {
@@ -2540,7 +2633,7 @@ func (a *App) pushStreamSettings() {
 	fps, maxW, qual, adaptive, _, _ := a.presetParams()
 	maxW = a.effectiveStreamMaxW(maxW)
 	if _, codecChanged := a.syncStreamCodec(a.conn); codecChanged {
-		platform.ResetVideoDecoder()
+		a.vdec.Reset()
 		_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, maxW, qual, a.effectiveShowCursor(), adaptive)
 		return
 	}
@@ -2576,6 +2669,7 @@ func (a *App) leaveStreamToBrowser() {
 		}
 	}
 	a.mode = modeBrowser
+	a.letSoundGo()
 }
 
 func (a *App) createAndOpenTerm(presetID, name string) {
@@ -2787,5 +2881,5 @@ func (a *App) remoteBusy() bool {
 	case <-time.After(5 * time.Second):
 		return true // the UI didn't answer: don't relaunch under it
 	}
-	return viewerProcessRunning()
+	return besides.n.Load() > 0 || viewerProcessRunning()
 }

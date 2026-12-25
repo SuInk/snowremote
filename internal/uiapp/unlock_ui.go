@@ -25,9 +25,9 @@ func (a *App) SubmitUnlockWithDraft(verifyIfUnlocked bool) {
 	a.unlockFailedThisLock = false
 	a.unlockBannerIsErr = false
 	if verifyOnly {
-		a.unlockBannerMsg = tr("正在校验并加密保存 Mac 登录密码…")
+		a.unlockBannerMsg = tr("正在校验并加密保存电脑的登录密码…")
 	} else {
-		a.unlockBannerMsg = tr("正在唤醒屏幕并解锁远端 Mac…")
+		a.unlockBannerMsg = tr("正在唤醒屏幕并解锁远端电脑…")
 	}
 	if err := a.conn.UnlockHost(pwd, verifyOnly, keep, true); err != nil {
 		a.unlockInProgress = false
@@ -53,7 +53,7 @@ func (a *App) TriggerSavedUnlockNow() {
 	a.unlockVerifyOnly = false
 	a.unlockFailedThisLock = false
 	a.unlockBannerIsErr = false
-	a.unlockBannerMsg = tr("正在点亮屏幕并自动输入密码解锁 Mac…")
+	a.unlockBannerMsg = tr("正在点亮屏幕并自动输入密码解锁电脑…")
 	if _, err := a.conn.UnlockSaved(false); err != nil {
 		a.unlockInProgress = false
 		a.unlockBannerIsErr = true
@@ -80,7 +80,7 @@ func (a *App) maybeAutoUnlockRemoteHost(host protocol.HostInfo) {
 	a.unlockInProgress = true
 	a.unlockVerifyOnly = false
 	a.unlockBannerIsErr = false
-	a.unlockBannerMsg = tr("检测到远端 Mac 已锁屏，正在自动唤醒并解锁…")
+	a.unlockBannerMsg = tr("检测到远端电脑已锁屏，正在自动唤醒并解锁…")
 	if _, err := a.conn.UnlockSaved(false); err != nil {
 		a.unlockInProgress = false
 		a.unlockBannerIsErr = true
@@ -138,9 +138,9 @@ func (a *App) renderTopUnlockBanners(c *ui.Context) {
 		ui.Row(c.Key("top-lock-strip")).FillWidth().Padding(8, 14).Gap(8).AlignItems(ui.Center).
 			Background(t.Warning.Alpha(0.12)).Children(func() {
 			lockGlyph(c, "top-lock", 14, t.Warning, a.unlockInProgress, false)
-			msg := tr("远端 Mac 已锁屏（解锁后可操控桌面窗口）")
+			msg := tr("远端电脑已锁屏（解锁后可操控桌面窗口）")
 			if a.unlockInProgress {
-				msg = tr("正在唤醒并解锁远端 Mac…")
+				msg = tr("正在唤醒并解锁远端电脑…")
 			}
 			ui.Text(c, msg).FontSize(12).Bold().TextColor(t.Warning).Grow(1).SingleLine()
 			if a.unlockInProgress {
@@ -205,12 +205,12 @@ func (a *App) renderRemoteLockCard(c *ui.Context, keyPrefix string) {
 				sf(c, "lock.laptopcomputer", svgLock, 18).Color(t.Warning)
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				title := tr("远端 Mac 当前已锁屏")
+				title := tr("远端电脑当前已锁屏")
 				if h.Hostname != "" {
 					title = fmt.Sprintf(tr("「%s」当前已锁屏"), h.Hostname)
 				}
 				ui.Text(c, title).FontSize(14.5).Bold().SingleLine()
-				sub := tr("输入 Mac 系统登录密码即可远程点亮屏幕并进入桌面")
+				sub := tr("输入电脑的登录密码即可远程点亮屏幕并进入桌面")
 				if h.LoginUser != "" {
 					sub = fmt.Sprintf(tr("登录账户：%s · 点亮屏幕并输入密码后即可操控窗口"), h.LoginUser)
 				}
@@ -225,14 +225,14 @@ func (a *App) renderRemoteLockCard(c *ui.Context, keyPrefix string) {
 		if a.unlockInProgress {
 			ui.Row(c).FillWidth().Padding(8, 4).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Spinner(c)
-				ui.Text(c, tr("正在点亮屏幕并自动输入密码解锁 Mac…")).FontSize(12.5).TextColor(t.TextMuted)
+				ui.Text(c, tr("正在点亮屏幕并自动输入密码解锁电脑…")).FontSize(12.5).TextColor(t.TextMuted)
 			})
 			return
 		}
 
 		if saved && !a.unlockEditorOpen {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				if ui.PrimaryButton(c.Key(keyPrefix+"-oneclick"), tr("一键唤醒并解锁 Mac")).Grow(1).Clicked() {
+				if ui.PrimaryButton(c.Key(keyPrefix+"-oneclick"), tr("一键唤醒并解锁电脑")).Grow(1).Clicked() {
 					a.TriggerSavedUnlockNow()
 				}
 				if ui.Button(c.Key(keyPrefix+"-chg"), tr("修改密码")).Clicked() {
@@ -255,7 +255,7 @@ func (a *App) renderRemoteLockCard(c *ui.Context, keyPrefix string) {
 
 		in := ui.TextInput(c.Key(keyPrefix+"-pwd"), &a.unlockPasswordDraft).
 			Password().
-			Placeholder(tr("输入 Mac 开机/锁屏登录密码…")).
+			Placeholder(tr("输入电脑的开机/锁屏登录密码…")).
 			ReturnKey(ui.ReturnDone).
 			FillWidth()
 		if in.Submitted() && a.unlockPasswordDraft != "" {
@@ -271,7 +271,7 @@ func (a *App) renderRemoteLockCard(c *ui.Context, keyPrefix string) {
 					a.unlockPasswordDraft = ""
 				}
 			}
-			if ui.PrimaryButton(c.Key(keyPrefix+"-submit"), tr("唤醒并解锁 Mac")).Grow(1).
+			if ui.PrimaryButton(c.Key(keyPrefix+"-submit"), tr("唤醒并解锁电脑")).Grow(1).
 				Disabled(a.unlockPasswordDraft == "").Clicked() {
 				a.SubmitUnlockWithDraft(false)
 			}
@@ -450,7 +450,7 @@ func (a *App) renderSavedUnlockVaultSection(c *ui.Context) {
 						}
 						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 							in := macField(c, ui.TextInput(c.Key("vault-pwd-"+e.id), &a.unlockPasswordDraft).
-								Placeholder(tr("输入那台 Mac 的登录密码…")).Autocorrect(false).Capitalize(ui.CapitalizeNone).
+								Placeholder(tr("输入那台电脑的登录密码…")).Autocorrect(false).Capitalize(ui.CapitalizeNone).
 								ReturnKey(ui.ReturnDone)).Height(30).Grow(1)
 							if !a.unlockShowPwd {
 								in.Password()
@@ -478,7 +478,7 @@ func (a *App) renderSavedUnlockVaultSection(c *ui.Context) {
 								a.SubmitUnlockWithDraft(true)
 							}
 						})
-						ui.Text(c, tr("密码经端到端加密发给那台 Mac 校验并加密封存，本机只保留开启它的密钥。")).
+						ui.Text(c, tr("密码经端到端加密发给那台电脑校验并加密封存，本机只保留开启它的密钥。")).
 							FontSize(11).TextColor(t.TextMuted)
 					})
 				}

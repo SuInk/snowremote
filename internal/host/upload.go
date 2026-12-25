@@ -30,6 +30,36 @@ type uploads struct {
 	m  map[string]*upload
 }
 
+// ReceivedFile is a file a device sent this computer.
+type ReceivedFile struct {
+	DeviceID, DeviceName string
+	Path                 string
+	Size                 int64
+}
+
+// OnFileReceived is told of each file a device sent, once it is saved; not of one pasted into the
+// window being watched, nor of what this computer's own app sends itself.
+func (s *Server) OnFileReceived(fn func(ReceivedFile)) {
+	s.receivedMu.Lock()
+	s.onReceived = fn
+	s.receivedMu.Unlock()
+}
+
+func (s *Server) fileReceived(f ReceivedFile) {
+	s.receivedMu.Lock()
+	fn := s.onReceived
+	s.receivedMu.Unlock()
+	if fn != nil && f.DeviceID != s.HostID() {
+		fn(f)
+	}
+}
+
+// UploadDir is where files received by this computer go.
+func UploadDir() (string, error) { return uploadDir() }
+
+// FreePath is where a received file named name goes in dir, beside any of that name there.
+func FreePath(dir, name string) string { return freePath(dir, safeName(name)) }
+
 // uploadDir is where received files go.
 func uploadDir() (string, error) {
 	if d := os.Getenv("ANYREMOTE_UPLOAD_DIR"); d != "" { // tests
@@ -147,6 +177,9 @@ func (c *clientConn) handleFileChunk(ch protocol.FileChunk) {
 			_ = c.srv.plat.InjectInput(protocol.InputEvent{WindowID: ch.WindowID, Kind: protocol.InputKeyShortcut, Key: "v", Modifiers: []string{"cmd"}})
 			res.Pasted = true
 		}
+	}
+	if !res.Pasted { // a pasted one shows where it went
+		c.srv.fileReceived(ReceivedFile{DeviceID: c.deviceID, DeviceName: c.deviceName, Path: u.path, Size: u.size})
 	}
 	out, _ := protocol.NewEnvelope(protocol.MsgFileResult, "", res)
 	_ = c.sendEnvelope(out)

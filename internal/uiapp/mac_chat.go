@@ -20,7 +20,7 @@ import (
 	"anyremote/internal/protocol"
 )
 
-// MARK: - 会话
+// MARK: - 传输
 //
 // Everything that goes between this Mac and the connected computer, as a conversation: text typed
 // here lands on the computer's clipboard; files and pictures (picked, dropped, or copied here) are
@@ -33,6 +33,7 @@ const (
 	chatText chatKind = iota // text sent from here to the computer's clipboard
 	chatClip                 // the computer's clipboard, arrived here
 	chatFile                 // a file or picture sent from here
+	chatGot                  // a file the computer sent, saved here
 )
 
 type chatState int
@@ -81,7 +82,7 @@ func (a *App) chatHost() string {
 	return ""
 }
 
-// chatPeer is the computer the 会话 page is with: the connected one, else the one away that is chosen.
+// chatPeer is the computer the 传输 page is with: the connected one, else the one away that is chosen.
 func (a *App) chatPeer() string {
 	if a.mode != modeWindowStream && (a.conn == nil || a.page == navChat) {
 		if d, ok := a.awayDevice(); ok {
@@ -140,7 +141,7 @@ func (a *App) noteRemoteClipboard(text string) bool {
 	return true
 }
 
-// askChatClipboard asks for what the computer copied every few seconds while 会话 is shown: the
+// askChatClipboard asks for what the computer copied every few seconds while 传输 is shown: the
 // computer tells of a new copy by itself only while a window is watched.
 func (a *App) askChatClipboard() {
 	if a.chatAsking {
@@ -227,7 +228,7 @@ func (a *App) sendChatClipboard(c *ui.Context) {
 	c.Toast(tr("本机剪贴板是空的"))
 }
 
-// pickAndSendFiles asks for files and sends them, logging them in 会话.
+// pickAndSendFiles asks for files and sends them, logging them in 传输.
 func (a *App) pickAndSendFiles() {
 	if a.chatPeer() == "" {
 		return
@@ -337,7 +338,7 @@ func loadPicture(p string) (*ui.Bitmap, []byte) {
 	return ui.NewBitmap(img), chatThumb(img)
 }
 
-// renderChatToolbar is 会话's bar: whether the clipboards follow each other.
+// renderChatToolbar is 传输's bar: whether the clipboards follow each other.
 func (a *App) renderChatToolbar(c *ui.Context) {
 	t := c.Theme()
 	ui.Text(c, tr("同步剪贴板")).FontSize(12.5).TextColor(t.TextMuted).Shrink(0)
@@ -348,7 +349,7 @@ func (a *App) renderChatToolbar(c *ui.Context) {
 	}
 }
 
-// renderMacChat is 会话: the conversation, and the box to send from.
+// renderMacChat is 传输: the conversation, and the box to send from.
 func (a *App) renderMacChat(c *ui.Context) {
 	t := c.Theme()
 	if !a.chatAway() {
@@ -395,7 +396,7 @@ func (a *App) renderMacChat(c *ui.Context) {
 
 func (a *App) renderChatItem(c *ui.Context, it chatItem) {
 	t := c.Theme()
-	mine := it.kind != chatClip
+	mine := it.kind != chatClip && it.kind != chatGot
 	ui.Row(c.Key(fmt.Sprintf("chat-%d", it.id))).FillWidth().Children(func() {
 		if mine {
 			ui.Spacer(c)
@@ -430,7 +431,7 @@ func (a *App) renderChatItem(c *ui.Context, it chatItem) {
 					ui.Text(c, it.text).FontSize(13).TextColor(ui.RGB(255, 255, 255)).Selectable()
 				})
 				ui.Text(c, chatStatus(it, tr("已放到电脑的剪贴板"))).FontSize(11).TextColor(chatStatusColor(t, it))
-			case chatFile:
+			case chatFile, chatGot:
 				if it.image != nil {
 					ui.Image(c, it.image).Fit(ui.Cover).Size(240, 150).Radius(12).Label(it.name)
 				} else {
@@ -454,6 +455,15 @@ func (a *App) renderChatItem(c *ui.Context, it chatItem) {
 				where := tr("已存到电脑的 下载/AnyRemote")
 				if it.saved != "" {
 					where = tr("已存到电脑：") + shortHomePath(it.saved)
+				}
+				if it.kind == chatGot {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, tr("已存到「下载」")).FontSize(11).TextColor(t.TextMuted)
+						if macLink(c, fmt.Sprintf("chat-show-%d", it.id), tr("在文件夹中显示")) {
+							mygo.Shell.ShowItemInFolder(it.saved)
+						}
+					})
+					return
 				}
 				ui.Text(c, chatStatus(it, where)).FontSize(11).TextColor(chatStatusColor(t, it)).SingleLine().TruncateMiddle()
 			}

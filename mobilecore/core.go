@@ -32,6 +32,7 @@ import (
 	"anyremote/internal/discovery"
 	"anyremote/internal/protocol"
 	"anyremote/internal/remotedesk"
+	"anyremote/internal/securechan"
 	"anyremote/internal/sshconn"
 	"anyremote/internal/tailnet"
 	"anyremote/internal/wgnet"
@@ -55,6 +56,7 @@ const (
 	EventStreamStats  = "stream_stats"  // protocol.StreamStats: how the picture is doing, once a second
 	EventFileProgress = "file_progress" // {"upload_id","sent","total"}: a file on its way to the computer
 	EventClipboard    = "clipboard"     // {"text"}: what the computer copied, for this device's clipboard
+	EventFileOffer    = "file_offer"    // protocol.FileOffer: the computer sends a file, for TakeOffer to take
 )
 
 // Listener hears the core's events.
@@ -76,6 +78,7 @@ const (
 	ErrCodeNotOnAccount = "not_on_account"    // the computer takes neither this device's AnyRemote account nor its Tailscale account
 	ErrCodeNotOnTailnet = ErrCodeNotOnAccount // the older name
 	ErrCodeDenied       = "denied"            // the person at the computer said no, or nobody answered
+	ErrCodeWrongHost    = "wrong_host"        // another computer answered than the one picked
 	ErrCodeNetwork      = "network"           // anything else
 	ErrCodeLost         = "lost"              // a connection that was up dropped
 )
@@ -92,8 +95,10 @@ type StateEvent struct {
 	// answered yet, so the connection may be gone.
 	Checking bool `json:"checking,omitempty"`
 	// ApprovalCode, while connecting: the computer is asking its person to let this device in and shows
-	// these same four digits.
+	// these same six digits.
 	ApprovalCode string `json:"approval_code,omitempty"`
+	// Note, while connecting: what is being tried now, when the first way didn't work.
+	Note string `json:"note,omitempty"`
 	// Route is "tailnet" when the connection goes through this app's own Tailscale node; then
 	// TailnetPath says how WireGuard carries it: "direct" (device to device, at TailnetAddr) or
 	// "derp" (through Tailscale's relay in region TailnetAddr), "" until it knows.
@@ -152,7 +157,8 @@ type AudioSink interface {
 // Core is one device's connection to a computer, with its identity.
 type Core struct {
 	// pin is a pairing code sent when connecting (SetPIN), for a computer started with -pin.
-	pin string
+	pin        string
+	expectHost string // the computer the next Connect is for (SetExpectedHost)
 	// askToConnect is SetAskToConnect's.
 	askToConnect atomic.Bool
 
@@ -279,21 +285,27 @@ func (c *Core) Connect(endpoints string) {
 		return
 	}
 	seq, ctx := c.begin()
+	c.mu.Lock()
+	expect := c.expectHost
+	c.mu.Unlock()
 	c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: cands[0]})
-	go func() {
-		// Happy-Eyeballs race across LAN and Tailscale/WireGuard candidates, keeping the winning
-		// TCP connection open so WebSocket + E2EE handshake starts immediately with no second dial.
-		began := time.Now()
-		ep, preConn, preVia := clientconn.RaceEndpoints(ctx, cands)
-		if !c.current(seq) {
-			if preConn != nil {
-				_ = preConn.Close()
-			}
-			return
+	go c.race(ctx, seq, cands, expect)
+}
+
+// race dials the first of cands to answer.
+func (c *Core) race(ctx context.Context, seq uint64, cands []string, expect string) {
+	// Happy-Eyeballs race across LAN and Tailscale/WireGuard candidates, keeping the winning
+	// TCP connection open so WebSocket + E2EE handshake starts immediately with no second dial.
+	began := time.Now()
+	ep, preConn, preVia := clientconn.RaceEndpoints(ctx, cands)
+	if !c.current(seq) {
+		if preConn != nil {
+			_ = preConn.Close()
 		}
-		log.Printf("[mobilecore] connect %v: trying %s, after %d ms (reached: %v)", cands, ep, time.Since(began).Milliseconds(), preConn != nil)
-		c.dial(ctx, seq, ep, tailnetFallback(cands, ep), preConn, preVia)
-	}()
+		return
+	}
+	log.Printf("[mobilecore] connect %v: trying %s, after %d ms (reached: %v)", cands, ep, time.Since(began).Milliseconds(), preConn != nil)
+	c.dial(ctx, seq, ep, cands, expect, "", preConn, preVia)
 }
 
 // Disconnect closes the connection, or stops one being made.
@@ -363,15 +375,40 @@ func tailnetFallback(cands []string, ep string) string {
 // itself, which would put a question on a screen nobody here is thinking of.
 func (c *Core) SetAskToConnect(on bool) { c.askToConnect.Store(on) }
 
-func (c *Core) dial(ctx context.Context, seq uint64, endpoint, fallback string, preConn net.Conn, preVia bool) {
+// SetExpectedHost says which computer the next Connect is for, by its ID: any other that answers at
+// its address is refused, whatever it calls itself, for only the computer has the key the ID is made
+// from. "" (an address typed in), or a list entry's ID that isn't a computer's, expects none.
+func (c *Core) SetExpectedHost(hostID string) {
+	if !securechan.IsHostID(hostID) {
+		hostID = ""
+	}
+	c.mu.Lock()
+	c.expectHost = hostID
+	c.mu.Unlock()
+}
+
+// refusedWait is how long Tailscale is tried after the computer answered on the local network and refused:
+// it is right there, so asking its person beats waiting for a far relay.
+const refusedWait = 8 * time.Second
+
+// dial connects to endpoint. refusedAt is the computer's address on the local network when it refused the
+// device there, and endpoint is the try over Tailscale that follows.
+func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []string, expect, refusedAt string, preConn net.Conn, preVia bool) {
 	var cli *clientconn.Client
+	fallback := tailnetFallback(cands, endpoint)
 	// With a Tailscale address left to try, that comes first: the computer may know the device there.
 	// Over Tailscale it asks too: the first time, a device on the computer's own account needs a yes.
 	ask := c.askToConnect.Load() && fallback == ""
 	began := time.Now()
+	var dialTimeout time.Duration
+	if refusedAt != "" {
+		dialTimeout = refusedWait
+	}
 	cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
-		Context:     ctx,
-		AskApproval: ask,
+		Context:        ctx,
+		DialTimeout:    dialTimeout,
+		AskApproval:    ask,
+		ExpectedHostID: expect,
 		OnApproval: func(code string, h protocol.HostInfo) {
 			if c.current(seq) {
 				c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: endpoint, Host: h, ApprovalCode: code})
@@ -440,6 +477,11 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint, fallback string, 
 			OnClipboard: func(text string) {
 				if c.current(seq) {
 					c.emit(EventClipboard, map[string]string{"text": text})
+				}
+			},
+			OnFileOffer: func(o protocol.FileOffer) {
+				if c.current(seq) {
+					c.emit(EventFileOffer, o)
 				}
 			},
 			OnAppList: func(l protocol.AppList) {
@@ -511,12 +553,33 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint, fallback string, 
 		if ask && !overlay(endpoint) && code == ErrCodeNotOnAccount {
 			msg = "登录同一账号，或在电脑设置里打开「允许局域网设备请求连接」"
 		}
+		// Another computer has this address now (or pretends to): the one picked may be at the others.
+		if rest := without(cands, endpoint); code == ErrCodeWrongHost && len(rest) > 0 {
+			c.race(ctx, seq, rest, expect)
+			return
+		}
 		// Refused by the computer (the phone is on none of its accounts), or not reached at all
 		// (the phone is away from that network): Tailscale is tried next.
 		if (code == ErrCodeNotOnAccount || code == ErrCodeDenied || code == ErrCodeNetwork) && fallback != "" && c.current(seq) {
 			log.Printf("[mobilecore] trying %s over Tailscale", fallback)
-			c.dial(ctx, seq, fallback, "", nil, false)
+			refused := ""
+			if code != ErrCodeNetwork {
+				refused = endpoint
+				c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: fallback, Host: snap.Host, Note: "局域网里没让直接连，正在走 Tailscale…"})
+			}
+			c.dial(ctx, seq, fallback, nil, expect, refused, nil, false)
 			return
+		}
+		// The computer is there on the local network and only Tailscale doesn't get through: that is no
+		// network failure, which would be tried again and again without a word. Its person can say yes.
+		if refusedAt != "" && code == ErrCodeNetwork {
+			if c.askToConnect.Load() {
+				log.Printf("[mobilecore] Tailscale doesn't get through; asking at %s", refusedAt)
+				c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: refusedAt, Note: "Tailscale 连不通，正在局域网里请电脑允许…"})
+				c.dial(ctx, seq, refusedAt, nil, expect, "", nil, false)
+				return
+			}
+			endpoint, code, msg = refusedAt, ErrCodeDenied, "Tailscale 连不通；局域网里，电脑还没允许这部手机"
 		}
 		c.setState(StateEvent{Phase: PhaseFailed, Endpoint: endpoint, Host: snap.Host, ErrorCode: code, ErrorMessage: msg})
 		return
@@ -554,6 +617,8 @@ func classify(err error) (code, message string) {
 	switch {
 	case errors.Is(err, clientconn.ErrSelfConnect):
 		return ErrCodeSelf, "这是本机自己，不能连接并控制本机"
+	case errors.Is(err, securechan.ErrHostIDMismatch):
+		return ErrCodeWrongHost, "这个地址上不是你要连的那台电脑，已停止连接"
 	case errors.As(err, &denied) && denied.Reason != "":
 		return ErrCodeDenied, denied.Reason
 	case errors.Is(err, clientconn.ErrPINRequired), strings.Contains(msg, "Tailscale"), strings.Contains(msg, "同一账号"), strings.Contains(msg, "AnyRemote 账号"):
@@ -582,6 +647,16 @@ func untried(cands []string, onOverlay func(string) bool) string {
 		}
 	}
 	return cands[0]
+}
+
+func without(cands []string, ep string) []string {
+	var out []string
+	for _, c := range cands {
+		if c != ep {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 func splitList(s string) []string {
@@ -1578,14 +1653,14 @@ func (c *Core) pinCode() string {
 
 // ---- Account device chain: connecting without a pairing code ----
 //
-// Devices on the same account connect to each other without a pairing code. Each keeps its account's
+// Devices on the same account need no pairing code, only a yes at each computer once. Each keeps its account's
 // device chain (the signed list of the account's devices, devicechain) and checks it itself:
 //
 //  1. Once the account service lets this phone in (its device_status is "active"), fetch the chain
 //     (GET /v1/chain answers {"records": [...]}) and hand it to SetAccountChain. Do it again whenever
 //     the chain may have changed (a device was added or removed), e.g. after approving a device.
-//  2. Connect as usual. A computer on the same account that has this phone on its chain lets it in
-//     with no code. If the computer's chain is older, the core sends it the missing records on its own.
+//  2. Connect as usual. A computer on the same account that has this phone on its chain asks the
+//     person there the first time (SetAskToConnect), and lets it in from then on. If the computer's chain is older, the core sends it the missing records on its own.
 //  3. On signing out, call ClearAccountChain.
 //
 // A computer that doesn't know the phone (another account, or none) refuses it (ErrorCode

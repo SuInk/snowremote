@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/platform"
 	"anyremote/internal/uiapp"
@@ -30,6 +29,7 @@ func main() {
 		updatedFrom = flag.String("updated-from", "", "The version an update relaunched from (set by the updater)")
 		hidden      = flag.Bool("hidden", false, "Start without showing the window (an update installed while the app was only in the menu bar)")
 		viewer      = flag.Bool("viewer", false, "Show one remote window (-auto-window) of -connect in a window of its own, with its own Dock icon")
+		viewerOf    = flag.String("viewer-of", "", "The remote app a -viewer is for: its other windows open in this one too")
 	)
 	flag.Parse()
 	// Put away or started at login, the app may be out of sight: opening it again brings it up, not a
@@ -56,13 +56,13 @@ func main() {
 		state.HandleOpenURL(rawURL) // sign-in callbacks: anyremote://auth/...
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
-		state.OnAppSuspendOrExit()
+		state.Suspend()
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
 		platform.SettleDisplays() // quitting and updating alike; the windows are closed by now
 	})
 	mygo.Power.OnSuspend(func() {
-		state.OnAppSuspendOrExit()
+		state.Suspend()
 	})
 
 	if *updatedFrom != "" {
@@ -80,36 +80,11 @@ func main() {
 			}()
 		}
 		state.InstallAppMenuBar()
-		// A desktop window with a sidebar; narrowed below 720 points it turns into the phone layout.
-		w, h := 1120, 760
-		barH, lights := uiapp.TitleBarHeight, &mygo.Point{X: 20, Y: 20}
-		if *viewer {
-			w, h = 1280, 820 // a remote window: the picture, no sidebar
-			// A slim bar, the traffic lights centered in it.
-			barH, lights = uiapp.ViewerBarHeight, &mygo.Point{X: 12, Y: 10}
-		}
-		if runtime.GOOS != "darwin" {
-			lights = nil
-		}
-		w, h, x, y := fitWindow(w, h, mygo.Screen.PrimaryDisplay().WorkArea)
-		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:          "AnyRemote",
-			Width:          w,
-			Height:         h,
-			X:              x,
-			Y:              y,
-			MinWidth:       360,
-			MinHeight:      360,
-			TitleBarStyle:  mygo.TitleBarHidden,
-			TitleBarHeight: barH,
-			// Inset from the corner, within the sidebar, as macOS 26's apps with a sidebar place them.
-			TrafficLightPosition: lights,
-			// The sidebar shows the desktop through the system's frosted material.
-			Vibrancy:        mygo.VibrancySidebar,
-			BackgroundColor: "light-dark(#ffffff, #141416)",
-			Content:         ui.View(state.View),
-		})
+		win := state.NewWindow()
 		state.AttachWindow(win)
+		if *viewer && *viewerOf != "" {
+			state.ServeAppViewer(*viewerOf)
+		}
 		if *hidden && !*viewer {
 			state.StartHidden()
 		}
@@ -121,16 +96,4 @@ func main() {
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
-}
-
-// fitWindow shrinks a new window that is larger than the work area of the screen, such as a
-// laptop's at 150%, and places it within that area: centered as usual, its title bar would be
-// off the screen. x and y are 0, which centers the window, when it fits.
-func fitWindow(w, h int, area mygo.Rectangle) (fw, fh, x, y int) {
-	const margin = 16
-	if area.Width <= 0 || area.Height <= 0 || (w+2*margin <= area.Width && h+2*margin <= area.Height) {
-		return w, h, 0, 0
-	}
-	fw, fh = min(w, area.Width-2*margin), min(h, area.Height-2*margin)
-	return fw, fh, area.X + (area.Width-fw)/2, area.Y + (area.Height-fh)/2
 }

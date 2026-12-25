@@ -111,7 +111,7 @@ func (a *App) renderTailnetSection(c *ui.Context) {
 	// that nothing asks someone signed in to sign in.
 	if a.tailnetSignedIn() && !a.signedIn() {
 		groupedCard(c, func() {
-			macSettingRow(c, tr("AnyRemote 账号（可选）"), tr("不登录也能用；登录后，同一账号的设备也互相信任"), func() {
+			macSettingRow(c, tr("AnyRemote 账号（可选）"), tr("不登录也能用；登录后，同一账号的设备会自动出现，第一次连接在电脑上点允许"), func() {
 				if macButton(c.Key("tailnet-anyremote"), tr("登录…"), false).Clicked() {
 					a.openSignIn()
 				}
@@ -228,7 +228,7 @@ func (a *App) renderTailnetLoginCard(c *ui.Context) {
 			sf(c, "person.crop.circle", svgUser, macOr(20, 24)).Color(t.Accent)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Text(c, tr("登录")).FontSize(macOr(13, 16)).FontWeight(600)
-				sub := tr("登录同一 AnyRemote 账号或同一 Tailscale 账号的电脑和手机会自动出现在这里，不用配对")
+				sub := tr("登录同一 AnyRemote 账号或同一 Tailscale 账号的电脑和手机会自动出现在这里。每台第一次连接要在电脑上点允许，以后直接连")
 				if a.tn.wantLogin {
 					sub = tr("请在浏览器里完成登录…")
 				} else if st.State == tailnet.StateError && st.Error != "" {

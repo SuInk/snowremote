@@ -3,6 +3,7 @@ package uiapp
 import (
 	_ "embed"
 	"encoding/json"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -47,8 +48,23 @@ func setShownLanguage(tag string) {
 	english.Store(!strings.HasPrefix(strings.ToLower(tag), "zh"))
 }
 
-// tr says text in the language the app shows.
+// tr says text in the language the app shows. Texts are written for a Mac: elsewhere 这台 Mac is
+// 这台电脑.
 func tr(text string) string {
+	s := said(text)
+	if runtime.GOOS != "darwin" {
+		s = notMac.Replace(s)
+	}
+	return s
+}
+
+var notMac = strings.NewReplacer(
+	"这台 Mac ", "这台电脑", "这台 Mac", "这台电脑",
+	"此 Mac", "这台电脑",
+	"this Mac", "this computer", "This Mac", "This computer",
+)
+
+func said(text string) string {
 	if !english.Load() {
 		return text
 	}

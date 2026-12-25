@@ -2,7 +2,7 @@
 // core (mobilecore) and the desktop app (uiapp). Everything that signs with the device's key is here:
 // registering, signing in, starting the account's device chain, approving devices, joining with the
 // recovery code, removing devices, passwords. The device chain the account holds is kept in the device's
-// auth.Store, so devices on the account connect to each other without a pairing code.
+// auth.Store, so devices on the account need no pairing code: each is allowed once at a computer, then connects.
 //
 // The sign-in (Saved) is the app's to keep somewhere safe (Keychain / Keystore): OnSaved is called
 // whenever it changes, and Restore takes it back on the next launch. Its refresh token works once, so
@@ -93,6 +93,9 @@ type Session struct {
 	// OnChain is told when the chain kept in Store changed (nil records: cleared), e.g. to hand it to
 	// this device's own host. Same rules as OnSaved.
 	OnChain func(accountID string, recs []devicechain.Record)
+	// OnLeft is called before OnChain("", nil) when the person left the account on this device, rather
+	// than the service no longer knowing it.
+	OnLeft func()
 	// Timeout for each call; default 30 seconds.
 	Timeout time.Duration
 
@@ -146,8 +149,21 @@ func (s *Session) set(sv *Saved) {
 	s.OnSaved(&cp)
 }
 
+// clearChain forgets the chain: the person leaves the account on this device.
 func (s *Session) clearChain() {
 	s.Store.ClearAccountChain()
+	if s.OnLeft != nil {
+		s.OnLeft()
+	}
+	if s.OnChain != nil {
+		s.OnChain("", nil)
+	}
+}
+
+// loseChain forgets the chain when it wasn't the person here who left: any device on the account can
+// take this one off, so a computer keeps the devices it let in (auth.LoseAccountChain).
+func (s *Session) loseChain() {
+	s.Store.LoseAccountChain()
 	if s.OnChain != nil {
 		s.OnChain("", nil)
 	}
@@ -155,7 +171,7 @@ func (s *Session) clearChain() {
 
 // signedOut drops the sign-in and the chain (the service no longer knows this device's sign-in).
 func (s *Session) signedOut() {
-	s.clearChain()
+	s.loseChain()
 	s.set(nil)
 }
 
@@ -368,7 +384,11 @@ func (s *Session) signIn(serviceURL, provider, username string, call func(contex
 	}
 	asked := s.asked
 	s.asked = nil
-	s.clearChain() // whatever account this device was on before
+	if s.cur != nil && s.cur.AccountID != res.AccountID {
+		s.clearChain() // leaving the account this device was on
+	} else {
+		s.loseChain()
+	}
 	s.set(&Saved{ServiceURL: serviceURL, AccountID: res.AccountID, DeviceID: res.DeviceID, Username: username, Provider: provider,
 		RefreshToken: res.RefreshToken, AccessToken: res.AccessToken, AccessExpiresAt: res.AccessExpiresAt})
 
@@ -907,7 +927,8 @@ func (s *Session) DeleteAccount() error {
 	if err := cl.DeleteAccount(ctx, access); err != nil {
 		return err
 	}
-	s.signedOut()
+	s.clearChain()
+	s.set(nil)
 	return nil
 }
 
@@ -962,7 +983,8 @@ func (s *Session) SignOut() error {
 			err = e
 		}
 	}
-	s.signedOut()
+	s.clearChain()
+	s.set(nil)
 	if errors.Is(err, account.ErrUnreachable) {
 		return nil
 	}

@@ -28,6 +28,9 @@ struct HostInfo: Codable, Equatable {
     /// It goes between its desktops (Spaces) when asked, and lists its installed apps.
     var spaces = false
     var appList = false
+    /// The window in front when its system lets no mouse or keys through because of it: on Windows,
+    /// one that runs as administrator.
+    var inputBlockedBy = ""
 
     enum CodingKeys: String, CodingKey {
         case hostID = "host_id", hostname, os
@@ -40,6 +43,7 @@ struct HostInfo: Codable, Equatable {
         case power, wake
         case wakeReady = "wake_ready", windowVoice = "window_voice"
         case skydive, spaces, appList = "app_list"
+        case inputBlockedBy = "input_blocked_by"
     }
 
     init() {}
@@ -56,6 +60,7 @@ struct HostInfo: Codable, Equatable {
         skydive = try c.decodeIfPresent(Bool.self, forKey: .skydive) ?? false
         spaces = try c.decodeIfPresent(Bool.self, forKey: .spaces) ?? false
         appList = try c.decodeIfPresent(Bool.self, forKey: .appList) ?? false
+        inputBlockedBy = try c.decodeIfPresent(String.self, forKey: .inputBlockedBy) ?? ""
         hasGUI = try c.decodeIfPresent(Bool.self, forKey: .hasGUI) ?? false
         screenRecordingGranted = try c.decodeIfPresent(Bool.self, forKey: .screenRecordingGranted) ?? false
         accessibilityGranted = try c.decodeIfPresent(Bool.self, forKey: .accessibilityGranted) ?? false
@@ -339,6 +344,8 @@ struct ConnectionState: Codable, Equatable {
     var checking: Bool = false
     /// While connecting: the computer is asking its person to let this phone in, showing these digits too.
     var approvalCode: String = ""
+    /// While connecting: what is being tried now, when the first way didn't work.
+    var note: String = ""
     /// "tailnet": through this app's own Tailscale node; then tailnetPath is "direct" or "derp" (a
     /// Tailscale relay, region tailnetAddr), "" until known.
     var route: String = ""
@@ -350,7 +357,7 @@ struct ConnectionState: Codable, Equatable {
     var answers: Bool { phase == .connected && !checking }
 
     enum CodingKeys: String, CodingKey {
-        case phase, endpoint, host, p2p, checking
+        case phase, endpoint, host, p2p, checking, note
         case errorCode = "error_code", errorMessage = "error_message", approvalCode = "approval_code"
         case route, tailnetPath = "tailnet_path", tailnetAddr = "tailnet_addr"
     }
@@ -367,6 +374,7 @@ struct ConnectionState: Codable, Equatable {
         errorMessage = try c.decodeIfPresent(String.self, forKey: .errorMessage) ?? ""
         checking = try c.decodeIfPresent(Bool.self, forKey: .checking) ?? false
         approvalCode = try c.decodeIfPresent(String.self, forKey: .approvalCode) ?? ""
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
         route = try c.decodeIfPresent(String.self, forKey: .route) ?? ""
         tailnetPath = try c.decodeIfPresent(String.self, forKey: .tailnetPath) ?? ""
         tailnetAddr = try c.decodeIfPresent(String.self, forKey: .tailnetAddr) ?? ""
@@ -685,20 +693,14 @@ struct ComputerPrefs: Codable, Equatable {
     var privacy: Bool?
     /// How its whole desktop fits the phone (PortraitMode).
     var mode: String?
-    /// 画面比例 of its desktop while watched (DisplayRatio), "1440x900" in points; nil: phone-shaped or its own, by mode.
-    var screen: String?
     /// How a single window of it shows (PortraitMode).
     var windowMode: String?
-    /// 画面比例 of a single window, as `screen`; nil: phone-shaped or its own, by windowMode.
-    var windowScreen: String?
     /// 显示方向: turned a quarter, for an upright phone held sideways.
     var turned: Bool?
     /// 画质 (StreamQuality).
     var quality: String?
     /// Its sound plays on the phone while its picture is watched.
     var sound: Bool?
-
-    var screenSize: (Int, Int)? { DisplayRatio.parse(screen) }
 }
 
 /// What this phone keeps for unlocking the connected computer (mobilecore.UnlockSettings).
@@ -856,19 +858,26 @@ struct ConnectFailure: Identifiable, Equatable {
     var id: String { label + reason }
 
     init(_ s: ConnectionState, signedOut: Bool, onTailscale: Bool = false) {
-        let lan = "在同一个 Wi-Fi 下，也可以在电脑的 AnyRemote 设置里打开「允许局域网设备请求连接」。"
+        let lan = "在同一个 Wi-Fi 下，点「重新连接」，电脑上就会询问；没有询问的话，在电脑的 AnyRemote 设置里打开「允许局域网设备请求连接」。"
         switch s.errorCode {
         case MobilecoreErrCodeNotOnAccount:
             label = "需登录"
             reason = "这部手机和电脑不在同一个账号，电脑没让它连。"
-            tip = (signedOut ? "手机和电脑登录同一个账号，就能连上。" : "在这台电脑的 AnyRemote 里登录你的账号，就能连上。") + lan
+            tip = (signedOut ? "手机和电脑登录同一个账号，再在电脑上点「允许」，就能连上。" : "在这台电脑的 AnyRemote 里登录你的账号，再在电脑上点「允许」，就能连上。") + lan
             offerSignIn = signedOut
             answered = true
+            offerTailscale = false
+        case MobilecoreErrCodeWrongHost:
+            label = "不是这台"
+            reason = "这个地址上回应的不是你要连的那台电脑，已停止连接。"
+            tip = "可能是地址换给了别的设备，也可能有人在冒充。如果这台电脑刚重装过，请从列表里删掉它，再重新添加。"
+            offerSignIn = false
+            answered = false
             offerTailscale = false
         case MobilecoreErrCodeDenied:
             label = "连不上"
             reason = s.errorMessage
-            tip = "要连的话，过半分钟点「重新连接」，再在电脑上点「允许」。"
+            tip = s.errorMessage.contains("太旧") ? "" : "要连的话，过半分钟点「重新连接」，再在电脑上点「允许」。"
             offerSignIn = false
             answered = true
             offerTailscale = false

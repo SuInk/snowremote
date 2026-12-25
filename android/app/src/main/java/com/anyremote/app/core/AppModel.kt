@@ -191,7 +191,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             redial(reconnectHostId)
         } else {
             // Connecting by itself: the app stays on 电脑.
-            saved.maxByOrNull { it.lastConnected }?.takeIf { it.endpoints.isNotBlank() }?.let { connect(it.endpoints, auto = true) }
+            saved.maxByOrNull { it.lastConnected }?.takeIf { it.endpoints.isNotBlank() }?.let { connect(it.endpoints, it.hostId, auto = true) }
         }
     }
 
@@ -271,12 +271,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                     ConnectionState.PHASE_FAILED -> {
+                        sayFailure(s)
                         when {
                             s.errorCode == Mobilecore.ErrCodeLost -> {
                                 reconnectHostId = s.host.hostId
                                 scheduleReconnect()
                             }
-                            reconnectTries > 0 && s.errorCode == Mobilecore.ErrCodeNetwork -> scheduleReconnect()
+                            reconnectTries > 0 && s.errorCode == Mobilecore.ErrCodeNetwork -> {
+                                retryReason = ConnectFailure.of(s, offAccounts, onTailscale).reason
+                                scheduleReconnect()
+                            }
                             else -> {
                                 // Refused: no use waiting in front of the last picture.
                                 stopReconnecting()
@@ -460,37 +464,69 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// The connection under way was started by the app itself (at launch), not by a tap.
     private var autoConnecting = false
 
+    /// The computer the last connect was for, "" for a typed address.
+    var dialedHost = ""
+        private set
+
     /// On neither the AnyRemote account nor Tailscale: only computers on this network show.
     val offAccounts: Boolean get() = tailnet.needsLogin && !account.signedIn && !wireguard.inUse
 
     /// ask: a computer that doesn't know this phone may ask its person to let it in. Only for one tapped.
     /// keepWanted: on the way to the terminal tapped or what was picked in ⋮, not to another computer.
-    fun connect(endpoints: String, auto: Boolean = false, ask: Boolean = false, keepWanted: Boolean = false) {
+    /// hostId: the computer this is for; another that answers there is refused. Empty for a typed address.
+    fun connect(endpoints: String, hostId: String = "", auto: Boolean = false, ask: Boolean = false, keepWanted: Boolean = false) {
         stopReconnecting()
         wantedName = ""
         if (!keepWanted) { wantedTerminal = null; wantedPlace = null }
         if (!auto) lastOpen = null // another computer picked: not back to the last picture
         autoConnecting = auto
         pendingEndpoints = endpoints
+        dialedHost = hostId
         core?.setAskToConnect(ask)
+        core?.setExpectedHost(hostId)
         core?.connect(endpoints)
     }
 
     /// Switching computers from the panel: the one already connected (or connecting) is skipped;
     /// after a failure tapping it again tries again.
     fun switchTo(c: Computer) {
+        val byItself = dialingByItself
         autoConnecting = false
-        if (connection.live && c.id == connection.host.hostId) {
+        if (connection.live && c.id == connection.host.hostId && !byItself) {
             tab = Tab.WINDOWS
             return
         }
         streaming = null
-        connect(endpoints(c), ask = true)
+        connect(endpoints(c), c.id, ask = true)
     }
 
     /// Nobody asked for the try that failed, or it is being tried again right now: nothing to report.
     /// Tapping the computer tries again, and says why if it fails.
-    val quietFailure: Boolean get() = autoConnecting || reconnectTries in 1..6
+    /// A computer that answered and refused always says why: trying again won't change it.
+    val quietFailure: Boolean
+        get() = (connection.errorCode == Mobilecore.ErrCodeNetwork || connection.errorCode == Mobilecore.ErrCodeLost) &&
+            (autoConnecting || reconnectTries in 1..6)
+
+    /// Connecting by itself (at launch, or again after a drop): a tap takes over, and may ask at the computer.
+    val dialingByItself: Boolean get() = connection.connecting && connection.approvalCode.isEmpty() && (autoConnecting || reconnectTries > 0)
+
+    /// Why the last of the tries under way failed, "" on the first.
+    var retryReason by mutableStateOf("")
+        private set
+
+    /// What the card of the computer being connected to says.
+    val connectingText: String
+        get() = connection.note.ifEmpty { if (retryReason.isEmpty()) "正在连接…" else "正在重试… $retryReason" }
+
+    /// Tapped, and it didn't connect: said at once, not only in small letters on the card.
+    private fun sayFailure(s: ConnectionState) {
+        // One being woken is tried again and again until it answers.
+        if (quietFailure || autoConnecting || reconnectTries > 0 || s.errorMessage.isEmpty() || s.host.hostId.ifEmpty { dialedHost } in tools.waking) return
+        val f = ConnectFailure.of(s, offAccounts, onTailscale)
+        val name = (computers.first + computers.second).firstOrNull { it.id == s.host.hostId.ifEmpty { dialedHost } }?.name
+            ?: s.host.hostname.ifEmpty { "电脑" }
+        alert = "连不上 $name：${f.reason}" + if (f.tip.isEmpty()) "" else "\n${f.tip}"
+    }
 
     /// Why the last try failed, when it was this computer it tried.
     fun failure(c: Computer): ConnectFailure? {
@@ -555,6 +591,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         all.firstOrNull { it.id == hostId }?.let { pendingEndpoints = endpoints(it) }
             ?: saved.firstOrNull { it.hostId == hostId }?.let { pendingEndpoints = it.endpoints }
         core?.setAskToConnect(false)
+        core?.setExpectedHost(hostId)
         if (pendingEndpoints.isNotEmpty()) core?.connect(pendingEndpoints)
     }
 
@@ -563,6 +600,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         reconnectJob = null
         reconnectTries = 0
         reconnectHostId = ""
+        retryReason = ""
     }
 
     // endregion
@@ -750,7 +788,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         when {
             c.reach == Computer.Reach.OFFLINE && tools.canWake(c) -> tools.wake(c)
             dialing(c) -> autoConnecting = false
-            else -> connect(endpoints(c), ask = true, keepWanted = true)
+            else -> connect(endpoints(c), c.id, ask = true, keepWanted = true)
         }
     }
 
@@ -1086,7 +1124,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             val byId = linkedMapOf<String, Computer>()
             fun missing(id: String) = if (id in away) Computer.Reach.OFFLINE else Computer.Reach.LOOKING
             for (s in saved) byId[s.hostId] = Computer(s.hostId, computerName(null, s.name, null), missing(s.hostId), saved = s)
-            // The account's computers let this phone in without a code: they're yours, not new.
+            // The account's computers need no code from this phone: they're yours, not new.
             account.status?.takeIf { it.active }?.devices?.filter { !it.isSelf && !it.isPhone }?.forEach { d ->
                 val c = byId[d.deviceId] ?: Computer(d.deviceId, d.name, missing(d.deviceId))
                 byId[d.deviceId] = c.copy(name = computerName(seenNearby[d.deviceId]?.name, c.saved?.name, d.name), onAccount = true)

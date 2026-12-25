@@ -94,6 +94,9 @@ type Server struct {
 	clients   map[*clientConn]struct{}
 	connLog   *connLog
 
+	receivedMu sync.Mutex
+	onReceived func(ReceivedFile) // OnFileReceived
+
 	skydiveMu sync.Mutex // one composer shared by all clients
 	aiMu      sync.Mutex
 	aiStatus  map[uint32]protocol.AIStatus // what each AI app window is doing, by window ID
@@ -143,11 +146,12 @@ func (s *Server) isTailnetPeer(deviceID, pub string) bool {
 type PairingRequest struct {
 	DeviceID   string
 	DeviceName string
-	// Code is the four digits the device shows too: the same on both screens means nobody in between.
+	// Code is the six digits the device shows too: the same on both screens means nobody in between.
 	Code string
-	// SameAccount: it is on this computer's Tailscale account by a Tailscale app of its own, and hasn't
-	// been allowed here yet.
+	// SameAccount: it is on this computer's Tailscale account, and hasn't been allowed here yet.
 	SameAccount bool
+	// OnAccount: it is signed in to this computer's AnyRemote account, and hasn't been allowed here yet.
+	OnAccount bool
 }
 
 // PairingApprover asks the person at this computer whether to let a device in, and answers when they
@@ -233,7 +237,7 @@ func (s *Server) trustedNow(deviceID, pub string) bool {
 		return true
 	}
 	if s.isAccountOnly() {
-		return account && (s.auth.IsAccountPeer(deviceID, pub) || s.isTailnetPeer(deviceID, pub))
+		return account && (s.auth.IsAccountPeer(deviceID, pub) || s.isTailnetPeer(deviceID, pub) && s.auth.IsPairedPeer(deviceID, pub))
 	}
 	if !account {
 		return s.auth.IsPairedPeer(deviceID, pub)
@@ -265,16 +269,24 @@ func (s *Server) canAskPairing(deviceID, remote string) (ok, wait bool) {
 	return !wait, wait
 }
 
-// mustAskFirst reports whether a device on this computer's Tailscale account needs the person here to
-// allow it, where someone can be asked. One on it by the Tailscale built into AnyRemote doesn't: it was
-// signed in there to be used with this account's computers. One with a Tailscale app of its own is on
-// the account for whatever reason, so it is asked about until it was allowed here; having been let in
-// before without a question (up to 0.2.5-canary.2) doesn't count.
+// mustAskFirst reports whether a device on this computer's Tailscale account needs a yes from the person
+// here first. Tailscale only says which account a device is on, and whoever takes that account or
+// Tailscale over can add devices to it under any name: so it earns a question, never a way in. What
+// lets a device in by itself is its key, allowed here before.
+//
+// A device that came in unasked by the Tailscale built into AnyRemote with a version up to 0.2.10 keeps
+// coming in, by the key kept then (taking a device off the AnyRemote account forgets it): nobody is
+// locked out by the update.
 func (s *Server) mustAskFirst(peer tailnet.Owned, deviceID, pub string) bool {
+	account, _ := s.access()
+	known := peer.BuiltIn && account && s.auth.IsPairedPeer(deviceID, pub)
+	return !known && !s.auth.IsAllowedPeer(deviceID, pub)
+}
+
+func (s *Server) canAsk() bool {
 	s.pairMu.Lock()
-	canAsk, account := s.approver != nil, !s.accountOff
-	s.pairMu.Unlock()
-	return canAsk && !(peer.BuiltIn && account) && !s.auth.IsAllowedPeer(deviceID, pub)
+	defer s.pairMu.Unlock()
+	return s.approver != nil
 }
 
 // deniedLately reports whether the person here refused this device a moment ago.
@@ -386,6 +398,7 @@ func NewServer(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	store.KeepAccess()
 	plat := cfg.Platform
 	if plat == nil {
 		plat, err = platform.NewProvider()
@@ -464,6 +477,14 @@ func (s *Server) RequestPermissions() {
 // enough for every frame of a UI.
 func (s *Server) HostID() string { return s.auth.Identity().DeviceID }
 
+// inputBlockedBy is the window that keeps input from reaching any (platform.InputBlocker).
+func (s *Server) inputBlockedBy() string {
+	if b, ok := s.plat.(platform.InputBlocker); ok {
+		return b.InputBlockedBy()
+	}
+	return ""
+}
+
 func (s *Server) HostInfo() protocol.HostInfo {
 	perms := s.plat.Permissions()
 	lock := s.plat.LockStatus()
@@ -527,6 +548,7 @@ func (s *Server) Snapshot() protocol.StateSnapshot {
 		Apps:     s.catalog.Snapshot(wins),
 		Sessions: s.pty.List(),
 	}
+	snap.Host.InputBlockedBy = s.inputBlockedBy() // not in HostInfo, which strangers get too
 	if dl, ok := s.plat.(platform.DisplayLister); ok {
 		snap.Displays, _ = dl.ListDisplays()
 	}
@@ -672,7 +694,9 @@ func (s *Server) Start(ctx context.Context) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/info", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(s.HostInfo())
+		info := s.HostInfo()
+		info.PublicKey = s.auth.Identity().PublicKeyBase64()
+		_ = json.NewEncoder(w).Encode(info)
 	})
 	mux.HandleFunc("/ws", s.handleWebSocket)
 	s.registerMobileStandaloneRoutes(mux)
@@ -715,7 +739,8 @@ func (s *Server) Start(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return
 		}
-		if s.plat.LockStatus().CanUnlock {
+		// Windows can't be unlocked from here, but says when its input is blocked.
+		if _, says := s.plat.(platform.InputBlocker); says || s.plat.LockStatus().CanUnlock {
 			go s.watchLockStateLoop(ctx)
 		}
 		if perms := s.plat.Permissions(); perms.HasGUI && perms.Accessibility {
@@ -928,7 +953,7 @@ func (s *Server) broadcastEnvelope(msgType protocol.MessageType, payload any) {
 }
 
 func (s *Server) watchLockStateLoop(ctx context.Context) {
-	lastLocked := s.plat.LockStatus().ScreenLocked
+	lastLocked, lastBlocked := s.plat.LockStatus().ScreenLocked, s.inputBlockedBy()
 	tk := time.NewTicker(1200 * time.Millisecond)
 	defer tk.Stop()
 	for {
@@ -949,8 +974,9 @@ func (s *Server) watchLockStateLoop(ctx context.Context) {
 				continue
 			}
 			curLocked := s.plat.LockStatus().ScreenLocked
-			if curLocked != lastLocked {
-				lastLocked = curLocked
+			curBlocked := s.inputBlockedBy()
+			if curLocked != lastLocked || curBlocked != lastBlocked {
+				lastLocked, lastBlocked = curLocked, curBlocked
 				s.broadcastEnvelope(protocol.MsgStateSnapshot, s.Snapshot())
 			}
 		}
@@ -1162,11 +1188,13 @@ type clientConn struct {
 	arrangeTold  map[uint32]bool // the windows the phone was told are being put in place
 	droppedPress bool            // the last press came while windows were put in place (takesInput)
 
-	termMu    sync.Mutex
-	termUnsub map[string]func()
-	uploads   uploads                            // files being received
-	termSize  map[string]func(cols, rows uint16) // this device's size, for each attached terminal
-	ports     *portfwd.Mux                       // TCP connections the device forwards to this computer's loopback
+	termMu     sync.Mutex
+	termUnsub  map[string]func()
+	uploads    uploads                            // files being received
+	offers     offers                             // the file being sent to the device (offer.go)
+	takesFiles bool                               // the device answers offers; read under srv.clientsMu
+	termSize   map[string]func(cols, rows uint16) // this device's size, for each attached terminal
+	ports      *portfwd.Mux                       // TCP connections the device forwards to this computer's loopback
 
 	audioMu     sync.Mutex
 	audioCancel context.CancelFunc // the computer's sound is going to this device
@@ -1312,9 +1340,14 @@ func (c *clientConn) performHandshake() bool {
 		}
 	}
 	trusted := c.srv.trustedNow(hello.DeviceID, hello.PublicKey)
+	if !trusted && c.srv.auth.ChainWants(hello.ChainSeq, hello.ChainHead) {
+		// It may be on the account since this computer last looked, or let in by a device that is.
+		c.srv.catchUpChain(hello.ChainSeq, hello.ChainHead)
+		trusted = c.srv.trustedNow(hello.DeviceID, hello.PublicKey)
+	}
 	// Not on this computer's AnyRemote account (or trusted before): a device on this computer's own
-	// Tailscale account comes in too, and stays trusted. Asked of the computer's own Tailscale node,
-	// by the address the connection came from: only the device holding that address can have made it.
+	// Tailscale account may ask the person here, once (mustAskFirst). Whose it is, the computer's own
+	// Tailscale node says, by the address the connection came from.
 	viaTailnet := false
 	who := "not on the tailnet"
 	// A peer of this computer's WireGuard network: its configuration lists the user's own devices,
@@ -1325,7 +1358,7 @@ func (c *clientConn) performHandshake() bool {
 			log.Printf("[anyremoted] %s is this computer's WireGuard peer %s", hello.DeviceName, peer)
 		}
 	}
-	firstTime := false // on this computer's Tailscale account, but not allowed here yet
+	firstTime := false // on this computer's AnyRemote or Tailscale account, but not allowed here yet
 	if !trusted {
 		if peer, ok := c.srv.tailnetOwner(context.Background(), c.remoteAddr()); ok {
 			who = peer.Login
@@ -1337,15 +1370,25 @@ func (c *clientConn) performHandshake() bool {
 			}
 		}
 	}
+	// On the AnyRemote account by its own say, for whoever signs in is: the person here says yes once.
+	account, _ := c.srv.access()
+	onAccount := !trusted && account && c.srv.auth.IsChainPeer(hello.DeviceID, hello.PublicKey)
+	if onAccount {
+		firstTime = true
+	}
 	// Anyone else only with the fixed pairing code a headless computer was started with, or by asking
 	// the person at this computer (when it can ask).
 	_, pairing := c.srv.access()
 	askable, askLater := false, false
 	if firstTime {
 		askLater = c.srv.deniedLately(hello.DeviceID)
-		askable = hello.AskApproval && !hello.Peek && !askLater
+		askable = hello.AskApproval && !hello.Peek && !askLater && c.srv.canAsk()
 	} else if hello.AskApproval && !hello.Peek && !trusted {
 		askable, askLater = c.srv.canAskPairing(hello.DeviceID, c.remoteAddr())
+	}
+	if askable && hello.CodeVersion != protocol.ApprovalCodeVersion {
+		c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "这台设备上的 AnyRemote 太旧，请先更新它，再重新连接")
+		return false
 	}
 	// A device further along the account chain than this computer gets the challenge anyway: it
 	// connects again with the records this computer is missing (ChainWanted below).
@@ -1356,12 +1399,12 @@ func (c *clientConn) performHandshake() bool {
 			return false
 		}
 		if firstTime { // a still of the screen, a connection the app makes by itself, or an older app
-			log.Printf("[anyremoted] %s (%s) is on this computer's Tailscale account but not allowed here yet", hello.DeviceName, who)
-			c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "这台设备还没被允许控制这台电脑。请重新点一次连接，再到那台电脑上点允许；没有弹出询问的话，先更新这台设备上的 AnyRemote")
+			log.Printf("[anyremoted] %s (%s) is on this computer's account but not allowed here yet", hello.DeviceName, who)
+			c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "这台设备还没被允许控制这台电脑。请重新点一次连接，再到那台电脑上点允许，以后就能直接连")
 			return false
 		}
 		log.Printf("[anyremoted] refused %s from %s (%s): not on this computer's accounts or WireGuard network", hello.DeviceName, c.remoteAddr(), who)
-		c.sendSyncError(env.RequestID, "auth_failed", "这台电脑只让同一 AnyRemote 账号、同一 Tailscale 账号或它 WireGuard 网络里的设备连接")
+		c.sendSyncError(env.RequestID, "auth_failed", "这台电脑只让同一 AnyRemote 账号、在它上面允许过的，或它 WireGuard 网络里的设备连接")
 		return false
 	}
 	// A client further along tells us what we missed: sealed in its auth when it's let in anyway,
@@ -1374,6 +1417,15 @@ func (c *clientConn) performHandshake() bool {
 	}
 	// A device asking to be allowed (no code) gets a channel without one when someone can answer here.
 	approval := !trusted && askable
+	codeNonce, codeCommit := "", ""
+	if approval {
+		if codeNonce, err = securechan.NewCodeNonce(); err != nil {
+			return false
+		}
+		if codeCommit, err = securechan.CodeCommit(tr, codeNonce); err != nil {
+			return false
+		}
+	}
 	pairingCode := ""
 	if !trusted && !approval {
 		pairingCode = c.srv.auth.CurrentPairingCode()
@@ -1387,6 +1439,7 @@ func (c *clientConn) performHandshake() bool {
 		Nonce:       nonce,
 		RequiresPIN: !trusted && !approval,
 		Approval:    approval,
+		CodeCommit:  codeCommit,
 		// Only what the client needs before the channel is up; the full HostInfo comes sealed in the ack.
 		Host:          c.srv.fastPublicHostInfo(),
 		HostPublicKey: tr.HostPublicKey,
@@ -1450,7 +1503,16 @@ func (c *clientConn) performHandshake() bool {
 			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
 			return false
 		}
-		ok, why := c.srv.askPairing(PairingRequest{DeviceID: hello.DeviceID, DeviceName: hello.DeviceName, Code: auth.ApprovalCode(tr.Hash()), SameAccount: firstTime}, func() bool {
+		code, err := securechan.ApprovalCode(tr, authMsg.CodeNonce, codeNonce)
+		if err != nil {
+			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
+			return false
+		}
+		codeEnv, _ := protocol.NewEnvelope(protocol.MsgHelloCode, authEnv.RequestID, protocol.HelloCode{Nonce: codeNonce})
+		if err := c.writeRawSync(websocket.TextMessage, mustJSON(codeEnv)); err != nil {
+			return false
+		}
+		ok, why := c.srv.askPairing(PairingRequest{DeviceID: hello.DeviceID, DeviceName: hello.DeviceName, Code: code, OnAccount: onAccount, SameAccount: firstTime && !onAccount}, func() bool {
 			return c.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(time.Second)) == nil
 		})
 		if !ok {
@@ -1461,7 +1523,7 @@ func (c *clientConn) performHandshake() bool {
 			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
 			return false
 		}
-		if firstTime {
+		if firstTime && !onAccount {
 			c.srv.noteTailnetPeer(hello.DeviceID, hello.PublicKey)
 		}
 	} else if err := c.srv.auth.VerifyAndAuthenticate(hello.DeviceID, hello.DeviceName, hello.PublicKey, tr.HashBase64(), authMsg.Signature, authMsg.PIN); err != nil {
@@ -1476,8 +1538,9 @@ func (c *clientConn) performHandshake() bool {
 	c.deviceID = hello.DeviceID
 	c.deviceName = hello.DeviceName
 	c.devicePub = hello.PublicKey
-	c.viaAccount = trusted && c.srv.auth.IsAccountPeer(hello.DeviceID, hello.PublicKey)
+	c.viaAccount = c.srv.auth.IsAccountPeer(hello.DeviceID, hello.PublicKey)
 	c.connectedAt = time.Now()
+	c.takesFiles = authMsg.TakesFiles
 	c.authed = true
 	c.srv.clientsMu.Unlock()
 	if !hello.Peek { // a device page's screen still: not a visit worth logging or telling
@@ -1648,6 +1711,12 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 			go c.readFile(req, env.RequestID)
 		}
 
+	case protocol.MsgFileOfferResult:
+		var res protocol.FileOfferResult
+		if json.Unmarshal(env.Payload, &res) == nil {
+			c.offers.answered(res)
+		}
+
 	case protocol.MsgAudioStart:
 		c.startAudio(env.RequestID)
 
@@ -1781,6 +1850,9 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 			// One pane of a split screen closed.
 			c.queueStreamOp(streamOp{run: func() { c.stopWindowStream(req.WindowID) }})
 		} else {
+			if a, ok := c.srv.plat.(platform.PhoneScreenAwayer); ok && req.Away {
+				go a.PhoneScreenAway() // it may wait for a screen being made
+			}
 			c.queueStreamOp(streamOp{replaces: true, run: c.stopStream})
 			c.restoring(0, func() { c.srv.restoreWindowsOwnedBy(c) })
 		}

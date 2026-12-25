@@ -33,8 +33,8 @@ func TestOnlyTailnetOrFixedCode(t *testing.T) {
 
 	open := start("")
 	_, _, err = clientconn.Connect(clientconn.ConnectOptions{Endpoint: open.ln.Addr().String(), Store: phone, ForceTCP: true})
-	if err == nil || !strings.Contains(err.Error(), "Tailscale") {
-		t.Fatalf("a stranger got in, or not with the Tailscale reason: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "AnyRemote 账号") {
+		t.Fatalf("a stranger got in, or not with the account reason: %v", err)
 	}
 
 	coded := start("24681357")

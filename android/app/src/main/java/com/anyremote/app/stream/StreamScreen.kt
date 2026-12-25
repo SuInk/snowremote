@@ -44,12 +44,12 @@ import android.graphics.SurfaceTexture
 import android.view.Surface
 import android.view.SurfaceView
 import android.view.TextureView
-import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
@@ -231,11 +231,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     var mode by remember(target.windowId) {
         mutableStateOf(if (isDesktop) PortraitMode.desktop(own.mode) else PortraitMode.of(own.windowMode ?: prefs.getString("portraitMode", null), PortraitMode.REFLOW))
     }
-    // 画面比例 (DisplayRatio): the size the computer's screen, or the window, is given; null: its own.
-    var screen by remember(target.windowId) { mutableStateOf(if (isDesktop) own.screen else own.windowScreen) }
     // 显示方向: the picture turned a quarter, to hold the phone sideways with its rotation locked.
     var turned by remember(target.windowId) { mutableStateOf(own.turned == true) }
-    var typingRatio by remember { mutableStateOf(false) }
     // 隐私屏保: the computer's own screens go black while this phone watches its whole desktop.
     var privacy by remember { mutableStateOf(own.privacy ?: prefs.getBoolean("desktopPrivacy", true)) }
     var quality by remember(target.windowId) { mutableStateOf(StreamQuality.of(own.quality ?: prefs.getString(StreamQuality.KEY, null))) }
@@ -301,7 +298,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     var editingDisplay by remember { mutableStateOf(false) }
     // 更多 or 定制工具栏, open above the row; the row as the apps' icons, and the app whose windows are above it.
     var over by remember(target.windowId) { mutableStateOf<Over?>(null) }
-    // 画面比例 or 画质 was opened from 显示: it goes back there.
+    // 画质 was opened from 显示: it goes back there.
     var fromDisplay by remember { mutableStateOf(false) }
     // In 应用: the app whose windows are listed.
     var appAsked by remember(target.windowId) { mutableStateOf<String?>(null) }
@@ -340,12 +337,11 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         picked = null
         over = Over.CUSTOMIZE
     }
-    fun showAs(m: PortraitMode, ratio: String? = if (m == PortraitMode.REFLOW) null else screen) {
+    fun showAs(m: PortraitMode) {
         mode = m
-        screen = ratio
         // Each computer keeps its own.
         val p = model.prefsOf(hostId)
-        model.setPrefs(hostId, if (isDesktop) p.copy(mode = m.name, screen = ratio) else p.copy(windowMode = m.name, windowScreen = ratio))
+        model.setPrefs(hostId, if (isDesktop) p.copy(mode = m.name) else p.copy(windowMode = m.name))
     }
     fun turn() {
         turned = !turned
@@ -374,6 +370,9 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         if (!voice.hasMicPermission()) micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
         else if (!voice.start(voiceTarget)) runCatching { fallbackSpeechLauncher.launch(VoiceController.recognizerIntent()) }
     }
+    // The picture lies on its side: the words here turn with it, at the phone's narrow edge as before.
+    val barTurned = turned && split == null && LocalConfiguration.current.run { screenHeightDp > screenWidthDp }
+
     val soundIcon = if (model.sound.on) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff
     val privacyIcon = if (privacy) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility
 
@@ -468,7 +467,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             }
             Column(Modifier.weight(1f).fillMaxWidth().statusBarsPadding()) {
                 StreamPane(
-                    model, target, alongside = false, mode = mode, screen = screen, turned = turned, quality = quality, privacy = privacy, typing = typing,
+                    model, target, alongside = false, mode = mode, turned = turned, quality = quality, privacy = privacy, typing = typing,
                     active = split != null && !splitActive,
                     cursor = if (pointer) cursor else null,
                     pointerPicture = events.pointerPicture,
@@ -573,9 +572,9 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
                 ) {
-                    KEYS.forEach { (label, key, mods) -> KeyChip(label) { input.key(key, mods) } }
+                    KEYS.forEach { (label, key, mods) -> KeyChip(label, barTurned) { input.key(key, mods) } }
                 }
-                if (!skydive && voice.isIdle) CompositionLocalProvider(LocalRowHeld provides ::customize) { BoxWithConstraints(Modifier.fillMaxWidth().padding(8.dp)) {
+                if (!skydive && voice.isIdle) CompositionLocalProvider(LocalRowHeld provides ::customize, LocalBarTurned provides barTurned) { BoxWithConstraints(Modifier.fillMaxWidth().padding(8.dp)) {
                     // On a small phone the buttons move closer together; with more of them added than
                     // fit even so, the row is swiped through.
                     val count = 2 + shownItems.size
@@ -602,7 +601,10 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         val above = with(LocalDensity.current) { barHeight.toDp() } + 8.dp
         // On its side the phone has little height: what doesn't fit is scrolled to.
         val panelMax = (LocalConfiguration.current.screenHeightDp.dp - above - 40.dp).coerceAtLeast(160.dp)
-        val overPanel = Modifier.align(Alignment.BottomCenter).padding(bottom = above).widthIn(max = 560.dp)
+        val overPanel = Modifier.align(Alignment.BottomCenter).padding(bottom = above).then(
+            // Read with the phone held sideways: as wide as the picture is tall, as tall as the phone is wide.
+            if (barTurned) Modifier.quarterTurned(minOf(panelMax, 520.dp)) else Modifier.widthIn(max = 560.dp),
+        )
         val quiet = voice.isIdle && !skydive
         val close = { over = null }
         // Keys, clicks and how the picture shows stay open: one is tried after another.
@@ -639,10 +641,6 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                         val m = d.mode
                         when (d) {
                             DisplayItem.QUALITY -> PanelTile(d.icon, d.title, description = "画质：${quality.title}") { fromDisplay(Over.QUALITY) }
-                            DisplayItem.RATIO -> PanelTile(
-                                d.icon, if (screen == null) d.title else DisplayRatio.name(screen), screen != null,
-                                description = "画面比例：${if (mode == PortraitMode.REFLOW) mode.title else DisplayRatio.name(screen)}",
-                            ) { fromDisplay(Over.RATIO) }
                             DisplayItem.TURN -> PanelTile(d.icon, if (turned) "方向：横" else "方向：竖", turned, description = "显示方向：${if (turned) "横" else "竖"}") { turn() }
                             else -> if (m != null) PanelTile(d.icon, m.title, m == mode) { showAs(m) }
                         }
@@ -652,20 +650,6 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             }
         }
         val toDisplay = if (fromDisplay) "屏幕" to { over = Over.DISPLAY } else null
-        // The shape of the computer's screen, or of this window, while it is watched.
-        if (over == Over.RATIO && quiet) Panel(overPanel, panelMax) {
-            PanelTitle("画面比例", toDisplay, "收起", close)
-            val asIs = mode != PortraitMode.REFLOW
-            val custom = asIs && DisplayRatio.isCustom(screen)
-            val tiles = listOf<Triple<String, Boolean, () -> Unit>>(
-                Triple(PortraitMode.REFLOW.title, !asIs) { showAs(PortraitMode.REFLOW) },
-                Triple("原来的", asIs && screen == null) { showAs(PortraitMode.FIT_WIDTH, null) },
-            ) + DisplayRatio.all.map { r -> Triple(r.title, asIs && screen == r.size) { showAs(PortraitMode.FIT_WIDTH, r.size) } } +
-                Triple(if (custom) DisplayRatio.name(screen) else "自定义", custom) { typingRatio = true }
-            ChoiceRows(tiles)
-            PanelHeading(if (isDesktop) "换比例时电脑屏幕会黑一下，退出后自动还原。目前只支持 Mac" else "电脑上的窗口会变成这个比例，退出后自动还原")
-        }
-        if (typingRatio) RatioDialog(screen, { typingRatio = false }) { typingRatio = false; showAs(PortraitMode.FIT_WIDTH, it) }
         if (over == Over.QUALITY && quiet) Panel(overPanel, panelMax) {
             PanelTitle("画质", toDisplay, "收起", close)
             ChoiceRows(StreamQuality.entries.map { q -> Triple(q.title, q == quality) { pick(q) } })
@@ -806,10 +790,13 @@ internal fun Modifier.tapped(name: String, on: Boolean, onHeld: (() -> Unit)? = 
 }
 
 /// What is open above the row under a remote screen.
-private enum class Over { MORE, CUSTOMIZE, APPS, DISPLAY, MOUSE, KEYS, RATIO, QUALITY, SPLIT }
+private enum class Over { MORE, CUSTOMIZE, APPS, DISPLAY, MOUSE, KEYS, QUALITY, SPLIT }
 
 /// What holding a button of that row does: opens 定制工具栏.
 private val LocalRowHeld = compositionLocalOf<(() -> Unit)?> { null }
+
+/// The words of that row are turned with the picture.
+private val LocalBarTurned = compositionLocalOf { false }
 
 /// How tall the row under a remote screen is, without the room around it: a button and its name.
 private val ROW_HEIGHT = 56.dp
@@ -831,7 +818,8 @@ private fun RowButton(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
-        modifier = Modifier.size(cell, ROW_HEIGHT).clip(RoundedCornerShape(16.dp)).tapped(name, on, LocalRowHeld.current, onClick),
+        modifier = Modifier.size(cell, ROW_HEIGHT).clip(RoundedCornerShape(16.dp)).tapped(name, on, LocalRowHeld.current, onClick)
+            .then(if (LocalBarTurned.current) Modifier.quarterTurned() else Modifier),
     ) {
         Box(
             contentAlignment = Alignment.Center,
@@ -922,7 +910,7 @@ private fun CustomRow(
     @Composable
     fun Face(icon: ImageVector, name: String, face: Boolean = false) {
         val size = with(LocalDensity.current) { 10.dp.toSp() }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = if (LocalBarTurned.current) Modifier.quarterTurned() else Modifier) {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.size(36.dp)) {
                 if (face) BarFace(model, target) else Icon(icon, null, tint = Color.White, modifier = Modifier.size(20.dp))
             }
@@ -1075,32 +1063,6 @@ private fun ChoiceRows(choices: List<Triple<String, Boolean, () -> Unit>>) = cho
     }
 }
 
-/// 自定义 of 画面比例.
-@Composable
-private fun RatioDialog(now: String?, close: () -> Unit, use: (String) -> Unit) {
-    val was = DisplayRatio.parse(now)
-    var w by remember { mutableStateOf((was?.first ?: 1440).toString()) }
-    var h by remember { mutableStateOf((was?.second ?: 900).toString()) }
-    val size = DisplayRatio.typed(w, h)
-    val number = KeyboardOptions(keyboardType = KeyboardType.Number)
-    AlertDialog(
-        onDismissRequest = close,
-        title = { Text("自定义画面大小") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(w, { w = it }, Modifier.weight(1f), label = { Text("宽") }, singleLine = true, keyboardOptions = number, isError = size == null)
-                    Text("×")
-                    OutlinedTextField(h, { h = it }, Modifier.weight(1f), label = { Text("高") }, singleLine = true, keyboardOptions = number, isError = size == null)
-                }
-                Text("宽和高都填 ${DisplayRatio.sides.first} 到 ${DisplayRatio.sides.last}", style = MaterialTheme.typography.bodySmall)
-            }
-        },
-        confirmButton = { TextButton(onClick = { size?.let(use) }, enabled = size != null) { Text("使用") } },
-        dismissButton = { TextButton(onClick = close) { Text("取消") } },
-    )
-}
-
 /// Lays what it is on out for the space turned a quarter, and turns it clockwise into place: touches and
 /// sizes inside are the turned ones. Only while the space is upright (by held, while that says).
 private fun Modifier.quarterTurn(on: Boolean, held: Boolean, upright: BooleanArray) = if (!on) this else layout { m, c ->
@@ -1115,6 +1077,14 @@ private fun Modifier.quarterTurn(on: Boolean, held: Boolean, upright: BooleanArr
     }
 }
 
+/// Its content turned a quarter clockwise, as the picture is, in the room it then takes: as wide as given
+/// (as it reads), or as it comes.
+private fun Modifier.quarterTurned(width: Dp? = null) = layout { m, c ->
+    val p = m.measure(Constraints(maxWidth = width?.roundToPx()?.coerceAtMost(c.maxHeight) ?: Constraints.Infinity, maxHeight = c.maxWidth))
+    val (w, h) = c.constrainWidth(p.height) to c.constrainHeight(p.width)
+    layout(w, h) { p.placeWithLayer((w - p.width) / 2, (h - p.height) / 2) { rotationZ = 90f } }
+}
+
 @Composable
 private fun RowScope.KeyTile(label: String, color: Color = Color.White, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
@@ -1125,12 +1095,17 @@ private fun RowScope.KeyTile(label: String, color: Color = Color.White, enabled:
 }
 
 @Composable
-private fun KeyChip(label: String, onClick: () -> Unit) {
+private fun KeyChip(label: String, turned: Boolean, onClick: () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier.widthIn(min = 52.dp).height(48.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.1f)).tapped(label, false, onClick = onClick)
             .padding(horizontal = 12.dp),
-    ) { Text(label, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1) }
+    ) {
+        Text(
+            label, color = Color.White, style = if (turned) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleMedium, maxLines = 1,
+            modifier = if (turned) Modifier.quarterTurned() else Modifier,
+        )
+    }
 }
 
 @Composable
@@ -1189,7 +1164,6 @@ private fun ColumnScope.StreamPane(
     target: StreamTarget,
     alongside: Boolean,
     mode: PortraitMode,
-    screen: String? = null,
     turned: Boolean = false,
     quality: StreamQuality,
     privacy: Boolean,
@@ -1221,7 +1195,6 @@ private fun ColumnScope.StreamPane(
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     var resized by remember(target.windowId) { mutableStateOf(false) }
     val currentMode by rememberUpdatedState(mode)
-    val currentScreen by rememberUpdatedState(screen)
     val currentPrivacy by rememberUpdatedState(privacy)
     val q by rememberUpdatedState(quality)
     val activate by rememberUpdatedState(onActivate)
@@ -1262,9 +1235,7 @@ private fun ColumnScope.StreamPane(
     fun push(restart: Boolean) {
         val vp = viewport // the state itself: a copy is a frame behind at the first measure
         val fit = isDesktop && currentMode == PortraitMode.REFLOW && vp.width > 0 && vp.height > 0
-        val size = if (isDesktop && currentMode != PortraitMode.REFLOW) DisplayRatio.parse(currentScreen) else null
-        if (size != null) core?.setDisplaySize(size.first, size.second)
-        else if (fit) core?.setDisplayFit(Math.round(vp.width / density.density).toLong(), Math.round(vp.height / density.density).toLong())
+        if (fit) core?.setDisplayFit(Math.round(vp.width / density.density).toLong(), Math.round(vp.height / density.density).toLong())
         else core?.setDisplayFit(0L, 0L)
         core?.setPrivacy(isDesktop && currentPrivacy)
         core?.setBoost(boost())
@@ -1342,9 +1313,8 @@ private fun ColumnScope.StreamPane(
         val reflow = mode == PortraitMode.REFLOW
         val firstReflow = remember { reflow }
         var toggled by remember { mutableStateOf(false) }
-        val firstScreen = remember { screen }
-        LaunchedEffect(reflow, screen) {
-            if (reflow != firstReflow || screen != firstScreen || toggled) { toggled = true; push(restart = true) }
+        LaunchedEffect(reflow) {
+            if (reflow != firstReflow || toggled) { toggled = true; push(restart = true) }
         }
         var sent by remember { mutableStateOf(IntSize.Zero) }
         LaunchedEffect(viewport, reflow) {
@@ -1364,21 +1334,18 @@ private fun ColumnScope.StreamPane(
 
     // Reflow: the window becomes 500 points wide and as tall as the phone's picture area in
     // proportion. Apps that won't go that narrow keep their width and get taller instead.
-    // With 画面比例 picked, it becomes that instead.
     val reflows = mode == PortraitMode.REFLOW
-    if (!isDesktop) LaunchedEffect(target.windowId, mode, screen, turned, if (reflows) viewport else null, model.connects) {
-        val on = model.snapshot?.displays?.firstOrNull()?.bounds
-        val ratio = if (reflows) null else DisplayRatio.window(screen, on?.width ?: 0.0, on?.height ?: 0.0)
-        if (!reflows && ratio == null) {
+    if (!isDesktop) LaunchedEffect(target.windowId, mode, turned, if (reflows) viewport else null, model.connects) {
+        if (!reflows) {
             if (resized) {
                 model.restoreWindow(target.windowId)
                 resized = false
             }
             return@LaunchedEffect
         }
-        if (reflows && (viewport.width <= 0 || viewport.height <= 0)) return@LaunchedEffect
-        val want = if (ratio != null) ratio.first / ratio.second else viewport.width.toDouble() / viewport.height
-        val (w, h) = ratio ?: if (turned && want > 1) Math.round((600 * want).coerceAtMost(1400.0)).toDouble() to 600.0 // turned: 600 tall
+        if (viewport.width <= 0 || viewport.height <= 0) return@LaunchedEffect
+        val want = viewport.width.toDouble() / viewport.height
+        val (w, h) = if (turned && want > 1) Math.round((600 * want).coerceAtMost(1400.0)).toDouble() to 600.0 // turned: 600 tall
             else 500.0 to (500.0 / want).coerceIn(600.0, 1200.0)
         val before = model.liveWindow(target.windowId)?.bounds
         model.resize(target.windowId, w, Math.round(h).toDouble())
@@ -1398,7 +1365,7 @@ private fun ColumnScope.StreamPane(
                 model.refreshState()
                 return@repeat
             }
-            if (reflows && b.width > 0 && b.height > 0 && b.width <= maxOf(w * 2.2, 1100.0) && b.width / b.height > want * 1.04) {
+            if (b.width > 0 && b.height > 0 && b.width <= maxOf(w * 2.2, 1100.0) && b.width / b.height > want * 1.04) {
                 val tall = with(density) { WideFill.height(b.width.toFloat(), viewport.width.toDp().value, viewport.height.toDp().value) }
                 if (tall > b.height * 1.04) {
                     model.resize(target.windowId, Math.round(b.width).toDouble(), Math.round(tall).toDouble())
@@ -1848,6 +1815,12 @@ private fun ColumnScope.StreamPane(
             videoSize == IntSize.Zero && jpeg == null -> "正在接收画面…"
             target.windowId in model.arranging -> "正在调整窗口…"
             else -> null
+        }
+        // Nothing done here reaches the computer. Closed, it is said again the next time.
+        val blockedBy = host?.inputBlockedBy.orEmpty()
+        var blockedClosed by remember(blockedBy) { mutableStateOf(false) }
+        if (blockedBy.isNotEmpty() && !blockedClosed && !lockShown && busy == null && !alongside) {
+            InputBlockedNotice(blockedBy, Modifier.align(Alignment.BottomCenter)) { blockedClosed = true }
         }
         var lastBusy by remember { mutableStateOf("") } // still there while it fades
         LaunchedEffect(busy) { if (busy != null) lastBusy = busy }

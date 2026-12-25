@@ -66,12 +66,17 @@ type Store struct {
 	// gateway lists them. They are trusted like paired peers but never written to trusted_peers.json.
 	accountPeers map[string]string
 
-	pqPins map[string]bool // see pq_pins.go; loaded on first use
+	pqPins   map[string]bool   // see pq_pins.go; loaded on first use
+	hostKeys map[string]string // whole keys of computers connected to, by ID (host_keys.go)
 
 	// The account's device chain (account_chain.go), loaded on first use.
 	chainLoaded bool
 	chain       *devicechain.State
 	chainRecs   []devicechain.Record
+	askAfter    uint64          // devices listed after this record ask first (account_chain.go)
+	access      *accountAccess  // who comes in through the account (account_access.go)
+	keepsAccess bool            // KeepAccess
+	removed     map[string]bool // RemovedFromAccount
 
 	// The ML-KEM-768 half of the unlock password key (unlock_vault.go), made on first use.
 	unlockPQOnce sync.Once
@@ -161,6 +166,7 @@ func LoadOrCreateStore(dir string, fixedPIN string) (*Store, error) {
 		dir:      dir,
 		identity: id,
 		peers:    make(map[string]TrustedPeer),
+		removed:  make(map[string]bool),
 		vault:    make(map[string]savedUnlockVaultItem),
 		now:      time.Now,
 	}
@@ -390,14 +396,24 @@ func (s *Store) matchLocked(code string) bool {
 }
 
 // TrustedPeers lists the paired devices, latest pairing first (then by device ID), so a list drawn
-// from it keeps its order from one call to the next: the peers live in a map, which has none.
+// from it keeps its order from one call to the next: the peers live in a map, which has none. With them
+// the devices that still come in though the account no longer lists them (account_access.go), or nothing
+// would show them and they couldn't be removed.
 func (s *Store) TrustedPeers() []TrustedPeer {
-	s.mu.RLock()
+	s.mu.Lock()
 	out := make([]TrustedPeer, 0, len(s.peers))
 	for _, p := range s.peers {
 		out = append(out, p)
 	}
-	s.mu.RUnlock()
+	if s.access != nil {
+		for id, d := range s.access.Devices {
+			_, paired := s.peers[id]
+			if !paired && !s.isChainPeerLocked(id, d.Key) {
+				out = append(out, TrustedPeer{DeviceID: id, DeviceName: d.Name, PublicKey: d.Key})
+			}
+		}
+	}
+	s.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].PairedAt != out[j].PairedAt {
 			return out[i].PairedAt > out[j].PairedAt
@@ -407,11 +423,20 @@ func (s *Store) TrustedPeers() []TrustedPeer {
 	return out
 }
 
+// RemoveTrustedPeer stops letting a device in, however it came to be.
 func (s *Store) RemoveTrustedPeer(deviceID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.peers, deviceID)
+	s.forgetPeerLocked(deviceID)
 	_ = s.savePeersLocked()
+	if s.access != nil {
+		delete(s.access.Devices, deviceID)
+		s.saveAccessLocked()
+	}
+}
+
+func (s *Store) forgetPeerLocked(deviceID string) {
+	delete(s.peers, deviceID)
 	// A phone that's no longer trusted no longer gets the password kept for it.
 	if m := s.loadEscrowLocked(); len(m) > 0 {
 		if _, ok := m[deviceID]; ok {
@@ -424,7 +449,7 @@ func (s *Store) RemoveTrustedPeer(deviceID string) {
 func (s *Store) IsTrusted(deviceID, pubKeyB64 string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.isChainPeerLocked(deviceID, pubKeyB64) {
+	if s.isAcceptedLocked(deviceID, pubKeyB64) {
 		return true
 	}
 	if pub, ok := s.accountPeers[deviceID]; ok && pub == pubKeyB64 {
@@ -460,12 +485,12 @@ func (s *Store) SetAccountPeers(peers map[string]string) {
 	s.accountPeers = m
 }
 
-// IsAccountPeer reports whether a device is trusted through this device's account: on its device chain,
-// or (the old gateway accounts) on the gateway's list.
+// IsAccountPeer reports whether a device is trusted through this device's account: let in
+// here as one of its devices (account_access.go), or (the old gateway accounts) on the gateway's list.
 func (s *Store) IsAccountPeer(deviceID, pubKeyB64 string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.isChainPeerLocked(deviceID, pubKeyB64) {
+	if s.isAcceptedLocked(deviceID, pubKeyB64) {
 		return true
 	}
 	pub, ok := s.accountPeers[deviceID]
@@ -520,6 +545,10 @@ func (s *Store) TrustAllowed(deviceID, deviceName, pubKeyB64 string) error {
 	p := s.peers[deviceID]
 	p.Allowed = true
 	s.peers[deviceID] = p
+	if s.access != nil && s.isChainPeerLocked(deviceID, pubKeyB64) {
+		s.access.Devices[deviceID] = accountDevice{Name: deviceName, Key: pubKeyB64}
+		s.saveAccessLocked()
+	}
 	return s.savePeersLocked()
 }
 
@@ -548,15 +577,6 @@ func (s *Store) PairingLocked() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.now().Before(s.lockedUntil)
-}
-
-// ApprovalCode is the four digits a device and a computer both show while the person allows the
-// device (HelloChallenge.Approval). They come from the handshake transcript hash, so a connection
-// someone in between altered shows different digits on the two screens.
-func ApprovalCode(transcriptHash []byte) string {
-	h := sha256.Sum256(append([]byte("anyremote pairing approval v1\x00"), transcriptHash...))
-	n := (uint32(h[0])<<24 | uint32(h[1])<<16 | uint32(h[2])<<8 | uint32(h[3])) % 10000
-	return fmt.Sprintf("%04d", n)
 }
 
 // VerifyDeviceSignature checks that pubKeyB64 is deviceID's key and signed the nonce.

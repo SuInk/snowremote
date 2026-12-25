@@ -109,7 +109,7 @@ func (a *App) renderRemoveDeviceSheet(c *ui.Context) {
 	r := a.removeAsk
 	note := tr("它和这台 Mac 的配对会作废，正在进行的控制会断开。以后要再连接，需要重新配对。")
 	if len(r.accounts) > 0 {
-		note = tr("它会退出你的账号，不能再连接你的电脑。在那台设备上重新登录就会再加入。")
+		note = tr("它会退出你的账号，也不能再连接这台电脑。其他电脑只听它们允许过的设备：没允许过这台电脑的不会照做，要到那台电脑上移除它。")
 	}
 	if max(len(r.peers), len(r.accounts)) > 1 {
 		note += tr("同名的其他设备记录会一起移除。")

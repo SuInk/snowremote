@@ -1,0 +1,173 @@
+import SwiftUI
+
+/// What the phone has to say, in a panel from the bottom: every notice with nothing to choose looks
+/// like this, and a computer that couldn't be connected to (FailureSheet) the same.
+struct NoticeSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    var title = ""
+    var text = ""
+    @State private var height: CGFloat = 200
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if !title.isEmpty { Text(title).font(.title2.weight(.bold)) }
+                if !text.isEmpty { Text(text).padding(.top, title.isEmpty ? 0 : 14) }
+                Button { dismiss() } label: {
+                    Text("好").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                }
+                .buttonStyle(.borderedProminent)
+                .padding(.top, 24)
+            }
+            .modifier(PanelContent(height: $height))
+        }
+        .modifier(BottomPanel(height: height))
+    }
+}
+
+/// Why a computer couldn't be connected to, what to do about it, and 重新连接.
+struct FailureSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let name: String
+    let failure: ConnectFailure
+    /// What it was wanted for: 没能打开「…」.
+    var note = ""
+    let retry: () -> Void
+    @State private var signingIn = false
+    @State private var height: CGFloat = 320
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 6) {
+                    Circle().fill(Color.orange).frame(width: 8, height: 8)
+                    Text(failure.label).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                }
+                if !name.isEmpty { Text(name).font(.title2.weight(.bold)).padding(.top, 4) }
+                if !note.isEmpty { Text(note).padding(.top, 14) }
+                if !failure.reason.isEmpty { Text(failure.reason).padding(.top, note.isEmpty ? 14 : 8) }
+                if !failure.tip.isEmpty {
+                    Text(failure.tip).font(.subheadline).foregroundStyle(.secondary).padding(.top, 8)
+                }
+                Button { dismiss(); retry() } label: {
+                    Text("重新连接").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                }
+                .buttonStyle(.borderedProminent)
+                .padding(.top, 24)
+                if failure.offerTailscale, !model.tailnet.running {
+                    Button {
+                        dismiss()
+                        Task { _ = await model.signIn(with: .tailscale) }
+                    } label: {
+                        Text("用 Tailscale 登录").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.bordered)
+                    .padding(.top, 10)
+                }
+                if failure.offerSignIn, model.signedOut {
+                    Button { signingIn = true } label: {
+                        Text("登录").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.bordered)
+                    .padding(.top, 10)
+                }
+            }
+            .modifier(PanelContent(height: $height))
+        }
+        .modifier(BottomPanel(height: height))
+        .signInSheet($signingIn)
+    }
+}
+
+/// A computer that couldn't be connected to for something wanted there, and trying that again.
+struct ConnectPrompt: Identifiable {
+    let id = UUID()
+    let name: String
+    let failure: ConnectFailure
+    let note: String
+    let retry: () -> Void
+}
+
+/// What a panel holds: as tall as it needs, which is told to `height`.
+private struct PanelContent: ViewModifier {
+    @Binding var height: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 24)
+            .padding(.top, 32)
+            .padding(.bottom, 16)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+    }
+}
+
+private struct BottomPanel: ViewModifier {
+    let height: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .scrollBounceBehavior(.basedOnSize)
+            .presentationDetents([.height(height)])
+            .presentationDragIndicator(.visible)
+    }
+}
+
+extension View {
+    /// A notice while there is `text`.
+    func noticeSheet(_ title: String = "", text: Binding<String?>) -> some View {
+        sheet(item: Binding(get: { text.wrappedValue.map(Notice.init) }, set: { if $0 == nil { text.wrappedValue = nil } })) {
+            NoticeSheet(title: title, text: $0.text)
+        }
+    }
+
+    /// What the model has to say, from whichever view is on top: the 电脑 panel while it is up (a view
+    /// under a sheet can't present), the tabs otherwise.
+    func modelPrompts(when active: Bool) -> some View {
+        modifier(ModelPrompts(active: active))
+    }
+}
+
+private struct Notice: Identifiable {
+    let text: String
+    var id: String { text }
+}
+
+private struct ModelPrompts: ViewModifier {
+    @EnvironmentObject private var model: AppModel
+    let active: Bool
+
+    /// One panel at a time: the computer first.
+    private enum Prompt: Identifiable {
+        case failure(ConnectPrompt), notice(String)
+        var id: String {
+            switch self {
+            case .failure(let p): p.id.uuidString
+            case .notice(let t): t
+            }
+        }
+    }
+
+    private var prompt: Prompt? {
+        guard active else { return nil }
+        if let p = model.connectPrompt { return .failure(p) }
+        return model.alert.map(Prompt.notice)
+    }
+
+    func body(content: Content) -> some View {
+        content.sheet(item: Binding(get: { prompt }, set: { if $0 == nil { clear() } })) { p in
+            switch p {
+            case .failure(let f): FailureSheet(name: f.name, failure: f.failure, note: f.note, retry: f.retry)
+            case .notice(let t): NoticeSheet(text: t)
+            }
+        }
+    }
+
+    /// Only what was shown: no longer the view on top, it is the other one's to show.
+    private func clear() {
+        guard active else { return }
+        if model.connectPrompt != nil { model.connectPrompt = nil } else { model.alert = nil }
+    }
+}

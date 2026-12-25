@@ -56,6 +56,7 @@ type Callbacks struct {
 	OnStreamStats  func(protocol.StreamStats)
 	OnFileProgress func(uploadID string, sent, total int64)
 	OnClipboard    func(text string)
+	OnFileOffer    func(protocol.FileOffer) // the computer sends a file: DownloadFile its Path, then AnswerOffer
 	OnRTT          func(rttMs int64)
 	OnBeat         func() // every 2.5 seconds while connected
 	OnTermExit     func(protocol.TermExitNotice)
@@ -70,6 +71,7 @@ type Callbacks struct {
 // - FrameAck pacing feedback for zero TCP bufferbloat & Host Adaptive Bitrate (ABR)
 // - Priority input delivery with high-RTT mouse/scroll coalescing
 type Client struct {
+	wire     *heardConn
 	heard    atomic.Int64 // when the computer last sent something, by the clock on the wall (CheckAlive)
 	answered atomic.Int64 // when the newest ping it has answered was sent, in milliseconds
 
@@ -113,6 +115,9 @@ type Client struct {
 	// WebRTC still upgrades media to direct physical OS UDP (excluding tunnel/CGNAT virtual IPs) so
 	// native IPv6 / domestic STUN can bypass DERP relays and user-space TCP head-of-line blocking.
 	viaTailnet  bool
+	offeredFrom atomic.Pointer[[]string] // FileOffer.Tailnet of the last offer
+	hostKey     string                   // the key the computer proved to have
+	ownTailnet  atomic.Bool              // SameAccount found it on this device's Tailscale account
 	dialUDP     func(ctx context.Context, addr netip.AddrPort, viaNode bool) (net.Conn, error)
 	udpMu       sync.Mutex
 	udp         *transport.UDPReceiver // pictures over UDP on the tailnet (pictures.go)
@@ -150,7 +155,7 @@ type ConnectOptions struct {
 	// AskApproval (with no PIN) asks a computer that doesn't trust this device yet to have its person
 	// allow it instead of wanting a code. A computer that can't answers ErrPINRequired as before.
 	AskApproval bool
-	// OnApproval is told the four digits to show while the computer's person decides (the computer
+	// OnApproval is told the six digits to show while the computer's person decides (the computer
 	// shows the same ones), and which computer it is. Called from the connecting goroutine.
 	OnApproval func(code string, host protocol.HostInfo)
 	// Context, when set, ends the handshake as it ends, also while the computer's person decides.
@@ -216,6 +221,35 @@ type chainWanted struct {
 
 func (e *chainWanted) Error() string { return ErrPINRequired.Error() }
 
+// readApprovalCode takes the computer's part of the approval code, checks it is the one it committed to
+// before it knew this device's, and returns the code to show.
+func readApprovalCode(ws *websocket.Conn, sec *securechan.Channel, tr securechan.Transcript, commit, own string) (string, error) {
+	raw, err := readSealed(ws, sec)
+	if err != nil {
+		return "", err
+	}
+	var env protocol.Envelope
+	if json.Unmarshal(raw, &env) != nil {
+		return "", errors.New("invalid approval code message")
+	}
+	if env.Type == protocol.MsgError {
+		var e protocol.ErrorPayload
+		_ = json.Unmarshal(env.Payload, &e)
+		if e.Code == protocol.ErrCodePairingDenied {
+			return "", &ErrPairingDenied{Reason: e.Message}
+		}
+		return "", errors.New(e.Message)
+	}
+	var hc protocol.HelloCode
+	if env.Type != protocol.MsgHelloCode || json.Unmarshal(env.Payload, &hc) != nil {
+		return "", errors.New("unexpected approval code message")
+	}
+	if err := securechan.CheckCodeCommit(tr, commit, hc.Nonce); err != nil {
+		return "", &ErrPairingDenied{Reason: "两边的核对信息对不上，可能有人在中间，已停止连接"}
+	}
+	return securechan.ApprovalCode(tr, own, hc.Nonce)
+}
+
 func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 	pre := opts.PreDialedConn
 	preVia := opts.PreDialedViaTailnet
@@ -253,19 +287,25 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 
 	// A tailnet address goes through the in-process Tailscale node when it runs (internal/tailnet).
 	var viaTailnet atomic.Bool
+	var heard *heardConn
 	dialer := websocket.Dialer{
 		NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if preConn != nil {
 				c := preConn
 				preConn = nil
 				viaTailnet.Store(preViaTailnet)
-				return c, nil
+				heard = &heardConn{Conn: c, wait: clientReadTimeout}
+				return heard, nil
 			}
 			ctx, cancel := context.WithTimeout(ctx, dialTimeout)
 			defer cancel()
 			conn, viaNode, err := tailnet.Dial(ctx, network, addr)
 			viaTailnet.Store(viaNode)
-			return conn, err
+			if err != nil {
+				return nil, err
+			}
+			heard = &heardConn{Conn: conn, wait: clientReadTimeout}
+			return heard, nil
 		},
 		HandshakeTimeout:  dialTimeout,
 		EnableCompression: false, // every post-challenge frame is AEAD-encrypted (incompressible)
@@ -298,6 +338,7 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		ChainTail:      tail,
 		AskApproval:    opts.AskApproval && strings.TrimSpace(opts.PIN) == "",
 		Peek:           opts.Peek,
+		CodeVersion:    protocol.ApprovalCodeVersion,
 	})
 	if err := writeJSONEnvelope(ws, nil, helloEnv); err != nil {
 		_ = ws.Close()
@@ -362,6 +403,11 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, err
 	}
+	// The ID is a short fingerprint: a computer known before must also have the very key it had.
+	if opts.Store != nil && !opts.Store.HostKeyMatches(chal.Host.HostID, chal.HostPublicKey) {
+		_ = ws.Close()
+		return nil, protocol.StateSnapshot{}, securechan.ErrHostIDMismatch
+	}
 	// A computer that has used post-quantum encryption with this device before must keep doing so: a
 	// classical answer from it means something in between took ML-KEM out.
 	if !tr.PQ() && opts.Store != nil && opts.Store.PQPinned(chal.Host.HostID) {
@@ -381,6 +427,17 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		return nil, protocol.StateSnapshot{Host: chal.Host}, ErrPINRequired
 	}
 
+	codeNonce := ""
+	if chal.Approval {
+		if chal.CodeCommit == "" {
+			_ = ws.Close()
+			return nil, protocol.StateSnapshot{Host: chal.Host}, &ErrPairingDenied{Reason: "那台电脑上的 AnyRemote 太旧，请先更新它，再重新连接"}
+		}
+		if codeNonce, err = securechan.NewCodeNonce(); err != nil {
+			_ = ws.Close()
+			return nil, protocol.StateSnapshot{}, err
+		}
+	}
 	pairingCode := ""
 	if chal.RequiresPIN {
 		pairingCode = auth.NormalizePairingCode(opts.PIN)
@@ -403,9 +460,11 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		}
 	}
 	authEnv, _ := protocol.NewEnvelope(protocol.MsgHelloAuth, "init-2", protocol.HelloAuth{
-		Signature: sig,
-		PIN:       strings.TrimSpace(opts.PIN),
-		ChainTail: authTail,
+		Signature:  sig,
+		PIN:        strings.TrimSpace(opts.PIN),
+		ChainTail:  authTail,
+		CodeNonce:  codeNonce,
+		TakesFiles: opts.Callbacks.OnFileOffer != nil && !opts.Peek,
 	})
 	if err := writeJSONEnvelope(ws, sec, authEnv); err != nil {
 		_ = ws.Close()
@@ -413,8 +472,13 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 	}
 
 	if chal.Approval {
+		code, err := readApprovalCode(ws, sec, tr, chal.CodeCommit, codeNonce)
+		if err != nil {
+			_ = ws.Close()
+			return nil, protocol.StateSnapshot{Host: chal.Host}, err
+		}
 		if opts.OnApproval != nil {
-			opts.OnApproval(auth.ApprovalCode(tr.Hash()), chal.Host)
+			opts.OnApproval(code, chal.Host)
 		}
 		_ = ws.SetReadDeadline(time.Now().Add(protocol.PairingApprovalTimeout + clientHandshakeTimeout))
 	}
@@ -449,6 +513,9 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, err
 	}
+	if opts.Store != nil {
+		opts.Store.PinHostKey(chal.Host.HostID, chal.HostPublicKey)
+	}
 	if tr.PQ() && opts.Store != nil {
 		opts.Store.PinPQ(chal.Host.HostID)
 	}
@@ -458,8 +525,10 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		return nil
 	})
 	_ = ws.SetReadDeadline(time.Now().Add(clientReadTimeout))
+	heard.live.Store(true)
 
 	c := &Client{
+		wire:             heard,
 		endpoint:         ep,
 		rttOnAsk:         opts.RTTOnAsk,
 		ws:               ws,
@@ -471,6 +540,7 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		hostUnlockKeyB64: ack.Snapshot.Host.UnlockPublicKey,
 		store:            opts.Store,
 		host:             ack.Snapshot.Host,
+		hostKey:          chal.HostPublicKey,
 		inputWake:        make(chan struct{}, 1),
 		termSinks:        make(map[string]func([]byte)),
 	}
@@ -1308,7 +1378,7 @@ func (c *Client) readLoop() {
 			}
 		}
 		if err != nil {
-			exitErr = err
+			exitErr = fmt.Errorf("%w (%d bytes received)", err, c.wire.bytes.Load())
 			return
 		}
 		_ = c.ws.SetReadDeadline(time.Now().Add(clientReadTimeout))
@@ -1352,6 +1422,12 @@ func (c *Client) readLoop() {
 			var cp protocol.ClipboardPayload
 			if json.Unmarshal(env.Payload, &cp) == nil && cp.Text != "" && len(cp.Text) <= protocol.MaxClipboardText && c.cb.OnClipboard != nil {
 				c.cb.OnClipboard(cp.Text)
+			}
+		case protocol.MsgFileOffer:
+			var o protocol.FileOffer
+			if json.Unmarshal(env.Payload, &o) == nil && o.ID != "" && o.Path != "" && c.cb.OnFileOffer != nil {
+				c.offeredFrom.Store(&o.Tailnet)
+				c.cb.OnFileOffer(o)
 			}
 		case protocol.MsgStateSnapshot:
 			var snap protocol.StateSnapshot

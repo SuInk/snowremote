@@ -84,10 +84,12 @@ struct StreamView: View {
         }
         .overlay(alignment: .top) {
             if let up = model.upload { UploadCapsule(upload: up).padding(.top, 52) }
+            else if let n = model.gotNotice { ClipCapsule(text: n + "，在「传输」里", symbol: "tray.and.arrow.down").padding(.top, 52) }
             else if let n = model.clipNotice { ClipCapsule(text: n).padding(.top, 52) }
         }
         .animation(.spring(response: 0.35), value: model.upload)
         .animation(.spring(response: 0.35), value: model.clipNotice)
+        .animation(.spring(response: 0.35), value: model.gotNotice)
         .background(Color.black)
         .preferredColorScheme(.dark) // the phone's own status bar above the picture, light on black
         .sheet(isPresented: $model.unlockSheet) { UnlockSheet() }
@@ -128,6 +130,7 @@ struct StreamView: View {
         .onChange(of: model.snapshot?.host.screenLocked ?? false) { wasLocked, locked in
             if wasLocked, !locked { resumeAll() } // unlocked: the picture starts again
         }
+        .onChange(of: blockedBy) { _, _ in blockedClosed = "" } // it is said again the next time
         .onChange(of: scenePhase) { _, phase in
             // Leaving the app gives the computer its window back; coming back takes it again.
             switch phase {
@@ -201,6 +204,14 @@ struct StreamView: View {
                 }
             }
             .animation(LockMotion.fading, value: busyText(s))
+            ZStack {
+                if isActive, s.hasPicture, !lockCovers, busyText(s) == nil, !blockedBy.isEmpty, blockedBy != blockedClosed {
+                    InputBlockedNotice(window: blockedBy) { blockedClosed = blockedBy }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .transition(.opacity)
+                }
+            }
+            .animation(LockMotion.fading, value: blockedBy == blockedClosed)
             if split != nil {
                 RoundedRectangle(cornerRadius: 4)
                     .stroke(isActive ? Color.accentColor : Color.clear, lineWidth: 2)
@@ -250,6 +261,7 @@ struct StreamView: View {
     }
 
     @AppStorage(NetworkStatus.pinnedKey) private var networkPinned = false
+    @State private var blockedClosed = "" // whose notice was closed
 
     private var backButton: some View {
         Button {
@@ -259,7 +271,7 @@ struct StreamView: View {
         }
         .glassButtonStyle()
         .buttonBorderShape(.circle)
-        .accessibilityLabel(session.mode == .reflow || session.screen != nil ? (session.target.isDesktop ? "返回并还原屏幕" : "返回并还原窗口") : "返回")
+        .accessibilityLabel(session.mode == .reflow ? (session.target.isDesktop ? "返回并还原屏幕" : "返回并还原窗口") : "返回")
     }
 
     private var connectionText: String {
@@ -298,6 +310,9 @@ struct StreamView: View {
         guard model.connection.phase == .connected, let host = model.snapshot?.host else { return false }
         return host.canUnlock && (host.screenLocked || model.lockOpening)
     }
+
+    /// The window that keeps the computer from taking the mouse and keys.
+    private var blockedBy: String { model.snapshot?.host.inputBlockedBy ?? "" }
 
     /// What the picture waits for: the computer to answer, the first picture, or its windows going into place.
     private func busyText(_ s: StreamSession) -> String? {
@@ -569,14 +584,10 @@ private struct StreamControls<Back: View>: View {
     let onSplit: (StreamTarget?) -> Void
     @ViewBuilder var back: Back
 
-    private enum Over: Equatable { case more, customize, windows(String), ratio, quality, split, files, choices(StreamPanel) }
+    private enum Over: Equatable { case more, customize, windows(String), quality, split, files, choices(StreamPanel) }
 
     @State private var pickingPhotos = false
     @State private var pickingFiles = false
-    /// 自定义 of 画面比例, being typed.
-    @State private var typingRatio = false
-    @State private var ratioWidth = "1440"
-    @State private var ratioHeight = "900"
 
     /// What is above the row: an app's windows over 应用, which they were opened from.
     private var open: Over? { over ?? panel.map { .choices($0) } }
@@ -585,6 +596,9 @@ private struct StreamControls<Back: View>: View {
         panel = nil
         over = nil
     }
+
+    /// The picture is turned: the words here turn with it, where they are.
+    private var turned: Bool { session.pictureTurned }
 
     private let keys: [(String, String, [String])] = [
         ("Esc", "escape", []), ("Tab", "tab", []), ("⌘C", "c", ["cmd"]), ("⌘V", "v", ["cmd"]),
@@ -628,6 +642,7 @@ private struct StreamControls<Back: View>: View {
             if let open { above(open).padding(.bottom, streamRowHeight + 12) } // over the row and its margins
         }
         }
+        .environment(\.barTurned, turned)
         .animation(.easeOut(duration: 0.15), value: open)
         .onChange(of: active.target.id) { _, _ in close() }
         .onChange(of: typing) { _, on in if on, panel != .keys { close() } } // the keyboard needs the room
@@ -638,15 +653,6 @@ private struct StreamControls<Back: View>: View {
         .modifier(AttachPicker(photos: $pickingPhotos, files: $pickingFiles) {
             model.send(files: $0, pasteInto: active.target.window.windowID)
         })
-        .alert("自定义画面大小", isPresented: $typingRatio) {
-            TextField("宽", text: $ratioWidth).keyboardType(.numberPad)
-            TextField("高", text: $ratioHeight).keyboardType(.numberPad)
-            Button("取消", role: .cancel) {}
-            Button("使用") { if let s = DisplayRatio.typed(ratioWidth, ratioHeight) { session.pick(ratio: s) } }
-                .disabled(DisplayRatio.typed(ratioWidth, ratioHeight) == nil)
-        } message: {
-            Text("宽和高都填 \(String(DisplayRatio.sides.lowerBound)) 到 \(String(DisplayRatio.sides.upperBound))")
-        }
     }
 
     private var layout: StreamBarLayout { StreamBarLayout(saved: savedBar) }
@@ -738,7 +744,6 @@ private struct StreamControls<Back: View>: View {
             case .more: morePanel
             case .customize: customPanel
             case .windows(let id): windowsPanel(id)
-            case .ratio: ratioPanel
             case .quality: qualityPanel
             case .split: splitPanel
             case .files: filesPanel
@@ -750,11 +755,17 @@ private struct StreamControls<Back: View>: View {
         }
         .foregroundStyle(.white)
         .environment(\.inGlassBar, true)
+        .environment(\.barTurned, false) // turned as a whole
         .padding(.horizontal, 14)
         .padding(.top, 4)
         .padding(.bottom, 14)
         Group {
-            if height == .compact { // on its side: what doesn't fit is scrolled to
+            if turned { // as tall as the phone is wide
+                ViewThatFits(in: .vertical) {
+                    content
+                    ScrollView { content }
+                }
+            } else if height == .compact { // on its side: what doesn't fit is scrolled to
                 ScrollView { content }.frame(maxHeight: 220)
             } else {
                 content
@@ -764,6 +775,7 @@ private struct StreamControls<Back: View>: View {
         .background(Color(white: 0.11), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .contentShape(Rectangle())
         .onTapGesture {} // between the buttons: not the picture's
+        .quarterTurned(turned, room: turned ? CGSize(width: min(520, (typing ? 0.5 : 1) * session.viewport.height - 16), height: session.viewport.width - 16) : nil)
         .padding(.horizontal, 8)
         .padding(.bottom, 2)
         .fixedSize(horizontal: false, vertical: true)
@@ -1017,7 +1029,7 @@ private struct StreamControls<Back: View>: View {
             let list = app.windows
             VStack(spacing: 0) {
                 heading("\(app.name) · \(list.count) 个窗口", left: ("应用", { over = nil }), right: "收起", done: close)
-                if list.count > 6 { ScrollView { windowRows(app, list) }.frame(height: 330) } else { windowRows(app, list) }
+                if list.count > 6 { ScrollView { windowRows(app, list) }.frame(height: listHeight) } else { windowRows(app, list) }
             }
         }
     }
@@ -1156,6 +1168,7 @@ private struct StreamControls<Back: View>: View {
             Text(title)
                 .font(.system(.subheadline, design: .rounded).weight(.semibold))
                 .padding(.horizontal, 6)
+                .quarterTurned(turned)
                 .frame(minWidth: 34, minHeight: 34)
                 .contentShape(Rectangle())
         }
@@ -1179,9 +1192,12 @@ private struct StreamControls<Back: View>: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
+    /// A long list's height, scrolled in it.
+    private var listHeight: CGFloat { turned ? max(150, session.viewport.width - 100) : 335 }
+
     /// As tall as what is in it, scrolled once that is more than most of the picture.
     private func scrolled(rows: Int, _ content: some View) -> some View {
-        Group { if rows > 4 { ScrollView { content }.frame(height: 340) } else { content } }
+        Group { if rows > 4 { ScrollView { content }.frame(height: listHeight) } else { content } }
     }
 
     /// How the connection is; all its numbers with a tap.
@@ -1308,9 +1324,6 @@ private struct StreamControls<Back: View>: View {
         switch item {
         case .reflow, .handheld, .fitWidth:
             if let m = item.mode { choice(m.symbol, m.title, on: session.mode == m) { session.mode = m } }
-        case .ratio:
-            choice(item.symbol, session.screen == nil ? item.title : DisplayRatio.name(session.screen), on: session.screen != nil) { over = .ratio }
-                .accessibilityLabel("画面比例：\(session.mode == .reflow ? PortraitMode.reflow.title : DisplayRatio.name(session.screen))")
         case .turn:
             choice(item.symbol, session.sideways ? "方向：横" : "方向：竖", on: session.sideways) { session.turn(!session.sideways) }
                 .accessibilityLabel("显示方向：\(session.sideways ? "横" : "竖")")
@@ -1321,30 +1334,7 @@ private struct StreamControls<Back: View>: View {
     /// Back to 显示, when it was opened from there.
     private var toDisplay: (String, () -> Void)? { panel == .display ? ("屏幕", { over = nil }) : nil }
 
-    // 画面比例: the shape of the computer's screen, or of this window, while it is watched.
-    private var ratioPanel: some View {
-        let own = session.mode != .reflow
-        return VStack(spacing: 6) {
-            heading("画面比例", left: toDisplay, right: "收起", done: close)
-            LazyVGrid(columns: columns, spacing: 8) {
-                ratioTile(PortraitMode.reflow.title, on: !own) { session.mode = .reflow }
-                ratioTile("原来的", on: own && session.screen == nil) { session.pick(ratio: nil) }
-                ForEach(DisplayRatio.all) { r in
-                    ratioTile(r.title, on: own && session.screen == r.size) { session.pick(ratio: r.size) }
-                }
-                let custom = own && DisplayRatio.isCustom(session.screen)
-                ratioTile(custom ? DisplayRatio.name(session.screen) : "自定义", on: custom) {
-                    if custom, let (w, h) = DisplayRatio.parse(session.screen) { (ratioWidth, ratioHeight) = (String(w), String(h)) }
-                    typingRatio = true
-                }
-                .accessibilityLabel(custom ? "自定义，\(DisplayRatio.name(session.screen))" : "自定义")
-            }
-            Text(session.target.isDesktop ? "换比例时电脑屏幕会黑一下，退出后自动还原。目前只支持 Mac" : "电脑上的窗口会变成这个比例，退出后自动还原")
-                .font(.footnote).foregroundStyle(Color.white.opacity(0.65)).multilineTextAlignment(.center).padding(.top, 4)
-        }
-    }
-
-    private func ratioTile(_ name: String, on: Bool, _ f: @escaping () -> Void) -> some View {
+    private func qualityTile(_ name: String, on: Bool, _ f: @escaping () -> Void) -> some View {
         Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             f()
@@ -1363,7 +1353,7 @@ private struct StreamControls<Back: View>: View {
         VStack(spacing: 6) {
             heading("画质", left: toDisplay, right: "收起", done: close)
             LazyVGrid(columns: columns, spacing: 8) {
-                ForEach(StreamQuality.allCases) { q in ratioTile(q.title, on: session.quality == q) { session.quality = q } }
+                ForEach(StreamQuality.allCases) { q in qualityTile(q.title, on: session.quality == q) { session.quality = q } }
             }
             Text(session.quality.detail).font(.footnote).foregroundStyle(Color.white.opacity(0.65)).padding(.top, 4)
         }
@@ -1407,7 +1397,7 @@ private struct StreamControls<Back: View>: View {
             heading(below == nil ? "分屏：下半屏显示" : "下半屏换成", left: below == nil ? nil : ("关闭分屏", { close(); onSplit(nil) }), right: "收起", done: close)
             if list.isEmpty {
                 Text("没有别的窗口").font(.footnote).foregroundStyle(Color.white.opacity(0.65)).frame(minHeight: 52)
-            } else if list.count > 6 { ScrollView { rows }.frame(height: 330) } else { rows }
+            } else if list.count > 6 { ScrollView { rows }.frame(height: listHeight) } else { rows }
         }
     }
 
@@ -1451,7 +1441,7 @@ private struct StreamControls<Back: View>: View {
             HStack(spacing: 0) { keyChips }.padding(.horizontal, 10)
         }
         .foregroundStyle(.white)
-        .frame(height: 48)
+        .frame(height: turned ? 60 : 48)
         .clipShape(Capsule())
         .environment(\.inGlassBar, true)
         .barGlass(Capsule())
@@ -1482,9 +1472,16 @@ extension View {
 
 private extension View {
     /// A control of the bottom row with its name under it, so the row reads without guessing.
-    func named(_ name: String) -> some View {
+    func named(_ name: String) -> some View { modifier(Named(name: name)) }
+}
+
+private struct Named: ViewModifier {
+    let name: String
+    @Environment(\.barTurned) private var turned
+
+    func body(content: Content) -> some View {
         VStack(spacing: -3) {
-            self
+            content
             Text(name)
                 .font(.system(size: 9.5, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.75))
@@ -1493,6 +1490,7 @@ private extension View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
+        .quarterTurned(turned)
         .frame(maxWidth: .infinity)
     }
 }

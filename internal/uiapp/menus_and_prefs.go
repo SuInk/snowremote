@@ -378,55 +378,44 @@ func (a *App) buildWindowActionMenu(m *ui.Menu, app protocol.AppEntry, win proto
 	}
 }
 
+// renderPermStatusRow is one macOS permission: granted, or with the one button that grants it. The
+// restart macOS needs for 屏幕录制 joins it once that button was used; the rarely needed rest is in ⋯.
 func (a *App) renderPermStatusRow(c *ui.Context, title, desc string, ok bool, p permissionflow.Permission, showRestart bool) {
 	t := c.Theme()
-	ui.Column(c.Key("perm-row-"+title)).FillWidth().Padding(12, 16).Gap(10).Children(func() {
-		col := t.Warning
-		stateTxt := tr("待开启")
-		if ok {
-			col = t.Success
-			stateTxt = tr("已授权")
-		}
-		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			statusDot(c, col)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-					tt := ui.Text(c, title).FontSize(13).SingleLine()
-					if !macStyle {
-						tt.Bold()
-					}
-					ui.Text(c, stateTxt).FontSize(11.5).TextColor(col).Shrink(0).SingleLine()
-				})
-				ui.Text(c, desc).FontSize(11.5).TextColor(t.TextMuted)
-			})
+	col := t.Warning
+	if ok {
+		col = t.Success
+	}
+	ui.Row(c.Key("perm-row-"+title)).FillWidth().Padding(12, 16).Gap(10).AlignItems(ui.Center).Children(func() {
+		statusDot(c, col)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Text(c, title).FontSize(13).SingleLine()
+			ui.Text(c, desc).FontSize(11.5).TextColor(t.TextMuted)
 		})
-		if !ok && macStyle {
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-				if macButton(c.Key("rst-"+title), tr("重置缓存"), false).Clicked() {
-					a.resetStaleTCCAndGuide(p)
-				}
-				if showRestart && macButton(c.Key("rel-"+title), tr("重启生效"), false).Clicked() {
-					a.relaunchSelf(0)
-				}
-				if macButton(c.Key("open-"+title), tr("系统设置…"), true).Clicked() {
-					a.triggerPermissionGuide(p)
-				}
-			})
-		} else if !ok {
-			ui.Row(c).FillWidth().Gap(8).Children(func() {
-				if ui.Button(c.Key("rst-"+title), tr("重置缓存")).Grow(1).Basis(0).Clicked() {
-					a.resetStaleTCCAndGuide(p)
-				}
-				if showRestart {
-					if ui.Button(c.Key("rel-"+title), tr("重启生效")).Grow(1).Basis(0).Clicked() {
-						a.relaunchSelf(0)
-					}
-				}
-				if ui.PrimaryButton(c.Key("open-"+title), tr("系统设置…")).Grow(1.2).Basis(0).Clicked() {
-					a.triggerPermissionGuide(p)
-				}
-			})
+		if ok {
+			ui.Text(c, tr("已授权")).FontSize(11.5).TextColor(col).Shrink(0).SingleLine()
+			return
 		}
+		if showRestart && a.permAsked(p) && macButton(c.Key("rel-"+title), tr("重启生效"), false).
+			Tooltip(tr("打开屏幕录制后，要重新启动 AnyRemote 才生效")).Clicked() {
+			a.relaunchSelf(0)
+		}
+		if macButton(c.Key("open-"+title), tr("去开启…"), true).Clicked() {
+			a.triggerPermissionGuide(p)
+		}
+		more := ui.ButtonBase(c.Key("more-"+title)).Size(24, 26).Radius(6).Center().Shrink(0).Label(tr("更多")).FocusRing(false)
+		if more.Hovered() {
+			more.Background(t.Text.Alpha(0.07))
+		}
+		more.Children(func() { sf(c, "ellipsis", svgMore, 14).Color(t.Text.Alpha(0.8)) })
+		more.PopoverMenuButton(func(m *ui.Menu) {
+			if showRestart && m.Item(tr("重新启动 AnyRemote")).Chosen() {
+				a.relaunchSelf(0)
+			}
+			if m.Item(tr("开关已打开仍无效：重置授权")).Chosen() {
+				a.resetStaleTCCAndGuide(p)
+			}
+		})
 	})
 }
 
@@ -496,7 +485,8 @@ func (a *App) InstallAppMenuBar() {
 				{
 					Label:       tr("偏好设置…"),
 					Accelerator: "CmdOrCtrl+,",
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() { a.OpenPreferences() })
 					},
 				},
@@ -516,34 +506,39 @@ func (a *App) InstallAppMenuBar() {
 				{
 					Label:       tr("连接到远端主机…"),
 					Accelerator: "CmdOrCtrl+K",
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() { a.OpenConnectModal() })
 					},
 				},
 				{
 					Label:       tr("新建远端持久终端"),
 					Accelerator: "CmdOrCtrl+T",
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() { a.createAndOpenTerm("shell", tr("终端")) })
 					},
 				},
 				{
 					Label:       tr("刷新窗口与会话列表"),
 					Accelerator: "CmdOrCtrl+R",
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() { a.RefreshCurrentHost() })
 					},
 				},
 				{Type: mygo.MenuItemSeparator},
 				{
 					Label: tr("返回主工作台"),
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() { a.leaveStreamToBrowser() })
 					},
 				},
 				{
 					Label: tr("断开当前主机连接"),
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() { a.disconnectRemote() })
 					},
 				},
@@ -555,38 +550,44 @@ func (a *App) InstallAppMenuBar() {
 			Submenu: []*mygo.MenuItem{
 				{
 					Label: tr("画质：自动（弱网自适应 ABR）"),
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() { a.SetPreset(qualityAuto) })
 					},
 				},
 				{
 					Label: tr("画质：流畅优先 (60 FPS)"),
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() { a.SetPreset(qualityTurbo60) })
 					},
 				},
 				{
 					Label: tr("画质：高清均衡 (2K · 60 FPS)"),
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() { a.SetPreset(qualityHD60) })
 					},
 				},
 				{
 					Label: tr("画质：Retina 原画"),
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() { a.SetPreset(qualityRetina) })
 					},
 				},
 				{
 					Label: tr("画质：省流模式"),
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() { a.SetPreset(qualityDataSaver) })
 					},
 				},
 				{Type: mygo.MenuItemSeparator},
 				{
 					Label: tr("切换自动调整远端窗口尺寸"),
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() {
 							a.settings.AutoFitRemoteWin = !a.settings.AutoFitRemoteWin
 							a.lastAutoFitW, a.lastAutoFitH = 0, 0
@@ -597,7 +598,8 @@ func (a *App) InstallAppMenuBar() {
 				{
 					Label:       tr("切换左上角实时性能 HUD"),
 					Accelerator: "CmdOrCtrl+Shift+I",
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() {
 							a.settings.ShowStatsHUD = !a.settings.ShowStatsHUD
 							a.saveSettings()
@@ -607,7 +609,8 @@ func (a *App) InstallAppMenuBar() {
 				{
 					Label:       tr("切换手机端尺寸预览（竖屏 / 横屏 / 桌面）"),
 					Accelerator: "CmdOrCtrl+Shift+M",
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() {
 							a.CycleMobilePreview()
 						})
@@ -622,7 +625,8 @@ func (a *App) InstallAppMenuBar() {
 			Submenu: []*mygo.MenuItem{
 				{
 					Label: tr("切换「仅观看 / 完全控制」"),
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() {
 							a.settings.ViewOnly = !a.settings.ViewOnly
 							a.saveSettings()
@@ -631,7 +635,8 @@ func (a *App) InstallAppMenuBar() {
 				},
 				{
 					Label: tr("切换「绝对坐标指针 / 虚拟触控板」"),
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() {
 							a.settings.TrackpadMode = !a.settings.TrackpadMode
 							a.saveSettings()
@@ -641,7 +646,8 @@ func (a *App) InstallAppMenuBar() {
 				},
 				{
 					Label: tr("切换「显示远端系统光标」"),
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() {
 							a.settings.ShowRemoteCursor = !a.settings.ShowRemoteCursor
 							a.saveSettings()
@@ -651,7 +657,8 @@ func (a *App) InstallAppMenuBar() {
 				},
 				{
 					Label: tr("切换「交换 Control ⌃ 与 Command ⌘」"),
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() {
 							a.settings.SwapCtrlCmd = !a.settings.SwapCtrlCmd
 							a.saveSettings()
@@ -660,7 +667,8 @@ func (a *App) InstallAppMenuBar() {
 				},
 				{
 					Label: tr("切换「强制 WebSocket TCP 传输」"),
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() {
 							a.SetForceTCP(!a.settings.ForceTCP)
 						})
@@ -669,13 +677,15 @@ func (a *App) InstallAppMenuBar() {
 				{Type: mygo.MenuItemSeparator},
 				{
 					Label: tr("立即发送本机剪贴板到远端"),
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() { a.PushClipboardToRemote() })
 					},
 				},
 				{
-					Label: tr("唤醒并解锁远端 Mac"),
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Label: tr("唤醒并解锁远端电脑"),
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() { a.TriggerSavedUnlockNow() })
 					},
 				},
@@ -686,7 +696,8 @@ func (a *App) InstallAppMenuBar() {
 			Submenu: []*mygo.MenuItem{
 				{
 					Label: tr("发送 ⌘ + K（AI / 命令面板）"),
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() {
 							if a.activeWindow != nil {
 								a.SendRemoteShortcut(a.activeWindow.WindowID, "k", "cmd")
@@ -696,7 +707,8 @@ func (a *App) InstallAppMenuBar() {
 				},
 				{
 					Label: tr("发送 ⌘ + Enter（提交指令）"),
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() {
 							if a.activeWindow != nil {
 								a.SendRemoteShortcut(a.activeWindow.WindowID, "enter", "cmd")
@@ -706,7 +718,8 @@ func (a *App) InstallAppMenuBar() {
 				},
 				{
 					Label: tr("发送 Esc（取消 / 中断）"),
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() {
 							if a.activeWindow != nil {
 								a.SendRemoteShortcut(a.activeWindow.WindowID, "escape")
@@ -716,7 +729,8 @@ func (a *App) InstallAppMenuBar() {
 				},
 				{
 					Label: tr("发送 ⌘ + Space（聚焦搜索）"),
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() {
 							if a.activeWindow != nil {
 								a.SendRemoteShortcut(a.activeWindow.WindowID, "space", "cmd")
@@ -726,7 +740,8 @@ func (a *App) InstallAppMenuBar() {
 				},
 				{
 					Label: tr("发送 Ctrl + C（中断进程）"),
-					Click: func(*mygo.MenuItem, *mygo.Window) {
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
 						a.runUI(func() {
 							if a.activeWindow != nil {
 								a.SendRemoteShortcut(a.activeWindow.WindowID, "c", "ctrl")
