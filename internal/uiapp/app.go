@@ -644,6 +644,9 @@ func (a *App) toggleStreamKeyboard(winW, winH, bottomSafe float32) {
 func (a *App) AttachWindow(win *mygo.Window) {
 	a.win = win
 	if a.viewer {
+		if !a.beside {
+			besides.first = a
+		}
 		win.OnFocus(func() { a.runUI(func() { a.noteViewerSeen(true) }) })
 		win.OnBlur(func() { a.runUI(func() { a.noteViewerSeen(false) }) })
 	} else {
@@ -655,6 +658,11 @@ func (a *App) AttachWindow(win *mygo.Window) {
 		case a.beside:
 			a.besideClosed()
 		case a.viewer:
+			besides.first = nil
+			if len(besides.list) > 0 {
+				besides.quitAfter = true // the app's other windows stay
+				return
+			}
 			mygo.App.Quit()
 		}
 	})
@@ -1217,20 +1225,39 @@ func (a *App) renderWindowsNotices(c *ui.Context) {
 		a.renderRemoteLockCard(c, "winhome-ulk")
 	}
 
-	if runtime.GOOS == "darwin" && a.isControllingLocalMac() && (!a.permScreenOK || !a.permAccessOK) {
-		groupedCard(c, func() {
-			if !a.permScreenOK {
-				a.renderPermStatusRow(c, screenRecordingTitle(), tr("点下方窗口将直接弹系统授权框"), a.permScreenOK, permissionflow.ScreenRecording, true)
-			}
-			if !a.permScreenOK && !a.permAccessOK {
-				ui.Divider(c)
-			}
-			if !a.permAccessOK {
-				a.renderPermStatusRow(c, accessibilityTitle(), tr("开启后允许触控点击与打字"), a.permAccessOK, permissionflow.Accessibility, false)
-			}
-		})
-	}
+	a.renderPermsNeeded(c, tr("点下方窗口将直接弹系统授权框"))
+}
 
+// permsNeeded: the computer shown lacks a permission that renderPermsNeeded tells of.
+func (a *App) permsNeeded() bool {
+	if a.isControllingLocalMac() {
+		return !a.permScreenOK || !a.permAccessOK
+	}
+	return remotePermsNeeded(a.snapshot.Host)
+}
+
+// renderPermsNeeded is the permissions macOS hasn't granted on the computer shown, on its 主页's
+// picture and atop its windows: on this Mac with the way to grant them, on another one in words, as only someone there
+// can. screenDesc is what 屏幕录制 is for there.
+func (a *App) renderPermsNeeded(c *ui.Context, screenDesc string) {
+	if !a.isControllingLocalMac() {
+		renderRemotePermsNeeded(c, a.snapshot.Host)
+		return
+	}
+	if !a.permsNeeded() {
+		return
+	}
+	groupedCard(c, func() {
+		if !a.permScreenOK {
+			a.renderPermStatusRow(c, screenRecordingTitle(), screenDesc, false, permissionflow.ScreenRecording, true)
+		}
+		if !a.permScreenOK && !a.permAccessOK {
+			ui.Divider(c)
+		}
+		if !a.permAccessOK {
+			a.renderPermStatusRow(c, accessibilityTitle(), tr("开启后允许触控点击与打字"), false, permissionflow.Accessibility, false)
+		}
+	})
 }
 
 // hostDisplayName names the computer this app is connected to, for the top of the windows page.

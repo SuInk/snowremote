@@ -24,6 +24,14 @@ type permState struct {
 	guidingAcc  bool
 	promptedAcc bool
 	guideCancel context.CancelFunc
+	asked       map[permissionflow.Permission]bool // sent to 系统设置 for it, in this run
+}
+
+// permAsked: the user was sent to grant p since AnyRemote opened.
+func (a *App) permAsked(p permissionflow.Permission) bool {
+	a.perms.mu.Lock()
+	defer a.perms.mu.Unlock()
+	return a.perms.asked[p]
 }
 
 func checkLocalMacPermissions(localHostPerms func() (scr, acc bool)) (scrOK, accOK bool) {
@@ -72,6 +80,10 @@ func (a *App) triggerPermissionGuide(p permissionflow.Permission) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	a.perms.guideCancel = cancel
+	if a.perms.asked == nil {
+		a.perms.asked = map[permissionflow.Permission]bool{}
+	}
+	a.perms.asked[p] = true
 	if p == permissionflow.ScreenRecording {
 		a.perms.guidingScr = true
 	} else if p == permissionflow.Accessibility {

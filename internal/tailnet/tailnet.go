@@ -539,8 +539,7 @@ func Dial(ctx context.Context, network, addr string) (conn net.Conn, viaNode boo
 		log.Printf("[tailnet] dial %s through WireGuard: %v; trying the system network", addr, err)
 	}
 	if Usable(addr) {
-		resuming.Lock() // back from the background: not before the node has new sockets
-		resuming.Unlock()
+		waitResumed(ctx) // back from the background: not before the node has new sockets
 		n.mu.Lock()
 		srv := n.srv
 		n.mu.Unlock()

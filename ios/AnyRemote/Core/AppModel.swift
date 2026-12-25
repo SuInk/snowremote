@@ -585,10 +585,12 @@ final class AppModel: ObservableObject {
                 }
             case .failed:
                 enteringDesktop = false
+                sayFailure(s)
                 if s.errorCode == MobilecoreErrCodeLost {
                     reconnectHostID = s.host.hostID
                     scheduleReconnect()
                 } else if reconnectTries > 0, s.errorCode == MobilecoreErrCodeNetwork {
+                    retryReason = ConnectFailure(s, signedOut: signedOut, onTailscale: onTailscale).reason
                     scheduleReconnect() // not back yet: try again in a while
                 } else {
                     stopReconnecting()
@@ -809,7 +811,7 @@ final class AppModel: ObservableObject {
         // The one already connected (or connecting) isn't dialed again: after a failure or a
         // disconnect the last computer is still in `connection.host`, and tapping it must try again.
         let live = connection.phase == .connected || connection.isConnecting
-        if live && c.id == connection.host.hostID {
+        if live && c.id == connection.host.hostID && !dialingByItself {
             if connection.phase == .connected, let s = snapshot,
                let d = preferredDisplay(s.displays) {
                 streaming = .desktop(d)
@@ -855,7 +857,17 @@ final class AppModel: ObservableObject {
 
     /// Nobody asked for the try that failed, or it is being tried again right now: nothing to report.
     /// Tapping the computer tries again, and says why if it fails.
-    var quietFailure: Bool { autoDialed || (1...6).contains(reconnectTries) }
+    /// A computer that answered and refused always says why: trying again won't change it.
+    var quietFailure: Bool {
+        guard [MobilecoreErrCodeNetwork, MobilecoreErrCodeLost].contains(connection.errorCode) else { return false }
+        return autoDialed || (1...6).contains(reconnectTries)
+    }
+
+    /// Connecting by itself (at launch, or again after a drop): a tap takes over, and may ask at the computer.
+    var dialingByItself: Bool { connection.isConnecting && connection.approvalCode.isEmpty && (autoDialed || reconnectTries > 0) }
+
+    /// Why the last of the tries under way failed, "" on the first.
+    @Published private(set) var retryReason = ""
 
     /// Why the last try failed, when it was this computer it tried.
     func failure(_ c: Computer) -> ConnectFailure? {
@@ -934,12 +946,23 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Tapped, and it didn't connect: said at once, not only in small letters on the card.
+    private func sayFailure(_ s: ConnectionState) {
+        // One being woken is tried again and again until it answers; the page an address is typed on says it itself.
+        guard !dialing.id.isEmpty, !quietFailure, !autoDialed, reconnectTries == 0, !s.errorMessage.isEmpty, waking[s.host.hostID.isEmpty ? dialing.id : s.host.hostID] == nil else { return }
+        let f = ConnectFailure(s, signedOut: signedOut, onTailscale: onTailscale)
+        let name = computerNames[s.host.hostID] ?? (!dialing.name.isEmpty ? dialing.name : s.host.hostname.isEmpty ? "电脑" : s.host.hostname)
+        alert = "连不上 \(name)：\(f.reason)" + (f.tip.isEmpty ? "" : "\n" + f.tip)
+    }
+
     private func redial(_ hostID: String) {
         let all = computers.mine + computers.nearbyOnly
         if let c = all.first(where: { $0.id == hostID }) {
             pendingEndpoints = endpoints(for: c)
+            dialing = (hostID, c.name)
         } else if let s = saved.first(where: { $0.hostID == hostID }) {
             pendingEndpoints = s.endpoints
+            dialing = (hostID, s.name)
         }
         guard !pendingEndpoints.isEmpty else { return }
         core?.setAskToConnect(false)
@@ -952,6 +975,7 @@ final class AppModel: ObservableObject {
         reconnectTask = nil
         reconnectTries = 0
         reconnectHostID = ""
+        retryReason = ""
     }
 
     // MARK: - Straight to the desktop

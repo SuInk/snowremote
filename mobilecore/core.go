@@ -97,6 +97,8 @@ type StateEvent struct {
 	// ApprovalCode, while connecting: the computer is asking its person to let this device in and shows
 	// these same six digits.
 	ApprovalCode string `json:"approval_code,omitempty"`
+	// Note, while connecting: what is being tried now, when the first way didn't work.
+	Note string `json:"note,omitempty"`
 	// Route is "tailnet" when the connection goes through this app's own Tailscale node; then
 	// TailnetPath says how WireGuard carries it: "direct" (device to device, at TailnetAddr) or
 	// "derp" (through Tailscale's relay in region TailnetAddr), "" until it knows.
@@ -303,7 +305,7 @@ func (c *Core) race(ctx context.Context, seq uint64, cands []string, expect stri
 		return
 	}
 	log.Printf("[mobilecore] connect %v: trying %s, after %d ms (reached: %v)", cands, ep, time.Since(began).Milliseconds(), preConn != nil)
-	c.dial(ctx, seq, ep, cands, expect, preConn, preVia)
+	c.dial(ctx, seq, ep, cands, expect, "", preConn, preVia)
 }
 
 // Disconnect closes the connection, or stops one being made.
@@ -385,15 +387,26 @@ func (c *Core) SetExpectedHost(hostID string) {
 	c.mu.Unlock()
 }
 
-func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []string, expect string, preConn net.Conn, preVia bool) {
+// refusedWait is how long Tailscale is tried after the computer answered on the local network and refused:
+// it is right there, so asking its person beats waiting for a far relay.
+const refusedWait = 8 * time.Second
+
+// dial connects to endpoint. refusedAt is the computer's address on the local network when it refused the
+// device there, and endpoint is the try over Tailscale that follows.
+func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []string, expect, refusedAt string, preConn net.Conn, preVia bool) {
 	var cli *clientconn.Client
 	fallback := tailnetFallback(cands, endpoint)
 	// With a Tailscale address left to try, that comes first: the computer may know the device there.
 	// Over Tailscale it asks too: the first time, a device on the computer's own account needs a yes.
 	ask := c.askToConnect.Load() && fallback == ""
 	began := time.Now()
+	var dialTimeout time.Duration
+	if refusedAt != "" {
+		dialTimeout = refusedWait
+	}
 	cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
 		Context:        ctx,
+		DialTimeout:    dialTimeout,
 		AskApproval:    ask,
 		ExpectedHostID: expect,
 		OnApproval: func(code string, h protocol.HostInfo) {
@@ -549,8 +562,24 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 		// (the phone is away from that network): Tailscale is tried next.
 		if (code == ErrCodeNotOnAccount || code == ErrCodeDenied || code == ErrCodeNetwork) && fallback != "" && c.current(seq) {
 			log.Printf("[mobilecore] trying %s over Tailscale", fallback)
-			c.dial(ctx, seq, fallback, nil, expect, nil, false)
+			refused := ""
+			if code != ErrCodeNetwork {
+				refused = endpoint
+				c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: fallback, Host: snap.Host, Note: "局域网里没让直接连，正在走 Tailscale…"})
+			}
+			c.dial(ctx, seq, fallback, nil, expect, refused, nil, false)
 			return
+		}
+		// The computer is there on the local network and only Tailscale doesn't get through: that is no
+		// network failure, which would be tried again and again without a word. Its person can say yes.
+		if refusedAt != "" && code == ErrCodeNetwork {
+			if c.askToConnect.Load() {
+				log.Printf("[mobilecore] Tailscale doesn't get through; asking at %s", refusedAt)
+				c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: refusedAt, Note: "Tailscale 连不通，正在局域网里请电脑允许…"})
+				c.dial(ctx, seq, refusedAt, nil, expect, "", nil, false)
+				return
+			}
+			endpoint, code, msg = refusedAt, ErrCodeDenied, "Tailscale 连不通；局域网里，电脑还没允许这部手机"
 		}
 		c.setState(StateEvent{Phase: PhaseFailed, Endpoint: endpoint, Host: snap.Host, ErrorCode: code, ErrorMessage: msg})
 		return
