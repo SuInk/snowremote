@@ -154,6 +154,13 @@ func (s *Session) Info() protocol.TermSessionInfo {
 	return cp
 }
 
+// Running reports whether its program still runs, without asking the system as Info does.
+func (s *Session) Running() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.info.Running
+}
+
 func (s *Session) WriteInput(data []byte) error {
 	s.mu.Lock()
 	pty := s.pty

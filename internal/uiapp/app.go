@@ -26,6 +26,7 @@ import (
 
 	"anyremote/internal/auth"
 	"anyremote/internal/clientconn"
+	"anyremote/internal/conntrail"
 	"anyremote/internal/discovery"
 	"anyremote/internal/host"
 	"anyremote/internal/platform"
@@ -210,6 +211,8 @@ type App struct {
 	failedEP         string // the address the last try failed at, so its computer's row says why
 	failedMsg        string
 	failShown        bool // a row showed failedMsg this frame
+	failedPuzzling   bool // failedMsg tells nothing the person can put right: 反馈 is offered
+	trail            conntrail.Trail
 	conn             *clientconn.Client
 	audioConn        *clientconn.Client // the connection sound was last asked of (远程声音)
 	localSoundOK     bool               // tests: play sound from this Mac's own host too
@@ -1419,6 +1422,9 @@ func (a *App) renderStreamStudio(c *ui.Context, winW, winH, bottomSafe float32) 
 					Background(t.Surface).Border(1, t.Border).Children(func() {
 					ui.Spinner(c)
 					ui.Text(c, tr("重连中…")).FontSize(11.5)
+					if a.stuckConnecting() {
+						a.connectionFeedbackLink(c, "fb-stuck")
+					}
 				})
 			}
 		})
@@ -1836,9 +1842,10 @@ func (a *App) connectToEndpoints(rawCands []string) {
 	a.connectingSince = time.Now()
 	if a.win != nil {
 		time.AfterFunc(connectQuiet, func() { a.runUI(func() {}) }) // a frame to show the wait
+		time.AfterFunc(connectStuck, func() { a.runUI(func() {}) }) // and one to offer 反馈
 	}
 	a.errorBanner = ""
-	a.failedEP, a.failedMsg = "", ""
+	a.failedEP, a.failedMsg, a.failedPuzzling = "", "", false
 	a.askingCode = ""
 	a.autoSpawnedTerm = false
 	a.reconnectSeq++
@@ -1921,14 +1928,23 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 		takeOffers = nil
 	}
 	expect := a.desiredHost
+	if expect != "" {
+		a.trail.Begin(expect)
+	} else {
+		a.trail.Begin(strings.Join(cands, ","))
+	}
 	go func() {
 		defer dialCancel()
+		began := time.Now()
 		ep, preConn, preVia := clientconn.RaceEndpoints(dialCtx, cands)
 		if dialCtx.Err() != nil {
 			if preConn != nil {
 				_ = preConn.Close()
 			}
 			return
+		}
+		if preConn == nil {
+			a.trail.NoAnswer(cands, time.Since(began))
 		}
 		if ep == "" {
 			ep = endpoint
@@ -2030,6 +2046,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					})
 				},
 				OnStreamStats: func(st protocol.StreamStats) {
+					a.trail.Saw(expect, st.AppVersion)
 					a.runUI(func() { a.noteStreamStats(st) })
 				},
 				OnRTCState: func(connected bool) {
@@ -2061,6 +2078,10 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 							return
 						}
 						a.keepRecordsNow()
+						a.trail.Lost(a.snapshot.Host.HostID, a.desiredEndpoint, err)
+						if a.win != nil {
+							time.AfterFunc(connectStuck, func() { a.runUI(func() {}) })
+						}
 						a.conn = nil
 						a.rtcConnected = false
 						a.streamStats = protocol.StreamStats{}
@@ -2083,6 +2104,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				}
 			})
 		}
+		began = time.Now()
 		cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
 			Endpoint:            ep,
 			Store:               a.authStore,
@@ -2098,6 +2120,9 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			AskApproval: mayAsk && overlayFallback(cands, ep) == "",
 			OnApproval:  onApproval,
 		})
+		if err != nil && dialCtx.Err() == nil {
+			a.trail.Tried(ep, time.Since(began), err)
+		}
 		if err != nil && !errors.Is(err, clientconn.ErrSelfConnect) && dialCtx.Err() == nil {
 			fb := overlayFallback(cands, ep)
 			if fb == "" && errors.Is(err, securechan.ErrHostIDMismatch) {
@@ -2107,6 +2132,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				}
 			}
 			if fb != "" {
+				ep, began = fb, time.Now()
 				cli, snap, err = clientconn.Connect(clientconn.ConnectOptions{
 					Endpoint:   fb,
 					Store:      a.authStore,
@@ -2115,7 +2141,13 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					Callbacks:  makeCallbacks(),
 					Context:    dialCtx, ExpectedHostID: expect, AskApproval: mayAsk, OnApproval: onApproval,
 				})
+				if err != nil && dialCtx.Err() == nil {
+					a.trail.Tried(fb, time.Since(began), err)
+				}
 			}
+		}
+		if err == nil && dialCtx.Err() == nil {
+			a.trail.Connected(ep, snap.Host.HostID, "", time.Since(began))
 		}
 
 		a.runUI(func() {
@@ -2156,6 +2188,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					a.desiredEndpoint, a.desiredEndpoints = "", nil
 					a.wantTerm, a.failedEP = nil, rowEP
 					a.failedMsg = tr("这个地址上回应的不是你要连的那台电脑，已停止连接。可能是地址换给了别的设备，也可能有人在冒充")
+					a.failedPuzzling = true
 					a.page = navDevices
 					return
 				}
@@ -2166,7 +2199,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				}
 				// Said on the computer's own row (or under the list), not in a strip at the top.
 				a.wantTerm, a.failedEP = nil, rowEP
-				a.failedMsg = clientconn.DescribeDialError(err)
+				a.failedMsg, a.failedPuzzling = clientconn.DescribeDialError(err), true
 				if a.failedMsg == "" {
 					a.failedMsg = tr("无法连接电脑：") + err.Error()
 				}
@@ -2861,6 +2894,17 @@ func clamp01(v float64) float64 {
 	return v
 }
 
+// terminalInUse: another computer's terminal is open here and hasn't ended. While the connection is
+// away it counts, as it may come back.
+func (a *App) terminalInUse() bool {
+	if a.termConn == nil || a.conn == nil {
+		return a.termConn != nil
+	}
+	return slices.ContainsFunc(a.snapshot.Sessions, func(s protocol.TermSessionInfo) bool {
+		return s.SessionID == a.activeTermID && s.Running
+	})
+}
+
 // remoteBusy reports whether the app is in use for remote control: someone
 // controls this Mac, it shows another computer or its terminal, or a viewer
 // window is open. An automatic update waits for it to end. Being connected alone
@@ -2871,7 +2915,7 @@ func (a *App) remoteBusy() bool {
 	}
 	busy := make(chan bool, 1)
 	a.runUI(func() {
-		busy <- (a.conn != nil && a.mode == modeWindowStream && a.activeWindow != nil) || a.termConn != nil
+		busy <- (a.conn != nil && a.mode == modeWindowStream && a.activeWindow != nil) || a.terminalInUse()
 	})
 	select {
 	case b := <-busy:

@@ -282,6 +282,7 @@ func (a *App) renderComputerCards(c *ui.Context) {
 		if a.failedMsg != "" && !a.failShown && !a.connecting && a.conn == nil {
 			ui.Text(c, a.failedMsg).FontSize(12.5).TextColor(t.Danger).Padding(0, 4)
 		}
+		a.renderFailedFeedback(c)
 	})
 	a.renderPhoneSSH(c)
 	if len(offline) > 0 {

@@ -1811,7 +1811,7 @@ private fun ColumnScope.StreamPane(
         // would do nothing.
         val busy = when {
             lockShown -> null // the lock says it
-            !model.connection.answers -> "正在重新连接…"
+            !model.connection.answers -> if (model.gaveUp) "连接已断开" else "正在重新连接…"
             videoSize == IntSize.Zero && jpeg == null -> "正在接收画面…"
             target.windowId in model.arranging -> "正在调整窗口…"
             else -> null
@@ -1835,8 +1835,18 @@ private fun ColumnScope.StreamPane(
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(50)).padding(horizontal = 18.dp, vertical = 12.dp),
                 ) {
-                    CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                    if (!model.gaveUp) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
                     Text(busy ?: lastBusy, color = Color.White)
+                }
+            }
+            // Outside the box above, which takes every touch.
+            if ((model.stuck || model.gaveUp) && !model.connection.connected) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(
+                    Modifier.padding(top = if (model.gaveUp) 180.dp else 112.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (model.gaveUp) androidx.compose.material3.Button(onClick = { model.reconnectPicked() }) { Text("重新连接") }
+                    com.anyremote.app.ui.StuckFeedback(model, "仍有问题？反馈给我们", Modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(50)), Color.White)
                 }
             }
         }

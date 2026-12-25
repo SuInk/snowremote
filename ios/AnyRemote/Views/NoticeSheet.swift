@@ -35,6 +35,7 @@ struct FailureSheet: View {
     var note = ""
     let retry: () -> Void
     @State private var signingIn = false
+    @State private var feedback = false
     @State private var height: CGFloat = 320
 
     var body: some View {
@@ -72,11 +73,15 @@ struct FailureSheet: View {
                     .buttonStyle(.bordered)
                     .padding(.top, 10)
                 }
+                if failure.offerFeedback {
+                    FeedbackLink { feedback = true }.frame(maxWidth: .infinity).padding(.top, 8)
+                }
             }
             .modifier(PanelContent(height: $height))
         }
         .modifier(BottomPanel(height: height))
         .signInSheet($signingIn)
+        .connectFeedback($feedback, "连不上电脑。")
     }
 }
 
