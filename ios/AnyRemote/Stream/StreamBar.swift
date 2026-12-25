@@ -21,7 +21,7 @@ enum StreamBarItem: String, EditableItem {
     // In the order the row has until it is edited.
     case apps, display, mouse, keys, split, files, skydive, voice, keyboard
     // Not in the row until added (startsHidden): in 更多, and 快捷键 come with the keyboard too.
-    case paste, enter, rightClick, quality, sound, privacy, home, share
+    case paste, enter, rightClick, quality, sound, network, privacy, home, share
 
     /// Not "streamBar", which 0.2.3 kept: its row had 操作 in place of most of these.
     static let key = "streamRow"
@@ -29,7 +29,7 @@ enum StreamBarItem: String, EditableItem {
     var title: String {
         switch self {
         case .apps: return "应用"
-        case .display: return "显示"
+        case .display: return "屏幕"
         case .mouse: return "鼠标"
         case .keys: return "快捷键"
         case .split: return "分屏"
@@ -42,6 +42,7 @@ enum StreamBarItem: String, EditableItem {
         case .rightClick: return "右键"
         case .quality: return "画质"
         case .sound: return "声音"
+        case .network: return "网络状态"
         case .privacy: return "隐私屏保"
         case .home: return "主屏幕"
         case .share: return "分享"
@@ -64,6 +65,7 @@ enum StreamBarItem: String, EditableItem {
         case .rightClick: return "contextualmenu.and.cursorarrow"
         case .quality: return "sparkles.tv"
         case .sound: return "speaker.wave.2"
+        case .network: return "chart.bar"
         case .privacy: return "eye.slash"
         case .home: return "plus.app"
         case .share: return "square.and.arrow.up"
@@ -74,8 +76,48 @@ enum StreamBarItem: String, EditableItem {
 
     var startsHidden: Bool {
         switch self {
-        case .mouse, .keys, .split, .paste, .enter, .rightClick, .quality, .sound, .privacy, .home, .share: return true
+        case .mouse, .keys, .split, .paste, .enter, .rightClick, .quality, .sound, .network, .privacy, .home, .share: return true
         default: return false
+        }
+    }
+}
+
+/// What 更多 sorts the buttons by.
+enum BarGroup: String, CaseIterable {
+    case screen = "屏幕", window = "窗口", control = "操作", safety = "安全", soundAndNetwork = "声音网络"
+
+    /// A tile of 更多, with the name of its group over the first one. No item: 定制工具栏.
+    struct Cell: Equatable {
+        var heading: String?
+        var item: StreamBarItem?
+    }
+
+    /// 更多's rows of four: a group begins on the row of the one before where all of it fits there.
+    static func rows(_ items: [StreamBarItem]) -> [[Cell]] {
+        var rows: [[Cell]] = [[]]
+        func add(_ cells: [Cell]) {
+            if rows[rows.count - 1].count + min(cells.count, 4) > 4 { rows.append([]) }
+            for c in cells {
+                if rows[rows.count - 1].count == 4 { rows.append([]) }
+                rows[rows.count - 1].append(c)
+            }
+        }
+        for g in allCases {
+            add(items.filter { $0.group == g }.enumerated().map { Cell(heading: $0 == 0 ? g.rawValue : nil, item: $1) })
+        }
+        add([Cell()])
+        return rows
+    }
+}
+
+extension StreamBarItem {
+    var group: BarGroup {
+        switch self {
+        case .display, .quality: return .screen
+        case .apps, .split, .home, .share: return .window
+        case .mouse, .rightClick, .keys, .keyboard, .voice, .files, .skydive, .paste, .enter: return .control
+        case .privacy: return .safety
+        case .sound, .network: return .soundAndNetwork
         }
     }
 }
@@ -93,44 +135,20 @@ struct BarIcon: View {
     }
 }
 
-/// A choice in 显示.
+/// A choice in 屏幕.
 enum DisplayItem: String, EditableItem {
-    // How the picture lies on the phone, one of them at a time; then its quality; then what is
-    // on or off; then what is done with the window.
-    case reflow, columns, handheld, rotate, fitWidth, quality, sound, privacy, network, home, share
-
-    enum Kind { case shape, quality, toggle, window }
+    // How the picture lies on the phone, one of the first three at a time; then its quality.
+    case reflow, fitWidth, handheld, ratio, turn, quality
 
     static let key = "streamDisplay"
 
     var mode: PortraitMode? { PortraitMode(rawValue: rawValue) }
 
-    var kind: Kind {
-        switch self {
-        case .reflow, .columns, .handheld, .rotate, .fitWidth: return .shape
-        case .quality: return .quality
-        case .sound, .privacy, .network: return .toggle
-        case .home, .share: return .window
-        }
-    }
-
-    /// Only with the whole desktop (true), only with a single window (false), or with both.
-    var forDesktop: Bool? {
-        switch self {
-        case .privacy: return true
-        case .home, .share: return false
-        default: return nil
-        }
-    }
-
     var title: String {
         switch self {
         case .quality: return "画质"
-        case .sound: return "声音"
-        case .privacy: return "隐私屏保"
-        case .network: return "网络状态"
-        case .home: return "主屏幕"
-        case .share: return "分享"
+        case .ratio: return "画面比例"
+        case .turn: return "显示方向"
         default: return mode?.title ?? rawValue
         }
     }
@@ -138,19 +156,13 @@ enum DisplayItem: String, EditableItem {
     var symbol: String {
         switch self {
         case .quality: return "sparkles.tv"
-        case .sound: return "speaker.wave.2"
-        case .privacy: return "eye.slash"
-        case .home: return "plus.app"
-        case .share: return "square.and.arrow.up"
-        case .network: return "chart.bar"
+        case .ratio: return "aspectratio"
+        case .turn: return "rotate.right"
         default: return mode?.symbol ?? "rectangle"
         }
     }
 
-    var note: String? {
-        forDesktop.map { $0 ? "看整个桌面时才有" : "看单个窗口时才有" }
-    }
-
+    var note: String? { nil }
     var startsHidden: Bool { false }
 }
 
@@ -245,7 +257,7 @@ struct DisplayEditor: View {
     var body: some View {
         NavigationStack {
             LayoutList<DisplayItem>(footer: "越靠上越靠左。点箭头换位置，也可以按住拖动。放不下时可以左右滑。「编辑」一直都在。")
-                .navigationTitle("「显示」里的选项")
+                .navigationTitle("「屏幕」里的选项")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }

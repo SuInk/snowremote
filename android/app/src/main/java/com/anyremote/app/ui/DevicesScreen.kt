@@ -107,7 +107,9 @@ import com.anyremote.app.core.tools
 import com.anyremote.app.core.Computer
 import com.anyremote.app.core.ComputerMenuItem
 import com.anyremote.app.core.PowerAction
+import com.anyremote.app.stream.DisplayRatio
 import com.anyremote.app.stream.PortraitMode
+import androidx.compose.material.icons.outlined.ScreenRotation
 import com.anyremote.app.stream.QualityMenu
 import com.anyremote.app.stream.StreamQuality
 import com.anyremote.app.stream.sound
@@ -822,9 +824,6 @@ private fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, close
     }
 }
 
-/// The choices of 桌面分辨率: 手机比例, the computer's own, a few sizes, and one typed in.
-private val screenSizes = listOf("1280x720", "1280x800", "1440x900", "1600x1000", "1920x1080")
-
 /// 编辑: a computer's name on this phone, and how it is watched from here. Only what was changed becomes
 /// the computer's own; the rest follows what the app starts with.
 @Composable
@@ -835,7 +834,7 @@ private fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
         ComputerEdit(
             name = c.name, mode = PortraitMode.desktop(own.mode), screen = own.screen ?: "native",
             quality = StreamQuality.of(own.quality ?: prefs.getString(StreamQuality.KEY, null)),
-            sound = model.sound.of(c.id), privacy = own.privacy ?: prefs.getBoolean("desktopPrivacy", true),
+            sound = model.sound.of(c.id), privacy = own.privacy ?: prefs.getBoolean("desktopPrivacy", true), turned = own.turned == true,
         )
     }
     var e by remember { mutableStateOf(was) }
@@ -877,7 +876,7 @@ private fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
                 Divider(56.dp)
                 SwitchRow("隐私屏保", "看整个桌面时，它自己的屏幕保持黑屏", e.privacy, Icons.Outlined.VisibilityOff) { e = e.copy(privacy = it) }
             }
-            Note("在画面底部的「显示」里换了，也会记在这台电脑上。")
+            Note("看画面时在底栏的「屏幕」或「更多」里换了，也会记在这台电脑上。")
         }
         if (c.saved != null) item {
             val saved = remember(password, model.unlock.settings) { model.unlock.entries().any { it.hostId == c.id && it.saved } }
@@ -891,15 +890,20 @@ private fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
 /// What 编辑 shows of a computer.
 internal data class ComputerEdit(
     val name: String, val mode: PortraitMode, val screen: String,
-    val quality: StreamQuality, val sound: Boolean, val privacy: Boolean,
+    val quality: StreamQuality, val sound: Boolean, val privacy: Boolean, val turned: Boolean = false,
 ) {
     /// The computer's settings with what was changed since was.
     fun applied(to: ComputerPrefs, was: ComputerEdit): ComputerPrefs {
         var p = to
         if (name.trim() != was.name) p = p.copy(name = name.trim().ifEmpty { null })
         if (mode != was.mode) p = p.copy(mode = mode.name, windowMode = mode.name) // for its desktop and its windows
-        if (mode == PortraitMode.REFLOW) p = p.copy(screen = null)
-        else if (screen != was.screen) p = p.copy(screen = screen.takeIf { it != "native" })
+        if (mode == PortraitMode.REFLOW) {
+            p = p.copy(screen = null, windowScreen = if (mode != was.mode) null else p.windowScreen)
+        } else if (screen != was.screen) {
+            val size = screen.takeIf { it != "native" }
+            p = p.copy(screen = size, windowScreen = size)
+        }
+        if (turned != was.turned) p = p.copy(turned = turned)
         if (quality != was.quality) p = p.copy(quality = quality.id)
         if (sound != was.sound) p = p.copy(sound = sound)
         if (privacy != was.privacy) p = p.copy(privacy = privacy)
@@ -907,37 +911,42 @@ internal data class ComputerEdit(
     }
 }
 
-/// 编辑 › 显示方式: how the computer fits the phone, each way with what it does; and, for the ways that
-/// don't reshape it, its desktop's resolution.
+/// 编辑 › 显示方式: how the computer fits the phone, each way with what it does; 画面比例 and 显示方向.
 @Composable
 private fun DisplayModePage(e: ComputerEdit, name: String, change: (ComputerEdit) -> Unit, close: () -> Unit) {
-    // The Mac's virtual screen goes no further (platform.exactScreenMax).
-    val sides = 640L..1920L
-    var custom by remember { mutableStateOf(e.screen != "native" && e.screen !in screenSizes) }
+    val sides = DisplayRatio.sides
+    var custom by remember { mutableStateOf(DisplayRatio.isCustom(e.screen)) }
     var w by remember { mutableStateOf(e.screen.substringBefore("x").toLongOrNull()?.toString() ?: "1440") }
     var h by remember { mutableStateOf(e.screen.substringAfter("x", "").toLongOrNull()?.toString() ?: "900") }
-    fun size(): String? {
-        val a = w.toLongOrNull()
-        val b = h.toLongOrNull()
-        return if (a != null && b != null && a in sides && b in sides) "${a / 2 * 2}x${b / 2 * 2}" else null
+    fun size() = DisplayRatio.typed(w, h)
+    fun choose(m: PortraitMode) {
+        if (m == PortraitMode.REFLOW) custom = false
+        change(e.copy(mode = m, screen = if (m == PortraitMode.REFLOW) "native" else e.screen))
     }
+    fun sized(s: String) = change(e.copy(mode = if (e.mode == PortraitMode.REFLOW) PortraitMode.FIT_WIDTH else e.mode, screen = s))
     SubPage("显示方式", close) {
         item {
             Group("") {
                 PortraitMode.entries.forEachIndexed { i, m ->
                     if (i > 0) Divider()
-                    PickRow(m.title, m.detail, e.mode == m, { ModePicture(m) }) { change(e.copy(mode = m)) }
+                    PickRow(m.title, m.detail, e.mode == m, { ModePicture(m) }) { choose(m) }
                 }
             }
             Note("只对「$name」有效。")
         }
-        if (e.mode != PortraitMode.REFLOW) item {
-            Group("桌面分辨率") {
-                (listOf("native" to "电脑原来的") + screenSizes.map { it to it.replace("x", " × ") }).forEach { (v, label) ->
-                    PickRow(label, null, !custom && e.screen == v) { custom = false; change(e.copy(screen = v)) }
+        item {
+            Group("显示方向") { SwitchRow("横着看", "画面转 90°，手机横着拿看，不用解开系统的方向锁定", e.turned, Icons.Outlined.ScreenRotation) { change(e.copy(turned = it)) } }
+        }
+        item {
+            Group("画面比例") {
+                val asIs = e.mode != PortraitMode.REFLOW
+                PickRow(PortraitMode.REFLOW.title, null, !asIs) { choose(PortraitMode.REFLOW) }
+                Divider()
+                (listOf("native" to "电脑原来的") + DisplayRatio.all.map { it.size to it.title }).forEach { (v, label) ->
+                    PickRow(label, null, asIs && !custom && e.screen == v) { custom = false; sized(v) }
                     Divider()
                 }
-                PickRow("自定义", null, custom) { custom = true; size()?.let { change(e.copy(screen = it)) } }
+                PickRow("自定义", null, custom) { custom = true; size()?.let(::sized) }
                 if (custom) {
                     val number = KeyboardOptions(keyboardType = KeyboardType.Number)
                     val bad = size() == null
@@ -945,9 +954,9 @@ private fun DisplayModePage(e: ComputerEdit, name: String, change: (ComputerEdit
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.padding(horizontal = 16.dp),
                     ) {
-                        OutlinedTextField(w, { w = it; size()?.let { s -> change(e.copy(screen = s)) } }, Modifier.weight(1f), label = { Text("宽") }, singleLine = true, keyboardOptions = number, isError = bad)
+                        OutlinedTextField(w, { w = it; size()?.let { s -> sized(s) } }, Modifier.weight(1f), label = { Text("宽") }, singleLine = true, keyboardOptions = number, isError = bad)
                         Text("×")
-                        OutlinedTextField(h, { h = it; size()?.let { s -> change(e.copy(screen = s)) } }, Modifier.weight(1f), label = { Text("高") }, singleLine = true, keyboardOptions = number, isError = bad)
+                        OutlinedTextField(h, { h = it; size()?.let { s -> sized(s) } }, Modifier.weight(1f), label = { Text("高") }, singleLine = true, keyboardOptions = number, isError = bad)
                     }
                     Text(
                         "宽和高都要在 ${sides.first} 到 ${sides.last} 之间", style = MaterialTheme.typography.bodySmall,
@@ -955,7 +964,7 @@ private fun DisplayModePage(e: ComputerEdit, name: String, change: (ComputerEdit
                     )
                 }
             }
-            Note("“电脑原来的”打开最快；其他的要等几秒，电脑屏幕会黑一下，退出后自动还原。目前只支持 Mac，电脑上的 AnyRemote 也要是新版。")
+            Note("“电脑原来的”打开最快；看整个桌面时，换成其他比例要等几秒，电脑屏幕会黑一下。单个窗口会变成这个比例。退出后都自动还原。桌面换比例目前只支持 Mac，电脑上的 AnyRemote 也要是新版。")
         }
     }
 }
@@ -965,17 +974,12 @@ private fun DisplayModePage(e: ComputerEdit, name: String, change: (ComputerEdit
 private fun ModePicture(m: PortraitMode) {
     val frame = MaterialTheme.colorScheme.onSurfaceVariant
     val fill = MaterialTheme.colorScheme.primary
-    val gap = MaterialTheme.colorScheme.surfaceContainer
     Canvas(Modifier.size(36.dp, 64.dp)) {
         val u = size.width / 36
         fun box(x: Float, y: Float, w: Float, h: Float) = drawRoundRect(fill, Offset(x * u, y * u), Size(w * u, h * u), CornerRadius(3 * u))
         drawRoundRect(frame, Offset(1.5f * u, 1.5f * u), Size(33 * u, 61 * u), CornerRadius(6 * u), Stroke(2 * u))
         when (m) {
             PortraitMode.REFLOW -> box(5f, 5f, 26f, 54f)
-            PortraitMode.COLUMNS -> {
-                box(5f, 5f, 26f, 54f)
-                listOf(13.5f, 22.5f).forEach { drawLine(gap, Offset(it * u, 5 * u), Offset(it * u, 59 * u), 2 * u) }
-            }
             PortraitMode.FIT_WIDTH -> box(5f, 23f, 26f, 18f)
         }
     }

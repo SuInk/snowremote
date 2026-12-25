@@ -11,6 +11,10 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.net.HttpURLConnection
 import java.net.URL
 
+/// Whether the contact left with 反馈 will do: signed out, an answer has nowhere to go but an email address.
+fun feedbackContactOk(contact: String, signedIn: Boolean): Boolean =
+    signedIn || Regex("""[^\s@]+@[^\s@]+\.[^\s@]+""").matches(contact.trim())
+
 /// Sends 反馈 to the account service (internal/account/feedback.go): null, or why it wasn't taken.
 suspend fun sendFeedback(fields: Map<String, String>, service: String = ACCOUNT_SERVICE): String? = withContext(Dispatchers.IO) {
     runCatching {

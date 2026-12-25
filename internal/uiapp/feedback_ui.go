@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"time"
 
@@ -17,6 +18,14 @@ type feedbackState struct {
 	fbBusy     bool
 	fbSent     bool
 	fbErr      string
+}
+
+var feedbackEmail = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
+
+// feedbackContactOK is whether the contact will do: signed out, an answer has nowhere to go but an
+// email address.
+func feedbackContactOK(contact string, signedIn bool) bool {
+	return signedIn || feedbackEmail.MatchString(strings.TrimSpace(contact))
 }
 
 func (a *App) renderFeedbackPrefs(c *ui.Context) {
@@ -37,10 +46,14 @@ func (a *App) renderFeedbackPrefs(c *ui.Context) {
 					Label(tr("反馈内容")).FontSize(13)).Height(140).FillWidth()
 			})
 			ui.Column(c).FillWidth().Gap(6).Children(func() {
-				ui.Text(c, tr("联系方式（选填）")).FontSize(12.5).FontWeight(500)
+				title, hint, label := tr("邮箱（必填）"), tr("我们会回复到这个邮箱"), tr("邮箱")
+				if a.signedIn() {
+					title, hint, label = tr("联系方式（选填）"), tr("邮箱或其他联系方式"), tr("联系方式")
+				}
+				ui.Text(c, title).FontSize(12.5).FontWeight(500)
 				macField(c, ui.TextInput(c.Key("fb-contact"), &a.fbContact).
-					Placeholder(tr("邮箱或其他联系方式")).
-					Label(tr("联系方式")).
+					Placeholder(hint).
+					Label(label).
 					Autocorrect(false).Capitalize(ui.CapitalizeNone).FontSize(13)).FillWidth()
 			})
 
@@ -69,6 +82,10 @@ func (a *App) renderFeedbackPrefs(c *ui.Context) {
 func (a *App) submitFeedback() {
 	if strings.TrimSpace(a.fbMessage) == "" {
 		a.fbErr = tr("请填写反馈内容")
+		return
+	}
+	if !feedbackContactOK(a.fbContact, a.signedIn()) {
+		a.fbErr = tr("请填写正确的邮箱，方便我们回复你")
 		return
 	}
 	a.fbBusy = true

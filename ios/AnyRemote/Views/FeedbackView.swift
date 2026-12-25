@@ -9,6 +9,12 @@ struct FeedbackView: View {
     @State private var sent = false
     @State private var errorText: String?
 
+    /// Whether the contact will do: signed out, an answer has nowhere to go but an email address.
+    nonisolated static func contactOK(_ contact: String, signedIn: Bool) -> Bool {
+        signedIn || contact.trimmingCharacters(in: .whitespacesAndNewlines)
+            .range(of: #"^[^\s@]+@[^\s@]+\.[^\s@]+$"#, options: .regularExpression) != nil
+    }
+
     private let categories = ["问题反馈", "功能建议", "其他"]
     private let categoryKeys = ["bug", "feature", "other"]
 
@@ -36,14 +42,15 @@ struct FeedbackView: View {
             }
 
             Section {
-                TextField("邮箱或其他联系方式", text: $contact)
+                TextField(model.signedIn ? "邮箱或其他联系方式" : "我们会回复到这个邮箱", text: $contact)
+                    .keyboardType(.emailAddress)
                     .textContentType(.emailAddress)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
             } header: {
-                Text("联系方式（选填）")
+                Text(model.signedIn ? "联系方式（选填）" : "邮箱（必填）")
             } footer: {
-                Text("留下联系方式，方便我们回复你。反馈会附带版本、平台和设备 ID（登录后还有账号 ID），帮助我们定位问题。")
+                Text("方便我们回复你。反馈会附带版本、平台和设备 ID（登录后还有账号 ID），帮助我们定位问题。")
             }
 
             Section {
@@ -80,13 +87,17 @@ struct FeedbackView: View {
     private func submit() {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        guard Self.contactOK(contact, signedIn: model.signedIn) else {
+            errorText = "请填写正确的邮箱，方便我们回复你"
+            return
+        }
         sending = true
         errorText = nil
 
         let body: [String: String] = [
             "category": categoryKeys[category],
             "message": trimmed,
-            "contact": contact,
+            "contact": contact.trimmingCharacters(in: .whitespacesAndNewlines),
             "platform": "ios",
             "version": MeView.version,
             "device_id": model.deviceID,

@@ -891,8 +891,10 @@ struct ComputerEditView: View {
     /// What the page changes of a computer's settings.
     struct Edit: Equatable {
         var mode = PortraitMode.reflow
-        /// Its desktop's resolution while watched, "1440x900"; "" its own.
+        /// 画面比例 (DisplayRatio) while watched, "1440x900"; "" its own.
         var size = ""
+        /// 显示方向: sideways.
+        var turned = false
         var quality = StreamQuality.auto
         var sound = true
         var privacy = true
@@ -928,7 +930,7 @@ struct ComputerEditView: View {
                 }
                 Section {
                     NavigationLink {
-                        DisplayModeView(mode: $edit.mode, size: $edit.size, name: name.isEmpty ? shown : name)
+                        DisplayModeView(mode: $edit.mode, size: $edit.size, turned: $edit.turned, name: name.isEmpty ? shown : name)
                     } label: {
                         LabeledContent { Text(edit.mode.title) } label: { Label("显示方式", systemImage: "rectangle.portrait") }
                     }
@@ -949,7 +951,7 @@ struct ComputerEditView: View {
                 } header: {
                     Text("看它的画面时")
                 } footer: {
-                    Text("在画面底部的「显示」里换了，也会记在这台电脑上。")
+                    Text("看画面时在底栏的「屏幕」或「更多」里换了，也会记在这台电脑上。")
                 }
                 if let unlock {
                     Section("锁屏时") {
@@ -986,6 +988,7 @@ struct ComputerEditView: View {
         let d = UserDefaults.standard, p = model.prefs(id)
         edit.mode = PortraitMode.desktop(p)
         edit.size = p.screen ?? ""
+        edit.turned = PortraitMode.turned(p, desktop: true)
         edit.quality = StreamQuality(rawValue: p.quality ?? d.string(forKey: "streamQuality") ?? "") ?? .auto
         edit.sound = model.sound(of: id)
         edit.privacy = p.privacy ?? d.object(forKey: "desktopPrivacy") as? Bool ?? true
@@ -1006,8 +1009,15 @@ extension ComputerEditView.Edit {
         if mode != from.mode { // picked for the computer: its desktop and its windows
             p.mode = mode.rawValue
             p.windowMode = mode.rawValue
+            if from.mode == .reflow || mode == .reflow { p.windowScreen = nil } // the page's, set below
         }
-        if mode == .reflow { p.screen = nil } else if size != from.size { p.screen = size.isEmpty ? nil : size }
+        if mode == .reflow {
+            p.screen = nil
+        } else if size != from.size {
+            p.screen = size.isEmpty ? nil : size
+            p.windowScreen = p.screen
+        }
+        if turned != from.turned { p.turned = turned }
         if quality != from.quality { p.quality = quality.rawValue }
         if sound != from.sound { p.sound = sound }
         if privacy != from.privacy { p.privacy = privacy }
@@ -1015,25 +1025,21 @@ extension ComputerEditView.Edit {
     }
 }
 
-/// 编辑 › 显示方式: how the computer fits the phone, each way with what it does; and, for the ways that
-/// don't reshape it, its desktop's resolution.
+/// 编辑 › 显示方式: how the computer fits the phone, each way with what it does; 画面比例 and 显示方向.
 private struct DisplayModeView: View {
     @Binding var mode: PortraitMode
     @Binding var size: String
+    @Binding var turned: Bool
     let name: String
     @State private var custom = false
     @State private var width = "1440"
     @State private var height = "900"
 
-    /// What a side of a picked resolution can be: the Mac's virtual screen goes no further (platform.exactScreenMax).
-    private static let sides = 640...1920
-    private static let sizes = ["1280x720", "1280x800", "1440x900", "1600x1000", "1920x1080"]
-
     var body: some View {
         Form {
             Section {
                 ForEach(PortraitMode.allCases) { m in
-                    Button { mode = m } label: {
+                    Button { choose(m) } label: {
                         HStack(spacing: 14) {
                             ModePicture(mode: m)
                             VStack(alignment: .leading, spacing: 2) {
@@ -1051,14 +1057,22 @@ private struct DisplayModeView: View {
             } footer: {
                 Text("只对「\(name)」有效。")
             }
-            if mode != .reflow {
-                Section {
-                    Picker("桌面分辨率", selection: Binding(get: { custom ? "custom" : size }, set: pick)) {
-                        Text("电脑原来的").tag("")
-                        ForEach(Self.sizes, id: \.self) { Text($0.replacingOccurrences(of: "x", with: " × ")).tag($0) }
-                        Text("自定义").tag("custom")
-                    }
-                    if custom {
+            Section {
+                Picker("显示方向", selection: $turned) {
+                    Text("竖").tag(false)
+                    Text("横").tag(true)
+                }
+            } footer: {
+                Text("选「横」，画面转 90°，手机横着拿看，不用解开系统的方向锁定。")
+            }
+            Section {
+                Picker("画面比例", selection: Binding(get: { mode == .reflow ? "phone" : custom ? "custom" : size }, set: pick)) {
+                    Text(PortraitMode.reflow.title).tag("phone")
+                    Text("电脑原来的").tag("")
+                    ForEach(DisplayRatio.all) { Text($0.title).tag($0.size) }
+                    Text("自定义").tag("custom")
+                }
+                if custom, mode != .reflow {
                         HStack {
                             TextField("宽", text: $width).accessibilityLabel("宽")
                             Text("×").foregroundStyle(.secondary)
@@ -1069,33 +1083,34 @@ private struct DisplayModeView: View {
                         .onChange(of: width) { typed() }
                         .onChange(of: height) { typed() }
                         if typedSize == nil {
-                            Text("宽和高都要在 \(String(Self.sides.lowerBound)) 到 \(String(Self.sides.upperBound)) 之间").font(.footnote).foregroundStyle(.red)
+                            Text("宽和高都要在 \(String(DisplayRatio.sides.lowerBound)) 到 \(String(DisplayRatio.sides.upperBound)) 之间").font(.footnote).foregroundStyle(.red)
                         }
                     }
-                } footer: {
-                    Text("“电脑原来的”打开最快；其他的要等几秒，电脑屏幕会黑一下，退出后自动还原。目前只支持 Mac，电脑上的 AnyRemote 也要是新版。")
-                }
+            } footer: {
+                Text("“电脑原来的”打开最快；看整个桌面时，换成其他比例要等几秒，电脑屏幕会黑一下。单个窗口会变成这个比例。退出后都自动还原。桌面换比例目前只支持 Mac，电脑上的 AnyRemote 也要是新版。")
             }
         }
         .navigationTitle("显示方式")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
-            guard !size.isEmpty, !Self.sizes.contains(size) else { return }
-            let p = size.split(separator: "x")
-            if p.count == 2 { (width, height, custom) = (String(p[0]), String(p[1]), true) }
+            guard DisplayRatio.isCustom(size), let (w, h) = DisplayRatio.parse(size) else { return }
+            (width, height, custom) = (String(w), String(h), true)
         }
     }
 
     private func pick(_ s: String) {
         custom = s == "custom"
+        if s == "phone" { choose(.reflow); return }
+        if mode == .reflow { mode = .fitWidth }
         if custom { typed() } else { size = s }
     }
 
-    /// The resolution typed in, "1500x1000", nil when it can't be had. Even sides, as the computer makes them.
-    private var typedSize: String? {
-        guard let w = Int(width), let h = Int(height), Self.sides.contains(w), Self.sides.contains(h) else { return nil }
-        return "\(w & ~1)x\(h & ~1)"
+    private func choose(_ m: PortraitMode) {
+        mode = m
+        if m == .reflow { (size, custom) = ("", false) }
     }
+
+    private var typedSize: String? { DisplayRatio.typed(width, height) }
 
     private func typed() { if custom, let s = typedSize { size = s } }
 }
@@ -1109,22 +1124,11 @@ private struct ModePicture: View {
         ZStack {
             switch mode {
             case .reflow: shown
-            case .columns:
-                shown.overlay {
-                    HStack {
-                        Spacer()
-                        Rectangle().fill(Color(.secondarySystemGroupedBackground)).frame(width: 2)
-                        Spacer()
-                        Rectangle().fill(Color(.secondarySystemGroupedBackground)).frame(width: 2)
-                        Spacer()
-                    }
-                }
             case .handheld:
                 VStack(spacing: 4) {
                     shown
                     RoundedRectangle(cornerRadius: 3, style: .continuous).stroke(Color.secondary, lineWidth: 1.5)
                 }
-            case .rotate: shown.overlay { Image(systemName: "rotate.right").font(.system(size: 13, weight: .bold)).foregroundStyle(.white) }
             case .fitWidth: shown.frame(height: 17)
             }
         }

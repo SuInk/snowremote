@@ -7,7 +7,7 @@ final class PadTests: XCTestCase {
 
     func testAWindowOpensWholeOnAnIPad() {
         XCTAssertEqual(PortraitMode.standard(pad: true), .fitWidth)
-        XCTAssertEqual(PortraitMode.standard(pad: false), .columns)
+        XCTAssertEqual(PortraitMode.standard(pad: false), .reflow)
         for space in [upright, onItsSide] {
             for (w, h) in [(1440.0, 900.0), (600.0, 1000.0)] {
                 let s = PortraitMode.fitWidth.scale(w: w, h: h, in: space, pad: true)
@@ -20,7 +20,6 @@ final class PadTests: XCTestCase {
     func testAPhoneStillFillsItsWidth() {
         let s = PortraitMode.fitWidth.scale(w: 600, h: 1000, in: onItsSide, pad: false)
         XCTAssertEqual(600 * s, onItsSide.width, accuracy: 0.001)
-        XCTAssertEqual(PortraitMode.columns.scale(w: 1440, h: 900, in: upright, pad: false), upright.height / 900, accuracy: 0.001)
     }
 
     func testATerminalNotLaidOutYetIsNotTheComputersSize() {

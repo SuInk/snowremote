@@ -146,7 +146,6 @@ struct AttachMenu: View {
     var symbol = "plus"
     var tile: AnyView? // shown in place of the round button
     let onPick: ([URL]) -> Void
-    @State private var photos: [PhotosPickerItem] = []
     @State private var pickingPhotos = false
     @State private var pickingFiles = false
 
@@ -160,21 +159,34 @@ struct AttachMenu: View {
         .glassButtonStyle()
         .buttonBorderShape(.circle)
         .accessibilityLabel("发送照片或文件到电脑")
-        .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
-        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result { onPick(urls) }
-        }
-        .onChange(of: photos) { _, items in
-            guard !items.isEmpty else { return }
-            photos = []
-            Task {
-                var urls: [URL] = []
-                for item in items {
-                    if let f = try? await item.loadTransferable(type: PickedFile.self) { urls.append(f.url) }
-                }
-                onPick(urls)
+        .modifier(AttachPicker(photos: $pickingPhotos, files: $pickingFiles, onPick: onPick))
+    }
+}
+
+/// The system's pickers of photos and of files, to send what is picked.
+struct AttachPicker: ViewModifier {
+    @Binding var photos: Bool
+    @Binding var files: Bool
+    let onPick: ([URL]) -> Void
+    @State private var picked: [PhotosPickerItem] = []
+
+    func body(content: Content) -> some View {
+        content
+            .photosPicker(isPresented: $photos, selection: $picked, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
+            .fileImporter(isPresented: $files, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                if case .success(let urls) = result { onPick(urls) }
             }
-        }
+            .onChange(of: picked) { _, items in
+                guard !items.isEmpty else { return }
+                picked = []
+                Task {
+                    var urls: [URL] = []
+                    for item in items {
+                        if let f = try? await item.loadTransferable(type: PickedFile.self) { urls.append(f.url) }
+                    }
+                    onPick(urls)
+                }
+            }
     }
 }
 

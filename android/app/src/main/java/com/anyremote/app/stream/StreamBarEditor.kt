@@ -34,7 +34,8 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.StayCurrentPortrait
 import androidx.compose.material.icons.outlined.SwapHoriz
-import androidx.compose.material.icons.outlined.ViewColumn
+import androidx.compose.material.icons.outlined.AspectRatio
+import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -80,6 +81,7 @@ val StreamBarItem.icon: ImageVector
         StreamBarItem.ENTER -> Icons.Filled.ArrowUpward
         StreamBarItem.PASTE -> Icons.Outlined.ContentPaste
         StreamBarItem.RIGHT_CLICK -> Icons.Outlined.AdsClick
+        StreamBarItem.NETWORK -> Icons.Outlined.NetworkCheck
         StreamBarItem.PRIVACY -> Icons.Outlined.VisibilityOff
         StreamBarItem.HOME -> Icons.Outlined.AddToHomeScreen
         StreamBarItem.SHARE -> Icons.Outlined.Share
@@ -88,14 +90,10 @@ val StreamBarItem.icon: ImageVector
 val DisplayItem.icon: ImageVector
     get() = when (this) {
         DisplayItem.REFLOW -> Icons.Outlined.StayCurrentPortrait
-        DisplayItem.COLUMNS -> Icons.Outlined.ViewColumn
+        DisplayItem.RATIO -> Icons.Outlined.AspectRatio
+        DisplayItem.TURN -> Icons.Outlined.ScreenRotation
         DisplayItem.FIT_WIDTH -> Icons.Outlined.SwapHoriz
         DisplayItem.QUALITY -> Icons.Outlined.HighQuality
-        DisplayItem.SOUND -> Icons.AutoMirrored.Outlined.VolumeUp
-        DisplayItem.PRIVACY -> Icons.Outlined.VisibilityOff
-        DisplayItem.NETWORK -> Icons.Outlined.NetworkCheck
-        DisplayItem.HOME -> Icons.Outlined.AddToHomeScreen
-        DisplayItem.SHARE -> Icons.Outlined.Share
     }
 
 /// What 显示 has, in a list. Everything is a tap (arrows, hide, add); the handle drags too. Changes
@@ -105,7 +103,7 @@ val DisplayItem.icon: ImageVector
 fun DisplayEditor(display: EditableLayout<DisplayItem>, onDisplay: (EditableLayout<DisplayItem>) -> Unit, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp)) {
-            Text("「显示」里的选项", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            Text("「屏幕」里的选项", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             TextButton(onClick = onDismiss) { Text("完成") }
         }
         LayoutList(display, DisplayItem::icon, "点箭头换位置，也可以按住拖动。「编辑」一直都在。", onDisplay)

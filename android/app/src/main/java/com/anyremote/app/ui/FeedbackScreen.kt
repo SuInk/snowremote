@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AppModel
+import com.anyremote.app.core.feedbackContactOk
 import com.anyremote.app.core.sendFeedback
 import kotlinx.coroutines.launch
 
@@ -44,14 +45,19 @@ internal fun FeedbackPage(model: AppModel, close: () -> Unit) {
     var result by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val version = appVersion()
+    val signedIn = model.account.signedIn
     fun submit() {
+        if (!feedbackContactOk(contact, signedIn)) {
+            result = "请填写正确的邮箱，方便我们回复你"
+            return
+        }
         sending = true
         scope.launch {
             result = sendFeedback(
                 mapOf(
                     "category" to kinds[kind].first, "message" to message.trim(), "contact" to contact.trim(), "platform" to "android",
                     "version" to version, "device_id" to model.deviceId,
-                    "account_id" to if (model.account.signedIn) model.account.status?.accountId.orEmpty() else "",
+                    "account_id" to if (signedIn) model.account.status?.accountId.orEmpty() else "",
                 ),
             ).orEmpty()
             sending = false
@@ -73,7 +79,8 @@ internal fun FeedbackPage(model: AppModel, close: () -> Unit) {
                 Column(Modifier.padding(16.dp)) {
                     OutlinedTextField(message, { message = it }, label = { Text("反馈内容") }, modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp))
                     OutlinedTextField(
-                        contact, { contact = it }, label = { Text("联系方式（选填）") }, placeholder = { Text("邮箱或其他联系方式") }, singleLine = true,
+                        contact, { contact = it }, label = { Text(if (signedIn) "联系方式（选填）" else "邮箱（必填）") },
+                        placeholder = { Text(if (signedIn) "邮箱或其他联系方式" else "我们会回复到这个邮箱") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     )
                 }

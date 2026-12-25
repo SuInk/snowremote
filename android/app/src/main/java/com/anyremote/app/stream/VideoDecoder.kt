@@ -34,6 +34,14 @@ class VideoDecoder(
         onBroken() // a fresh surface needs a keyframe to start from
     }
 
+    /// The surface goes away: unless another took its place already.
+    fun detach(s: Surface?) = synchronized(lock) {
+        if (s === surface) {
+            release()
+            surface = null
+        }
+    }
+
     fun close() = synchronized(lock) {
         release()
         surface = null

@@ -20,7 +20,7 @@ class ComputerEditTest {
 
     @Test fun theModeIsForDesktopAndWindows() {
         val picked = was.copy(mode = PortraitMode.FIT_WIDTH, screen = "1440x900").applied(ComputerPrefs(), was)
-        assertEquals(ComputerPrefs(mode = "FIT_WIDTH", windowMode = "FIT_WIDTH", screen = "1440x900"), picked)
+        assertEquals(ComputerPrefs(mode = "FIT_WIDTH", windowMode = "FIT_WIDTH", screen = "1440x900", windowScreen = "1440x900"), picked)
         // Phone-shaped again: no resolution of its own.
         val back = was.copy(mode = PortraitMode.FIT_WIDTH, screen = "1440x900")
         assertEquals(ComputerPrefs(mode = "REFLOW", windowMode = "REFLOW"), back.copy(mode = PortraitMode.REFLOW).applied(picked, back))
