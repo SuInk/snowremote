@@ -90,6 +90,23 @@ final class TailscaleAddressTests: XCTestCase {
         shape = DesktopShape()
         XCTAssertTrue(shape.take(CGSize(width: 402, height: 385)))
         XCTAssertTrue(shape.take(whole))
+        // Known from before: the whole from the start, and nothing changes after.
+        shape = DesktopShape()
+        XCTAssertTrue(shape.take(CGSize(width: 402, height: 385), known: 709))
+        XCTAssertEqual(shape.size, whole)
+        XCTAssertFalse(shape.take(whole, known: 709))
+    }
+
+    func testHeightsAreKeptForThisVersion() {
+        let store = UserDefaults(suiteName: "KnownHeightsTests")!
+        defer { store.removePersistentDomain(forName: "KnownHeightsTests") }
+        let one = KnownHeights(store: store, version: "1")
+        XCTAssertEqual(one.height(at: 402), 0)
+        one.keep(CGSize(width: 402, height: 709))
+        one.keep(CGSize(width: 756, height: 330))
+        XCTAssertEqual(one.height(at: 402), 709)
+        XCTAssertEqual(one.height(at: 756), 330)
+        XCTAssertEqual(KnownHeights(store: store, version: "2").height(at: 402), 0)
     }
 
     @MainActor func testTheKeyboardSlidingOutIsNotMeasured() {

@@ -16,7 +16,7 @@ import (
 
 // ANYREMOTE_LIVE_PHONE_DESK=<app name>,<app name> shows this Mac's desktop on a phone-shaped screen
 // for a few seconds, going from one of those apps to the other: after it settled, the screen must not
-// change size again, and afterwards every window must be where it was. Its real screens go dark meanwhile.
+// change size again, coming back must find it still there, and once it is let go every window must be where it was. Its real screens go dark meanwhile.
 func TestPhoneDeskStaysPutLive(t *testing.T) {
 	first, second := os.Getenv("ANYREMOTE_LIVE_PHONE_DESK"), os.Getenv("ANYREMOTE_LIVE_PHONE_DESK_2")
 	if first == "" || second == "" {
@@ -105,7 +105,21 @@ func TestPhoneDeskStaysPutLive(t *testing.T) {
 		}
 	}
 	_ = cli.StopWindowStream()
-	// The screen is kept a while for coming back to; then every window goes back.
+	time.Sleep(12 * time.Second) // longer than it once was kept; nobody may touch the Mac meanwhile
+	if r, ok := plat.(platform.PhoneScreenReadier); !ok || !r.PhoneScreenReady(snap.Displays[0].DisplayID) {
+		t.Error("the phone's screen didn't stay for coming back to")
+	}
+	began = time.Now()
+	if err := cli.StartWindowStreamEx(snap.Displays[0].DisplayID, 30, 1200, 80, false, false); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(3 * time.Second)
+	if n := report("coming back"); n > 0 {
+		t.Errorf("the screen changed size %d times on coming back", n)
+	}
+	_ = cli.StopWindowStream()
+	time.Sleep(time.Second)
+	platform.SettleDisplays()
 	var moved []string
 	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {
 		after, _ := plat.ListWindows()

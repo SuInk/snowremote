@@ -58,11 +58,30 @@ enum class ScreenDrag {
 /// Turned (显示方向), the area is as wide as the phone's is tall.
 internal data class DesktopShape(val width: Int = 0, val height: Int = 0, val turned: Boolean = false) {
     /// The shape once the area measures w × h. Even a sliver more counts: it is filled edge to edge.
-    fun next(w: Int, h: Int, turned: Boolean = false): DesktopShape {
+    /// known: how tall it got at this width before (KnownHeights), so that the computer's screen is the
+    /// same each time from the start.
+    fun next(w: Int, h: Int, turned: Boolean = false, known: Int = 0): DesktopShape {
         if (w <= 0 || h <= 0) return this
+        if (width <= 0 && known > (if (turned) w else h)) return if (turned) DesktopShape(known, h, true) else DesktopShape(w, known)
         val (across, tall) = if (turned) h to w else w to h
         val (wasAcross, wasTall) = if (turned) height to width else width to height
         return if (width <= 0 || turned != this.turned || abs(across - wasAcross) > 2 || tall > wasTall * 1.005f) DesktopShape(w, h, turned) else this
+    }
+}
+
+/// The tallest picture area there was at each width, kept between runs. For this version of the app
+/// only: another may leave the picture less room. The iPhone app has the same (ScreenDrag.swift).
+internal class KnownHeights(private val prefs: android.content.SharedPreferences, version: String) {
+    private val start = "desktopHeight.$version."
+
+    fun height(width: Int): Int = prefs.getInt(start + width, 0)
+
+    fun keep(shape: DesktopShape) {
+        val (across, tall) = if (shape.turned) shape.height to shape.width else shape.width to shape.height
+        if (across <= 0 || height(across) == tall) return
+        val edit = prefs.edit()
+        prefs.all.keys.filter { it.startsWith("desktopHeight.") && !it.startsWith(start) }.forEach { edit.remove(it) }
+        edit.putInt(start + across, tall).apply()
     }
 }
 

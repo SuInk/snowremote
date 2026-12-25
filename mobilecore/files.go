@@ -66,7 +66,10 @@ func (c *Core) TakeOffer(offerID, remotePath, name, localDir string) (string, er
 		name = "file"
 	}
 	dst := filepath.Join(localDir, name)
-	err := os.MkdirAll(localDir, 0o755)
+	err := cli.SameAccount(context.Background())
+	if err == nil {
+		err = os.MkdirAll(localDir, 0o755)
+	}
 	if err == nil {
 		err = c.download(cli, offerID, remotePath, dst)
 	}

@@ -142,6 +142,16 @@ func (a *App) accountsMark(c *ui.Context, size float32) {
 	a.accountAvatar(c, size)
 }
 
+// adminConsoleURL is the account service's admin console, for an account that may use it; "" for others.
+func (a *App) adminConsoleURL() string {
+	p := a.acctStatus.AdminPath
+	// A path on the service, whatever it sent: nothing else is opened from here.
+	if !a.signedIn() || !strings.HasPrefix(p, "/admin") {
+		return ""
+	}
+	return strings.TrimRight(a.accountService(), "/") + p
+}
+
 // renderAccountsPrefs is 账号, as on the phones: whether this computer can be reached from outside, the
 // Tailscale account, and the AnyRemote one, which nobody needs beside it.
 func (a *App) renderAccountsPrefs(c *ui.Context) {
@@ -170,6 +180,7 @@ func (a *App) renderAccountsPrefs(c *ui.Context) {
 		})
 	}
 	a.renderTailnetSummary(c)
+	a.freshenAccount()
 	prefsSection(c, tr("AnyRemote 账号"), func() {
 		groupedCard(c, func() {
 			if !a.signedIn() {
@@ -199,6 +210,13 @@ func (a *App) renderAccountsPrefs(c *ui.Context) {
 			}
 		})
 	})
+	if u := a.adminConsoleURL(); u != "" {
+		prefsRows(c, func(c *ui.Context) {
+			if prefsLinkRow(c, "prefs-admin", tr("管理后台"), tr("发公告、看反馈和账号，在浏览器里打开")) {
+				c.OpenURL(u)
+			}
+		})
+	}
 	prefsSection(c, tr("其他网络"), func() {
 		prefsRows(c, func(c *ui.Context) {
 			if prefsLinkRow(c, "prefs-wireguard", "WireGuard", a.wireguardSummary()) {

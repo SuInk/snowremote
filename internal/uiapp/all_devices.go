@@ -218,7 +218,7 @@ func (a *App) renderSignedOutCard(c *ui.Context, alone bool) {
 	nearby := func() {
 		if waiting {
 			a.renderWaitingFoot(c)
-		} else if macLink(c, "card-nearby", tr("不登录，直接连附近的电脑")) {
+		} else if macLink(c, "card-nearby", tr("不登录，直接连局域网里的电脑")) {
 			a.addOpen = true
 		}
 	}

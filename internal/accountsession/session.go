@@ -52,6 +52,8 @@ type Status struct {
 	// AvatarURL is the account's picture: /v1/me/avatar?v=… on the service, or a provider's https URL.
 	// Fetch it with Avatar.
 	AvatarURL string `json:"avatar_url,omitempty"`
+	// AdminPath is the service's admin console, when this account may use it.
+	AdminPath string `json:"admin_path,omitempty"`
 	// Provider is the way this device signed in ("" when not known: signed in by an older version).
 	Provider string `json:"provider,omitempty"`
 	// NewWay is set, and nothing else, when a sign-in's way has no account yet: this device is not
@@ -511,7 +513,7 @@ func (s *Session) status(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	out := Status{AccountID: me.AccountID, DeviceID: me.DeviceID, DeviceStatus: me.DeviceStatus, ApprovalCode: me.ApprovalCode,
-		Usernames: []string{}, Identities: me.Identities, Devices: me.Devices, Name: me.Name, NameSet: me.NameSet, AvatarURL: me.AvatarURL}
+		Usernames: []string{}, Identities: me.Identities, Devices: me.Devices, Name: me.Name, NameSet: me.NameSet, AvatarURL: me.AvatarURL, AdminPath: me.AdminPath}
 	for _, i := range me.Identities {
 		if i.Username != "" {
 			out.Usernames = append(out.Usernames, i.Username)

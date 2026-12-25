@@ -1,6 +1,7 @@
 package com.anyremote.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -17,31 +19,46 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.anyremote.app.R
 import com.anyremote.app.core.ACCOUNT_SERVICE
@@ -50,11 +67,10 @@ import com.anyremote.app.core.AppModel
 /// One way to sign in on the sign-in page.
 private class SignInWay(val key: String, val name: String, val icon: @Composable () -> Unit, val start: () -> Unit)
 
-/// The one sign-in page, the same as the iPhone's and the Mac's: the app's icon, up to three large
-/// buttons (GitHub, Google, Apple, as the account service takes them), the other ways as a row of small
-/// icons (Passkey, Discord, Vercel, and Tailscale, the other account a computer takes), and 服务条款 ·
-/// 隐私政策 at the foot. No fields and no explanations. Opened from the line under
-/// the computers and from 设置 › 账号.
+/// The one sign-in page, the same as the iPhone's and the Mac's: Tailscale, what reaches the computer
+/// from anywhere, as the one large button, the ways into the AnyRemote account as a row of round icons
+/// (GitHub, Google, Apple, Passkey), a person's own network, and 服务条款 and 隐私政策 at the foot. No
+/// fields. Opened from the line under the computers and from 设置 › 账号.
 @Composable
 fun SignInScreen(model: AppModel, close: (() -> Unit)? = null) {
     val acct = model.account
@@ -66,23 +82,22 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null) {
     LaunchedEffect(acct.signedIn, tn.status.running) { if (acct.signedIn || (tn.status.running && !onTailscale)) close?.invoke() }
     DisposableEffect(Unit) { onDispose { acct.forgetNewWay() } }
 
+    var own by remember { mutableStateOf(false) }
+    if (own) return OwnNetworksPage(model) { own = false }
+
     val tint = MaterialTheme.colorScheme.onSurface
-    fun brand(id: Int, tinted: Boolean, size: Int = 18): @Composable () -> Unit = {
+    fun brand(id: Int, tinted: Boolean, size: Int = 22): @Composable () -> Unit = {
         Icon(painterResource(id), null, tint = if (tinted) tint else Color.Unspecified, modifier = Modifier.size(size.dp))
     }
     val ways = buildList {
         val p = acct.providers ?: return@buildList
         if (p.gitHubOn) add(SignInWay("github", "GitHub", brand(R.drawable.brand_github, true)) { acct.signInWithGitHub(ctx) })
         if (p.googleWebClientId != null) add(SignInWay("google", "Google", brand(R.drawable.brand_google, false)) { acct.signInWithGoogle(ctx) })
-        if (p.appleOn) add(SignInWay("apple", "Apple", brand(R.drawable.brand_apple, true, 20)) { acct.signInWithApple(ctx) })
-        if (p.passkey) add(SignInWay("passkey", "Passkey", { Icon(Icons.Outlined.Key, null, tint = tint, modifier = Modifier.size(20.dp)) }) { acct.signInWithPasskey(ctx) })
-        if (p.discordOn) add(SignInWay("discord", "Discord", brand(R.drawable.brand_discord, false, 20)) { acct.signInWithDiscord(ctx) })
-        if (p.vercelOn) add(SignInWay("vercel", "Vercel", brand(R.drawable.brand_vercel, true, 16)) { acct.signInWithVercel(ctx) })
-        // The way used last comes first, so it is one of the large buttons.
-        indexOfFirst { it.key == acct.lastWay }.takeIf { it > 0 }?.let { add(0, removeAt(it)) }
-        if (isNotEmpty() && !tn.status.running && !acct.usingExisting) {
-            add(SignInWay("tailscale", "Tailscale", { Icon(Icons.Outlined.Hub, null, tint = tint, modifier = Modifier.size(20.dp)) }) { tn.login(ctx) })
-        }
+        if (p.appleOn) add(SignInWay("apple", "Apple", brand(R.drawable.brand_apple, true, 24)) { acct.signInWithApple(ctx) })
+        if (p.passkey) add(SignInWay("passkey", "Passkey", { Icon(Icons.Outlined.Key, null, tint = tint, modifier = Modifier.size(24.dp)) }) { acct.signInWithPasskey(ctx) })
+        // Someone whose account was made with one of these needs it to get in; nobody else is offered it.
+        if (p.discordOn && (acct.usingExisting || acct.lastWay == "discord")) add(SignInWay("discord", "Discord", brand(R.drawable.brand_discord, false, 24)) { acct.signInWithDiscord(ctx) })
+        if (p.vercelOn && (acct.usingExisting || acct.lastWay == "vercel")) add(SignInWay("vercel", "Vercel", brand(R.drawable.brand_vercel, true, 20)) { acct.signInWithVercel(ctx) })
     }
     val busy = acct.oauthInFlight
 
@@ -95,66 +110,64 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null) {
             modifier = Modifier.widthIn(max = 480.dp).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
         ) {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (acct.usingExisting) "用原来的方式登录" else if (acct.newWay != null) "以前用过 AnyRemote 吗？" else "登录", style = if (acct.newWay != null) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text(if (acct.newWay != null && !acct.usingExisting) "以前用过 AnyRemote 吗？" else "", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = tint, modifier = Modifier.weight(1f))
                 if (acct.newWay != null) TextButton(onClick = { acct.leaveNewWay() }, enabled = !acct.working) { Text("返回") }
                 else if (close != null) TextButton(onClick = close) { Text("取消") }
             }
-            acct.newWay?.let { w ->
+            acct.newWay?.takeIf { !acct.usingExisting }?.let { w ->
                 val name = wayName(w.provider)
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    if (acct.usingExisting) "登录后，$name 也会绑上，以后两种方式都能用。"
-                    else "这是你第一次用 $name${if (w.label.isEmpty()) " " else "（${w.label}）"}登录。如果在电脑或手机上用别的方式登录过，选「以前用过」，它们才会在一起。",
+                    "这是你第一次用 $name${if (w.label.isEmpty()) " " else "（${w.label}）"}登录。如果在电脑或手机上用别的方式登录过，选「以前用过」，它们才会在一起。",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth(),
                 )
-                if (!acct.usingExisting) {
-                    Spacer(Modifier.height(24.dp))
-                    Choice("以前用过", "用原来的方式登录一次，以后 $name 也能登录", !acct.working) { acct.useExisting() }
-                    Spacer(Modifier.height(10.dp))
-                    Choice("第一次用", "直接开始", !acct.working) { acct.createNew() }
-                    if (acct.busy) {
-                        Spacer(Modifier.height(16.dp))
-                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    }
-                    acct.error?.let {
-                        Spacer(Modifier.height(12.dp))
-                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth())
-                    }
-                    return@Column
+                Spacer(Modifier.height(24.dp))
+                Choice("以前用过", "用原来的方式登录一次，以后 $name 也能登录", !acct.working) { acct.useExisting() }
+                Spacer(Modifier.height(10.dp))
+                Choice("第一次用", "直接开始", !acct.working) { acct.createNew() }
+                if (acct.busy) {
+                    Spacer(Modifier.height(16.dp))
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                }
+                acct.error?.let {
+                    Spacer(Modifier.height(12.dp))
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth())
+                }
+                return@Column
+            }
+            Icon(painterResource(R.drawable.ic_launcher), null, tint = Color.Unspecified, modifier = Modifier.padding(top = 12.dp).size(60.dp).clip(RoundedCornerShape(14.dp)))
+            Text(
+                if (acct.usingExisting) "用原来的方式登录" else "连接你的电脑",
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = tint, modifier = Modifier.padding(top = 16.dp),
+            )
+            Text(
+                if (acct.usingExisting) "登录后，${wayName(acct.newWay?.provider ?: "")} 也会绑上，以后两种方式都能用"
+                else "手机和电脑登录同一个 Tailscale 账号，\n在外面也能直接连上",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            if (!acct.usingExisting) {
+                Button(
+                    onClick = { tn.login(ctx) }, enabled = !tn.status.running, shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.onSurface, contentColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.padding(top = 24.dp).fillMaxWidth().height(54.dp),
+                ) {
+                    Icon(if (tn.status.running) Icons.Outlined.CheckCircle else Icons.Outlined.Hub, null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(if (tn.status.running) "Tailscale 已连接" else "用 Tailscale 登录", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                }
+                Row(Modifier.padding(top = 26.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    HorizontalDivider(Modifier.weight(1f))
+                    Text("或者用 AnyRemote 账号同步电脑列表", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    HorizontalDivider(Modifier.weight(1f))
                 }
             }
-            Spacer(Modifier.height(36.dp))
-            Icon(painterResource(R.drawable.ic_launcher), null, tint = Color.Unspecified, modifier = Modifier.size(92.dp).clip(RoundedCornerShape(22.dp)))
-            Spacer(Modifier.height(48.dp))
-
-            when {
-                ways.isEmpty() && acct.providersFailed -> {
-                    Text("连不上账号服务", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(14.dp))
-                    OutlinedButton(onClick = { acct.loadProviders(force = true) }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("重试") }
-                    Spacer(Modifier.height(10.dp))
-                    // Tailscale needs no account service.
-                    BigWay(SignInWay("tailscale", "Tailscale", { Icon(Icons.Outlined.Hub, null, tint = tint, modifier = Modifier.size(20.dp)) }) { tn.login(ctx) }, false, true)
-                }
-                ways.isEmpty() -> Box(Modifier.fillMaxWidth().height(164.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                }
-                else -> {
-                    for (w in ways.take(3)) {
-                        BigWay(w, busy == w.key, busy == null && !acct.working, last = w.key == acct.lastWay)
-                        Spacer(Modifier.height(10.dp))
-                    }
-                    if (ways.size > 3) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            for (w in ways.drop(3)) {
-                                OutlinedButton(
-                                    onClick = w.start, enabled = busy == null && !acct.working, shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.weight(1f).height(48.dp).semantics { contentDescription = "使用 ${w.name} 登录" },
-                                ) {
-                                    if (busy == w.key) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else w.icon()
-                                }
-                            }
-                        }
+            Box(Modifier.padding(top = 14.dp).fillMaxWidth().heightIn(min = 90.dp), contentAlignment = Alignment.Center) {
+                when {
+                    ways.isEmpty() && acct.providersFailed -> TextButton(onClick = { acct.loadProviders(force = true) }) { Text("连不上账号服务，重试") }
+                    ways.isEmpty() -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    else -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                        for (w in ways) RoundWay(w, busy == w.key, busy == null && !acct.working, w.key == acct.lastWay, Modifier.weight(1f))
                     }
                 }
             }
@@ -166,11 +179,15 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null) {
                 Spacer(Modifier.height(12.dp))
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth())
             }
-            Spacer(Modifier.height(48.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { uri.openUri("$ACCOUNT_SERVICE/terms") }) { Text("服务条款", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline) }
-                Text("·", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-                TextButton(onClick = { uri.openUri("$ACCOUNT_SERVICE/privacy") }) { Text("隐私政策", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline) }
+            TextButton(onClick = { own = true }, modifier = Modifier.padding(top = 16.dp)) { Text("用自己的网络（Headscale、WireGuard 等）") }
+            Row(Modifier.padding(top = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                val faint = MaterialTheme.colorScheme.outline
+                val small = MaterialTheme.typography.labelMedium
+                val link = PaddingValues(horizontal = 4.dp)
+                Text("继续即表示同意", style = small, color = faint)
+                TextButton(onClick = { uri.openUri("$ACCOUNT_SERVICE/terms") }, contentPadding = link) { Text("服务条款", style = small) }
+                Text("和", style = small, color = faint)
+                TextButton(onClick = { uri.openUri("$ACCOUNT_SERVICE/privacy") }, contentPadding = link) { Text("隐私政策", style = small) }
             }
             Spacer(Modifier.height(16.dp))
         }
@@ -192,26 +209,25 @@ private fun Choice(title: String, sub: String, enabled: Boolean, onClick: () -> 
     }
 }
 
-/// A large button: the icon and 使用 X 登录 as one block, so icons and names line up down the page.
+/// One way into the AnyRemote account: its mark in a circle, over its name.
 @Composable
-private fun BigWay(w: SignInWay, spinning: Boolean, enabled: Boolean, last: Boolean = false) {
-    OutlinedButton(onClick = w.start, enabled = enabled, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().height(48.dp)) {
-        if (spinning) {
-            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-        } else {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Row(Modifier.width(196.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.width(22.dp), contentAlignment = Alignment.Center) { w.icon() }
-                    Spacer(Modifier.width(12.dp))
-                    Text("使用 ${w.name} 登录", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
-                }
-                if (last) {
-                    Text(
-                        "上次使用", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, modifier = Modifier.align(Alignment.CenterEnd),
-                    )
-                }
+private fun RoundWay(w: SignInWay, spinning: Boolean, enabled: Boolean, last: Boolean, modifier: Modifier) {
+    val label = "使用 ${w.name} 登录" + if (last) "，上次使用" else ""
+    Column(
+        modifier.clip(RoundedCornerShape(14.dp)).clickable(enabled = enabled, role = Role.Button, onClick = w.start)
+            .clearAndSetSemantics { contentDescription = label; role = Role.Button; if (!enabled) disabled() else onClick { w.start(); true } }
+            .alpha(if (enabled || spinning) 1f else 0.45f).padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant, shadowElevation = 1.dp, modifier = Modifier.size(54.dp)) {
+            Box(contentAlignment = Alignment.Center) {
+                if (spinning) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else w.icon()
             }
         }
+        Text(
+            if (w.key == "passkey") "通行密钥" else w.name, style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, modifier = Modifier.padding(top = 7.dp),
+        )
+        if (last) Text("上次使用", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1)
     }
 }

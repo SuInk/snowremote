@@ -1159,8 +1159,11 @@ private var nextSessionHandle: UInt64 = 1
 ///
 /// It goes away by itself with this process (WindowServer removes a process's virtual screens, and
 /// the mirroring is set up for this app only), so neither a crash nor a quit leaves the Mac's
-/// screens changed. A stream that stops lets it go a moment later, so a stream started again
-/// straight after (a reconnect, a new setting) keeps it rather than rearranging the screen twice.
+/// screens changed. After its stream it stays for half an hour, so that coming back finds everything
+/// in place, unless somebody uses the Mac itself, which gets its own screen back (watchIdle).
+///
+/// It has the phone's shape whatever app is in front. A window that won't go that narrow hangs over
+/// its right side, and scrolling sideways slides it (slide).
 ///
 /// The process that makes a virtual screen can't see its display modes (CGDisplayCopyAllDisplayModes
 /// is empty there), and the screen starts at one pixel a point: the app starts a copy of itself
@@ -1186,11 +1189,6 @@ final class PhoneScreen: @unchecked Sendable {
         get { hzLock.lock(); defer { hzLock.unlock() }; return _wantHz }
         set { hzLock.lock(); _wantHz = newValue; hzLock.unlock() }
     }
-    private var asked = (w: 0, h: 0)          // the size last asked for: size, unless windows needed it wider
-    private var away = false                  // see setAway
-    private var needWidth = 0                 // what the app in front needed when the screen last changed for one
-    private var narrowLooks = 0               // on settleQueue: how often in a row the app in front needed no wide screen
-    private var refused = (w: 0, h: 0)        // a widened shape the screen wouldn't take, not tried again
     private var users = 0
     private var generation = 0                // bumped by every acquire, to call off a pending release
     private var savedFrames: [UInt32: CGRect] = [:] // the display's windows before: macOS doesn't put back all of them
@@ -1203,6 +1201,7 @@ final class PhoneScreen: @unchecked Sendable {
         let token: Int
         var frames: [UInt32: CGRect]
         let mode: Int32
+        var sharp = false // the monitor's part is done; the windows wait for the Mac to be unlocked
     }
     private var settling: [CGDirectDisplayID: Settling] = [:]
     private var settleToken = 0
@@ -1223,17 +1222,19 @@ final class PhoneScreen: @unchecked Sendable {
         defer { lock.unlock() }
         if quitting { return nil }
         generation += 1
-        away = false
         if display != nil {
             if physicalID == physical {
                 users += 1
-                let before = size
-                if !askLocked(w: w, h: h) {
+                Self.wakeDisplay() // kept for a while, it may have gone to sleep
+                let same = size == (w, h)
+                if !same && !reshapeLocked(w: w, h: h) {
                     users -= 1
+                    if users == 0 { teardownLocked() } // the next try makes it anew
                     arranged(token: nil)
                     return nil
                 }
-                fillSoonLocked(moved: size != before) // come back to as it was left: nothing moves
+                fillSoonLocked(moved: !same) // come back to as it was left: nothing moves
+                keepMirrored()
                 return virtualID
             }
             // Another display has it. Switching from that one, its stream is just about to end.
@@ -1249,22 +1250,16 @@ final class PhoneScreen: @unchecked Sendable {
             teardownLocked()
         }
         let began = Date()
-        // As wide from the start as the app in front is known to need, rather than made over after.
-        needWidth = Self.frontNeed(on: CGDisplayBounds(physical))
-        let want = phoneWidenedSize(w: w, h: h, need: needWidth)
-        if !makeLocked(physical: physical, w: want.w, h: want.h) {
+        if !makeLocked(physical: physical, w: w, h: h) {
             teardownLocked()
             // Once more, unless that already took long: the Mac may have been busy with its screens.
             guard Date().timeIntervalSince(began) < 7 else { return nil }
-            needWidth = want.w > w ? want.w : 0 // forgotten with the first try
-            guard makeLocked(physical: physical, w: want.w, h: want.h) else {
+            guard makeLocked(physical: physical, w: w, h: h) else {
                 teardownLocked()
                 return nil
             }
         }
         users = 1
-        asked = (w, h)
-        refused = (0, 0)
         fillSoonLocked()
         keepMirrored()
         return virtualID
@@ -1275,53 +1270,38 @@ final class PhoneScreen: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard display != nil else { return false }
-        if asked == (w, h) { return true }
-        guard askLocked(w: w, h: h) else { return false }
+        if size == (w, h) { return true }
+        guard reshapeLocked(w: w, h: h) else { return false }
         fillSoonLocked()
         return true
     }
 
-    /// Gives the screen the shape w × h, wider when its windows were found to need that.
-    private func askLocked(w: Int, h: Int) -> Bool {
-        let want = phoneWidenedSize(w: w, h: h, need: needWidth)
-        guard size == want || reshapeLocked(w: want.w, h: want.h) else { return false }
-        asked = (w, h)
-        refused = (0, 0)
-        return true
-    }
-
-    /// The device went to its background, to come back soon as a rule: the screen stays a while
-    /// longer once its stream ends, so that it needn't be made again (seconds, and the Mac's screen
-    /// goes black twice).
-    func setAway() {
-        lock.lock()
-        away = true
-        lock.unlock()
-    }
-
-    /// One stream is done with the screen: it goes once none uses it, after a moment.
+    /// One stream is done with the screen: once none uses it, it stays for a while.
     func release() {
         lock.lock()
         users = max(0, users - 1)
         let gen = generation
         let idle = users == 0
         lock.unlock()
-        guard idle else { return }
-        // Long enough that leaving the desktop and coming straight back finds it still there.
-        dropLater(gen, after: 5)
+        if idle { watchIdle(gen, since: ProcessInfo.processInfo.systemUptime) }
     }
 
-    private func dropLater(_ gen: Int, after delay: Double) {
-        queue.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self else { return }
-            self.lock.lock()
-            defer { self.lock.unlock() }
-            guard self.users == 0 && self.generation == gen else { return }
-            if self.away {
-                self.away = false
-                self.dropLater(gen, after: 35)
+    /// Looks, while no stream uses the screen, whether it is time to let it go (phoneScreenGoes).
+    /// Uptime, which stands still while the Mac sleeps, rather than the time of day.
+    private func watchIdle(_ gen: Int, since: Double) {
+        queue.asyncAfter(deadline: .now() + 0.5) { [self] in
+            lock.lock()
+            defer { lock.unlock() }
+            guard users == 0, generation == gen, display != nil else { return }
+            sessionsLock.lock()
+            let window = sessions.values.contains { $0.captureDisplay == nil }
+            sessionsLock.unlock()
+            let now = ProcessInfo.processInfo.systemUptime
+            let asleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
+            if phoneScreenGoes(idle: now - since, usedAgo: LocalUse.secondsAgo(), window: window, asleep: asleep) {
+                teardownLocked()
             } else {
-                self.teardownLocked()
+                watchIdle(gen, since: since)
             }
         }
     }
@@ -1391,6 +1371,7 @@ final class PhoneScreen: @unchecked Sendable {
 
     private func reshapeLocked(w: Int, h: Int, mirrorPhysical: CGDirectDisplayID = 0, mirrored: UnsafeMutablePointer<Bool>? = nil) -> Bool {
         arrange(atMost: 8)
+        forgetSlid()
         return autoreleasepool { reshapePooled(w: w, h: h, mirrorPhysical: mirrorPhysical, mirrored: mirrored) }
     }
 
@@ -1478,6 +1459,8 @@ final class PhoneScreen: @unchecked Sendable {
         shownNow = Shown(virtual: id, physical: physical, name: name, bounds: bounds, main: main)
         savedFrames = before.flatMap { $0.frames.isEmpty ? nil : $0.frames } ?? frames
         savedMode = before?.mode ?? mode
+        settleQueue.async { [self] in tried = [:] }
+        forgetSlid()
         watchNewcomers(id)
         var mirrored = false
         guard reshapeLocked(w: w, h: h, mirrorPhysical: physical, mirrored: &mirrored) else { return false }
@@ -1659,8 +1642,6 @@ final class PhoneScreen: @unchecked Sendable {
         physicalID = 0
         shownNow = nil
         size = (0, 0)
-        asked = (0, 0)
-        needWidth = 0
         users = 0
     }
 
@@ -1688,7 +1669,7 @@ final class PhoneScreen: @unchecked Sendable {
                 if !left.isEmpty { Thread.sleep(forTimeInterval: 1.5) } // the display has just come back
                 for (physical, s) in left {
                     Self.restore(s.frames)
-                    sharpen(physical, token: s.token, evenIfWatched: true)
+                    if !s.sharp { sharpen(physical, token: s.token, evenIfWatched: true) }
                 }
                 done.signal()
             }
@@ -1700,14 +1681,25 @@ final class PhoneScreen: @unchecked Sendable {
     private func settle(_ physical: CGDirectDisplayID, token: Int) {
         // macOS puts most windows back where they were; one it squeezed onto the phone's screen
         // sometimes stays squeezed. Give those their place back, once the screen has settled.
-        settleQueue.asyncAfter(deadline: .now() + 0.6) { [self] in
+        putBack(physical, token: token, after: 0.6)
+        settleQueue.asyncAfter(deadline: .now() + 5) { [self] in sharpen(physical, token: token) }
+    }
+
+    /// Windows don't move behind the lock screen, where somebody coming back to the Mac begins: theirs
+    /// waits until it is unlocked.
+    private func putBack(_ physical: CGDirectDisplayID, token: Int, after delay: Double) {
+        settleQueue.asyncAfter(deadline: .now() + delay) { [self] in
             lock.lock()
             defer { lock.unlock() }
             guard let s = settling[physical], s.token == token else { return }
+            if isScreenLockedNow() {
+                putBack(physical, token: token, after: 1)
+                return
+            }
             Self.restore(s.frames)
             settling[physical]?.frames = [:]
+            if s.sharp { settling[physical] = nil }
         }
-        settleQueue.asyncAfter(deadline: .now() + 5) { [self] in sharpen(physical, token: token) }
     }
 
     /// Back from showing the phone's screen, a monitor sometimes keeps a blurry signal while the
@@ -1745,7 +1737,9 @@ final class PhoneScreen: @unchecked Sendable {
         calledOff.remove(token)
         calledOffLock.unlock()
         lock.lock()
-        if settling[physical]?.token == token { settling[physical] = nil }
+        if let s = settling[physical], s.token == token {
+            if s.frames.isEmpty { settling[physical] = nil } else { settling[physical]?.sharp = true }
+        }
         lock.unlock()
     }
 
@@ -1779,8 +1773,7 @@ final class PhoneScreen: @unchecked Sendable {
 
     /// A window that comes later (an app opened from the phone, a window restored or come to from
     /// another desktop) keeps the size it has on a real display, and sticks out: it is fitted like
-    /// the ones that were there. Looks for as long as this screen is up, also at which app is in front,
-    /// for the screen to be as wide as that one needs.
+    /// the ones that were there. Looks for as long as this screen is up.
     private func watchNewcomers(_ id: CGDirectDisplayID) {
         settleQueue.asyncAfter(deadline: .now() + 0.8) { [self] in
             lock.lock()
@@ -1788,28 +1781,22 @@ final class PhoneScreen: @unchecked Sendable {
                 lock.unlock()
                 return
             }
-            let known = savedFrames, token = fillToken, narrow = CGFloat(asked.w)
+            let known = savedFrames, token = fillToken
             lock.unlock()
             if isScreenLockedNow() {
                 watchNewcomers(id)
                 return
             }
             let bounds = CGDisplayBounds(id)
-            let need = Self.frontNeed(on: bounds)
-            // Wider at once: the app in front is cut off. Back to the phone's shape only when no wide
-            // app came back by the next look, as when going through the windows.
-            narrowLooks = need > Int(narrow) ? 0 : narrowLooks + 1
-            let changed = follow(need: need, narrower: narrowLooks >= 2)
             let out = Self.windowFrames(on: bounds).filter {
-                known[$0.key] == nil && ($0.value.minX < bounds.minX - 2 || $0.value.maxX > bounds.minX + narrow + 2)
+                known[$0.key] == nil && ($0.value.minX < bounds.minX - 2 || $0.value.maxX > bounds.maxX + 2)
             }
             if !out.isEmpty {
                 lock.lock()
                 let still = display != nil && virtualID == id
                 if still { for (num, f) in out { savedFrames[num] = f.offsetBy(dx: max(0, bounds.minX - f.minX), dy: 0) } }
                 lock.unlock()
-                // Changed just now: that fits them all.
-                if still, !changed {
+                if still {
                     arrange(token: token, atMost: 2)
                     fill(token: token)
                 }
@@ -1852,20 +1839,11 @@ final class PhoneScreen: @unchecked Sendable {
                     NSLog("AnyRemote: the phone's screen %u is %.0f×%.0f, %.0f×%.0f to AppKit", id, bounds.width, bounds.height, frame.width, frame.height)
                     return
                 }
-                lock.lock()
-                let narrow = CGFloat(asked.w)
-                lock.unlock()
-                let apps = Self.windowApps(on: bounds)
-                var given: [UInt32: CGFloat] = [:]
                 for (num, now) in Self.windowFrames(on: bounds) {
-                    // A phone's width on the left, which is what the phone shows; more only for an app
-                    // that needs it, past which the phone slides sideways.
-                    var part = bounds
-                    let need = max(narrow, CGFloat(apps[num].map { NarrowApps.need(of: [$0]) } ?? 0))
-                    part.size.width = min(bounds.width, need)
-                    given[num] = need // one behind the others may be known to need more than the screen has now
+                    // One too wide for the screen that was slid stays where it was slid to.
+                    if now.width > bounds.width + 2, isSlid(num) { continue }
                     guard let want = was[num],
-                          let to = phoneFittedFrame(now: now, was: want, screen: part, top: bounds.minY + bar, bottom: bounds.maxY - dock) else { continue }
+                          let to = phoneFittedFrame(now: now, was: want, screen: bounds, top: bounds.minY + bar, bottom: bounds.maxY - dock) else { continue }
                     lock.lock()
                     let still = display != nil && fillToken == token
                     lock.unlock()
@@ -1875,98 +1853,95 @@ final class PhoneScreen: @unchecked Sendable {
                     tried[num] = to
                     Self.place(num, to)
                 }
-                learn(token: token, was: was, given: given, apps: apps, bounds: bounds)
-                arranged(token: token) // not when it got wider: that is another token's
+                arranged(token: token)
             }
         }
     }
 
-    /// Some apps' windows won't go as narrow as a phone's screen, whose edge then cuts them off. While
-    /// one of them is in front the screen is as wide as it needs, and the phone shows a phone's width of
-    /// it at a time, so text is as large as ever. Behind another app it changes nothing: the screen has
-    /// the phone's shape (follow). How narrow an app goes is remembered, so the screen is right as soon
-    /// as it comes to the front. Here the windows have just been given their widths.
-    private func learn(token: Int, was: [UInt32: CGRect], given: [UInt32: CGFloat], apps: [UInt32: String], bounds: CGRect) {
-        // Apps take a moment to resize, a slow one more than that: too wide only counts once it stays so.
-        var wide: [UInt32: CGFloat] = [:]
-        for wait in [0.4, 0.4, 0.6] {
-            Thread.sleep(forTimeInterval: wait)
-            wide = Self.windowFrames(on: bounds).filter { num, now in
-                guard was[num] != nil, let g = given[num] else { return false }
-                return now.width > g + 2
-            }.mapValues(\.width)
-            if wide.isEmpty { break }
-        }
-        lock.lock()
-        let current = display != nil && users > 0 && fillToken == token && !isScreenLockedNow()
-        lock.unlock()
-        guard current, !wide.isEmpty else { return }
-        for (num, w) in wide { if let app = apps[num] { NarrowApps.learn(app, w) } }
-        _ = follow(need: Self.frontNeed(on: bounds), narrower: false)
+    // MARK: Windows wider than the phone's screen
+
+    /// The window being slid sideways: found when a swipe begins, kept until it is over.
+    private struct Sliding {
+        let num: UInt32
+        let win: AXUIElement? // nil: one of this app's own, see restoreOwn
+        var frame: CGRect
+        var at: CFAbsoluteTime
+        var moved = false
+    }
+    private let slideLock = NSLock()
+    private let slideQueue = DispatchQueue(label: "anyremote.phone-screen.slide")
+    private var sliding: Sliding?
+    private var slidePending = false          // slideQueue is about to move it to where it is by then
+    private var slid = Set<UInt32>()
+
+    private func isSlid(_ num: UInt32) -> Bool {
+        slideLock.lock()
+        defer { slideLock.unlock() }
+        return slid.contains(num)
     }
 
-    /// Gives the screen the width for an app in front that needs need points (phoneScreenNext), back to
-    /// the phone's own only with narrower; false when nothing changes.
-    private func follow(need: Int, narrower: Bool) -> Bool {
-        lock.lock()
-        // A shape the screen wouldn't take is not tried again every time this looks: each try holds
-        // the phone back for seconds, and they followed one another without end.
-        guard display != nil, users > 0, let want = phoneScreenNext(asked: asked, now: size, need: need),
-              narrower || want.w > size.w, want != refused else {
-            lock.unlock()
-            return false
-        }
-        NSLog("AnyRemote: the phone's screen goes from %d to %d points wide, the app in front needs %d", size.w, want.w, need)
-        let old = size, id = virtualID
-        let took = reshapeLocked(w: want.w, h: want.h)
-        if took {
-            needWidth = need
-            fillSoonLocked() // the windows get the new width
-        } else {
-            NSLog("AnyRemote: the phone's screen didn't take %d×%d", want.w, want.h)
-            refused = want
-            _ = reshapeLocked(w: old.w, h: old.h)
-            arranged(token: nil) // nothing is moving now
-        }
-        lock.unlock()
-        sessionsLock.lock()
-        let active = sessions.values.filter { $0.captureDisplay == id }
-        sessionsLock.unlock()
-        for s in active {
-            s.refit()
-            s.requestKeyframe()
-        }
-        return took
+    private func forgetSlid() {
+        slideLock.lock()
+        slid = []
+        sliding = nil
+        slideLock.unlock()
     }
 
-    /// What the app in front on the display with bounds display is known to need (NarrowApps). By its
-    /// windows, not NSWorkspace's frontmost app, which the headless host, without a main run loop, never
-    /// hears change; and an app without a window there isn't what the phone looks at.
-    private static func frontNeed(on display: CGRect) -> Int {
+    /// Some apps' windows won't go as narrow as a phone's screen, whose edge cuts them off. Scrolling
+    /// sideways over one slides it, until its other side shows; the next swipe that way is the app's.
+    /// True when the scroll was for that and shouldn't reach the app.
+    func slide(at p: CGPoint, dx: CGFloat, dy: CGFloat) -> Bool {
+        guard abs(dx) > abs(dy) * 1.2, let shown = shownNow, AXIsProcessTrusted() else { return false }
+        let screen = CGDisplayBounds(shown.virtual)
+        guard screen.contains(p) else { return false }
+        slideLock.lock()
+        defer { slideLock.unlock() }
+        let now = CFAbsoluteTimeGetCurrent()
+        if sliding == nil || now - sliding!.at > 0.4 || !sliding!.frame.contains(p) { sliding = Self.tooWide(at: p, on: screen, now: now) }
+        guard var s = sliding else { return false }
+        s.at = now
+        let x = phoneSlidX(s.frame, by: dx, on: screen)
+        if x != s.frame.minX {
+            s.frame.origin.x = x
+            s.moved = true
+            slid.insert(s.num)
+            // Apps take longer to move than a finger takes to send the next: only the newest place counts.
+            if !slidePending {
+                slidePending = true
+                slideQueue.async { [self] in moveSlid() }
+            }
+        }
+        sliding = s
+        return s.moved // also at its end: the rest of this swipe isn't the app's
+    }
+
+    private func moveSlid() {
+        slideLock.lock()
+        slidePending = false
+        let s = sliding
+        slideLock.unlock()
+        guard let s else { return }
+        guard let win = s.win else {
+            Self.restoreOwn(s.num, s.frame)
+            return
+        }
+        var pos = s.frame.origin
+        if let p = AXValueCreate(.cgPoint, &pos) { AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, p) }
+    }
+
+    /// The window in front at p, when it is wider than the screen.
+    private static func tooWide(at p: CGPoint, on screen: CGRect, now: CFAbsoluteTime) -> Sliding? {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         for w in list where (w[kCGWindowLayer as String] as? Int) == 0 { // from the front to the back
-            guard (w[kCGWindowAlpha as String] as? Double ?? 1) > 0.01, let pid = w[kCGWindowOwnerPID as String] as? Int,
-                  let dict = w[kCGWindowBounds as String] as? NSDictionary, let b = CGRect(dictionaryRepresentation: dict as CFDictionary),
-                  b.width >= 100, b.height >= 60, b.intersects(display),
-                  let app = NSRunningApplication(processIdentifier: pid_t(pid))?.bundleIdentifier else { continue }
-            return NarrowApps.need(of: [app])
+            guard (w[kCGWindowAlpha as String] as? Double ?? 1) > 0.01, let num = w[kCGWindowNumber as String] as? UInt32,
+                  let pid = w[kCGWindowOwnerPID as String] as? Int, let dict = w[kCGWindowBounds as String] as? NSDictionary,
+                  let b = CGRect(dictionaryRepresentation: dict as CFDictionary), b.contains(p) else { continue }
+            guard b.width > screen.width + 2 else { return nil }
+            if pid_t(pid) == getpid() { return Sliding(num: num, win: nil, frame: b, at: now) }
+            guard let win = matchAXWindow(appElem: AXUIElementCreateApplication(pid_t(pid)), targetBounds: b) else { return nil }
+            return Sliding(num: num, win: win, frame: b, at: now)
         }
-        return 0
-    }
-
-    /// The apps (NarrowApps' names for them) of the ordinary windows showing on the display with
-    /// bounds display, by window number.
-    private static func windowApps(on display: CGRect) -> [UInt32: String] {
-        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        var out: [UInt32: String] = [:]
-        for w in list where (w[kCGWindowLayer as String] as? Int) == 0 {
-            guard let num = w[kCGWindowNumber as String] as? UInt32, let pid = w[kCGWindowOwnerPID as String] as? Int,
-                  let dict = w[kCGWindowBounds as String] as? NSDictionary, let b = CGRect(dictionaryRepresentation: dict as CFDictionary),
-                  b.width >= 100, b.height >= 60, b.intersects(display),
-                  let app = NSRunningApplication(processIdentifier: pid_t(pid))?.bundleIdentifier else { continue }
-            out[num] = app
-        }
-        return out
+        return nil
     }
 
     /// Moves and sizes a window.
@@ -2041,60 +2016,40 @@ func phoneFittedFrame(now: CGRect, was: CGRect, screen: CGRect, top: CGFloat, bo
     return CGRect(x: x, y: now.minY, width: w, height: h ?? now.height)
 }
 
-/// The points an upright phone's screen is wide (platform.phoneScreenShort), and the most points a
-/// virtual screen has on a side at two pixels each.
-let phoneScreenWidth = 600, phoneScreenMostPoints = 1920
-
-/// A phone's upright screen of w × h points made need points wide, just as tall: the phone shows it at
-/// the same size and slides sideways over the rest. Up to phoneScreenMostWide, past which the phone would
-/// take it for a whole monitor. A tablet has room to show all of it, so there it keeps its shape. Any
-/// other screen (turned, a resolution the user picked) stays as asked.
-func phoneWidenedSize(w: Int, h: Int, need: Int) -> (w: Int, h: Int) {
-    guard w == phoneScreenWidth, h > w, need > w else { return (w, h) }
-    if h * 2 < w * 3 {
-        let ww = min((need + 1) & ~1, (phoneScreenMostPoints * w / h) & ~1)
-        return ww > w ? (ww, min(phoneScreenMostPoints, (h * ww / w + 1) & ~1)) : (w, h)
-    }
-    return (min((need + 1) & ~1, phoneScreenMostWide), h)
+/// Where the left side of a window at frame, wider than the screen, goes when slid by dx: never so far
+/// that the screen shows past either of its sides.
+func phoneSlidX(_ frame: CGRect, by dx: CGFloat, on screen: CGRect) -> CGFloat {
+    max(screen.maxX - frame.width, min(screen.minX, frame.minX + dx))
 }
 
-/// The size the phone's screen, asked for as asked and now of size now, is to take with an app in front
-/// that needs need points; nil to stay. Wider for one that needs more than there is; its own shape again
-/// once the one in front doesn't need more than that. From one wide app to a less wide one it stays:
-/// each change blanks the picture for a moment.
-func phoneScreenNext(asked: (w: Int, h: Int), now: (w: Int, h: Int), need: Int) -> (w: Int, h: Int)? {
-    let want = phoneWidenedSize(w: asked.w, h: asked.h, need: need)
-    if want.w > now.w { return want }
-    return want == asked && now != asked ? asked : nil
+/// Whether a phone's screen no stream has used for idle seconds goes now. usedAgo: how long ago
+/// somebody used the Mac itself; window: a single window is being watched, which wants the Mac's own
+/// screen. A few seconds it stays in any case: a reconnect or a new setting starts the stream again.
+/// Never while the display is asleep, when macOS puts off such changes: once it is woken.
+func phoneScreenGoes(idle: Double, usedAgo: Double, window: Bool, asleep: Bool) -> Bool {
+    guard idle >= 5, !asleep else { return false }
+    return window || idle >= 30 * 60 || usedAgo < idle - 1 // the second: the last of the phone's own input
 }
 
-/// The widest an upright phone's screen gets, in points (the phones' WideFill takes up to 2.2 times their shape).
-let phoneScreenMostWide = 1200
-
-/// How narrow the apps go that don't go as narrow as a phone's screen, by bundle identifier. Kept
-/// between runs, but not for good: an update may change it, or the app was only slow that time.
-enum NarrowApps {
-    private static let key = "phoneScreenNarrowApps"
-    private static let keep = 14.0 * 24 * 3600
+/// When somebody last used this Mac's own mouse or keyboard.
+enum LocalUse {
     private static let lock = NSLock()
+    private static var injectedAt = -Double.infinity
 
-    static func learn(_ app: String, _ width: CGFloat) {
+    /// Input from another device is about to be passed on, which macOS counts like the Mac's own.
+    static func injected() {
         lock.lock()
-        defer { lock.unlock() }
-        var all = UserDefaults.standard.dictionary(forKey: key) ?? [:]
-        all[app] = [Double(width.rounded(.up)), Date().timeIntervalSince1970]
-        UserDefaults.standard.set(all, forKey: key)
+        injectedAt = ProcessInfo.processInfo.systemUptime
+        lock.unlock()
     }
 
-    /// What the widest of apps needs, in points; 0 when none is known to need more than a phone has.
-    static func need<S: Sequence>(of apps: S) -> Int where S.Element == String {
+    /// Infinity when the last input was another device's.
+    static func secondsAgo() -> Double {
+        guard let any = CGEventType(rawValue: ~0) else { return .infinity } // kCGAnyInputEventType
+        let ago = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: any)
         lock.lock()
         defer { lock.unlock() }
-        let all = UserDefaults.standard.dictionary(forKey: key) ?? [:], now = Date().timeIntervalSince1970
-        return apps.reduce(0) { most, app in
-            guard let v = all[app] as? [Double], v.count == 2, now - v[1] < keep else { return most }
-            return max(most, Int(v[0]))
-        }
+        return ProcessInfo.processInfo.systemUptime - ago > injectedAt + 1 ? ago : .infinity
     }
 }
 
@@ -3247,6 +3202,7 @@ public func ar_inject_input_json(_ cJson: UnsafePointer<CChar>?) -> Int32 {
         return -3
     }
 
+    LocalUse.injected()
     // Input always comes from another device: the host refuses a connection from itself. So
     // AnyRemote being the frontmost app here (just launched, say) must not change anything: the
     // target window is raised and the events go to the screen, or clicks would land on AnyRemote.
@@ -3302,6 +3258,7 @@ public func ar_inject_input_json(_ cJson: UnsafePointer<CChar>?) -> Int32 {
     case "mouse_scroll":
         let dy = Int32(ev.delta_y ?? 0)
         let dx = Int32(ev.delta_x ?? 0)
+        if displayIDOfStream(ev.window_id) != nil, PhoneScreen.shared.slide(at: pt, dx: CGFloat(dx), dy: CGFloat(dy)) { return 0 }
         if !localSelfActive, let move = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left) {
             move.post(tap: .cghidEventTap)
         }
@@ -3399,9 +3356,6 @@ public func ar_stream_start3(_ windowID: UInt32, _ maxFPS: Int32, _ maxWidth: In
     sessionsLock.unlock()
     return handle
 }
-
-@_cdecl("ar_phone_screen_away")
-public func ar_phone_screen_away() { PhoneScreen.shared.setAway() }
 
 /// Call before the process ends: see PhoneScreen.settleNow.
 @_cdecl("ar_settle_displays")

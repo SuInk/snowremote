@@ -814,6 +814,8 @@
   "%d月%d日": "%d/%d",
   "%d年%d月%d日": "%d/%d/%d",
   "登录记录": "Sign-in history",
+  "管理后台": "Admin console",
+  "发公告、看反馈和账号，在浏览器里打开": "Announcements, feedback and accounts, in your browser",
   "不认识的登录：移除那台设备，再修改密码。": "Don't recognize a sign-in? Remove that device, then change your password.",
   "不认识的登录：在“全部设备”里右键移除那台设备，再修改密码。": "Don't recognize a sign-in? Right-click that device in All Devices to remove it, then change your password.",
   "显示全部 %d 条": "Show all %d",
@@ -1347,7 +1349,8 @@
   "（这台）": " (this one)",
   "登录同一个账号的电脑和手机会自动出现在这里，不用配对。": "Computers and phones signed in to the same account show up here on their own, without pairing.",
   "用 Tailscale 登录": "Sign in with Tailscale",
-  "不登录，直接连附近的电脑": "Connect to a nearby computer without signing in",
+  "通行密钥": "Passkey",
+  "不登录，直接连局域网里的电脑": "Connect to a computer on your network without signing in",
   "清除记录…": "Clear History…",
   "清除“%s”的记录？": "Clear the history of “%s”?",
   "这台 Mac 上存的传输记录、终端内容和窗口画面会删掉，还没发出去的消息也会删掉，不能恢复。那台电脑上的东西不受影响。": "The transfer history, terminal text and window pictures kept on this Mac are deleted, along with messages not sent yet. This can't be undone. Nothing on that computer changes.",
@@ -1469,5 +1472,6 @@
   "取消了": "canceled",
   "地址通，但 AnyRemote 没在运行": "reached, but AnyRemote isn't running",
   "网络到不了那里": "the network doesn't reach it",
-  "出错": "error"
+  "出错": "error",
+  "只收同一个账号的电脑发来的文件，没能确认两边是同一个账号": "It only takes files from computers on the same account, and couldn't confirm this one is"
 }
