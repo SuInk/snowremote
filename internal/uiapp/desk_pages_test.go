@@ -254,7 +254,7 @@ func TestSignedOutWelcome(t *testing.T) {
 	tt.Frame()
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
-	if err := tt.Click("不登录，直接连附近的电脑"); err != nil {
+	if err := tt.Click("不登录，直接连局域网里的电脑"); err != nil {
 		t.Fatal(err)
 	}
 	for range 3 {

@@ -75,7 +75,15 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 	}
 	if q == "" && !others && !a.tailnetSignedIn() && !a.signedIn() {
 		ui.Column(c).Grow(1).Basis(0).FillWidth().Center().Padding(0, 20, 40, 20).Children(func() {
-			ui.Column(c).Width(340).Children(func() { a.renderSignedOutCard(c, true) })
+			ui.Column(c).Width(340).Gap(14).Children(func() {
+				a.renderSignedOutCard(c, true)
+				if a.failedMsg != "" && !a.connecting && a.conn == nil { // no row to say it on
+					ui.Text(c, a.failedMsg).FontSize(12.5).LineHeight(1.45).TextColor(t.Danger).TextAlign(ui.Center)
+				}
+				if a.failedPuzzling && !a.connecting && a.conn == nil {
+					ui.Row(c).AlignSelf(ui.Center).Children(func() { a.connectionFeedbackLink(c, "fb-failed") })
+				}
+			})
 		})
 		return
 	}
@@ -84,6 +92,7 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(20, 20, 32, 20).Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(720).Gap(20).Children(func() {
 				a.renderSignedOutCard(c, false)
+				a.renderFailedFeedback(c)
 				shown := 0
 				for _, sec := range list {
 					if len(sec.rows) == 0 {
@@ -209,7 +218,7 @@ func (a *App) renderSignedOutCard(c *ui.Context, alone bool) {
 	nearby := func() {
 		if waiting {
 			a.renderWaitingFoot(c)
-		} else if macLink(c, "card-nearby", tr("不登录，直接连附近的电脑")) {
+		} else if macLink(c, "card-nearby", tr("不登录，直接连局域网里的电脑")) {
 			a.addOpen = true
 		}
 	}

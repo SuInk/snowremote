@@ -306,6 +306,9 @@ data class LastOpen(val hostId: String, val windowId: Long, val appId: String, v
     }
 }
 
+/// A computer that was tapped and didn't connect, and why.
+data class ConnectPrompt(val computer: Computer, val failure: ConnectFailure)
+
 /// Why a computer couldn't be connected to: a word or two for its card, and the whole of it for the
 /// panel the card opens.
 data class ConnectFailure(
@@ -320,6 +323,8 @@ data class ConnectFailure(
     /// Not reached, and the phone isn't on Tailscale: away from home that is the way there; the
     /// account's relay is only a fallback, with little bandwidth.
     val offerTailscale: Boolean = false,
+    /// Nothing the person can surely put right: 反馈 is offered. One that was refused says what to do.
+    val offerFeedback: Boolean = false,
 ) {
     companion object {
         fun of(s: ConnectionState, signedOut: Boolean, onTailscale: Boolean = false): ConnectFailure = when (s.errorCode) {
@@ -332,6 +337,7 @@ data class ConnectFailure(
             Mobilecore.ErrCodeWrongHost -> ConnectFailure(
                 "不是这台", "这个地址上回应的不是你要连的那台电脑，已停止连接。",
                 "可能是地址换给了别的设备，也可能有人在冒充。如果这台电脑刚重装过，请从列表里删掉它，再重新添加。",
+                offerFeedback = true,
             )
             Mobilecore.ErrCodeDenied -> ConnectFailure("连不上", s.errorMessage, if ("太旧" in s.errorMessage) "" else "要连的话，过半分钟点「重新连接」，再在电脑上点「允许」。", answered = true)
             Mobilecore.ErrCodeSelf -> ConnectFailure("连不上", s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："), "")
@@ -339,6 +345,7 @@ data class ConnectFailure(
                 "连不上", s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："),
                 "看看电脑有没有开机、联网，AnyRemote 是不是开着。" + if (onTailscale) "" else "人在外面的话，推荐手机和电脑都登录 Tailscale：直接连上，比经过中继快得多。",
                 offerTailscale = !onTailscale,
+                offerFeedback = true,
             )
         }
 

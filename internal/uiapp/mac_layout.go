@@ -253,7 +253,12 @@ func (a *App) renderMacConnecting(c *ui.Context) {
 		ui.Spinner(c).Size(18, 18)
 		ui.Box(c).Height(2)
 		ui.Text(c, fmt.Sprintf(tr("正在连接 %s"), a.connectingName())).FontSize(14).FontWeight(500).SingleLine()
-		ui.Text(c, tr("第一次连接可能要几秒")).FontSize(12).TextColor(t.TextMuted)
+		if !a.stuckConnecting() {
+			ui.Text(c, tr("第一次连接可能要几秒")).FontSize(12).TextColor(t.TextMuted)
+			return
+		}
+		ui.Text(c, tr("比平时慢，还在试")).FontSize(12).TextColor(t.TextMuted)
+		ui.Row(c).Children(func() { a.connectionFeedbackLink(c, "fb-stuck") })
 	})
 }
 
