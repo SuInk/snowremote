@@ -29,6 +29,7 @@ func main() {
 		updatedFrom = flag.String("updated-from", "", "The version an update relaunched from (set by the updater)")
 		hidden      = flag.Bool("hidden", false, "Start without showing the window (an update installed while the app was only in the menu bar)")
 		viewer      = flag.Bool("viewer", false, "Show one remote window (-auto-window) of -connect in a window of its own, with its own Dock icon")
+		viewerOf    = flag.String("viewer-of", "", "The remote app a -viewer is for: its other windows open in this one too")
 	)
 	flag.Parse()
 	// Put away or started at login, the app may be out of sight: opening it again brings it up, not a
@@ -81,6 +82,9 @@ func main() {
 		state.InstallAppMenuBar()
 		win := state.NewWindow()
 		state.AttachWindow(win)
+		if *viewer && *viewerOf != "" {
+			state.ServeAppViewer(*viewerOf)
+		}
 		if *hidden && !*viewer {
 			state.StartHidden()
 		}

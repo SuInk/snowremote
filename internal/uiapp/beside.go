@@ -21,24 +21,67 @@ type besideState struct {
 	vdec   *platform.VideoDecoder // for this window's stream
 }
 
-// besides are the desktops open beside the main window. list belongs to the main thread.
+// besides are the windows open beside the first one: desktops beside the main window, and in the
+// process of a remote app (app_viewers.go) that app's other windows. list and first belong to the
+// main thread.
 var besides struct {
-	n    atomic.Int32 // len(list), for other goroutines
-	list []*App
-	// quitAfter: the main window was closed, which is to quit the app: once these are closed too.
+	n     atomic.Int32 // len(list), for other goroutines
+	list  []*App
+	first *App // the viewer a remote app's process started with, while open; nil in the main app
+	// quitAfter: the first window was closed, which is to quit the app: once these are closed too.
 	quitAfter bool
 }
 
-// openBeside shows display id of the computer at ep, in the window that has it already if there is one.
-func (a *App) openBeside(ep string, id uint32) {
-	for _, v := range besides.list {
-		if v.endpointInput == ep && (v.autoOpenWinID == id || v.activeWindow != nil && v.activeWindow.WindowID == id) {
-			if v.win.IsMinimized() {
-				v.win.Restore()
-			}
-			v.win.Focus()
-			return
+// openViewers are the viewers of this process.
+func openViewers() []*App {
+	if besides.first == nil {
+		return besides.list
+	}
+	return append([]*App{besides.first}, besides.list...)
+}
+
+// viewerWith is the viewer that shows id, a window or display of the computer at ep, or has it in a
+// tab, whose place is given then (-1: it is about to be shown). ep "": all are of that computer.
+func viewerWith(ep string, id uint32) (v *App, tab int) {
+	for _, v := range openViewers() {
+		if ep != "" && v.endpointInput != ep {
+			continue
 		}
+		if i := v.viewerTabOf(id); i >= 0 {
+			return v, i
+		}
+		if v.autoOpenWinID == id || v.activeWindow != nil && v.activeWindow.WindowID == id {
+			return v, -1
+		}
+	}
+	return nil, -1
+}
+
+// comeForward brings a viewer to the front, on its tab at i.
+func (a *App) comeForward(i int) {
+	if i >= 0 && i != a.viewerTab {
+		a.runUI(func() {
+			if i < len(a.viewerTabs) {
+				a.chooseViewerTab(i)
+			}
+		})
+	}
+	if a.win.IsMinimized() {
+		a.win.Restore()
+	}
+	a.win.Focus()
+}
+
+// openBeside shows id, a display or window of the computer at ep, in the window that has it already
+// if there is one.
+func (a *App) openBeside(ep string, id uint32) {
+	same := ep
+	if besides.first != nil {
+		same = "" // a remote app's process has one computer, by whichever address
+	}
+	if v, tab := viewerWith(same, id); v != nil {
+		v.comeForward(tab)
+		return
 	}
 	v, err := New(Options{Viewer: true, Beside: true, ConfigDir: a.configDir, InitialEndpoint: ep, AutoOpenWindowID: id})
 	if err != nil {
@@ -102,7 +145,7 @@ func (a *App) letSoundGo() {
 	}
 	a.syncAudio() // stops its own, before another's starts
 	soundOwner = nil
-	for _, v := range slices.Backward(besides.list) {
+	for _, v := range slices.Backward(openViewers()) {
 		if v != a && v.mode == modeWindowStream {
 			v.claimSound()
 			return

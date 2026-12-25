@@ -378,55 +378,44 @@ func (a *App) buildWindowActionMenu(m *ui.Menu, app protocol.AppEntry, win proto
 	}
 }
 
+// renderPermStatusRow is one macOS permission: granted, or with the one button that grants it. The
+// restart macOS needs for 屏幕录制 joins it once that button was used; the rarely needed rest is in ⋯.
 func (a *App) renderPermStatusRow(c *ui.Context, title, desc string, ok bool, p permissionflow.Permission, showRestart bool) {
 	t := c.Theme()
-	ui.Column(c.Key("perm-row-"+title)).FillWidth().Padding(12, 16).Gap(10).Children(func() {
-		col := t.Warning
-		stateTxt := tr("待开启")
-		if ok {
-			col = t.Success
-			stateTxt = tr("已授权")
-		}
-		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			statusDot(c, col)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-					tt := ui.Text(c, title).FontSize(13).SingleLine()
-					if !macStyle {
-						tt.Bold()
-					}
-					ui.Text(c, stateTxt).FontSize(11.5).TextColor(col).Shrink(0).SingleLine()
-				})
-				ui.Text(c, desc).FontSize(11.5).TextColor(t.TextMuted)
-			})
+	col := t.Warning
+	if ok {
+		col = t.Success
+	}
+	ui.Row(c.Key("perm-row-"+title)).FillWidth().Padding(12, 16).Gap(10).AlignItems(ui.Center).Children(func() {
+		statusDot(c, col)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Text(c, title).FontSize(13).SingleLine()
+			ui.Text(c, desc).FontSize(11.5).TextColor(t.TextMuted)
 		})
-		if !ok && macStyle {
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-				if macButton(c.Key("rst-"+title), tr("重置缓存"), false).Clicked() {
-					a.resetStaleTCCAndGuide(p)
-				}
-				if showRestart && macButton(c.Key("rel-"+title), tr("重启生效"), false).Clicked() {
-					a.relaunchSelf(0)
-				}
-				if macButton(c.Key("open-"+title), tr("系统设置…"), true).Clicked() {
-					a.triggerPermissionGuide(p)
-				}
-			})
-		} else if !ok {
-			ui.Row(c).FillWidth().Gap(8).Children(func() {
-				if ui.Button(c.Key("rst-"+title), tr("重置缓存")).Grow(1).Basis(0).Clicked() {
-					a.resetStaleTCCAndGuide(p)
-				}
-				if showRestart {
-					if ui.Button(c.Key("rel-"+title), tr("重启生效")).Grow(1).Basis(0).Clicked() {
-						a.relaunchSelf(0)
-					}
-				}
-				if ui.PrimaryButton(c.Key("open-"+title), tr("系统设置…")).Grow(1.2).Basis(0).Clicked() {
-					a.triggerPermissionGuide(p)
-				}
-			})
+		if ok {
+			ui.Text(c, tr("已授权")).FontSize(11.5).TextColor(col).Shrink(0).SingleLine()
+			return
 		}
+		if showRestart && a.permAsked(p) && macButton(c.Key("rel-"+title), tr("重启生效"), false).
+			Tooltip(tr("打开屏幕录制后，要重新启动 AnyRemote 才生效")).Clicked() {
+			a.relaunchSelf(0)
+		}
+		if macButton(c.Key("open-"+title), tr("去开启…"), true).Clicked() {
+			a.triggerPermissionGuide(p)
+		}
+		more := ui.ButtonBase(c.Key("more-"+title)).Size(24, 26).Radius(6).Center().Shrink(0).Label(tr("更多")).FocusRing(false)
+		if more.Hovered() {
+			more.Background(t.Text.Alpha(0.07))
+		}
+		more.Children(func() { sf(c, "ellipsis", svgMore, 14).Color(t.Text.Alpha(0.8)) })
+		more.PopoverMenuButton(func(m *ui.Menu) {
+			if showRestart && m.Item(tr("重新启动 AnyRemote")).Chosen() {
+				a.relaunchSelf(0)
+			}
+			if m.Item(tr("开关已打开仍无效：重置授权")).Chosen() {
+				a.resetStaleTCCAndGuide(p)
+			}
+		})
 	})
 }
 
