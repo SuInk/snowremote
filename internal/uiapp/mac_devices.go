@@ -677,9 +677,6 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 					ui.Text(c, a.failedMsg).FontSize(12.5).TextColor(t.Danger).MinWidth(0)
 				})
 			}
-			if connected {
-				a.renderPermsNeeded(c, tr("开启后才能看到画面"))
-			}
 			// The preview in the screen's own shape, the cards on its right or, too narrow, under it.
 			if stacked {
 				ui.Column(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(preview)
@@ -857,6 +854,18 @@ func (a *App) renderDesktopPreviewStage(
 						a.maybeRequestScreenPeek(a.peekPixels(w, h, a.remoteScreenAspect(d.pc.ep, true, screen)))
 					}
 				}
+			})
+		}
+
+		// A missing permission, over the picture so that it moves nothing on the page.
+		if connected && a.permsNeeded() {
+			under := ui.RGB(255, 255, 255) // solid: the theme's surfaces let the picture through
+			if t.Dark {
+				under = ui.RGB(36, 36, 38)
+			}
+			ui.Box(c).Absolute().Left(14).Right(14).Bottom(14).Radius(12).Clip().Background(under).
+				Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, 0.35)).Children(func() {
+				a.renderPermsNeeded(c, tr("开启后才能看到画面"))
 			})
 		}
 	})

@@ -79,10 +79,15 @@ func (a *App) onThisMacsPage() bool {
 	return a.page == navWindows || a.page == navDevices && a.deviceSel == "pc:"+a.snapshot.Host.HostID
 }
 
+// remotePermsNeeded: h is a Mac without 屏幕录制 or 辅助功能. Other systems have no such switches.
+func remotePermsNeeded(h protocol.HostInfo) bool {
+	return h.OS == "darwin" && h.HasGUI && (!h.ScreenRecordingGranted || !h.AccessibilityGranted)
+}
+
 // renderRemotePermsNeeded says what another Mac hasn't been granted and where to grant it, like the
-// phones' card. Other systems have no such switches.
+// phones' card.
 func renderRemotePermsNeeded(c *ui.Context, h protocol.HostInfo) {
-	if h.OS != "darwin" || !h.HasGUI || h.ScreenRecordingGranted && h.AccessibilityGranted {
+	if !remotePermsNeeded(h) {
 		return
 	}
 	t := c.Theme()

@@ -13,7 +13,8 @@ import (
 	"anyremote/internal/protocol"
 )
 
-// What macOS hasn't granted stands atop this Mac's 主页, not only on its windows, until it is granted.
+// What macOS hasn't granted stands on this Mac's 主页, not only on its windows, until it is granted, and
+// moves nothing there.
 func TestPermsNeededOnHome(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS permissions")
@@ -28,6 +29,7 @@ func TestPermsNeededOnHome(t *testing.T) {
 	trustOn(t, app, ep, "886644")
 	h := protocol.HostInfo{HostID: srv.HostInfo().HostID, Hostname: "Studio", HasGUI: true}
 	app.connectToEndpoint(ep)
+	at := map[string]ui.Rect{}                  // where the page's other things are
 	home := func(scr, acc bool, want ...bool) { // want: 屏幕录制, 辅助功能
 		t.Helper()
 		if !pump(t, tt, 6*time.Second, func() bool {
@@ -38,6 +40,13 @@ func TestPermsNeededOnHome(t *testing.T) {
 			return drawn && app.conn != nil && tt.HasText("开启后才能看到画面") == want[0] && tt.HasText("开启后允许触控点击与打字") == want[1]
 		}) {
 			t.Fatalf("granted %v %v: %v", scr, acc, tt.Texts())
+		}
+		for _, s := range []string{"屏幕预览", "工具", "连接", "仅观看", "进入桌面"} {
+			r, ok := tt.Find(s)
+			if was, seen := at[s]; !ok || seen && was != r {
+				t.Errorf("granted %v %v: %s at %v (%v), was %v", scr, acc, s, r, ok, was)
+			}
+			at[s] = r
 		}
 	}
 	home(false, false, true, true)
@@ -53,6 +62,7 @@ func TestPermsNeededOnHome(t *testing.T) {
 	saveSnap(t, tt, "perms_home_asked.png")
 	home(true, false, false, true)
 	home(true, true, false, false)
+	saveSnap(t, tt, "perms_home_granted.png")
 }
 
 // Another Mac's missing permissions are told in words, without buttons that would act on this one.

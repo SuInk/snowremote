@@ -1226,15 +1226,23 @@ func (a *App) renderWindowsNotices(c *ui.Context) {
 	a.renderPermsNeeded(c, tr("点下方窗口将直接弹系统授权框"))
 }
 
-// renderPermsNeeded is the permissions macOS hasn't granted on the computer shown, atop its 主页 and
-// its windows: on this Mac with the way to grant them, on another one in words, as only someone there
+// permsNeeded: the computer shown lacks a permission that renderPermsNeeded tells of.
+func (a *App) permsNeeded() bool {
+	if a.isControllingLocalMac() {
+		return !a.permScreenOK || !a.permAccessOK
+	}
+	return remotePermsNeeded(a.snapshot.Host)
+}
+
+// renderPermsNeeded is the permissions macOS hasn't granted on the computer shown, on its 主页's
+// picture and atop its windows: on this Mac with the way to grant them, on another one in words, as only someone there
 // can. screenDesc is what 屏幕录制 is for there.
 func (a *App) renderPermsNeeded(c *ui.Context, screenDesc string) {
 	if !a.isControllingLocalMac() {
 		renderRemotePermsNeeded(c, a.snapshot.Host)
 		return
 	}
-	if a.permScreenOK && a.permAccessOK {
+	if !a.permsNeeded() {
 		return
 	}
 	groupedCard(c, func() {
