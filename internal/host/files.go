@@ -91,6 +91,7 @@ func (c *clientConn) readFile(req protocol.FileReadRequest, reqID string) {
 		return
 	}
 	res.Size = st.Size()
+	c.offers.beingRead(path)
 	buf := make([]byte, n)
 	got, err := f.ReadAt(buf, req.Offset)
 	if err != nil && !errors.Is(err, io.EOF) {

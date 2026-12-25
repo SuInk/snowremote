@@ -61,10 +61,14 @@ const (
 	MsgFileResult         MessageType = "file_result"
 	// The computer's files (文件传输): a client lists a folder and reads a file in pieces; each
 	// answer carries the request's RequestID.
-	MsgFileList         MessageType = "file_list"        // FileListRequest, client to host
-	MsgFileListResult   MessageType = "file_list_result" // FileList, host to client
-	MsgFileRead         MessageType = "file_read"        // FileReadRequest, client to host
-	MsgFileReadResult   MessageType = "file_read_result" // FileReadResult, host to client
+	MsgFileList       MessageType = "file_list"        // FileListRequest, client to host
+	MsgFileListResult MessageType = "file_list_result" // FileList, host to client
+	MsgFileRead       MessageType = "file_read"        // FileReadRequest, client to host
+	MsgFileReadResult MessageType = "file_read_result" // FileReadResult, host to client
+	// A file the computer sends a device: it tells of it, the device takes it with MsgFileRead and says
+	// how that went.
+	MsgFileOffer        MessageType = "file_offer"        // FileOffer, host to client
+	MsgFileOfferResult  MessageType = "file_offer_result" // FileOfferResult, client to host
 	MsgClipboardSync    MessageType = "clipboard_sync"
 	MsgClipboardGet     MessageType = "clipboard_get" // the computer answers with its clipboard_sync
 	MsgUnlockHost       MessageType = "unlock_host"
@@ -389,6 +393,8 @@ type HelloAuth struct {
 	PIN       string `json:"pin,omitempty"`
 	// CodeNonce is the device's part of the approval code, when the challenge had Approval.
 	CodeNonce string `json:"code_nonce,omitempty"`
+	// TakesFiles means the device answers MsgFileOffer.
+	TakesFiles bool `json:"takes_files,omitempty"`
 	// ChainTail answers HelloChallenge.ChainWanted when no code was asked for. At most MaxChainTail.
 	ChainTail []devicechain.Record `json:"chain_tail,omitempty"`
 }
@@ -787,6 +793,21 @@ type FileReadResult struct {
 	Data   []byte `json:"data"`
 	EOF    bool   `json:"eof,omitempty"`
 	Error  string `json:"error,omitempty"`
+}
+
+// FileOffer is a file the computer sends the device, which reads it at Path.
+type FileOffer struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+	Path string `json:"path"`
+}
+
+// FileOfferResult is how taking an offered file went.
+type FileOfferResult struct {
+	ID    string `json:"id"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
 }
 
 // FileResult answers a file's last chunk: where it was saved, and whether it was pasted.

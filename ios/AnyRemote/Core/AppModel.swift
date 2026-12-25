@@ -129,7 +129,7 @@ final class AppModel: ObservableObject {
     @Published var filesSheet = false
     /// 新建终端 on the connected computer: what it starts with is being picked, over 终端.
     @Published var newTerminalSheet = false
-    /// The conversation with the computer (会话), and its sheet is up.
+    /// The conversation with the computer (传输), and its sheet is up.
     let chat = ChatModel()
     @Published var chatSheet = false
     /// Downloads and uploads of the file browser, by id: how far along (0–1).
@@ -251,6 +251,15 @@ final class AppModel: ObservableObject {
             guard let n = clipNotice else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
                 if self?.clipNotice == n { self?.clipNotice = nil }
+            }
+        }
+    }
+    /// What the computer sent, in a line at the top that opens 传输; clears itself.
+    @Published var gotNotice: String? {
+        didSet {
+            guard let n = gotNotice else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                if self?.gotNotice == n { self?.gotNotice = nil }
             }
         }
     }
@@ -693,6 +702,8 @@ final class AppModel: ObservableObject {
             noteUploadProgress(data)
         case MobilecoreEventClipboard:
             computerClipboard(data)
+        case MobilecoreEventFileOffer:
+            chat.offered(data, self)
         case MobilecoreEventStreamStats:
             // A still picture sends nothing: keep showing the last second that had frames.
             if let st = try? dec.decode(StreamStats.self, from: data) {

@@ -490,6 +490,7 @@ func (a *App) renderMacDeviceDetail(c *ui.Context) {
 				ui.Text(c, d.name).FontSize(22).FontWeight(600).SingleLine()
 				ui.Box(c).Height(6)
 				ui.Text(c, firstNonEmpty(status, tr("手机"))).FontSize(13.5).TextColor(col).SingleLine()
+				a.renderSendToPhone(c, d)
 				a.renderRemoveDeviceAction(c, d)
 				return
 			}

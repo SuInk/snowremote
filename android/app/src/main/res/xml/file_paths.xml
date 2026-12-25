@@ -2,4 +2,6 @@
 <paths>
     <!-- Files taken from the computer (电脑文件), shared to another app. -->
     <cache-path name="incoming" path="incoming/" />
+    <!-- Files the computer sent, on Android 9 and older (KeptFile.kt). -->
+    <external-files-path name="got" path="Download/" />
 </paths>

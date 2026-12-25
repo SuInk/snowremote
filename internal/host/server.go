@@ -94,6 +94,9 @@ type Server struct {
 	clients   map[*clientConn]struct{}
 	connLog   *connLog
 
+	receivedMu sync.Mutex
+	onReceived func(ReceivedFile) // OnFileReceived
+
 	skydiveMu sync.Mutex // one composer shared by all clients
 	aiMu      sync.Mutex
 	aiStatus  map[uint32]protocol.AIStatus // what each AI app window is doing, by window ID
@@ -1183,11 +1186,13 @@ type clientConn struct {
 	arrangeTold  map[uint32]bool // the windows the phone was told are being put in place
 	droppedPress bool            // the last press came while windows were put in place (takesInput)
 
-	termMu    sync.Mutex
-	termUnsub map[string]func()
-	uploads   uploads                            // files being received
-	termSize  map[string]func(cols, rows uint16) // this device's size, for each attached terminal
-	ports     *portfwd.Mux                       // TCP connections the device forwards to this computer's loopback
+	termMu     sync.Mutex
+	termUnsub  map[string]func()
+	uploads    uploads                            // files being received
+	offers     offers                             // the file being sent to the device (offer.go)
+	takesFiles bool                               // the device answers offers; read under srv.clientsMu
+	termSize   map[string]func(cols, rows uint16) // this device's size, for each attached terminal
+	ports      *portfwd.Mux                       // TCP connections the device forwards to this computer's loopback
 
 	audioMu     sync.Mutex
 	audioCancel context.CancelFunc // the computer's sound is going to this device
@@ -1533,6 +1538,7 @@ func (c *clientConn) performHandshake() bool {
 	c.devicePub = hello.PublicKey
 	c.viaAccount = c.srv.auth.IsAccountPeer(hello.DeviceID, hello.PublicKey)
 	c.connectedAt = time.Now()
+	c.takesFiles = authMsg.TakesFiles
 	c.authed = true
 	c.srv.clientsMu.Unlock()
 	if !hello.Peek { // a device page's screen still: not a visit worth logging or telling
@@ -1701,6 +1707,12 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 		var req protocol.FileReadRequest
 		if json.Unmarshal(env.Payload, &req) == nil {
 			go c.readFile(req, env.RequestID)
+		}
+
+	case protocol.MsgFileOfferResult:
+		var res protocol.FileOfferResult
+		if json.Unmarshal(env.Payload, &res) == nil {
+			c.offers.answered(res)
 		}
 
 	case protocol.MsgAudioStart:

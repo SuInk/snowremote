@@ -83,7 +83,7 @@ func TestAwayComputerPages(t *testing.T) {
 	want("terminals", "终端", "唤醒后接着用")
 	a.awayTerm = "t1"
 	want("terminal", "2 小时前的内容，只能看", "$ ls 照片\n一月 二月")
-	tab("会话")
+	tab("传输")
 	want("chat", "发送")
 	a.chatDraft = "先写着"
 	tt.Frame()

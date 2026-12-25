@@ -17,7 +17,7 @@ import (
 //
 //  1. The computer you're on: a larger tile, its name, how it is reached. A click opens the menu that
 //     switches computers (⌃1–⌃9), manages them or adds one. Other computers don't sit in the sidebar.
-//  2. What that computer has: 窗口, 终端, 会话 and 端口转发 with no heading, then its AI apps under
+//  2. What that computer has: 窗口, 终端, 传输 and 端口转发 with no heading, then its AI apps under
 //     AI 编程. Only the chosen row's symbol is tinted; statuses are small text, and only 待确认 has a
 //     color of its own.
 //  3. This computer: 共享这台 Mac (phones connecting here), then Tailscale and 设置.
