@@ -516,7 +516,7 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 				})
 			})
 		})
-		b.PopoverMenuButton(func(m *ui.Menu) { a.buildAccountMenu(m) }, ui.PopoverMenuButtonOptions{
+		b.PopoverMenuButton(func(m *ui.Menu) { a.buildAccountMenu(c, m) }, ui.PopoverMenuButtonOptions{
 			At: ui.AnchorTopStart, Self: ui.AnchorBottomStart,
 			Panel: func(p ui.Element) { p.MinWidth(232).Radius(12) },
 			Item:  func(it ui.Element) { it.Radius(7) },
@@ -531,9 +531,10 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 }
 
 // buildAccountMenu is the menu of the account at the foot of the sidebar: signing in, while signed out;
-// the settings, feedback, the language and updates; signing out, last. The accounts are in 设置 and this
+// the settings, feedback, the language and updates; the service's admin console, for those who run it;
+// signing out, last. The accounts are in 设置 and this
 // computer is under 全部设备, so neither is here.
-func (a *App) buildAccountMenu(m *ui.Menu) {
+func (a *App) buildAccountMenu(c *ui.Context, m *ui.Menu) {
 	item := func(it *ui.MenuItem, label, symbol string, svg *ui.SVG) *ui.MenuItem {
 		return it.Content(func(x ui.MenuItemContent) {
 			ui.Row(x.Context).Gap(9).AlignItems(ui.Center).Children(func() {
@@ -572,6 +573,12 @@ func (a *App) buildAccountMenu(m *ui.Menu) {
 		}
 		if it.Chosen() {
 			updater.CheckForUpdates()
+		}
+	}
+	if u := a.adminConsoleURL(); u != "" {
+		m.Separator()
+		if item(m.Item(tr("管理后台")), tr("管理后台"), "wrench.and.screwdriver", svgShield).Chosen() {
+			c.OpenURL(u)
 		}
 	}
 	if a.signedIn() {

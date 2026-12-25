@@ -814,6 +814,8 @@
   "%d月%d日": "%d/%d",
   "%d年%d月%d日": "%d/%d/%d",
   "登录记录": "Sign-in history",
+  "管理后台": "Admin console",
+  "发公告、看反馈和账号，在浏览器里打开": "Announcements, feedback and accounts, in your browser",
   "不认识的登录：移除那台设备，再修改密码。": "Don't recognize a sign-in? Remove that device, then change your password.",
   "不认识的登录：在“全部设备”里右键移除那台设备，再修改密码。": "Don't recognize a sign-in? Right-click that device in All Devices to remove it, then change your password.",
   "显示全部 %d 条": "Show all %d",

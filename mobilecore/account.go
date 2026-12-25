@@ -58,6 +58,8 @@ type AccountStatus struct {
 	NameSet bool   `json:"name_set,omitempty"`
 	// AvatarURL names the account's picture; AccountAvatar downloads it.
 	AvatarURL string `json:"avatar_url,omitempty"`
+	// AdminPath is the service's admin console, when this account may use it; the computers' app opens it.
+	AdminPath string `json:"admin_path,omitempty"`
 	// Provider is the way this device signed in ("" when not known).
 	Provider string `json:"provider,omitempty"`
 	// NewWay ({"provider", "label"}) is set, and nothing else, when a sign-in's way has no account yet:
