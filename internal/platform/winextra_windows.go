@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -49,9 +50,44 @@ type winMonitor struct {
 	devName string
 }
 
+// Go keeps every callback it makes for Windows for good and ends the process at the 2000th, so there
+// is one for windows and one for monitors, made once. They only note the handles, which are looked at
+// after: asking a window of this process for its title while handles.mu is held could wait forever.
+var (
+	handles struct {
+		mu   sync.Mutex
+		list []uintptr
+	}
+	noteWindow = sync.OnceValue(func() uintptr {
+		return windows.NewCallback(func(hwnd, _ uintptr) uintptr {
+			handles.list = append(handles.list, hwnd)
+			return 1
+		})
+	})
+	noteMonitor = sync.OnceValue(func() uintptr {
+		return windows.NewCallback(func(hMon, _, _, _ uintptr) uintptr {
+			handles.list = append(handles.list, hMon)
+			return 1
+		})
+	})
+)
+
+// noted is the handles enum hands to its callback.
+func noted(enum func()) []uintptr {
+	handles.mu.Lock()
+	defer handles.mu.Unlock()
+	handles.list = nil
+	enum()
+	return handles.list
+}
+
+func topWindows() []uintptr {
+	return noted(func() { pEnumWindows.Call(noteWindow(), 0) })
+}
+
 func rawMonitors() []winMonitor {
 	var list []winMonitor
-	cb := windows.NewCallback(func(hMon uintptr, _ uintptr, _ uintptr, _ uintptr) uintptr {
+	for _, hMon := range noted(func() { pEnumDisplayMonitors.Call(0, 0, noteMonitor(), 0) }) {
 		var mi winMonitorInfoEx
 		mi.CbSize = uint32(unsafe.Sizeof(mi))
 		if ok, _, _ := pGetMonitorInfoW.Call(hMon, uintptr(unsafe.Pointer(&mi))); ok != 0 {
@@ -65,9 +101,7 @@ func rawMonitors() []winMonitor {
 				})
 			}
 		}
-		return 1
-	})
-	pEnumDisplayMonitors.Call(0, 0, cb, 0)
+	}
 	sort.SliceStable(list, func(i, j int) bool {
 		if list[i].primary != list[j].primary {
 			return list[i].primary

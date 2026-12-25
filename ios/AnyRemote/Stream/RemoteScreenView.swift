@@ -10,7 +10,9 @@ import UIKit
 ///   zoom; two fingers — move around a zoomed picture.
 /// In handheld mode the picture only shows; the trackpad below drives a cursor drawn here.
 final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
-    var mode: PortraitMode = .columns { didSet { if mode != oldValue { resetView() } } }
+    var mode: PortraitMode = .fitWidth { didSet { if mode != oldValue { resetView() } } }
+    /// 显示方向: turned a quarter clockwise, while the space for it is upright.
+    var turned = false { didSet { if turned != oldValue { resetView() } } }
     var onTap: ((CGPoint) -> Void)?
     var onRightClick: ((CGPoint) -> Void)?
     var onDragBegin: ((CGPoint) -> Void)?
@@ -99,6 +101,18 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         pointerLayer.isHidden = true
         layer.addSublayer(pointerLayer)
         installGestures()
+        let on = NotificationCenter.default
+        on.addObserver(self, selector: #selector(keyboardComes), name: UIResponder.keyboardWillShowNotification, object: nil)
+        on.addObserver(self, selector: #selector(keyboardGone), name: UIResponder.keyboardDidHideNotification, object: nil)
+    }
+
+    /// A keyboard takes some of the space, whatever is typed into, until it has slid all the way out:
+    /// what is left then isn't the picture's area, which the computer's screen or window is shaped like.
+    private var keyboardThere = false
+    @objc private func keyboardComes() { keyboardThere = true }
+    @objc private func keyboardGone() {
+        keyboardThere = false
+        setNeedsLayout()
     }
 
     required init?(coder: NSCoder) { fatalError("unused") }
@@ -139,10 +153,22 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         imageLayer.contents = picture.contents
         shown = picture
         if size != frameSize {
+            // Another shape (the computer's screen got wider for an app, or its own again) starts from
+            // the whole; the same one in more or fewer pixels stays zoomed where it is.
+            if frameSize.width > 0, abs(size.width * frameSize.height / (size.height * frameSize.width) - 1) > 0.02 {
+                zoom = 1
+                needsInitialOffset = true
+            }
             frameSize = size
             layoutImage()
         }
         CATransaction.commit()
+    }
+
+    /// A pinch to this zoom, as far as pinching goes.
+    func zoomForTesting(_ z: CGFloat) {
+        zoom = min(5, max(minZoom, z))
+        layoutImage()
     }
 
     private func resetView() {
@@ -154,7 +180,7 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if !keyboardUp, bounds.width > 0, bounds.height > 0, bounds.size != reportedViewport {
+        if !keyboardUp, !keyboardThere || reportedViewport == .zero, bounds.width > 0, bounds.height > 0, bounds.size != reportedViewport {
             reportedViewport = bounds.size
             onViewport?(bounds.size)
         }
@@ -166,12 +192,14 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
 
     // MARK: - Layout
 
-    private var rotated: Bool { mode == .rotate }
+    private var rotated: Bool {
+        StreamSession.turns(turned, mode, in: keyboardUp && reportedViewport != .zero ? reportedViewport : bounds.size)
+    }
 
     /// Set when the picture is wider than the screen and slides sideways (WideFill). By the screen's
     /// size without the keyboard: that coming up leaves text as large as it was.
     private var wideFill: CGFloat? {
-        guard mode == .reflow else { return nil }
+        guard mode == .reflow, !rotated else { return nil }
         return WideFill.scale(picture: frameSize, screen: keyboardUp ? reportedViewport : bounds.size, window: singleWindow)
     }
     private var wasWide = false
@@ -190,7 +218,7 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         // The picture as it shows on screen: turned, it is as wide as the window is tall.
         let w = rotated ? frameSize.height : frameSize.width
         let h = rotated ? frameSize.width : frameSize.height
-        var scale = mode.scale(w: w, h: h, in: bounds.size)
+        var scale = rotated ? min(bounds.width / w, bounds.height / h) : mode.scale(w: w, h: h, in: bounds.size)
         // Reflow shaped the window like this screen, so fill it. If the window still came out a
         // different shape (an app with a minimum width, a window taller than the computer's screen
         // allows), show all of it rather than cut its sides off.
@@ -217,9 +245,7 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         }
         if needsInitialOffset, frameSize.width > 0, bounds.width > 0 {
             needsInitialOffset = false
-            // Columns mode opens on the left part of the window, where an editor's code usually is.
-            offset = mode == .columns && w > bounds.width ? CGPoint(x: (0.5 - 0.3) * w, y: 0) : .zero
-            if wide { offset.x = w } // from its left edge
+            offset = CGPoint(x: wide ? w : 0, y: 0) // from its left edge
         }
         if let a = keyboardAnchor, h > bounds.height {
             // Keep the last tapped point two-thirds down the space above the keyboard, as the
@@ -306,11 +332,13 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let p = viewPoint(c)
+        let p = viewPoint(c), turn = rotated ? CGAffineTransform(rotationAngle: .pi / 2) : .identity
         cursorLayer.isHidden = pointerPicture != nil
         cursorLayer.position = p
+        cursorLayer.setAffineTransform(turn)
         pointerLayer.isHidden = pointerPicture == nil
-        if let hot = pointerPicture?.hotSpot { pointerLayer.position = CGPoint(x: p.x - hot.x, y: p.y - hot.y) }
+        if let hot = pointerPicture?.hotSpot.applying(turn) { pointerLayer.position = CGPoint(x: p.x - hot.x, y: p.y - hot.y) }
+        pointerLayer.setAffineTransform(turn)
         CATransaction.commit()
     }
 
@@ -605,6 +633,7 @@ struct RemoteScreen: UIViewRepresentable {
     func updateUIView(_ v: RemoteScreenUIView, context: Context) {
         v.singleWindow = !session.target.isDesktop
         v.mode = session.mode
+        v.turned = session.turned
         let w = session.liveWindow.bounds
         if w.width > 0, w.height > 0 { v.windowPoints = CGSize(width: w.width, height: w.height) }
         let pointer = session.pointer && session.mode != .handheld

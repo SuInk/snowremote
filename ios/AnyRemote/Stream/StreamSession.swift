@@ -13,10 +13,8 @@ import Network
 /// How a landscape computer window fits a portrait phone.
 enum PortraitMode: String, CaseIterable, Identifiable {
     case reflow     // the window itself is resized to a phone-shaped column
-    case columns    // full height, swipe sideways across the window
+    case fitWidth   // as wide as the screen: all of it at once, pinch to look closer
     case handheld   // the picture on top, a trackpad below
-    case rotate     // turned 90°, filling the screen
-    case fitWidth   // upright, as wide as the screen: all of it at once, pinch to look closer
 
     var id: String { rawValue }
 
@@ -24,16 +22,12 @@ enum PortraitMode: String, CaseIterable, Identifiable {
 
     /// How a single window opens until another way is picked: a phone is too narrow for a whole
     /// window, an iPad isn't.
-    static func standard(pad: Bool = onPad) -> PortraitMode { pad ? .fitWidth : .columns }
-
-    /// What the picture size of a new screen is called when it is the device's own.
-    static let deviceShape = onPad ? "iPad 比例" : "手机比例"
+    static func standard(pad: Bool = onPad) -> PortraitMode { pad ? .fitWidth : .reflow }
 
     /// How much a picture w × h is scaled in `space`, before any zoom.
     func scale(w: CGFloat, h: CGFloat, in space: CGSize, pad: Bool = onPad) -> CGFloat {
         let fit = min(space.width / w, space.height / h)
         switch self {
-        case .columns: return max(fit, space.height / h) // fill the height
         case .fitWidth: return pad ? fit : space.width / w // as wide as the screen; on an iPad, all of it
         default: return fit
         }
@@ -42,9 +36,7 @@ enum PortraitMode: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .reflow: return Self.onPad ? "跟随 iPad" : "跟随手机"
-        case .columns: return "等高分栏"
         case .handheld: return "掌机半屏"
-        case .rotate: return "90° 满屏"
         case .fitWidth: return Self.onPad ? "完整显示" : "宽度占满"
         }
     }
@@ -52,20 +44,32 @@ enum PortraitMode: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .reflow: return "rectangle.portrait"
-        case .columns: return "rectangle.split.3x1"
         case .handheld: return "rectangle.bottomhalf.inset.filled"
-        case .rotate: return "rotate.right"
         case .fitWidth: return Self.onPad ? "rectangle.inset.filled" : "arrow.left.and.right"
         }
     }
 
     /// How a computer's whole desktop opens: as it last did for that computer, phone-shaped (跟随手机) at first.
-    static func desktop(_ own: ComputerPrefs) -> PortraitMode { PortraitMode(rawValue: own.mode ?? "") ?? .reflow }
+    /// Up to 0.2.7 there were two more, 等高分栏 and 90° 满屏, which left the computer's screen as it was.
+    static func desktop(_ own: ComputerPrefs) -> PortraitMode {
+        if own.mode == "columns" || own.mode == "rotate" { return .fitWidth }
+        return PortraitMode(rawValue: own.mode ?? "") ?? .reflow
+    }
 
     /// How a single window of it opens: as last picked for that computer, else as picked for all of them
     /// up to 0.2.6, when there was one choice.
     static func window(_ own: ComputerPrefs) -> PortraitMode {
-        PortraitMode(rawValue: own.windowMode ?? UserDefaults.standard.string(forKey: "portraitMode") ?? "") ?? .standard()
+        let raw = savedWindowMode(own)
+        return raw == "rotate" ? .fitWidth : PortraitMode(rawValue: raw) ?? .standard()
+    }
+
+    private static func savedWindowMode(_ own: ComputerPrefs) -> String {
+        own.windowMode ?? UserDefaults.standard.string(forKey: "portraitMode") ?? ""
+    }
+
+    /// 显示方向: turned a quarter. It was a mode of its own, 90° 满屏, up to 0.2.7.
+    static func turned(_ own: ComputerPrefs, desktop: Bool) -> Bool {
+        own.turned ?? ((desktop ? own.mode ?? "" : savedWindowMode(own)) == "rotate")
     }
 
     func detail(desktop: Bool) -> String {
@@ -75,9 +79,7 @@ enum PortraitMode: String, CaseIterable, Identifiable {
     var detail: String {
         switch self {
         case .reflow: return "把电脑上的窗口变成\(Self.onPad ? " iPad " : "手机")屏幕的形状，退出时自动还原"
-        case .columns: return "铺满高度，左右滑动看窗口的不同部分"
         case .handheld: return "上面看画面，下面当触控板用"
-        case .rotate: return "横过来铺满屏幕"
         case .fitWidth: return Self.onPad ? "看到整个窗口，双指放大看细节" : "竖着看全貌，双指放大看细节"
         }
     }
@@ -451,8 +453,55 @@ final class StreamSession: ObservableObject {
             guard mode != oldValue else { return }
             // Each computer keeps its own.
             if target.isDesktop { own.mode = mode.rawValue } else { own.windowMode = mode.rawValue }
+            if mode == .reflow { screen = nil }
             applyMode(from: oldValue)
         }
+    }
+    /// 画面比例 (DisplayRatio): the size the computer's screen, or the window, is given; nil: its own.
+    @Published private(set) var screen: String? {
+        didSet {
+            guard screen != oldValue else { return }
+            if target.isDesktop { own.screen = screen } else { own.windowScreen = screen }
+        }
+    }
+
+    func pick(ratio: String?) {
+        guard mode == .reflow || ratio != screen else { return }
+        screen = ratio
+        if mode == .reflow { mode = .fitWidth; return } // which applies it
+        guard running else { return }
+        if target.isDesktop { pushSettings(restart: true) } else { shapeWindow() }
+    }
+
+    /// 显示方向: the picture turned a quarter, to hold the phone sideways with its rotation locked.
+    @Published private(set) var turned: Bool {
+        didSet {
+            guard turned != oldValue else { return }
+            own.turned = turned
+            // The phone's shape, turned with it.
+            guard mode == .reflow, running, viewport.width > 0 else { return }
+            if target.isDesktop { pushSettings(restart: false) } else { shapeWindow() }
+        }
+    }
+
+    /// Whether 显示方向 says sideways: 掌机半屏 has the picture upright, over its trackpad.
+    var sideways: Bool { turned && mode != .handheld }
+
+    func turn(_ on: Bool) {
+        if on, mode == .handheld { mode = .fitWidth }
+        turned = on
+    }
+
+    /// The space for the picture as the computer's side of it lies: turned with it.
+    private var area: CGSize { laid(viewport) }
+
+    private func laid(_ space: CGSize) -> CGSize {
+        Self.turns(turned, mode, in: space) ? CGSize(width: space.height, height: space.width) : space
+    }
+
+    /// Whether the picture is turned in this space: one that is wide already needs no turning.
+    nonisolated static func turns(_ turned: Bool, _ mode: PortraitMode, in space: CGSize) -> Bool {
+        turned && mode != .handheld && space.height > space.width
     }
     @Published var quality: StreamQuality {
         didSet {
@@ -465,23 +514,24 @@ final class StreamSession: ObservableObject {
     /// The space the picture has on the phone (keyboard down), which reflow shapes the window like.
     var viewport: CGSize = .zero {
         didSet {
+            let reshaped = shape.take(viewport)
             guard mode == .reflow, running, viewport.width > 0 else { return }
             if target.isDesktop {
                 // The computer's phone-shaped screen follows: made on the first measure, turned
-                // with the phone. Only a new width reshapes it (turning the phone, split view):
-                // the bars below the picture coming and going (切换, 显示…) change just the height,
-                // and reshaping the computer's screen for that made it jump while picking a window.
+                // with the phone. Less height doesn't reshape it (DesktopShape): that made it jump
+                // while picking a window.
                 guard oldValue.width > 0 else { pushSettings(restart: true); return }
                 // Once it settles: a foldable opening passes through a shape in between, and each
                 // one sent has the computer switch its screen.
-                if abs(viewport.width - oldValue.width) > 1 { pushWhenSettled() }
+                if reshaped { pushWhenSettled() }
                 return
             }
-            guard oldValue.width > 0 else { reflow(); return } // the first measure: reshape to it
+            guard oldValue.width > 0 else { shapeWindow(); return } // the first measure: reshape to it
             let before = oldValue.height / oldValue.width, after = viewport.height / viewport.width
-            if abs(after - before) / before > 0.03 { reflow() } // e.g. the shortcut bar changed height
+            if abs(after - before) / before > 0.03 { shapeWindow() } // e.g. the shortcut bar changed height
         }
     }
+    private var shape = DesktopShape()
     /// The phone's keyboard is up for typing to the computer.
     @Published var keyboardUp = false
     /// The trackpad's cursor, relative to the window (handheld mode, and the whole desktop's mouse).
@@ -538,11 +588,10 @@ final class StreamSession: ObservableObject {
             d.removeObject(forKey: "desktopPointer")
         }
         pointer = target.isDesktop && (d.object(forKey: "desktopPointer") as? Bool ?? true)
-        if target.isDesktop {
-            mode = PortraitMode.desktop(own)
-        } else {
-            mode = PortraitMode.window(own)
-        }
+        // Half a screen (split) shows the whole window, as it is: no trackpad, not turned.
+        mode = alongside ? .fitWidth : target.isDesktop ? PortraitMode.desktop(own) : PortraitMode.window(own)
+        screen = alongside ? nil : target.isDesktop ? own.screen : own.windowScreen
+        turned = !alongside && PortraitMode.turned(own, desktop: target.isDesktop)
         quality = StreamQuality(rawValue: own.quality ?? d.string(forKey: "streamQuality") ?? "") ?? .auto
         if let p = own.privacy { privacy = p }
         // From Wi-Fi to cellular with the stream going on (Tailscale keeps the connection), or back.
@@ -599,7 +648,7 @@ final class StreamSession: ObservableObject {
             pushSettings(restart: true)
         }
         // Reflow waits for the picture area's size when it isn't known yet (viewport's didSet).
-        if mode == .reflow, viewport.width > 0, !target.isDesktop { reflow() }
+        if !target.isDesktop, mode != .reflow || viewport.width > 0 { shapeWindow() }
     }
 
     func stop() {
@@ -669,7 +718,8 @@ final class StreamSession: ObservableObject {
     /// The picture area a whole screen is shaped like (跟随手机), in points; zero: the screen as it is.
     private var displayFit: (Int, Int) {
         guard target.isDesktop, mode == .reflow, viewport.width > 0, viewport.height > 0 else { return (0, 0) }
-        return (Int(viewport.width.rounded()), Int(viewport.height.rounded()))
+        let fit = laid(shape.size)
+        return (Int(fit.width.rounded()), Int(fit.height.rounded()))
     }
 
     /// The screen is to be phone-shaped, but the picture area's shape isn't known yet.
@@ -690,7 +740,7 @@ final class StreamSession: ObservableObject {
         // The computer sends more than 60 a second only with boost, and while the network has room.
         if boost, UIScreen.main.maximumFramesPerSecond >= 120 { fps = 120 }
         let (fitW, fitH) = displayFit
-        if target.isDesktop, mode != .reflow, let (w, h) = own.screenSize {
+        if target.isDesktop, mode != .reflow, let (w, h) = DisplayRatio.parse(screen) {
             core?.setDisplaySize(w, height: h)
         } else {
             core?.setDisplayFit(fitW, height: fitH)
@@ -722,13 +772,7 @@ final class StreamSession: ObservableObject {
             if mode == .handheld { cursor = CGPoint(x: 0.5, y: 0.5) }
             return
         }
-        if mode == .reflow {
-            if viewport.width > 0 { reflow() }
-        } else if old == .reflow, resized {
-            model?.restore(target.window)
-            resized = false
-            followResize()
-        }
+        if mode != .reflow || viewport.width > 0 { shapeWindow() }
         if mode == .handheld { cursor = CGPoint(x: 0.5, y: 0.5) }
     }
 
@@ -736,12 +780,29 @@ final class StreamSession: ObservableObject {
     /// enough for most apps' minimum), as tall as the phone's picture area is in proportion.
     private var reflowSize: (Double, Double) {
         guard viewport.width > 0, viewport.height > 0 else { return (500, 820) }
+        if area != viewport { // turned: 600 tall, as wide as that makes it
+            return (min(1400, (600 * area.width / area.height).rounded()), 600)
+        }
         let h = (500 * viewport.height / viewport.width).rounded()
         return (500, min(1200, max(600, h)))
     }
 
-    private func reflow() {
-        let (w, h) = reflowSize
+    /// The size the window is to have while it is watched: the phone's shape, or 画面比例's. Nil: its own.
+    private var wantedSize: (Double, Double)? {
+        if mode == .reflow { return reflowSize }
+        let on = model?.snapshot?.displays.first?.bounds
+        return DisplayRatio.window(screen, on: on.map { CGSize(width: $0.width, height: $0.height) } ?? .zero)
+    }
+
+    private func shapeWindow() {
+        guard let (w, h) = wantedSize else {
+            guard resized else { return }
+            reflowGeneration += 1
+            model?.restore(target.window)
+            resized = false
+            followResize()
+            return
+        }
         let before = liveWindow.bounds
         model?.resize(target.window, width: w, height: h)
         resized = true
@@ -759,13 +820,12 @@ final class StreamSession: ObservableObject {
     /// reconnecting), it looked like the app refused, and the window was stretched back out wide.
     private func checkFit(gen: Int, before: Rect, tries: Int) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-            guard let self, gen == self.reflowGeneration, self.mode == .reflow, self.running else { return }
+            guard let self, gen == self.reflowGeneration, self.running, let (w, h) = self.wantedSize else { return }
             let b = self.liveWindow.bounds
             let unchanged = abs(b.width - before.width) < 2 && abs(b.height - before.height) < 2
             if unchanged {
                 // It may have come too early: the computer was still bringing the window from another
                 // desktop or out of the Dock. Asked twice more; a window that can't be sized stays.
-                let (w, h) = self.reflowSize
                 if tries == 6 || tries == 4, abs(b.width - w) > 2 || abs(b.height - h) > 2 {
                     self.model?.resize(self.target.window, width: w, height: h)
                     self.followResize()
@@ -790,9 +850,9 @@ final class StreamSession: ObservableObject {
         // Only ever a narrower window: wider than reflow asked means the news is stale, not that
         // the app refused (no app's minimum is past half the screen).
         guard b.width <= max(reflowSize.0 * 2.2, 1100) else { return }
-        let want = viewport.width / viewport.height
+        let want = area.width / area.height
         guard b.width / b.height > want * 1.04 else { return }
-        let height = WideFill.height(width: b.width, screen: viewport)
+        let height = WideFill.height(width: b.width, screen: area)
         guard height > b.height * 1.04 else { return }
         model?.resize(target.window, width: b.width.rounded(), height: height.rounded())
         followResize()

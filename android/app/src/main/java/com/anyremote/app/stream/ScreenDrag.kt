@@ -51,6 +51,21 @@ enum class ScreenDrag {
     }
 }
 
+/// The picture area the computer's whole screen is shaped like (跟随手机): the tallest there was at this
+/// width. The keyboard, a bar or a second pane take some of the height, which is no new shape for the
+/// screen: sent as one, it made the computer's screen nearly square. The iPhone app has the same rules
+/// (ScreenDrag.swift).
+/// Turned (显示方向), the area is as wide as the phone's is tall.
+internal data class DesktopShape(val width: Int = 0, val height: Int = 0, val turned: Boolean = false) {
+    /// The shape once the area measures w × h. Even a sliver more counts: it is filled edge to edge.
+    fun next(w: Int, h: Int, turned: Boolean = false): DesktopShape {
+        if (w <= 0 || h <= 0) return this
+        val (across, tall) = if (turned) h to w else w to h
+        val (wasAcross, wasTall) = if (turned) height to width else width to height
+        return if (width <= 0 || turned != this.turned || abs(across - wasAcross) > 2 || tall > wasTall * 1.005f) DesktopShape(w, h, turned) else this
+    }
+}
+
 /// 跟随手机 with an app that won't go as narrow as the phone (QQ, for one): the picture
 /// fills the screen's height and slides sideways, so that text is as large as in any other app.
 /// Showing all of it made text and buttons too small. The iPhone app has the same rules (ScreenDrag.swift).

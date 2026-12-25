@@ -36,6 +36,23 @@ enum ScreenDrag: Equatable {
     }
 }
 
+/// The picture area the computer's whole screen is shaped like (跟随手机): the tallest there was at this
+/// width. The keyboard, a bar or a second pane take some of the height, which is no new shape for the
+/// screen: sent as one, it made the computer's screen nearly square. The Android app has the same rules
+/// (ScreenDrag.kt).
+struct DesktopShape: Equatable {
+    private(set) var size: CGSize = .zero
+
+    /// The area measures v now. True when the shape is another one: a first measure, another width (the
+    /// phone turned), or more height than there was so far.
+    mutating func take(_ v: CGSize) -> Bool {
+        guard v.width > 0, v.height > 0 else { return false }
+        guard size.width <= 0 || abs(v.width - size.width) > 1 || v.height > size.height * 1.03 else { return false }
+        size = v
+        return true
+    }
+}
+
 /// 跟随手机 with an app that won't go as narrow as the phone (QQ, for one): the picture
 /// fills the screen's height and slides sideways, so that text is as large as in any other app.
 /// Showing all of it made text and buttons too small. The Android app has the same rules (ScreenDrag.kt).

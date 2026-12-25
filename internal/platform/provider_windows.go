@@ -294,29 +294,29 @@ func (p *winProvider) ListWindows() ([]protocol.WindowInfo, error) {
 	fg, _, _ := pGetForegroundWindow.Call()
 	self := uint32(windows.GetCurrentProcessId())
 	var out []protocol.WindowInfo
-	cb := windows.NewCallback(func(hwnd uintptr, _ uintptr) uintptr {
+	for _, hwnd := range topWindows() {
 		h := windows.HWND(hwnd)
 		if v, _, _ := pIsWindowVisible.Call(hwnd); v == 0 || cloaked(h) {
-			return 1
+			continue
 		}
 		const gwlExStyle = ^uintptr(19) // -20
 		ex, _, _ := pGetWindowLongW.Call(hwnd, gwlExStyle)
 		if ex&0x80 != 0 { // WS_EX_TOOLWINDOW: not on the taskbar
-			return 1
+			continue
 		}
 		owner, _, _ := pGetWindow.Call(hwnd, 4) // GW_OWNER
 		title := windowText(h)
 		if title == "" && owner == 0 {
-			return 1
+			continue
 		}
 		var pid uint32
 		pGetWindowThreadProcessId.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
 		if pid == self {
-			return 1
+			continue
 		}
 		x, y, w, hh, err := windowRect(h)
 		if err != nil || w < 2 || hh < 2 {
-			return 1
+			continue
 		}
 		path := processPath(pid)
 		app := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
@@ -324,7 +324,7 @@ func (p *winProvider) ListWindows() ([]protocol.WindowInfo, error) {
 			app = title
 		}
 		if app == "" {
-			return 1
+			continue
 		}
 		minimized, _, _ := pIsIconic.Call(hwnd)
 		out = append(out, protocol.WindowInfo{
@@ -338,9 +338,7 @@ func (p *winProvider) ListWindows() ([]protocol.WindowInfo, error) {
 			Focused:   hwnd == fg,
 			IsPopup:   owner != 0,
 		})
-		return 1
-	})
-	pEnumWindows.Call(cb, 0)
+	}
 	return out, nil
 }
 

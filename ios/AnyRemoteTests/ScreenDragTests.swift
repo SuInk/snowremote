@@ -76,6 +76,68 @@ final class TailscaleAddressTests: XCTestCase {
         XCTAssertNil(WideFill.scale(picture: CGSize(width: 1200, height: 2400), screen: phone, window: true))
     }
 
+    func testLessHeightIsNoNewShapeForTheComputersScreen() {
+        var shape = DesktopShape()
+        let whole = CGSize(width: 402, height: 709)
+        XCTAssertTrue(shape.take(whole))
+        XCTAssertFalse(shape.take(CGSize(width: 402, height: 385))) // the keyboard: made it 626 × 600
+        XCTAssertFalse(shape.take(.zero))
+        XCTAssertEqual(shape.size, whole)
+        XCTAssertTrue(shape.take(CGSize(width: 402, height: 760))) // a bar went
+        XCTAssertTrue(shape.take(CGSize(width: 756, height: 330))) // the phone turned
+        XCTAssertEqual(shape.size, CGSize(width: 756, height: 330))
+        // First measured with the keyboard up: the whole, once that is gone.
+        shape = DesktopShape()
+        XCTAssertTrue(shape.take(CGSize(width: 402, height: 385)))
+        XCTAssertTrue(shape.take(whole))
+    }
+
+    @MainActor func testTheKeyboardSlidingOutIsNotMeasured() {
+        let v = RemoteScreenUIView(frame: CGRect(x: 0, y: 0, width: 402, height: 709))
+        var seen: [CGFloat] = []
+        v.onViewport = { seen.append($0.height) }
+        v.layoutIfNeeded()
+        let c = NotificationCenter.default
+        c.post(name: UIResponder.keyboardWillShowNotification, object: nil)
+        v.frame.size.height = 385
+        v.layoutIfNeeded()
+        v.frame.size.height = 600 // on its way out
+        v.layoutIfNeeded()
+        v.frame.size.height = 709
+        c.post(name: UIResponder.keyboardDidHideNotification, object: nil)
+        v.layoutIfNeeded()
+        XCTAssertEqual(seen, [709])
+        // 分屏, without a keyboard: a window follows its pane.
+        v.frame.size.height = 350
+        v.layoutIfNeeded()
+        XCTAssertEqual(seen, [709, 350])
+    }
+
+    @MainActor func testAScreenThatChangesShapeStartsFromTheWhole() {
+        func picture(_ w: Int, _ h: Int) -> Picture {
+            let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            return Picture(c.makeImage()!)
+        }
+        let v = RemoteScreenUIView(frame: CGRect(x: 0, y: 0, width: 402, height: 709))
+        v.mode = .reflow
+        var shown: CGFloat = 0
+        v.onShownWidth = { shown = $0 }
+        v.layoutIfNeeded()
+        v.show(picture(600, 1058))
+        XCTAssertEqual(shown, 402, accuracy: 0.1) // the phone's shape: all of it, edge to edge
+        v.show(picture(920, 1058)) // UU远程 came to the front
+        XCTAssertEqual(shown, 709 * 920 / 1058, accuracy: 0.1)
+        v.zoomForTesting(0.1) // pinched out: all of it, with bars
+        XCTAssertEqual(shown, 402, accuracy: 0.1)
+        v.show(picture(460, 529)) // the same shape in fewer pixels
+        XCTAssertEqual(shown, 402, accuracy: 0.1)
+        v.show(picture(600, 1058)) // and went behind again: not left small
+        XCTAssertEqual(shown, 402, accuracy: 0.1)
+        v.show(picture(920, 1058))
+        XCTAssertEqual(shown, 709 * 920 / 1058, accuracy: 0.1)
+    }
+
     func testAWideWindowGetsNoTallerThanReadable() {
         XCTAssertEqual(WideFill.height(width: 820, screen: CGSize(width: 390, height: 780)), 1200, accuracy: 0.1)
         XCTAssertEqual(WideFill.height(width: 820, screen: CGSize(width: 768, height: 960)), 1025, accuracy: 0.1) // a tablet: all of it

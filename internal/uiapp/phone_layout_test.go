@@ -3,6 +3,9 @@ package uiapp
 import (
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -89,6 +92,21 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 	a.createAndOpenTerm("shell", "终端")
 	until("the new terminal", func() bool { return a.termConn != nil && tt.HasText("执行") && !tt.HasText("我的") })
 	snap(t, tt, "phone_terminal_open.png")
+
+	// 执行 sends what is typed and the Enter key as a keyboard does, which is \r: read as it comes in.
+	if runtime.GOOS != "windows" {
+		dir := t.TempDir()
+		ready, sent := filepath.Join(dir, "ready"), filepath.Join(dir, "sent")
+		_, _ = a.termConn.Write([]byte(fmt.Sprintf("stty raw -echo; : >'%s'; head -c 3 >'%s'; stty sane\r", ready, sent)))
+		until("the shell reading", func() bool { _, err := os.Stat(ready); return err == nil })
+		a.termDraft = "ab"
+		click("执行")
+		var got []byte
+		until("the line sent", func() bool { got, _ = os.ReadFile(sent); return len(got) == 3 })
+		if string(got) != "ab\r" || a.termDraft != "" {
+			t.Fatalf("执行 sent %q, left %q", got, a.termDraft)
+		}
+	}
 	click("返回")
 	listed := func() bool { return tt.HasText("运行中") || tt.HasText("空闲") } // busy starting, then at its prompt
 	until("back to the list", func() bool { return !a.phoneTermOpen() && listed() && tt.HasText("我的") })
