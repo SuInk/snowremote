@@ -906,7 +906,12 @@ func (s *Server) InUse() bool {
 		used := len(c.streams) > 0
 		c.streamMu.Unlock()
 		c.termMu.Lock()
-		used = used || len(c.termUnsub) > 0
+		for id := range c.termUnsub {
+			// One that has ended stays on the device's screen, but nothing is lost with it.
+			if sess, ok := s.pty.Get(id); ok && sess.Running() {
+				used = true
+			}
+		}
 		c.termMu.Unlock()
 		c.audioMu.Lock()
 		used = used || c.audioCancel != nil
