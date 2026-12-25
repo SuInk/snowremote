@@ -524,7 +524,9 @@ final class StreamSession: ObservableObject {
     }
     private var shape = DesktopShape()
     /// The phone's keyboard is up for typing to the computer.
-    @Published var keyboardUp = false
+    @Published var keyboardUp = false { didSet { if !keyboardUp { command = false } } }
+    /// ⌘ is held for the next key, as the terminal's Ctrl is.
+    @Published var command = false
     /// The trackpad's cursor, relative to the window (handheld mode, and the whole desktop's mouse).
     @Published var cursor = CGPoint(x: 0.5, y: 0.5)
     /// The whole desktop is worked like a trackpad (鼠标): a finger moves a cursor drawn on the
@@ -982,6 +984,11 @@ final class StreamSession: ObservableObject {
 
     func key(_ name: String, modifiers: [String] = []) {
         stopFling()
+        var modifiers = modifiers
+        if command {
+            command = false
+            modifiers = StreamKey.held(modifiers)
+        }
         send(["kind": "key_shortcut", "key": name, "modifiers": modifiers])
     }
 
@@ -989,6 +996,10 @@ final class StreamSession: ObservableObject {
         var text = text
         while text.hasSuffix("\n") { text.removeLast() } // Return is the submit, not part of the text
         guard !text.isEmpty || submit else { return }
+        if command {
+            command = false
+            if !submit, let k = StreamKey.typed(text) { return key(k.name, modifiers: k.modifiers) }
+        }
         send(["kind": "ime_text", "text": text, "submit": submit ? "enter" : ""])
     }
 }

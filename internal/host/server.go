@@ -503,6 +503,7 @@ func (s *Server) HostInfo() protocol.HostInfo {
 	return protocol.HostInfo{
 		Spaces:                 spaces,
 		AppList:                appList,
+		FrontWindow:            perms.HasGUI,
 		HostID:                 s.auth.Identity().DeviceID,
 		Hostname:               hostname,
 		OS:                     runtime.GOOS,
@@ -999,11 +1000,15 @@ func (s *Server) hasAuthedClient() bool {
 	return false
 }
 
+// statusEvery is how often watchAIStatusLoop looks.
+var statusEvery = 2 * time.Second
+
 // watchAIStatusLoop reads, every couple of seconds while a phone is connected, whether each AI
 // coding app's window and each agent in a terminal is working, waiting for an approval or idle,
 // and tells the phones when that changes. A desktop app reads "working" only while its stop
 // button shows, which can blink off between steps, so going back to idle needs two quiet
-// readings in a row; working and approval show at once.
+// readings in a row; working and approval show at once. It tells them of another window in front
+// too: the whole desktop's 应用 shows whose it is.
 func (s *Server) watchAIStatusLoop(ctx context.Context) {
 	ai, _ := s.plat.(platform.AIStatusInspector)
 	quiet := map[uint32]int{} // readings in a row a working window has looked idle
@@ -1012,7 +1017,8 @@ func (s *Server) watchAIStatusLoop(ctx context.Context) {
 		atPrompt bool
 	}
 	var lastTerms map[string]termState
-	tk := time.NewTicker(2 * time.Second)
+	var lastFront uint32
+	tk := time.NewTicker(statusEvery)
 	defer tk.Stop()
 	for {
 		select {
@@ -1024,8 +1030,15 @@ func (s *Server) watchAIStatusLoop(ctx context.Context) {
 			continue
 		}
 		changed := false
-		if ai != nil && !s.plat.LockStatus().ScreenLocked {
-			wins, _ := s.plat.ListWindows()
+		var wins []protocol.WindowInfo
+		locked := s.plat.LockStatus().ScreenLocked
+		if !locked {
+			wins, _ = s.plat.ListWindows()
+			if front := frontWindow(wins); front != lastFront {
+				lastFront, changed = front, true
+			}
+		}
+		if ai != nil && !locked {
 			s.aiMu.Lock()
 			prev := s.aiStatus
 			s.aiMu.Unlock()
@@ -1069,7 +1082,7 @@ func (s *Server) watchAIStatusLoop(ctx context.Context) {
 				}
 			}
 			s.aiMu.Lock()
-			changed = !maps.Equal(next, s.aiStatus)
+			changed = changed || !maps.Equal(next, s.aiStatus)
 			s.aiStatus = next
 			s.aiMu.Unlock()
 		}
@@ -1085,6 +1098,16 @@ func (s *Server) watchAIStatusLoop(ctx context.Context) {
 			s.broadcastEnvelope(protocol.MsgStateSnapshot, s.Snapshot())
 		}
 	}
+}
+
+// frontWindow is the window in front, 0 when none of them is.
+func frontWindow(wins []protocol.WindowInfo) uint32 {
+	for _, w := range wins {
+		if w.Focused {
+			return w.WindowID
+		}
+	}
+	return 0
 }
 
 func (s *Server) syncSleepAssertion() {
