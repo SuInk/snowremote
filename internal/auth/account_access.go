@@ -22,7 +22,8 @@ type accountAccess struct {
 	AccountID string `json:"account_id"`
 	Seq       uint64 `json:"seq"` // the last record judged, and its hash
 	Head      string `json:"head"`
-	// RecoveryOK: the chain's recovery key was set by the account's first device or one let in here.
+	// RecoveryOK: the chain's recovery key was set by a device let in here, or by the first device of the
+	// account the person signed this computer in to.
 	RecoveryOK bool                     `json:"recovery_ok"`
 	Devices    map[string]accountDevice `json:"devices"`
 }
@@ -153,11 +154,17 @@ func (s *Store) settleLocked() {
 		// Another account's chain (this one was merged into it, or lost and a new one made), or not the
 		// chain seen before. The person didn't sign out here, so whoever came in still does, and what
 		// happened on that chain earlier says nothing about them.
+		//
+		// Whose account it is now isn't known either: with a stolen way to sign in, someone can merge this
+		// account into one of their own. Its recovery key counts only if this computer or a device let in
+		// here set it.
 		a = a.clone()
-		a.AccountID, a.Seq, a.Head, a.RecoveryOK = s.chain.AccountID, s.chain.Seq, s.chain.Head(), true
+		a.AccountID, a.Seq, a.Head, a.RecoveryOK = s.chain.AccountID, s.chain.Seq, s.chain.Head(), false
+		j := s.judgeLocked(a, s.chainRecs)
 		for _, r := range s.chainRecs {
-			if r.Op == devicechain.OpRecovery {
-				a.RecoveryOK = false // set by who knows whom
+			switch r.Op {
+			case devicechain.OpGenesis, devicechain.OpRecovery:
+				a.RecoveryOK = j.counts(r)
 			}
 		}
 	default:
