@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 /// A computer window, full screen, to watch and operate.
@@ -8,6 +9,9 @@ struct StreamView: View {
     @StateObject private var session: StreamSession
     @State private var typing = false
     @State private var skydive = false
+    /// 原音: the phone's microphone as the computer's, until it is stopped.
+    @StateObject private var mic = LiveMicrophone()
+    @State private var askMic = false
     @StateObject private var voice = VoiceInput()
     /// A second window shown below the first (split screen), and whether it's the one being
     /// operated (keys, typing, files go to the active pane).
@@ -59,19 +63,20 @@ struct StreamView: View {
                 TrackpadPanel(session: session)
                     .frame(maxHeight: 330)
             }
+            if mic.active { LiveMicStatus(mic: mic) }
             // Bottom, everything in one row, the part picked shown in its place: switching apps, how
             // it shows, the mouse, keys, split screen, files and typing. While typing, it rides on
             // the keyboard and every key goes straight to the computer.
             Group {
                 if skydive {
-                    SkydiveBar { skydive = false }
+                    SkydiveBar(mic: mic, askMic: $askMic) { skydive = false }
                 } else if voice.phase != .idle {
                     // Speaking to the window, in the row's place and as tall: a picture that changed
                     // height would have the computer reshape its window or screen.
                     VoiceBar(voice: voice, target: voiceTarget, pressEnter: { active.key("enter") }, onToggleAutoSubmit: { voiceToggleTick &+= 1 })
                         .frame(height: streamRowHeight + 12)
                 } else {
-                    StreamControls(session: session, active: active, voice: voice, skydive: $skydive, typing: $typing, panel: $panel,
+                    StreamControls(session: session, active: active, voice: voice, mic: mic, askMic: $askMic, skydive: $skydive, typing: $typing, panel: $panel,
                                    status: connectionText, appLink: appLink, homeScreenHelp: $homeScreenHelp,
                                    below: split?.target.window.windowID) { t in
                         if let t { openSplit(t) } else { closeSplit() }
@@ -102,7 +107,9 @@ struct StreamView: View {
         .onAppear {
             session.start()
         }
+        .modifier(LiveMicPrompts(mic: mic, ask: $askMic))
         .onDisappear {
+            mic.stop()
             voice.cancel()
             split?.stop()
             session.stop()
@@ -125,6 +132,7 @@ struct StreamView: View {
             }
         }
         .onChange(of: model.connection.phase) { old, new in
+            if new != .connected { mic.stop() }
             if new == .connected, old != .connected { resumeAll() }
         }
         .onChange(of: model.snapshot?.host.screenLocked ?? false) { wasLocked, locked in
@@ -557,6 +565,8 @@ private struct StreamControls<Back: View>: View {
     @ObservedObject var session: StreamSession
     @ObservedObject var active: StreamSession
     @ObservedObject var voice: VoiceInput
+    @ObservedObject var mic: LiveMicrophone
+    @Binding var askMic: Bool
     @Binding var skydive: Bool
     @Binding var typing: Bool
     @Binding var panel: StreamPanel?
@@ -676,7 +686,9 @@ private struct StreamControls<Back: View>: View {
         case .mouse, .rightClick, .privacy: return desktop
         case .home, .share: return !desktop
         case .skydive: return desktop && model.snapshot?.host.skydive == true
+        case .microphone: return !mic.active && model.snapshot?.host.microphone == true
         case .voice:
+            if mic.active { return false } // one use of the microphone at a time
             if model.snapshot?.host.windowVoice == true { return true }
             if desktop { return false }
             let app = model.snapshot?.apps.first(where: { $0.id == session.target.app.id }) ?? session.target.app
@@ -854,6 +866,7 @@ private struct StreamControls<Back: View>: View {
             typing = false
             skydive = true
         }
+        case .microphone: tile(item) { askMic = true }
         case .voice: tile(item) { voice.start(model) }
         case .keyboard: tile(item) { typing = true }
         case .paste:
@@ -1093,6 +1106,7 @@ private struct StreamControls<Back: View>: View {
             typing = false
             skydive = true
         }
+        case .microphone: action(item.symbol, item.title) { askMic = true }
         case .voice: action("mic", "说话") { voice.start(model) }
         case .keyboard:
             Button {
@@ -1508,6 +1522,8 @@ private struct CustomActionStyle: ButtonStyle {
 /// The desktop remains interactive. Dictation only changes this phone's draft.
 private struct SkydiveBar: View {
     @EnvironmentObject private var model: AppModel
+    @ObservedObject var mic: LiveMicrophone
+    @Binding var askMic: Bool
     @Environment(\.scenePhase) private var scene
     @StateObject private var voice = VoiceInput()
     @State private var draft = ""
@@ -1538,32 +1554,38 @@ private struct SkydiveBar: View {
                 TextField("给 Skydive 的指令", text: $draft, axis: .vertical)
                     .lineLimit(1...3).textFieldStyle(.roundedBorder).focused($editing)
                     .disabled(busy == "send")
-                Image(systemName: pressed == nil ? "mic.fill" : "waveform")
-                    .frame(width: 44, height: 44)
-                    .background(pressed == nil ? Color.gray.opacity(0.35) : Color.red, in: Circle())
-                    .gesture(DragGesture(minimumDistance: 0)
-                        .onChanged { _ in
-                            guard pressed == nil, voice.phase == .idle else { return }
-                            pressed = Date()
-                            notice = "松开转文字"
-                            voice.start(model)
-                        }
-                        .onEnded { _ in
-                            guard pressed != nil else { return }
-                            pressed = nil
-                            if case .recording = voice.phase {
-                                voice.send(to: .draft, core: model.core)
-                            } else if voice.phase == .idle {
-                                voice.cancel()
-                                notice = "按住说话，松开转文字"
+                if model.snapshot?.host.microphone == true, !mic.active, voice.phase == .idle, pressed == nil {
+                    Button { askMic = true } label: { Image(systemName: "waveform").frame(width: 44, height: 44) }
+                        .accessibilityLabel("开启原音，手机当电脑的麦克风")
+                }
+                if !mic.active {
+                    Image(systemName: pressed == nil ? "mic.fill" : "waveform")
+                        .frame(width: 44, height: 44)
+                        .background(pressed == nil ? Color.gray.opacity(0.35) : Color.red, in: Circle())
+                        .gesture(DragGesture(minimumDistance: 0)
+                            .onChanged { _ in
+                                guard pressed == nil, voice.phase == .idle else { return }
+                                pressed = Date()
+                                notice = "松开转文字"
+                                voice.start(model)
                             }
-                        })
-                    .accessibilityLabel("按住说话，松开转文字")
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityAction {
-                        if case .recording = voice.phase { voice.send(to: .draft, core: model.core) }
-                        else { voice.start(model) }
-                    }
+                            .onEnded { _ in
+                                guard pressed != nil else { return }
+                                pressed = nil
+                                if case .recording = voice.phase {
+                                    voice.send(to: .draft, core: model.core)
+                                } else if voice.phase == .idle {
+                                    voice.cancel()
+                                    notice = "按住说话，松开转文字"
+                                }
+                            })
+                        .accessibilityLabel("按住说话，松开转文字")
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction {
+                            if case .recording = voice.phase { voice.send(to: .draft, core: model.core) }
+                            else { voice.start(model) }
+                        }
+                }
                 Button("发送") { editing = false; run("send") }
                     .buttonStyle(.borderedProminent)
                     .disabled(!busy.isEmpty || voice.phase != .idle || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

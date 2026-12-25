@@ -253,6 +253,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     val activeTarget = if (splitActive && split != null) split!! else target
     val activeWindow = activeTarget.windowId
     var skydive by remember(target.windowId) { mutableStateOf(false) }
+    var askMic by remember { mutableStateOf(false) }
     val voice = rememberVoiceController()
     var voiceToggleTick by remember { mutableIntStateOf(0) }
     val activeApp = remember(model.snapshot, activeTarget.appId) {
@@ -307,7 +308,9 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             StreamBarItem.MOUSE, StreamBarItem.RIGHT_CLICK, StreamBarItem.PRIVACY -> isDesktop
         StreamBarItem.HOME, StreamBarItem.SHARE -> link != null
         StreamBarItem.SKYDIVE -> isDesktop && model.snapshot?.host?.skydive == true
-        StreamBarItem.VOICE -> model.snapshot?.host?.windowVoice == true || (!isDesktop && activeApp?.effectiveWindowVoice?.isNotEmpty() == true)
+        StreamBarItem.MICROPHONE -> !LiveMicrophone.active && model.snapshot?.host?.microphone == true
+        // One use of the microphone at a time.
+        StreamBarItem.VOICE -> !LiveMicrophone.active && (model.snapshot?.host?.windowVoice == true || (!isDesktop && activeApp?.effectiveWindowVoice?.isNotEmpty() == true))
         else -> true
     }
     val shownItems = bar.order.filter { useful(it) && (it !in bar.hidden || (it == StreamBarItem.KEYBOARD && typing)) }
@@ -399,6 +402,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                 over = null
                 skydive = true
             }
+            StreamBarItem.MICROPHONE -> RowButton(cell, item.icon, item.title) { over = null; askMic = true }
             StreamBarItem.VOICE -> RowButton(cell, item.icon, item.title) { over = null; speak() }
             StreamBarItem.KEYBOARD -> RowButton(
                 cell, if (typing) Icons.Outlined.KeyboardHide else item.icon, if (typing) "收起键盘" else "打字", label = if (typing) "收起" else "键盘",
@@ -430,7 +434,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     // What was said was for the other window.
     DisposableEffect(activeWindow) { onDispose { voice.cancel() } }
     // The computer's sound pauses while the microphone listens, or it would be recorded too.
-    LaunchedEffect(voice.isIdle) { model.sound.listening = !voice.isIdle }
+    LaunchedEffect(voice.isIdle, LiveMicrophone.active) { model.sound.listening = !voice.isIdle || LiveMicrophone.active }
     DisposableEffect(Unit) { onDispose { model.sound.listening = false } }
     LaunchedEffect(typing) { if (typing) over = null }
     BackHandler(enabled = over != null) { when {
@@ -501,8 +505,9 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
 
             // Keys, typing, and leaving.
             Column(Modifier.fillMaxWidth().onSizeChanged { barHeight = it.height }.background(Color(0xFF111113)).navigationBarsPadding().imePadding()) {
+                LiveMicControls(model, askMic) { askMic = false }
                 if (skydive) {
-                    SkydiveBar(model) { skydive = false }
+                    SkydiveBar(model, { askMic = true }) { skydive = false }
                 } else if (!voice.isIdle) {
                     VoiceBar(
                         voice = voice,

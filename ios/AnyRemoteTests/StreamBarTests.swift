@@ -6,7 +6,7 @@ final class StreamBarTests: XCTestCase {
     func testNeverEditedIsTheRowAsItComes() {
         let l = StreamBarLayout(saved: "")
         XCTAssertEqual(l, .standard)
-        XCTAssertEqual(l.visible, [.apps, .display, .files, .skydive, .voice, .keyboard]) // and 返回
+        XCTAssertEqual(l.visible, [.apps, .display, .files, .skydive, .microphone, .voice, .keyboard]) // and 返回
         XCTAssertEqual(l.saved, "")
     }
 
@@ -17,7 +17,7 @@ final class StreamBarTests: XCTestCase {
         l.hide(.apps)
         let again = StreamBarLayout(saved: l.saved)
         XCTAssertEqual(again, l)
-        XCTAssertEqual(again.visible, [.display, .files, .skydive, .voice, .paste, .keyboard])
+        XCTAssertEqual(again.visible, [.display, .files, .skydive, .microphone, .voice, .paste, .keyboard])
         XCTAssertEqual(again.hiddenItems.first, .apps)
     }
 
@@ -42,7 +42,7 @@ final class StreamBarTests: XCTestCase {
     func testAButtonAddedToTheAppComesAfterTheOneItFollows() {
         // Saved by an app without 说话 and 粘贴.
         let l = StreamBarLayout(saved: "files,keyboard,-apps,display,mouse,keys,split")
-        XCTAssertEqual(l.visible, [.files, .skydive, .voice, .keyboard, .display, .mouse, .keys, .split]) // an edited row stays
+        XCTAssertEqual(l.visible, [.files, .skydive, .microphone, .voice, .keyboard, .display, .mouse, .keys, .split]) // an edited row stays
         XCTAssertTrue(l.hidden.contains(.paste)) // one that starts hidden is there to add
         XCTAssertEqual(Set(l.order), Set(StreamBarItem.allCases))
     }
@@ -61,9 +61,9 @@ final class StreamBarTests: XCTestCase {
     }
 
     func testRearrangeLeavesTheOthersWhereTheyAre() {
-        var l = StreamBarLayout.standard // Skydive has nothing to do on this screen
+        var l = StreamBarLayout.standard // Skydive and 原音 have nothing to do on this screen
         l.rearrange([.display, .apps, .files, .keyboard, .voice])
-        XCTAssertEqual(l.visible, [.display, .apps, .files, .skydive, .keyboard, .voice])
+        XCTAssertEqual(l.visible, [.display, .apps, .files, .skydive, .microphone, .keyboard, .voice])
         let before = l
         l.rearrange([.apps, .paste]) // 粘贴 isn't shown
         XCTAssertEqual(l, before)

@@ -97,6 +97,7 @@ type Server struct {
 	receivedMu sync.Mutex
 	onReceived func(ReceivedFile) // OnFileReceived
 
+	mic       microphoneStream
 	skydiveMu sync.Mutex // one composer shared by all clients
 	aiMu      sync.Mutex
 	aiStatus  map[uint32]protocol.AIStatus // what each AI app window is doing, by window ID
@@ -500,6 +501,7 @@ func (s *Server) HostInfo() protocol.HostInfo {
 	_, spaces := s.plat.(platform.SpaceSwitcher)
 	_, appList := s.plat.(platform.AppLister)
 	sky, hasSky := s.plat.(platform.SkydiveController)
+	_, mic := s.plat.(platform.MicrophoneOutput)
 	return protocol.HostInfo{
 		Spaces:                 spaces,
 		AppList:                appList,
@@ -522,6 +524,7 @@ func (s *Server) HostInfo() protocol.HostInfo {
 		Port:                   s.cfg.Port,
 		Power:                  s.powerActions(),
 		WindowVoice:            true,
+		Microphone:             mic,
 		Skydive:                hasSky && sky.HasSkydive(),
 		InputAck:               true,
 		Wake:                   wake,
@@ -1717,6 +1720,12 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 			c.offers.answered(res)
 		}
 
+	case protocol.MsgMicrophone:
+		var p protocol.MicrophonePacket
+		if json.Unmarshal(env.Payload, &p) == nil {
+			c.microphone(p)
+		}
+
 	case protocol.MsgAudioStart:
 		c.startAudio(env.RequestID)
 
@@ -2764,6 +2773,7 @@ func (c *clientConn) writeRawSync(msgType int, data []byte) error {
 func (c *clientConn) close() {
 	c.closeOne.Do(func() {
 		close(c.closed)
+		c.srv.mic.release(c)
 		if c.logRec != nil {
 			c.srv.connLog.end(c.logRec)
 		}

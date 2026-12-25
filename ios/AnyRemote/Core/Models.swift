@@ -24,6 +24,7 @@ struct HostInfo: Codable, Equatable {
     var wakeReady = false
     /// It types speech into windows, into the text box with the focus.
     var windowVoice = false
+    var microphone = false
     var skydive = false
     /// It goes between its desktops (Spaces) when asked, and lists its installed apps.
     var spaces = false
@@ -42,7 +43,7 @@ struct HostInfo: Codable, Equatable {
         case resizedWindows = "resized_windows"
         case power, wake
         case wakeReady = "wake_ready", windowVoice = "window_voice"
-        case skydive, spaces, appList = "app_list"
+        case microphone, skydive, spaces, appList = "app_list"
         case inputBlockedBy = "input_blocked_by"
     }
 
@@ -57,6 +58,7 @@ struct HostInfo: Codable, Equatable {
         wake = try c.decodeIfPresent([WakeTarget].self, forKey: .wake) ?? []
         wakeReady = try c.decodeIfPresent(Bool.self, forKey: .wakeReady) ?? false
         windowVoice = try c.decodeIfPresent(Bool.self, forKey: .windowVoice) ?? false
+        microphone = try c.decodeIfPresent(Bool.self, forKey: .microphone) ?? false
         skydive = try c.decodeIfPresent(Bool.self, forKey: .skydive) ?? false
         spaces = try c.decodeIfPresent(Bool.self, forKey: .spaces) ?? false
         appList = try c.decodeIfPresent(Bool.self, forKey: .appList) ?? false

@@ -33,3 +33,6 @@ android/app/libs/
 android/.gradle/
 android/local.properties
 android/.kotlin/
+
+# Official unmodified Windows driver, fetched and pinned by the desktop build.
+/internal/winmic/bundle/*.zip

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,7 +33,7 @@ import kotlinx.coroutines.withContext
 
 /// Dictation stays in the local editor until the user taps Send.
 @Composable
-internal fun SkydiveBar(model: AppModel, close: () -> Unit) {
+internal fun SkydiveBar(model: AppModel, askMic: () -> Unit, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val voice = rememberVoiceController()
@@ -93,9 +94,9 @@ internal fun SkydiveBar(model: AppModel, close: () -> Unit) {
 
     LaunchedEffect(Unit) { run("open") }
     BackHandler { close() }
-    DisposableEffect(Unit) { onDispose { model.sound.listening = false } }
+    DisposableEffect(Unit) { onDispose { model.sound.listening = LiveMicrophone.active } }
     LaunchedEffect(voice.phase) {
-        model.sound.listening = !voice.isIdle
+        model.sound.listening = !voice.isIdle || LiveMicrophone.active
         when (val phase = voice.phase) {
             is VoiceController.Phase.Recording -> notice = "松开转文字"
             is VoiceController.Phase.Working -> notice = "正在转成文字…"
@@ -135,7 +136,10 @@ internal fun SkydiveBar(model: AppModel, close: () -> Unit) {
                 focusedPlaceholderColor = Color.LightGray, unfocusedPlaceholderColor = Color.LightGray,
             ),
         )
-        Icon(
+        if (model.snapshot?.host?.microphone == true && !LiveMicrophone.active && voice.isIdle) {
+            IconButton(onClick = askMic) { Icon(Icons.Filled.GraphicEq, "开启原音，手机当电脑的麦克风", tint = Color.White) }
+        }
+        if (!LiveMicrophone.active) Icon(
             Icons.Filled.Mic, "按住说话，松开转文字", tint = Color.White,
             modifier = Modifier.size(48.dp)
                 .background(if (voice.isIdle) Color.DarkGray else stopColor, CircleShape)

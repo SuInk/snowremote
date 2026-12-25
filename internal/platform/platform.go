@@ -279,3 +279,10 @@ type AppLister interface {
 type Arranger interface {
 	Arranging() bool
 }
+
+// MicrophoneOutput accepts live mono PCM only on the dedicated virtual device.
+type MicrophoneOutput interface {
+	OpenMicrophone(rate int) error
+	WriteMicrophone(pcm []byte) error
+	CloseMicrophone()
+}

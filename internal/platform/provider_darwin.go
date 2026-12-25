@@ -70,6 +70,9 @@ type darwinProvider struct {
 	windowThumbnail     func(windowID uint32, maxWidth int32, outW *uint32, outH *uint32, outLen *int32) uintptr
 	appIcon             func(path string, size int32, outLen *int32) uintptr
 	focusedTextInput    func(windowID uint32, rx, ry float64) int32
+	micOpen             func(int32) uintptr // nil: an older library
+	micWrite            func(unsafe.Pointer, int32) int32
+	micClose            func()
 	skyAvailable        func() int32
 	skyAction           func(action, text string) uintptr
 	typingTarget        func(windowID uint32) int32                                                              // nil: an older library
@@ -154,6 +157,11 @@ func NewProvider() (Provider, error) {
 	if _, err := purego.Dlsym(cachedLib, "ar_skydive"); err == nil {
 		purego.RegisterLibFunc(&p.skyAvailable, cachedLib, "ar_skydive_available")
 		purego.RegisterLibFunc(&p.skyAction, cachedLib, "ar_skydive")
+	}
+	if _, err := purego.Dlsym(cachedLib, "ar_phone_mic_open"); err == nil {
+		purego.RegisterLibFunc(&p.micOpen, cachedLib, "ar_phone_mic_open")
+		purego.RegisterLibFunc(&p.micWrite, cachedLib, "ar_phone_mic_write")
+		purego.RegisterLibFunc(&p.micClose, cachedLib, "ar_phone_mic_close")
 	}
 	if _, err := purego.Dlsym(cachedLib, "ar_typing_target"); err == nil {
 		purego.RegisterLibFunc(&p.typingTarget, cachedLib, "ar_typing_target")
@@ -862,3 +870,26 @@ func (e *darwinH264Encoder) Close() { e.p.h264Free(e.handle) }
 
 // CaptureName: every stream is an SCStream.
 func (p *darwinProvider) CaptureName() string { return "ScreenCaptureKit" }
+
+func (p *darwinProvider) OpenMicrophone(rate int) error {
+	if p.micOpen == nil {
+		return errors.New("请更新 Mac 上的 AnyRemote 音频组件")
+	}
+	if msg := p.micOpen(int32(rate)); msg != 0 {
+		defer p.freeBuffer(msg)
+		return errors.New(string(cStringBytes(msg)))
+	}
+	return nil
+}
+
+func (p *darwinProvider) WriteMicrophone(data []byte) error {
+	if len(data) == 0 || p.micWrite == nil || p.micWrite(unsafe.Pointer(&data[0]), int32(len(data))) != 0 {
+		return errors.New("AnyRemote Mic 不可用，请检查 Mac 音频设备")
+	}
+	return nil
+}
+func (p *darwinProvider) CloseMicrophone() {
+	if p.micClose != nil {
+		p.micClose()
+	}
+}

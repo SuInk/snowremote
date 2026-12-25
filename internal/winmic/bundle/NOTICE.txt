@@ -1,0 +1,8 @@
+VB-CABLE by VB-Audio Software (Vincent Burel)
+https://www.vb-cable.com/
+VB-CABLE is donationware. Contributions are welcome.
+Licensing and professional deployment conditions:
+https://vb-audio.com/Services/licensing.htm
+
+The optional Windows component includes the original standard package,
+VBCABLE_Driver_Pack46.zip, unmodified. See its readme.txt for terms.

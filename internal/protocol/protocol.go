@@ -111,6 +111,7 @@ const (
 	// The computer's sound (远程声音): a client asks for it, and the host sends AAC packets as
 	// binary frames with Codec CodecAAC until asked to stop or the client leaves.
 	MsgAudioStart MessageType = "audio_start" // no payload, client to host
+	MsgMicrophone MessageType = "microphone"  // MicrophonePacket, phone to computer
 	MsgAudioStop  MessageType = "audio_stop"  // no payload, client to host
 
 	// Speaking to the AI agent in a terminal (对 agent 说话).
@@ -173,6 +174,8 @@ type HostInfo struct {
 	WakeReady bool         `json:"wake_ready,omitempty"`
 	// WindowVoice: the computer types speech into windows (AgentVoice with WindowID).
 	WindowVoice bool `json:"window_voice,omitempty"`
+	// Supports sending continuous PCM to a virtual microphone. The driver may be offline.
+	Microphone bool `json:"microphone,omitempty"`
 	// Skydive is available through the Mac's ChatGPT desktop app.
 	Skydive bool `json:"skydive,omitempty"`
 	// InputAck: the computer answers for numbered keys and text (InputEvent.Seq).
@@ -969,6 +972,16 @@ const (
 	SkydiveStop = "stop"
 )
 
+// MicrophonePacket is a separate, ordered audio stream. ID requests an
+// AgentVoiceResult acknowledgement. No packet can type or submit a prompt.
+type MicrophonePacket struct {
+	Stream string `json:"stream"`
+	ID     string `json:"id,omitempty"`
+	Action string `json:"action"` // start, pcm, stop
+	Rate   int    `json:"rate,omitempty"`
+	PCM    []byte `json:"pcm,omitempty"` // mono signed 16-bit little endian
+}
+
 // AgentVoice is something said to the agent in a terminal: the recording (Audio) or, for an agent
 // that can't hear, its text. The computer sends it to the agent as a message.
 type AgentVoice struct {
@@ -990,12 +1003,13 @@ type AgentVoice struct {
 // AgentVoiceResult answers AgentVoice. NeedText: the agent can't hear; send the text. For a window,
 // Submitted: Enter was pressed too; Unsure: nothing was typed, send again with Force to do so.
 type AgentVoiceResult struct {
-	ID        string `json:"id"`
-	OK        bool   `json:"ok"`
-	NeedText  bool   `json:"need_text,omitempty"`
-	Submitted bool   `json:"submitted,omitempty"`
-	Unsure    bool   `json:"unsure,omitempty"`
-	Error     string `json:"error,omitempty"`
+	MicrophoneRoute string `json:"microphone_route,omitempty"`
+	ID              string `json:"id"`
+	OK              bool   `json:"ok"`
+	NeedText        bool   `json:"need_text,omitempty"`
+	Submitted       bool   `json:"submitted,omitempty"`
+	Unsure          bool   `json:"unsure,omitempty"`
+	Error           string `json:"error,omitempty"`
 }
 
 type TermKillRequest struct {

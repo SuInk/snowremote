@@ -4889,3 +4889,175 @@ public func ar_skydive(_ action: UnsafePointer<CChar>, _ text: UnsafePointer<CCh
         Skydive.perform(String(cString: action), String(cString: text)).flatMap(allocCString)
     }
 }
+
+// MARK: - Continuous phone microphone
+// Bind the output AUHAL to the loopback UID explicitly. Never use the default
+// output, including during setup, device removal or a routing change.
+import CoreAudio
+import AudioToolbox
+
+private final class MicrophoneBuffer {
+    private let lock = NSLock()
+    private var samples: [Float]
+    private var read = 0, count = 0
+    private let prefill: Int
+    private var priming = true
+    private let step: Double
+    private var position = 0.0
+    private var previous: Float?
+
+    init(source: Double, output: Double) {
+        samples = Array(repeating: 0, count: Int(output * 0.24))
+        prefill = Int(output * 0.05)
+        step = source / output
+    }
+
+    // One producer. Resample across packet boundaries, preserving fractional phase.
+    func push(_ bytes: UnsafeRawPointer, _ length: Int) {
+        var frame = [Float]()
+        frame.reserveCapacity(Int(Double(length / 2) / step) + 2)
+        for i in stride(from: 0, to: length, by: 2) {
+            let x = Float(Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: i, as: Int16.self))) / 32768
+            if let last = previous {
+                while position < 1 {
+                    frame.append(last + (x - last) * Float(position))
+                    position += step
+                }
+                position -= 1
+            }
+            previous = x
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        for sample in frame {
+            if count == samples.count {
+                read = (read + 1) % samples.count
+                count -= 1
+            }
+            samples[(read + count) % samples.count] = sample
+            count += 1
+        }
+    }
+
+    // Real-time callback. Never wait for the network, allocate, or repeat stale audio.
+    func render(_ output: UnsafeMutablePointer<Float>, frames: Int) {
+        output.update(repeating: 0, count: 2 * frames)
+        guard lock.try() else { return }
+        defer { lock.unlock() }
+        if priming && count < prefill { return }
+        let n = min(count, frames)
+        for i in 0..<n {
+            let sample = samples[read]
+            output[2 * i] = sample
+            output[2 * i + 1] = sample
+            read = (read + 1) % samples.count
+        }
+        count -= n
+        priming = n < frames
+    }
+}
+
+private final class VirtualMicrophone {
+    let buffer: MicrophoneBuffer
+    let unit: AudioUnit
+    let device: AudioDeviceID
+    let sampleRate: Double
+
+    static func property<T>(_ id: AudioObjectID, _ key: AudioObjectPropertySelector, _ initial: T) -> T {
+        var address = AudioObjectPropertyAddress(mSelector: key, mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var size = UInt32(MemoryLayout<T>.size), result = initial
+        return withUnsafeMutablePointer(to: &result) { ptr -> Bool in
+            AudioObjectGetPropertyData(id, &address, 0, nil, &size, ptr) == noErr
+        } ? result : initial
+    }
+
+    static func lookup() -> AudioDeviceID {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslateUIDToDevice,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var uid = "dev.anyremote.mic.device" as CFString
+        var id = AudioDeviceID(0), size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        let status = withUnsafePointer(to: &uid) {
+            AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address,
+                UInt32(MemoryLayout<CFString>.size), $0, &size, &id)
+        }
+        return status == noErr ? id : 0
+    }
+
+    struct Failure: Error { let message: String }
+    init(rate: Int32) throws {
+        var id = Self.lookup()
+        guard id != 0 else { throw Failure(message: "请在 Mac 的 AnyRemote「设置 → 设备连接」里安装 AnyRemote Mic，然后重启 Mac") }
+        let hz = Self.property(id, kAudioDevicePropertyNominalSampleRate, 0.0)
+        guard (8000...192000).contains(hz), (8000...96000).contains(rate) else {
+            throw Failure(message: "虚拟麦克风采样率不可用")
+        }
+        device = id
+        sampleRate = hz
+        buffer = MicrophoneBuffer(source: Double(rate), output: hz)
+        var desc = AudioComponentDescription(componentType: kAudioUnitType_Output,
+            componentSubType: kAudioUnitSubType_HALOutput, componentManufacturer: kAudioUnitManufacturer_Apple,
+            componentFlags: 0, componentFlagsMask: 0)
+        var instance: AudioUnit?
+        guard let component = AudioComponentFindNext(nil, &desc),
+              AudioComponentInstanceNew(component, &instance) == noErr, let au = instance else {
+            throw Failure(message: "无法创建 Mac 音频输出")
+        }
+        unit = au
+        func check(_ status: OSStatus) throws {
+            if status != noErr { throw Failure(message: "AnyRemote Mic 启动失败（\(status)）") }
+        }
+        try check(AudioUnitSetProperty(au, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global,
+                                       0, &id, UInt32(MemoryLayout.size(ofValue: id))))
+        var fmt = AudioStreamBasicDescription(mSampleRate: hz, mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagsNativeFloatPacked, mBytesPerPacket: 8, mFramesPerPacket: 1,
+            mBytesPerFrame: 8, mChannelsPerFrame: 2, mBitsPerChannel: 32, mReserved: 0)
+        try check(AudioUnitSetProperty(au, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input,
+                                       0, &fmt, UInt32(MemoryLayout.size(ofValue: fmt))))
+        var cb = AURenderCallbackStruct(inputProc: { ref, _, _, _, frames, list in
+            guard let list, list.pointee.mNumberBuffers == 1,
+                  list.pointee.mBuffers.mDataByteSize >= frames * 8,
+                  let output = list.pointee.mBuffers.mData else { return kAudio_ParamError }
+            Unmanaged<MicrophoneBuffer>.fromOpaque(ref).takeUnretainedValue()
+                .render(output.assumingMemoryBound(to: Float.self), frames: Int(frames))
+            return noErr
+        }, inputProcRefCon: Unmanaged.passUnretained(buffer).toOpaque())
+        try check(AudioUnitSetProperty(au, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input,
+                                       0, &cb, UInt32(MemoryLayout.size(ofValue: cb))))
+        try check(AudioUnitInitialize(au))
+        try check(AudioOutputUnitStart(au))
+    }
+
+    var available: Bool {
+        Self.property(device, kAudioDevicePropertyDeviceIsAlive, UInt32(0)) != 0 &&
+        Self.property(device, kAudioDevicePropertyNominalSampleRate, 0.0) == sampleRate
+    }
+
+    deinit {
+        AudioOutputUnitStop(unit)
+        AudioUnitUninitialize(unit)
+        AudioComponentInstanceDispose(unit)
+    }
+}
+
+// Access is serialized by the host's microphone lease.
+private var phoneMic: VirtualMicrophone?
+
+@_cdecl("ar_phone_mic_open")
+public func ar_phone_mic_open(_ rate: Int32) -> UnsafeMutablePointer<CChar>? {
+    guard phoneMic == nil else { return allocCString("虚拟麦克风正在使用中") }
+    do { phoneMic = try VirtualMicrophone(rate: rate); return nil }
+    catch let e as VirtualMicrophone.Failure { return allocCString(e.message) }
+    catch { return allocCString(error.localizedDescription) }
+}
+
+@_cdecl("ar_phone_mic_write")
+public func ar_phone_mic_write(_ bytes: UnsafeRawPointer, _ length: Int32) -> Int32 {
+    guard let mic = phoneMic, mic.available, length > 0, length <= 32768, length % 2 == 0 else { return -1 }
+    mic.buffer.push(bytes, Int(length))
+    return 0
+}
+
+@_cdecl("ar_phone_mic_close")
+public func ar_phone_mic_close() { phoneMic = nil }
