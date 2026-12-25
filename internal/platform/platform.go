@@ -23,6 +23,7 @@ type PermissionStatus struct {
 type ScreenLockStatus struct {
 	CanUnlock    bool
 	ScreenLocked bool
+	Secure       bool // Windows' lock screen or prompt is up, also when it can be used (then not ScreenLocked)
 	LoginUser    string
 }
 

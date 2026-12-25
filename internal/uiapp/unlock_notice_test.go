@@ -48,13 +48,26 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 	}) {
 		t.Fatalf("not connected: %v", tt.Texts())
 	}
-	before, ok := tt.Find("路径")
+	// The latency is under the computer's name; how it is reached and shown, only while pointed at.
+	app.rttMs = 23
+	tt.Frame()
+	pointAtState(tt)
+	if !strings.Contains(strings.Join(tt.Texts(), "|"), " · 23 ms") || !tt.HasText("加密：") || !tt.HasText("画质：") {
+		t.Fatalf("not under the name, or not when pointed at: %v", tt.Texts())
+	}
+	saveSnap(t, tt, "unlock_0_tip.png")
+	tt.Move(640, 815)
+	tt.Advance(time.Second)
+	if tt.HasText("加密：") {
+		t.Fatalf("the details stay: %v", tt.Texts())
+	}
+	before, ok := tt.Find("把文件拖到画面上，就能发过去") // right under the preview
 	if !ok {
-		t.Fatal("no connection card")
+		t.Fatal("no preview")
 	}
 	same := func(when string) {
 		t.Helper()
-		if at, ok := tt.Find("路径"); !ok || at != before {
+		if at, ok := tt.Find("把文件拖到画面上，就能发过去"); !ok || at != before {
 			t.Fatalf("%s moved the page: %v, was %v", when, at, before)
 		}
 	}
@@ -139,15 +152,14 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 		saveSnap(t, tt, fmt.Sprintf("unlock_4_%dx%d.png", size[0], size[1]))
 		goBtn, ok1 := tt.Find("解锁并进入")
 		auto, ok2 := tt.Find("下次锁屏时自动解锁")
-		card, ok3 := tt.Find("路径")
-		if !ok1 || !ok2 || !ok3 {
+		if !ok1 || !ok2 {
 			t.Fatalf("%v: missing something: %v", size, tt.Texts())
 		}
 		if auto.Y+auto.H > goBtn.Y {
 			t.Errorf("%v: the button %v covers the options %v", size, goBtn, auto)
 		}
-		if card.X+card.W > float32(size[0]) || (card.Y < goBtn.Y && card.X < goBtn.X+goBtn.W) {
-			t.Errorf("%v: the card %v runs into the preview or off the window (button %v)", size, card, goBtn)
+		if goBtn.X+goBtn.W > float32(size[0]) || goBtn.Y+goBtn.H > float32(size[1]) {
+			t.Errorf("%v: the button %v is off the window", size, goBtn)
 		}
 	}
 	tt.SetSize(1280, 820)

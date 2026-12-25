@@ -21,12 +21,13 @@ type inputBlock struct {
 }
 
 // InputBlockedBy is the name of the window in front when it takes none of the input sent here, "" when
-// it does. A window keeps the name it was first seen with: titles that count or tick aren't news.
+// it does, or when the admin helper sends it (admincontrol_windows.go). A window keeps the name it was
+// first seen with: titles that count or tick aren't news.
 func (p *winProvider) InputBlockedBy() string {
 	fg, _, _ := pGetForegroundWindow.Call()
 	p.block.mu.Lock()
 	defer p.block.mu.Unlock()
-	if fg == 0 {
+	if fg == 0 || adminInput.up() {
 		p.block.hwnd = 0
 		return ""
 	}

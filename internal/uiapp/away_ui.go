@@ -40,7 +40,7 @@ func (a *App) wakeFor(d sideDevice, w wakeWish) {
 func savedWhen(at time.Time) string { return firstNonEmpty(offlineAgoText(at.Unix()), tr("刚刚")) }
 
 // renderOfflineHome is the 主页 of a computer that is away: its last picture, the terminals it had
-// open, and how it was reached.
+// open.
 func (a *App) renderOfflineHome(c *ui.Context, d sideDevice) {
 	t := c.Theme()
 	id := d.offline.DeviceID
@@ -56,7 +56,8 @@ func (a *App) renderOfflineHome(c *ui.Context, d sideDevice) {
 			aspect = float32(w) / float32(h)
 		}
 	}
-	w, h, stacked := a.stageSize(c, aspect)
+	terms := a.settings.LastTerminals[id]
+	w, h, stacked := a.stageSize(c, aspect, len(terms) > 0)
 	stage := func() {
 		ui.Box(c).Size(w, h).Radius(12).Clip().Background(ui.Hex("#141416")).Border(0.5, t.Text.Alpha(0.12)).Children(func() {
 			if wall != nil {
@@ -90,28 +91,23 @@ func (a *App) renderOfflineHome(c *ui.Context, d sideDevice) {
 		})
 	}
 	cards := func() {
-		if terms := a.settings.LastTerminals[id]; len(terms) > 0 {
-			railCard(c, func() {
-				railTitle(c, tr("上次开着"))
-				for i := len(terms) - 1; i >= 0 && i >= len(terms)-4; i-- {
-					s := terms[i]
-					if railRow(c, "off-term-"+s.ID, "apple.terminal", svgTerminal, s.Name, "").Clicked() {
-						a.awayTerm = s.ID
-						a.deviceSel, a.page = d.key, navTerminals
-					}
-				}
-			})
-		}
 		railCard(c, func() {
-			railTitle(c, tr("连接"))
-			if conn := a.connOf(id); conn != nil && conn.Route != "" {
-				railPair(c, tr("路径"), conn.Route)
+			railTitle(c, tr("上次开着"))
+			for i := len(terms) - 1; i >= 0 && i >= len(terms)-4; i-- {
+				s := terms[i]
+				if railRow(c, "off-term-"+s.ID, "apple.terminal", svgTerminal, s.Name, "").Clicked() {
+					a.awayTerm = s.ID
+					a.deviceSel, a.page = d.key, navTerminals
+				}
 			}
-			railPair(c, tr("上次在线"), firstNonEmpty(offlineAgoText(d.offline.LastSeen), tr("不清楚")))
 		})
 	}
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().Padding(20).Children(func() {
+			if len(terms) == 0 {
+				ui.Column(c).FillWidth().AlignItems(ui.Center).Children(stage)
+				return
+			}
 			if stacked {
 				ui.Column(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() { stage(); cards() })
 				return

@@ -155,7 +155,8 @@ type App struct {
 	batteryLow          bool       // on battery and below awakeMinBattery: 保持唤醒 lets go
 	hasBattery          bool       // a laptop
 	lid                 *lidKeeper // 合盖也保持唤醒 (lid_awake.go)
-	lidAsking           bool       // the administrator's password is being asked for
+	admin               adminUI
+	lidAsking           bool // the administrator's password is being asked for
 	lidErr              string
 	lidSeq              int
 	lidMu               sync.Mutex // guards lidSent
@@ -2213,6 +2214,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 
 			a.syncStreamCodec(cli)
 			a.conn = cli
+			a.rttMs, a.rttHistory = 0, nil // the last computer's
 			cli.SetPrivacy(a.settings.PrivacyCurtain)
 			a.snapshot = snap
 			a.rememberWake(snap.Host)
@@ -2895,6 +2897,17 @@ func clamp01(v float64) float64 {
 	return v
 }
 
+// terminalInUse: another computer's terminal is open here and hasn't ended. While the connection is
+// away it counts, as it may come back.
+func (a *App) terminalInUse() bool {
+	if a.termConn == nil || a.conn == nil {
+		return a.termConn != nil
+	}
+	return slices.ContainsFunc(a.snapshot.Sessions, func(s protocol.TermSessionInfo) bool {
+		return s.SessionID == a.activeTermID && s.Running
+	})
+}
+
 // remoteBusy reports whether the app is in use for remote control: someone
 // controls this Mac, it shows another computer or its terminal, or a viewer
 // window is open. An automatic update waits for it to end. Being connected alone
@@ -2905,7 +2918,7 @@ func (a *App) remoteBusy() bool {
 	}
 	busy := make(chan bool, 1)
 	a.runUI(func() {
-		busy <- (a.conn != nil && a.mode == modeWindowStream && a.activeWindow != nil) || a.termConn != nil
+		busy <- (a.conn != nil && a.mode == modeWindowStream && a.activeWindow != nil) || a.terminalInUse()
 	})
 	select {
 	case b := <-busy:

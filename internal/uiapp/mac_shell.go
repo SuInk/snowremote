@@ -181,6 +181,9 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.announceOpen {
 		a.renderAnnouncementDialog(c)
 	}
+	if a.adminAskShows() {
+		a.renderAdminAsk(c)
+	}
 }
 
 func (a *App) renderMacAddDialog(c *ui.Context) {

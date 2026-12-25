@@ -44,7 +44,7 @@ func (s *Server) skydive(req protocol.AgentVoice) protocol.AgentVoiceResult {
 		return res
 	}
 	defer s.skydiveMu.Unlock()
-	if s.plat.LockStatus().ScreenLocked {
+	if l := s.plat.LockStatus(); l.ScreenLocked || l.Secure {
 		res.Error = "电脑锁着，先解锁"
 		return res
 	}

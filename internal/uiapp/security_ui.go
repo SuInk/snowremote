@@ -147,6 +147,9 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 			if a.lidRowShows() {
 				rows = append(rows, a.lidRow)
 			}
+			if a.adminRowShows() {
+				rows = append(rows, a.adminRow)
+			}
 			prefsRows(c, append(rows, a.connectNotifyRow, a.fileNotifyRow, a.clipboardRow, a.lanAskRow)...)
 			if mic := a.micRows(); len(mic) > 0 {
 				prefsSection(c, tr("手机麦克风"), func() { prefsRows(c, mic...) })
