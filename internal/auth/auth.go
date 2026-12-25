@@ -66,12 +66,14 @@ type Store struct {
 	// gateway lists them. They are trusted like paired peers but never written to trusted_peers.json.
 	accountPeers map[string]string
 
-	pqPins map[string]bool // see pq_pins.go; loaded on first use
+	pqPins   map[string]bool   // see pq_pins.go; loaded on first use
+	hostKeys map[string]string // whole keys of computers connected to, by ID (host_keys.go)
 
 	// The account's device chain (account_chain.go), loaded on first use.
 	chainLoaded bool
 	chain       *devicechain.State
 	chainRecs   []devicechain.Record
+	askAfter    uint64 // devices listed after this record ask first (account_chain.go)
 
 	// The ML-KEM-768 half of the unlock password key (unlock_vault.go), made on first use.
 	unlockPQOnce sync.Once
@@ -424,7 +426,7 @@ func (s *Store) RemoveTrustedPeer(deviceID string) {
 func (s *Store) IsTrusted(deviceID, pubKeyB64 string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.isChainPeerLocked(deviceID, pubKeyB64) {
+	if s.isAcceptedLocked(deviceID, pubKeyB64) {
 		return true
 	}
 	if pub, ok := s.accountPeers[deviceID]; ok && pub == pubKeyB64 {
@@ -460,12 +462,13 @@ func (s *Store) SetAccountPeers(peers map[string]string) {
 	s.accountPeers = m
 }
 
-// IsAccountPeer reports whether a device is trusted through this device's account: on its device chain,
+// IsAccountPeer reports whether a device is trusted through this device's account: on its device chain
+// and let in without a question (acceptedLocked),
 // or (the old gateway accounts) on the gateway's list.
 func (s *Store) IsAccountPeer(deviceID, pubKeyB64 string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.isChainPeerLocked(deviceID, pubKeyB64) {
+	if s.isAcceptedLocked(deviceID, pubKeyB64) {
 		return true
 	}
 	pub, ok := s.accountPeers[deviceID]
@@ -548,15 +551,6 @@ func (s *Store) PairingLocked() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.now().Before(s.lockedUntil)
-}
-
-// ApprovalCode is the four digits a device and a computer both show while the person allows the
-// device (HelloChallenge.Approval). They come from the handshake transcript hash, so a connection
-// someone in between altered shows different digits on the two screens.
-func ApprovalCode(transcriptHash []byte) string {
-	h := sha256.Sum256(append([]byte("anyremote pairing approval v1\x00"), transcriptHash...))
-	n := (uint32(h[0])<<24 | uint32(h[1])<<16 | uint32(h[2])<<8 | uint32(h[3])) % 10000
-	return fmt.Sprintf("%04d", n)
 }
 
 // VerifyDeviceSignature checks that pubKeyB64 is deviceID's key and signed the nonce.

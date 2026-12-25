@@ -87,6 +87,9 @@ func ptyStart(cmdPath string, args []string, cwd string, env []string, cols, row
 
 	var siEx windows.StartupInfoEx
 	siEx.StartupInfo.Cb = uint32(unsafe.Sizeof(siEx))
+	// Started again after an update, this program has NUL as its standard input. Without this flag a
+	// shell takes that over instead of the pseudo console, reads the end at once and quits.
+	siEx.StartupInfo.Flags = windows.STARTF_USESTDHANDLES
 	siEx.ProcThreadAttributeList = attrList.List()
 
 	cmdLine, err := windows.UTF16PtrFromString(windows.ComposeCommandLine(append([]string{resolved}, args...)))

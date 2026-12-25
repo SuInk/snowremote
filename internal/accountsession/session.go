@@ -2,7 +2,7 @@
 // core (mobilecore) and the desktop app (uiapp). Everything that signs with the device's key is here:
 // registering, signing in, starting the account's device chain, approving devices, joining with the
 // recovery code, removing devices, passwords. The device chain the account holds is kept in the device's
-// auth.Store, so devices on the account connect to each other without a pairing code.
+// auth.Store, so devices on the account need no pairing code: each is allowed once at a computer, then connects.
 //
 // The sign-in (Saved) is the app's to keep somewhere safe (Keychain / Keystore): OnSaved is called
 // whenever it changes, and Restore takes it back on the next launch. Its refresh token works once, so

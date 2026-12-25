@@ -33,6 +33,8 @@ var (
 	pGetUserObjectInformationW = user32.NewProc("GetUserObjectInformationW")
 	pGetObjectW                = gdi32.NewProc("GetObjectW")
 	pGdiFlush                  = gdi32.NewProc("GdiFlush")
+	pSystemParametersInfoW     = user32.NewProc("SystemParametersInfoW")
+	pGetSysColor               = user32.NewProc("GetSysColor")
 	pSHGetFileInfoW            = shell32.NewProc("SHGetFileInfoW")
 )
 
@@ -321,6 +323,28 @@ func drawPointerTwice(cursor uintptr, w, h int) (black, white []byte, err error)
 	}
 	white, err = draw(255)
 	return black, white, err
+}
+
+// wallpaper is the main screen's desktop picture, with no windows on it. One color with no picture is
+// that color.
+func (p *winProvider) wallpaper(maxWidth int) ([]byte, int, int, error) {
+	_, _, sw, sh, ok := displayRect(0)
+	if !ok {
+		return nil, 0, 0, errNoWallpaper
+	}
+	const spiGetDeskWallpaper, colorDesktop = 0x73, 1
+	var buf [1024]uint16
+	if ok, _, _ := pSystemParametersInfoW.Call(spiGetDeskWallpaper, uintptr(len(buf)), uintptr(unsafe.Pointer(&buf[0])), 0); ok == 0 {
+		return nil, 0, 0, errNoWallpaper
+	}
+	name := windows.UTF16ToString(buf[:])
+	if name == "" {
+		c, _, _ := pGetSysColor.Call(colorDesktop) // 0x00BBGGRR
+		return fillScreen(oneColor(byte(c), byte(c>>8), byte(c>>16)), sw, sh, maxWidth)
+	}
+	// Windows' own copy, a JPEG, for a picture of a kind not read here (HEIC, WebP).
+	own := filepath.Join(os.Getenv("APPDATA"), `Microsoft\Windows\Themes\TranscodedWallpaper`)
+	return p.wall.of([]string{name, own}, sw, sh, maxWidth)
 }
 
 func drawWinCursor(memDC uintptr, originX, originY int) {

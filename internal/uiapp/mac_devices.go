@@ -452,7 +452,7 @@ func (a *App) renderMacDeviceDetail(c *ui.Context) {
 	}
 	d := a.chosenDevice()
 	if d.kind == devPC {
-		screen := a.screenPeekFor(d.pc.ep)
+		screen := a.previewOf(d.pc)
 		connected := a.sideConnected(d.pc) && a.conn != nil
 		w, h, _ := a.previewSize(c, d, connected, screen)
 		px := a.peekPixels(w, h, a.remoteScreenAspect(d.pc.ep, connected, screen))
@@ -461,7 +461,7 @@ func (a *App) renderMacDeviceDetail(c *ui.Context) {
 		} else if !(a.connecting && a.desiredEndpoint == d.pc.ep) {
 			a.maybeRemotePeek(d.pc, px)
 		}
-		if a.sideConnected(d.pc) && a.selectedDisplayID != 0 {
+		if connected && !a.snapshot.Host.ScreenLocked && a.selectedDisplayID != 0 {
 			if bmp := a.thumbs[a.selectedDisplayID]; bmp != nil {
 				screen = bmp
 			}
@@ -805,7 +805,7 @@ func (a *App) renderDesktopPreviewStage(
 			}
 
 			// Top-left live status badge over preview.
-			liveText := tr("在线预览")
+			liveText := tr("在线")
 			if connected {
 				if a.lastFPS > 0 {
 					liveText = fmt.Sprintf(tr("实时 · %d fps"), int(a.lastFPS))
@@ -1056,7 +1056,7 @@ func (a *App) renderMacLockOverlayContent(
 				if connecting {
 					sub = tr("正在连接并自动解锁…")
 				} else {
-					sub = tr("正在唤醒并解锁远端 Mac…")
+					sub = tr("正在唤醒并解锁远端电脑…")
 				}
 			}
 			if a.unlockBannerIsErr && a.unlockBannerMsg != "" && !busy {
@@ -1159,7 +1159,7 @@ func (a *App) renderMacLockOverlayContent(
 				if connecting {
 					sub = tr("正在连接并发送加密解锁指令…")
 				} else {
-					sub = tr("正在唤醒并解锁远端 Mac…")
+					sub = tr("正在唤醒并解锁远端电脑…")
 				}
 			}
 			ui.Text(c, sub).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine()
@@ -1347,9 +1347,9 @@ func (a *App) renderUnlockSetupSheet(c *ui.Context) {
 	}
 	t := c.Theme()
 	h := a.snapshot.Host
-	note := tr("密码经端到端加密发给那台 Mac 校验并加密封存，本机只留开启它的密钥。之后锁屏时会自动点亮并解锁。")
+	note := tr("密码经端到端加密发给那台电脑校验并加密封存，本机只留开启它的密钥。之后锁屏时会自动点亮并解锁。")
 	if h.LoginUser != "" {
-		note = fmt.Sprintf(tr("输入账户「%s」的登录密码。密码加密封存在那台 Mac 上，本机只留开启它的密钥。"), h.LoginUser)
+		note = fmt.Sprintf(tr("输入账户「%s」的登录密码。密码加密封存在那台电脑上，本机只留开启它的密钥。"), h.LoginUser)
 	}
 	macDialog(c, &a.unlockSheetOpen, tr("免密自动解锁"), note, func() {
 		if a.unlockBannerIsErr && a.unlockBannerMsg != "" {

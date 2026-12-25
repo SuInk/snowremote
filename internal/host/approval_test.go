@@ -54,7 +54,7 @@ func TestPairingByApproval(t *testing.T) {
 		t.Fatalf("allowed: %v", err)
 	}
 	cli.Close()
-	if len(shown) != 4 || shown != asked.Code || asked.DeviceID != phone.Identity().DeviceID {
+	if len(shown) != 6 || shown != asked.Code || asked.DeviceID != phone.Identity().DeviceID {
 		t.Fatalf("digits: phone %q, computer %+v", shown, asked)
 	}
 	// Trusted now: no asking, no code.

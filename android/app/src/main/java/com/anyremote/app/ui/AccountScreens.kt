@@ -380,7 +380,7 @@ fun ApprovalDialog(acct: AccountModel, a: PendingApproval) {
                     Text(a.code, fontSize = 36.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, letterSpacing = 6.sp)
                 }
                 Spacer(Modifier.height(10.dp))
-                Text("批准后，它连你账号下的电脑不用配对码。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("批准后，它就加入你的账号；第一次连每台电脑，还要在电脑上点允许。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = { TextButton(enabled = !acct.busy, onClick = { acct.approve(a) }) { Text("批准") } },
