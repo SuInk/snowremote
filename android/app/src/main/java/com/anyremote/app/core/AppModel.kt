@@ -191,7 +191,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             redial(reconnectHostId)
         } else {
             // Connecting by itself: the app stays on 电脑.
-            saved.maxByOrNull { it.lastConnected }?.takeIf { it.endpoints.isNotBlank() }?.let { connect(it.endpoints, auto = true) }
+            saved.maxByOrNull { it.lastConnected }?.takeIf { it.endpoints.isNotBlank() }?.let { connect(it.endpoints, it.hostId, auto = true) }
         }
     }
 
@@ -460,19 +460,26 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// The connection under way was started by the app itself (at launch), not by a tap.
     private var autoConnecting = false
 
+    /// The computer the last connect was for, "" for a typed address.
+    var dialedHost = ""
+        private set
+
     /// On neither the AnyRemote account nor Tailscale: only computers on this network show.
     val offAccounts: Boolean get() = tailnet.needsLogin && !account.signedIn && !wireguard.inUse
 
     /// ask: a computer that doesn't know this phone may ask its person to let it in. Only for one tapped.
     /// keepWanted: on the way to the terminal tapped or what was picked in ⋮, not to another computer.
-    fun connect(endpoints: String, auto: Boolean = false, ask: Boolean = false, keepWanted: Boolean = false) {
+    /// hostId: the computer this is for; another that answers there is refused. Empty for a typed address.
+    fun connect(endpoints: String, hostId: String = "", auto: Boolean = false, ask: Boolean = false, keepWanted: Boolean = false) {
         stopReconnecting()
         wantedName = ""
         if (!keepWanted) { wantedTerminal = null; wantedPlace = null }
         if (!auto) lastOpen = null // another computer picked: not back to the last picture
         autoConnecting = auto
         pendingEndpoints = endpoints
+        dialedHost = hostId
         core?.setAskToConnect(ask)
+        core?.setExpectedHost(hostId)
         core?.connect(endpoints)
     }
 
@@ -485,7 +492,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             return
         }
         streaming = null
-        connect(endpoints(c), ask = true)
+        connect(endpoints(c), c.id, ask = true)
     }
 
     /// Nobody asked for the try that failed, or it is being tried again right now: nothing to report.
@@ -555,6 +562,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         all.firstOrNull { it.id == hostId }?.let { pendingEndpoints = endpoints(it) }
             ?: saved.firstOrNull { it.hostId == hostId }?.let { pendingEndpoints = it.endpoints }
         core?.setAskToConnect(false)
+        core?.setExpectedHost(hostId)
         if (pendingEndpoints.isNotEmpty()) core?.connect(pendingEndpoints)
     }
 
@@ -750,7 +758,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         when {
             c.reach == Computer.Reach.OFFLINE && tools.canWake(c) -> tools.wake(c)
             dialing(c) -> autoConnecting = false
-            else -> connect(endpoints(c), ask = true, keepWanted = true)
+            else -> connect(endpoints(c), c.id, ask = true, keepWanted = true)
         }
     }
 

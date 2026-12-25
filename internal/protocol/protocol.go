@@ -23,6 +23,7 @@ const (
 	MsgHello          MessageType = "hello"
 	MsgHelloChallenge MessageType = "hello_challenge"
 	MsgHelloAuth      MessageType = "hello_auth"
+	MsgHelloCode      MessageType = "hello_code" // the computer's part of the approval code
 	MsgHelloAck       MessageType = "hello_ack"
 	MsgError          MessageType = "error"
 	MsgPing           MessageType = "ping"
@@ -325,6 +326,9 @@ type HelloRequest struct {
 	// AskApproval asks a computer that doesn't trust this device yet to ask the person at it instead of
 	// wanting a pairing code. HelloChallenge.Approval says whether it will.
 	AskApproval bool `json:"ask_approval,omitempty"`
+	// CodeVersion is ApprovalCodeVersion: how the device makes the code both screens show. A computer
+	// asks its person only for a device that makes it the same way.
+	CodeVersion int `json:"code_version,omitempty"`
 	// Peek marks a short connection that only fetches a screen still for the app's device page:
 	// the computer keeps it out of 连接记录 and doesn't tell its person a device connected.
 	Peek bool `json:"peek,omitempty"`
@@ -351,9 +355,21 @@ type HelloChallenge struct {
 	ChainWanted bool   `json:"chain_wanted,omitempty"`
 	ChainSeq    uint64 `json:"chain_seq,omitempty"`
 	// Approval answers HelloRequest.AskApproval: the computer will ask the person at it (who sees the
-	// same auth.ApprovalCode the device shows) after HelloAuth, so no code goes into the channel key.
+	// same securechan.ApprovalCode the device shows) after HelloAuth, so no code goes into the channel key.
 	// The HelloAck can take as long as that person does, up to PairingApprovalTimeout.
 	Approval bool `json:"approval,omitempty"`
+	// CodeCommit commits the computer to its part of that code (securechan.CodeCommit). A device refuses
+	// an Approval without it.
+	CodeCommit string `json:"code_commit,omitempty"`
+}
+
+// ApprovalCodeVersion 2 has both sides' random values in the code; version 1 (up to 0.2.10) could be made
+// to match by someone in between and is no longer accepted.
+const ApprovalCodeVersion = 2
+
+// HelloCode follows HelloAuth when HelloChallenge.Approval was set, before the person is asked.
+type HelloCode struct {
+	Nonce string `json:"nonce"` // the computer's value
 }
 
 // PairingApprovalTimeout is how long a computer waits for its person to allow a device.
@@ -368,6 +384,8 @@ const ErrCodePairingDenied = "pairing_denied"
 type HelloAuth struct {
 	Signature string `json:"signature"` // base64 Ed25519 signature over the securechan transcript hash
 	PIN       string `json:"pin,omitempty"`
+	// CodeNonce is the device's part of the approval code, when the challenge had Approval.
+	CodeNonce string `json:"code_nonce,omitempty"`
 	// ChainTail answers HelloChallenge.ChainWanted when no code was asked for. At most MaxChainTail.
 	ChainTail []devicechain.Record `json:"chain_tail,omitempty"`
 }

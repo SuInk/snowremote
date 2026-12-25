@@ -785,6 +785,7 @@ final class AppModel: ObservableObject {
         dialing = (hostID, name)
         pendingEndpoints = endpoints
         core?.setAskToConnect(ask)
+        core?.setExpectedHost(hostID)
         core?.connect(endpoints)
     }
 
@@ -931,6 +932,7 @@ final class AppModel: ObservableObject {
         }
         guard !pendingEndpoints.isEmpty else { return }
         core?.setAskToConnect(false)
+        core?.setExpectedHost(hostID)
         core?.connect(pendingEndpoints)
     }
 

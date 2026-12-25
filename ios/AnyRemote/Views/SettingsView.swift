@@ -957,13 +957,13 @@ struct SignInForm: View {
             Text(note).foregroundStyle(.green)
         } else if currentWay == .email {
             switch mode {
-            case .signIn: Text("同一账号下的电脑和手机互相认识，连接时不用配对码。")
+            case .signIn: Text("同一账号下的电脑和手机不用配对码，第一次连接在电脑上点允许就行。")
             case .register: Text("注册后去邮箱点验证链接，验证过才能登录。")
             case .reset: Text("填写注册时的邮箱，我们会发一个设置新密码的链接。")
             }
         } else {
             switch mode {
-            case .signIn: Text("同一账号下的电脑和手机互相认识，连接时不用配对码。")
+            case .signIn: Text("同一账号下的电脑和手机不用配对码，第一次连接在电脑上点允许就行。")
             case .register: Text("注册后会给你一个恢复码，请抄下来：忘了密码或设备都丢了时靠它找回。")
             case .reset: Text("恢复码是注册时给你的那串字符。")
             }

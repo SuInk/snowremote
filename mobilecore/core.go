@@ -32,6 +32,7 @@ import (
 	"anyremote/internal/discovery"
 	"anyremote/internal/protocol"
 	"anyremote/internal/remotedesk"
+	"anyremote/internal/securechan"
 	"anyremote/internal/sshconn"
 	"anyremote/internal/tailnet"
 	"anyremote/internal/wgnet"
@@ -76,6 +77,7 @@ const (
 	ErrCodeNotOnAccount = "not_on_account"    // the computer takes neither this device's AnyRemote account nor its Tailscale account
 	ErrCodeNotOnTailnet = ErrCodeNotOnAccount // the older name
 	ErrCodeDenied       = "denied"            // the person at the computer said no, or nobody answered
+	ErrCodeWrongHost    = "wrong_host"        // another computer answered than the one picked
 	ErrCodeNetwork      = "network"           // anything else
 	ErrCodeLost         = "lost"              // a connection that was up dropped
 )
@@ -92,7 +94,7 @@ type StateEvent struct {
 	// answered yet, so the connection may be gone.
 	Checking bool `json:"checking,omitempty"`
 	// ApprovalCode, while connecting: the computer is asking its person to let this device in and shows
-	// these same four digits.
+	// these same six digits.
 	ApprovalCode string `json:"approval_code,omitempty"`
 	// Route is "tailnet" when the connection goes through this app's own Tailscale node; then
 	// TailnetPath says how WireGuard carries it: "direct" (device to device, at TailnetAddr) or
@@ -152,7 +154,8 @@ type AudioSink interface {
 // Core is one device's connection to a computer, with its identity.
 type Core struct {
 	// pin is a pairing code sent when connecting (SetPIN), for a computer started with -pin.
-	pin string
+	pin        string
+	expectHost string // the computer the next Connect is for (SetExpectedHost)
 	// askToConnect is SetAskToConnect's.
 	askToConnect atomic.Bool
 
@@ -279,21 +282,27 @@ func (c *Core) Connect(endpoints string) {
 		return
 	}
 	seq, ctx := c.begin()
+	c.mu.Lock()
+	expect := c.expectHost
+	c.mu.Unlock()
 	c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: cands[0]})
-	go func() {
-		// Happy-Eyeballs race across LAN and Tailscale/WireGuard candidates, keeping the winning
-		// TCP connection open so WebSocket + E2EE handshake starts immediately with no second dial.
-		began := time.Now()
-		ep, preConn, preVia := clientconn.RaceEndpoints(ctx, cands)
-		if !c.current(seq) {
-			if preConn != nil {
-				_ = preConn.Close()
-			}
-			return
+	go c.race(ctx, seq, cands, expect)
+}
+
+// race dials the first of cands to answer.
+func (c *Core) race(ctx context.Context, seq uint64, cands []string, expect string) {
+	// Happy-Eyeballs race across LAN and Tailscale/WireGuard candidates, keeping the winning
+	// TCP connection open so WebSocket + E2EE handshake starts immediately with no second dial.
+	began := time.Now()
+	ep, preConn, preVia := clientconn.RaceEndpoints(ctx, cands)
+	if !c.current(seq) {
+		if preConn != nil {
+			_ = preConn.Close()
 		}
-		log.Printf("[mobilecore] connect %v: trying %s, after %d ms (reached: %v)", cands, ep, time.Since(began).Milliseconds(), preConn != nil)
-		c.dial(ctx, seq, ep, tailnetFallback(cands, ep), preConn, preVia)
-	}()
+		return
+	}
+	log.Printf("[mobilecore] connect %v: trying %s, after %d ms (reached: %v)", cands, ep, time.Since(began).Milliseconds(), preConn != nil)
+	c.dial(ctx, seq, ep, cands, expect, preConn, preVia)
 }
 
 // Disconnect closes the connection, or stops one being made.
@@ -363,15 +372,29 @@ func tailnetFallback(cands []string, ep string) string {
 // itself, which would put a question on a screen nobody here is thinking of.
 func (c *Core) SetAskToConnect(on bool) { c.askToConnect.Store(on) }
 
-func (c *Core) dial(ctx context.Context, seq uint64, endpoint, fallback string, preConn net.Conn, preVia bool) {
+// SetExpectedHost says which computer the next Connect is for, by its ID: any other that answers at
+// its address is refused, whatever it calls itself, for only the computer has the key the ID is made
+// from. "" (an address typed in), or a list entry's ID that isn't a computer's, expects none.
+func (c *Core) SetExpectedHost(hostID string) {
+	if !securechan.IsHostID(hostID) {
+		hostID = ""
+	}
+	c.mu.Lock()
+	c.expectHost = hostID
+	c.mu.Unlock()
+}
+
+func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []string, expect string, preConn net.Conn, preVia bool) {
 	var cli *clientconn.Client
+	fallback := tailnetFallback(cands, endpoint)
 	// With a Tailscale address left to try, that comes first: the computer may know the device there.
 	// Over Tailscale it asks too: the first time, a device on the computer's own account needs a yes.
 	ask := c.askToConnect.Load() && fallback == ""
 	began := time.Now()
 	cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
-		Context:     ctx,
-		AskApproval: ask,
+		Context:        ctx,
+		AskApproval:    ask,
+		ExpectedHostID: expect,
 		OnApproval: func(code string, h protocol.HostInfo) {
 			if c.current(seq) {
 				c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: endpoint, Host: h, ApprovalCode: code})
@@ -511,11 +534,16 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint, fallback string, 
 		if ask && !overlay(endpoint) && code == ErrCodeNotOnAccount {
 			msg = "登录同一账号，或在电脑设置里打开「允许局域网设备请求连接」"
 		}
+		// Another computer has this address now (or pretends to): the one picked may be at the others.
+		if rest := without(cands, endpoint); code == ErrCodeWrongHost && len(rest) > 0 {
+			c.race(ctx, seq, rest, expect)
+			return
+		}
 		// Refused by the computer (the phone is on none of its accounts), or not reached at all
 		// (the phone is away from that network): Tailscale is tried next.
 		if (code == ErrCodeNotOnAccount || code == ErrCodeDenied || code == ErrCodeNetwork) && fallback != "" && c.current(seq) {
 			log.Printf("[mobilecore] trying %s over Tailscale", fallback)
-			c.dial(ctx, seq, fallback, "", nil, false)
+			c.dial(ctx, seq, fallback, nil, expect, nil, false)
 			return
 		}
 		c.setState(StateEvent{Phase: PhaseFailed, Endpoint: endpoint, Host: snap.Host, ErrorCode: code, ErrorMessage: msg})
@@ -554,6 +582,8 @@ func classify(err error) (code, message string) {
 	switch {
 	case errors.Is(err, clientconn.ErrSelfConnect):
 		return ErrCodeSelf, "这是本机自己，不能连接并控制本机"
+	case errors.Is(err, securechan.ErrHostIDMismatch):
+		return ErrCodeWrongHost, "这个地址上不是你要连的那台电脑，已停止连接"
 	case errors.As(err, &denied) && denied.Reason != "":
 		return ErrCodeDenied, denied.Reason
 	case errors.Is(err, clientconn.ErrPINRequired), strings.Contains(msg, "Tailscale"), strings.Contains(msg, "同一账号"), strings.Contains(msg, "AnyRemote 账号"):
@@ -582,6 +612,16 @@ func untried(cands []string, onOverlay func(string) bool) string {
 		}
 	}
 	return cands[0]
+}
+
+func without(cands []string, ep string) []string {
+	var out []string
+	for _, c := range cands {
+		if c != ep {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 func splitList(s string) []string {

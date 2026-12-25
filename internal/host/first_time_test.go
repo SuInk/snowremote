@@ -13,9 +13,9 @@ import (
 	"anyremote/internal/tailnet"
 )
 
-// A device on the computer's Tailscale account by a Tailscale app of its own is asked about until it
-// was allowed: before that it gets nothing, not even a still, also when it was let in unasked before.
-// One on it by the Tailscale built into AnyRemote comes in, as does any where nobody can be asked.
+// A device on the computer's Tailscale account is asked about until it was allowed, whatever name it
+// has there: before that it gets nothing, not even a still. Only one let in unasked by an older version
+// as the Tailscale built into AnyRemote keeps coming in, by its key.
 func TestSameTailscaleAccountAsksFirst(t *testing.T) {
 	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir()})
 	if err != nil {
@@ -72,10 +72,10 @@ func TestSameTailscaleAccountAsksFirst(t *testing.T) {
 		}
 	}
 
-	// Nobody to ask (anyremoted): in, as before.
+	// Nobody to ask: not in.
 	pc := device()
-	letIn("nobody to ask", connect(pc, false, false), 0)
-	srv.RemoveTrustedPeer(pc.Identity().DeviceID)
+	refused("nobody to ask", connect(pc, false, false), 0)
+	refused("nobody to ask, asking", connect(pc, true, false), 0)
 	// Let in unasked by an older version: trusted, but never allowed.
 	if err := srv.TrustUnasked(pc.Identity().DeviceID, "leisure", pc.Identity().PublicKeyBase64()); err != nil {
 		t.Fatal(err)
@@ -104,10 +104,15 @@ func TestSameTailscaleAccountAsksFirst(t *testing.T) {
 	peer.Store(ownApp)
 	refused("removed", connect(pc, false, false), 1)
 
-	// The Tailscale built into AnyRemote: straight in, unless the account may not control this computer.
+	// A name like the Tailscale built into AnyRemote gives itself opens nothing.
 	phone := device()
 	peer.Store(builtIn)
-	letIn("built in", connect(phone, false, false), 1)
+	refused("only named so", connect(phone, false, false), 1)
+	// One an older version let in that way stays in, unless the account may not control this computer.
+	if err := srv.TrustUnasked(phone.Identity().DeviceID, "iPhone", phone.Identity().PublicKeyBase64()); err != nil {
+		t.Fatal(err)
+	}
+	letIn("built in, known", connect(phone, false, false), 1)
 	srv.SetAccess(false, false)
 	refused("built in, account off", connect(phone, false, false), 1)
 	srv.SetAccess(true, false)

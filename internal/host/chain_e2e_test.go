@@ -1,12 +1,14 @@
 package host_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"anyremote/internal/auth"
 	"anyremote/internal/clientconn"
 	"anyremote/internal/devicechain"
+	"anyremote/internal/host"
 )
 
 // chain builds an account's device chain the way the devices on it would sign it.
@@ -201,6 +203,17 @@ func TestChainComputerRemovedTrustsNobody(t *testing.T) {
 	if err := srv.SetAccountChain("acct-3", acct.records()); err != nil {
 		t.Fatal(err)
 	}
+	// Allowed at the computer once: from then on it takes the phone's word about the account.
+	srv.SetAccess(true, false)
+	srv.SetAccountOnly(true)
+	srv.SetPairingApprover(func(context.Context, host.PairingRequest) bool { return true })
+	if err := phone.SetAccountChain("acct-3", acct.records()); err != nil {
+		t.Fatal(err)
+	}
+	if err := ask(endpoint, phone); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the phone to be gone", func() bool { return len(srv.ActiveClients()) == 0 })
 	acct.remove(signerOf(t, phone), hostStore)
 	if err := phone.SetAccountChain("acct-3", acct.records()); err != nil {
 		t.Fatal(err)

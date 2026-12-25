@@ -625,8 +625,8 @@ func Hostname(name string) string {
 type Owned struct {
 	Login string // the Tailscale account it is on
 	Same  bool   // that is this machine's account too
-	// BuiltIn: it is on the tailnet by the Tailscale built into AnyRemote, which someone signed in to
-	// there, and not by a Tailscale app of its own.
+	// BuiltIn: it is named as the Tailscale built into AnyRemote names itself. Anyone can take such a
+	// name, so it is never a reason to let a device in.
 	BuiltIn bool
 }
 
