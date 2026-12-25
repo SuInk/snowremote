@@ -22,8 +22,9 @@ type accountAccess struct {
 	AccountID string `json:"account_id"`
 	Seq       uint64 `json:"seq"` // the last record judged, and its hash
 	Head      string `json:"head"`
-	// RecoveryOK: the chain's recovery key was set by a device let in here, or by the first device of the
-	// account the person signed this computer in to.
+	// RecoveryOK: the chain's recovery key was set by this computer or a device let in here. Being signed in
+	// to the account says nothing about who made it: a stolen way to sign in may have been moved to a
+	// stranger's.
 	RecoveryOK bool                     `json:"recovery_ok"`
 	Devices    map[string]accountDevice `json:"devices"`
 }
@@ -115,7 +116,7 @@ func (j *judge) take(r devicechain.Record) {
 	j.note(r)
 	switch r.Op {
 	case devicechain.OpGenesis:
-		j.a.RecoveryOK = true
+		j.a.RecoveryOK = j.counts(r) // asked again: its key is known only now
 	case devicechain.OpAdd:
 		if r.Signer == self && r.DeviceID != self {
 			j.a.Devices[r.DeviceID] = j.devs[r.DeviceID]

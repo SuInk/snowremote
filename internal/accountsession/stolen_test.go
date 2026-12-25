@@ -118,3 +118,64 @@ func TestOwnMergeKeepsDevices(t *testing.T) {
 		})
 	}
 }
+
+// As above, and the person signs out at the computer and in again the way they always did, which is now the
+// thief's account. A phone they allow after that stays in too.
+func TestSignedInAgainToAStrangersAccount(t *testing.T) {
+	svc := githubService(t)
+	mac, phone, thief := newSession(t, "Mac"), newSession(t, "iPhone"), newSession(t, "thief")
+	mac.Store.KeepAccess()
+	if _, err := mac.GitHubSignIn(svc, "42", "v"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mac.CreateNew(); err != nil {
+		t.Fatal(err)
+	}
+	theirs, err := thief.Register(svc, "thief", "correct horse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, err := thief.LinkGitHub("42", "v"); err != nil || st.Merge == nil {
+		t.Fatalf("no offer: %+v %v", st, err)
+	}
+	if _, err := thief.Merge(); err != nil {
+		t.Fatal(err)
+	}
+	if err := mac.SignOut(); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []*Session{mac, phone} {
+		if st, err := s.GitHubSignIn(svc, "42", "v"); err != nil || st.AccountID != theirs.AccountID {
+			t.Fatalf("on %+v, %v", st, err)
+		}
+	}
+	if _, err := mac.Status(); err != nil {
+		t.Fatal(err)
+	}
+	id, thiefID := phone.Store.Identity(), thief.Store.Identity()
+	if err := mac.Store.TrustAllowed(id.DeviceID, "iPhone", id.PublicKeyBase64()); err != nil {
+		t.Fatal(err)
+	}
+
+	rec, err := devicechain.RecoverySigner(theirs.RecoveryCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thief.mu.Lock()
+	ctx, cancel := thief.ctx()
+	err = thief.appendRecord(ctx, rec, devicechain.Record{Op: devicechain.OpRemove, DeviceID: id.DeviceID})
+	cancel()
+	thief.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, err := mac.Status(); err != nil || st.AccountID != theirs.AccountID {
+		t.Fatalf("on %+v, %v", st, err)
+	}
+	if !mac.Store.IsTrusted(id.DeviceID, id.PublicKeyBase64()) {
+		t.Fatal("the phone is locked out")
+	}
+	if mac.Store.IsTrusted(thiefID.DeviceID, thiefID.PublicKeyBase64()) {
+		t.Fatal("the thief came in")
+	}
+}
