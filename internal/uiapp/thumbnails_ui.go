@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/protocol"
+	"anyremote/internal/securechan"
 )
 
 // Window thumbnails: while the windows page is open, the app asks the computer for a small still of
@@ -129,10 +130,14 @@ func (a *App) maybeRemotePeek(pc sideComputer, width int) {
 	a.remotePeekAt[pc.ep] = time.Now()
 	key, store := pc.ep, a.authStore
 	host, noWallpaper := pc.id, a.wallpaperOf(pc.id) == nil
+	expect := ""
+	if securechan.IsHostID(pc.id) {
+		expect = pc.id
+	}
 	go func() {
 		got := make(chan struct{}, 4)
 		cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
-			Endpoint: key, Store: store, ForceTCP: true, Peek: true,
+			Endpoint: key, Store: store, ForceTCP: true, Peek: true, ExpectedHostID: expect,
 			DialTimeout: 4 * time.Second,
 			Callbacks: clientconn.Callbacks{OnThumbnail: func(th protocol.WindowThumbnail) {
 				img, err := jpeg.Decode(bytes.NewReader(th.JPEG))

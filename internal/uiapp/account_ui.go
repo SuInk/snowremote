@@ -631,7 +631,7 @@ func (a *App) renderAccountPage(c *ui.Context) {
 	}
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().MaxWidth(560).AlignSelf(ui.Center).Padding(8, 16, a.tabBarReserve(bottomSafe), 16).Gap(24).Children(func() {
-			ui.Text(c, tr("同一个 AnyRemote 账号里的电脑和手机互相信任，连接时不用配对码。新设备登录同一个账号就会自动加入。")).
+			ui.Text(c, tr("登录同一个 AnyRemote 账号的电脑和手机会自动加入，不用配对码。新设备第一次连接要在电脑上点允许，以后直接连。")).
 				FontSize(14).LineHeight(1.5).TextColor(t.TextMuted).Padding(0, 4)
 
 			switch {
@@ -837,7 +837,7 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 		a.acctUserDraft = a.settings.AccountUser
 	}
 	home := a.signInHome(c)
-	title, action, note := tr("登录 AnyRemote"), tr("登录"), tr("同一账号里的电脑和手机连接时不用配对码。")
+	title, action, note := tr("登录 AnyRemote"), tr("登录"), tr("同一账号里的电脑和手机不用配对码，第一次连接在电脑上点允许就行。")
 	email := a.emailForm()
 	asking := a.askingNewWay()
 	switch {

@@ -1,12 +1,14 @@
 package host_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"anyremote/internal/auth"
 	"anyremote/internal/clientconn"
 	"anyremote/internal/devicechain"
+	"anyremote/internal/host"
 )
 
 // chain builds an account's device chain the way the devices on it would sign it.
@@ -145,7 +147,7 @@ func TestChainDevicesConnectWithoutPairingCode(t *testing.T) {
 }
 
 // A computer whose chain is behind learns the newer records from the device connecting, so a phone
-// added while the computer was offline gets in with no code, and a removal another device knows of
+// added while the computer was offline can ask to be allowed, and a removal another device knows of
 // reaches the computer the same way.
 func TestChainBroughtByConnectingDevice(t *testing.T) {
 	hostDir := t.TempDir()
@@ -165,9 +167,15 @@ func TestChainBroughtByConnectingDevice(t *testing.T) {
 	if err := phone.SetAccountChain("acct-2", acct.records()); err != nil {
 		t.Fatal(err)
 	}
-	cli, err := connectNoPIN(endpoint, phone)
+	srv.SetAccess(true, false)
+	srv.SetAccountOnly(true)
+	srv.SetPairingApprover(func(context.Context, host.PairingRequest) bool { return true })
+	if err := plain(endpoint, phone); err == nil {
+		t.Fatal("in on another device's word")
+	}
+	cli, _, err := clientconn.Connect(clientconn.ConnectOptions{Endpoint: endpoint, Store: phone, ForceTCP: true, AskApproval: true})
 	if err != nil {
-		t.Fatalf("the phone should bring the computer up to date and get in: %v", err)
+		t.Fatalf("the phone should bring the computer up to date and be allowed: %v", err)
 	}
 	defer cli.Close()
 
@@ -201,6 +209,17 @@ func TestChainComputerRemovedTrustsNobody(t *testing.T) {
 	if err := srv.SetAccountChain("acct-3", acct.records()); err != nil {
 		t.Fatal(err)
 	}
+	// Allowed at the computer once: from then on it takes the phone's word about the account.
+	srv.SetAccess(true, false)
+	srv.SetAccountOnly(true)
+	srv.SetPairingApprover(func(context.Context, host.PairingRequest) bool { return true })
+	if err := phone.SetAccountChain("acct-3", acct.records()); err != nil {
+		t.Fatal(err)
+	}
+	if err := ask(endpoint, phone); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the phone to be gone", func() bool { return len(srv.ActiveClients()) == 0 })
 	acct.remove(signerOf(t, phone), hostStore)
 	if err := phone.SetAccountChain("acct-3", acct.records()); err != nil {
 		t.Fatal(err)

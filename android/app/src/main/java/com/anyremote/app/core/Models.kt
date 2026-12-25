@@ -324,9 +324,13 @@ data class ConnectFailure(
         fun of(s: ConnectionState, signedOut: Boolean, onTailscale: Boolean = false): ConnectFailure = when (s.errorCode) {
             Mobilecore.ErrCodeNotOnAccount -> ConnectFailure(
                 "需登录", "这部手机和电脑不在同一个账号，电脑没让它连。",
-                (if (signedOut) "手机和电脑登录同一个账号，就能连上。" else "在这台电脑的 AnyRemote 里登录你的账号，就能连上。") +
+                (if (signedOut) "手机和电脑登录同一个账号，再在电脑上点「允许」，就能连上。" else "在这台电脑的 AnyRemote 里登录你的账号，再在电脑上点「允许」，就能连上。") +
                     "在同一个 Wi-Fi 下，也可以在电脑的 AnyRemote 设置里打开「允许局域网设备请求连接」。",
                 offerSignIn = signedOut, answered = true,
+            )
+            Mobilecore.ErrCodeWrongHost -> ConnectFailure(
+                "不是这台", "这个地址上回应的不是你要连的那台电脑，已停止连接。",
+                "可能是地址换给了别的设备，也可能有人在冒充。如果这台电脑刚重装过，请从列表里删掉它，再重新添加。",
             )
             Mobilecore.ErrCodeDenied -> ConnectFailure("连不上", s.errorMessage, "要连的话，过半分钟点「重新连接」，再在电脑上点「允许」。", answered = true)
             Mobilecore.ErrCodeSelf -> ConnectFailure("连不上", s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："), "")

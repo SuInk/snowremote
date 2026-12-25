@@ -14,6 +14,7 @@ import (
 
 	"anyremote/internal/clientconn"
 	"anyremote/internal/protocol"
+	"anyremote/internal/securechan"
 )
 
 // MARK: - Apps by computer
@@ -182,6 +183,10 @@ func (a *App) startPeek(sc sideComputer) {
 	p := &peekHost{id: sc.id, name: sc.name, ep: sc.ep, gen: a.peekGen}
 	a.peeks[sc.id] = p
 	id, gen := sc.id, p.gen
+	expect := ""
+	if securechan.IsHostID(id) {
+		expect = id
+	}
 	eps := sc.eps
 	if len(eps) == 0 {
 		eps = []string{sc.ep}
@@ -206,6 +211,7 @@ func (a *App) startPeek(sc sideComputer) {
 			ForceTCP:            true, // stills and lists only: no need for the UDP path
 			PreDialedConn:       preConn,
 			PreDialedViaTailnet: preVia,
+			ExpectedHostID:      expect,
 			Callbacks: clientconn.Callbacks{
 				OnSnapshot: func(s protocol.StateSnapshot) {
 					a.runUI(func() {
