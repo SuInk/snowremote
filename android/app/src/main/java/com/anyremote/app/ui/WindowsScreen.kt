@@ -1,5 +1,6 @@
 package com.anyremote.app.ui
 
+import com.anyremote.app.core.ComputerPlace
 import androidx.compose.animation.core.tween
 import android.graphics.Bitmap
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -126,21 +127,21 @@ import kotlinx.coroutines.launch
 fun WindowsScreen(model: AppModel) {
     val snap = model.snapshot?.takeIf { model.connection.connected }
     val bar = rememberPageBar()
-    var picking by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf<Computer?>(null) }
     val others = otherComputers(model, snap?.host?.hostId)
     // No computer to list windows of: the computers, one tap from their windows.
     val none = snap == null && others.isEmpty()
     Scaffold(
         topBar = {
             TabTopBar("窗口", bar, "搜索应用或窗口", sorts = !none) {
-                IconButton(onClick = { picking = true }, enabled = snap != null) { Icon(Icons.Filled.Add, "选要显示的应用") }
+                IconButton(onClick = { picking = snap?.let { computerOf(model, it.host) } }, enabled = snap != null) { Icon(Icons.Filled.Add, "选要显示的应用") }
             }
         },
     ) { inner ->
         Box(Modifier.padding(top = inner.calculateTopPadding()).fillMaxSize()) {
             if (none) ComputerList(model, query = bar.q)
             else if (bar.sorting) SortPage(model, model.lists.windowSort, { model.lists.windowSort = it }, sortGroups(model, snap, others))
-            else WindowList(model, snap, others, bar.q)
+            else WindowList(model, snap, others, bar.q) { picking = it }
             // Fresh stills while the page is in view (not under a remote window).
             if (snap != null) LaunchedEffect(Unit) {
                 while (true) {
@@ -156,7 +157,7 @@ fun WindowsScreen(model: AppModel) {
             }
         }
     }
-    if (picking && snap != null) PickAppsSheet(model, snap) { picking = false }
+    picking?.let { PickAppsSheet(model, it) { picking = null } }
 }
 
 /// The computers with a section of their own, besides the connected one.
@@ -189,19 +190,22 @@ private fun sortGroups(model: AppModel, snap: StateSnapshot?, others: List<Compu
     }
 }
 
-/// 窗口 › +: every app with a window open on the computer, a tick on the ones on the page.
+/// 窗口 › +: the apps with a window open on the computer, or that had one when it was last connected; a
+/// tick on the ones on the page.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PickAppsSheet(model: AppModel, snapshot: StateSnapshot, close: () -> Unit) {
-    val host = snapshot.host.hostId
+private fun PickAppsSheet(model: AppModel, c: Computer, close: () -> Unit) {
+    val live = model.snapshot?.takeIf { model.connection.connected && it.host.hostId == c.id }
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    val apps = (live?.let { SeenApp.from(it.apps) } ?: model.lists.seen[c.id].orEmpty()).sortedWith(compareBy(byName) { it.name })
     ModalBottomSheet(onDismissRequest = close) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp)) {
             Text("选要显示的应用", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-            openApps(snapshot).sortedWith(compareBy(byName) { it.name }).forEach { app ->
-                val on = app.id in model.lists.pickedOn(host)
+            apps.forEach { app ->
+                val on = app.id in model.lists.pickedOn(c.id)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().toggleable(on, role = Role.Checkbox) { model.lists.togglePicked(host, app.id) }.padding(horizontal = 24.dp, vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth().toggleable(on, role = Role.Checkbox) { model.lists.togglePicked(c.id, app.id) }.padding(horizontal = 24.dp, vertical = 8.dp),
                 ) {
                     AppIcon(model, app.id, app.name, 34.dp)
                     Spacer(Modifier.width(12.dp))
@@ -210,9 +214,14 @@ private fun PickAppsSheet(model: AppModel, snapshot: StateSnapshot, close: () ->
                 }
             }
             Text(
-                "选了应用后，窗口页只显示它们；一个都不选，就显示所有打开的窗口。",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                when {
+                    live != null -> "选了应用后，窗口页只显示它们；一个都不选，就显示所有打开的窗口。"
+                    apps.isEmpty() -> "还没有这台电脑的记录。连接后，这里会列出它开着的应用。"
+                    else -> "这些是上次连接时开着的应用。要选别的，先连接这台电脑。"
+                },
+                style = MaterialTheme.typography.bodySmall, color = quiet, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
             )
+            if (live == null) TextButton(onClick = { close(); model.open(ComputerPlace.WINDOWS, c) }, modifier = Modifier.padding(horizontal = 12.dp)) { Text("连接这台电脑") }
         }
     }
 }
@@ -230,7 +239,7 @@ private fun matches(app: AppEntry, w: WindowInfo?, q: String) =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun WindowList(model: AppModel, snapshot: StateSnapshot?, others: List<Computer>, query: String) {
+private fun WindowList(model: AppModel, snapshot: StateSnapshot?, others: List<Computer>, query: String, add: (Computer) -> Unit) {
     var refreshing by remember { mutableStateOf(false) }
     var sheetFor by remember { mutableStateOf<Pair<AppEntry, WindowInfo>?>(null) }
     var resizeFor by remember { mutableStateOf<WindowInfo?>(null) }
@@ -308,7 +317,7 @@ private fun WindowList(model: AppModel, snapshot: StateSnapshot?, others: List<C
                 }
 
                 if (query.isEmpty() || rows.isNotEmpty()) item(key = "h:windows") {
-                    ComputerHeader(nameOf(model, snapshot.host), "已连接", true) { if (query.isEmpty()) ComputerDots(model, computerOf(model, snapshot.host), AppModel.Tab.WINDOWS) }
+                    ComputerHeader(nameOf(model, snapshot.host), "已连接", true) { if (query.isEmpty()) computerOf(model, snapshot.host).let { c -> HeaderActions(model, c, AppModel.Tab.WINDOWS, "给 ${c.name} 添加窗口") { add(c) } } }
                 }
                 if (nothing) item(key = "empty") { EmptyWindows(model, snapshot) }
                 else if (rows.isEmpty() && query.isEmpty()) item(key = "none") {
@@ -333,7 +342,7 @@ private fun WindowList(model: AppModel, snapshot: StateSnapshot?, others: List<C
                 }
             }
             elsewhere.forEach { (c, apps) ->
-                item(key = "h:${c.id}") { ComputerHeader(c.name, headerState(model, c), c.found) { if (query.isEmpty()) ComputerDots(model, c, AppModel.Tab.WINDOWS) } }
+                item(key = "h:${c.id}") { ComputerHeader(c.name, headerState(model, c), c.found) { if (query.isEmpty()) HeaderActions(model, c, AppModel.Tab.WINDOWS, "给 ${c.name} 添加窗口") { add(c) } } }
                 itemsIndexed(apps, key = { _, it -> "o:${c.id}/${it.id}" }) { i, app ->
                     CardPart(i == 0, i == apps.size - 1) {
                         val added = app.id in lists.pickedOn(c.id)

@@ -128,7 +128,7 @@ struct TerminalsView: View {
                         if q.isEmpty {
                             HStack(spacing: 0) {
                                 ComputerDots(id: here, name: name(of: snap), page: .terminals).padding(.trailing, 6)
-                                NewTerminalButton(name: name(of: snap)) { model.go(to: .newTerminal) }
+                                HeaderPlus(label: "在 \(name(of: snap)) 上新建终端") { model.go(to: .newTerminal) }
                             }
                         }
                     }
@@ -147,7 +147,7 @@ struct TerminalsView: View {
                         if q.isEmpty {
                             HStack(spacing: 0) {
                                 ComputerDots(id: c.id, name: displayName(c), page: .terminals).padding(.trailing, 6)
-                                NewTerminalButton(name: displayName(c)) { model.open(.newTerminal, on: c) }
+                                HeaderPlus(label: "在 \(displayName(c)) 上新建终端") { model.open(.newTerminal, on: c) }
                             }
                         }
                     }
@@ -185,9 +185,9 @@ struct TerminalsView: View {
     }
 }
 
-/// + by a computer's ⋯: a new terminal there. Not connected yet, it connects first.
-private struct NewTerminalButton: View {
-    let name: String
+/// + by a computer's ⋯: a new terminal there (not connected yet, it connects first), or an app for 窗口.
+struct HeaderPlus: View {
+    let label: String
     let action: () -> Void
 
     var body: some View {
@@ -201,7 +201,7 @@ private struct NewTerminalButton: View {
         .buttonStyle(.plain)
         .padding(.vertical, -6)
         .padding(.trailing, -10)
-        .accessibilityLabel("在 \(name) 上新建终端")
+        .accessibilityLabel(label)
     }
 }
 
