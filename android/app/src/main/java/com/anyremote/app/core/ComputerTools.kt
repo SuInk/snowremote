@@ -73,7 +73,7 @@ class ComputerTools private constructor(private val model: AppModel) {
                 val conn = model.connection
                 if (conn.connected && conn.host.hostId != before) break // it, or another computer picked meanwhile
                 if (conn.connecting) continue
-                all().firstOrNull { it.id == c.id }?.let { model.connect(model.endpoints(it), keepWanted = model.wantedHost == c.id) }
+                all().firstOrNull { it.id == c.id }?.let { model.connect(model.endpoints(it), it.id, keepWanted = model.wantedHost == c.id) }
             }
             waking = waking - c.id
         }

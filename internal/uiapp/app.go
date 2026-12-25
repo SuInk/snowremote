@@ -12,6 +12,7 @@ import (
 	"net"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,6 +30,7 @@ import (
 	"anyremote/internal/host"
 	"anyremote/internal/platform"
 	"anyremote/internal/protocol"
+	"anyremote/internal/securechan"
 	"anyremote/internal/sshconn"
 	"anyremote/internal/tailnet"
 	"anyremote/internal/wgnet"
@@ -192,6 +194,7 @@ type App struct {
 	endpointInput    string
 	desiredEndpoint  string
 	desiredEndpoints []string
+	desiredHost      string // the ID of the computer picked, "" when only its address is known
 	dialCancel       context.CancelFunc
 	reconnecting     bool
 	reconnectAttempt int
@@ -828,11 +831,12 @@ func (a *App) startEmbeddedHost() {
 		a.localHostErr = fmt.Sprintf(tr("端口 %d 已被占用"), protocol.DefaultPort)
 		return
 	}
-	// Devices on this computer's AnyRemote account, or on its Tailscale account: no pairing code, no asking.
+	// Devices on this computer's AnyRemote or Tailscale account, each once allowed here.
 	srv.SetAccess(!a.settings.AccountControlOff, false)
 	srv.SetAccountOnly(true)
 	srv.SetPairingApprover(a.askLANDevice)
 	srv.SetLANAsking(!a.settings.LANAskOff)
+	srv.SetChainRefresh(func() { a.runUI(a.refreshAccount) })
 	srv.SetClipboardSharing(!a.settings.ClipboardShareOff)
 	srv.OnDeviceConnected(a.noteDeviceConnected)
 	a.localHost = srv
@@ -1786,6 +1790,7 @@ func (a *App) connectToEndpoints(rawCands []string) {
 	a.disconnectRemote()
 	a.desiredEndpoint = endpoint
 	a.desiredEndpoints = cands
+	a.desiredHost = a.hostAt(cands)
 	a.connecting = true
 	a.connectingSince = time.Now()
 	if a.win != nil {
@@ -1798,6 +1803,23 @@ func (a *App) connectToEndpoints(rawCands []string) {
 	a.reconnectSeq++
 	seq := a.reconnectSeq
 	a.dialEndpointAsync(endpoint, false, seq)
+}
+
+// hostAt is the ID of the computer listed at cands, "" when none is, or several are: whoever answers
+// there must be that one (clientconn.ConnectOptions.ExpectedHostID).
+func (a *App) hostAt(cands []string) string {
+	found := ""
+	for _, dh := range a.discovered {
+		id := dh.Host.HostID
+		if !securechan.IsHostID(id) || !slices.ContainsFunc(append([]string{dh.Endpoint}, dh.Others...), func(ep string) bool { return slices.Contains(cands, ep) }) {
+			continue
+		}
+		if found != "" && found != id {
+			return ""
+		}
+		found = id
+	}
+	return found
 }
 
 // isOwnEndpoint reports whether an endpoint is this device's own host: a loopback address. The host
@@ -1853,6 +1875,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 	dialCtx, dialCancel := context.WithCancel(a.scanCtx)
 	a.dialCancel = dialCancel
 	rowEP := endpoint
+	expect := a.desiredHost
 	go func() {
 		defer dialCancel()
 		ep, preConn, preVia := clientconn.RaceEndpoints(dialCtx, cands)
@@ -2021,6 +2044,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			ForceTCP:            forceTCP,
 			PreDialedConn:       preConn,
 			PreDialedViaTailnet: preVia,
+			ExpectedHostID:      expect,
 			Callbacks:           makeCallbacks(),
 			Context:             dialCtx,
 			// Only for a computer the user picked, never for a connection the app makes by itself.
@@ -2029,14 +2053,21 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			OnApproval:  onApproval,
 		})
 		if err != nil && !errors.Is(err, clientconn.ErrSelfConnect) && dialCtx.Err() == nil {
-			if fb := overlayFallback(cands, ep); fb != "" {
+			fb := overlayFallback(cands, ep)
+			if fb == "" && errors.Is(err, securechan.ErrHostIDMismatch) {
+				// Another computer has this address now (or pretends to): the one picked may be at another.
+				if i := slices.IndexFunc(cands, func(c string) bool { return c != ep }); i >= 0 {
+					fb = cands[i]
+				}
+			}
+			if fb != "" {
 				cli, snap, err = clientconn.Connect(clientconn.ConnectOptions{
 					Endpoint:   fb,
 					Store:      a.authStore,
 					ICEServers: protocol.DefaultSTUN(),
 					ForceTCP:   forceTCP,
 					Callbacks:  makeCallbacks(),
-					Context:    dialCtx, AskApproval: mayAsk, OnApproval: onApproval,
+					Context:    dialCtx, ExpectedHostID: expect, AskApproval: mayAsk, OnApproval: onApproval,
 				})
 			}
 		}
@@ -2067,10 +2098,18 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					a.desiredEndpoint = ""
 					a.desiredEndpoints = nil
 					a.wantTerm, a.failedEP = nil, rowEP
-					a.failedMsg = tr("这台电脑没有接受连接：两台设备要登录同一个 Tailscale 账号")
+					a.failedMsg = tr("这台电脑没有接受连接：第一次连接，要有人在那台电脑上点允许")
 					if denied != nil {
 						a.failedMsg = denied.Reason
 					}
+					a.page = navDevices
+					return
+				}
+				if errors.Is(err, securechan.ErrHostIDMismatch) {
+					a.reconnecting = false
+					a.desiredEndpoint, a.desiredEndpoints = "", nil
+					a.wantTerm, a.failedEP = nil, rowEP
+					a.failedMsg = tr("这个地址上回应的不是你要连的那台电脑，已停止连接。可能是地址换给了别的设备，也可能有人在冒充")
 					a.page = navDevices
 					return
 				}
@@ -2099,6 +2138,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			a.rememberWake(snap.Host)
 			a.rememberTerminals(snap)
 			a.noteUsed(snap.Host.HostID)
+			a.desiredHost = snap.Host.HostID // reconnecting goes to this one only
 			a.forgetEndedTerms(snap)
 			a.sendQueued()
 			a.reconnecting = false

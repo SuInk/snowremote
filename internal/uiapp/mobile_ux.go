@@ -639,12 +639,12 @@ func (a *App) renderMobileStreamSheet(c *ui.Context, winInfo protocol.WindowInfo
 						ui.Row(c).FillWidth().Padding(11, 14).Gap(10).AlignItems(ui.Center).Children(func() {
 							sf(c, "lock.open", svgUnlock, 16).Color(t.Accent)
 							ui.Column(c).Grow(1).Gap(2).Children(func() {
-								lbl := tr("唤醒远端 Mac 屏幕")
+								lbl := tr("唤醒远端电脑屏幕")
 								if a.snapshot.Host.ScreenLocked {
-									lbl = tr("唤醒并自动解锁远端 Mac")
+									lbl = tr("唤醒并自动解锁远端电脑")
 								}
 								ui.Text(c, lbl).FontSize(13).Bold()
-								ui.Text(c, tr("使用本机加密保存的密码点亮并解锁 Mac")).FontSize(11).TextColor(t.TextMuted)
+								ui.Text(c, tr("使用本机加密保存的密码点亮并解锁电脑")).FontSize(11).TextColor(t.TextMuted)
 							})
 							if ui.PrimaryButton(c.Key("ms-ulk-btn"), tr("解锁")).Clicked() {
 								a.mobileSheetOpen = false

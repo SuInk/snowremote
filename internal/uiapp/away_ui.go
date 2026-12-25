@@ -45,8 +45,13 @@ func (a *App) renderOfflineHome(c *ui.Context, d sideDevice) {
 	t := c.Theme()
 	id := d.offline.DeviceID
 	screen := a.screenOf(id)
+	wall := a.wallpaperOf(id)
 	aspect := float32(16.0 / 10)
-	if screen != nil {
+	if wall != nil {
+		if w, h := wall.Size(); w > 0 && h > 0 {
+			aspect = float32(w) / float32(h)
+		}
+	} else if screen != nil {
 		if w, h := screen.bmp.Size(); w > 0 && h > 0 {
 			aspect = float32(w) / float32(h)
 		}
@@ -54,7 +59,10 @@ func (a *App) renderOfflineHome(c *ui.Context, d sideDevice) {
 	w, h, stacked := a.stageSize(c, aspect)
 	stage := func() {
 		ui.Box(c).Size(w, h).Radius(12).Clip().Background(ui.Hex("#141416")).Border(0.5, t.Text.Alpha(0.12)).Children(func() {
-			if screen != nil {
+			if wall != nil {
+				ui.Image(c, wall).Absolute().Fill().Fit(ui.Cover).Label(tr("桌面壁纸"))
+				ui.Box(c).Absolute().Fill().Background(ui.RGBA(0, 0, 0, 0.45))
+			} else if screen != nil {
 				ui.Image(c, screen.bmp).Absolute().Fill().Fit(ui.Contain).Label(tr("上次的画面"))
 				ui.Box(c).Absolute().Fill().Background(ui.RGBA(0, 0, 0, 0.55))
 				ui.Box(c).Absolute().Left(12).Top(12).Padding(4, 9).Radius(8).Background(ui.RGBA(0, 0, 0, 0.6)).Children(func() {

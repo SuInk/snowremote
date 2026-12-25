@@ -13,14 +13,15 @@ import (
 // MARK: - A device on the local network asks to connect
 //
 // With 允许局域网设备请求连接 on, a device on none of this computer's accounts may ask to control it from
-// the same network. The window comes forward with the question and the four digits the device shows too.
+// the same network. The window comes forward with the question and the six digits the device shows too.
 
 // lanAsk is the question on screen.
 type lanAsk struct {
 	name, code string
 	answer     chan bool // buffered: the first answer counts
 	open       bool
-	account    bool // on this computer's Tailscale account, by a Tailscale app of its own
+	account    bool // on this computer's Tailscale account
+	onAccount  bool // on this computer's AnyRemote account
 }
 
 func (q *lanAsk) say(ok bool) {
@@ -32,7 +33,7 @@ func (q *lanAsk) say(ok bool) {
 
 // askLANDevice asks the person here whether to let a device in (host.PairingApprover, called by the host).
 func (a *App) askLANDevice(ctx context.Context, req host.PairingRequest) bool {
-	q := &lanAsk{name: askerName(req.DeviceName), code: req.Code, answer: make(chan bool, 1), open: true, account: req.SameAccount}
+	q := &lanAsk{name: askerName(req.DeviceName), code: req.Code, answer: make(chan bool, 1), open: true, account: req.SameAccount, onAccount: req.OnAccount}
 	a.runUI(func() {
 		a.lanAsk = q
 		a.bringForward()
@@ -71,14 +72,17 @@ func (a *App) renderLANAskSheet(c *ui.Context) {
 	}
 	t := c.Theme()
 	note := tr("它在同一个局域网里，但不在你的账号上。允许后，它能看到并操作这台电脑，以后不再询问。")
-	if q.account {
-		note = tr("它登录了和你一样的 Tailscale 账号，但用的是单独安装的 Tailscale，还没在这台电脑上允许过。允许后，它能看到并操作这台电脑，以后不再询问。")
+	switch {
+	case q.onAccount:
+		note = tr("它登录了你的 AnyRemote 账号，但还没在这台电脑上允许过。允许后，它能看到并操作这台电脑，以后不再询问。不是你的设备就点不允许，并到账号里把它移除。")
+	case q.account:
+		note = tr("它登录了和你一样的 Tailscale 账号，但不在你的 AnyRemote 账号里，也没在这台电脑上允许过。允许后，它能看到并操作这台电脑，以后不再询问。")
 	}
 	macDialog(c, &q.open, fmt.Sprintf(tr("允许“%s”控制这台电脑吗？"), q.name),
 		note, func() {
 			ui.Column(c).FillWidth().Gap(6).Padding(6, 0).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, q.code).FontSize(34).FontWeight(600)
-				ui.Text(c, tr("先核对：对方设备上显示的也是这四个数字")).FontSize(12.5).TextColor(t.TextMuted)
+				ui.Text(c, tr("先核对：对方设备上显示的也是这六个数字")).FontSize(12.5).TextColor(t.TextMuted)
 			})
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)
@@ -103,7 +107,7 @@ func (a *App) renderAskingSheet(c *ui.Context) {
 		tr("第一次连接，要有人在那台电脑上点允许，才能看到并控制它。"), func() {
 			ui.Column(c).FillWidth().Gap(6).Padding(6, 0).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, a.askingCode).FontSize(34).FontWeight(600)
-				ui.Text(c, tr("那台电脑上显示的也应该是这四个数字")).FontSize(12.5).TextColor(t.TextMuted)
+				ui.Text(c, tr("那台电脑上显示的也应该是这六个数字")).FontSize(12.5).TextColor(t.TextMuted)
 			})
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)
