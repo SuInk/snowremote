@@ -3,6 +3,7 @@ package uiapp
 import (
 	"image/png"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -89,5 +90,48 @@ func TestAccountMenu(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	if tt.Frame(); a.page != navPreferences || a.prefsSub != "" {
 		t.Fatalf("设置: page %v %q", a.page, a.prefsSub)
+	}
+}
+
+// The admin console is offered to the accounts the service says may use it, and to nobody else; only a
+// path on the service is ever opened.
+func TestAdminConsoleEntry(t *testing.T) {
+	a, tt := deskWithAway(t, false)
+	a.page, a.prefsSub = navPreferences, "account"
+	tt.Frame()
+	if tt.HasText("管理后台") {
+		t.Fatal("offered to an account that may not use it")
+	}
+	for _, p := range []string{"https://evil.example/admin", ".evil.example/admin", "//evil.example"} {
+		if a.acctStatus.AdminPath = p; a.adminConsoleURL() != "" {
+			t.Fatalf("%q opens %s", p, a.adminConsoleURL())
+		}
+	}
+	a.acctStatus.AdminPath = "/admin/login/github"
+	tt.Frame()
+	saveSnap(t, tt, "admin_entry_prefs.png")
+	tt.Click("管理后台")
+	want := []string{"http://127.0.0.1:1/admin/login/github"}
+	if got := tt.OpenedURLs(); !slices.Equal(got, want) {
+		t.Fatalf("opened %v; texts: %v", got, tt.Texts())
+	}
+
+	a.page, a.prefsSub = navDevices, ""
+	tt.Frame()
+	r, ok := tt.Find("alice")
+	if !ok {
+		t.Fatalf("no account row; texts: %v", tt.Texts())
+	}
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	saveSnap(t, tt, "admin_entry_menu.png")
+	tt.Click("管理后台")
+	tt.Frame()
+	if got := tt.OpenedURLs(); !slices.Equal(got, append(want, want...)) {
+		t.Fatalf("from the menu: opened %v; texts: %v", got, tt.Texts())
+	}
+	a.acctStatus.AdminPath = ""
+	if a.adminConsoleURL() != "" {
+		t.Fatal("still offered")
 	}
 }
