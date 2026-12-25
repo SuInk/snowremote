@@ -411,13 +411,13 @@ func (a *App) renderOAuthButtons(c *ui.Context) {
 	if a.googleOn() {
 		ways = append(ways, way{"oauth-google", "Google", svgGoogleG, func() { a.signInWithGoogle(false) }})
 	}
-	if a.discordOn() {
+	if a.discordOn() && a.offersRareWay("discord") {
 		ways = append(ways, way{"oauth-discord", "Discord", svgDiscord, func() { a.signInWithDiscord(c, false) }})
 	}
 	if a.xOn() {
 		ways = append(ways, way{"oauth-x", "X", svgXMark, func() { a.signInWithCode(c, "x", false) }})
 	}
-	if a.vercelOn() {
+	if a.vercelOn() && a.offersRareWay("vercel") {
 		ways = append(ways, way{"oauth-vercel", "Vercel", svgVercel, func() { a.signInWithCode(c, "vercel", false) }})
 	}
 	if len(ways) == 0 && !a.passkeyOn() {
@@ -464,7 +464,7 @@ func (a *App) renderOAuthButtons(c *ui.Context) {
 		for _, w := range ways {
 			w := w
 			label := fmt.Sprintf(tr("使用 %s 登录"), w.name)
-			if button(w.key, label, label, func() { ui.Icon(c, w.icon).Size(16, 16).TextColor(t.Text) }).Clicked() && !a.acctBusy {
+			if button(w.key, label, label, func() { brandIcon(c, w.icon, 16) }).Clicked() && !a.acctBusy {
 				w.start()
 			}
 		}
@@ -475,7 +475,7 @@ func (a *App) renderOAuthButtons(c *ui.Context) {
 			for _, w := range ways[i:min(i+2, len(ways))] {
 				w := w
 				label := fmt.Sprintf(tr("使用 %s 登录"), w.name)
-				if button(w.key, label, w.name, func() { ui.Icon(c, w.icon).Size(15, 15).TextColor(t.Text) }).Grow(1).Basis(0).Clicked() && !a.acctBusy {
+				if button(w.key, label, w.name, func() { brandIcon(c, w.icon, 15) }).Grow(1).Basis(0).Clicked() && !a.acctBusy {
 					w.start()
 				}
 			}

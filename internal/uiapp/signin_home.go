@@ -12,9 +12,9 @@ import (
 
 // MARK: - 登录首页
 //
-// The Mac's sign-in sheet opens on a page with no fields: the app's icon, up to three large buttons
-// (GitHub, Google, then Apple or Passkey, as the service takes them), the other ways (Discord, Vercel,
-// and Tailscale, the other account a computer takes) as a row of small icon buttons, and 服务条款 and 隐私政策 at the very bottom. No email or password: those ways are off
+// The Mac's sign-in sheet opens on a page with no fields, laid out as the iPhone's: Tailscale, the
+// other account a computer takes, as the one large button, the ways into the AnyRemote account
+// (GitHub, Google, Apple, Passkey) as a row of round icons, and 服务条款 and 隐私政策 at the very bottom. No email or password: those ways are off
 // in the apps (the service keeps them; anyremote://auth/email still opens their form).
 //
 // While the service is asked which ways it takes, the page holds the buttons' places with a spinner;
@@ -33,6 +33,17 @@ func appIcon() *ui.Bitmap {
 	return appIconBitmap
 }
 
+// brandIcon is a provider's mark in its own colours; what has none of its own takes the text's.
+func brandIcon(c *ui.Context, svg *ui.SVG, size float32) {
+	ui.Image(c, svg).Size(size, size).TextColor(c.Theme().Text)
+}
+
+// offersRareWay: Discord and Vercel, which the service also takes, are shown only to someone whose
+// account was made with one: it is the way used last here, or they are signing in the old way.
+func (a *App) offersRareWay(provider string) bool {
+	return a.acctUseExisting || a.settings.LastSignInWay == provider
+}
+
 type signInWay struct {
 	key, name string
 	icon      func(c *ui.Context, size float32)
@@ -43,7 +54,7 @@ type signInWay struct {
 func (a *App) signInWays(c *ui.Context) []signInWay {
 	t := c.Theme()
 	svg := func(s *ui.SVG) func(*ui.Context, float32) {
-		return func(c *ui.Context, size float32) { ui.Icon(c, s).Size(size, size).TextColor(t.Text) }
+		return func(c *ui.Context, size float32) { brandIcon(c, s, size) }
 	}
 	var ways []signInWay
 	if a.githubOn() {
@@ -60,10 +71,10 @@ func (a *App) signInWays(c *ui.Context) []signInWay {
 			sf(c, "person.badge.key.fill", svgKey, size).Color(t.Text)
 		}, func() { a.signInWithPasskey(c) }})
 	}
-	if a.discordOn() {
+	if a.discordOn() && a.offersRareWay("discord") {
 		ways = append(ways, signInWay{"oauth-discord", "Discord", svg(svgDiscord), func() { a.signInWithDiscord(c, false) }})
 	}
-	if a.vercelOn() {
+	if a.vercelOn() && a.offersRareWay("vercel") {
 		ways = append(ways, signInWay{"oauth-vercel", "Vercel", svg(svgVercel), func() { a.signInWithCode(c, "vercel", false) }})
 	}
 	// The way used last comes first.
@@ -100,7 +111,7 @@ func (a *App) tailscaleSub() string {
 
 // tailscaleButton signs in to Tailscale on its own page, and closes the sheet it is in.
 func (a *App) tailscaleButton(c *ui.Context) ui.Element {
-	b := barButton(c, "oauth-tailscale", "circle.grid.3x3.fill", svgGrid, tr("用 Tailscale 登录"), "blue")
+	b := barButton(c, "oauth-tailscale", "circle.grid.3x3.fill", svgGrid, tr("用 Tailscale 登录"), "primary")
 	if b.Clicked() {
 		a.tailnetLogin(c)
 		a.signInOpen = false
@@ -131,14 +142,14 @@ func (a *App) renderSignInChoices(c *ui.Context) {
 	a.openPendingOAuthPage(c)
 	ways := a.signInWays(c)
 	if a.tailscaleOffered() {
-		a.tailscaleButton(c).Height(34).FillWidth()
+		a.tailscaleButton(c).Height(38).Radius(10).FillWidth()
 		ui.Row(c).FillWidth().Gap(10).Padding(10, 0, 4, 0).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Grow(1).Height(0.5).Background(t.Text.Alpha(0.14))
 			ui.Text(c, tr("或者用 AnyRemote 账号同步电脑列表")).FontSize(12).TextColor(t.TextMuted).SingleLine()
 			ui.Box(c).Grow(1).Height(0.5).Background(t.Text.Alpha(0.14))
 		})
 	}
-	const rowH = 76
+	const rowH = 86
 	switch {
 	case len(ways) == 0 && a.oauth.providersFailed:
 		ui.Column(c).FillWidth().Height(rowH).Gap(8).Center().Children(func() {
@@ -171,15 +182,19 @@ func (a *App) renderSignInChoices(c *ui.Context) {
 					}
 				}
 				b.Children(func() {
-					ui.Column(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(38, 38).Radius(19).Center().Background(macButtonFill(t, b.Hovered())).Children(func() {
+					name := w.name
+					if w.key == "oauth-passkey" {
+						name = tr("通行密钥")
+					}
+					ui.Column(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Box(c).Size(48, 48).Radius(24).Center().Background(signInCircle(t, b.Hovered())).Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.12)).Children(func() {
 							if waiting && mine {
-								ui.Spinner(c).Size(15, 15)
+								ui.Spinner(c).Size(18, 18)
 							} else {
-								w.icon(c, 17)
+								w.icon(c, 21)
 							}
 						})
-						ui.Text(c, w.name).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+						ui.Text(c, name).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 						if w.key == "oauth-"+a.settings.LastSignInWay {
 							ui.Text(c, tr("上次使用")).FontSize(10.5).TextColor(macAccent(t)).SingleLine()
 						}
@@ -194,6 +209,17 @@ func (a *App) renderSignInChoices(c *ui.Context) {
 	if a.acctErr != "" {
 		ui.Text(c, a.acctErr).FontSize(12).LineHeight(1.4).TextColor(t.Danger).Padding(0, 2)
 	}
+}
+
+// signInCircle is what a provider's mark sits on: white, as the marks are drawn for, or a dark grey.
+func signInCircle(t *ui.Theme, hovered bool) ui.Color {
+	if t.Dark {
+		return macButtonFill(t, hovered)
+	}
+	if hovered {
+		return ui.Hex("#F0F0F2")
+	}
+	return ui.RGB(255, 255, 255)
 }
 
 // renderWaitingFoot takes the legal links' place, at their height, while a browser page is out:

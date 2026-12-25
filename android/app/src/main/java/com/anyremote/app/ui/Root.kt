@@ -97,6 +97,7 @@ fun Root(model: AppModel) {
     PortForwardHost(model)
 
     model.alert?.let { NoticeSheet("", it) { model.alert = null } }
+    model.connectPrompt?.let { p -> FailureSheet(model, p.computer.name, p.failure, { model.connectPrompt = null }) { model.switchTo(p.computer) } }
 }
 
 @Composable

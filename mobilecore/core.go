@@ -28,6 +28,7 @@ import (
 	"anyremote/internal/accountsession"
 	"anyremote/internal/auth"
 	"anyremote/internal/clientconn"
+	"anyremote/internal/conntrail"
 	"anyremote/internal/devicechain"
 	"anyremote/internal/discovery"
 	"anyremote/internal/protocol"
@@ -222,6 +223,8 @@ type Core struct {
 	sshPaste     bool   // remote TUI in SSH enabled bracketed paste (\x1b[?2004h)
 	sshModeTail  []byte // trailing bytes across SSH reads for mode escape matching
 
+	trail conntrail.Trail // how the last connection went, for ConnectReport
+
 	deskMu  sync.Mutex // desktop.go
 	desk    remotedesk.Session
 	deskGen uint64
@@ -288,6 +291,11 @@ func (c *Core) Connect(endpoints string) {
 	c.mu.Lock()
 	expect := c.expectHost
 	c.mu.Unlock()
+	if expect != "" {
+		c.trail.Begin(expect)
+	} else {
+		c.trail.Begin(strings.Join(cands, ","))
+	}
 	c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: cands[0]})
 	go c.race(ctx, seq, cands, expect)
 }
@@ -305,7 +313,17 @@ func (c *Core) race(ctx context.Context, seq uint64, cands []string, expect stri
 		return
 	}
 	log.Printf("[mobilecore] connect %v: trying %s, after %d ms (reached: %v)", cands, ep, time.Since(began).Milliseconds(), preConn != nil)
+	if preConn == nil {
+		c.trail.NoAnswer(cands, time.Since(began))
+	}
 	c.dial(ctx, seq, ep, cands, expect, "", preConn, preVia)
+}
+
+// ConnectReport is how the last connection went, in lines the person reads before they go with a
+// feedback: the ways tried, how long and what came of each. It holds no address, name or ID.
+// "" when nothing was tried since the app started.
+func (c *Core) ConnectReport() string {
+	return c.trail.Report(func(s string) string { return s }, tailnet.Current().State == tailnet.StateRunning)
 }
 
 // Disconnect closes the connection, or stops one being made.
@@ -456,6 +474,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 			},
 			OnStreamStats: func(st protocol.StreamStats) {
 				if c.current(seq) {
+					c.trail.Saw(expect, st.AppVersion)
 					c.emit(EventStreamStats, st)
 				}
 			},
@@ -537,6 +556,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 				if err != nil {
 					log.Printf("[mobilecore] connection to %s lost: %v", endpoint, err) // no words for the user
 				}
+				c.trail.Lost(s.Host.HostID, endpoint, err)
 				c.setState(StateEvent{Phase: PhaseFailed, Endpoint: endpoint, Host: s.Host, ErrorCode: ErrCodeLost, ErrorMessage: "连接已断开"})
 			},
 		},
@@ -549,6 +569,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 	}
 	if err != nil {
 		log.Printf("[mobilecore] connect %s: %v", endpoint, err)
+		c.trail.Tried(endpoint, time.Since(began), err)
 		code, msg := classify(err)
 		if ask && !overlay(endpoint) && code == ErrCodeNotOnAccount {
 			msg = "登录同一账号，或在电脑设置里打开「允许局域网设备请求连接」"
@@ -585,6 +606,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 		return
 	}
 	log.Printf("[mobilecore] signed in to %s after %d ms", endpoint, time.Since(began).Milliseconds())
+	c.trail.Connected(endpoint, snap.Host.HostID, "", time.Since(began))
 	c.mu.Lock()
 	c.cli = cli
 	c.typingTo = snap.Host.HostID

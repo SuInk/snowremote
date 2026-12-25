@@ -110,7 +110,7 @@ fun SettingsScreen(model: AppModel) {
     val back = { page = null }
     when (page) {
         "network" -> NetworkAccountsPage(model, back)
-        "feedback" -> FeedbackPage(model, back)
+        "feedback" -> FeedbackPage(model, close = back)
         "own" -> OwnNetworksPage(model, back)
         "signin" -> SignInPage(model, back)
         "keys" -> Dialog(onDismissRequest = back, properties = DialogProperties(usePlatformDefaultWidth = false)) { SshCredentialsScreen(model, back) }

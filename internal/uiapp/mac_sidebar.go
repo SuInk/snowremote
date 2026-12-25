@@ -556,6 +556,7 @@ func (a *App) buildAccountMenu(c *ui.Context, m *ui.Menu) {
 		a.OpenPreferences()
 	}
 	if item(m.Item(tr("反馈问题或建议")), tr("反馈问题或建议"), "bubble.left", svgChat).Chosen() {
+		a.fbReport = ""
 		a.OpenPreferences()
 		a.prefsSub = "feedback"
 	}
