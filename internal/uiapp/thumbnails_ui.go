@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/protocol"
+	"anyremote/internal/securechan"
 )
 
 // Window thumbnails: while the windows page is open, the app asks the computer for a small still of
@@ -33,8 +34,7 @@ const (
 
 // thumbState is the app's thumbnail cache; it lives on App.
 type thumbState struct {
-	// screenPeek is each computer's screen as last seen, by endpoint: its main display while
-	// connected, its desktop picture otherwise; the device page draws it in the laptop.
+	// screenPeek is each computer's main display as last seen, by endpoint (previewOf).
 	screenPeek   map[string]*ui.Bitmap
 	peekAt       time.Time
 	peekWidth    int // pixels asked for at peekAt
@@ -59,17 +59,21 @@ func (a *App) onThumbnail(th protocol.WindowThumbnail) {
 			a.thumbs = map[uint32]*ui.Bitmap{}
 		}
 		a.thumbs[th.WindowID] = bmp
-		if !protocol.IsDisplayStream(th.WindowID) && th.WindowID != protocol.WallpaperStillID {
+		if !protocol.IsDisplayStream(th.WindowID) {
 			a.noteStill(th.WindowID, th.JPEG, bmp, false)
 		}
-		if (protocol.IsDisplayStream(th.WindowID) || th.WindowID == protocol.WallpaperStillID) && a.conn != nil {
+		if th.WindowID == protocol.WallpaperStillID {
+			if a.conn != nil {
+				a.keepWallpaper(a.snapshot.Host.HostID, th.JPEG, bmp)
+			}
+			return
+		}
+		if protocol.IsDisplayStream(th.WindowID) && a.conn != nil {
 			if a.screenPeek == nil {
 				a.screenPeek = map[string]*ui.Bitmap{}
 			}
 			ep := a.conn.Endpoint()
-			// The screen as it is beats the desktop picture, unless it's asleep or black.
-			real := th.WindowID != protocol.WallpaperStillID && !mostlyBlack(img)
-			if real || (th.WindowID == protocol.WallpaperStillID && (a.screenPeek[ep] == nil || a.snapshot.Host.ScreenLocked)) {
+			if !mostlyBlack(img) { // asleep or black: the last one says more
 				a.screenPeek[ep] = bmp
 				go saveScreenPeek(ep, th.JPEG)
 				a.noteStill(th.WindowID, th.JPEG, bmp, true)
@@ -110,9 +114,9 @@ func (a *App) screenPeekFor(key string) *ui.Bitmap {
 	return bmp
 }
 
-// maybeRemotePeek fetches a still of an online computer's screen for its device page without
-// connecting to it, as UU 远程 shows one: a short connection that asks for the main screen
-// (and its desktop picture, the first time), keeps them, and closes. Every 45 s while it shows.
+// maybeRemotePeek fetches an online computer's desktop picture for its device page without connecting
+// to it: a short connection that asks for it (and for the main screen, while there is no such picture),
+// keeps them, and closes. Every 45 s while the page shows, which also tells whether it is locked.
 func (a *App) maybeRemotePeek(pc sideComputer, width int) {
 	if pc.ep == "" || pc.server || a.authStore == nil {
 		return
@@ -125,11 +129,15 @@ func (a *App) maybeRemotePeek(pc sideComputer, width int) {
 	}
 	a.remotePeekAt[pc.ep] = time.Now()
 	key, store := pc.ep, a.authStore
-	needWallpaper := a.screenPeekFor(key) == nil
+	host, noWallpaper := pc.id, a.wallpaperOf(pc.id) == nil
+	expect := ""
+	if securechan.IsHostID(pc.id) {
+		expect = pc.id
+	}
 	go func() {
 		got := make(chan struct{}, 4)
 		cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
-			Endpoint: key, Store: store, ForceTCP: true, Peek: true,
+			Endpoint: key, Store: store, ForceTCP: true, Peek: true, ExpectedHostID: expect,
 			DialTimeout: 4 * time.Second,
 			Callbacks: clientconn.Callbacks{OnThumbnail: func(th protocol.WindowThumbnail) {
 				img, err := jpeg.Decode(bytes.NewReader(th.JPEG))
@@ -147,10 +155,12 @@ func (a *App) maybeRemotePeek(pc sideComputer, width int) {
 					if a.screenPeek == nil {
 						a.screenPeek = map[string]*ui.Bitmap{}
 					}
-					if real || a.screenPeek[key] == nil {
-						a.screenPeek[key] = bmp
-						go saveScreenPeek(key, th.JPEG)
+					if !real {
+						a.keepWallpaper(host, th.JPEG, bmp)
+						return
 					}
+					a.screenPeek[key] = bmp
+					go saveScreenPeek(key, th.JPEG)
 				})
 				got <- struct{}{}
 			}},
@@ -194,12 +204,10 @@ func (a *App) maybeRemotePeek(pc sideComputer, width int) {
 		if len(ids) == 0 && len(snap.Displays) > 0 {
 			ids = append(ids, snap.Displays[0].DisplayID)
 		}
-		if locked {
-			ids = nil // the lock screen: the desktop picture is the nicer still
+		if locked || !noWallpaper {
+			ids = nil
 		}
-		if needWallpaper || len(ids) == 0 {
-			ids = append(ids, protocol.WallpaperStillID)
-		}
+		ids = append(ids, protocol.WallpaperStillID)
 		if cli.GetThumbnails(ids, width) != nil {
 			return
 		}
@@ -214,8 +222,8 @@ func (a *App) maybeRemotePeek(pc sideComputer, width int) {
 }
 
 // maybeRequestScreenPeek asks the connected computer for a still of its main screen, every few
-// seconds while its page shows; the desktop picture too, the first time, in case the screen
-// can't be captured. A preview that has grown well past the last still gets a new one sooner.
+// seconds while its page shows; its desktop picture too now and then, for when it isn't connected.
+// A preview that has grown well past the last still gets a new one sooner.
 func (a *App) maybeRequestScreenPeek(width int) {
 	wait := thumbRefresh
 	if width > a.peekWidth+a.peekWidth/10 {
@@ -231,7 +239,7 @@ func (a *App) maybeRequestScreenPeek(width int) {
 	}
 	if a.snapshot.Host.ScreenLocked {
 		ids = []uint32{protocol.WallpaperStillID}
-	} else if a.screenPeekFor(a.conn.Endpoint()) == nil {
+	} else if a.wallpaperDue(a.snapshot.Host.HostID) {
 		ids = append(ids, protocol.WallpaperStillID)
 	}
 	if len(ids) > 0 {

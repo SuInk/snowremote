@@ -191,6 +191,9 @@ func (p *linuxProvider) WindowThumbnail(windowID uint32, maxWidth int) ([]byte, 
 	if maxWidth <= 0 {
 		maxWidth = 480
 	}
+	if windowID == protocol.WallpaperStillID {
+		return nil, 0, 0, errNoWallpaper // desktops keep it each their own way
+	}
 	if p.wl != nil {
 		data, w, h, _, err := p.wl.captureJPEG(maxWidth, 70)
 		return data, w, h, err

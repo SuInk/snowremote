@@ -861,9 +861,16 @@ struct ConnectFailure: Identifiable, Equatable {
         case MobilecoreErrCodeNotOnAccount:
             label = "需登录"
             reason = "这部手机和电脑不在同一个账号，电脑没让它连。"
-            tip = (signedOut ? "手机和电脑登录同一个账号，就能连上。" : "在这台电脑的 AnyRemote 里登录你的账号，就能连上。") + lan
+            tip = (signedOut ? "手机和电脑登录同一个账号，再在电脑上点「允许」，就能连上。" : "在这台电脑的 AnyRemote 里登录你的账号，再在电脑上点「允许」，就能连上。") + lan
             offerSignIn = signedOut
             answered = true
+            offerTailscale = false
+        case MobilecoreErrCodeWrongHost:
+            label = "不是这台"
+            reason = "这个地址上回应的不是你要连的那台电脑，已停止连接。"
+            tip = "可能是地址换给了别的设备，也可能有人在冒充。如果这台电脑刚重装过，请从列表里删掉它，再重新添加。"
+            offerSignIn = false
+            answered = false
             offerTailscale = false
         case MobilecoreErrCodeDenied:
             label = "连不上"

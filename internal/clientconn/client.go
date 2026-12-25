@@ -150,7 +150,7 @@ type ConnectOptions struct {
 	// AskApproval (with no PIN) asks a computer that doesn't trust this device yet to have its person
 	// allow it instead of wanting a code. A computer that can't answers ErrPINRequired as before.
 	AskApproval bool
-	// OnApproval is told the four digits to show while the computer's person decides (the computer
+	// OnApproval is told the six digits to show while the computer's person decides (the computer
 	// shows the same ones), and which computer it is. Called from the connecting goroutine.
 	OnApproval func(code string, host protocol.HostInfo)
 	// Context, when set, ends the handshake as it ends, also while the computer's person decides.
@@ -215,6 +215,35 @@ type chainWanted struct {
 }
 
 func (e *chainWanted) Error() string { return ErrPINRequired.Error() }
+
+// readApprovalCode takes the computer's part of the approval code, checks it is the one it committed to
+// before it knew this device's, and returns the code to show.
+func readApprovalCode(ws *websocket.Conn, sec *securechan.Channel, tr securechan.Transcript, commit, own string) (string, error) {
+	raw, err := readSealed(ws, sec)
+	if err != nil {
+		return "", err
+	}
+	var env protocol.Envelope
+	if json.Unmarshal(raw, &env) != nil {
+		return "", errors.New("invalid approval code message")
+	}
+	if env.Type == protocol.MsgError {
+		var e protocol.ErrorPayload
+		_ = json.Unmarshal(env.Payload, &e)
+		if e.Code == protocol.ErrCodePairingDenied {
+			return "", &ErrPairingDenied{Reason: e.Message}
+		}
+		return "", errors.New(e.Message)
+	}
+	var hc protocol.HelloCode
+	if env.Type != protocol.MsgHelloCode || json.Unmarshal(env.Payload, &hc) != nil {
+		return "", errors.New("unexpected approval code message")
+	}
+	if err := securechan.CheckCodeCommit(tr, commit, hc.Nonce); err != nil {
+		return "", &ErrPairingDenied{Reason: "两边的核对信息对不上，可能有人在中间，已停止连接"}
+	}
+	return securechan.ApprovalCode(tr, own, hc.Nonce)
+}
 
 func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 	pre := opts.PreDialedConn
@@ -298,6 +327,7 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		ChainTail:      tail,
 		AskApproval:    opts.AskApproval && strings.TrimSpace(opts.PIN) == "",
 		Peek:           opts.Peek,
+		CodeVersion:    protocol.ApprovalCodeVersion,
 	})
 	if err := writeJSONEnvelope(ws, nil, helloEnv); err != nil {
 		_ = ws.Close()
@@ -362,6 +392,11 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, err
 	}
+	// The ID is a short fingerprint: a computer known before must also have the very key it had.
+	if opts.Store != nil && !opts.Store.HostKeyMatches(chal.Host.HostID, chal.HostPublicKey) {
+		_ = ws.Close()
+		return nil, protocol.StateSnapshot{}, securechan.ErrHostIDMismatch
+	}
 	// A computer that has used post-quantum encryption with this device before must keep doing so: a
 	// classical answer from it means something in between took ML-KEM out.
 	if !tr.PQ() && opts.Store != nil && opts.Store.PQPinned(chal.Host.HostID) {
@@ -381,6 +416,17 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		return nil, protocol.StateSnapshot{Host: chal.Host}, ErrPINRequired
 	}
 
+	codeNonce := ""
+	if chal.Approval {
+		if chal.CodeCommit == "" {
+			_ = ws.Close()
+			return nil, protocol.StateSnapshot{Host: chal.Host}, &ErrPairingDenied{Reason: "那台电脑上的 AnyRemote 太旧，请先更新它，再重新连接"}
+		}
+		if codeNonce, err = securechan.NewCodeNonce(); err != nil {
+			_ = ws.Close()
+			return nil, protocol.StateSnapshot{}, err
+		}
+	}
 	pairingCode := ""
 	if chal.RequiresPIN {
 		pairingCode = auth.NormalizePairingCode(opts.PIN)
@@ -406,6 +452,7 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		Signature: sig,
 		PIN:       strings.TrimSpace(opts.PIN),
 		ChainTail: authTail,
+		CodeNonce: codeNonce,
 	})
 	if err := writeJSONEnvelope(ws, sec, authEnv); err != nil {
 		_ = ws.Close()
@@ -413,8 +460,13 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 	}
 
 	if chal.Approval {
+		code, err := readApprovalCode(ws, sec, tr, chal.CodeCommit, codeNonce)
+		if err != nil {
+			_ = ws.Close()
+			return nil, protocol.StateSnapshot{Host: chal.Host}, err
+		}
 		if opts.OnApproval != nil {
-			opts.OnApproval(auth.ApprovalCode(tr.Hash()), chal.Host)
+			opts.OnApproval(code, chal.Host)
 		}
 		_ = ws.SetReadDeadline(time.Now().Add(protocol.PairingApprovalTimeout + clientHandshakeTimeout))
 	}
@@ -448,6 +500,9 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 	if err := json.Unmarshal(ackEnv.Payload, &ack); err != nil {
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, err
+	}
+	if opts.Store != nil {
+		opts.Store.PinHostKey(chal.Host.HostID, chal.HostPublicKey)
 	}
 	if tr.PQ() && opts.Store != nil {
 		opts.Store.PinPQ(chal.Host.HostID)

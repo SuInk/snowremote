@@ -92,6 +92,7 @@ type winProvider struct {
 	awakeStop chan struct{}
 
 	pointer pointerCache
+	wall    wallpaperStill
 }
 
 // RunHelper returns at once: there are no helpers here.
@@ -473,6 +474,9 @@ var pictureSeed = maphash.MakeSeed()
 func (p *winProvider) WindowThumbnail(windowID uint32, maxWidth int) ([]byte, int, int, error) {
 	if maxWidth <= 0 {
 		maxWidth = 480
+	}
+	if windowID == protocol.WallpaperStillID {
+		return p.wallpaper(maxWidth)
 	}
 	pix, w, h, _, err := shot(windowID, false)
 	if err != nil {

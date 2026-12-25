@@ -173,7 +173,7 @@ func (a *App) renderAccountsPrefs(c *ui.Context) {
 	prefsSection(c, tr("AnyRemote 账号"), func() {
 		groupedCard(c, func() {
 			if !a.signedIn() {
-				macSettingRow(c, tr("AnyRemote 账号（可选）"), tr("不登录也能用；登录后，同一账号的设备也互相信任"), func() {
+				macSettingRow(c, tr("AnyRemote 账号（可选）"), tr("不登录也能用；登录后，同一账号的设备会自动出现，第一次连接在电脑上点允许"), func() {
 					if macButton(c.Key("tailnet-anyremote"), tr("登录…"), false).Clicked() {
 						a.openSignIn()
 					}

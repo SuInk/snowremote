@@ -260,7 +260,7 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, query: String =
     val c = model.connection
     val currentId = currentComputer(model)
     var failure by remember { mutableStateOf<ConnectFailure?>(null) }
-    failure?.let { f -> FailureSheet(model, c.host.hostname, f, { failure = null }) { model.connect(model.connection.endpoint, ask = true) } }
+    failure?.let { f -> FailureSheet(model, c.host.hostname, f, { failure = null }) { model.connect(model.connection.endpoint, model.dialedHost, ask = true) } }
     var signingIn by remember { mutableStateOf(false) }
     if (signingIn) {
         val close = { model.account.error = null; signingIn = false }

@@ -304,9 +304,12 @@ func (a *App) renderComputerCard(c *ui.Context, d sideDevice) {
 	connected := !off && a.sideConnected(d.pc) && a.conn != nil
 	dialing := !off && a.connecting && a.desiredEndpoint == d.pc.ep
 	var still *ui.Bitmap
+	if off {
+		still = a.wallpaperOf(d.offline.DeviceID)
+	}
 	badge, badgeCol := "", ui.RGB(48, 209, 88)
 	if !off {
-		still = a.screenPeekFor(d.pc.ep)
+		still = a.previewOf(d.pc)
 		switch {
 		case connected:
 			a.maybeRequestScreenPeek(peekMinWidth)

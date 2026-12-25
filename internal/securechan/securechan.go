@@ -35,6 +35,7 @@ import (
 	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
@@ -54,6 +55,7 @@ const (
 var (
 	ErrBadHostSignature = errors.New("host identity signature is invalid")
 	ErrHostIDMismatch   = errors.New("host identity does not match the expected host ID")
+	ErrCodeCommit       = errors.New("the computer changed its part of the approval code: someone may be in between")
 	ErrOpen             = errors.New("secure channel: message failed authentication")
 )
 
@@ -162,6 +164,89 @@ func HostIDForKey(pubB64 string) (string, error) {
 	}
 	sum := sha256.Sum256(pub)
 	return hex.EncodeToString(sum[:8]), nil
+}
+
+// The code a device and a computer both show while the person at the computer allows the device
+// (HelloChallenge.Approval) must be the same on both screens only when nobody is in between. It is short,
+// so it must not be computable before both ends are fixed: someone in between, who picks the keys and
+// nonces of two handshakes, could otherwise try values offline until the two codes match. So each side
+// adds a random value of its own, and the computer commits to its value first:
+//
+//	challenge:  the computer sends CodeCommit(transcript, its value)
+//	auth:       the device sends its value (sealed)
+//	hello_code: the computer sends its value (sealed); the device checks it against the commitment
+//
+// Towards the device, someone in between is bound by the commitment before learning the device's value;
+// towards the computer, it has given its value before learning the computer's. What is left is guessing:
+// one chance in a million for each question a person is asked.
+
+// CodeNonceSize is how long each side's value is.
+const CodeNonceSize = 32
+
+// NewCodeNonce is one side's value, base64.
+func NewCodeNonce() (string, error) {
+	b := make([]byte, CodeNonceSize)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(b), nil
+}
+
+func codeNonce(b64 string) ([]byte, error) {
+	b, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil || len(b) != CodeNonceSize {
+		return nil, errors.New("invalid approval code value")
+	}
+	return b, nil
+}
+
+// CodeCommit binds the computer to its value for this transcript.
+func CodeCommit(t Transcript, hostNonceB64 string) (string, error) {
+	n, err := codeNonce(hostNonceB64)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	h.Write([]byte(label + " approval commit\x00"))
+	h.Write(t.Hash())
+	h.Write(n)
+	return base64.StdEncoding.EncodeToString(h.Sum(nil)), nil
+}
+
+// CheckCodeCommit is the device's check of the value the computer revealed.
+func CheckCodeCommit(t Transcript, commit, hostNonceB64 string) error {
+	want, err := CodeCommit(t, hostNonceB64)
+	if err != nil {
+		return err
+	}
+	if subtle.ConstantTimeCompare([]byte(want), []byte(commit)) != 1 {
+		return ErrCodeCommit
+	}
+	return nil
+}
+
+// ApprovalCode is the six digits both screens show.
+func ApprovalCode(t Transcript, clientNonceB64, hostNonceB64 string) (string, error) {
+	c, err := codeNonce(clientNonceB64)
+	if err != nil {
+		return "", err
+	}
+	n, err := codeNonce(hostNonceB64)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	h.Write([]byte(label + " approval code\x00"))
+	h.Write(t.Hash())
+	h.Write(c)
+	h.Write(n)
+	return fmt.Sprintf("%06d", binary.BigEndian.Uint64(h.Sum(nil))%1_000_000), nil
+}
+
+// IsHostID reports whether id has the form HostIDForKey gives.
+func IsHostID(id string) bool {
+	b, err := hex.DecodeString(id)
+	return err == nil && len(b) == 8
 }
 
 // VerifyHost checks the host's transcript signature, that hostID is the fingerprint of the host's key,
