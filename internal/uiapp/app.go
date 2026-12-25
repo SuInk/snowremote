@@ -77,6 +77,7 @@ type App struct {
 	aiLast               map[string]protocol.AIStatus // what each AI window/terminal was doing at the last snapshot
 	aiHost               string                       // the computer both are about
 	aiUnseen             map[string]bool              // finished while not open here: shown as 待回复
+	viewerSaid           viewerSeen                   // what this viewer last said it has in front (viewer_seen.go)
 	showOfflineComputers bool
 	sideFolded           map[string]bool // sidebar sections folded away, by key
 	sideHidden           bool            // the Mac sidebar is collapsed (⌘\)
@@ -632,7 +633,10 @@ func (a *App) toggleStreamKeyboard(winW, winH, bottomSafe float32) {
 
 func (a *App) AttachWindow(win *mygo.Window) {
 	a.win = win
-	if !a.viewer {
+	if a.viewer {
+		win.OnFocus(func() { a.runUI(func() { a.noteViewerSeen(true) }) })
+		win.OnBlur(func() { a.runUI(func() { a.noteViewerSeen(false) }) })
+	} else {
 		updateBusy = a.remoteBusy
 	}
 	win.OnClosed(func() {
@@ -677,6 +681,7 @@ func (a *App) AttachWindow(win *mygo.Window) {
 			case <-a.scanCtx.Done():
 				return
 			case <-secTick.C:
+				a.watchViewerSeen()
 				// The pairing code's countdown on 本机被控 ticks once a second.
 				if a.hostPageVisible.Load() {
 					a.runUI(func() {})
@@ -699,6 +704,7 @@ func (a *App) AttachWindow(win *mygo.Window) {
 }
 
 func (a *App) cleanup() {
+	a.noteViewerSeen(false)
 	a.hostKeep = false
 	a.OnAppSuspendOrExit()
 	a.scanStop()
