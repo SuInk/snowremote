@@ -54,6 +54,9 @@ class StreamEvents private constructor(private val model: AppModel) {
     /// A click landed in a text box: which window, and a count that changes each time.
     var textBoxClicked by mutableStateOf(0L to 0)
         private set
+    /// What the computer's mouse pointer looks like now; null when it doesn't say (an older one).
+    var pointerPicture by mutableStateOf<PointerPicture?>(null)
+        private set
     val screenStills = mutableStateMapOf<String, Bitmap>()
     /** Each computer's desktop picture from when it was last connected: the computers list's pictures. */
     val wallpapers = mutableStateMapOf<String, Bitmap>()
@@ -71,6 +74,7 @@ class StreamEvents private constructor(private val model: AppModel) {
             val id = runCatching { o["window_id"]?.jsonPrimitive?.long }.getOrNull() ?: return@onEvent
             if (editable) textBoxClicked = id to textBoxClicked.second + 1
         }
+        model.onEvent(Mobilecore.EventPointerShape) { payload -> pointerPicture = PointerPicture.of(payload) }
         model.onEvent(Mobilecore.EventThumbnail) { payload ->
             val o = runCatching { lenient.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return@onEvent
             val id = runCatching { o["window_id"]?.jsonPrimitive?.long }.getOrNull() ?: return@onEvent

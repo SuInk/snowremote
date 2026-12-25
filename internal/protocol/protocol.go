@@ -52,8 +52,9 @@ const (
 	MsgStreamStats        MessageType = "stream_stats"
 	MsgInputEvent         MessageType = "input_event"
 	MsgTextFocus          MessageType = "text_focus"
-	MsgInputAck           MessageType = "input_ack" // InputAck, host to client
-	MsgArranging          MessageType = "arranging" // Arranging, host to client
+	MsgPointerShape       MessageType = "pointer_shape" // PointerShape, host to client
+	MsgInputAck           MessageType = "input_ack"     // InputAck, host to client
+	MsgArranging          MessageType = "arranging"     // Arranging, host to client
 	MsgKeyframeRequest    MessageType = "keyframe_request"
 	MsgFileChunk          MessageType = "file_chunk"
 	MsgFileResult         MessageType = "file_result"
@@ -541,6 +542,18 @@ type TextFocus struct {
 	Editable bool   `json:"editable"`
 }
 
+// PointerShape is what the computer's mouse pointer looks like now (an arrow, the bar over text, a
+// hand over a link), for a device that draws the pointer itself. It comes at the start of a stream
+// that asked for it (StartWindowStreamRequest.PointerShape) and whenever it changes. Sizes are in
+// points, however many pixels the picture has; the hot spot is the point that clicks.
+type PointerShape struct {
+	PNG    []byte  `json:"png,omitempty"` // empty: not known, the device draws its own arrow
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
+	HotX   float64 `json:"hot_x"`
+	HotY   float64 `json:"hot_y"`
+}
+
 type AppIcon struct {
 	AppID string `json:"app_id"`
 	PNG   []byte `json:"png"`
@@ -663,6 +676,9 @@ type StartWindowStreamRequest struct {
 	// the network has room. Devices leave it off where traffic costs or is shared: on a metered
 	// network, or through a relay.
 	Boost bool `json:"boost,omitempty"`
+	// PointerShape asks to be told what the pointer looks like (MsgPointerShape). Older computers
+	// don't answer.
+	PointerShape bool `json:"pointer_shape,omitempty"`
 }
 
 // WithFit is the request with FitWidth and FitHeight set when it is for a whole display; a

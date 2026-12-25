@@ -142,6 +142,22 @@ func (s *x11Session) drawPointer(pix []byte, x, y, w, h int) {
 		int(c.X)-x, int(c.Y)-y, int(c.Xhot), int(c.Yhot))
 }
 
+// PointerShape is what the mouse pointer looks like. Wayland doesn't tell.
+func (p *linuxProvider) PointerShape() (protocol.PointerShape, bool) {
+	if p.wl != nil {
+		return protocol.PointerShape{}, false
+	}
+	x, err := p.session()
+	if err != nil || !x.hasXFixes {
+		return protocol.PointerShape{}, false
+	}
+	c, err := xfixes.GetCursorImage(x.c).Reply()
+	if err != nil {
+		return protocol.PointerShape{}, false
+	}
+	return p.pointer.shape(pointerFromX(c.CursorImage, int(c.Width), int(c.Height)), int(c.Xhot), int(c.Yhot), 1)
+}
+
 // shot is the picture of a window or the screen (32-bit pixels, w*4 bytes a row) and its checksum.
 func (s *x11Session) shot(g *x11Grabber, id uint32, pointer bool) (pix []byte, w, h int, sum uint64, err error) {
 	x, y, w, h, err := s.targetRect(id)

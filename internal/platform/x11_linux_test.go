@@ -381,6 +381,46 @@ func TestX11Clipboard(t *testing.T) {
 	}
 }
 
+// The pointer over a window that has its own is that one, not the screen's.
+func TestX11PointerShape(t *testing.T) {
+	if os.Getenv("DISPLAY") == "" {
+		t.Skip("no $DISPLAY")
+	}
+	p, err := NewProvider()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	tw := newTestWindow(t, 100, 100, 300, 200, 0xff0000)
+	font, _ := xproto.NewFontId(tw.c)
+	bar, _ := xproto.NewCursorId(tw.c)
+	const xcXterm = 152 // the bar over text, in X's own cursor font
+	if err := xproto.OpenFontChecked(tw.c, font, 6, "cursor").Check(); err != nil {
+		t.Skipf("no cursor font: %v", err)
+	}
+	xproto.CreateGlyphCursor(tw.c, bar, font, font, xcXterm, xcXterm+1, 0, 0, 0, 0xffff, 0xffff, 0xffff)
+	if err := xproto.ChangeWindowAttributesChecked(tw.c, tw.win, xproto.CwCursor, []uint32{uint32(bar)}).Check(); err != nil {
+		t.Fatal(err)
+	}
+	root := xproto.Setup(tw.c).DefaultScreen(tw.c).Root
+	at := func(x, y int16) protocol.PointerShape {
+		t.Helper()
+		if err := xproto.WarpPointerChecked(tw.c, 0, root, 0, 0, 0, 0, x, y).Check(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(200 * time.Millisecond)
+		s, _ := p.(PointerShaper).PointerShape()
+		return s
+	}
+	out, in := at(700, 500), at(250, 200)
+	if len(in.PNG) == 0 || in.Width <= 0 || in.HotX > in.Width || in.HotY > in.Height {
+		t.Fatalf("over the window: %+v", in)
+	}
+	if bytes.Equal(in.PNG, out.PNG) {
+		t.Error("the pointer looks the same over the window")
+	}
+}
+
 func TestX11ResizeWindow(t *testing.T) {
 	p := x11Provider(t)
 	tw := newTestWindow(t, 10, 10, 300, 200, 0x0000ff)

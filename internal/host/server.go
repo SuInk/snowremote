@@ -1152,6 +1152,7 @@ type clientConn struct {
 	streams  map[uint32]*winStream // the windows being watched, by window ID
 	primary  uint32                // the one opened first or alone
 	clicks   atomic.Uint32         // clicks played, to know the last one (reportTextFocus)
+	pointers atomic.Uint32         // counts streams that asked for the pointer's looks: the last one's watch goes on (watchPointer)
 	abr      *adaptiveController
 	boost    streamBoost
 	wantFPS  atomic.Int32 // pictures a second the device's screen can show
@@ -2201,6 +2202,9 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	c.srv.syncSleepAssertion()
 
 	go c.watchAppPopupsAndClipboard(ctx, req.WindowID)
+	if req.PointerShape {
+		go c.watchPointer(c.pointers.Add(1))
+	}
 	if fi, ok := c.srv.plat.(platform.FocusInspector); ok {
 		go fi.TextInputAt(req.WindowID, -1, -1) // nowhere: only so the app has its text boxes ready by the first click
 	}

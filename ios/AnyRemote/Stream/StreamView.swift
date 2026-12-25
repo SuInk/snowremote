@@ -155,7 +155,7 @@ struct StreamView: View {
     @ViewBuilder
     private func pane(_ s: StreamSession, isActive: Bool) -> some View {
         ZStack(alignment: .topTrailing) {
-            RemoteScreen(session: s)
+            RemoteScreen(session: s, pointerPicture: model.pointerPicture)
             if networkPinned, s === session, s.hasPicture, !lockCovers {
                 NetworkStatusCorner(status: NetworkStatus(model: model, session: s))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

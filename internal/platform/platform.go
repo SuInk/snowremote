@@ -176,6 +176,12 @@ type DisplayLister interface {
 	ListDisplays() ([]protocol.DisplayInfo, error)
 }
 
+// PointerShaper is a Provider that can tell what the mouse pointer looks like; ok is false when it
+// can't now (hidden, or the screen is locked). It is asked many times a second.
+type PointerShaper interface {
+	PointerShape() (shape protocol.PointerShape, ok bool)
+}
+
 // FocusInspector is a Provider that can tell whether a point of a window (rx, ry: 0–1) is a text box.
 type FocusInspector interface {
 	TextInputAt(windowID uint32, rx, ry float64) (editable, known bool)

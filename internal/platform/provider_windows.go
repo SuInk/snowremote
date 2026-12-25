@@ -90,6 +90,8 @@ type winProvider struct {
 	ownSeq    uint32 // the clipboard sequence number after this host's own write
 	awakeMu   sync.Mutex
 	awakeStop chan struct{}
+
+	pointer pointerCache
 }
 
 // RunHelper returns at once: there are no helpers here.
@@ -676,7 +678,10 @@ func (p *winProvider) InjectInput(ev protocol.InputEvent) error {
 			_ = p.FocusWindow(ev.WindowID)
 		}
 	}
-	move := func() { pSetCursorPos.Call(uintptr(px), uintptr(py)) }
+	move := func() {
+		wakePointer()
+		pSetCursorPos.Call(uintptr(px), uintptr(py))
+	}
 	mods := winModifierVKs(ev.Modifiers)
 
 	switch ev.Kind {

@@ -30,6 +30,8 @@ var (
 	pOpenInputDesktop          = user32.NewProc("OpenInputDesktop")
 	pCloseDesktop              = user32.NewProc("CloseDesktop")
 	pGetUserObjectInformationW = user32.NewProc("GetUserObjectInformationW")
+	pGetObjectW                = gdi32.NewProc("GetObjectW")
+	pGdiFlush                  = gdi32.NewProc("GdiFlush")
 	pSHGetFileInfoW            = shell32.NewProc("SHGetFileInfoW")
 )
 
@@ -153,27 +155,148 @@ func displayRect(id uint32) (x, y, w, h int, ok bool) {
 	return int(r.Left), int(r.Top), int(r.Right - r.Left), int(r.Bottom - r.Top), true
 }
 
+type winCursorInfo struct {
+	CbSize    uint32
+	Flags     uint32
+	HCursor   uintptr
+	ScreenPos struct{ X, Y int32 }
+}
+
+type winIconInfo struct {
+	FIcon    int32
+	XHotspot uint32
+	YHotspot uint32
+	HbmMask  uintptr
+	HbmColor uintptr
+}
+
+// PointerShape is what the mouse pointer looks like.
+func (p *winProvider) PointerShape() (protocol.PointerShape, bool) {
+	var ci winCursorInfo
+	ci.CbSize = uint32(unsafe.Sizeof(ci))
+	if ok, _, _ := pGetCursorInfo.Call(uintptr(unsafe.Pointer(&ci))); ok == 0 || ci.Flags&1 == 0 || ci.HCursor == 0 {
+		return protocol.PointerShape{}, false
+	}
+	return p.pointer.ofCursor(ci.HCursor)
+}
+
+// wakePointer brings back the pointer Windows puts away until a mouse moves: after a start, a touch
+// or a pen. Neither SetCursorPos nor a move by nothing counts, so it goes a pixel over and back; at
+// the edge of the screen one of the two still moves it.
+func wakePointer() {
+	const suppressed = 0x2 // CURSOR_SUPPRESSED
+	var ci winCursorInfo
+	ci.CbSize = uint32(unsafe.Sizeof(ci))
+	if ok, _, _ := pGetCursorInfo.Call(uintptr(unsafe.Pointer(&ci))); ok == 0 || ci.Flags&suppressed == 0 {
+		return
+	}
+	for _, dx := range []int32{1, -1} {
+		in := mouseINPUT{Mi: mouseInput{Dx: dx, Flags: 0x1}} // MOVE
+		pSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
+	}
+}
+
+// ofCursor is what a cursor (HCURSOR) looks like.
+func (c *pointerCache) ofCursor(cursor uintptr) (protocol.PointerShape, bool) {
+	none := protocol.PointerShape{}
+	var ii winIconInfo
+	if ok, _, _ := pGetIconInfo.Call(cursor, uintptr(unsafe.Pointer(&ii))); ok == 0 {
+		return none, false
+	}
+	// Its size is its bitmap's; one without colors keeps two masks in one bitmap, one above the other.
+	type bitmap struct {
+		Type, Width, Height, WidthBytes int32
+		Planes, BitsPixel               uint16
+		Bits                            uintptr
+	}
+	var bm bitmap
+	from := ii.HbmColor
+	if from == 0 {
+		from = ii.HbmMask
+	}
+	got, _, _ := pGetObjectW.Call(from, unsafe.Sizeof(bm), uintptr(unsafe.Pointer(&bm)))
+	w, h := int(bm.Width), int(bm.Height)
+	if ii.HbmColor == 0 {
+		h /= 2
+	}
+	for _, b := range []uintptr{ii.HbmMask, ii.HbmColor} {
+		if b != 0 {
+			pDeleteObject.Call(b)
+		}
+	}
+	if got == 0 || w <= 0 || h <= 0 || w > 512 || h > 512 {
+		return none, false
+	}
+	black, white, err := drawPointerTwice(cursor, w, h)
+	if err != nil {
+		return none, false
+	}
+	// A pointer is 32 pixels at 100 %, and more on a scaled screen.
+	const smCxCursor = 13
+	scale := 1.0
+	if cx, _, _ := pGetSystemMetrics.Call(smCxCursor); int32(cx) > 32 {
+		scale = float64(int32(cx)) / 32
+	}
+	return c.shape(pointerFromTwo(black, white, w, h), int(ii.XHotspot), int(ii.YHotspot), scale)
+}
+
+// drawPointerTwice draws a pointer on black and on white (BGRA): what shows through, and what
+// inverts the screen, comes out of the difference (pointerFromTwo).
+func drawPointerTwice(cursor uintptr, w, h int) (black, white []byte, err error) {
+	screen, _, _ := pGetDC.Call(0)
+	if screen == 0 {
+		return nil, nil, errors.New("GetDC failed")
+	}
+	defer pReleaseDC.Call(0, screen)
+	mem, _, _ := pCreateCompatibleDC.Call(screen)
+	if mem == 0 {
+		return nil, nil, errors.New("CreateCompatibleDC failed")
+	}
+	defer pDeleteDC.Call(mem)
+	type bitmapInfoHeader struct {
+		Size                         uint32
+		Width, Height                int32
+		Planes, BitCount             uint16
+		Compression, SizeImage       uint32
+		XPels, YPels, ClrUsed, ClrIm uint32
+	}
+	bi := bitmapInfoHeader{Width: int32(w), Height: -int32(h), Planes: 1, BitCount: 32}
+	bi.Size = uint32(unsafe.Sizeof(bi))
+	var bits unsafe.Pointer
+	bmp, _, _ := pCreateDIBSection.Call(mem, uintptr(unsafe.Pointer(&bi)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if bmp == 0 || bits == nil {
+		return nil, nil, errors.New("CreateDIBSection failed")
+	}
+	defer pDeleteObject.Call(bmp)
+	old, _, _ := pSelectObject.Call(mem, bmp)
+	defer pSelectObject.Call(mem, old)
+	pix := unsafe.Slice((*byte)(bits), w*h*4)
+	draw := func(back byte) ([]byte, error) {
+		for i := range pix {
+			pix[i] = back
+		}
+		const diNormal = 0x0003
+		if ok, _, _ := pDrawIconEx.Call(mem, 0, 0, cursor, uintptr(w), uintptr(h), 0, 0, diNormal); ok == 0 {
+			return nil, errors.New("DrawIconEx failed")
+		}
+		pGdiFlush.Call()
+		return append([]byte(nil), pix...), nil
+	}
+	if black, err = draw(0); err != nil {
+		return nil, nil, err
+	}
+	white, err = draw(255)
+	return black, white, err
+}
+
 func drawWinCursor(memDC uintptr, originX, originY int) {
-	type cursorInfo struct {
-		CbSize    uint32
-		Flags     uint32
-		HCursor   uintptr
-		ScreenPos struct{ X, Y int32 }
-	}
-	type iconInfo struct {
-		FIcon    int32
-		XHotspot uint32
-		YHotspot uint32
-		HbmMask  uintptr
-		HbmColor uintptr
-	}
-	var ci cursorInfo
+	var ci winCursorInfo
 	ci.CbSize = uint32(unsafe.Sizeof(ci))
 	if ok, _, _ := pGetCursorInfo.Call(uintptr(unsafe.Pointer(&ci))); ok == 0 || ci.Flags&1 == 0 || ci.HCursor == 0 {
 		return
 	}
 	hx, hy := int(ci.ScreenPos.X)-originX, int(ci.ScreenPos.Y)-originY
-	var ii iconInfo
+	var ii winIconInfo
 	if ok, _, _ := pGetIconInfo.Call(ci.HCursor, uintptr(unsafe.Pointer(&ii))); ok != 0 {
 		hx -= int(ii.XHotspot)
 		hy -= int(ii.YHotspot)

@@ -51,6 +51,7 @@ type Callbacks struct {
 	OnAppIcon      func(protocol.AppIcon)
 	OnAppList      func(protocol.AppList)
 	OnTextFocus    func(protocol.TextFocus)
+	OnPointerShape func(protocol.PointerShape) // set: streams ask for the pointer's looks
 	OnArranging    func(protocol.Arranging)
 	OnStreamStats  func(protocol.StreamStats)
 	OnFileProgress func(uploadID string, sent, total int64)
@@ -623,15 +624,16 @@ func (c *Client) StartWindowStream(windowID uint32, maxFPS, maxWidth, quality in
 // StartWindowStreamAlongside starts a window's stream without stopping the others (split screen).
 func (c *Client) StartWindowStreamAlongside(windowID uint32, maxFPS, maxWidth, quality int, adaptiveABR bool) error {
 	return c.sendControl(protocol.MsgStartWindowStream, protocol.StartWindowStreamRequest{
-		WindowID:    windowID,
-		MaxFPS:      maxFPS,
-		MaxWidth:    maxWidth,
-		Quality:     quality,
-		AdaptiveABR: adaptiveABR,
-		PreferRTC:   !c.forceTCP.Load(),
-		Codec:       c.StreamCodec(),
-		Boost:       !c.noBoost.Load(),
-		Add:         true,
+		WindowID:     windowID,
+		MaxFPS:       maxFPS,
+		MaxWidth:     maxWidth,
+		Quality:      quality,
+		AdaptiveABR:  adaptiveABR,
+		PreferRTC:    !c.forceTCP.Load(),
+		Codec:        c.StreamCodec(),
+		Boost:        !c.noBoost.Load(),
+		PointerShape: c.cb.OnPointerShape != nil,
+		Add:          true,
 	}.WithFit(c.DisplayFit()).WithFitExact(c.fitExact.Load()).WithPrivacy(c.privacy.Load()))
 }
 
@@ -642,15 +644,16 @@ func (c *Client) StopOneWindowStream(windowID uint32) error {
 
 func (c *Client) StartWindowStreamEx(windowID uint32, maxFPS, maxWidth, quality int, showCursor, adaptiveABR bool) error {
 	return c.sendControl(protocol.MsgStartWindowStream, protocol.StartWindowStreamRequest{
-		WindowID:    windowID,
-		MaxFPS:      maxFPS,
-		MaxWidth:    maxWidth,
-		Quality:     quality,
-		ShowCursor:  showCursor,
-		AdaptiveABR: adaptiveABR,
-		PreferRTC:   !c.forceTCP.Load(),
-		Codec:       c.StreamCodec(),
-		Boost:       !c.noBoost.Load(),
+		WindowID:     windowID,
+		MaxFPS:       maxFPS,
+		MaxWidth:     maxWidth,
+		Quality:      quality,
+		ShowCursor:   showCursor,
+		AdaptiveABR:  adaptiveABR,
+		PreferRTC:    !c.forceTCP.Load(),
+		Codec:        c.StreamCodec(),
+		Boost:        !c.noBoost.Load(),
+		PointerShape: c.cb.OnPointerShape != nil,
 	}.WithFit(c.DisplayFit()).WithFitExact(c.fitExact.Load()).WithPrivacy(c.privacy.Load()))
 }
 
@@ -660,15 +663,16 @@ func (c *Client) UpdateWindowStream(windowID uint32, maxFPS, maxWidth, quality i
 
 func (c *Client) UpdateWindowStreamEx(windowID uint32, maxFPS, maxWidth, quality int, showCursor, adaptiveABR bool) error {
 	return c.sendControl(protocol.MsgUpdateWindowStream, protocol.StartWindowStreamRequest{
-		WindowID:    windowID,
-		MaxFPS:      maxFPS,
-		MaxWidth:    maxWidth,
-		Quality:     quality,
-		ShowCursor:  showCursor,
-		AdaptiveABR: adaptiveABR,
-		PreferRTC:   !c.forceTCP.Load(),
-		Codec:       c.StreamCodec(),
-		Boost:       !c.noBoost.Load(),
+		WindowID:     windowID,
+		MaxFPS:       maxFPS,
+		MaxWidth:     maxWidth,
+		Quality:      quality,
+		ShowCursor:   showCursor,
+		AdaptiveABR:  adaptiveABR,
+		PreferRTC:    !c.forceTCP.Load(),
+		Codec:        c.StreamCodec(),
+		Boost:        !c.noBoost.Load(),
+		PointerShape: c.cb.OnPointerShape != nil,
 	}.WithFit(c.DisplayFit()).WithFitExact(c.fitExact.Load()).WithPrivacy(c.privacy.Load()))
 }
 
@@ -1442,6 +1446,11 @@ func (c *Client) readLoop() {
 			var p protocol.TextFocus
 			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnTextFocus != nil {
 				c.cb.OnTextFocus(p)
+			}
+		case protocol.MsgPointerShape:
+			var p protocol.PointerShape
+			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnPointerShape != nil {
+				c.cb.OnPointerShape(p)
 			}
 		case protocol.MsgInputAck:
 			var p protocol.InputAck

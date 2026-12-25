@@ -48,6 +48,8 @@ type linuxProvider struct {
 	sleepMu  sync.Mutex
 	sleepCmd *exec.Cmd
 
+	pointer pointerCache
+
 	lockMu     sync.Mutex
 	lockCached ScreenLockStatus
 	lockAt     time.Time

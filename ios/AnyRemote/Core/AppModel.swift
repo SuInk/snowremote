@@ -231,6 +231,8 @@ final class AppModel: ObservableObject {
     /// The last click on the computer landed in a text box of this window (counted, so a second
     /// click in one brings the keyboard back too).
     @Published var textBoxClicked: (window: UInt32, count: Int) = (0, 0)
+    /// What the computer's mouse pointer looks like now; nil when it doesn't say (an older one).
+    @Published private(set) var pointerPicture: PointerPicture?
     /// AI apps and agents that finished while you weren't looking ("w:<window>" / "t:<session>"):
     /// they show 待回复 until opened, and count in the tab badges.
     @Published private(set) var unseen: Set<String> = []
@@ -690,6 +692,9 @@ final class AppModel: ObservableObject {
                t["editable"] as? Bool == true, let id = (t["window_id"] as? NSNumber)?.uint32Value {
                 textBoxClicked = (id, textBoxClicked.count + 1)
             }
+        case MobilecoreEventPointerShape:
+            let p = PointerPicture(json: data)
+            if p != nil || pointerPicture != nil { pointerPicture = p }
         case MobilecoreEventRTT:
             if let r = try? dec.decode([String: Int].self, from: data) { rttMs = r["ms"] }
         case MobilecoreEventNearby:

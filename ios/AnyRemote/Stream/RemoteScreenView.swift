@@ -35,6 +35,18 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
             layoutCursor()
         }
     }
+    /// What the computer's pointer looks like, drawn at the cursor; nil draws an arrow.
+    var pointerPicture: PointerPicture? {
+        didSet {
+            guard pointerPicture !== oldValue else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            pointerLayer.contents = pointerPicture?.image
+            pointerLayer.bounds = CGRect(origin: .zero, size: pointerPicture?.size ?? .zero)
+            CATransaction.commit()
+            layoutCursor()
+        }
+    }
     /// Worked like a trackpad (the whole desktop's 鼠标): one finger moves the cursor, a tap clicks
     /// at it, two fingers scroll, a long press right-clicks or, moved, drags from the cursor.
     var pointer = false
@@ -56,6 +68,7 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
 
     private let imageLayer = CALayer()
     private let cursorLayer = CAShapeLayer()
+    private let pointerLayer = CALayer()
     private var frameSize: CGSize = .zero
     private var zoom: CGFloat = 1
     private var offset: CGPoint = .zero
@@ -81,6 +94,10 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         cursorLayer.lineWidth = 1.2
         cursorLayer.isHidden = true
         layer.addSublayer(cursorLayer)
+        pointerLayer.anchorPoint = .zero
+        pointerLayer.contentsGravity = .resize
+        pointerLayer.isHidden = true
+        layer.addSublayer(pointerLayer)
         installGestures()
     }
 
@@ -284,12 +301,16 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     private func layoutCursor() {
         guard let c = cursor else {
             cursorLayer.isHidden = true
+            pointerLayer.isHidden = true
             return
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        cursorLayer.isHidden = false
-        cursorLayer.position = viewPoint(c)
+        let p = viewPoint(c)
+        cursorLayer.isHidden = pointerPicture != nil
+        cursorLayer.position = p
+        pointerLayer.isHidden = pointerPicture == nil
+        if let hot = pointerPicture?.hotSpot { pointerLayer.position = CGPoint(x: p.x - hot.x, y: p.y - hot.y) }
         CATransaction.commit()
     }
 
@@ -557,6 +578,7 @@ private final class FastTick: NSObject {
 /// The remote window in SwiftUI.
 struct RemoteScreen: UIViewRepresentable {
     @ObservedObject var session: StreamSession
+    var pointerPicture: PointerPicture?
 
     func makeUIView(context: Context) -> RemoteScreenUIView {
         let v = RemoteScreenUIView()
@@ -587,6 +609,7 @@ struct RemoteScreen: UIViewRepresentable {
         if w.width > 0, w.height > 0 { v.windowPoints = CGSize(width: w.width, height: w.height) }
         let pointer = session.pointer && session.mode != .handheld
         v.pointer = pointer
+        v.pointerPicture = pointerPicture
         v.cursor = session.mode == .handheld || pointer ? session.cursor : nil
         v.keyboardUp = session.keyboardUp
     }

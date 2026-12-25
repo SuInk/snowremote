@@ -171,6 +171,9 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
+import kotlin.math.roundToInt
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -480,6 +483,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     model, target, alongside = false, mode = mode, quality = quality, privacy = privacy, typing = typing,
                     active = split != null && !splitActive,
                     cursor = if (pointer) cursor else null,
+                    pointerPicture = events.pointerPicture,
                     label = target.title,
                     onActivate = { if (split != null) splitActive = false },
                     onStarted = { mainStarts++ },
@@ -1088,6 +1092,7 @@ private fun ColumnScope.StreamPane(
     active: Boolean,
     label: String,
     cursor: MutableState<Offset>? = null,
+    pointerPicture: PointerPicture? = null,
     onActivate: () -> Unit,
     input: InputSender,
     onClose: (() -> Unit)? = null,
@@ -1640,6 +1645,15 @@ private fun ColumnScope.StreamPane(
             val p = screenPoint(state.value)
             Canvas(Modifier.fillMaxSize()) {
                 val u = density.density
+                if (pointerPicture != null) { // as on the computer; an older one leaves the arrow
+                    drawImage(
+                        pointerPicture.image,
+                        dstOffset = IntOffset((p.x - pointerPicture.hotX * u).roundToInt(), (p.y - pointerPicture.hotY * u).roundToInt()),
+                        dstSize = IntSize((pointerPicture.width * u).roundToInt(), (pointerPicture.height * u).roundToInt()),
+                        filterQuality = FilterQuality.Medium,
+                    )
+                    return@Canvas
+                }
                 val arrow = Path().apply {
                     moveTo(0f, 0f); lineTo(0f, 17f * u); lineTo(4.5f * u, 12.5f * u); lineTo(7.5f * u, 19f * u)
                     lineTo(10f * u, 18f * u); lineTo(7f * u, 11.5f * u); lineTo(13f * u, 11.5f * u); close()

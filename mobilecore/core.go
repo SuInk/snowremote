@@ -51,6 +51,7 @@ const (
 	EventTermExit     = "term_exit"     // protocol.TermExitNotice: a terminal's program ended
 	EventUnlock       = "unlock"        // UnlockEvent: unlocking the computer's screen started, worked or failed
 	EventTextFocus    = "text_focus"    // protocol.TextFocus: a click landed in a text box, or didn't
+	EventPointerShape = "pointer_shape" // protocol.PointerShape: what the computer's pointer looks like; no png: not known
 	EventStreamStats  = "stream_stats"  // protocol.StreamStats: how the picture is doing, once a second
 	EventFileProgress = "file_progress" // {"upload_id","sent","total"}: a file on its way to the computer
 	EventClipboard    = "clipboard"     // {"text"}: what the computer copied, for this device's clipboard
@@ -431,6 +432,11 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint, fallback string, 
 					c.emit(EventTextFocus, t)
 				}
 			},
+			OnPointerShape: func(p protocol.PointerShape) {
+				if c.current(seq) {
+					c.emit(EventPointerShape, p)
+				}
+			},
 			OnClipboard: func(text string) {
 				if c.current(seq) {
 					c.emit(EventClipboard, map[string]string{"text": text})
@@ -535,6 +541,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint, fallback string, 
 	c.unlockMu.Unlock()
 	st := StateEvent{Phase: PhaseConnected, Endpoint: endpoint, Host: snap.Host, P2P: cli.IsRTCConnected()}
 	withRoute(&st, cli)
+	c.emit(EventPointerShape, protocol.PointerShape{}) // the last computer's; an older one never sends its own
 	c.setState(st)
 	c.emit(EventSnapshot, snap)
 	c.maybeAutoUnlock(snap.Host)

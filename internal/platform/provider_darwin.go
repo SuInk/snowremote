@@ -73,12 +73,17 @@ type darwinProvider struct {
 	focusedTextInput    func(windowID uint32, rx, ry float64) int32
 	skyAvailable        func() int32
 	skyAction           func(action, text string) uintptr
-	typingTarget        func(windowID uint32) int32 // nil: an older library
+	typingTarget        func(windowID uint32) int32                                                              // nil: an older library
+	pointerShape        func(last int32, outSeed *int32, outW, outH, outX, outY *float64, outLen *int32) uintptr // nil: an older library
 	aiStatus            func(windowID uint32) int32
 	bonjourRegister     func(name, regtype string, port int32, txt string) int64
 	bonjourUnregister   func(handle int64)
 
 	lastLocalClipWrite atomic.Int64
+
+	pointerMu   sync.Mutex
+	pointerSeed int32 // the system's count of pointer changes at pointerLast; 0: none read yet
+	pointerLast protocol.PointerShape
 }
 
 var (
@@ -154,6 +159,9 @@ func NewProvider() (Provider, error) {
 	}
 	if _, err := purego.Dlsym(cachedLib, "ar_typing_target"); err == nil {
 		purego.RegisterLibFunc(&p.typingTarget, cachedLib, "ar_typing_target")
+	}
+	if _, err := purego.Dlsym(cachedLib, "ar_pointer_shape"); err == nil {
+		purego.RegisterLibFunc(&p.pointerShape, cachedLib, "ar_pointer_shape")
 	}
 	purego.RegisterLibFunc(&p.aiStatus, cachedLib, "ar_ai_status")
 	purego.RegisterLibFunc(&p.bonjourRegister, cachedLib, "ar_bonjour_register")
@@ -381,6 +389,26 @@ func (p *darwinProvider) TextInputAt(windowID uint32, rx, ry float64) (editable,
 		return false, true
 	}
 	return false, false
+}
+
+// PointerShape is what the mouse pointer looks like. The picture is drawn anew only when the pointer
+// changed.
+func (p *darwinProvider) PointerShape() (protocol.PointerShape, bool) {
+	if p.pointerShape == nil {
+		return protocol.PointerShape{}, false
+	}
+	p.pointerMu.Lock()
+	defer p.pointerMu.Unlock()
+	var seed, n int32
+	var s protocol.PointerShape
+	ptr := p.pointerShape(p.pointerSeed, &seed, &s.Width, &s.Height, &s.HotX, &s.HotY, &n)
+	if ptr == 0 {
+		return p.pointerLast, seed != 0 && seed == p.pointerSeed
+	}
+	defer p.freeBuffer(ptr)
+	s.PNG = append([]byte(nil), unsafe.Slice((*byte)(unsafe.Pointer(ptr)), n)...)
+	p.pointerSeed, p.pointerLast = seed, shrinkPointer(s)
+	return p.pointerLast, true
 }
 
 func (p *darwinProvider) HasSkydive() bool {

@@ -3720,6 +3720,59 @@ private func pointerIsIBeam() -> Bool {
     return beam.image.size.width > 0 && now.image.size == beam.image.size && now.hotSpot == beam.hotSpot
 }
 
+/// The window server's count of pointer changes, or nil where the system no longer tells.
+private let pointerSeed: (@convention(c) () -> Int32)? = {
+    guard let all = dlopen(nil, RTLD_NOW),
+          let f = dlsym(all, "CGSCurrentCursorSeed") ?? dlsym(all, "SLSCurrentCursorSeed") else { return nil }
+    return unsafeBitCast(f, to: (@convention(c) () -> Int32).self)
+}()
+
+/// The mouse pointer's picture as PNG (free with ar_free_buffer), its size and hot spot in points.
+/// Nil when there is none, or, with outSeed equal to last, when it is still the one of that call.
+@_cdecl("ar_pointer_shape")
+public func ar_pointer_shape(
+    _ last: Int32,
+    _ outSeed: UnsafeMutablePointer<Int32>?,
+    _ outW: UnsafeMutablePointer<Double>?,
+    _ outH: UnsafeMutablePointer<Double>?,
+    _ outX: UnsafeMutablePointer<Double>?,
+    _ outY: UnsafeMutablePointer<Double>?,
+    _ outLen: UnsafeMutablePointer<Int32>?
+) -> UnsafeMutableRawPointer? {
+    autoreleasepool {
+        let seed = pointerSeed?() ?? 0 // before the picture: a change in between is seen next time
+        outSeed?.pointee = seed
+        if seed != 0, seed == last { return nil }
+        outSeed?.pointee = 0
+        guard let now = NSCursor.currentSystem else { return nil }
+        let size = now.image.size
+        guard size.width >= 1, size.height >= 1, size.width <= 512, size.height <= 512 else { return nil }
+        // Three pixels a point, as sharp as phones show; fewer for a pointer made huge.
+        let scale = min(3, 256 / max(size.width, size.height))
+        let w = Int((size.width * scale).rounded(.up)), h = Int((size.height * scale).rounded(.up))
+        var rect = NSRect(x: 0, y: 0, width: w, height: h)
+        guard let cg = now.image.cgImage(forProposedRect: &rect, context: nil, hints: nil),
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .high
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let png = NSMutableData()
+        guard let out = ctx.makeImage(),
+              let dest = CGImageDestinationCreateWithData(png as CFMutableData, "public.png" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dest, out, nil)
+        guard CGImageDestinationFinalize(dest), png.length > 0, let buf = malloc(png.length) else { return nil }
+        memcpy(buf, png.bytes, png.length)
+        outSeed?.pointee = seed
+        outW?.pointee = Double(size.width)
+        outH?.pointee = Double(size.height)
+        outX?.pointee = Double(now.hotSpot.x)
+        outY?.pointee = Double(now.hotSpot.y)
+        outLen?.pointee = Int32(png.length)
+        return buf
+    }
+}
+
 /// Whether pid was asked for its accessibility tree so lately that it may still be building it
 /// (Antigravity took one to four seconds).
 private func axStillBuilding(_ pid: pid_t) -> Bool {
