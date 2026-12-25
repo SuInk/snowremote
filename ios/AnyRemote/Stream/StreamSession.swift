@@ -504,7 +504,8 @@ final class StreamSession: ObservableObject {
             if Self.turns(turned, mode, in: viewport) != Self.turns(turned, mode, in: oldValue) {
                 DispatchQueue.main.async { [weak self] in self?.objectWillChange.send() } // the bar's words turn
             }
-            let reshaped = shape.take(viewport)
+            let reshaped = shape.take(viewport, known: target.isDesktop ? KnownHeights().height(at: viewport.width) : 0)
+            if reshaped, target.isDesktop { KnownHeights().keep(shape.size) }
             guard mode == .reflow, running, viewport.width > 0 else { return }
             if target.isDesktop {
                 // The computer's phone-shaped screen follows: made on the first measure, turned
