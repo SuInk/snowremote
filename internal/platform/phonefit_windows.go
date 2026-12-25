@@ -1,0 +1,334 @@
+package platform
+
+import (
+	"log"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+
+	"anyremote/internal/protocol"
+)
+
+// 跟随手机 on Windows, which can't make a screen without a driver: the phone sees a part of the
+// display with its own shape, and the window in front is moved into it. The display keeps its
+// resolution, so nothing flickers for whoever sits there; the windows go back once the phone left.
+
+var (
+	pGetWindowPlacement = user32.NewProc("GetWindowPlacement")
+	pSetWindowPlacement = user32.NewProc("SetWindowPlacement")
+	pShowWindowAsync    = user32.NewProc("ShowWindowAsync")
+	pIsZoomed           = user32.NewProc("IsZoomed")
+	pGetAsyncKeyState   = user32.NewProc("GetAsyncKeyState")
+)
+
+const (
+	fitEvery = 200 * time.Millisecond
+	// The windows stay as they are this long after the phone's stream ended, for it may be back at
+	// once; longer when it only went to its background.
+	fitStay     = 5 * time.Second
+	fitStayAway = 60 * time.Second
+	// A window that keeps making itself large is let be after so many tries.
+	fitTries = 5
+)
+
+// fitShown is what targetRect gives for a display while a phone's shape is shown of it.
+var fitShown atomic.Pointer[fitView]
+
+type fitView struct {
+	monitor int
+	part    fitRect
+}
+
+type winPlacement struct {
+	Length, Flags, ShowCmd uint32
+	Min, Max               [2]int32
+	Normal                 winRect
+}
+
+type fitWindow struct {
+	was   winPlacement // before it was moved
+	tries int
+	base  fitRect // what it was last sized for
+	sent  fitRect // where it was last moved
+}
+
+type phoneFit struct {
+	mu      sync.Mutex
+	owner   *winStreamCtrl // the stream that shows it
+	display uint32
+	width   int
+	height  int
+	last    time.Time
+	moved   map[uintptr]*fitWindow
+	goHome  *time.Timer
+	stay    time.Duration
+}
+
+var winFit phoneFit
+
+// begin has the display shown in a phone's shape for a stream, or changes that shape.
+func (f *phoneFit) begin(owner *winStreamCtrl, display uint32, width, height int) {
+	if display == winAllDisplaysID || width <= 0 || height <= 0 {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.goHome != nil {
+		f.goHome.Stop()
+		f.goHome = nil
+	}
+	f.owner, f.display, f.width, f.height, f.stay = owner, display, width, height, fitStay
+	f.step(true)
+}
+
+// end is the stream's end: the windows go back a little later, unless another begins.
+func (f *phoneFit) end(owner *winStreamCtrl) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.owner != owner {
+		return
+	}
+	f.owner = nil
+	fitShown.Store(nil)
+	f.wait(f.stay)
+}
+
+func (f *phoneFit) wait(d time.Duration) {
+	if f.goHome != nil {
+		f.goHome.Stop()
+	}
+	f.goHome = time.AfterFunc(d, func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.owner == nil {
+			f.putBack()
+		}
+	})
+}
+
+// away keeps the windows for longer: the phone only went to its background.
+func (f *phoneFit) away() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stay = fitStayAway
+	if f.owner == nil && f.goHome != nil && len(f.moved) > 0 {
+		f.wait(fitStayAway)
+	}
+}
+
+// settle puts everything back now: the app ends.
+func (f *phoneFit) settle() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.owner = nil
+	fitShown.Store(nil)
+	f.putBack()
+}
+
+// tick keeps the window in front in the phone's part, now and then.
+func (f *phoneFit) tick(owner *winStreamCtrl) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.owner == owner {
+		f.step(false)
+	}
+}
+
+func (f *phoneFit) step(now bool) {
+	if !now && time.Since(f.last) < fitEvery {
+		return
+	}
+	f.last = time.Now()
+	const leftButton, down = 1, 0x8000
+	if held, _, _ := pGetAsyncKeyState.Call(leftButton); !now && held&down != 0 {
+		return // something is being dragged: what is under the finger stays there
+	}
+	mons := rawMonitors()
+	i := monitorIndex(f.display, len(mons))
+	if i < 0 {
+		fitShown.Store(nil)
+		return
+	}
+	display, work := toFit(mons[i].rect), toFit(mons[i].work)
+	base := phoneRegion(display, f.width, f.height)
+	fitShown.Store(&fitView{i, f.front(display, base, base.overlap(work))})
+}
+
+// front puts the window in front into the phone's part and returns the part, wider for a window
+// that won't go as narrow.
+func (f *phoneFit) front(display, base, area fitRect) fitRect {
+	fg, _, _ := pGetForegroundWindow.Call()
+	h := windows.HWND(fg)
+	if fg == 0 || shellWindow(h) || cloaked(h) {
+		return base
+	}
+	if v, _, _ := pIsIconic.Call(fg); v != 0 {
+		return base
+	}
+	win, seen, ok := frameOf(h)
+	if !ok || seen.w <= 0 || seen.overlap(display).w*2 < seen.w { // on another display
+		return base
+	}
+	const (
+		gwlStyle     = ^uintptr(15) // -16
+		caption      = 0xC00000
+		sizable      = 0x40000
+		noSize       = 0x1
+		noZOrder     = 0x4
+		noActivate   = 0x10
+		asyncMove    = 0x4000
+		moveOnly     = noSize | noZOrder | noActivate | asyncMove
+		moveAndSize  = noZOrder | noActivate | asyncMove
+		swRestore    = 9
+		placementLen = uint32(unsafe.Sizeof(winPlacement{}))
+	)
+	st, _, _ := pGetWindowLongW.Call(fg, gwlStyle)
+	zoomed, _, _ := pIsZoomed.Call(fg)
+	if st&caption != caption && zoomed == 0 && seen.contains(display) {
+		return display // a game or a film over the whole display: it stays so
+	}
+	var pid uint32
+	pGetWindowThreadProcessId.Call(fg, uintptr(unsafe.Pointer(&pid)))
+	if outranks(pid) {
+		return widerRegion(base, display, seen) // Windows doesn't let it be moved
+	}
+	w := f.moved[fg]
+	remember := func() bool {
+		if w != nil {
+			return true
+		}
+		w = &fitWindow{was: winPlacement{Length: placementLen}}
+		if ok, _, _ := pGetWindowPlacement.Call(fg, uintptr(unsafe.Pointer(&w.was))); ok == 0 {
+			return false
+		}
+		if f.moved == nil {
+			f.moved = map[uintptr]*fitWindow{}
+		}
+		f.moved[fg] = w
+		return true
+	}
+	// Around what is seen of a window there is a border to drag that isn't.
+	place := func(to fitRect, how uintptr) {
+		pSetWindowPos.Call(fg, 0, uintptr(to.x-(seen.x-win.x)), uintptr(to.y-(seen.y-win.y)),
+			uintptr(to.w+win.w-seen.w), uintptr(to.h+win.h-seen.h), how)
+	}
+	if st&sizable != 0 && (w == nil || w.base != area || zoomed != 0 && w.tries < fitTries) {
+		if !remember() {
+			return base
+		}
+		if w.base != area {
+			w.tries = 0
+		}
+		w.tries++
+		if zoomed != 0 {
+			pShowWindowAsync.Call(fg, swRestore) // sized once it did
+			w.base = fitRect{}
+			return base
+		}
+		w.base = area
+		place(area, moveAndSize)
+		return base
+	}
+	if zoomed != 0 {
+		return display
+	}
+	part := widerRegion(base, display, seen)
+	// Off by a pixel or two is where the window puts itself; one that stays put isn't pushed again.
+	to := putInto(fitRect{part.x, area.y, part.w, area.h}, seen)
+	if off := max(to.x-seen.x, seen.x-to.x, to.y-seen.y, seen.y-to.y); off > 2 && (w == nil || w.sent != to) && remember() {
+		w.sent = to
+		place(to, moveOnly)
+	}
+	return part
+}
+
+// putBack gives the windows the places they had, the lowest first, so that their order stays.
+func (f *phoneFit) putBack() {
+	if f.goHome != nil {
+		f.goHome.Stop()
+		f.goHome = nil
+	}
+	if len(f.moved) == 0 {
+		return
+	}
+	front, _, _ := pGetForegroundWindow.Call()
+	n := 0
+	for _, h := range slices.Backward(topWindows()) {
+		w := f.moved[h]
+		if w == nil {
+			continue
+		}
+		const async, restoreToMax, normal, maximized, noActivate, minNoActive = 4, 2, 1, 3, 4, 7
+		to := w.was
+		to.Flags |= async
+		if v, _, _ := pIsIconic.Call(h); v != 0 {
+			if to.ShowCmd == maximized {
+				to.Flags |= restoreToMax
+			}
+			to.ShowCmd = minNoActive
+		} else if to.ShowCmd == normal {
+			to.ShowCmd = noActivate
+		}
+		if ok, _, _ := pSetWindowPlacement.Call(h, uintptr(unsafe.Pointer(&to))); ok != 0 {
+			n++
+		}
+	}
+	f.moved = nil
+	if front != 0 {
+		pSetForegroundWindow.Call(front)
+	}
+	log.Printf("Windows 图形: 手机不看了，%d 个窗口放回原处", n)
+}
+
+func toFit(r winRect) fitRect {
+	return fitRect{int(r.Left), int(r.Top), int(r.Right - r.Left), int(r.Bottom - r.Top)}
+}
+
+// frameOf is a window's rectangle, and the part of it that is seen.
+func frameOf(h windows.HWND) (win, seen fitRect, ok bool) {
+	x, y, w, hgt, err := windowRect(h)
+	if err != nil {
+		return win, seen, false
+	}
+	win = fitRect{x, y, w, hgt}
+	const extendedFrameBounds = 9
+	var r winRect
+	if hr, _, _ := pDwmGetWindowAttribute.Call(uintptr(h), extendedFrameBounds, uintptr(unsafe.Pointer(&r)), unsafe.Sizeof(r)); hr != 0 {
+		return win, win, true
+	}
+	return win, toFit(r), true
+}
+
+// shellWindow says whether a window is the desktop, the taskbar or something that comes out of it.
+func shellWindow(h windows.HWND) bool {
+	buf := make([]uint16, 128)
+	n, _, _ := pGetClassNameW.Call(uintptr(h), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	switch windows.UTF16ToString(buf[:n]) {
+	case "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Windows.UI.Core.CoreWindow",
+		"XamlExplorerHostIslandWindow", "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland",
+		"MultitaskingViewFrame", "ForegroundStaging", "#32768":
+		return true
+	}
+	return false
+}
+
+// monitorIndex is which of n monitors a display ID means; -1 for all of them, or none.
+func monitorIndex(id uint32, n int) int {
+	if n == 0 || id == winAllDisplaysID {
+		return -1
+	}
+	if raw := int(id &^ protocol.DisplayStreamFlag); id != 0 && raw >= 1 && raw <= n {
+		return raw - 1
+	}
+	return 0
+}
+
+// PhoneScreenAway keeps the windows in the phone's part a while longer once its stream ends.
+func (p *winProvider) PhoneScreenAway() { winFit.away() }
+
+// SettleDisplays puts the windows moved for a phone back. Mains call it last.
+func SettleDisplays() { winFit.settle() }

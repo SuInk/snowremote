@@ -80,11 +80,11 @@ final class StreamBarTests: XCTestCase {
         var l = DisplayLayout(saved: "")
         XCTAssertEqual(l.hiddenItems, [])
         l.move(.quality, by: -1)
-        l.hide(.ratio)
+        l.hide(.turn)
         let again = DisplayLayout(saved: l.saved)
         XCTAssertEqual(again, l)
-        XCTAssertEqual(again.visible, [.reflow, .fitWidth, .handheld, .quality, .turn])
-        XCTAssertEqual(again.hiddenItems, [.ratio])
+        XCTAssertEqual(again.visible, [.reflow, .fitWidth, .handheld, .quality])
+        XCTAssertEqual(again.hiddenItems, [.turn])
         again.visible.forEach { l.hide($0) }
         XCTAssertEqual(DisplayLayout(saved: l.saved).visible, []) // 编辑 is there all the same
     }
@@ -99,7 +99,7 @@ final class StreamBarTests: XCTestCase {
     func testOneThatIsGoneIsLeftOutAndTheNewOnesComeIn() {
         let l = DisplayLayout(saved: "columns,rotate,reflow,-handheld,fitWidth,quality,sound,privacy,network,home,share")
         XCTAssertEqual(l.visible.prefix(1), [.reflow])
-        XCTAssertTrue(l.visible.contains(.ratio) && l.visible.contains(.turn))
+        XCTAssertTrue(l.visible.contains(.turn))
         XCTAssertEqual(l.hiddenItems, [.handheld])
         XCTAssertEqual(Set(DisplayItem.allCases.compactMap(\.mode)), Set(PortraitMode.allCases)) // none missed
     }

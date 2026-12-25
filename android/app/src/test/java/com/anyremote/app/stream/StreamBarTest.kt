@@ -72,21 +72,21 @@ class StreamBarTest {
     @Test fun displayIsEditedTheSameWay() {
         val first = DisplayLayout.of("")
         assertEquals(emptyList<DisplayItem>(), first.hiddenItems)
-        val l = first.move(DisplayItem.QUALITY, -1).hide(DisplayItem.RATIO)
+        val l = first.move(DisplayItem.QUALITY, -1).hide(DisplayItem.TURN)
         val again = DisplayLayout.of(l.saved)
         assertEquals(l, again)
         assertEquals(
-            listOf(DisplayItem.REFLOW, DisplayItem.FIT_WIDTH, DisplayItem.QUALITY, DisplayItem.TURN),
+            listOf(DisplayItem.REFLOW, DisplayItem.FIT_WIDTH, DisplayItem.QUALITY),
             again.visible,
         )
-        assertEquals(listOf(DisplayItem.RATIO), again.hiddenItems)
+        assertEquals(listOf(DisplayItem.TURN), again.hiddenItems)
         val none = again.visible.fold(again) { a, i -> a.hide(i) }
         assertEquals(emptyList<DisplayItem>(), DisplayLayout.of(none.saved).visible) // 编辑 is there all the same
     }
 
     @Test fun oneThatIsGoneIsLeftOutAndTheNewOnesComeIn() {
         val l = DisplayLayout.of("columns,reflow,-fitWidth,quality,sound,privacy,network,home,share")
-        assertEquals(listOf(DisplayItem.REFLOW, DisplayItem.RATIO, DisplayItem.TURN, DisplayItem.QUALITY), l.visible)
+        assertEquals(listOf(DisplayItem.REFLOW, DisplayItem.TURN, DisplayItem.QUALITY), l.visible)
         assertEquals(listOf(DisplayItem.FIT_WIDTH), l.hiddenItems)
         assertEquals(PortraitMode.entries.toSet(), DisplayItem.entries.mapNotNull { it.mode }.toSet()) // none missed
     }

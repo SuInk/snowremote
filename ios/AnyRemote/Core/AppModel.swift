@@ -111,6 +111,8 @@ final class AppModel: ObservableObject {
     /// A recovery code to show once (a new account, or a new code made).
     @Published var recoveryToShow: String?
     @Published var alert: String?
+    /// A computer that couldn't be connected to for something wanted there.
+    @Published var connectPrompt: ConnectPrompt?
     /// Unlocking the computer's screen: the last news, what is saved, and the password sheet.
     @Published private(set) var unlockStatus: UnlockStatus?
     /// Goes up each time unlocking fails: what shakes watches it.
@@ -587,7 +589,10 @@ final class AppModel: ObservableObject {
                     // One being woken is tried a few times before it answers.
                     if let w = wantedTerminal, waking[w.hostID] == nil {
                         wantedTerminal = nil
-                        alert = "连不上\(w.hostName)，没能打开「\(w.terminal.name)」"
+                        promptFailure(s, name: w.hostName, note: "没能打开「\(w.terminal.name)」。") { [weak self] in
+                            guard let self, let c = self.computer(w.hostID) else { return }
+                            self.open(terminal: w.terminal, on: c)
+                        }
                     }
                 }
                 icons = [:]
@@ -598,7 +603,7 @@ final class AppModel: ObservableObject {
                 rttMs = nil
                 if let p = pendingApp {
                     pendingApp = nil
-                    alert = "连不上\(p.link.hostName.isEmpty ? "电脑" : p.link.hostName)，没能打开 \(p.link.appName)"
+                    promptFailure(s, name: p.link.hostName, note: "没能打开「\(p.link.appName)」。") { [weak self] in self?.open(app: p.link) }
                 }
             case .idle:
                 if !openDesktopNext { enteringDesktop = false } // else: only the old connection let go
@@ -874,6 +879,14 @@ final class AppModel: ObservableObject {
         let host = rest.split(separator: "/").first?.split(separator: ":").first.map(String.init) ?? ""
         let parts = host.split(separator: ".").compactMap { Int($0) }
         return parts.count == 4 && parts[0] == 100 && (64...127).contains(parts[1])
+    }
+
+    private func computer(_ id: String) -> Computer? {
+        (computers.mine + computers.nearbyOnly).first { $0.id == id }
+    }
+
+    private func promptFailure(_ s: ConnectionState, name: String, note: String, retry: @escaping () -> Void) {
+        connectPrompt = ConnectPrompt(name: name, failure: ConnectFailure(s, signedOut: signedOut, onTailscale: onTailscale), note: note, retry: retry)
     }
 
     /// Tries the address of unlistedFailure again.

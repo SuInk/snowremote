@@ -392,12 +392,9 @@ fun ApprovalDialog(acct: AccountModel, a: PendingApproval) {
 /// After 以前用过: whether the new way was added to the account.
 @Composable
 fun LinkResultDialog(acct: AccountModel, r: AccountModel.LinkResult) {
-    AlertDialog(
-        onDismissRequest = { acct.linkResult = null },
-        title = { Text("已登录") },
-        text = { Text(if (r.error.isEmpty()) "已绑定 ${wayName(r.provider)}，以后也可以用它登录。" else "没能绑定 ${wayName(r.provider)}：${r.error}") },
-        confirmButton = { TextButton(onClick = { acct.linkResult = null }) { Text("好") } },
-    )
+    NoticeSheet("已登录", if (r.error.isEmpty()) "已绑定 ${wayName(r.provider)}，以后也可以用它登录。" else "没能绑定 ${wayName(r.provider)}：${r.error}") {
+        acct.linkResult = null
+    }
 }
 
 /// The way just bound was used with AnyRemote on its own: shows what comes along, and merges the two.

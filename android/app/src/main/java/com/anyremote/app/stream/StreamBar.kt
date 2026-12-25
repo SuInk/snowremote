@@ -76,8 +76,7 @@ enum class BarGroup(val title: String) {
 enum class DisplayItem(override val id: String, override val title: String) : EditableItem {
     // How the picture lies on the phone, one of the first two at a time; then its quality.
     REFLOW("reflow", "跟随手机"),
-    FIT_WIDTH("fitWidth", "宽度占满"),
-    RATIO("ratio", "画面比例"),
+    FIT_WIDTH("fitWidth", "跟随电脑"),
     TURN("turn", "显示方向"),
     QUALITY("quality", "画质");
 

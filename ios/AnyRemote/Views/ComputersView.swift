@@ -786,64 +786,6 @@ extension View {
     func cardMenu(name: String, @ViewBuilder _ items: () -> some View) -> some View { modifier(CardMenu(name: name, items: items)) }
 }
 
-/// Why a computer couldn't be connected to, what to do about it, and 重新连接.
-private struct FailureSheet: View {
-    @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
-    let name: String
-    let failure: ConnectFailure
-    let retry: () -> Void
-    @State private var signingIn = false
-    @State private var height: CGFloat = 320
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 6) {
-                    Circle().fill(Color.orange).frame(width: 8, height: 8)
-                    Text(failure.label).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                }
-                if !name.isEmpty { Text(name).font(.title2.weight(.bold)).padding(.top, 4) }
-                Text(failure.reason).padding(.top, 14)
-                if !failure.tip.isEmpty {
-                    Text(failure.tip).font(.subheadline).foregroundStyle(.secondary).padding(.top, 8)
-                }
-                Button { dismiss(); retry() } label: {
-                    Text("重新连接").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
-                }
-                .buttonStyle(.borderedProminent)
-                .padding(.top, 24)
-                if failure.offerTailscale, !model.tailnet.running {
-                    Button {
-                        dismiss()
-                        Task { _ = await model.signIn(with: .tailscale) }
-                    } label: {
-                        Text("用 Tailscale 登录").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
-                    }
-                    .buttonStyle(.bordered)
-                    .padding(.top, 10)
-                }
-                if failure.offerSignIn, model.signedOut {
-                    Button { signingIn = true } label: {
-                        Text("登录").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
-                    }
-                    .buttonStyle(.bordered)
-                    .padding(.top, 10)
-                }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 24)
-            .padding(.top, 32)
-            .padding(.bottom, 16)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .presentationDetents([.height(height)])
-        .presentationDragIndicator(.visible)
-        .signInSheet($signingIn)
-    }
-}
-
 /// A section's title that folds it: the count, and a chevron that turns.
 private struct FoldHeader: View {
     let title: String
@@ -891,8 +833,6 @@ struct ComputerEditView: View {
     /// What the page changes of a computer's settings.
     struct Edit: Equatable {
         var mode = PortraitMode.reflow
-        /// 画面比例 (DisplayRatio) while watched, "1440x900"; "" its own.
-        var size = ""
         /// 显示方向: sideways.
         var turned = false
         var quality = StreamQuality.auto
@@ -930,7 +870,7 @@ struct ComputerEditView: View {
                 }
                 Section {
                     NavigationLink {
-                        DisplayModeView(mode: $edit.mode, size: $edit.size, turned: $edit.turned, name: name.isEmpty ? shown : name)
+                        DisplayModeView(mode: $edit.mode, turned: $edit.turned, name: name.isEmpty ? shown : name)
                     } label: {
                         LabeledContent { Text(edit.mode.title) } label: { Label("显示方式", systemImage: "rectangle.portrait") }
                     }
@@ -987,7 +927,6 @@ struct ComputerEditView: View {
         guard before == nil else { return }
         let d = UserDefaults.standard, p = model.prefs(id)
         edit.mode = PortraitMode.desktop(p)
-        edit.size = p.screen ?? ""
         edit.turned = PortraitMode.turned(p, desktop: true)
         edit.quality = StreamQuality(rawValue: p.quality ?? d.string(forKey: "streamQuality") ?? "") ?? .auto
         edit.sound = model.sound(of: id)
@@ -1009,13 +948,6 @@ extension ComputerEditView.Edit {
         if mode != from.mode { // picked for the computer: its desktop and its windows
             p.mode = mode.rawValue
             p.windowMode = mode.rawValue
-            if from.mode == .reflow || mode == .reflow { p.windowScreen = nil } // the page's, set below
-        }
-        if mode == .reflow {
-            p.screen = nil
-        } else if size != from.size {
-            p.screen = size.isEmpty ? nil : size
-            p.windowScreen = p.screen
         }
         if turned != from.turned { p.turned = turned }
         if quality != from.quality { p.quality = quality.rawValue }
@@ -1025,21 +957,17 @@ extension ComputerEditView.Edit {
     }
 }
 
-/// 编辑 › 显示方式: how the computer fits the phone, each way with what it does; 画面比例 and 显示方向.
+/// 编辑 › 显示方式: how the computer fits the phone, each way with what it does; and 显示方向.
 private struct DisplayModeView: View {
     @Binding var mode: PortraitMode
-    @Binding var size: String
     @Binding var turned: Bool
     let name: String
-    @State private var custom = false
-    @State private var width = "1440"
-    @State private var height = "900"
 
     var body: some View {
         Form {
             Section {
                 ForEach(PortraitMode.allCases) { m in
-                    Button { choose(m) } label: {
+                    Button { mode = m } label: {
                         HStack(spacing: 14) {
                             ModePicture(mode: m)
                             VStack(alignment: .leading, spacing: 2) {
@@ -1065,54 +993,10 @@ private struct DisplayModeView: View {
             } footer: {
                 Text("选「横」，画面转 90°，手机横着拿看，不用解开系统的方向锁定。")
             }
-            Section {
-                Picker("画面比例", selection: Binding(get: { mode == .reflow ? "phone" : custom ? "custom" : size }, set: pick)) {
-                    Text(PortraitMode.reflow.title).tag("phone")
-                    Text("电脑原来的").tag("")
-                    ForEach(DisplayRatio.all) { Text($0.title).tag($0.size) }
-                    Text("自定义").tag("custom")
-                }
-                if custom, mode != .reflow {
-                        HStack {
-                            TextField("宽", text: $width).accessibilityLabel("宽")
-                            Text("×").foregroundStyle(.secondary)
-                            TextField("高", text: $height).accessibilityLabel("高")
-                        }
-                        .keyboardType(.numberPad)
-                        .multilineTextAlignment(.center)
-                        .onChange(of: width) { typed() }
-                        .onChange(of: height) { typed() }
-                        if typedSize == nil {
-                            Text("宽和高都要在 \(String(DisplayRatio.sides.lowerBound)) 到 \(String(DisplayRatio.sides.upperBound)) 之间").font(.footnote).foregroundStyle(.red)
-                        }
-                    }
-            } footer: {
-                Text("“电脑原来的”打开最快；看整个桌面时，换成其他比例要等几秒，电脑屏幕会黑一下。单个窗口会变成这个比例。退出后都自动还原。桌面换比例目前只支持 Mac，电脑上的 AnyRemote 也要是新版。")
-            }
         }
         .navigationTitle("显示方式")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            guard DisplayRatio.isCustom(size), let (w, h) = DisplayRatio.parse(size) else { return }
-            (width, height, custom) = (String(w), String(h), true)
-        }
     }
-
-    private func pick(_ s: String) {
-        custom = s == "custom"
-        if s == "phone" { choose(.reflow); return }
-        if mode == .reflow { mode = .fitWidth }
-        if custom { typed() } else { size = s }
-    }
-
-    private func choose(_ m: PortraitMode) {
-        mode = m
-        if m == .reflow { (size, custom) = ("", false) }
-    }
-
-    private var typedSize: String? { DisplayRatio.typed(width, height) }
-
-    private func typed() { if custom, let s = typedSize { size = s } }
 }
 
 /// A way for the picture to lie, drawn: a small phone, and what of the computer is on it.

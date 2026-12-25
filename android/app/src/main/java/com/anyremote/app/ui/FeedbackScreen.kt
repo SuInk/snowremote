@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedTextField
@@ -89,12 +88,6 @@ internal fun FeedbackPage(model: AppModel, close: () -> Unit) {
         }
     }
     result?.let { r ->
-        val done = { result = null; if (r.isEmpty()) close() }
-        AlertDialog(
-            onDismissRequest = done,
-            title = { Text(if (r.isEmpty()) "感谢你的反馈！" else "没有提交成功") },
-            text = if (r.isEmpty()) null else { { Text(r) } },
-            confirmButton = { TextButton(onClick = done) { Text("好的") } },
-        )
+        NoticeSheet(if (r.isEmpty()) "感谢你的反馈！" else "没有提交成功", r) { result = null; if (r.isEmpty()) close() }
     }
 }

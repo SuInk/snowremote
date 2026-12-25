@@ -73,15 +73,9 @@ struct FeedbackView: View {
         }
         .navigationTitle("反馈")
         .navigationBarTitleDisplayMode(.inline)
-        .alert("感谢你的反馈！", isPresented: $sent) {
-            Button("好的") {}
-        }
-        // An alert, not a line in the form: the keyboard would cover it.
-        .alert("没有提交成功", isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
-            Button("好的") {}
-        } message: {
-            Text(errorText ?? "")
-        }
+        .sheet(isPresented: $sent) { NoticeSheet(title: "感谢你的反馈！") }
+        // A panel, not a line in the form: the keyboard would cover it.
+        .noticeSheet("没有提交成功", text: $errorText)
     }
 
     private func submit() {

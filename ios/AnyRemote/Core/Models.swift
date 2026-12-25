@@ -690,20 +690,14 @@ struct ComputerPrefs: Codable, Equatable {
     var privacy: Bool?
     /// How its whole desktop fits the phone (PortraitMode).
     var mode: String?
-    /// 画面比例 of its desktop while watched (DisplayRatio), "1440x900" in points; nil: phone-shaped or its own, by mode.
-    var screen: String?
     /// How a single window of it shows (PortraitMode).
     var windowMode: String?
-    /// 画面比例 of a single window, as `screen`; nil: phone-shaped or its own, by windowMode.
-    var windowScreen: String?
     /// 显示方向: turned a quarter, for an upright phone held sideways.
     var turned: Bool?
     /// 画质 (StreamQuality).
     var quality: String?
     /// Its sound plays on the phone while its picture is watched.
     var sound: Bool?
-
-    var screenSize: (Int, Int)? { DisplayRatio.parse(screen) }
 }
 
 /// What this phone keeps for unlocking the connected computer (mobilecore.UnlockSettings).

@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf16"
 	"unsafe"
@@ -98,9 +99,6 @@ type winProvider struct {
 
 // RunHelper returns at once: there are no helpers here.
 func RunHelper(args []string) {}
-
-// SettleDisplays has nothing to do here: only a Mac shows a phone-shaped screen.
-func SettleDisplays() {}
 
 func NewProvider() (Provider, error) {
 	// Physical pixels everywhere, so window rectangles, pictures and the cursor agree on a scaled
@@ -229,6 +227,7 @@ func (p *winProvider) SetPreventSleep(enable bool) error {
 }
 
 func (p *winProvider) Close() error {
+	winFit.settle()
 	return p.SetPreventSleep(false)
 }
 
@@ -250,6 +249,9 @@ func virtualScreen() (x, y, w, h int) {
 // targetRect is a window's rectangle, or the chosen display's (or whole desktop's) for 0 or a display ID.
 func targetRect(id uint32) (x, y, w, h int, err error) {
 	if id == 0 || protocol.IsDisplayStream(id) {
+		if v := fitShown.Load(); v != nil && monitorIndex(id, len(rawMonitors())) == v.monitor {
+			return v.part.x, v.part.y, v.part.w, v.part.h, nil
+		}
 		if dx, dy, dw, dh, ok := displayRect(id); ok {
 			return dx, dy, dw, dh, nil
 		}
@@ -494,16 +496,25 @@ func (p *winProvider) WindowThumbnail(windowID uint32, maxWidth int) ([]byte, in
 }
 
 type winStreamCtrl struct {
-	mu   sync.Mutex
-	opts StreamOptions
+	mu      sync.Mutex
+	opts    StreamOptions
+	wantKey atomic.Bool
+}
+
+// RequestKeyframe has the next picture decodable on its own.
+func (c *winStreamCtrl) RequestKeyframe() { c.wantKey.Store(true) }
+
+// SetDisplayFit changes the shape the display is shown in: the device turned.
+func (c *winStreamCtrl) SetDisplayFit(width, height int, _ bool) {
+	winFit.begin(c, c.get().WindowID, width, height)
 }
 
 func (c *winStreamCtrl) Update(opts StreamOptions) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	id := c.opts.WindowID
+	id, codec := c.opts.WindowID, c.opts.Codec
 	c.opts = normalizeStream(opts)
-	c.opts.WindowID = id
+	c.opts.WindowID, c.opts.Codec = id, codec
 }
 
 func (c *winStreamCtrl) get() StreamOptions {
@@ -527,37 +538,47 @@ func normalizeStream(o StreamOptions) StreamOptions {
 	return o
 }
 
-// StartWindowStream sends JPEG pictures of a window or the desktop, as on Linux: as fast as MaxFPS
-// allows, only when they change (at least every 2 s).
+// winSettle is how many more times a picture that no longer changes is encoded: video is coarse
+// while things move, and gets sharp in these.
+const winSettle = 12
+
+// StartWindowStream sends a window or the desktop as H.264 when asked for video, else as JPEG
+// pictures: as fast as MaxFPS allows, only when they change (at least every 2 s).
 func (p *winProvider) StartWindowStream(ctx context.Context, opts StreamOptions, onFrame func(CapturedFrame)) (StreamController, error) {
 	if _, _, _, _, err := targetRect(opts.WindowID); err != nil {
 		return nil, err
 	}
 	ctrl := &winStreamCtrl{opts: normalizeStream(opts)}
-	go func() {
-		var seq, lastSum uint64
-		var lastSent time.Time
+	fit := protocol.IsDisplayStream(opts.WindowID) && opts.FitWidth > 0 && opts.FitHeight > 0
+	if fit {
+		winFit.begin(ctrl, opts.WindowID, opts.FitWidth, opts.FitHeight)
+	}
+	mfThread(func() {
+		s := winStream{ctrl: ctrl, video: protocol.IsVideo(opts.Codec) || opts.Codec == protocol.CodecHEVC444}
+		defer s.close()
+		if fit {
+			defer winFit.end(ctrl)
+		}
+		var seq uint64
 		var lastErr string
 		for {
 			o := ctrl.get()
 			start := time.Now()
-			pix, w, h, sum, err := shot(opts.WindowID, o.ShowCursor)
-			var data []byte
-			if err == nil && (sum != lastSum || time.Since(lastSent) >= 2*time.Second) {
-				data, w, h, err = jpegOf(pix, w, h, o.MaxWidth, o.Quality)
+			if fit {
+				winFit.tick(ctrl)
 			}
+			cf, err := s.next(o)
 			switch {
 			case err != nil:
 				if msg := err.Error(); msg != lastErr {
 					log.Printf("Windows 图形: 窗口 %d 截图失败：%v", opts.WindowID, err)
 					lastErr = msg
 				}
-			case data != nil:
+			case cf.Data != nil:
 				lastErr = ""
-				lastSum, lastSent = sum, time.Now()
 				seq++
-				onFrame(CapturedFrame{Seq: seq, WindowID: opts.WindowID, Width: uint32(w), Height: uint32(h),
-					TimestampUs: uint64(time.Now().UnixMicro()), Codec: protocol.CodecJPEG, Data: data})
+				cf.Seq, cf.WindowID = seq, opts.WindowID
+				onFrame(cf)
 			}
 			wait := time.Second/time.Duration(o.MaxFPS) - time.Since(start)
 			if err != nil {
@@ -569,8 +590,81 @@ func (p *winProvider) StartWindowStream(ctx context.Context, opts StreamOptions,
 			case <-time.After(max(wait, time.Millisecond)):
 			}
 		}
-	}()
+	})
 	return ctrl, nil
+}
+
+// winStream makes a stream's pictures, all on one thread.
+type winStream struct {
+	ctrl     *winStreamCtrl
+	video    bool
+	enc      *mfEncoder
+	lastSum  uint64
+	lastSent time.Time
+	still    int // times the same picture was encoded
+}
+
+func (s *winStream) close() {
+	if s.enc != nil {
+		s.enc.close()
+		s.enc = nil
+	}
+}
+
+// next is the picture to send now; one without data when there is nothing new.
+func (s *winStream) next(o StreamOptions) (cf CapturedFrame, err error) {
+	began := time.Now()
+	pix, w, h, sum, err := shot(o.WindowID, o.ShowCursor)
+	if err != nil {
+		return cf, err
+	}
+	changed := sum != s.lastSum
+	due := changed || time.Since(s.lastSent) >= 2*time.Second
+	cf.TimestampUs = uint64(began.UnixMicro())
+	if s.video {
+		if changed {
+			s.still = 0
+		}
+		if !due && s.still >= winSettle && !s.ctrl.wantKey.Load() {
+			return cf, nil
+		}
+		data, key, dw, dh, err := s.encode(o, pix, w, h)
+		if err == nil {
+			s.still++
+			s.lastSum, s.lastSent = sum, time.Now()
+			cf.Width, cf.Height, cf.Codec, cf.Keyframe, cf.Data = uint32(dw), uint32(dh), protocol.CodecH264, key, data
+			return cf, nil
+		}
+		log.Printf("Windows 图形: 编不了视频，改发图片：%v", err)
+		s.video = false
+		s.close()
+		due = true
+	}
+	if !due {
+		return cf, nil
+	}
+	data, dw, dh, err := jpegOf(pix, w, h, o.MaxWidth, o.Quality)
+	if err != nil {
+		return cf, err
+	}
+	s.lastSum, s.lastSent = sum, time.Now()
+	cf.Width, cf.Height, cf.Codec, cf.Data = uint32(dw), uint32(dh), protocol.CodecJPEG, data
+	return cf, nil
+}
+
+func (s *winStream) encode(o StreamOptions, pix []byte, w, h int) (data []byte, key bool, dw, dh int, err error) {
+	dw, dh = evenSize(w, h, o.MaxWidth, encMaxW, encMaxH)
+	rate := videoBitrate(dw, dh, o.Quality, o.MaxFPS, o.Boost)
+	if s.enc == nil || s.enc.w != dw || s.enc.h != dh {
+		s.close()
+		if s.enc, err = newMFEncoder(dw, dh, rate, o.MaxFPS); err != nil {
+			return nil, false, 0, 0, err
+		}
+	}
+	s.enc.setBitrate(rate)
+	px, stride, lay := scaledPixels(pix, w, h, winLayout, dw, dh)
+	data, key, err = s.enc.encode(px, stride, lay, s.ctrl.wantKey.Swap(false))
+	return data, key, dw, dh, err
 }
 
 // ---- input ----

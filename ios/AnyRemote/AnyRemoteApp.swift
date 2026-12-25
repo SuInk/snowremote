@@ -109,15 +109,11 @@ struct RootView: View {
         .sheet(isPresented: Binding(get: { model.chatSheet && model.streaming == nil && !model.showComputers }, set: { model.chatSheet = $0 })) {
             ChatView(chat: model.chat)
         }
-        .modelPrompts(when: !model.showComputers && model.streaming == nil) // over a remote screen, StreamView shows it
+        .modelPrompts(when: !model.showComputers && !model.chatSheet && model.streaming == nil) // over a remote screen, StreamView shows it
         .sheet(item: Binding(get: { model.recoveryToShow.map { RecoveryCode(code: $0) } }, set: { if $0 == nil { model.recoveryToShow = nil } })) { r in
             RecoveryCodeSheet(code: r.code)
         }
-        .alert("已登录", isPresented: Binding(get: { model.signInNote != nil }, set: { if !$0 { model.signInNote = nil } })) {
-            Button("好") { model.signInNote = nil }
-        } message: {
-            Text(model.signInNote ?? "")
-        }
+        .noticeSheet("已登录", text: $model.signInNote)
         .modifier(ApprovalAlert())
     }
 }
@@ -125,26 +121,4 @@ struct RootView: View {
 private struct RecoveryCode: Identifiable {
     let code: String
     var id: String { code }
-}
-
-extension View {
-    /// The alert, from whichever view is on top: the 电脑 panel while it is up (a view under a sheet
-    /// can't present), the tabs otherwise.
-    func modelPrompts(when active: Bool) -> some View {
-        modifier(ModelPrompts(active: active))
-    }
-}
-
-private struct ModelPrompts: ViewModifier {
-    @EnvironmentObject private var model: AppModel
-    let active: Bool
-
-    func body(content: Content) -> some View {
-        content
-            .alert("提示", isPresented: Binding(get: { active && model.alert != nil }, set: { if !$0 { model.alert = nil } })) {
-                Button("好", role: .cancel) {}
-            } message: {
-                Text(model.alert ?? "")
-            }
-    }
 }

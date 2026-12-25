@@ -48,6 +48,7 @@ type winMonitorInfoEx struct {
 
 type winMonitor struct {
 	rect    winRect
+	work    winRect // without the taskbar
 	primary bool
 	devName string
 }
@@ -98,6 +99,7 @@ func rawMonitors() []winMonitor {
 			if w > 0 && h > 0 {
 				list = append(list, winMonitor{
 					rect:    mi.Monitor,
+					work:    mi.Work,
 					primary: mi.Flags&1 != 0, // MONITORINFOF_PRIMARY
 					devName: strings.TrimPrefix(windows.UTF16ToString(mi.DeviceName[:]), `\\.\`),
 				})

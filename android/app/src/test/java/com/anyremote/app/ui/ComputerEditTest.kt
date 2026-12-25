@@ -8,7 +8,7 @@ import org.junit.Test
 
 // The same cases as the iPhone app's ComputerEditTests.swift.
 class ComputerEditTest {
-    private val was = ComputerEdit("Mac", PortraitMode.REFLOW, "native", StreamQuality.AUTO, sound = true, privacy = true)
+    private val was = ComputerEdit("Mac", PortraitMode.REFLOW, StreamQuality.AUTO, sound = true, privacy = true)
 
     @Test fun onlyWhatChangedIsKept() {
         val own = ComputerPrefs(quality = "hd")
@@ -19,10 +19,7 @@ class ComputerEditTest {
     }
 
     @Test fun theModeIsForDesktopAndWindows() {
-        val picked = was.copy(mode = PortraitMode.FIT_WIDTH, screen = "1440x900").applied(ComputerPrefs(), was)
-        assertEquals(ComputerPrefs(mode = "FIT_WIDTH", windowMode = "FIT_WIDTH", screen = "1440x900", windowScreen = "1440x900"), picked)
-        // Phone-shaped again: no resolution of its own.
-        val back = was.copy(mode = PortraitMode.FIT_WIDTH, screen = "1440x900")
-        assertEquals(ComputerPrefs(mode = "REFLOW", windowMode = "REFLOW"), back.copy(mode = PortraitMode.REFLOW).applied(picked, back))
+        val picked = was.copy(mode = PortraitMode.FIT_WIDTH).applied(ComputerPrefs(), was)
+        assertEquals(ComputerPrefs(mode = "FIT_WIDTH", windowMode = "FIT_WIDTH"), picked)
     }
 }

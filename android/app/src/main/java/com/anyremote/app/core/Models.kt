@@ -195,12 +195,8 @@ data class ComputerPrefs(
     val privacy: Boolean? = null,
     /// How its whole desktop fits the phone (PortraitMode).
     val mode: String? = null,
-    /// 画面比例 of its desktop while watched (DisplayRatio), "1440x900" in points; null: phone-shaped or its own, by mode.
-    val screen: String? = null,
     /// How a single window of it shows (PortraitMode).
     val windowMode: String? = null,
-    /// 画面比例 of a single window, as screen; null: phone-shaped or its own, by windowMode.
-    val windowScreen: String? = null,
     /// 显示方向: turned a quarter, for an upright phone held sideways.
     val turned: Boolean? = null,
     /// 画质 (StreamQuality).
