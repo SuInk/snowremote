@@ -4,13 +4,11 @@
 #
 #   scripts/build-ios-native.sh sim                # build for the simulator
 #   scripts/build-ios-native.sh device [UDID]      # build, sign, install and launch on an iPhone
-#   scripts/build-ios-native.sh release [OUT.ipa]  # package release IPA versioned from mygo.json
-#                                                  # (default dist/anyremote.ipa)
-#   scripts/build-ios-native.sh ipa [OUT.ipa]      # alias for release
+#   scripts/build-ios-native.sh release [OUT.ipa]   # sideload + OUT-appstore.ipa, no upload
+#   scripts/build-ios-native.sh ipa [OUT.ipa]       # alias for release
+#   scripts/build-ios-native.sh sideload [OUT.ipa]  # CI or canary, no Apple account
 #
-# When IOS_EXPORT_OPTIONS_PLIST points to an ExportOptions.plist (Ad-Hoc / App Store / Developer ID),
-# release archives and exports with Xcode signing; otherwise it produces an ad-hoc signed arm64 IPA
-# ready for SideStore / AltStore / Sideloadly / TrollStore / Apple Configurator re-signing.
+# The App Store IPA is exported from the untouched archive. Only the sideload copy is re-signed.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -22,18 +20,37 @@ MODE="${1:-sim}"
 [[ "$MODE" == "ipa" ]] && MODE="release"
 FW="$ROOT_DIR/ios/Frameworks/Mobilecore.xcframework"
 
+if [[ "$MODE" == release || "$MODE" == sideload ]]; then
+  DEST="${2:-$ROOT_DIR/dist/anyremote.ipa}"
+  [[ "$DEST" = /* ]] || DEST="$ROOT_DIR/$DEST"
+  [[ "$DEST" == *.ipa ]] || { echo "Expected an .ipa output path" >&2; exit 2; }
+  STORE_DEST="${DEST%.ipa}-appstore.ipa"
+  plutil -lint ios/AnyRemote/PrivacyInfo.xcprivacy
+  if [[ "$MODE" == release ]]; then
+    OPTIONS="${IOS_EXPORT_OPTIONS_PLIST:-$ROOT_DIR/ios/ExportOptions-AppStore.plist}"
+    python3 - "$OPTIONS" <<'PYOPTIONS'
+import plistlib, sys
+with open(sys.argv[1], 'rb') as f:
+    options = plistlib.load(f)
+if options.get('method') not in ('app-store-connect', 'app-store') or options.get('destination', 'export') != 'export':
+    sys.exit("Expected an App Store export plist with destination=export. Upload is disabled.")
+if options.get('testFlightInternalTestingOnly'):
+    sys.exit("An internal-only TestFlight build cannot be submitted to the App Store.")
+PYOPTIONS
+  fi
+fi
+
 # gomobile runs gobind, so both are needed; go.mod says which version of golang.org/x/mobile.
 if ! command -v gomobile >/dev/null || ! command -v gobind >/dev/null; then
   go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
 fi
 
 # Rebuild the core when any Go file changed since the last build, and always for a release.
-if [[ "$MODE" == "release" ]] || [[ ! -d "$FW" ]] || [[ -n "$(find mobilecore internal -name '*.go' -newer "$FW" -print -quit)" ]]; then
+if [[ "$MODE" == release || "$MODE" == sideload ]] || [[ ! -d "$FW" ]] || [[ -n "$(find mobilecore internal -name '*.go' -newer "$FW" -print -quit)" ]]; then
   echo "== 打包 Go 核心 (gomobile, iOS)…"
-  TARGETS="ios,iossimulator"
-  [[ "$MODE" == "release" ]] && TARGETS="ios,iossimulator"
+  mkdir -p "$(dirname "$FW")"
   rm -rf "$FW"
-  gomobile bind -target="$TARGETS" -iosversion=17.0 -ldflags="-s -w" -o "$FW" ./mobilecore
+  gomobile bind -target=ios,iossimulator -iosversion=17.0 -ldflags="-s -w" -o "$FW" ./mobilecore
 fi
 
 DERIVED="$ROOT_DIR/ios/build"
@@ -60,75 +77,62 @@ case "$MODE" in
     xcrun devicectl device process launch --device "$DEVICE" --terminate-existing net.0oq.anyremote || \
       echo "已安装（手机锁屏时，解锁后点桌面上的 AnyRemote 打开）。"
     ;;
-  release)
-    DEST="${2:-$ROOT_DIR/dist/anyremote.ipa}"
-    [[ "$DEST" = /* ]] || DEST="$ROOT_DIR/$DEST"
+  release|sideload)
     VERSION="${ANYREMOTE_VERSION:-$(python3 -c 'import json;print(json.load(open("mygo.json"))["version"])')}"
     BUILD_NUM="$(python3 -c 'import re,sys
 m=re.fullmatch(r"(\d+)\.(\d+)\.(\d+)",sys.argv[1])
 if not m: sys.exit("mygo.json: version %r is not MAJOR.MINOR.PATCH" % sys.argv[1])
 a,b,c=map(int,m.groups()); print(a*1000000+b*1000+c)' "$VERSION")"
 
-    STAGE="$(mktemp -d)"
-    trap 'rm -rf "$STAGE"' EXIT
+    BUILD_NUM="${IOS_BUILD_NUMBER:-$BUILD_NUM}"
+    [[ "$BUILD_NUM" =~ ^[0-9]+$ ]] || { echo "IOS_BUILD_NUMBER must be numeric" >&2; exit 2; }
     mkdir -p "$(dirname "$DEST")"
-
-    if [[ -n "${IOS_EXPORT_OPTIONS_PLIST:-}" ]]; then
-      echo "== 归档签名版 iOS IPA $VERSION ($BUILD_NUM)…"
+    STAGE="$(mktemp -d "$(dirname "$DEST")/.ios-ipa.XXXXXXXX")"
+    trap 'rm -rf "$STAGE"' EXIT
+    COMMON=(-project ios/AnyRemote.xcodeproj -scheme AnyRemote -configuration Release
+      -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$DERIVED"
+      MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUM")
+    if [[ "$MODE" == release ]]; then
+      echo "== 归档 iOS $VERSION ($BUILD_NUM)…"
       ARCHIVE="$STAGE/AnyRemote.xcarchive"
-      EXPORT_DIR="$STAGE/export"
-      xcodebuild -project ios/AnyRemote.xcodeproj -scheme AnyRemote -configuration Release \
-        -sdk iphoneos -destination 'generic/platform=iOS' \
-        -derivedDataPath "$DERIVED" -archivePath "$ARCHIVE" \
-        MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUM" \
-        archive | tail -n 5
+      xcodebuild "${COMMON[@]}" -archivePath "$ARCHIVE" archive | tail -n 6
+      APP="$ARCHIVE/Products/Applications/AnyRemote.app"
+      echo "== 导出 App Store IPA（不上传）…"
       xcodebuild -exportArchive -archivePath "$ARCHIVE" \
-        -exportOptionsPlist "$IOS_EXPORT_OPTIONS_PLIST" -exportPath "$EXPORT_DIR" | tail -n 5
-      FOUND_IPA="$(find "$EXPORT_DIR" -maxdepth 1 -name '*.ipa' | head -n 1)"
-      [[ -n "$FOUND_IPA" ]] || { echo "xcodebuild -exportArchive did not produce an .ipa in $EXPORT_DIR" >&2; exit 1; }
-      cp "$FOUND_IPA" "$DEST"
+        -exportOptionsPlist "$OPTIONS" -exportPath "$STAGE/export" | tail -n 6
+      STORE_IPAS=("$STAGE/export/"*.ipa)
+      [[ ${#STORE_IPAS[@]} == 1 && -f "${STORE_IPAS[0]}" ]] || { echo "Expected one App Store IPA" >&2; exit 1; }
+      python3 scripts/verify-ios-ipa.py "${STORE_IPAS[0]}" appstore "$VERSION" "$BUILD_NUM"
     else
-      echo "== 编译发布版 iOS IPA $VERSION ($BUILD_NUM)…"
-      REL_DERIVED="$STAGE/derived"
-      xcodebuild -project ios/AnyRemote.xcodeproj -scheme AnyRemote -configuration Release \
-        -sdk iphoneos -destination 'generic/platform=iOS' \
-        -derivedDataPath "$REL_DERIVED" \
-        CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-        MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUM" \
-        build | tail -n 5
-      APP="$REL_DERIVED/Build/Products/Release-iphoneos/AnyRemote.app"
-      [[ -d "$APP" ]] || { echo "xcodebuild made no $APP" >&2; exit 1; }
-
-      mkdir -p "$STAGE/Payload"
-      cp -R "$APP" "$STAGE/Payload/AnyRemote.app"
-      BUNDLE="$STAGE/Payload/AnyRemote.app"
-      rm -rf "$BUNDLE/_CodeSignature" "$BUNDLE/PlugIns"
-      rm -f "$BUNDLE/embedded.mobileprovision"
-
-      # Ad-hoc sign nested frameworks first, then the app bundle itself so sideload tools can re-sign cleanly.
-      if [[ -d "$BUNDLE/Frameworks" ]]; then
-        find "$BUNDLE/Frameworks" -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) -print0 |
-          while IFS= read -r -d '' fw; do
-            codesign --force --sign - --timestamp=none "$fw"
-          done
-      fi
-      codesign --force --sign - --timestamp=none "$BUNDLE"
-
-      BIN_INFO="$(file -b "$BUNDLE/AnyRemote")"
-      [[ "$BIN_INFO" == *"Mach-O 64-bit executable arm64"* ]] || { echo "$BUNDLE/AnyRemote is not arm64 Mach-O: $BIN_INFO" >&2; exit 1; }
-      GOT_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$BUNDLE/Info.plist")"
-      GOT_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$BUNDLE/Info.plist")"
-      [[ "$GOT_VER" == "$VERSION" && "$GOT_ID" == "net.0oq.anyremote" ]] || {
-        echo "Unexpected Info.plist id=$GOT_ID version=$GOT_VER (wanted net.0oq.anyremote $VERSION)" >&2
-        exit 1
-      }
-
-      rm -f "$DEST"
-      (cd "$STAGE" && ditto -c -k --sequesterRsrc --keepParent Payload "$DEST")
+      echo "== 编译仅供侧载的 iOS $VERSION ($BUILD_NUM)…"
+      xcodebuild "${COMMON[@]}" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -n 6
+      APP="$DERIVED/Build/Products/Release-iphoneos/AnyRemote.app"
     fi
 
-    echo "IPA: $DEST (net.0oq.anyremote $VERSION, build $BUILD_NUM, $(du -h "$DEST" | cut -f1))"
+    echo "== 导出侧载 IPA…"
+    mkdir -p "$STAGE/Payload"
+    BUNDLE="$STAGE/Payload/AnyRemote.app"
+    cp -R "$APP" "$BUNDLE"
+    rm -rf "$BUNDLE/_CodeSignature" "$BUNDLE/PlugIns"
+    rm -f "$BUNDLE/embedded.mobileprovision"
+    if [[ -d "$BUNDLE/Frameworks" ]]; then
+      find "$BUNDLE/Frameworks" -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) -print0 |
+        while IFS= read -r -d '' fw; do
+          codesign --force --sign - --timestamp=none "$fw"
+        done
+    fi
+    codesign --force --sign - --timestamp=none "$BUNDLE"
+    ditto -c -k --norsrc --keepParent "$STAGE/Payload" "$STAGE/sideload.ipa"
+    python3 scripts/verify-ios-ipa.py "$STAGE/sideload.ipa" sideload "$VERSION" "$BUILD_NUM"
+
+    # Never overwrite a previous good release with a failed or unverified export.
+    if [[ "$MODE" == release ]]; then
+      mv -f "${STORE_IPAS[0]}" "$STORE_DEST"
+      echo "App Store IPA (local only): $STORE_DEST"
+    fi
+    mv -f "$STAGE/sideload.ipa" "$DEST"
+    echo "Sideload IPA: $DEST (net.0oq.anyremote $VERSION, build $BUILD_NUM)"
     ;;
   *)
-    echo "用法: $0 sim | device [UDID] | release [OUT.ipa]"; exit 2 ;;
+    echo "用法: $0 sim | device [UDID] | release [OUT.ipa] | sideload [OUT.ipa]"; exit 2 ;;
 esac
