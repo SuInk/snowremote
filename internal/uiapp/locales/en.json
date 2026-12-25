@@ -269,6 +269,7 @@
   "已配对的手机可以查看和操作这台电脑上的窗口与终端": "Paired phones can view and control windows and terminals on this computer",
   "已锁屏": "Screen locked",
   "开发版本不会自动更新": "Development builds don't update automatically",
+  "开启后才能看到画面": "Needed to show the screen",
   "开启后允许触控点击与打字": "When on, allows touch taps and typing",
   "开始协助": "Start Sharing",
   "弱网支持 2 次快速重传，不通时 0ms 回退 TCP": "Weak networks: 2 fast retransmits, falls back to TCP in 0 ms if blocked",

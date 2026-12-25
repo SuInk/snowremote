@@ -677,6 +677,9 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 					ui.Text(c, a.failedMsg).FontSize(12.5).TextColor(t.Danger).MinWidth(0)
 				})
 			}
+			if connected {
+				a.renderPermsNeeded(c, tr("开启后才能看到画面"))
+			}
 			// The preview in the screen's own shape, the cards on its right or, too narrow, under it.
 			if stacked {
 				ui.Column(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(preview)
