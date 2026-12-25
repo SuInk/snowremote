@@ -79,19 +79,28 @@ final class StreamBarTests: XCTestCase {
     func testDisplayIsEditedTheSameWay() {
         var l = DisplayLayout(saved: "")
         XCTAssertEqual(l.hiddenItems, [])
-        l.move(.sound, by: -1)
-        l.hide(.columns)
+        l.move(.quality, by: -1)
+        l.hide(.ratio)
         let again = DisplayLayout(saved: l.saved)
         XCTAssertEqual(again, l)
-        XCTAssertEqual(Array(again.visible.suffix(6)), [.sound, .quality, .privacy, .network, .home, .share])
-        XCTAssertEqual(again.hiddenItems, [.columns])
+        XCTAssertEqual(again.visible, [.reflow, .fitWidth, .handheld, .quality, .turn])
+        XCTAssertEqual(again.hiddenItems, [.ratio])
         again.visible.forEach { l.hide($0) }
         XCTAssertEqual(DisplayLayout(saved: l.saved).visible, []) // 编辑 is there all the same
     }
 
-    func testDisplayComesSortedByKind() {
-        let kinds = DisplayLayout.standard.order.map(\.kind)
-        XCTAssertEqual(zip(kinds, kinds.dropFirst()).filter { $0 != $1 }.count, 3) // each kind in one piece
+    func testMoreIsSortedInRowsOfFour() {
+        let rows = BarGroup.rows([.mouse, .keys, .split, .paste, .enter, .rightClick, .quality, .sound, .network, .privacy])
+        XCTAssertEqual(rows.map { $0.map(\.item) }, [[.quality, .split], [.mouse, .keys, .paste, .enter], [.rightClick, .privacy, .sound, .network], [nil]])
+        XCTAssertEqual(rows[2].map(\.heading), [nil, "安全", "声音网络", nil])
+        XCTAssertEqual(BarGroup.rows([]), [[BarGroup.Cell()]])
+    }
+
+    func testOneThatIsGoneIsLeftOutAndTheNewOnesComeIn() {
+        let l = DisplayLayout(saved: "columns,rotate,reflow,-handheld,fitWidth,quality,sound,privacy,network,home,share")
+        XCTAssertEqual(l.visible.prefix(1), [.reflow])
+        XCTAssertTrue(l.visible.contains(.ratio) && l.visible.contains(.turn))
+        XCTAssertEqual(l.hiddenItems, [.handheld])
         XCTAssertEqual(Set(DisplayItem.allCases.compactMap(\.mode)), Set(PortraitMode.allCases)) // none missed
     }
 

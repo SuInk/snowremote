@@ -72,22 +72,33 @@ class StreamBarTest {
     @Test fun displayIsEditedTheSameWay() {
         val first = DisplayLayout.of("")
         assertEquals(emptyList<DisplayItem>(), first.hiddenItems)
-        val l = first.move(DisplayItem.SOUND, -1).hide(DisplayItem.COLUMNS)
+        val l = first.move(DisplayItem.QUALITY, -1).hide(DisplayItem.RATIO)
         val again = DisplayLayout.of(l.saved)
         assertEquals(l, again)
         assertEquals(
-            listOf(DisplayItem.SOUND, DisplayItem.QUALITY, DisplayItem.PRIVACY, DisplayItem.NETWORK, DisplayItem.HOME, DisplayItem.SHARE),
-            again.visible.takeLast(6),
+            listOf(DisplayItem.REFLOW, DisplayItem.FIT_WIDTH, DisplayItem.QUALITY, DisplayItem.TURN),
+            again.visible,
         )
-        assertEquals(listOf(DisplayItem.COLUMNS), again.hiddenItems)
+        assertEquals(listOf(DisplayItem.RATIO), again.hiddenItems)
         val none = again.visible.fold(again) { a, i -> a.hide(i) }
         assertEquals(emptyList<DisplayItem>(), DisplayLayout.of(none.saved).visible) // 编辑 is there all the same
     }
 
-    @Test fun displayComesSortedByKind() {
-        val kinds = DisplayLayout.of("").order.map { it.kind }
-        assertEquals(3, kinds.zipWithNext().count { (a, b) -> a != b }) // each kind in one piece
+    @Test fun oneThatIsGoneIsLeftOutAndTheNewOnesComeIn() {
+        val l = DisplayLayout.of("columns,reflow,-fitWidth,quality,sound,privacy,network,home,share")
+        assertEquals(listOf(DisplayItem.REFLOW, DisplayItem.RATIO, DisplayItem.TURN, DisplayItem.QUALITY), l.visible)
+        assertEquals(listOf(DisplayItem.FIT_WIDTH), l.hiddenItems)
         assertEquals(PortraitMode.entries.toSet(), DisplayItem.entries.mapNotNull { it.mode }.toSet()) // none missed
+    }
+
+    @Test fun moreIsSortedInRowsOfFour() {
+        val rows = BarGroup.rows(listOf(MOUSE, KEYS, SPLIT, PASTE, ENTER, RIGHT_CLICK, QUALITY, SOUND, NETWORK, PRIVACY))
+        assertEquals(
+            listOf(listOf(QUALITY, SPLIT), listOf(MOUSE, KEYS, PASTE, ENTER), listOf(RIGHT_CLICK, PRIVACY, SOUND, NETWORK), listOf(null)),
+            rows.map { r -> r.map { it.item } },
+        )
+        assertEquals(listOf(null, "安全", "声音网络", null), rows[2].map { it.heading })
+        assertEquals(listOf(listOf(BarGroup.Cell())), BarGroup.rows(emptyList()))
     }
 
     @Test fun theTwoAreKeptApart() {

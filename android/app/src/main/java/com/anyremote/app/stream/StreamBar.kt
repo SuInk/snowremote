@@ -18,7 +18,7 @@ enum class StreamBarItem(
     // In the order the row has until it is edited. Those that start hidden are in 更多 until then,
     // and 快捷键 come with the keyboard too.
     APPS("apps", "应用"),
-    DISPLAY("display", "显示"),
+    DISPLAY("display", "屏幕"),
     MOUSE("mouse", "鼠标", null, true),
     KEYS("keys", "快捷键", null, true),
     SPLIT("split", "分屏", null, true),
@@ -32,33 +32,61 @@ enum class StreamBarItem(
     RIGHT_CLICK("rightClick", "右键", null, true),
     QUALITY("quality", "画质", null, true),
     SOUND("sound", "声音", null, true),
+    NETWORK("network", "网络状态", null, true),
     PRIVACY("privacy", "隐私屏保", null, true),
     HOME("home", "主屏幕", null, true),
-    SHARE("share", "分享", null, true),
+    SHARE("share", "分享", null, true);
+
+    val group: BarGroup
+        get() = when (this) {
+            DISPLAY, QUALITY -> BarGroup.SCREEN
+            APPS, SPLIT, HOME, SHARE -> BarGroup.WINDOW
+            MOUSE, RIGHT_CLICK, KEYS, KEYBOARD, VOICE, FILES, SKYDIVE, PASTE, ENTER -> BarGroup.CONTROL
+            PRIVACY -> BarGroup.SAFETY
+            SOUND, NETWORK -> BarGroup.SOUND_AND_NETWORK
+        }
 }
 
-/// A choice in 显示. The iPhone has two more ways for the picture to lie: 掌机半屏 and 90° 满屏.
-enum class DisplayItem(override val id: String, override val title: String, val kind: Kind, override val note: String? = null) : EditableItem {
-    REFLOW("reflow", "跟随手机", Kind.SHAPE),
-    COLUMNS("columns", "等高分栏", Kind.SHAPE),
-    FIT_WIDTH("fitWidth", "宽度占满", Kind.SHAPE),
-    QUALITY("quality", "画质", Kind.QUALITY),
-    SOUND("sound", "声音", Kind.TOGGLE),
-    PRIVACY("privacy", "隐私屏保", Kind.TOGGLE, "看整个桌面时才有"),
-    NETWORK("network", "网络状态", Kind.TOGGLE),
-    HOME("home", "主屏幕", Kind.WINDOW, "看单个窗口时才有"),
-    SHARE("share", "分享", Kind.WINDOW, "看单个窗口时才有");
+/// What 更多 sorts the buttons by.
+enum class BarGroup(val title: String) {
+    SCREEN("屏幕"), WINDOW("窗口"), CONTROL("操作"), SAFETY("安全"), SOUND_AND_NETWORK("声音网络");
 
-    /// How the picture lies on the phone, one at a time; its quality; what is on or off; what is
-    /// done with the window. A line in the menu where one ends and the next begins.
-    enum class Kind { SHAPE, QUALITY, TOGGLE, WINDOW }
+    /// A tile of 更多, with the name of its group over the first one. No item: 定制工具栏.
+    data class Cell(val heading: String? = null, val item: StreamBarItem? = null)
 
+    companion object {
+        /// 更多's rows of four: a group begins on the row of the one before where all of it fits there.
+        fun rows(items: List<StreamBarItem>): List<List<Cell>> {
+            val rows = mutableListOf(mutableListOf<Cell>())
+            fun add(cells: List<Cell>) {
+                if (rows.last().size + minOf(cells.size, 4) > 4) rows += mutableListOf<Cell>()
+                cells.forEach {
+                    if (rows.last().size == 4) rows += mutableListOf<Cell>()
+                    rows.last() += it
+                }
+            }
+            entries.forEach { g -> add(items.filter { it.group == g }.mapIndexed { i, item -> Cell(if (i == 0) g.title else null, item) }) }
+            add(listOf(Cell()))
+            return rows
+        }
+    }
+}
+
+/// A choice in 屏幕. The iPhone has one more way for the picture to lie: 掌机半屏.
+enum class DisplayItem(override val id: String, override val title: String) : EditableItem {
+    // How the picture lies on the phone, one of the first two at a time; then its quality.
+    REFLOW("reflow", "跟随手机"),
+    FIT_WIDTH("fitWidth", "宽度占满"),
+    RATIO("ratio", "画面比例"),
+    TURN("turn", "显示方向"),
+    QUALITY("quality", "画质");
+
+    override val note: String? get() = null
     override val startsHidden get() = false
 
     val mode
         get() = when (this) {
             REFLOW -> PortraitMode.REFLOW
-            COLUMNS -> PortraitMode.COLUMNS
             FIT_WIDTH -> PortraitMode.FIT_WIDTH
             else -> null
         }

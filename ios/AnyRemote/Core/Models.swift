@@ -683,21 +683,22 @@ struct SavedComputer: Codable, Identifiable, Equatable {
 struct ComputerPrefs: Codable, Equatable {
     /// 隐私屏保 while watching its whole desktop.
     var privacy: Bool?
-    /// How its whole desktop fits the phone (PortraitMode); with `screen`, never 跟随手机.
+    /// How its whole desktop fits the phone (PortraitMode).
     var mode: String?
-    /// Its desktop's resolution while watched, "1440x900" in points; nil: phone-shaped or its own, by mode.
+    /// 画面比例 of its desktop while watched (DisplayRatio), "1440x900" in points; nil: phone-shaped or its own, by mode.
     var screen: String?
     /// How a single window of it shows (PortraitMode).
     var windowMode: String?
+    /// 画面比例 of a single window, as `screen`; nil: phone-shaped or its own, by windowMode.
+    var windowScreen: String?
+    /// 显示方向: turned a quarter, for an upright phone held sideways.
+    var turned: Bool?
     /// 画质 (StreamQuality).
     var quality: String?
     /// Its sound plays on the phone while its picture is watched.
     var sound: Bool?
 
-    var screenSize: (Int, Int)? {
-        let p = (screen ?? "").split(separator: "x").compactMap { Int($0) }
-        return p.count == 2 ? (p[0], p[1]) : nil
-    }
+    var screenSize: (Int, Int)? { DisplayRatio.parse(screen) }
 }
 
 /// What this phone keeps for unlocking the connected computer (mobilecore.UnlockSettings).
