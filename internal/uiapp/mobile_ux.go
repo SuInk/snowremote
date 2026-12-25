@@ -731,7 +731,8 @@ func (a *App) renderMobileTerminalBar(c *ui.Context, bottomSafe float32) {
 				if a.termConn == nil {
 					return
 				}
-				_, _ = a.termConn.Write([]byte(a.termDraft + "\n"))
+				// The Enter key is \r: a Unix terminal takes \n as well, but PowerShell only starts a new line.
+				_, _ = a.termConn.Write([]byte(a.termDraft + "\r"))
 				a.termDraft = ""
 			}
 			if in.Submitted() {
