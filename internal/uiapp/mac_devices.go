@@ -802,6 +802,21 @@ func (a *App) renderDesktopPreviewStage(
 			if canvasHover && !connecting { // a click anywhere on it enters
 				ui.Box(c).Fill().Background(ui.RGBA(0, 0, 0, 0.12))
 			}
+
+			// 进入桌面, alone and centred on the picture; what else can be done is under it.
+			if screen != nil {
+				ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(96).
+					Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.62), 180)
+			}
+			previewDock(c, func() {
+				label := tr("进入桌面")
+				if connecting {
+					label = tr("正在连接…")
+				}
+				if previewAction(c, "dev-card-enter", "play.display", svgDisplay, label, connecting, canvasHover).Clicked() && !connecting {
+					openDesktopMode(false)
+				}
+			})
 		})
 		if backdrop.Clicked() && !connecting {
 			openDesktopMode(false)
@@ -841,13 +856,13 @@ func (a *App) renderDesktopPreviewStage(
 			})
 		}
 
-		// A missing permission, over the picture so that it moves nothing on the page.
+		// A missing permission, over the picture so that it moves nothing on the page, and above 进入桌面.
 		if connected && a.permsNeeded() {
 			under := ui.RGB(255, 255, 255) // solid: the theme's surfaces let the picture through
 			if t.Dark {
 				under = ui.RGB(36, 36, 38)
 			}
-			ui.Box(c).Absolute().Left(14).Right(14).Bottom(14).Radius(12).Clip().Background(under).
+			ui.Box(c).Absolute().Left(14).Right(14).Bottom(previewDockBottom+previewActionH+14).Radius(12).Clip().Background(under).
 				Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, 0.35)).Children(func() {
 				a.renderPermsNeeded(c, tr("开启后才能看到画面"))
 			})
@@ -1397,7 +1412,7 @@ func (a *App) renderUnlockSetupSheet(c *ui.Context) {
 	})
 }
 
-// renderPreviewFootStrip is what can be done with the screen, under it.
+// renderPreviewFootStrip is what else can be done with the screen, under it: 进入桌面 is on it.
 func (a *App) renderPreviewFootStrip(c *ui.Context, d sideDevice, w float32, connected, connecting bool, enter func(viewOnly bool)) {
 	t := c.Theme()
 	if d.pc.server {
@@ -1415,13 +1430,6 @@ func (a *App) renderPreviewFootStrip(c *ui.Context, d sideDevice, w float32, con
 		}
 		if barButton(c, "dev-foot-view", "eye", svgEye, tr("仅观看"), "").Clicked() && !connecting {
 			enter(true)
-		}
-		label := tr("进入桌面")
-		if connecting {
-			label = tr("正在连接…")
-		}
-		if barButton(c, "dev-card-enter", "display", svgDisplay, label, "blue").Clicked() && !connecting {
-			enter(false)
 		}
 	})
 }

@@ -88,6 +88,9 @@ func TestPreviewClickEntersDesktop(t *testing.T) {
 			app.renderDesktopPreviewStage(c, sideDevice{}, screen, w, h, false, false, false, func(bool) { entered++ })
 		}, 800, 600, ui.TesterOptions{Dark: true})
 		tt.Frame()
+		if r, ok := tt.Find("进入桌面"); !ok || r.X+r.W/2 < w/2-1 || r.X+r.W/2 > w/2+1 || r.Y+r.H > h {
+			t.Errorf("picture %v: 进入桌面 at %v (%v), want it centred on the picture", screen != nil, r, ok)
+		}
 		for i, at := range [][2]float32{{200, 150}, {w - 20, h - 20}, {w / 2, h - previewDockBottom - previewActionH/2}} {
 			tt.ClickAt(at[0], at[1])
 			tt.Frame()
