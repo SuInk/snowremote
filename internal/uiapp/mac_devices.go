@@ -665,9 +665,15 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().Padding(20).Gap(14).Children(func() {
 			if a.failedMsg != "" && !connected && !connecting {
-				ui.Row(c).FillWidth().Padding(9, 14).Radius(10).AlignItems(ui.Center).Background(t.Danger.Alpha(0.10)).Children(func() {
-					ui.Text(c, a.failedMsg).FontSize(12.5).TextColor(t.Danger).MinWidth(0)
+				ui.Row(c).FillWidth().Padding(9, 14).Gap(12).Radius(10).AlignItems(ui.Center).Background(t.Danger.Alpha(0.10)).Children(func() {
+					ui.Text(c, a.failedMsg).FontSize(12.5).TextColor(t.Danger).Grow(1).MinWidth(0)
+					if a.failedPuzzling {
+						a.connectionFeedbackLink(c, "fb-failed")
+					}
 				})
+			}
+			if a.stuckConnecting() {
+				a.renderFailedFeedback(c)
 			}
 			// The preview in the screen's own shape, the card on its right or, too narrow, under it.
 			if stacked {

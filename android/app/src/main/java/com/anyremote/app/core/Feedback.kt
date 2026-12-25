@@ -2,6 +2,7 @@ package com.anyremote.app.core
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -14,6 +15,23 @@ import java.net.URL
 /// Whether the contact left with 反馈 will do: signed out, an answer has nowhere to go but an email address.
 fun feedbackContactOk(contact: String, signedIn: Boolean): Boolean =
     signedIn || Regex("""[^\s@]+@[^\s@]+\.[^\s@]+""").matches(contact.trim())
+
+/// What is sent: the person's words, then how the connection went.
+fun feedbackText(message: String, report: String): String =
+    if (report.isEmpty()) message else "$message\n\n—— 连接经过 ——\n$report"
+
+/// A 反馈 that couldn't be sent, kept until it can: no network is when connecting fails, too.
+@Serializable
+data class FeedbackDraft(val kind: Int, val message: String, val contact: String, val report: String) {
+    fun encoded(): String = Json.encodeToString(serializer(), this)
+
+    companion object {
+        const val KEY = "feedbackDraft"
+        fun decode(s: String?): FeedbackDraft? = s?.let { runCatching { Json.decodeFromString(serializer(), it) }.getOrNull() }
+    }
+}
+
+const val NO_NETWORK = "网络错误，请检查连接"
 
 /// Sends 反馈 to the account service (internal/account/feedback.go): null, or why it wasn't taken.
 suspend fun sendFeedback(fields: Map<String, String>, service: String = ACCOUNT_SERVICE): String? = withContext(Dispatchers.IO) {
@@ -31,7 +49,7 @@ suspend fun sendFeedback(fields: Map<String, String>, service: String = ACCOUNT_
         } finally {
             c.disconnect()
         }
-    }.getOrElse { "网络错误，请检查连接" }
+    }.getOrElse { NO_NETWORK }
 }
 
 private fun refusal(body: String): String =

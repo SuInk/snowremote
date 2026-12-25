@@ -461,6 +461,9 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 				Background(t.Surface).Border(1, t.Border).Children(func() {
 				ui.Spinner(c)
 				ui.Text(c, tr("重连中…")).FontSize(11.5)
+				if a.stuckConnecting() {
+					a.connectionFeedbackLink(c, "fb-stuck")
+				}
 			})
 		}
 	})

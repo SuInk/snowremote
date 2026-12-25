@@ -489,6 +489,7 @@ final class AppModel: ObservableObject {
 
     func wentToBackground() {
         active = false
+        watchForStuck() // the wait starts over on coming back
         if streaming != nil { saveLastOpen() } // the half hour counts from now
         accountPoll?.cancel()
         // Going to another app for a moment shouldn't cost the connection: iOS puts the app to sleep
@@ -628,6 +629,7 @@ final class AppModel: ObservableObject {
             case .connecting:
                 break
             }
+            watchForStuck()
         case MobilecoreEventSnapshot:
             if let s = try? dec.decode(StateSnapshot.self, from: data) {
                 if s.host.screenLocked, unlockStatus?.phase == .done || snapshot?.host.screenLocked != true && unlockStatus?.phase != .working {
@@ -967,22 +969,73 @@ final class AppModel: ObservableObject {
     /// Tapped, and it didn't connect: said at once, not only in small letters on the card.
     private func sayFailure(_ s: ConnectionState) {
         // One being woken is tried again and again until it answers; the page an address is typed on says it itself.
-        guard !dialing.id.isEmpty, !quietFailure, !autoDialed, reconnectTries == 0, !s.errorMessage.isEmpty, waking[s.host.hostID.isEmpty ? dialing.id : s.host.hostID] == nil else { return }
+        // One that was up and dropped is being got back.
+        guard s.errorCode != MobilecoreErrCodeLost, !dialing.id.isEmpty, !quietFailure, !autoDialed, reconnectTries == 0, !s.errorMessage.isEmpty, waking[s.host.hostID.isEmpty ? dialing.id : s.host.hostID] == nil else { return }
         let f = ConnectFailure(s, signedOut: signedOut, onTailscale: onTailscale)
         let name = computerNames[s.host.hostID] ?? (!dialing.name.isEmpty ? dialing.name : s.host.hostname.isEmpty ? "电脑" : s.host.hostname)
-        alert = "连不上 \(name)：\(f.reason)" + (f.tip.isEmpty ? "" : "\n" + f.tip)
+        let id = s.host.hostID.isEmpty ? dialing.id : s.host.hostID
+        if computer(id) != nil {
+            promptFailure(s, name: name, note: "") { [weak self] in
+                if let self, let c = self.computer(id) { self.switchTo(c) }
+            }
+        } else {
+            alert = "连不上 \(name)：\(f.reason)" + (f.tip.isEmpty ? "" : "\n" + f.tip)
+        }
     }
+
+    /// Connecting, or trying again by itself, has gone on for so long that the person can only wonder:
+    /// there is no error to read then, so 反馈 is offered. Not while the computer asks its person.
+    @Published private(set) var stuck = false
+    private var stuckTask: Task<Void, Never>?
+    private var stuckOn = ""
+
+    private func watchForStuck() {
+        let trying = active && connection.approvalCode.isEmpty && (connection.isConnecting || reconnectTries > 0)
+        if !trying || stuckOn != dialing.id {
+            stuckTask?.cancel()
+            stuckTask = nil
+            if stuck { stuck = false }
+        }
+        guard trying, stuckTask == nil else { return }
+        stuckOn = dialing.id
+        stuckTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            if !Task.isCancelled { self?.stuck = true }
+        }
+    }
+
+    /// Not connected, and nothing is being tried: a picture still open waits for nothing.
+    var gaveUp: Bool { connection.phase != .connected && !connection.isConnecting && reconnectHostID.isEmpty }
+
+    /// 重新连接 over a picture whose computer is gone.
+    func reconnectPicked() {
+        guard let c = computer(dialing.id.isEmpty ? connection.host.hostID : dialing.id) else {
+            streaming = nil // back to the list, to pick one
+            return
+        }
+        switchTo(c)
+    }
+
+    /// How the last connection went, to go with a 反馈 about it: no address or name in it.
+    var connectReport: String { core?.connectReport() ?? "" }
 
     private func redial(_ hostID: String) {
         let all = computers.mine + computers.nearbyOnly
+        // Known by no address, it is tried where it was just connected.
         if let c = all.first(where: { $0.id == hostID }) {
-            pendingEndpoints = endpoints(for: c)
+            let eps = endpoints(for: c)
+            if !eps.isEmpty { pendingEndpoints = eps }
             dialing = (hostID, c.name)
         } else if let s = saved.first(where: { $0.hostID == hostID }) {
-            pendingEndpoints = s.endpoints
+            if !s.endpoints.isEmpty { pendingEndpoints = s.endpoints }
             dialing = (hostID, s.name)
         }
-        guard !pendingEndpoints.isEmpty else { return }
+        // Nowhere to try: said to be disconnected, not reconnecting for ever.
+        guard !pendingEndpoints.isEmpty else {
+            stopReconnecting()
+            watchForStuck()
+            return
+        }
         core?.setAskToConnect(false)
         core?.setExpectedHost(hostID)
         core?.connect(pendingEndpoints)
@@ -1021,7 +1074,7 @@ final class AppModel: ObservableObject {
     /// connect by itself when exactly one of the person's computers is online, as there is nothing
     /// to choose.
     private func connectToOnlyComputer() {
-        guard active, !autoPicked, Date().timeIntervalSince(activeSince) < 20 else { return }
+        guard active, !autoPicked, reconnectTries == 0, streaming == nil, Date().timeIntervalSince(activeSince) < 20 else { return } // one in use is being got back
         switch connection.phase {
         case .connected, .connecting: return
         case .failed where connection.errorCode != MobilecoreErrCodeNetwork && connection.errorCode != MobilecoreErrCodeLost:

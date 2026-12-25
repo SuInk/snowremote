@@ -302,6 +302,7 @@ struct ComputerList: View {
 private struct CurrentConnectionRow: View {
     @EnvironmentObject private var model: AppModel
     @State private var confirmingPower: PowerAction?
+    @State private var feedback = false
     @Binding var editing: EditedComputer?
 
     private func shownName(_ s: ConnectionState) -> String {
@@ -310,8 +311,19 @@ private struct CurrentConnectionRow: View {
     }
 
     var body: some View {
+        VStack(spacing: 2) {
+            card
+            // Beside the card, not in it: a button inside a button's label can't be tapped.
+            if model.stuck, model.connection.phase != .connected {
+                FeedbackLink("比平时慢，还在试。反馈给我们") { feedback = true }
+            }
+        }
+        .connectFeedback($feedback, "一直在连接，连不上电脑。")
+    }
+
+    private var card: some View {
         let s = model.connection
-        Group {
+        return Group {
             // Green only once its desktop is up: until then it is still on its way.
             if s.isConnecting || model.enteringDesktop {
                 Button { if !CardSwipe.justSwiped { takeOver(s) } } label: {

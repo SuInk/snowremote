@@ -18,6 +18,9 @@ type feedbackState struct {
 	fbBusy     bool
 	fbSent     bool
 	fbErr      string
+
+	fbReport     string // how the connection went, when it is about one that failed (feedback_failure.go)
+	fbWithReport bool   // and it goes along
 }
 
 var feedbackEmail = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
@@ -47,7 +50,7 @@ func (a *App) renderFeedbackPrefs(c *ui.Context) {
 			})
 			ui.Column(c).FillWidth().Gap(6).Children(func() {
 				title, hint, label := tr("邮箱（必填）"), tr("我们会回复到这个邮箱"), tr("邮箱")
-				if a.signedIn() {
+				if a.signedIn() || a.fbReport != "" {
 					title, hint, label = tr("联系方式（选填）"), tr("邮箱或其他联系方式"), tr("联系方式")
 				}
 				ui.Text(c, title).FontSize(12.5).FontWeight(500)
@@ -56,6 +59,8 @@ func (a *App) renderFeedbackPrefs(c *ui.Context) {
 					Label(label).
 					Autocorrect(false).Capitalize(ui.CapitalizeNone).FontSize(13)).FillWidth()
 			})
+
+			a.renderFeedbackReport(c)
 
 			if a.fbErr != "" {
 				ui.Text(c, a.fbErr).FontSize(12).TextColor(ui.RGB(255, 59, 48))
@@ -84,7 +89,8 @@ func (a *App) submitFeedback() {
 		a.fbErr = tr("请填写反馈内容")
 		return
 	}
-	if !feedbackContactOK(a.fbContact, a.signedIn()) {
+	// Whoever comes from a connection that failed is not held up for an address: what happened is in the report.
+	if !feedbackContactOK(a.fbContact, a.signedIn() || a.fbReport != "") {
 		a.fbErr = tr("请填写正确的邮箱，方便我们回复你")
 		return
 	}
@@ -112,7 +118,7 @@ func (a *App) submitFeedback() {
 		Platform:  accountPlatform(),
 		Version:   shownVersion(),
 		Category:  cat,
-		Message:   a.fbMessage,
+		Message:   a.feedbackText(),
 		Contact:   a.fbContact,
 	}
 	service := a.accountService()
@@ -130,6 +136,7 @@ func (a *App) submitFeedback() {
 			a.fbMessage = ""
 			a.fbContact = ""
 			a.fbCategory = 0
+			a.fbReport, a.fbWithReport = "", false
 		})
 	}()
 }
