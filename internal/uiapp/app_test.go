@@ -10,6 +10,7 @@ import (
 
 func TestRenderDesktopAndMobileViewports(t *testing.T) {
 	app, err := uiapp.New(uiapp.Options{
+		ConfigDir:          t.TempDir(), // not the real one, nor its Keychain
 		AutoStartLocalHost: false,
 		InitialEndpoint:    "100.64.0.10:7890",
 	})

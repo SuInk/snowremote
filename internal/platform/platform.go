@@ -176,6 +176,12 @@ type DisplayLister interface {
 	ListDisplays() ([]protocol.DisplayInfo, error)
 }
 
+// InputBlocker is a Provider that can tell when the system keeps the input sent from reaching any
+// window: the name of the window in front that is the reason, "" when there is none.
+type InputBlocker interface {
+	InputBlockedBy() string
+}
+
 // PointerShaper is a Provider that can tell what the mouse pointer looks like; ok is false when it
 // can't now (hidden, or the screen is locked). It is asked many times a second.
 type PointerShaper interface {

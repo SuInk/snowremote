@@ -1843,6 +1843,12 @@ private fun ColumnScope.StreamPane(
             target.windowId in model.arranging -> "正在调整窗口…"
             else -> null
         }
+        // Nothing done here reaches the computer. Closed, it is said again the next time.
+        val blockedBy = host?.inputBlockedBy.orEmpty()
+        var blockedClosed by remember(blockedBy) { mutableStateOf(false) }
+        if (blockedBy.isNotEmpty() && !blockedClosed && !lockShown && busy == null && !alongside) {
+            InputBlockedNotice(blockedBy, Modifier.align(Alignment.BottomCenter)) { blockedClosed = true }
+        }
         var lastBusy by remember { mutableStateOf("") } // still there while it fades
         LaunchedEffect(busy) { if (busy != null) lastBusy = busy }
         androidx.compose.animation.AnimatedVisibility(busy != null, enter = fadeIn(tween(LockMotion.FADE)), exit = fadeOut(tween(LockMotion.FADE))) {

@@ -93,6 +93,7 @@ type winProvider struct {
 
 	pointer pointerCache
 	wall    wallpaperStill
+	block   inputBlock
 }
 
 // RunHelper returns at once: there are no helpers here.
@@ -282,6 +283,13 @@ func processPath(pid uint32) string {
 	return windows.UTF16ToString(buf[:n])
 }
 
+func appNameOf(path string) string {
+	if path == "" {
+		return ""
+	}
+	return strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+}
+
 func cloaked(h windows.HWND) bool {
 	if pDwmGetWindowAttribute.Find() != nil {
 		return false
@@ -320,7 +328,7 @@ func (p *winProvider) ListWindows() ([]protocol.WindowInfo, error) {
 			continue
 		}
 		path := processPath(pid)
-		app := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+		app := appNameOf(path)
 		if path == "" {
 			app = title
 		}

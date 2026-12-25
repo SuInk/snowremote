@@ -38,6 +38,7 @@ type desktopStreamState struct {
 	// Silky password & unlock flow state
 	unlockShowPwd     bool      // reveal password characters while typing
 	unlockErrAt       time.Time // timestamp of last wrong-password failure (drives macOS horizontal shake)
+	blockedClosed     string    // whose notice was closed (input_blocked_ui.go)
 	lockOpenedAt      time.Time // when the connected computer was last seen unlocking (lock_motion.go)
 	pendingUnlockPwd  string    // password typed before TCP/WS handshake completed, sent right on connect
 	pendingUnlockKeep bool      // remember-password flag captured alongside pendingUnlockPwd
