@@ -587,10 +587,10 @@ private struct StreamControls<Back: View>: View {
     }
 
     private let keys: [(String, String, [String])] = [
-        ("esc", "escape", []), ("tab", "tab", []), ("⌫", "backspace", []), ("↩\u{FE0E}", "enter", []),
+        ("⌘C", "c", ["cmd"]), ("⌘V", "v", ["cmd"]), ("⌘Z", "z", ["cmd"]), ("⌘A", "a", ["cmd"]),
+        ("⌘K", "k", ["cmd"]), ("⌘Tab", "tab", ["cmd"]), ("⌘↩\u{FE0E}", "enter", ["cmd"]), ("^C", "c", ["ctrl"]),
+        ("Esc", "escape", []), ("Tab", "tab", []), ("⌫", "backspace", []), ("↩\u{FE0E}", "enter", []),
         ("←", "left", []), ("↑", "up", []), ("↓", "down", []), ("→", "right", []),
-        ("⌘↩\u{FE0E}", "enter", ["cmd"]), ("⌘K", "k", ["cmd"]), ("⌘C", "c", ["cmd"]), ("⌘V", "v", ["cmd"]),
-        ("⌘Z", "z", ["cmd"]), ("⌘A", "a", ["cmd"]), ("⌘Tab", "tab", ["cmd"]), ("^C", "c", ["ctrl"]),
     ]
 
     var body: some View {
