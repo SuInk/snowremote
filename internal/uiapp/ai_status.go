@@ -104,13 +104,17 @@ func (a *App) noteAIStatus(s protocol.StateSnapshot) {
 	} else if a.termOnScreen() {
 		open = termKey(a.activeTermID)
 	}
+	fresh := false
 	for key, st := range now {
 		switch {
 		case st == protocol.AIWorking || st == protocol.AIApproval:
 			delete(a.aiUnseen, key)
 		case (a.aiLast[key] == protocol.AIWorking || a.aiLast[key] == protocol.AIApproval) && key != open:
-			a.aiUnseen[key] = true
+			a.aiUnseen[key], fresh = true, true
 		}
+	}
+	if fresh && a.desktop {
+		a.clearViewerSeen(readViewerSeen(a.viewerSeenDir())) // open in a window of its own
 	}
 	for key := range a.aiUnseen {
 		if _, ok := now[key]; !ok {

@@ -131,7 +131,7 @@ func (a *App) mergeAccount() {
 }
 
 func (a *App) renderDeleteAccountSheet(c *ui.Context) {
-	note := fmt.Sprintf(tr("登录方式、设备列表、昵称和头像会立即删除，不能恢复。账号里的 %d 台设备都会退出登录，之后要重新配对才能互相连接。"), max(1, len(a.acctStatus.Devices)))
+	note := fmt.Sprintf(tr("登录方式、设备列表、昵称和头像会立即删除，不能恢复。账号里的 %d 台设备都会退出登录。连这台电脑可能要重新点允许；其他电脑仍让以前允许过的设备连接。"), max(1, len(a.acctStatus.Devices)))
 	macDialog(c, &a.deleteAsk, tr("注销账号？"), note, func() {
 		a.sheetButtons(c, "delete", &a.deleteAsk, func() bool { return dangerButton(c, "delete-go", tr("注销")) }, a.deleteAccount)
 	})

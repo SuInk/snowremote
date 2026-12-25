@@ -12,18 +12,19 @@ import (
 // The devices on one account know each other through its device chain (devicechain): a signed, hash-linked
 // list this device checks itself. Whoever signs in to the account can put a device of theirs on it, and
 // so could the account service, so being listed is not enough to control a computer: it lets a device ask
-// the person there. A computer lets in on its own (acceptedLocked) a listed device that
+// the person there. A computer lets in on its own (account_access.go) a device that
 //
 //   - the person at the computer allowed when it asked (TrustAllowed), or
 //   - was put on the list by this computer itself, or
 //   - was listed already when a version that asked nobody (up to 0.2.10) last wrote the list here.
 //
 // Never because another device vouches for it, not even an allowed one: whoever got one device in could
-// bring the next. The service is not asked for any of this, so it works offline.
+// bring the next. And it stays in until a device let in here, or this computer, removes it: a stranger on
+// the account can't take it off. The service is not asked for any of this, so it works offline.
 //
 // The chain is pinned: once this device holds its account's chain (SetAccountChain), only records that
 // extend it are taken, so nobody can swap in another account's chain or roll it back to before a
-// device was removed. A device that is not itself active on its chain trusts nobody through it.
+// device was removed.
 
 // ErrNotOnChain means a chain doesn't have this device on it (yet): it can't be this device's account.
 var ErrNotOnChain = errors.New("这台设备不在账号的设备列表里，还没被允许加入账号")
@@ -70,13 +71,14 @@ func (s *Store) SetAccountChain(accountID string, recs []devicechain.Record) err
 	return s.keepChainLocked(st, recs)
 }
 
-// ClearAccountChain forgets the account chain (signed out): nobody is trusted through it any more.
+// ClearAccountChain forgets the account chain (the person signed out here): nobody is trusted through it
+// any more.
 func (s *Store) ClearAccountChain() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.chainLoaded = true
-	s.chain, s.chainRecs, s.askAfter = nil, nil, 0
-	_ = os.Remove(filepath.Join(s.dir, chainFile))
+	s.dropChainLocked()
+	s.access = nil
+	_ = os.Remove(filepath.Join(s.dir, accessFile))
 }
 
 // AccountChain is the chain this device holds, nil when none.
@@ -130,13 +132,18 @@ func (s *Store) ExtendAccountChain(tail []devicechain.Record) (bool, error) {
 	}
 	st := s.chain.Clone()
 	recs := append([]devicechain.Record(nil), s.chainRecs...)
+	if s.access == nil || s.access.Seq != st.Seq || s.access.Head != st.Head() {
+		return false, ErrChainFromService // not settled: nobody's word counts
+	}
+	j := s.judgeLocked(s.access.clone(), recs)
 	for _, r := range tail {
-		if r.Signer != devicechain.SignerRecovery && !s.acceptedLocked(recs)[r.Signer] {
+		if !j.counts(r) {
 			return false, ErrChainFromService
 		}
 		if err := st.Apply(r); err != nil {
 			return false, err
 		}
+		j.take(r)
 		recs = append(recs, r)
 	}
 	return true, s.keepChainLocked(st, recs)
@@ -159,55 +166,6 @@ func (s *Store) IsChainPeer(deviceID, pubKeyB64 string) bool {
 	return s.isChainPeerLocked(deviceID, pubKeyB64)
 }
 
-// ForgetRemoved forgets the devices taken off the account, also when they had been paired or allowed here
-// before that: removing a device from the account shuts it out everywhere. One the person here lets in
-// again afterwards stays. Only the store that keeps the paired devices (the host's) may call it.
-func (s *Store) ForgetRemoved() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.loadChainLocked()
-	if s.chain == nil {
-		return
-	}
-	changed := false
-	for _, r := range s.chainRecs {
-		if r.Op != devicechain.OpRemove {
-			continue
-		}
-		if p, ok := s.peers[r.DeviceID]; ok && p.PairedAt <= r.TS {
-			delete(s.peers, r.DeviceID)
-			changed = true
-		}
-	}
-	if changed {
-		_ = s.savePeersLocked()
-	}
-}
-
-// acceptedLocked is the devices listed in recs that come in without a question (see the top of this file).
-func (s *Store) acceptedLocked(recs []devicechain.Record) map[string]bool {
-	self := s.identity.DeviceID
-	in := map[string]bool{self: true}
-	for _, r := range recs {
-		switch r.Op {
-		case devicechain.OpGenesis, devicechain.OpAdd:
-			p, known := s.peers[r.DeviceID]
-			allowed := known && p.Allowed && r.DeviceKeys != nil && p.PublicKey == r.DeviceKeys.Ed25519
-			if r.Seq <= s.askAfter || allowed || r.Signer == self {
-				in[r.DeviceID] = true
-			}
-		case devicechain.OpRemove:
-			delete(in, r.DeviceID)
-		}
-	}
-	return in
-}
-
-// isAcceptedLocked: on the chain, and let in without a question.
-func (s *Store) isAcceptedLocked(deviceID, pubKeyB64 string) bool {
-	return s.isChainPeerLocked(deviceID, pubKeyB64) && s.acceptedLocked(s.chainRecs)[deviceID]
-}
-
 func (s *Store) isChainPeerLocked(deviceID, pubKeyB64 string) bool {
 	s.loadChainLocked()
 	if s.chain == nil || deviceID == s.identity.DeviceID || !s.selfActiveLocked(s.chain) {
@@ -225,6 +183,7 @@ func (s *Store) selfActiveLocked(st *devicechain.State) bool {
 func (s *Store) keepChainLocked(st *devicechain.State, recs []devicechain.Record) error {
 	s.chainLoaded = true
 	s.chain, s.chainRecs = st, recs
+	defer s.settleLocked()
 	if s.dir == "" {
 		return nil
 	}

@@ -102,6 +102,13 @@ func (a *App) setupAccount() {
 			a.acctVault.Save(string(raw))
 		},
 		OnChain: func(string, []devicechain.Record) { a.runUI(a.pushChainToHost) },
+		OnLeft: func() {
+			a.runUI(func() {
+				if a.localHost != nil {
+					a.localHost.ClearAccountChain()
+				}
+			})
+		},
 	}
 	if raw := a.acctVault.Load(); raw != "" {
 		var sv accountsession.Saved
@@ -153,7 +160,7 @@ func (a *App) pushChainToHost() {
 	}
 	acct, recs := a.authStore.AccountChain()
 	if acct == "" {
-		a.localHost.ClearAccountChain()
+		a.localHost.LoseAccountChain() // leaving the account here is OnLeft's
 		a.acctHostErr = ""
 		return
 	}
@@ -276,7 +283,7 @@ func (a *App) refreshAccount() {
 				}
 			case !a.signedIn():
 				a.acctStatus, a.acctSignIns = accountsession.Status{}, nil
-				a.acctErr = tr("登录已失效（可能在别的设备上移除了本机），请重新登录")
+				a.acctErr = tr("登录已失效（可能在别的设备上移除了本机），请重新登录。以前允许过的设备仍能连接这台电脑")
 			case errors.Is(err, account.ErrUnreachable):
 				// Offline: the chain kept still lets the account's devices in.
 			default:

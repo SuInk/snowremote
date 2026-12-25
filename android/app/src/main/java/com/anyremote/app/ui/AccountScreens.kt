@@ -268,7 +268,7 @@ internal fun DevicesGroup(model: AppModel) {
         AlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("移除「${model.title(d)}」？") },
-            text = { Text("它会被退出登录，之后连接要重新输配对码。") },
+            text = { Text("它会退出账号，允许过这台手机的电脑也不再让它连接。没允许过这台手机的电脑不会照做，要到那台电脑上移除它。") },
             confirmButton = { TextButton(onClick = { removing = null; acct.removeDevice(d) }) { Text("移除", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } },
         )

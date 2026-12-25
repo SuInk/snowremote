@@ -8,7 +8,7 @@ import "anyremote/internal/platform"
 // wantSound says whether the other computer's sound should play now.
 func (a *App) wantSound() bool {
 	return !a.settings.SoundOff && a.conn != nil && a.mode == modeWindowStream && a.activeWindow != nil &&
-		(a.localSoundOK || !a.isControllingLocalMac()) && platform.CanPlayAudio() // its own sound would come back round
+		(a.localSoundOK || !a.isControllingLocalMac()) && platform.CanPlayAudio() && (soundOwner == nil || soundOwner == a) // its own sound would come back round
 }
 
 // syncAudio starts or stops the sound to match wantSound, asking a new connection again.
