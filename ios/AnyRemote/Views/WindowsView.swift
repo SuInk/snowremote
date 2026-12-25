@@ -504,7 +504,7 @@ private struct WindowList: View {
                 Section {
                     if lock { WindowsLockBanner(host: snapshot.host) }
                     if PermissionBanner.needed(snapshot.host) {
-                        PermissionBanner(host: snapshot.host, compact: true)
+                        PermissionBanner(host: snapshot.host)
                     }
                 }
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
@@ -941,7 +941,7 @@ struct PermissionBanner: View {
                     Text(effect).font(.subheadline).foregroundStyle(.secondary)
                 }
             }
-            if !compact {
+            if !compact, host.os == "darwin" {
                 Text("在电脑上打开「系统设置 › 隐私与安全性」，在对应的项目里打开 AnyRemote；已经打开的，先关掉再重新打开。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)

@@ -7,6 +7,8 @@ import (
 
 	"github.com/egoist/mygo/plugins/permissionflow"
 	"github.com/egoist/mygo/ui"
+
+	"anyremote/internal/protocol"
 )
 
 // MARK: - This Mac lacks a permission
@@ -34,8 +36,8 @@ func (a *App) hostPermsMissing() []string {
 // renderHostPermAlert is the strip atop the page while a permission is missing.
 func (a *App) renderHostPermAlert(c *ui.Context) {
 	missing := a.hostPermsMissing()
-	if len(missing) == 0 || a.onThisMacPrefs() {
-		return // 设置 › 通用 says it in its own card
+	if len(missing) == 0 || a.onThisMacPrefs() || a.onThisMacsPage() {
+		return // the page says it in its own card
 	}
 	t := c.Theme()
 	for i, m := range missing {
@@ -66,6 +68,37 @@ func (a *App) renderHostPermAlert(c *ui.Context) {
 				a.relaunchSelf(0)
 			}
 		}
+	})
+}
+
+// onThisMacsPage: the page is this Mac's own 主页 or 窗口, whose card has the permissions.
+func (a *App) onThisMacsPage() bool {
+	if !a.desktop || !a.isControllingLocalMac() {
+		return false
+	}
+	return a.page == navWindows || a.page == navDevices && a.deviceSel == "pc:"+a.snapshot.Host.HostID
+}
+
+// renderRemotePermsNeeded says what another Mac hasn't been granted and where to grant it, like the
+// phones' card. Other systems have no such switches.
+func renderRemotePermsNeeded(c *ui.Context, h protocol.HostInfo) {
+	if h.OS != "darwin" || !h.HasGUI || h.ScreenRecordingGranted && h.AccessibilityGranted {
+		return
+	}
+	t := c.Theme()
+	ui.Row(c.Key("remote-perms")).FillWidth().Padding(12, 16).Gap(12).Radius(12).AlignItems(ui.Start).
+		Background(t.Warning.Alpha(0.10)).Border(1, t.Warning.Alpha(0.35)).Children(func() {
+		sf(c, "exclamationmark.shield", svgShield, 18).Color(t.Warning)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+			ui.Textf(c, tr("%s 缺少权限"), h.Hostname).FontSize(13).Bold()
+			if !h.ScreenRecordingGranted {
+				ui.Text(c, tr("屏幕录制：看不到画面")).FontSize(12)
+			}
+			if !h.AccessibilityGranted {
+				ui.Text(c, tr("辅助功能：点击和打字都用不了")).FontSize(12)
+			}
+			ui.Text(c, tr("在那台电脑上打开「系统设置 › 隐私与安全性」，在对应的项目里打开 AnyRemote；已经打开的，先关掉再重新打开。")).FontSize(12).TextColor(t.TextMuted)
+		})
 	})
 }
 

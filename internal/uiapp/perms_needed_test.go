@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/plugins/permissionflow"
 	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/discovery"
@@ -41,6 +42,47 @@ func TestPermsNeededOnHome(t *testing.T) {
 	}
 	home(false, false, true, true)
 	saveSnap(t, tt, "perms_home.png")
+	if tt.HasText("重启生效") || !tt.HasText("去开启…") {
+		t.Fatalf("before asking: %v", tt.Texts())
+	}
+	app.perms.asked = map[permissionflow.Permission]bool{permissionflow.ScreenRecording: true}
+	home(false, false, true, true)
+	if !tt.HasText("重启生效") {
+		t.Fatalf("no restart after asking: %v", tt.Texts())
+	}
+	saveSnap(t, tt, "perms_home_asked.png")
 	home(true, false, false, true)
 	home(true, true, false, false)
+}
+
+// Another Mac's missing permissions are told in words, without buttons that would act on this one.
+func TestRemotePermsNeeded(t *testing.T) {
+	for _, tc := range []struct {
+		os       string
+		scr, acc bool
+		want     []string
+		not      []string
+	}{
+		{"darwin", false, false, []string{"Studio 缺少权限", "屏幕录制：看不到画面", "辅助功能：点击和打字都用不了"}, []string{"去开启…"}},
+		{"darwin", true, false, []string{"辅助功能：点击和打字都用不了"}, []string{"屏幕录制：看不到画面"}},
+		{"darwin", true, true, nil, []string{"Studio 缺少权限"}},
+		{"linux", true, false, nil, []string{"Studio 缺少权限"}},
+	} {
+		h := protocol.HostInfo{Hostname: "Studio", OS: tc.os, HasGUI: true, ScreenRecordingGranted: tc.scr, AccessibilityGranted: tc.acc}
+		tt := ui.NewTesterWith(func(c *ui.Context) { renderRemotePermsNeeded(c, h) }, 900, 140, ui.TesterOptions{Dark: true})
+		tt.Frame()
+		for _, s := range tc.want {
+			if !tt.HasText(s) {
+				t.Errorf("%+v: no %q in %v", tc, s, tt.Texts())
+			}
+		}
+		for _, s := range tc.not {
+			if tt.HasText(s) {
+				t.Errorf("%+v: shows %q", tc, s)
+			}
+		}
+		if len(tc.want) == 3 {
+			saveSnap(t, tt, "perms_remote.png")
+		}
+	}
 }
