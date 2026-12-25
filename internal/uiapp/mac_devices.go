@@ -22,8 +22,8 @@ import (
 // this Mac's sharing status into the account footer.
 // The main area gives each remote computer a spacious true-aspect desktop preview (with inline
 // encrypted unlock when locked, or multi-display & fullscreen actions when live) alongside a
-// right rail of Sessions (会话), Tools (工具, with single-window mode de-emphasized), and
-// Connection quality (连接).
+// right rail with the connection's quality (连接). A new terminal and a window kept in the sidebar are
+// in the menu of the sidebar's + (mac_sidebar.go).
 
 type deviceKind int
 
@@ -659,15 +659,6 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 		}
 		a.renderPreviewFootStrip(c, d, previewW, connected, connecting, openDesktopMode)
 	}
-	tools := func() {
-		a.renderToolsRailCard(c, d, connected, connecting, openSubpage, func() {
-			if connected {
-				a.pickAndSendFiles()
-			} else {
-				openSubpage(navChat)
-			}
-		})
-	}
 	connection := func() { a.renderConnectionRailCard(c, d, connected) }
 
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
@@ -677,23 +668,15 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 					ui.Text(c, a.failedMsg).FontSize(12.5).TextColor(t.Danger).MinWidth(0)
 				})
 			}
-			// The preview in the screen's own shape, the cards on its right or, too narrow, under it.
+			// The preview in the screen's own shape, the card on its right or, too narrow, under it.
 			if stacked {
 				ui.Column(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(preview)
-				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
-					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(10).Children(func() {
-						tools()
-					})
-					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(10).Children(connection)
-				})
+				connection()
 				return
 			}
 			ui.Row(c).FillWidth().Gap(18).AlignItems(ui.Start).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(12).AlignItems(ui.Center).Children(preview)
-				ui.Column(c).Width(desktopRightRailW).Shrink(0).Gap(12).Children(func() {
-					tools()
-					connection()
-				})
+				ui.Column(c).Width(desktopRightRailW).Shrink(0).Children(connection)
 			})
 		})
 	})
@@ -1442,7 +1425,7 @@ func (a *App) renderPreviewFootStrip(c *ui.Context, d sideDevice, w float32, con
 	})
 }
 
-// MARK: - Right Rail Cards (工具 / 连接)
+// MARK: - Right Rail Card (连接)
 
 func railCard(c *ui.Context, children func()) {
 	t := c.Theme()
@@ -1501,7 +1484,7 @@ func (a *App) togglePinnedWindow(hostID string, app protocol.AppEntry, win proto
 	a.saveSettings()
 }
 
-// pinnedOpenWindows returns only the currently open windows that the user manually added via + 添加窗口…
+// pinnedOpenWindows returns only the currently open windows that the user added from the sidebar's +
 func (a *App) pinnedOpenWindows(snap protocol.StateSnapshot) []appWinItem {
 	if len(a.settings.PinnedWindows) == 0 {
 		return nil
@@ -1589,33 +1572,6 @@ func railPair(c *ui.Context, k, v string) {
 	ui.Row(c).FillWidth().MinHeight(26).Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, k).FontSize(12.5).TextColor(t.TextMuted).Shrink(0).SingleLine()
 		ui.Text(c, v).FontSize(12.5).FontFeatures("tnum").Grow(1).MinWidth(0).TextAlign(ui.End).SingleLine()
-	})
-}
-
-// renderToolsRailCard is 工具: a new terminal, a window kept in the sidebar, and 发送文件 (sendFiles).
-func (a *App) renderToolsRailCard(c *ui.Context, d sideDevice, connected, connecting bool, openSubpage func(navPage), sendFiles func()) {
-	railCard(c, func() {
-		railTitle(c, tr("工具"))
-		if railRow(c, "rail-new-term", "plus", svgPlus, tr("新建终端"), "").Clicked() && !connecting {
-			if connected {
-				a.createAndOpenTerm("shell", tr("终端"))
-			} else {
-				openSubpage(navTerminals)
-			}
-		}
-		if !d.pc.server {
-			add := railRow(c, "rail-add-win", "plus", svgPlus, tr("添加窗口…"), "")
-			if connected {
-				add.Menu(func(m *ui.Menu) { a.buildAddWindowMenu(m) })
-			} else if add.Clicked() && !connecting {
-				a.wantStayOnDevice = true
-				a.openComputer(d.pc, true)
-				a.page = navDevices
-			}
-		}
-		if railRow(c, "rail-tool-send", "square.and.arrow.up", svgUpload, tr("发送文件"), "").Clicked() && !connecting {
-			sendFiles()
-		}
 	})
 }
 

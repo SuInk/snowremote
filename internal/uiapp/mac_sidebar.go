@@ -92,12 +92,7 @@ func (a *App) renderSidebarCard(c *ui.Context, barH float32) {
 				a.deviceSel, a.page = "all", navDevices
 				a.leaveStreamIfOpen()
 			}
-			add := ui.ButtonBase(c.Key("side-add")).Size(28, 28).Radius(7).Center().Shrink(0).Label(tr("添加电脑")).Tooltip(tr("添加电脑") + " " + keyLabel("K")).FocusRing(false)
-			sideFill(c, add, false)
-			add.Children(func() { sf(c, "plus", svgPlus, 15).Color(t.Text.Alpha(0.75)) })
-			if add.Clicked() {
-				a.addOpen = true
-			}
+			a.renderSidebarAdd(c)
 			if sideToggleButton(c, "side-hide", tr("收起侧栏")).Clicked() {
 				a.sideHidden = true
 			}
@@ -123,6 +118,38 @@ func (a *App) renderSidebarCard(c *ui.Context, barH float32) {
 		})
 		a.renderSidebarFoot(c)
 	}
+}
+
+// renderSidebarAdd is the sidebar's +. It adds a computer; connected to one, it opens a menu that also
+// has a new terminal there and the windows to keep in the sidebar.
+func (a *App) renderSidebarAdd(c *ui.Context) {
+	connected := a.conn != nil
+	label, tip := tr("添加电脑"), tr("添加电脑")+" "+keyLabel("K")
+	if connected {
+		label, tip = tr("添加"), tr("添加")
+	}
+	add := ui.ButtonBase(c.Key("side-add")).Size(28, 28).Radius(7).Center().Shrink(0).Label(label).Tooltip(tip).FocusRing(false)
+	sideFill(c, add, false)
+	add.Children(func() { sf(c, "plus", svgPlus, 15).Color(c.Theme().Text.Alpha(0.75)) })
+	if !connected {
+		if add.Clicked() {
+			a.addOpen = true
+		}
+		return
+	}
+	barMenu(add, 180, func(m *ui.Menu) {
+		if m.Item(tr("新建终端")).Chosen() {
+			a.leaveStreamIfOpen()
+			a.createAndOpenTerm("shell", tr("终端"))
+		}
+		if a.snapshot.Host.HasGUI {
+			m.Submenu(tr("添加窗口"), a.buildAddWindowMenu)
+		}
+		m.Separator()
+		if m.Item(tr("添加电脑…")).Shortcut(ui.Cmd, ui.KeyK).Chosen() {
+			a.addOpen = true
+		}
+	})
 }
 
 // switchTargets are the computers ⌃1–⌃9 reach, in the menu's order: the online ones.

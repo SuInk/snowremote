@@ -48,13 +48,13 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 	}) {
 		t.Fatalf("not connected: %v", tt.Texts())
 	}
-	before, ok := tt.Find("新建终端")
+	before, ok := tt.Find("路径")
 	if !ok {
-		t.Fatal("no session card")
+		t.Fatal("no connection card")
 	}
 	same := func(when string) {
 		t.Helper()
-		if at, ok := tt.Find("新建终端"); !ok || at != before {
+		if at, ok := tt.Find("路径"); !ok || at != before {
 			t.Fatalf("%s moved the page: %v, was %v", when, at, before)
 		}
 	}
@@ -139,7 +139,7 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 		saveSnap(t, tt, fmt.Sprintf("unlock_4_%dx%d.png", size[0], size[1]))
 		goBtn, ok1 := tt.Find("解锁并进入")
 		auto, ok2 := tt.Find("下次锁屏时自动解锁")
-		card, ok3 := tt.Find("新建终端")
+		card, ok3 := tt.Find("路径")
 		if !ok1 || !ok2 || !ok3 {
 			t.Fatalf("%v: missing something: %v", size, tt.Texts())
 		}
@@ -147,7 +147,7 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 			t.Errorf("%v: the button %v covers the options %v", size, goBtn, auto)
 		}
 		if card.X+card.W > float32(size[0]) || (card.Y < goBtn.Y && card.X < goBtn.X+goBtn.W) {
-			t.Errorf("%v: the cards %v run into the preview or off the window (button %v)", size, card, goBtn)
+			t.Errorf("%v: the card %v runs into the preview or off the window (button %v)", size, card, goBtn)
 		}
 	}
 	tt.SetSize(1280, 820)
