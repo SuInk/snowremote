@@ -271,6 +271,7 @@ type App struct {
 	peekState                               // the other computers' windows on the desktop 窗口 page (remote_apps.go)
 	desktopStreamState                      // a window open on the desktop, taking the mouse and keys (desktop_stream.go)
 	macChatState                            // 会话 (mac_chat.go)
+	besideState                             // the pictures in windows of this app beside the main one (beside.go)
 	deskPageState                           // the pages' searches (desk_bar.go)
 	recordState                             // what was last seen of each computer (records.go)
 	macPortsState                           // 端口转发 (mac_ports.go)
@@ -301,6 +302,8 @@ type Options struct {
 	// Viewer starts the app as one remote window's own window (viewer.go): no sidebar, its own
 	// Dock icon, gone when closed.
 	Viewer bool
+	// Beside is a viewer that is another window of the main app, not an app of its own (beside.go).
+	Beside bool
 }
 
 func New(opts Options) (*App, error) {
@@ -339,6 +342,8 @@ func New(opts Options) (*App, error) {
 		endpointInput:     ep,
 		autoOpenWinID:     opts.AutoOpenWindowID,
 		viewer:            opts.Viewer,
+		beside:            opts.Beside,
+		vdec:              platform.NewVideoDecoder(),
 		sideHidden:        opts.Viewer,
 		frameSlot:         make(chan protocol.VideoFrame, 1),
 		videoQ:            make(chan protocol.VideoFrame, 48),
@@ -353,10 +358,11 @@ func New(opts Options) (*App, error) {
 		go a.records.cipher() // the Keychain takes a moment
 	}
 	a.setupAccount()
-	if a.settings.TailnetOn && tailnetAutoStart && (!opts.Viewer || viewerNeedsTailnet(ep)) {
+	// The main app's nodes serve the windows beside it too.
+	if a.settings.TailnetOn && tailnetAutoStart && !opts.Beside && (!opts.Viewer || viewerNeedsTailnet(ep)) {
 		a.startTailnet()
 	}
-	if a.settings.WireGuardOn && tailnetAutoStart {
+	if a.settings.WireGuardOn && tailnetAutoStart && !opts.Beside {
 		a.startWireGuard()
 	}
 
@@ -637,10 +643,14 @@ func (a *App) AttachWindow(win *mygo.Window) {
 	}
 	win.OnClosed(func() {
 		a.cleanup()
-		if a.viewer {
+		switch {
+		case a.beside:
+			a.besideClosed()
+		case a.viewer:
 			mygo.App.Quit()
 		}
 	})
+	win.OnFocus(a.claimSound)
 	if !a.viewer {
 		a.stayInMenuBar(win)
 		a.runUI(a.syncTray) // there before the window can be closed
@@ -705,12 +715,14 @@ func (a *App) cleanup() {
 	a.stopAllPeeks()
 	a.stopAllForwards()
 	a.disconnectRemote()
+	a.letSoundGo()
 	a.records.flush()
 	a.stopEmbeddedHost()
 	for _, t := range a.sshTerms {
 		a.closeSSHTerm(t)
 	}
 	a.closeAllDesks()
+	a.vdec.Close()
 }
 
 // OnAppSuspendOrExit immediately restores any mobile-resized Mac desktop windows when the iPhone app
@@ -885,7 +897,7 @@ func (a *App) View(c *ui.Context) {
 		}
 	}
 drained:
-	if windowHidden.Load() {
+	if windowHidden.Load() && !a.viewer {
 		ui.Box(c) // put away in the menu bar: nothing to draw, nor pictures to fetch for it
 		return
 	}
@@ -2133,7 +2145,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				if a.mode == modeWindowStream && a.activeWindow != nil {
 					resumedWin := resolveMatchingWindow(snap, *a.activeWindow)
 					a.activeWindow = &resumedWin
-					platform.ResetVideoDecoder()
+					a.vdec.Reset()
 					a.syncStreamCodec(cli)
 					fps, maxW, qual, adaptive, _, _ := a.presetParams()
 					_ = cli.StartWindowStreamEx(resumedWin.WindowID, fps, a.effectiveStreamMaxW(maxW), qual, a.effectiveShowCursor(), adaptive)
@@ -2359,10 +2371,10 @@ func (a *App) videoDecodeWorker() {
 				a.runUI(func() { a.videoTooLarge(int(vf.Width), int(vf.Height)) })
 				continue
 			}
-			platform.SetVideoFrameHint(int(vf.Width), int(vf.Height))
+			a.vdec.FrameHint(int(vf.Width), int(vf.Height))
 			if a.useRGBADecode.Load() && vf.Codec != protocol.CodecH264 {
 				slot := &rgbas[next]
-				switch platform.DecodeVideoRGBA(vf.Data, true, slot) {
+				switch a.vdec.DecodeRGBA(vf.Data, true, slot) {
 				case -1:
 					if protocol.VideoIsKeyframe(vf.Codec, vf.Data) {
 						keyFails++
@@ -2405,7 +2417,7 @@ func (a *App) videoDecodeWorker() {
 			}
 
 			pic := &pics[next]
-			switch platform.DecodeVideo(vf.Data, vf.Codec != protocol.CodecH264, pic) {
+			switch a.vdec.Decode(vf.Data, vf.Codec != protocol.CodecH264, pic) {
 			case -1:
 				if protocol.VideoIsKeyframe(vf.Codec, vf.Data) {
 					keyFails++
@@ -2527,10 +2539,11 @@ func (a *App) openWindowStreamWithMode(win protocol.WindowInfo, mode PortraitCon
 	fps, maxW, qual, adaptive, _, _ := a.presetParams()
 	a.decodeMaxW = 0
 	maxW = a.effectiveStreamMaxW(maxW)
-	platform.ResetVideoDecoder()
+	a.vdec.Reset()
 	a.syncStreamCodec(a.conn)
 	_ = a.conn.FocusWindow(win.WindowID)
 	_ = a.conn.StartWindowStreamEx(win.WindowID, fps, maxW, qual, a.effectiveShowCursor(), adaptive)
+	a.claimSound()
 }
 
 func (a *App) pushStreamSettings() {
@@ -2540,7 +2553,7 @@ func (a *App) pushStreamSettings() {
 	fps, maxW, qual, adaptive, _, _ := a.presetParams()
 	maxW = a.effectiveStreamMaxW(maxW)
 	if _, codecChanged := a.syncStreamCodec(a.conn); codecChanged {
-		platform.ResetVideoDecoder()
+		a.vdec.Reset()
 		_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, maxW, qual, a.effectiveShowCursor(), adaptive)
 		return
 	}
@@ -2576,6 +2589,7 @@ func (a *App) leaveStreamToBrowser() {
 		}
 	}
 	a.mode = modeBrowser
+	a.letSoundGo()
 }
 
 func (a *App) createAndOpenTerm(presetID, name string) {
@@ -2787,5 +2801,5 @@ func (a *App) remoteBusy() bool {
 	case <-time.After(5 * time.Second):
 		return true // the UI didn't answer: don't relaunch under it
 	}
-	return viewerProcessRunning()
+	return besides.n.Load() > 0 || viewerProcessRunning()
 }

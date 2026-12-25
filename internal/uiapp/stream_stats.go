@@ -112,7 +112,7 @@ func (a *App) decoderKind(codec string) string {
 	case "jpeg":
 		return "software"
 	}
-	return platform.VideoDecoderKind()
+	return a.vdec.Kind()
 }
 
 // noteStreamStats keeps the computer's numbers; of a still picture, those of the last one that moved.

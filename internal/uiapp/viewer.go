@@ -22,8 +22,8 @@ import (
 
 // MARK: - A remote window in a window of its own
 //
-// On the Mac a remote window or desktop opens in a window of its own, with its own icon in the
-// Dock: the app's icon (Codex for Codex), so it sits among the Mac's own windows as the app does.
+// On the Mac a remote window opens in a window of its own, with its own icon in the Dock (a whole
+// desktop has none of its own: it is another window of the main app, beside.go): the app's icon (Codex for Codex), so it sits among the Mac's own windows as the app does.
 // macOS gives an app one Dock icon, so each one is a viewer: the same app started again (open -n)
 // with -viewer, connected to that computer, showing its pictures and nothing else: the one it was
 // opened for, and others of that computer in tabs (viewer_tabs.go). Closing it ends the stream and
@@ -80,6 +80,10 @@ func (a *App) spawnViewer(win protocol.WindowInfo) {
 	ep := a.conn.Endpoint()
 	if ep == "" {
 		ep = a.desiredEndpoint
+	}
+	if runtime.GOOS == "darwin" && protocol.IsDisplayStream(win.WindowID) {
+		a.openBeside(ep, win.WindowID)
+		return
 	}
 	winArg := strconv.FormatUint(uint64(win.WindowID), 10)
 	viewerArgs := []string{"-viewer", "-no-local-host", "-connect", ep, "-auto-window", winArg}
@@ -140,6 +144,10 @@ func (a *App) viewerFrame() {
 	}
 	if a.viewerShown && !a.viewerQuitting {
 		a.viewerQuitting = true
+		if a.beside {
+			go a.win.Close() // not from within its own frame
+			return
+		}
 		mygo.App.Quit()
 	}
 }
@@ -164,12 +172,12 @@ func (a *App) viewerTitled(win protocol.WindowInfo) {
 		return // headless: no window, no Dock; the main window keeps its own name
 	}
 	a.win.SetTitle(title)
+	if a.beside {
+		return // the Dock's icon is the main app's
+	}
 	if protocol.IsDisplayStream(win.WindowID) {
-		// The whole desktop has AnyRemote's icon.
-		if a.viewerAppID != "" {
-			a.viewerAppID = ""
-			_ = mygo.App.Dock.SetIcon(appIconPNG)
-		}
+		// A tab with the whole desktop. The Dock keeps the app's icon: AnyRemote's own there would be
+		// a second one beside the main app's.
 		return
 	}
 	if win.AppPath != "" {
@@ -185,7 +193,7 @@ func (a *App) viewerTitled(win protocol.WindowInfo) {
 
 // onViewerIcon puts the computer's icon for the viewer's app in the Dock.
 func (a *App) onViewerIcon(ic protocol.AppIcon) {
-	if !a.viewer || a.win == nil || ic.AppID == "" || ic.AppID != a.viewerAppID || len(ic.PNG) == 0 {
+	if !a.viewer || a.beside || a.win == nil || ic.AppID == "" || ic.AppID != a.viewerAppID || len(ic.PNG) == 0 {
 		return
 	}
 	_ = mygo.App.Dock.SetIcon(withAnyRemoteBadge(ic.PNG))
