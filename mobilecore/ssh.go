@@ -73,6 +73,8 @@ func (c *Core) SaveSSHHost(hostJSON string) (string, error) {
 	h, err := st.Save(sshconn.Host{ID: in.ID, Name: in.Name, Addr: in.Addr, Port: in.Port, User: in.User, Auth: in.Auth, Kind: in.Kind})
 	if err != nil {
 		switch {
+		case errors.Is(err, sshconn.ErrBadAddr):
+			return "", errors.New("地址写得不对。IPv6 带端口时要写成 [2001:db8::1]:2222")
 		case in.Addr == "":
 			return "", errors.New("填一下服务器地址")
 		case in.User == "":

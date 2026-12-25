@@ -497,6 +497,7 @@
   "跟随手机": "Fit phone",
   "端口": "Port",
   "端口 %d 已被占用": "Port %d is already in use",
+  "地址写得不对。IPv6 带端口时要写成 [2001:db8::1]:2222": "That address isn't right. With a port, write an IPv6 address as [2001:db8::1]:2222",
   "端口要是 1 到 65535 之间的数字": "The port must be a number from 1 to 65535",
   "第一次连接这台服务器": "First connection to this server",
   "等待批准": "Waiting for approval",
