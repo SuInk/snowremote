@@ -344,6 +344,8 @@ struct ConnectionState: Codable, Equatable {
     var checking: Bool = false
     /// While connecting: the computer is asking its person to let this phone in, showing these digits too.
     var approvalCode: String = ""
+    /// While connecting: what is being tried now, when the first way didn't work.
+    var note: String = ""
     /// "tailnet": through this app's own Tailscale node; then tailnetPath is "direct" or "derp" (a
     /// Tailscale relay, region tailnetAddr), "" until known.
     var route: String = ""
@@ -355,7 +357,7 @@ struct ConnectionState: Codable, Equatable {
     var answers: Bool { phase == .connected && !checking }
 
     enum CodingKeys: String, CodingKey {
-        case phase, endpoint, host, p2p, checking
+        case phase, endpoint, host, p2p, checking, note
         case errorCode = "error_code", errorMessage = "error_message", approvalCode = "approval_code"
         case route, tailnetPath = "tailnet_path", tailnetAddr = "tailnet_addr"
     }
@@ -372,6 +374,7 @@ struct ConnectionState: Codable, Equatable {
         errorMessage = try c.decodeIfPresent(String.self, forKey: .errorMessage) ?? ""
         checking = try c.decodeIfPresent(Bool.self, forKey: .checking) ?? false
         approvalCode = try c.decodeIfPresent(String.self, forKey: .approvalCode) ?? ""
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
         route = try c.decodeIfPresent(String.self, forKey: .route) ?? ""
         tailnetPath = try c.decodeIfPresent(String.self, forKey: .tailnetPath) ?? ""
         tailnetAddr = try c.decodeIfPresent(String.self, forKey: .tailnetAddr) ?? ""
@@ -861,7 +864,7 @@ struct ConnectFailure: Identifiable, Equatable {
     var id: String { label + reason }
 
     init(_ s: ConnectionState, signedOut: Bool, onTailscale: Bool = false) {
-        let lan = "在同一个 Wi-Fi 下，也可以在电脑的 AnyRemote 设置里打开「允许局域网设备请求连接」。"
+        let lan = "在同一个 Wi-Fi 下，点「重新连接」，电脑上就会询问；没有询问的话，在电脑的 AnyRemote 设置里打开「允许局域网设备请求连接」。"
         switch s.errorCode {
         case MobilecoreErrCodeNotOnAccount:
             label = "需登录"
@@ -880,7 +883,7 @@ struct ConnectFailure: Identifiable, Equatable {
         case MobilecoreErrCodeDenied:
             label = "连不上"
             reason = s.errorMessage
-            tip = "要连的话，过半分钟点「重新连接」，再在电脑上点「允许」。"
+            tip = s.errorMessage.contains("太旧") ? "" : "要连的话，过半分钟点「重新连接」，再在电脑上点「允许」。"
             offerSignIn = false
             answered = true
             offerTailscale = false
