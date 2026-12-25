@@ -53,6 +53,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var saved by mutableStateOf<List<SavedComputer>>(emptyList())
         private set
     var alert by mutableStateOf<String?>(null)
+    /// A computer that was tapped and didn't connect: why, over whatever page is open.
+    var connectPrompt by mutableStateOf<ConnectPrompt?>(null)
     var streaming by mutableStateOf<StreamTarget?>(null)
     /// Counts the connections made: the picture on screen is asked for again with each new one.
     var connects by mutableStateOf(0)
@@ -197,6 +199,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun wentToBackground() {
         active = false
+        watchForStuck() // the wait starts over on coming back
         saveLastOpen()
         account.wentToBackground()
         reconnectJob?.cancel()
@@ -302,6 +305,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                         rttMs = null
                     }
                 }
+                watchForStuck()
             }
             Mobilecore.EventSnapshot -> {
                 val s = runCatching { json.decodeFromString(StateSnapshot.serializer(), payload) }.getOrNull() ?: return
@@ -521,12 +525,48 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// Tapped, and it didn't connect: said at once, not only in small letters on the card.
     private fun sayFailure(s: ConnectionState) {
         // One being woken is tried again and again until it answers.
-        if (quietFailure || autoConnecting || reconnectTries > 0 || s.errorMessage.isEmpty() || s.host.hostId.ifEmpty { dialedHost } in tools.waking) return
+        // One that was up and dropped is being got back.
+        if (s.errorCode == Mobilecore.ErrCodeLost || quietFailure || autoConnecting || reconnectTries > 0 || s.errorMessage.isEmpty() || s.host.hostId.ifEmpty { dialedHost } in tools.waking) return
         val f = ConnectFailure.of(s, offAccounts, onTailscale)
-        val name = (computers.first + computers.second).firstOrNull { it.id == s.host.hostId.ifEmpty { dialedHost } }?.name
-            ?: s.host.hostname.ifEmpty { "电脑" }
-        alert = "连不上 $name：${f.reason}" + if (f.tip.isEmpty()) "" else "\n${f.tip}"
+        val c = (computers.first + computers.second).firstOrNull { it.id == s.host.hostId.ifEmpty { dialedHost } }
+        if (c != null) connectPrompt = ConnectPrompt(c, f)
+        else alert = "连不上 ${s.host.hostname.ifEmpty { "电脑" }}：${f.reason}" + if (f.tip.isEmpty()) "" else "\n${f.tip}"
     }
+
+    /// Connecting, or trying again by itself, has gone on for so long that the person can only wonder:
+    /// there is no error to read then, so 反馈 is offered. Not while the computer asks its person.
+    var stuck by mutableStateOf(false)
+        private set
+    private var stuckJob: Job? = null
+    private var stuckOn = ""
+
+    private fun watchForStuck() {
+        val trying = active && connection.approvalCode.isEmpty() && (connection.connecting || reconnectTries > 0)
+        if (!trying || stuckOn != pendingEndpoints) {
+            stuckJob?.cancel()
+            stuckJob = null
+            stuck = false
+        }
+        if (!trying || stuckJob != null) return
+        stuckOn = pendingEndpoints
+        stuckJob = viewModelScope.launch {
+            delay(20_000)
+            stuck = true
+        }
+    }
+
+    /// Not connected, and nothing is being tried: a picture still open waits for nothing.
+    val gaveUp: Boolean get() = !connection.connected && !connection.connecting && reconnectHostId.isEmpty()
+
+    /// 重新连接 over a picture whose computer is gone.
+    fun reconnectPicked() {
+        val id = dialedHost.ifEmpty { connection.host.hostId }
+        val c = (computers.first + computers.second).firstOrNull { it.id == id }
+        if (c == null) streaming = null else switchTo(c) // no such computer: back to the list, to pick one
+    }
+
+    /// How the last connection went, to go with a 反馈 about it: no address or name in it.
+    val connectReport: String get() = core?.connectReport().orEmpty()
 
     /// Why the last try failed, when it was this computer it tried.
     fun failure(c: Computer): ConnectFailure? {
@@ -588,11 +628,18 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun redial(hostId: String) {
         val all = computers.let { it.first + it.second }
-        all.firstOrNull { it.id == hostId }?.let { pendingEndpoints = endpoints(it) }
-            ?: saved.firstOrNull { it.hostId == hostId }?.let { pendingEndpoints = it.endpoints }
+        // Known by no address, it is tried where it was just connected.
+        val eps = all.firstOrNull { it.id == hostId }?.let { endpoints(it) } ?: saved.firstOrNull { it.hostId == hostId }?.endpoints
+        if (!eps.isNullOrEmpty()) pendingEndpoints = eps
+        // Nowhere to try: said to be disconnected, not reconnecting for ever.
+        if (pendingEndpoints.isEmpty()) {
+            stopReconnecting()
+            watchForStuck()
+            return
+        }
         core?.setAskToConnect(false)
         core?.setExpectedHost(hostId)
-        if (pendingEndpoints.isNotEmpty()) core?.connect(pendingEndpoints)
+        core?.connect(pendingEndpoints)
     }
 
     private fun stopReconnecting() {

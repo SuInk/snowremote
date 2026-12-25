@@ -857,6 +857,8 @@ struct ConnectFailure: Identifiable, Equatable {
     /// Not reached, and the phone isn't on Tailscale: away from home that is the way there; the
     /// account's relay is only a fallback, with little bandwidth.
     let offerTailscale: Bool
+    /// Nothing the person can surely put right: 反馈 is offered. One that was refused says what to do.
+    var offerFeedback = false
     var id: String { label + reason }
 
     init(_ s: ConnectionState, signedOut: Bool, onTailscale: Bool = false) {
@@ -876,6 +878,7 @@ struct ConnectFailure: Identifiable, Equatable {
             offerSignIn = false
             answered = false
             offerTailscale = false
+            offerFeedback = true
         case MobilecoreErrCodeDenied:
             label = "连不上"
             reason = s.errorMessage
@@ -893,6 +896,7 @@ struct ConnectFailure: Identifiable, Equatable {
             tip = self_ ? "" : "看看电脑有没有开机、联网，AnyRemote 是不是开着。" + (offerTailscale ? "人在外面的话，推荐手机和电脑都登录 Tailscale：直接连上，比经过中继快得多。" : "")
             offerSignIn = false
             answered = false
+            offerFeedback = !self_
         }
     }
 }

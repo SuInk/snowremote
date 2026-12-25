@@ -104,6 +104,7 @@ struct StreamView: View {
         }
         .preferredColorScheme(.dark)
         .modelPrompts(when: true)
+        .connectFeedback($feedback, "一直在连接，连不上电脑。")
         .onAppear {
             session.start()
         }
@@ -198,17 +199,28 @@ struct StreamView: View {
                     ZStack {
                         if !s.hasPicture, s.target.isDesktop { backdrop }
                         Color.black.opacity(0.35)
-                        HStack(spacing: 10) {
-                            ProgressView().tint(.white)
-                            Text(busy).font(.subheadline.weight(.medium)).foregroundStyle(.white)
+                        VStack(spacing: 8) {
+                            HStack(spacing: 10) {
+                                if !model.gaveUp { ProgressView().tint(.white) }
+                                Text(busy).font(.subheadline.weight(.medium)).foregroundStyle(.white)
+                            }
+                            .padding(.horizontal, 18).padding(.vertical, 12)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .accessibilityElement(children: .combine)
+                            if model.gaveUp {
+                                Button("重新连接") { model.reconnectPicked() }
+                                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                            }
+                            if (model.stuck && model.connection.phase != .connected) || model.gaveUp {
+                                FeedbackLink(color: .white) { feedback = true }
+                                    .padding(.horizontal, 14)
+                                    .background(.black.opacity(0.45), in: Capsule())
+                            }
                         }
-                        .padding(.horizontal, 18).padding(.vertical, 12)
-                        .background(.ultraThinMaterial, in: Capsule())
                     }
                     .contentShape(Rectangle())
                     .onTapGesture {}
                     .transition(.opacity)
-                    .accessibilityElement(children: .combine)
                 }
             }
             .animation(LockMotion.fading, value: busyText(s))
@@ -269,6 +281,7 @@ struct StreamView: View {
     }
 
     @AppStorage(NetworkStatus.pinnedKey) private var networkPinned = false
+    @State private var feedback = false
     @State private var blockedClosed = "" // whose notice was closed
 
     private var backButton: some View {
@@ -325,7 +338,7 @@ struct StreamView: View {
     /// What the picture waits for: the computer to answer, the first picture, or its windows going into place.
     private func busyText(_ s: StreamSession) -> String? {
         if lockCovers { return nil }
-        if !model.connection.answers { return "正在重新连接…" }
+        if !model.connection.answers { return model.gaveUp ? "连接已断开" : "正在重新连接…" }
         if !s.hasPicture {
             guard let host = model.snapshot?.host else { return "正在接收画面…" }
             return host.screenLocked || model.lockOpening || !host.screenRecordingGranted ? nil : "正在接收画面…"

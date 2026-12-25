@@ -516,6 +516,7 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
                 GroupMenu(model, listOf(c.id), groups, { groups = false }, ask)
             }
         }
+        if (isCurrent && model.stuck && !conn.connected && edit == null) StuckFeedback(model, "比平时慢，还在试。反馈给我们", Modifier.padding(start = 48.dp, bottom = 4.dp))
       }
     }
 }
@@ -791,11 +792,13 @@ private fun FailureLabel(text: String, color: Color = MaterialTheme.colorScheme.
 /// Why a computer couldn't be connected to, what to do about it, and 重新连接.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, close: () -> Unit, retry: () -> Unit) {
+internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, close: () -> Unit, retry: () -> Unit) {
     var signingIn by remember { mutableStateOf(false) }
     if (signingIn) {
         SignInPage(model) { signingIn = false }
     }
+    var feedback by remember { mutableStateOf(false) }
+    if (feedback) FeedbackPage(model, message = "连不上电脑。", report = remember { model.connectReport }) { feedback = false; close() }
     ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 16.dp)) {
             FailureLabel(f.label)
@@ -817,6 +820,7 @@ private fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, close
                 Spacer(Modifier.height(10.dp))
                 FilledTonalButton(onClick = { signingIn = true }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("登录") }
             }
+            if (f.offerFeedback) FeedbackLink(modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp)) { feedback = true }
         }
     }
 }
