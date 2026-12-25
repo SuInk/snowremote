@@ -26,7 +26,7 @@ func TestReport(t *testing.T) {
 	if tr.Report(same, false) != "" || tr.Waiting() != 0 {
 		t.Fatal("nothing was tried yet")
 	}
-	lan, ts, relay := "192.168.3.75:7890", "100.101.102.103:7890", "https://relay.example.com/r/0123456789abcdef"
+	lan, ts, relay := "192.168.1.20:7890", "100.101.102.103:7890", "https://relay.example.com/r/0123456789abcdef"
 	tr.Saw("868772b08c70265a", "0.2.11")
 	tr.Begin("868772b08c70265a")
 	tr.NoAnswer([]string{lan, ts, relay}, 2*time.Second)
