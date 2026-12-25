@@ -493,8 +493,10 @@ final class StreamSession: ObservableObject {
     }
 
     /// The space for the picture as the computer's side of it lies: turned with it.
-    private var area: CGSize {
-        Self.turns(turned, mode, in: viewport) ? CGSize(width: viewport.height, height: viewport.width) : viewport
+    private var area: CGSize { laid(viewport) }
+
+    private func laid(_ space: CGSize) -> CGSize {
+        Self.turns(turned, mode, in: space) ? CGSize(width: space.height, height: space.width) : space
     }
 
     /// Whether the picture is turned in this space: one that is wide already needs no turning.
@@ -512,16 +514,16 @@ final class StreamSession: ObservableObject {
     /// The space the picture has on the phone (keyboard down), which reflow shapes the window like.
     var viewport: CGSize = .zero {
         didSet {
+            let reshaped = shape.take(viewport)
             guard mode == .reflow, running, viewport.width > 0 else { return }
             if target.isDesktop {
                 // The computer's phone-shaped screen follows: made on the first measure, turned
-                // with the phone. Only a new width reshapes it (turning the phone, split view):
-                // the bars below the picture coming and going (切换, 显示…) change just the height,
-                // and reshaping the computer's screen for that made it jump while picking a window.
+                // with the phone. Less height doesn't reshape it (DesktopShape): that made it jump
+                // while picking a window.
                 guard oldValue.width > 0 else { pushSettings(restart: true); return }
                 // Once it settles: a foldable opening passes through a shape in between, and each
                 // one sent has the computer switch its screen.
-                if abs(viewport.width - oldValue.width) > 1 { pushWhenSettled() }
+                if reshaped { pushWhenSettled() }
                 return
             }
             guard oldValue.width > 0 else { shapeWindow(); return } // the first measure: reshape to it
@@ -529,6 +531,7 @@ final class StreamSession: ObservableObject {
             if abs(after - before) / before > 0.03 { shapeWindow() } // e.g. the shortcut bar changed height
         }
     }
+    private var shape = DesktopShape()
     /// The phone's keyboard is up for typing to the computer.
     @Published var keyboardUp = false
     /// The trackpad's cursor, relative to the window (handheld mode, and the whole desktop's mouse).
@@ -715,7 +718,8 @@ final class StreamSession: ObservableObject {
     /// The picture area a whole screen is shaped like (跟随手机), in points; zero: the screen as it is.
     private var displayFit: (Int, Int) {
         guard target.isDesktop, mode == .reflow, viewport.width > 0, viewport.height > 0 else { return (0, 0) }
-        return (Int(area.width.rounded()), Int(area.height.rounded()))
+        let fit = laid(shape.size)
+        return (Int(fit.width.rounded()), Int(fit.height.rounded()))
     }
 
     /// The screen is to be phone-shaped, but the picture area's shape isn't known yet.

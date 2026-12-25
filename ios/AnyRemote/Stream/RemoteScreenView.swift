@@ -84,6 +84,18 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         cursorLayer.isHidden = true
         layer.addSublayer(cursorLayer)
         installGestures()
+        let on = NotificationCenter.default
+        on.addObserver(self, selector: #selector(keyboardComes), name: UIResponder.keyboardWillShowNotification, object: nil)
+        on.addObserver(self, selector: #selector(keyboardGone), name: UIResponder.keyboardDidHideNotification, object: nil)
+    }
+
+    /// A keyboard takes some of the space, whatever is typed into, until it has slid all the way out:
+    /// what is left then isn't the picture's area, which the computer's screen or window is shaped like.
+    private var keyboardThere = false
+    @objc private func keyboardComes() { keyboardThere = true }
+    @objc private func keyboardGone() {
+        keyboardThere = false
+        setNeedsLayout()
     }
 
     required init?(coder: NSCoder) { fatalError("unused") }
@@ -124,10 +136,22 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         imageLayer.contents = picture.contents
         shown = picture
         if size != frameSize {
+            // Another shape (the computer's screen got wider for an app, or its own again) starts from
+            // the whole; the same one in more or fewer pixels stays zoomed where it is.
+            if frameSize.width > 0, abs(size.width * frameSize.height / (size.height * frameSize.width) - 1) > 0.02 {
+                zoom = 1
+                needsInitialOffset = true
+            }
             frameSize = size
             layoutImage()
         }
         CATransaction.commit()
+    }
+
+    /// A pinch to this zoom, as far as pinching goes.
+    func zoomForTesting(_ z: CGFloat) {
+        zoom = min(5, max(minZoom, z))
+        layoutImage()
     }
 
     private func resetView() {
@@ -139,7 +163,7 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if !keyboardUp, bounds.width > 0, bounds.height > 0, bounds.size != reportedViewport {
+        if !keyboardUp, !keyboardThere || reportedViewport == .zero, bounds.width > 0, bounds.height > 0, bounds.size != reportedViewport {
             reportedViewport = bounds.size
             onViewport?(bounds.size)
         }

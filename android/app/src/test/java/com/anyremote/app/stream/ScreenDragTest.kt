@@ -72,6 +72,20 @@ class ScreenDragTest {
         assertEquals(null, WideFill.scale(1200f, 2400f, 390f, 780f, window = true))
     }
 
+    @Test fun lessHeightIsNoNewShapeForTheComputersScreen() {
+        val whole = DesktopShape().next(1080, 1900)
+        assertEquals(DesktopShape(1080, 1900), whole)
+        assertEquals(whole, whole.next(1080, 1030)) // the keyboard, or a second pane
+        assertEquals(whole, whole.next(0, 0))
+        assertEquals(DesktopShape(1080, 1960), whole.next(1080, 1960)) // a bar went
+        assertEquals(DesktopShape(2200, 900), whole.next(2200, 900)) // the phone turned
+        // 显示方向 横: the same space, laid out turned; the keyboard takes some of its width.
+        val turned = whole.next(1900, 1080, turned = true)
+        assertEquals(DesktopShape(1900, 1080, true), turned)
+        assertEquals(turned, turned.next(1030, 1080, turned = true))
+        assertEquals(whole, turned.next(1080, 1900))
+    }
+
     @Test fun aWideWindowGetsNoTallerThanReadable() {
         assertEquals(1200f, WideFill.height(820f, 390f, 780f), 0.1f)
         assertEquals(1025f, WideFill.height(820f, 768f, 960f), 0.1f) // a tablet: all of it

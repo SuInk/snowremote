@@ -89,6 +89,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -132,6 +134,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -1698,11 +1701,16 @@ private fun ColumnScope.StreamPane(
     val lockShown = model.connection.connected && host != null && (host.canUnlock || videoSize == IntSize.Zero && jpeg == null) &&
         (host.screenLocked || model.unlock.opening)
 
+    val upright = remember { booleanArrayOf(true) }
+    var shape by remember { mutableStateOf(DesktopShape()) }
     fun fitTo(size: IntSize) {
         val old = viewport
-        // The whole desktop's phone-shaped screen follows the smallest change; a window's reflow only a real one.
-        val limit = if (isDesktop) 0.005f else 0.03f
-        val changed = old.width == 0 || abs(size.height.toFloat() / size.width - old.height.toFloat() / old.width) / (old.height.toFloat() / old.width) > limit
+        if (isDesktop) {
+            shape = shape.next(size.width, size.height, turned && upright[0])
+            viewport = IntSize(shape.width, shape.height)
+            return
+        }
+        val changed = old.width == 0 || abs(size.height.toFloat() / size.width - old.height.toFloat() / old.width) / (old.height.toFloat() / old.width) > 0.03f // a window's reflow follows a real change only
         if (changed) viewport = size
     }
     LaunchedEffect(lockShown) {
@@ -1710,8 +1718,12 @@ private fun ColumnScope.StreamPane(
         delay(500) // the password's keyboard is gone
         if (!typing && boxSize.width > 0 && viewport.width > 0) fitTo(boxSize) // turned meanwhile
     }
-
-    val upright = remember { booleanArrayOf(true) }
+    // The keyboard, whatever is typed into, takes some of the space until it has slid all the way out.
+    val ime = WindowInsets.ime
+    val imeUp by remember(ime, density) { derivedStateOf { ime.getBottom(density) > 0 } }
+    LaunchedEffect(imeUp) {
+        if (!imeUp && !typing && !lockShown && boxSize.width > 0 && viewport.width > 0) fitTo(boxSize)
+    }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -1722,7 +1734,7 @@ private fun ColumnScope.StreamPane(
             .onSizeChanged {
                 boxSize = it
                 // The keyboard, for typing or for the lock's password, is no new size for the computer.
-                if (viewport.width == 0 || !typing && !lockShown) fitTo(it)
+                if (viewport.width == 0 || !typing && !lockShown && !imeUp) fitTo(it)
             }
             .pointerInput(target.windowId) {
                 // Touching a pane makes it the one keys and typing go to.
