@@ -1094,7 +1094,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             val byId = linkedMapOf<String, Computer>()
             fun missing(id: String) = if (id in away) Computer.Reach.OFFLINE else Computer.Reach.LOOKING
             for (s in saved) byId[s.hostId] = Computer(s.hostId, computerName(null, s.name, null), missing(s.hostId), saved = s)
-            // The account's computers let this phone in without a code: they're yours, not new.
+            // The account's computers need no code from this phone: they're yours, not new.
             account.status?.takeIf { it.active }?.devices?.filter { !it.isSelf && !it.isPhone }?.forEach { d ->
                 val c = byId[d.deviceId] ?: Computer(d.deviceId, d.name, missing(d.deviceId))
                 byId[d.deviceId] = c.copy(name = computerName(seenNearby[d.deviceId]?.name, c.saved?.name, d.name), onAccount = true)

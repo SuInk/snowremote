@@ -1295,7 +1295,7 @@
   "还没有设备连过": "No device has connected yet",
   "已用 Tailscale 登录": "Signed in with Tailscale",
   "同一账号的设备，在外面也能直接连": "Devices on the same account connect directly, away from home too",
-  "不登录也能用；登录后，同一账号的设备也互相信任": "Not needed; with it, devices on the same account trust each other too",
+  "不登录也能用；登录后，同一账号的设备会自动出现，第一次连接在电脑上点允许": "Not needed; with it, devices on the same account show up on their own. Click Allow at the computer the first time",
   "使用 Tailscale": "Use Tailscale",
   "关掉后仍然保持登录": "You stay signed in while it is off",
   "其他网络": "Other networks",

@@ -1478,7 +1478,7 @@ struct ApprovalAlert: ViewModifier {
                 Button("稍后", role: .cancel) { dismissed.insert(a.id) }
             }
         } message: {
-            Text("先确认那台设备上显示的也是 \(current?.code ?? "")。批准后，它连你账号下的电脑不用配对码。")
+            Text("先确认那台设备上显示的也是 \(current?.code ?? "")。批准后，它就加入你的账号；第一次连每台电脑，还要在电脑上点允许。")
         }
     }
 }

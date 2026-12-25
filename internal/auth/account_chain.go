@@ -15,10 +15,11 @@ import (
 // the person there. A computer lets in on its own (acceptedLocked) a listed device that
 //
 //   - the person at the computer allowed when it asked (TrustAllowed), or
-//   - was put on the list by this computer, or by a device it lets in (approved there), or
+//   - was put on the list by this computer itself, or
 //   - was listed already when a version that asked nobody (up to 0.2.10) last wrote the list here.
 //
-// The service is not asked for any of this, so it works offline.
+// Never because another device vouches for it, not even an allowed one: whoever got one device in could
+// bring the next. The service is not asked for any of this, so it works offline.
 //
 // The chain is pinned: once this device holds its account's chain (SetAccountChain), only records that
 // extend it are taken, so nobody can swap in another account's chain or roll it back to before a
@@ -192,7 +193,7 @@ func (s *Store) acceptedLocked(recs []devicechain.Record) map[string]bool {
 		case devicechain.OpGenesis, devicechain.OpAdd:
 			p, known := s.peers[r.DeviceID]
 			allowed := known && p.Allowed && r.DeviceKeys != nil && p.PublicKey == r.DeviceKeys.Ed25519
-			if r.Seq <= s.askAfter || allowed || r.Signer != r.DeviceID && in[r.Signer] {
+			if r.Seq <= s.askAfter || allowed || r.Signer == self {
 				in[r.DeviceID] = true
 			}
 		case devicechain.OpRemove:

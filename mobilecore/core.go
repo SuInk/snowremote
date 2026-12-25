@@ -1618,14 +1618,14 @@ func (c *Core) pinCode() string {
 
 // ---- Account device chain: connecting without a pairing code ----
 //
-// Devices on the same account connect to each other without a pairing code. Each keeps its account's
+// Devices on the same account need no pairing code, only a yes at each computer once. Each keeps its account's
 // device chain (the signed list of the account's devices, devicechain) and checks it itself:
 //
 //  1. Once the account service lets this phone in (its device_status is "active"), fetch the chain
 //     (GET /v1/chain answers {"records": [...]}) and hand it to SetAccountChain. Do it again whenever
 //     the chain may have changed (a device was added or removed), e.g. after approving a device.
-//  2. Connect as usual. A computer on the same account that has this phone on its chain lets it in
-//     with no code. If the computer's chain is older, the core sends it the missing records on its own.
+//  2. Connect as usual. A computer on the same account that has this phone on its chain asks the
+//     person there the first time (SetAskToConnect), and lets it in from then on. If the computer's chain is older, the core sends it the missing records on its own.
 //  3. On signing out, call ClearAccountChain.
 //
 // A computer that doesn't know the phone (another account, or none) refuses it (ErrorCode

@@ -89,14 +89,33 @@ func TestAccountDeviceAsksFirst(t *testing.T) {
 	if err := plain(ep, friend); !errors.As(err, &denied) {
 		t.Fatalf("let in by one not let in: %v", err)
 	}
-	// One the allowed phone approves needs no question.
+	// One the allowed phone approves is asked about like any other: being allowed isn't passed on.
 	tablet := newStore(t)
 	acct.add(signerOf(t, phone), tablet)
 	if err := srv.SetAccountChain("a", acct.records()); err != nil {
 		t.Fatal(err)
 	}
-	if err := plain(ep, tablet); err != nil {
-		t.Fatalf("approved on an allowed device: %v", err)
+	if err := plain(ep, tablet); !errors.As(err, &denied) || asked.Load() != 2 {
+		t.Fatalf("approved on an allowed device: %v, asked %d", err, asked.Load())
+	}
+	yes.Store(true)
+	if err := ask(ep, tablet); err != nil || asked.Load() != 3 {
+		t.Fatalf("the tablet, allowed: %v, asked %d", err, asked.Load())
+	}
+	// Stills and connections an app makes by itself never bring up the question.
+	pad := newStore(t)
+	acct.add(signerOf(t, pad), pad)
+	if err := srv.SetAccountChain("a", acct.records()); err != nil {
+		t.Fatal(err)
+	}
+	for _, asks := range []bool{false, true} {
+		cli, _, err := clientconn.Connect(clientconn.ConnectOptions{Endpoint: ep, Store: pad, ForceTCP: true, Peek: true, AskApproval: asks})
+		if err == nil {
+			_ = cli.Close()
+		}
+		if !errors.As(err, &denied) || asked.Load() != 3 {
+			t.Fatalf("a still: %v, asked %d", err, asked.Load())
+		}
 	}
 	acct.remove(signerOf(t, hostStore), phone)
 	if err := srv.SetAccountChain("a", acct.records()); err != nil {

@@ -316,8 +316,8 @@ type HelloRequest struct {
 	PQKexPublicKey string `json:"pq_kex_public_key,omitempty"`
 
 	// The client's account device chain, if it holds one: the seq and hash of its last record. A
-	// computer on the same account lets the client in without a pairing code when the client is active
-	// on the chain the computer holds (auth/account_chain.go).
+	// computer on the same account lets the client ask the person there when the client is active on
+	// the chain the computer holds, and lets it in once allowed (auth/account_chain.go).
 	ChainSeq  uint64 `json:"chain_seq,omitempty"`
 	ChainHead string `json:"chain_head,omitempty"`
 	// ChainTail is the records after the computer's last one, sent on a second try when the computer
