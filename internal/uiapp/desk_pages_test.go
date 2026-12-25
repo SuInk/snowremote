@@ -50,6 +50,12 @@ func deskWithAway(t *testing.T, dark bool) (*App, *ui.Tester) {
 	return a, tt
 }
 
+// pointAtState rests the pointer on the line under the computer's name, in the bar.
+func pointAtState(tt *ui.Tester) {
+	tt.Move(335, 40)
+	tt.Advance(2 * time.Second)
+}
+
 // A computer that is away still has its pages, with what was last seen, and messages wait for it.
 func TestAwayComputerPages(t *testing.T) {
 	a, tt := deskWithAway(t, true)
@@ -71,7 +77,10 @@ func TestAwayComputerPages(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	want("home", "客厅 iMac", "2 小时前的画面", "上次开着", "整理照片", "局域网 · 3 ms")
+	want("home", "客厅 iMac", "2 小时前的画面", "上次开着", "整理照片")
+	pointAtState(tt)
+	want("home_tip", "上次的路径：局域网 · 3 ms")
+	tt.Move(600, 740)
 	if tt.HasText("唤醒并进入桌面") {
 		t.Error("offers to wake a computer it can't")
 	}
@@ -99,7 +108,7 @@ func TestAwayComputerPages(t *testing.T) {
 	tab("文件")
 	want("files", "它上线后才能看它的文件")
 	tab("主页")
-	want("home_again", "上次在线")
+	want("home_again", "上次开着")
 	a.clearRecords("imac")
 	want("cleared", "客厅 iMac")
 	if tt.HasText("2 小时前的画面") {

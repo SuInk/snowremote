@@ -2213,6 +2213,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 
 			a.syncStreamCodec(cli)
 			a.conn = cli
+			a.rttMs, a.rttHistory = 0, nil // the last computer's
 			cli.SetPrivacy(a.settings.PrivacyCurtain)
 			a.snapshot = snap
 			a.rememberWake(snap.Host)

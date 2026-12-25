@@ -454,7 +454,7 @@ func (a *App) renderMacDeviceDetail(c *ui.Context) {
 	if d.kind == devPC {
 		screen := a.previewOf(d.pc)
 		connected := a.sideConnected(d.pc) && a.conn != nil
-		w, h, _ := a.previewSize(c, d, connected, screen)
+		w, h := a.previewSize(c, d, connected, screen)
 		px := a.peekPixels(w, h, a.remoteScreenAspect(d.pc.ep, connected, screen))
 		if a.sideConnected(d.pc) {
 			a.maybeRequestScreenPeek(px)
@@ -613,25 +613,28 @@ func (a *App) runRemotePower(c *ui.Context, action, doneToast string) {
 	}()
 }
 
-// previewSize is the size of the preview on a computer's page, and whether the cards go under it
-// instead of beside it.
-func (a *App) previewSize(c *ui.Context, d sideDevice, connected bool, screen *ui.Bitmap) (previewW, previewH float32, stacked bool) {
-	return a.stageSize(c, a.remoteScreenAspect(d.pc.ep, connected, screen))
+// previewSize is the size of the preview on a computer's page.
+func (a *App) previewSize(c *ui.Context, d sideDevice, connected bool, screen *ui.Bitmap) (previewW, previewH float32) {
+	previewW, previewH, _ = a.stageSize(c, a.remoteScreenAspect(d.pc.ep, connected, screen), false)
+	return previewW, previewH
 }
 
-// stageSize is a computer's picture on its 主页, for a screen of that shape.
-func (a *App) stageSize(c *ui.Context, aspect float32) (previewW, previewH float32, stacked bool) {
+// stageSize is a computer's picture on its 主页, for a screen of that shape. With cards to show, it leaves
+// them room on its right; stacked is that they go under it instead.
+func (a *App) stageSize(c *ui.Context, aspect float32, cards bool) (previewW, previewH float32, stacked bool) {
 	winW, winH := c.Size()
 	mainW := winW
 	if !a.sideHidden {
 		mainW -= a.sideWidth(winW)
 	}
 	availH := max(260, winH-152)
-	previewW = mainW - 40 - desktopRightRailW - 18
-	// Too narrow for a usable preview beside the cards: it takes the whole width, and they go under it.
-	stacked = previewW/aspect < previewMinH
-	if stacked {
-		previewW = mainW - 40
+	previewW = mainW - 40
+	if cards {
+		// Too narrow for a usable preview beside them: it takes the whole width, and they go under it.
+		beside := previewW - desktopRightRailW - 18
+		if stacked = beside/aspect < previewMinH; !stacked {
+			previewW = beside
+		}
 	}
 	previewH = max(previewMinH, previewW/aspect)
 	if previewH > availH {
@@ -650,7 +653,7 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 	openSubpage := func(pg navPage) { a.openDevicePage(d, pg) }
 	openDesktopMode := func(viewOnly bool) { a.enterDeviceDesktop(d, viewOnly) }
 
-	previewW, previewH, stacked := a.previewSize(c, d, connected, screen)
+	previewW, previewH := a.previewSize(c, d, connected, screen)
 
 	preview := func() {
 		if d.pc.server {
@@ -660,7 +663,6 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 		}
 		a.renderPreviewFootStrip(c, d, previewW, connected, connecting, openDesktopMode)
 	}
-	connection := func() { a.renderConnectionRailCard(c, d, connected) }
 
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().Padding(20).Gap(14).Children(func() {
@@ -675,16 +677,7 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 			if a.stuckConnecting() {
 				a.renderFailedFeedback(c)
 			}
-			// The preview in the screen's own shape, the card on its right or, too narrow, under it.
-			if stacked {
-				ui.Column(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(preview)
-				connection()
-				return
-			}
-			ui.Row(c).FillWidth().Gap(18).AlignItems(ui.Start).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(12).AlignItems(ui.Center).Children(preview)
-				ui.Column(c).Width(desktopRightRailW).Shrink(0).Children(connection)
-			})
+			ui.Column(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(preview) // in the screen's own shape
 		})
 	})
 }
@@ -1440,7 +1433,7 @@ func (a *App) renderPreviewFootStrip(c *ui.Context, d sideDevice, w float32, con
 	})
 }
 
-// MARK: - Right Rail Card (连接)
+// MARK: - Cards beside the picture
 
 func railCard(c *ui.Context, children func()) {
 	t := c.Theme()
@@ -1582,52 +1575,36 @@ func railRow(c *ui.Context, key, sym string, ic *ui.SVG, label, end string) ui.E
 	return b
 }
 
-func railPair(c *ui.Context, k, v string) {
-	t := c.Theme()
-	ui.Row(c).FillWidth().MinHeight(26).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, k).FontSize(12.5).TextColor(t.TextMuted).Shrink(0).SingleLine()
-		ui.Text(c, v).FontSize(12.5).FontFeatures("tnum").Grow(1).MinWidth(0).TextAlign(ui.End).SingleLine()
-	})
-}
-
-func (a *App) renderConnectionRailCard(c *ui.Context, d sideDevice, connected bool) {
-	railCard(c, func() {
-		railTitle(c, tr("连接"))
-		routeVal := a.computerRouteSummary(d, connected)
-		if connected && a.rtcConnected && !a.settings.ForceTCP && !strings.Contains(routeVal, "P2P") && a.conn.Route() != "tailnet" {
-			routeVal += " P2P"
+// connectionDetail is what the line under a computer's name says while pointed at.
+func (a *App) connectionDetail(d sideDevice) string {
+	if d.kind == devOffline {
+		if conn := a.connOf(d.offline.DeviceID); conn != nil && conn.Route != "" {
+			return fmt.Sprintf(tr("上次的路径：%s"), conn.Route)
 		}
-		rttVal := "—"
-		if connected && a.rttMs > 0 {
-			rttVal = fmt.Sprintf("%d ms", a.rttMs)
-		} else if connected {
-			rttVal = "< 1 ms"
+		return ""
+	}
+	connected := a.sideConnected(d.pc) && a.conn != nil
+	codec := "JPEG"
+	if platform.CanDecodeVideo() {
+		codec = "H264"
+		if platform.CanDecodeHEVC() {
+			codec = "HEVC"
 		}
-		codecLbl := "JPEG"
-		if platform.CanDecodeVideo() {
-			codecLbl = "H264"
-			if platform.CanDecodeHEVC() {
-				codecLbl = "HEVC"
-			}
+	}
+	enc := tr("端到端 · PQ")
+	if connected {
+		if sc := a.conn.StreamCodec(); sc != "" {
+			codec = strings.ToUpper(sc)
 		}
-		if connected && a.conn != nil && a.conn.StreamCodec() != "" {
-			codecLbl = strings.ToUpper(a.conn.StreamCodec())
-		}
-		qualVal := a.presetShortLabel() + " · " + codecLbl
-		encVal := tr("端到端 · PQ")
-		if connected && a.conn != nil && a.conn.Route() == "tailnet" {
+		if a.conn.Route() == "tailnet" {
 			if host, _, err := splitHost(a.conn.Endpoint()); err == nil {
 				if p, _ := tailnet.PeerPath(host); p == "direct" {
-					encVal = "WireGuard · PQ"
+					enc = "WireGuard · PQ"
 				}
 			}
 		}
-
-		railPair(c, tr("路径"), routeVal)
-		railPair(c, tr("延迟"), rttVal)
-		railPair(c, tr("画质"), qualVal)
-		railPair(c, tr("加密"), encVal)
-	})
+	}
+	return fmt.Sprintf(tr("画质：%s"), a.presetShortLabel()+" · "+codec) + "\n" + fmt.Sprintf(tr("加密：%s"), enc)
 }
 
 func splitHost(ep string) (string, string, error) {
