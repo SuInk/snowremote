@@ -25,7 +25,7 @@ func TestCheckAliveKnowsWhatIsGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ws.Close()
-	c := &Client{ws: ws}
+	c := &Client{ws: ws, wire: &heardConn{Conn: ws.NetConn()}}
 	c.heard.Store(time.Now().Add(-time.Minute).UnixNano())
 	ended := make(chan struct{})
 	go func() { _, _, _ = ws.ReadMessage(); close(ended) }()
@@ -67,7 +67,7 @@ func TestCheckAliveIsNotFooledByLeftovers(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer ws.Close()
-			c := &Client{ws: ws, closed: make(chan struct{})}
+			c := &Client{ws: ws, wire: &heardConn{Conn: ws.NetConn()}, closed: make(chan struct{})}
 			c.heard.Store(time.Now().UnixNano())
 			if tc.leftover {
 				time.AfterFunc(50*time.Millisecond, func() { c.heard.Store(time.Now().UnixNano()) })

@@ -97,6 +97,20 @@ struct ComputerList: View {
                 if embedded, q.isEmpty, let a = announcements.shown {
                     Section { AnnouncementCard(announcement: a).cardRow() }
                 }
+                if q.isEmpty, model.localNetworkOff {
+                    Section {
+                        Button {
+                            if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
+                        } label: {
+                            Label {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("打开「本地网络」权限").foregroundStyle(Color.primary)
+                                    Text("现在不能直接连同一个 Wi-Fi 里的电脑，会绕远路，很慢或连不上。").font(.footnote).foregroundStyle(Color.secondary)
+                                }
+                            } icon: { Image(systemName: "wifi.exclamationmark") }
+                        }
+                    }
+                }
                 ForEach(sections, id: \.self) { group in
                     let rows = all.filter { model.groupOf[$0.id] == group }
                     let extra = unlisted && model.groupOf[current] == group

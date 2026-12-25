@@ -1,3 +1,4 @@
+import dnssd
 import Foundation
 import Network
 
@@ -8,6 +9,8 @@ final class BonjourBrowser {
     private var browser: NWBrowser?
     private let queue = DispatchQueue(label: "net.0oq.anyremote.bonjour")
     var onChange: (([NearbyHost]) -> Void)?
+    /// Whether iOS keeps the app off the local network (设置 › 隐私与安全性 › 本地网络 is off).
+    var onDenied: ((Bool) -> Void)?
 
     func start() {
         guard browser == nil else { return }
@@ -18,6 +21,10 @@ final class BonjourBrowser {
             self?.report(results)
         }
         b.stateUpdateHandler = { [weak self] state in
+            var denied = false
+            if case let .waiting(e) = state, case let .dns(code) = e { denied = code == kDNSServiceErr_PolicyDenied }
+            NSLog("[bonjour] %@", String(describing: state))
+            DispatchQueue.main.async { self?.onDenied?(denied) }
             if case .failed = state { // e.g. the network went away: start over
                 self?.stop()
                 self?.queue.asyncAfter(deadline: .now() + 2) { self?.start() }

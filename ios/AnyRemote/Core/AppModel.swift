@@ -63,6 +63,8 @@ final class AppModel: ObservableObject {
     private var coreNearby: [NearbyHost] = []
     private var bonjourNearby: [NearbyHost] = []
     private let bonjour = BonjourBrowser()
+    /// iOS doesn't let the app onto the local network: computers at home go the long way round, or not at all.
+    @Published private(set) var localNetworkOff = false
     @Published private(set) var saved: [SavedComputer] = [] {
         didSet {
             lookAtSaved()
@@ -367,6 +369,9 @@ final class AppModel: ObservableObject {
         bonjour.onChange = { [weak self] list in
             self?.bonjourNearby = list
             self?.mergeNearby()
+        }
+        bonjour.onDenied = { [weak self] off in
+            if self?.localNetworkOff != off { self?.localNetworkOff = off }
         }
         if let data = UserDefaults.standard.data(forKey: "savedComputers"),
            let list = try? JSONDecoder().decode([SavedComputer].self, from: data) {
