@@ -161,7 +161,10 @@ type HostInfo struct {
 	UnlockEscrow      bool     `json:"unlock_escrow,omitempty"` // keeps unlock passwords itself (Keep / EscrowKey)
 	ResizedWindows    int      `json:"resized_windows,omitempty"`
 	Addresses         []string `json:"addresses,omitempty"`
-	Port              int      `json:"port"`
+	// PublicKey is the computer's identity key, only in the answer to /api/v1/info: the person's other
+	// devices check with it over Tailscale who they are connected to (clientconn.SameAccount).
+	PublicKey string `json:"public_key,omitempty"`
+	Port      int    `json:"port"`
 	// Power lists the PowerRequest actions the computer can do.
 	Power []string `json:"power,omitempty"`
 	// Wake is how to wake the computer over its network when it sleeps or is off: one entry a
@@ -801,6 +804,8 @@ type FileOffer struct {
 	Name string `json:"name"`
 	Size int64  `json:"size"`
 	Path string `json:"path"`
+	// Tailnet is where the computer's own Tailscale has it, for the device to check whose it is.
+	Tailnet []string `json:"tailnet,omitempty"`
 }
 
 // FileOfferResult is how taking an offered file went.

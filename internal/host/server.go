@@ -694,7 +694,9 @@ func (s *Server) Start(ctx context.Context) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/info", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(s.HostInfo())
+		info := s.HostInfo()
+		info.PublicKey = s.auth.Identity().PublicKeyBase64()
+		_ = json.NewEncoder(w).Encode(info)
 	})
 	mux.HandleFunc("/ws", s.handleWebSocket)
 	s.registerMobileStandaloneRoutes(mux)

@@ -110,13 +110,19 @@ func (a *App) noteOffer(o protocol.FileOffer) {
 	})
 }
 
-// takeOffer takes a file the connected computer sends into 下载/AnyRemote here.
+// takeOffer takes a file the connected computer sends into 下载/AnyRemote here, without asking when it is
+// on the same account; from any other it takes none.
 func (a *App) takeOffer(cli *clientconn.Client, id, name string, o protocol.FileOffer) {
-	path, size, err := saveOffer(cli, o)
+	var path string
+	var size int64
+	err := cli.SameAccount(context.Background())
+	if err == nil {
+		path, size, err = saveOffer(cli, o)
+	}
 	_ = cli.AnswerOffer(o.ID, err)
 	a.runUI(func() {
 		if err != nil {
-			a.pendingToast = fmt.Sprintf(tr("%s 发来的文件没收下：%s"), name, err.Error())
+			a.pendingToast = fmt.Sprintf(tr("%s 发来的文件没收下：%s"), name, tr(err.Error()))
 			return
 		}
 		a.gotFile(id, name, path, size)
@@ -188,7 +194,7 @@ func (a *App) sendTo(srv *host.Server, id, name string, paths []string) {
 		}
 		a.runUI(func() {
 			if failed != nil {
-				a.pendingToast = fmt.Sprintf(tr("发到 %s：%d 个成功，%d 个没发出去（%s）"), name, sent, len(paths)-sent, failed.Error())
+				a.pendingToast = fmt.Sprintf(tr("发到 %s：%d 个成功，%d 个没发出去（%s）"), name, sent, len(paths)-sent, tr(failed.Error()))
 				return
 			}
 			a.pendingToast = fmt.Sprintf(tr("已发到 %s（%d 个）"), name, sent)

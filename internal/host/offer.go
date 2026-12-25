@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"anyremote/internal/protocol"
+	"anyremote/internal/tailnet"
 )
 
 // Files this computer sends a connected device. It only tells of the file: the device reads it a
@@ -114,7 +115,7 @@ func (s *Server) SendFile(ctx context.Context, deviceID, path string) error {
 		o.id = ""
 		o.mu.Unlock()
 	}()
-	env, err := protocol.NewEnvelope(protocol.MsgFileOffer, "", protocol.FileOffer{ID: id, Name: filepath.Base(path), Size: st.Size(), Path: path})
+	env, err := protocol.NewEnvelope(protocol.MsgFileOffer, "", protocol.FileOffer{ID: id, Name: filepath.Base(path), Size: st.Size(), Path: path, Tailnet: tailnet.Current().IPs})
 	if err != nil {
 		return err
 	}

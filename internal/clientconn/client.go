@@ -115,6 +115,9 @@ type Client struct {
 	// WebRTC still upgrades media to direct physical OS UDP (excluding tunnel/CGNAT virtual IPs) so
 	// native IPv6 / domestic STUN can bypass DERP relays and user-space TCP head-of-line blocking.
 	viaTailnet  bool
+	offeredFrom atomic.Pointer[[]string] // FileOffer.Tailnet of the last offer
+	hostKey     string                   // the key the computer proved to have
+	ownTailnet  atomic.Bool              // SameAccount found it on this device's Tailscale account
 	dialUDP     func(ctx context.Context, addr netip.AddrPort, viaNode bool) (net.Conn, error)
 	udpMu       sync.Mutex
 	udp         *transport.UDPReceiver // pictures over UDP on the tailnet (pictures.go)
@@ -537,6 +540,7 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		hostUnlockKeyB64: ack.Snapshot.Host.UnlockPublicKey,
 		store:            opts.Store,
 		host:             ack.Snapshot.Host,
+		hostKey:          chal.HostPublicKey,
 		inputWake:        make(chan struct{}, 1),
 		termSinks:        make(map[string]func([]byte)),
 	}
@@ -1422,6 +1426,7 @@ func (c *Client) readLoop() {
 		case protocol.MsgFileOffer:
 			var o protocol.FileOffer
 			if json.Unmarshal(env.Payload, &o) == nil && o.ID != "" && o.Path != "" && c.cb.OnFileOffer != nil {
+				c.offeredFrom.Store(&o.Tailnet)
 				c.cb.OnFileOffer(o)
 			}
 		case protocol.MsgStateSnapshot:

@@ -1440,5 +1440,6 @@
   "已发到 %s（%d 个）": "Sent to %s (%d)",
   "收到文件时通知": "Notify when a file arrives",
   "在手机上打开 AnyRemote 连上这台电脑，就能从这里发文件给它。": "Open AnyRemote on the phone and connect to this computer to send it files from here.",
-  "也可以把文件拖到这里": "Or drop files here"
+  "也可以把文件拖到这里": "Or drop files here",
+  "只收同一个账号的电脑发来的文件，没能确认两边是同一个账号": "It only takes files from computers on the same account, and couldn't confirm this one is"
 }
