@@ -120,9 +120,10 @@ func (s *Server) keepChainFresh(ctx context.Context, sess AccountSession, wake c
 		s.chainAgent.mu.Unlock()
 		if err != nil {
 			if account.IsUnauthorized(err) {
-				// Signed out, or taken off the account: trust nobody through it, and stop.
+				// Taken off the account, or the account is gone. Any device on it can do that, so the
+				// ones let in here stay; no new one can ask through it.
 				log.Printf("account: signed out of the account service (%v); dropping the account chain", err)
-				s.ClearAccountChain()
+				s.LoseAccountChain()
 				return
 			}
 			if !errors.Is(err, account.ErrUnreachable) {
@@ -145,7 +146,6 @@ func (s *Server) SetAccountChain(accountID string, recs []devicechain.Record) er
 	if err := s.auth.SetAccountChain(accountID, recs); err != nil {
 		return err
 	}
-	s.auth.ForgetRemoved()
 	s.dropUntrustedAccountClients()
 	return nil
 }
@@ -204,18 +204,26 @@ func (s *Server) IsAccountDevice(deviceID string) bool {
 	return ok
 }
 
-// ClearAccountChain forgets the account chain (signed out) and drops the devices let in through it.
+// LoseAccountChain forgets the account chain when the account service no longer knows this computer's
+// sign-in: the devices let in here stay in (auth.LoseAccountChain).
+func (s *Server) LoseAccountChain() {
+	s.auth.LoseAccountChain()
+	s.dropUntrustedAccountClients()
+}
+
+// ClearAccountChain forgets the account chain (the person signed out here) and drops the devices let in through it.
 func (s *Server) ClearAccountChain() {
 	s.auth.ClearAccountChain()
 	s.dropUntrustedAccountClients()
 }
 
-// dropUntrustedAccountClients disconnects clients that were let in through the account and no longer are on it.
+// dropUntrustedAccountClients disconnects clients that were let in through the account and no longer are,
+// or that a removal from it shut out.
 func (s *Server) dropUntrustedAccountClients() {
 	s.clientsMu.Lock()
 	var drop []*clientConn
 	for c := range s.clients {
-		if c.authed && c.viaAccount && !s.auth.IsTrusted(c.deviceID, c.devicePub) {
+		if c.authed && (c.viaAccount || s.auth.RemovedFromAccount(c.deviceID)) && !s.auth.IsTrusted(c.deviceID, c.devicePub) {
 			drop = append(drop, c)
 		}
 	}

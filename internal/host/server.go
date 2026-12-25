@@ -395,6 +395,7 @@ func NewServer(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	store.KeepAccess()
 	plat := cfg.Platform
 	if plat == nil {
 		plat, err = platform.NewProvider()
@@ -1315,7 +1316,6 @@ func (c *clientConn) performHandshake() bool {
 	// Records another device on the account brought along: taken only if they extend our chain.
 	if n := len(hello.ChainTail); n > 0 && n <= protocol.MaxChainTail {
 		if grew, err := c.srv.auth.ExtendAccountChain(hello.ChainTail); grew {
-			c.srv.auth.ForgetRemoved()
 			go c.srv.dropUntrustedAccountClients() // a device may have been removed
 		} else if err != nil {
 			log.Printf("account chain from %s not taken: %v", hello.DeviceID, err)
@@ -1460,7 +1460,6 @@ func (c *clientConn) performHandshake() bool {
 
 	if n := len(authMsg.ChainTail); n > 0 && n <= protocol.MaxChainTail && trusted && !viaTailnet {
 		if grew, err := c.srv.auth.ExtendAccountChain(authMsg.ChainTail); grew {
-			c.srv.auth.ForgetRemoved()
 			go c.srv.dropUntrustedAccountClients()
 		} else if err != nil {
 			log.Printf("account chain from %s not taken: %v", hello.DeviceID, err)

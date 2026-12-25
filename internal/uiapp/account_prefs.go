@@ -107,7 +107,7 @@ func (a *App) renderAccountDevices(c *ui.Context) {
 				a.accountDeviceRow(c, d, true)
 			}
 		})
-		ui.Text(c, tr("移除后，那台设备会退出账号，本机也不再免码信任它。")).FontSize(macOr(12, 12.5)).TextColor(c.Theme().TextMuted).Padding(0, macOr(2, 4))
+		ui.Text(c, tr("移除后，那台设备会退出账号，也不能再连接这台电脑。没允许过这台电脑的其他电脑不会照做，要到那台电脑上移除。")).FontSize(macOr(12, 12.5)).TextColor(c.Theme().TextMuted).Padding(0, macOr(2, 4))
 	})
 }
 

@@ -145,6 +145,7 @@ func TestAccountDevicesFromBeforeStay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		s.KeepAccess()
 		if id := old.Identity(); !s.IsTrusted(id.DeviceID, id.PublicKeyBase64()) {
 			t.Fatalf("%s: locked out", when)
 		}
@@ -155,6 +156,7 @@ func TestAccountDevicesFromBeforeStay(t *testing.T) {
 	check("after the update")
 	acct.add(signerOf(t, late), late)
 	s, _ := auth.LoadOrCreateStore(dir, "")
+	s.KeepAccess()
 	if err := s.SetAccountChain("a", acct.records()); err != nil {
 		t.Fatal(err)
 	}

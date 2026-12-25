@@ -14,6 +14,7 @@ func TestRemovedDeviceIsForgotten(t *testing.T) {
 	phone, _ := LoadOrCreateStore(t.TempDir(), "")
 	stranger, _ := LoadOrCreateStore(t.TempDir(), "")
 	pid, pk := phone.Identity().DeviceID, phone.Identity().PublicKeyBase64()
+	host.KeepAccess()
 	recs := chainFor(t, "a", host, phone)
 	if err := host.SetAccountChain("a", recs); err != nil {
 		t.Fatal(err)
@@ -28,31 +29,25 @@ func TestRemovedDeviceIsForgotten(t *testing.T) {
 		t.Fatal(err)
 	}
 	signer, _ := devicechain.DeviceSigner(host.Identity().PrivateKey)
-	r, err := st.Next(signer, devicechain.Record{Op: devicechain.OpRemove, DeviceID: pid}, time.Now().Unix()+1)
+	r, err := st.Next(signer, devicechain.Record{Op: devicechain.OpRemove, DeviceID: pid}, time.Now().Unix()+1<<30) // the time is only what the signer wrote
 	if err != nil {
 		t.Fatal(err)
 	}
 	if grew, err := host.ExtendAccountChain([]devicechain.Record{r}); !grew || err != nil {
 		t.Fatal(grew, err)
 	}
-	host.ForgetRemoved()
 	if host.IsTrusted(pid, pk) || host.IsAllowedPeer(pid, pk) {
 		t.Fatal("still trusted after it was removed")
 	}
 	if !host.IsAllowedPeer(stranger.Identity().DeviceID, stranger.Identity().PublicKeyBase64()) {
 		t.Fatal("forgot a device that wasn't on the account")
 	}
-	host.now = time.Now
 	if err := host.TrustAllowed(pid, "x", pk); err != nil {
 		t.Fatal(err)
 	}
-	p := host.peers[pid]
-	p.PairedAt = r.TS + 1
-	host.peers[pid] = p
 	if err := host.SetAccountChain("a", append(recs, r)); err != nil {
 		t.Fatal(err)
 	}
-	host.ForgetRemoved()
 	if !host.IsAllowedPeer(pid, pk) {
 		t.Fatal("allowed again after the removal, but forgotten")
 	}
