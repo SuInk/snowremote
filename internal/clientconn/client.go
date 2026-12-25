@@ -70,6 +70,7 @@ type Callbacks struct {
 // - FrameAck pacing feedback for zero TCP bufferbloat & Host Adaptive Bitrate (ABR)
 // - Priority input delivery with high-RTT mouse/scroll coalescing
 type Client struct {
+	wire     *heardConn
 	heard    atomic.Int64 // when the computer last sent something, by the clock on the wall (CheckAlive)
 	answered atomic.Int64 // when the newest ping it has answered was sent, in milliseconds
 
@@ -282,19 +283,25 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 
 	// A tailnet address goes through the in-process Tailscale node when it runs (internal/tailnet).
 	var viaTailnet atomic.Bool
+	var heard *heardConn
 	dialer := websocket.Dialer{
 		NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if preConn != nil {
 				c := preConn
 				preConn = nil
 				viaTailnet.Store(preViaTailnet)
-				return c, nil
+				heard = &heardConn{Conn: c, wait: clientReadTimeout}
+				return heard, nil
 			}
 			ctx, cancel := context.WithTimeout(ctx, dialTimeout)
 			defer cancel()
 			conn, viaNode, err := tailnet.Dial(ctx, network, addr)
 			viaTailnet.Store(viaNode)
-			return conn, err
+			if err != nil {
+				return nil, err
+			}
+			heard = &heardConn{Conn: conn, wait: clientReadTimeout}
+			return heard, nil
 		},
 		HandshakeTimeout:  dialTimeout,
 		EnableCompression: false, // every post-challenge frame is AEAD-encrypted (incompressible)
@@ -513,8 +520,10 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		return nil
 	})
 	_ = ws.SetReadDeadline(time.Now().Add(clientReadTimeout))
+	heard.live.Store(true)
 
 	c := &Client{
+		wire:             heard,
 		endpoint:         ep,
 		rttOnAsk:         opts.RTTOnAsk,
 		ws:               ws,
@@ -1363,7 +1372,7 @@ func (c *Client) readLoop() {
 			}
 		}
 		if err != nil {
-			exitErr = err
+			exitErr = fmt.Errorf("%w (%d bytes received)", err, c.wire.bytes.Load())
 			return
 		}
 		_ = c.ws.SetReadDeadline(time.Now().Add(clientReadTimeout))

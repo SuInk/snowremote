@@ -23,11 +23,12 @@ import (
 // MARK: - A remote window in a window of its own
 //
 // On the Mac a remote window opens in a window of its own, with its own icon in the Dock (a whole
-// desktop has none of its own: it is another window of the main app, beside.go): the app's icon (Codex for Codex), so it sits among the Mac's own windows as the app does.
-// macOS gives an app one Dock icon, so each one is a viewer: the same app started again (open -n)
-// with -viewer, connected to that computer, showing its pictures and nothing else: the one it was
-// opened for, and others of that computer in tabs (viewer_tabs.go). Closing it ends the stream and
-// the viewer with it.
+// desktop has none of its own: it is another window of the main app, beside.go): the app's icon (Codex for
+// Codex), so it sits among the Mac's own windows as the app does. macOS gives an app one Dock icon,
+// so each remote app is a viewer: the same app started again (open -n) with -viewer, connected to
+// that computer, showing its pictures and nothing else: the one it was opened for, and others of
+// that computer in tabs (viewer_tabs.go). That app's other windows open in the same viewer
+// (app_viewers.go). Closing it ends the stream and the viewer with it.
 
 // viewerSpawns says whether this app opens remote windows in viewers: any desktop main window does
 // when running as a real app window (not a viewer itself, phone layout, or headless go test).
@@ -91,16 +92,30 @@ func (a *App) spawnViewer(win protocol.WindowInfo) {
 		// Need the embedded tailnet node if the system Tailscale app isn't routing tailnet addresses.
 		viewerArgs = []string{"-viewer", "-connect", ep, "-auto-window", winArg}
 	}
-	var cmd *exec.Cmd
 	if runtime.GOOS == "darwin" {
-		cmd = exec.Command("open", append([]string{"-n", "-a", viewerBundle(), "--args"}, viewerArgs...)...)
-	} else {
-		cmd = exec.Command(viewerExecutable(), viewerArgs...)
+		key := a.appViewerKey(win)
+		if key != "" {
+			viewerArgs = append(viewerArgs, "-viewer-of", key)
+		}
+		go openInAppViewer(appViewerSocket(a.configDir, key), viewerAsk{Endpoint: ep, Window: win.WindowID}, func() error {
+			err := startViewer(viewerArgs)
+			if err != nil {
+				log.Printf("viewer: %v", err)
+				a.runUI(func() { a.errorBanner = err.Error() })
+			}
+			return err
+		})
+		return
 	}
-	if err := cmd.Start(); err != nil {
+	if err := exec.Command(viewerExecutable(), viewerArgs...).Start(); err != nil {
 		log.Printf("viewer: %v", err)
 		a.errorBanner = err.Error()
 	}
+}
+
+// startViewer starts this app again with args.
+var startViewer = func(args []string) error {
+	return exec.Command("open", append([]string{"-n", "-a", viewerBundle(), "--args"}, args...)...).Run()
 }
 
 // systemTailnet reports whether the Tailscale app on this Mac is connected; tests replace it.
@@ -144,7 +159,7 @@ func (a *App) viewerFrame() {
 	}
 	if a.viewerShown && !a.viewerQuitting {
 		a.viewerQuitting = true
-		if a.beside {
+		if len(besides.list) > 0 {
 			go a.win.Close() // not from within its own frame
 			return
 		}
@@ -158,6 +173,10 @@ func (a *App) viewerDressed(win protocol.WindowInfo) {
 	a.viewerTitled(win)
 	if a.win != nil && win.Bounds.Width > 0 && win.Bounds.Height > 0 {
 		a.fitViewerWindow(win.Bounds.Width, win.Bounds.Height, true)
+		if n := (len(openViewers()) - 1) % 6; a.beside && n > 0 && !a.win.IsFullScreen() {
+			x, y := a.win.Position()
+			a.win.SetPosition(x+28*n, y+28*n) // not right over the one before
+		}
 	}
 }
 
@@ -179,6 +198,9 @@ func (a *App) viewerTitled(win protocol.WindowInfo) {
 		// A tab with the whole desktop. The Dock keeps the app's icon: AnyRemote's own there would be
 		// a second one beside the main app's.
 		return
+	}
+	if a.viewerAppID != "" {
+		return // likewise another app's window in a tab: the icon stands for the app it was opened for
 	}
 	if win.AppPath != "" {
 		if raw, err := mygo.Shell.FileIcon(win.AppPath, 256); err == nil && len(raw) > 0 {

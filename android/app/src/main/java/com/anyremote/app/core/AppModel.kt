@@ -271,12 +271,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                     ConnectionState.PHASE_FAILED -> {
+                        sayFailure(s)
                         when {
                             s.errorCode == Mobilecore.ErrCodeLost -> {
                                 reconnectHostId = s.host.hostId
                                 scheduleReconnect()
                             }
-                            reconnectTries > 0 && s.errorCode == Mobilecore.ErrCodeNetwork -> scheduleReconnect()
+                            reconnectTries > 0 && s.errorCode == Mobilecore.ErrCodeNetwork -> {
+                                retryReason = ConnectFailure.of(s, offAccounts, onTailscale).reason
+                                scheduleReconnect()
+                            }
                             else -> {
                                 // Refused: no use waiting in front of the last picture.
                                 stopReconnecting()
@@ -486,8 +490,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// Switching computers from the panel: the one already connected (or connecting) is skipped;
     /// after a failure tapping it again tries again.
     fun switchTo(c: Computer) {
+        val byItself = dialingByItself
         autoConnecting = false
-        if (connection.live && c.id == connection.host.hostId) {
+        if (connection.live && c.id == connection.host.hostId && !byItself) {
             tab = Tab.WINDOWS
             return
         }
@@ -497,7 +502,31 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /// Nobody asked for the try that failed, or it is being tried again right now: nothing to report.
     /// Tapping the computer tries again, and says why if it fails.
-    val quietFailure: Boolean get() = autoConnecting || reconnectTries in 1..6
+    /// A computer that answered and refused always says why: trying again won't change it.
+    val quietFailure: Boolean
+        get() = (connection.errorCode == Mobilecore.ErrCodeNetwork || connection.errorCode == Mobilecore.ErrCodeLost) &&
+            (autoConnecting || reconnectTries in 1..6)
+
+    /// Connecting by itself (at launch, or again after a drop): a tap takes over, and may ask at the computer.
+    val dialingByItself: Boolean get() = connection.connecting && connection.approvalCode.isEmpty() && (autoConnecting || reconnectTries > 0)
+
+    /// Why the last of the tries under way failed, "" on the first.
+    var retryReason by mutableStateOf("")
+        private set
+
+    /// What the card of the computer being connected to says.
+    val connectingText: String
+        get() = connection.note.ifEmpty { if (retryReason.isEmpty()) "正在连接…" else "正在重试… $retryReason" }
+
+    /// Tapped, and it didn't connect: said at once, not only in small letters on the card.
+    private fun sayFailure(s: ConnectionState) {
+        // One being woken is tried again and again until it answers.
+        if (quietFailure || autoConnecting || reconnectTries > 0 || s.errorMessage.isEmpty() || s.host.hostId.ifEmpty { dialedHost } in tools.waking) return
+        val f = ConnectFailure.of(s, offAccounts, onTailscale)
+        val name = (computers.first + computers.second).firstOrNull { it.id == s.host.hostId.ifEmpty { dialedHost } }?.name
+            ?: s.host.hostname.ifEmpty { "电脑" }
+        alert = "连不上 $name：${f.reason}" + if (f.tip.isEmpty()) "" else "\n${f.tip}"
+    }
 
     /// Why the last try failed, when it was this computer it tried.
     fun failure(c: Computer): ConnectFailure? {
@@ -571,6 +600,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         reconnectJob = null
         reconnectTries = 0
         reconnectHostId = ""
+        retryReason = ""
     }
 
     // endregion

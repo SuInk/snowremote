@@ -97,6 +97,20 @@ struct ComputerList: View {
                 if embedded, q.isEmpty, let a = announcements.shown {
                     Section { AnnouncementCard(announcement: a).cardRow() }
                 }
+                if q.isEmpty, model.localNetworkOff {
+                    Section {
+                        Button {
+                            if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
+                        } label: {
+                            Label {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("打开「本地网络」权限").foregroundStyle(Color.primary)
+                                    Text("现在不能直接连同一个 Wi-Fi 里的电脑，会绕远路，很慢或连不上。").font(.footnote).foregroundStyle(Color.secondary)
+                                }
+                            } icon: { Image(systemName: "wifi.exclamationmark") }
+                        }
+                    }
+                }
                 ForEach(sections, id: \.self) { group in
                     let rows = all.filter { model.groupOf[$0.id] == group }
                     let extra = unlisted && model.groupOf[current] == group
@@ -300,13 +314,17 @@ private struct CurrentConnectionRow: View {
         Group {
             // Green only once its desktop is up: until then it is still on its way.
             if s.isConnecting || model.enteringDesktop {
-                HStack(spacing: 14) {
-                    ScreenThumb(image: model.cardPicture(s.host.hostID.isEmpty ? model.dialing.id : s.host.hostID),
-                                badge: .init(text: "连接中", color: .orange))
-                    row(s)
+                Button { if !CardSwipe.justSwiped { takeOver(s) } } label: {
+                    HStack(spacing: 14) {
+                        ScreenThumb(image: model.cardPicture(s.host.hostID.isEmpty ? model.dialing.id : s.host.hostID),
+                                    badge: .init(text: "连接中", color: .orange))
+                        row(s)
+                    }
+                    .padding(.trailing, cardMenuWidth)
+                    .deviceCard()
                 }
-                .padding(.trailing, cardMenuWidth)
-                .deviceCard()
+                .buttonStyle(.plain)
+                .cardMenu(name: shownName(s)) { menu(s) }
             } else {
                 Button { if !CardSwipe.justSwiped { open(s) } } label: { content(s) }
                     .buttonStyle(.plain)
@@ -330,6 +348,14 @@ private struct CurrentConnectionRow: View {
         return ComputerMenu(id: s.host.hostID, name: shownName(s),
                             computer: (lists.mine + lists.nearbyOnly).first { $0.id == s.host.hostID },
                             live: true, editing: $editing, confirmingPower: $confirmingPower)
+    }
+
+    /// The app was trying by itself: a tap tries for the person, who may be asked for at the computer.
+    private func takeOver(_ s: ConnectionState) {
+        guard model.dialingByItself else { return }
+        let id = s.host.hostID.isEmpty ? model.dialing.id : s.host.hostID
+        let lists = model.computers
+        if let c = (lists.mine + lists.nearbyOnly).first(where: { $0.id == id }) { model.switchTo(c) }
     }
 
     private func open(_ s: ConnectionState) {
@@ -363,8 +389,10 @@ private struct CurrentConnectionRow: View {
                 } else if s.isConnecting || model.enteringDesktop {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.mini)
-                        Text(s.phase == .connected ? "正在打开…" : "正在连接…").font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
+                        Text(s.phase == .connected ? "正在打开…" : model.retryReason.isEmpty ? "正在连接…" : "正在重试…").font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
                     }
+                    let why = s.phase == .connected ? "" : s.note.isEmpty ? model.retryReason : s.note
+                    if !why.isEmpty { Text(why).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2) }
                 } else {
                     RouteLine(route: model.route(), short: model.route(short: true), ms: model.rttMs, wraps: !s.route.isEmpty)
                 }
