@@ -392,6 +392,11 @@ func barButton(c *ui.Context, key, sym string, ic *ui.SVG, label, kind string) u
 		if b.Hovered() {
 			bg = ui.Hex("#0862C7")
 		}
+	case "primary": // black on light, white on dark, as the phones' sign-in button
+		fg, bg = t.Background, t.Text
+		if b.Hovered() {
+			bg = t.Text.Alpha(0.85)
+		}
 	case "danger":
 		fg, bg = t.Danger, t.Danger.Alpha(map[bool]float32{true: 0.24, false: 0.15}[b.Hovered()])
 	}

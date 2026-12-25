@@ -138,7 +138,7 @@ func (a *App) renderSignInMethods(c *ui.Context, which signInWaysShown) {
 		})
 	}
 	brand := func(svg *ui.SVG) func() {
-		return func() { ui.Icon(c, svg).Size(macOr(16, 20), macOr(16, 20)).TextColor(t.Text) }
+		return func() { brandIcon(c, svg, macOr(16, 20)) }
 	}
 	// action is the trailing button: 绑定 when unbound, 解绑 (then 确认解绑) when bound.
 	action := func(key string, id account.IdentitySummary, bound bool, bind func()) func() {
