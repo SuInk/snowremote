@@ -153,7 +153,8 @@ type App struct {
 	batteryLow          bool       // on battery and below awakeMinBattery: 保持唤醒 lets go
 	hasBattery          bool       // a laptop
 	lid                 *lidKeeper // 合盖也保持唤醒 (lid_awake.go)
-	lidAsking           bool       // the administrator's password is being asked for
+	admin               adminUI
+	lidAsking           bool // the administrator's password is being asked for
 	lidErr              string
 	lidSeq              int
 	lidMu               sync.Mutex // guards lidSent

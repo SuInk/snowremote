@@ -66,7 +66,7 @@ func (s *Server) windowVoice(req protocol.AgentVoice) protocol.AgentVoiceResult 
 		res.Error = "没听到说话"
 		return res
 	}
-	if s.plat.LockStatus().ScreenLocked {
+	if l := s.plat.LockStatus(); l.ScreenLocked || l.Secure {
 		res.Error = "电脑锁着，先解锁"
 		return res
 	}

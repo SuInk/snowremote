@@ -193,7 +193,7 @@ func (f *phoneFit) front(display, base, area fitRect) fitRect {
 	}
 	var pid uint32
 	pGetWindowThreadProcessId.Call(fg, uintptr(unsafe.Pointer(&pid)))
-	if outranks(pid) {
+	if outranks(pid) && !adminInput.up() {
 		return widerRegion(base, display, seen) // Windows doesn't let it be moved
 	}
 	w := f.moved[fg]
@@ -213,8 +213,7 @@ func (f *phoneFit) front(display, base, area fitRect) fitRect {
 	}
 	// Around what is seen of a window there is a border to drag that isn't.
 	place := func(to fitRect, how uintptr) {
-		pSetWindowPos.Call(fg, 0, uintptr(to.x-(seen.x-win.x)), uintptr(to.y-(seen.y-win.y)),
-			uintptr(to.w+win.w-seen.w), uintptr(to.h+win.h-seen.h), how)
+		placeWindow(fg, to.x-(seen.x-win.x), to.y-(seen.y-win.y), to.w+win.w-seen.w, to.h+win.h-seen.h, how)
 	}
 	if st&sizable != 0 && (w == nil || w.base != area || zoomed != 0 && w.tries < fitTries) {
 		if !remember() {
@@ -225,7 +224,7 @@ func (f *phoneFit) front(display, base, area fitRect) fitRect {
 		}
 		w.tries++
 		if zoomed != 0 {
-			pShowWindowAsync.Call(fg, swRestore) // sized once it did
+			showWindow(fg, swRestore) // sized once it did
 			w.base = fitRect{}
 			return base
 		}
@@ -273,7 +272,7 @@ func (f *phoneFit) putBack() {
 		} else if to.ShowCmd == normal {
 			to.ShowCmd = noActivate
 		}
-		if ok, _, _ := pSetWindowPlacement.Call(h, uintptr(unsafe.Pointer(&to))); ok != 0 {
+		if setPlacement(h, &to) {
 			n++
 		}
 	}

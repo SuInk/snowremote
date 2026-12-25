@@ -30,7 +30,7 @@ struct InputBlockedNotice: View {
     }
 
     static func reason(_ window: String) -> String {
-        "最前面的「\(short(window))」有管理员权限，Windows 不让 AnyRemote 操作它。请在那台电脑上把它最小化或关掉，或者用管理员身份运行 AnyRemote。"
+        "最前面的「\(short(window))」有管理员权限，Windows 不让 AnyRemote 操作它。请在那台电脑上打开 AnyRemote 设置里的「控制管理员窗口和锁屏」，或者把这个窗口最小化、关掉。"
     }
 
     static func short(_ name: String) -> String {
