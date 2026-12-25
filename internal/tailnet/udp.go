@@ -9,18 +9,25 @@ import (
 	"time"
 )
 
-// UDP on the tailnet, for pictures that mustn't wait for lost packets (transport/tailnet_media.go).
+// UDP on the tailnet or the local network, for pictures that mustn't wait for lost packets (transport/tailnet_media.go).
 // Each end may be on it through this process's node or through the machine's own Tailscale.
 
 // udpBuffer is asked of the system's sockets: a keyframe comes as hundreds of packets at once.
 const udpBuffer = 1 << 20
 
-// ListenUDP opens a socket on local, the tailnet address a connection came in on: on the same port when it
+// PictureNet says whether pictures may go over plain UDP to or from ip: a tailnet address, or one of
+// a local network. Nothing opens for the internet.
+func PictureNet(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return IsTailnetHost(ip.String()) || ip.IsPrivate()
+}
+
+// ListenUDP opens a socket on local, the address (PictureNet) a connection came in on: on the same port when it
 // is free, since a tailnet's rules or a firewall may let only AnyRemote's own port in, else on any.
 func ListenUDP(local netip.AddrPort) (net.PacketConn, error) {
 	ip := local.Addr().Unmap()
-	if !IsTailnetHost(ip.String()) {
-		return nil, errors.New("tailnet: not a tailnet address")
+	if !PictureNet(ip) {
+		return nil, errors.New("tailnet: neither a tailnet nor a local address")
 	}
 	listen := net.ListenPacket
 	n.mu.Lock()
@@ -39,7 +46,7 @@ func ListenUDP(local netip.AddrPort) (net.PacketConn, error) {
 	return pc, nil
 }
 
-// DialUDP opens a socket to addr on the tailnet, the way Dial's connection to it went (viaNode).
+// DialUDP opens a socket to addr, the way Dial's connection to it went (viaNode).
 func DialUDP(ctx context.Context, addr netip.AddrPort, viaNode bool) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

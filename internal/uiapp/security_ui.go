@@ -149,7 +149,7 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 			}
 			prefsRows(c, append(rows, a.connectNotifyRow, a.fileNotifyRow, a.clipboardRow, a.lanAskRow)...)
 			if mic := a.micRows(); len(mic) > 0 {
-				prefsSection(c, tr("手机原音"), func() { prefsRows(c, mic...) })
+				prefsSection(c, tr("手机麦克风"), func() { prefsRows(c, mic...) })
 			}
 		}
 		if a.localHost != nil {
@@ -427,7 +427,7 @@ func (a *App) clipboardRow(c *ui.Context) {
 	})
 }
 
-// micRows set up what the phone's microphone (原音) comes in as on this computer.
+// micRows set up what the phone's microphone (说话) comes in as on this computer.
 func (a *App) micRows() []func(*ui.Context) {
 	switch runtime.GOOS {
 	case "darwin":
@@ -442,10 +442,10 @@ func (a *App) micRows() []func(*ui.Context) {
 // that it is missing, and can't have anything installed.
 func (a *App) macMicRow(c *ui.Context) {
 	label := tr("安装插件…")
-	hint := tr("把手机原音送到 Mac 上的语音应用。首次安装需要管理员授权并重启 Mac。")
+	hint := tr("把手机当这台 Mac 的麦克风。首次安装需要管理员授权并重启 Mac。")
 	if _, err := os.Stat("/Library/Audio/Plug-Ins/HAL/AnyRemoteMic.driver/Contents/MacOS/AnyRemoteMic"); err == nil {
 		label = tr("重新安装…")
-		hint = tr("已安装。重启 Mac 后，在语音应用中选择 AnyRemote Mic 作为麦克风。")
+		hint = tr("已安装。重启 Mac 后，手机点「说话」时会自动用它当麦克风。")
 	}
 	macSettingRow(c, "AnyRemote Mic", hint, func() {
 		if !macButton(c.Key("host-install-mic"), label, false).Clicked() {

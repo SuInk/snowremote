@@ -45,6 +45,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -58,6 +59,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.delay
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.WindowInsets
 
 /// What the screen holding a terminal hands it: the emulator, a counter bumped when there's new
 /// output to draw, and where typing goes.
@@ -119,9 +123,11 @@ class TerminalHandle(val emulator: TerminalEmulator, val send: (ByteArray) -> Un
 }
 
 /// The terminal's text on black, sized to fit: tells [onSize] how many columns and rows fit.
+/// While the keyboard is up, or with [hold], it keeps its size and moves up instead, as far as the line
+/// typed in needs: one that shrank would have the program in it draw everything anew in half the lines.
 /// Tap for the keyboard, drag up and down to scroll back, sideways to move the caret, hold to paste.
 @Composable
-fun TerminalView(handle: TerminalHandle, modifier: Modifier = Modifier, onSize: (cols: Int, rows: Int) -> Unit) {
+fun TerminalView(handle: TerminalHandle, modifier: Modifier = Modifier, hold: Boolean = false, onSize: (cols: Int, rows: Int) -> Unit) {
     val density = LocalDensity.current
     val context = LocalContext.current
     val fontSize = TerminalFont.size(context)
@@ -140,10 +146,20 @@ fun TerminalView(handle: TerminalHandle, modifier: Modifier = Modifier, onSize: 
     var menu by remember { mutableStateOf(false) }
     val sizeCb by rememberUpdatedState(onSize)
     var box by remember { mutableStateOf(IntSize.Zero) }
-    LaunchedEffect(handle, box, cellW, cellH) {
+    // The size it has, which the room there is may be less than for now.
+    var full by remember { mutableStateOf(IntSize.Zero) }
+    val holding = hold || WindowInsets.ime.getBottom(density) > 0
+    LaunchedEffect(box, holding) {
         if (box.width == 0) return@LaunchedEffect
-        sizeCb((box.width / cellW).toInt().coerceAtLeast(10), (box.height / cellH).toInt().coerceAtLeast(4))
+        if (box.width != full.width) full = box
+        // The keyboard and the buttons under the terminal don't come and go at the same moment.
+        else if (!holding && box != full) { delay(300); full = box }
     }
+    LaunchedEffect(handle, full, cellW, cellH) {
+        if (full.width == 0) return@LaunchedEffect
+        sizeCb((full.width / cellW).toInt().coerceAtLeast(10), (full.height / cellH).toInt().coerceAtLeast(4))
+    }
+    val up = remember(handle) { floatArrayOf(0f) }
     val emu = handle.emulator
 
     Box(modifier.background(Color.Black)) {
@@ -158,6 +174,7 @@ fun TerminalView(handle: TerminalHandle, modifier: Modifier = Modifier, onSize: 
                 .fillMaxSize()
                 .padding(horizontal = 4.dp, vertical = 2.dp)
                 .onSizeChanged { box = it }
+                .clipToBounds()
                 .pointerInput(handle) {
                     detectTapGestures(
                         onTap = { handle.showKeyboard() },
@@ -196,6 +213,9 @@ fun TerminalView(handle: TerminalHandle, modifier: Modifier = Modifier, onSize: 
             drawIntoCanvas { canvas ->
                 val nc = canvas.nativeCanvas
                 synchronized(emu) {
+                    up[0] = terminalUp(up[0], emu.cursorY, cellH, maxOf(full.height.toFloat(), size.height), size.height)
+                    nc.save()
+                    nc.translate(0f, -up[0])
                     val off = scroll.coerceIn(0, emu.historySize)
                     val bgPaint = Paint()
                     val sb = StringBuilder()
@@ -244,6 +264,7 @@ fun TerminalView(handle: TerminalHandle, modifier: Modifier = Modifier, onSize: 
                         nc.drawRect(cx, cy, cx + cellW, cy + cellH, bgPaint)
                     }
                     paint.isFakeBoldText = false; paint.isUnderlineText = false; paint.isStrikeThruText = false; paint.textSkewX = 0f
+                    nc.restore()
                 }
             }
         }
@@ -256,6 +277,16 @@ fun TerminalView(handle: TerminalHandle, modifier: Modifier = Modifier, onSize: 
             if (scroll > 0) DropdownMenuItem(text = { Text("回到底部") }, onClick = { menu = false; scroll = 0 })
         }
     }
+}
+
+/// How far up a terminal goes, from where it is, so that the line typed in, with a few below it, is in sight.
+internal fun terminalUp(now: Float, row: Int, line: Float, height: Float, shown: Float): Float {
+    val top = row * line
+    val bottom = top + 4 * line
+    var up = now
+    if (bottom > up + shown) up = bottom - shown
+    if (top < up) up = top
+    return up.coerceIn(0f, (height - shown).coerceAtLeast(0f))
 }
 
 /// The size of a terminal's text, kept on the phone: the computer's terminals and SSH servers alike.

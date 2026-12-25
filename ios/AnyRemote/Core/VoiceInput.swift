@@ -3,7 +3,7 @@ import Mobilecore
 import Speech
 import SwiftUI
 
-/// 对 agent 说话: records what's said, then hands it to the AI agent in a terminal — the recording
+/// 听写: records what's said, then hands it to the AI agent in a terminal — the recording
 /// itself when the agent can hear (Codex), else its text, made on this phone (Claude Code). Said to
 /// a window, its text goes into the text box with the focus there.
 @MainActor
@@ -42,6 +42,9 @@ final class VoiceInput: NSObject, ObservableObject {
     }
 
     @Published private(set) var phase = Phase.idle
+    /// What has been said so far, as it is being said.
+    @Published private(set) var heard = ""
+    private var live: LiveSpeech?
 
     /// Long enough for any request; the recording stops and is kept, to send or drop.
     private static let longest: TimeInterval = 300
@@ -54,7 +57,9 @@ final class VoiceInput: NSObject, ObservableObject {
     private weak var model: AppModel?
     private var sending: Task<Void, Never>?
 
-    func start(_ model: AppModel) {
+    /// hears: who it is for takes the recording itself (Codex). Its words show too where they may
+    /// be recognized, but that isn't asked for.
+    func start(_ model: AppModel, hears: Bool = false) {
         self.model = model
         guard starting == nil else { return }
         switch phase {
@@ -64,7 +69,13 @@ final class VoiceInput: NSObject, ObservableObject {
         dropFile()
         #if DEBUG
         if ProcessInfo.processInfo.environment["ANYREMOTE_VOICE_FILE"] != nil { // sent in place of a recording
-            phase = .recording(since: Date())
+            starting = Task {
+                defer { starting = nil }
+                await askForWords(hears)
+                guard !Task.isCancelled else { return }
+                phase = .recording(since: Date())
+                listenAlong()
+            }
             return
         }
         #endif
@@ -76,6 +87,8 @@ final class VoiceInput: NSObject, ObservableObject {
                 phase = .failed("没有麦克风权限，请在系统设置里打开", canRetry: false)
                 return
             }
+            await askForWords(hears)
+            guard !Task.isCancelled else { return }
             await model.startListening()
             guard !Task.isCancelled else { model.stopListening(); return }
             do {
@@ -89,16 +102,67 @@ final class VoiceInput: NSObject, ObservableObject {
                     AVNumberOfChannelsKey: 1,
                     AVEncoderBitRateKey: 32000,
                 ])
+                r.isMeteringEnabled = true
                 guard r.record(forDuration: Self.longest) else { throw Failure("麦克风现在用不了") }
                 recorder = r
                 file = url
                 phase = .recording(since: Date())
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                listenAlong()
             } catch {
                 endSession()
                 phase = .failed("录不了音：\(error.localizedDescription)", canRetry: false)
             }
         }
+    }
+
+    /// Before the recording starts: a question over it would hide the first words.
+    private func askForWords(_ hears: Bool) async {
+        if !hears, SFSpeechRecognizer.authorizationStatus() == .notDetermined { _ = await Self.allowed() }
+    }
+
+    /// The words appear as they are said. Without that (no permission, no microphone to share) the
+    /// recording is made into text at the end, as before.
+    private func listenAlong() {
+        guard SFSpeechRecognizer.authorizationStatus() == .authorized,
+              let recognizer = Self.recognizer(), recognizer.isAvailable else { return }
+        let l = LiveSpeech(recognizer: recognizer) { [weak self] words in
+            Task { @MainActor in
+                guard let self, self.isRecording else { return }
+                self.heard = words
+            }
+        }
+        #if DEBUG
+        if let path = ProcessInfo.processInfo.environment["ANYREMOTE_VOICE_FILE"] {
+            live = l
+            l.open()
+            Self.play(path, to: l)
+            return
+        }
+        #endif
+        if (try? l.start()) != nil { live = l }
+    }
+
+    #if DEBUG
+    /// Tests: a recording heard as fast as it was spoken.
+    nonisolated private static func play(_ path: String, to live: LiveSpeech) {
+        Task.detached {
+            guard let f = try? AVAudioFile(forReading: URL(fileURLWithPath: path)) else { return }
+            while f.framePosition < f.length {
+                guard let b = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.processingFormat.sampleRate / 10)),
+                      (try? f.read(into: b)) != nil, b.frameLength > 0 else { return }
+                live.hear(b)
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+    }
+    #endif
+
+    /// How loud it is now, 0 to 1.
+    var level: Double {
+        guard let recorder else { return 0 }
+        recorder.updateMeters()
+        return min(1, max(0, Double(recorder.averagePower(forChannel: 0) + 50) / 40))
     }
 
     func cancel() {
@@ -124,23 +188,43 @@ final class VoiceInput: NSObject, ObservableObject {
     func send(to target: Target, core: MobilecoreCore?, force: Bool = false) {
         if case .working = phase { return }
         let fresh = isRecording
+        starting?.cancel()
+        let live = live // it has the last words in a moment, and the audio session until then
+        self.live = nil
         if let r = recorder {
             r.stop()
             recorder = nil
-            endSession()
+            if live == nil { endSession() }
         }
         #if DEBUG
         // Tests: the simulator may have no microphone, and has nobody to speak.
         if fresh, let path = ProcessInfo.processInfo.environment["ANYREMOTE_VOICE_FILE"] {
-            dropFile()
             let copy = FileManager.default.temporaryDirectory.appendingPathComponent("voice-\(UUID().uuidString).m4a")
             try? FileManager.default.copyItem(atPath: path, toPath: copy.path)
             file = copy
         }
         #endif
-        guard let file, let core else { return }
+        guard let file, let core else {
+            live?.cancel()
+            endSession()
+            phase = .failed("还没有连接电脑", canRetry: file != nil)
+            return
+        }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        var asSound = false
+        if case .agent(let session) = target { asSound = session.voice == .audio }
+        phase = .working("正在发送…")
         sending = Task {
+            if let live {
+                var words: String?
+                if asSound { live.cancel() } else { words = await live.finish() }
+                endSession()
+                guard !Task.isCancelled else { return }
+                if let words {
+                    text = words
+                    heard = words
+                }
+            }
             do {
                 if case .draft = target {
                     let draft = try await words(file)
@@ -162,7 +246,7 @@ final class VoiceInput: NSObject, ObservableObject {
                 }
                 guard case .agent(let session) = target else { return }
                 var heard = false
-                if session.voice == .audio, text == nil {
+                if session.voice == .audio {
                     phase = .working("正在发送…")
                     heard = try await Task.detached {
                         var ok: ObjCBool = false
@@ -238,13 +322,20 @@ final class VoiceInput: NSObject, ObservableObject {
         if let file { try? FileManager.default.removeItem(at: file) }
         file = nil
         text = nil
+        live?.cancel()
+        live = nil
+        heard = ""
     }
 
     // MARK: Speech to text
 
     private struct Failure: LocalizedError {
         let errorDescription: String?
-        init(_ s: String) { errorDescription = s }
+        var silent = false
+        init(_ s: String, silent: Bool = false) {
+            errorDescription = s
+            self.silent = silent
+        }
     }
 
     /// One recognition, answered once: by the recognizer, the time limit or a cancel.
@@ -274,20 +365,47 @@ final class VoiceInput: NSObject, ObservableObject {
         }
     }
 
-    private static func transcribe(_ url: URL) async throws -> String {
-        let status = await withCheckedContinuation { c in
-            SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) }
+    nonisolated private static func allowed() async -> Bool {
+        await withCheckedContinuation { c in
+            SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0 == .authorized) }
         }
-        guard status == .authorized else { throw Failure("没有语音识别权限，请在系统设置里打开") }
-        let preferred = Locale.preferredLanguages.lazy.compactMap { SFSpeechRecognizer(locale: Locale(identifier: $0)) }.first
-        guard let recognizer = preferred ?? SFSpeechRecognizer(), recognizer.isAvailable else {
+    }
+
+    /// Chinese when it is among the phone's languages, though the phone itself be in English: that is
+    /// what one who uses this app speaks, and it takes English words too. English takes no Chinese.
+    nonisolated static func spoken(_ languages: [String]) -> [String] {
+        let chinese = languages.filter { $0.hasPrefix("zh") || $0.hasPrefix("yue") }
+        return chinese + languages.filter { !chinese.contains($0) }
+    }
+
+    private static func recognizer() -> SFSpeechRecognizer? {
+        spoken(Locale.preferredLanguages).lazy.compactMap { SFSpeechRecognizer(locale: Locale(identifier: $0)) }.first ?? SFSpeechRecognizer()
+    }
+
+    private static func transcribe(_ url: URL) async throws -> String {
+        guard await allowed() else { throw Failure("没有语音识别权限，请在系统设置里打开") }
+        guard let recognizer = recognizer(), recognizer.isAvailable else {
             throw Failure("语音识别现在用不了，稍后再试")
         }
+        // On the phone when it has the language; else, or when that fails, Apple's service, as with
+        // the keyboard's dictation.
+        if recognizer.supportsOnDeviceRecognition {
+            do {
+                return try await transcribe(url, with: recognizer, onDevice: true)
+            } catch let f as Failure where f.silent {
+                throw f
+            } catch {
+                try Task.checkCancellation()
+            }
+        }
+        return try await transcribe(url, with: recognizer, onDevice: false)
+    }
+
+    private static func transcribe(_ url: URL, with recognizer: SFSpeechRecognizer, onDevice: Bool) async throws -> String {
         let request = SFSpeechURLRecognitionRequest(url: url)
         request.shouldReportPartialResults = false
         request.addsPunctuation = true
-        // On the phone when it has the language; else Apple's service, as with the keyboard's dictation.
-        request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
+        request.requiresOnDeviceRecognition = onDevice
         let job = Recognition()
         let limit = Task { // Apple's service may never answer
             try await Task.sleep(for: .seconds(60))
@@ -303,7 +421,7 @@ final class VoiceInput: NSObject, ObservableObject {
                     } else if let error {
                         let e = error as NSError
                         // 1110: no speech in it.
-                        job.end(.failure(e.code == 1110 ? Failure("没听到说话") : Failure("没能转成文字：\(e.localizedDescription)")))
+                        job.end(.failure(e.code == 1110 ? Failure("没听到说话", silent: true) : Failure("没能转成文字：\(e.localizedDescription)")))
                     }
                 }
             }
@@ -311,7 +429,7 @@ final class VoiceInput: NSObject, ObservableObject {
             job.end(.failure(CancellationError()))
         }
         let said = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !said.isEmpty else { throw Failure("没听到说话") }
+        guard !said.isEmpty else { throw Failure("没听到说话", silent: true) }
         return said
     }
 }
@@ -327,6 +445,15 @@ struct VoiceBar: View {
     /// Notifies StreamView when the per-app auto-submit toggle changes.
     var onToggleAutoSubmit: () -> Void = {}
 
+    private var hears: Bool { if case .agent(let s) = target { s.voice == .audio } else { false } }
+    /// What to show over the bar: the words so far while speaking, and until they are sent.
+    private var words: String? {
+        switch voice.phase {
+        case .recording: voice.heard.isEmpty ? "正在听，请说…" : voice.heard
+        case .working: voice.heard.isEmpty ? nil : voice.heard
+        default: nil
+        }
+    }
     private var toWindow: Bool { if case .window(_, submit: false, _) = target { true } else { false } }
     private var toggleApp: (id: String, submit: Bool)? {
         if case .window(_, let submit, let appID?) = target { return (appID, submit) }
@@ -337,12 +464,12 @@ struct VoiceBar: View {
         HStack(spacing: 10) {
             switch voice.phase {
             case .idle:
-                main("说话", "mic.fill", tint: .white.opacity(0.16)) { voice.start(model) }
+                main("听写", "mic.fill", tint: .white.opacity(0.16)) { voice.start(model, hears: hears) }
             case .recording(let since):
                 side("取消", "xmark") { voice.cancel() }
                 Button { send() } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: "waveform").symbolEffect(.variableColor.iterative)
+                        VoiceLevel(voice: voice)
                         Text(since, style: .timer).monospacedDigit()
                         Text(toWindow ? "点一下填入" : "点一下发送")
                     }
@@ -361,7 +488,7 @@ struct VoiceBar: View {
                 }
                 .barLabel(tint: .white.opacity(0.1))
             case .sent(let what):
-                Button { voice.start(model) } label: {
+                Button { voice.start(model, hears: hears) } label: {
                     Label(what, systemImage: "checkmark.circle.fill").lineLimit(1).barLabel(tint: .green.opacity(0.45))
                 }
                 .buttonStyle(.plain)
@@ -385,12 +512,20 @@ struct VoiceBar: View {
                 if canRetry {
                     side("重新发送", "arrow.clockwise") { send() }
                 }
-                side("重新说", "mic.fill") { voice.start(model) }
+                side("重新说", "mic.fill") { voice.start(model, hears: hears) }
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(Color.black)
+        // Over the picture: a taller bar would have the computer reshape its window or screen.
+        .overlay(alignment: .top) {
+            ZStack(alignment: .bottom) {
+                if let words { VoiceWords(text: words, faint: voice.heard.isEmpty) }
+            }
+            .frame(height: 0, alignment: .bottom)
+            .offset(y: -6)
+        }
     }
 
     private func send(force: Bool = false) { voice.send(to: target, core: model.core, force: force) }
@@ -426,6 +561,60 @@ struct VoiceBar: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(isOn ? "已开启自动回车发送，点击改为仅填入" : "当前仅填入文字，点击开启自动回车发送")
+    }
+}
+
+/// What is being said, in large letters; when it is long, its end.
+private struct VoiceWords: View {
+    let text: String
+    let faint: Bool
+
+    @State private var height: CGFloat = 0
+
+    var body: some View {
+        ScrollView {
+            line.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        }
+        .defaultScrollAnchor(.bottom)
+        .scrollIndicators(.hidden)
+        .frame(maxWidth: 560)
+        .frame(height: min(max(height, 48), 150))
+        .background(Color(white: 0.11), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(.horizontal, 8)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.updatesFrequently)
+    }
+
+    private var line: some View {
+        Text(text)
+            .font(.title3.weight(.medium))
+            .foregroundStyle(.white.opacity(faint ? 0.55 : 1))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+    }
+}
+
+/// Bars as high as the voice is loud, the newest at the right.
+private struct VoiceLevel: View {
+    let voice: VoiceInput
+    @State private var levels = [Double](repeating: 0, count: 7)
+
+    var body: some View {
+        HStack(spacing: 2.5) {
+            ForEach(levels.indices, id: \.self) { i in
+                Capsule().frame(width: 3, height: 4 + 18 * levels[i])
+            }
+        }
+        .frame(height: 22)
+        .animation(.linear(duration: 0.08), value: levels)
+        .task {
+            while !Task.isCancelled {
+                levels = levels.dropFirst() + [voice.level]
+                try? await Task.sleep(for: .milliseconds(80))
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 

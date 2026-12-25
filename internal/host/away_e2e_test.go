@@ -40,8 +40,13 @@ type awayLink struct {
 
 func newAwayLink(t *testing.T, oneWay time.Duration) *awayLink {
 	t.Helper()
-	l := &awayLink{port: netip.MustParseAddrPort("100.64.0.1:7890")}
-	phoneIP := netip.MustParseAddr("100.64.0.2")
+	return newLink(t, oneWay, "100.64.0.1:7890", "100.64.0.2")
+}
+
+func newLink(t *testing.T, oneWay time.Duration, computer, phone string) *awayLink {
+	t.Helper()
+	l := &awayLink{port: netip.MustParseAddrPort(computer)}
+	phoneIP := netip.MustParseAddr(phone)
 	a, hostNet, err := netstack.CreateNetTUN([]netip.Addr{l.port.Addr()}, nil, 1280)
 	if err != nil {
 		t.Fatal(err)
@@ -319,6 +324,20 @@ func TestPicturesStayQuickOverALossyTailnet(t *testing.T) {
 			t.Errorf("no quicker than the WebSocket's %.0f ms", tcp50)
 		}
 	})
+}
+
+// On the local network too, when WebRTC finds no way though the connection has one.
+func TestPicturesGoOverUDPOnTheLocalNetworkWithoutWebRTC(t *testing.T) {
+	l := newLink(t, 3*time.Millisecond, "192.168.3.75:7890", "192.168.3.71")
+	w := goAway(t, l, true)
+	time.Sleep(3 * time.Second)
+	_, _, n, _, via := w.result()
+	w.mu.Lock()
+	st := w.stats
+	w.mu.Unlock()
+	if via != "tailnet-udp" || n == 0 || st.Route != "direct" || !st.Sealed {
+		t.Errorf("%d pictures over %s, route %q, sealed %v", n, via, st.Route, st.Sealed)
+	}
 }
 
 // Where UDP doesn't get through, or stops to, the pictures go over the WebSocket; and back.

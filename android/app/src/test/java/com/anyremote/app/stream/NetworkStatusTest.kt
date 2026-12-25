@@ -21,7 +21,7 @@ class NetworkStatusTest {
             ),
             n.texts(),
         )
-        assertEquals(listOf("丢包率"), n.groups.flatten().filter { it.bad }.map { it.name })
+        assertEquals(listOf("丢包率"), n.groups.flatten().filter { it.level == NetworkStatus.Level.BAD }.map { it.name })
         assertEquals(listOf("UDP Tailscale 中继", "17 fps", "1.3 Mbps", "网络 23 ms", "画面 26 ms", "丢包 6.2%"), n.short.map { it.value })
     }
 
@@ -29,5 +29,18 @@ class NetworkStatusTest {
     @Test fun olderComputer() {
         val n = NetworkStatus(StreamStats(fps = 5.0, kbPerFrame = 1.0, via = "websocket", route = "direct"), still = true)
         assertEquals(listOf("帧率=静止", "带宽占用=0.0 Mbps", "丢包率=TCP 不统计", "加密通道=TCP 直连（未加密）"), n.texts())
+    }
+
+    @Test fun yellowThenRed() {
+        fun level(ms: Int) = NetworkStatus(null, rttMs = ms).short.first().level
+        assertEquals(NetworkStatus.Level.FINE, level(100))
+        assertEquals(NetworkStatus.Level.SLOW, level(101))
+        assertEquals(NetworkStatus.Level.BAD, level(409))
+    }
+
+    @Test fun slowNumbersComeAndGoByThemselves() {
+        val n = SlowNotice()
+        val seen = listOf(true to 0L, false to 1L, true to 2L, true to 3L, true to 4L, false to 5L, true to 7L, false to 8L, false to 12L).map { n.see(it.first, it.second * 1000) }
+        assertEquals(listOf(false, false, false, false, true, true, true, true, false), seen)
     }
 }

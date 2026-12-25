@@ -9,7 +9,7 @@ struct StreamView: View {
     @StateObject private var session: StreamSession
     @State private var typing = false
     @State private var skydive = false
-    /// 原音: the phone's microphone as the computer's, until it is stopped.
+    /// 说话: the phone's microphone as the computer's, until it is stopped.
     @StateObject private var mic = LiveMicrophone()
     @State private var askMic = false
     @StateObject private var voice = VoiceInput()
@@ -169,8 +169,8 @@ struct StreamView: View {
     private func pane(_ s: StreamSession, isActive: Bool) -> some View {
         ZStack(alignment: .topTrailing) {
             RemoteScreen(session: s, pointerPicture: model.pointerPicture)
-            if networkPinned, s === session, s.hasPicture, !lockCovers {
-                NetworkStatusCorner(status: NetworkStatus(model: model, session: s))
+            if s === session, s.hasPicture, !lockCovers {
+                NetworkStatusOverlay(session: s, pinned: networkPinned)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             if lockCovers {
@@ -570,7 +570,7 @@ struct PanelTile: View {
 }
 
 /// The bottom of a remote screen, in one row: 返回, 更多 (everything not in the row, and 定制工具栏), then
-/// the buttons 定制工具栏 put there, as it comes 应用 (the app shown, and the others to go to), 显示 (how
+/// the buttons 定制工具栏 put there, as it comes 切换 (the app shown, and the others to go to), 显示 (how
 /// it shows, quality, sound), files, speech and the keyboard. What a button has to choose from opens
 /// above the row, over the picture, whose size stays; the row stays too, the button lit.
 private struct StreamControls<Back: View>: View {
@@ -612,7 +612,7 @@ private struct StreamControls<Back: View>: View {
     @State private var pickingPhotos = false
     @State private var pickingFiles = false
 
-    /// What is above the row: an app's windows over 应用, which they were opened from.
+    /// What is above the row: an app's windows over 切换, which they were opened from.
     private var open: Over? { over ?? panel.map { .choices($0) } }
 
     private func close() {
@@ -869,7 +869,7 @@ private struct StreamControls<Back: View>: View {
     @ViewBuilder
     private func tile(_ item: StreamBarItem) -> some View {
         switch item {
-        case .apps: tile(item) { panel = .apps }
+        case .apps: tile(item) { switchApps() }
         case .display: tile(item) { panel = .display }
         case .mouse: tile(item) { panel = .mouse }
         case .keys: tile(item) { panel = .keys }
@@ -1054,7 +1054,7 @@ private struct StreamControls<Back: View>: View {
         if let app = model.snapshot?.apps.first(where: { $0.id == id }) {
             let list = app.windows
             VStack(spacing: 0) {
-                heading("\(app.name) · \(list.count) 个窗口", left: ("应用", { over = nil }), right: "收起", done: close)
+                heading("\(app.name) · \(list.count) 个窗口", left: ("切换", { over = nil }), right: "收起", done: close)
                 if list.count > 6 { ScrollView { windowRows(app, list) }.frame(height: listHeight) } else { windowRows(app, list) }
             }
         }
@@ -1101,14 +1101,12 @@ private struct StreamControls<Back: View>: View {
         case .apps:
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                let shown = panel == .apps
-                over = nil
-                panel = shown ? nil : .apps
+                switchApps()
             } label: {
                 barFace(on: panel == .apps)
             }
             .glassButtonStyle()
-            .accessibilityLabel("应用，正在看\(session.target.isDesktop ? "整个桌面" : session.target.app.name)")
+            .accessibilityLabel("切换，正在看\(session.target.isDesktop ? "整个桌面" : session.target.app.name)")
             .named(item.title)
         case .display: tab(.display, item.symbol, item.title).named(item.title)
         case .mouse: tab(.mouse, session.pointer ? "cursorarrow" : "hand.point.up.left", "鼠标", name: session.pointer ? "鼠标" : "触摸").named(session.pointer ? "鼠标" : "触摸")
@@ -1120,7 +1118,7 @@ private struct StreamControls<Back: View>: View {
             skydive = true
         }
         case .microphone: action(item.symbol, item.title) { askMic = true }
-        case .voice: action("mic", "说话") { voice.start(model) }
+        case .voice: action("mic", "听写") { voice.start(model) }
         case .keyboard:
             Button {
                 typing.toggle()
@@ -1148,6 +1146,19 @@ private struct StreamControls<Back: View>: View {
                 .accessibilityLabel("分享直达链接")
                 .named("分享")
         }
+    }
+
+    /// 切换: everything in one sheet (SwitcherSheet). The picture turned, a sheet would come up sideways to
+    /// who holds the phone: the open apps show above the row instead, turned with it.
+    private func switchApps() {
+        guard turned else {
+            close()
+            switching = true
+            return
+        }
+        let shown = panel == .apps
+        over = nil
+        panel = shown ? nil : .apps
     }
 
     /// A button whose choices open above the row; again, it closes them.
@@ -1243,7 +1254,7 @@ private struct StreamControls<Back: View>: View {
             .contentShape(Rectangle())
     }
 
-    // 应用: the whole desktop and the computer's open apps, by their icons. On the desktop an app
+    // 切换 while the picture is turned: the whole desktop and the computer's open apps, by their icons. On the desktop an app
     // comes to the front; on a window, the picture switches to the app's. With several windows, which.
     private var appsPanel: some View {
         let current = session.target
@@ -1251,7 +1262,7 @@ private struct StreamControls<Back: View>: View {
         let apps = (model.snapshot?.apps ?? []).filter { !$0.windows.isEmpty }
         return VStack(spacing: 6) {
             // Everything, with a search: windows not on screen, apps not open.
-            heading("应用", left: ("全部", { switching = true }), right: "收起", done: close)
+            heading("切换", left: ("全部", { switching = true }), right: "收起", done: close)
             scrolled(rows: (apps.count + max(displays.count, 1) + 3) / 4, LazyVGrid(columns: columns, spacing: 8) {
                 if displays.count > 1 {
                     ForEach(displays) { d in
@@ -1304,7 +1315,7 @@ private struct StreamControls<Back: View>: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    /// 应用 in the bar: what is on screen. The desktop's is a symbol like the buttons beside it, an app's
+    /// 切换 in the bar: what is on screen. The desktop's is a symbol like the buttons beside it, an app's
     /// its own icon in its colors, to tell which app it is.
     @ViewBuilder
     private func barFace(on: Bool) -> some View {
@@ -1465,7 +1476,11 @@ private struct StreamControls<Back: View>: View {
     /// 快捷键 above the row while typing, when they have no button of their own.
     private var keysAbove: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 0) { keyChips }.padding(.horizontal, 10)
+            HStack(spacing: 0) {
+                PasteToComputerButton { active.key("v", modifiers: ["cmd"]) }.padding(.trailing, 4)
+                keyChips
+            }
+            .padding(.horizontal, 10)
         }
         .foregroundStyle(.white)
         .frame(height: turned ? 60 : 48)
@@ -1569,7 +1584,7 @@ private struct SkydiveBar: View {
                     .disabled(busy == "send")
                 if model.snapshot?.host.microphone == true, !mic.active, voice.phase == .idle, pressed == nil {
                     Button { askMic = true } label: { Image(systemName: "waveform").frame(width: 44, height: 44) }
-                        .accessibilityLabel("开启原音，手机当电脑的麦克风")
+                        .accessibilityLabel("说话，手机当电脑的麦克风")
                 }
                 if !mic.active {
                     Image(systemName: pressed == nil ? "mic.fill" : "waveform")
@@ -1589,10 +1604,10 @@ private struct SkydiveBar: View {
                                     voice.send(to: .draft, core: model.core)
                                 } else if voice.phase == .idle {
                                     voice.cancel()
-                                    notice = "按住说话，松开转文字"
+                                    notice = "按住听写，松开转文字"
                                 }
                             })
-                        .accessibilityLabel("按住说话，松开转文字")
+                        .accessibilityLabel("按住听写，松开转文字")
                         .accessibilityAddTraits(.isButton)
                         .accessibilityAction {
                             if case .recording = voice.phase { voice.send(to: .draft, core: model.core) }
@@ -1609,6 +1624,9 @@ private struct SkydiveBar: View {
         .onDisappear { voice.cancel() }
         .onChange(of: scene) { _, phase in
             if phase == .background { pressed = nil; voice.cancel() }
+        }
+        .onChange(of: voice.heard) { _, words in
+            if case .recording = voice.phase, !words.isEmpty { notice = words }
         }
         .onChange(of: voice.phase) { _, phase in
             switch phase {
@@ -1635,7 +1653,7 @@ private struct SkydiveBar: View {
                 try await Task.detached { try core.skydive(action, text: text) }.value
                 if action == "send", draft == text { draft = "" }
                 guard busy == action else { return }
-                notice = action == "open" ? "按住麦克风说话" : action == "stop" ? "已请求停止，请确认桌面" : "已发送"
+                notice = action == "open" ? "按住麦克风听写" : action == "stop" ? "已请求停止，请确认桌面" : "已发送"
             } catch {
                 guard busy == action else { return }
                 notice = error.localizedDescription

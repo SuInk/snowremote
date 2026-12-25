@@ -4972,11 +4972,13 @@ private final class VirtualMicrophone {
         } ? result : initial
     }
 
-    static func lookup() -> AudioDeviceID {
+    static let uid = "dev.anyremote.mic.device"
+
+    static func lookup(_ uid: String = VirtualMicrophone.uid) -> AudioDeviceID {
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslateUIDToDevice,
                                                  mScope: kAudioObjectPropertyScopeGlobal,
                                                  mElement: kAudioObjectPropertyElementMain)
-        var uid = "dev.anyremote.mic.device" as CFString
+        var uid = uid as CFString
         var id = AudioDeviceID(0), size = UInt32(MemoryLayout<AudioDeviceID>.size)
         let status = withUnsafePointer(to: &uid) {
             AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address,
@@ -5041,13 +5043,55 @@ private final class VirtualMicrophone {
     }
 }
 
+/// The Mac's own choice of microphone while the phone is it: apps that use that one, as most do, hear
+/// the phone without being set to. The one before is kept outside the process, which may be killed.
+enum DefaultMicrophone {
+    static let key = "microphoneBeforePhone"
+
+    /// The microphone to go back to, given the one in use now and the one kept; nil to leave it.
+    static func back(now: String, kept: String?) -> String? {
+        now == VirtualMicrophone.uid && kept != now ? kept : nil
+    }
+
+    static var current: String {
+        let id = VirtualMicrophone.property(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice, AudioDeviceID(0))
+        return VirtualMicrophone.property(id, kAudioDevicePropertyDeviceUID, "" as CFString) as String
+    }
+
+    static func take() {
+        let now = current
+        guard now != VirtualMicrophone.uid else { return } // chosen by the user: it stays afterwards
+        if use(VirtualMicrophone.uid), !now.isEmpty { UserDefaults.standard.set(now, forKey: key) }
+    }
+
+    static func giveBack() {
+        guard let kept = UserDefaults.standard.string(forKey: key) else { return }
+        if let uid = back(now: current, kept: kept) { _ = use(uid) }
+        UserDefaults.standard.removeObject(forKey: key)
+    }
+
+    private static func use(_ uid: String) -> Bool {
+        var id = VirtualMicrophone.lookup(uid)
+        guard id != 0 else { return false }
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        return AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil,
+                                          UInt32(MemoryLayout<AudioDeviceID>.size), &id) == noErr
+    }
+}
+
 // Access is serialized by the host's microphone lease.
 private var phoneMic: VirtualMicrophone?
 
 @_cdecl("ar_phone_mic_open")
 public func ar_phone_mic_open(_ rate: Int32) -> UnsafeMutablePointer<CChar>? {
     guard phoneMic == nil else { return allocCString("虚拟麦克风正在使用中") }
-    do { phoneMic = try VirtualMicrophone(rate: rate); return nil }
+    do {
+        phoneMic = try VirtualMicrophone(rate: rate)
+        DefaultMicrophone.take()
+        return nil
+    }
     catch let e as VirtualMicrophone.Failure { return allocCString(e.message) }
     catch { return allocCString(error.localizedDescription) }
 }
@@ -5059,5 +5103,9 @@ public func ar_phone_mic_write(_ bytes: UnsafeRawPointer, _ length: Int32) -> In
     return 0
 }
 
+/// Also called as the program starts: one that was killed while the phone spoke left the Mac on it.
 @_cdecl("ar_phone_mic_close")
-public func ar_phone_mic_close() { phoneMic = nil }
+public func ar_phone_mic_close() {
+    DefaultMicrophone.giveBack()
+    phoneMic = nil
+}

@@ -72,12 +72,12 @@ class LiveMicrophone : Service() {
             return START_NOT_STICKY
         }
         val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "麦克风原音", NotificationManager.IMPORTANCE_LOW))
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "说话", NotificationManager.IMPORTANCE_LOW))
         val stop = PendingIntent.getService(this, 0, Intent(this, LiveMicrophone::class.java).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("AnyRemote 正在共享麦克风")
-            .setContentText("正在向电脑实时传送手机原音")
+            .setContentText("正在把手机的声音实时传到电脑")
             .addAction(Notification.Action.Builder(null, "停止传音", stop).build())
             .setOngoing(true).build()
         try {
@@ -93,7 +93,7 @@ class LiveMicrophone : Service() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.localizedMessage ?: "原音传输已断开"
+                error = e.localizedMessage ?: "传音已断开"
             } finally {
                 stopSelf()
             }
@@ -153,15 +153,15 @@ internal fun LiveMicControls(model: AppModel, ask: Boolean, dismiss: () -> Unit)
     }
     if (ask) AlertDialog(
         onDismissRequest = dismiss,
-        title = { Text("持续共享手机原音？") },
-        text = { Text((if (model.snapshot?.host?.os == "windows") "Windows 已有 VB-CABLE 时，选择 CABLE Output 的应用可以收听。否则仅支持当前账户下能读取本机 WAV 管道的应用，不会新增系统麦克风。" else "电脑上选择 AnyRemote Mic 的应用都能收听。") + "锁屏或切换应用时仍会传音，不转文字。点「停止传音」或退出远程画面结束。") },
-        confirmButton = { TextButton(onClick = { dismiss(); permission.launch(Manifest.permission.RECORD_AUDIO) }) { Text("开启原音") } },
+        title = { Text("把手机当电脑的麦克风？") },
+        text = { Text((if (model.snapshot?.host?.os == "windows") "Windows 已有 VB-CABLE 时，选择 CABLE Output 的应用可以收听。否则仅支持当前账户下能读取本机 WAV 管道的应用，不会新增系统麦克风。" else "电脑上选择 AnyRemote Mic 的应用都能收听。") + "声音实时传到电脑，锁屏或切换应用时也继续。点「停止传音」或退出远程画面结束。") },
+        confirmButton = { TextButton(onClick = { dismiss(); permission.launch(Manifest.permission.RECORD_AUDIO) }) { Text("开始说话") } },
         dismissButton = { TextButton(onClick = dismiss) { Text("取消") } },
     )
     if (LiveMicrophone.active) {
         Row(Modifier.fillMaxWidth().background(Color(0xFFB5282B)).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Text(if (LiveMicrophone.sending) "正在传音 · ${LiveMicrophone.destination}" else "正在连接原音设备…",
+            Text(if (LiveMicrophone.sending) "正在传音 · ${LiveMicrophone.destination}" else "正在连接电脑的麦克风…",
                 modifier = Modifier.weight(1f), color = Color.White)
             TextButton(onClick = { LiveMicrophone.stop(context) }) { Text("停止传音", color = Color.White) }
         }

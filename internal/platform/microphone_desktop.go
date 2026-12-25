@@ -23,10 +23,10 @@ func (m *desktopMic) OpenMicrophone(rate int) error {
 	m.micMu.Lock()
 	defer m.micMu.Unlock()
 	if m.output != nil {
-		return errors.New("原音正在使用中")
+		return errors.New("麦克风正在使用中")
 	}
 	if rate < 8000 || rate > 96000 {
-		return errors.New("原音采样率无效")
+		return errors.New("麦克风采样率无效")
 	}
 	s, err := openDesktopMic(rate)
 	if err != nil {
@@ -49,10 +49,10 @@ func (m *desktopMic) WriteMicrophone(pcm []byte) error {
 	m.micMu.Lock()
 	defer m.micMu.Unlock()
 	if m.output == nil {
-		return errors.New("原音已关闭")
+		return errors.New("麦克风已关闭")
 	}
 	if len(pcm) == 0 || len(pcm)%2 != 0 || len(pcm) > 32768 {
-		return errors.New("原音帧无效")
+		return errors.New("音频帧无效")
 	}
 	return m.output.write(pcm)
 }

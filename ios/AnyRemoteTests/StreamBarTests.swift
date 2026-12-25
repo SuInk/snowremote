@@ -61,7 +61,7 @@ final class StreamBarTests: XCTestCase {
     }
 
     func testRearrangeLeavesTheOthersWhereTheyAre() {
-        var l = StreamBarLayout.standard // Skydive and 原音 have nothing to do on this screen
+        var l = StreamBarLayout.standard // Skydive and 说话 have nothing to do on this screen
         l.rearrange([.display, .apps, .files, .keyboard, .voice])
         XCTAssertEqual(l.visible, [.display, .apps, .files, .skydive, .microphone, .keyboard, .voice])
         let before = l

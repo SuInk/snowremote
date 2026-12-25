@@ -14,11 +14,13 @@ import (
 	"anyremote/internal/wgnet"
 )
 
-// Pictures over UDP on the tailnet: asked for on every connection to a Tailscale address, and there
-// for as long as it lasts, so that the pictures have it at once whenever WebRTC's way isn't there.
+// Pictures over UDP the way the connection itself goes: asked for on every connection to a Tailscale or
+// local address, and there for as long as it lasts, so that the pictures have it at once whenever
+// WebRTC's way isn't there.
 
-// tailnetPeer is the computer's address on the tailnet, if that is how this connection goes.
-func (c *Client) tailnetPeer() (netip.Addr, bool) {
+// picturePeer is the computer's address on the tailnet or the local network, if that is how this
+// connection goes. An older computer opens nothing for the local network.
+func (c *Client) picturePeer() (netip.Addr, bool) {
 	if c.ws == nil {
 		return netip.Addr{}, false
 	}
@@ -27,21 +29,21 @@ func (c *Client) tailnetPeer() (netip.Addr, bool) {
 		return netip.Addr{}, false
 	}
 	ip := ta.AddrPort().Addr().Unmap()
-	if !tailnet.IsTailnetHost(ip.String()) || wgnet.Usable(ta.String()) {
+	if !tailnet.PictureNet(ip) || wgnet.Usable(ta.String()) {
 		return netip.Addr{}, false // the user's own WireGuard network may use such addresses too
 	}
 	return ip, true
 }
 
 func (c *Client) askPictureUDP() {
-	if _, ok := c.tailnetPeer(); ok {
+	if _, ok := c.picturePeer(); ok {
 		_ = c.sendControl(protocol.MsgPictureUDP, protocol.PictureUDP{})
 	}
 }
 
 // openPictureUDP goes to the port the computer answered with.
 func (c *Client) openPictureUDP(port uint16) {
-	ip, ok := c.tailnetPeer()
+	ip, ok := c.picturePeer()
 	if !ok || c.forceTCP.Load() {
 		return
 	}
@@ -79,12 +81,12 @@ func (c *Client) closePictureUDP() {
 
 func (c *Client) stopPictureUDP() {
 	c.closePictureUDP()
-	if _, ok := c.tailnetPeer(); ok {
+	if _, ok := c.picturePeer(); ok {
 		_ = c.sendControl(protocol.MsgPictureUDP, protocol.PictureUDP{Off: true})
 	}
 }
 
-// PictureUDPUp says whether the computer has been heard over UDP on the tailnet.
+// PictureUDPUp says whether the computer has been heard over UDP, other than WebRTC's.
 func (c *Client) PictureUDPUp() bool {
 	c.udpMu.Lock()
 	defer c.udpMu.Unlock()

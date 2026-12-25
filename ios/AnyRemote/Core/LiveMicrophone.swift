@@ -83,7 +83,7 @@ final class LiveMicrophone: ObservableObject {
 
     func engineChanged(_ sender: AnyObject?) {
         guard let engine, sender === engine, started != nil, !engine.isRunning else { return }
-        stop("录音设备已切换，请重新开启原音")
+        stop("录音设备已切换，请重新点「说话」")
     }
 
     func stop(_ reason: String? = nil) {
@@ -116,7 +116,7 @@ struct LiveMicStatus: View {
                 Text("正在传音 · \(mic.destination)").lineLimit(1).minimumScaleFactor(0.75)
                 Text(since, style: .timer).monospacedDigit()
             } else {
-                Text("正在连接原音设备…")
+                Text("正在连接电脑的麦克风…")
             }
             Spacer()
             Button(mic.started == nil ? "取消" : "停止传音") { mic.stop() }
@@ -142,13 +142,13 @@ struct LiveMicPrompts: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert("持续共享手机原音？", isPresented: $ask) {
+            .alert("把手机当电脑的麦克风？", isPresented: $ask) {
                 Button("取消", role: .cancel) {}
-                Button("开启原音") { mic.toggle(model) }
+                Button("开始说话") { mic.toggle(model) }
             } message: {
-                Text(listeners + "锁屏或切换应用时仍会传音，不转文字。点「停止传音」或退出远程画面结束。")
+                Text(listeners + "声音实时传到电脑，锁屏或切换应用时也继续。点「停止传音」或退出远程画面结束。")
             }
-            .alert("原音", isPresented: Binding(get: { mic.message != nil }, set: { if !$0 { mic.message = nil } })) {
+            .alert("说话", isPresented: Binding(get: { mic.message != nil }, set: { if !$0 { mic.message = nil } })) {
                 Button("知道了", role: .cancel) {}
             } message: { Text(mic.message ?? "") }
             .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in

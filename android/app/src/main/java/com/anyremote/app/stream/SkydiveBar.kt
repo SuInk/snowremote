@@ -58,7 +58,7 @@ internal fun SkydiveBar(model: AppModel, askMic: () -> Unit, close: () -> Unit) 
                 if (action == "send" && draft == text) draft = ""
                 if (busy != action) return@launch
                 notice = when (action) {
-                    "open" -> "按住麦克风说话"
+                    "open" -> "按住麦克风听写"
                     "stop" -> "已请求停止，请确认桌面"
                     else -> "已发送"
                 }
@@ -71,7 +71,7 @@ internal fun SkydiveBar(model: AppModel, askMic: () -> Unit, close: () -> Unit) 
     }
 
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        notice = if (it) "请再按住麦克风说话" else "请在设置中允许麦克风权限"
+        notice = if (it) "请再按住麦克风听写" else "请在设置中允许麦克风权限"
     }
     val fallback = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (it.resultCode == Activity.RESULT_OK) {
@@ -95,6 +95,9 @@ internal fun SkydiveBar(model: AppModel, askMic: () -> Unit, close: () -> Unit) 
     LaunchedEffect(Unit) { run("open") }
     BackHandler { close() }
     DisposableEffect(Unit) { onDispose { model.sound.listening = LiveMicrophone.active } }
+    LaunchedEffect(voice.heard) {
+        if (voice.phase is VoiceController.Phase.Recording && voice.heard.isNotEmpty()) notice = voice.heard
+    }
     LaunchedEffect(voice.phase) {
         model.sound.listening = !voice.isIdle || LiveMicrophone.active
         when (val phase = voice.phase) {
@@ -137,10 +140,10 @@ internal fun SkydiveBar(model: AppModel, askMic: () -> Unit, close: () -> Unit) 
             ),
         )
         if (model.snapshot?.host?.microphone == true && !LiveMicrophone.active && voice.isIdle) {
-            IconButton(onClick = askMic) { Icon(Icons.Filled.GraphicEq, "开启原音，手机当电脑的麦克风", tint = Color.White) }
+            IconButton(onClick = askMic) { Icon(Icons.Filled.GraphicEq, "说话，手机当电脑的麦克风", tint = Color.White) }
         }
         if (!LiveMicrophone.active) Icon(
-            Icons.Filled.Mic, "按住说话，松开转文字", tint = Color.White,
+            Icons.Filled.Mic, "按住听写，松开转文字", tint = Color.White,
             modifier = Modifier.size(48.dp)
                 .background(if (voice.isIdle) Color.DarkGray else stopColor, CircleShape)
                 .pointerInput(voice) {

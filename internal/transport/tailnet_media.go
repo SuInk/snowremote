@@ -10,8 +10,8 @@ import (
 	"anyremote/internal/protocol"
 )
 
-// The picture's way when the two ends reach each other only over Tailscale: media.go's packets in
-// plain UDP on the tailnet, rather than in the WebSocket, whose TCP holds everything behind a lost
+// The picture's way when WebRTC finds none, as when the two ends reach each other only over Tailscale:
+// media.go's packets in plain UDP on the tailnet or the local network, rather than in the WebSocket, whose TCP holds everything behind a lost
 // packet. WebRTC stays off the tailnet: it is for the way around it, which is quicker when it exists.
 //
 // Every packet is sealed with the connection's end-to-end keys, and nothing else is believed. The
@@ -31,7 +31,7 @@ const (
 // UDPSender is the computer's end.
 type UDPSender struct {
 	pc     net.PacketConn
-	from   netip.Addr // the device's tailnet address: packets from others aren't even opened
+	from   netip.Addr // the device's address: packets from others aren't even opened
 	sealer Sealer
 
 	mu     sync.Mutex

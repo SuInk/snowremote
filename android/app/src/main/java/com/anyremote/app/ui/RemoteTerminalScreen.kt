@@ -102,7 +102,7 @@ import com.anyremote.app.term.TerminalView
 private enum class Open { TERMINALS, ACTIONS }
 
 /// One of the computer's terminals, laid out as a remote window is: the terminals as tabs on top, the
-/// keys a phone lacks in a row, and 返回, 切换, 说话 (with an agent in it), 操作 and 键盘 at the bottom.
+/// keys a phone lacks in a row, and 返回, 切换, 听写 (with an agent in it), 操作 and 键盘 at the bottom.
 /// While typing, only the row of keys is left above the keyboard. Back leaves it running on the
 /// computer.
 @Composable
@@ -141,7 +141,7 @@ fun RemoteTerminalScreen(model: AppModel, t: RemoteTerminal) {
         if (to.sessionId != s.sessionId) model.openTerminal(to)
     }
 
-    // 说话, to the agent in it.
+    // 听写, to the agent in it.
     val voice = rememberVoiceController()
     val voiceTarget = VoiceController.Target.Agent(live)
     val canSpeak = t.phase == RemoteTerminal.Phase.OPEN && live.running && live.voice.isNotEmpty()
@@ -176,7 +176,7 @@ fun RemoteTerminalScreen(model: AppModel, t: RemoteTerminal) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
                 TabBar(model, tabs, s.sessionId, ::go)
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    TerminalView(t.terminal, Modifier.fillMaxSize()) { c, r -> t.sized(c, r) }
+                    TerminalView(t.terminal, Modifier.fillMaxSize(), hold = !voice.isIdle) { c, r -> t.sized(c, r) }
                     when {
                         t.phase == RemoteTerminal.Phase.WAITING || t.phase == RemoteTerminal.Phase.OPENING ->
                             CircularProgressIndicator(Modifier.align(Alignment.Center))
@@ -229,7 +229,8 @@ fun RemoteTerminalScreen(model: AppModel, t: RemoteTerminal) {
                 } else {
                     TerminalKeyBar(t.terminal) {
                         if (typing) {
-                            if (canSpeak) IconButton(onClick = ::speak) { Icon(Icons.Filled.Mic, "说话") }
+                            if (canSpeak) IconButton(onClick = ::speak) { Icon(Icons.Filled.Mic, "听写") }
+                            IconButton(onClick = { t.terminal.paste(context) }) { Icon(Icons.Outlined.ContentPaste, "粘贴") }
                             IconButton(onClick = { t.terminal.hideKeyboard() }) { Icon(Icons.Outlined.KeyboardHide, "收起键盘") }
                         }
                     }
@@ -238,7 +239,7 @@ fun RemoteTerminalScreen(model: AppModel, t: RemoteTerminal) {
                         BarButton(Icons.Outlined.GridView, "切换", on = panel == Open.TERMINALS) {
                             panel = if (panel == Open.TERMINALS) null else Open.TERMINALS
                         }
-                        if (canSpeak) BarButton(Icons.Filled.Mic, "说话") { speak() }
+                        if (canSpeak) BarButton(Icons.Filled.Mic, "听写") { speak() }
                         BarButton(Icons.Outlined.TouchApp, "操作", on = panel == Open.ACTIONS) {
                             panel = if (panel == Open.ACTIONS) null else Open.ACTIONS
                         }

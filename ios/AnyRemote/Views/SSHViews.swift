@@ -438,6 +438,7 @@ final class SSHSession: NSObject, ObservableObject {
     fileprivate func output(_ bytes: [UInt8], attempt n: Int) {
         guard n == attempt else { return }
         view?.feed(byteArray: bytes[...])
+        view?.showCaret()
     }
 
     fileprivate func closed(attempt n: Int) {
@@ -508,14 +509,15 @@ extension SSHSession: TerminalViewDelegate {
 
 private struct SSHTerminalHost: UIViewRepresentable {
     let session: SSHSession
+    let hold: Bool
 
-    func makeUIView(context: Context) -> TerminalView {
+    func makeUIView(context: Context) -> TerminalFrame {
         let tv = TerminalView.anyRemote(delegate: session)
         session.view = tv
-        return tv
+        return TerminalFrame(tv)
     }
 
-    func updateUIView(_ tv: TerminalView, context: Context) {}
+    func updateUIView(_ frame: TerminalFrame, context: Context) { frame.hold = hold }
 }
 
 /// A server's shell, full screen: connecting, the prompts OpenSSH asks for, then the terminal.
@@ -525,6 +527,8 @@ struct SSHTerminalScreen: View {
     @EnvironmentObject private var model: AppModel
     @StateObject private var session: SSHSession
     @StateObject private var voice = VoiceInput()
+    /// The phone's keyboard is on screen.
+    @State private var typing = false
     @State private var password = ""
     @State private var showKey = false
 
@@ -536,7 +540,7 @@ struct SSHTerminalScreen: View {
 
     var body: some View {
         NavigationStack {
-            SSHTerminalHost(session: session)
+            SSHTerminalHost(session: session, hold: typing || voice.phase != .idle)
                 .background(Color.black)
                 .ignoresSafeArea(.container, edges: voice.phase == .idle ? .bottom : [])
                 .safeAreaInset(edge: .top, spacing: 0) {
@@ -562,7 +566,7 @@ struct SSHTerminalScreen: View {
                     if session.phase == .connected {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button { voice.start(model) } label: { Image(systemName: "mic") }
-                                .accessibilityLabel("说话")
+                                .accessibilityLabel("听写")
                         }
                     }
                 }
@@ -577,6 +581,8 @@ struct SSHTerminalScreen: View {
             session.close()
         }
         .onChange(of: scenePhase) { _, p in if p == .background { voice.cancelRecording() } }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in typing = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
         .alert("输入密码", isPresented: passwordPrompt) {
             SecureField("密码", text: $password)
                 .textContentType(.password)

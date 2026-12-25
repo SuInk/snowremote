@@ -120,7 +120,7 @@ type Client struct {
 	ownTailnet  atomic.Bool              // SameAccount found it on this device's Tailscale account
 	dialUDP     func(ctx context.Context, addr netip.AddrPort, viaNode bool) (net.Conn, error)
 	udpMu       sync.Mutex
-	udp         *transport.UDPReceiver // pictures over UDP on the tailnet (pictures.go)
+	udp         *transport.UDPReceiver // pictures over UDP on the tailnet or the local network (pictures.go)
 	recv        received               // the pictures that came, for the numbers
 	shownMu     sync.Mutex
 	shownUs     map[uint32]uint64 // when the newest video picture of each window was sent
@@ -875,7 +875,7 @@ func (c *Client) SendMicrophone(p protocol.MicrophonePacket) (string, error) {
 	}
 	res, err := c.voiceRequest(protocol.MsgMicrophone, p, p.ID, 3*time.Second)
 	if err == nil && !res.OK {
-		return "", errors.New("原音接收端不可用")
+		return "", errors.New("电脑上的麦克风不可用")
 	}
 	return res.MicrophoneRoute, err
 }

@@ -17,15 +17,15 @@ enum class StreamBarItem(
 ) : EditableItem {
     // In the order the row has until it is edited. Those that start hidden are in 更多 until then,
     // and 快捷键 come with the keyboard too.
-    APPS("apps", "应用"),
+    APPS("apps", "切换"),
     DISPLAY("display", "屏幕"),
     MOUSE("mouse", "鼠标", null, true),
     KEYS("keys", "快捷键", null, true),
     SPLIT("split", "分屏", null, true),
     FILES("files", "传文件"),
     SKYDIVE("skydive", "Skydive"),
-    MICROPHONE("microphone", "原音"),
-    VOICE("voice", "说话"),
+    MICROPHONE("microphone", "说话"),
+    VOICE("voice", "听写"),
     KEYBOARD("keyboard", "键盘"),
     // Not in the row until added.
     PASTE("paste", "粘贴", null, true),

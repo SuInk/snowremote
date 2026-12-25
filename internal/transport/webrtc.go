@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log"
 	"net"
 	"net/netip"
 	"os"
@@ -731,7 +733,37 @@ func (p *Peer) bindPeerEvents() {
 		if prev != isConn && p.onState != nil {
 			p.onState(isConn)
 		}
+		if st == webrtc.PeerConnectionStateFailed {
+			log.Printf("[webrtc] no direct way: %s", p.tried())
+		}
 	})
+}
+
+// tried counts the ways that were tried, by the kinds of address at both ends: no addresses.
+func (p *Peer) tried() string {
+	type kinds struct{ local, remote string }
+	cands, pairs, answered := map[string]string{}, map[kinds]int{}, 0
+	stats := p.pc.GetStats()
+	kind := func(c webrtc.ICECandidateStats) string {
+		if strings.Contains(c.IP, ":") {
+			return c.CandidateType.String() + "6"
+		}
+		return c.CandidateType.String() + "4"
+	}
+	for _, s := range stats {
+		if c, ok := s.(webrtc.ICECandidateStats); ok {
+			cands[c.ID] = kind(c)
+		}
+	}
+	for _, s := range stats {
+		if c, ok := s.(webrtc.ICECandidatePairStats); ok {
+			pairs[kinds{cands[c.LocalCandidateID], cands[c.RemoteCandidateID]}]++
+			if c.ResponsesReceived > 0 || c.RequestsReceived > 0 {
+				answered++
+			}
+		}
+	}
+	return fmt.Sprintf("%d addresses, pairs %v, %d heard", len(cands), pairs, answered)
 }
 
 func (p *Peer) attachFramesDC(dc *webrtc.DataChannel) {

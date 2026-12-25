@@ -38,7 +38,7 @@ func openDesktopMic(rate int) (micSink, error) {
 	// Only talk to a local UNIX socket. Neither the cookie nor the path of a
 	// private FIFO should be sent over TCP, even with a custom PULSE_SERVER.
 	if !filepath.IsAbs(server) || strings.ContainsAny(server, " \t\r\n") {
-		return nil, errors.New("原音需要本机的 PipeWire 或 PulseAudio 会话")
+		return nil, errors.New("手机麦克风需要本机的 PipeWire 或 PulseAudio 会话")
 	}
 	client, conn, err := proto.Connect("unix:" + server)
 	if err != nil {
@@ -104,7 +104,7 @@ func openDesktopMic(rate int) (micSink, error) {
 	}
 	var stat unix.Stat_t
 	if unix.Fstat(m.fd, &stat) != nil || stat.Mode&unix.S_IFMT != unix.S_IFIFO {
-		return nil, errors.New("原音管道类型无效")
+		return nil, errors.New("麦克风管道类型无效")
 	}
 	// Bound stale audio if the graph is suspended with no active readers.
 	_, _ = unix.FcntlInt(uintptr(m.fd), unix.F_SETPIPE_SZ, max(4096, rate/5))
@@ -124,7 +124,7 @@ func (m *pulseMic) write(p []byte) error {
 			return nil
 		}
 		if err != nil || n <= 0 {
-			return errors.New("Linux 原音设备已断开，请重新开启")
+			return errors.New("Linux 上的 AnyRemote Mic 已断开，请在手机上重新点「说话」")
 		}
 		p = p[n:]
 	}

@@ -28,7 +28,7 @@ func (c *Core) StartMicrophone(rate int) (*Microphone, error) {
 	cli, enabled := c.cli, c.state.Host.Microphone
 	c.mu.Unlock()
 	if cli == nil || !enabled {
-		return nil, errors.New("请连接支持原音的电脑")
+		return nil, errors.New("这台电脑还不能用手机当麦克风，请更新它的 AnyRemote")
 	}
 	m := &Microphone{cli: cli, stream: rand.Text(), frames: make(chan []byte, 4), done: make(chan struct{})}
 	route, err := cli.SendMicrophone(protocol.MicrophonePacket{Action: "start", Stream: m.stream, ID: rand.Text(), Rate: rate})

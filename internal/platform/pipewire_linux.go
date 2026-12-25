@@ -158,7 +158,7 @@ func openPipeWire(rate int) (micSink, error) {
 	param := &format[0]
 	// OUTPUT from the client, mapped buffers, no auto-connect to speakers.
 	if pw.connect(m.stream, 1, ^uint32(0), 1<<2, &param, 1) < 0 || pw.loopStart(m.loop) < 0 {
-		return nil, errors.New("无法启动 PipeWire 原音设备")
+		return nil, errors.New("无法启动 PipeWire 麦克风设备")
 	}
 	m.running = true
 	select {
@@ -167,7 +167,7 @@ func openPipeWire(rate int) (micSink, error) {
 			return nil, errors.New("PipeWire 连接已断开")
 		}
 	case <-time.After(1500 * time.Millisecond):
-		return nil, errors.New("等待 PipeWire 原音设备超时")
+		return nil, errors.New("等待 PipeWire 麦克风设备超时")
 	}
 	ok = true
 	return m, nil
@@ -185,7 +185,7 @@ func (m *pwMic) close() {
 }
 func (m *pwMic) write(p []byte) error {
 	if m.failed.Load() {
-		return errors.New("PipeWire 已断开，请重新开启原音")
+		return errors.New("PipeWire 已断开，请在手机上重新点「说话」")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()

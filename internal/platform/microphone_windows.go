@@ -38,7 +38,7 @@ func openMicPipe(rate int) (micSink, error) {
 		OutputBufferSize:   8192,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("无法创建 Windows 本机原音管道：%w", err)
+		return nil, fmt.Errorf("无法创建 Windows 本机麦克风管道：%w", err)
 	}
 	return &pipeMic{micstream.New(listener, rate)}, nil
 }
@@ -145,7 +145,7 @@ func openCable(id uintptr, name string, rate int) (micSink, error) {
 	}
 	if waveName(micOutCaps, m.handle) != name {
 		m.close()
-		return nil, errors.New("虚拟音频设备已切换，请重新开启原音")
+		return nil, errors.New("虚拟音频设备已切换，请在手机上重新点「说话」")
 	}
 	// WinMM retains these pointers until reset/unprepare. Pin both the
 	// headers and backing arrays, and reuse the same bounded set of blocks.
@@ -174,7 +174,7 @@ func (m *cableMic) write(p []byte) error {
 		if m.blockedSince.IsZero() {
 			m.blockedSince = time.Now()
 		} else if time.Since(m.blockedSince) >= 3*time.Second {
-			return errors.New("CABLE Input 无响应，请检查声音设置后重新开启原音")
+			return errors.New("CABLE Input 无响应，请检查声音设置后，在手机上重新点「说话」")
 		}
 		return nil
 	}

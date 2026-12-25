@@ -28,15 +28,15 @@ enum StreamBarItem: String, EditableItem {
 
     var title: String {
         switch self {
-        case .apps: return "应用"
+        case .apps: return "切换"
         case .display: return "屏幕"
         case .mouse: return "鼠标"
         case .keys: return "快捷键"
         case .split: return "分屏"
         case .files: return "传文件"
         case .skydive: return "Skydive"
-        case .microphone: return "原音"
-        case .voice: return "说话"
+        case .microphone: return "说话"
+        case .voice: return "听写"
         case .keyboard: return "键盘"
         case .paste: return "粘贴"
         case .enter: return "回车"

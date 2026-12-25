@@ -1,0 +1,22 @@
+package com.anyremote.app.core
+
+import com.anyremote.app.core.VoiceController.Companion.joinWords
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class VoiceWordsTest {
+    @Test
+    fun whatWasSaidBeforeAPauseStays() {
+        assertEquals("把结账页改好手机上也要好看", joinWords("把结账页改好", "手机上也要好看"))
+        assertEquals("run the tests then push", joinWords("run the tests", "then push"))
+        assertEquals("先跑 test", joinWords("先跑 ", "test"))
+        assertEquals("先跑测试", joinWords("", "先跑测试"))
+        assertEquals("先跑测试", joinWords("先跑测试", ""))
+    }
+
+    @Test
+    fun listensForChineseWhereItIsSpoken() {
+        assertEquals("zh-Hans-SG", VoiceController.spoken(listOf("en-SG", "zh-Hans-SG")))
+        assertEquals("en-US", VoiceController.spoken(listOf("en-US", "ja-JP")))
+    }
+}

@@ -18,13 +18,21 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import android.os.SystemClock
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -37,16 +45,26 @@ data class NetworkStatus(
     val clientVersion: String = "",
     val clientSystem: String = "",
 ) {
-    data class Row(val name: String, val value: String, val bad: Boolean = false)
+    /// How much a number is felt: yellow, then red.
+    enum class Level {
+        FINE, SLOW, BAD;
+
+        fun color(fine: Color) = when (this) { BAD -> Color(0xFFFF453A); SLOW -> Color(0xFFFFD60A); FINE -> fine }
+
+        companion object {
+            fun of(v: Double?, slow: Double, bad: Double) = (v ?: 0.0).let { if (it > bad) BAD else if (it > slow) SLOW else FINE }
+        }
+    }
+
+    data class Row(val name: String, val value: String, val level: Level = Level.FINE)
 
     private val frameMs = stats?.frameMs?.takeIf { it > 0 }?.roundToInt()
     private val mbps = one(if (still || stats == null) 0.0 else stats.recvKBps * 8 / 1024) + " Mbps"
     private val fps = if (still) "静止" else "${(stats?.recvFps ?: 0.0).roundToInt()} fps"
 
-    // From where it is felt.
-    private val slowNetwork = (rttMs ?: 0) > 150
-    private val slowFrames = (frameMs ?: 0) > 200
-    private val lossy = (stats?.lossPct ?: 0.0) > 5
+    private val network = Level.of(rttMs?.toDouble(), 100.0, 200.0)
+    private val frames = Level.of(frameMs?.toDouble(), 150.0, 300.0)
+    private val lossy = Level.of(stats?.lossPct, 2.0, 5.0)
 
     private val channel: String? = stats?.takeIf { it.via.isNotEmpty() }?.let { st ->
         val way = when (st.route) {
@@ -70,11 +88,11 @@ data class NetworkStatus(
     /// In groups: how quick it is, what it goes through, how it is made. What an older computer
     /// doesn't tell is left out.
     val groups: List<List<Row>> = run {
-        fun row(name: String, value: String?, bad: Boolean = false) = value?.takeIf { it.isNotEmpty() }?.let { Row(name, it, bad) }
+        fun row(name: String, value: String?, level: Level = Level.FINE) = value?.takeIf { it.isNotEmpty() }?.let { Row(name, it, level) }
         val codec = when (stats?.codec) { "hevc" -> "H265"; "hevc444" -> "H265 4:4:4"; "h264" -> "H264"; "jpeg" -> "JPEG"; else -> stats?.codec }
         listOf(
             listOfNotNull(
-                row("网络延时", rttMs?.let { "$it ms" }, slowNetwork), row("帧延时", frameMs?.let { "$it ms" }, slowFrames),
+                row("网络延时", rttMs?.let { "$it ms" }, network), row("帧延时", frameMs?.let { "$it ms" }, frames),
                 row("帧率", stats?.let { fps }), row("带宽占用", stats?.let { mbps }),
                 // TCP sends lost packets again by itself and tells no one.
                 row("丢包率", stats?.lossPct?.let { one(it) + "%" } ?: if (stats?.via == "websocket") "TCP 不统计" else null, lossy),
@@ -96,10 +114,13 @@ data class NetworkStatus(
         channel?.let { Row("通道", it) },
         stats?.let { Row("帧率", fps) },
         stats?.let { Row("带宽", mbps) },
-        rttMs?.let { Row("网络延时", "网络 $it ms", slowNetwork) },
-        frameMs?.let { Row("帧延时", "画面 $it ms", slowFrames) },
+        rttMs?.let { Row("网络延时", "网络 $it ms", network) },
+        frameMs?.let { Row("帧延时", "画面 $it ms", frames) },
         stats?.lossPct?.let { Row("丢包率", "丢包 ${one(it)}%", lossy) },
     )
+
+    /// Those that are slow now: they come over the picture by themselves (SlowNotice).
+    val slow: List<Row> get() = short.filter { it.level != Level.FINE }
 
     companion object {
         const val PINNED = "networkStatusPinned"
@@ -107,12 +128,43 @@ data class NetworkStatus(
     }
 }
 
+/// When the slow numbers come over the picture by themselves: not for a moment's hitch, and not gone
+/// again with the first good one.
+class SlowNotice {
+    var shown = false
+        private set
+    private var since: Long? = null
+
+    fun see(slow: Boolean, nowMs: Long): Boolean {
+        if (slow == shown) { since = null; return shown }
+        val from = since ?: nowMs.also { since = it }
+        if (nowMs - from >= (if (slow) 2000 else 4000)) { shown = slow; since = null }
+        return shown
+    }
+}
+
+/// The corner: all the short numbers when they are to stay, else the slow ones while it is slow.
+@Composable
+fun NetworkStatusOverlay(status: NetworkStatus, pinned: Boolean, modifier: Modifier = Modifier) {
+    val now by rememberUpdatedState(status)
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val notice = SlowNotice()
+        while (true) {
+            slow = notice.see(now.slow.isNotEmpty(), SystemClock.elapsedRealtime())
+            delay(1000)
+        }
+    }
+    val rows = if (pinned) status.short else if (slow) status.slow else emptyList()
+    if (rows.isNotEmpty()) NetworkStatusCorner(rows, modifier)
+}
+
 /// The short numbers in the picture's top left corner; touches go through to the picture.
 @Composable
-fun NetworkStatusCorner(status: NetworkStatus, modifier: Modifier = Modifier) {
+fun NetworkStatusCorner(rows: List<NetworkStatus.Row>, modifier: Modifier = Modifier) {
     Column(modifier.padding(6.dp).background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(7.dp)).padding(horizontal = 7.dp, vertical = 5.dp)) {
-        status.short.forEach {
-            Text(it.value, color = if (it.bad) BAD else Color.White.copy(alpha = 0.92f), fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1)
+        rows.forEach {
+            Text(it.value, color = it.level.color(Color.White.copy(alpha = 0.92f)), fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1)
         }
     }
 }
@@ -130,7 +182,7 @@ fun NetworkStatusSheet(status: NetworkStatus, pinned: Boolean, onPinned: (Boolea
             ) {
                 Column(Modifier.weight(1f)) {
                     Text("一直显示在画面上")
-                    Text("在画面左上角显示一小列数字，不挡操作", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("在画面左上角显示一小列数字，不挡操作。没打开时，延时变高也会自动显示，偏高标黄，很高标红，降下来就收起", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Switch(pinned, onCheckedChange = null)
             }
@@ -139,12 +191,10 @@ fun NetworkStatusSheet(status: NetworkStatus, pinned: Boolean, onPinned: (Boolea
                 rows.forEach {
                     Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
                         Text(it.name, Modifier.width(104.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                        Text(it.value, Modifier.weight(1f), color = if (it.bad) BAD else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
+                        Text(it.value, Modifier.weight(1f), color = it.level.color(MaterialTheme.colorScheme.onSurface), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
         }
     }
 }
-
-private val BAD = Color(0xFFFF453A)

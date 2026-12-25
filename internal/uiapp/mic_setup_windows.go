@@ -47,7 +47,7 @@ func (s windowsMicSetup) hint() string {
 	case s.busy:
 		return tr("正在检测虚拟音频设备…")
 	case s.status == micstream.CableReady:
-		return tr("已找到配对设备。开启手机原音后，在语音应用中选择 CABLE Output。")
+		return tr("已找到配对设备。在手机上点「说话」后，在语音应用中选择 CABLE Output。")
 	case s.status == micstream.CableMissingInput:
 		return tr("未找到 CABLE Input。请在 Windows 声音设置中启用此播放设备。")
 	case s.status == micstream.CableMissingOutput:
@@ -73,7 +73,7 @@ func (a *App) windowsMicRows() []func(*ui.Context) {
 	}
 	s := a.micSetup
 	rows := []func(*ui.Context){func(c *ui.Context) {
-		macSettingRow(c, tr("手机原音麦克风"), s.hint(), func() {
+		macSettingRow(c, tr("手机麦克风设备"), s.hint(), func() {
 			if s.busy {
 				return
 			}
