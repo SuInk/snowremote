@@ -3,6 +3,7 @@ package transport
 import (
 	"encoding/binary"
 	"math/bits"
+	"slices"
 	"sync"
 	"time"
 
@@ -40,6 +41,7 @@ const (
 	mediaMinRate  = 40e3 // bytes a second
 	mediaMaxRate  = 40e6
 	mediaRate0    = 4e6
+	mediaTelling  = 320e3                  // with less than this arriving, too little was sent to tell what the network takes
 	mediaMaxQueue = 200 * time.Millisecond // of pictures waiting to leave: more are skipped
 )
 
@@ -100,7 +102,8 @@ type mediaSender struct {
 	toldLost  int
 	ackBytes  int
 	ackAt     time.Time
-	got       float64 // bytes a second arriving
+	got       float64    // bytes a second arriving
+	lately    [5]float64 // got over the last second, newest first
 }
 
 func newMediaSender(write func([]byte)) *mediaSender {
@@ -421,6 +424,8 @@ func (s *mediaSender) pace(delay uint32, now time.Time) {
 	dt := now.Sub(s.ackAt)
 	if dt >= 200*time.Millisecond {
 		s.got = float64(s.ackBytes) / dt.Seconds()
+		copy(s.lately[1:], s.lately[:])
+		s.lately[0] = s.got
 		if s.lossN >= 10 {
 			l := float64(s.lostN) / float64(s.lossN)
 			if l > s.loss {
@@ -450,8 +455,14 @@ func (s *mediaSender) pace(delay uint32, now time.Time) {
 		if now.Sub(s.cutAt) < s.rtt+200*time.Millisecond {
 			return
 		}
+		least := s.rate * 0.3
+		if full && now.Sub(s.cutAt) < time.Second && min(s.lately[0], s.lately[1]) > mediaTelling {
+			// Still full after a cut: not a hiccup. The rate may be far above what the network
+			// takes, having grown while there was little to send, so go straight to what came through.
+			least = min(least, 0.9*slices.Max(s.lately[:]))
+		}
 		s.cutAt = now
-		s.rate = max(mediaMinRate, min(s.rate*0.85, max(s.got*0.9, s.rate*0.3)))
+		s.rate = max(mediaMinRate, min(s.rate*0.85, max(s.got*0.9, least)))
 	case queued < 20 && now.Sub(s.cutAt) > 500*time.Millisecond:
 		// Back up: gently right after a cut, quicker once it has held.
 		perSec := 0.4
