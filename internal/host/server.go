@@ -1781,9 +1781,6 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 			// One pane of a split screen closed.
 			c.queueStreamOp(streamOp{run: func() { c.stopWindowStream(req.WindowID) }})
 		} else {
-			if a, ok := c.srv.plat.(platform.PhoneScreenAwayer); ok && req.Away {
-				go a.PhoneScreenAway() // it may wait for a screen being made
-			}
 			c.queueStreamOp(streamOp{replaces: true, run: c.stopStream})
 			c.restoring(0, func() { c.srv.restoreWindowsOwnedBy(c) })
 		}

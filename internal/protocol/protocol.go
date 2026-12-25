@@ -707,7 +707,8 @@ func (r StartWindowStreamRequest) WithPrivacy(on bool) StartWindowStreamRequest 
 // StopWindowStreamRequest stops one window's stream (a pane closed); no window ID stops all.
 type StopWindowStreamRequest struct {
 	WindowID uint32 `json:"window_id,omitempty"`
-	// Away: the device's app went to the background, and will likely be back soon.
+	// Away: the device's app went to the background, and will likely be back soon. Macs up to 0.2.10
+	// keep their phone-shaped screen longer then; later ones keep it anyway.
 	Away bool `json:"away,omitempty"`
 }
 

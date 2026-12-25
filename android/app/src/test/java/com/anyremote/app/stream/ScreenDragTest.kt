@@ -84,6 +84,10 @@ class ScreenDragTest {
         assertEquals(DesktopShape(1900, 1080, true), turned)
         assertEquals(turned, turned.next(1030, 1080, turned = true))
         assertEquals(whole, turned.next(1080, 1900))
+        // Known from before: the whole from the start, and nothing changes after.
+        assertEquals(whole, DesktopShape().next(1080, 1030, known = 1900))
+        assertEquals(whole, whole.next(1080, 1900, known = 1900))
+        assertEquals(turned, DesktopShape().next(1030, 1080, turned = true, known = 1900))
     }
 
     @Test fun aWideWindowGetsNoTallerThanReadable() {

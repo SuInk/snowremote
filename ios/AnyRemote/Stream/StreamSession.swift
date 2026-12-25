@@ -514,7 +514,8 @@ final class StreamSession: ObservableObject {
     /// The space the picture has on the phone (keyboard down), which reflow shapes the window like.
     var viewport: CGSize = .zero {
         didSet {
-            let reshaped = shape.take(viewport)
+            let reshaped = shape.take(viewport, known: target.isDesktop ? KnownHeights().height(at: viewport.width) : 0)
+            if reshaped, target.isDesktop { KnownHeights().keep(shape.size) }
             guard mode == .reflow, running, viewport.width > 0 else { return }
             if target.isDesktop {
                 // The computer's phone-shaped screen follows: made on the first measure, turned

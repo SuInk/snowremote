@@ -1,4 +1,4 @@
-import CoreGraphics
+import Foundation
 
 /// What one finger dragged over the picture does in touch mode. Decided once, as the drag starts,
 /// and kept until the finger lifts, so a slanting drag never switches between the two. The Android
@@ -44,12 +44,39 @@ struct DesktopShape: Equatable {
     private(set) var size: CGSize = .zero
 
     /// The area measures v now. True when the shape is another one: a first measure, another width (the
-    /// phone turned), or more height than there was so far.
-    mutating func take(_ v: CGSize) -> Bool {
+    /// phone turned), or more height than there was so far. known: how tall it got at this width before
+    /// (KnownHeights), so that the computer's screen is the same each time from the start.
+    mutating func take(_ v: CGSize, known: CGFloat = 0) -> Bool {
         guard v.width > 0, v.height > 0 else { return false }
+        if size.width <= 0, known > v.height {
+            size = CGSize(width: v.width, height: known)
+            return true
+        }
         guard size.width <= 0 || abs(v.width - size.width) > 1 || v.height > size.height * 1.03 else { return false }
         size = v
         return true
+    }
+}
+
+/// The tallest picture area there was at each width, kept between runs. For this version of the app
+/// only: another may leave the picture less room. The Android app has the same (KnownHeights).
+struct KnownHeights {
+    var store = UserDefaults.standard
+    var version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    private static let key = "desktopHeights"
+
+    private var all: [String: Double] {
+        guard let d = store.dictionary(forKey: Self.key), d["version"] as? String == version else { return [:] }
+        return d["heights"] as? [String: Double] ?? [:]
+    }
+
+    func height(at width: CGFloat) -> CGFloat { all[String(Int(width.rounded()))] ?? 0 }
+
+    func keep(_ size: CGSize) {
+        guard size.width > 0, height(at: size.width) != size.height else { return }
+        var heights = all
+        heights[String(Int(size.width.rounded()))] = Double(size.height)
+        store.set(["version": version, "heights": heights] as [String: Any], forKey: Self.key)
     }
 }
 

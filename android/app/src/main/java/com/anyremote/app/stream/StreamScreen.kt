@@ -1695,11 +1695,17 @@ private fun ColumnScope.StreamPane(
         (host.screenLocked || model.unlock.opening)
 
     val upright = remember { booleanArrayOf(true) }
+    val app = LocalContext.current
+    val knownHeights = remember {
+        KnownHeights(app.getSharedPreferences("anyremote", Context.MODE_PRIVATE), app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty())
+    }
     var shape by remember { mutableStateOf(DesktopShape()) }
     fun fitTo(size: IntSize) {
         val old = viewport
         if (isDesktop) {
-            shape = shape.next(size.width, size.height, turned && upright[0])
+            val across = turned && upright[0]
+            shape = shape.next(size.width, size.height, across, knownHeights.height(if (across) size.height else size.width))
+            knownHeights.keep(shape)
             viewport = IntSize(shape.width, shape.height)
             return
         }

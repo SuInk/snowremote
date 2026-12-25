@@ -61,7 +61,6 @@ type darwinProvider struct {
 	streamPhoneScreen   func(handle uint64) int32
 	phoneScreenReady    func(windowID uint32) int32
 	phoneArranging      func() int32 // nil: an older library
-	phoneScreenAway     func()
 	streamFit           func(handle uint64, w, h int32) int32
 	streamPollH264      func(handle uint64, outSeq *uint64, outW *uint32, outH *uint32, outTs *uint64, outKey *int32, outCodec *int32, outLen *int32) uintptr
 	streamKeyframe      func(handle uint64)
@@ -135,7 +134,6 @@ func NewProvider() (Provider, error) {
 	purego.RegisterLibFunc(&p.setPrivacyCurtain, cachedLib, "ar_set_privacy_curtain")
 	purego.RegisterLibFunc(&p.streamPhoneScreen, cachedLib, "ar_stream_phone_screen")
 	purego.RegisterLibFunc(&p.phoneScreenReady, cachedLib, "ar_phone_screen_ready")
-	purego.RegisterLibFunc(&p.phoneScreenAway, cachedLib, "ar_phone_screen_away")
 	purego.RegisterLibFunc(&p.streamFit, cachedLib, "ar_stream_fit")
 	purego.RegisterLibFunc(&p.writeClipboardFiles, cachedLib, "ar_write_clipboard_files")
 	purego.RegisterLibFunc(&p.streamPollH264, cachedLib, "ar_stream_poll_h264")
@@ -590,9 +588,6 @@ func (p *darwinProvider) Arranging() bool { return p.phoneArranging != nil && p.
 func (p *darwinProvider) PhoneScreenReady(windowID uint32) bool {
 	return p.phoneScreenReady(windowID) == 1
 }
-
-// PhoneScreenAway keeps the phone-shaped screen a while longer once its stream ends.
-func (p *darwinProvider) PhoneScreenAway() { p.phoneScreenAway() }
 
 // SetPrivacyCurtain covers this Mac's screens, or uncovers them (隐私屏保).
 func (p *darwinProvider) SetPrivacyCurtain(on bool) {
