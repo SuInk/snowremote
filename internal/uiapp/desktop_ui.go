@@ -90,6 +90,7 @@ func (a *App) renderDesktopShell(c *ui.Context, winW, winH, rightInset, bottomSa
 				a.renderDesktopStreamBar(c, rightInset)
 				a.renderBanners(c)
 				a.renderDesktopStream(c)
+				a.renderInputBlocked(c)
 			} else {
 				a.renderMacTopBar(c, rightInset)
 				a.renderBanners(c)

@@ -28,6 +28,9 @@ struct HostInfo: Codable, Equatable {
     /// It goes between its desktops (Spaces) when asked, and lists its installed apps.
     var spaces = false
     var appList = false
+    /// The window in front when its system lets no mouse or keys through because of it: on Windows,
+    /// one that runs as administrator.
+    var inputBlockedBy = ""
 
     enum CodingKeys: String, CodingKey {
         case hostID = "host_id", hostname, os
@@ -40,6 +43,7 @@ struct HostInfo: Codable, Equatable {
         case power, wake
         case wakeReady = "wake_ready", windowVoice = "window_voice"
         case skydive, spaces, appList = "app_list"
+        case inputBlockedBy = "input_blocked_by"
     }
 
     init() {}
@@ -56,6 +60,7 @@ struct HostInfo: Codable, Equatable {
         skydive = try c.decodeIfPresent(Bool.self, forKey: .skydive) ?? false
         spaces = try c.decodeIfPresent(Bool.self, forKey: .spaces) ?? false
         appList = try c.decodeIfPresent(Bool.self, forKey: .appList) ?? false
+        inputBlockedBy = try c.decodeIfPresent(String.self, forKey: .inputBlockedBy) ?? ""
         hasGUI = try c.decodeIfPresent(Bool.self, forKey: .hasGUI) ?? false
         screenRecordingGranted = try c.decodeIfPresent(Bool.self, forKey: .screenRecordingGranted) ?? false
         accessibilityGranted = try c.decodeIfPresent(Bool.self, forKey: .accessibilityGranted) ?? false

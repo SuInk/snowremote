@@ -32,6 +32,9 @@ data class HostInfo(
     /// It goes between its desktops (Spaces) when asked, and lists its installed apps.
     val spaces: Boolean = false,
     @SerialName("app_list") val appList: Boolean = false,
+    /// The window in front when its system lets no mouse or keys through because of it: on Windows,
+    /// one that runs as administrator.
+    @SerialName("input_blocked_by") val inputBlockedBy: String = "",
     /// The power actions the computer can do (PowerAction ids).
     val power: List<String> = emptyList(),
     /// How to wake it over its network when it sleeps or is off (远程唤醒).

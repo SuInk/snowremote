@@ -128,6 +128,7 @@ struct StreamView: View {
         .onChange(of: model.snapshot?.host.screenLocked ?? false) { wasLocked, locked in
             if wasLocked, !locked { resumeAll() } // unlocked: the picture starts again
         }
+        .onChange(of: blockedBy) { _, _ in blockedClosed = "" } // it is said again the next time
         .onChange(of: scenePhase) { _, phase in
             // Leaving the app gives the computer its window back; coming back takes it again.
             switch phase {
@@ -201,6 +202,14 @@ struct StreamView: View {
                 }
             }
             .animation(LockMotion.fading, value: busyText(s))
+            ZStack {
+                if isActive, s.hasPicture, !lockCovers, busyText(s) == nil, !blockedBy.isEmpty, blockedBy != blockedClosed {
+                    InputBlockedNotice(window: blockedBy) { blockedClosed = blockedBy }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .transition(.opacity)
+                }
+            }
+            .animation(LockMotion.fading, value: blockedBy == blockedClosed)
             if split != nil {
                 RoundedRectangle(cornerRadius: 4)
                     .stroke(isActive ? Color.accentColor : Color.clear, lineWidth: 2)
@@ -250,6 +259,7 @@ struct StreamView: View {
     }
 
     @AppStorage(NetworkStatus.pinnedKey) private var networkPinned = false
+    @State private var blockedClosed = "" // whose notice was closed
 
     private var backButton: some View {
         Button {
@@ -298,6 +308,9 @@ struct StreamView: View {
         guard model.connection.phase == .connected, let host = model.snapshot?.host else { return false }
         return host.canUnlock && (host.screenLocked || model.lockOpening)
     }
+
+    /// The window that keeps the computer from taking the mouse and keys.
+    private var blockedBy: String { model.snapshot?.host.inputBlockedBy ?? "" }
 
     /// What the picture waits for: the computer to answer, the first picture, or its windows going into place.
     private func busyText(_ s: StreamSession) -> String? {

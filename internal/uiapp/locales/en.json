@@ -1421,5 +1421,8 @@
   "两台电脑登录同一个 Tailscale 账号，在外面也能直接连上": "Sign in to the same Tailscale account on both computers to connect from anywhere",
   "或者用 AnyRemote 账号同步电脑列表": "Or sync your computers with an AnyRemote account",
   "用 AnyRemote 账号登录": "Sign in with AnyRemote",
-  "桌面壁纸": "Desktop picture"
+  "桌面壁纸": "Desktop picture",
+  "鼠标键盘暂时没反应": "Mouse and keyboard don't work right now",
+  "最前面的「%s」有管理员权限，Windows 不让 AnyRemote 操作它。": "“%s” in front runs as administrator, and Windows keeps AnyRemote from controlling it.",
+  "请在那台电脑上把它最小化或关掉，或者用管理员身份运行 AnyRemote。": "Minimize or close it on that computer, or run AnyRemote there as administrator."
 }

@@ -474,6 +474,14 @@ func (s *Server) RequestPermissions() {
 // enough for every frame of a UI.
 func (s *Server) HostID() string { return s.auth.Identity().DeviceID }
 
+// inputBlockedBy is the window that keeps input from reaching any (platform.InputBlocker).
+func (s *Server) inputBlockedBy() string {
+	if b, ok := s.plat.(platform.InputBlocker); ok {
+		return b.InputBlockedBy()
+	}
+	return ""
+}
+
 func (s *Server) HostInfo() protocol.HostInfo {
 	perms := s.plat.Permissions()
 	lock := s.plat.LockStatus()
@@ -537,6 +545,7 @@ func (s *Server) Snapshot() protocol.StateSnapshot {
 		Apps:     s.catalog.Snapshot(wins),
 		Sessions: s.pty.List(),
 	}
+	snap.Host.InputBlockedBy = s.inputBlockedBy() // not in HostInfo, which strangers get too
 	if dl, ok := s.plat.(platform.DisplayLister); ok {
 		snap.Displays, _ = dl.ListDisplays()
 	}
@@ -725,7 +734,8 @@ func (s *Server) Start(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return
 		}
-		if s.plat.LockStatus().CanUnlock {
+		// Windows can't be unlocked from here, but says when its input is blocked.
+		if _, says := s.plat.(platform.InputBlocker); says || s.plat.LockStatus().CanUnlock {
 			go s.watchLockStateLoop(ctx)
 		}
 		if perms := s.plat.Permissions(); perms.HasGUI && perms.Accessibility {
@@ -938,7 +948,7 @@ func (s *Server) broadcastEnvelope(msgType protocol.MessageType, payload any) {
 }
 
 func (s *Server) watchLockStateLoop(ctx context.Context) {
-	lastLocked := s.plat.LockStatus().ScreenLocked
+	lastLocked, lastBlocked := s.plat.LockStatus().ScreenLocked, s.inputBlockedBy()
 	tk := time.NewTicker(1200 * time.Millisecond)
 	defer tk.Stop()
 	for {
@@ -959,8 +969,9 @@ func (s *Server) watchLockStateLoop(ctx context.Context) {
 				continue
 			}
 			curLocked := s.plat.LockStatus().ScreenLocked
-			if curLocked != lastLocked {
-				lastLocked = curLocked
+			curBlocked := s.inputBlockedBy()
+			if curLocked != lastLocked || curBlocked != lastBlocked {
+				lastLocked, lastBlocked = curLocked, curBlocked
 				s.broadcastEnvelope(protocol.MsgStateSnapshot, s.Snapshot())
 			}
 		}
