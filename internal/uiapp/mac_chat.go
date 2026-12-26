@@ -76,10 +76,11 @@ type macChatState struct {
 	chatScroll ui.ScrollState
 	chatPasted map[string][]pastedPicture // over the box, by who it is for
 	pastedSeq  int
-	homeChat   bool // the 主页 last drawn shows the conversation
-	homeChatW  float32
-	chatPanel  bool // chatScroll is of the 主页's
-	chatDelAsk chatDelete
+	homeChat    bool // the 主页 last drawn shows the side panel
+	homeChatW   float32
+	homeSideTab int  // 0: 会话, 1: 终端, 2: 窗口
+	chatPanel   bool // chatScroll is of the 主页's
+	chatDelAsk  chatDelete
 }
 
 // chatHost is the connected computer's id, which chat items belong to.
@@ -206,7 +207,7 @@ func (a *App) chatOnScreen() bool {
 		return false
 	case a.page == navChat:
 		return true
-	case a.page != navDevices || !a.homeChat || a.showingAllDevices():
+	case a.page != navDevices || !a.homeChat || a.homeSideTab != 0 || a.showingAllDevices():
 		return false
 	}
 	d := a.chosenDevice()

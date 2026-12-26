@@ -1463,5 +1463,7 @@
   "常用窗口": "Pinned Windows",
   "点击右上角「新建窗口」快速打开电脑上的应用": "Click New Window to open an app on the computer",
   "连上后可在这里直接打开电脑上的应用窗口": "Connect to open app windows on the computer",
-  "进入 →": "Open →"
+  "进入 →": "Open →",
+  "暂无活动终端": "No active terminals",
+  "点击下方按钮快速开启远程终端": "Click below to open a remote terminal"
 }

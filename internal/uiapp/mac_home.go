@@ -123,27 +123,196 @@ func (a *App) homeChatTo(d sideDevice, w float32) chatTo {
 func (a *App) renderHomeChat(c *ui.Context, d sideDevice, w float32) {
 	t := c.Theme()
 	to := a.homeChatTo(d, w)
-	if !a.chatAway(to) {
+	server := d.kind == devPC && d.pc.server
+	if server && a.homeSideTab == 2 {
+		a.homeSideTab = 0
+	}
+	if a.homeSideTab == 0 && !a.chatAway(to) {
 		a.chatUnread = 0
 		a.askChatClipboard()
 	}
 	borderCol := t.Text.Alpha(0.12)
 	ui.Column(c.Key("home-chat")).FillWidth().Grow(1).Basis(0).MinHeight(0).Radius(16).Clip().
 		Background(glassFill(t)).Border(0.5, t.Text.Alpha(0.14)).Children(func() {
-		ui.Row(c).FillWidth().Height(42).Padding(0, 6, 0, 14).Shrink(0).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr("传输与剪贴板")).FontSize(13).FontWeight(600).Grow(1).SingleLine()
-			if barIcon(c, "home-chat-open", "arrow.up.left.and.arrow.down.right", svgExpand, tr("打开会话"), false).Clicked() {
-				a.openTab(d, navChat)
+		// Header: 3-tab segmented switcher (会话 / 终端 / 窗口) + expand + close
+		ui.Row(c).FillWidth().Height(42).Padding(0, 6, 0, 10).Gap(6).Shrink(0).AlignItems(ui.Center).Children(func() {
+			type sideTab struct {
+				idx   int
+				label string
+				page  navPage
+			}
+			tabs := []sideTab{
+				{0, tr("会话"), navChat},
+				{1, tr("终端"), navTerminals},
+			}
+			if !server {
+				tabs = append(tabs, sideTab{2, tr("窗口"), navWindows})
+			}
+			ui.Row(c.Key("home-side-tabs")).Height(28).Padding(2).Radius(8).Gap(2).Shrink(0).AlignItems(ui.Center).Background(t.Text.Alpha(0.06)).Children(func() {
+				for _, tb := range tabs {
+					active := a.homeSideTab == tb.idx
+					b := ui.ButtonBase(c.Key(fmt.Sprintf("home-side-tab-%d", tb.idx))).Height(24).Padding(0, 9).Radius(6).Center().
+						Label(tb.label).Selected(active).FocusRing(false)
+					if active {
+						bg := ui.RGB(255, 255, 255)
+						if t.Dark {
+							bg = ui.RGBA(255, 255, 255, 0.16)
+						}
+						b.Background(bg)
+					} else if b.Hovered() {
+						b.Background(t.Text.Alpha(0.05))
+					}
+					b.Children(func() {
+						weight, col := 400, t.TextMuted
+						if active {
+							weight, col = 600, t.Text
+						}
+						ui.Text(c, tb.label).FontSize(12).FontWeight(weight).TextColor(col).SingleLine()
+						if tb.idx == 0 && !active && !a.chatAway(to) && a.chatUnread > 0 {
+							ui.Box(c).Absolute().Right(3).Top(3).Size(5, 5).Radius(2.5).Background(t.Danger)
+						}
+					})
+					if b.Clicked() {
+						a.homeSideTab = tb.idx
+					}
+				}
+			})
+			ui.Spacer(c)
+
+			expandLabel, expandPage := tr("打开会话"), navChat
+			switch a.homeSideTab {
+			case 1:
+				expandLabel, expandPage = tr("打开终端"), navTerminals
+			case 2:
+				expandLabel, expandPage = tr("打开窗口"), navWindows
+			}
+			if barIcon(c, "home-chat-open", "arrow.up.left.and.arrow.down.right", svgExpand, expandLabel, false).Clicked() {
+				a.openTab(d, expandPage)
 			}
 			if barIcon(c, "home-chat-close", "xmark", svgClose, tr("收起会话"), false).Clicked() {
 				a.showHomeChat(false)
 			}
 		})
 		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(borderCol)
-		// Pinned deduplicated remote clipboard card at top of the drawer.
-		a.renderPinnedClipboardCard(c, to, borderCol)
-		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(borderCol)
-		a.renderChat(c, to)
+
+		switch a.homeSideTab {
+		case 1:
+			a.renderHomeSideTerminals(c, d, w)
+		case 2:
+			a.renderHomeSideWindows(c, d, w)
+		default:
+			// Pinned deduplicated remote clipboard card at top of the drawer.
+			a.renderPinnedClipboardCard(c, to, borderCol)
+			ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(borderCol)
+			a.renderChat(c, to)
+		}
+	})
+}
+
+func (a *App) renderHomeSideTerminals(c *ui.Context, d sideDevice, w float32) {
+	t := c.Theme()
+	tiles := a.homeTermTiles(c, d)
+	innerW := max(180, w-24)
+	ui.Column(c.Key("home-side-terms")).Grow(1).Basis(0).FillWidth().MinHeight(0).Children(func() {
+		ui.Scroll(c.Key("home-side-terms-scroll")).Grow(1).Basis(0).FillWidth().Children(func() {
+			ui.Column(c).FillWidth().Padding(12, 12).Gap(10).Children(func() {
+				if len(tiles) == 0 {
+					ui.Column(c).FillWidth().Padding(28, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+						sf(c, "apple.terminal", svgTerminal, 22).Color(t.TextMuted)
+						ui.Text(c, tr("暂无活动终端")).FontSize(13).FontWeight(500).TextColor(t.TextMuted)
+						ui.Text(c, tr("点击下方按钮快速开启远程终端")).FontSize(11.5).TextColor(t.TextMuted).TextAlign(ui.Center)
+					})
+					return
+				}
+				for _, tile := range tiles {
+					renderHomeTile(c, tile, innerW, 68)
+				}
+			})
+		})
+		if d.kind == devPC {
+			ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(t.Text.Alpha(0.10))
+			ui.Row(c).FillWidth().Padding(10, 12).Shrink(0).Children(func() {
+				b := homeSectionBtn(c, "side-new-term", tr("新建终端")).FillWidth().Height(32).Center()
+				if b.Clicked() {
+					a.startNew(d, newTerm)
+				}
+			})
+		}
+	})
+}
+
+func (a *App) renderHomeSideWindows(c *ui.Context, d sideDevice, w float32) {
+	t := c.Theme()
+	connected := d.kind == devPC && a.conn != nil && a.sideConnected(d.pc)
+	type winCard struct {
+		app protocol.AppEntry
+		win protocol.WindowInfo
+	}
+	var wins []winCard
+	if connected {
+		for _, app := range a.snapshot.Apps {
+			if app.Category == protocol.CategoryTerminal {
+				continue
+			}
+			for _, win := range app.Windows {
+				wins = append(wins, winCard{app: app, win: win})
+			}
+		}
+	}
+	ui.Column(c.Key("home-side-wins")).Grow(1).Basis(0).FillWidth().MinHeight(0).Children(func() {
+		ui.Scroll(c.Key("home-side-wins-scroll")).Grow(1).Basis(0).FillWidth().Children(func() {
+			ui.Column(c).FillWidth().Padding(12, 12).Gap(8).Children(func() {
+				if len(wins) == 0 {
+					ui.Column(c).FillWidth().Padding(28, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+						sf(c, "macwindow", svgWindow, 22).Color(t.TextMuted)
+						hint := tr("连上后可在这里直接打开电脑上的应用窗口")
+						if connected {
+							hint = tr("电脑上当前没有打开的窗口")
+						}
+						ui.Text(c, hint).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center)
+					})
+					return
+				}
+				for _, it := range wins {
+					sub := cleanWindowTitle(it.win.Title)
+					if strings.EqualFold(sub, cleanWindowTitle(it.app.Name)) {
+						sub = ""
+					}
+					edge := t.Text.Alpha(0.10)
+					card := ui.ButtonBase(c.Key(fmt.Sprintf("side-win-%d", it.win.WindowID))).FillWidth().Height(48).
+						Padding(0, 10).Radius(11).Gap(9).AlignItems(ui.Center).
+						Label(it.app.Name).FocusRing(false)
+					if card.Hovered() {
+						edge = macAccent(t).Alpha(0.5)
+					}
+					card.Background(glassFill(t)).Border(0.5, edge)
+					card.Children(func() {
+						ui.Box(c).Size(26, 26).Radius(7).Shrink(0).Center().Background(t.Text.Alpha(0.06)).Children(func() {
+							a.renderAppIcon(c, it.app, 18)
+						})
+						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+							ui.Text(c, it.app.Name).FontSize(12.5).FontWeight(500).SingleLine()
+							if sub != "" {
+								ui.Text(c, sub).FontSize(11).TextColor(t.TextMuted).SingleLine()
+							}
+						})
+						sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted)
+					})
+					if card.Clicked() {
+						a.openWindowStream(it.win)
+					}
+				}
+			})
+		})
+		if d.kind == devPC && a.canNewWindow(d) {
+			ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(t.Text.Alpha(0.10))
+			ui.Row(c).FillWidth().Padding(10, 12).Shrink(0).Children(func() {
+				b := homeSectionBtn(c, "side-new-win", tr("新建窗口")).FillWidth().Height(32).Center()
+				if b.Clicked() {
+					a.startNew(d, newWindow)
+				}
+			})
+		}
 	})
 }
 
