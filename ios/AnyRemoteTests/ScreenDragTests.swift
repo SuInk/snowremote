@@ -138,6 +138,34 @@ final class TailscaleAddressTests: XCTestCase {
         XCTAssertEqual(one.height(at: 402), 709)
         XCTAssertEqual(one.height(at: 756), 330)
         XCTAssertEqual(KnownHeights(store: store, version: "2").height(at: 402), 0)
+        XCTAssertEqual(one.height(at: 402, fill: true), 0) // 铺满 is taller
+        one.keep(CGSize(width: 402, height: 809), fill: true)
+        XCTAssertEqual(one.height(at: 402, fill: true), 809)
+        XCTAssertEqual(one.height(at: 402), 709)
+    }
+
+    func testTheComputersScreenHasThePhonesPixels() {
+        // iPhone 16: 1179 pixels across, two of the computer's to a point.
+        let area = CGSize(width: 393, height: 793)
+        XCTAssertTrue(ScreenRoom.large.screen(for: area, scale: 3) == (590, 1190))
+        XCTAssertTrue(ScreenRoom.large.screen(for: CGSize(width: 793, height: 393), scale: 3) == (1190, 590))
+        XCTAssertTrue(ScreenRoom.medium.screen(for: area, scale: 3) == (786, 1586))
+        XCTAssertTrue(ScreenRoom.wide.screen(for: area, scale: 3) == (952, 1920)) // as tall as it can be, in the same shape
+        XCTAssertTrue(ScreenRoom.large.screen(for: CGSize(width: 375, height: 600), scale: 2) == (600, 960)) // an iPhone SE
+        XCTAssertTrue(ScreenRoom.large.screen(for: .zero, scale: 3) == (0, 0))
+        // And the picture is sent with all of them: 1024 of 1179 blurred the text.
+        XCTAssertEqual(StreamSession.widthCap(pixels: 1179), 1180)
+    }
+
+    func testAPictureOfThePhonesPixelsIsNotStretched() throws {
+        let area = CGRect(x: 0, y: 0, width: 393, height: 793)
+        let r = try XCTUnwrap(PixelFit.rect(picture: CGSize(width: 1180, height: 2380), in: area, scale: 3))
+        XCTAssertEqual(r.width * 3, 1180, accuracy: 0.001)
+        XCTAssertEqual(r.height * 3, 2380, accuracy: 0.001)
+        XCTAssertEqual(r.minX * 3, (r.minX * 3).rounded(), accuracy: 0.001)
+        XCTAssertLessThanOrEqual(r.minX, 0) // no gap at a side
+        XCTAssertGreaterThanOrEqual(r.maxX, area.maxX - 0.001)
+        XCTAssertNil(PixelFit.rect(picture: CGSize(width: 1024, height: 2066), in: area, scale: 3)) // fewer: stretched
     }
 
     @MainActor func testTheKeyboardSlidingOutIsNotMeasured() {

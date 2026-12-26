@@ -25,6 +25,8 @@ import androidx.compose.material.icons.outlined.AdsClick
 import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.FormatSize
+import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.HorizontalSplit
 import androidx.compose.material.icons.outlined.Keyboard
@@ -92,6 +94,8 @@ val DisplayItem.icon: ImageVector
         DisplayItem.TURN -> Icons.Outlined.ScreenRotation
         DisplayItem.FIT_WIDTH -> Icons.Outlined.SwapHoriz
         DisplayItem.QUALITY -> Icons.Outlined.HighQuality
+        DisplayItem.FILL -> Icons.Outlined.Fullscreen
+        DisplayItem.ROOM -> Icons.Outlined.FormatSize
     }
 
 /// What 显示 has, in a list. Everything is a tap (arrows, hide, add); the handle drags too. Changes

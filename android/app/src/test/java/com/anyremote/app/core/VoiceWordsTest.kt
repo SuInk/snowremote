@@ -18,5 +18,7 @@ class VoiceWordsTest {
     fun listensForChineseWhereItIsSpoken() {
         assertEquals("zh-Hans-SG", VoiceController.spoken(listOf("en-SG", "zh-Hans-SG")))
         assertEquals("en-US", VoiceController.spoken(listOf("en-US", "ja-JP")))
+        assertEquals("en-US", VoiceController.toUse("en-US", listOf("zh-Hans-SG"))) // picked
+        assertEquals("zh-Hans-SG", VoiceController.toUse("", listOf("en-SG", "zh-Hans-SG")))
     }
 }

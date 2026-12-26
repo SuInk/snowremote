@@ -6,6 +6,18 @@ import XCTest
         XCTAssertTrue(CardSwipe.sideways(CGSize(width: -20, height: 5)))
         XCTAssertFalse(CardSwipe.sideways(CGSize(width: -16, height: 14)))
         XCTAssertFalse(CardSwipe.sideways(CGSize(width: 0, height: 20)))
+        XCTAssertTrue(CardSwipe.sideways(CGSize(width: -7, height: 5))) // a thumb's bow
+        XCTAssertLessThan(CardSwipe.slack, 10) // before the list scrolls
+    }
+
+    func testACardThatGoesAwayLetsTheListScrollAgain() {
+        let all = CardSwipes(), one = UUID(), other = UUID()
+        all.drag(one, sideways: true)
+        XCTAssertTrue(all.dragging)
+        all.drag(other, sideways: false) // another one going away changes nothing
+        XCTAssertTrue(all.dragging)
+        all.drag(one, sideways: false)
+        XCTAssertFalse(all.dragging)
     }
 
     func testStaysWithinItsButtons() {

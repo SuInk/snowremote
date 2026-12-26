@@ -74,9 +74,11 @@ enum class BarGroup(val title: String) {
 
 /// A choice in 屏幕. The iPhone has one more way for the picture to lie: 掌机半屏.
 enum class DisplayItem(override val id: String, override val title: String) : EditableItem {
-    // How the picture lies on the phone, one of the first two at a time; then its quality.
+    // How the picture lies on the phone, one of the first two at a time; then the rest of it.
     REFLOW("reflow", "跟随手机"),
     FIT_WIDTH("fitWidth", "跟随电脑"),
+    FILL("fill", "铺满"),
+    ROOM("room", "大小"),
     TURN("turn", "显示方向"),
     QUALITY("quality", "画质");
 

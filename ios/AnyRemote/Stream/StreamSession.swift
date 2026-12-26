@@ -497,6 +497,11 @@ final class StreamSession: ObservableObject {
         }
     }
     @Published private(set) var hasPicture = false
+    /// What was on this phone's screen when it switched here from another window or screen of the same
+    /// computer: shown until the first picture, instead of nothing.
+    let before: Picture?
+    /// The newest picture of the stream in front, and whose it is.
+    private static var latest: (session: ObjectIdentifier, host: String, picture: Picture)?
     @Published private(set) var frameSize: CGSize = .zero
     /// The space the picture has on the phone (keyboard down), which reflow shapes the window like.
     var viewport: CGSize = .zero {
@@ -504,8 +509,8 @@ final class StreamSession: ObservableObject {
             if Self.turns(turned, mode, in: viewport) != Self.turns(turned, mode, in: oldValue) {
                 DispatchQueue.main.async { [weak self] in self?.objectWillChange.send() } // the bar's words turn
             }
-            let reshaped = shape.take(viewport, known: target.isDesktop ? KnownHeights().height(at: viewport.width) : 0)
-            if reshaped, target.isDesktop { KnownHeights().keep(shape.size) }
+            let reshaped = shape.take(viewport, known: target.isDesktop ? KnownHeights().height(at: viewport.width, fill: fill) : 0)
+            if reshaped, target.isDesktop { KnownHeights().keep(shape.size, fill: fill) }
             guard mode == .reflow, running, viewport.width > 0 else { return }
             if target.isDesktop {
                 // The computer's phone-shaped screen follows: made on the first measure, turned
@@ -523,6 +528,25 @@ final class StreamSession: ObservableObject {
         }
     }
     private var shape = DesktopShape()
+    /// A finger came down on the picture.
+    var onTouch: (() -> Void)?
+
+    /// How much the computer's phone-shaped screen has on it.
+    @Published var room: ScreenRoom {
+        didSet {
+            guard room != oldValue else { return }
+            own.room = room.rawValue
+            if running, target.isDesktop, mode == .reflow { pushSettings(restart: false) }
+        }
+    }
+    /// 铺满: the whole desktop's picture goes on under the toolbar, down to the phone's edge.
+    @Published var fill: Bool {
+        didSet {
+            guard fill != oldValue else { return }
+            own.fill = fill
+            shape = DesktopShape() // less height is a new shape this time
+        }
+    }
     /// The phone's keyboard is up for typing to the computer.
     @Published var keyboardUp = false { didSet { if !keyboardUp { command = false } } }
     /// ⌘ is held for the next key, as the terminal's Ctrl is.
@@ -584,6 +608,9 @@ final class StreamSession: ObservableObject {
         // Half a screen (split) shows the whole window, as it is: no trackpad, not turned.
         mode = alongside ? .fitWidth : target.isDesktop ? PortraitMode.desktop(own) : PortraitMode.window(own)
         turned = !alongside && PortraitMode.turned(own, desktop: target.isDesktop)
+        before = alongside || PortraitMode.turned(own, desktop: target.isDesktop) || Self.latest?.host != model.connection.host.hostID ? nil : Self.latest?.picture
+        room = ScreenRoom.of(own)
+        fill = own.fill ?? true
         quality = StreamQuality(rawValue: own.quality ?? d.string(forKey: "streamQuality") ?? "") ?? .auto
         if let p = own.privacy { privacy = p }
         // From Wi-Fi to cellular with the stream going on (Tailscale keeps the connection), or back.
@@ -605,6 +632,9 @@ final class StreamSession: ObservableObject {
             let size = img.size
             if size != self.frameSize { self.frameSize = size }
             if !self.hasPicture { self.hasPicture = true }
+            if self.running, !self.alongside, !self.turned, let host = self.model?.connection.host.hostID {
+                Self.latest = (ObjectIdentifier(self), host, img)
+            }
             self.onImage?(img)
         }
     }
@@ -645,6 +675,7 @@ final class StreamSession: ObservableObject {
 
     func stop() {
         running = false
+        if Self.latest?.session == ObjectIdentifier(self) { Self.latest = nil }
         stopFling()
         core?.setWindowSink(windowID, s: nil)
         if alongside {
@@ -692,8 +723,13 @@ final class StreamSession: ObservableObject {
     private var widthWork: DispatchWorkItem?
 
     private func widthCap(for points: CGFloat) -> Int {
-        let px = points * min(UIScreen.main.scale, 2.5)
-        return max(640, Int((px / 64).rounded(.up)) * 64)
+        Self.widthCap(pixels: points * UIScreen.main.scale)
+    }
+
+    /// As many pixels as the phone shows it with: fewer are blown up again there, and more scaled down
+    /// twice, both of which blur small text.
+    nonisolated static func widthCap(pixels: CGFloat) -> Int {
+        max(640, Int((pixels / 2).rounded(.up)) * 2)
     }
 
     /// This phone failed to decode full colour once: plain HEVC from then on.
@@ -707,11 +743,10 @@ final class StreamSession: ObservableObject {
         return quality.fullColour(direct: !c.throughRelay) ? "hevc444" : "hevc"
     }
 
-    /// The picture area a whole screen is shaped like (跟随手机), in points; zero: the screen as it is.
+    /// The size of the computer's phone-shaped screen (跟随手机), in its points; zero: the screen as it is.
     private var displayFit: (Int, Int) {
         guard target.isDesktop, mode == .reflow, viewport.width > 0, viewport.height > 0 else { return (0, 0) }
-        let fit = laid(shape.size)
-        return (Int(fit.width.rounded()), Int(fit.height.rounded()))
+        return room.screen(for: laid(shape.size), scale: UIScreen.main.scale)
     }
 
     /// The screen is to be phone-shaped, but the picture area's shape isn't known yet.
@@ -732,7 +767,8 @@ final class StreamSession: ObservableObject {
         // The computer sends more than 60 a second only with boost, and while the network has room.
         if boost, UIScreen.main.maximumFramesPerSecond >= 120 { fps = 120 }
         let (fitW, fitH) = displayFit
-        core?.setDisplayFit(fitW, height: fitH)
+        // Its own size, not just the shape: the phone knows how many pixels it has.
+        core?.setDisplaySize(fitW, height: fitH)
         core?.setPrivacy(privacy)
         let codec = self.codec
         if codec != sentCodec {

@@ -100,6 +100,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -164,6 +165,7 @@ import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -238,6 +240,9 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     var turned by remember(target.windowId) { mutableStateOf(own.turned == true) }
     // 隐私屏保: the computer's own screens go black while this phone watches its whole desktop.
     var privacy by remember { mutableStateOf(own.privacy ?: prefs.getBoolean("desktopPrivacy", true)) }
+    // 大小 and 铺满, of the whole desktop.
+    var room by remember(target.windowId) { mutableStateOf(ScreenRoom.of(own.room)) }
+    var fill by remember(target.windowId) { mutableStateOf(own.fill != false) }
     var quality by remember(target.windowId) { mutableStateOf(StreamQuality.of(own.quality ?: prefs.getString(StreamQuality.KEY, null))) }
     // 鼠标 (whole desktop): a cursor moved like a trackpad, as on the iPhone; 触摸 taps where the finger is.
     var pointer by remember { mutableStateOf(isDesktop && prefs.getBoolean("desktopPointer", true)) }
@@ -279,7 +284,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     }
     val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted && !voice.start(voiceTarget)) {
-            runCatching { fallbackSpeechLauncher.launch(VoiceController.recognizerIntent()) }
+            runCatching { fallbackSpeechLauncher.launch(VoiceController.recognizerIntent(context)) }
         }
     }
 
@@ -357,6 +362,24 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         over = what
         fromDisplay = true
     }
+    fun pick(r: ScreenRoom) {
+        room = r
+        model.setPrefs(hostId, model.prefsOf(hostId).copy(room = r.id))
+    }
+    fun toggleFill() {
+        fill = !fill
+        model.setPrefs(hostId, model.prefsOf(hostId).copy(fill = fill))
+    }
+    // 铺满: the picture goes down to the phone's edge, and the toolbar comes over it when asked for
+    // (BarTab), until the picture is touched.
+    var barOut by remember(target.windowId) { mutableStateOf(false) }
+    val fills = isDesktop && fill && split == null
+    val barShown = !fills || barOut || typing || skydive || !voice.isIdle || LiveMicrophone.active || askMic
+    fun touched() {
+        if (!barOut) return
+        barOut = false
+        over = null
+    }
     fun pick(q: StreamQuality) {
         quality = q
         model.setPrefs(hostId, model.prefsOf(hostId).copy(quality = q.id)) // as the display mode
@@ -374,7 +397,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     }
     fun speak() {
         if (!voice.hasMicPermission()) micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-        else if (!voice.start(voiceTarget)) runCatching { fallbackSpeechLauncher.launch(VoiceController.recognizerIntent()) }
+        else if (!voice.start(voiceTarget)) runCatching { fallbackSpeechLauncher.launch(VoiceController.recognizerIntent(context)) }
     }
     // The picture lies on its side: the words here turn with it, at the phone's narrow edge as before.
     val barTurned = turned && split == null && LocalConfiguration.current.run { screenHeightDp > screenWidthDp }
@@ -480,14 +503,16 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             model.snapshot?.host?.takeIf { permissionsMissing(it) }?.let {
                 com.anyremote.app.ui.PermissionBanner(it, Modifier.statusBarsPadding().padding(start = 12.dp, end = 12.dp, top = 8.dp), compact = true)
             }
-            Column(Modifier.weight(1f).fillMaxWidth().statusBarsPadding()) {
+            // The bar under the picture, or, with 铺满, over its end. Not while typing: it needs the room.
+            PictureAndBar(over = fills && !typing, Modifier.weight(1f).fillMaxWidth(), picture = {
+            Column(Modifier.fillMaxSize().statusBarsPadding()) {
                 StreamPane(
-                    model, target, alongside = false, mode = mode, turned = turned, quality = quality, privacy = privacy, typing = typing,
+                    model, target, alongside = false, mode = mode, turned = turned, room = room, fill = fills, quality = quality, privacy = privacy, typing = typing,
                     active = split != null && !splitActive,
                     cursor = if (pointer) cursor else null,
                     pointerPicture = events.pointerPicture,
                     label = target.title,
-                    onActivate = { if (split != null) splitActive = false },
+                    onActivate = { if (split != null) splitActive = false; touched() },
                     onStarted = { mainStarts++ },
                     onResized = { mainResized = it },
                     onLeave = { model.streaming = null },
@@ -509,14 +534,9 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                 }
             }
 
-            if (networkShown) NetworkStatusSheet(
-                networkStatus(), networkPinned,
-                onPinned = { networkPinned = it; prefs.edit().putBoolean(NetworkStatus.PINNED, it).apply() },
-                onDismiss = { networkShown = false },
-            )
-
+            }) {
             // Keys, typing, and leaving.
-            Column(Modifier.fillMaxWidth().onSizeChanged { barHeight = it.height }.background(Color(0xFF111113)).navigationBarsPadding().imePadding()) {
+            if (barShown) Column(Modifier.fillMaxWidth().onSizeChanged { barHeight = it.height }.background(Color(0xFF111113)).pointerInput(Unit) {}.navigationBarsPadding().imePadding()) {
                 LiveMicControls(model, askMic) { askMic = false }
                 if (skydive) {
                     SkydiveBar(model, { askMic = true }) { skydive = false }
@@ -620,7 +640,14 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     }
                 } }
             }
+            }
         }
+        if (networkShown) NetworkStatusSheet(
+            networkStatus(), networkPinned,
+            onPinned = { networkPinned = it; prefs.edit().putBoolean(NetworkStatus.PINNED, it).apply() },
+            onDismiss = { networkShown = false },
+        )
+        if (!barShown) BarTab(Modifier.align(Alignment.CenterEnd)) { barOut = true }
         val above = with(LocalDensity.current) { barHeight.toDp() } + 8.dp
         // On its side the phone has little height: what doesn't fit is scrolled to.
         val panelMax = (LocalConfiguration.current.screenHeightDp.dp - above - 40.dp).coerceAtLeast(160.dp)
@@ -678,12 +705,20 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                 PanelTile(Icons.AutoMirrored.Filled.ArrowForward, "右桌面", description = "切到右边的桌面") { model.switchSpace(1L) }
                 Spacer(Modifier.weight(1f))
             }
-            display.visible.chunked(4).forEach { row ->
+            display.visible.filter {
+                when (it) { // has something to do on this screen
+                    DisplayItem.FILL -> isDesktop
+                    DisplayItem.ROOM -> isDesktop && mode == PortraitMode.REFLOW && model.snapshot?.host?.os == "darwin"
+                    else -> true
+                }
+            }.chunked(4).forEach { row ->
                 PanelRow {
                     row.forEach { d ->
                         val m = d.mode
                         when (d) {
                             DisplayItem.QUALITY -> PanelTile(d.icon, d.title, description = "画质：${quality.title}") { fromDisplay(Over.QUALITY) }
+                            DisplayItem.ROOM -> PanelTile(d.icon, d.title, description = "大小：${room.title}") { fromDisplay(Over.ROOM) }
+                            DisplayItem.FILL -> PanelTile(d.icon, d.title, fill) { toggleFill() }
                             DisplayItem.TURN -> PanelTile(d.icon, if (turned) "方向：横" else "方向：竖", turned, description = "显示方向：${if (turned) "横" else "竖"}") { turn() }
                             else -> if (m != null) PanelTile(d.icon, m.title, m == mode) { showAs(m) }
                         }
@@ -697,6 +732,10 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             PanelTitle("画质", toDisplay, "收起", close)
             ChoiceRows(StreamQuality.entries.map { q -> Triple(q.title, q == quality) { pick(q) } })
             PanelHeading(quality.detail)
+        }
+        if (over == Over.ROOM && quiet) Panel(overPanel, panelMax) {
+            PanelTitle("大小", toDisplay, "收起", close)
+            ChoiceRows(ScreenRoom.entries.map { r -> Triple(r.title, r == room) { pick(r) } })
         }
         // Which window goes in the lower half.
         if (over == Over.SPLIT && quiet) Panel(overPanel, panelMax) {
@@ -833,7 +872,35 @@ internal fun Modifier.tapped(name: String, on: Boolean, onHeld: (() -> Unit)? = 
 }
 
 /// What is open above the row under a remote screen.
-private enum class Over { MORE, CUSTOMIZE, APPS, DISPLAY, MOUSE, KEYS, QUALITY, SPLIT }
+private enum class Over { MORE, CUSTOMIZE, APPS, DISPLAY, MOUSE, KEYS, QUALITY, ROOM, SPLIT }
+
+/// A remote picture and the bar at the bottom: under it, or over its end, so that the picture stays as
+/// large when the bar comes and goes.
+@Composable
+private fun PictureAndBar(over: Boolean, modifier: Modifier, picture: @Composable () -> Unit, bar: @Composable () -> Unit) {
+    Layout(contents = listOf(picture, bar), modifier = modifier) { (pictures, bars), room ->
+        val b = bars.map { it.measure(room.copy(minHeight = 0)) }
+        val taken = if (over) 0 else b.sumOf { it.height }
+        val h = (room.maxHeight - taken).coerceAtLeast(0)
+        val p = pictures.map { it.measure(room.copy(minHeight = h, maxHeight = h)) }
+        layout(room.maxWidth, room.maxHeight) {
+            p.forEach { it.place(0, 0) }
+            var y = room.maxHeight - b.sumOf { it.height }
+            b.forEach { it.place(0, y); y += it.height }
+        }
+    }
+}
+
+/// At the phone's edge while the picture has all of the screen: brings the toolbar.
+@Composable
+private fun BarTab(modifier: Modifier, show: () -> Unit) {
+    Box(contentAlignment = Alignment.CenterEnd, modifier = modifier.size(48.dp, 76.dp).tapped("显示工具栏", false, onClick = show)) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(24.dp, 56.dp).background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp)),
+        ) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, null, tint = Color.White, modifier = Modifier.size(20.dp)) }
+    }
+}
 
 /// What holding a button of that row does: opens 定制工具栏.
 private val LocalRowHeld = compositionLocalOf<(() -> Unit)?> { null }
@@ -1195,6 +1262,8 @@ private fun ColumnScope.StreamPane(
     alongside: Boolean,
     mode: PortraitMode,
     turned: Boolean = false,
+    room: ScreenRoom = ScreenRoom.LARGE,
+    fill: Boolean = false,
     quality: StreamQuality,
     privacy: Boolean,
     typing: Boolean,
@@ -1215,6 +1284,11 @@ private fun ColumnScope.StreamPane(
     val core = model.core
     val haptic = LocalHapticFeedback.current
     var videoSize by remember(target.windowId) { mutableStateOf(IntSize.Zero) }
+    // Another window or screen: the last picture stays, in its shape, until the new one's first.
+    var lastSize by remember { mutableStateOf(IntSize.Zero) }
+    val shownSize = if (videoSize == IntSize.Zero) lastSize else videoSize
+    val switched = remember(target.windowId) { lastSize != IntSize.Zero }
+    val screen = remember { DecoderScreen() }
     var jpeg by remember(target.windowId) { mutableStateOf<Bitmap?>(null) }
     var scale by remember(target.windowId) { mutableFloatStateOf(1f) }
     var offset by remember(target.windowId) { mutableStateOf(Offset.Zero) }
@@ -1228,6 +1302,7 @@ private fun ColumnScope.StreamPane(
     var resized by remember(target.windowId) { mutableStateOf(false) }
     val currentMode by rememberUpdatedState(mode)
     val currentPrivacy by rememberUpdatedState(privacy)
+    val currentRoom by rememberUpdatedState(room)
     val q by rememberUpdatedState(quality)
     val activate by rememberUpdatedState(onActivate)
     val longPressMs = LocalViewConfiguration.current.longPressTimeoutMillis
@@ -1243,7 +1318,12 @@ private fun ColumnScope.StreamPane(
 
     val decoder = remember(target.windowId) {
         VideoDecoder(
-            onSize = { w, h -> if (w > 0 && h > 0) videoSize = IntSize(w, h) },
+            onSize = { w, h ->
+                if (w > 0 && h > 0) {
+                    videoSize = IntSize(w, h)
+                    lastSize = videoSize
+                }
+            },
             onJpeg = { jpeg = it },
             onBroken = { core?.requestWindowKeyframe(target.windowId) },
         )
@@ -1267,8 +1347,9 @@ private fun ColumnScope.StreamPane(
     fun push(restart: Boolean) {
         val vp = viewport // the state itself: a copy is a frame behind at the first measure
         val fit = isDesktop && currentMode == PortraitMode.REFLOW && vp.width > 0 && vp.height > 0
-        if (fit) core?.setDisplayFit(Math.round(vp.width / density.density).toLong(), Math.round(vp.height / density.density).toLong())
-        else core?.setDisplayFit(0L, 0L)
+        // Its own size, not just the shape: the phone knows how many pixels it has.
+        val (w, h) = if (fit) currentRoom.screen(vp.width, vp.height) else 0 to 0
+        core?.setDisplaySize(w.toLong(), h.toLong())
         core?.setPrivacy(isDesktop && currentPrivacy)
         core?.setBoost(boost())
         if (!restart) {
@@ -1282,6 +1363,7 @@ private fun ColumnScope.StreamPane(
     }
 
     DisposableEffect(target.windowId) {
+        screen.show(decoder)
         core?.setWindowSink(target.windowId, decoder)
         core?.setStreamCodec(VideoDecoder.preferredCodec())
         // 跟随手机 on the whole desktop: the first measure of the picture area starts the stream (below).
@@ -1336,6 +1418,15 @@ private fun ColumnScope.StreamPane(
         var changed by remember { mutableStateOf(false) }
         LaunchedEffect(privacy) {
             if (privacy != first || changed) { changed = true; push(restart = false) }
+        }
+    }
+
+    // 大小 changed.
+    if (isDesktop) {
+        val first = remember { room }
+        var changed by remember { mutableStateOf(false) }
+        LaunchedEffect(room) {
+            if (room != first || changed) { changed = true; push(restart = false) }
         }
     }
 
@@ -1411,13 +1502,13 @@ private fun ColumnScope.StreamPane(
     // Set when the picture is wider than the screen and slides sideways (WideFill). By the screen's
     // size without the keyboard: that coming up leaves text as large as it was.
     val wideFill = if (mode != PortraitMode.REFLOW) null else (if (typing) viewport else boxSize).let {
-        WideFill.scale(videoSize.width.toFloat(), videoSize.height.toFloat(), it.width.toFloat(), it.height.toFloat(), window = !isDesktop)
+        WideFill.scale(shownSize.width.toFloat(), shownSize.height.toFloat(), it.width.toFloat(), it.height.toFloat(), window = !isDesktop)
     }
 
     // Where the picture sits before zooming, in pixels: what each mode makes of the screen.
     val measured: IntSize = run {
-        val vw = videoSize.width.takeIf { it > 0 } ?: 1600
-        val vh = videoSize.height.takeIf { it > 0 } ?: 1000
+        val vw = shownSize.width.takeIf { it > 0 } ?: 1600
+        val vh = shownSize.height.takeIf { it > 0 } ?: 1000
         if (boxSize.width == 0 || boxSize.height == 0) return@run IntSize.Zero
         val bw = boxSize.width.toFloat()
         val bh = boxSize.height.toFloat()
@@ -1748,13 +1839,13 @@ private fun ColumnScope.StreamPane(
     val knownHeights = remember {
         KnownHeights(app.getSharedPreferences("anyremote", Context.MODE_PRIVATE), app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty())
     }
-    var shape by remember { mutableStateOf(DesktopShape()) }
+    var shape by remember(fill) { mutableStateOf(DesktopShape()) } // 铺满 turned off: less height is a new shape
     fun fitTo(size: IntSize) {
         val old = viewport
         if (isDesktop) {
             val across = turned && upright[0]
-            shape = shape.next(size.width, size.height, across, knownHeights.height(if (across) size.height else size.width))
-            knownHeights.keep(shape)
+            shape = shape.next(size.width, size.height, across, knownHeights.height(if (across) size.height else size.width, fill))
+            knownHeights.keep(shape, fill)
             viewport = IntSize(shape.width, shape.height)
             return
         }
@@ -1812,11 +1903,11 @@ private fun ColumnScope.StreamPane(
                         surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                             private var surface: Surface? = null
                             override fun onSurfaceTextureAvailable(t: SurfaceTexture, w: Int, h: Int) {
-                                surface = Surface(t).also { decoder.attach(it) }
+                                surface = Surface(t).also { screen.up(it) }
                             }
                             override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, h: Int) {}
                             override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean {
-                                decoder.detach(surface)
+                                surface?.let { screen.down(it) }
                                 surface?.release()
                                 return true
                             }
@@ -1829,9 +1920,9 @@ private fun ColumnScope.StreamPane(
                 factory = { ctx ->
                     SurfaceView(ctx).apply {
                         holder.addCallback(object : SurfaceHolder.Callback {
-                            override fun surfaceCreated(h: SurfaceHolder) = decoder.attach(h.surface)
+                            override fun surfaceCreated(h: SurfaceHolder) = screen.up(h.surface)
                             override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hh: Int) {}
-                            override fun surfaceDestroyed(h: SurfaceHolder) = decoder.detach(h.surface)
+                            override fun surfaceDestroyed(h: SurfaceHolder) = screen.down(h.surface)
                         })
                     }
                 },
@@ -1893,11 +1984,17 @@ private fun ColumnScope.StreamPane(
         }
         // What the picture waits for, "" when the spinner says enough. Over an old one, or none: takes the touches meant for it, which
         // would do nothing.
+        // Switching usually takes a moment only: no spinner flashes over it.
+        var late by remember(target.windowId) { mutableStateOf(false) }
+        LaunchedEffect(target.windowId) {
+            delay(800)
+            late = true
+        }
         val busy = when {
             lockShown -> null // the lock says it
             !model.connection.answers -> if (model.gaveUp) "连接已断开" else ""
             target.windowId in model.goneWindows -> null // said below
-            videoSize == IntSize.Zero && jpeg == null -> ""
+            videoSize == IntSize.Zero && jpeg == null -> if (switched && !late) null else ""
             target.windowId in model.arranging -> "正在调整窗口…"
             else -> null
         }

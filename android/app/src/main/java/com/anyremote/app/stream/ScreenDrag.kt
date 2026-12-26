@@ -110,14 +110,54 @@ internal data class DesktopShape(val width: Int = 0, val height: Int = 0, val tu
 internal class KnownHeights(private val prefs: android.content.SharedPreferences, version: String) {
     private val start = "desktopHeight.$version."
 
-    fun height(width: Int): Int = prefs.getInt(start + width, 0)
+    /// fill: with 铺满 on, when it is taller.
+    fun height(width: Int, fill: Boolean = false): Int = prefs.getInt(name(width, fill), 0)
 
-    fun keep(shape: DesktopShape) {
+    private fun name(width: Int, fill: Boolean) = start + width + if (fill) "f" else ""
+
+    fun keep(shape: DesktopShape, fill: Boolean = false) {
         val (across, tall) = if (shape.turned) shape.height to shape.width else shape.width to shape.height
-        if (across <= 0 || height(across) == tall) return
+        if (across <= 0 || height(across, fill) == tall) return
         val edit = prefs.edit()
         prefs.all.keys.filter { it.startsWith("desktopHeight.") && !it.startsWith(start) }.forEach { edit.remove(it) }
-        edit.putInt(start + across, tall).apply()
+        edit.putInt(name(across, fill), tall).apply()
+    }
+}
+
+/// How much the computer's phone-shaped screen has on it: more makes everything on it smaller. The
+/// iPhone app has the same (ScreenDrag.swift).
+enum class ScreenRoom(val id: String, val title: String) {
+    LARGE("large", "大字"),
+    MEDIUM("medium", "适中"),
+    WIDE("wide", "更宽");
+
+    /// The computer's screen for a picture area of width × height pixels, in points. At 大字 two of its
+    /// pixels for each of its points are the phone's own pixels, where that is about 600 points across:
+    /// a picture that isn't scaled is as sharp as the phone's own. Other devices get 600.
+    fun screen(width: Int, height: Int): Pair<Int, Int> {
+        if (width <= 0 || height <= 0) return 0 to 0
+        val short = minOf(width, height).toDouble()
+        val long = maxOf(width, height).toDouble()
+        val native = short / 2
+        val base = if (native in 560.0..700.0) native else 600.0
+        val across = minOf(
+            when (this) {
+                LARGE -> base
+                MEDIUM -> base * 4 / 3
+                WIDE -> base * 5 / 3
+            },
+            LONGEST * short / long,
+        )
+        fun even(v: Double) = Math.round(v / 2).toInt() * 2
+        val s = even(across)
+        val l = minOf(LONGEST.toInt(), even(across * long / short))
+        return if (width <= height) s to l else l to s
+    }
+
+    companion object {
+        /// The longest side the computer makes such a screen (platform.exactScreenMax).
+        private const val LONGEST = 1920.0
+        fun of(id: String?): ScreenRoom = entries.firstOrNull { it.id == id } ?: LARGE
     }
 }
 

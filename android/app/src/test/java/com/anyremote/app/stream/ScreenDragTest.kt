@@ -115,4 +115,16 @@ class ScreenDragTest {
         assertEquals(1200f, WideFill.height(820f, 390f, 780f), 0.1f)
         assertEquals(1025f, WideFill.height(820f, 768f, 960f), 0.1f) // a tablet: all of it
     }
+
+    @Test fun theComputersScreenHasThePhonesPixels() {
+        // 1200 pixels across: two of the computer's to a point. The iPhone app's cases, in pixels.
+        assertEquals(600 to 1200, ScreenRoom.LARGE.screen(1200, 2400))
+        assertEquals(590 to 1190, ScreenRoom.LARGE.screen(1179, 2379))
+        assertEquals(1190 to 590, ScreenRoom.LARGE.screen(2379, 1179))
+        assertEquals(786 to 1586, ScreenRoom.MEDIUM.screen(1179, 2379))
+        assertEquals(952 to 1920, ScreenRoom.WIDE.screen(1179, 2379)) // as tall as it can be, in the same shape
+        assertEquals(600 to 1200, ScreenRoom.LARGE.screen(1080, 2160)) // too few for that
+        assertEquals(0 to 0, ScreenRoom.LARGE.screen(0, 0))
+        assertEquals(ScreenRoom.LARGE, ScreenRoom.of(null))
+    }
 }

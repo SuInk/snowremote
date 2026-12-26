@@ -102,13 +102,71 @@ struct KnownHeights {
         return d["heights"] as? [String: Double] ?? [:]
     }
 
-    func height(at width: CGFloat) -> CGFloat { all[String(Int(width.rounded()))] ?? 0 }
+    /// fill: with 铺满 on, when it is taller.
+    func height(at width: CGFloat, fill: Bool = false) -> CGFloat { all[Self.name(width, fill)] ?? 0 }
 
-    func keep(_ size: CGSize) {
-        guard size.width > 0, height(at: size.width) != size.height else { return }
+    private static func name(_ width: CGFloat, _ fill: Bool) -> String { "\(Int(width.rounded()))\(fill ? "f" : "")" }
+
+    func keep(_ size: CGSize, fill: Bool = false) {
+        guard size.width > 0, height(at: size.width, fill: fill) != size.height else { return }
         var heights = all
-        heights[String(Int(size.width.rounded()))] = Double(size.height)
+        heights[Self.name(size.width, fill)] = Double(size.height)
         store.set(["version": version, "heights": heights] as [String: Any], forKey: Self.key)
+    }
+}
+
+/// A picture with as many pixels as the screen has there, give or take the rounding of its sides, is
+/// drawn pixel for pixel: stretched by even one of them, small text blurs.
+enum PixelFit {
+    /// Where it goes, or nil when it has another size. bounds and the answer are in points.
+    static func rect(picture: CGSize, in bounds: CGRect, scale: CGFloat) -> CGRect? {
+        guard scale > 0, abs(picture.width - bounds.width * scale) <= 6, abs(picture.height - bounds.height * scale) <= 6 else { return nil }
+        func side(_ from: CGFloat, _ room: CGFloat, _ pixels: CGFloat) -> CGFloat {
+            ((from * scale).rounded() + ((room * scale - pixels) / 2).rounded(.down)) / scale
+        }
+        return CGRect(x: side(bounds.minX, bounds.width, picture.width), y: side(bounds.minY, bounds.height, picture.height),
+                      width: picture.width / scale, height: picture.height / scale)
+    }
+}
+
+/// How much the computer's phone-shaped screen has on it: more makes everything on it smaller. The
+/// Android app has the same (ScreenDrag.kt).
+enum ScreenRoom: String, CaseIterable, Identifiable {
+    case large, medium, wide
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .large: return "大字"
+        case .medium: return "适中"
+        case .wide: return "更宽"
+        }
+    }
+
+    static func of(_ own: ComputerPrefs) -> ScreenRoom { ScreenRoom(rawValue: own.room ?? "") ?? .large }
+
+    /// The longest side the computer makes such a screen (platform.exactScreenMax).
+    private static let longest = 1920.0
+
+    /// The computer's screen for a picture area of this size, in points. At 大字 two of its pixels for each
+    /// of its points are the phone's own pixels, where that is about 600 points across: a picture that
+    /// isn't scaled is as sharp as the phone's own. Other devices get 600.
+    func screen(for area: CGSize, scale: CGFloat) -> (Int, Int) {
+        guard area.width > 0, area.height > 0 else { return (0, 0) }
+        let short = min(area.width, area.height), long = max(area.width, area.height)
+        let native = short * scale / 2
+        let base = (560...700).contains(native) ? native : 600
+        var across: Double
+        switch self {
+        case .large: across = base
+        case .medium: across = base * 4 / 3
+        case .wide: across = base * 5 / 3
+        }
+        across = min(across, Self.longest * short / long)
+        func even(_ v: Double) -> Int { Int((v / 2).rounded()) * 2 }
+        let s = even(across), l = min(Int(Self.longest), even(across * long / short))
+        return area.width <= area.height ? (s, l) : (l, s)
     }
 }
 

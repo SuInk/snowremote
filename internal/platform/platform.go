@@ -103,7 +103,7 @@ func PhoneScreenSize(width, height int) (int, int) {
 // Limits of a virtual screen of a size picked by the user, in points. The long one is half the
 // pixels a virtual screen can have (PhoneScreen.maxPixels), for two pixels a point.
 const (
-	exactScreenMin = 600
+	exactScreenMin = 560 // half the pixels a phone has across, for a picture that needn't be scaled there
 	exactScreenMax = 1920
 )
 

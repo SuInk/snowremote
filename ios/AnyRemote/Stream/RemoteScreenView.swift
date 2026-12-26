@@ -224,6 +224,9 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         // Reflow shaped the window like this screen, so fill it. If the window still came out a
         // different shape (an app with a minimum width, a window taller than the computer's screen
         // allows), show all of it rather than cut its sides off.
+        if mode == .reflow, !keyboardUp, let whole = PixelFit.rect(picture: CGSize(width: w, height: h), in: bounds, scale: traitCollection.displayScale) {
+            return whole // each of its pixels one of the phone's
+        }
         if mode == .reflow, !keyboardUp, abs((w / h) / (bounds.width / bounds.height) - 1) < 0.03 {
             // The computer's screen has this shape to within a few points (whole points, even
             // sizes, the video's own rounding): stretch it the last bit, so it is all there and
@@ -264,7 +267,9 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func layoutImage() {
-        let r = shownRect()
+        var r = shownRect()
+        let k = max(1, traitCollection.displayScale) // from a whole pixel on, or none of its pixels is the phone's
+        r.origin = CGPoint(x: (r.minX * k).rounded() / k, y: (r.minY * k).rounded() / k)
         if frameSize.width > 0 { onShownWidth?(rotated ? r.height : r.width) }
         if rotated {
             imageLayer.setAffineTransform(.identity)
@@ -684,7 +689,10 @@ struct RemoteScreen: UIViewRepresentable {
         v.onDragEnd = { s.mouseUp(at: $0) }
         v.onScroll = { s.scroll(at: $0, dx: $1, dy: $2) }
         v.onFling = { s.fling(at: $0, vx: $1, vy: $2) }
-        v.onTouchDown = { s.stopFling() }
+        v.onTouchDown = {
+            s.onTouch?()
+            return s.stopFling()
+        }
         v.onViewport = { size in DispatchQueue.main.async { s.viewport = size } }
         v.onShownWidth = { w in s.shownWidth = w }
         v.onCursor = { c, dragging in
