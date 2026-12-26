@@ -783,7 +783,7 @@ func (a *App) renderDesktopPreviewStage(
 			if connected {
 				if a.lastFPS > 0 {
 					liveText = fmt.Sprintf(tr("实时 · %d fps"), int(a.lastFPS))
-				} else {
+				} else if screen == nil || screen != a.wallpaperOf(a.snapshot.Host.HostID) { // the desktop picture stands in until the screen comes
 					liveText = tr("实时预览")
 				}
 			}

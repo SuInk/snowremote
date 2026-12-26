@@ -64,7 +64,7 @@ func TestTuneLimitsFPS(t *testing.T) {
 		want, asked, fps int
 	}{
 		{false, 120, 120, 60}, {true, 120, 120, 120}, {true, 120, 60, 120}, // the ladder's top tiers say 60
-		{true, 120, 30, 30}, {true, 60, 60, 60}, {true, 240, 240, 120}, {false, 15, 15, 15},
+		{true, 120, 30, 30}, {true, 60, 60, 60}, {true, 240, 240, 144}, {false, 15, 15, 15},
 	} {
 		if o := at(x.boost, x.want, x.asked); o.MaxFPS != x.fps || o.Boost != x.boost {
 			t.Errorf("boost %v, screen %d, asked %d: got %d fps, boost %v; want %d", x.boost, x.want, x.asked, o.MaxFPS, o.Boost, x.fps)

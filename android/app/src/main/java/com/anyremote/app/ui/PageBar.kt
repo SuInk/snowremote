@@ -8,6 +8,7 @@ import androidx.compose.runtime.key
 import com.anyremote.app.core.HostInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,9 +30,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -71,6 +74,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -165,19 +169,27 @@ fun ComputerPageBar(title: String, computer: String, back: () -> Unit, actions: 
 )
 
 /// A computer's section header on 窗口 and 终端: a dot, its name, whether it is reachable, and what can
-/// be done with it at the right.
+/// be done with it at the right. With open, a tap on the name folds what is under it.
 @Composable
-fun ComputerHeader(name: String, state: String, on: Boolean, trailing: @Composable () -> Unit = {}) = Row(
+fun ComputerHeader(
+    name: String, state: String, on: Boolean, open: Boolean? = null, onOpen: (Boolean) -> Unit = {}, trailing: @Composable () -> Unit = {},
+) = Row(
     verticalAlignment = Alignment.CenterVertically,
     modifier = Modifier.fillMaxWidth().padding(start = 32.dp, end = 16.dp, top = 12.dp).heightIn(min = 44.dp),
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+    val fold = if (open == null) Modifier else Modifier.clip(RoundedCornerShape(8.dp))
+        .clickable(onClickLabel = if (open) "收起" else "展开", role = Role.Button) { onOpen(!open) }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f).then(fold).heightIn(min = 44.dp)) {
         Box(Modifier.size(7.dp).background(if (on) Color(0xFF30D158) else MaterialTheme.colorScheme.outline, CircleShape))
         Spacer(Modifier.width(7.dp))
         Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         Spacer(Modifier.width(7.dp))
         if (state.isEmpty()) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
         else Text(state, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (open != null) Icon(
+            if (open) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            if (open) "已展开" else "已收起", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp).size(20.dp),
+        )
     }
     trailing()
 }

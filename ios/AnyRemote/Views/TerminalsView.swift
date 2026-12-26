@@ -11,6 +11,7 @@ struct TerminalsView: View {
     @AppStorage(SavedTerminals.key) private var savedRaw = ""
     @AppStorage("terminalOrder") private var sort: ListSort = .manual
     @AppStorage(ManualOrder.key) private var orderRaw = ""
+    @AppStorage(FoldedLists.key) private var foldedRaw = "[]"
 
     var body: some View {
         NavigationStack(path: $model.terminalPath) {
@@ -122,10 +123,11 @@ struct TerminalsView: View {
                 }
             }
             if let snap, q.isEmpty || !calm.isEmpty {
+                let open = FoldedLists.open($foldedRaw, ManualOrder.terminals(here))
                 Section {
-                    ForEach(calm) { SessionRow(session: $0) }
+                    if open.wrappedValue || !q.isEmpty { ForEach(calm) { SessionRow(session: $0) } }
                 } header: {
-                    ComputerHeader(name: name(of: snap), state: "已连接", on: true) {
+                    ComputerHeader(name: name(of: snap), state: "已连接", on: true, open: q.isEmpty && !calm.isEmpty ? open : nil) {
                         if q.isEmpty {
                             HStack(spacing: 0) {
                                 ComputerDots(id: here, name: name(of: snap), page: .terminals).padding(.trailing, 6)
@@ -136,11 +138,15 @@ struct TerminalsView: View {
                 }
             }
             ForEach(actionable) { c in
+                let open = FoldedLists.open($foldedRaw, ManualOrder.terminals(c.id))
                 Section {
-                    ForEach(ordered((last[c.id] ?? []).filter { match($0.name) || match(c.name) },
-                                    ManualOrder.terminals(c.id), id: \.id, name: \.name)) { SavedTerminalRow(terminal: $0, computer: c) }
+                    if open.wrappedValue || !q.isEmpty {
+                        ForEach(ordered((last[c.id] ?? []).filter { match($0.name) || match(c.name) },
+                                        ManualOrder.terminals(c.id), id: \.id, name: \.name)) { SavedTerminalRow(terminal: $0, computer: c) }
+                    }
                 } header: {
-                    ComputerHeader(name: displayName(c), state: model.headerState(c), on: c.found) {
+                    ComputerHeader(name: displayName(c), state: model.headerState(c), on: c.found,
+                                   open: q.isEmpty && last[c.id]?.isEmpty == false ? open : nil) {
                         if q.isEmpty {
                             HStack(spacing: 0) {
                                 ComputerDots(id: c.id, name: displayName(c), page: .terminals).padding(.trailing, 6)

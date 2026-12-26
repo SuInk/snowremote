@@ -72,6 +72,27 @@ class ScreenDragTest {
         assertEquals(null, WideFill.scale(1200f, 2400f, 390f, 780f, window = true))
     }
 
+    @Test fun twoFingersScrollOrPinchButNotBoth() {
+        var two = TwoFingers()
+        two.feed(3f, -5f, 6f)
+        assertEquals(null, two.kind) // shaky fingers, still a tap
+        two.feed(2f, -20f, 9f)
+        assertEquals(TwoFingers.Kind.MOVE, two.kind)
+        assertEquals(false, two.sideways) // straight up: doesn't drift sideways
+        two.feed(30f, -160f, 60f) // the fingers drift apart on a long scroll
+        assertEquals(TwoFingers.Kind.MOVE, two.kind)
+
+        two = TwoFingers()
+        two.feed(6f, 1f, 13f) // one finger stays, the other goes
+        assertEquals(TwoFingers.Kind.PINCH, two.kind)
+
+        two = TwoFingers()
+        two.feed(7f, 6f, 8f)
+        assertEquals(listOf(true, true), listOf(two.sideways, two.upDown)) // slanting: both ways
+        two.feed(9f, 9f, -40f) // it was a pinch after all
+        assertEquals(TwoFingers.Kind.PINCH, two.kind)
+    }
+
     @Test fun lessHeightIsNoNewShapeForTheComputersScreen() {
         val whole = DesktopShape().next(1080, 1900)
         assertEquals(DesktopShape(1080, 1900), whole)

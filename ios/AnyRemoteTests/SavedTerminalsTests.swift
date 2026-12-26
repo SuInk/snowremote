@@ -32,4 +32,19 @@ final class SavedTerminalsTests: XCTestCase {
         XCTAssertEqual(PinnedApps.pickable(raw(["word"]), raw(["qq"]), host: "other"), [])
         XCTAssertEqual(PinnedApps.listed("[]", raw(["qq", "word"]), c, query: "qq").map(\.appID), ["qq"]) // a search still finds it
     }
+
+    func testLastOpenComesBeforeTheTitle() {
+        XCTAssertEqual(PinnedApps.lastOpen(""), "上次开着")
+        XCTAssertEqual(PinnedApps.lastOpen("收件箱"), "上次开着 · 收件箱")
+    }
+
+    func testAFoldedComputerIsFoldedOnThatPageOnly() {
+        var raw = "[]"
+        FoldedLists.setOpen(&raw, ManualOrder.windows("h"), false)
+        XCTAssertEqual(FoldedLists.decode(raw), [ManualOrder.windows("h")])
+        FoldedLists.setOpen(&raw, ManualOrder.terminals("h"), false)
+        FoldedLists.setOpen(&raw, ManualOrder.windows("h"), true)
+        XCTAssertEqual(FoldedLists.decode(raw), [ManualOrder.terminals("h")])
+        XCTAssertEqual(FoldedLists.decode(""), [])
+    }
 }

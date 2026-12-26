@@ -17,7 +17,7 @@ enum class StreamBarItem(
 ) : EditableItem {
     // In the order the row has until it is edited. Those that start hidden are in 更多 until then,
     // and 快捷键 come with the keyboard too.
-    APPS("apps", "切换"),
+    APPS("apps", "应用"),
     DISPLAY("display", "屏幕"),
     MOUSE("mouse", "鼠标", null, true),
     KEYS("keys", "快捷键", null, true),

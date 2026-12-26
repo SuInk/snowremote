@@ -1,6 +1,7 @@
 package com.anyremote.app.stream
 
 import kotlin.math.abs
+import kotlin.math.hypot
 
 /// What one finger dragged over the picture does. Decided once, as the drag starts, and kept until
 /// the finger lifts, so a slanting drag never switches between the two. The iPhone app has the same
@@ -47,6 +48,41 @@ enum class ScreenDrag {
             val accel = 1f + minOf(2.5f, speed / 900f)
             val k = 1.3f * accel / maxOf(zoom, 1f)
             return (c + d * k / shown).coerceIn(0f, 1f)
+        }
+    }
+}
+
+/// What two fingers on the picture do, told from how they move from where they came down: together,
+/// they scroll or move the picture; apart or closer, they zoom. Two fingers never move quite alike,
+/// so scrolling isn't taken for a pinch, nor a pinch for scrolling. Until it is clear nothing moves,
+/// and they may still be a tap. The iPhone app has the same rules (ScreenDrag.swift).
+internal class TwoFingers {
+    enum class Kind { MOVE, PINCH }
+
+    var kind: Kind? = null
+        private set
+
+    /// Which ways a scroll goes: only up and down, or only sideways, when it began nearly so.
+    var sideways = true
+        private set
+    var upDown = true
+        private set
+
+    /// x, y: how far the middle between the fingers has gone, in dp; spread: how much further apart
+    /// they are, or closer when negative.
+    fun feed(x: Float, y: Float, spread: Float) {
+        val far = hypot(x, y)
+        val apart = abs(spread)
+        when (kind) {
+            null -> if (apart >= 12f && apart > far) {
+                kind = Kind.PINCH
+            } else if (far >= 8f) {
+                kind = Kind.MOVE
+                sideways = abs(x) * 2 >= abs(y)
+                upDown = abs(y) * 2 >= abs(x)
+            }
+            Kind.MOVE -> if (apart >= 36f && apart > far) kind = Kind.PINCH // a pinch that began slanting
+            Kind.PINCH -> {}
         }
     }
 }

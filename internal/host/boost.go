@@ -15,10 +15,11 @@ const (
 	boostMaxWait = 10 * time.Minute
 	boostQueueMs = 60.0 // pictures usually waiting longer than this on their way: the network is full
 	maxFPS       = 60
-	maxBoostFPS  = 120
+	maxBoostFPS  = platform.MaxStreamFPS
+	maxPhoneHz   = 120 // of a phone-shaped screen: no phone shows more
 )
 
-// streamBoost says when a device gets more than usual: a higher bitrate, and 120 pictures a second
+// streamBoost says when a device gets more than usual: a higher bitrate, and up to 144 pictures a second
 // where its screen shows them. Any network may, near or far, once pictures come through without
 // queueing. It ends as soon as they queue, and each time that happens the next try waits longer.
 type streamBoost struct {

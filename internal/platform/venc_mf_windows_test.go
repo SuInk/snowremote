@@ -35,18 +35,30 @@ func textScreen(w, h, n int) []byte {
 // What the encoder makes, the decoder shows: each picture at once, a keyframe when asked for, the
 // text sharp once it stands still.
 func TestWindowsEncoder(t *testing.T) {
+	checkEncoder(t, false, [][2]int{{738, 1440}, {1920, 1080}, {2560, 1440}})
+}
+
+// The same of the graphics card's, where there is one.
+func TestCardEncoder(t *testing.T) {
+	checkEncoder(t, true, [][2]int{{738, 1440}, {1920, 1080}, {3840, 2160}})
+}
+
+func checkEncoder(t *testing.T, card bool, sizes [][2]int) {
 	if err := mfStart(); err != nil {
 		t.Skipf("no Media Foundation here: %v", err)
 	}
 	runtime.LockOSThread() // for good: COM stays on it
 	const multithreaded = 0
 	pCoInitializeEx.Call(0, multithreaded)
-	for _, size := range [][2]int{{738, 1440}, {1920, 1080}, {2560, 1440}} {
+	for _, size := range sizes {
 		w, h := size[0], size[1]
 		rate := videoBitrate(w, h, 84, 60, false)
-		e, err := newMFEncoder(w, h, rate, 60)
+		e, err := newWinEncoder(w, h, rate, 60, card)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if e.onCard() != card {
+			t.Skip("the graphics card here has no encoder")
 		}
 		d, err := newMFDecoder(w, h, false)
 		if err != nil {
@@ -62,7 +74,7 @@ func TestWindowsEncoder(t *testing.T) {
 				pix = textScreen(w, h, i)
 			}
 			began := time.Now()
-			data, key, err := e.encode(pix, w*4, winLayout, i == 20)
+			data, key, err := e.encodeNV12(func(dst []byte) { toNV12(dst, w, pix, w*4, w, h, winLayout) }, i == 20)
 			took = append(took, time.Since(began))
 			if err != nil || len(data) == 0 {
 				t.Fatalf("%d×%d picture %d: %d bytes, %v", w, h, i, len(data), err)
@@ -77,7 +89,7 @@ func TestWindowsEncoder(t *testing.T) {
 			} else {
 				still += len(data)
 			}
-			if got, err := d.decode(data, &pic); err != nil || !got {
+			if got, err := d.decode(plainH264(data), &pic); err != nil || !got {
 				t.Fatalf("%d×%d picture %d doesn't decode: %v %v", w, h, i, got, err)
 			}
 			if i != 0 && i != 29 && i != 44 {

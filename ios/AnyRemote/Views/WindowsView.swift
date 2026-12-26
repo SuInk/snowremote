@@ -200,6 +200,10 @@ enum PinnedApps {
             .sorted { $0.appName.localizedStandardCompare($1.appName) == .orderedAscending }
     }
 
+    /// The second line of an app that isn't connected. 上次开着 comes first: a long title would push it
+    /// off the row, which then reads as if the window were open now.
+    static func lastOpen(_ title: String) -> String { title.isEmpty ? "上次开着" : "上次开着 · " + title }
+
     static let titlesKey = "windowsTitles"
 
     /// The title of the window each app last had in front, by RemoteAppLink.id. Kept on this phone only.
@@ -235,6 +239,7 @@ private struct OtherComputersPinned: View {
     @AppStorage(ManualOrder.key) private var orderRaw = ""
     @AppStorage(PinnedApps.key) private var pinnedRaw = "[]"
     @AppStorage(PinnedApps.recentKey) private var recentRaw = "[]"
+    @AppStorage(FoldedLists.key) private var foldedRaw = "[]"
     let except: String?
     var query = ""
     @Binding var adding: AppPicking?
@@ -247,13 +252,18 @@ private struct OtherComputersPinned: View {
         ForEach(candidates) { c in
             let mine = PinnedApps.sorted(PinnedApps.listed(pinnedRaw, recentRaw, c, query: query), sort, orderRaw, pinnedRaw,
                                          host: c.id, id: \.appID, name: \.appName)
+            let open = FoldedLists.open($foldedRaw, ManualOrder.windows(c.id))
             if query.isEmpty || !mine.isEmpty {
                 Section {
-                    ForEach(mine) { link in
-                        row(link, c, title: titles[link.id] ?? "", added: pinned.contains(link.id))
+                    if open.wrappedValue || !query.isEmpty {
+                        ForEach(mine) { link in
+                            row(link, c, title: titles[link.id] ?? "", added: pinned.contains(link.id))
+                        }
+                        if mine.isEmpty { noneAdded(c) }
                     }
                 } header: {
-                    ComputerHeader(name: dupNames.contains(c.name) ? "\(c.name) · \(c.id.prefix(4))" : c.name, state: model.headerState(c), on: c.found) {
+                    ComputerHeader(name: dupNames.contains(c.name) ? "\(c.name) · \(c.id.prefix(4))" : c.name, state: model.headerState(c), on: c.found,
+                                   open: query.isEmpty ? open : nil) {
                         if query.isEmpty {
                             HStack(spacing: 0) {
                                 ComputerDots(id: c.id, name: c.name, page: .windows).padding(.trailing, 6)
@@ -264,6 +274,18 @@ private struct OtherComputersPinned: View {
                 }
             }
         }
+    }
+
+    /// Under a computer none of whose apps were added: says so, and a tap does what its + does.
+    private func noneAdded(_ c: Computer) -> some View {
+        Button { adding = AppPicking(id: c.id, name: c.name) } label: {
+            Text("还没有添加窗口，点＋添加")
+                .font(.subheadline).foregroundStyle(Color.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(c.name) 还没有添加窗口，添加")
     }
 
     private func row(_ link: RemoteAppLink, _ c: Computer, title: String, added: Bool) -> some View {
@@ -277,19 +299,18 @@ private struct OtherComputersPinned: View {
                     Text(found(query, in: link.appName))
                         .font(.body.weight(.semibold))
                         .foregroundStyle(off ? Color.secondary : Color.primary)
-                    Text(found(query, in: !title.isEmpty ? title + " · 上次开着" : added ? "点一下连接并打开" : "上次开着"))
+                    Text(found(query, in: PinnedApps.lastOpen(title)))
                         .font(.subheadline).foregroundStyle(Color.secondary)
                 }
                 .lineLimit(1)
                 Spacer(minLength: 8)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color(uiColor: .tertiaryLabel))
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(off && !model.canWake(c))
-        .swipeActions {
-            if added { Button("删除", role: .destructive) { PinnedApps.remove(&pinnedRaw, link) } }
+        .swipeActions(allowsFullSwipe: false) {
+            if added { Button("移除", role: .destructive) { PinnedApps.remove(&pinnedRaw, link) } }
         }
         .contextMenu {
             if added {
@@ -331,28 +352,72 @@ extension Computer.Reach {
     }
 }
 
+/// The computers folded shut on 窗口 and on 终端, by ManualOrder's names of their lists, as JSON.
+enum FoldedLists {
+    static let key = "foldedLists"
+
+    static func decode(_ raw: String) -> Set<String> {
+        (try? JSONDecoder().decode(Set<String>.self, from: Data(raw.utf8))) ?? []
+    }
+
+    static func setOpen(_ raw: inout String, _ list: String, _ open: Bool) {
+        var all = decode(raw)
+        if open { all.remove(list) } else { all.insert(list) }
+        raw = (try? String(data: JSONEncoder().encode(all.sorted()), encoding: .utf8)) ?? raw
+    }
+
+    static func open(_ raw: Binding<String>, _ list: String) -> Binding<Bool> {
+        Binding(get: { !decode(raw.wrappedValue).contains(list) }, set: { setOpen(&raw.wrappedValue, list, $0) })
+    }
+}
+
 /// A computer's section header on 窗口 and 终端: a dot, its name, whether it is reachable, and what can
-/// be done with it at the right.
+/// be done with it at the right. With open, a tap on the name folds what is under it.
 struct ComputerHeader<Trailing: View>: View {
     let name: String
     let state: String
     let on: Bool
+    var open: Binding<Bool>?
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
         HStack(spacing: 7) {
-            Circle().fill(on ? Color.green : Color(.tertiaryLabel)).frame(width: 7, height: 7)
-            Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary).lineLimit(1)
-            if state.isEmpty {
-                ProgressView().controlSize(.mini).accessibilityLabel("正在连接")
+            if let open {
+                Button { withAnimation(.snappy) { open.wrappedValue.toggle() } } label: {
+                    HStack(spacing: 7) {
+                        title
+                        Image(systemName: "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.secondary)
+                            .rotationEffect(.degrees(open.wrappedValue ? 0 : -90))
+                        Spacer(minLength: 8)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.vertical, -6)
+                .accessibilityLabel("\(name)，\(state.isEmpty ? "正在连接" : state)")
+                .accessibilityValue(open.wrappedValue ? "已展开" : "已收起")
+                .accessibilityHint(open.wrappedValue ? "收起" : "展开")
             } else {
-                Text(state).font(.footnote).foregroundStyle(Color.secondary).layoutPriority(1)
+                title
+                Spacer(minLength: 8)
             }
-            Spacer(minLength: 8)
             trailing
         }
         .frame(minHeight: 32)
         .textCase(nil)
+    }
+
+    @ViewBuilder private var title: some View {
+        Circle().fill(on ? Color.green : Color(.tertiaryLabel)).frame(width: 7, height: 7)
+        Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary).lineLimit(1)
+        if state.isEmpty {
+            ProgressView().controlSize(.mini).accessibilityLabel("正在连接")
+        } else {
+            Text(state).font(.footnote).foregroundStyle(Color.secondary).layoutPriority(1)
+        }
     }
 }
 
@@ -466,6 +531,7 @@ private struct WindowList: View {
     @AppStorage(ManualOrder.key) private var orderRaw = ""
     @AppStorage(PinnedApps.key) private var pinnedRaw = "[]"
     @AppStorage(PinnedApps.recentKey) private var recentRaw = "[]"
+    @AppStorage(FoldedLists.key) private var foldedRaw = "[]"
 
     /// The apps the page lists: the ones put on it, or all with windows while there are none.
     static func onPage(_ s: StateSnapshot, _ pinnedRaw: String) -> [AppEntry] {
@@ -500,7 +566,9 @@ private struct WindowList: View {
             .filter { !PinnedApps.listed(pinnedRaw, recentRaw, $0, query: q).isEmpty }
         // AI apps on the computer that aren't open, for the empty state.
         let idle = snapshot.apps.filter { $0.isAICoding && $0.windows.isEmpty && ($0.installedGUI || $0.installedCLI) }
-        let nothingOpen = snapshot.apps.allSatisfy { $0.windows.isEmpty || $0.category == "terminal" } 
+        let nothingOpen = snapshot.apps.allSatisfy { $0.windows.isEmpty || $0.category == "terminal" }
+        let fold = FoldedLists.open($foldedRaw, ManualOrder.windows(snapshot.host.hostID))
+        let open = fold.wrappedValue || !q.isEmpty // a search looks in the folded ones too
 
         return List {
             let lock = snapshot.host.screenLocked || model.lockOpening
@@ -525,7 +593,7 @@ private struct WindowList: View {
 
             if q.isEmpty || !groups.isEmpty {
                 Section {
-                    ForEach(groups) { g in
+                    ForEach(open ? groups : []) { g in
                         VStack(spacing: 0) {
                             AppRow(app: g.app, window: g.windows[0], showStatus: true, query: q)
                             ForEach(g.windows.dropFirst()) { w in
@@ -535,15 +603,15 @@ private struct WindowList: View {
                             }
                         }
                         // Added to the page: it comes off, its windows stay open.
-                        .swipeActions {
+                        .swipeActions(allowsFullSwipe: false) {
                             if pinned.contains(g.app.id) {
-                                Button("删除") { PinnedApps.toggle(&pinnedRaw, host: snapshot.host, app: g.app) }.tint(.red)
+                                Button("移除") { PinnedApps.toggle(&pinnedRaw, host: snapshot.host, app: g.app) }.tint(.red)
                             }
                         }
                     }
                 } header: {
                     ComputerHeader(name: model.computerNames[snapshot.host.hostID] ?? (snapshot.host.hostname.isEmpty ? "这台电脑" : snapshot.host.hostname),
-                                   state: "已连接", on: true) {
+                                   state: "已连接", on: true, open: q.isEmpty ? fold : nil) {
                         if q.isEmpty {
                             let name = model.computerNames[snapshot.host.hostID] ?? snapshot.host.hostname
                             HStack(spacing: 0) {
@@ -553,7 +621,7 @@ private struct WindowList: View {
                         }
                     }
                 } footer: {
-                    if everything, !pinned.isEmpty, !groups.isEmpty, q.isEmpty {
+                    if open, everything, !pinned.isEmpty, !groups.isEmpty, q.isEmpty {
                         Text("你添加的应用都没打开，先显示所有窗口。")
                     }
                 }
@@ -561,7 +629,7 @@ private struct WindowList: View {
 
             OtherComputersPinned(except: snapshot.host.hostID, query: q, adding: $adding)
 
-            if nothingOpen && q.isEmpty {
+            if nothingOpen && q.isEmpty && open {
                 Section {
                     ContentUnavailableView {
                         Label("电脑上没有打开的窗口", systemImage: "macwindow")
@@ -637,7 +705,7 @@ private struct AppRow: View {
     }
 }
 
-/// An extra window of an app already shown above: its title and a chevron.
+/// An extra window of an app already shown above: its title.
 private struct SubWindowRow: View {
     @EnvironmentObject private var model: AppModel
     let app: AppEntry
@@ -654,7 +722,6 @@ private struct SubWindowRow: View {
                 if w.minimized { Text("已最小化").font(.caption).foregroundStyle(.secondary) }
                 if let st = model.status(of: w) { AIStatusBadge(status: st) }
                 Spacer()
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }
             .padding(.leading, 46)
             .opacity(w.minimized ? 0.55 : 1)

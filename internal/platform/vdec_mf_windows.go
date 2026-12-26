@@ -61,6 +61,7 @@ var (
 // Methods by their places in the interfaces' tables.
 const (
 	comQueryInterface = 0
+	comAddRef         = 1
 	comRelease        = 2
 
 	attrGetUINT32 = 7
