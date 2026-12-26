@@ -1476,5 +1476,7 @@
   "收起窗口": "Collapse Windows",
   "会话侧栏": "Transfers Side Panel",
   "终端侧栏": "Terminals Side Panel",
-  "窗口侧栏": "Windows Side Panel"
+  "窗口侧栏": "Windows Side Panel",
+  "工具面板": "Tools",
+  "全部面板": "All Panels"
 }

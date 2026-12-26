@@ -76,14 +76,11 @@ type macChatState struct {
 	chatScroll ui.ScrollState
 	chatPasted map[string][]pastedPicture // over the box, by who it is for
 	pastedSeq  int
-	homeChat         bool    // the 主页 last drawn shows the 会话 side panel
-	homeChatW        float32 // width of the 会话 side panel last drawn
-	homeTermSideOpen bool    // independent 终端 side panel toggle on 主页
-	homeWinSideOpen  bool    // independent 窗口 side panel toggle on 主页
-	homeSideOrder    []int   // most-recently-opened order for panels 0=会话, 1=终端, 2=窗口
-	homeSideShown    [3]bool // which side panels fit and were drawn in the last frame
-	chatPanel        bool    // chatScroll is of the 主页's
-	chatDelAsk       chatDelete
+	homeChat     bool    // the 主页 last drawn shows the right side drawer
+	homeChatW    float32 // width of the right side drawer last drawn
+	homeSideView int     // -1: launcher home, 0: 传输与剪贴板, 1: 终端, 2: 窗口
+	chatPanel    bool    // chatScroll is of the 主页's
+	chatDelAsk   chatDelete
 }
 
 // chatHost is the connected computer's id, which chat items belong to.
@@ -210,7 +207,7 @@ func (a *App) chatOnScreen() bool {
 		return false
 	case a.page == navChat:
 		return true
-	case a.page != navDevices || !a.homeChat || a.showingAllDevices():
+	case a.page != navDevices || !a.homeChat || a.homeSideView != 0 || a.showingAllDevices():
 		return false
 	}
 	d := a.chosenDevice()

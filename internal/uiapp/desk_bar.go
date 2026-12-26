@@ -388,67 +388,20 @@ func (a *App) renderBarActions(c *ui.Context, d sideDevice, cur navPage) {
 	case cur == navDevices && d.kind == devPC:
 		a.deviceMenuButton(c, d, "bar-more")
 	}
-	if cur == navDevices {
+	if cur == navDevices || cur == navWindows || cur == navTerminals || cur == navFiles || cur == navPorts || cur == navChat {
 		t := c.Theme()
-		server := d.kind == devPC && d.pc.server
-		type panelToggle struct {
-			idx int
-			sym string
-			svg *ui.SVG
-			tip string
-		}
-		panels := []panelToggle{
-			{0, "bubble.left.and.text.bubble.right", svgChat, tr("会话侧栏")},
-			{1, "apple.terminal", svgTerminal, tr("终端侧栏")},
-		}
-		if !server {
-			panels = append(panels, panelToggle{2, "macwindow", svgWindow, tr("窗口侧栏")})
-		}
-		ui.Box(c).Width(2).Shrink(0)
-		ui.Row(c.Key("home-panel-group")).Height(30).Padding(2).Radius(9).Gap(2).Shrink(0).AlignItems(ui.Center).Background(t.Text.Alpha(0.06)).Children(func() {
-			for _, p := range panels {
-				active := a.homeSideShown[p.idx]
-				lbl := p.tip
-				if p.idx == 0 && a.settings.HomeChatHidden {
-					lbl = tr("显示会话")
-				}
-				b := ui.ButtonBase(c.Key(fmt.Sprintf("home-panel-%d", p.idx))).Size(26, 26).Radius(7).Shrink(0).Center().
-					Label(lbl).Tooltip(p.tip).Selected(active).FocusRing(false)
-				switch {
-				case active:
-					bg := ui.RGB(255, 255, 255)
-					if t.Dark {
-						bg = ui.RGBA(255, 255, 255, 0.18)
-					}
-					b.Background(bg)
-				case b.Hovered():
-					b.Background(t.Text.Alpha(0.07))
-				}
-				col := t.Text.Alpha(0.68)
-				if active {
-					col = t.Text
-				}
-				b.Children(func() {
-					sf(c, p.sym, p.svg, 13.5).Color(col)
-					if p.idx == 0 && !active && connected && a.chatUnread > 0 {
-						ui.Box(c).Absolute().Right(3).Top(3).Size(5.5, 5.5).Radius(2.75).Background(t.Danger)
-					}
-				})
-				if b.Clicked() {
-					if active {
-						a.setSidePanelWanted(p.idx, false)
-					} else {
-						a.setSidePanelWanted(p.idx, true)
-					}
-				}
+		open := (cur == navDevices && !a.settings.HomeChatHidden && a.homeChat) || cur == navChat
+		lbl := tr("会话")
+		if cur == navDevices {
+			if a.settings.HomeChatHidden {
+				lbl = tr("显示会话")
+			} else {
+				lbl = tr("收起侧栏")
 			}
-		})
-	} else if cur == navWindows || cur == navTerminals || cur == navFiles || cur == navPorts || cur == navChat {
-		t := c.Theme()
-		open := cur == navChat
+		}
 		ui.Box(c).Width(2).Shrink(0)
 		b := ui.ButtonBase(c.Key("home-chat-toggle")).Size(30, 30).Radius(8).Shrink(0).Center().
-			Label(tr("会话")).Tooltip(tr("会话")).Selected(open).FocusRing(false)
+			Label(lbl).Tooltip(lbl).Selected(open).FocusRing(false)
 		switch {
 		case open:
 			b.Background(t.Text.Alpha(0.14))
@@ -456,15 +409,20 @@ func (a *App) renderBarActions(c *ui.Context, d sideDevice, cur navPage) {
 			b.Background(t.Text.Alpha(0.07))
 		}
 		b.Children(func() {
-			sf(c, "bubble.left.and.text.bubble.right", svgChat, 14.5).Color(t.Text.Alpha(0.85))
-			if !open && connected && a.chatUnread > 0 {
+			sf(c, "sidebar.right", svgSideRight, 15).Color(t.Text.Alpha(0.85))
+			if (!open || (cur == navDevices && a.homeSideView != 0)) && connected && a.chatUnread > 0 {
 				ui.Box(c).Absolute().Right(4).Top(4).Size(6, 6).Radius(3).Background(t.Danger)
 			}
 		})
 		if b.Clicked() {
-			if cur == navChat {
+			switch {
+			case cur == navDevices && a.settings.HomeChatHidden:
+				a.showHomeChat(true)
+			case cur == navDevices && a.homeChat:
+				a.showHomeChat(false)
+			case cur == navChat:
 				a.openTab(d, navDevices)
-			} else {
+			default:
 				a.openTab(d, navChat)
 			}
 		}

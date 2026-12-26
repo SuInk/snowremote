@@ -31,68 +31,14 @@ const (
 	homeSwitch    = 220 * time.Millisecond // from one computer's to another's
 )
 
-// homeSidePanel is one right-hand panel drawn beside a computer's 主页.
-type homeSidePanel struct {
-	idx int     // 0: 会话, 1: 终端, 2: 窗口
-	w   float32
-}
-
 // homeFrame is how a computer's 主页 is laid out.
 type homeFrame struct {
 	picW, picH float32
-	chatW      float32         // width of the 会话 panel (0 if hidden or no room)
-	panels     []homeSidePanel // all right-side panels that fit simultaneously
-	room       float32         // the page's height, inside its margins
+	chatW      float32 // width of the right side drawer (0 if hidden or no room)
+	room       float32 // the page's height, inside its margins
 }
 
-func (a *App) sidePanelWanted(idx int) bool {
-	switch idx {
-	case 0:
-		return !a.settings.HomeChatHidden
-	case 1:
-		return a.homeTermSideOpen
-	case 2:
-		return a.homeWinSideOpen
-	}
-	return false
-}
-
-func (a *App) setSidePanelWanted(idx int, on bool) {
-	switch idx {
-	case 0:
-		a.showHomeChat(on)
-	case 1:
-		a.homeTermSideOpen = on
-	case 2:
-		a.homeWinSideOpen = on
-	}
-	a.homeSideOrder = slices.DeleteFunc(a.homeSideOrder, func(v int) bool { return v == idx })
-	if on {
-		a.homeSideOrder = append(a.homeSideOrder, idx)
-	}
-}
-
-// wantedSidePanels returns the currently enabled right-side panels ordered by recency (newest last).
-func (a *App) wantedSidePanels() []int {
-	var out []int
-	seen := [3]bool{}
-	for _, idx := range a.homeSideOrder {
-		if idx >= 0 && idx < 3 && !seen[idx] && a.sidePanelWanted(idx) {
-			seen[idx] = true
-			out = append(out, idx)
-		}
-	}
-	for idx := 0; idx < 3; idx++ {
-		if !seen[idx] && a.sidePanelWanted(idx) {
-			out = append(out, idx)
-		}
-	}
-	return out
-}
-
-// homeFrameOf fits a screen of that shape alongside one or more independent right-side panels
-// (Claude-style multi-pane). Where the window is too narrow for all open panels, older panels
-// yield first so the desktop preview always keeps at least previewMinH.
+// homeFrameOf fits a screen of that shape beside the collapsible right side drawer.
 func (a *App) homeFrameOf(c *ui.Context, aspect float32, below bool) homeFrame {
 	_, winH := c.Size()
 	wide := a.mainWidth(c) - 2*homePad
@@ -101,48 +47,14 @@ func (a *App) homeFrameOf(c *ui.Context, aspect float32, below bool) homeFrame {
 		f.room = max(260, f.room-42)
 	}
 	left := wide
-	wanted := a.wantedSidePanels()
-	// Fit as many wanted panels as the window width allows without crushing the preview.
-	maxTotalSide := wide - homeGap - previewMinH*aspect
-	if f.room >= 340 && len(wanted) > 0 && maxTotalSide >= homeChatMin {
-		// Drop oldest panels first if they cannot all fit at homeChatMin width.
-		fit := wanted
-		for len(fit) > 1 {
-			need := float32(len(fit))*homeChatMin + float32(len(fit)-1)*homeGap
-			if need <= maxTotalSide {
-				break
-			}
-			fit = fit[1:]
+	widest := min(homeChatMost, wide-homeGap-previewMinH*aspect)
+	if widest >= homeChatMin && f.room >= 340 && !a.settings.HomeChatHidden {
+		f.chatW = min(max(wide*0.3, homeChatMin), 340, widest)
+		if w := a.settings.HomeChatWidth; w > 0 {
+			f.chatW = min(max(w, homeChatMin), widest)
 		}
-		// Keep a stable visual left-to-right order (0: 会话, 1: 终端, 2: 窗口).
-		ordered := slices.Clone(fit)
-		slices.Sort(ordered)
-
-		if len(ordered) == 1 {
-			idx := ordered[0]
-			widest := min(homeChatMost, maxTotalSide)
-			pw := min(max(wide*0.3, homeChatMin), 340, widest)
-			if idx == 0 && a.settings.HomeChatWidth > 0 {
-				pw = min(max(a.settings.HomeChatWidth, homeChatMin), widest)
-			}
-			f.panels = []homeSidePanel{{idx: idx, w: pw}}
-			left = wide - pw - homeGap
-		} else {
-			// Multiple panels open side-by-side: share right-hand space evenly within [homeChatMin, 310].
-			n := float32(len(ordered))
-			gaps := n * homeGap
-			budget := min(maxTotalSide, wide*0.52)
-			pw := min(max((budget-(n-1)*homeGap)/n, homeChatMin), 310)
-			if n*pw+(n-1)*homeGap > maxTotalSide {
-				pw = (maxTotalSide - (n-1)*homeGap) / n
-			}
-			for _, idx := range ordered {
-				f.panels = append(f.panels, homeSidePanel{idx: idx, w: pw})
-			}
-			left = wide - (n*pw + gaps)
-		}
+		left = wide - f.chatW - homeGap
 	}
-
 	f.picW, f.picH = left, left/aspect
 	most := f.room
 	if below {
@@ -151,52 +63,27 @@ func (a *App) homeFrameOf(c *ui.Context, aspect float32, below bool) homeFrame {
 	if f.picH > most {
 		f.picW, f.picH = most*aspect, most
 	}
-	if len(f.panels) == 1 && (f.panels[0].idx != 0 || a.settings.HomeChatWidth <= 0) {
-		widest := min(homeChatMost, maxTotalSide)
-		f.panels[0].w = max(f.panels[0].w, min(420, widest, wide-homeGap-f.picW))
-	}
-	for _, p := range f.panels {
-		if p.idx == 0 {
-			f.chatW = p.w
-		}
+	if f.chatW > 0 && a.settings.HomeChatWidth <= 0 { // what the screen leaves is the side drawer's
+		f.chatW = max(f.chatW, min(420, widest, wide-homeGap-f.picW))
 	}
 	f.picH = max(f.picH, previewMinH)
 	return f
 }
 
-// renderHome lays a 主页 out: main preview + stats on the left, and one or more independent side
-// panels on the right.
+// renderHome lays a 主页 out: preview + stats on the left, unified Antigravity-style right drawer.
 func (a *App) renderHome(c *ui.Context, d sideDevice, f homeFrame, main func()) {
 	a.homeChat, a.homeChatW = f.chatW > 0, f.chatW
-	a.homeSideShown = [3]bool{}
-	for _, p := range f.panels {
-		if p.idx >= 0 && p.idx < 3 {
-			a.homeSideShown[p.idx] = true
-		}
-	}
-	// Another computer's comes in softly: the picture behind changes with it (renderAmbient).
 	ui.Row(c.Key("home-"+homeID(d))).Transition(shownMotion(c, ui.ElementTransition{Duration: homeSwitch, Colors: true, Enter: &ui.Motion{Y: 10}})).Grow(1).Basis(0).MinHeight(0).FillWidth().Padding(homePad, homePad, 0, homePad).Children(func() {
 		ui.Scroll(c.Key("home-main")).FillHeight().Grow(1).Basis(0).MinWidth(0).Children(func() {
 			ui.Column(c).FillWidth().Gap(homeGap).AlignItems(ui.Center).Padding(0, 0, homePad, 0).Children(main)
 		})
-		chatHandled := false
-		for _, p := range f.panels {
-			p := p
-			if p.idx == 0 {
-				chatHandled = true
-				a.renderHomeSideHandle(c, p.w)
-				ui.Column(c.Key("home-side")).Width(p.w).Shrink(0).FillHeight().Padding(0, 0, homePad, 0).Children(func() {
-					a.renderHomeSidePanel(c, d, 0, p.w)
-				})
-				continue
-			}
-			ui.Box(c).Width(homeGap).Shrink(0)
-			ui.Column(c.Key(fmt.Sprintf("home-side-%d", p.idx))).Width(p.w).Shrink(0).FillHeight().Padding(0, 0, homePad, 0).Children(func() {
-				a.renderHomeSidePanel(c, d, p.idx, p.w)
-			})
+		if f.chatW > 0 || a.chatDragging {
+			a.renderHomeSideHandle(c, f.chatW)
 		}
-		if !chatHandled && a.chatDragging {
-			a.renderHomeSideHandle(c, 0)
+		if f.chatW > 0 {
+			ui.Column(c.Key("home-side")).Width(f.chatW).Shrink(0).FillHeight().Padding(0, 0, homePad, 0).Children(func() {
+				a.renderHomeSideDrawer(c, d, f.chatW)
+			})
 		}
 	})
 }
@@ -233,45 +120,55 @@ func (a *App) homeChatTo(d sideDevice, w float32) chatTo {
 	return to
 }
 
-func (a *App) renderHomeSidePanel(c *ui.Context, d sideDevice, idx int, w float32) {
+// renderHomeSideDrawer renders the Antigravity-style unified right pane: a clean header with a
+// back-to-launcher button, switching between the tool launcher home (-1) and inline views
+// (0: 传输与剪贴板, 1: 终端, 2: 窗口).
+func (a *App) renderHomeSideDrawer(c *ui.Context, d sideDevice, w float32) {
 	t := c.Theme()
 	to := a.homeChatTo(d, w)
-	if idx == 0 && !a.chatAway(to) {
+	server := d.kind == devPC && d.pc.server
+	if server && a.homeSideView == 2 {
+		a.homeSideView = 0
+	}
+	if a.homeSideView == 0 && !a.chatAway(to) {
 		a.chatUnread = 0
 		a.askChatClipboard()
 	}
 	borderCol := t.Text.Alpha(0.12)
-	panelKey := "home-chat"
-	if idx != 0 {
-		panelKey = fmt.Sprintf("home-panel-card-%d", idx)
-	}
-	ui.Column(c.Key(panelKey)).FillWidth().Grow(1).Basis(0).MinHeight(0).Radius(16).Clip().
+	ui.Column(c.Key("home-chat")).FillWidth().Grow(1).Basis(0).MinHeight(0).Radius(16).Clip().
 		Background(glassFill(t)).Border(0.5, t.Text.Alpha(0.14)).Children(func() {
-		panelTitle, expandLabel, closeLabel, expandPage := tr("传输与剪贴板"), tr("打开会话"), tr("收起会话"), navChat
-		switch idx {
+		panelTitle, expandLabel, expandPage := tr("传输与剪贴板"), tr("打开会话"), navChat
+		switch a.homeSideView {
+		case -1:
+			panelTitle = tr("工具面板")
 		case 1:
-			panelTitle, expandLabel, closeLabel, expandPage = tr("终端"), tr("打开终端"), tr("收起终端"), navTerminals
+			panelTitle, expandLabel, expandPage = tr("终端"), tr("打开终端"), navTerminals
 		case 2:
-			panelTitle, expandLabel, closeLabel, expandPage = tr("窗口"), tr("打开窗口"), tr("收起窗口"), navWindows
+			panelTitle, expandLabel, expandPage = tr("窗口"), tr("打开窗口"), navWindows
 		}
-		openKey := "home-chat-open"
-		closeKey := "home-chat-close"
-		if idx != 0 {
-			openKey = fmt.Sprintf("home-panel-open-%d", idx)
-			closeKey = fmt.Sprintf("home-panel-close-%d", idx)
-		}
-		ui.Row(c).FillWidth().Height(42).Padding(0, 6, 0, 14).Gap(6).Shrink(0).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, panelTitle).FontSize(13).FontWeight(600).Grow(1).SingleLine()
-			if barIcon(c, openKey, "arrow.up.left.and.arrow.down.right", svgExpand, expandLabel, false).Clicked() {
-				a.openTab(d, expandPage)
+		ui.Row(c).FillWidth().Height(42).Padding(0, 6, 0, 10).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
+			if a.homeSideView != -1 {
+				if barIcon(c, "home-side-back", "chevron.left", svgBack, tr("全部面板"), false).Clicked() {
+					a.homeSideView = -1
+				}
+			} else {
+				ui.Box(c).Width(4).Shrink(0)
 			}
-			if barIcon(c, closeKey, "xmark", svgClose, closeLabel, false).Clicked() {
-				a.setSidePanelWanted(idx, false)
+			ui.Text(c, panelTitle).FontSize(13).FontWeight(600).Grow(1).SingleLine()
+			if a.homeSideView != -1 {
+				if barIcon(c, "home-chat-open", "arrow.up.left.and.arrow.down.right", svgExpand, expandLabel, false).Clicked() {
+					a.openTab(d, expandPage)
+				}
+			}
+			if barIcon(c, "home-chat-close", "xmark", svgClose, tr("收起会话"), false).Clicked() {
+				a.showHomeChat(false)
 			}
 		})
 		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(borderCol)
 
-		switch idx {
+		switch a.homeSideView {
+		case -1:
+			a.renderHomeSideLauncher(c, d, to, w)
 		case 1:
 			a.renderHomeSideTerminals(c, d, w)
 		case 2:
@@ -281,6 +178,148 @@ func (a *App) renderHomeSidePanel(c *ui.Context, d sideDevice, idx int, w float3
 			ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(borderCol)
 			a.renderChat(c, to)
 		}
+	})
+}
+
+func (a *App) renderHomeSideLauncher(c *ui.Context, d sideDevice, to chatTo, w float32) {
+	t := c.Theme()
+	connected := d.kind == devPC && a.conn != nil && a.sideConnected(d.pc)
+	server := d.kind == devPC && d.pc.server
+	terms := a.homeTermTiles(c, d)
+
+	var wins []struct {
+		app protocol.AppEntry
+		win protocol.WindowInfo
+	}
+	if connected && !server {
+		for _, app := range a.snapshot.Apps {
+			if app.Category == protocol.CategoryTerminal {
+				continue
+			}
+			for _, win := range app.Windows {
+				wins = append(wins, struct {
+					app protocol.AppEntry
+					win protocol.WindowInfo
+				}{app: app, win: win})
+			}
+		}
+	}
+
+	toolRow := func(key, sym string, svg *ui.SVG, label string, count int, dot bool, onClick func()) {
+		b := ui.ButtonBase(c.Key(key)).FillWidth().Height(34).Padding(0, 10).Radius(8).Gap(10).AlignItems(ui.Center).
+			Label(label).FocusRing(false)
+		if b.Hovered() {
+			b.Background(t.Text.Alpha(0.08))
+		}
+		b.Children(func() {
+			sf(c, sym, svg, 14).Color(t.Text.Alpha(0.75))
+			ui.Text(c, label).FontSize(13).FontWeight(500).Grow(1).MinWidth(0).SingleLine()
+			if dot {
+				ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(t.Danger)
+			} else if count > 0 {
+				ui.Box(c).Height(18).Padding(0, 6).Radius(5).Shrink(0).Center().Background(t.Text.Alpha(0.07)).Children(func() {
+					ui.Text(c, fmt.Sprint(count)).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+				})
+			}
+			sf(c, "chevron.right", svgChevronRight, 9.5).Color(t.TextMuted)
+		})
+		if b.Clicked() {
+			onClick()
+		}
+	}
+
+	sectionHead := func(title string, count int) {
+		ui.Row(c).FillWidth().Padding(10, 10, 2, 10).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).SingleLine()
+			if count > 0 {
+				ui.Box(c).Height(16).Padding(0, 5).Radius(4).Center().Background(t.Text.Alpha(0.07)).Children(func() {
+					ui.Text(c, fmt.Sprint(count)).FontSize(10.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+				})
+			}
+		})
+	}
+
+	ui.Scroll(c.Key("home-launcher-scroll")).Grow(1).Basis(0).FillWidth().Children(func() {
+		ui.Column(c).FillWidth().Padding(10, 8, 16, 8).Gap(2).Children(func() {
+			toolRow("launch-chat", "bubble.left.and.text.bubble.right", svgChat, tr("传输与剪贴板"), 0, connected && a.chatUnread > 0, func() {
+				a.homeSideView = 0
+			})
+			toolRow("launch-terms", "apple.terminal", svgTerminal, tr("终端"), len(terms), false, func() {
+				a.homeSideView = 1
+			})
+			if !server {
+				toolRow("launch-wins", "macwindow", svgWindow, tr("窗口"), len(wins), false, func() {
+					a.homeSideView = 2
+				})
+			}
+			toolRow("launch-files", "folder", svgFolder, tr("文件"), 0, false, func() {
+				a.openTab(d, navFiles)
+			})
+			toolRow("launch-ports", "arrow.left.arrow.right", svgArrows, tr("端口转发"), 0, false, func() {
+				a.openTab(d, navPorts)
+			})
+
+			if clip, ok := a.latestRemoteClip(to.ids); ok {
+				sectionHead(tr("电脑当前剪贴板"), 0)
+				b := ui.ButtonBase(c.Key("launch-clip-copy")).FillWidth().Height(32).Padding(0, 10).Radius(8).Gap(8).
+					AlignItems(ui.Center).Label(tr("复制")).FocusRing(false)
+				if b.Hovered() {
+					b.Background(t.Text.Alpha(0.08))
+				}
+				b.Children(func() {
+					sf(c, "doc.on.clipboard", svgClipboard, 12.5).Color(macAccent(t))
+					ui.Text(c, clip.text).FontSize(12).Grow(1).MinWidth(0).SingleLine()
+					ui.Text(c, tr("复制")).FontSize(11).TextColor(macAccent(t)).Shrink(0)
+				})
+				if b.Clicked() {
+					a.copyChatText(c, clip)
+				}
+			}
+
+			if len(terms) > 0 {
+				sectionHead(tr("活动终端"), len(terms))
+				for i, tile := range terms {
+					if i >= 4 {
+						break
+					}
+					tile := tile
+					b := ui.ButtonBase(c.Key("launch-t-"+tile.key)).FillWidth().Height(30).Padding(0, 10).Radius(8).Gap(8).
+						AlignItems(ui.Center).Label(tile.title).FocusRing(false)
+					if b.Hovered() {
+						b.Background(t.Text.Alpha(0.08))
+					}
+					b.Children(func() {
+						ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(t.Success)
+						ui.Text(c, tile.title).FontSize(12).Grow(1).MinWidth(0).SingleLine()
+					})
+					if b.Clicked() {
+						tile.open()
+					}
+				}
+			}
+
+			if len(wins) > 0 {
+				sectionHead(tr("常用窗口"), len(wins))
+				for i, it := range wins {
+					if i >= 4 {
+						break
+					}
+					it := it
+					b := ui.ButtonBase(c.Key(fmt.Sprintf("launch-w-%d", it.win.WindowID))).FillWidth().Height(30).Padding(0, 10).Radius(8).Gap(8).
+						AlignItems(ui.Center).Label(it.app.Name).FocusRing(false)
+					if b.Hovered() {
+						b.Background(t.Text.Alpha(0.08))
+					}
+					b.Children(func() {
+						a.renderAppIcon(c, it.app, 15)
+						ui.Text(c, it.app.Name).FontSize(12).Grow(1).MinWidth(0).SingleLine()
+					})
+					if b.Clicked() {
+						a.openWindowStream(it.win)
+					}
+				}
+			}
+		})
 	})
 }
 

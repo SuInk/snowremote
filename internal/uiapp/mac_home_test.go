@@ -284,7 +284,7 @@ func TestHomeTerminals(t *testing.T) {
 
 	a, tt, _ = connectedHome(t, true)
 	tt.SetSize(1360, 760)
-	a.setSidePanelWanted(1, true)
+	a.homeSideView = 1
 	if err := a.conn.CreateTerm(protocol.TermCreateRequest{Title: "编译", Cols: 80, Rows: 24}); err != nil {
 		t.Fatal(err)
 	}
@@ -386,18 +386,13 @@ func TestHomeChatSide(t *testing.T) {
 		t.Errorf("double clicked: %v wide, usually %v", a.homeChatW, was)
 	}
 
-	// Claude-style multi-pane: opening 终端 and 窗口 alongside 会话 shows multiple independent panels.
+	// Antigravity-style right drawer launcher: clicking 全部面板 opens the vertical tool launcher.
 	tt.SetSize(1440, 860)
-	a.setSidePanelWanted(1, true)
-	tt.Frame()
-	tt.Frame()
-	if !a.homeSideShown[0] || !a.homeSideShown[1] {
-		t.Fatalf("expected 会话 and 终端 side panels open together, got %v", a.homeSideShown)
+	click("全部面板")
+	if a.homeSideView != -1 || !tt.HasText("工具面板") {
+		t.Fatalf("launcher didn't open: view=%d texts=%v", a.homeSideView, tt.Texts())
 	}
-	saveSnap(t, tt, "home_multi_1440.png")
-	a.setSidePanelWanted(1, false)
+	saveSnap(t, tt, "home_launcher_1440.png")
+	a.homeSideView = 0
 	tt.Frame()
-	if !a.homeSideShown[0] || a.homeSideShown[1] {
-		t.Fatalf("closing 终端 should leave 会话 open, got %v", a.homeSideShown)
-	}
 }
