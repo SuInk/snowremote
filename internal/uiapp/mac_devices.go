@@ -618,8 +618,7 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 	openSubpage := func(pg navPage) { a.openDevicePage(d, pg) }
 	openDesktopMode := func(viewOnly bool) { a.enterDeviceDesktop(d, viewOnly) }
 
-	terms := a.homeTermTiles(c, d)
-	f := a.homeFrameOf(c, a.remoteScreenAspect(d.pc.ep, connected, screen), true)
+	f := a.homeFrameOf(c, a.remoteScreenAspect(d.pc.ep, connected, screen), a.showsStats(d))
 	a.renderHome(c, d, f, func() {
 		if a.failedMsg != "" && !connected && !connecting {
 			ui.Row(c).FillWidth().Padding(9, 14).Gap(12).Radius(10).AlignItems(ui.Center).Background(t.Danger.Alpha(0.10)).Children(func() {
@@ -642,10 +641,6 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 		}
 		if a.showsStats(d) {
 			a.renderHomeStats(c, f.picW)
-		}
-		a.renderHomeTerminalsSection(c, d, terms, f.picW)
-		if !d.pc.server {
-			a.renderHomeWindowsSection(c, d, f.picW)
 		}
 	})
 }

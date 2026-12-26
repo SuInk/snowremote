@@ -59,7 +59,7 @@ func (a *App) homeFrameOf(c *ui.Context, aspect float32, below bool) homeFrame {
 	f.picW, f.picH = left, left/aspect
 	most := f.room
 	if below {
-		most = max(previewMinH, f.room-190)
+		most = max(previewMinH, f.room-(statsHigh+homeGap))
 	}
 	if f.picH > most {
 		f.picW, f.picH = most*aspect, most

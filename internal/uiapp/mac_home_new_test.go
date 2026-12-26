@@ -75,10 +75,8 @@ func clickOn(t *testing.T, tt *ui.Tester, label string) {
 // 新建窗口 connects first, lists the computer's apps, and opens the window of the one chosen.
 func TestNewWindow(t *testing.T) {
 	a, tt, _ := appHome(t)
-	if !pump(t, tt, 3*time.Second, func() bool { return tt.HasText("新建窗口") && tt.HasText("新建终端") }) {
-		t.Fatalf("not offered: %v", tt.Texts())
-	}
-	clickOn(t, tt, "新建窗口")
+	tt.Frame()
+	a.startNew(a.chosenDevice(), newWindow)
 	if !pump(t, tt, 8*time.Second, func() bool { return tt.HasText("TextEdit") && tt.HasText("Notes") }) {
 		t.Fatalf("no list: %v", tt.Texts())
 	}
@@ -86,8 +84,8 @@ func TestNewWindow(t *testing.T) {
 	saveSnap(t, tt, "home_new_window.png")
 	a.newUI.query = "textedit"
 	tt.Frame()
-	if !tt.HasText("TextEdit") {
-		t.Errorf("search hides TextEdit: %v", tt.Texts())
+	if tt.HasText("Notes") {
+		t.Errorf("search leaves %v", tt.Texts())
 	}
 	clickOn(t, tt, "TextEdit")
 	if a.newUI.open {
@@ -108,8 +106,8 @@ func TestNewWindow(t *testing.T) {
 // 新建终端 connects first too, and opens a new one.
 func TestNewTerminal(t *testing.T) {
 	a, tt, _ := appHome(t)
-	pump(t, tt, 3*time.Second, func() bool { return tt.HasText("新建终端") })
-	clickOn(t, tt, "新建终端")
+	tt.Frame()
+	a.startNew(a.chosenDevice(), newTerm)
 	if !pump(t, tt, 8*time.Second, func() bool { return a.page == navTerminals && a.activeTermID != "" }) {
 		t.Fatalf("page %v, terminal %q, connecting %v, %+v, %q", a.page, a.activeTermID, a.connecting, a.snapshot.Sessions, a.errorBanner)
 	}

@@ -100,8 +100,8 @@ func TestHomeLayout(t *testing.T) {
 		if shown && (pic.Y > pageBarH+homePad+44 || pic.Y < pageBarH) { // level with the conversation
 			t.Errorf("%v: the screen is at %v, not at the top", sz, pic)
 		}
-		if !tt.HasText("写方案") || !tt.HasText("常用窗口") || !tt.HasText("活动终端") {
-			t.Errorf("%v: overview sections missing on home page: %v", sz, tt.Texts())
+		if tt.HasText("写方案") || tt.HasText("常用窗口") || tt.HasText("活动终端") {
+			t.Errorf("%v: terminals or windows shown on home page: %v", sz, tt.Texts())
 		}
 		saveSnap(t, tt, fmt.Sprintf("home_%d.png", sz.w))
 	}
