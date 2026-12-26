@@ -31,7 +31,7 @@ struct UnlockSheet: View {
                     } else if let s = model.unlockStatus, s.wrongPassword {
                         Text("保存的密码不对了（可能在电脑上改过密码），请重新输入。").foregroundStyle(.red)
                     } else {
-                        Text("密码只为这台电脑加密后发过去，其他人都看不到。")
+                        Text("加密后只发给这台电脑")
                     }
                 }
 
@@ -40,7 +40,7 @@ struct UnlockSheet: View {
                     Toggle("电脑锁屏时自动解锁", isOn: $auto)
                         .disabled(!save)
                 } footer: {
-                    Text("密码加密后存在电脑上，这台手机只留一把能打开它的钥匙，以后解锁只发钥匙，密码不再经过网络。开启自动解锁后，连上电脑时如果它锁着屏，手机会自动帮它解锁。")
+                    Text("密码加密存在电脑上，手机只留钥匙")
                 }
             }
             .navigationTitle("解锁电脑")
@@ -273,7 +273,7 @@ struct UnlockPasswordDetail: View {
                 if !connectedHere {
                     Text("连上这台电脑后才能保存或修改密码：密码要交给电脑加密保管。")
                 } else {
-                    Text("电脑锁屏时，手机用它帮电脑解锁。密码加密存在电脑上，这台手机只留打开它的钥匙。")
+                    Text("密码加密存在电脑上，手机只留钥匙")
                 }
             }
             if entry.saved {

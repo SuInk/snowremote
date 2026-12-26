@@ -233,7 +233,7 @@ func (a *App) renderTailnetSummary(c *ui.Context) {
 			})
 		}
 		if !ok {
-			ui.Text(c, tr("同一个账号里的设备，在外面也能连上这台电脑。")).FontSize(12).TextColor(c.Theme().TextMuted).Padding(0, 2)
+			ui.Text(c, tr("在外面也能连上这台电脑")).FontSize(12).TextColor(c.Theme().TextMuted).Padding(0, 2)
 		}
 	})
 }

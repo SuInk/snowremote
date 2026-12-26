@@ -73,7 +73,7 @@ func (a *App) renderFeedbackReport(c *ui.Context) {
 				ui.Text(c, a.fbReport).FontSize(12).LineHeight(1.5).TextColor(t.TextMuted)
 			})
 		}
-		ui.Text(c, tr("经过里没有电脑名和地址，屏幕上的内容也不会发送。")).FontSize(12).TextColor(t.TextMuted)
+		ui.Text(c, tr("不含电脑名、地址和屏幕内容")).FontSize(12).TextColor(t.TextMuted)
 	})
 }
 

@@ -481,7 +481,7 @@ func (a *App) buildHomeAppsMenu(m *ui.Menu, comps []homeComputer) {
 		}
 	}
 	m.Separator()
-	m.Item(tr("AI 应用默认显示，其他应用打开后才能加进来。")).Disabled(true)
+	m.Item(tr("其他应用打开后才能添加")).Disabled(true)
 }
 
 // tileGrid lays n tiles out in rows, three across in a usual window.

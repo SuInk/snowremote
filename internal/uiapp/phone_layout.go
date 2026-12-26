@@ -717,7 +717,7 @@ func (a *App) renderPhoneTerminals(c *ui.Context) {
 					})
 				})
 				if len(calm)+len(urgent) == 0 {
-					ui.Text(c, tr("终端在电脑上一直运行，断开后再连上还能接着用。")).FontSize(12.5).
+					ui.Text(c, tr("断开后，终端继续运行")).FontSize(12.5).
 						TextColor(c.Theme().TextMuted).Padding(0, 16)
 				}
 			})
@@ -734,7 +734,7 @@ func (a *App) renderPhoneTerminals(c *ui.Context) {
 					a.editSSH("")
 				}
 			})
-			ui.Text(c, tr("没装 AnyRemote 的电脑和服务器：SSH 打开终端，VNC 和 RDP 看整个桌面。")).FontSize(12.5).
+			ui.Text(c, tr("没装 AnyRemote 的电脑和服务器")).FontSize(12.5).
 				TextColor(c.Theme().TextMuted).Padding(0, 16)
 		})
 	})

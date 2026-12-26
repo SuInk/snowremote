@@ -100,7 +100,6 @@ fun SettingsScreen(model: AppModel) {
                     Divider(56.dp)
                     SwitchRow("剪贴板同步", "电脑上复制的文字自动放到手机", model.clipboard.sync, Icons.Outlined.ContentCopy, model.clipboard::turnSync)
                 }
-                Note("显示方式、画质和声音跟着每台电脑走：在「电脑」页点那台电脑的「⋯」›「编辑」。底部按钮的顺序，看画面时长按那排按钮就能改。")
             }
             item {
                 Group("") {
@@ -125,7 +124,7 @@ fun SettingsScreen(model: AppModel) {
                     Divider()
                     Row2("本机 ID", model.deviceId.take(12))
                 }
-                Note("全程端到端加密，经 Tailscale 中继时中继也看不到内容。")
+                Note("全程端到端加密")
             }
         }
     }

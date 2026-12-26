@@ -120,7 +120,7 @@ fun ChatScreen(model: AppModel) {
                     ) {
                         Text("和这台电脑互传文字、图片和文件", fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                         Text(
-                            "发出的文字会放到电脑的剪贴板，文件存到电脑的 下载/AnyRemote。电脑上复制的文字和它发来的文件会出现在这里。",
+                            "文字进电脑的剪贴板，文件存到 下载/AnyRemote",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp),
                         )

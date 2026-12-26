@@ -477,12 +477,12 @@ func (a *App) renderSavedUnlockVaultSection(c *ui.Context) {
 								a.SubmitUnlockWithDraft(true)
 							}
 						})
-						ui.Text(c, tr("密码经端到端加密发给那台电脑校验并加密封存，本机只保留开启它的密钥。")).
+						ui.Text(c, tr("密码加密存在那台电脑上，本机只留钥匙")).
 							FontSize(11).TextColor(t.TextMuted)
 					})
 				}
 			}
 		})
-		ui.Text(c, tr("电脑锁屏时用它帮电脑解锁。密码加密存在那台电脑上，这台 Mac 只留打开它的钥匙。")).FontSize(12).LineHeight(1.45).TextColor(t.TextMuted)
+		ui.Text(c, tr("密码加密存在那台电脑上，本机只留钥匙")).FontSize(12).LineHeight(1.45).TextColor(t.TextMuted)
 	})
 }

@@ -87,7 +87,6 @@ struct NetworkAccountsView: View {
                     Button { signingIn = true } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("登录 AnyRemote 账号")
-                            Text("同一个账号里的电脑也会出现在列表里").font(.footnote).foregroundStyle(Color.secondary)
                         }
                     }
                 }
@@ -209,8 +208,6 @@ struct TailnetAccountView: View {
                 Section {
                     Toggle("使用 \(service)", isOn: Binding(get: { model.tailnetOn }, set: { model.setTailnet(on: $0) }))
                     if st.running, let ip = st.ips?.first { LabeledContent("这台手机的地址", value: ip) }
-                } footer: {
-                    Text("不用另装 Tailscale，也不用 VPN 权限。连接时先试局域网，再试 \(service)。")
                 }
                 if st.running, !st.onlinePeers.isEmpty {
                     Section("在线的设备") {
@@ -380,7 +377,7 @@ struct OtherNetworkView: View {
                     TextField("可不填", text: $name).multilineTextAlignment(.trailing).accessibilityLabel("名称")
                 }
             } header: {
-                Text("手机和电脑都连上 ZeroTier、EasyTier、NetBird 等同一个网络，电脑上装好 AnyRemote，再填它的地址。")
+                Text("先让手机和电脑连上同一个网络")
                     .textCase(nil).font(.subheadline).padding(.bottom, 8)
             } footer: {
                 if let wrong {
@@ -390,7 +387,7 @@ struct OtherNetworkView: View {
                 } else if busy {
                     Text("电脑上弹出询问时，点「允许」。")
                 } else {
-                    Text("地址在电脑的「设置」›「设备连接」›「本机地址」里。第一次连，要在电脑上点「允许」。")
+                    Text("地址在电脑的「设置 › 设备连接」里")
                 }
             }
         }

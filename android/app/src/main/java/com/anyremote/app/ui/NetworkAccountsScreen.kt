@@ -111,7 +111,7 @@ internal fun NetworkAccountsPage(model: AppModel, close: () -> Unit) {
                 if (model.account.signedIn) {
                     AccountRow({ AccountAvatar(model.account, 40.dp) }, model.account.profile.name.ifEmpty { "已登录" }, accountSub(model)) { page = "account" }
                 } else {
-                    TwoLines("登录 AnyRemote 账号", "同一个账号里的电脑也会出现在列表里", MaterialTheme.colorScheme.primary) { page = "signin" }
+                    TwoLines("登录 AnyRemote 账号", "同一账号的电脑会自动出现", MaterialTheme.colorScheme.primary) { page = "signin" }
                 }
             }
         }
@@ -209,7 +209,6 @@ private fun TailnetAccountPage(model: AppModel, close: () -> Unit) {
                         Row2("这台手机的地址", it)
                     }
                 }
-                Note("不用另装 Tailscale，也不用 VPN 权限。连接时先试局域网，再试 $service。")
             }
             if (st.running && st.onlinePeers.isNotEmpty()) item {
                 Group("在线的设备") {
@@ -341,7 +340,7 @@ private fun OtherNetworkPage(model: AppModel, close: () -> Unit) {
         if (busy) CircularProgressIndicator(Modifier.padding(end = 16.dp).size(20.dp), strokeWidth = 2.dp)
         else TextButton(onClick = { connect() }, enabled = ready) { Text("连接", fontWeight = FontWeight.SemiBold) }
     }) {
-        item { Note("手机和电脑都连上 ZeroTier、EasyTier、NetBird 等同一个网络，电脑上装好 AnyRemote，再填它的地址。") }
+        item { Note("先让手机和电脑连上同一个网络") }
         item {
             Group("") {
                 Column(Modifier.padding(16.dp)) {
@@ -357,7 +356,7 @@ private fun OtherNetworkPage(model: AppModel, close: () -> Unit) {
                     OutlinedTextField(name, { name = it }, singleLine = true, modifier = Modifier.fillMaxWidth(), label = { Text("名称（可不填）") })
                 }
             }
-            Note(if (busy) "电脑上弹出询问时，点「允许」。" else "地址在电脑的「设置」›「设备连接」›「本机地址」里。第一次连，要在电脑上点「允许」。")
+            Note(if (busy) "电脑上弹出询问时，点「允许」。" else "地址在电脑的「设置 › 设备连接」里")
         }
     }
 }

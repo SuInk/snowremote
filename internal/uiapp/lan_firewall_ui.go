@@ -124,7 +124,7 @@ func (a *App) lanFirewallAskShows() bool {
 func (a *App) renderLANFirewallAsk(c *ui.Context) {
 	open := true
 	macDialog(c, &open, tr("让同一网络里的设备能连上这台电脑？"),
-		tr("Windows 防火墙现在挡着它们。新设备仍要你点「允许」。"), func() {
+		tr("Windows 防火墙现在挡着它们。"), func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)
 				if macButton(c.Key("lan-later"), tr("不放行"), false).Clicked() {

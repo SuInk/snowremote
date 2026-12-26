@@ -228,7 +228,7 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
                         keyboardActions = KeyboardActions(onGo = { if (pw.isNotEmpty()) s.connect(pw) }),
                     )
                     Spacer(Modifier.height(6.dp))
-                    Text("选「连接并记住」，下次就不用再输；密码只存在这台手机上。", style = MaterialTheme.typography.bodySmall)
+                    Text("密码只存在这台手机上", style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = {

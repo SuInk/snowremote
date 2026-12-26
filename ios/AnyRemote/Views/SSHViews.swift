@@ -268,7 +268,7 @@ struct SSHHostEditor: View {
                         if !keyFile.isEmpty {
                             Text("这条命令用密钥 \(keyFile) 登录，先在「凭证」里添加它。").foregroundStyle(.orange)
                         } else if isNew {
-                            Text("也可以把整条 ssh 命令粘贴到「地址」里，会自动填好。")
+                            Text("可以直接粘贴整条 ssh 命令")
                         }
                     }
                 }

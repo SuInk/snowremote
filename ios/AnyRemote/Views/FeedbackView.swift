@@ -128,7 +128,7 @@ struct FeedbackView: View {
             } header: {
                 Text(contactOptional ? "联系方式（选填）" : "邮箱（必填）")
             } footer: {
-                Text("方便我们回复你。反馈会附带版本、平台和设备 ID（登录后还有账号 ID），帮助我们定位问题。")
+                Text("会附带版本、平台和设备 ID（登录后还有账号 ID）")
             }
 
             if !report.isEmpty {
@@ -136,7 +136,7 @@ struct FeedbackView: View {
                     Toggle("附上这次连接的经过", isOn: $withReport)
                     if withReport { Text(report).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled) }
                 } footer: {
-                    Text("经过里没有电脑名和地址，屏幕上的内容也不会发送。")
+                    Text("不含电脑名、地址和屏幕内容")
                 }
             }
 

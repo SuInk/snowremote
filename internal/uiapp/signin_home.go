@@ -106,7 +106,7 @@ func (a *App) tailscaleSub() string {
 	if st := tailnet.Current(); st.State == tailnet.StateError && st.Error != "" {
 		return st.Error
 	}
-	return tr("两台电脑登录同一个 Tailscale 账号，在外面也能直接连上")
+	return tr("两台电脑登录同一个 Tailscale 账号")
 }
 
 // tailscaleButton signs in to Tailscale on its own page, and closes the sheet it is in.

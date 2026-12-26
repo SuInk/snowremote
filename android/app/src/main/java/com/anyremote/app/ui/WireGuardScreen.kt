@@ -84,10 +84,6 @@ fun WireGuardGroup(wg: WireGuardModel) {
             Row2(if (wg.config.isBlank()) "添加配置…" else "编辑配置…", "", color = MaterialTheme.colorScheme.primary) { editing = true }
         }
     }
-    Text(
-        "不用装 WireGuard，也不用 VPN 权限。把这部手机加到电脑的配置里，就不用配对码。",
-        style = small, color = quiet, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
-    )
     if (editing) WireGuardEditor(wg) { editing = false }
 }
 

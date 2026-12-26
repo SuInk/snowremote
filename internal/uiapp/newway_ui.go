@@ -54,7 +54,7 @@ func (a *App) renderNewWay(c *ui.Context) {
 	if l := a.acctNewWay.Label; l != "" {
 		who = name + " (" + l + ")"
 	}
-	ui.Text(c, fmt.Sprintf(tr("这是你第一次用 %s 登录。如果在电脑或手机上用别的方式登录过，选「以前用过」，它们才会在一起。"), who)).
+	ui.Text(c, fmt.Sprintf(tr("这是你第一次用 %s 登录。以前用别的方式登录过，就选「以前用过」。"), who)).
 		FontSize(12.5).LineHeight(1.5).TextColor(t.TextMuted).FillWidth()
 	ui.Box(c).Height(4)
 	choice := func(key, title, sub string) bool {
@@ -71,7 +71,7 @@ func (a *App) renderNewWay(c *ui.Context) {
 		})
 		return b.Clicked() && !a.acctBusy
 	}
-	if choice("newway-existing", tr("以前用过"), fmt.Sprintf(tr("用原来的方式登录一次，以后 %s 也能登录"), name)) {
+	if choice("newway-existing", tr("以前用过"), fmt.Sprintf(tr("用原来的方式登录一次"), name)) {
 		a.acctUseExisting, a.acctErr = true, ""
 		a.acct.UseExisting()
 	}

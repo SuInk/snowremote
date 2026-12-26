@@ -94,7 +94,7 @@ func (a *App) renderConnectionLog(c *ui.Context) {
 	log := a.localHost.ConnectionLog()
 	if len(log) == 0 {
 		groupedCard(c, func() {
-			macSettingRow(c, tr("还没有设备连过这台 Mac"), tr("手机或别的电脑连上后，会在这里留下记录。"), nil)
+			macSettingRow(c, tr("还没有设备连过这台 Mac"), "", nil)
 		})
 		return
 	}

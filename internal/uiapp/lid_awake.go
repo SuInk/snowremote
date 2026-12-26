@@ -278,5 +278,5 @@ func (a *App) lidSubtitle() string {
 	case a.lidErr != "":
 		return tr("没有设置成功，再试一次。") + " " + strconv.Quote(a.lidErr)
 	}
-	return tr("合上盖子也能连上。Mac 会继续发热、耗电，放进包里前先关掉。第一次打开要输一次管理员密码。")
+	return tr("Mac 会继续发热、耗电，放进包里前先关掉")
 }

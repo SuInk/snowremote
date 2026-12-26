@@ -216,9 +216,9 @@ private fun PickAppsSheet(model: AppModel, c: Computer, close: () -> Unit) {
             }
             Text(
                 when {
-                    live != null -> "选了应用后，窗口页只显示它们；一个都不选，就显示所有打开的窗口。"
+                    live != null -> "一个都不选，就显示所有窗口"
                     apps.isEmpty() -> "还没有这台电脑的记录。连接后，这里会列出它开着的应用。"
-                    else -> "这些是上次连接时开着的应用。要选别的，先连接这台电脑。"
+                    else -> "上次开着的应用。要选别的，先连接。"
                 },
                 style = MaterialTheme.typography.bodySmall, color = quiet, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
             )

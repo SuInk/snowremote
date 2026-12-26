@@ -336,7 +336,7 @@ struct DisplayEditor: View {
 
     var body: some View {
         NavigationStack {
-            LayoutList<DisplayItem>(footer: "越靠上越靠左。点箭头换位置，也可以按住拖动。放不下时可以左右滑。「编辑」一直都在。")
+            LayoutList<DisplayItem>(footer: "拖动，或点箭头换位置")
                 .navigationTitle("「屏幕」里的选项")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }

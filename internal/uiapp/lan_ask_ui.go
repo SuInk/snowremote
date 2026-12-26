@@ -71,12 +71,12 @@ func (a *App) renderLANAskSheet(c *ui.Context) {
 		return
 	}
 	t := c.Theme()
-	note := tr("它在同一个局域网里，但不在你的账号上。允许后，它能看到并操作这台电脑，以后不再询问。")
+	note := tr("它不在你的账号上。允许后，它能看到并操作这台电脑。")
 	switch {
 	case q.onAccount:
-		note = tr("它登录了你的 AnyRemote 账号，但还没在这台电脑上允许过。允许后，它能看到并操作这台电脑，以后不再询问。不是你的设备就点不允许，并到账号里把它移除。")
+		note = tr("它登录了你的账号。允许后，它能看到并操作这台电脑。不是你的设备，就点不允许，并在账号里移除它。")
 	case q.account:
-		note = tr("它登录了和你一样的 Tailscale 账号，但不在你的 AnyRemote 账号里，也没在这台电脑上允许过。允许后，它能看到并操作这台电脑，以后不再询问。")
+		note = tr("它登录了同一个 Tailscale 账号。允许后，它能看到并操作这台电脑。")
 	}
 	macDialog(c, &q.open, fmt.Sprintf(tr("允许“%s”控制这台电脑吗？"), q.name),
 		note, func() {
@@ -101,23 +101,18 @@ func (a *App) renderLANAskSheet(c *ui.Context) {
 // renderAskingSheet is the other side of it: this computer is the one asking, and shows the digits
 // while the other computer's person decides.
 func (a *App) renderAskingSheet(c *ui.Context) {
-	t := c.Theme()
 	open := true
 	macDialog(c, &open, tr("等那台电脑点「允许」"),
-		tr("第一次连接，要有人在那台电脑上点允许，才能看到并控制它。"), func() {
+		tr("两边数字要一样"), func() {
 			ui.Column(c).FillWidth().Gap(6).Padding(6, 0).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, a.askingCode).FontSize(34).FontWeight(600)
-				ui.Text(c, tr("那台电脑上显示的也应该是这六个数字")).FontSize(12.5).TextColor(t.TextMuted)
 			})
-			if !a.signedIn() {
-				ui.Text(c, tr("登录 AnyRemote 账号就不用配对码，第一次仍要在那台电脑上点「允许」。")).FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted)
-			}
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)
 				if macButton(c.Key("asking-cancel"), tr("取消"), false).Clicked() {
 					open = false
 				}
-				if !a.signedIn() && macButton(c.Key("asking-signin"), tr("登录"), true).Clicked() {
+				if !a.signedIn() && macButton(c.Key("asking-signin"), tr("登录账号"), true).Clicked() {
 					a.openSignIn()
 				}
 			})

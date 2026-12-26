@@ -268,7 +268,7 @@ func (a *App) renderMacPorts(c *ui.Context) {
 			ui.Column(c).FillWidth().Padding(14, 16, 16, 16).Gap(12).Children(func() {
 				ui.Column(c).FillWidth().Gap(2).Children(func() {
 					ui.Text(c, tr("转发一个端口")).FontSize(15).FontWeight(600)
-					ui.Text(c, tr("电脑上跑的网页或服务，在这台 Mac 上用同一个端口打开。")).FontSize(12).TextColor(t.TextMuted)
+					ui.Text(c, tr("在这台 Mac 上用同一个端口打开")).FontSize(12).TextColor(t.TextMuted)
 				})
 				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.End).Children(func() {
 					field := func(key, label, ph string, v *string) ui.Element {

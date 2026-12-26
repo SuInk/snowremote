@@ -111,10 +111,6 @@ fun PortForwardScreen(model: AppModel) {
                     }
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp)) }
-                Text(
-                    "比如电脑上正在开发的网站。会在 AnyRemote 里打开，走同一条加密连接。",
-                    style = MaterialTheme.typography.bodySmall, color = quiet, modifier = Modifier.padding(horizontal = 16.dp),
-                )
                 Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(3000, 5173, 8000, 8080).forEach { p ->
                         PlaceChip(p.toString(), false, Modifier.weight(1f)) { portText = p.toString(); add() }

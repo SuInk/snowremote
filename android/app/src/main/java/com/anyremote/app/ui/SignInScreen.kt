@@ -119,11 +119,11 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null) {
                 val name = wayName(w.provider)
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    "这是你第一次用 $name${if (w.label.isEmpty()) " " else "（${w.label}）"}登录。如果在电脑或手机上用别的方式登录过，选「以前用过」，它们才会在一起。",
+                    "这是你第一次用 $name${if (w.label.isEmpty()) " " else "（${w.label}）"}登录。以前用别的方式登录过，就选「以前用过」。",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(24.dp))
-                Choice("以前用过", "用原来的方式登录一次，以后 $name 也能登录", !acct.working) { acct.useExisting() }
+                Choice("以前用过", "用原来的方式登录一次", !acct.working) { acct.useExisting() }
                 Spacer(Modifier.height(10.dp))
                 Choice("第一次用", "直接开始", !acct.working) { acct.createNew() }
                 if (acct.busy) {
@@ -143,7 +143,7 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null) {
             )
             Text(
                 if (acct.usingExisting) "登录后，${wayName(acct.newWay?.provider ?: "")} 也会绑上，以后两种方式都能用"
-                else say("手机和电脑登录同一个 Tailscale 账号，\n在外面也能直接连上", "Use the same Tailscale account on both\nto connect from anywhere"),
+                else say("两边登录同一个 Tailscale 账号", "Use the same Tailscale account on both"),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 6.dp),
             )

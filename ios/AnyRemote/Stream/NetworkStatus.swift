@@ -212,7 +212,7 @@ struct NetworkStatusSheet: View {
                 Section {
                     Toggle("一直显示在画面上", isOn: $pinned)
                 } footer: {
-                    Text("在画面左上角显示一小列数字，不挡操作。没打开时，网络变慢会显示几秒，再缩成一个小圆点。")
+                    Text("没打开时，网络变慢才显示几秒")
                 }
                 ForEach(Array(NetworkStatus(model: model, session: session).groups.enumerated()), id: \.offset) { _, rows in
                     Section {

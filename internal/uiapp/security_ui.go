@@ -389,7 +389,7 @@ func (a *App) stayRow(c *ui.Context) {
 func (a *App) awakeRow(c *ui.Context) {
 	hint := tr("屏幕照常关闭")
 	if a.hasBattery {
-		hint = tr("屏幕照常关闭；没接电源、电量低于 20% 时允许睡眠")
+		hint = tr("没接电源、电量低于 20% 时仍会睡眠")
 	}
 	macSettingRow(c, tr("保持唤醒"), hint, func() {
 		on := !a.settings.KeepAwakeOff
@@ -440,7 +440,7 @@ func (a *App) clipboardRow(c *ui.Context) {
 
 // portMappingRow: see host.SetPortMapping.
 func (a *App) portMappingRow(c *ui.Context) {
-	macSettingRow(c, tr("让路由器帮忙直连"), tr("手机在外面、画面连不成直连时，向路由器临时要一个端口，只给画面用，断开就收回"), func() {
+	macSettingRow(c, tr("让路由器帮忙直连"), tr("连不成直连时临时开一个端口，断开就收回"), func() {
 		on := !a.settings.PortMappingOff
 		if macSwitch(c.Key("gen-portmap"), &on).Label(tr("让路由器帮忙直连")).Changed() {
 			a.settings.PortMappingOff = !on
@@ -494,7 +494,7 @@ func (a *App) macMicRow(c *ui.Context) {
 // lanAskRow is for devices on none of this computer's accounts, on the same network or on one made
 // by ZeroTier, EasyTier and the like. Off, the ones connected so are cut off.
 func (a *App) lanAskRow(c *ui.Context) {
-	macSettingRow(c, tr("局域网里的陌生设备可以请求连接"), tr("每台第一次都要你点允许，ZeroTier 这类组网里的也算"), func() {
+	macSettingRow(c, tr("局域网里的陌生设备可以请求连接"), tr("每台第一次都要你点允许"), func() {
 		on := !a.settings.LANAskOff
 		if macSwitch(c.Key("gen-lanask"), &on).Label(tr("局域网里的陌生设备可以请求连接")).Changed() {
 			a.settings.LANAskOff = !on

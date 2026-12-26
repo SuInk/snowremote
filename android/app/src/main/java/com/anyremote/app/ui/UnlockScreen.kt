@@ -126,14 +126,14 @@ fun UnlockSheet(model: AppModel) {
                 )
                 val note = error ?: if (u.status?.wrongPassword == true) "保存的密码不对了（可能在电脑上改过密码），请重新输入。" else null
                 Text(
-                    note ?: "密码只为这台电脑加密后发过去，其他人都看不到。",
+                    note ?: "加密后只发给这台电脑",
                     color = if (note != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )
                 SwitchRow("记住密码", save, true) { save = it }
                 SwitchRow("电脑锁屏时自动解锁", auto, save) { auto = it }
                 Text(
-                    "密码加密后存在电脑上，这台手机只留一把能打开它的钥匙，以后解锁只发钥匙，密码不再经过网络。开启自动解锁后，连上电脑时如果它锁着屏，手机会自动帮它解锁。",
+                    "密码加密存在电脑上，手机只留钥匙",
                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -337,7 +337,7 @@ fun UnlockSettingsSection(model: AppModel) {
             )
         }
         Text(
-            "电脑锁屏时，手机可以帮它解锁。密码加密存在电脑上，这台手机只留打开它的钥匙；在电脑上改了登录密码后，需要重新输入一次。",
+            "密码加密存在电脑上，手机只留钥匙",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )

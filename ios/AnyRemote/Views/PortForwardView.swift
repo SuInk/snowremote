@@ -74,8 +74,6 @@ struct PortForwardView: View {
                     }
                 } header: {
                     Text("打开电脑上的网页")
-                } footer: {
-                    Text("比如电脑上正在开发的网站。会在 AnyRemote 里打开，走同一条加密连接。")
                 }
 
                 Section {

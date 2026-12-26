@@ -463,9 +463,9 @@ func (a *App) renderChat(c *ui.Context, to chatTo) {
 					ui.Text(c, tr("没有符合的消息")).FontSize(13).TextColor(t.TextMuted)
 					return
 				}
-				title, text := tr("和这台电脑互传文字、图片和文件"), tr("把文件拖到这里，或用下面的按钮发送。电脑上复制的文字会出现在这里。")
+				title, text := tr("和这台电脑互传文字、图片和文件"), tr("把文件拖到这里")
 				if to.phone {
-					title, text = tr("和这台手机互传文字、图片和文件"), tr("把文件拖到这里，或用下面的按钮发送。手机在「传输」里发来的会出现在这里。")
+					title, text = tr("和这台手机互传文字、图片和文件"), tr("把文件拖到这里")
 				}
 				ui.Text(c, title).FontSize(14).FontWeight(600)
 				ui.Text(c, text).FontSize(12.5).TextColor(t.TextMuted).TextAlign(ui.Center)

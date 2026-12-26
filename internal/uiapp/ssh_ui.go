@@ -515,7 +515,7 @@ func (a *App) renderServerPassword(c *ui.Context, h sshconn.Host, msg string, ti
 	in := macField(c, ui.TextInput(c.Key("ssh-pw-"+h.ID), &a.sshPassword).Password().
 		Autocorrect(false).Capitalize(ui.CapitalizeNone).Placeholder(tr("密码")).Label(tr("密码"))).Height(30).FillWidth()
 	in.AutoFocus()
-	note(tr("勾上「记住密码」，下次就不用再输；记住的密码可以在「凭证」里忘记。"))
+	note(tr("密码只存在这台电脑上"))
 	buttons(func() {
 		macSwitch(c.Key("ssh-pw-remember"), &a.sshRemember).Label(tr("记住密码"))
 		ui.Spacer(c)
@@ -552,7 +552,7 @@ func (a *App) renderSSHPublicKey(c *ui.Context) {
 		ui.Box(c).FillWidth().Padding(8, 10).Radius(8).Background(t.Text.Alpha(0.06)).Children(func() {
 			ui.Text(c, key).Font("monospace").FontSize(11).TextColor(t.Text.Alpha(0.85)).Selectable()
 		})
-		ui.Text(c, tr("把这一行加到服务器的 ~/.ssh/authorized_keys 里。~/.ssh 里的密钥和 ssh-agent 也会一起试。")).FontSize(11.5).TextColor(t.TextMuted)
+		ui.Text(c, tr("把这一行加到服务器的 ~/.ssh/authorized_keys")).FontSize(11.5).TextColor(t.TextMuted)
 	})
 }
 
@@ -588,7 +588,7 @@ func (a *App) renderSSHDialog(c *ui.Context) {
 		}
 		switch f.proto() {
 		case sshconn.KindVNC:
-			ui.Text(c, tr("Mac 的「屏幕共享」、Linux 的 VNC、树莓派。用户名连 Mac 时填，其他可以不填。")).FontSize(11.5).TextColor(t.TextMuted)
+			ui.Text(c, tr("用户名连 Mac 时才要填")).FontSize(11.5).TextColor(t.TextMuted)
 		case sshconn.KindRDP:
 			ui.Text(c, tr("Windows 的「远程桌面」。")).FontSize(11.5).TextColor(t.TextMuted)
 		}
@@ -617,7 +617,7 @@ func (a *App) renderSSHDialog(c *ui.Context) {
 		if f.hint != "" {
 			ui.Text(c, f.hint).FontSize(11.5).TextColor(t.Warning)
 		} else if f.kind == 0 && f.id == "" {
-			ui.Text(c, tr("也可以把整条 ssh 命令粘贴到「地址」里，会自动填好。")).FontSize(11.5).TextColor(t.TextMuted)
+			ui.Text(c, tr("可以直接粘贴整条 ssh 命令")).FontSize(11.5).TextColor(t.TextMuted)
 		}
 		if f.kind == 0 {
 			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {

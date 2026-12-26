@@ -57,15 +57,15 @@ internal object SetupSteps {
     /// How the phone will find the computer.
     enum class Way { WIFI, ACCOUNT, TAILSCALE }
 
-    const val SITE = "anyremote.0oq.net"
+    const val SITE = "ar.0oq.net"
 
     fun way(signedIn: Boolean, tailscale: Boolean) =
         if (signedIn) Way.ACCOUNT else if (tailscale) Way.TAILSCALE else Way.WIFI
 
     fun second(way: Way, english: Boolean) = when (way) {
-        Way.WIFI -> if (english) "Put both on the same Wi-Fi" else "电脑和手机连同一个 Wi-Fi"
-        Way.ACCOUNT -> if (english) "Sign in there with the same account, or use the same Wi-Fi" else "在电脑上登录同一个账号，或连同一个 Wi-Fi"
-        Way.TAILSCALE -> if (english) "Sign in there with the same Tailscale account, or use the same Wi-Fi" else "在电脑上登录同一个 Tailscale 账号，或连同一个 Wi-Fi"
+        Way.WIFI -> if (english) "Put both on the same local network" else "连同一个局域网"
+        Way.ACCOUNT -> if (english) "Use the same local network, or sign in to the same account" else "连同一个局域网，或登录同一个账号"
+        Way.TAILSCALE -> if (english) "Use the same local network, or sign in to the same Tailscale account" else "连同一个局域网，或登录同一个 Tailscale 账号"
     }
 }
 
@@ -85,7 +85,7 @@ internal fun SetupGuide(way: SetupSteps.Way, signIn: () -> Unit) {
             Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer, contentColor = MaterialTheme.colorScheme.onSurface, modifier = Modifier.fillMaxWidth().padding(top = 22.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(20.dp), modifier = Modifier.padding(18.dp)) {
                     Step("1") {
-                        Text(say("在电脑上打开这个网址，装好 AnyRemote", "On the computer, open this site and install AnyRemote"))
+                        Text(say("在电脑上安装 AnyRemote", "Install AnyRemote on the computer"))
                         Spacer(Modifier.height(8.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -105,7 +105,7 @@ internal fun SetupGuide(way: SetupSteps.Way, signIn: () -> Unit) {
                 }
             }
             if (way == SetupSteps.Way.WIFI) TextButton(onClick = signIn, modifier = Modifier.padding(top = 8.dp)) {
-                Text(say("不在同一个 Wi-Fi？登录账号", "Not on the same Wi-Fi? Sign in"))
+                Text(say("想在外面连？登录账号", "Connect from anywhere? Sign in"))
             }
         }
     }
@@ -134,10 +134,9 @@ internal fun GestureHintCard(arrow: Boolean, done: () -> Unit) = Box(
         modifier = Modifier.padding(24.dp).widthIn(max = 330.dp).background(Color(0xFF212123), RoundedCornerShape(20.dp))
             .verticalScroll(rememberScrollState()).padding(22.dp),
     ) {
-        Gesture(Icons.Outlined.Swipe, say("单指滑动，移动鼠标", "Slide one finger to move the mouse"))
-        Gesture(Icons.Outlined.TouchApp, say("点一下，就是点击", "Tap to click"))
+        Gesture(Icons.Outlined.Swipe, say("单指移动，点一下点击", "One finger moves, tap to click"))
         Gesture(Icons.Outlined.SwapVert, say("双指滚动，捏合放大", "Two fingers scroll, pinch to zoom"))
-        if (arrow) Gesture(Icons.AutoMirrored.Filled.KeyboardArrowLeft, say("点右边的箭头，打字和返回", "Tap the arrow at the edge to type or go back"))
+        if (arrow) Gesture(Icons.AutoMirrored.Filled.KeyboardArrowLeft, say("打字和返回：点右边箭头", "Tap the arrow at the edge to type or go back"))
         else Gesture(Icons.Outlined.CallToAction, say("打字和返回在底栏", "Type or go back from the bar below"))
         Button(onClick = done, modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(48.dp)) { Text(say("知道了", "Got it")) }
     }

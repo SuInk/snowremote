@@ -223,7 +223,7 @@ private fun SignInMethodsGroup(acct: AccountModel, adding: Boolean = false) {
         }
     }
     Text(
-        if (adding) "绑定后，用哪一个登录，进的都是这个账号。" else "用其中任何一种都能登录这个账号，至少要留一种。",
+        if (adding) "绑定后，用哪个登录都是这个账号" else "至少留一种",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
     )
@@ -299,7 +299,7 @@ private fun RecoveryJoinDialog(acct: AccountModel, close: () -> Unit) {
         title = { Text("用恢复码加入") },
         text = {
             Column {
-                Text("恢复码是注册时给你的那串字符。用它可以不经别的设备批准，直接让这台手机加入。", style = MaterialTheme.typography.bodyMedium)
+                Text("注册时给你的那串字符", style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     code, { code = it }, label = { Text("恢复码") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
@@ -380,7 +380,7 @@ fun ApprovalDialog(acct: AccountModel, a: PendingApproval) {
                     Text(a.code, fontSize = 36.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, letterSpacing = 6.sp)
                 }
                 Spacer(Modifier.height(10.dp))
-                Text("批准后，它就加入你的账号；第一次连每台电脑，还要在电脑上点允许。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("批准后，它就加入你的账号", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = { TextButton(enabled = !acct.busy, onClick = { acct.approve(a) }) { Text("批准") } },

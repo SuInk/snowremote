@@ -307,7 +307,7 @@ func (a *App) viewControlled(c *ui.Context) {
 }
 
 func (a *App) controlledRow(c *ui.Context) {
-	macSettingRow(c, tr("被控制时在屏幕上提醒"), tr("显示是哪台设备，用鼠标可以拖到别处；对方的画面里没有"), func() {
+	macSettingRow(c, tr("被控制时在屏幕上提醒"), tr("可以拖到别处，对方看不到"), func() {
 		on := !a.settings.ControlledNoticeOff
 		if macSwitch(c.Key("gen-controlled"), &on).Label(tr("被控制时在屏幕上提醒")).Changed() {
 			a.settings.ControlledNoticeOff = !on

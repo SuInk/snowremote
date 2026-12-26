@@ -66,7 +66,7 @@ func (a *App) renderAnyRemotePrefs(c *ui.Context) {
 				}
 			})
 		})
-		ui.Text(c, tr("点头像更换。头像和昵称只在你自己的设备上显示。")).FontSize(12).TextColor(t.TextMuted).Padding(0, 2)
+		ui.Text(c, tr("只在你自己的设备上显示")).FontSize(12).TextColor(t.TextMuted).Padding(0, 2)
 	})
 	if a.acctHostErr != "" && active {
 		ui.Text(c, tr("本机被控还没用上账号设备列表：")+a.acctHostErr).FontSize(12.5).TextColor(t.Warning)
@@ -184,7 +184,7 @@ func (a *App) renderAccountsPrefs(c *ui.Context) {
 	prefsSection(c, tr("AnyRemote 账号"), func() {
 		groupedCard(c, func() {
 			if !a.signedIn() {
-				macSettingRow(c, tr("AnyRemote 账号（可选）"), tr("不登录也能用；登录后，同一账号的设备会自动出现，第一次连接在电脑上点允许"), func() {
+				macSettingRow(c, tr("AnyRemote 账号（可选）"), tr("登录后，同一账号的设备会自动出现"), func() {
 					if macButton(c.Key("tailnet-anyremote"), tr("登录…"), false).Clicked() {
 						a.openSignIn()
 					}
@@ -212,7 +212,7 @@ func (a *App) renderAccountsPrefs(c *ui.Context) {
 	})
 	if u := a.adminConsoleURL(); u != "" {
 		prefsRows(c, func(c *ui.Context) {
-			if prefsLinkRow(c, "prefs-admin", tr("管理后台"), tr("发公告、看反馈和账号，在浏览器里打开")) {
+			if prefsLinkRow(c, "prefs-admin", tr("管理后台"), tr("在浏览器里打开")) {
 				c.OpenURL(u)
 			}
 		})

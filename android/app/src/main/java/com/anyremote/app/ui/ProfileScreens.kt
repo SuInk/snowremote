@@ -95,7 +95,7 @@ fun ProfileGroup(acct: AccountModel) {
                 Column {
                     OutlinedTextField(name, { name = it }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Text(
-                        acct.error ?: "昵称和头像只在你自己的设备上显示，最多 32 个字。", style = MaterialTheme.typography.bodySmall,
+                        acct.error ?: "只在你自己的设备上显示", style = MaterialTheme.typography.bodySmall,
                         color = if (acct.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 8.dp),
                     )

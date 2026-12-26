@@ -115,7 +115,7 @@ fun DisplayEditor(display: EditableLayout<DisplayItem>, onDisplay: (EditableLayo
             Text("「屏幕」里的选项", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             TextButton(onClick = onDismiss) { Text("完成") }
         }
-        LayoutList(display, DisplayItem::icon, "点箭头换位置，也可以按住拖动。「编辑」一直都在。", onDisplay)
+        LayoutList(display, DisplayItem::icon, "拖动，或点箭头换位置", onDisplay)
     }
 }
 

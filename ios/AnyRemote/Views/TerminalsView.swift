@@ -175,7 +175,7 @@ struct TerminalsView: View {
                     ContentUnavailableView {
                         Label("电脑上没有打开的终端", systemImage: "apple.terminal")
                     } description: {
-                        Text("终端在电脑上一直运行，手机断开后再连上还能接着用")
+                        Text("手机断开后，终端继续运行")
                     } actions: {
                         Button("新建终端") { model.go(to: .newTerminal) }
                             .glassProminentButtonStyle()

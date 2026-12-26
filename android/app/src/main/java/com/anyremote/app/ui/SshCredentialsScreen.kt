@@ -139,7 +139,6 @@ internal fun SshCredentialsScreen(model: AppModel, onClose: () -> Unit) {
                             }
                         }
                     }
-                    Footer("第一次连接时核对过指纹的服务器。忘记后，下次连接会重新让你核对。")
                 }
             }
             return@Scaffold
@@ -341,7 +340,7 @@ internal fun UnlockPasswordDialog(model: AppModel, hostId: String, leave: () -> 
                 Text(if (e.saved) "密码已保存" else "密码未保存")
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (here) "电脑锁屏时，手机用它帮电脑解锁。密码加密存在电脑上，这台手机只留打开它的钥匙。"
+                    if (here) "密码加密存在电脑上，手机只留钥匙"
                     else "连上这台电脑后才能保存或修改密码：密码要交给电脑加密保管。",
                     style = MaterialTheme.typography.bodySmall, color = quiet,
                 )

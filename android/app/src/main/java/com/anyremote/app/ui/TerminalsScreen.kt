@@ -198,7 +198,7 @@ private fun EmptyTerminals(add: () -> Unit) = Column(
     Text("电脑上没有打开的终端", style = MaterialTheme.typography.titleMedium)
     Spacer(Modifier.height(6.dp))
     Text(
-        "终端在电脑上一直运行，手机断开后再连上还能接着用", style = MaterialTheme.typography.bodyMedium,
+        "手机断开后，终端继续运行", style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
     )
     Spacer(Modifier.height(20.dp))

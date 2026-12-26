@@ -88,7 +88,7 @@ func (a *App) renderSSHCreds(c *ui.Context) {
 				})
 			}
 		})
-		muted(tr("连接用密钥登录的服务器时，这些密钥都会试一遍，~/.ssh 里的密钥和 ssh-agent 也会一起试。"))
+		muted(tr("也会用 ~/.ssh 和 ssh-agent 里的密钥"))
 		if a.sshKeyF.open {
 			a.renderSSHKeyForm(c, st)
 		}
@@ -119,7 +119,7 @@ func (a *App) renderSSHCreds(c *ui.Context) {
 				row("creds-pw-none", func() { muted(tr("没有记住的密码")) }, nil)
 			}
 		})
-		muted(tr("输入密码时勾上「记住密码」，下次就不用再输。密码只存在这台 Mac 上。"))
+		muted(tr("密码只存在这台 Mac 上"))
 	})
 
 	// Trusted servers.
@@ -143,7 +143,6 @@ func (a *App) renderSSHCreds(c *ui.Context) {
 				row("creds-known-none", func() { muted(tr("还没有信任的服务器")) }, nil)
 			}
 		})
-		muted(tr("第一次连接时核对过指纹的服务器。忘记后，下次连接会重新让你核对。"))
 	})
 }
 

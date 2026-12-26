@@ -119,7 +119,7 @@ struct ComputerList: View {
                             Label {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("打开「本地网络」权限").foregroundStyle(Color.primary)
-                                    Text("现在不能直接连同一个 Wi-Fi 里的电脑，会绕远路，很慢或连不上。").font(.footnote).foregroundStyle(Color.secondary)
+                                    Text("现在不能直接连同一个局域网里的电脑，会绕远路，很慢或连不上。").font(.footnote).foregroundStyle(Color.secondary)
                                 }
                             } icon: { Image(systemName: "wifi.exclamationmark") }
                         }
@@ -711,7 +711,7 @@ private struct ComputerRow: View {
     private var badge: ScreenThumb.Badge? {
         if let f = shownFailure { return .init(text: f.label, color: .orange) }
         switch computer.reach {
-        case .lan: return .init(text: say("局域网", "Same Wi-Fi"), color: .green)
+        case .lan: return .init(text: say("局域网", "Local network"), color: .green)
         case .tailscale: return .init(text: "在线", color: .green)
         case .looking, .offline: return nil
         }
@@ -929,7 +929,7 @@ struct ComputerEditView: View {
                         Label("名字", systemImage: "pencil")
                     }
                 } footer: {
-                    Text("只改这台手机上显示的名字，留空就用电脑自己的名字。")
+                    Text("留空就用电脑自己的名字")
                 }
                 Section {
                     Picker(selection: $edit.way) {
@@ -956,14 +956,12 @@ struct ComputerEditView: View {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("隐私屏保")
-                                Text("看整个桌面时，它自己的屏幕保持黑屏").font(.footnote).foregroundStyle(Color.secondary)
+                                Text("电脑自己的屏幕保持黑屏").font(.footnote).foregroundStyle(Color.secondary)
                             }
                         } icon: { Image(systemName: "eye.slash") }
                     }
                 } header: {
                     Text("看它的画面时")
-                } footer: {
-                    Text("看画面时在底栏的「屏幕」或「更多」里换了，也会记在这台电脑上。")
                 }
                 if let unlock {
                     Section("锁屏时") {
@@ -1065,8 +1063,6 @@ private struct DisplayModeView: View {
                     Text("竖").tag(false)
                     Text("横").tag(true)
                 }
-            } footer: {
-                Text("选「横」，画面转 90°，手机横着拿看，不用解开系统的方向锁定。")
             }
         }
         .navigationTitle("显示方式")

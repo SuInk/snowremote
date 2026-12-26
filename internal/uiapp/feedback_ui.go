@@ -70,7 +70,7 @@ func (a *App) renderFeedbackPrefs(c *ui.Context) {
 			}
 
 			ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tr("会附带版本、平台和设备 ID（登录后还有账号 ID），方便我们找到问题。")).
+				ui.Text(c, tr("会附带版本、平台和设备 ID（登录后还有账号 ID）")).
 					FontSize(12).TextColor(t.TextMuted).LineHeight(1.45).Grow(1).MinWidth(0)
 				btn := macButton(c.Key("fb-send"), tr("提交反馈"), true)
 				if a.fbBusy {

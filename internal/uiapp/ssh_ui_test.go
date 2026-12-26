@@ -133,7 +133,7 @@ func TestSSHFormTakesCommand(t *testing.T) {
 	a.editSSH("")
 	tt.Frame()
 	if !pump(t, tt, 2*time.Second, func() bool {
-		return tt.HasText("也可以把整条 ssh 命令粘贴到「地址」里，会自动填好。")
+		return tt.HasText("可以直接粘贴整条 ssh 命令")
 	}) {
 		t.Fatalf("texts: %v", tt.Texts())
 	}

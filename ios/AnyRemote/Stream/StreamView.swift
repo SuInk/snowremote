@@ -616,8 +616,6 @@ struct HomeScreenHelp: View {
                 }
                 Section {
                     ShareLink(item: link.url) { Label("分享直达链接", systemImage: "link") }
-                } footer: {
-                    Text("长按 AnyRemote 的图标，也能直接打开最近用过的应用。")
                 }
             }
             .navigationTitle("放到主屏幕")
@@ -1086,7 +1084,7 @@ private struct StreamControls<Back: View>: View {
                         customAction("去掉", tint: Color(red: 1, green: 0.54, blue: 0.5)) { take(p) }
                     }
                 } else {
-                    Text("按住拖动换位置；不方便拖，就点一下再选左移、右移")
+                    Text("拖动，或点一下选左移、右移")
                         .font(.footnote).foregroundStyle(Color.white.opacity(0.65)).multilineTextAlignment(.center)
                 }
             }

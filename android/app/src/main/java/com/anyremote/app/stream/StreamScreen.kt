@@ -837,7 +837,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                 KeyTile("去掉", color = Color(0xFFFF8A80)) { picked = null; changeBar(bar.hide(p)) }
             } else Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth().height(48.dp)) {
                 Text(
-                    "按住拖动换位置；不方便拖，就点一下再选左移、右移", textAlign = TextAlign.Center,
+                    "拖动，或点一下选左移、右移", textAlign = TextAlign.Center,
                     color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall,
                 )
             }

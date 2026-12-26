@@ -266,8 +266,6 @@ private struct TrustedServers: View {
                         Button("忘记") { forgetting = s }.tint(.red)
                     }
                 }
-            } footer: {
-                Text("第一次连接时核对过指纹的服务器。忘记后，下次连接会重新让你核对。")
             }
         }
         .navigationTitle("信任的服务器")

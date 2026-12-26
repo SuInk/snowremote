@@ -110,7 +110,7 @@ func (a *App) renderDesktopPrefs(c *ui.Context) {
 	case "about":
 		prefsRows(c, append([]func(*ui.Context){a.versionRow}, a.updateRows()...)...)
 		prefsRows(c, func(c *ui.Context) {
-			if prefsLinkRow(c, "prefs-feedback", tr("反馈问题或建议"), tr("遇到问题，或者想要什么功能，告诉我们")) {
+			if prefsLinkRow(c, "prefs-feedback", tr("反馈问题或建议"), "") {
 				a.prefsSub = "feedback"
 			}
 		})

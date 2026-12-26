@@ -19,12 +19,12 @@ final class SetupGuideTests: XCTestCase {
     }
 
     func testSecondStep() {
-        XCTAssertEqual(SetupSteps(way: .wifi).second(false), "电脑和手机连同一个 Wi-Fi")
-        XCTAssertEqual(SetupSteps(way: .wifi).second(true), "Put both on the same Wi-Fi")
+        XCTAssertEqual(SetupSteps(way: .wifi).second(false), "连同一个局域网")
+        XCTAssertEqual(SetupSteps(way: .wifi).second(true), "Put both on the same local network")
         for way in [SetupSteps.Way.account, .tailscale] {
-            // Signed in or not, the same Wi-Fi does it too.
-            XCTAssertTrue(SetupSteps(way: way).second(false).contains("同一个 Wi-Fi"))
-            XCTAssertTrue(SetupSteps(way: way).second(true).contains("same Wi-Fi"))
+            // Signed in or not, the same local network does it too.
+            XCTAssertTrue(SetupSteps(way: way).second(false).contains("同一个局域网"))
+            XCTAssertTrue(SetupSteps(way: way).second(true).contains("same local network"))
         }
     }
 

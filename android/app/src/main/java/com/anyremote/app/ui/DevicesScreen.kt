@@ -772,7 +772,7 @@ private fun NewComputerRow(model: AppModel, c: Computer, edit: RowEdit? = null) 
             Text(c.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val code = if (model.connection.host.hostId == c.id) model.connection.approvalCode else ""
             if (failed == null) Text(if (code.isNotEmpty()) say("请在电脑上点允许 ", "Click Allow on the computer ") + code else if (dialing) model.connectingText
-                else if (c.reach == Computer.Reach.LAN) say("局域网", "Same Wi-Fi") else c.reachText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else if (c.reach == Computer.Reach.LAN) say("局域网", "Local network") else c.reachText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (edit != null) RowHandle(edit, c.name)
         else if (dialing) {
@@ -900,7 +900,7 @@ private fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
                 )
             }
-            Note("只改这台手机上显示的名字，留空就用电脑自己的名字。")
+            Note("留空就用电脑自己的名字")
         }
         item {
             Group("") {
@@ -929,9 +929,8 @@ private fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
                 Divider(56.dp)
                 SwitchRow("播放它的声音", null, e.sound, Icons.AutoMirrored.Outlined.VolumeUp) { e = e.copy(sound = it) }
                 Divider(56.dp)
-                SwitchRow("隐私屏保", "看整个桌面时，它自己的屏幕保持黑屏", e.privacy, Icons.Outlined.VisibilityOff) { e = e.copy(privacy = it) }
+                SwitchRow("隐私屏保", "电脑自己的屏幕保持黑屏", e.privacy, Icons.Outlined.VisibilityOff) { e = e.copy(privacy = it) }
             }
-            Note("看画面时在底栏的「屏幕」或「更多」里换了，也会记在这台电脑上。")
         }
         if (c.saved != null) item {
             val saved = remember(password, model.unlock.settings) { model.unlock.entries().any { it.hostId == c.id && it.saved } }
@@ -976,7 +975,7 @@ private fun DisplayModePage(e: ComputerEdit, name: String, change: (ComputerEdit
             Note("只对「$name」有效。")
         }
         item {
-            Group("显示方向") { SwitchRow("横着看", "画面转 90°，手机横着拿看，不用解开系统的方向锁定", e.turned, Icons.Outlined.ScreenRotation) { change(e.copy(turned = it)) } }
+            Group("显示方向") { SwitchRow("横着看", "画面转 90°", e.turned, Icons.Outlined.ScreenRotation) { change(e.copy(turned = it)) } }
         }
     }
 }

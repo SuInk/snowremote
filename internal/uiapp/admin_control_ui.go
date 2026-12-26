@@ -89,7 +89,7 @@ func (a *App) adminSubtitle() string {
 	case a.admin.state == platform.AdminBroken:
 		return tr("没有生效。再打开一次，重新授权。")
 	}
-	return tr("连上的设备也能操作以管理员身份运行的程序、Windows 的确认框和锁屏")
+	return tr("也能操作管理员程序、确认框和锁屏")
 }
 
 // adminRowShows is whether there is such a thing here; asked while 设置 is open, it also keeps the
@@ -132,8 +132,8 @@ func (a *App) adminAskShows() bool {
 func (a *App) renderAdminAsk(c *ui.Context) {
 	open := true
 	macDialog(c, &open, tr("要让远程也能操作管理员窗口吗？"),
-		tr("有些程序以管理员身份运行，Windows 平时不让 AnyRemote 操作它们。打开后，连上这台电脑的设备也能操作这些程序、Windows 的确认框和锁屏。"), func() {
-			ui.Text(c, tr("点「开启」后，Windows 会问一次，点「是」就好。以后可以在设置里关掉。")).
+		tr("连上的设备也能操作管理员程序、Windows 的确认框和锁屏。"), func() {
+			ui.Text(c, tr("Windows 会问一次，点「是」。")).
 				FontSize(12.5).LineHeight(1.45).TextColor(c.Theme().TextMuted)
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)

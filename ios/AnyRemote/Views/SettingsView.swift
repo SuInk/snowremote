@@ -44,8 +44,6 @@ struct MeView: View {
                             }
                         } icon: { Image(systemName: "doc.on.clipboard") }
                     }
-                } footer: {
-                    Text("显示方式、画质和声音跟着每台电脑走：在「电脑」页点那台电脑的「⋯」›「编辑」。底部按钮的顺序，看画面时长按那排按钮就能改。")
                 }
 
                 Section {
@@ -231,7 +229,7 @@ struct AboutView: View {
                         .textSelection(.enabled)
                 }
             } footer: {
-                Text("手机和电脑之间全程端到端加密，经 Tailscale 中继时中继也看不到内容。")
+                Text("全程端到端加密")
             }
             Section {
                 if let terms = URL(string: AppModel.accountService + "/terms") {
@@ -277,7 +275,7 @@ private struct PendingApprovalView: View {
                     ProgressView()
                     Text("正在加入账号…")
                         .font(.headline)
-                    Text("已登录 \(model.accountUser)。这台手机会自动加入账号，不用在别的设备上批准。")
+                    Text("已登录 \(model.accountUser)")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -337,7 +335,7 @@ private struct SignedInView: View {
                     Button("修改密码") { changePassword = true }
                 }
             } footer: {
-                Text("所有设备都丢了、或者忘了密码时，只能靠恢复码找回账号。生成新的后，旧的就不能用了。")
+                Text("忘了密码只能靠恢复码找回。生成新的，旧的就作废。")
             }
 
             Section {
@@ -458,8 +456,8 @@ private struct SignInMethodsSection: View {
         } header: {
             if !adding { Text("登录方式") }
         } footer: {
-            if adding { Text("绑定后，用哪一个登录，进的都是这个账号。") } else {
-            Text(ids.count <= 1 ? "绑定后，用其中任何一种都能登录这个账号。" : "用其中任何一种都能登录这个账号。左滑可以解绑，至少要留一种。")
+            if adding { Text("绑定后，用哪个登录都是这个账号") } else {
+            Text(ids.count <= 1 ? "绑定后，用哪个登录都是这个账号" : "左滑解绑，至少留一种")
             }
         }
         .task { await model.fetchAccountProviders() }
@@ -628,7 +626,7 @@ private struct LinkPasswordSheet: View {
                     if let err = model.accountError {
                         Text(err).foregroundStyle(.red)
                     } else {
-                        Text("设置后，也可以用用户名和密码登录这个账号。")
+                        Text("以后也能用用户名和密码登录")
                     }
                 }
             }
@@ -972,14 +970,14 @@ struct SignInForm: View {
             Text(note).foregroundStyle(.green)
         } else if currentWay == .email {
             switch mode {
-            case .signIn: Text("同一账号下的电脑和手机不用配对码，第一次连接在电脑上点允许就行。")
+            case .signIn: Text("第一次连接时，在电脑上点「允许」")
             case .register: Text("注册后去邮箱点验证链接，验证过才能登录。")
             case .reset: Text("填写注册时的邮箱，我们会发一个设置新密码的链接。")
             }
         } else {
             switch mode {
-            case .signIn: Text("同一账号下的电脑和手机不用配对码，第一次连接在电脑上点允许就行。")
-            case .register: Text("注册后会给你一个恢复码，请抄下来：忘了密码或设备都丢了时靠它找回。")
+            case .signIn: Text("第一次连接时，在电脑上点「允许」")
+            case .register: Text("注册后会给你一个恢复码，请抄下来")
             case .reset: Text("恢复码是注册时给你的那串字符。")
             }
         }
@@ -1250,7 +1248,7 @@ private struct SignInHome: View {
                 Text(say("连接你的电脑", "Connect your computer"))
                     .font(.title2.weight(.bold))
                     .padding(.top, 16)
-                Text(say("手机和电脑登录同一个 Tailscale 账号，\n在外面也能直接连上", "Use the same Tailscale account on both\nto connect from anywhere"))
+                Text(say("两边登录同一个 Tailscale 账号", "Use the same Tailscale account on both"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -1399,7 +1397,7 @@ private struct NewWayView: View {
             Section {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("以前用过 AnyRemote 吗？").font(.title2.weight(.bold))
-                    Text("这是你第一次用 \(name)\(way.label.map { "（\($0)）" } ?? " ")登录。如果在电脑或手机上用别的方式登录过，选「以前用过」，它们才会在一起。")
+                    Text("这是你第一次用 \(name)\(way.label.map { "（\($0)）" } ?? " ")登录。以前用别的方式登录过，就选「以前用过」。")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -1407,7 +1405,7 @@ private struct NewWayView: View {
                 .listRowInsets(EdgeInsets(top: 8, leading: 4, bottom: 8, trailing: 4))
             }
             Section {
-                choice("以前用过", "用原来的方式登录一次，以后 \(name) 也能登录") { model.useExistingAccount() }
+                choice("以前用过", "用原来的方式登录一次") { model.useExistingAccount() }
                 choice("第一次用", "直接开始") { Task { await model.createNewAccount() } }
             } footer: {
                 if let err = model.accountError {
@@ -1493,7 +1491,7 @@ struct ApprovalAlert: ViewModifier {
                 Button("稍后", role: .cancel) { dismissed.insert(a.id) }
             }
         } message: {
-            Text("先确认那台设备上显示的也是 \(current?.code ?? "")。批准后，它就加入你的账号；第一次连每台电脑，还要在电脑上点允许。")
+            Text("先确认那台设备上显示的也是 \(current?.code ?? "")。")
         }
     }
 }
@@ -1568,7 +1566,7 @@ private struct ProfileSection: View {
             .padding(.bottom, 12)
             .textCase(nil)
         } footer: {
-            Text("昵称和头像只在你自己的设备上显示，最多 32 个字。")
+            Text("只在你自己的设备上显示")
         }
         .disabled(model.account?.active != true)
         .onAppear(perform: load)

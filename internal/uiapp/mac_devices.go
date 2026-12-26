@@ -1348,9 +1348,9 @@ func (a *App) renderUnlockSetupSheet(c *ui.Context) {
 	}
 	t := c.Theme()
 	h := a.snapshot.Host
-	note := tr("密码经端到端加密发给那台电脑校验并加密封存，本机只留开启它的密钥。之后锁屏时会自动点亮并解锁。")
+	note := tr("密码加密存在那台电脑上，本机只留钥匙")
 	if h.LoginUser != "" {
-		note = fmt.Sprintf(tr("输入账户「%s」的登录密码。密码加密封存在那台电脑上，本机只留开启它的密钥。"), h.LoginUser)
+		note = fmt.Sprintf(tr("输入「%s」的登录密码。密码加密存在那台电脑上，本机只留钥匙。"), h.LoginUser)
 	}
 	macDialog(c, &a.unlockSheetOpen, tr("免密自动解锁"), note, func() {
 		if a.unlockBannerIsErr && a.unlockBannerMsg != "" {

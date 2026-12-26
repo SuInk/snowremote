@@ -17,10 +17,10 @@ struct SetupSteps: Equatable {
     /// How the phone will find the computer.
     enum Way { case wifi, account, tailscale }
 
-    static let site = "anyremote.0oq.net"
+    static let site = "ar.0oq.net"
 
     let way: Way
-    /// iOS keeps the app off the local network: nothing on this Wi-Fi can be found.
+    /// iOS keeps the app off the local network: nothing on this network can be found.
     var blocked = false
 
     static func way(signedIn: Bool, tailscale: Bool) -> Way {
@@ -29,9 +29,9 @@ struct SetupSteps: Equatable {
 
     func second(_ english: Bool) -> String {
         switch way {
-        case .wifi: english ? "Put both on the same Wi-Fi" : "电脑和手机连同一个 Wi-Fi"
-        case .account: english ? "Sign in there with the same account, or use the same Wi-Fi" : "在电脑上登录同一个账号，或连同一个 Wi-Fi"
-        case .tailscale: english ? "Sign in there with the same Tailscale account, or use the same Wi-Fi" : "在电脑上登录同一个 Tailscale 账号，或连同一个 Wi-Fi"
+        case .wifi: english ? "Put both on the same local network" : "连同一个局域网"
+        case .account: english ? "Use the same local network, or sign in to the same account" : "连同一个局域网，或登录同一个账号"
+        case .tailscale: english ? "Use the same local network, or sign in to the same Tailscale account" : "连同一个局域网，或登录同一个 Tailscale 账号"
         }
     }
 }
@@ -56,7 +56,7 @@ struct SetupGuide: View {
 
             VStack(alignment: .leading, spacing: 20) {
                 step("1") {
-                    Text(say("在电脑上打开这个网址，装好 AnyRemote", "On the computer, open this site and install AnyRemote"))
+                    Text(say("在电脑上安装 AnyRemote", "Install AnyRemote on the computer"))
                     ShareLink(item: URL(string: "https://" + SetupSteps.site)!) {
                         HStack(spacing: 8) {
                             Text(SetupSteps.site).fontWeight(.semibold)
@@ -91,7 +91,7 @@ struct SetupGuide: View {
 
             if steps.way == .wifi {
                 Button(action: signIn) {
-                    Text(say("不在同一个 Wi-Fi？登录账号", "Not on the same Wi-Fi? Sign in"))
+                    Text(say("想在外面连？登录账号", "Connect from anywhere? Sign in"))
                         .font(.subheadline)
                         .foregroundStyle(Color.accentColor)
                         .frame(maxWidth: .infinity, minHeight: 44)
@@ -145,10 +145,9 @@ struct GestureHintCard: View {
         ZStack {
             Color.black.opacity(0.55)
             VStack(alignment: .leading, spacing: 18) {
-                row("hand.draw", say("单指滑动，移动鼠标", "Slide one finger to move the mouse"))
-                row("hand.tap", say("点一下，就是点击", "Tap to click"))
+                row("hand.draw", say("单指移动，点一下点击", "One finger moves, tap to click"))
                 row("arrow.up.and.down", say("双指滚动，捏合放大", "Two fingers scroll, pinch to zoom"))
-                row(arrow ? "chevron.left" : "dock.rectangle", arrow ? say("点右边的箭头，打字和返回", "Tap the arrow at the edge to type or go back")
+                row(arrow ? "chevron.left" : "dock.rectangle", arrow ? say("打字和返回：点右边箭头", "Tap the arrow at the edge to type or go back")
                     : say("打字和返回在底栏", "Type or go back from the bar below"))
                 Button(action: done) {
                     Text(say("知道了", "Got it")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)

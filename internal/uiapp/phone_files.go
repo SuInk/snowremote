@@ -136,7 +136,7 @@ func (a *App) renderPhoneChat(c *ui.Context, p myPhone) {
 		delete(a.phoneNews, id) // here it is
 	}
 	if to.id == "" || a.localHost == nil && len(a.messagesWith(to.ids)) == 0 {
-		a.renderAwayNote(c, tr("在手机上打开 AnyRemote 连上这台电脑，就能和它互传文字、图片和文件。"))
+		a.renderAwayNote(c, tr("先在手机上连上这台电脑"))
 		return
 	}
 	a.renderChat(c, to)

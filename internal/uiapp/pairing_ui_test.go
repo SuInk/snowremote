@@ -126,7 +126,7 @@ func TestDevicesPageOffersSignIn(t *testing.T) {
 	tt.SetScale(2)
 	tt.SetInsets(50, 0, 28, 0)
 	if !pump(t, tt, 2*time.Second, func() bool {
-		return tt.HasText("登录") && tt.HasText("登录同一 AnyRemote 账号或同一 Tailscale 账号的电脑和手机会自动出现在这里。每台第一次连接要在电脑上点允许，以后直接连")
+		return tt.HasText("登录") && tt.HasText("同一账号的电脑和手机会自动出现")
 	}) {
 		t.Fatalf("devices page has no Tailscale login card; texts: %v", tt.Texts())
 	}

@@ -123,7 +123,7 @@ internal fun FeedbackPage(model: AppModel, message: String = "", report: String 
                     )
                 }
             }
-            Note("会附带版本、平台和设备 ID（登录后还有账号 ID），方便我们找到问题。")
+            Note("会附带版本、平台和设备 ID（登录后还有账号 ID）")
         }
         if (went.isNotEmpty()) item {
             Group("") {
@@ -138,7 +138,7 @@ internal fun FeedbackPage(model: AppModel, message: String = "", report: String 
                     if (withReport) Text(went, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp))
                 }
             }
-            Note("经过里没有电脑名和地址，屏幕上的内容也不会发送。")
+            Note("不含电脑名、地址和屏幕内容")
         }
     }
     result?.let { r ->

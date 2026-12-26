@@ -147,8 +147,6 @@ struct WireGuardSection: View {
             }
         } header: {
             Text("WireGuard")
-        } footer: {
-            Text("不用装 WireGuard，也不用 VPN 权限。把这部手机加到电脑的配置里，就不用配对码。")
         }
         .onAppear { on = model.wireguardOn }
     }

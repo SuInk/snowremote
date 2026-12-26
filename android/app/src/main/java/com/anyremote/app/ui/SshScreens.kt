@@ -335,13 +335,13 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, saved: (SshHost) -
             if (kind == "ssh" && (editing == null || keyFile.isNotEmpty())) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (keyFile.isNotEmpty()) "这条命令用密钥 $keyFile 登录，先在「凭证」里添加它。" else "也可以把整条 ssh 命令粘贴到「地址」里，会自动填好。",
+                    if (keyFile.isNotEmpty()) "这条命令用密钥 $keyFile 登录，先在「凭证」里添加它。" else "可以直接粘贴整条 ssh 命令",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             if (kind != "ssh") {
                 Spacer(Modifier.height(12.dp))
-                Text("密码在连接时输入，可以选择记在这台手机上。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("密码在连接时输入", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
             Spacer(Modifier.height(16.dp))
             Text("登录方式", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -605,7 +605,7 @@ private fun PasswordDialog(message: String, onCancel: () -> Unit, onSubmit: (Str
                     keyboardActions = KeyboardActions(onGo = { if (pw.isNotEmpty()) onSubmit(pw, false) }),
                 )
                 Spacer(Modifier.height(6.dp))
-                Text("选「连接并记住」，下次就不用再输；密码只存在这台手机上，可在 设置 › SSH 凭证 里忘记。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("密码只存在这台手机上", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = {

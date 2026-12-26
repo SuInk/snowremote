@@ -25,12 +25,12 @@ class SetupGuideTest {
     }
 
     @Test fun secondStep() {
-        assertEquals("电脑和手机连同一个 Wi-Fi", SetupSteps.second(Way.WIFI, english = false))
-        assertEquals("Put both on the same Wi-Fi", SetupSteps.second(Way.WIFI, english = true))
-        // Signed in or not, the same Wi-Fi does it too.
+        assertEquals("连同一个局域网", SetupSteps.second(Way.WIFI, english = false))
+        assertEquals("Put both on the same local network", SetupSteps.second(Way.WIFI, english = true))
+        // Signed in or not, the same local network does it too.
         for (way in listOf(Way.ACCOUNT, Way.TAILSCALE)) {
-            assertTrue(SetupSteps.second(way, english = false).contains("同一个 Wi-Fi"))
-            assertTrue(SetupSteps.second(way, english = true).contains("same Wi-Fi"))
+            assertTrue(SetupSteps.second(way, english = false).contains("同一个局域网"))
+            assertTrue(SetupSteps.second(way, english = true).contains("same local network"))
         }
     }
 }

@@ -638,7 +638,7 @@ func (a *App) renderAccountPage(c *ui.Context) {
 	}
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().MaxWidth(560).AlignSelf(ui.Center).Padding(8, 16, a.tabBarReserve(bottomSafe), 16).Gap(24).Children(func() {
-			ui.Text(c, tr("登录同一个 AnyRemote 账号的电脑和手机会自动加入，不用配对码。新设备第一次连接要在电脑上点允许，以后直接连。")).
+			ui.Text(c, tr("新设备第一次连接时，在电脑上点「允许」")).
 				FontSize(14).LineHeight(1.5).TextColor(t.TextMuted).Padding(0, 4)
 
 			switch {
@@ -753,14 +753,11 @@ func (a *App) renderAccountSecurity(c *ui.Context) {
 // the account is read (accountsession.Session.Status), so this shows only for a moment, or while the
 // service can't be reached.
 func (a *App) renderPendingDevice(c *ui.Context) {
-	t := c.Theme()
 	card(c, func() {
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Spinner(c).Size(18, 18)
 			ui.Text(c, tr("正在加入账号…")).FontSize(15).Bold()
 		})
-		ui.Text(c, tr("这台电脑会自动加入账号，不用在别的设备上批准。")).
-			FontSize(13).LineHeight(1.5).TextColor(t.TextMuted)
 		if a.acctErr != "" && !a.acctBusy {
 			if pillButton(c.Key("acct-join-retry"), tr("重试"), false, 36).Clicked() {
 				a.acctErr = ""
@@ -816,7 +813,7 @@ func (a *App) renderPasswordResetForm(c *ui.Context) {
 	t := c.Theme()
 	card(c, func() {
 		ui.Text(c, tr("重设密码")).FontSize(17).Bold()
-		ui.Text(c, tr("AnyRemote 账号没有邮箱，忘记密码要用注册时抄下的恢复码。")).FontSize(13).TextColor(t.TextMuted)
+		ui.Text(c, tr("用注册时抄下的恢复码")).FontSize(13).TextColor(t.TextMuted)
 		a.accountInput(c, "acct-rs-user", tr("用户名"), &a.acctUserDraft, "", false)
 		a.accountInput(c, "acct-rs-code", tr("恢复码"), &a.acctRecoveryDraft, "XXXX-XXXX-XXXX-XXXX-XXXX-XXXX", false)
 		pass := a.accountInput(c, "acct-rs-pass", tr("新密码"), &a.acctNewPassDraft, tr("至少 8 位"), true)
@@ -844,7 +841,7 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 		a.acctUserDraft = a.settings.AccountUser
 	}
 	home := a.signInHome(c)
-	title, action, note := tr("登录 AnyRemote"), tr("登录"), tr("同一账号里的电脑和手机不用配对码，第一次连接在电脑上点允许就行。")
+	title, action, note := tr("登录 AnyRemote"), tr("登录"), tr("新设备第一次连接时，在电脑上点「允许」")
 	email := a.emailForm()
 	asking := a.askingNewWay()
 	switch {
@@ -857,9 +854,9 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 	case email:
 		title, note = a.emailTitle()
 	case a.acctResetMode:
-		title, action, note = tr("重设密码"), tr("重设密码"), tr("账号没有邮箱，忘记密码要用注册时抄下的恢复码。")
+		title, action, note = tr("重设密码"), tr("重设密码"), tr("用注册时抄下的恢复码")
 	case a.acctSignupMode:
-		title, action, note = tr("注册 AnyRemote 账号"), tr("注册并登录"), tr("注册后会给你一个恢复码，忘记密码时要用它。")
+		title, action, note = tr("注册 AnyRemote 账号"), tr("注册并登录"), tr("注册后会给你一个恢复码，请抄下来")
 	}
 	// Behind the home page, the way back to it; the email pages that went somewhere have their own.
 	back := asking || a.acctUseExisting || !home && a.signInMore && len(a.signInWays(c)) > 0

@@ -466,9 +466,9 @@ private struct AddWindowsSheet: View {
                     }
                 } footer: {
                     if live != nil {
-                        Text("选了应用后，窗口页只显示它们；一个都不选，就显示所有打开的窗口。应用关掉后再打开也还在。")
+                        Text("一个都不选，就显示所有窗口")
                     } else {
-                        Text(before.isEmpty ? "还没有这台电脑的记录。连接后，这里会列出它开着的应用。" : "这些是上次连接时开着的应用。要选别的，先连接这台电脑。")
+                        Text(before.isEmpty ? "连接后，这里会列出它开着的应用" : "上次开着的应用。要选别的，先连接。")
                     }
                 }
                 if live == nil, let c = model.computers.mine.first(where: { $0.id == host.id }), c.reach != .offline || model.canWake(c) {
@@ -622,7 +622,7 @@ private struct WindowList: View {
                     }
                 } footer: {
                     if open, everything, !pinned.isEmpty, !groups.isEmpty, q.isEmpty {
-                        Text("你添加的应用都没打开，先显示所有窗口。")
+                        Text("添加的应用都没打开")
                     }
                 }
             }
@@ -633,8 +633,6 @@ private struct WindowList: View {
                 Section {
                     ContentUnavailableView {
                         Label("电脑上没有打开的窗口", systemImage: "macwindow")
-                    } description: {
-                        Text("可以直接看整个桌面，或者打开一个应用")
                     } actions: {
                         if let d = model.preferredDisplay(snapshot.displays) {
                             Button("看整个桌面") { model.streaming = .desktop(d) }

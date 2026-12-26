@@ -278,7 +278,7 @@ func (a *App) renderSignInMethods(c *ui.Context, which signInWaysShown) {
 			}
 			if a.passkeyOn() && other {
 				divider()
-				sub := tr("用指纹、面容或设备密码登录，不用记密码")
+				sub := tr("用指纹或面容登录")
 				row("id-passkey-add", func() { sf(c, "person.badge.key.fill", svgKey, macOr(15, 19)).Color(t.Text) }, "Passkey", sub, func() {
 					if a.oauth.busy == "passkey" && a.oauth.link {
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -343,6 +343,6 @@ func (a *App) renderSignInMethods(c *ui.Context, which signInWaysShown) {
 			ui.Text(c, tr("用哪一个登录，进的都是这个账号。")).FontSize(12).TextColor(t.TextMuted).Padding(0, 2)
 			return
 		}
-		ui.Text(c, tr("绑定后，用其中任何一种都能登录这个账号。至少要留一种。")).FontSize(12.5).TextColor(t.TextMuted).Padding(0, 4)
+		ui.Text(c, tr("至少留一种")).FontSize(12.5).TextColor(t.TextMuted).Padding(0, 4)
 	})
 }

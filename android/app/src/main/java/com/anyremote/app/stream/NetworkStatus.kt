@@ -211,7 +211,7 @@ fun NetworkStatusSheet(status: NetworkStatus, pinned: Boolean, onPinned: (Boolea
             ) {
                 Column(Modifier.weight(1f)) {
                     Text("一直显示在画面上")
-                    Text("在画面左上角显示一小列数字，不挡操作。没打开时，网络变慢会显示几秒，再缩成一个小圆点", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("没打开时，网络变慢才显示几秒", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Switch(pinned, onCheckedChange = null)
             }

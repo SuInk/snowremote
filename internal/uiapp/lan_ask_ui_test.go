@@ -60,12 +60,11 @@ func TestLANAskSheet(t *testing.T) {
 func TestAskingSheetOffersSignIn(t *testing.T) {
 	a, _, tt := macApp(t)
 	a.askingCode = "123456"
-	const line = "登录 AnyRemote 账号就不用配对码，第一次仍要在那台电脑上点「允许」。"
-	if !pump(t, tt, time.Second, func() bool { return tt.HasText("123456") && tt.HasText(line) }) {
-		t.Fatalf("no digits or no word about the account; texts: %v", tt.Texts())
+	if !pump(t, tt, time.Second, func() bool { return tt.HasText("123456") && tt.HasText("登录账号") }) {
+		t.Fatalf("no digits or no way to sign in; texts: %v", tt.Texts())
 	}
 	snap(t, tt, "desktop_asking.png")
-	a.openSignIn() // what 登录 does
+	a.openSignIn() // what 登录账号 does
 	if !pump(t, tt, time.Second, func() bool { return a.signInOpen && !tt.HasText("123456") }) {
 		t.Fatal("the digits are over the sign-in")
 	}
