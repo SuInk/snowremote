@@ -328,7 +328,7 @@ func TestPicturesStayQuickOverALossyTailnet(t *testing.T) {
 
 // On the local network too, when WebRTC finds no way though the connection has one.
 func TestPicturesGoOverUDPOnTheLocalNetworkWithoutWebRTC(t *testing.T) {
-	l := newLink(t, 3*time.Millisecond, "192.168.3.75:7890", "192.168.3.71")
+	l := newLink(t, 3*time.Millisecond, "192.168.1.10:7890", "192.168.1.20")
 	w := goAway(t, l, true)
 	time.Sleep(3 * time.Second)
 	_, _, n, _, via := w.result()
