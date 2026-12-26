@@ -34,6 +34,7 @@ const (
 	MsgStateSnapshot     MessageType = "state_snapshot"
 	MsgLaunchApp         MessageType = "launch_app"
 	MsgFocusWindow       MessageType = "focus_window"
+	MsgCloseWindow       MessageType = "close_window" // CloseWindowRequest; a failure comes as an error "close_failed"
 	MsgResizeWindow      MessageType = "resize_window"
 	MsgRestoreWindows    MessageType = "restore_windows"
 	MsgWindowPopupNotice MessageType = "window_popup_notice"
@@ -41,9 +42,11 @@ const (
 	MsgWindowThumbnail   MessageType = "window_thumbnail"
 	MsgGetAppIcons       MessageType = "get_app_icons"
 	MsgAppIcon           MessageType = "app_icon"
-	MsgListApps          MessageType = "list_apps"    // client to host: which apps are installed
-	MsgAppList           MessageType = "app_list"     // AppList, host to client
-	MsgSwitchSpace       MessageType = "switch_space" // SwitchSpaceRequest; a failure comes as an error "space_failed"
+	MsgListApps          MessageType = "list_apps"        // client to host: which apps are installed
+	MsgAppList           MessageType = "app_list"         // AppList, host to client
+	MsgGetSystemStats    MessageType = "get_system_stats" // client to host: how busy the computer is
+	MsgSystemStats       MessageType = "system_stats"     // SystemStats, host to client
+	MsgSwitchSpace       MessageType = "switch_space"     // SwitchSpaceRequest; a failure comes as an error "space_failed"
 
 	// Per-App Graphical Stream Control & Input
 	MsgStartWindowStream  MessageType = "start_window_stream"
@@ -185,6 +188,10 @@ type HostInfo struct {
 	Spaces bool `json:"spaces,omitempty"`
 	// AppList: the computer lists its installed apps (MsgListApps).
 	AppList bool `json:"app_list,omitempty"`
+	// CloseWindow: the computer closes windows (CloseWindowRequest).
+	CloseWindow bool `json:"close_window,omitempty"`
+	// SystemStats: the computer tells how busy it is (MsgGetSystemStats).
+	SystemStats bool `json:"system_stats,omitempty"`
 	// FrontWindow: a StateSnapshot comes whenever another window is in front (WindowInfo.Focused).
 	FrontWindow bool `json:"front_window,omitempty"`
 	// InputBlockedBy is the name of the window in front when the computer's system lets no mouse or
@@ -622,12 +629,30 @@ type InstalledApp struct {
 	Name string `json:"name"`
 }
 
+// SystemStats is how busy a computer is at the moment. What it can't tell is 0.
+type SystemStats struct {
+	CPU       float64 `json:"cpu"` // percent of all cores together, 0 to 100
+	Cores     int     `json:"cores,omitempty"`
+	MemUsed   uint64  `json:"mem_used"` // bytes, as the rest
+	MemTotal  uint64  `json:"mem_total"`
+	DiskUsed  uint64  `json:"disk_used"` // of the disk the system is on
+	DiskTotal uint64  `json:"disk_total"`
+	NetDown   uint64  `json:"net_down"` // a second, over its network interfaces
+	NetUp     uint64  `json:"net_up"`
+	Uptime    uint64  `json:"uptime,omitempty"` // seconds
+}
+
 // SwitchSpaceRequest goes to the desktop on the left (-1) or right (1), or shows all windows (0).
 type SwitchSpaceRequest struct {
 	Way int `json:"way"`
 }
 
 type FocusWindowRequest struct {
+	WindowID uint32 `json:"window_id"`
+}
+
+// CloseWindowRequest closes a window as its own close button does.
+type CloseWindowRequest struct {
 	WindowID uint32 `json:"window_id"`
 }
 

@@ -43,6 +43,7 @@ var (
 	pEnumWindows                   = user32.NewProc("EnumWindows")
 	pIsWindowVisible               = user32.NewProc("IsWindowVisible")
 	pIsWindow                      = user32.NewProc("IsWindow")
+	pPostMessage                   = user32.NewProc("PostMessageW")
 	pIsIconic                      = user32.NewProc("IsIconic")
 	pGetWindowTextW                = user32.NewProc("GetWindowTextW")
 	pGetWindowTextLengthW          = user32.NewProc("GetWindowTextLengthW")
@@ -395,6 +396,19 @@ func (p *winProvider) FocusWindow(windowID uint32) error {
 	}
 	if !bringToFront(uintptr(h)) {
 		return errors.New("Windows 没让这个窗口到前台")
+	}
+	return nil
+}
+
+// CloseWindow: see WindowCloser. Posted, not sent: an app that asks about unsaved work answers late.
+func (p *winProvider) CloseWindow(windowID uint32) error {
+	h, err := validWindow(windowID)
+	if err != nil {
+		return err
+	}
+	const wmClose = 0x0010
+	if ok, _, _ := pPostMessage.Call(uintptr(h), wmClose, 0, 0); ok == 0 {
+		return errors.New("Windows 没让关掉这个窗口")
 	}
 	return nil
 }

@@ -50,6 +50,7 @@ type Callbacks struct {
 	OnThumbnail    func(protocol.WindowThumbnail)
 	OnAppIcon      func(protocol.AppIcon)
 	OnAppList      func(protocol.AppList)
+	OnSystemStats  func(protocol.SystemStats)
 	OnTextFocus    func(protocol.TextFocus)
 	OnPointerShape func(protocol.PointerShape) // set: streams ask for the pointer's looks
 	OnArranging    func(protocol.Arranging)
@@ -675,6 +676,12 @@ func (c *Client) LaunchApp(appID, workspacePath string) error {
 // ListApps asks for the computer's installed apps; they come on OnAppList.
 func (c *Client) ListApps() error { return c.sendControl(protocol.MsgListApps, struct{}{}) }
 
+// GetSystemStats asks how busy the computer is, where HostInfo has system_stats; it comes on
+// OnSystemStats.
+func (c *Client) GetSystemStats() error {
+	return c.sendControl(protocol.MsgGetSystemStats, struct{}{})
+}
+
 // SwitchSpace goes to the computer's desktop on the left (-1) or right (1), or shows all windows
 // (0). A failure comes on OnError as "space_failed".
 func (c *Client) SwitchSpace(way int) error {
@@ -683,6 +690,12 @@ func (c *Client) SwitchSpace(way int) error {
 
 func (c *Client) FocusWindow(windowID uint32) error {
 	return c.sendControl(protocol.MsgFocusWindow, protocol.FocusWindowRequest{WindowID: windowID})
+}
+
+// CloseWindow closes a window, where HostInfo has close_window. A failure comes on OnError as
+// "close_failed".
+func (c *Client) CloseWindow(windowID uint32) error {
+	return c.sendControl(protocol.MsgCloseWindow, protocol.CloseWindowRequest{WindowID: windowID})
 }
 
 func (c *Client) ResizeWindow(windowID uint32, width, height float64) error {
@@ -1583,6 +1596,11 @@ func (c *Client) readLoop() {
 			var p protocol.AppList
 			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnAppList != nil {
 				c.cb.OnAppList(p)
+			}
+		case protocol.MsgSystemStats:
+			var p protocol.SystemStats
+			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnSystemStats != nil {
+				c.cb.OnSystemStats(p)
 			}
 		case protocol.MsgAppIcon:
 			var p protocol.AppIcon

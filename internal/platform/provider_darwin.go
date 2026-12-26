@@ -44,6 +44,7 @@ type darwinProvider struct {
 	listWindowsJSON     func() uintptr
 	listDisplaysJSON    func() uintptr
 	focusWindow         func(windowID uint32) int32
+	closeWindow         func(windowID uint32) int32
 	switchSpace         func(way int32) int32 // nil, like listAppsJSON: an older library
 	listAppsJSON        func() uintptr
 	resizeWindow        func(windowID uint32, width, height float64) int32
@@ -124,6 +125,7 @@ func NewProvider() (Provider, error) {
 	purego.RegisterLibFunc(&p.listWindowsJSON, cachedLib, "ar_list_windows_json")
 	purego.RegisterLibFunc(&p.listDisplaysJSON, cachedLib, "ar_list_displays_json")
 	purego.RegisterLibFunc(&p.focusWindow, cachedLib, "ar_focus_window")
+	purego.RegisterLibFunc(&p.closeWindow, cachedLib, "ar_close_window")
 	purego.RegisterLibFunc(&p.resizeWindow, cachedLib, "ar_resize_window")
 	purego.RegisterLibFunc(&p.moveWindow, cachedLib, "ar_move_window")
 	purego.RegisterLibFunc(&p.injectInputJSON, cachedLib, "ar_inject_input_json")
@@ -537,6 +539,14 @@ func (p *darwinProvider) InstalledApps() ([]InstalledApp, error) {
 func (p *darwinProvider) FocusWindow(windowID uint32) error {
 	if rc := p.focusWindow(windowID); rc != 0 {
 		return fmt.Errorf("focus window %d failed (code %d)", windowID, rc)
+	}
+	return nil
+}
+
+// CloseWindow: see WindowCloser.
+func (p *darwinProvider) CloseWindow(windowID uint32) error {
+	if rc := p.closeWindow(windowID); rc != 0 {
+		return fmt.Errorf("close window %d failed (code %d)", windowID, rc)
 	}
 	return nil
 }

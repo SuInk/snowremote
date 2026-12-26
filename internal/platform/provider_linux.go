@@ -193,6 +193,18 @@ func (p *linuxProvider) FocusWindow(windowID uint32) error {
 	return x.focus(xproto.Window(windowID))
 }
 
+// CloseWindow: see WindowCloser. The window manager closes it, as from its title bar.
+func (p *linuxProvider) CloseWindow(windowID uint32) error {
+	x, err := p.session()
+	if err != nil {
+		return err
+	}
+	if !x.supported("_NET_CLOSE_WINDOW") {
+		return errors.New("这台电脑的窗口管理器不支持关闭窗口")
+	}
+	return x.clientMessage(xproto.Window(windowID), "_NET_CLOSE_WINDOW", []uint32{0, 2, 0, 0, 0})
+}
+
 func (p *linuxProvider) ResizeWindow(windowID uint32, width, height float64) error {
 	x, err := p.session()
 	if err != nil {

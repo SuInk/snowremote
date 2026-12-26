@@ -311,6 +311,12 @@ type WindowChecker interface {
 	WindowGone(windowID uint32) bool
 }
 
+// WindowCloser is a Provider that closes a window as its own close button does: an app with something
+// unsaved asks first, on the computer.
+type WindowCloser interface {
+	CloseWindow(windowID uint32) error
+}
+
 // MicrophoneOutput accepts live mono PCM only on the dedicated virtual device.
 type MicrophoneOutput interface {
 	OpenMicrophone(rate int) error

@@ -25,7 +25,6 @@ const (
 type deskPageState struct {
 	searchOpen   map[string]bool // by the search icon's key
 	devicesQuery string
-	termQuery    string
 	chatQuery    string
 	filesQuery   string
 
@@ -211,7 +210,7 @@ func (a *App) renderPageBar(c *ui.Context, rightInset float32, left, middle, rig
 		if below {
 			ui.Row(c).FillWidth().Padding(0, 20, 10, 20).Children(middle)
 		}
-		if a.page != navDevices || a.showingAllDevices() { // a computer's 主页 is one with its bar
+		if a.page != navTerminals && a.page != navDevices || a.showingAllDevices() { // a computer's 主页 and 终端 are one with their bar
 			ui.Box(c).FillWidth().Height(0.5).Background(t.Text.Alpha(0.1))
 		}
 	})
@@ -323,10 +322,6 @@ func (a *App) renderComputerTabs(c *ui.Context, d sideDevice, cur navPage) {
 	})
 }
 
-func termSorts() []sortChoice {
-	return []sortChoice{{"opened", tr("按打开的先后")}, {"name", tr("名称")}, {"waiting", tr("等你回复的在前")}}
-}
-
 func fileSorts() []sortChoice {
 	return []sortChoice{{"name", tr("名称")}, {"time", tr("最近改过的在前")}, {"size", tr("大的在前")}}
 }
@@ -359,12 +354,6 @@ func (a *App) renderBarActions(c *ui.Context, d sideDevice, cur navPage) {
 			})
 			if connected && barIcon(c, "top-ref", "arrow.clockwise", svgRefresh, tr("刷新"), false).Clicked() {
 				_ = a.conn.RefreshState()
-			}
-		case navTerminals:
-			a.barSearch(c, "term-search", &a.termQuery, tr("搜索终端"))
-			a.barSort(c, "terms", termSorts(), nil)
-			if connected {
-				a.renderNewTermButton(c)
 			}
 		case navChat:
 			a.barSearch(c, "chat-search", &a.chatQuery, tr("搜索会话记录"))

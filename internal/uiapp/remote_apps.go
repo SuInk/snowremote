@@ -625,6 +625,9 @@ func (a *App) buildHomeTileMenu(m *ui.Menu, hc homeComputer, app protocol.AppEnt
 		}
 		a.services.WriteClipboard(title)
 	}
+	if hc.main && a.snapshot.Host.CloseWindow && m.Item(tr("关闭窗口")).Danger().Chosen() && a.conn != nil {
+		_ = a.conn.CloseWindow(win.WindowID)
+	}
 	m.Separator()
 	if hc.main && app.InstalledCLI {
 		if m.Item(fmt.Sprintf(tr("在终端里打开 %s"), cliName(app))).Chosen() {

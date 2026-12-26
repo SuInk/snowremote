@@ -89,8 +89,12 @@ type App struct {
 	chatDragging         bool            // the same for the conversation's edge on a 主页 (mac_home_side.go)
 	chatDragTo           float32
 	chatDragFrom         float32
-	deviceSel            string // the Mac sidebar's chosen device: self, pc:<id>, ph:<id> (mac_devices.go)
-	deviceSearch         string // the Mac sidebar's search field
+	stats                homeStats            // mac_home_stats.go
+	newUI                newState             // mac_home_new.go
+	termEnd              termAsk              // mac_terminal.go
+	termKilled           map[string]time.Time // terminals ended here a moment ago
+	deviceSel            string               // the Mac sidebar's chosen device: self, pc:<id>, ph:<id> (mac_devices.go)
+	deviceSearch         string               // the Mac sidebar's search field
 	updatesWatched       bool
 	menuFollowsLanguage  bool
 	addOpen              bool                   // the Mac 添加电脑 dialog
@@ -1197,7 +1201,7 @@ func (a *App) renderAppIcon(c *ui.Context, app protocol.AppEntry, size float32) 
 // MARK: - Persistent Terminal View
 
 func (a *App) ensureDefaultTerminal() {
-	if a.conn == nil || a.termWidget != nil || a.termConn != nil {
+	if a.conn == nil || a.termWidget != nil || a.termConn != nil || a.newUI.want == newTerm { // openWantedNew opens one
 		return
 	}
 	if a.termAwait != nil {
@@ -1397,7 +1401,9 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 						was := a.snapshot.Host
 						wasLocked := was.ScreenLocked
 						a.noteAIStatus(s)
+						a.settleTerms(&s)
 						a.snapshot = s
+						a.openStarted(s)
 						a.menuBarFollows()
 						a.rememberTerminals(s)
 						a.keepRecords()
@@ -1416,8 +1422,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 						}
 						// The phone layout's 终端 is a list to pick from: it opens none by itself.
 						if a.desktop && a.page == navTerminals && a.termWidget == nil && len(s.Sessions) > 0 {
-							last := s.Sessions[len(s.Sessions)-1]
-							a.attachRemoteTerm(last.SessionID, last.Title)
+							a.ensureDefaultTerminal() // the one just asked for, not an older one
 						}
 					})
 				},
@@ -1456,7 +1461,16 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				},
 				OnThumbnail: a.onThumbnail,
 				OnAppIcon: func(ic protocol.AppIcon) {
-					a.runUI(func() { a.onViewerIcon(ic) })
+					a.runUI(func() {
+						a.onViewerIcon(ic)
+						a.onListIcon(a.snapshot.Host.HostID, ic)
+					})
+				},
+				OnAppList: func(l protocol.AppList) {
+					a.runUI(func() { a.onAppList(a.snapshot.Host.HostID, l) })
+				},
+				OnSystemStats: func(s protocol.SystemStats) {
+					a.runUI(func() { a.onSystemStats(a.snapshot.Host.HostID, s) })
 				},
 				OnPopup: func(notice protocol.WindowPopupNotice) {
 					a.runUI(func() {
@@ -1725,6 +1739,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				return
 			}
 			a.openWantedTerm(snap)
+			a.openWantedNew(snap)
 
 			if a.autoOpenWinID > 0 && a.viewer {
 				targetID := a.autoOpenWinID
@@ -2156,15 +2171,11 @@ func (a *App) attachRemoteTerm(sessionID, title string) {
 		a.errorBanner = err.Error()
 		return
 	}
-	th := terminal.DarkTheme()
+	opts := terminal.Options{Conn: rc, DarkTheme: terminal.DarkTheme(), OptionAsAlt: true}
 	if a.desktop {
-		th.Background = termCardBg // the screen sits flush on the page's dark card (mac_terminal.go)
+		opts.Theme, opts.DarkTheme, opts.Font = termTheme(false), termTheme(true), termFont
 	}
-	tWidget, err := terminal.New(terminal.Options{
-		Conn:        rc,
-		DarkTheme:   th,
-		OptionAsAlt: true,
-	})
+	tWidget, err := terminal.New(opts)
 	a.activeTermID = sessionID
 	a.activeTermName = title
 	a.termConn = rc

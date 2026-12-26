@@ -1,6 +1,7 @@
 package host
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -96,6 +97,33 @@ func (c *clientConn) switchSpace(req protocol.SwitchSpaceRequest, reqID string) 
 		return
 	}
 	// The other desktop has other windows on screen.
+	snap, _ := protocol.NewEnvelope(protocol.MsgStateSnapshot, "", c.srv.Snapshot())
+	_ = c.sendEnvelope(snap)
+}
+
+// closeWindow closes a window and says so when it stays: the app may be asking about unsaved work.
+func (c *clientConn) closeWindow(req protocol.CloseWindowRequest, reqID string) {
+	cl, ok := c.srv.plat.(platform.WindowCloser)
+	if !ok {
+		c.sendError(reqID, "close_failed", "这台电脑不支持关闭窗口")
+		return
+	}
+	if err := cl.CloseWindow(req.WindowID); err != nil {
+		c.sendError(reqID, "close_failed", "这个窗口关不掉")
+		return
+	}
+	open := func() bool {
+		wins, err := c.srv.plat.ListWindows()
+		return err != nil || slices.ContainsFunc(wins, func(w protocol.WindowInfo) bool { return w.WindowID == req.WindowID })
+	}
+	stays := true
+	for i := 0; i < 8 && stays; i++ {
+		time.Sleep(250 * time.Millisecond)
+		stays = open()
+	}
+	if stays {
+		c.sendError(reqID, "close_failed", "窗口还没关，它可能在问要不要保存，打开看看")
+	}
 	snap, _ := protocol.NewEnvelope(protocol.MsgStateSnapshot, "", c.srv.Snapshot())
 	_ = c.sendEnvelope(snap)
 }

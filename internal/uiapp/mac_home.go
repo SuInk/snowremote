@@ -12,6 +12,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/draw"
+
+	"anyremote/internal/protocol"
 )
 
 // MARK: - A computer's 主页
@@ -156,6 +158,7 @@ type homeTile struct {
 	text       string // what it last showed here
 	end        func()
 	open       func()
+	kill       func() // nil where it can't be ended from here
 }
 
 func homeID(d sideDevice) string {
@@ -184,6 +187,11 @@ func (a *App) homeTermTiles(c *ui.Context, d sideDevice) []homeTile {
 			tile.open = func() {
 				a.openTab(d, navTerminals)
 				a.attachRemoteTerm(s.ID, s.Name)
+			}
+			tile.kill = func() {
+				if i := slices.IndexFunc(a.snapshot.Sessions, func(l protocol.TermSessionInfo) bool { return l.SessionID == s.ID }); i >= 0 {
+					a.askKillTerm(a.snapshot.Sessions[i])
+				}
 			}
 			for _, t := range a.snapshot.Sessions {
 				if t.SessionID != s.ID {
@@ -268,20 +276,31 @@ func renderHomeTile(c *ui.Context, it homeTile, w, h float32) {
 	if b.Hovered() {
 		edge, shade = t.Text.Alpha(0.36), ui.RGBA(0, 0, 0, 0.3)
 	}
+	if it.kill != nil {
+		b.ContextMenu(func(m *ui.Menu) {
+			if m.Item(tr("打开")).Chosen() {
+				it.open()
+			}
+			m.Separator()
+			if m.Item(tr("结束终端")).Danger().Chosen() {
+				it.kill()
+			}
+		})
+	}
 	b.AnimatePose(liftPose(b, 3, 0.98), ui.Snappy)
 	b.Children(func() {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Box(c).FillWidth().Height(h).Radius(10).Clip().Background(termCardBg).Border(1, edge).Shadow(0, 8, 20, 0, shade).
+			ui.Box(c).FillWidth().Height(h).Radius(10).Clip().Background(termBg(t.Dark)).Border(1, edge).Shadow(0, 8, 20, 0, shade).
 				Transition(ui.ElementTransition{Duration: 140 * time.Millisecond, Colors: true, Shadows: true}).Children(func() {
 				if lines := lastLines(it.text, int((h-16)/13)); len(lines) > 0 {
 					ui.Column(c).Fill().Padding(8, 10).Children(func() {
 						for _, l := range lines {
-							ui.Text(c, l).FontSize(9.5).Font("monospace").TextColor(ui.RGBA(235, 235, 245, 0.72)).Height(13).SingleLine()
+							ui.Text(c, l).FontSize(9.5).Font("monospace").TextColor(termInk(t.Dark).Alpha(0.8)).Height(13).SingleLine()
 						}
 					})
 					return
 				}
-				ui.Box(c).Fill().Center().Children(func() { sf(c, "apple.terminal", svgTerminal, 24).Color(ui.RGBA(235, 235, 245, 0.5)) })
+				ui.Box(c).Fill().Center().Children(func() { sf(c, "apple.terminal", svgTerminal, 24).Color(t.Text.Alpha(0.45)) })
 			})
 			ui.Row(c).FillWidth().Height(18).Gap(6).Padding(0, 2).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, it.title).FontSize(12.5).FontWeight(500).TextColor(t.Text).SingleLine().Shrink(1).MinWidth(0)

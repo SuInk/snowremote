@@ -166,6 +166,12 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.chatDelAsk.open {
 		a.renderChatDeleteSheet(c)
 	}
+	if a.termEnd.open {
+		a.renderTermEndSheet(c)
+	}
+	if a.newUI.open {
+		a.renderNewWindowSheet(c)
+	}
 	if a.clearRecordsAsk.open {
 		a.renderClearRecordsSheet(c)
 	}

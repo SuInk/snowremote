@@ -605,7 +605,7 @@ func (a *App) runRemotePower(c *ui.Context, action, doneToast string) {
 
 // previewSize is the size of the preview on a computer's page.
 func (a *App) previewSize(c *ui.Context, d sideDevice, connected bool, screen *ui.Bitmap) (previewW, previewH float32) {
-	f := a.homeFrameOf(c, a.remoteScreenAspect(d.pc.ep, connected, screen), len(a.homeTermTiles(c, d)) > 0)
+	f := a.homeFrameOf(c, a.remoteScreenAspect(d.pc.ep, connected, screen), true)
 	return f.picW, f.picH
 }
 
@@ -619,7 +619,7 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 	openDesktopMode := func(viewOnly bool) { a.enterDeviceDesktop(d, viewOnly) }
 
 	terms := a.homeTermTiles(c, d)
-	f := a.homeFrameOf(c, a.remoteScreenAspect(d.pc.ep, connected, screen), len(terms) > 0)
+	f := a.homeFrameOf(c, a.remoteScreenAspect(d.pc.ep, connected, screen), true)
 	a.renderHome(c, d, f, func() {
 		if a.failedMsg != "" && !connected && !connecting {
 			ui.Row(c).FillWidth().Padding(9, 14).Gap(12).Radius(10).AlignItems(ui.Center).Background(t.Danger.Alpha(0.10)).Children(func() {
@@ -640,7 +640,13 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 		if f.chatW == 0 && !a.settings.HomeChatHidden { // else it is what the conversation is for
 			a.renderPreviewFootStrip(c, d, f.picW, connected)
 		}
-		a.renderHomeTiles(c, d, terms, f.picW, f.room-f.picH-homeGap)
+		room := f.room - f.picH - 2*homeGap - 44
+		a.renderHomeNew(c, d, f.picW)
+		if a.showsStats(d) {
+			a.renderHomeStats(c, f.picW)
+			room -= statsHigh + homeGap
+		}
+		a.renderHomeTiles(c, d, terms, f.picW, room)
 	})
 }
 

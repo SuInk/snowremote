@@ -3103,6 +3103,29 @@ public func ar_focus_window(_ windowID: UInt32) -> Int32 {
     return 0
 }
 
+/// Presses a window's own close button. Only the window with this very number: the one nearest its
+/// bounds could be another, with someone's work in it.
+@_cdecl("ar_close_window")
+public func ar_close_window(_ windowID: UInt32) -> Int32 {
+    guard displayIDOfStream(windowID) == nil, let info = findWindowBoundsAndPID(windowID: windowID), info.pid > 0 else { return -1 }
+    let app = AXUIElementCreateApplication(info.pid)
+    func find() -> AXUIElement? {
+        var val: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &val) == .success, let list = val as? [AXUIElement] else { return nil }
+        return list.first { Spaces.windowID(of: $0) == windowID }
+    }
+    var win = find()
+    if win == nil, Spaces.elsewhere(windowID) { // an app lists the windows of the desktop that shows
+        unminimizeAndFocusWindow(windowID: windowID, pid: info.pid, activate: true)
+        win = find()
+    }
+    guard let win else { return -2 }
+    var button: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(win, kAXCloseButtonAttribute as CFString, &button) == .success,
+          let button, CFGetTypeID(button) == AXUIElementGetTypeID() else { return -3 }
+    return AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString) == .success ? 0 : -4
+}
+
 /// The windows sized or moved from a device, by number, to give them their size back on whatever
 /// desktop they are by then: an app only lists the windows of the desktop that shows.
 private let sizedWindowsLock = NSLock()

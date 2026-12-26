@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"anyremote/internal/protocol"
 )
 
 // MARK: - A computer that is away
@@ -125,23 +127,11 @@ func (a *App) renderAwayNote(c *ui.Context, msg string) {
 // renderAwayTerminals is the terminals it had open, with the text of those opened here, to read only.
 func (a *App) renderAwayTerminals(c *ui.Context, d sideDevice) {
 	t := c.Theme()
-	id, q := d.offline.DeviceID, queryOf(a.termQuery)
+	id := d.offline.DeviceID
 	texts := a.termTextsOf(id)
-	var list []SavedTerminal
-	for _, s := range a.settings.LastTerminals[id] {
-		if nameMatches(s.Name+" "+texts[s.ID].Cwd, q) {
-			list = append(list, s)
-		}
-	}
-	if a.pageSort("terms", termSorts()) == "name" {
-		byText(list, func(s SavedTerminal) string { return s.Name })
-	}
+	list := a.settings.LastTerminals[id]
 	if len(list) == 0 {
-		msg := tr("上次连接时没有开着的终端")
-		if q != "" {
-			msg = tr("没有符合的终端")
-		}
-		a.renderAwayNote(c, msg)
+		a.renderAwayNote(c, tr("上次连接时没有开着的终端"))
 		return
 	}
 	cur := list[len(list)-1]
@@ -149,44 +139,51 @@ func (a *App) renderAwayTerminals(c *ui.Context, d sideDevice) {
 		cur = list[i]
 	}
 	text := texts[cur.ID]
-	renderTermColumns(c, func() {
-		ui.Text(c, tr("上次开着")).FontSize(12).FontWeight(600).TextColor(t.TextMuted).Padding(2, 8, 4, 8).SingleLine()
-		for _, s := range list {
-			sub := shortHomePath(texts[s.ID].Cwd)
-			if termListRow(c, "away-term-"+s.ID, s.Name, firstNonEmpty(sub, tr("上次开着")), s.ID == cur.ID, nil, nil).Clicked() {
-				a.awayTerm = s.ID
+	wakes := a.canWake(id)
+	room := a.termTabRoom(c)
+	if wakes {
+		room -= 110
+	}
+	renderTermCard(c, func() {
+		ui.Row(c.Key("term-tabs")).Role(ui.RoleTabList).Label(tr("终端")).Grow(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
+			for _, s := range list {
+				cwd, on := texts[s.ID].Cwd, s.ID == cur.ID
+				name := termTabName(protocol.TermSessionInfo{Title: s.Name, Cwd: cwd})
+				termTab(c, "away-term-"+s.ID, on, room/float32(len(list))).Children(func() {
+					if termTabButton(c, name, s.Name, shortHomePath(cwd), on, func() {
+						sf(c, "apple.terminal", svgTerminal, 13).Color(t.Text.Alpha(map[bool]float32{true: 0.8, false: 0.5}[on]))
+					}, nil).Clicked() {
+						a.awayTerm = s.ID
+					}
+				})
+			}
+		})
+		if wakes {
+			label := tr("唤醒后接着用")
+			if a.isWaking(id) {
+				label = tr("正在唤醒…")
+			}
+			if barButton(c, "away-term-go", "", nil, label, "blue").Clicked() {
+				a.wakeFor(d, wakeWish{page: navTerminals, term: &cur})
 			}
 		}
 	}, func() {
-		termHeader(c, cur.Name, shortHomePath(text.Cwd), func() {
-			if a.canWake(id) {
-				label := tr("唤醒后接着用")
-				if a.isWaking(id) {
-					label = tr("正在唤醒…")
-				}
-				if barButton(c, "away-term-go", "", nil, label, "blue").Clicked() {
-					a.wakeFor(d, wakeWish{page: navTerminals, term: &cur})
-				}
-			}
+		if text.Text == "" {
+			a.renderAwayNote(c, tr("这个终端没在这台 Mac 上打开过，没有存下内容"))
+			return
+		}
+		if a.awayScrollOf != id+cur.ID { // from its end, as it was left
+			a.awayScrollOf = id + cur.ID
+			a.awayScroll = ui.ScrollState{Y: 1e9}
+		}
+		ui.Scroll(c.Key("away-text-" + cur.ID)).Grow(1).Basis(0).FillWidth().TrackScroll(&a.awayScroll).Children(func() {
+			ui.Text(c, text.Text).FontSize(13).LineHeight(1.45).Font("monospace").TextColor(termInk(t.Dark).Alpha(0.85)).
+				Padding(14, 18).Selectable()
 		})
-		ui.Column(c).Grow(1).Basis(0).FillWidth().Radius(12).Clip().Background(termCardBg).Children(func() {
-			note := tr("这个终端没在这台 Mac 上打开过，没有存下内容")
-			if text.Text != "" {
-				note = fmt.Sprintf(tr("%s的内容，只能看"), savedWhen(text.At))
-			}
-			ui.Text(c, note).FontSize(12).TextColor(ui.RGBA(235, 235, 245, 0.6)).Padding(10, 14, 6, 14)
-			if text.Text == "" {
-				return
-			}
-			if a.awayScrollOf != id+cur.ID { // from its end, as it was left
-				a.awayScrollOf = id + cur.ID
-				a.awayScroll = ui.ScrollState{Y: 1e9}
-			}
-			ui.Scroll(c.Key("away-text-" + cur.ID)).Grow(1).Basis(0).FillWidth().TrackScroll(&a.awayScroll).Children(func() {
-				ui.Text(c, text.Text).FontSize(12.5).LineHeight(1.4).Font("monospace").TextColor(ui.RGBA(235, 235, 245, 0.75)).
-					Padding(2, 14, 14, 14).Selectable()
-			})
-		})
+	}, shortHomePath(text.Cwd), func() {
+		if text.Text != "" {
+			termFootText(c, fmt.Sprintf(tr("%s的内容，只能看"), savedWhen(text.At)))
+		}
 	})
 }
 

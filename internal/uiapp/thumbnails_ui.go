@@ -75,7 +75,7 @@ func (a *App) onThumbnail(th protocol.WindowThumbnail) {
 			ep := a.conn.Endpoint()
 			if !mostlyBlack(img) { // asleep or black: the last one says more
 				a.screenPeek[ep] = bmp
-				go saveScreenPeek(ep, th.JPEG)
+				go saveScreenPeek(a.configDir, ep, th.JPEG)
 				a.noteStill(th.WindowID, th.JPEG, bmp, true)
 			}
 		}
@@ -84,13 +84,16 @@ func (a *App) onThumbnail(th protocol.WindowThumbnail) {
 
 // screenPeekPath is where a computer's last screen still is kept, so the device page shows it
 // while the computer is away or asleep, as UU 远程 does.
-func screenPeekPath(key string) string {
+func screenPeekPath(dir, key string) string {
+	if dir == "" {
+		dir = auth.DefaultConfigDir()
+	}
 	h := sha1.Sum([]byte(key))
-	return filepath.Join(auth.DefaultConfigDir(), "screens", hex.EncodeToString(h[:8])+".jpg")
+	return filepath.Join(dir, "screens", hex.EncodeToString(h[:8])+".jpg")
 }
 
-func saveScreenPeek(key string, data []byte) {
-	p := screenPeekPath(key)
+func saveScreenPeek(dir, key string, data []byte) {
+	p := screenPeekPath(dir, key)
 	_ = os.MkdirAll(filepath.Dir(p), 0o700)
 	_ = os.WriteFile(p, data, 0o600)
 }
@@ -105,7 +108,7 @@ func (a *App) screenPeekFor(key string) *ui.Bitmap {
 		a.screenPeek = map[string]*ui.Bitmap{}
 	}
 	var bmp *ui.Bitmap
-	if data, err := os.ReadFile(screenPeekPath(key)); err == nil {
+	if data, err := os.ReadFile(screenPeekPath(a.configDir, key)); err == nil {
 		if img, err := jpeg.Decode(bytes.NewReader(data)); err == nil {
 			bmp = ui.NewBitmap(img)
 		}
@@ -160,7 +163,7 @@ func (a *App) maybeRemotePeek(pc sideComputer, width int) {
 						return
 					}
 					a.screenPeek[key] = bmp
-					go saveScreenPeek(key, th.JPEG)
+					go saveScreenPeek(a.configDir, key, th.JPEG)
 				})
 				got <- struct{}{}
 			}},

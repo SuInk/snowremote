@@ -283,6 +283,7 @@ func TestHomeTerminals(t *testing.T) {
 	}
 
 	a, tt, _ = connectedHome(t, true)
+	tt.SetSize(1120, 760)
 	if err := a.conn.CreateTerm(protocol.TermCreateRequest{Title: "编译", Cols: 80, Rows: 24}); err != nil {
 		t.Fatal(err)
 	}

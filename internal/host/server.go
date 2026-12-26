@@ -83,6 +83,8 @@ type Server struct {
 	holds       map[uint32]time.Time
 	arrangeFrom time.Time // since when the screen's windows have been put in place without a break
 
+	stats systemStats
+
 	appsMu sync.Mutex // the installed apps, for switcher.go
 	apps   []platform.InstalledApp
 	appsAt time.Time
@@ -511,11 +513,14 @@ func (s *Server) HostInfo() protocol.HostInfo {
 	wake, wakeReady := wakeTargets()
 	_, spaces := s.plat.(platform.SpaceSwitcher)
 	_, appList := s.plat.(platform.AppLister)
+	_, closes := s.plat.(platform.WindowCloser)
 	sky, hasSky := s.plat.(platform.SkydiveController)
 	_, mic := s.plat.(platform.MicrophoneOutput)
 	return protocol.HostInfo{
 		Spaces:                 spaces,
 		AppList:                appList,
+		SystemStats:            true,
+		CloseWindow:            closes,
 		FrontWindow:            perms.HasGUI,
 		HostID:                 s.auth.Identity().DeviceID,
 		Hostname:               hostname,
@@ -1865,6 +1870,9 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 			_ = c.sendEnvelope(snap)
 		}()
 
+	case protocol.MsgGetSystemStats:
+		go c.sendSystemStats(env.RequestID)
+
 	case protocol.MsgListApps:
 		go c.sendAppList(env.RequestID)
 
@@ -1890,6 +1898,12 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 		var req protocol.FocusWindowRequest
 		if json.Unmarshal(env.Payload, &req) == nil && !protocol.IsDisplayStream(req.WindowID) {
 			_ = c.srv.plat.FocusWindow(req.WindowID)
+		}
+
+	case protocol.MsgCloseWindow:
+		var req protocol.CloseWindowRequest
+		if json.Unmarshal(env.Payload, &req) == nil && !protocol.IsDisplayStream(req.WindowID) {
+			go c.closeWindow(req, env.RequestID)
 		}
 
 	case protocol.MsgResizeWindow:

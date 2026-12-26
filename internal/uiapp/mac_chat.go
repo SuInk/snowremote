@@ -736,6 +736,9 @@ func shortHomePath(p string) string {
 	if len(parts) > 3 && (parts[1] == "Users" || parts[1] == "home") {
 		return "~/" + strings.Join(parts[3:], "/")
 	}
+	if len(parts) == 3 && (parts[1] == "Users" || parts[1] == "home") && parts[2] != "" {
+		return "~"
+	}
 	return p
 }
 
