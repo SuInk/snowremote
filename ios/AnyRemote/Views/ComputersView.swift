@@ -37,8 +37,6 @@ struct ComputerList: View {
     @State private var editing: EditedComputer?
     /// The group whose title's menu asked to delete it.
     @State private var deletingGroup: String?
-    /// Signed in, and the account's computers have had their time to come: with none, the guide.
-    @State private var waited = false
 
     /// Where the dragged card would go: under a title or another card, and where that shows.
     private func target(_ all: [Computer], _ groups: [String?]) -> (group: String?, after: String?, line: CGFloat)? {
@@ -91,22 +89,12 @@ struct ComputerList: View {
             // Names shown more than once get a short ID, to tell the computers apart.
             let names = Dictionary(grouping: all, by: \.name).filter { $0.value.count > 1 }.keys
             let sections: [String?] = model.computerGroups.map { Optional($0) } + [nil]
-            // Never had a computer: how to get one here, in place of an empty list.
-            let guide = q.isEmpty && !arranging && all.isEmpty && !unlisted && model.saved.isEmpty
-                && model.computerGroups.isEmpty && model.sshHosts.isEmpty
-            let asking = model.signedIn && model.account == nil && !waited
             // The same list in 编辑: a tick and a handle come onto the cards, and nothing moves.
             List {
                 if embedded, q.isEmpty, let a = announcements.shown {
                     Section { AnnouncementCard(announcement: a).cardRow() }
                 }
-                if guide, !asking {
-                    Section {
-                        SetupGuide(steps: SetupSteps(way: SetupSteps.way(signedIn: model.signedIn, tailscale: model.tailnet.running),
-                                                     blocked: model.localNetworkOff)) { signingIn = true }
-                            .cardRow()
-                    }
-                } else if q.isEmpty, model.localNetworkOff {
+                if q.isEmpty, model.localNetworkOff {
                     Section {
                         Button {
                             if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
@@ -120,7 +108,7 @@ struct ComputerList: View {
                         }
                     }
                 }
-                if !guide || asking { ForEach(sections, id: \.self) { group in
+                ForEach(sections, id: \.self) { group in
                     let rows = all.filter { model.groupOf[$0.id] == group }
                     let extra = unlisted && model.groupOf[current] == group
                     let count = rows.count + (extra ? 1 : 0)
@@ -166,9 +154,9 @@ struct ComputerList: View {
                             .modifier(PlaceInList(key: "g:" + (group ?? ""), frames: frames))
                         }
                     }
-                } }
+                }
 
-                if model.signedOut, q.isEmpty, !guide {
+                if model.signedOut, q.isEmpty {
                     Section {
                         Button { signingIn = true } label: {
                             Text(say("登录，在外面也能连", "Sign in to connect from anywhere")).font(.footnote).foregroundStyle(Color.accentColor)
@@ -298,11 +286,6 @@ struct ComputerList: View {
                             .accessibilityLabel("添加电脑或分组")
                     }
                 }
-            }
-            .task(id: model.signedIn) {
-                waited = false
-                try? await Task.sleep(for: .seconds(4))
-                if !Task.isCancelled { waited = true }
             }
             .signInSheet($signingIn)
             .sheet(item: $failure) { f in FailureSheet(name: model.dialing.name, failure: f) { model.retryUnlisted() } }

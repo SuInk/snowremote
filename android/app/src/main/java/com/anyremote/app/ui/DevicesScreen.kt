@@ -139,7 +139,6 @@ import com.anyremote.app.stream.StreamQuality
 import com.anyremote.app.stream.sound
 import com.anyremote.app.stream.streamEvents
 import com.anyremote.app.core.say
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 
 /// Every computer: the one connected, the account's, others found nearby, and the rest remembered. Its own
@@ -310,8 +309,9 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, query: String =
                 Column {
                     for (g in model.computerGroups.map<String, String?> { it } + listOf(null)) {
                         val rows = all.filter { model.groupOf[it.id] == g }
-                        // The ungrouped one is left out when empty; in 编辑 it is there to drag to, last, so no card moves for it.
-                        if (rows.isEmpty() && (query.isNotEmpty() || g == null && (!arranging || all.isEmpty()))) continue
+                        // The ungrouped one is left out when every computer is in a group; in 编辑 it is there to
+                        // drag to, last, so no card moves for it.
+                        if (rows.isEmpty() && (query.isNotEmpty() || g == null && !arranging && model.computerGroups.isNotEmpty())) continue
                         GroupSection(model, g, rows, ask, if (arranging) arrange.place("g:" + g.orEmpty()) else Modifier) {
                             Box(if (arranging) arrange.place("c:" + it.id).alpha(if (arrange.id == it.id) 0.3f else 1f) else Modifier) { row(it) }
                         }
@@ -333,19 +333,11 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, query: String =
                 "没有找到「$query」", color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
             )
-            // Never had a computer: how to get one here, in place of an empty list. Signed in, once the
-            // account's computers have had their time to come.
-            val guide = query.isEmpty() && mine.isEmpty() && nearbyOnly.isEmpty() && current.isEmpty() && model.saved.isEmpty() &&
-                model.computerGroups.isEmpty() && model.ssh.hosts.isEmpty()
-            val asking = model.account.signedIn && model.account.status == null
-            var waited by remember(model.account.signedIn) { mutableStateOf(false) }
-            LaunchedEffect(model.account.signedIn) { delay(4000); waited = true }
-            if (guide && (!asking || waited)) SetupGuide(SetupSteps.way(model.account.signedIn, model.tailnet.status.running)) { signingIn = true }
             // A failure no row owns: its label, and the panel, as a card has them.
             model.unlistedFailure?.let { f ->
                 Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable { failure = f }.padding(horizontal = 8.dp, vertical = 12.dp)) { FailureLabel(f.label) }
             }
-            if (model.offAccounts && query.isEmpty() && !guide) TextButton(enabled = !arranging, onClick = { signingIn = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(say("登录，在外面也能连", "Sign in to connect from anywhere")) }
+            if (model.offAccounts && query.isEmpty()) TextButton(enabled = !arranging, onClick = { signingIn = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(say("登录，在外面也能连", "Sign in to connect from anywhere")) }
             // Servers without AnyRemote, over SSH: only on 设备.
             // In 编辑 they stay, but a stray tap doesn't open one.
             if (servers) Box(
@@ -675,7 +667,9 @@ private fun GroupSection(model: AppModel, g: String?, rows: List<Computer>, ask:
                 .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
         ) {
             Text("${g ?: say("我的设备", "My computers")} ${rows.size}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-            Icon(
+            // No computer yet: still looking, as the iPhone app shows it.
+            if (g == null && rows.isEmpty() && model.computers.run { first.isEmpty() && second.isEmpty() }) CircularProgressIndicator(Modifier.padding(3.dp).size(18.dp), strokeWidth = 2.dp)
+            else Icon(
                 if (open) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 if (open) "收起" else "展开", tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )

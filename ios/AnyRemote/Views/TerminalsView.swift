@@ -13,7 +13,7 @@ struct TerminalsView: View {
     @AppStorage(ManualOrder.key) private var orderRaw = ""
     @AppStorage(FoldedLists.key) private var foldedRaw = "[]"
 
-    /// No computer and no server yet: the 电脑 page's guide, not an empty one.
+    /// No computer and no server yet: the 电脑 page's list, not an empty page.
     private var nothing: Bool {
         connected == nil && model.sshHosts.isEmpty && model.computers.mine.isEmpty && model.terminalPath.isEmpty
     }
