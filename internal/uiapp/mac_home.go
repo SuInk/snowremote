@@ -160,9 +160,6 @@ func (a *App) renderHomeSideDrawer(c *ui.Context, d sideDevice, w float32) {
 					a.openTab(d, expandPage)
 				}
 			}
-			if barIcon(c, "home-chat-close", "xmark", svgClose, tr("收起会话"), false).Clicked() {
-				a.showHomeChat(false)
-			}
 		})
 		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(borderCol)
 

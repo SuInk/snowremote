@@ -374,7 +374,7 @@ func TestHomeChatSide(t *testing.T) {
 	}
 	click("收起会话")
 	if a.homeChat {
-		t.Error("× doesn't close it")
+		t.Error("sidebar.right toggle doesn't close it")
 	}
 	click("显示会话")
 	edge := side() - homeGap/2

@@ -396,7 +396,7 @@ func (a *App) renderBarActions(c *ui.Context, d sideDevice, cur navPage) {
 			if a.settings.HomeChatHidden {
 				lbl = tr("显示会话")
 			} else {
-				lbl = tr("收起侧栏")
+				lbl = tr("收起会话")
 			}
 		}
 		ui.Box(c).Width(2).Shrink(0)
