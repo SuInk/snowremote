@@ -31,15 +31,68 @@ const (
 	homeSwitch    = 220 * time.Millisecond // from one computer's to another's
 )
 
+// homeSidePanel is one right-hand panel drawn beside a computer's 主页.
+type homeSidePanel struct {
+	idx int     // 0: 会话, 1: 终端, 2: 窗口
+	w   float32
+}
+
 // homeFrame is how a computer's 主页 is laid out.
 type homeFrame struct {
 	picW, picH float32
-	chatW      float32 // 0: no room for the conversation, which then has its tab only
-	room       float32 // the page's height, inside its margins
+	chatW      float32         // width of the 会话 panel (0 if hidden or no room)
+	panels     []homeSidePanel // all right-side panels that fit simultaneously
+	room       float32         // the page's height, inside its margins
 }
 
-// homeFrameOf fits a screen of that shape. It is never drawn in another: where it would get too small
-// for what stands on it, the conversation makes way. below is whether something shows under it.
+func (a *App) sidePanelWanted(idx int) bool {
+	switch idx {
+	case 0:
+		return !a.settings.HomeChatHidden
+	case 1:
+		return a.homeTermSideOpen
+	case 2:
+		return a.homeWinSideOpen
+	}
+	return false
+}
+
+func (a *App) setSidePanelWanted(idx int, on bool) {
+	switch idx {
+	case 0:
+		a.showHomeChat(on)
+	case 1:
+		a.homeTermSideOpen = on
+	case 2:
+		a.homeWinSideOpen = on
+	}
+	a.homeSideOrder = slices.DeleteFunc(a.homeSideOrder, func(v int) bool { return v == idx })
+	if on {
+		a.homeSideOrder = append(a.homeSideOrder, idx)
+	}
+}
+
+// wantedSidePanels returns the currently enabled right-side panels ordered by recency (newest last).
+func (a *App) wantedSidePanels() []int {
+	var out []int
+	seen := [3]bool{}
+	for _, idx := range a.homeSideOrder {
+		if idx >= 0 && idx < 3 && !seen[idx] && a.sidePanelWanted(idx) {
+			seen[idx] = true
+			out = append(out, idx)
+		}
+	}
+	for idx := 0; idx < 3; idx++ {
+		if !seen[idx] && a.sidePanelWanted(idx) {
+			out = append(out, idx)
+		}
+	}
+	return out
+}
+
+// homeFrameOf fits a screen of that shape alongside one or more independent right-side panels
+// (Claude-style multi-pane). Where the window is too narrow for all open panels, older panels
+// yield first so the desktop preview always keeps at least previewMinH.
 func (a *App) homeFrameOf(c *ui.Context, aspect float32, below bool) homeFrame {
 	_, winH := c.Size()
 	wide := a.mainWidth(c) - 2*homePad
@@ -48,14 +101,48 @@ func (a *App) homeFrameOf(c *ui.Context, aspect float32, below bool) homeFrame {
 		f.room = max(260, f.room-42)
 	}
 	left := wide
-	widest := min(homeChatMost, wide-homeGap-previewMinH*aspect)
-	if widest >= homeChatMin && f.room >= 340 && !a.settings.HomeChatHidden {
-		f.chatW = min(max(wide*0.3, homeChatMin), 340, widest)
-		if w := a.settings.HomeChatWidth; w > 0 {
-			f.chatW = min(max(w, homeChatMin), widest)
+	wanted := a.wantedSidePanels()
+	// Fit as many wanted panels as the window width allows without crushing the preview.
+	maxTotalSide := wide - homeGap - previewMinH*aspect
+	if f.room >= 340 && len(wanted) > 0 && maxTotalSide >= homeChatMin {
+		// Drop oldest panels first if they cannot all fit at homeChatMin width.
+		fit := wanted
+		for len(fit) > 1 {
+			need := float32(len(fit))*homeChatMin + float32(len(fit)-1)*homeGap
+			if need <= maxTotalSide {
+				break
+			}
+			fit = fit[1:]
 		}
-		left = wide - f.chatW - homeGap
+		// Keep a stable visual left-to-right order (0: 会话, 1: 终端, 2: 窗口).
+		ordered := slices.Clone(fit)
+		slices.Sort(ordered)
+
+		if len(ordered) == 1 {
+			idx := ordered[0]
+			widest := min(homeChatMost, maxTotalSide)
+			pw := min(max(wide*0.3, homeChatMin), 340, widest)
+			if idx == 0 && a.settings.HomeChatWidth > 0 {
+				pw = min(max(a.settings.HomeChatWidth, homeChatMin), widest)
+			}
+			f.panels = []homeSidePanel{{idx: idx, w: pw}}
+			left = wide - pw - homeGap
+		} else {
+			// Multiple panels open side-by-side: share right-hand space evenly within [homeChatMin, 310].
+			n := float32(len(ordered))
+			gaps := n * homeGap
+			budget := min(maxTotalSide, wide*0.52)
+			pw := min(max((budget-(n-1)*homeGap)/n, homeChatMin), 310)
+			if n*pw+(n-1)*homeGap > maxTotalSide {
+				pw = (maxTotalSide - (n-1)*homeGap) / n
+			}
+			for _, idx := range ordered {
+				f.panels = append(f.panels, homeSidePanel{idx: idx, w: pw})
+			}
+			left = wide - (n*pw + gaps)
+		}
 	}
+
 	f.picW, f.picH = left, left/aspect
 	most := f.room
 	if below {
@@ -64,26 +151,52 @@ func (a *App) homeFrameOf(c *ui.Context, aspect float32, below bool) homeFrame {
 	if f.picH > most {
 		f.picW, f.picH = most*aspect, most
 	}
-	if f.chatW > 0 && a.settings.HomeChatWidth <= 0 { // what the screen leaves is the conversation's
-		f.chatW = max(f.chatW, min(420, widest, wide-homeGap-f.picW))
+	if len(f.panels) == 1 && (f.panels[0].idx != 0 || a.settings.HomeChatWidth <= 0) {
+		widest := min(homeChatMost, maxTotalSide)
+		f.panels[0].w = max(f.panels[0].w, min(420, widest, wide-homeGap-f.picW))
+	}
+	for _, p := range f.panels {
+		if p.idx == 0 {
+			f.chatW = p.w
+		}
 	}
 	f.picH = max(f.picH, previewMinH)
 	return f
 }
 
-// renderHome lays a 主页 out: main under each other on the left, the conversation on the right.
+// renderHome lays a 主页 out: main preview + stats on the left, and one or more independent side
+// panels on the right.
 func (a *App) renderHome(c *ui.Context, d sideDevice, f homeFrame, main func()) {
 	a.homeChat, a.homeChatW = f.chatW > 0, f.chatW
+	a.homeSideShown = [3]bool{}
+	for _, p := range f.panels {
+		if p.idx >= 0 && p.idx < 3 {
+			a.homeSideShown[p.idx] = true
+		}
+	}
 	// Another computer's comes in softly: the picture behind changes with it (renderAmbient).
 	ui.Row(c.Key("home-"+homeID(d))).Transition(shownMotion(c, ui.ElementTransition{Duration: homeSwitch, Colors: true, Enter: &ui.Motion{Y: 10}})).Grow(1).Basis(0).MinHeight(0).FillWidth().Padding(homePad, homePad, 0, homePad).Children(func() {
 		ui.Scroll(c.Key("home-main")).FillHeight().Grow(1).Basis(0).MinWidth(0).Children(func() {
 			ui.Column(c).FillWidth().Gap(homeGap).AlignItems(ui.Center).Padding(0, 0, homePad, 0).Children(main)
 		})
-		if f.chatW > 0 || a.chatDragging {
-			a.renderHomeSideHandle(c, f.chatW)
+		chatHandled := false
+		for _, p := range f.panels {
+			p := p
+			if p.idx == 0 {
+				chatHandled = true
+				a.renderHomeSideHandle(c, p.w)
+				ui.Column(c.Key("home-side")).Width(p.w).Shrink(0).FillHeight().Padding(0, 0, homePad, 0).Children(func() {
+					a.renderHomeSidePanel(c, d, 0, p.w)
+				})
+				continue
+			}
+			ui.Box(c).Width(homeGap).Shrink(0)
+			ui.Column(c.Key(fmt.Sprintf("home-side-%d", p.idx))).Width(p.w).Shrink(0).FillHeight().Padding(0, 0, homePad, 0).Children(func() {
+				a.renderHomeSidePanel(c, d, p.idx, p.w)
+			})
 		}
-		if f.chatW > 0 {
-			ui.Column(c.Key("home-side")).Width(f.chatW).Shrink(0).FillHeight().Padding(0, 0, homePad, 0).Children(func() { a.renderHomeChat(c, d, f.chatW) })
+		if !chatHandled && a.chatDragging {
+			a.renderHomeSideHandle(c, 0)
 		}
 	})
 }
@@ -120,46 +233,50 @@ func (a *App) homeChatTo(d sideDevice, w float32) chatTo {
 	return to
 }
 
-func (a *App) renderHomeChat(c *ui.Context, d sideDevice, w float32) {
+func (a *App) renderHomeSidePanel(c *ui.Context, d sideDevice, idx int, w float32) {
 	t := c.Theme()
 	to := a.homeChatTo(d, w)
-	server := d.kind == devPC && d.pc.server
-	if server && a.homeSideTab == 2 {
-		a.homeSideTab = 0
-	}
-	if a.homeSideTab == 0 && !a.chatAway(to) {
+	if idx == 0 && !a.chatAway(to) {
 		a.chatUnread = 0
 		a.askChatClipboard()
 	}
 	borderCol := t.Text.Alpha(0.12)
-	ui.Column(c.Key("home-chat")).FillWidth().Grow(1).Basis(0).MinHeight(0).Radius(16).Clip().
+	panelKey := "home-chat"
+	if idx != 0 {
+		panelKey = fmt.Sprintf("home-panel-card-%d", idx)
+	}
+	ui.Column(c.Key(panelKey)).FillWidth().Grow(1).Basis(0).MinHeight(0).Radius(16).Clip().
 		Background(glassFill(t)).Border(0.5, t.Text.Alpha(0.14)).Children(func() {
-		// Clean Claude-style single-title panel header (panel switching lives in the top-right icon group).
-		panelTitle, expandLabel, expandPage := tr("传输与剪贴板"), tr("打开会话"), navChat
-		switch a.homeSideTab {
+		panelTitle, expandLabel, closeLabel, expandPage := tr("传输与剪贴板"), tr("打开会话"), tr("收起会话"), navChat
+		switch idx {
 		case 1:
-			panelTitle, expandLabel, expandPage = tr("终端"), tr("打开终端"), navTerminals
+			panelTitle, expandLabel, closeLabel, expandPage = tr("终端"), tr("打开终端"), tr("收起终端"), navTerminals
 		case 2:
-			panelTitle, expandLabel, expandPage = tr("窗口"), tr("打开窗口"), navWindows
+			panelTitle, expandLabel, closeLabel, expandPage = tr("窗口"), tr("打开窗口"), tr("收起窗口"), navWindows
+		}
+		openKey := "home-chat-open"
+		closeKey := "home-chat-close"
+		if idx != 0 {
+			openKey = fmt.Sprintf("home-panel-open-%d", idx)
+			closeKey = fmt.Sprintf("home-panel-close-%d", idx)
 		}
 		ui.Row(c).FillWidth().Height(42).Padding(0, 6, 0, 14).Gap(6).Shrink(0).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, panelTitle).FontSize(13).FontWeight(600).Grow(1).SingleLine()
-			if barIcon(c, "home-chat-open", "arrow.up.left.and.arrow.down.right", svgExpand, expandLabel, false).Clicked() {
+			if barIcon(c, openKey, "arrow.up.left.and.arrow.down.right", svgExpand, expandLabel, false).Clicked() {
 				a.openTab(d, expandPage)
 			}
-			if barIcon(c, "home-chat-close", "xmark", svgClose, tr("收起会话"), false).Clicked() {
-				a.showHomeChat(false)
+			if barIcon(c, closeKey, "xmark", svgClose, closeLabel, false).Clicked() {
+				a.setSidePanelWanted(idx, false)
 			}
 		})
 		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(borderCol)
 
-		switch a.homeSideTab {
+		switch idx {
 		case 1:
 			a.renderHomeSideTerminals(c, d, w)
 		case 2:
 			a.renderHomeSideWindows(c, d, w)
 		default:
-			// Pinned deduplicated remote clipboard card at top of the drawer.
 			a.renderPinnedClipboardCard(c, to, borderCol)
 			ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(borderCol)
 			a.renderChat(c, to)

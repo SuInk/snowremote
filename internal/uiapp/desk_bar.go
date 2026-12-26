@@ -391,7 +391,6 @@ func (a *App) renderBarActions(c *ui.Context, d sideDevice, cur navPage) {
 	if cur == navDevices {
 		t := c.Theme()
 		server := d.kind == devPC && d.pc.server
-		open := !a.settings.HomeChatHidden && a.homeChat
 		type panelToggle struct {
 			idx int
 			sym string
@@ -399,16 +398,16 @@ func (a *App) renderBarActions(c *ui.Context, d sideDevice, cur navPage) {
 			tip string
 		}
 		panels := []panelToggle{
-			{0, "bubble.left.and.text.bubble.right", svgChat, tr("会话")},
-			{1, "apple.terminal", svgTerminal, tr("终端")},
+			{0, "bubble.left.and.text.bubble.right", svgChat, tr("会话侧栏")},
+			{1, "apple.terminal", svgTerminal, tr("终端侧栏")},
 		}
 		if !server {
-			panels = append(panels, panelToggle{2, "macwindow", svgWindow, tr("窗口")})
+			panels = append(panels, panelToggle{2, "macwindow", svgWindow, tr("窗口侧栏")})
 		}
 		ui.Box(c).Width(2).Shrink(0)
 		ui.Row(c.Key("home-panel-group")).Height(30).Padding(2).Radius(9).Gap(2).Shrink(0).AlignItems(ui.Center).Background(t.Text.Alpha(0.06)).Children(func() {
 			for _, p := range panels {
-				active := open && a.homeSideTab == p.idx
+				active := a.homeSideShown[p.idx]
 				lbl := p.tip
 				if p.idx == 0 && a.settings.HomeChatHidden {
 					lbl = tr("显示会话")
@@ -437,22 +436,9 @@ func (a *App) renderBarActions(c *ui.Context, d sideDevice, cur navPage) {
 				})
 				if b.Clicked() {
 					if active {
-						a.showHomeChat(false)
+						a.setSidePanelWanted(p.idx, false)
 					} else {
-						a.homeSideTab = p.idx
-						if a.settings.HomeChatHidden {
-							a.showHomeChat(true)
-						} else if !a.homeChat {
-							// Narrow window: open the full page for that panel.
-							switch p.idx {
-							case 0:
-								a.openTab(d, navChat)
-							case 1:
-								a.openTab(d, navTerminals)
-							case 2:
-								a.openTab(d, navWindows)
-							}
-						}
+						a.setSidePanelWanted(p.idx, true)
 					}
 				}
 			}

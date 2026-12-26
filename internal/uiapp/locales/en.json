@@ -1471,5 +1471,10 @@
   "暂不": "Not Now",
   "配置里列出的设备可以直接连这台 Mac，无需配对。": "Devices listed in the configuration connect directly to this Mac without pairing.",
   "被控制时在应用内提醒": "Show in app when controlled",
-  "仅在 AnyRemote 窗口顶部显示，不在桌面悬浮": "Shows only at the top of the AnyRemote window, not floating over the desktop"
+  "仅在 AnyRemote 窗口顶部显示，不在桌面悬浮": "Shows only at the top of the AnyRemote window, not floating over the desktop",
+  "收起终端": "Collapse Terminals",
+  "收起窗口": "Collapse Windows",
+  "会话侧栏": "Transfers Side Panel",
+  "终端侧栏": "Terminals Side Panel",
+  "窗口侧栏": "Windows Side Panel"
 }
