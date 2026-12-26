@@ -300,6 +300,11 @@ type Arranger interface {
 	Arranging() bool
 }
 
+// OfferMicrophone brings back 说话, the phone's microphone as the computer's. It is hidden for now: hosts
+// don't report it, so no phone shows its buttons, and the settings leave out its drivers.
+// docs/live-microphone.md is its part of the README. Tests turn it on.
+var OfferMicrophone = false
+
 // MicrophoneOutput accepts live mono PCM only on the dedicated virtual device.
 type MicrophoneOutput interface {
 	OpenMicrophone(rate int) error

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"anyremote/internal/host"
+	"anyremote/internal/platform"
 	"anyremote/internal/platform/micstream"
 )
 
@@ -60,6 +61,8 @@ func connectMicReader(t *testing.T, address string) net.Conn {
 }
 
 func TestMicrophoneRoundTrip(t *testing.T) {
+	platform.OfferMicrophone = true
+	defer func() { platform.OfferMicrophone = false }()
 	m := &micMac{address: make(chan string, 1), stopped: make(chan bool, 3)}
 	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir(), FixedPIN: "12345678", Platform: m})
 	if err != nil {

@@ -534,7 +534,7 @@ func (s *Server) HostInfo() protocol.HostInfo {
 		Port:                   s.cfg.Port,
 		Power:                  s.powerActions(),
 		WindowVoice:            true,
-		Microphone:             mic,
+		Microphone:             mic && platform.OfferMicrophone,
 		Skydive:                hasSky && sky.HasSkydive(),
 		InputAck:               true,
 		Wake:                   wake,
