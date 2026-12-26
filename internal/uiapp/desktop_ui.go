@@ -15,7 +15,8 @@ import (
 //
 // On a Mac (or any desktop) window wider than desktopMinWidth the app is laid out as a desktop app:
 // a sidebar for navigation on the left and the page in the main area, no floating tab bar.
-// Narrower windows fall back to the phone layout, which is also what iPhone and Android get.
+// Narrower windows fall back to the phone layout; not a remote window's picture, which has its slim
+// bar at any width.
 
 const (
 	desktopMinWidth = 720
@@ -23,18 +24,25 @@ const (
 	sideMargin      = 8   // the gap between the window's edges and the sidebar card
 )
 
-// desktopLayout reports whether a window this wide gets the sidebar layout.
+// desktopLayout reports whether a window this wide gets the desktop layout. A viewer does at any
+// width: it takes the shape of what it shows, which is a phone's while one looks at that computer.
 func (a *App) desktopLayout(winW float32) bool {
+	if a.viewer || a.mode == modeWindowStream {
+		return true
+	}
 	if a.simulateMobile || runtime.GOOS == "ios" || runtime.GOOS == "android" {
 		return false
 	}
 	return winW >= desktopMinWidth
 }
 
+// sideShown reports whether the sidebar takes room beside the page.
+func (a *App) sideShown() bool { return a.desktop && !a.sideHidden && !a.narrow }
+
 // mainWidth is the width the current page gets: the window less the sidebar on desktop.
 func (a *App) mainWidth(c *ui.Context) float32 {
 	w, _ := c.Size()
-	if a.desktop && !a.sideHidden {
+	if a.sideShown() {
 		return w - a.sideWidth(w)
 	}
 	return w
@@ -78,7 +86,7 @@ func (a *App) renderDesktopShell(c *ui.Context, winW, winH, rightInset, bottomSa
 	a.registerComputerShortcuts(c) // ⌃1–⌃9, with the sidebar shown or not (mac_sidebar.go)
 	// The sidebar floats as a rounded card inset from the window's edges, over the main area's canvas.
 	ui.Row(c).Grow(1).Basis(0).FillWidth().Background(mt.Background).Children(func() {
-		if !a.sideHidden {
+		if a.sideShown() {
 			a.renderDesktopSidebar(c, winW)
 		}
 		ui.Themed(c, mt).Grow(1).Basis(0).MinWidth(0).FillHeight().Background(mt.Background).Children(func() {
@@ -100,7 +108,9 @@ func (a *App) renderDesktopShell(c *ui.Context, winW, winH, rightInset, bottomSa
 			}
 			a.renderMacDialogs(c)
 		})
-		a.renderSideHandle(c, winW) // last: over the gap between the two
+		if !a.narrow {
+			a.renderSideHandle(c, winW) // last: over the gap between the two
+		}
 	})
 }
 
@@ -320,7 +330,7 @@ func (a *App) renderSidebarWindows(c *ui.Context) {
 			}
 		})
 		if btn.Clicked() {
-			a.openWindowStreamWithMode(win, ConvertColumnSlice)
+			a.openWindowStream(win)
 		}
 	}
 	for _, s := range a.snapshot.Sessions {
