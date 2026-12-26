@@ -141,15 +141,16 @@ func (a *App) renderHandheldConsole(c *ui.Context, winInfo protocol.WindowInfo, 
 				}
 			}
 
-			sendCombo := func(lbl, key string, mods ...string) {
+			sendCombo := func(key string, mods ...string) {
+				lbl := a.remoteLabel(false, key, mods...)
 				if pillActionBtn(c.Key("hc-k-"+lbl), lbl, false) {
 					a.SendRemoteShortcut(windowID, key, mods...)
 				}
 			}
-			sendCombo("⌘⏎", "enter", "cmd")
-			sendCombo("⌘K", "k", "cmd")
-			sendCombo("Esc", "escape")
-			if pillActionBtn(c.Key("hc-paste"), tr("⌘V 粘贴"), false) && !a.settings.ViewOnly && a.conn != nil {
+			sendCombo("enter", "cmd")
+			sendCombo("k", "cmd")
+			sendCombo("escape")
+			if pillActionBtn(c.Key("hc-paste"), fmt.Sprintf(tr("%s 粘贴"), a.remoteLabel(false, "v", "cmd")), false) && !a.settings.ViewOnly && a.conn != nil {
 				if a.settings.AutoClipboardSync {
 					if clip := c.ReadClipboard(); clip != "" {
 						_ = a.conn.SyncClipboard(clip)
@@ -157,8 +158,8 @@ func (a *App) renderHandheldConsole(c *ui.Context, winInfo protocol.WindowInfo, 
 				}
 				a.SendRemoteShortcut(windowID, "v", "cmd")
 			}
-			sendCombo("⌘Z", "z", "cmd")
-			sendCombo("⌃C", "c", "ctrl")
+			sendCombo("z", "cmd")
+			sendCombo("c", "ctrl")
 		})
 
 		// Collapse large trackpad & mouse switches while iOS software keyboard is open so the video & input bar stay 100% visible!
@@ -373,7 +374,7 @@ func (a *App) renderHandheldConsole(c *ui.Context, winInfo protocol.WindowInfo, 
 				sendBtn.Background(t.AccentHover)
 			}
 			sendBtn.Children(func() {
-				ui.Text(c, tr("发送 ⌘⏎")).FontSize(12.5).Bold().TextColor(t.AccentText).SingleLine()
+				ui.Text(c, fmt.Sprintf(tr("发送 %s"), a.remoteLabel(false, "enter", "cmd"))).FontSize(12.5).Bold().TextColor(t.AccentText).SingleLine()
 			})
 			if sendBtn.Clicked() {
 				send(protocol.SubmitCmdEnter)
@@ -439,15 +440,16 @@ func (a *App) renderCompactFullScreenDock(c *ui.Context, winInfo protocol.Window
 				a.pushStreamSettings()
 			}
 
-			sendCombo := func(lbl, key string, mods ...string) {
+			sendCombo := func(key string, mods ...string) {
+				lbl := a.remoteLabel(false, key, mods...)
 				if pillActionBtn(c.Key("cfd-k-"+lbl), lbl, false) {
 					a.SendRemoteShortcut(windowID, key, mods...)
 				}
 			}
-			sendCombo("⌘⏎", "enter", "cmd")
-			sendCombo("⌘K", "k", "cmd")
-			sendCombo("Esc", "escape")
-			if pillActionBtn(c.Key("cfd-paste"), "⌘V", false) && !a.settings.ViewOnly && a.conn != nil {
+			sendCombo("enter", "cmd")
+			sendCombo("k", "cmd")
+			sendCombo("escape")
+			if pillActionBtn(c.Key("cfd-paste"), a.remoteLabel(false, "v", "cmd"), false) && !a.settings.ViewOnly && a.conn != nil {
 				if clip := c.ReadClipboard(); clip != "" {
 					_ = a.conn.SyncClipboard(clip)
 				}
@@ -496,7 +498,7 @@ func (a *App) renderCompactFullScreenDock(c *ui.Context, winInfo protocol.Window
 					sendBtn.Background(t.AccentHover)
 				}
 				sendBtn.Children(func() {
-					ui.Text(c, tr("发送 ⌘⏎")).FontSize(12.5).Bold().TextColor(t.AccentText).SingleLine()
+					ui.Text(c, fmt.Sprintf(tr("发送 %s"), a.remoteLabel(false, "enter", "cmd"))).FontSize(12.5).Bold().TextColor(t.AccentText).SingleLine()
 				})
 				if sendBtn.Clicked() {
 					send(protocol.SubmitCmdEnter)
@@ -598,31 +600,34 @@ func (a *App) renderMobileStreamSheet(c *ui.Context, winInfo protocol.WindowInfo
 				ui.Column(c).FillWidth().Gap(6).Children(func() {
 					ui.Text(c, tr("发送电脑快捷键")).FontSize(12).Bold().TextColor(t.TextMuted)
 					shortcuts := [][4]struct {
-						lbl  string
 						key  string
 						mods []string
 					}{
 						{
-							{"⌘ + K", "k", []string{"cmd"}},
-							{"⌘ + P", "p", []string{"cmd"}},
-							{"⌘ + Enter", "enter", []string{"cmd"}},
-							{"Esc", "escape", nil},
+							{"k", []string{"cmd"}},
+							{"p", []string{"cmd"}},
+							{"enter", []string{"cmd"}},
+							{"escape", nil},
 						},
 						{
-							{"⌘ + Space", "space", []string{"cmd"}},
-							{"⌘ + Tab", "tab", []string{"cmd"}},
-							{"⌘ + Z", "z", []string{"cmd"}},
-							{"Ctrl + C", "c", []string{"ctrl"}},
+							{"space", []string{"cmd"}},
+							{"tab", []string{"cmd"}},
+							{"z", []string{"cmd"}},
+							{"c", []string{"ctrl"}},
 						},
 					}
 					for rIdx, row := range shortcuts {
 						ui.Row(c.Key(fmt.Sprintf("ms-sc-r%d", rIdx))).FillWidth().Gap(8).Children(func() {
 							for _, sc := range row {
 								sc := sc
-								b := ui.ButtonBase(c.Key("ms-sc-"+sc.lbl)).Grow(1).Basis(0).Height(40).Radius(10).Center().
+								if _, _, ok := remoteCombo(a.snapshot.Host.OS, sc.key, sc.mods); !ok {
+									continue
+								}
+								lbl := a.remoteLabel(true, sc.key, sc.mods...)
+								b := ui.ButtonBase(c.Key("ms-sc-"+lbl)).Grow(1).Basis(0).Height(40).Radius(10).Center().
 									Background(t.Surface).Border(1, t.Border)
 								b.Children(func() {
-									ui.Text(c, sc.lbl).FontSize(12).Bold().SingleLine()
+									ui.Text(c, lbl).FontSize(12).Bold().SingleLine()
 								})
 								if b.Clicked() {
 									a.SendRemoteShortcut(winInfo.WindowID, sc.key, sc.mods...)

@@ -4,9 +4,24 @@ import XCTest
 // The same cases as the Android app's StreamKeysTest.kt.
 final class StreamKeysTests: XCTestCase {
     func testCommandIsThirdAndShortcutsComeLast() {
-        XCTAssertEqual(StreamKey.all.prefix(3).map(\.label), ["Esc", "Tab", "⌘"])
-        let first = StreamKey.all.firstIndex { !$0.modifiers.isEmpty }!
-        XCTAssertTrue(StreamKey.all[first...].allSatisfy { !$0.modifiers.isEmpty })
+        for (os, command) in [("darwin", "⌘"), ("windows", "Ctrl"), ("linux", "Ctrl")] {
+            let all = StreamKey.all(os: os)
+            XCTAssertEqual(all.prefix(3).map(\.label), ["Esc", "Tab", command])
+            XCTAssertEqual(all.filter(\.isCommand).count, 1)
+            XCTAssertEqual(Set(all.map(\.label)).count, all.count)
+            let first = all.firstIndex { !$0.modifiers.isEmpty }!
+            XCTAssertTrue(all[first...].allSatisfy { !$0.modifiers.isEmpty })
+        }
+    }
+
+    func testAPCHasItsOwnKeys() {
+        let windows = StreamKey.all(os: "windows"), linux = StreamKey.all(os: "linux")
+        XCTAssertFalse((windows + linux).contains { $0.label.contains("⌘") })
+        XCTAssertEqual(windows.first { $0.label == "Alt+Tab" }?.modifiers, ["alt"])
+        XCTAssertEqual(windows.last, StreamKey(label: "Win", name: "escape", modifiers: ["ctrl"]))
+        XCTAssertFalse(linux.contains { $0.label == "Win" })
+        XCTAssertEqual(StreamKey.all(os: nil), StreamKey.all(os: "darwin"))
+        XCTAssertEqual(StreamKey.all(os: ""), StreamKey.all(os: "darwin"))
     }
 
     func testCommandGoesWithThePlainKeysOnly() {

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.HorizontalSplit
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardCommandKey
+import androidx.compose.material.icons.outlined.KeyboardAlt
 import androidx.compose.material.icons.outlined.Mouse
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.DesktopWindows
@@ -65,6 +66,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+
+/// 快捷键 has a Mac's ⌘, and a keyboard on a PC, which has no such key.
+fun StreamBarItem.icon(os: String?): ImageVector =
+    if (this == StreamBarItem.KEYS && StreamKey.pc(os)) Icons.Outlined.KeyboardAlt else icon
 
 val StreamBarItem.icon: ImageVector
     get() = when (this) {

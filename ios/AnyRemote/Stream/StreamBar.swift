@@ -49,6 +49,9 @@ enum StreamBarItem: String, EditableItem {
         }
     }
 
+    /// 快捷键 has a Mac's ⌘, and a keyboard on a PC, which has no such key.
+    func symbol(os: String?) -> String { self == .keys && StreamKey.pc(os) ? "keyboard.badge.ellipsis" : symbol }
+
     var symbol: String {
         switch self {
         case .apps: return "square.grid.2x2"

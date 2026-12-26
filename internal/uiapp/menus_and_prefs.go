@@ -238,24 +238,24 @@ func (a *App) buildControlMenu(m *ui.Menu) {
 
 func (a *App) buildShortcutsMenu(m *ui.Menu, winInfo protocol.WindowInfo) {
 	combos := []struct {
-		lbl  string
+		lbl  string // %s: the shortcut
 		key  string
 		mods []string
 	}{
-		{tr("发送 ⌘ + K（AI 对话 / 命令面板）"), "k", []string{"cmd"}},
-		{tr("发送 ⌘ + P（快速跳转文件）"), "p", []string{"cmd"}},
-		{tr("发送 ⌘ + Enter（提交 / 执行）"), "enter", []string{"cmd"}},
-		{tr("发送 Esc（停止生成 / 关闭弹窗）"), "escape", nil},
+		{tr("发送 %s（AI 对话 / 命令面板）"), "k", []string{"cmd"}},
+		{tr("发送 %s（快速跳转文件）"), "p", []string{"cmd"}},
+		{tr("发送 %s（提交 / 执行）"), "enter", []string{"cmd"}},
+		{tr("发送 %s（停止生成 / 关闭弹窗）"), "escape", nil},
 		{"---", "", nil},
-		{tr("发送 ⌘ + Space（聚焦 / 搜索）"), "space", []string{"cmd"}},
-		{tr("发送 ⌘ + Tab（切换远端前台应用）"), "tab", []string{"cmd"}},
-		{tr("发送 Ctrl + C（中断运行任务）"), "c", []string{"ctrl"}},
+		{tr("发送 %s（聚焦 / 搜索）"), "space", []string{"cmd"}},
+		{tr("发送 %s（切换远端前台应用）"), "tab", []string{"cmd"}},
+		{tr("发送 %s（中断运行任务）"), "c", []string{"ctrl"}},
 		{"---", "", nil},
-		{tr("发送 ⌘ + S（保存当前文件）"), "s", []string{"cmd"}},
-		{tr("发送 ⌘ + Z（撤销上一步）"), "z", []string{"cmd"}},
-		{tr("发送 ⌘ + Shift + Z（重做）"), "z", []string{"cmd", "shift"}},
-		{tr("发送 ⌘ + R（刷新 / 重新运行）"), "r", []string{"cmd"}},
-		{tr("发送 ⌘ + W（关闭远端当前标签页）"), "w", []string{"cmd"}},
+		{tr("发送 %s（保存当前文件）"), "s", []string{"cmd"}},
+		{tr("发送 %s（撤销上一步）"), "z", []string{"cmd"}},
+		{tr("发送 %s（重做）"), "z", []string{"cmd", "shift"}},
+		{tr("发送 %s（刷新 / 重新运行）"), "r", []string{"cmd"}},
+		{tr("发送 %s（关闭远端当前标签页）"), "w", []string{"cmd"}},
 	}
 	for _, cb := range combos {
 		cb := cb
@@ -263,7 +263,10 @@ func (a *App) buildShortcutsMenu(m *ui.Menu, winInfo protocol.WindowInfo) {
 			m.Separator()
 			continue
 		}
-		if m.Item(cb.lbl).Disabled(a.settings.ViewOnly).Chosen() {
+		if _, _, ok := remoteCombo(a.snapshot.Host.OS, cb.key, cb.mods); !ok {
+			continue
+		}
+		if m.Item(fmt.Sprintf(cb.lbl, a.remoteLabel(true, cb.key, cb.mods...))).Disabled(a.settings.ViewOnly).Chosen() {
 			a.SendRemoteShortcut(winInfo.WindowID, cb.key, cb.mods...)
 		}
 	}
@@ -475,6 +478,7 @@ func (a *App) InstallAppMenuBar() {
 		a.menuFollowsLanguage = true
 		mygo.App.OnLocaleChanged(func(string) { a.InstallAppMenuBar() })
 	}
+	menuBar.app = a
 	menu := mygo.NewMenu([]*mygo.MenuItem{
 		{
 			Label: "AnyRemote",
@@ -692,66 +696,37 @@ func (a *App) InstallAppMenuBar() {
 			},
 		},
 		{
-			Label: tr("远端快捷键"),
-			Submenu: []*mygo.MenuItem{
-				{
-					Label: tr("发送 ⌘ + K（AI / 命令面板）"),
-					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
-						a := a.shownIn(w)
-						a.runUI(func() {
-							if a.activeWindow != nil {
-								a.SendRemoteShortcut(a.activeWindow.WindowID, "k", "cmd")
-							}
-						})
-					},
-				},
-				{
-					Label: tr("发送 ⌘ + Enter（提交指令）"),
-					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
-						a := a.shownIn(w)
-						a.runUI(func() {
-							if a.activeWindow != nil {
-								a.SendRemoteShortcut(a.activeWindow.WindowID, "enter", "cmd")
-							}
-						})
-					},
-				},
-				{
-					Label: tr("发送 Esc（取消 / 中断）"),
-					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
-						a := a.shownIn(w)
-						a.runUI(func() {
-							if a.activeWindow != nil {
-								a.SendRemoteShortcut(a.activeWindow.WindowID, "escape")
-							}
-						})
-					},
-				},
-				{
-					Label: tr("发送 ⌘ + Space（聚焦搜索）"),
-					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
-						a := a.shownIn(w)
-						a.runUI(func() {
-							if a.activeWindow != nil {
-								a.SendRemoteShortcut(a.activeWindow.WindowID, "space", "cmd")
-							}
-						})
-					},
-				},
-				{
-					Label: tr("发送 Ctrl + C（中断进程）"),
-					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
-						a := a.shownIn(w)
-						a.runUI(func() {
-							if a.activeWindow != nil {
-								a.SendRemoteShortcut(a.activeWindow.WindowID, "c", "ctrl")
-							}
-						})
-					},
-				},
-			},
+			Label:   tr("远端快捷键"),
+			Submenu: a.menuBarShortcuts(menuBar.os),
 		},
 		{Role: mygo.RoleWindowMenu},
 	})
 	mygo.App.SetMenu(menu)
+}
+
+// menuBarShortcuts are 远端快捷键 in the menu bar, for a computer with this system.
+func (a *App) menuBarShortcuts(os string) []*mygo.MenuItem {
+	var items []*mygo.MenuItem
+	add := func(label, key string, mods ...string) {
+		if _, _, ok := remoteCombo(os, key, mods); !ok {
+			return
+		}
+		items = append(items, &mygo.MenuItem{
+			Label: fmt.Sprintf(label, comboLabel(os, true, key, mods...)),
+			Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+				a := a.shownIn(w)
+				a.runUI(func() {
+					if a.activeWindow != nil {
+						a.SendRemoteShortcut(a.activeWindow.WindowID, key, mods...)
+					}
+				})
+			},
+		})
+	}
+	add(tr("发送 %s（AI / 命令面板）"), "k", "cmd")
+	add(tr("发送 %s（提交指令）"), "enter", "cmd")
+	add(tr("发送 %s（取消 / 中断）"), "escape")
+	add(tr("发送 %s（聚焦搜索）"), "space", "cmd")
+	add(tr("发送 %s（中断进程）"), "c", "ctrl")
+	return items
 }
