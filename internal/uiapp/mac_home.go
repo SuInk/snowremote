@@ -134,58 +134,16 @@ func (a *App) renderHomeChat(c *ui.Context, d sideDevice, w float32) {
 	borderCol := t.Text.Alpha(0.12)
 	ui.Column(c.Key("home-chat")).FillWidth().Grow(1).Basis(0).MinHeight(0).Radius(16).Clip().
 		Background(glassFill(t)).Border(0.5, t.Text.Alpha(0.14)).Children(func() {
-		// Header: 3-tab segmented switcher (会话 / 终端 / 窗口) + expand + close
-		ui.Row(c).FillWidth().Height(42).Padding(0, 6, 0, 10).Gap(6).Shrink(0).AlignItems(ui.Center).Children(func() {
-			type sideTab struct {
-				idx   int
-				label string
-				page  navPage
-			}
-			tabs := []sideTab{
-				{0, tr("会话"), navChat},
-				{1, tr("终端"), navTerminals},
-			}
-			if !server {
-				tabs = append(tabs, sideTab{2, tr("窗口"), navWindows})
-			}
-			ui.Row(c.Key("home-side-tabs")).Height(28).Padding(2).Radius(8).Gap(2).Shrink(0).AlignItems(ui.Center).Background(t.Text.Alpha(0.06)).Children(func() {
-				for _, tb := range tabs {
-					active := a.homeSideTab == tb.idx
-					b := ui.ButtonBase(c.Key(fmt.Sprintf("home-side-tab-%d", tb.idx))).Height(24).Padding(0, 9).Radius(6).Center().
-						Label(tb.label).Selected(active).FocusRing(false)
-					if active {
-						bg := ui.RGB(255, 255, 255)
-						if t.Dark {
-							bg = ui.RGBA(255, 255, 255, 0.16)
-						}
-						b.Background(bg)
-					} else if b.Hovered() {
-						b.Background(t.Text.Alpha(0.05))
-					}
-					b.Children(func() {
-						weight, col := 400, t.TextMuted
-						if active {
-							weight, col = 600, t.Text
-						}
-						ui.Text(c, tb.label).FontSize(12).FontWeight(weight).TextColor(col).SingleLine()
-						if tb.idx == 0 && !active && !a.chatAway(to) && a.chatUnread > 0 {
-							ui.Box(c).Absolute().Right(3).Top(3).Size(5, 5).Radius(2.5).Background(t.Danger)
-						}
-					})
-					if b.Clicked() {
-						a.homeSideTab = tb.idx
-					}
-				}
-			})
-			ui.Spacer(c)
-
-			expandLabel, expandPage := tr("打开会话"), navChat
-			switch a.homeSideTab {
-			case 1:
-				expandLabel, expandPage = tr("打开终端"), navTerminals
-			case 2:
-				expandLabel, expandPage = tr("打开窗口"), navWindows
-			}
+		// Clean Claude-style single-title panel header (panel switching lives in the top-right icon group).
+		panelTitle, expandLabel, expandPage := tr("传输与剪贴板"), tr("打开会话"), navChat
+		switch a.homeSideTab {
+		case 1:
+			panelTitle, expandLabel, expandPage = tr("终端"), tr("打开终端"), navTerminals
+		case 2:
+			panelTitle, expandLabel, expandPage = tr("窗口"), tr("打开窗口"), navWindows
+		}
+		ui.Row(c).FillWidth().Height(42).Padding(0, 6, 0, 14).Gap(6).Shrink(0).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, panelTitle).FontSize(13).FontWeight(600).Grow(1).SingleLine()
 			if barIcon(c, "home-chat-open", "arrow.up.left.and.arrow.down.right", svgExpand, expandLabel, false).Clicked() {
 				a.openTab(d, expandPage)
 			}
