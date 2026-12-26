@@ -711,8 +711,8 @@ struct ComputerPrefs: Codable, Equatable {
     var turned: Bool?
     /// How much its phone-shaped screen has on it (ScreenRoom).
     var room: String?
-    /// 铺满: that screen goes on under the toolbar, down to the phone's edge. On unless turned off.
-    var fill: Bool?
+    /// The size of its screen with 自定义 (ScreenSize).
+    var size: String?
     /// 画质 (StreamQuality).
     var quality: String?
     /// Its sound plays on the phone while its picture is watched.

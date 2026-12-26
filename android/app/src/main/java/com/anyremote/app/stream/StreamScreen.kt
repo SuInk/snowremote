@@ -1,6 +1,5 @@
 package com.anyremote.app.stream
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.heightIn
@@ -10,16 +9,11 @@ import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.RemoveCircle
 import androidx.compose.material.icons.outlined.CallToAction
 import androidx.compose.material.icons.outlined.AdsClick
-import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.zIndex
@@ -55,7 +49,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -100,9 +93,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -110,17 +103,19 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.KeyboardHide
 import androidx.compose.material.icons.outlined.Mouse
 import androidx.compose.material.icons.outlined.TouchApp
-import androidx.compose.material.icons.outlined.StayCurrentPortrait
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material.icons.outlined.SwapHoriz
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
+import com.anyremote.app.ui.AnyRemoteTheme
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -190,9 +185,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.anyremote.app.core.AppEntry
 import com.anyremote.app.core.AppModel
-import com.anyremote.app.core.DisplayInfo
 import com.anyremote.app.core.StreamTarget
 import com.anyremote.app.core.Upload
 import com.anyremote.app.core.VoiceBar
@@ -243,9 +236,10 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     var turned by remember(target.windowId) { mutableStateOf(own.turned == true) }
     // 隐私屏保: the computer's own screens go black while this phone watches its whole desktop.
     var privacy by remember { mutableStateOf(own.privacy ?: prefs.getBoolean("desktopPrivacy", true)) }
-    // 大小 and 铺满, of the whole desktop.
+    // 大小 and 分辨率, of the whole desktop.
     var room by remember(target.windowId) { mutableStateOf(ScreenRoom.of(own.room)) }
-    var fill by remember(target.windowId) { mutableStateOf(own.fill != false) }
+    var size by remember(target.windowId) { mutableStateOf(ScreenSize.of(own.size)) }
+    var typingSize by remember { mutableStateOf(false) }
     var quality by remember(target.windowId) { mutableStateOf(StreamQuality.of(own.quality ?: prefs.getString(StreamQuality.KEY, null))) }
     // 鼠标 (whole desktop): a cursor moved like a trackpad, as on the iPhone; 触摸 taps where the finger is.
     var pointer by remember { mutableStateOf(isDesktop && prefs.getBoolean("desktopPointer", true)) }
@@ -305,15 +299,11 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     fun networkStatus() = NetworkStatus(
         events.stats, events.still, model.rttMs?.toInt(), VideoDecoder.hardware, clientVersion, "Android ${Build.VERSION.RELEASE}",
     )
-    // The bottom row and 显示 as edited, less what has nothing to do here. While typing, the button
+    // The bottom row as edited, less what has nothing to do here. While typing, the button
     // that puts the keyboard away is there even when hidden.
     var bar by remember { mutableStateOf(StreamBarLayout.of(prefs.getString(StreamBarLayout.KEY, null).orEmpty())) }
-    var display by remember { mutableStateOf(DisplayLayout.of(prefs.getString(DisplayLayout.KEY, null).orEmpty())) }
-    var editingDisplay by remember { mutableStateOf(false) }
     // 更多 or 定制工具栏, open above the row; the row as the apps' icons, and the app whose windows are above it.
     var over by remember(target.windowId) { mutableStateOf<Over?>(null) }
-    // 画质 was opened from 显示: it goes back there.
-    var fromDisplay by remember { mutableStateOf(false) }
     // In 应用: the app whose windows are listed.
     var appAsked by remember(target.windowId) { mutableStateOf<String?>(null) }
     var picked by remember { mutableStateOf<StreamBarItem?>(null) }
@@ -321,7 +311,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             StreamBarItem.MOUSE, StreamBarItem.RIGHT_CLICK, StreamBarItem.PRIVACY -> isDesktop
         StreamBarItem.HOME, StreamBarItem.SHARE -> link != null
         StreamBarItem.PIP -> pip != null
-        StreamBarItem.SKYDIVE -> false
+        StreamBarItem.SKYDIVE -> false // put away for now; to have it back: isDesktop && model.snapshot?.host?.skydive == true
         StreamBarItem.MICROPHONE -> !LiveMicrophone.active && model.snapshot?.host?.microphone == true
         // One use of the microphone at a time.
         StreamBarItem.VOICE -> !LiveMicrophone.active && (model.snapshot?.host?.windowVoice == true || (!isDesktop && activeApp?.effectiveWindowVoice?.isNotEmpty() == true))
@@ -346,7 +336,6 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     fun toggle(what: Over) {
         typing = false
         appAsked = null
-        fromDisplay = false
         over = if (over == what) null else what
     }
     fun customize() {
@@ -364,17 +353,13 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         turned = !turned
         model.setPrefs(hostId, model.prefsOf(hostId).copy(turned = turned))
     }
-    fun fromDisplay(what: Over) {
-        over = what
-        fromDisplay = true
-    }
     fun pick(r: ScreenRoom) {
         room = r
         model.setPrefs(hostId, model.prefsOf(hostId).copy(room = r.id))
     }
-    fun toggleFill() {
-        fill = !fill
-        model.setPrefs(hostId, model.prefsOf(hostId).copy(fill = fill))
+    fun pick(s: ScreenSize) {
+        size = s
+        model.setPrefs(hostId, model.prefsOf(hostId).copy(size = s.saved))
     }
     // 铺满: the picture goes down to the phone's edge, with the toolbar over it. Only its tab (BarTab)
     // puts the toolbar away and brings it back; touching the picture doesn't.
@@ -382,7 +367,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     // What the fingers do, over the first desktop ever seen, once there is a picture to use.
     var hintSeen by remember { mutableStateOf(prefs.getBoolean(com.anyremote.app.core.GESTURE_HINT_KEY, false)) }
     var ready by remember(target.windowId) { mutableStateOf(false) }
-    val fills = isDesktop && fill && split == null
+    val fills = isDesktop && split == null
     val barNeeded = typing || skydive || !voice.isIdle || LiveMicrophone.active || askMic
     val barShown = !fills || !barHidden || barNeeded
     fun toggleBar() {
@@ -457,7 +442,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                 }
             }
             StreamBarItem.RIGHT_CLICK -> RowButton(cell, item.icon, item.title) { mainInput.click(cursor.value, 1) }
-            StreamBarItem.QUALITY -> RowButton(cell, item.icon, "画质：${quality.title}", label = "画质", on = over == Over.QUALITY && !fromDisplay) { toggle(Over.QUALITY) }
+            StreamBarItem.QUALITY -> RowButton(cell, item.icon, "画质：${quality.title}", label = "画质", on = over == Over.QUALITY) { toggle(Over.QUALITY) }
             StreamBarItem.PIP -> RowButton(cell, item.icon, item.title) {
                 over = null
                 if (pip?.enter() == false && events.stats != null) model.alert = "请在系统设置里允许 AnyRemote 使用画中画"
@@ -489,7 +474,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     LaunchedEffect(typing) { if (typing) over = null }
     BackHandler(enabled = over != null) { when {
             over == Over.APPS && appAsked != null -> appAsked = null
-            fromDisplay && over != Over.DISPLAY -> over = Over.DISPLAY
+            over == Over.SIZE -> over = Over.DISPLAY
             else -> over = null
         }
     }
@@ -523,7 +508,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             PictureAndBar(over = small || fills && !typing, Modifier.weight(1f).fillMaxWidth(), picture = {
             Column(Modifier.fillMaxSize().statusBarsPadding()) {
                 StreamPane(
-                    model, target, alongside = false, mode = mode, turned = turned, room = room, fill = fills, quality = quality, privacy = privacy, typing = typing,
+                    model, target, alongside = false, mode = mode, turned = turned, room = room, size = size, fill = fills, quality = quality, privacy = privacy, typing = typing,
                     active = split != null && !splitActive,
                     cursor = if (pointer) cursor else null,
                     pointerPicture = events.pointerPicture,
@@ -627,7 +612,18 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                         Button(onClick = submit, modifier = Modifier.weight(1f).height(48.dp)) { Text(if (text.isEmpty()) "回车" else "发送") }
                     }
                 }
-                if (!skydive && voice.isIdle) CompositionLocalProvider(LocalRowHeld provides ::customize, LocalBarTurned provides barTurned) { BoxWithConstraints(Modifier.fillMaxWidth().padding(8.dp)) {
+                // The row while typing, unless 快捷键 have a button of their own: the keys, and 收起.
+                val keysOnly = typing && over == null && StreamBarItem.KEYS in bar.hidden
+                if (!skydive && voice.isIdle && keysOnly) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                    ) {
+                    StreamKey.all(model.snapshot?.host?.os).forEach { k -> KeyChip(k.label, barTurned, on = k.isCommand && input.command) { input.press(k) } }
+                    }
+                    IconButton({ typing = false }) { Icon(Icons.Outlined.KeyboardHide, "收起键盘", tint = Color.White, modifier = if (barTurned) Modifier.quarterTurned() else Modifier) }
+                }
+                if (!skydive && voice.isIdle && !keysOnly) CompositionLocalProvider(LocalRowHeld provides ::customize, LocalBarTurned provides barTurned) { BoxWithConstraints(Modifier.fillMaxWidth().padding(8.dp)) {
                     // On a small phone the buttons move closer together; with more of them added than
                     // fit even so, the row is swiped through.
                     val count = 2 + shownItems.size
@@ -684,76 +680,67 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                 }
             }
         }
-        if (over == Over.MOUSE && quiet) Panel(overPanel, panelMax) {
+        if (over == Over.MOUSE && quiet) AnyRemoteTheme(dark = true) { Panel(overPanel, panelMax) {
             PanelTitle("鼠标", null, "收起", close)
             fun use(on: Boolean) {
                 pointer = on
                 prefs.edit().putBoolean("desktopPointer", on).apply()
             }
-            PanelRow {
-                PanelTile(Icons.Outlined.Mouse, "鼠标", pointer) { use(true) }
-                PanelTile(Icons.Outlined.TouchApp, "触摸", !pointer) { use(false) }
-                PanelTile(StreamBarItem.RIGHT_CLICK.icon, "右键") { mainInput.click(cursor.value, 1) }
-                PanelTile(Icons.Outlined.AdsClick, "双击") { mainInput.doubleClick(cursor.value) }
+            Segments(listOf(true, false), pointer, { if (it) "鼠标" else "触摸" }) { use(it) }
+            Column {
+                SettingRow("右键", Modifier.clickable(role = Role.Button) { mainInput.click(cursor.value, 1) }, StreamBarItem.RIGHT_CLICK.icon) {}
+                SettingRow("双击", Modifier.clickable(role = Role.Button) { mainInput.doubleClick(cursor.value) }, Icons.Outlined.TouchApp) {}
             }
             PanelHeading(if (pointer) "单指移动 · 轻点点击 · 双指滚动 · 长按拖动" else "点哪里就点哪里 · 长按拖动 · 双指点一下右键")
-        }
-        if (over == Over.DISPLAY && quiet) Panel(overPanel, panelMax) {
-            PanelTitle("屏幕", "编辑" to { editingDisplay = true }, "收起", close)
-            // Which of the computer's monitors is watched, or from a window the whole desktop.
-            val displays = model.snapshot?.displays.orEmpty()
-            if (displays.size > 1) displays.withIndex().chunked(4).forEach { row ->
-                PanelRow {
-                    row.forEach { (i, d) ->
-                        val here = isDesktop && d.displayId == target.windowId
-                        PanelTile(Icons.Outlined.DesktopWindows, "${i + 1} · ${d.name.ifEmpty { "显示器" }}" + if (d.main) "（主）" else "", here) { if (!here) model.open(d) }
+        } }
+        if (over == Over.DISPLAY && quiet) AnyRemoteTheme(dark = true) { Panel(overPanel, panelMax) {
+            PanelTitle("屏幕", null, "收起", close)
+            val mac = isDesktop && model.snapshot?.host?.os == "darwin" // it can make a screen of any size
+            Segments(if (mac) PortraitMode.entries else PortraitMode.GENERAL, mode, { it.title }) { showAs(it) }
+            Column {
+                if (mac && mode == PortraitMode.CUSTOM) DetailRow("分辨率", size.title) { over = Over.SIZE }
+                if (mac && mode == PortraitMode.REFLOW) {
+                    SettingRow("大小") { Segments(ScreenRoom.entries, room, { it.title }) { pick(it) } }
+                }
+                SettingRow("方向") { Segments(listOf(false, true), turned, { if (it) "横" else "竖" }) { if (it != turned) turn() } }
+                SettingRow("画质") { Segments(StreamQuality.entries, quality, { it.title }) { pick(it) } }
+                if (isDesktop && model.snapshot?.host?.spaces == true) SettingRow("桌面") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton({ model.switchSpace(-1L) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "切到左边的桌面") }
+                        TextButton({ model.switchSpace(0L) }) { Text("所有窗口") }
+                        IconButton({ model.switchSpace(1L) }) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "切到右边的桌面") }
                     }
-                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
-            } else if (!isDesktop) displays.firstOrNull()?.let { d ->
-                PanelRow {
-                    PanelTile(Icons.Outlined.DesktopWindows, "整个桌面") { model.open(d) }
-                    repeat(3) { Spacer(Modifier.weight(1f)) }
-                }
-            }
-            if (isDesktop && model.snapshot?.host?.spaces == true) PanelRow {
-                PanelTile(Icons.AutoMirrored.Filled.ArrowBack, "左桌面", description = "切到左边的桌面") { model.switchSpace(-1L) }
-                PanelTile(Icons.Outlined.GridView, "所有窗口") { model.switchSpace(0L) }
-                PanelTile(Icons.AutoMirrored.Filled.ArrowForward, "右桌面", description = "切到右边的桌面") { model.switchSpace(1L) }
-                Spacer(Modifier.weight(1f))
-            }
-            display.visible.filter {
-                when (it) { // has something to do on this screen
-                    DisplayItem.FILL -> isDesktop
-                    DisplayItem.ROOM -> isDesktop && mode == PortraitMode.REFLOW && model.snapshot?.host?.os == "darwin"
-                    else -> true
-                }
-            }.chunked(4).forEach { row ->
-                PanelRow {
-                    row.forEach { d ->
-                        val m = d.mode
-                        when (d) {
-                            DisplayItem.QUALITY -> PanelTile(d.icon, d.title, description = "画质：${quality.title}") { fromDisplay(Over.QUALITY) }
-                            DisplayItem.ROOM -> PanelTile(d.icon, d.title, description = "大小：${room.title}") { fromDisplay(Over.ROOM) }
-                            DisplayItem.FILL -> PanelTile(d.icon, d.title, fill) { toggleFill() }
-                            DisplayItem.TURN -> PanelTile(d.icon, if (turned) "方向：横" else "方向：竖", turned, description = "显示方向：${if (turned) "横" else "竖"}") { turn() }
-                            else -> if (m != null) PanelTile(d.icon, m.title, m == mode) { showAs(m) }
-                        }
+                // Which of the computer's monitors is watched, or from a window the whole desktop.
+                val displays = model.snapshot?.displays.orEmpty()
+                if (displays.size > 1) displays.forEachIndexed { i, d ->
+                    val here = isDesktop && d.displayId == target.windowId
+                    val name = "${i + 1} · ${d.name.ifEmpty { "显示器" }}" + if (d.main) "（主）" else ""
+                    SettingRow(name, Modifier.selectable(here, role = Role.RadioButton) { if (!here) model.open(d) }) {
+                        if (here) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary)
                     }
-                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                } else if (!isDesktop) displays.firstOrNull()?.let { d ->
+                    SettingRow("整个桌面", Modifier.clickable(role = Role.Button) { model.open(d) }) {}
                 }
             }
-        }
-        val toDisplay = if (fromDisplay) "屏幕" to { over = Over.DISPLAY } else null
-        if (over == Over.QUALITY && quiet) Panel(overPanel, panelMax) {
-            PanelTitle("画质", toDisplay, "收起", close)
-            ChoiceRows(StreamQuality.entries.map { q -> Triple(q.title, q == quality) { pick(q) } })
+        } }
+        if (over == Over.SIZE && quiet) AnyRemoteTheme(dark = true) { Panel(overPanel, panelMax) {
+            PanelTitle("分辨率", "屏幕" to { over = Over.DISPLAY }, "收起", close)
+            Column {
+                val other = size !in ScreenSize.COMMON
+                @Composable fun one(name: String, here: Boolean, pick: () -> Unit) = SettingRow(name, Modifier.selectable(here, role = Role.RadioButton, onClick = pick)) {
+                    if (here) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary)
+                }
+                ScreenSize.COMMON.forEach { s -> one(s.title, s == size) { pick(s) } }
+                one(if (other) "其他（${size.title}）" else "其他…", other) { typingSize = true }
+            }
+        } }
+        if (typingSize) SizeDialog(size, { typingSize = false }) { typingSize = false; pick(it) }
+        if (over == Over.QUALITY && quiet) AnyRemoteTheme(dark = true) { Panel(overPanel, panelMax) {
+            PanelTitle("画质", null, "收起", close)
+            Segments(StreamQuality.entries, quality, { it.title }) { pick(it) }
             PanelHeading(quality.detail)
-        }
-        if (over == Over.ROOM && quiet) Panel(overPanel, panelMax) {
-            PanelTitle("大小", toDisplay, "收起", close)
-            ChoiceRows(ScreenRoom.entries.map { r -> Triple(r.title, r == room) { pick(r) } })
-        }
+        } }
         // Which window goes in the lower half.
         if (over == Over.SPLIT && quiet) Panel(overPanel, panelMax) {
             PanelTitle(
@@ -784,27 +771,24 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             PanelTitle("应用", "全部" to { switching = true }, "收起", close)
             AppTiles(model, target, onApp = { appAsked = it }, close)
         }
-        if (over == Over.MORE && voice.isIdle && !skydive) Panel(overPanel, panelMax) {
-            PanelTitle("更多", null, "收起") { over = null }
-            // How the connection is.
-            speedText(model, events.stats)?.let { PanelHeading(it) }
-            BarGroup.rows(otherItems).forEach { row ->
-                PanelRow {
-                    row.forEach { (heading, item) ->
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            // Wider than its tile, it goes on over the next one of its group.
-                            if (row.any { it.heading != null }) Text(
-                                heading ?: "", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1, softWrap = false, overflow = TextOverflow.Visible, modifier = Modifier.height(18.dp).padding(start = 4.dp),
-                            )
-                            if (item != null) key2(item) { button(item, null) } else CustomizeTile { customize() }
+        // A list as in the system's settings. What 屏幕 has isn't here again.
+        if (over == Over.MORE && quiet) AnyRemoteTheme(dark = true) { Panel(overPanel, panelMax) {
+            PanelTitle("更多", null, "收起", close)
+            Column {
+                StreamBarItem.more(otherItems).forEach { item ->
+                    key2(item) {
+                        when (item) {
+                            StreamBarItem.SOUND -> SettingRow(item.title, Modifier.toggleable(model.sound.on, role = Role.Switch) { model.sound.turn(it) }, soundIcon) { Switch(model.sound.on, null) }
+                            StreamBarItem.PRIVACY -> SettingRow(item.title, Modifier.toggleable(privacy, role = Role.Switch) { togglePrivacy() }, privacyIcon) { Switch(privacy, null) }
+                            // How the connection is.
+                            StreamBarItem.NETWORK -> DetailRow(item.title, speedText(model, events.stats).orEmpty(), item.icon) { networkShown = true }
+                            else -> button(item, null)
                         }
                     }
-                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
+                DetailRow("定制工具栏", "", Icons.Outlined.Tune) { customize() }
             }
-            if (otherItems.isEmpty()) PanelHeading("所有功能都在工具栏上了")
-        }
+        } }
         if (over == Over.CUSTOMIZE) Panel(overPanel, panelMax) {
             PanelTitle("定制工具栏", "恢复默认" to { picked = null; changeBar(bar.standard) }, "完成") { over = null }
             PanelHeading(if (otherItems.isEmpty()) "所有功能都在工具栏上了" else "点一下，加到工具栏")
@@ -818,9 +802,6 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     }
                     repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
-            }
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth().height(48.dp).tapped("编辑「屏幕」里的选项", false) { editingDisplay = true }) {
-                Text("编辑「屏幕」里的选项 ›", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium)
             }
             HorizontalDivider(color = Color.White.copy(alpha = 0.2f))
             val p = picked?.takeIf { it in shownItems }
@@ -862,7 +843,6 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         if (switching) SwitcherSheet(
             model, target,
         ) { switching = false; over = null }
-        if (editingDisplay) DisplayEditor(display, { display = it; prefs.edit().putString(DisplayLayout.KEY, it.saved).apply() }) { editingDisplay = false }
         model.files.upload?.let {
             UploadCapsule(it, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 40.dp, start = 16.dp, end = 16.dp))
         } ?: model.clipboard.notice?.let {
@@ -889,7 +869,7 @@ internal fun Modifier.tapped(name: String, on: Boolean, onHeld: (() -> Unit)? = 
 }
 
 /// What is open above the row under a remote screen.
-private enum class Over { MORE, CUSTOMIZE, APPS, DISPLAY, MOUSE, KEYS, QUALITY, ROOM, SPLIT }
+private enum class Over { MORE, CUSTOMIZE, APPS, DISPLAY, MOUSE, KEYS, QUALITY, SIZE, SPLIT }
 
 /// A remote picture and the bar at the bottom: under it, or over its end, so that the picture stays as
 /// large when the bar comes and goes.
@@ -940,7 +920,7 @@ private fun RowButton(
     onClick: () -> Unit,
 ) {
     if (cell == null) { // in 更多
-        Row { PanelTile(icon, label, on, name, onClick) }
+        SettingRow(label, Modifier.clickable(role = Role.Button, onClick = onClick), icon) {}
         return
     }
     val scheme = MaterialTheme.colorScheme
@@ -1095,24 +1075,6 @@ private fun PanelTitle(title: String, left: Pair<String, () -> Unit>?, right: St
     TextButton(onClick = onRight, modifier = Modifier.align(Alignment.CenterEnd)) { Text(right) }
 }
 
-/// 更多's last tile.
-@Composable
-private fun CustomizeTile(onClick: () -> Unit) {
-    val color = MaterialTheme.colorScheme.primary
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
-        modifier = Modifier.fillMaxWidth().height(70.dp).clip(RoundedCornerShape(16.dp)).drawBehind {
-            drawRoundRect(
-                Color.White.copy(alpha = 0.4f), cornerRadius = CornerRadius(16.dp.toPx()),
-                style = Stroke(2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))),
-            )
-        }.tapped("定制工具栏", false, onClick = onClick),
-    ) {
-        Icon(Icons.Outlined.Tune, null, tint = color)
-        Text("定制工具栏", color = color, fontSize = 12.sp, maxLines = 1, softWrap = false)
-    }
-}
-
 /// A button of the row under a terminal: a picture with its name under it.
 @Composable
 internal fun RowScope.BarButton(icon: ImageVector, name: String, on: Boolean = false, description: String = name, onClick: () -> Unit) {
@@ -1164,20 +1126,62 @@ internal fun RowScope.PanelTile(icon: ImageVector, name: String, on: Boolean = f
     }
 }
 
-/// Choices by name, four in a row: each its name, whether it is the one, and what a tap does.
+/// A name and its control, as in the system's settings.
 @Composable
-private fun ChoiceRows(choices: List<Triple<String, Boolean, () -> Unit>>) = choices.chunked(4).forEach { row ->
-    PanelRow {
-        row.forEach { (name, on, pick) ->
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(14.dp))
-                    .background(if (on) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.1f)).tapped(name, on, onClick = pick),
-            ) { Text(name, color = if (on) MaterialTheme.colorScheme.onPrimary else Color.White, fontSize = 14.sp, maxLines = 1) }
-        }
-        repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
-    }
+private fun SettingRow(name: String, modifier: Modifier = Modifier, icon: ImageVector? = null, control: @Composable () -> Unit) = Row(
+    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    modifier = modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 4.dp),
+) {
+    if (icon != null) Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
+    Text(name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { control() }
 }
+
+/// One that opens more.
+@Composable
+private fun DetailRow(name: String, value: String, icon: ImageVector? = null, onClick: () -> Unit) =
+    SettingRow(name, Modifier.clickable(role = Role.Button, onClick = onClick), icon) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+
+/// 分辨率 of one's own.
+@Composable
+private fun SizeDialog(now: ScreenSize, onDismiss: () -> Unit, onPick: (ScreenSize) -> Unit) {
+    var width by remember { mutableStateOf(now.width.toString()) }
+    var height by remember { mutableStateOf(now.height.toString()) }
+    val typed = ScreenSize.typed(width, height)
+    val numbers = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss, title = { Text("分辨率") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(width, { width = it }, Modifier.weight(1f), label = { Text("宽") }, singleLine = true, keyboardOptions = numbers)
+                    OutlinedTextField(height, { height = it }, Modifier.weight(1f), label = { Text("高") }, singleLine = true, keyboardOptions = numbers)
+                }
+                Text("宽和高都在 ${ScreenSize.SIDES.first} 到 ${ScreenSize.SIDES.last} 之间")
+            }
+        },
+        confirmButton = { TextButton({ typed?.let(onPick) }, enabled = typed != null) { Text("好") } },
+        dismissButton = { TextButton(onDismiss) { Text("取消") } },
+    )
+}
+
+/// One of a few, by name.
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun <T> Segments(all: List<T>, picked: T, title: (T) -> String, onPick: (T) -> Unit) =
+    androidx.compose.material3.SingleChoiceSegmentedButtonRow(Modifier.widthIn(max = 420.dp).fillMaxWidth()) {
+        all.forEachIndexed { i, one ->
+            SegmentedButton(
+                selected = one == picked, onClick = { onPick(one) }, icon = {},
+                shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(i, all.size),
+            ) { Text(title(one), fontSize = 13.sp, maxLines = 1, softWrap = false) }
+        }
+    }
 
 /// Lays what it is on out for the space turned a quarter, and turns it clockwise into place: touches and
 /// sizes inside are the turned ones. Only while the space is upright (by held, while that says).
@@ -1268,6 +1272,7 @@ private fun ColumnScope.StreamPane(
     mode: PortraitMode,
     turned: Boolean = false,
     room: ScreenRoom = ScreenRoom.LARGE,
+    size: ScreenSize = ScreenSize.STANDARD,
     fill: Boolean = false,
     quality: StreamQuality,
     privacy: Boolean,
@@ -1312,6 +1317,7 @@ private fun ColumnScope.StreamPane(
     val currentMode by rememberUpdatedState(mode)
     val currentPrivacy by rememberUpdatedState(privacy)
     val currentRoom by rememberUpdatedState(room)
+    val currentSize by rememberUpdatedState(size)
     val q by rememberUpdatedState(quality)
     val activate by rememberUpdatedState(onActivate)
     val longPressMs = LocalViewConfiguration.current.longPressTimeoutMillis
@@ -1351,13 +1357,17 @@ private fun ColumnScope.StreamPane(
     }
     fun update() { core?.setBoost(boost()); core?.updateStream(target.windowId, fps(), maxW(), q.quality, q.adaptive) }
 
-    /// Hands the settings to the core: the phone-shaped screen asked for (跟随手机 on the whole
+    /// Hands the settings to the core: the screen asked for (跟随手机 or 自定义 on the whole
     /// desktop, in points), 隐私屏保, then a new stream or the running one's new settings.
     fun push(restart: Boolean) {
         val vp = viewport // the state itself: a copy is a frame behind at the first measure
         val fit = isDesktop && currentMode == PortraitMode.REFLOW && vp.width > 0 && vp.height > 0
         // Its own size, not just the shape: the phone knows how many pixels it has.
-        val (w, h) = if (fit) currentRoom.screen(vp.width, vp.height) else 0 to 0
+        val (w, h) = when {
+            fit -> currentRoom.screen(vp.width, vp.height)
+            isDesktop && currentMode == PortraitMode.CUSTOM -> currentSize.width to currentSize.height
+            else -> 0 to 0
+        }
         core?.setDisplaySize(w.toLong(), h.toLong())
         core?.setPrivacy(isDesktop && currentPrivacy)
         core?.setBoost(boost())
@@ -1434,23 +1444,29 @@ private fun ColumnScope.StreamPane(
         }
     }
 
-    // 大小 changed.
+    // 大小 or 分辨率 changed.
     if (isDesktop) {
-        val first = remember { room }
+        val now = room to size
+        val first = remember { now }
         var changed by remember { mutableStateOf(false) }
-        LaunchedEffect(room) {
-            if (room != first || changed) { changed = true; push(restart = false) }
+        LaunchedEffect(now) {
+            if (now != first || changed) { changed = true; push(restart = false) }
         }
     }
 
-    // The whole desktop: 跟随手机 on or off makes or drops the computer's phone-shaped screen with
-    // a new stream; turning the phone (or the bars changing) reshapes it.
+    // The whole desktop: to or from 跟随电脑, the computer drops or makes its screen for the phone with
+    // a new stream; with 跟随手机, turning the phone (or the bars changing) reshapes it.
     if (isDesktop) {
         val reflow = mode == PortraitMode.REFLOW
-        val firstReflow = remember { reflow }
+        val firstMode = remember { mode }
+        var made by remember { mutableStateOf(mode != PortraitMode.FIT_WIDTH) }
         var toggled by remember { mutableStateOf(false) }
-        LaunchedEffect(reflow) {
-            if (reflow != firstReflow || toggled) { toggled = true; push(restart = true) }
+        LaunchedEffect(mode) {
+            if (mode == firstMode && !toggled) return@LaunchedEffect
+            toggled = true
+            val makes = mode != PortraitMode.FIT_WIDTH
+            push(restart = makes != made)
+            made = makes
         }
         var sent by remember { mutableStateOf(IntSize.Zero) }
         LaunchedEffect(viewport, reflow) {

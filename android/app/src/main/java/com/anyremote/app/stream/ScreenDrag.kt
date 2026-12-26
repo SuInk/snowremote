@@ -110,7 +110,7 @@ internal data class DesktopShape(val width: Int = 0, val height: Int = 0, val tu
 internal class KnownHeights(private val prefs: android.content.SharedPreferences, version: String) {
     private val start = "desktopHeight.$version."
 
-    /// fill: with 铺满 on, when it is taller.
+    /// fill: when it goes on under the toolbar (not in 分屏), where it is taller.
     fun height(width: Int, fill: Boolean = false): Int = prefs.getInt(name(width, fill), 0)
 
     private fun name(width: Int, fill: Boolean) = start + width + if (fill) "f" else ""

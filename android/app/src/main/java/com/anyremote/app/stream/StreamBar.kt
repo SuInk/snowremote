@@ -37,60 +37,14 @@ enum class StreamBarItem(
     HOME("home", "主屏幕", null, true),
     SHARE("share", "分享", null, true);
 
-    val group: BarGroup
-        get() = when (this) {
-            DISPLAY, QUALITY, PIP -> BarGroup.SCREEN
-            APPS, SPLIT, HOME, SHARE -> BarGroup.WINDOW
-            MOUSE, RIGHT_CLICK, KEYS, KEYBOARD, VOICE, FILES, SKYDIVE, MICROPHONE, ENTER -> BarGroup.CONTROL
-            PRIVACY -> BarGroup.SAFETY
-            SOUND, NETWORK -> BarGroup.SOUND_AND_NETWORK
-        }
-}
-
-/// What 更多 sorts the buttons by.
-enum class BarGroup(val title: String) {
-    SCREEN("屏幕"), WINDOW("窗口"), CONTROL("操作"), SAFETY("安全"), SOUND_AND_NETWORK("声音网络");
-
-    /// A tile of 更多, with the name of its group over the first one. No item: 定制工具栏.
-    data class Cell(val heading: String? = null, val item: StreamBarItem? = null)
-
     companion object {
-        /// 更多's rows of four: a group begins on the row of the one before where all of it fits there.
-        fun rows(items: List<StreamBarItem>): List<List<Cell>> {
-            val rows = mutableListOf(mutableListOf<Cell>())
-            fun add(cells: List<Cell>) {
-                if (rows.last().size + minOf(cells.size, 4) > 4) rows += mutableListOf<Cell>()
-                cells.forEach {
-                    if (rows.last().size == 4) rows += mutableListOf<Cell>()
-                    rows.last() += it
-                }
-            }
-            entries.forEach { g -> add(items.filter { it.group == g }.mapIndexed { i, item -> Cell(if (i == 0) g.title else null, item) }) }
-            add(listOf(Cell()))
-            return rows
+        /// What 更多 lists of the buttons not in the row: those that do something, the switches, then the
+        /// network. 画质 is in 屏幕 as well, so it is listed only where that is missing from the row too.
+        fun more(items: List<StreamBarItem>): List<StreamBarItem> {
+            val last = listOf(PRIVACY, SOUND, NETWORK)
+            return items.filter { it !in last && (it != QUALITY || DISPLAY in items) } + last.filter { it in items }
         }
     }
-}
-
-/// A choice in 屏幕. The iPhone has one more way for the picture to lie: 掌机半屏.
-enum class DisplayItem(override val id: String, override val title: String) : EditableItem {
-    // How the picture lies on the phone, one of the first two at a time; then the rest of it.
-    REFLOW("reflow", "跟随手机"),
-    FIT_WIDTH("fitWidth", "跟随电脑"),
-    FILL("fill", "铺满"),
-    ROOM("room", "大小"),
-    TURN("turn", "显示方向"),
-    QUALITY("quality", "画质");
-
-    override val note: String? get() = null
-    override val startsHidden get() = false
-
-    val mode
-        get() = when (this) {
-            REFLOW -> PortraitMode.REFLOW
-            FIT_WIDTH -> PortraitMode.FIT_WIDTH
-            else -> null
-        }
 }
 
 /// Which there are, in what order: every known one (all) once, hidden ones keeping their place among
@@ -163,9 +117,4 @@ object StreamBarLayout {
     /// Not "streamBar", which 0.2.3 kept: its row had 操作 in place of most of these.
     const val KEY = "streamRow"
     fun of(saved: String) = EditableLayout.of(StreamBarItem.entries, saved)
-}
-
-object DisplayLayout {
-    const val KEY = "streamDisplay"
-    fun of(saved: String) = EditableLayout.of(DisplayItem.entries, saved)
 }

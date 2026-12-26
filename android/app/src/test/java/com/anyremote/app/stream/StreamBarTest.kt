@@ -69,41 +69,13 @@ class StreamBarTest {
         assertEquals(l, StreamBarLayout.of(l.saved))
     }
 
-    @Test fun displayIsEditedTheSameWay() {
-        val first = DisplayLayout.of("")
-        assertEquals(emptyList<DisplayItem>(), first.hiddenItems)
-        val l = first.move(DisplayItem.QUALITY, -1).hide(DisplayItem.TURN)
-        val again = DisplayLayout.of(l.saved)
-        assertEquals(l, again)
-        assertEquals(
-            listOf(DisplayItem.REFLOW, DisplayItem.FIT_WIDTH, DisplayItem.FILL, DisplayItem.ROOM, DisplayItem.QUALITY),
-            again.visible,
-        )
-        assertEquals(listOf(DisplayItem.TURN), again.hiddenItems)
-        val none = again.visible.fold(again) { a, i -> a.hide(i) }
-        assertEquals(emptyList<DisplayItem>(), DisplayLayout.of(none.saved).visible) // 编辑 is there all the same
-    }
-
-    @Test fun oneThatIsGoneIsLeftOutAndTheNewOnesComeIn() {
-        val l = DisplayLayout.of("columns,reflow,-fitWidth,quality,sound,privacy,network,home,share")
-        assertEquals(listOf(DisplayItem.REFLOW), l.visible.take(1))
-        assertEquals(setOf(DisplayItem.REFLOW, DisplayItem.FILL, DisplayItem.ROOM, DisplayItem.TURN, DisplayItem.QUALITY), l.visible.toSet())
-        assertEquals(listOf(DisplayItem.FIT_WIDTH), l.hiddenItems)
-        assertEquals(PortraitMode.entries.toSet(), DisplayItem.entries.mapNotNull { it.mode }.toSet()) // none missed
-    }
-
-    @Test fun moreIsSortedInRowsOfFour() {
-        val rows = BarGroup.rows(listOf(MOUSE, KEYS, SPLIT, ENTER, RIGHT_CLICK, QUALITY, PIP, SOUND, NETWORK, PRIVACY))
-        assertEquals(
-            listOf(listOf(QUALITY, PIP, SPLIT), listOf(MOUSE, KEYS, ENTER, RIGHT_CLICK), listOf(PRIVACY, SOUND, NETWORK, null)),
-            rows.map { r -> r.map { it.item } },
-        )
-        assertEquals(listOf("安全", "声音网络", null, null), rows[2].map { it.heading })
-        assertEquals(listOf(listOf(BarGroup.Cell())), BarGroup.rows(emptyList()))
+    @Test fun moreHasTheSwitchesLast() {
+        assertEquals(listOf(MOUSE, PIP, PRIVACY, SOUND, NETWORK), StreamBarItem.more(listOf(SOUND, MOUSE, NETWORK, QUALITY, PRIVACY, PIP)))
+        assertEquals(listOf(QUALITY, DISPLAY), StreamBarItem.more(listOf(QUALITY, DISPLAY)))
+        assertEquals(emptyList<StreamBarItem>(), StreamBarItem.more(emptyList()))
     }
 
     @Test fun theTwoAreKeptApart() {
-        assertNotEquals(StreamBarLayout.KEY, DisplayLayout.KEY)
         assertNotEquals("streamBar", StreamBarLayout.KEY) // 0.2.3's, a row with other buttons
     }
 }

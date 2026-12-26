@@ -87,43 +87,12 @@ enum StreamBarItem: String, EditableItem {
     }
 }
 
-/// What 更多 sorts the buttons by.
-enum BarGroup: String, CaseIterable {
-    case screen = "屏幕", window = "窗口", control = "操作", safety = "安全", soundAndNetwork = "声音网络"
-
-    /// A tile of 更多, with the name of its group over the first one. No item: 定制工具栏.
-    struct Cell: Equatable {
-        var heading: String?
-        var item: StreamBarItem?
-    }
-
-    /// 更多's rows of four: a group begins on the row of the one before where all of it fits there.
-    static func rows(_ items: [StreamBarItem]) -> [[Cell]] {
-        var rows: [[Cell]] = [[]]
-        func add(_ cells: [Cell]) {
-            if rows[rows.count - 1].count + min(cells.count, 4) > 4 { rows.append([]) }
-            for c in cells {
-                if rows[rows.count - 1].count == 4 { rows.append([]) }
-                rows[rows.count - 1].append(c)
-            }
-        }
-        for g in allCases {
-            add(items.filter { $0.group == g }.enumerated().map { Cell(heading: $0 == 0 ? g.rawValue : nil, item: $1) })
-        }
-        add([Cell()])
-        return rows
-    }
-}
-
 extension StreamBarItem {
-    var group: BarGroup {
-        switch self {
-        case .display, .quality, .pip: return .screen
-        case .apps, .split, .home, .share: return .window
-        case .mouse, .rightClick, .keys, .keyboard, .voice, .files, .skydive, .microphone, .enter: return .control
-        case .privacy: return .safety
-        case .sound, .network: return .soundAndNetwork
-        }
+    /// What 更多 lists of the buttons not in the row: those that do something, the switches, then the
+    /// network. 画质 is in 屏幕 as well, so it is listed only where that is missing from the row too.
+    static func more(_ items: [StreamBarItem]) -> [StreamBarItem] {
+        let last: [StreamBarItem] = [.privacy, .sound, .network]
+        return items.filter { !last.contains($0) && ($0 != .quality || items.contains(.display)) } + last.filter(items.contains)
     }
 }
 
@@ -140,41 +109,7 @@ struct BarIcon: View {
     }
 }
 
-/// A choice in 屏幕.
-enum DisplayItem: String, EditableItem {
-    // How the picture lies on the phone, one of the first three at a time; then the rest of it.
-    case reflow, fitWidth, handheld, fill, room, turn, quality
-
-    static let key = "streamDisplay"
-
-    var mode: PortraitMode? { PortraitMode(rawValue: rawValue) }
-
-    var title: String {
-        switch self {
-        case .quality: return "画质"
-        case .turn: return "显示方向"
-        case .fill: return "铺满"
-        case .room: return "大小"
-        default: return mode?.title ?? rawValue
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .quality: return "sparkles.tv"
-        case .turn: return "rotate.right"
-        case .fill: return "arrow.up.left.and.arrow.down.right"
-        case .room: return "textformat.size"
-        default: return mode?.symbol ?? "rectangle"
-        }
-    }
-
-    var note: String? { nil }
-    var startsHidden: Bool { false }
-}
-
 typealias StreamBarLayout = EditableLayout<StreamBarItem>
-typealias DisplayLayout = EditableLayout<DisplayItem>
 
 /// Which buttons there are, in what order: every known one once, hidden ones keeping their
 /// place among the others so that they come back to it.
@@ -326,96 +261,5 @@ struct HoldAndDrag: UIGestureRecognizerRepresentable {
         case .ended, .cancelled, .failed: ended()
         default: break
         }
-    }
-}
-
-/// What 显示 has, in a list. Everything is a tap (arrows, hide, add); dragging works too. Changes
-/// show at once and stay on this phone.
-struct DisplayEditor: View {
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            LayoutList<DisplayItem>(footer: "拖动，或点箭头换位置")
-                .navigationTitle("「屏幕」里的选项")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
-        }
-    }
-}
-
-private struct LayoutList<Item: EditableItem>: View {
-    let footer: String
-    @AppStorage(Item.key) private var saved = ""
-
-    private var layout: EditableLayout<Item> { EditableLayout(saved: saved) }
-
-    private func change(_ f: (inout EditableLayout<Item>) -> Void) {
-        var l = layout
-        f(&l)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        withAnimation { saved = l.saved }
-    }
-
-    var body: some View {
-        let shown = layout.visible
-        let hidden = layout.hiddenItems
-        List {
-            Section {
-                ForEach(shown) { item in
-                    HStack(spacing: 4) {
-                        name(item)
-                        button("arrow.up", "上移\(item.title)") { $0.move(item, by: -1) }.disabled(item == shown.first)
-                        button("arrow.down", "下移\(item.title)") { $0.move(item, by: 1) }.disabled(item == shown.last)
-                        button("minus.circle.fill", "隐藏\(item.title)", tint: .red) { $0.hide(item) }
-                    }
-                }
-                .onMove { from, to in
-                    var l = shown
-                    l.move(fromOffsets: from, toOffset: to)
-                    change { $0.arrange(l) }
-                }
-            } header: {
-                Text("显示的")
-            } footer: {
-                Text(footer)
-            }
-            if !hidden.isEmpty {
-                Section("没显示的") {
-                    ForEach(hidden) { item in
-                        HStack(spacing: 4) {
-                            name(item)
-                            button("plus.circle.fill", "加回\(item.title)", tint: .green) { $0.show(item) }
-                        }
-                    }
-                }
-            }
-            Section {
-                Button("恢复默认") { change { $0 = .standard } }
-                    .frame(maxWidth: .infinity, minHeight: 32)
-                    .disabled(layout == .standard)
-            }
-        }
-    }
-
-    private func name(_ item: Item) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: item.symbol).font(.system(size: 17, weight: .semibold)).frame(width: 28)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(item.title)
-                if let n = item.note { Text(n).font(.caption).foregroundStyle(.secondary) }
-            }
-            Spacer(minLength: 0)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func button(_ symbol: String, _ label: String, tint: Color = .accentColor, _ f: @escaping (inout EditableLayout<Item>) -> Void) -> some View {
-        Button { change(f) } label: {
-            Image(systemName: symbol).font(.system(size: 19, weight: .semibold)).frame(width: 44, height: 44).contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless) // each its own tap, not the whole row's
-        .tint(tint)
-        .accessibilityLabel(label)
     }
 }

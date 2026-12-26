@@ -108,6 +108,7 @@ func (a *App) renderSidebarCard(c *ui.Context, barH float32) {
 			})
 		})
 		a.renderSidebarAnnouncement(c)
+		a.renderSidebarControlled(c)
 		if a.page == navPreferences && a.mode != modeWindowStream {
 			return // 我的设备 at the top goes back, and 关于 has the version
 		}
@@ -308,7 +309,7 @@ func (a *App) renderSidebarSettings(c *ui.Context) {
 		places := map[string]place{
 			"account":     {"person.crop.circle", svgUser, tr("账号 登录 退出登录 昵称 头像 登录方式 登录记录 恢复码 控制服务器 在线设备") + " Tailscale Headscale WireGuard AnyRemote " + tr("自己的网络")},
 			"general":     {"gearshape", svgGear, tr("被控制 远程控制 权限 保持唤醒 合盖 开机时打开 菜单栏 关闭窗口 语言") + " " + thisComputerName()},
-			"connections": {"laptopcomputer.and.iphone", svgLaptop, tr("局域网 陌生设备 请求连接 连接记录 有设备连上、收到文件时通知 被控制时提醒 本机地址")},
+			"connections": {"laptopcomputer.and.iphone", svgLaptop, tr("局域网 陌生设备 请求连接 连接记录 有设备连上、收到文件时通知 本机地址")},
 			"about":       {"info.circle", svgInfo, tr("版本 检查更新 自动安装更新 测试版 反馈 意见 建议 问题")},
 		}
 		shown := 0

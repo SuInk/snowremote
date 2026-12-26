@@ -13,6 +13,18 @@ class DisplayModeTest {
         assertEquals(PortraitMode.FIT_WIDTH, PortraitMode.desktop(own.mode))
         assertEquals("跟随电脑", PortraitMode.FIT_WIDTH.title)
         assertEquals(true, own.turned)
-        assertEquals(listOf(DisplayItem.REFLOW, DisplayItem.FILL, DisplayItem.ROOM, DisplayItem.TURN), DisplayLayout.of("reflow,-fitWidth,ratio,turn,-quality").visible)
+    }
+
+    @Test fun aWayThatIsGoneFollowsThePhone() {
+        assertEquals(PortraitMode.REFLOW, PortraitMode.desktop("HANDHELD"))
+        assertEquals(PortraitMode.CUSTOM, PortraitMode.desktop("CUSTOM"))
+    }
+
+    @Test fun aSizeOfOnesOwn() {
+        assertEquals(ScreenSize(1440, 900), ScreenSize.of(null))
+        assertEquals(ScreenSize(1500, 1000), ScreenSize.of("1501x1000")) // even, as the computer makes them
+        assertEquals("560x1920", ScreenSize.typed("560", "1920")?.saved)
+        for ((w, h) in listOf("559" to "900", "1440" to "1921", "" to "900", "1e3" to "900")) assertEquals(null, ScreenSize.typed(w, h))
+        assertEquals(ScreenSize.STANDARD, ScreenSize.of("9x9"))
     }
 }

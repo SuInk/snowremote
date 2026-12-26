@@ -14,7 +14,10 @@ import Network
 enum PortraitMode: String, CaseIterable, Identifiable {
     case reflow     // the window itself is resized to a phone-shaped column
     case fitWidth   // the computer's own shape, as wide as the phone: all of it at once, pinch to look closer
-    case handheld   // the picture on top, a trackpad below
+    case custom     // the computer's screen at a size picked (ScreenSize): the whole desktop of a Mac only
+
+    /// The ways any window has.
+    static let general: [PortraitMode] = [.reflow, .fitWidth]
 
     var id: String { rawValue }
 
@@ -36,7 +39,7 @@ enum PortraitMode: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .reflow: return Self.onPad ? "跟随 iPad" : "跟随手机"
-        case .handheld: return "掌机半屏"
+        case .custom: return "自定义"
         case .fitWidth: return "跟随电脑"
         }
     }
@@ -44,7 +47,7 @@ enum PortraitMode: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .reflow: return "rectangle.portrait"
-        case .handheld: return "rectangle.bottomhalf.inset.filled"
+        case .custom: return "aspectratio"
         case .fitWidth: return Self.onPad ? "rectangle.inset.filled" : "arrow.left.and.right"
         }
     }
@@ -79,7 +82,7 @@ enum PortraitMode: String, CaseIterable, Identifiable {
     var detail: String {
         switch self {
         case .reflow: return "把电脑上的窗口变成\(Self.onPad ? " iPad " : "手机")屏幕的形状，退出时自动还原"
-        case .handheld: return "上面看画面，下面当触控板用"
+        case .custom: return "电脑屏幕临时变成你选的大小"
         case .fitWidth: return Self.onPad ? "看到整个窗口，双指放大看细节" : "竖着看全貌，双指放大看细节"
         }
     }
@@ -482,28 +485,22 @@ final class StreamSession: ObservableObject {
         }
     }
 
-    /// Whether 显示方向 says sideways: 掌机半屏 has the picture upright, over its trackpad.
-    var sideways: Bool { turned && mode != .handheld }
-
-    func turn(_ on: Bool) {
-        if on, mode == .handheld { mode = .fitWidth }
-        turned = on
-    }
+    func turn(_ on: Bool) { turned = on }
 
     /// The space for the picture as the computer's side of it lies: turned with it.
     private var area: CGSize { laid(viewport) }
 
     private func laid(_ space: CGSize) -> CGSize {
-        Self.turns(turned, mode, in: space) ? CGSize(width: space.height, height: space.width) : space
+        Self.turns(turned, in: space) ? CGSize(width: space.height, height: space.width) : space
     }
 
     /// Whether the picture is turned in this space: one that is wide already needs no turning.
-    nonisolated static func turns(_ turned: Bool, _ mode: PortraitMode, in space: CGSize) -> Bool {
-        turned && mode != .handheld && space.height > space.width
+    nonisolated static func turns(_ turned: Bool, in space: CGSize) -> Bool {
+        turned && space.height > space.width
     }
 
     /// The picture is turned now, and the bar's words with it.
-    var pictureTurned: Bool { Self.turns(turned, mode, in: viewport) }
+    var pictureTurned: Bool { Self.turns(turned, in: viewport) }
 
     @Published var quality: StreamQuality {
         didSet {
@@ -521,11 +518,11 @@ final class StreamSession: ObservableObject {
     /// The space the picture has on the phone (keyboard down), which reflow shapes the window like.
     var viewport: CGSize = .zero {
         didSet {
-            if Self.turns(turned, mode, in: viewport) != Self.turns(turned, mode, in: oldValue) {
+            if Self.turns(turned, in: viewport) != Self.turns(turned, in: oldValue) {
                 DispatchQueue.main.async { [weak self] in self?.objectWillChange.send() } // the bar's words turn
             }
-            let reshaped = shape.take(viewport, known: target.isDesktop ? KnownHeights().height(at: viewport.width, fill: fill) : 0)
-            if reshaped, target.isDesktop { KnownHeights().keep(shape.size, fill: fill) }
+            let reshaped = shape.take(viewport, known: target.isDesktop ? KnownHeights().height(at: viewport.width) : 0)
+            if reshaped, target.isDesktop { KnownHeights().keep(shape.size) }
             guard mode == .reflow, running, viewport.width > 0 else { return }
             if target.isDesktop {
                 // The computer's phone-shaped screen follows: made on the first measure, turned
@@ -552,19 +549,19 @@ final class StreamSession: ObservableObject {
             if running, target.isDesktop, mode == .reflow { pushSettings(restart: false) }
         }
     }
-    /// 铺满: the whole desktop's picture goes on under the toolbar, down to the phone's edge.
-    @Published var fill: Bool {
+    /// The size of the computer's screen with 自定义.
+    @Published var size: ScreenSize {
         didSet {
-            guard fill != oldValue else { return }
-            own.fill = fill
-            shape = DesktopShape() // less height is a new shape this time
+            guard size != oldValue else { return }
+            own.size = size.saved
+            if running, target.isDesktop, mode == .custom { pushSettings(restart: false) }
         }
     }
     /// The phone's keyboard is up for typing to the computer.
     @Published var keyboardUp = false { didSet { if !keyboardUp { command = false } } }
     /// ⌘ is held for the next key, as the terminal's Ctrl is.
     @Published var command = false
-    /// The trackpad's cursor, relative to the window (handheld mode, and the whole desktop's mouse).
+    /// The trackpad's cursor, relative to the window (the whole desktop's mouse).
     @Published var cursor = CGPoint(x: 0.5, y: 0.5)
     /// The whole desktop is worked like a trackpad (鼠标): a finger moves a cursor drawn on the
     /// picture, a tap clicks where it is. Off: a tap clicks where the finger is.
@@ -628,7 +625,7 @@ final class StreamSession: ObservableObject {
         turned = !alongside && PortraitMode.turned(own, desktop: target.isDesktop)
         before = alongside || PortraitMode.turned(own, desktop: target.isDesktop) || Self.latest?.host != model.connection.host.hostID ? nil : Self.latest?.picture
         room = ScreenRoom.of(own)
-        fill = own.fill ?? true
+        size = ScreenSize.of(own)
         quality = StreamQuality(rawValue: own.quality ?? d.string(forKey: "streamQuality") ?? "") ?? .auto
         if let p = own.privacy { privacy = p }
         // From Wi-Fi to cellular with the stream going on (Tailscale keeps the connection), or back.
@@ -794,8 +791,9 @@ final class StreamSession: ObservableObject {
         return quality.fullColour(direct: !c.throughRelay) ? "hevc444" : "hevc"
     }
 
-    /// The size of the computer's phone-shaped screen (跟随手机), in its points; zero: the screen as it is.
+    /// The size of the screen the computer makes for this phone (跟随手机, 自定义), in its points; zero: its own.
     private var displayFit: (Int, Int) {
+        if target.isDesktop, mode == .custom { return (size.width, size.height) }
         guard target.isDesktop, mode == .reflow, viewport.width > 0, viewport.height > 0 else { return (0, 0) }
         return room.screen(for: laid(shape.size), scale: UIScreen.main.scale)
     }
@@ -843,13 +841,11 @@ final class StreamSession: ObservableObject {
 
     private func applyMode(from old: PortraitMode) {
         if target.isDesktop {
-            // 跟随手机 on or off: the computer makes or drops its phone-shaped screen with a new stream.
-            if (mode == .reflow) != (old == .reflow), running { pushSettings(restart: true) }
-            if mode == .handheld { cursor = CGPoint(x: 0.5, y: 0.5) }
+            // To or from 跟随电脑, the computer drops or makes its screen for the phone with a new stream.
+            if running { pushSettings(restart: (mode == .fitWidth) != (old == .fitWidth)) }
             return
         }
         if mode != .reflow || viewport.width > 0 { shapeWindow() }
-        if mode == .handheld { cursor = CGPoint(x: 0.5, y: 0.5) }
     }
 
     /// The window's reflow size: 500 points wide (narrow enough for a phone-like column, wide

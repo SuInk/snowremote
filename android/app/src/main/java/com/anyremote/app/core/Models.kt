@@ -211,8 +211,8 @@ data class ComputerPrefs(
     val turned: Boolean? = null,
     /// How much its phone-shaped screen has on it (ScreenRoom).
     val room: String? = null,
-    /// 铺满: that screen goes on under the toolbar, down to the phone's edge. On unless turned off.
-    val fill: Boolean? = null,
+    /// The size of its screen with 自定义 (ScreenSize).
+    val size: String? = null,
     /// 画质 (StreamQuality).
     val quality: String? = null,
     /// Its sound plays on the phone while its picture is watched.

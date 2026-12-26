@@ -102,15 +102,14 @@ struct KnownHeights {
         return d["heights"] as? [String: Double] ?? [:]
     }
 
-    /// fill: with 铺满 on, when it is taller.
-    func height(at width: CGFloat, fill: Bool = false) -> CGFloat { all[Self.name(width, fill)] ?? 0 }
+    func height(at width: CGFloat) -> CGFloat { all[Self.name(width)] ?? 0 }
 
-    private static func name(_ width: CGFloat, _ fill: Bool) -> String { "\(Int(width.rounded()))\(fill ? "f" : "")" }
+    private static func name(_ width: CGFloat) -> String { "\(Int(width.rounded()))f" }
 
-    func keep(_ size: CGSize, fill: Bool = false) {
-        guard size.width > 0, height(at: size.width, fill: fill) != size.height else { return }
+    func keep(_ size: CGSize) {
+        guard size.width > 0, height(at: size.width) != size.height else { return }
         var heights = all
-        heights[Self.name(size.width, fill)] = Double(size.height)
+        heights[Self.name(size.width)] = Double(size.height)
         store.set(["version": version, "heights": heights] as [String: Any], forKey: Self.key)
     }
 }

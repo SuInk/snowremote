@@ -76,32 +76,10 @@ final class StreamBarTests: XCTestCase {
         XCTAssertEqual(StreamBarLayout(saved: l.saved), l)
     }
 
-    func testDisplayIsEditedTheSameWay() {
-        var l = DisplayLayout(saved: "")
-        XCTAssertEqual(l.hiddenItems, [])
-        l.move(.quality, by: -1)
-        l.hide(.turn)
-        let again = DisplayLayout(saved: l.saved)
-        XCTAssertEqual(again, l)
-        XCTAssertEqual(again.visible, [.reflow, .fitWidth, .handheld, .fill, .room, .quality])
-        XCTAssertEqual(again.hiddenItems, [.turn])
-        again.visible.forEach { l.hide($0) }
-        XCTAssertEqual(DisplayLayout(saved: l.saved).visible, []) // 编辑 is there all the same
-    }
-
-    func testMoreIsSortedInRowsOfFour() {
-        let rows = BarGroup.rows([.mouse, .keys, .split, .enter, .rightClick, .quality, .pip, .sound, .network, .privacy])
-        XCTAssertEqual(rows.map { $0.map(\.item) }, [[.quality, .pip, .split], [.mouse, .keys, .enter, .rightClick], [.privacy, .sound, .network, nil]])
-        XCTAssertEqual(rows[2].map(\.heading), ["安全", "声音网络", nil, nil])
-        XCTAssertEqual(BarGroup.rows([]), [[BarGroup.Cell()]])
-    }
-
-    func testOneThatIsGoneIsLeftOutAndTheNewOnesComeIn() {
-        let l = DisplayLayout(saved: "columns,rotate,reflow,-handheld,fitWidth,quality,sound,privacy,network,home,share")
-        XCTAssertEqual(l.visible.prefix(1), [.reflow])
-        XCTAssertTrue(l.visible.contains(.turn))
-        XCTAssertEqual(l.hiddenItems, [.handheld])
-        XCTAssertEqual(Set(DisplayItem.allCases.compactMap(\.mode)), Set(PortraitMode.allCases)) // none missed
+    func testMoreHasTheSwitchesLast() {
+        XCTAssertEqual(StreamBarItem.more([.sound, .mouse, .network, .quality, .privacy, .pip]), [.mouse, .pip, .privacy, .sound, .network])
+        XCTAssertEqual(StreamBarItem.more([.quality, .display]), [.quality, .display])
+        XCTAssertEqual(StreamBarItem.more([]), [])
     }
 
     func testAHeldButtonGoesWhereTheFingerIs() {
@@ -137,7 +115,6 @@ final class StreamBarTests: XCTestCase {
     }
 
     func testTheTwoAreKeptApart() {
-        XCTAssertNotEqual(StreamBarLayout.key, DisplayLayout.key)
         XCTAssertNotEqual(StreamBarLayout.key, "streamBar") // 0.2.3's, a row with other buttons
     }
 

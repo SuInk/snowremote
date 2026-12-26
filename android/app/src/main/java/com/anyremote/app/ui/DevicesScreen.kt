@@ -955,7 +955,7 @@ private fun DisplayModePage(e: ComputerEdit, name: String, change: (ComputerEdit
     SubPage("显示方式", close) {
         item {
             Group("") {
-                PortraitMode.entries.forEachIndexed { i, m ->
+                PortraitMode.GENERAL.forEachIndexed { i, m ->
                     if (i > 0) Divider()
                     PickRow(m.title, m.detail, e.mode == m, { ModePicture(m) }) { change(e.copy(mode = m)) }
                 }
@@ -979,7 +979,7 @@ private fun ModePicture(m: PortraitMode) {
         drawRoundRect(frame, Offset(1.5f * u, 1.5f * u), Size(33 * u, 61 * u), CornerRadius(6 * u), Stroke(2 * u))
         when (m) {
             PortraitMode.REFLOW -> box(5f, 5f, 26f, 54f)
-            PortraitMode.FIT_WIDTH -> box(5f, 23f, 26f, 18f)
+            PortraitMode.FIT_WIDTH, PortraitMode.CUSTOM -> box(5f, 23f, 26f, 18f)
         }
     }
 }

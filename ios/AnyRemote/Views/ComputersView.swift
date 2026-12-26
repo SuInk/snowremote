@@ -1030,7 +1030,7 @@ private struct DisplayModeView: View {
     var body: some View {
         Form {
             Section {
-                ForEach(PortraitMode.allCases) { m in
+                ForEach(PortraitMode.general) { m in
                     Button { mode = m } label: {
                         HStack(spacing: 14) {
                             ModePicture(mode: m)
@@ -1070,12 +1070,7 @@ private struct ModePicture: View {
         ZStack {
             switch mode {
             case .reflow: shown
-            case .handheld:
-                VStack(spacing: 4) {
-                    shown
-                    RoundedRectangle(cornerRadius: 3, style: .continuous).stroke(Color.secondary, lineWidth: 1.5)
-                }
-            case .fitWidth: shown.frame(height: 17)
+            case .fitWidth, .custom: shown.frame(height: 17)
             }
         }
         .frame(width: 26, height: 54)

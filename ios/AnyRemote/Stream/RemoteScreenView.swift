@@ -3,12 +3,11 @@ import UIKit
 
 /// Shows the computer's window and turns touches into its clicks, drags and scrolls.
 ///
-/// Touch, in every mode but handheld:
+/// Touch:
 ///   tap — click (quick repeats double- and triple-click); long press, or a tap with two fingers —
 ///   right click; long press then move — drag (select text, move things); one finger — scroll the
 ///   window, or sideways, when the picture is wider than the screen, move across it (ScreenDrag);
 ///   pinch — zoom; two fingers — move around a picture larger than the screen, else scroll.
-/// In handheld mode the picture only shows; the trackpad below drives a cursor drawn here.
 final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     var mode: PortraitMode = .fitWidth { didSet { if mode != oldValue { resetView() } } }
     /// 显示方向: turned a quarter clockwise, while the space for it is upright.
@@ -220,7 +219,7 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     // MARK: - Layout
 
     private var rotated: Bool {
-        StreamSession.turns(turned, mode, in: keyboardUp && reportedViewport != .zero ? reportedViewport : bounds.size)
+        StreamSession.turns(turned, in: keyboardUp && reportedViewport != .zero ? reportedViewport : bounds.size)
     }
 
     /// Set when the picture is wider than the screen and slides sideways (WideFill). By the screen's
@@ -556,8 +555,6 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     private let twoFingerPan = UIPanGestureRecognizer()
     private let pinch = UIPinchGestureRecognizer()
 
-    private var interactive: Bool { mode != .handheld }
-
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         let caught = catchGlide()
         let stopped = onTouchDown?() == true || caught
@@ -597,11 +594,6 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         (g === pinch && other === twoFingerPan) || (g === twoFingerPan && other === pinch)
-    }
-
-    override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-        if g === pinch || g === twoFingerPan { return true }
-        return interactive
     }
 
     /// The cursor moved by a finger's move on the picture, as on a trackpad.
@@ -774,7 +766,7 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         two.feed(x: now.middle.x - from.middle.x, y: now.middle.y - from.middle.y, spread: now.apart - from.apart)
         guard two.kind != was else { return }
         twoScroll = nil
-        guard two.kind == .move, interactive else { return }
+        guard two.kind == .move else { return }
         // Nothing of the picture is off the screen (or they are a trackpad's): they scroll.
         let r = shownRect()
         if pointer {
@@ -884,10 +876,10 @@ struct RemoteScreen: UIViewRepresentable {
         v.turned = session.turned
         let w = session.liveWindow.bounds
         if w.width > 0, w.height > 0 { v.windowPoints = CGSize(width: w.width, height: w.height) }
-        let pointer = session.pointer && session.mode != .handheld
+        let pointer = session.pointer
         v.pointer = pointer
         v.pointerPicture = pointerPicture
-        v.cursor = session.mode == .handheld || pointer ? session.cursor : nil
+        v.cursor = pointer ? session.cursor : nil
         v.keyboardUp = session.keyboardUp
     }
 }

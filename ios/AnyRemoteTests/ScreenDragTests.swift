@@ -138,10 +138,6 @@ final class TailscaleAddressTests: XCTestCase {
         XCTAssertEqual(one.height(at: 402), 709)
         XCTAssertEqual(one.height(at: 756), 330)
         XCTAssertEqual(KnownHeights(store: store, version: "2").height(at: 402), 0)
-        XCTAssertEqual(one.height(at: 402, fill: true), 0) // 铺满 is taller
-        one.keep(CGSize(width: 402, height: 809), fill: true)
-        XCTAssertEqual(one.height(at: 402, fill: true), 809)
-        XCTAssertEqual(one.height(at: 402), 709)
     }
 
     func testTheComputersScreenHasThePhonesPixels() {

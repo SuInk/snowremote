@@ -174,7 +174,6 @@ type App struct {
 	tray                *mygo.Tray // the menu bar icon (tray.go)
 	trayIcon            trayIcon
 	traySig             string // its menu, to tell a change
-	controlled          controlledNow
 	trayFailed          bool
 
 	viewer         bool          // this process is a viewer (viewer.go)
@@ -705,16 +704,12 @@ func (a *App) AttachWindow(win *mygo.Window) {
 			case <-discTick.C:
 				syncDiscovered()
 				if runtime.GOOS == "windows" {
-					a.runUI(func() { // the Mac's go with its permissions, below
-						a.syncTray()
-						a.syncControlled()
-					})
+					a.runUI(a.syncTray) // the Mac's goes with its permissions, below
 				}
 			case <-permCh:
 				a.runUI(func() {
 					a.refreshPermissionsUI()
 					a.syncTray()
-					a.syncControlled()
 				})
 			}
 		}
@@ -723,7 +718,6 @@ func (a *App) AttachWindow(win *mygo.Window) {
 
 func (a *App) cleanup() {
 	a.noteViewerSeen(false)
-	a.closeControlled()
 	a.hostKeep = false
 	a.OnAppSuspendOrExit()
 	a.scanStop()
@@ -1008,10 +1002,9 @@ drained:
 	})
 }
 
-// renderBanners shows the controlled, unlock, error and new-popup strips under the top bar.
+// renderBanners shows the unlock, error and new-popup strips under the top bar.
 func (a *App) renderBanners(c *ui.Context) {
 	t := c.Theme()
-	a.renderControlledBanner(c)
 	a.renderHostPermAlert(c)
 	a.renderTopUnlockBanners(c)
 	a.renderAnnouncement(c)

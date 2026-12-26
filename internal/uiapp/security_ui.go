@@ -150,9 +150,6 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 				rows = append(rows, a.adminRow)
 			}
 			rows = append(rows, a.notifyRow)
-			if hasTray(runtime.GOOS) {
-				rows = append(rows, a.controlledRow)
-			}
 			rows = append(rows, a.lanAskRow)
 			if a.lanRowShows() {
 				rows = append(rows, a.lanFirewallRow)

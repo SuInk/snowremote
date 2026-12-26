@@ -2,19 +2,20 @@ package uiapp
 
 import (
 	"fmt"
+	"image/png"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/auth"
 	"anyremote/internal/clientconn"
 )
 
-// The in-app banner names the device that watches this computer, from when it does until it stops:
-// not one that is only connected, nor with the setting off.
-func TestControlledInAppBanner(t *testing.T) {
-	a, srv, _ := macApp(t)
+// The sidebar names the device that watches this computer, from when it does until it stops, not one
+// that is only connected; its button disconnects it.
+func TestSidebarSaysWhoControls(t *testing.T) {
+	a, srv, tt := macApp(t)
 	store, err := auth.LoadOrCreateStore(t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
@@ -25,15 +26,16 @@ func TestControlledInAppBanner(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cli.Close()
-	wait := func(want string) {
+	wait := func(what string, watched bool) {
 		t.Helper()
-		for end := time.Now().Add(20 * time.Second); a.controlledText() != want; time.Sleep(20 * time.Millisecond) {
-			if time.Now().After(end) {
-				t.Fatalf("says %q, want %q", a.controlledText(), want)
-			}
+		if !pump(t, tt, 20*time.Second, func() bool { return tt.HasText("断开") == watched && len(a.controllers()) > 0 == watched }) {
+			t.Fatalf("%s; controllers %v; texts: %v", what, a.controllers(), tt.Texts())
 		}
 	}
-	wait("") // connected, watching nothing
+	if !pump(t, tt, 20*time.Second, func() bool { return len(srv.ActiveClients()) == 1 }) {
+		t.Fatal("never connected")
+	}
+	wait("only connected", false)
 	var win uint32
 	for _, app := range snap.Apps {
 		for _, w := range app.Windows {
@@ -43,31 +45,38 @@ func TestControlledInAppBanner(t *testing.T) {
 	if win == 0 {
 		t.Fatal("no window to watch")
 	}
-	if err := cli.StartWindowStream(win, 10, 640, 50, false); err != nil {
-		t.Fatal(err)
+	watch := func() {
+		t.Helper()
+		if err := cli.StartWindowStream(win, 10, 640, 50, false); err != nil {
+			t.Fatal(err)
+		}
+		wait("watching", true)
 	}
-	wait("我的 iPhone 正在控制这台电脑")
-
-	tt := ui.NewTesterWith(a.View, 1120, 760, ui.TesterOptions{})
-	tt.Frame()
-	if !tt.HasText("我的 iPhone 正在控制这台电脑") {
-		t.Fatalf("expected in-app controlled banner; texts: %v", tt.Texts())
+	watch()
+	if got := a.controllers(); len(got) != 1 || got[0].name != "我的 iPhone" || !tt.HasText("正在控制这台电脑") {
+		t.Fatalf("controllers %v; texts: %v", got, tt.Texts())
 	}
-
+	if dir := os.Getenv("ANYREMOTE_SNAP_DIR"); dir != "" {
+		f, err := os.Create(filepath.Join(dir, "controlled.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = png.Encode(f, tt.Image())
+		_ = f.Close()
+	}
+	a.page = navPreferences // there too
+	wait("in 设置", true)
+	a.page = navDevices
 	if err := cli.StopWindowStream(); err != nil {
 		t.Fatal(err)
 	}
-	wait("")
-	if err := cli.StartWindowStream(win, 10, 640, 50, false); err != nil {
+	wait("stopped", false)
+	watch()
+	if err := tt.Click("断开"); err != nil {
 		t.Fatal(err)
 	}
-	wait("我的 iPhone 正在控制这台电脑")
-
-	a.settings.ControlledNoticeOff = true
-	wait("")
-	a.settings.ControlledNoticeOff = false
-	wait("我的 iPhone 正在控制这台电脑")
-
-	srv.DisconnectClient(srv.ActiveClients()[0].DeviceID)
-	wait("")
+	wait("disconnected", false)
+	if n := len(srv.ActiveClients()); n != 0 {
+		t.Fatalf("%d still connected", n)
+	}
 }

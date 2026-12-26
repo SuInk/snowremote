@@ -1,9 +1,16 @@
 package com.anyremote.app.core
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.foundation.clickable
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -21,31 +28,23 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -62,7 +61,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -385,6 +383,7 @@ class VoiceController(
                             else -> {
                                 savedText = null
                                 phase = Phase.Typed(words)
+                                autoDismissSent(5000) // time to send it from here
                             }
                         }
                     }
@@ -419,9 +418,9 @@ class VoiceController(
         }
     }
 
-    private suspend fun autoDismissSent() {
+    private suspend fun autoDismissSent(after: Long = 2800) {
         val shown = phase
-        delay(2800)
+        delay(after)
         if (phase == shown) {
             phase = Phase.Idle
         }
@@ -578,154 +577,113 @@ fun VoiceBar(
     if (words.isNotEmpty()) VoiceWords(words, faint = voice.heard.isEmpty())
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(Color.Black)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.fillMaxWidth().background(Color(0xFF111113)).padding(horizontal = 8.dp, vertical = 4.dp),
     ) {
         when (p) {
-            is VoiceController.Phase.Idle -> {
-                Button(
-                    onClick = { requestAndStart() },
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.16f), contentColor = Color.White),
-                    modifier = Modifier.fillMaxWidth().height(46.dp),
-                ) {
-                    Icon(Icons.Filled.Mic, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("听写", fontWeight = FontWeight.SemiBold)
-                }
+            is VoiceController.Phase.Idle -> TextButton({ requestAndStart() }, Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.Mic, null, Modifier.size(18.dp))
+                Text("听写", Modifier.padding(start = 8.dp))
             }
 
             is VoiceController.Phase.Recording -> {
-                var elapsedSec by remember(p.startedAtMs) { mutableLongStateOf(0L) }
+                var elapsed by remember(p.startedAtMs) { mutableLongStateOf(0L) }
                 LaunchedEffect(p.startedAtMs) {
                     while (true) {
-                        elapsedSec = ((System.currentTimeMillis() - p.startedAtMs) / 1000L).coerceAtLeast(0L)
+                        elapsed = ((System.currentTimeMillis() - p.startedAtMs) / 1000L).coerceAtLeast(0L)
                         delay(500)
                     }
                 }
-                SideIconButton("取消", Icons.Filled.Close) { voice.cancel() }
-                LanguageButton {
+                BarIcon("取消", Icons.Filled.Close) { voice.cancel() }
+                Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+                    VoiceLevel(voice)
+                    Text("%d:%02d".format(elapsed / 60, elapsed % 60), color = Color.White)
+                }
+                VoiceOptions(
+                    submit = toggleOn.takeIf { toggleAppId != null && prefs != null },
+                    onSubmit = {
+                        VoiceController.setAutoSubmit(prefs!!, toggleAppId!!, it)
+                        onAutoSubmitChanged()
+                    },
+                ) {
                     voice.cancel() // what is being said begins again in it
                     requestAndStart()
                 }
-                Button(
-                    onClick = { voice.stopAndSend(target, core) },
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53935), contentColor = Color.White),
-                    modifier = Modifier.weight(1f).height(46.dp),
-                ) {
-                    val mm = elapsedSec / 60
-                    val ss = elapsedSec % 60
-                    val clock = "%d:%02d".format(mm, ss)
-                    VoiceLevel(voice)
-                    Spacer(Modifier.width(8.dp))
-                    Text("$clock  ${if (toWindowTypeOnly) "点一下填入" else "点一下发送"}", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                }
-                if (toggleAppId != null && prefs != null) {
-                    AutoSubmitPill(isOn = toggleOn) {
-                        VoiceController.setAutoSubmit(prefs, toggleAppId, !toggleOn)
-                        onAutoSubmitChanged()
-                    }
+                FilledIconButton({ voice.stopAndSend(target, core) }) {
+                    if (toWindowTypeOnly) Icon(Icons.Filled.Check, "填入") else Icon(Icons.AutoMirrored.Filled.Send, "发送")
                 }
             }
 
             is VoiceController.Phase.Working -> {
-                SideIconButton("取消", Icons.Filled.Close) { voice.cancel() }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(46.dp)
-                        .background(Color.White.copy(alpha = 0.12f), RoundedCornerShape(50))
-                        .padding(horizontal = 16.dp),
-                ) {
-                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text(p.label, color = Color.White, fontWeight = FontWeight.Medium)
+                BarIcon("取消", Icons.Filled.Close) { voice.cancel() }
+                Box(Modifier.weight(1f).height(48.dp).padding(end = 48.dp), Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = p.label }, color = Color.White, strokeWidth = 2.dp)
                 }
             }
 
-            is VoiceController.Phase.Sent -> {
-                Button(
-                    onClick = { requestAndStart() },
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF30D158).copy(alpha = 0.42f), contentColor = Color.White),
-                    modifier = Modifier.fillMaxWidth().height(46.dp),
-                ) {
-                    Icon(Icons.Filled.CheckCircle, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(p.summary, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                }
+            is VoiceController.Phase.Sent -> TextButton({ requestAndStart() }, Modifier.fillMaxWidth(), colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
+                Icon(Icons.Filled.Check, null, Modifier.size(18.dp))
+                Text(p.summary, Modifier.padding(start = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
 
             is VoiceController.Phase.Typed -> {
-                SideIconButton("完成", Icons.Filled.Close) { voice.cancel() }
-                Text(
-                    p.text,
-                    color = Color.White,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (toggleAppId != null && prefs != null && !toggleOn) {
-                    AutoSubmitPill(isOn = false) {
-                        VoiceController.setAutoSubmit(prefs, toggleAppId, true)
-                        onAutoSubmitChanged()
-                    }
-                }
-                Button(
-                    onClick = { onPressEnter(); voice.typedSent() },
-                    shape = RoundedCornerShape(50),
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    modifier = Modifier.height(46.dp),
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("发送", fontWeight = FontWeight.SemiBold)
-                }
+                BarIcon("收起", Icons.Filled.Close) { voice.cancel() }
+                Said(p.text)
+                BarIcon("再说一句", Icons.Filled.Mic) { requestAndStart() }
+                FilledIconButton({ onPressEnter(); voice.typedSent() }) { Icon(Icons.AutoMirrored.Filled.Send, "发送") }
             }
 
             is VoiceController.Phase.Unsure -> {
-                SideIconButton("取消", Icons.Filled.Close) { voice.cancel() }
-                Text(
-                    "看不出光标在不在输入框里：${p.text}",
-                    color = Color.White,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                FilledTonalButton(
-                    onClick = { voice.stopAndSend(target, core, force = true) },
-                    shape = RoundedCornerShape(50),
-                    modifier = Modifier.height(46.dp),
-                ) {
-                    Text("仍然填入", fontWeight = FontWeight.SemiBold)
-                }
+                BarIcon("取消", Icons.Filled.Close) { voice.cancel() }
+                Said("没找到输入框：${p.text}")
+                TextButton({ voice.stopAndSend(target, core, force = true) }) { Text("仍然填入") }
             }
 
             is VoiceController.Phase.Failed -> {
-                SideIconButton("取消", Icons.Filled.Close) { voice.cancel() }
-                Text(
-                    p.reason,
-                    color = Color.White,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (p.canRetry) {
-                    SideIconButton("重试", Icons.Filled.Refresh) { voice.stopAndSend(target, core) }
-                }
-                SideIconButton("重说", Icons.Filled.Mic) { requestAndStart() }
+                BarIcon("取消", Icons.Filled.Close) { voice.cancel() }
+                Said(p.reason)
+                if (p.canRetry) BarIcon("重试", Icons.Filled.Refresh) { voice.stopAndSend(target, core) }
+                BarIcon("重新说", Icons.Filled.Mic) { requestAndStart() }
             }
         }
     }
+    }
+}
+
+@Composable
+private fun RowScope.Said(what: String) = Text(
+    what, color = Color.White, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+)
+
+@Composable
+private fun BarIcon(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) =
+    IconButton(onClick) { Icon(icon, label, tint = Color.White) }
+
+/// The language, and for an app that can be sent to at once whether it is (submit; null: not one).
+@Composable
+private fun VoiceOptions(submit: Boolean?, onSubmit: (Boolean) -> Unit, onLanguage: () -> Unit) {
+    val context = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    val now = VoiceController.language(context)
+    Box {
+        BarIcon("语言和选项", Icons.Filled.MoreVert) { open = true }
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            @Composable fun one(name: String, on: Boolean, pick: () -> Unit) = DropdownMenuItem(
+                text = { Text(name) }, trailingIcon = { if (on) Icon(Icons.Filled.Check, "已选") }, onClick = { open = false; pick() },
+            )
+            VoiceController.languages.forEach { (id, name, _) ->
+                one(name, id == now) {
+                    if (id != now) {
+                        VoiceController.setLanguage(context, id)
+                        onLanguage()
+                    }
+                }
+            }
+            if (submit != null) {
+                HorizontalDivider()
+                one("说完直接发送", submit) { onSubmit(!submit) }
+            }
+        }
     }
 }
 
@@ -760,70 +718,6 @@ private fun VoiceLevel(voice: VoiceController) {
         }
     }
     Row(Modifier.height(22.dp), Arrangement.spacedBy(2.5.dp), Alignment.CenterVertically) {
-        levels.forEach { Box(Modifier.size(3.dp, (4 + 18 * it).dp).background(Color.White, CircleShape)) }
-    }
-}
-
-@Composable
-private fun SideIconButton(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
-    FilledTonalIconButton(
-        onClick = onClick,
-        shape = CircleShape,
-        colors = IconButtonDefaults.filledTonalIconButtonColors(
-            containerColor = Color.White.copy(alpha = 0.16f),
-            contentColor = Color.White,
-        ),
-        modifier = Modifier.size(46.dp),
-    ) {
-        Icon(icon, label)
-    }
-}
-
-@Composable
-private fun AutoSubmitPill(isOn: Boolean, onClick: () -> Unit) {
-    FilledTonalButton(
-        onClick = onClick,
-        shape = RoundedCornerShape(50),
-        contentPadding = PaddingValues(horizontal = 12.dp),
-        colors = ButtonDefaults.filledTonalButtonColors(
-            containerColor = if (isOn) MaterialTheme.colorScheme.primary.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.16f),
-            contentColor = Color.White,
-        ),
-        modifier = Modifier.height(46.dp),
-    ) {
-        Text(if (isOn) "直发" else "仅填", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-@Composable
-private fun LanguageButton(onPicked: () -> Unit) {
-    val context = LocalContext.current
-    var open by remember { mutableStateOf(false) }
-    val now = VoiceController.language(context)
-    Box {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(46.dp)
-                .background(Color.White.copy(alpha = 0.16f), CircleShape)
-                .clickable(onClickLabel = "听写语言") { open = true },
-        ) {
-            Text(VoiceController.languages.firstOrNull { it.first == now }?.third ?: "自动", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-        }
-        DropdownMenu(open, onDismissRequest = { open = false }) {
-            VoiceController.languages.forEach { (id, name, _) ->
-                DropdownMenuItem(
-                    text = { Text(name) },
-                    trailingIcon = { if (id == now) Icon(Icons.Filled.Check, "已选") },
-                    onClick = {
-                        open = false
-                        if (id != now) {
-                            VoiceController.setLanguage(context, id)
-                            onPicked()
-                        }
-                    },
-                )
-            }
-        }
+        levels.forEach { Box(Modifier.size(3.dp, (4 + 18 * it).dp).background(Color(0xFFFF453A), CircleShape)) }
     }
 }

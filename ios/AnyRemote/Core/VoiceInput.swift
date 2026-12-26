@@ -299,17 +299,18 @@ final class VoiceInput: NSObject, ObservableObject {
             await finish()
         default:
             dropFile()
-            phase = .typed(said) // stays until sent or closed
+            phase = .typed(said)
+            await finish(after: 5) // time to send it from here
         }
     }
 
     /// What was typed is sent (its Enter pressed): the bar goes.
     func typedSent() { if case .typed(let t) = phase { phase = .sent(t); Task { await finish() } } }
 
-    private func finish() async {
+    private func finish(after seconds: Double = 3) async {
         dropFile()
         let shown = phase
-        try? await Task.sleep(for: .seconds(3))
+        try? await Task.sleep(for: .seconds(seconds))
         if !Task.isCancelled, phase == shown { phase = .idle }
     }
 
@@ -486,122 +487,99 @@ struct VoiceBar: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 6) {
             switch voice.phase {
             case .idle:
-                main("听写", "mic.fill", tint: .white.opacity(0.16)) { voice.start(model, hears: hears) }
+                Button { voice.start(model, hears: hears) } label: { Label("听写", systemImage: "mic").frame(maxWidth: .infinity, minHeight: 44) }
+                    .buttonStyle(.plain)
             case .recording(let since):
-                side("取消", "xmark") { voice.cancel() }
-                languageMenu
-                Button { send() } label: {
-                    HStack(spacing: 10) {
-                        VoiceLevel(voice: voice)
-                        Text(since, style: .timer).monospacedDigit()
-                        Text(toWindow ? "点一下填入" : "点一下发送")
-                    }
-                    .barLabel(tint: .red)
-                }
-                .buttonStyle(.bouncy)
-                .accessibilityLabel(toWindow ? "填入" : "发送")
-                if let t = toggleApp {
-                    autoToggleButton(t.id, isOn: t.submit)
-                }
+                icon("取消", "xmark") { voice.cancel() }
+                Spacer(minLength: 0)
+                VoiceLevel(voice: voice).foregroundStyle(.red)
+                Text(since, style: .timer).monospacedDigit().fixedSize()
+                Spacer(minLength: 0)
+                options
+                done(toWindow ? "填入" : "发送", toWindow ? "checkmark" : "arrow.up") { send() }
             case .working(let what):
-                side("取消", "xmark") { voice.cancel() }
-                HStack(spacing: 10) {
-                    ProgressView().tint(.white)
-                    Text(what)
-                }
-                .barLabel(tint: .white.opacity(0.1))
+                icon("取消", "xmark") { voice.cancel() }
+                Spacer(minLength: 0)
+                ProgressView().tint(.white).accessibilityLabel(what)
+                Spacer(minLength: 0)
+                Color.clear.frame(width: 44, height: 44)
             case .sent(let what):
                 Button { voice.start(model, hears: hears) } label: {
-                    Label(what, systemImage: "checkmark.circle.fill").lineLimit(1).barLabel(tint: .green.opacity(0.45))
+                    Label(what, systemImage: "checkmark").lineLimit(1).frame(maxWidth: .infinity, minHeight: 44)
                 }
-                .buttonStyle(.bouncy)
+                .buttonStyle(.plain)
             case .typed(let what):
-                side("完成", "xmark") { voice.cancel() }
-                Text(what).font(.footnote).lineLimit(2).foregroundStyle(.white).frame(maxWidth: .infinity, alignment: .leading)
-                if let t = toggleApp, !t.submit {
-                    autoToggleButton(t.id, isOn: false)
-                }
-                main("发送", "return", tint: .accentColor) { pressEnter(); voice.typedSent() }
-                    .frame(width: 112)
+                icon("收起", "xmark") { voice.cancel() }
+                said(what)
+                icon("再说一句", "mic") { voice.start(model, hears: hears) }
+                done("发送", "arrow.up") { pressEnter(); voice.typedSent() }
             case .unsure(let what):
-                side("取消", "xmark") { voice.cancel() }
-                Text("看不出光标在不在输入框里：\(what)").font(.footnote).lineLimit(3).foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                main("仍然填入", "text.cursor", tint: .white.opacity(0.16)) { send(force: true) }
-                    .frame(width: 150)
+                icon("取消", "xmark") { voice.cancel() }
+                said("没找到输入框：\(what)")
+                Button("仍然填入") { send(force: true) }.buttonStyle(.bordered).buttonBorderShape(.capsule).fixedSize()
             case .failed(let why, let canRetry):
-                side("取消", "xmark") { voice.cancel() }
-                Text(why).font(.footnote).lineLimit(3).foregroundStyle(.white).frame(maxWidth: .infinity, alignment: .leading)
-                if canRetry {
-                    side("重新发送", "arrow.clockwise") { send() }
-                }
-                side("重新说", "mic.fill") { voice.start(model, hears: hears) }
+                icon("取消", "xmark") { voice.cancel() }
+                said(why)
+                if canRetry { icon("重试", "arrow.clockwise") { send() } }
+                icon("重新说", "mic") { voice.start(model, hears: hears) }
             }
         }
-        .padding(.horizontal, 12)
+        .foregroundStyle(.white)
+        .padding(.horizontal, 6)
+        .frame(height: streamRowHeight)
+        .barGlass(Capsule())
+        .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(Color.black)
         // Over the picture: a taller bar would have the computer reshape its window or screen.
         .overlay(alignment: .top) {
             ZStack(alignment: .bottom) {
                 if let words { VoiceWords(text: words, faint: voice.heard.isEmpty) }
             }
             .frame(height: 0, alignment: .bottom)
-            .offset(y: -6)
         }
     }
 
     private func send(force: Bool = false) { voice.send(to: target, core: model.core, force: force) }
 
-    private func main(_ title: String, _ symbol: String, tint: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Label(title, systemImage: symbol).barLabel(tint: tint) }
-            .buttonStyle(.bouncy)
+    private func said(_ what: String) -> some View {
+        Text(what).font(.footnote).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func side(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+    private func icon(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.headline)
-                .foregroundStyle(.white)
-                .frame(width: 48, height: 48)
-                .background(.white.opacity(0.16), in: Circle())
+            Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).frame(width: 44, height: 44).contentShape(Rectangle())
         }
-        .buttonStyle(.bouncyIcon)
+        .buttonStyle(.plain)
         .accessibilityLabel(title)
     }
 
-    private var languageMenu: some View {
-        Menu {
-            Picker("听写语言", selection: Binding(get: { language }, set: { voice.speak($0, model, hears: hears) })) {
-                ForEach(VoiceInput.languages, id: \.id) { Text($0.name).tag($0.id) }
-            }
-        } label: {
-            Text(VoiceInput.languages.first { $0.id == language }?.short ?? "自动")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.white)
-                .frame(width: 48, height: 48)
-                .background(.white.opacity(0.16), in: Circle())
-        }
-        .accessibilityLabel("听写语言")
+    /// What a tap ends it with.
+    private func done(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol).fontWeight(.semibold).frame(width: 24, height: 28) }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .accessibilityLabel(title)
     }
 
-    private func autoToggleButton(_ appID: String, isOn: Bool) -> some View {
-        Button {
-            VoiceInput.setAutoSubmit(!isOn, for: appID)
-            onToggleAutoSubmit()
+    /// The language, and for an app that can be sent to at once whether it is.
+    private var options: some View {
+        Menu {
+            Picker("语言", selection: Binding(get: { language }, set: { voice.speak($0, model, hears: hears) })) {
+                ForEach(VoiceInput.languages, id: \.id) { Text($0.name).tag($0.id) }
+            }
+            if let t = toggleApp {
+                Toggle("说完直接发送", isOn: Binding(get: { t.submit }, set: {
+                    VoiceInput.setAutoSubmit($0, for: t.id)
+                    onToggleAutoSubmit()
+                }))
+            }
         } label: {
-            Text(isOn ? "直发" : "仅填")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 12)
-                .frame(height: 48)
-                .background(isOn ? Color.accentColor.opacity(0.75) : .white.opacity(0.16), in: Capsule())
+            Image(systemName: "ellipsis").font(.system(size: 16, weight: .semibold)).frame(width: 44, height: 44).contentShape(Rectangle())
         }
-        .buttonStyle(.bouncy)
-        .accessibilityLabel(isOn ? "已开启自动回车发送，点击改为仅填入" : "当前仅填入文字，点击开启自动回车发送")
+        .accessibilityLabel("语言和选项")
     }
 }
 
@@ -656,16 +634,5 @@ private struct VoiceLevel: View {
             }
         }
         .accessibilityHidden(true)
-    }
-}
-
-private extension View {
-    func barLabel(tint: Color) -> some View {
-        font(.headline)
-            .foregroundStyle(.white)
-            .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, minHeight: 48)
-            .background(tint, in: Capsule())
-            .contentShape(Capsule())
     }
 }
