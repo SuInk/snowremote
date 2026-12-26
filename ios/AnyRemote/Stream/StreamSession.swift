@@ -336,7 +336,7 @@ final class H264Decoder {
 struct Picture {
     let contents: Any
     let size: CGSize
-    private let keep: AnyObject? // the decoded frame, alive while its surface is on screen
+    private let keep: CVPixelBuffer? // the decoded frame, alive while its surface is on screen
 
     init(_ image: CGImage) {
         contents = image
@@ -349,6 +349,21 @@ struct Picture {
         contents = surface
         size = CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
         keep = buffer
+    }
+
+    /// As a video frame, for 画中画: an image is drawn into one.
+    func pixels() -> CVPixelBuffer? {
+        if let keep { return keep }
+        let w = Int(size.width), h = Int(size.height)
+        var made: CVPixelBuffer?
+        CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary, &made)
+        guard let made else { return nil }
+        CVPixelBufferLockBaseAddress(made, [])
+        defer { CVPixelBufferUnlockBaseAddress(made, []) }
+        CGContext(data: CVPixelBufferGetBaseAddress(made), width: w, height: h, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(made),
+                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)?
+            .draw(contents as! CGImage, in: CGRect(origin: .zero, size: size))
+        return made
     }
 }
 
@@ -588,10 +603,15 @@ final class StreamSession: ObservableObject {
     /// Shown beside another window (split screen): its stream runs alongside the first one's.
     let alongside: Bool
 
+    /// 画中画, where the phone has it; the first window's only.
+    let pip: StreamPip?
+    @Published private(set) var inPip = false
+
     init(target: StreamTarget, model: AppModel, alongside: Bool = false) {
         self.target = target
         self.model = model
         self.alongside = alongside
+        pip = StreamPip.supported && !alongside ? StreamPip() : nil
         hostID = model.connection.host.hostID
         let own = model.prefs(hostID)
         self.own = own
@@ -634,7 +654,39 @@ final class StreamSession: ObservableObject {
                 Self.latest = (ObjectIdentifier(self), host, img)
             }
             self.onImage?(img)
+            self.pip?.show(img)
         }
+        pip?.changed = { [weak self] in
+            guard let self, let pip = self.pip else { return }
+            self.inPip = pip.on
+            if self.running { self.pushSettings(restart: false) } // as many pixels as it needs
+        }
+        pip?.left = { [weak self] in
+            self?.stop()
+            self?.model?.leftForGood()
+        }
+        pip?.locked = { [weak self] lock in lock ? self?.stop() : self?.start() } // nobody sees it on a locked phone
+        // Dropped with the app away, where its page may not hear of it.
+        reconnected = model.$connection.map(\.phase).removeDuplicates().dropFirst().sink { [weak self] phase in
+            guard phase == .connected else { return }
+            DispatchQueue.main.async { if let self, self.pip?.away == true, self.running { self.resume() } }
+        }
+    }
+
+    private var reconnected: AnyCancellable?
+
+    /// The picture's area as measured. With the app away it is the system trying the page on in other
+    /// shapes: only what it is on coming back counts.
+    func measured(_ size: CGSize) {
+        if pip?.away == true { measuredAway = size } else { viewport = size }
+    }
+    private var measuredAway: CGSize?
+
+    /// Back in front with the picture still running.
+    func cameBack() {
+        pip?.cameBack()
+        if let size = measuredAway { viewport = size }
+        measuredAway = nil
     }
 
     private var core: MobilecoreCore? { model?.core }
@@ -653,8 +705,9 @@ final class StreamSession: ObservableObject {
     func start() {
         // Not in front (opened in the background, or put away before it got here): no picture,
         // and no privacy curtain on the computer for nobody to look at. It starts on coming back.
-        guard UIApplication.shared.applicationState != .background else { return }
+        guard UIApplication.shared.applicationState != .background || pip?.on == true else { return }
         running = true
+        if let pip { model?.pip = pip }
         core?.setWindowSink(windowID, s: receiver)
         if awaitsViewport {
             // 跟随手机: the first measure of the picture area starts the stream (viewport's didSet).
@@ -775,6 +828,7 @@ final class StreamSession: ObservableObject {
             sentCodec = codec
         }
         if shownWidth > 0 { w = min(w, widthCap(for: shownWidth)) }
+        if inPip { w = min(w, StreamPip.maxWidth) }
         sentWidthCap = w
         if restart {
             if alongside {

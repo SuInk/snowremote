@@ -158,6 +158,7 @@ struct StreamView: View {
             voice.cancel()
             split?.stop()
             session.stop()
+            session.pip?.close()
         }
         .onChange(of: typing) { _, up in
             active.keyboardUp = up
@@ -195,12 +196,12 @@ struct StreamView: View {
             case .background:
                 voice.cancelRecording()
                 split?.stop()
+                if session.running, session.pip?.goesOn() == true { return } // in 画中画
                 session.stop()
             case .active:
-                if !session.running {
-                    session.start()
-                    split?.start() // after the first: it runs alongside
-                }
+                session.cameBack()
+                if !session.running { session.start() }
+                if split?.running == false { split?.start() } // after the first: it runs alongside
             default: break
             }
         }
@@ -208,6 +209,7 @@ struct StreamView: View {
 
     /// The first window resumes, then the second alongside it (the first one's start replaces all).
     private func resumeAll() {
+        if session.pip?.away == true { return } // the session sees to it
         session.resume()
         split?.resume()
     }
@@ -221,6 +223,13 @@ struct StreamView: View {
             if s === session, s.hasPicture, !lockCovers {
                 NetworkStatusOverlay(session: s, pinned: networkPinned)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            if s.inPip {
+                ZStack {
+                    Color.black
+                    Button { s.pip?.toggle() } label: { Label("恢复", systemImage: "pip.exit") }
+                        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                }
             }
             if lockCovers {
                 if !s.hasPicture, s.target.isDesktop { backdrop }
@@ -818,6 +827,7 @@ private struct StreamControls<Back: View>: View {
         switch item {
         case .mouse, .rightClick, .privacy: return desktop
         case .home, .share: return !desktop
+        case .pip: return session.pip != nil
         case .skydive: return desktop && model.snapshot?.host.skydive == true
         case .microphone: return !mic.active && model.snapshot?.host.microphone == true
         case .voice:
@@ -1012,6 +1022,7 @@ private struct StreamControls<Back: View>: View {
         case .enter: tile(item) { active.key("enter") }
         case .rightClick: tile(item) { session.click(at: session.cursor, button: 1) }
         case .quality: tile(item, stays: true) { over = .quality }
+        case .pip: tile(item, on: session.inPip) { session.pip?.toggle() }
         case .sound: tile(item, on: model.soundOn, stays: true) { model.soundOn.toggle() }
         case .network: tile(item, on: networkPinned) { networkShown = true }
         case .privacy: tile(item, on: session.privacy, stays: true) { session.privacy.toggle() }
@@ -1281,6 +1292,7 @@ private struct StreamControls<Back: View>: View {
         case .enter: action("return", "回车") { active.key("enter") }
         case .rightClick: action("contextualmenu.and.cursorarrow", "右键") { session.click(at: session.cursor, button: 1) }
         case .quality: opens(.quality, item.symbol, item.title)
+        case .pip: action(item.symbol, item.title, on: session.inPip) { session.pip?.toggle() }
         case .sound: action(model.soundOn ? "speaker.wave.2" : "speaker.slash", "声音", on: model.soundOn) { model.soundOn.toggle() }
         case .network: action(item.symbol, "网络", label: item.title, on: networkPinned) { networkShown = true }
         case .privacy: action(session.privacy ? "eye.slash" : "eye", "隐私", label: "隐私屏保", on: session.privacy) { session.privacy.toggle() }

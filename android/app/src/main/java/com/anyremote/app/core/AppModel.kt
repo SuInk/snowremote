@@ -218,11 +218,22 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         reconnectJob = null
         onTopCheck?.cancel()
         onTopCheck = null
+        stopServing()
+        if ((snapshot?.host?.resizedWindows ?: 0) > 0) core?.restoreWindow(0)
+    }
+
+    /// What is only for an app in front: looking for computers, and forwarded ports, which listen on
+    /// loopback, where other apps could reach them.
+    private fun stopServing() {
         core?.stopDiscovery()
         services.stop()
         multicast?.let { if (it.isHeld) it.release() }
-        if ((snapshot?.host?.resizedWindows ?: 0) > 0) core?.restoreWindow(0)
-        forwards.stopAll() // forwarded ports listen on loopback, where other apps could reach them
+        forwards.stopAll()
+    }
+
+    /// 画中画 opened or closed: the picture and its connection go on in the small window, nothing else does.
+    fun pictureInPicture(on: Boolean) {
+        if (on) stopServing() else if (active) startDiscovery()
     }
 
     /** The refresh on the computers page: looks for computers afresh, and updates the connected one. */

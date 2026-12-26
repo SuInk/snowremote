@@ -90,8 +90,8 @@ final class StreamBarTests: XCTestCase {
     }
 
     func testMoreIsSortedInRowsOfFour() {
-        let rows = BarGroup.rows([.mouse, .keys, .split, .enter, .rightClick, .quality, .sound, .network, .privacy])
-        XCTAssertEqual(rows.map { $0.map(\.item) }, [[.quality, .split], [.mouse, .keys, .enter, .rightClick], [.privacy, .sound, .network, nil]])
+        let rows = BarGroup.rows([.mouse, .keys, .split, .enter, .rightClick, .quality, .pip, .sound, .network, .privacy])
+        XCTAssertEqual(rows.map { $0.map(\.item) }, [[.quality, .pip, .split], [.mouse, .keys, .enter, .rightClick], [.privacy, .sound, .network, nil]])
         XCTAssertEqual(rows[2].map(\.heading), ["安全", "声音网络", nil, nil])
         XCTAssertEqual(BarGroup.rows([]), [[BarGroup.Cell()]])
     }
