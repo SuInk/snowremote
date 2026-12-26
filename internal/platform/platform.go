@@ -300,6 +300,12 @@ type Arranger interface {
 	Arranging() bool
 }
 
+// WindowChecker is a Provider that can tell that a window was closed, or put away where it is on no
+// screen and in no taskbar. One that is minimized or on another desktop isn't gone.
+type WindowChecker interface {
+	WindowGone(windowID uint32) bool
+}
+
 // MicrophoneOutput accepts live mono PCM only on the dedicated virtual device.
 type MicrophoneOutput interface {
 	OpenMicrophone(rate int) error

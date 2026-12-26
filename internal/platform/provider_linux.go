@@ -597,3 +597,16 @@ func (p *linuxProvider) CaptureName() string {
 	}
 	return "X11"
 }
+
+// WindowGone: see WindowChecker.
+func (p *linuxProvider) WindowGone(windowID uint32) bool {
+	if p.wl != nil {
+		return false // Wayland doesn't say
+	}
+	x, err := p.session()
+	if err != nil || x.dead.Load() {
+		return false
+	}
+	_, _, _, _, err = x.targetRect(windowID)
+	return err != nil
+}

@@ -56,6 +56,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var alert by mutableStateOf<String?>(null)
     /// A computer that was tapped and didn't connect: why, over whatever page is open.
     var connectPrompt by mutableStateOf<ConnectPrompt?>(null)
+    /// The digits to compare are up in a panel (AskingSheet), while the computer asks its person.
+    var asking by mutableStateOf(false)
     var streaming by mutableStateOf<StreamTarget?>(null)
     /// Counts the connections made: the picture on screen is asked for again with each new one.
     var connects by mutableStateOf(0)
@@ -68,6 +70,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val iconsAsked = mutableSetOf<String>()
     /// The watched windows (or displays) the computer is putting in place: no clicks or keys for them now.
     var arranging by mutableStateOf<Set<Long>>(emptySet())
+        private set
+    /// The watched windows that were closed on the computer: no more pictures come of them.
+    var goneWindows by mutableStateOf<Set<Long>>(emptySet())
         private set
     val thumbnails = mutableStateMapOf<Long, Bitmap>()
 
@@ -261,8 +266,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             Mobilecore.EventState -> {
                 val s = runCatching { json.decodeFromString(ConnectionState.serializer(), payload) }.getOrNull() ?: return
                 val was = connection.phase
+                val code = connection.approvalCode
                 connection = s
                 if (s.phase != was) arranging = emptySet()
+                if (s.phase != was) goneWindows = emptySet()
+                if (s.approvalCode.isNotEmpty() && s.approvalCode != code) asking = true
+                if (s.approvalCode.isEmpty()) asking = false
                 updateOnTop()
                 if (s.phase == ConnectionState.PHASE_FAILED && s.errorCode == Mobilecore.ErrCodeNetwork && !quietFailure) {
                     // Tapped, and nothing answered at any of its addresses: offline, no more looking.
@@ -297,7 +306,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                                 scheduleReconnect()
                             }
                             reconnectTries > 0 && s.errorCode == Mobilecore.ErrCodeNetwork -> {
-                                retryReason = ConnectFailure.of(s, offAccounts, onTailscale).reason
+                                retryReason = ConnectFailure.of(s, !account.signedIn, onTailscale).reason
                                 scheduleReconnect()
                             }
                             else -> {
@@ -340,6 +349,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 val o = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return
                 val id = o["window_id"]?.jsonPrimitive?.long ?: return
                 arranging = if (o["on"]?.jsonPrimitive?.content == "true") arranging + id else arranging - id
+            }
+            Mobilecore.EventWindowGone -> {
+                val o = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return
+                val id = o["window_id"]?.jsonPrimitive?.long ?: return
+                goneWindows = if (o["gone"]?.jsonPrimitive?.content == "true") goneWindows + id else goneWindows - id
             }
             Mobilecore.EventAppList -> {
                 runCatching { json.decodeFromString(InstalledApps.serializer(), payload) }.getOrNull()?.let { installedApps = it.apps }
@@ -539,7 +553,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         // One being woken is tried again and again until it answers.
         // One that was up and dropped is being got back.
         if (s.errorCode == Mobilecore.ErrCodeLost || quietFailure || autoConnecting || reconnectTries > 0 || s.errorMessage.isEmpty() || s.host.hostId.ifEmpty { dialedHost } in tools.waking) return
-        val f = ConnectFailure.of(s, offAccounts, onTailscale)
+        val f = ConnectFailure.of(s, !account.signedIn, onTailscale)
         val c = (computers.first + computers.second).firstOrNull { it.id == s.host.hostId.ifEmpty { dialedHost } }
         if (c != null) connectPrompt = ConnectPrompt(c, f)
         else alert = "连不上 ${s.host.hostname.ifEmpty { "电脑" }}：${f.reason}" + if (f.tip.isEmpty()) "" else "\n${f.tip}"
@@ -587,7 +601,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (s.phase != ConnectionState.PHASE_FAILED || s.errorMessage.isEmpty()) return null
         val tried = (s.host.hostId.isNotEmpty() && s.host.hostId == c.id) ||
             (s.endpoint.isNotEmpty() && s.endpoint in endpoints(c).split(","))
-        return if (tried) ConnectFailure.of(s, offAccounts, onTailscale) else null
+        return if (tried) ConnectFailure.of(s, !account.signedIn, onTailscale) else null
     }
 
     /// The last try's failure when it was at an address no computer in the list has.
@@ -596,7 +610,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             val s = connection
             if (quietFailure || s.phase != ConnectionState.PHASE_FAILED || s.errorMessage.isEmpty()) return null
             val (mine, nearby) = computers
-            return if ((mine + nearby).none { failure(it) != null }) ConnectFailure.of(s, offAccounts, onTailscale) else null
+            return if ((mine + nearby).none { failure(it) != null }) ConnectFailure.of(s, !account.signedIn, onTailscale) else null
         }
 
     /// The phone reaches computers over Tailscale: this app's own node, or the last try went to a

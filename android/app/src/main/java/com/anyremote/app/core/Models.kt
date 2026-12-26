@@ -331,7 +331,7 @@ data class ConnectFailure(
     val reason: String,
     /// What to do about it.
     val tip: String,
-    /// The phone is signed in nowhere, and that is why.
+    /// The phone is on no AnyRemote account, and that may be why.
     val offerSignIn: Boolean = false,
     /// The computer was reached: it isn't offline, whatever the list knows.
     val answered: Boolean = false,
@@ -345,7 +345,7 @@ data class ConnectFailure(
         fun of(s: ConnectionState, signedOut: Boolean, onTailscale: Boolean = false): ConnectFailure = when (s.errorCode) {
             Mobilecore.ErrCodeNotOnAccount -> ConnectFailure(
                 "需登录", "这部手机和电脑不在同一个账号，电脑没让它连。",
-                (if (signedOut) "手机和电脑登录同一个账号，再在电脑上点「允许」，就能连上。" else "在这台电脑的 AnyRemote 里登录你的账号，再在电脑上点「允许」，就能连上。") +
+                (if (signedOut) "手机和电脑登录同一个 AnyRemote 账号，不用配对码，第一次在电脑上点「允许」就能连上。" else "在这台电脑的 AnyRemote 里登录你的账号，再在电脑上点「允许」，就能连上。") +
                     "在同一个 Wi-Fi 下，点「重新连接」，电脑上就会询问；没有询问的话，在电脑的 AnyRemote 设置里打开「允许局域网设备请求连接」。",
                 offerSignIn = signedOut, answered = true,
             )

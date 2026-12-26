@@ -109,10 +109,16 @@ func (a *App) renderAskingSheet(c *ui.Context) {
 				ui.Text(c, a.askingCode).FontSize(34).FontWeight(600)
 				ui.Text(c, tr("那台电脑上显示的也应该是这六个数字")).FontSize(12.5).TextColor(t.TextMuted)
 			})
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			if !a.signedIn() {
+				ui.Text(c, tr("登录 AnyRemote 账号就不用配对码，第一次仍要在那台电脑上点「允许」。")).FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted)
+			}
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)
 				if macButton(c.Key("asking-cancel"), tr("取消"), false).Clicked() {
 					open = false
+				}
+				if !a.signedIn() && macButton(c.Key("asking-signin"), tr("登录"), true).Clicked() {
+					a.openSignIn()
 				}
 			})
 		})
