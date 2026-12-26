@@ -32,27 +32,43 @@ AAR="$ROOT_DIR/android/app/libs/mobilecore.aar"
 KEYTOOL="${JAVA_HOME:+$JAVA_HOME/bin/}keytool"
 SIGNING_PROPS="$HOME/Library/Application Support/AnyRemote-signing/signing.properties"
 
+sha256_hex() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 | cut -d' ' -f1
+  else
+    sha256sum | cut -d' ' -f1
+  fi
+}
+
 # release_key sets KEYSTORE, KEY_ALIAS and the SHA-256 of the release key's certificate
 # (RELEASE_CERT), or says what is missing and fails: a release is never signed with the debug key.
 release_key() {
-  if [[ ! -f "$SIGNING_PROPS" ]]; then
-    echo "No Android release key: $SIGNING_PROPS is missing (see the top of scripts/build-android.sh)." >&2
-    return 1
-  fi
-  prop() { sed -n "s/^$1=//p" "$SIGNING_PROPS" | tail -1; }
-  KEYSTORE="$(prop storeFile)"
-  KEY_ALIAS="$(prop keyAlias)"
-  local item pass
-  item="$(prop passwordKeychain)"
-  [[ -f "$KEYSTORE" ]] || { echo "No Android keystore at $KEYSTORE (signing.properties storeFile)." >&2; return 1; }
-  if ! pass="$(security find-generic-password -s "$item" -w 2>/dev/null)"; then
-    echo "No password for the Android release key in the login keychain (item \"$item\")." >&2
-    return 1
+  local pass
+  if [[ -n "${ANDROID_KEYSTORE_PATH:-}" && -n "${ANDROID_KEY_ALIAS:-}" && -n "${ANDROID_KEYSTORE_PASSWORD:-}" ]]; then
+    KEYSTORE="$ANDROID_KEYSTORE_PATH"
+    KEY_ALIAS="$ANDROID_KEY_ALIAS"
+    pass="$ANDROID_KEYSTORE_PASSWORD"
+    [[ -f "$KEYSTORE" ]] || { echo "No Android keystore at $KEYSTORE (ANDROID_KEYSTORE_PATH)." >&2; return 1; }
+  else
+    if [[ ! -f "$SIGNING_PROPS" ]]; then
+      echo "No Android release key: $SIGNING_PROPS is missing (see the top of scripts/build-android.sh)." >&2
+      return 1
+    fi
+    prop() { sed -n "s/^$1=//p" "$SIGNING_PROPS" | tail -1; }
+    KEYSTORE="$(prop storeFile)"
+    KEY_ALIAS="$(prop keyAlias)"
+    local item
+    item="$(prop passwordKeychain)"
+    [[ -f "$KEYSTORE" ]] || { echo "No Android keystore at $KEYSTORE (signing.properties storeFile)." >&2; return 1; }
+    if ! pass="$(security find-generic-password -s "$item" -w 2>/dev/null)"; then
+      echo "No password for the Android release key in the login keychain (item \"$item\")." >&2
+      return 1
+    fi
   fi
   # A wrong password or alias fails here, not after a long build.
   if ! RELEASE_CERT="$(KS_PASS="$pass" "$KEYTOOL" -exportcert -keystore "$KEYSTORE" -storepass:env KS_PASS \
-      -alias "$KEY_ALIAS" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)" ||
-      [[ "$RELEASE_CERT" == "$(shasum -a 256 </dev/null | cut -d' ' -f1)" ]]; then
+      -alias "$KEY_ALIAS" 2>/dev/null | sha256_hex)" ||
+      [[ "$RELEASE_CERT" == "$(sha256_hex </dev/null)" ]]; then
     echo "Cannot open the key \"$KEY_ALIAS\" in $KEYSTORE: wrong password or alias?" >&2
     return 1
   fi
