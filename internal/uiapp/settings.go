@@ -140,6 +140,8 @@ type UserSettings struct {
 	ConnectNotifyOff bool `json:"connect_notify_off,omitempty"`
 	// 设备连接: no capsule on the screen while a device controls this computer (on by default).
 	ControlledNoticeOff bool `json:"controlled_notice_off,omitempty"`
+	// ControlledAt is where that capsule was dragged to; nil: the lower right corner.
+	ControlledAt *ControlledSpot `json:"controlled_at,omitempty"`
 	// 设备连接: no notification when a device sends this Mac a file (on by default).
 	FileNotifyOff bool `json:"file_notify_off,omitempty"`
 	// 通用: closing the window quits the app, instead of putting it away (menu_bar_stay.go).

@@ -1044,7 +1044,7 @@
   "连接记录": "Connection history",
   "有设备连上时通知": "Notify when a device connects",
   "被控制时在屏幕上提醒": "Show on screen when controlled",
-  "屏幕右下角显示是哪台设备，对方的画面里没有": "The lower right corner says which device; its picture leaves this out",
+  "显示是哪台设备，用鼠标可以拖到别处；对方的画面里没有": "Says which device, and can be dragged elsewhere; its picture leaves this out",
   "%s 正在控制这台电脑": "%s is controlling this computer",
   "%s 等 %d 台设备正在控制这台电脑": "%s and others (%d devices) are controlling this computer",
   "互联网": "Internet",

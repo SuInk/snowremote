@@ -59,6 +59,8 @@ type Config struct {
 type Server struct {
 	typing typing // the keys and text devices sent (typing.go)
 
+	pointerAt atomic.Int64 // when a device last used the mouse, in Unix nanoseconds (PointerInputAt)
+
 	cfg     Config
 	auth    *auth.Store
 	catalog *catalog.Registry
@@ -856,6 +858,14 @@ func (s *Server) Shutdown() error {
 		return s.httpSrv.Shutdown(ctx)
 	}
 	return nil
+}
+
+// PointerInputAt is when a device last moved or pressed this computer's mouse; zero when none has.
+func (s *Server) PointerInputAt() time.Time {
+	if n := s.pointerAt.Load(); n != 0 {
+		return time.Unix(0, n)
+	}
+	return time.Time{}
 }
 
 // ActiveClient is a controller device connected and authenticated right now.
@@ -2573,6 +2583,9 @@ func (c *clientConn) injectInput(ev protocol.InputEvent) {
 	if ev.Seq > 0 && ev.Typist != "" && ev.Typed() {
 		c.typeInput(ev)
 		return
+	}
+	if strings.HasPrefix(string(ev.Kind), "mouse_") {
+		c.srv.pointerAt.Store(time.Now().UnixNano())
 	}
 	_ = c.srv.plat.InjectInput(ev)
 	if ev.Kind == protocol.InputMouseUp && ev.Button == 0 && ev.WindowID != 0 {
