@@ -184,6 +184,9 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.adminAskShows() {
 		a.renderAdminAsk(c)
 	}
+	if a.lanFirewallAskShows() {
+		a.renderLANFirewallAsk(c)
+	}
 }
 
 func (a *App) renderMacAddDialog(c *ui.Context) {

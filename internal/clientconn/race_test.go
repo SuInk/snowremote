@@ -88,3 +88,64 @@ func TestConnectConsumesPreDialedConnWithoutSecondDial(t *testing.T) {
 		t.Fatalf("Connect dialed %d TCP connections, want 1 (reusing PreDialedConn)", got)
 	}
 }
+
+// TestPatience: a computer that never answers is told of soon, and a far relay keeps its time.
+func TestPatience(t *testing.T) {
+	const lan, ts = "192.168.1.9:7890", "100.101.102.103:7890"
+	for _, c := range []struct {
+		name             string
+		ep               string
+		raced, connected bool
+		dial, tcp        time.Duration
+	}{
+		{"local, alone", lan, false, false, 0, lanAnswer},
+		{"local, after the race", lan, true, false, 0, lanAnswer},
+		{"local, answered", lan, true, true, lanUpgrade, 0},
+		{"Tailscale's own app, 1.5 s in the race", ts, true, false, 0, overlayRaceTimeout},
+		{"Tailscale, answered", ts, true, true, 0, 0},
+		{"on the internet", "203.0.113.7:7890", false, false, 0, 0},
+		{"by name", "wss://relay.example.com/x", false, false, 0, 0},
+	} {
+		if dial, tcp := Patience(c.ep, c.raced, c.connected); dial != c.dial || tcp != c.tcp {
+			t.Errorf("%s: %v, %v; want %v, %v", c.name, dial, tcp, c.dial, c.tcp)
+		}
+	}
+}
+
+// TestTCPTimeoutLeavesTheRest: it ends a dial nobody answers, not a slow answer to the upgrade.
+func TestTCPTimeoutLeavesTheRest(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		time.Sleep(400 * time.Millisecond)
+		_ = c.Close()
+	}()
+	st, err := auth.LoadOrCreateStore(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	_, _, err = Connect(ConnectOptions{Endpoint: ln.Addr().String(), Store: st, TCPTimeout: 100 * time.Millisecond})
+	if took := time.Since(began); err == nil || took < 350*time.Millisecond {
+		t.Errorf("ended after %v: %v", took, err)
+	}
+}
+
+func TestMoreTime(t *testing.T) {
+	const lan, ts = "192.168.1.9:7890", "100.101.102.103:7890"
+	for _, c := range []struct {
+		cands []string
+		want  string
+	}{{[]string{lan, ts}, ts}, {[]string{lan, "10.0.0.9:7890"}, lan}, {[]string{ts, lan}, ts}} {
+		if got := moreTime(c.cands); got != c.want {
+			t.Errorf("%v: %s, want %s", c.cands, got, c.want)
+		}
+	}
+}

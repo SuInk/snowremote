@@ -91,6 +91,7 @@ func main() {
 		if !*viewer && !*noLocalHost {
 			state.OpenAtLoginByDefault()
 			state.AskAdminControl()
+			state.AskLANAccess()
 		}
 	})
 

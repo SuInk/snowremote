@@ -421,13 +421,14 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 	// Over Tailscale it asks too: the first time, a device on the computer's own account needs a yes.
 	ask := c.askToConnect.Load() && fallback == ""
 	began := time.Now()
-	var dialTimeout time.Duration
+	dialTimeout, tcpTimeout := clientconn.Patience(endpoint, len(clientconn.DedupeEndpoints(cands)) > 1, preConn != nil)
 	if refusedAt != "" {
 		dialTimeout = refusedWait
 	}
 	cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
 		Context:        ctx,
 		DialTimeout:    dialTimeout,
+		TCPTimeout:     tcpTimeout,
 		AskApproval:    ask,
 		ExpectedHostID: expect,
 		OnApproval: func(code string, h protocol.HostInfo) {

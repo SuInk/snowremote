@@ -177,6 +177,9 @@ type ConnectOptions struct {
 	RTTOnAsk bool
 	// DialTimeout overrides clientHandshakeTimeout for the TCP/WebSocket dial when > 0.
 	DialTimeout time.Duration
+	// TCPTimeout, when > 0, is how long the computer may take to answer at all; what follows keeps
+	// DialTimeout (Patience).
+	TCPTimeout time.Duration
 }
 
 // ErrPairingDenied means the person at the computer refused this device, or didn't answer in time.
@@ -299,7 +302,11 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 				heard = &heardConn{Conn: c, wait: clientReadTimeout}
 				return heard, nil
 			}
-			ctx, cancel := context.WithTimeout(ctx, dialTimeout)
+			wait := dialTimeout
+			if opts.TCPTimeout > 0 {
+				wait = min(wait, opts.TCPTimeout)
+			}
+			ctx, cancel := context.WithTimeout(ctx, wait)
 			defer cancel()
 			conn, viaNode, err := tailnet.Dial(ctx, network, addr)
 			viaTailnet.Store(viaNode)

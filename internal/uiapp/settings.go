@@ -131,6 +131,9 @@ type UserSettings struct {
 	// AdminAsked: whether to reach administrators' windows too was answered once (admin_control_ui.go).
 	// The system keeps whether it is on.
 	AdminAsked bool `json:"admin_asked,omitempty"`
+	// LANFirewallAsked: whether to let the local network through Windows Firewall was answered once
+	// (lan_firewall_ui.go). The system keeps the rule.
+	LANFirewallAsked bool `json:"lan_firewall_asked,omitempty"`
 }
 
 // PinnedWindow is a remote window the user manually added as a shortcut on the desktop dashboard.

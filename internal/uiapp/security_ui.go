@@ -154,7 +154,11 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 			if hasTray(runtime.GOOS) {
 				rows = append(rows, a.controlledRow)
 			}
-			prefsRows(c, append(rows, a.fileNotifyRow, a.clipboardRow, a.lanAskRow, a.portMappingRow)...)
+			rows = append(rows, a.fileNotifyRow, a.clipboardRow, a.lanAskRow)
+			if a.lanRowShows() {
+				rows = append(rows, a.lanFirewallRow)
+			}
+			prefsRows(c, append(rows, a.portMappingRow)...)
 			if mic := a.micRows(); len(mic) > 0 {
 				prefsSection(c, tr("手机麦克风"), func() { prefsRows(c, mic...) })
 			}

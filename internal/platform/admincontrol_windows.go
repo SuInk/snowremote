@@ -43,6 +43,11 @@ func RunHelper(args []string) {
 	}
 	var err error
 	switch {
+	case args[1] == "-allow-lan" && len(args) == 2: // firewall_windows.go
+		var exe string
+		if exe, err = os.Executable(); err == nil {
+			err = openLAN(exe, true)
+		}
 	case args[1] == "-admin-control" && len(args) == 4:
 		if args[2] == "on" {
 			err = installAdmin(args[3])
@@ -232,6 +237,9 @@ func installAdmin(sid string) error {
 	_ = s.SetRecoveryActions([]mgr.RecoveryAction{{Type: mgr.ServiceRestart, Delay: 5 * time.Second}}, 86400)
 	if err := s.Start(); err != nil {
 		return adminStep{7, err}
+	}
+	if err := openLAN(exe, false); err != nil { // the person has said yes to Windows once already
+		log.Printf("firewall: %v", err)
 	}
 	return nil
 }
