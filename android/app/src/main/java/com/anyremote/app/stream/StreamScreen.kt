@@ -321,7 +321,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             StreamBarItem.MOUSE, StreamBarItem.RIGHT_CLICK, StreamBarItem.PRIVACY -> isDesktop
         StreamBarItem.HOME, StreamBarItem.SHARE -> link != null
         StreamBarItem.PIP -> pip != null
-        StreamBarItem.SKYDIVE -> isDesktop && model.snapshot?.host?.skydive == true
+        StreamBarItem.SKYDIVE -> false
         StreamBarItem.MICROPHONE -> !LiveMicrophone.active && model.snapshot?.host?.microphone == true
         // One use of the microphone at a time.
         StreamBarItem.VOICE -> !LiveMicrophone.active && (model.snapshot?.host?.windowVoice == true || (!isDesktop && activeApp?.effectiveWindowVoice?.isNotEmpty() == true))

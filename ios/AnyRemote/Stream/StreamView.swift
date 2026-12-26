@@ -826,7 +826,7 @@ private struct StreamControls<Back: View>: View {
         case .mouse, .rightClick, .privacy: return desktop
         case .home, .share: return !desktop
         case .pip: return session.pip != nil
-        case .skydive: return desktop && model.snapshot?.host.skydive == true
+        case .skydive: return false
         case .microphone: return !mic.active && model.snapshot?.host.microphone == true
         case .voice:
             if mic.active { return false } // one use of the microphone at a time
