@@ -531,9 +531,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var retryReason by mutableStateOf("")
         private set
 
-    /// What the card of the computer being connected to says.
-    val connectingText: String
-        get() = connection.note.ifEmpty { if (retryReason.isEmpty()) "正在连接…" else "正在重试… $retryReason" }
+    /// What the card of the computer being connected to says beside its spinner: what went wrong, if anything.
+    val connectingText: String get() = connection.note.ifEmpty { retryReason }
 
     /// Tapped, and it didn't connect: said at once, not only in small letters on the card.
     private fun sayFailure(s: ConnectionState) {
@@ -1227,6 +1226,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun forget(c: Computer) {
+        unlock.forget(c.id)
         keepTerminals(c.id, emptyList())
         lists.forget(c.id)
         saved = saved.filter { it.hostId != c.id }

@@ -414,9 +414,6 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             StreamBarItem.KEYBOARD -> RowButton(
                 cell, if (typing) Icons.Outlined.KeyboardHide else item.icon, if (typing) "收起键盘" else "打字", label = if (typing) "收起" else "键盘",
             ) { typing = !typing }
-            StreamBarItem.PASTE -> RowButton(cell, item.icon, "把手机剪贴板粘贴到电脑", label = "粘贴") {
-                model.clipboard.pasteToComputer { input.key("v", listOf("cmd")) }
-            }
             StreamBarItem.ENTER -> RowButton(cell, item.icon, item.title, main = true) {
                 if (typing && text.isNotEmpty()) {
                     input.type(text, submit = true)
@@ -597,7 +594,6 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
                 ) {
-                    KeyChip("粘贴", barTurned) { model.clipboard.pasteToComputer { input.key("v", listOf("cmd")) } }
                     StreamKey.all.forEach { k -> KeyChip(k.label, barTurned, on = k == StreamKey.COMMAND && input.command) { input.press(k) } }
                 }
                 if (!skydive && voice.isIdle) CompositionLocalProvider(LocalRowHeld provides ::customize, LocalBarTurned provides barTurned) { BoxWithConstraints(Modifier.fillMaxWidth().padding(8.dp)) {
@@ -642,8 +638,6 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
-            // The phone's copied text, onto the computer's clipboard and pasted into the window.
-            PanelRow { KeyTile("粘贴手机里复制的文字") { model.clipboard.pasteToComputer { input.key("v", listOf("cmd")) } } }
         }
         if (over == Over.MOUSE && quiet) Panel(overPanel, panelMax) {
             PanelTitle("鼠标", null, "收起", close)
@@ -1148,7 +1142,7 @@ private fun key2(k: Any, content: @Composable () -> Unit) = androidx.compose.run
 
 /// Pictures a second and how long one takes to arrive, on top of 显示.
 private fun speedText(model: AppModel, st: StreamStats?): String? = when {
-    !model.connection.answers -> "正在重新连接…"
+    !model.connection.answers -> null // the picture spins
     st != null && st.fps > 0 -> "${Math.round(st.recvFps)} 帧 · ${Math.round(st.frameMs)} ms"
     else -> model.rttMs?.let { "$it ms" }
 }
@@ -1895,12 +1889,12 @@ private fun ColumnScope.StreamPane(
                 LockPage(model, asks = !alongside)
             }
         }
-        // What the picture waits for. Over an old one, or none: takes the touches meant for it, which
+        // What the picture waits for, "" when the spinner says enough. Over an old one, or none: takes the touches meant for it, which
         // would do nothing.
         val busy = when {
             lockShown -> null // the lock says it
-            !model.connection.answers -> if (model.gaveUp) "连接已断开" else "正在重新连接…"
-            videoSize == IntSize.Zero && jpeg == null -> "正在接收画面…"
+            !model.connection.answers -> if (model.gaveUp) "连接已断开" else ""
+            videoSize == IntSize.Zero && jpeg == null -> ""
             target.windowId in model.arranging -> "正在调整窗口…"
             else -> null
         }
@@ -1921,10 +1915,10 @@ private fun ColumnScope.StreamPane(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(50)).padding(horizontal = 18.dp, vertical = 12.dp),
+                    modifier = Modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(50)).padding(horizontal = if ((busy ?: lastBusy).isEmpty()) 12.dp else 18.dp, vertical = 12.dp),
                 ) {
                     if (!model.gaveUp) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                    Text(busy ?: lastBusy, color = Color.White)
+                    (busy ?: lastBusy).let { if (it.isNotEmpty()) Text(it, color = Color.White) }
                 }
             }
             // Outside the box above, which takes every touch.

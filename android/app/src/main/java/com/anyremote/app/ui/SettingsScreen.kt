@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
@@ -94,7 +96,9 @@ fun SettingsScreen(model: AppModel) {
                         IconRow(Icons.Outlined.Hub, "自己的网络", "Headscale、WireGuard 等") { page = "own" }
                         Divider(56.dp)
                     }
-                    IconRow(Icons.Outlined.Key, "服务器密码和密钥") { page = "keys" }
+                    IconRow(Icons.Outlined.Key, "密码和密钥") { page = "keys" }
+                    Divider(56.dp)
+                    SwitchRow("剪贴板同步", "电脑上复制的文字自动放到手机", model.clipboard.sync, Icons.Outlined.ContentCopy, model.clipboard::turnSync)
                 }
                 Note("显示方式、画质和声音跟着每台电脑走：在「电脑」页点那台电脑的「⋯」›「编辑」。底部按钮的顺序，看画面时长按那排按钮就能改。")
             }
@@ -166,6 +170,16 @@ internal fun Group(title: String, content: @Composable () -> Unit) {
         }
     }
 }
+
+/// Asked before something is deleted.
+@Composable
+internal fun ConfirmDialog(title: String, text: String, action: String, dismiss: () -> Unit, confirm: () -> Unit) = AlertDialog(
+    onDismissRequest = dismiss,
+    title = { Text(title) },
+    text = { Text(text) },
+    confirmButton = { TextButton(onClick = { dismiss(); confirm() }) { Text(action, color = MaterialTheme.colorScheme.error) } },
+    dismissButton = { TextButton(onClick = dismiss) { Text("取消") } },
+)
 
 @Composable
 internal fun Divider(start: Dp = 16.dp) = HorizontalDivider(Modifier.padding(start = start), color = MaterialTheme.colorScheme.outlineVariant)

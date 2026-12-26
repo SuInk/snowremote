@@ -4,7 +4,7 @@ import SwiftUI
 import UIKit
 
 // SSH servers: machines that don't run AnyRemote, reached with this phone's keys or a password
-// (asked each time unless remembered; 设置 › 服务器密码和密钥). One SSH terminal is open at a time (mobilecore/ssh.go).
+// (asked each time unless remembered; 设置 › 密码和密钥). One SSH terminal is open at a time (mobilecore/ssh.go).
 
 /// The 服务器 section of the computers list: the servers added, and a way to add one.
 struct SSHServersSection: View {
@@ -90,10 +90,11 @@ private struct ServerRow: View {
             Button("编辑") { screens.editing = host }.tint(.gray)
         }
         .contextMenu { menu }
-        .confirmationDialog("删除「\(host.displayTitle)」？", isPresented: $deleting, titleVisibility: .visible) {
-            Button("删除服务器", role: .destructive) { model.removeSSHHost(host) }
+        .alert("删除「\(host.displayTitle)」？", isPresented: $deleting) {
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) { model.removeSSHHost(host) }
         } message: {
-            Text("服务器上的东西不受影响，以后可以再添加。")
+            Text("服务器本身不受影响。")
         }
     }
 }
@@ -787,11 +788,7 @@ struct SSHTerminalScreen: View {
                 session.connect(password: password, remember: remember)
             }
         case .connecting, .unknownHost, .hostChanged:
-            VStack(spacing: 12) {
-                ProgressView().tint(.white)
-                Text("正在连接…").foregroundStyle(.white.opacity(0.8))
-                Text(host.summaryText).font(.footnote).foregroundStyle(.white.opacity(0.5))
-            }
+            ProgressView().controlSize(.large).tint(.white).accessibilityLabel("正在连接")
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.black)
         case let .failed(code, message):
@@ -822,16 +819,10 @@ struct SSHTerminalScreen: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.black)
             .environment(\.colorScheme, .dark)
-        case let .reconnecting(attempt):
+        case .reconnecting:
             notice {
                 HStack(spacing: 14) {
-                    ProgressView()
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("正在重连")
-                        if attempt > 1 {
-                            Text("第 \(attempt) 次").font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                        }
-                    }
+                    ProgressView().accessibilityLabel("正在重新连接")
                     Button("现在就连") { session.wake() }.font(.body.weight(.semibold))
                     Button("停止") { session.stopReconnecting() }
                 }

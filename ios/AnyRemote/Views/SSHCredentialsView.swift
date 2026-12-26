@@ -2,8 +2,9 @@ import Mobilecore
 import SwiftUI
 import UniformTypeIdentifiers
 
-// 设置 › 服务器密码和密钥: what this phone signs in to servers with. Its own key (to copy to a server), keys
-// added from elsewhere, the passwords remembered, and the servers whose fingerprints it trusts.
+// 设置 › 密码和密钥: the unlock passwords remembered for computers, and what this phone signs in to servers with:
+// the passwords remembered, its own key (to copy to a server), keys added from elsewhere, and the servers whose
+// fingerprints it trusts.
 
 struct SSHKeyInfo: Decodable, Identifiable, Hashable {
     var id: String
@@ -88,6 +89,9 @@ struct SSHCredentialsView: View {
     @State private var adding = false
     @State private var removing: SSHKeyInfo?
     @State private var copied = false
+    @State private var computers: [AppModel.UnlockEntry] = []
+    @State private var forgettingComputer: AppModel.UnlockEntry?
+    @State private var forgetting: SSHSavedPassword?
 
     init(core: MobilecoreCore?) {
         _creds = StateObject(wrappedValue: SSHCredentials(core: core))
@@ -95,6 +99,26 @@ struct SSHCredentialsView: View {
 
     var body: some View {
         List {
+            Section {
+                if computers.isEmpty {
+                    Text("没有记住的密码").foregroundStyle(Color.secondary)
+                }
+                ForEach(computers) { e in
+                    NavigationLink {
+                        UnlockPasswordDetail(entry: e)
+                    } label: {
+                        LabeledContent { Text(e.auto ? "自动解锁" : "") } label: { Text(e.name) }
+                    }
+                    .swipeActions(allowsFullSwipe: false) {
+                        Button("删除") { forgettingComputer = e }.tint(.red)
+                    }
+                }
+            } header: {
+                Text("电脑的开机密码")
+            } footer: {
+                if !computers.isEmpty { Text("左滑可以删除。") }
+            }
+
             Section {
                 if creds.passwords.isEmpty {
                     Text("没有记住的密码").foregroundStyle(Color.secondary)
@@ -104,14 +128,14 @@ struct SSHCredentialsView: View {
                         Text(p.label)
                         Text(p.target).font(.footnote).foregroundStyle(Color.secondary)
                     }
-                    .swipeActions {
-                        Button("忘记", role: .destructive) { creds.forget(p) }
+                    .swipeActions(allowsFullSwipe: false) {
+                        Button("删除") { forgetting = p }.tint(.red)
                     }
                 }
             } header: {
-                Text("记住的密码")
+                Text("服务器的密码")
             } footer: {
-                Text("输入密码时打开「记住密码」，下次就不用再输。密码只存在这台手机上，左滑可以忘记。")
+                if !creds.passwords.isEmpty { Text("只存在这台手机上，左滑可以删除。") }
             }
 
             Section {
@@ -135,7 +159,7 @@ struct SSHCredentialsView: View {
             } header: {
                 Text("SSH 密钥")
             } footer: {
-                Text("把公钥加到服务器的 ~/.ssh/authorized_keys 里，以后登录不用输密码。")
+                Text("把公钥加到服务器的 ~/.ssh/authorized_keys，登录就不用密码。")
             }
 
             Section {
@@ -145,26 +169,53 @@ struct SSHCredentialsView: View {
                     LabeledContent { Text("\(creds.known.count) 台") } label: { Label("信任的服务器", systemImage: "checkmark.shield") }
                 }
             }
-
-            UnlockPasswordsSection()
         }
-        .navigationTitle("服务器密码和密钥")
+        .navigationTitle("密码和密钥")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { creds.load() }
+        .onAppear {
+            creds.load()
+            loadComputers()
+        }
+        .onChange(of: model.unlockSettings) { _, _ in loadComputers() }
         .sheet(isPresented: $adding) {
             SSHAddKeySheet(creds: creds)
         }
-        .confirmationDialog(
+        .alert(
+            "删除「\(forgettingComputer?.name ?? "")」的开机密码？",
+            isPresented: Binding(get: { forgettingComputer != nil }, set: { if !$0 { forgettingComputer = nil } }),
+            presenting: forgettingComputer
+        ) { e in
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) {
+                model.forgetUnlock(for: e.id)
+                loadComputers()
+            }
+        } message: { _ in
+            Text("以后不能自动解锁这台电脑。")
+        }
+        .alert(
+            "删除「\(forgetting?.label ?? "")」的密码？",
+            isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
+            presenting: forgetting
+        ) { p in
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) { creds.forget(p) }
+        } message: { _ in
+            Text("下次连接要重新输入。")
+        }
+        .alert(
             "删除密钥「\(removing?.name ?? "")」？",
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-            titleVisibility: .visible,
             presenting: removing
         ) { k in
-            Button("删除密钥", role: .destructive) { creds.remove(k) }
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) { creds.remove(k) }
         } message: { _ in
-            Text("只从这台手机上删除，原来的密钥文件不受影响。")
+            Text("原来的密钥文件不受影响。")
         }
     }
+
+    private func loadComputers() { computers = model.unlockEntries().filter(\.saved) }
 
     private func keyRow(_ k: SSHKeyInfo) -> some View {
         HStack(spacing: 12) {
@@ -194,6 +245,7 @@ struct SSHCredentialsView: View {
 /// 信任的服务器: those whose fingerprint was checked on the first connection.
 private struct TrustedServers: View {
     @ObservedObject var creds: SSHCredentials
+    @State private var forgetting: SSHKnownServer?
 
     var body: some View {
         List {
@@ -210,8 +262,8 @@ private struct TrustedServers: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
-                    .swipeActions {
-                        Button("忘记", role: .destructive) { creds.forget(s) }
+                    .swipeActions(allowsFullSwipe: false) {
+                        Button("忘记") { forgetting = s }.tint(.red)
                     }
                 }
             } footer: {
@@ -220,6 +272,16 @@ private struct TrustedServers: View {
         }
         .navigationTitle("信任的服务器")
         .navigationBarTitleDisplayMode(.inline)
+        .alert(
+            "忘记「\(forgetting?.server ?? "")」的指纹？",
+            isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
+            presenting: forgetting
+        ) { s in
+            Button("取消", role: .cancel) {}
+            Button("忘记", role: .destructive) { creds.forget(s) }
+        } message: { _ in
+            Text("下次连接要重新核对。")
+        }
     }
 }
 

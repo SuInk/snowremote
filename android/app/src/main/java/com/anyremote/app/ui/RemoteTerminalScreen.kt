@@ -38,7 +38,6 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Keyboard
@@ -198,7 +197,6 @@ fun RemoteTerminalScreen(model: AppModel, t: RemoteTerminal) {
                             PanelHeading("动作")
                             PanelRow {
                                 PanelTile(Icons.Outlined.AttachFile, "传文件") { panel = null; pickFiles.launch("*/*") }
-                                PanelTile(Icons.Outlined.ContentPaste, "粘贴") { panel = null; t.terminal.paste(context) }
                                 PanelTile(Icons.Outlined.Cancel, "结束终端") {
                                     panel = null
                                     if (ended) model.killTerminal(s) else ending = true
@@ -230,7 +228,6 @@ fun RemoteTerminalScreen(model: AppModel, t: RemoteTerminal) {
                     TerminalKeyBar(t.terminal) {
                         if (typing) {
                             if (canSpeak) IconButton(onClick = ::speak) { Icon(Icons.Filled.Mic, "听写") }
-                            IconButton(onClick = { t.terminal.paste(context) }) { Icon(Icons.Outlined.ContentPaste, "粘贴") }
                             IconButton(onClick = { t.terminal.hideKeyboard() }) { Icon(Icons.Outlined.KeyboardHide, "收起键盘") }
                         }
                     }

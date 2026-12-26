@@ -31,10 +31,10 @@ enum PowerAction: String, CaseIterable, Identifiable {
     var confirm: String? {
         switch self {
         case .lock, .displaySleep: nil
-        case .sleep: "睡眠后要等电脑被唤醒才能再连上。"
-        case .restart: "未存的文稿可能会让电脑停下来问。重启后要 AnyRemote 开机时打开，才能再连上。"
-        case .shutdown: "关机后就连不上了，要有人在电脑旁开机。"
-        case .logout: "未存的文稿可能会让电脑停下来问。"
+        case .sleep: "唤醒后才能再连上。"
+        case .restart: "有没保存的文稿时，可能会停下来问。AnyRemote 设了开机打开，重启后才能连上。"
+        case .shutdown: "要有人在电脑旁开机，才能再连上。"
+        case .logout: "有没保存的文稿时，可能会停下来问。"
         }
     }
 }
@@ -76,9 +76,9 @@ struct PowerMenu: View {
 extension View {
     /// The confirmation for a PowerMenu action that ends the connection.
     func powerConfirmation(_ confirming: Binding<PowerAction?>, host: String, model: AppModel) -> some View {
-        confirmationDialog(confirming.wrappedValue.map { "让「\(host)」\($0.title)？" } ?? "",
+        alert(confirming.wrappedValue.map { "让「\(host)」\($0.title)？" } ?? "",
                            isPresented: Binding(get: { confirming.wrappedValue != nil }, set: { if !$0 { confirming.wrappedValue = nil } }),
-                           titleVisibility: .visible, presenting: confirming.wrappedValue) { a in
+                           presenting: confirming.wrappedValue) { a in
             Button(a.title, role: .destructive) { model.power(a) }
             Button("取消", role: .cancel) {}
         } message: { a in

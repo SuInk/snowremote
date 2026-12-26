@@ -397,7 +397,7 @@ struct ComputerHeader<Trailing: View>: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.vertical, -6)
-                .accessibilityLabel("\(name)，\(state)")
+                .accessibilityLabel("\(name)，\(state.isEmpty ? "正在连接" : state)")
                 .accessibilityValue(open.wrappedValue ? "已展开" : "已收起")
                 .accessibilityHint(open.wrappedValue ? "收起" : "展开")
             } else {
@@ -413,7 +413,11 @@ struct ComputerHeader<Trailing: View>: View {
     @ViewBuilder private var title: some View {
         Circle().fill(on ? Color.green : Color(.tertiaryLabel)).frame(width: 7, height: 7)
         Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary).lineLimit(1)
-        Text(state).font(.footnote).foregroundStyle(Color.secondary).layoutPriority(1)
+        if state.isEmpty {
+            ProgressView().controlSize(.mini).accessibilityLabel("正在连接")
+        } else {
+            Text(state).font(.footnote).foregroundStyle(Color.secondary).layoutPriority(1)
+        }
     }
 }
 
@@ -949,9 +953,11 @@ struct NotConnectedView: View {
 
     var body: some View {
         ContentUnavailableView {
-            Label(model.connection.isConnecting ? "正在连接…" : "还没连接电脑", systemImage: "laptopcomputer")
-        } description: {
-            Text("先选一台电脑。")
+            if model.connection.isConnecting {
+                ProgressView().controlSize(.large).accessibilityLabel("正在连接")
+            } else {
+                Label("还没连接电脑", systemImage: "laptopcomputer")
+            }
         } actions: {
             Button("选择电脑") { model.showComputers = true }
                 .glassProminentButtonStyle()

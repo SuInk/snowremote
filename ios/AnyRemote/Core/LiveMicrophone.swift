@@ -116,7 +116,7 @@ struct LiveMicStatus: View {
                 Text("正在传音 · \(mic.destination)").lineLimit(1).minimumScaleFactor(0.75)
                 Text(since, style: .timer).monospacedDigit()
             } else {
-                Text("正在连接电脑的麦克风…")
+                ProgressView().tint(.white).accessibilityLabel("正在连接")
             }
             Spacer()
             Button(mic.started == nil ? "取消" : "停止传音") { mic.stop() }

@@ -205,10 +205,7 @@ struct RemoteDesktopScreen: View {
     @ViewBuilder private var overlay: some View {
         switch session.phase {
         case .connecting:
-            VStack(spacing: 12) {
-                ProgressView().tint(.white)
-                Text("正在连接 \(host.displayTitle)…").foregroundStyle(.gray)
-            }
+            ProgressView().controlSize(.large).tint(.white).accessibilityLabel("正在连接")
         case let .failed(message):
             notice("没有连上 \(host.displayTitle)", message, button: "重试")
         case let .closed(message):
