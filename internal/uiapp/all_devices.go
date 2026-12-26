@@ -278,7 +278,7 @@ func (a *App) renderClearRecordsSheet(c *ui.Context) {
 	ask := &a.clearRecordsAsk
 	text := tr("这台 Mac 上存的传输记录、终端内容和窗口画面会删掉，还没发出去的消息也会删掉，不能恢复。那台电脑上的东西不受影响。")
 	if ask.phone {
-		text = tr("和这台手机互传文件的记录会删掉，不能恢复。文件本身不受影响。")
+		text = tr("和这台手机互传的记录会删掉，还没发出去的消息也会删掉，不能恢复。文件本身不受影响。")
 	}
 	macDialog(c, &ask.open, fmt.Sprintf(tr("清除“%s”的记录？"), ask.name),
 		text, func() {

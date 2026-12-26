@@ -474,24 +474,15 @@ func (a *App) renderMacDeviceDetail(c *ui.Context) {
 		a.renderOfflineHome(c, d)
 		return
 	}
+	if d.kind == devPhone {
+		a.renderPhoneChat(c, d.phone)
+		return
+	}
 	status, col := a.deviceStatus(c, d)
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().MinHeight(620).AlignItems(ui.Center).Justify(ui.Center).Padding(0, 32, 40, 32).Gap(0).Children(func() {
 			if d.kind == devSelf {
 				a.renderSelfDeviceHero(c, d, status, col)
-				return
-			}
-			if d.kind == devPhone {
-				t := c.Theme()
-				ui.Box(c).Size(84, 84).Radius(22).Center().Background(t.Text.Alpha(0.05)).Border(0.5, t.Text.Alpha(0.09)).Children(func() {
-					sf(c, "iphone", svgPhone, 36).Color(col)
-				})
-				ui.Box(c).Height(18)
-				ui.Text(c, d.name).FontSize(22).FontWeight(600).SingleLine()
-				ui.Box(c).Height(6)
-				ui.Text(c, firstNonEmpty(status, tr("手机"))).FontSize(13.5).TextColor(col).SingleLine()
-				a.renderSendToPhone(c, d)
-				a.renderRemoveDeviceAction(c, d)
 				return
 			}
 		})
@@ -1571,6 +1562,9 @@ func railRow(c *ui.Context, key, sym string, ic *ui.SVG, label, end string) ui.E
 
 // connectionDetail is what the line under a computer's name says while pointed at.
 func (a *App) connectionDetail(d sideDevice) string {
+	if d.kind == devPhone {
+		return ""
+	}
 	if d.kind == devOffline {
 		if conn := a.connOf(d.offline.DeviceID); conn != nil && conn.Route != "" {
 			return fmt.Sprintf(tr("上次的路径：%s"), conn.Route)

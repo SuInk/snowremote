@@ -60,10 +60,12 @@ func (a *App) buildDeviceMenu(c *ui.Context, m *ui.Menu, d sideDevice) {
 		a.copyMenuItems(c, m, d.name, nil)
 		a.clearRecordsItem(m, d)
 	case devPhone:
-		if a.phoneControlling(d.phone) && m.Item(tr("发送文件")).Chosen() {
-			a.askSendTo(d.phone.id, d.name)
+		if m.Item(tr("传输")).Chosen() {
+			a.chooseDevice(d)
 		}
-		a.detailsMenuItem(m, d)
+		if to := a.phoneChat(d.phone); !a.chatAway(to) && m.Item(tr("发送文件")).Chosen() {
+			a.pickAndSendFiles(to)
+		}
 		if a.localHost != nil && m.Item(tr("共享与权限")).Chosen() {
 			a.page, a.prefsSub = navPreferences, "host"
 		}
@@ -116,7 +118,7 @@ func (a *App) computerMenu(c *ui.Context, m *ui.Menu, d sideDevice) {
 		m.Separator()
 		if connected {
 			if m.Item(tr("发送文件")).Chosen() {
-				a.pickAndSendFiles()
+				a.pickAndSendFiles(a.computerChat())
 			}
 			if m.Item(tr("发送剪贴板")).Chosen() {
 				if a.hasSvc && a.services.ReadClipboard() == "" {
