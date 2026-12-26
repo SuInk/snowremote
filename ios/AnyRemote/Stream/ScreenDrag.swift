@@ -36,6 +36,38 @@ enum ScreenDrag: Equatable {
     }
 }
 
+/// What two fingers on the picture do, told from how they move from where they came down: together,
+/// they scroll or move the picture; apart or closer, they zoom. Two fingers never move quite alike,
+/// so scrolling isn't taken for a pinch, nor a pinch for scrolling. Until it is clear nothing moves,
+/// and they may still be a tap. The Android app has the same rules (ScreenDrag.kt).
+struct TwoFingers: Equatable {
+    enum Kind { case move, pinch }
+    private(set) var kind: Kind?
+    /// Which ways a scroll goes: only up and down, or only sideways, when it began nearly so.
+    private(set) var sideways = true, upDown = true
+
+    /// - Parameters:
+    ///   - x, y: how far the middle between the fingers has gone, in points of the screen.
+    ///   - spread: how much further apart they are, or closer when negative.
+    mutating func feed(x: CGFloat, y: CGFloat, spread: CGFloat) {
+        let far = hypot(x, y), apart = abs(spread)
+        switch kind {
+        case nil:
+            if apart >= 12, apart > far {
+                kind = .pinch
+            } else if far >= 8 {
+                kind = .move
+                sideways = abs(x) * 2 >= abs(y)
+                upDown = abs(y) * 2 >= abs(x)
+            }
+        case .move: // a pinch that began slanting
+            if apart >= 36, apart > far { kind = .pinch }
+        case .pinch:
+            break
+        }
+    }
+}
+
 /// The picture area the computer's whole screen is shaped like (跟随手机): the tallest there was at this
 /// width. The keyboard, a bar or a second pane take some of the height, which is no new shape for the
 /// screen: sent as one, it made the computer's screen nearly square. The Android app has the same rules
