@@ -14,7 +14,7 @@ struct NoticeSheet: View {
                 if !title.isEmpty { Text(title).font(.title2.weight(.bold)) }
                 if !text.isEmpty { Text(text).padding(.top, title.isEmpty ? 0 : 14) }
                 Button { dismiss() } label: {
-                    Text("好").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                    Text(say("好", "OK")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
                 }
                 .buttonStyle(.borderedProminent)
                 .padding(.top, 24)
@@ -54,7 +54,7 @@ struct FailureSheet: View {
                     Text(failure.tip).font(.subheadline).foregroundStyle(.secondary).padding(.top, 8)
                 }
                 Button { dismiss(); retry() } label: {
-                    Text("重新连接").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                    Text(say("重新连接", "Reconnect")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
                 }
                 .buttonStyle(.borderedProminent)
                 .padding(.top, 24)
@@ -70,14 +70,14 @@ struct FailureSheet: View {
                         dismiss()
                         Task { _ = await model.signIn(with: .tailscale) }
                     } label: {
-                        Text("用 Tailscale 登录").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                        Text(say("用 Tailscale 登录", "Sign in with Tailscale")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
                     }
                     .buttonStyle(.bordered)
                     .padding(.top, 10)
                 }
                 if failure.offerSignIn, !model.signedIn {
                     Button { signingIn = true } label: {
-                        Text("登录").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                        Text(say("登录", "Sign in")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
                     }
                     .buttonStyle(.bordered)
                     .padding(.top, 10)
@@ -94,8 +94,8 @@ struct FailureSheet: View {
     }
 }
 
-/// The computer is asking its person whether to let this phone in: the digits both show, and that an
-/// account does without a code. Pulled down, the digits are still on the computer's card.
+/// The computer is asking its person whether to let this phone in: the digits both show, and nothing
+/// else to do on the phone. Pulled down, the digits are still on the computer's card.
 struct AskingSheet: View {
     @EnvironmentObject private var model: AppModel
     @State private var height: CGFloat = 320
@@ -103,31 +103,20 @@ struct AskingSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text("在电脑上点「允许」").font(.title2.weight(.bold))
-                Text("电脑上显示的也是这六个数字").foregroundStyle(.secondary).padding(.top, 8)
+                Text(say("在电脑上点「允许」", "Click Allow on the computer")).font(.title2.weight(.bold))
+                Text(say("电脑上显示的也是这六个数字", "It shows the same six digits")).foregroundStyle(.secondary).padding(.top, 8)
                 Text(model.connection.approvalCode.isEmpty ? "······" : model.connection.approvalCode)
                     .font(.system(size: 44, weight: .semibold).monospacedDigit())
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 24)
-                if !model.signedIn {
-                    Text("登录 AnyRemote 账号就不用配对码，第一次仍要在电脑上点「允许」。")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                    Button { model.askingSignIn = true } label: {
-                        Text("登录").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .padding(.top, 12)
-                }
                 Button { model.asking = false; model.disconnect() } label: {
-                    Text("取消连接").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                    Text(say("取消连接", "Cancel")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
                 }
                 .buttonStyle(.bordered)
-                .padding(.top, 10)
             }
             .modifier(PanelContent(height: $height))
         }
         .modifier(BottomPanel(height: height))
-        .signInSheet($model.askingSignIn)
     }
 }
 

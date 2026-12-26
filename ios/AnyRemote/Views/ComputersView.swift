@@ -37,6 +37,8 @@ struct ComputerList: View {
     @State private var editing: EditedComputer?
     /// The group whose title's menu asked to delete it.
     @State private var deletingGroup: String?
+    /// Signed in, and the account's computers have had their time to come: with none, the guide.
+    @State private var waited = false
 
     /// Where the dragged card would go: under a title or another card, and where that shows.
     private func target(_ all: [Computer], _ groups: [String?]) -> (group: String?, after: String?, line: CGFloat)? {
@@ -94,12 +96,22 @@ struct ComputerList: View {
             // Names shown more than once get a short ID, to tell the computers apart.
             let names = Dictionary(grouping: all, by: \.name).filter { $0.value.count > 1 }.keys
             let sections: [String?] = model.computerGroups.map { Optional($0) } + [nil]
+            // Never had a computer: how to get one here, in place of an empty list.
+            let guide = q.isEmpty && !arranging && all.isEmpty && !unlisted && model.saved.isEmpty
+                && model.computerGroups.isEmpty && model.sshHosts.isEmpty
+            let asking = model.signedIn && model.account == nil && !waited
             // The same list in 编辑: a tick and a handle come onto the cards, and nothing moves.
             List {
                 if embedded, q.isEmpty, let a = announcements.shown {
                     Section { AnnouncementCard(announcement: a).cardRow() }
                 }
-                if q.isEmpty, model.localNetworkOff {
+                if guide, !asking {
+                    Section {
+                        SetupGuide(steps: SetupSteps(way: SetupSteps.way(signedIn: model.signedIn, tailscale: model.tailnet.running),
+                                                     blocked: model.localNetworkOff)) { signingIn = true }
+                            .cardRow()
+                    }
+                } else if q.isEmpty, model.localNetworkOff {
                     Section {
                         Button {
                             if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
@@ -113,7 +125,7 @@ struct ComputerList: View {
                         }
                     }
                 }
-                ForEach(sections, id: \.self) { group in
+                if !guide || asking { ForEach(sections, id: \.self) { group in
                     let rows = all.filter { model.groupOf[$0.id] == group }
                     let extra = unlisted && model.groupOf[current] == group
                     let count = rows.count + (extra ? 1 : 0)
@@ -145,7 +157,7 @@ struct ComputerList: View {
                             }
                         } header: {
                             // Still looking: a small spinner by the title, not a row of its own.
-                            FoldHeader(title: "\(group ?? "我的设备") \(count)",
+                            FoldHeader(title: "\(group ?? say("我的设备", "My computers")) \(count)",
                                        open: Binding(get: { model.groupOpen(group) }, set: { model.setGroupOpen(group, $0) }),
                                        busy: group == nil && !active && !all.contains(where: \.found)
                                            && (all.isEmpty || all.contains { $0.reach == .looking })) {
@@ -159,21 +171,12 @@ struct ComputerList: View {
                             .modifier(PlaceInList(key: "g:" + (group ?? ""), frames: frames))
                         }
                     }
-                }
+                } }
 
-                if model.signedOut, q.isEmpty {
+                if model.signedOut, q.isEmpty, !guide {
                     Section {
-                        if all.isEmpty && !unlisted {
-                            Text("手机和电脑连同一个 Wi-Fi，电脑上开着 AnyRemote，就会出现在这里。")
-                                .font(.footnote).foregroundStyle(Color.secondary)
-                                .multilineTextAlignment(.center)
-                                .frame(maxWidth: .infinity)
-                                .padding(.horizontal, 4)
-                                .listRowBackground(Color.clear)
-                                .listRowSeparator(.hidden)
-                        }
                         Button { signingIn = true } label: {
-                            Text("登录，在外面也能连").font(.footnote).foregroundStyle(Color.accentColor)
+                            Text(say("登录，在外面也能连", "Sign in to connect from anywhere")).font(.footnote).foregroundStyle(Color.accentColor)
                                 .frame(maxWidth: .infinity)
                         }
                         .padding(.horizontal, 4)
@@ -264,7 +267,7 @@ struct ComputerList: View {
             .safeAreaInset(edge: .bottom) {
                 if arranging { ArrangeBar(picked: all.filter { picked.contains($0.id) }, current: current) { picked = [] } }
             }
-            .navigationTitle(arranging ? (picked.isEmpty ? "选择电脑" : "已选 \(picked.count) 台") : embedded ? title : "电脑")
+            .navigationTitle(arranging ? (picked.isEmpty ? "选择电脑" : "已选 \(picked.count) 台") : embedded ? title : say("电脑", "Computers"))
             .toolbarTitleDisplayMode(embedded && !arranging ? .inlineLarge : .inline)
             .pageSearch($query, $searching, prompt: "搜索电脑或服务器")
             .toolbar {
@@ -300,6 +303,11 @@ struct ComputerList: View {
                             .accessibilityLabel("添加电脑或分组")
                     }
                 }
+            }
+            .task(id: model.signedIn) {
+                waited = false
+                try? await Task.sleep(for: .seconds(4))
+                if !Task.isCancelled { waited = true }
             }
             .signInSheet($signingIn)
             .sheet(item: $failure) { f in FailureSheet(name: model.dialing.name, failure: f) { model.retryUnlisted() } }
@@ -408,7 +416,7 @@ private struct CurrentConnectionRow: View {
                     .font(.body.weight(.semibold))
                     .foregroundStyle(Color.primary)
                 if s.phase == .connecting, !s.approvalCode.isEmpty {
-                    Text("请在电脑上点允许").font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
+                    Text(say("请在电脑上点允许", "Click Allow on the computer")).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
                     Text(s.approvalCode).font(.title3.monospacedDigit().weight(.semibold)).foregroundStyle(Color.primary)
                 } else if s.isConnecting || model.enteringDesktop {
                     ProgressView().controlSize(.small).accessibilityLabel("正在连接")
@@ -703,7 +711,7 @@ private struct ComputerRow: View {
     private var badge: ScreenThumb.Badge? {
         if let f = shownFailure { return .init(text: f.label, color: .orange) }
         switch computer.reach {
-        case .lan: return .init(text: "局域网", color: .green)
+        case .lan: return .init(text: say("局域网", "Same Wi-Fi"), color: .green)
         case .tailscale: return .init(text: "在线", color: .green)
         case .looking, .offline: return nil
         }
@@ -718,6 +726,8 @@ private struct ComputerRow: View {
     }
 
     private var subtitle: String {
+        // The first computer this phone finds: what to do with it. Where it is, its picture says.
+        if model.saved.isEmpty, !computer.onAccount, computer.found { return say("点一下连接", "Tap to connect") }
         var parts: [String] = []
         switch computer.reach {
         case .lan: parts.append("局域网")

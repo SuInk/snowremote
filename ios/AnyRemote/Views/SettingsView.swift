@@ -1247,10 +1247,10 @@ private struct SignInHome: View {
                         .padding(.top, 6)
                         .padding(.bottom, 20)
                 } else {
-                Text("连接你的电脑")
+                Text(say("连接你的电脑", "Connect your computer"))
                     .font(.title2.weight(.bold))
                     .padding(.top, 16)
-                Text("手机和电脑登录同一个 Tailscale 账号，\n在外面也能直接连上")
+                Text(say("手机和电脑登录同一个 Tailscale 账号，\n在外面也能直接连上", "Use the same Tailscale account on both\nto connect from anywhere"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -1262,7 +1262,7 @@ private struct SignInHome: View {
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: model.tailnet.running ? "checkmark.circle.fill" : "circle.grid.3x3.fill")
-                        Text(model.tailnet.running ? "Tailscale 已连接" : "用 Tailscale 登录")
+                        Text(model.tailnet.running ? say("Tailscale 已连接", "Tailscale is connected") : say("用 Tailscale 登录", "Sign in with Tailscale"))
                     }
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 54)
@@ -1276,7 +1276,7 @@ private struct SignInHome: View {
 
                 HStack(spacing: 10) {
                     Rectangle().fill(Color(.separator)).frame(height: 0.5)
-                    Text("或者用 AnyRemote 账号同步电脑列表")
+                    Text(say("或者用 AnyRemote 账号同步电脑列表", "Or use an AnyRemote account"))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .fixedSize()
@@ -1311,7 +1311,7 @@ private struct SignInHome: View {
                                         }
                                         .frame(width: 54, height: 54)
                                         .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
-                                        Text(way.0 == .passkey ? "通行密钥" : way.1)
+                                        Text(way.0 == .passkey ? say("通行密钥", "Passkey") : way.1)
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                         if model.lastSignInWay == way.0.rawValue {
@@ -1342,7 +1342,7 @@ private struct SignInHome: View {
                 NavigationLink {
                     OwnNetworksView()
                 } label: {
-                    Text("用自己的网络（Headscale、WireGuard 等）")
+                    Text(say("用自己的网络（Headscale、WireGuard 等）", "Use your own network (Headscale, WireGuard…)"))
                         .font(.subheadline)
                 }
                 .padding(.top, 26)

@@ -13,7 +13,20 @@ struct TerminalsView: View {
     @AppStorage(ManualOrder.key) private var orderRaw = ""
     @AppStorage(FoldedLists.key) private var foldedRaw = "[]"
 
+    /// No computer and no server yet: the 电脑 page's guide, not an empty one.
+    private var nothing: Bool {
+        connected == nil && model.sshHosts.isEmpty && model.computers.mine.isEmpty && model.terminalPath.isEmpty
+    }
+
     var body: some View {
+        if nothing {
+            NavigationStack { ComputerList(embedded: true, title: say("终端", "Terminal")) }
+        } else {
+            page
+        }
+    }
+
+    private var page: some View {
         NavigationStack(path: $model.terminalPath) {
             Group {
                 if sorting { SortPage(sort: $sort, orderRaw: $orderRaw, groups: groups) } else { list }

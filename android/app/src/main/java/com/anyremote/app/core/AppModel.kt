@@ -156,6 +156,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             saved = collapseReplaced(list)
             if (saved.size != list.size) persistSaved()
         }
+        // Whoever has connected before isn't taught the gestures.
+        if (saved.isNotEmpty() && !prefs.contains(GESTURE_HINT_KEY)) prefs.edit().putBoolean(GESTURE_HINT_KEY, true).apply()
         tailnet.startIfOn()
         wireguard.startIfOn()
         // The account's computers came or changed: the new ones are looked for too.
@@ -399,6 +401,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 rttMs = runCatching { json.parseToJsonElement(payload).jsonObject["ms"]?.jsonPrimitive?.int }.getOrNull()
             }
             Mobilecore.EventNearby -> {
+                if (testNearby != null && payload != testNearby) return
                 val list = runCatching { json.decodeFromString(ListSerializer(NearbyHost.serializer()), payload) }.getOrNull() ?: return
                 val me = deviceId
                 nearby = list.filter { it.hostId != me }.sortedBy { it.name }
@@ -414,6 +417,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 updateOnTop()
             }
         }
+    }
+
+    /// Debug builds only: these computers instead of what is really found on this network ("[]": none).
+    private var testNearby: String? = null
+
+    fun testNearby(list: String) {
+        testNearby = list
+        handle(Mobilecore.EventNearby, list)
     }
 
     /// How the connection gets there.
@@ -540,7 +551,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             return
         }
         streaming = null
-        connect(endpoints(c), c.id, ask = true)
+        // The first computer ever: its screen is what the person came to see.
+        val first = saved.isEmpty() && c.nearby?.hasGui != false
+        if (first) { wantedTerminal = null; wantedPlace = c.id to ComputerPlace.DESKTOP }
+        connect(endpoints(c), c.id, ask = true, keepWanted = first)
     }
 
     fun pickedWay(hostId: String): ConnectWay = ConnectWay.of(prefsOf(hostId).way)
@@ -552,7 +566,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /// Screen sharing and SSH of computers without AnyRemote, not added yet.
     val foundServers: List<FoundService>
-        get() = FoundService.strangers(services.found, (computers.first + computers.second).map { namesOf(it) to endpoints(it).split(",") }, ssh.hosts.map { it.addr })
+        get() = if (testNearby != null) emptyList() else FoundService.strangers(services.found, (computers.first + computers.second).map { namesOf(it) to endpoints(it).split(",") }, ssh.hosts.map { it.addr })
 
     /// Over the computer's own screen sharing or SSH: at once when it was added, else who signs in is asked first.
     private fun open(c: Computer, way: ConnectWay) {

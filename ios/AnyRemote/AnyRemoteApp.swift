@@ -52,23 +52,23 @@ struct RootView: View {
     var body: some View {
         TabView(selection: $model.tab) {
             NavigationStack {
-                ComputerList(embedded: true, title: "电脑")
+                ComputerList(embedded: true, title: say("电脑", "Computers"))
             }
                 // Nothing on it is typed into: a keyboard going away on another tab must not leave
                 // the page cut short, with a blank where the keyboard was.
                 .ignoresSafeArea(.keyboard)
-                .tabItem { Label("电脑", systemImage: "laptopcomputer") }
+                .tabItem { Label(say("电脑", "Computers"), systemImage: "laptopcomputer") }
                 .tag(AppModel.Tab.computers)
             WindowsView()
-                .tabItem { Label("窗口", systemImage: "macwindow") }
+                .tabItem { Label(say("窗口", "Windows"), systemImage: "macwindow") }
                 .badge(model.windowsNeedingYou) // only what wants you: a yes/no, or a finished task
                 .tag(AppModel.Tab.windows)
             TerminalsView()
-                .tabItem { Label("终端", systemImage: "apple.terminal") }
+                .tabItem { Label(say("终端", "Terminal"), systemImage: "apple.terminal") }
                 .badge(model.terminalsNeedingYou)
                 .tag(AppModel.Tab.terminals)
             MeView()
-                .tabItem { Label("设置", systemImage: "gearshape") }
+                .tabItem { Label(say("设置", "Settings"), systemImage: "gearshape") }
                 .badge(model.approvals.count)
                 .tag(AppModel.Tab.me)
         }

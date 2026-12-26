@@ -348,24 +348,24 @@ data class ConnectFailure(
     val offerFeedback: Boolean = false,
 ) {
     companion object {
-        fun of(s: ConnectionState, signedOut: Boolean, onTailscale: Boolean = false): ConnectFailure = when (s.errorCode) {
+        fun of(s: ConnectionState, signedOut: Boolean, onTailscale: Boolean = false): ConnectFailure = when (s.errorCode) { // the core says why in Chinese
             Mobilecore.ErrCodeNotOnAccount -> ConnectFailure(
-                "需登录", if (signedOut) "手机和电脑要登录同一个账号。" else "这台电脑没登录你的账号。", "",
+                say("需登录", "Sign in"), if (signedOut) say("手机和电脑要登录同一个账号。", "Sign in to the same account on both.") else say("这台电脑没登录你的账号。", "This computer isn't signed in to your account."), "",
                 offerSignIn = signedOut, answered = true,
             )
             Mobilecore.ErrCodeWrongHost -> ConnectFailure(
-                "不是这台", "这个地址上不是你要连的电脑，已停止连接。",
-                "电脑重装过的话，删掉它再重新添加。",
+                say("不是这台", "Not this one"), say("这个地址上不是你要连的电脑，已停止连接。", "Another computer answered at this address, so it stopped."),
+                say("电脑重装过的话，删掉它再重新添加。", "If you reinstalled the computer, delete it here and add it again."),
                 offerFeedback = true,
             )
             Mobilecore.ErrCodeDenied -> ConnectFailure(
-                "连不上", if ("被允许" in s.errorMessage || "还没在" in s.errorMessage) "电脑上还没点「允许」。" else s.errorMessage, // an older computer says it at length
-                if ("太旧" in s.errorMessage) "" else "过半分钟再点「重新连接」。", answered = true,
+                say("连不上", "Can't connect"), if ("被允许" in s.errorMessage || "还没在" in s.errorMessage) say("电脑上还没点「允许」。", "Allow wasn't clicked on the computer.") else s.errorMessage, // an older computer says it at length
+                if ("太旧" in s.errorMessage) "" else say("过半分钟再点「重新连接」。", "Wait half a minute, then tap Reconnect."), answered = true,
             )
-            Mobilecore.ErrCodeSelf -> ConnectFailure("连不上", s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："), "")
+            Mobilecore.ErrCodeSelf -> ConnectFailure(say("连不上", "Can't connect"), say(s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："), "That is this phone."), "")
             else -> ConnectFailure(
-                "连不上", s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："),
-                "看看电脑是不是开着、连着网。",
+                say("连不上", "Can't connect"), say(s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："), "The computer may be off, or not on this network."),
+                say("看看电脑是不是开着、连着网。", "Check that it is on and online."),
                 offerTailscale = !onTailscale,
                 offerFeedback = true,
             )

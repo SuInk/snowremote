@@ -146,6 +146,13 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
     /// Signed in on this phone (it may still be waiting to be let in).
     var signedIn by mutableStateOf(false)
         private set
+
+    /// Debug builds only: signed in to an account with no computer on it, without asking the service.
+    fun testSignedIn() {
+        signedIn = true
+        status = AccountStatus(deviceStatus = "active")
+    }
+
     var username by mutableStateOf("")
         private set
     var status by mutableStateOf<AccountStatus?>(null)
