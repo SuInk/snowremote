@@ -656,7 +656,7 @@ private struct BarTab: View {
                 .frame(width: 44, height: 76, alignment: .trailing)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncy)
         .accessibilityLabel(hidden ? "显示工具栏" : "收起工具栏")
     }
 }
@@ -935,7 +935,8 @@ private struct StreamControls<Back: View>: View {
         .padding(.horizontal, 8)
         .padding(.bottom, 2)
         .fixedSize(horizontal: false, vertical: true)
-        .transition(.opacity)
+        .animation(Bounce.panel, value: what) // from one to another it grows or shrinks
+        .transition(.panel)
     }
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
@@ -999,7 +1000,7 @@ private struct StreamControls<Back: View>: View {
             .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.4), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])) }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncy)
     }
 
     /// One of them, doing what its button in the row does.
@@ -1029,7 +1030,7 @@ private struct StreamControls<Back: View>: View {
         case .home: tile(item) { homeScreenHelp = true }
         case .share:
             ShareLink(item: appLink.url) { PanelTile(symbol: item.symbol, name: item.title) }
-                .buttonStyle(.plain)
+                .buttonStyle(.bouncy)
                 .accessibilityLabel("分享直达链接")
         }
     }
@@ -1042,7 +1043,7 @@ private struct StreamControls<Back: View>: View {
         } label: {
             PanelTile(symbol: item.symbol(os: model.snapshot?.host.os), name: item.title, on: on)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncy)
         .accessibilityLabel(item.title)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -1064,7 +1065,7 @@ private struct StreamControls<Back: View>: View {
                                     .font(.system(size: 18)).padding(5)
                             }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.bouncy)
                     .accessibilityLabel("加上\(item.title)")
                 }
             }
@@ -1197,7 +1198,7 @@ private struct StreamControls<Back: View>: View {
                 Image(systemName: "minus.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, .red)
                     .font(.system(size: 16)).frame(width: 20, height: 20, alignment: .topTrailing).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.bouncyIcon)
             .accessibilityLabel("去掉\(item.title)")
         }
         .accessibilityElement(children: .contain)
@@ -1240,7 +1241,7 @@ private struct StreamControls<Back: View>: View {
                     .frame(minHeight: 52)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.bouncyCard)
                 if w.windowID != list.last?.windowID { Divider().overlay(Color.white.opacity(0.15)) }
             }
         }
@@ -1367,7 +1368,7 @@ private struct StreamControls<Back: View>: View {
                 .frame(minWidth: 34, minHeight: 34)
                 .contentShape(Rectangle())
         }
-        .glassButtonStyle()
+        .buttonStyle(.plain) // typed on: it stays put
         .buttonBorderShape(.capsule)
         .tint(selected ? .accentColor : .white)
     }
@@ -1382,7 +1383,7 @@ private struct StreamControls<Back: View>: View {
         } label: {
             PanelTile(symbol: symbol, name: name, on: on)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncy)
         .accessibilityLabel(name)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -1451,7 +1452,7 @@ private struct StreamControls<Back: View>: View {
             .background(on ? Color.white.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncy)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
@@ -1555,7 +1556,7 @@ private struct StreamControls<Back: View>: View {
                 .background(on ? Color.accentColor : Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncy)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
@@ -1609,7 +1610,7 @@ private struct StreamControls<Back: View>: View {
                     .frame(minHeight: 52)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.bouncyCard)
             }
         }
         return VStack(spacing: 0) {

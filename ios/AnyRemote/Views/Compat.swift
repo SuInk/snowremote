@@ -74,7 +74,7 @@ private struct GlassButtonStyle: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         if inBar {
-            content.buttonStyle(.plain).contentShape(Rectangle())
+            content.buttonStyle(.bouncyIcon).contentShape(Rectangle())
         } else if #available(iOS 26.0, *) {
             content.buttonStyle(.glass)
         } else {

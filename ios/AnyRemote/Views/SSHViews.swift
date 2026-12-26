@@ -103,7 +103,7 @@ struct FoundServersSection: View {
                         }
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.bouncyCard)
                 }
             }
         }
@@ -129,7 +129,7 @@ private struct ServerRow: View {
     var body: some View {
         HStack(spacing: 0) {
             Button { screens.opened = host } label: { SSHHostRow(host: host).contentShape(Rectangle()) }
-                .buttonStyle(.plain)
+                .buttonStyle(.bouncyCard)
             if dots { HeaderDots(name: host.displayTitle) { menu } }
         }
         .swipeActions {

@@ -23,7 +23,14 @@ import XCTest
     func testStaysWithinItsButtons() {
         XCTAssertEqual(CardSwipe.shift(rest: 0, drag: 50, open: 152), 0) // never to the right
         XCTAssertEqual(CardSwipe.shift(rest: 0, drag: -60, open: 152), -60)
-        XCTAssertEqual(CardSwipe.shift(rest: -152, drag: -500, open: 152), -182)
+        XCTAssertEqual(CardSwipe.shift(rest: -152, drag: 40, open: 152), -112)
+        // Past them it follows less and less.
+        let one = CardSwipe.shift(rest: -152, drag: -50, open: 152), two = CardSwipe.shift(rest: -152, drag: -100, open: 152)
+        XCTAssertLessThan(one, -165)
+        XCTAssertGreaterThan(one, -202)
+        XCTAssertLessThan(two, one)
+        XCTAssertLessThan(one - two, -152 - one)
+        XCTAssertGreaterThan(CardSwipe.shift(rest: -152, drag: -5000, open: 152), -152 - CardSwipe.room)
     }
 
     func testOpensOrGoesBack() {

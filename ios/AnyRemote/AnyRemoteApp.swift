@@ -99,7 +99,7 @@ struct RootView: View {
                     model.gotNotice = nil
                     model.chatSheet = true
                 } label: { ClipCapsule(text: n + " · 查看", symbol: "tray.and.arrow.down") }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.bouncy)
                     .padding(.top, 8)
             } else if let n = model.clipNotice, model.streaming == nil {
                 ClipCapsule(text: n).padding(.top, 8)

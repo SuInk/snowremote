@@ -228,7 +228,7 @@ struct HeaderPlus: View {
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncyIcon)
         .padding(.vertical, -6)
         .padding(.trailing, -10)
         .accessibilityLabel(label)

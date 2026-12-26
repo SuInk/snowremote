@@ -501,7 +501,7 @@ struct VoiceBar: View {
                     }
                     .barLabel(tint: .red)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.bouncy)
                 .accessibilityLabel(toWindow ? "填入" : "发送")
                 if let t = toggleApp {
                     autoToggleButton(t.id, isOn: t.submit)
@@ -517,7 +517,7 @@ struct VoiceBar: View {
                 Button { voice.start(model, hears: hears) } label: {
                     Label(what, systemImage: "checkmark.circle.fill").lineLimit(1).barLabel(tint: .green.opacity(0.45))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.bouncy)
             case .typed(let what):
                 side("完成", "xmark") { voice.cancel() }
                 Text(what).font(.footnote).lineLimit(2).foregroundStyle(.white).frame(maxWidth: .infinity, alignment: .leading)
@@ -558,7 +558,7 @@ struct VoiceBar: View {
 
     private func main(_ title: String, _ symbol: String, tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) { Label(title, systemImage: symbol).barLabel(tint: tint) }
-            .buttonStyle(.plain)
+            .buttonStyle(.bouncy)
     }
 
     private func side(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
@@ -569,7 +569,7 @@ struct VoiceBar: View {
                 .frame(width: 48, height: 48)
                 .background(.white.opacity(0.16), in: Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncyIcon)
         .accessibilityLabel(title)
     }
 
@@ -600,7 +600,7 @@ struct VoiceBar: View {
                 .frame(height: 48)
                 .background(isOn ? Color.accentColor.opacity(0.75) : .white.opacity(0.16), in: Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncy)
         .accessibilityLabel(isOn ? "已开启自动回车发送，点击改为仅填入" : "当前仅填入文字，点击开启自动回车发送")
     }
 }

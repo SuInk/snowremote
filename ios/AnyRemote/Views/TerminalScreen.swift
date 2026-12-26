@@ -183,7 +183,7 @@ struct TerminalScreen: View {
                     .frame(width: 44, height: 40)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.bouncyIcon)
             .padding(.trailing, 6)
             .accessibilityLabel("新建终端")
         }
@@ -208,7 +208,7 @@ struct TerminalScreen: View {
             .background(on ? Color.white.opacity(0.24) : Color.white.opacity(0.08), in: Capsule())
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncy)
         .fixedSize(horizontal: true, vertical: false)
         .accessibilityLabel([t.name, status?.text ?? ""].filter { !$0.isEmpty }.joined(separator: "，"))
         .accessibilityAddTraits(on ? .isSelected : [])
@@ -256,7 +256,7 @@ struct TerminalScreen: View {
         } label: {
             BarButton(symbol: symbol, name: name, on: on)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncyIcon)
         .accessibilityLabel(name)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -335,7 +335,7 @@ struct TerminalScreen: View {
                 .frame(width: 48, height: 48)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncyIcon)
         .accessibilityLabel(name)
     }
 
@@ -362,7 +362,7 @@ struct TerminalScreen: View {
         .barGlass(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .padding(.horizontal, 8)
         .padding(.bottom, 8)
-        .transition(.opacity)
+        .transition(.panel)
     }
 
     private func heading(_ name: String) -> some View {
@@ -376,7 +376,7 @@ struct TerminalScreen: View {
         } label: {
             PanelTile(symbol: symbol, name: name, on: on)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncy)
         .accessibilityLabel(name)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -404,7 +404,7 @@ struct TerminalScreen: View {
                     .background(Color.white.opacity(on ? 0.24 : 0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.bouncyCard)
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
