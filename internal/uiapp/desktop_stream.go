@@ -231,7 +231,7 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 			ui.Row(c).Gap(2).Shrink(0).AlignItems(ui.Center).Children(func() {
 				barMenu(barIcon(c, "ds-keys", "keyboard", svgKeyboard, tr("快捷键"), false), 200, func(m *ui.Menu) { a.buildShortcutsMenu(m, win) })
 				if barIcon(c, "ds-send", "square.and.arrow.up", svgUpload, tr("传文件"), false).Clicked() {
-					a.pickAndSendFiles()
+					a.pickAndSendFiles(a.computerChat())
 				}
 				barMenu(barIcon(c, "ds-more", "ellipsis", svgMore, tr("更多"), false), 228, func(m *ui.Menu) { a.buildDesktopStreamMenu(c, m, win) })
 			})

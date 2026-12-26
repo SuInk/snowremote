@@ -100,6 +100,68 @@ func TestClipboardBothWays(t *testing.T) {
 	}
 }
 
+// Text sent to a phone reaches it, and is what the phone gets when it asks, not what was copied here
+// before; copying something here makes that the news again. What the phone sends is told of.
+func TestSendText(t *testing.T) {
+	plat := &clipProvider{text: "早先复制的", chg: 1}
+	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir(), FixedPIN: "246810", Platform: plat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	told, online := make(chan string, 4), make(chan string, 4)
+	srv.OnTextReceived(func(id, _, text string) { told <- id + " " + text })
+	srv.OnDeviceOnline(func(id, _ string) { online <- id })
+	if err := srv.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Shutdown()
+	got := make(chan string, 4)
+	next := func(ch chan string, want string) {
+		t.Helper()
+		select {
+		case s := <-ch:
+			if s != want {
+				t.Fatalf("got %q, want %q", s, want)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("no %q", want)
+		}
+	}
+	phone, _ := auth.LoadOrCreateStore(t.TempDir(), "")
+	id := phone.Identity().DeviceID
+	if srv.SendText(id, "x") == nil {
+		t.Fatal("sent to a phone that isn't there")
+	}
+	cli, _, err := clientconn.Connect(clientconn.ConnectOptions{
+		Endpoint: "127.0.0.1:" + itoa(srv.Port()), PIN: "246810", Store: phone,
+		Callbacks: clientconn.Callbacks{OnClipboard: func(s string) { got <- s }},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close()
+	next(online, id)
+	if err := srv.SendText(id, "发给手机"); err != nil {
+		t.Fatal(err)
+	}
+	next(got, "发给手机")
+	_ = cli.RequestClipboard()
+	next(got, "发给手机")
+	if plat.get() != "早先复制的" {
+		t.Fatalf("this computer's clipboard became %q", plat.get())
+	}
+	_ = plat.WriteClipboard("新复制的")
+	_ = cli.RequestClipboard()
+	next(got, "新复制的")
+	_ = cli.SyncClipboard("手机写的")
+	next(told, id+" 手机写的")
+	if srv.SendText(id, strings.Repeat("x", protocol.MaxClipboardText+1)) == nil {
+		t.Fatal("too much text was sent")
+	}
+}
+
 func itoa(n int) string { return strconv.Itoa(n) }
 
 func waitFor(t *testing.T, ok func() bool) {

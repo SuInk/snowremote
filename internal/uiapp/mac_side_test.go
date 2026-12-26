@@ -120,7 +120,11 @@ func TestRemovePairedPhone(t *testing.T) {
 	}
 	pump(t, tt, 200*time.Millisecond, func() bool { return false })
 	snap(t, tt, "remove_page.png")
-	if err := tt.Click("移除设备"); err != nil {
+	if err := tt.Click("更多"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, 200*time.Millisecond, func() bool { return false })
+	if err := tt.Click("移除设备…"); err != nil {
 		t.Fatal(err)
 	}
 	pump(t, tt, 300*time.Millisecond, func() bool { return false })
