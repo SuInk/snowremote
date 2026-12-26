@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -570,6 +571,7 @@ func (a *App) desktopStreamInput(ev ui.InputEvent, winID uint32, w, h float32, f
 		if !ok {
 			return false
 		}
+		key, mods, _ = remoteCombo(a.snapshot.Host.OS, key, mods)
 		if key == "v" && a.settings.AutoClipboardSync {
 			a.PushClipboardToRemote()
 		}
@@ -597,8 +599,16 @@ func (a *App) releaseDesktopInput() {
 var localOS = runtime.GOOS
 
 // remoteMods names the modifiers held, as the connected computer reads them; 交换 Ctrl/⌘ swaps those
-// two. A Windows or Linux keyboard on a Mac has them swapped always: Ctrl+C there means ⌘C.
+// two. A Windows or Linux keyboard on a Mac has them swapped always: Ctrl+C there means ⌘C. Between two
+// PCs each key is the same one there, the Windows key too ("cmd" would be Ctrl).
 func (a *App) remoteMods(m ui.Modifiers) []string {
+	if localOS != "darwin" && pcKeys(a.snapshot.Host.OS) {
+		mods := modNames(m, false)
+		if i := slices.Index(mods, "cmd"); i >= 0 {
+			mods[i] = "win"
+		}
+		return mods
+	}
 	pcOnMac := localOS != "darwin" && a.snapshot.Host.OS == "darwin"
 	return modNames(m, a.settings.SwapCtrlCmd || pcOnMac)
 }

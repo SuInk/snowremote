@@ -12,8 +12,24 @@ import org.junit.Test
 /// The same cases as the iPhone app's StreamKeysTests.swift.
 class StreamKeysTest {
     @Test fun commandIsThirdAndShortcutsComeLast() {
-        assertEquals(listOf("Esc", "Tab", "⌘"), StreamKey.all.take(3).map { it.label })
-        assertTrue(StreamKey.all.dropWhile { it.modifiers.isEmpty() }.all { it.modifiers.isNotEmpty() })
+        for ((os, command) in listOf("darwin" to "⌘", "windows" to "Ctrl", "linux" to "Ctrl")) {
+            val all = StreamKey.all(os)
+            assertEquals(listOf("Esc", "Tab", command), all.take(3).map { it.label })
+            assertEquals(1, all.count { it.isCommand })
+            assertEquals(all.size, all.map { it.label }.toSet().size)
+            assertTrue(all.dropWhile { it.modifiers.isEmpty() }.all { it.modifiers.isNotEmpty() })
+        }
+    }
+
+    @Test fun aPCHasItsOwnKeys() {
+        val windows = StreamKey.all("windows")
+        val linux = StreamKey.all("linux")
+        assertTrue((windows + linux).none { "⌘" in it.label })
+        assertEquals(listOf("alt"), windows.first { it.label == "Alt+Tab" }.modifiers)
+        assertEquals(StreamKey("Win", "escape", listOf("ctrl")), windows.last())
+        assertTrue(linux.none { it.label == "Win" })
+        assertEquals(StreamKey.all("darwin"), StreamKey.all(null))
+        assertEquals(StreamKey.all("darwin"), StreamKey.all(""))
     }
 
     @Test fun commandGoesWithThePlainKeysOnly() {

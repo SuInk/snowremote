@@ -424,7 +424,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             StreamBarItem.MOUSE -> RowButton(
                 cell, if (pointer) Icons.Outlined.Mouse else Icons.Outlined.TouchApp, if (pointer) "鼠标" else "触摸", on = over == Over.MOUSE,
             ) { toggle(Over.MOUSE) }
-            StreamBarItem.KEYS -> RowButton(cell, item.icon, item.title, on = over == Over.KEYS) { toggle(Over.KEYS) }
+            StreamBarItem.KEYS -> RowButton(cell, item.icon(model.snapshot?.host?.os), item.title, on = over == Over.KEYS) { toggle(Over.KEYS) }
             // 分屏: another window of the computer below this one, both live.
             StreamBarItem.SPLIT -> RowButton(cell, item.icon, item.title, on = split != null || over == Over.SPLIT) { toggle(Over.SPLIT) }
             // Pasted into the window shown; the whole desktop only saves.
@@ -617,7 +617,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
                 ) {
-                    StreamKey.all.forEach { k -> KeyChip(k.label, barTurned, on = k == StreamKey.COMMAND && input.command) { input.press(k) } }
+                    StreamKey.all(model.snapshot?.host?.os).forEach { k -> KeyChip(k.label, barTurned, on = k.isCommand && input.command) { input.press(k) } }
                 }
                 if (!skydive && voice.isIdle) CompositionLocalProvider(LocalRowHeld provides ::customize, LocalBarTurned provides barTurned) { BoxWithConstraints(Modifier.fillMaxWidth().padding(8.dp)) {
                     // On a small phone the buttons move closer together; with more of them added than
@@ -662,9 +662,9 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         // Keys, clicks and how the picture shows stay open: one is tried after another.
         if (over == Over.KEYS && quiet) Panel(overPanel, panelMax) {
             PanelTitle("快捷键", null, "收起", close)
-            StreamKey.all.chunked(4).forEach { row ->
+            StreamKey.all(model.snapshot?.host?.os).chunked(4).forEach { row ->
                 PanelRow {
-                    row.forEach { k -> KeyTile(k.label, on = k == StreamKey.COMMAND && input.command) { input.press(k) } }
+                    row.forEach { k -> KeyTile(k.label, on = k.isCommand && input.command) { input.press(k) } }
                     repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
@@ -797,7 +797,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                 PanelRow {
                     row.forEach { item ->
                         Box(Modifier.weight(1f)) {
-                            Row { PanelTile(item.icon, item.title, description = "加上${item.title}") { changeBar(bar.append(item)) } }
+                            Row { PanelTile(item.icon(model.snapshot?.host?.os), item.title, description = "加上${item.title}") { changeBar(bar.append(item)) } }
                             Badge(Icons.Filled.AddCircle, Color(0xFF30D158), Modifier.align(Alignment.TopEnd).padding(5.dp))
                         }
                     }
@@ -1054,7 +1054,7 @@ private fun CustomRow(
                             .clip(RoundedCornerShape(12.dp))
                             .background(if (picked == item) MaterialTheme.colorScheme.primaryContainer else if (held == item) Color.White.copy(alpha = 0.2f) else Color.Transparent)
                             .tapped(item.title, picked == item) { onPick(item) },
-                    ) { Face(item.icon, item.title, item == StreamBarItem.APPS) }
+                    ) { Face(item.icon(model.snapshot?.host?.os), item.title, item == StreamBarItem.APPS) }
                     Box(contentAlignment = Alignment.TopEnd, modifier = Modifier.offset(x = -(cell / 2 - 28.dp).coerceAtLeast(0.dp)).width(0.dp).height(ROW_HEIGHT).zIndex(2f)) { // by its icon, however wide the cell
                         Box(
                             contentAlignment = Alignment.TopEnd,
@@ -2293,7 +2293,7 @@ private class InputSender(private val model: AppModel, private val windowId: Lon
     var command by mutableStateOf(false)
 
     /// A key of 快捷键; ⌘ goes down for the next one, or up again.
-    fun press(k: StreamKey) = if (k == StreamKey.COMMAND) command = !command else key(k.name, k.modifiers)
+    fun press(k: StreamKey) = if (k.isCommand) command = !command else key(k.name, k.modifiers)
 
     fun key(name: String, given: List<String>) {
         stopFling()

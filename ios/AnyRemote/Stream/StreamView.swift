@@ -1019,7 +1019,7 @@ private struct StreamControls<Back: View>: View {
             if !stays { over = nil }
             f()
         } label: {
-            PanelTile(symbol: item.symbol, name: item.title, on: on)
+            PanelTile(symbol: item.symbol(os: model.snapshot?.host.os), name: item.title, on: on)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(item.title)
@@ -1037,7 +1037,7 @@ private struct StreamControls<Back: View>: View {
             LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(otherItems) { item in
                     Button { change { $0.append(item) } } label: {
-                        PanelTile(symbol: item.symbol, name: item.title)
+                        PanelTile(symbol: item.symbol(os: model.snapshot?.host.os), name: item.title)
                             .overlay(alignment: .topTrailing) {
                                 Image(systemName: "plus.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, .green)
                                     .font(.system(size: 18)).padding(5)
@@ -1161,7 +1161,7 @@ private struct StreamControls<Back: View>: View {
 
     private func customButton(_ item: StreamBarItem, at i: Int, of count: Int, width: CGFloat) -> some View {
         Group {
-            if item == .apps { barFace(on: false) } else { BarIcon(symbol: item.symbol) }
+            if item == .apps { barFace(on: false) } else { BarIcon(symbol: item.symbol(os: model.snapshot?.host.os)) }
         }
         .named(item.title)
         .frame(width: width, height: streamRowHeight - 4)
@@ -1249,7 +1249,7 @@ private struct StreamControls<Back: View>: View {
             .named(item.title)
         case .display: tab(.display, item.symbol, item.title).named(item.title)
         case .mouse: tab(.mouse, session.pointer ? "cursorarrow" : "hand.point.up.left", "鼠标", name: session.pointer ? "鼠标" : "触摸").named(session.pointer ? "鼠标" : "触摸")
-        case .keys: tab(.keys, "command", "按键", name: "快捷键").named("快捷键")
+        case .keys: tab(.keys, item.symbol(os: model.snapshot?.host.os), "按键", name: "快捷键").named("快捷键")
         case .split: opens(.split, below == nil ? "rectangle.split.1x2" : "rectangle.split.1x2.fill", "分屏")
         case .files: opens(.files, "paperclip", "传文件")
         case .skydive: action(item.symbol, item.title) {
@@ -1614,15 +1614,18 @@ private struct StreamControls<Back: View>: View {
         }
     }
 
+    /// The connected computer's own keys: ⌘ on a Mac, Ctrl on a PC.
+    private var keys: [StreamKey] { StreamKey.all(os: model.snapshot?.host.os) }
+
     // 快捷键: it stays open, one is pressed after another.
     private var keysPanel: some View {
         VStack(spacing: 6) {
             heading("快捷键", left: nil, done: close)
             LazyVGrid(columns: columns, spacing: 8) {
-                ForEach(StreamKey.all, id: \.label) { k in
-                    let held = k == .command && active.command
+                ForEach(keys, id: \.label) { k in
+                    let held = k.isCommand && active.command
                     customAction(k.label, on: held) { press(k) }
-                        .accessibilityLabel(k == .command ? "Command" : k.label)
+                        .accessibilityLabel(k.label == "⌘" ? "Command" : k.label)
                         .accessibilityAddTraits(held ? .isSelected : [])
                 }
             }
@@ -1648,18 +1651,18 @@ private struct StreamControls<Back: View>: View {
 
     @ViewBuilder
     private var keyChips: some View {
-        ForEach(StreamKey.all, id: \.label) { k in
-            let held = k == .command && active.command
+        ForEach(keys, id: \.label) { k in
+            let held = k.isCommand && active.command
             chip(k.label, selected: held) { press(k) }
                 .background(held ? Color.accentColor : .clear, in: Capsule())
-                .accessibilityLabel(k == .command ? "Command" : k.label)
+                .accessibilityLabel(k.label == "⌘" ? "Command" : k.label)
                 .accessibilityAddTraits(held ? .isSelected : [])
         }
     }
 
     /// ⌘ goes down for the next key, or up again.
     private func press(_ k: StreamKey) {
-        if k == .command { active.command.toggle() } else { active.key(k.name, modifiers: k.modifiers) }
+        if k.isCommand { active.command.toggle() } else { active.key(k.name, modifiers: k.modifiers) }
     }
 }
 

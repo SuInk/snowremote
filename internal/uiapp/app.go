@@ -573,8 +573,14 @@ func (a *App) ResizeRemoteWindowTo(windowID uint32, w, h float64) {
 	}()
 }
 
+// SendRemoteShortcut presses a shortcut, written as a Mac's, on the connected computer: its own system's
+// is what is pressed (remoteCombo).
 func (a *App) SendRemoteShortcut(windowID uint32, key string, mods ...string) {
 	if a.conn == nil || a.settings.ViewOnly {
+		return
+	}
+	key, mods, ok := remoteCombo(a.snapshot.Host.OS, key, mods)
+	if !ok {
 		return
 	}
 	_ = a.conn.SendInput(protocol.InputEvent{
@@ -636,6 +642,7 @@ func (a *App) AttachWindow(win *mygo.Window) {
 		}
 	})
 	win.OnFocus(a.claimSound)
+	win.OnFocus(func() { a.runUI(a.menuBarFollows) })
 	if !a.viewer {
 		a.stayInMenuBar(win)
 		a.runUI(a.syncTray) // there before the window can be closed
@@ -1387,6 +1394,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 						wasLocked := was.ScreenLocked
 						a.noteAIStatus(s)
 						a.snapshot = s
+						a.menuBarFollows()
 						a.rememberTerminals(s)
 						a.keepRecords()
 						a.noteUnlocked(was)
@@ -1646,6 +1654,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			a.rttMs, a.rttHistory = 0, nil // the last computer's
 			cli.SetPrivacy(a.settings.PrivacyCurtain)
 			a.snapshot = snap
+			a.menuBarFollows()
 			a.rememberWake(snap.Host)
 			a.rememberTerminals(snap)
 			a.noteUsed(snap.Host.HostID)
