@@ -423,10 +423,10 @@ type ICEServer struct {
 }
 
 // DefaultSTUN lists low-latency public STUN servers both ends try after their gateway's own, so
-// WebRTC can discover public endpoints and punch NAT fast both in mainland China (Mango TV, Xiaomi)
+// WebRTC can discover public endpoints and punch NAT fast both in mainland China (Bilibili, Xiaomi)
 // and globally / dual-stack IPv6 (Cloudflare) without stalling on unreachable Google STUN.
 func DefaultSTUN() []string {
-	return []string{"stun:stun.hitv.com:3478", "stun:stun.miwifi.com:3478", "stun:stun.cloudflare.com:3478"}
+	return []string{"stun:stun.chat.bilibili.com:3478", "stun:stun.miwifi.com:3478", "stun:stun.cloudflare.com:3478"}
 }
 
 // SafeICEServers keeps what a client may take from the computer it connects to: stun:, turn: and
@@ -1037,6 +1037,12 @@ type WebRTCCandidatePayload struct {
 	Candidate     string  `json:"candidate"`
 	SDPMid        *string `json:"sdpMid,omitempty"`
 	SDPMLineIndex *uint16 `json:"sdpMLineIndex,omitempty"`
+
+	// What the two ends tell each other to get through their routers (transport/punch.go), with an
+	// empty Candidate: older versions leave such a message alone.
+	NAT   string   `json:"nat,omitempty"`   // the kind of the sender's network, a transport.NAT
+	Aim   string   `json:"aim,omitempty"`   // the sender's public address, to open many ports toward
+	Aimed []uint16 `json:"aimed,omitempty"` // done; the public ports the sender was seen with before
 }
 
 // PictureUDP asks for a UDP socket on the tailnet to send pictures to (transport/tailnet_media.go),

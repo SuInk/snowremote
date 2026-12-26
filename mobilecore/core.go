@@ -36,6 +36,7 @@ import (
 	"anyremote/internal/securechan"
 	"anyremote/internal/sshconn"
 	"anyremote/internal/tailnet"
+	"anyremote/internal/transport"
 	"anyremote/internal/wgnet"
 )
 
@@ -531,6 +532,11 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 			OnBeat: func() {
 				if c.current(seq) {
 					c.refreshRoute()
+				}
+			},
+			OnDirect: func(r transport.DirectReport) {
+				if c.current(seq) {
+					c.trail.Direct(r)
 				}
 			},
 			OnRTCState: func(connected bool) {

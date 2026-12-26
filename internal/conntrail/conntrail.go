@@ -20,6 +20,7 @@ import (
 	"anyremote/internal/clientconn"
 	"anyremote/internal/securechan"
 	"anyremote/internal/tailnet"
+	"anyremote/internal/transport"
 	"anyremote/internal/wgnet"
 )
 
@@ -43,6 +44,7 @@ type Trail struct {
 	steps    []step
 	left     int // steps left out after the first ones
 	versions map[string]string
+	direct   *transport.DirectReport // of the last connection to it
 }
 
 type step struct {
@@ -67,6 +69,9 @@ func (t *Trail) Begin(key string) {
 }
 
 func (t *Trail) reset(key string) {
+	if key != t.key {
+		t.direct = nil
+	}
 	t.key, t.since, t.until, t.last, t.tries, t.steps, t.left = key, time.Now(), time.Time{}, time.Now(), 0, nil, 0
 }
 
@@ -177,6 +182,23 @@ func (t *Trail) Report(tr func(string) string, tailscale bool) string {
 	if v := t.versions[t.key]; v != "" {
 		b.WriteString("\n" + fmt.Sprintf(tr("电脑上的 AnyRemote：%s"), v))
 	}
+	if d := t.direct; d != nil {
+		way := tr("还在试")
+		switch {
+		case d.Up:
+			way = tr("成功")
+		case d.Failed:
+			way = tr("没成功")
+		}
+		line := []string{way}
+		if d.Known {
+			line = append(line, fmt.Sprintf(tr("这台设备的网络%s"), tr(networks[d.Here])))
+		}
+		if d.Told {
+			line = append(line, fmt.Sprintf(tr("电脑的网络%s"), tr(networks[d.There])))
+		}
+		b.WriteString("\n" + fmt.Sprintf(tr("画面直连：%s"), strings.Join(line, " · ")))
+	}
 	for i, s := range t.steps {
 		if i == keepFirst && t.left > 0 {
 			b.WriteString("\n" + fmt.Sprintf(tr("…中间 %d 步略去"), t.left))
@@ -199,6 +221,22 @@ func (t *Trail) Report(tr func(string) string, tailscale bool) string {
 		b.WriteString("\n- " + strings.Join(line, " · "))
 	}
 	return b.String()
+}
+
+// Direct records how the direct way of the connection that is up goes.
+func (t *Trail) Direct(r transport.DirectReport) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.direct = &r
+}
+
+// networks says how hard each kind of network is to get through.
+var networks = map[transport.NAT]string{
+	transport.NATOpen:    "有公网地址",
+	transport.NATSame:    "容易直连",
+	transport.NATVaries:  "很难直连（对称 NAT）",
+	transport.NATBlocked: "不通 UDP",
+	transport.NATUnknown: "看不出类型",
 }
 
 func seconds(tr func(string) string, d time.Duration) string {
