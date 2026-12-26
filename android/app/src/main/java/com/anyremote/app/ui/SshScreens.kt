@@ -89,6 +89,8 @@ import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.ListSort
 import com.anyremote.app.core.ManualOrder
 import com.anyremote.app.core.lists
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.anyremote.app.core.SshCommandTarget
 import com.anyremote.app.core.SshHost
 import com.anyremote.app.core.SshSession
 import com.anyremote.app.core.VoiceBar
@@ -201,9 +203,26 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, close: () -> Unit)
     var useKey by remember { mutableStateOf(editing?.usesKey ?: true) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var keyFile by remember { mutableStateOf("") }
+
+    /// Fills the form from an ssh command, or user@host:port, in the address.
+    fun takeCommand() {
+        if (kind != "ssh") return
+        val t = SshCommandTarget.parse(addr)
+        error = t.message.ifEmpty { null }
+        if (!t.ok) return
+        addr = t.addr
+        if (t.port > 0) port = t.port.toString()
+        if (t.user.isNotEmpty()) user = t.user
+        keyFile = t.keyFile
+        if (keyFile.isNotEmpty()) useKey = true
+    }
 
     fun submit() {
         if (busy) return
+        error = null
+        takeCommand() // typed rather than pasted
+        if (error != null) return
         val p = port.trim().ifEmpty { defaultPort(kind).toString() }.toIntOrNull()
         if (p == null || p !in 1..65535) { error = "端口是 1 到 65535 之间的数字"; return }
         busy = true
@@ -258,7 +277,11 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, close: () -> Unit)
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth()) {
                 OutlinedTextField(
-                    addr, { addr = it }, label = { Text("地址") }, singleLine = true, modifier = Modifier.weight(1f),
+                    addr, {
+                        val pasted = it.length > addr.length + 3
+                        addr = it
+                        if (pasted) takeCommand()
+                    }, label = { Text("地址") }, singleLine = true, modifier = Modifier.weight(1f),
                     placeholder = { Text("192.168.1.20 或 example.com") },
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
                 )
@@ -278,6 +301,13 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, close: () -> Unit)
                 name, { name = it }, label = { Text("名称（可不填）") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             )
+            if (kind == "ssh" && (editing == null || keyFile.isNotEmpty())) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    if (keyFile.isNotEmpty()) "这条命令用密钥 $keyFile 登录，先在「凭证」里添加它。" else "也可以把整条 ssh 命令粘贴到「地址」里，会自动填好。",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (kind != "ssh") {
                 Spacer(Modifier.height(12.dp))
                 Text("密码在连接时输入，可以选择记在这台手机上。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -293,7 +323,7 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, close: () -> Unit)
             if (useKey) {
                 PublicKeyBlock(model)
             } else {
-                Text("密码不会保存在手机上，每次连接时再输入。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("连接时输入，可以选择记住。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             }
             error?.let {
@@ -357,6 +387,10 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
         }
     }
     var showKey by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(s) {
+        s.wake()
+        onPauseOrDispose {}
+    }
     val h = s.host
     val voice = rememberVoiceController()
     val sshSpeechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
@@ -385,6 +419,7 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
                 val sub = when (s.phase) {
                     SshSession.Phase.WAITING, SshSession.Phase.CONNECTING -> "正在连接…"
                     SshSession.Phase.CONNECTED -> h.summaryText
+                    SshSession.Phase.RECONNECTING -> "正在重新连接…"
                     SshSession.Phase.CLOSED -> "连接已断开"
                     SshSession.Phase.FAILED -> "没有连上"
                 }
@@ -416,8 +451,16 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
                         Text("正在连接…", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+                SshSession.Phase.RECONNECTING -> Notice(
+                    Modifier.align(Alignment.BottomCenter),
+                    if (s.attempt > 1) "正在重新连接（第 ${s.attempt} 次）" else "正在重新连接…", null,
+                ) {
+                    Button(onClick = { s.wake() }) { Text("现在就连") }
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(onClick = { s.stopReconnecting() }) { Text("停止") }
+                }
                 SshSession.Phase.CLOSED -> Notice(
-                    Modifier.align(Alignment.BottomCenter), "连接已断开", null,
+                    Modifier.align(Alignment.BottomCenter), "连接已断开", s.failure,
                 ) { Button(onClick = { s.connect() }) { Text("重新连接") } }
                 SshSession.Phase.FAILED -> Notice(
                     Modifier.align(Alignment.Center), "没有连上 ${h.displayTitle}", s.failure,

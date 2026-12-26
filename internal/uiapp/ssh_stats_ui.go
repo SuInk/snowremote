@@ -26,7 +26,7 @@ func (a *App) pollSSHStats(id string, t *sshTerm) {
 		for {
 			st := s.Stats()
 			a.runUI(func() {
-				if a.sshTerms[id] == t && t.sess == s {
+				if a.sshTerms[id] == t && t.sess == s && t.retry == 0 {
 					t.stats = &st
 				}
 			})
@@ -77,8 +77,8 @@ func renderSSHStatsStrip(c *ui.Context, s *sshconn.Stats) {
 		case !s.OK:
 			ui.Text(c, tr("读不到服务器状态：")+s.Error).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 			return
-		case !s.Linux:
-			ui.Text(c, tr("不是 Linux 服务器，读不到资源占用")).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+		case !s.Usage:
+			ui.Text(c, tr("只有 Linux 和 Mac 服务器能显示资源占用")).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 			return
 		}
 		meter := func(label string, f float64, val, tip string) {
