@@ -97,6 +97,9 @@ func TestHomeLayout(t *testing.T) {
 		if in, ok := tt.Find("进入桌面"); !ok || in.X+in.W > pic.X+pic.W || in.Y+in.H > pic.Y+pic.H {
 			t.Errorf("%v: 进入桌面 at %v, off the screen at %v", sz, in, pic)
 		}
+		if shown && (pic.Y > pageBarH+homePad+44 || pic.Y < pageBarH) { // level with the conversation
+			t.Errorf("%v: the screen is at %v, not at the top", sz, pic)
+		}
 		if tt.HasText("写方案") {
 			t.Errorf("%v: its windows are on the page: %v", sz, tt.Texts())
 		}

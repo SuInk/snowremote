@@ -620,7 +620,7 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 
 	terms := a.homeTermTiles(c, d)
 	f := a.homeFrameOf(c, a.remoteScreenAspect(d.pc.ep, connected, screen), len(terms) > 0)
-	a.renderHome(c, d, f, len(terms) > 0, func() {
+	a.renderHome(c, d, f, func() {
 		if a.failedMsg != "" && !connected && !connecting {
 			ui.Row(c).FillWidth().Padding(9, 14).Gap(12).Radius(10).AlignItems(ui.Center).Background(t.Danger.Alpha(0.10)).Children(func() {
 				ui.Text(c, a.failedMsg).FontSize(12.5).TextColor(t.Danger).Grow(1).MinWidth(0)

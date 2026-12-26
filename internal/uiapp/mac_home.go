@@ -69,18 +69,13 @@ func (a *App) homeFrameOf(c *ui.Context, aspect float32, below bool) homeFrame {
 	return f
 }
 
-// renderHome lays a 主页 out: main under each other on the left, the conversation on the right. With
-// nothing below it, the screen stands in the middle.
-func (a *App) renderHome(c *ui.Context, d sideDevice, f homeFrame, below bool, main func()) {
+// renderHome lays a 主页 out: main under each other on the left, the conversation on the right.
+func (a *App) renderHome(c *ui.Context, d sideDevice, f homeFrame, main func()) {
 	a.homeChat, a.homeChatW = f.chatW > 0, f.chatW
 	// Another computer's comes in softly: the picture behind changes with it (renderAmbient).
 	ui.Row(c.Key("home-"+homeID(d))).Transition(shownMotion(c, ui.ElementTransition{Duration: homeSwitch, Colors: true, Enter: &ui.Motion{Y: 10}})).Grow(1).Basis(0).MinHeight(0).FillWidth().Padding(homePad, homePad, 0, homePad).Children(func() {
 		ui.Scroll(c.Key("home-main")).FillHeight().Grow(1).Basis(0).MinWidth(0).Children(func() {
-			col := ui.Column(c).FillWidth().Gap(homeGap).AlignItems(ui.Center).Padding(0, 0, homePad, 0)
-			if !below {
-				col.MinHeight(f.room + homePad).Justify(ui.Center)
-			}
-			col.Children(main)
+			ui.Column(c).FillWidth().Gap(homeGap).AlignItems(ui.Center).Padding(0, 0, homePad, 0).Children(main)
 		})
 		if f.chatW > 0 || a.chatDragging {
 			a.renderHomeSideHandle(c, f.chatW)

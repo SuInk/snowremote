@@ -91,7 +91,7 @@ func (a *App) renderOfflineHome(c *ui.Context, d sideDevice) {
 			})
 		})
 	}
-	a.renderHome(c, d, f, len(terms) > 0, func() {
+	a.renderHome(c, d, f, func() {
 		stage()
 		a.renderHomeTiles(c, d, terms, w, f.room-h-homeGap)
 	})
