@@ -648,7 +648,7 @@ func (a *App) openHomeWindow(hc homeComputer, win protocol.WindowInfo, viewOnly 
 		a.saveSettings()
 	}
 	if hc.main {
-		a.openWindowForLayout(win)
+		a.openWindowStream(win)
 		return
 	}
 	p := hc.peek
@@ -678,14 +678,4 @@ func (a *App) launchHomeApp(c *ui.Context, hc homeComputer, app protocol.AppEntr
 	case app.InstalledCLI && hc.main:
 		a.createAndOpenTerm(app.ID, app.Name)
 	}
-}
-
-// openWindowForLayout opens a window as the layout shows windows: as it is on the desktop, with the
-// phone's handheld console otherwise.
-func (a *App) openWindowForLayout(win protocol.WindowInfo) {
-	if a.desktop {
-		a.openWindowStreamWithMode(win, ConvertColumnSlice)
-		return
-	}
-	a.openWindowStream(win, false)
 }

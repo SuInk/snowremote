@@ -21,41 +21,20 @@ const (
 	qualityCustom
 )
 
-type scaleMode string
-
-const (
-	scaleContain   scaleMode = "contain"
-	scaleFill      scaleMode = "fill"
-	scaleScaleDown scaleMode = "scaledown"
-)
-
-// PortraitConvertMode controls how a 16:9 / 16:10 desktop landscape window transforms onto a 9:19.5 portrait phone.
-type PortraitConvertMode int
-
-const (
-	ConvertPortraitReflow PortraitConvertMode = iota // 跟随手机：将远端流式窗口重设为手机竖向比例，退出自动还原
-	ConvertColumnSlice                               // 等高分栏：高度撑满竖屏零黑边，左/中/右三栏横向切换（适合宽屏多栏 IDE）
-	ConvertHandheldSplit                             // 掌机半屏：上屏无黑边全景 + 下屏磨砂大拇指触控板与滚轮滑槽
-	ConvertRotate90                                  // 90° 满屏：免解系统方向锁，画面旋转 90° 铺满整块竖屏并逆向映射触控
-)
-
 // UserSettings persists all display, input, shortcut, and network preferences across launches.
 type UserSettings struct {
 	// Display & Encoding
-	Preset           qualityPreset       `json:"preset"`
-	PortraitMode     PortraitConvertMode `json:"portrait_mode"`
-	CustomFPS        int                 `json:"custom_fps"`
-	CustomMaxWidth   int                 `json:"custom_max_width"`
-	CustomQuality    int                 `json:"custom_quality"`
-	ScaleMode        scaleMode           `json:"scale_mode"`
-	AutoFitRemoteWin bool                `json:"auto_fit_remote_win"`
-	ShowStatsHUD     bool                `json:"show_stats_hud"`
+	Preset           qualityPreset `json:"preset"`
+	CustomFPS        int           `json:"custom_fps"`
+	CustomMaxWidth   int           `json:"custom_max_width"`
+	CustomQuality    int           `json:"custom_quality"`
+	AutoFitRemoteWin bool          `json:"auto_fit_remote_win"`
+	ShowStatsHUD     bool          `json:"show_stats_hud"`
 	// SoundOff: don't play the other computer's sound (远程声音), which is on by default.
 	SoundOff bool `json:"sound_off,omitempty"`
 
 	// Pointer, Keyboard & Clipboard
 	ViewOnly          bool    `json:"view_only"`
-	TrackpadMode      bool    `json:"trackpad_mode"`
 	ShowRemoteCursor  bool    `json:"show_remote_cursor"`
 	InvertScroll      bool    `json:"invert_scroll"`
 	ScrollSpeed       float64 `json:"scroll_speed"`
@@ -169,15 +148,12 @@ const appVersion = "0.2.5"
 func defaultUserSettings() UserSettings {
 	return UserSettings{
 		Preset:            qualityAuto,
-		PortraitMode:      ConvertColumnSlice,
 		CustomFPS:         60,
 		CustomMaxWidth:    1920,
 		CustomQuality:     80,
-		ScaleMode:         scaleContain,
 		AutoFitRemoteWin:  false,
 		ShowStatsHUD:      false,
 		ViewOnly:          false,
-		TrackpadMode:      false,
 		ShowRemoteCursor:  false,
 		InvertScroll:      false,
 		ScrollSpeed:       1.0,
@@ -213,22 +189,16 @@ func loadUserSettings(dir string) UserSettings {
 	if cfg.CustomQuality < 30 || cfg.CustomQuality > 98 {
 		cfg.CustomQuality = 80
 	}
-	if cfg.ScaleMode != scaleContain && cfg.ScaleMode != scaleFill && cfg.ScaleMode != scaleScaleDown {
-		cfg.ScaleMode = scaleContain
-	}
 	if cfg.ScrollSpeed <= 0.1 || cfg.ScrollSpeed > 5.0 {
 		cfg.ScrollSpeed = 1.0
 	}
 	if cfg.BrowserLayout != "grid" && cfg.BrowserLayout != "list" {
 		cfg.BrowserLayout = "grid"
 	}
-	if cfg.PortraitMode < ConvertPortraitReflow || cfg.PortraitMode > ConvertRotate90 {
-		cfg.PortraitMode = ConvertColumnSlice
-	}
 	// These knobs left the settings page; with no way to change them back, use the defaults.
 	d := defaultUserSettings()
 	cfg.CustomFPS, cfg.CustomMaxWidth, cfg.CustomQuality = d.CustomFPS, d.CustomMaxWidth, d.CustomQuality
-	cfg.ScaleMode, cfg.AutoFitRemoteWin = d.ScaleMode, d.AutoFitRemoteWin // ShowStatsHUD is the picture bar's 性能 switch again
+	cfg.AutoFitRemoteWin = d.AutoFitRemoteWin // ShowStatsHUD is the picture bar's 性能 switch again
 	cfg.InvertScroll, cfg.ScrollSpeed, cfg.ShowRemoteCursor = d.InvertScroll, d.ScrollSpeed, d.ShowRemoteCursor
 	if cfg.Preset == qualityCustom {
 		cfg.Preset = qualityAuto

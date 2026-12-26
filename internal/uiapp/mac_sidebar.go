@@ -383,7 +383,7 @@ func (a *App) renderSidebarInProgress(c *ui.Context) {
 				}
 			})
 			if b.Clicked() {
-				a.openWindowStreamWithMode(win, ConvertColumnSlice)
+				a.openWindowStream(win)
 			}
 		}
 		for _, s := range terms {

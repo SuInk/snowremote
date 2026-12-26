@@ -77,7 +77,7 @@ func TestMacClientPlaysSound(t *testing.T) {
 	}()
 
 	d0, _, _ := platform.AudioPlaybackStats()
-	app.openWindowStream(win, false)
+	app.openWindowStream(win)
 	pump(3*time.Second, func() bool { return false })
 	d1, q, playing := platform.AudioPlaybackStats()
 	t.Logf("window open: decoded %d, queued %d, playing %v", d1-d0, q, playing)

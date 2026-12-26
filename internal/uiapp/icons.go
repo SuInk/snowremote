@@ -60,7 +60,6 @@ var (
 	svgDownload     = fallbackSVG(`<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M20 15v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-4"/>`)
 	svgPhone        = fallbackSVG(`<rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/>`)
 	svgDevices      = fallbackSVG(`<path d="M18 14V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8h11"/><path d="M2 15h12"/><rect width="6" height="10" x="16" y="10" rx="1.3"/><path d="M19 17.5h.01"/>`)
-	svgSliders      = fallbackSVG(`<line x1="4" x2="20" y1="21" y2="21"/><line x1="4" x2="20" y1="14" y2="14"/><line x1="4" x2="20" y1="7" y2="7"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="14" r="2"/><circle cx="10" cy="21" r="2"/>`)
 	svgLock         = fallbackSVG(`<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>`)
 	svgUnlock       = fallbackSVG(`<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>`)
 	svgPower        = fallbackSVG(`<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>`)
@@ -138,22 +137,6 @@ func toolbarIconButton(c *ui.Context, symbol string, fallback *ui.SVG, tip strin
 	return b
 }
 
-// toolbarBackButton renders a macOS Finder/Screen Sharing style "< 返回" toolbar button.
-func toolbarBackButton(c *ui.Context, label string) bool {
-	t := c.Theme()
-	b := ui.ButtonBase(c).Height(28).Padding(0, 10, 0, 7).Radius(6).Shrink(0).AlignItems(ui.Center)
-	if b.Hovered() {
-		b.Background(t.SurfaceHover)
-	}
-	b.Children(func() {
-		ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
-			sf(c, "chevron.left", svgBack, 13).Color(t.Text)
-			ui.Text(c, label).FontSize(13).TextColor(t.Text).SingleLine()
-		})
-	})
-	return b.Clicked()
-}
-
 // toolbarBackIcon is the page-level back button: just the chevron, like iOS
 // navigation bars. The label stays for accessibility and tests.
 func toolbarBackIcon(c *ui.Context) bool {
@@ -166,31 +149,6 @@ func toolbarBackIcon(c *ui.Context) bool {
 		sf(c, "chevron.left", svgBack, 17).Color(t.Text)
 	})
 	return b.Clicked()
-}
-
-// toolbarMenuButton renders a labeled Apple-style toolbar pull-down button with an SF Symbol and chevron.
-func toolbarMenuButton(c *ui.Context, symbol string, fallback *ui.SVG, label string, tinted bool, build func(m *ui.Menu)) {
-	t := c.Theme()
-	b := ui.ButtonBase(c).Height(28).Padding(0, 9).Radius(6).Shrink(0).AlignItems(ui.Center)
-	if tinted {
-		b.Background(t.Accent.Alpha(0.14))
-	} else if b.Hovered() {
-		b.Background(t.SurfaceHover)
-	} else {
-		b.Background(t.Surface).Border(1, t.Border)
-	}
-	fg := t.Text
-	if tinted {
-		fg = t.Accent
-	}
-	b.Children(func() {
-		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-			sf(c, symbol, fallback, 13).Color(fg)
-			ui.Text(c, label).FontSize(12).TextColor(fg).SingleLine()
-			sf(c, "chevron.down", svgChevronDown, 9.5).Color(t.TextMuted)
-		})
-	})
-	b.Menu(build)
 }
 
 // statusDot draws a crisp 7px status indicator circle.
