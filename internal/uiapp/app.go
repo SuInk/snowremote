@@ -997,9 +997,10 @@ drained:
 	})
 }
 
-// renderBanners shows the unlock, error and new-popup strips under the top bar.
+// renderBanners shows the controlled, unlock, error and new-popup strips under the top bar.
 func (a *App) renderBanners(c *ui.Context) {
 	t := c.Theme()
+	a.renderControlledBanner(c)
 	a.renderHostPermAlert(c)
 	a.renderTopUnlockBanners(c)
 	a.renderAnnouncement(c)

@@ -1469,5 +1469,7 @@
   "Tailscale 已登录，顺便登录 AnyRemote 吗？": "Tailscale is signed in — sign in to AnyRemote too?",
   "登录同一个 AnyRemote 账号后，你的电脑和手机会自动互信，连接时免认证、无需配对。": "Signing in to the same AnyRemote account lets your computers and phones trust each other and connect automatically without auth prompts or pairing.",
   "暂不": "Not Now",
-  "配置里列出的设备可以直接连这台 Mac，无需配对。": "Devices listed in the configuration connect directly to this Mac without pairing."
+  "配置里列出的设备可以直接连这台 Mac，无需配对。": "Devices listed in the configuration connect directly to this Mac without pairing.",
+  "被控制时在应用内提醒": "Show in app when controlled",
+  "仅在 AnyRemote 窗口顶部显示，不在桌面悬浮": "Shows only at the top of the AnyRemote window, not floating over the desktop"
 }
