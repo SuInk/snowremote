@@ -31,6 +31,12 @@ func (m *microphoneStream) closeLocked() {
 	m.owner, m.out, m.id = nil, nil, ""
 }
 
+func (m *microphoneStream) inUse() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.owner != nil
+}
+
 func (m *microphoneStream) release(c *clientConn) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
