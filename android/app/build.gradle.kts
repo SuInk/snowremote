@@ -20,13 +20,25 @@ android {
         versionName = providers.gradleProperty("anyremote.versionName").orNull ?: "0.2.12"
     }
 
-    // The release key lives outside the repo, in ~/Library/Application Support/AnyRemote-signing
+    // The release key lives outside the repo, either via CI env vars (ANDROID_KEYSTORE_PATH,
+    // ANDROID_KEY_ALIAS, ANDROID_KEYSTORE_PASSWORD) or locally in ~/Library/Application Support/AnyRemote-signing
     // (signing.properties names the keystore; its password is in the login keychain under
-    // passwordKeychain). Without it, release builds fall back to the debug key; the releases that
+    // passwordKeychain). Without either, release builds fall back to the debug key; the releases that
     // scripts/build-android.sh release makes refuse that (it checks the APK's signer).
+    val envKeystore = System.getenv("ANDROID_KEYSTORE_PATH")
+    val envAlias = System.getenv("ANDROID_KEY_ALIAS")
+    val envStorePass = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+    val envKeyPass = System.getenv("ANDROID_KEY_PASSWORD")?.takeIf { it.isNotEmpty() } ?: envStorePass
     val signingDir = File(System.getProperty("user.home"), "Library/Application Support/AnyRemote-signing")
     val signingProps = File(signingDir, "signing.properties")
-    if (signingProps.isFile) {
+    if (!envKeystore.isNullOrBlank() && !envAlias.isNullOrBlank() && !envStorePass.isNullOrBlank()) {
+        signingConfigs.create("release") {
+            storeFile = File(envKeystore)
+            storePassword = envStorePass
+            keyAlias = envAlias
+            keyPassword = envKeyPass
+        }
+    } else if (signingProps.isFile) {
         val p = Properties().apply { signingProps.inputStream().use { load(it) } }
         val pass = ProcessBuilder("security", "find-generic-password", "-s", p.getProperty("passwordKeychain"), "-w")
             .start().inputStream.bufferedReader().readText().trim()
