@@ -219,7 +219,7 @@ type Core struct {
 	sshDir       string // ssh.go
 	sshMu        sync.Mutex
 	sshSt        *sshconn.Store
-	sshS         *sshconn.Session
+	sshS         *sshconn.Link
 	sshGen       uint64 // bumped by OpenSSH and CloseSSH: a dial that comes back after either is dropped
 	sshPaste     bool   // remote TUI in SSH enabled bracketed paste (\x1b[?2004h)
 	sshModeTail  []byte // trailing bytes across SSH reads for mode escape matching

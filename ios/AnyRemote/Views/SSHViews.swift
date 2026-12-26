@@ -37,38 +37,59 @@ struct SSHServersSection: View {
     }
 }
 
-/// One server, and what its menu opens. The row presents them itself: on the section, 编辑 closed again at once.
+/// What the servers of a page open. The page presents it: from a row, or the section, the screen was
+/// made anew each time the list refreshed, which ended the connection and lost the password being typed.
+final class ServerScreens: ObservableObject {
+    @Published var opened: SSHHost?
+    @Published var editing: SSHHost?
+}
+
+/// For the page an SSHServersSection is on, outside its List.
+private struct ServerPresenter: ViewModifier {
+    @EnvironmentObject private var model: AppModel
+    @StateObject private var screens = ServerScreens()
+
+    func body(content: Content) -> some View {
+        content
+            .environmentObject(screens)
+            .sheet(item: $screens.editing) { SSHHostEditor(host: $0) }
+            .fullScreenCover(item: $screens.opened) { host in
+                if host.isDesktop {
+                    RemoteDesktopScreen(host: host, core: model.core)
+                } else {
+                    SSHTerminalScreen(host: host, core: model.core)
+                }
+            }
+    }
+}
+
+extension View {
+    func presentsServers() -> some View { modifier(ServerPresenter()) }
+}
+
+/// One server, and what its menu opens.
 private struct ServerRow: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var screens: ServerScreens
     let host: SSHHost
     let dots: Bool
-    @State private var editing = false
     @State private var deleting = false
-    @State private var opened = false
 
     private var menu: some View {
-        ServerMenu(host: host, open: { opened = true }, edit: { editing = true }, delete: { deleting = true })
+        ServerMenu(host: host, open: { screens.opened = host }, edit: { screens.editing = host }, delete: { deleting = true })
     }
 
     var body: some View {
         HStack(spacing: 0) {
-            Button { opened = true } label: { SSHHostRow(host: host).contentShape(Rectangle()) }
+            Button { screens.opened = host } label: { SSHHostRow(host: host).contentShape(Rectangle()) }
                 .buttonStyle(.plain)
             if dots { HeaderDots(name: host.displayTitle) { menu } }
         }
         .swipeActions {
             Button("删除", role: .destructive) { deleting = true }
-            Button("编辑") { editing = true }.tint(.gray)
+            Button("编辑") { screens.editing = host }.tint(.gray)
         }
         .contextMenu { menu }
-        .sheet(isPresented: $editing) { SSHHostEditor(host: host) }
-        .fullScreenCover(isPresented: $opened) {
-            if host.isDesktop {
-                RemoteDesktopScreen(host: host, core: model.core)
-            } else {
-                SSHTerminalScreen(host: host, core: model.core)
-            }
-        }
         .confirmationDialog("删除「\(host.displayTitle)」？", isPresented: $deleting, titleVisibility: .visible) {
             Button("删除服务器", role: .destructive) { model.removeSSHHost(host) }
         } message: {
@@ -135,6 +156,8 @@ struct SSHHostEditor: View {
     @State private var auth: String
     @State private var kind: String
     @State private var error: String?
+    /// The name of the key an ssh command pasted signs in with.
+    @State private var keyFile = ""
 
     init(host: SSHHost) {
         original = host
@@ -180,6 +203,9 @@ struct SSHHostEditor: View {
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .onChange(of: addr) { old, new in
+                            if new.count > old.count + 3 { takeCommand() } // pasted, not typed
+                        }
                     field("端口", String(Self.defaultPort(kind)), $port)
                         .keyboardType(.numberPad)
                     field("用户名", kind == "vnc" ? "连 Mac 时填" : "必填", $user)
@@ -187,6 +213,14 @@ struct SSHHostEditor: View {
                         .autocorrectionDisabled()
                         .textContentType(.username)
                     field("名称", "可不填", $name)
+                } footer: {
+                    if kind == "ssh" {
+                        if !keyFile.isEmpty {
+                            Text("这条命令用密钥 \(keyFile) 登录，先在「凭证」里添加它。").foregroundStyle(.orange)
+                        } else if isNew {
+                            Text("也可以把整条 ssh 命令粘贴到「地址」里，会自动填好。")
+                        }
+                    }
                 }
 
                 if kind == "ssh" {
@@ -202,7 +236,7 @@ struct SSHHostEditor: View {
                     Text("登录方式")
                 } footer: {
                     if auth == "password" {
-                        Text("密码不会保存，每次连接时输入。")
+                        Text("连接时输入，可以选择记住。")
                     }
                 }
 
@@ -245,7 +279,24 @@ struct SSHHostEditor: View {
         }
     }
 
+    /// Fills the form from an ssh command, or user@host:port, in the address.
+    private func takeCommand() {
+        guard kind == "ssh",
+              let t = try? JSONDecoder().decode(SSHCommandTarget.self, from: Data(MobilecoreParseSSHCommand(addr).utf8))
+        else { return }
+        error = t.message.isEmpty ? nil : t.message
+        guard t.ok else { return }
+        addr = t.addr
+        if t.port > 0 { port = t.port == Self.defaultPort(kind) ? "" : String(t.port) }
+        if !t.user.isEmpty { user = t.user }
+        keyFile = t.key_file
+        if !keyFile.isEmpty { auth = "key" }
+    }
+
     private func save() {
+        error = nil
+        takeCommand() // typed rather than pasted
+        if error != nil { return }
         let p = port.trimmingCharacters(in: .whitespaces)
         var portNumber = Self.defaultPort(kind)
         if !p.isEmpty {
@@ -311,7 +362,10 @@ final class SSHSession: NSObject, ObservableObject {
         case hostChanged(fingerprint: String, message: String)
         case failed(code: String, message: String)
         case connected
-        case closed
+        /// The connection dropped and the core is making it again; the terminal stays.
+        case reconnecting(attempt: Int)
+        /// message is why it couldn't be made again, "" when the shell ended.
+        case closed(message: String)
     }
 
     @Published var phase: Phase = .connecting {
@@ -325,8 +379,11 @@ final class SSHSession: NSObject, ObservableObject {
     weak var view: TerminalView?
     /// Each OpenSSH gets its own number; output and closings of an older one are ignored.
     private var attempt = 0
-    private var closedAttempt = 0
+    /// What the core said of this attempt's connection before openSSH returned.
+    private var early: Phase?
     private var leaving = false
+    /// The password just typed, until the fingerprint asked about after it is answered. Never kept.
+    private var typed: (password: String, remember: Bool)?
     private var cols = 80
     private var rows = 24
 
@@ -343,6 +400,8 @@ final class SSHSession: NSObject, ObservableObject {
         }
         attempt += 1
         let n = attempt
+        if !password.isEmpty { typed = (password, remember) }
+        early = nil
         phase = .connecting
         if let view { (cols, rows) = view.openingSize }
         let sink = SSHSink(session: self, attempt: n)
@@ -368,35 +427,60 @@ final class SSHSession: NSObject, ObservableObject {
             return
         }
         guard r.ok else {
-            switch r.code {
-            case "need-password":
-                phase = .needPassword(message: r.message)
-            case "unknown-host":
-                phase = .unknownHost(fingerprint: r.fingerprint, message: r.message)
-            case "host-changed":
-                phase = .hostChanged(fingerprint: r.fingerprint, message: r.message)
-            default:
-                phase = .failed(code: r.code, message: r.message.isEmpty ? "连接失败" : r.message)
+            phase = Self.phase(for: r)
+            switch phase {
+            case .unknownHost, .hostChanged: break
+            default: typed = nil
             }
             return
         }
-        if closedAttempt == n { // the server hung up before the answer got here
-            phase = .closed
-            return
-        }
-        phase = .connected
+        typed = nil
+        phase = early ?? .connected
+        early = nil
+        guard phase == .connected else { return }
         if let t = view?.getTerminal(), TerminalView.laidOut(cols: t.cols) { core?.sshResize(t.cols, rows: t.rows) }
         _ = view?.becomeFirstResponder()
     }
 
+    private static func phase(for r: SSHResult) -> Phase {
+        switch r.code {
+        case "need-password": return .needPassword(message: r.message)
+        case "unknown-host": return .unknownHost(fingerprint: r.fingerprint, message: r.message)
+        case "host-changed": return .hostChanged(fingerprint: r.fingerprint, message: r.message)
+        default: return .failed(code: r.code, message: r.message.isEmpty ? "连接失败" : r.message)
+        }
+    }
+
+    /// The terminal is open, if only waiting for its connection to come back.
+    var live: Bool {
+        switch phase {
+        case .connected, .reconnecting: return true
+        default: return false
+        }
+    }
+
+    /// The app is back in front, or the user asks to reconnect now.
+    func wake() {
+        if live { core?.wakeSSH() }
+    }
+
+    /// Gives up on reconnecting.
+    func stopReconnecting() { core?.closeSSH() }
+
+    /// The user accepted the server's fingerprint: goes on with the password typed before it was asked.
+    func trust(_ fingerprint: String) {
+        connect(password: typed?.password ?? "", trust: fingerprint, remember: typed?.remember ?? false)
+    }
+
     /// The user gave up on a prompt: say why nothing is connected, with a way to try again.
     func cancelPrompt(_ message: String) {
+        typed = nil
         phase = .failed(code: "cancel", message: message)
     }
 
     func forgetKeyAndRetry() {
         core?.forgetSSHHostKey(host.id)
-        connect()
+        connect(password: typed?.password ?? "", remember: typed?.remember ?? false)
     }
 
     func reconnect() {
@@ -432,7 +516,7 @@ final class SSHSession: NSObject, ObservableObject {
     func close() {
         stopStats()
         leaving = true
-        if phase == .connected { core?.closeSSH() }
+        if live { core?.closeSSH() }
     }
 
     fileprivate func output(_ bytes: [UInt8], attempt n: Int) {
@@ -441,15 +525,27 @@ final class SSHSession: NSObject, ObservableObject {
         view?.showCaret()
     }
 
-    fileprivate func closed(attempt n: Int) {
-        closedAttempt = n
-        guard n == attempt, !leaving, phase == .connected else { return }
-        phase = .closed
+    fileprivate func state(_ name: String, tries: Int, result: String, attempt n: Int) {
+        guard n == attempt, !leaving else { return }
+        let next: Phase
+        switch name {
+        case "open": next = .connected
+        case "reconnecting": next = .reconnecting(attempt: tries)
+        default:
+            let r = try? JSONDecoder().decode(SSHResult.self, from: Data(result.utf8))
+            // Out of reach: what the terminal printed stays readable. A sign-in or a fingerprint is asked about.
+            if let r, r.code != "error" { next = Self.phase(for: r) } else { next = .closed(message: r?.message ?? "") }
+        }
+        switch phase {
+        case .connecting: early = next
+        case .connected, .reconnecting: phase = next
+        default: break
+        }
     }
 }
 
 /// The core's sink for one OpenSSH: hands output and the closing to the session on the main thread.
-private final class SSHSink: NSObject, MobilecoreTermSinkProtocol {
+private final class SSHSink: NSObject, MobilecoreSSHSinkProtocol {
     weak var session: SSHSession?
     let attempt: Int
 
@@ -465,9 +561,11 @@ private final class SSHSink: NSObject, MobilecoreTermSinkProtocol {
         DispatchQueue.main.async { [weak session] in session?.output(bytes, attempt: n) }
     }
 
-    func onClosed() {
+    func onState(_ phase: String?, attempt tries: Int, result: String?) {
         let n = attempt
-        DispatchQueue.main.async { [weak session] in session?.closed(attempt: n) }
+        DispatchQueue.main.async { [weak session] in
+            session?.state(phase ?? "", tries: tries, result: result ?? "", attempt: n)
+        }
     }
 }
 
@@ -481,7 +579,7 @@ extension SSHSession: TerminalViewDelegate {
         guard TerminalView.laidOut(cols: newCols) else { return }
         cols = newCols
         rows = newRows
-        if phase == .connected { core?.sshResize(newCols, rows: newRows) }
+        if live { core?.sshResize(newCols, rows: newRows) }
     }
 
     func setTerminalTitle(source: TerminalView, title: String) {}
@@ -507,6 +605,57 @@ extension SSHSession: TerminalViewDelegate {
     func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
 }
 
+/// Asks a server's password on the server's own screen. Not in an alert: those lost what was typed, as
+/// any change of the screen under one makes it anew.
+struct ServerPasswordPrompt: View {
+    let message: String
+    let connect: (_ password: String, _ remember: Bool) -> Void
+    @State private var password = ""
+    @State private var remember = true
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(spacing: 24) {
+            VStack(spacing: 14) {
+                Image(systemName: "key.horizontal.fill")
+                    .font(.system(size: 34))
+                    .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
+                Text(message).font(.headline).multilineTextAlignment(.center)
+            }
+            VStack(spacing: 0) {
+                SecureField("密码", text: $password)
+                    .textContentType(.password)
+                    .focused($focused)
+                    .submitLabel(.go)
+                    .onSubmit(go)
+                    .frame(minHeight: 50)
+                Divider()
+                Toggle("记住密码", isOn: $remember).frame(minHeight: 50)
+            }
+            .padding(.horizontal, 16)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            Button(action: go) {
+                Text("连接").font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 36)
+            }
+            .glassProminentButtonStyle()
+            .buttonBorderShape(.capsule)
+            .disabled(password.isEmpty)
+        }
+        .frame(maxWidth: 360)
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black)
+        .environment(\.colorScheme, .dark)
+        .onAppear { focused = true }
+    }
+
+    private func go() {
+        guard !password.isEmpty else { return }
+        connect(password, remember)
+    }
+}
+
 private struct SSHTerminalHost: UIViewRepresentable {
     let session: SSHSession
     let hold: Bool
@@ -529,7 +678,6 @@ struct SSHTerminalScreen: View {
     @StateObject private var voice = VoiceInput()
     /// The phone's keyboard is on screen.
     @State private var typing = false
-    @State private var password = ""
     @State private var showKey = false
 
     init(host: SSHHost, core: MobilecoreCore?) {
@@ -580,33 +728,20 @@ struct SSHTerminalScreen: View {
             voice.cancel()
             session.close()
         }
-        .onChange(of: scenePhase) { _, p in if p == .background { voice.cancelRecording() } }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in typing = true }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
-        .alert("输入密码", isPresented: passwordPrompt) {
-            SecureField("密码", text: $password)
-                .textContentType(.password)
-            Button("取消", role: .cancel) {
-                password = ""
-                session.cancelPrompt("没有输入密码，没有连接")
-            }
-            Button("连接") {
-                let p = password
-                password = ""
-                session.connect(password: p)
-            }
-            Button("连接并记住") {
-                let p = password
-                password = ""
-                session.connect(password: p, remember: true)
-            }
-        } message: {
-            if case let .needPassword(message) = session.phase { Text(message) }
+        .onChange(of: scenePhase) { _, p in
+            if p == .background { voice.cancelRecording() }
+            if p == .active { session.wake() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            // The terminal's keyboard only: a change here while a question is asked would
+            // make its alert anew.
+            if session.live { typing = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
         .alert("核对服务器指纹", isPresented: unknownPrompt) {
             Button("取消", role: .cancel) { session.cancelPrompt("没有信任这台服务器，没有连接") }
             Button("信任并连接") {
-                if case let .unknownHost(fp, _) = session.phase { session.connect(trust: fp) }
+                if case let .unknownHost(fp, _) = session.phase { session.trust(fp) }
             }
         } message: {
             if case let .unknownHost(fp, message) = session.phase {
@@ -647,7 +782,11 @@ struct SSHTerminalScreen: View {
     @ViewBuilder
     private var overlay: some View {
         switch session.phase {
-        case .connecting, .needPassword, .unknownHost, .hostChanged:
+        case let .needPassword(message):
+            ServerPasswordPrompt(message: message) { password, remember in
+                session.connect(password: password, remember: remember)
+            }
+        case .connecting, .unknownHost, .hostChanged:
             VStack(spacing: 12) {
                 ProgressView().tint(.white)
                 Text("正在连接…").foregroundStyle(.white.opacity(0.8))
@@ -683,26 +822,49 @@ struct SSHTerminalScreen: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.black)
             .environment(\.colorScheme, .dark)
-        case .closed:
-            VStack {
-                Spacer()
-                HStack(spacing: 12) {
-                    Label("连接已断开", systemImage: "bolt.horizontal.circle")
-                    Button("重新连接") { session.reconnect() }
-                        .font(.body.weight(.semibold))
+        case let .reconnecting(attempt):
+            notice {
+                HStack(spacing: 14) {
+                    ProgressView()
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("正在重连")
+                        if attempt > 1 {
+                            Text("第 \(attempt) 次").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                        }
+                    }
+                    Button("现在就连") { session.wake() }.font(.body.weight(.semibold))
+                    Button("停止") { session.stopReconnecting() }
                 }
-                .padding(.horizontal, 16).padding(.vertical, 10)
-                .background(.ultraThinMaterial, in: Capsule())
-                .padding(.bottom, 40)
             }
-            .environment(\.colorScheme, .dark)
+        case let .closed(message):
+            notice {
+                VStack(spacing: 6) {
+                    HStack(spacing: 12) {
+                        Label("连接已断开", systemImage: "bolt.horizontal.circle")
+                        Button("重新连接") { session.reconnect() }
+                            .font(.body.weight(.semibold))
+                    }
+                    if !message.isEmpty {
+                        Text(message).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    }
+                }
+            }
         case .connected:
             EmptyView()
         }
     }
 
-    private var passwordPrompt: Binding<Bool> {
-        Binding(get: { if case .needPassword = session.phase { return true } else { return false } }, set: { _ in })
+    /// A small panel at the bottom, with the terminal still readable above it.
+    private func notice(@ViewBuilder _ content: () -> some View) -> some View {
+        VStack {
+            Spacer()
+            content()
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22))
+                .padding(.horizontal, 16)
+                .padding(.bottom, 40)
+        }
+        .environment(\.colorScheme, .dark)
     }
 
     private var unknownPrompt: Binding<Bool> {

@@ -161,6 +161,18 @@ func (c *clientConn) streaming() bool {
 	return len(c.streams) > 0
 }
 
+// settlePrimaryLocked: once the primary window's stream is gone, another takes its place, if any is
+// left. streamMu is held.
+func (c *clientConn) settlePrimaryLocked() {
+	if _, ok := c.streams[c.primary]; !ok {
+		c.primary = 0
+		for id := range c.streams {
+			c.primary = id
+			break
+		}
+	}
+}
+
 // stopWindowStream stops one window's stream (0: all of them).
 func (c *clientConn) stopWindowStream(winID uint32) {
 	c.streamMu.Lock()
@@ -171,13 +183,7 @@ func (c *clientConn) stopWindowStream(winID uint32) {
 			delete(c.streams, id)
 		}
 	}
-	if _, ok := c.streams[c.primary]; !ok {
-		c.primary = 0
-		for id := range c.streams {
-			c.primary = id
-			break
-		}
-	}
+	c.settlePrimaryLocked()
 	c.streamMu.Unlock()
 	for _, s := range stop {
 		s.cancel()

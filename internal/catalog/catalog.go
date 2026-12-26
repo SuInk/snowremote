@@ -467,6 +467,22 @@ func (r *Registry) AppID(bundleID string) string {
 	return "app:" + bid
 }
 
+// AppIDByName is the ID Snapshot gives the windows of an app without a bundle ID.
+func (r *Registry) AppIDByName(name string) string {
+	n := strings.ToLower(strings.TrimSpace(name))
+	for _, p := range r.presets {
+		for _, alt := range append([]string{p.Name}, p.AltNames...) {
+			if strings.ToLower(alt) == n {
+				return p.ID
+			}
+		}
+	}
+	if n == "chatgpt" || strings.Contains(n, "codex") {
+		return "codex"
+	}
+	return "app:" + n
+}
+
 // ResolveCLICommand resolves a preset ID (e.g. "claude", "codex", "agy", "shell") to an executable path.
 func (r *Registry) ResolveCLICommand(presetID string) string {
 	id := strings.ToLower(strings.TrimSpace(presetID))

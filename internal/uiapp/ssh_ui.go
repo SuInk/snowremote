@@ -30,7 +30,8 @@ type sshTerm struct {
 	msg    string
 	fp     string // the fingerprint asked about, for "unknown" and "changed"
 	pw     string // the password typed, kept in memory only until the fingerprint is answered
-	sess   *sshconn.Session
+	sess   *sshconn.Link
+	retry  int // which try to reconnect is under way while "open", 0 when connected
 	widget *terminal.Terminal
 	seq    int
 	stats  *sshconn.Stats // the server's usage, every few seconds while open (ssh_stats_ui.go)
@@ -44,6 +45,7 @@ type sshForm struct {
 	name, addr, port, user, pw string
 	password                   bool
 	err                        string
+	hint                       string // about the ssh command pasted: which key it signs in with
 }
 
 // serverKinds are the dialog's choices of how a server is reached.
@@ -97,6 +99,9 @@ func (a *App) openSSH(id string) {
 		}
 	}
 	if t := a.sshTerms[id]; t != nil && (t.phase == "open" || t.phase == "connecting") {
+		if t.sess != nil {
+			t.sess.Wake() // the user is looking: a connection that died unnoticed is found now
+		}
 		return
 	}
 	a.dialSSH(id, "", "")
@@ -133,7 +138,15 @@ func (a *App) dialSSHRemember(id, password, trust string, remember bool) {
 		return
 	}
 	go func() {
-		s, err := st.Dial(context.Background(), h, sshconn.Options{Password: password, Trust: trust, Remember: remember, Cols: 100, Rows: 30, UserKeys: true})
+		texts := sshconn.LinkTexts{Lost: tr("连接断开了，正在重新连接…"), Back: tr("已重新连接。这是新的终端，之前运行的程序不在这里。")}
+		o := sshconn.Options{Password: password, Trust: trust, Remember: remember, Cols: 100, Rows: 30, UserKeys: true}
+		s, err := st.DialLink(context.Background(), h, o, texts, func(ls sshconn.LinkState) {
+			a.runUI(func() {
+				if a.sshTerms[id] == t {
+					a.sshLinkChanged(h, t, ls)
+				}
+			})
+		})
 		a.runUI(func() {
 			if a.sshTerms[id] != t {
 				if s != nil {
@@ -142,25 +155,7 @@ func (a *App) dialSSHRemember(id, password, trust string, remember bool) {
 				return
 			}
 			if err != nil {
-				var unknown *sshconn.UnknownHostError
-				var changed *sshconn.HostKeyChangedError
-				switch {
-				case errors.Is(err, sshconn.ErrNeedPassword):
-					t.phase = "password"
-				case errors.Is(err, sshconn.ErrAuth) && h.Auth == "password":
-					t.phase, t.msg = "password", tr("密码不对，再试一次。")
-				case errors.Is(err, sshconn.ErrAuth):
-					t.phase, t.msg = "failed", tr("服务器没有接受这台电脑的密钥。把下面的公钥加到服务器的 ~/.ssh/authorized_keys 里，或者改用密码登录。")
-				case errors.As(err, &unknown):
-					t.phase, t.fp = "unknown", unknown.Fingerprint
-				case errors.As(err, &changed):
-					t.phase, t.fp = "changed", changed.Now
-				default:
-					t.phase, t.msg = "failed", fmt.Sprintf(tr("连不上 %s：%s"), h.Target(), err.Error())
-				}
-				if t.phase != "unknown" && t.phase != "changed" {
-					t.pw = ""
-				}
+				t.fail(h, err)
 				return
 			}
 			w, werr := terminal.New(terminal.Options{Conn: s, DarkTheme: terminal.DarkTheme(), OptionAsAlt: true})
@@ -171,16 +166,59 @@ func (a *App) dialSSHRemember(id, password, trust string, remember bool) {
 			}
 			t.phase, t.sess, t.widget, t.pw = "open", s, w, ""
 			a.pollSSHStats(id, t)
-			go func() {
-				<-s.Done()
-				a.runUI(func() {
-					if a.sshTerms[id] == t && t.phase == "open" {
-						t.phase = "closed"
-					}
-				})
-			}()
+			select {
+			case <-s.Done(): // ended before this
+				t.phase = "closed"
+			default:
+			}
 		})
 	}()
+}
+
+// fail is what the page shows once the server couldn't be reached or didn't let this computer in.
+func (t *sshTerm) fail(h sshconn.Host, err error) {
+	var unknown *sshconn.UnknownHostError
+	var changed *sshconn.HostKeyChangedError
+	switch {
+	case errors.Is(err, sshconn.ErrNeedPassword):
+		t.phase = "password"
+	case errors.Is(err, sshconn.ErrAuth) && h.Auth == "password":
+		t.phase, t.msg = "password", tr("密码不对，再试一次。")
+	case errors.Is(err, sshconn.ErrAuth):
+		t.phase, t.msg = "failed", tr("服务器没有接受这台电脑的密钥。把下面的公钥加到服务器的 ~/.ssh/authorized_keys 里，或者改用密码登录。")
+	case errors.As(err, &unknown):
+		t.phase, t.fp = "unknown", unknown.Fingerprint
+	case errors.As(err, &changed):
+		t.phase, t.fp = "changed", changed.Now
+	default:
+		t.phase, t.msg = "failed", fmt.Sprintf(tr("连不上 %s：%s"), h.Target(), err.Error())
+	}
+	if t.phase != "unknown" && t.phase != "changed" {
+		t.pw = ""
+	}
+}
+
+// sshLinkChanged follows an open terminal's connection: lost, back, or ended for good. One that
+// didn't come back stays on screen with what it printed ("lost").
+func (a *App) sshLinkChanged(h sshconn.Host, t *sshTerm, ls sshconn.LinkState) {
+	switch ls.Phase {
+	case sshconn.LinkReconnecting:
+		t.retry, t.stats = ls.Attempt, nil
+	case sshconn.LinkOpen:
+		t.retry = 0
+	case sshconn.LinkClosed:
+		t.retry = 0
+		if t.phase != "open" {
+			return
+		}
+		if ls.Err == nil {
+			t.phase = "closed"
+			return
+		}
+		if t.fail(h, ls.Err); t.phase == "failed" && !errors.Is(ls.Err, sshconn.ErrAuth) {
+			t.phase = "lost"
+		}
+	}
 }
 
 func (a *App) closeSSHTerm(t *sshTerm) {
@@ -292,7 +330,11 @@ func (a *App) renderSSHTopBar(c *ui.Context) {
 	}
 	switch phase {
 	case "open":
-		statusPill(c, serverKind(h), t.Success)
+		if term := a.sshTerms[h.ID]; term != nil && term.retry > 0 {
+			statusPill(c, serverKind(h), t.Warning)
+		} else {
+			statusPill(c, serverKind(h), t.Success)
+		}
 	case "connecting":
 		statusPill(c, serverKind(h), t.Warning)
 	default:
@@ -335,8 +377,12 @@ func (a *App) renderSSHPage(c *ui.Context) {
 		a.dialSSH(h.ID, "", "")
 		term = a.sshTerms[h.ID]
 	}
-	if term.phase == "open" && term.widget != nil {
-		renderSSHStatsStrip(c, term.stats)
+	if (term.phase == "open" || term.phase == "lost") && term.widget != nil {
+		if term.phase == "lost" || term.retry > 0 {
+			a.renderSSHLinkStrip(c, h, term)
+		} else {
+			renderSSHStatsStrip(c, term.stats)
+		}
 		ui.Box(c).Grow(1).Basis(0).FillWidth().Padding(4, 8, 4, 8).Children(func() {
 			terminal.View(c.Key("ssh-view-"+h.ID), term.widget).Fill()
 		})
@@ -400,6 +446,37 @@ func (a *App) renderSSHPage(c *ui.Context) {
 					a.editSSH(h.ID)
 				}
 			})
+		}
+	})
+}
+
+// renderSSHLinkStrip stands where the usage does while the terminal has no connection.
+func (a *App) renderSSHLinkStrip(c *ui.Context, h sshconn.Host, term *sshTerm) {
+	t := c.Theme()
+	link := func(key, text string) (clicked bool) {
+		ui.Row(c).Shrink(0).Children(func() { clicked = macLink(c, key, text) }) // centered: a macLink alone sits at the top
+		return clicked
+	}
+	ui.Row(c).FillWidth().Height(34).Shrink(0).Padding(0, 16).Gap(10).AlignItems(ui.Center).Children(func() {
+		if term.phase == "lost" {
+			ui.Text(c, tr("连接已断开")).FontSize(12).FontWeight(600).TextColor(t.Danger).Shrink(0)
+			ui.Text(c, term.msg).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0).Tooltip(term.msg)
+			if link("ssh-lost-re", tr("重新连接")) {
+				a.dialSSH(h.ID, "", "")
+			}
+			return
+		}
+		ui.Spinner(c).Size(13, 13)
+		s := tr("连接断开了，正在重新连接…")
+		if term.retry > 1 {
+			s += fmt.Sprintf(tr("（第 %d 次）"), term.retry)
+		}
+		ui.Text(c, s).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
+		if link("ssh-retry-now", tr("现在就连")) {
+			term.sess.Wake()
+		}
+		if link("ssh-retry-stop", tr("停止")) {
+			a.disconnectSSH(h.ID)
 		}
 	})
 }
@@ -517,7 +594,12 @@ func (a *App) renderSSHDialog(c *ui.Context) {
 		}
 		ui.Row(c).FillWidth().Gap(10).Children(func() {
 			field(tr("地址"), func() ui.Element {
-				return plain(ui.TextInput(c.Key("ssh-f-addr"), &f.addr)).Font("monospace").Placeholder("192.168.1.10").Label(tr("地址"))
+				was := f.addr
+				in := plain(ui.TextInput(c.Key("ssh-f-addr"), &f.addr)).Font("monospace").Placeholder("192.168.1.10").Label(tr("地址"))
+				if len(f.addr) > len(was)+3 { // pasted, not typed
+					f.takeCommand()
+				}
+				return in
 			})
 			ui.Column(c).Width(80).Shrink(0).Gap(4).Children(func() {
 				ui.Text(c, tr("端口")).FontSize(12).TextColor(t.TextMuted)
@@ -532,6 +614,11 @@ func (a *App) renderSSHDialog(c *ui.Context) {
 				return ui.TextInput(c.Key("ssh-f-name"), &f.name).Placeholder(tr("比如 家里的 NAS")).Label(tr("名称"))
 			})
 		})
+		if f.hint != "" {
+			ui.Text(c, f.hint).FontSize(11.5).TextColor(t.Warning)
+		} else if f.kind == 0 && f.id == "" {
+			ui.Text(c, tr("也可以把整条 ssh 命令粘贴到「地址」里，会自动填好。")).FontSize(11.5).TextColor(t.TextMuted)
+		}
 		if f.kind == 0 {
 			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tr("登录方式")).FontSize(12.5).Grow(1)
@@ -568,8 +655,39 @@ func (a *App) renderSSHDialog(c *ui.Context) {
 	})
 }
 
+// takeCommand fills the form from an ssh command, or user@host:port, in its address.
+func (f *sshForm) takeCommand() {
+	if f.kind != 0 {
+		return
+	}
+	t, err := sshconn.ParseTarget(f.addr)
+	if errors.Is(err, sshconn.ErrJump) {
+		f.err = tr("这条命令要经过跳板机，暂不支持")
+	}
+	if err != nil {
+		return
+	}
+	f.addr, f.err, f.hint = t.Addr, "", ""
+	if t.Port != 0 {
+		f.port = strconv.Itoa(t.Port)
+	} else if t.Command {
+		f.port = "22"
+	}
+	if t.User != "" {
+		f.user = t.User
+	}
+	if t.KeyFile != "" {
+		f.password = false
+		f.hint = fmt.Sprintf(tr("这条命令用密钥 %s 登录。如果连不上，在「密钥和密码」里添加它。"), t.KeyFile)
+	}
+}
+
 func (a *App) saveSSHForm() {
 	f := &a.sshForm
+	f.err = ""
+	if f.takeCommand(); f.err != "" { // typed rather than pasted
+		return
+	}
 	port := sshconn.Host{Kind: f.proto()}.DefaultPort()
 	if p := strings.TrimSpace(f.port); p != "" {
 		n, err := strconv.Atoi(p)

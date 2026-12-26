@@ -29,11 +29,51 @@ func (s *Server) installedApps() []platform.InstalledApp {
 	return s.apps
 }
 
+// appID is the ID of an installed app: that of its windows, once it has some, where that is known.
+func (s *Server) appID(a platform.InstalledApp) string {
+	if a.BundleID != "" {
+		if id := s.catalog.AppID(a.BundleID); !strings.HasPrefix(id, "app:") || s.bundleApps() {
+			return id
+		}
+	}
+	// Without bundle IDs, the AI apps are known by name, from the Store or not.
+	for _, n := range []string{a.Exe, a.Name} {
+		if id := s.catalog.AppIDByName(n); n != "" && !strings.HasPrefix(id, "app:") {
+			return id
+		}
+	}
+	switch {
+	case a.BundleID != "":
+		return s.catalog.AppID(a.BundleID)
+	case a.Exe != "":
+		return s.catalog.AppIDByName(a.Exe)
+	}
+	return "app:" + strings.ToLower(a.Path)
+}
+
+// bundleApps says whether all apps have bundle IDs, as on a Mac: elsewhere the computer opens them.
+func (s *Server) bundleApps() bool {
+	_, opens := s.plat.(platform.AppOpener)
+	return !opens
+}
+
+// launchApp opens an app of the snapshot or of the installed ones.
+func (s *Server) launchApp(req protocol.LaunchAppRequest) error {
+	if o, ok := s.plat.(platform.AppOpener); ok && req.WorkspacePath == "" && len(req.Args) == 0 {
+		for _, a := range s.installedApps() {
+			if s.appID(a) == req.AppID {
+				return o.OpenApp(a)
+			}
+		}
+	}
+	return s.catalog.LaunchGUIApp(req)
+}
+
 func (c *clientConn) sendAppList(reqID string) {
 	out := protocol.AppList{Apps: []protocol.InstalledApp{}}
 	seen := map[string]bool{}
 	for _, a := range c.srv.installedApps() {
-		id := c.srv.catalog.AppID(a.BundleID)
+		id := c.srv.appID(a)
 		if seen[id] {
 			continue
 		}
