@@ -129,29 +129,31 @@ fun WindowsScreen(model: AppModel) {
     val others = otherComputers(model, snap?.host?.hostId)
     // No computer to list windows of: the computers, one tap from their windows.
     val none = snap == null && others.isEmpty()
-    Scaffold(
-        topBar = {
-            TabTopBar(if (none) say("窗口", "Windows") else "窗口", bar, "搜索应用或窗口", sorts = !none) {
-                IconButton(onClick = { picking = snap?.let { computerOf(model, it.host) } }, enabled = snap != null) { Icon(Icons.Filled.Add, "选要显示的应用") }
-            }
-        },
-    ) { inner ->
-        Box(Modifier.padding(top = inner.calculateTopPadding()).fillMaxSize()) {
-            if (none) PullToRefresh(model) { ComputerList(model, query = bar.q) }
-            else if (bar.sorting) SortPage(model, model.lists.windowSort, { model.lists.windowSort = it }, sortGroups(model, snap, others))
-            else WindowList(model, snap, others, bar.q) { picking = it }
-            // Fresh stills while the page is in view (not under a remote window).
-            if (snap != null) LaunchedEffect(Unit) {
-                while (true) {
-                    if (model.streaming == null) model.requestThumbnails()
-                    delay(model.thumbnailIntervalMs)
+    PullToRefresh(model, enabled = none || !bar.sorting) {
+        Scaffold(
+            topBar = {
+                TabTopBar(if (none) say("窗口", "Windows") else "窗口", bar, "搜索应用或窗口", sorts = !none) {
+                    IconButton(onClick = { picking = snap?.let { computerOf(model, it.host) } }, enabled = snap != null) { Icon(Icons.Filled.Add, "选要显示的应用") }
                 }
-            }
-            // A file from the share sheet on its way to the computer.
-            model.files.upload?.let {
-                com.anyremote.app.stream.UploadCapsule(it, Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 16.dp, end = 16.dp))
-            } ?: model.clipboard.notice?.let {
-                com.anyremote.app.stream.ClipCapsule(it, Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 16.dp, end = 16.dp))
+            },
+        ) { inner ->
+            Box(Modifier.padding(top = inner.calculateTopPadding()).fillMaxSize()) {
+                if (none) ComputerList(model, query = bar.q)
+                else if (bar.sorting) SortPage(model, model.lists.windowSort, { model.lists.windowSort = it }, sortGroups(model, snap, others))
+                else WindowList(model, snap, others, bar.q) { picking = it }
+                // Fresh stills while the page is in view (not under a remote window).
+                if (snap != null) LaunchedEffect(Unit) {
+                    while (true) {
+                        if (model.streaming == null) model.requestThumbnails()
+                        delay(model.thumbnailIntervalMs)
+                    }
+                }
+                // A file from the share sheet on its way to the computer.
+                model.files.upload?.let {
+                    com.anyremote.app.stream.UploadCapsule(it, Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 16.dp, end = 16.dp))
+                } ?: model.clipboard.notice?.let {
+                    com.anyremote.app.stream.ClipCapsule(it, Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 16.dp, end = 16.dp))
+                }
             }
         }
     }
@@ -264,7 +266,7 @@ private fun WindowList(model: AppModel, snapshot: StateSnapshot?, others: List<C
     val elsewhere = others.map { c -> c to lists.sorted(lists.seenOn(c, query), lists.windowSort, ManualOrder.windows(c.id), true, { it.id }, { it.name }) }
         .filter { query.isEmpty() || it.second.isNotEmpty() }
 
-    PullToRefresh(model) {
+    Box(Modifier.fillMaxSize()) {
         // When 等你处理 appears above, stay at the top so it's seen (a list otherwise keeps its first
         // row in place and pushes new rows above it out of view).
         val listState = rememberLazyListState()

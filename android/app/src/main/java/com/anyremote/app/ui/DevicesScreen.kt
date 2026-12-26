@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Edit
@@ -158,41 +159,40 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
     BackHandler(arranging) { done() }
     DisposableEffect(Unit) { onDispose { arrange(false) } }
     val bar = rememberPageBar()
-    Scaffold(
-        topBar = {
-            if (!arranging) TabTopBar(say("电脑", "Computers"), bar, "搜索电脑或服务器", sorts = false) {
-                // Of the whole list, so here and not in a card's ⋯.
-                if (all.isNotEmpty() || model.computerGroups.isNotEmpty()) {
-                    IconButton(onClick = { arrange(true) }) { Icon(Icons.Filled.Checklist, "排序和多选") }
-                }
-                Box {
-                    var plus by remember { mutableStateOf(false) }
-                    IconButton(onClick = { plus = true }) { Icon(Icons.Filled.Add, "添加电脑或分组") }
-                    DropdownMenu(expanded = plus, onDismissRequest = { plus = false }) {
-                        DropdownMenuItem(text = { Text("添加电脑") }, leadingIcon = { Icon(Icons.Outlined.Laptop, null) }, onClick = { plus = false; adding = true })
-                        DropdownMenuItem(text = { Text("新建分组") }, leadingIcon = { Icon(Icons.Outlined.Folder, null) }, onClick = { plus = false; newGroup = true })
+    PullToRefresh(model) {
+        Scaffold(
+            topBar = {
+                if (!arranging) TabTopBar(say("电脑", "Computers"), bar, "搜索电脑或服务器", sorts = false) {
+                    // Of the whole list, so here and not in a card's ⋯.
+                    if (all.isNotEmpty() || model.computerGroups.isNotEmpty()) {
+                        IconButton(onClick = { arrange(true) }) { Icon(Icons.Filled.Checklist, "排序和多选") }
                     }
-                }
-            } else CenterAlignedTopAppBar(
-                title = { Text(if (picked.isEmpty()) "选择电脑" else "已选 ${picked.size} 台") },
-                navigationIcon = {
-                    val every = all.isNotEmpty() && picked.size == all.size
-                    TextButton(onClick = { ticked = if (every) emptySet() else all.map { it.id }.toSet() }) { Text(if (every) "全不选" else "全选") }
-                },
-                actions = {
-                    TextButton(onClick = done) { Text("完成", fontWeight = FontWeight.SemiBold) }
-                },
-            )
-        },
-        bottomBar = { if (arranging) ArrangeBar(model, picked) { ticked = emptySet() } },
-    ) { inner ->
-        // Computers are looked for all along; pulling the list down looks afresh.
-        PullToRefresh(
-            model,
+                    Box {
+                        var plus by remember { mutableStateOf(false) }
+                        IconButton(onClick = { plus = true }) { Icon(Icons.Filled.Add, "添加电脑或分组") }
+                        DropdownMenu(expanded = plus, onDismissRequest = { plus = false }) {
+                            DropdownMenuItem(text = { Text("添加电脑") }, leadingIcon = { Icon(Icons.Outlined.Laptop, null) }, onClick = { plus = false; adding = true })
+                            DropdownMenuItem(text = { Text("新建分组") }, leadingIcon = { Icon(Icons.Outlined.Folder, null) }, onClick = { plus = false; newGroup = true })
+                        }
+                    }
+                } else CenterAlignedTopAppBar(
+                    title = { Text(if (picked.isEmpty()) "选择电脑" else "已选 ${picked.size} 台") },
+                    navigationIcon = {
+                        val every = all.isNotEmpty() && picked.size == all.size
+                        TextButton(onClick = { ticked = if (every) emptySet() else all.map { it.id }.toSet() }) { Text(if (every) "全不选" else "全选") }
+                    },
+                    actions = {
+                        TextButton(onClick = done) { Text("完成", fontWeight = FontWeight.SemiBold) }
+                    },
+                )
+            },
+            bottomBar = { if (arranging) ArrangeBar(model, picked) { ticked = emptySet() } },
+        ) { inner ->
+            // Computers are looked for all along; pulling the list down looks afresh.
             // The bottom one only for 编辑's bar: the tabs have made room for themselves.
-            modifier = Modifier.padding(top = inner.calculateTopPadding(), bottom = if (arranging) inner.calculateBottomPadding() else 0.dp),
-        ) {
-            ComputerList(model, query = bar.q, servers = true, arranging = arranging, ticked = ticked) { ticked = if (it in ticked) ticked - it else ticked + it }
+            Box(Modifier.padding(top = inner.calculateTopPadding(), bottom = if (arranging) inner.calculateBottomPadding() else 0.dp).fillMaxSize()) {
+                ComputerList(model, query = bar.q, servers = true, arranging = arranging, ticked = ticked) { ticked = if (it in ticked) ticked - it else ticked + it }
+            }
         }
     }
     if (adding) SshHostSheet(model, null) { adding = false }
@@ -856,7 +856,7 @@ private fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
             name = c.name, mode = PortraitMode.desktop(own.mode),
             quality = StreamQuality.of(own.quality ?: prefs.getString(StreamQuality.KEY, null)),
             sound = model.sound.of(c.id), privacy = own.privacy ?: prefs.getBoolean("desktopPrivacy", true), turned = own.turned == true,
-            way = ConnectWay.of(own.way),
+            way = ConnectWay.of(own.way), clipboard = model.clipboard.syncOf(c.id),
         )
     }
     var e by remember { mutableStateOf(was) }
@@ -916,6 +916,9 @@ private fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
                 SwitchRow("隐私屏保", "电脑自己的屏幕保持黑屏", e.privacy, Icons.Outlined.VisibilityOff) { e = e.copy(privacy = it) }
             }
         }
+        item {
+            Group("") { SwitchRow("剪贴板同步", null, e.clipboard, Icons.Outlined.ContentCopy) { e = e.copy(clipboard = it) } }
+        }
         if (c.saved != null) item {
             val saved = remember(password, model.unlock.settings) { model.unlock.entries().any { it.hostId == c.id && it.saved } }
             Group("锁屏时") { IconRow(Icons.Outlined.Lock, "开机密码", value = if (saved) "已保存" else "未保存") { password = true } }
@@ -929,7 +932,7 @@ private fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
 internal data class ComputerEdit(
     val name: String, val mode: PortraitMode,
     val quality: StreamQuality, val sound: Boolean, val privacy: Boolean, val turned: Boolean = false,
-    val way: ConnectWay = ConnectWay.AUTO,
+    val way: ConnectWay = ConnectWay.AUTO, val clipboard: Boolean = true,
 ) {
     /// The computer's settings with what was changed since was.
     fun applied(to: ComputerPrefs, was: ComputerEdit): ComputerPrefs {
@@ -941,6 +944,7 @@ internal data class ComputerEdit(
         if (quality != was.quality) p = p.copy(quality = quality.id)
         if (sound != was.sound) p = p.copy(sound = sound)
         if (privacy != was.privacy) p = p.copy(privacy = privacy)
+        if (clipboard != was.clipboard) p = p.copy(clipboard = clipboard)
         return p
     }
 }

@@ -14,6 +14,7 @@ class ComputerEditTest {
         val own = ComputerPrefs(quality = "hd")
         assertEquals(own, was.applied(own, was))
         assertEquals(own.copy(sound = false), was.copy(sound = false).applied(own, was))
+        assertEquals(own.copy(clipboard = false), was.copy(clipboard = false).applied(own, was))
         assertEquals(ComputerPrefs(name = "家里的 Mac"), was.copy(name = " 家里的 Mac ").applied(ComputerPrefs(), was))
         assertEquals(ComputerPrefs(), was.copy(name = "").applied(ComputerPrefs(name = "Mac"), was))
     }

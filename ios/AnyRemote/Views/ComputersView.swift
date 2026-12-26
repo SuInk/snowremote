@@ -238,7 +238,7 @@ struct ComputerList: View {
             .onChange(of: model.computerGroups) { picked = [] }
             // Plain: a grouped or sidebar list rounds each row its own (large) way over the cards.
             .listStyle(.plain)
-            .refreshable {
+            .easyRefresh {
                 withAnimation(Bounce.card) { CardSwipes.shared.open = nil }
                 await model.refreshPulled()
             }
@@ -882,6 +882,7 @@ struct ComputerEditView: View {
         var quality = StreamQuality.auto
         var sound = true
         var privacy = true
+        var clipboard = true
     }
 
     init(id: String, name: String) {
@@ -944,6 +945,9 @@ struct ComputerEditView: View {
                 } header: {
                     Text("看它的画面时")
                 }
+                Section {
+                    Toggle(isOn: $edit.clipboard) { Label("剪贴板同步", systemImage: "doc.on.clipboard") }
+                }
                 if let unlock {
                     Section("锁屏时") {
                         NavigationLink {
@@ -988,6 +992,7 @@ struct ComputerEditView: View {
         edit.quality = StreamQuality(rawValue: p.quality ?? d.string(forKey: "streamQuality") ?? "") ?? .auto
         edit.sound = model.sound(of: id)
         edit.privacy = p.privacy ?? d.object(forKey: "desktopPrivacy") as? Bool ?? true
+        edit.clipboard = model.clipSync(of: id)
         before = edit
     }
 
@@ -1011,6 +1016,7 @@ extension ComputerEditView.Edit {
         if quality != from.quality { p.quality = quality.rawValue }
         if sound != from.sound { p.sound = sound }
         if privacy != from.privacy { p.privacy = privacy }
+        if clipboard != from.clipboard { p.clipboard = clipboard }
         return p
     }
 }

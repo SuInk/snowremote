@@ -75,12 +75,10 @@ final class ChatLogTests: XCTestCase {
         let d = try XCTUnwrap(UserDefaults(suiteName: "clipSyncTest"))
         defer { d.removePersistentDomain(forName: "clipSyncTest") }
         d.removePersistentDomain(forName: "clipSyncTest")
-        XCTAssertTrue(AppModel.takesClip("a", d)) // on until turned off
-        XCTAssertFalse(AppModel.takesClip("a", d)) // the same again
-        d.set(false, forKey: AppModel.clipSyncKey)
-        XCTAssertFalse(AppModel.takesClip("b", d))
-        d.set(true, forKey: AppModel.clipSyncKey)
-        XCTAssertFalse(AppModel.takesClip("b", d)) // copied while it was off
-        XCTAssertTrue(AppModel.takesClip("c", d))
+        XCTAssertTrue(AppModel.takesClip("a", sync: true, d))
+        XCTAssertFalse(AppModel.takesClip("a", sync: true, d)) // the same again
+        XCTAssertFalse(AppModel.takesClip("b", sync: false, d))
+        XCTAssertFalse(AppModel.takesClip("b", sync: true, d)) // copied while it was off
+        XCTAssertTrue(AppModel.takesClip("c", sync: true, d))
     }
 }

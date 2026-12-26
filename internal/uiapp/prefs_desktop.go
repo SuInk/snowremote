@@ -144,13 +144,12 @@ func (a *App) renderConnectPrefs(c *ui.Context) {
 	if a.lanRowShows() {
 		rows = append(rows, a.lanFirewallRow)
 	}
-	rows = append(rows, a.clipboardRow, a.portMappingRow)
+	rows = append(rows, a.turnedOffRows()...)
 	if isDesktopOS() {
-		rows = append(rows, a.connectNotifyRow)
+		rows = append(rows, a.notifyRow)
 		if hasTray(runtime.GOOS) {
 			rows = append(rows, a.controlledRow)
 		}
-		rows = append(rows, a.fileNotifyRow)
 	}
 	if a.localHost != nil {
 		rows = append(rows, a.addressRow)

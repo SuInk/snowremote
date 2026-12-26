@@ -69,17 +69,19 @@ fun TerminalsScreen(model: AppModel) {
     var addingSsh by remember { mutableStateOf(false) }
     val others = model.computers.first.filter { it.id != snap?.host?.hostId }
     val none = snap == null && others.isEmpty() && model.ssh.hosts.isEmpty()
-    Scaffold(
-        topBar = {
-            TabTopBar(if (none) say("终端", "Terminal") else "终端", bar, "搜索终端或服务器", sorts = !none) {
-                IconButton(onClick = { addingSsh = true }) { Icon(Icons.Filled.Add, "添加 SSH 服务器") }
+    PullToRefresh(model, enabled = none || !bar.sorting) {
+        Scaffold(
+            topBar = {
+                TabTopBar(if (none) say("终端", "Terminal") else "终端", bar, "搜索终端或服务器", sorts = !none) {
+                    IconButton(onClick = { addingSsh = true }) { Icon(Icons.Filled.Add, "添加 SSH 服务器") }
+                }
+            },
+        ) { inner ->
+            Box(Modifier.padding(top = inner.calculateTopPadding()).fillMaxSize()) {
+                if (none) ComputerList(model, query = bar.q)
+                else if (bar.sorting) SortPage(model, model.lists.terminalSort, { model.lists.terminalSort = it }, sortGroups(model, snap, others))
+                else TerminalList(model, snap, others, bar.q)
             }
-        },
-    ) { inner ->
-        Box(Modifier.padding(top = inner.calculateTopPadding()).fillMaxSize()) {
-            if (none) PullToRefresh(model) { ComputerList(model, query = bar.q) }
-            else if (bar.sorting) SortPage(model, model.lists.terminalSort, { model.lists.terminalSort = it }, sortGroups(model, snap, others))
-            else PullToRefresh(model) { TerminalList(model, snap, others, bar.q) }
         }
     }
     if (model.newTerminalSheet && snap != null) NewTerminalSheet(model) { model.newTerminalSheet = false }

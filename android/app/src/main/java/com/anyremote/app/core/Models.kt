@@ -217,6 +217,8 @@ data class ComputerPrefs(
     val quality: String? = null,
     /// Its sound plays on the phone while its picture is watched.
     val sound: Boolean? = null,
+    /// 剪贴板同步: text copied on it goes on the phone's clipboard.
+    val clipboard: Boolean? = null,
 )
 
 /// Drops remembered computers that a newer entry replaced: the same computer name at the same

@@ -19,7 +19,7 @@ import java.security.MessageDigest
 /// Computer → phone: as the phone connects or comes back to the front (and, while a window streams,
 /// whenever the computer copies), what the computer copied goes on the phone's clipboard — only text
 /// not seen before, so an old copy doesn't overwrite the phone's newer one each time.
-/// 剪贴板同步 in 设置 turns that off; the text still shows in 会话.
+/// 剪贴板同步 in the computer's 编辑 turns that off; the text still shows in 会话.
 /// Phone → computer: only from the conversation with it (Chat.kt), when the user sends something.
 /// The text is never logged or saved; only a hash of the last text from the computer is kept.
 class ClipboardShare(private val app: Application, private val model: AppModel) {
@@ -27,9 +27,6 @@ class ClipboardShare(private val app: Application, private val model: AppModel) 
     var notice by mutableStateOf<String?>(null)
         private set
     private val prefs = app.getSharedPreferences("anyremote", Context.MODE_PRIVATE)
-    /// 设置 › 剪贴板同步, on until turned off.
-    var sync by mutableStateOf(prefs.getBoolean(SYNC, true))
-        private set
     private val cm get() = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     private val main = Handler(Looper.getMainLooper())
     private var wasConnected = false
@@ -47,10 +44,9 @@ class ClipboardShare(private val app: Application, private val model: AppModel) 
         }
     }
 
-    fun turnSync(on: Boolean) {
-        sync = on
-        prefs.edit().putBoolean(SYNC, on).apply()
-    }
+    /// 剪贴板同步 of a computer, on until turned off. It was one switch for all of them in 设置 before: off
+    /// there stays off, until the computer has its own.
+    fun syncOf(hostId: String): Boolean = model.prefsOf(hostId).clipboard ?: prefs.getBoolean("clipboardSync", true)
 
     /// Asks the computer what it has copied; it comes as EventClipboard.
     fun requestFromComputer() {
@@ -64,7 +60,7 @@ class ClipboardShare(private val app: Application, private val model: AppModel) 
         val h = hash(text)
         if (prefs.getString(KEY, null) == h) return
         prefs.edit().putString(KEY, h).apply() // off too: turned on again, it takes only what is copied from then on
-        if (!sync) return
+        if (!syncOf(model.connection.host.hostId)) return
         cm.setPrimaryClip(ClipData.newPlainText("AnyRemote", text))
         show("已拿到电脑上复制的文字")
     }
@@ -79,6 +75,5 @@ class ClipboardShare(private val app: Application, private val model: AppModel) 
 
     private companion object {
         const val KEY = "clipboard.lastFromComputer"
-        const val SYNC = "clipboardSync"
     }
 }

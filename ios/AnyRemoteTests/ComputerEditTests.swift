@@ -13,6 +13,8 @@ final class ComputerEditTests: XCTestCase {
         e.sound = false
         var want = own
         want.sound = false
+        e.clipboard = false
+        want.clipboard = false
         XCTAssertEqual(e.applied(to: own, from: was), want)
     }
 

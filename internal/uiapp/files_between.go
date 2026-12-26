@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/clientconn"
 	"anyremote/internal/host"
@@ -169,14 +168,4 @@ func saveOffer(cli *clientconn.Client, o protocol.FileOffer) (string, int64, err
 	_ = os.Chmod(f.Name(), 0o644)
 	path := host.FreePath(dir, o.Name)
 	return path, n, os.Rename(f.Name(), path)
-}
-
-func (a *App) fileNotifyRow(c *ui.Context) {
-	macSettingRow(c, tr("收到文件时通知"), "", func() {
-		on := !a.settings.FileNotifyOff
-		if macSwitch(c.Key("gen-file-notify"), &on).Label(tr("收到文件时通知")).Changed() {
-			a.settings.FileNotifyOff = !on
-			a.saveSettings()
-		}
-	})
 }

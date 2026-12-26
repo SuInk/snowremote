@@ -276,7 +276,7 @@ struct WorkspaceView: View {
                 NotConnectedView()
             }
         }
-        .refreshable {
+        .easyRefresh {
             await model.refreshPulled()
             if showWindows { model.requestThumbnails(force: true) }
         }

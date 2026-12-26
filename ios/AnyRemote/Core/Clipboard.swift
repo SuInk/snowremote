@@ -9,13 +9,16 @@ import UIKit
 /// whenever the computer copies), what the computer copied is put on the phone's clipboard. Writing
 /// asks nothing of the user; only text not seen before is put there, so the phone's own newer copy
 /// isn't overwritten by an old one each time the app comes back.
-/// 剪贴板同步 in 设置 turns that off; the text still shows in 会话.
+/// 剪贴板同步 in the computer's 编辑 turns that off; the text still shows in 会话.
 /// Phone → computer: only from the conversation with it (Chat.swift), when the user sends something.
 /// The text itself is never logged or saved; only a hash of the last text from the computer is kept.
 extension AppModel {
     private static let lastClipKey = "clipboard.lastFromComputer"
-    /// 设置 › 剪贴板同步, on until turned off.
-    static let clipSyncKey = "clipboardSync"
+    /// 剪贴板同步 of a computer, on until turned off. It was one switch for all of them in 设置 before: off
+    /// there stays off, until the computer has its own.
+    func clipSync(of hostID: String) -> Bool {
+        prefs(hostID).clipboard ?? UserDefaults.standard.object(forKey: "clipboardSync") as? Bool ?? true
+    }
 
     /// Asks the computer what it has copied; the answer comes as EventClipboard.
     func requestComputerClipboard() {
@@ -38,7 +41,7 @@ extension AppModel {
         guard let r = try? JSONDecoder().decode([String: String].self, from: data),
               let text = r["text"], !text.isEmpty else { return }
         chat.arrived(text, from: connection.host.hostID)
-        guard Self.takesClip(text) else { return }
+        guard Self.takesClip(text, sync: clipSync(of: connection.host.hostID)) else { return }
         UIPasteboard.general.string = text
         lastSeenPasteboardChangeCount = UIPasteboard.general.changeCount
         clipNotice = "已拿到电脑上复制的文字"
@@ -62,11 +65,11 @@ extension AppModel {
 
     /// Whether text the computer copied goes on this phone's clipboard: only once, and not with
     /// 剪贴板同步 off. It counts as seen then too: turned on again, only what is copied from then on goes there.
-    static func takesClip(_ text: String, _ d: UserDefaults = .standard) -> Bool {
+    static func takesClip(_ text: String, sync: Bool, _ d: UserDefaults = .standard) -> Bool {
         let h = clipHash(text)
         guard d.string(forKey: lastClipKey) != h else { return false }
         d.set(h, forKey: lastClipKey)
-        return d.object(forKey: clipSyncKey) as? Bool ?? true
+        return sync
     }
 
     /// Text sent from this phone: when the computer reports it, it isn't put back here.

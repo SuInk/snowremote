@@ -9,7 +9,10 @@ import com.anyremote.app.core.HostInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -140,6 +143,8 @@ fun SearchTopBar(state: PageBarState, hint: String) {
 fun TabTopBar(title: String, state: PageBarState, hint: String, sorts: Boolean = true, actions: @Composable RowScope.() -> Unit) {
     if (state.searching) return SearchTopBar(state, hint)
     TopAppBar(
+        // Pulled down by its title too, the page refreshes (PullToRefresh).
+        modifier = Modifier.scrollable(rememberScrollableState { 0f }, Orientation.Vertical),
         title = { Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold) },
         actions = {
             if (state.sorting) {

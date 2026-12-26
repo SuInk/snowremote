@@ -270,7 +270,7 @@ func TestPreferencesAreFew(t *testing.T) {
 			}
 		}
 	}
-	gone("通用", "共享剪贴板", "连接记录", "本机地址", "局域网里的陌生设备可以请求连接", "服务器", "网络", "高级", "反馈问题或建议", "检查更新…", "有公告时通知", "播放电脑的声音", "有设备连上时通知", "合盖也保持唤醒",
+	gone("通用", "连接记录", "本机地址", "局域网里的陌生设备可以请求连接", "服务器", "网络", "高级", "反馈问题或建议", "检查更新…", "有公告时通知", "播放电脑的声音", "有设备连上、收到文件时通知", "合盖也保持唤醒",
 		"Tailscale 账号", "WireGuard", "画质", "网关", "Connect 网关", "滚轮速度倍率", "恢复出厂默认偏好设置", srv.PIN())
 	if n := strings.Count(strings.Join(tt.Texts(), "\n"), "去授权…"); n > 0 {
 		t.Errorf("the permission banner doubles the status card; texts: %v", tt.Texts())
@@ -293,7 +293,37 @@ func TestPreferencesAreFew(t *testing.T) {
 		}
 	}
 	// What opens from a page has a link back to it.
-	click("设备连接", "局域网里的陌生设备可以请求连接", "共享剪贴板", "让路由器帮忙直连", "有设备连上时通知", "本机地址", "连接记录", "还没有设备连过这台 Mac")
+	click("设备连接", "局域网里的陌生设备可以请求连接", "有设备连上、收到文件时通知", "本机地址", "连接记录", "还没有设备连过这台 Mac")
+	gone("设备连接", "共享剪贴板", "让路由器帮忙直连")
+	flip := func(label string) { // its switch, in the column of 复制 or at the row's end
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("no %s; texts: %v", label, tt.Texts())
+		}
+		w := tt.Image().Bounds().Dx()
+		for x := w; x > int(r.X+r.W); x -= 8 {
+			was := fmt.Sprint(a.settings.ConnectNotifyOff, a.settings.ClipboardShareOff, a.settings.PortMappingOff)
+			tt.ClickAt(float32(x), r.Y+r.H/2)
+			if was != fmt.Sprint(a.settings.ConnectNotifyOff, a.settings.ClipboardShareOff, a.settings.PortMappingOff) {
+				return
+			}
+		}
+		t.Fatalf("%s has no switch", label)
+	}
+	flip("有设备连上、收到文件时通知") // one for both
+	if !a.settings.ConnectNotifyOff || !a.settings.FileNotifyOff {
+		t.Error("the notifications are still on")
+	}
+	flip("有设备连上、收到文件时通知")
+	a.settings.ClipboardShareOff, a.settings.PortMappingOff = true, true // by an earlier version: it can be undone
+	click("设备连接", "共享剪贴板", "让路由器帮忙直连")
+	flip("共享剪贴板")
+	flip("让路由器帮忙直连")
+	if a.settings.ClipboardShareOff || a.settings.PortMappingOff {
+		t.Error("what an earlier version turned off can't be turned on again")
+	}
+	click("设备连接", "连接记录")
 	snap(t, tt, "desktop_prefs_connections.png")
 	click("关于", "反馈问题或建议")
 	snap(t, tt, "desktop_prefs_about.png")
@@ -309,7 +339,7 @@ func TestPreferencesAreFew(t *testing.T) {
 	click("返回 账号", "其他网络")
 
 	// The narrow layout's page names open the page each is part of here.
-	for sub, want := range map[string]string{"host": "保持唤醒", "control": "保持唤醒", "tailscale": "登录 Tailscale", "wireguard": "WireGuard", "connlog": "共享剪贴板"} {
+	for sub, want := range map[string]string{"host": "保持唤醒", "control": "保持唤醒", "tailscale": "登录 Tailscale", "wireguard": "WireGuard", "connlog": "连接记录"} {
 		a.prefsSub = sub
 		if tt.Frame(); !tt.HasText(want) {
 			t.Errorf("%s: no %q; texts: %v", sub, want, tt.Texts())

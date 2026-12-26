@@ -41,7 +41,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
@@ -97,8 +96,6 @@ fun SettingsScreen(model: AppModel) {
                         Divider(56.dp)
                     }
                     IconRow(Icons.Outlined.Key, "密码和密钥") { page = "keys" }
-                    Divider(56.dp)
-                    SwitchRow("剪贴板同步", "电脑上复制的文字自动放到手机", model.clipboard.sync, Icons.Outlined.ContentCopy, model.clipboard::turnSync)
                 }
             }
             item {

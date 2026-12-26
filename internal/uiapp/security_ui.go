@@ -149,16 +149,15 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 			if a.adminRowShows() {
 				rows = append(rows, a.adminRow)
 			}
-			rows = append(rows, a.connectNotifyRow)
+			rows = append(rows, a.notifyRow)
 			if hasTray(runtime.GOOS) {
 				rows = append(rows, a.controlledRow)
 			}
-			rows = append(rows, a.fileNotifyRow, a.clipboardRow, a.lanAskRow)
+			rows = append(rows, a.lanAskRow)
 			if a.lanRowShows() {
 				rows = append(rows, a.lanFirewallRow)
 			}
-			prefsRows(c, append(rows, a.portMappingRow)...)
-			a.renderPrivacyPrefs(c)
+			prefsRows(c, append(rows, a.turnedOffRows()...)...)
 			if mic := a.micRows(); len(mic) > 0 {
 				prefsSection(c, tr("手机麦克风"), func() { prefsRows(c, mic...) })
 			}
@@ -415,18 +414,32 @@ func (a *App) lidRow(c *ui.Context) {
 	})
 }
 
-func (a *App) connectNotifyRow(c *ui.Context) {
-	macSettingRow(c, tr("有设备连上时通知"), "", func() {
-		on := !a.settings.ConnectNotifyOff
-		if macSwitch(c.Key("gen-notify"), &on).Label(tr("有设备连上时通知")).Changed() {
-			a.settings.ConnectNotifyOff = !on
+// notifyRow is one switch for a device that connects and a file that arrives.
+func (a *App) notifyRow(c *ui.Context) {
+	macSettingRow(c, tr("有设备连上、收到文件时通知"), "", func() {
+		on := !a.settings.ConnectNotifyOff || !a.settings.FileNotifyOff
+		if macSwitch(c.Key("gen-notify"), &on).Label(tr("有设备连上、收到文件时通知")).Changed() {
+			a.settings.ConnectNotifyOff, a.settings.FileNotifyOff = !on, !on
 			a.saveSettings()
 		}
 	})
 }
 
+// turnedOffRows are the switches no longer offered: on for everyone, except who turned one off before.
+// They stay off for them, and can be turned on again here.
+func (a *App) turnedOffRows() []func(*ui.Context) {
+	var rows []func(*ui.Context)
+	if a.settings.ClipboardShareOff {
+		rows = append(rows, a.clipboardRow)
+	}
+	if a.settings.PortMappingOff {
+		rows = append(rows, a.portMappingRow)
+	}
+	return rows
+}
+
 func (a *App) clipboardRow(c *ui.Context) {
-	macSettingRow(c, tr("共享剪贴板"), tr("连上的设备可以互相复制粘贴文字"), func() {
+	macSettingRow(c, tr("共享剪贴板"), "", func() {
 		on := !a.settings.ClipboardShareOff
 		if macSwitch(c.Key("gen-clip"), &on).Label(tr("共享剪贴板")).Changed() {
 			a.settings.ClipboardShareOff = !on
@@ -440,7 +453,7 @@ func (a *App) clipboardRow(c *ui.Context) {
 
 // portMappingRow: see host.SetPortMapping.
 func (a *App) portMappingRow(c *ui.Context) {
-	macSettingRow(c, tr("让路由器帮忙直连"), tr("连不成直连时临时开一个端口，断开就收回"), func() {
+	macSettingRow(c, tr("让路由器帮忙直连"), "", func() {
 		on := !a.settings.PortMappingOff
 		if macSwitch(c.Key("gen-portmap"), &on).Label(tr("让路由器帮忙直连")).Changed() {
 			a.settings.PortMappingOff = !on

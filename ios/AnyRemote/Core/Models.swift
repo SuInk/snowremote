@@ -717,6 +717,8 @@ struct ComputerPrefs: Codable, Equatable {
     var quality: String?
     /// Its sound plays on the phone while its picture is watched.
     var sound: Bool?
+    /// 剪贴板同步: text copied on it goes on the phone's clipboard.
+    var clipboard: Bool?
 }
 
 /// What this phone keeps for unlocking the connected computer (mobilecore.UnlockSettings).

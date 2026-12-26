@@ -98,7 +98,6 @@ func (a *App) renderConnectionLog(c *ui.Context) {
 		})
 		return
 	}
-	ui.Text(c, tr("最近连过这台 Mac 的设备，最新的在前。")).FontSize(12).TextColor(t.TextMuted).Padding(0, 2)
 	groupedCard(c, func() {
 		for i, r := range log {
 			if i > 0 {

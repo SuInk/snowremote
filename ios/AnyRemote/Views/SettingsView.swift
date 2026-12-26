@@ -6,8 +6,6 @@ import SwiftUI
 struct MeView: View {
     @EnvironmentObject private var model: AppModel
 
-    @AppStorage(AppModel.clipSyncKey) private var clipSync = true
-
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
     private var deviceCount: Int {
@@ -54,14 +52,6 @@ struct MeView: View {
                     } label: {
                         Label("凭证", systemImage: "key")
                     }
-                    Toggle(isOn: $clipSync) {
-                        Label {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("剪贴板同步")
-                                Text("电脑上复制的文字自动放到手机").font(.footnote).foregroundStyle(Color.secondary)
-                            }
-                        } icon: { Image(systemName: "doc.on.clipboard") }
-                    }
                 }
 
                 Section {
@@ -84,7 +74,7 @@ struct MeView: View {
             .navigationTitle("设置")
             .toolbarTitleDisplayMode(.inlineLarge)
             .navigationDestination(isPresented: $model.showAccount) { AccountView() }
-            .refreshable { if model.signedIn { await model.refreshAccount(showError: true) } }
+            .easyRefresh { if model.signedIn { await model.refreshAccount(showError: true) } }
             .task { if model.signedIn { await model.refreshAccount() } }
         }
     }
@@ -511,7 +501,7 @@ private struct SignedInView: View {
                 Text("删除账号和里面的所有内容，不能恢复。")
             }
         }
-        .refreshable { await model.refreshAccount(showError: true) }
+        .easyRefresh { await model.refreshAccount(showError: true) }
         .task { await model.refreshAccount(showError: true) }
         .alert("退出登录？", isPresented: $confirmSignOut) {
             Button("取消", role: .cancel) {}
