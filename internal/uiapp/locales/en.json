@@ -1505,5 +1505,12 @@
   "地址通，但 AnyRemote 没在运行": "reached, but AnyRemote isn't running",
   "网络到不了那里": "the network doesn't reach it",
   "出错": "error",
-  "只收同一个账号的电脑发来的文件，没能确认两边是同一个账号": "It only takes files from computers on the same account, and couldn't confirm this one is"
+  "只收同一个账号的电脑发来的文件，没能确认两边是同一个账号": "It only takes files from computers on the same account, and couldn't confirm this one is",
+  "接收 %d%% · %s": "Receiving %d%% · %s",
+  "发来 %d 个文件": "Sent %d files",
+  "发来 %s": "Sent %s",
+  "互传的文件": "Files Sent and Received",
+  "收到": "Received",
+  "已发送": "Sent",
+  "和这台手机互传文件的记录会删掉，不能恢复。文件本身不受影响。": "The list of files sent to and from this phone is deleted. This can't be undone. The files themselves stay."
 }
