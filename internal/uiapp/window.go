@@ -10,7 +10,7 @@ import (
 // NewWindow makes the app's window: with a sidebar, or for a viewer the picture and a slim bar.
 // Call it on the main thread, then AttachWindow.
 func (a *App) NewWindow() *mygo.Window {
-	// Narrowed below 720 points it turns into the phone layout.
+	// Narrowed below 720 points it turns into the phone layout; a viewer never does.
 	w, h := 1120, 760
 	barH, lights := TitleBarHeight, &mygo.Point{X: 20, Y: 20}
 	if a.viewer {

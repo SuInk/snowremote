@@ -58,7 +58,7 @@ func (a *App) showViewerTab(win protocol.WindowInfo) {
 	a.keepViewerStill()
 	a.viewerTab = i
 	a.lastFPS = 0
-	a.openWindowStreamWithMode(win, ConvertColumnSlice)
+	a.openWindowStream(win)
 	a.viewerTitled(win)
 }
 
