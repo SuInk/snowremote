@@ -151,6 +151,7 @@ type App struct {
 	hasBattery          bool       // a laptop
 	lid                 *lidKeeper // 合盖也保持唤醒 (lid_awake.go)
 	admin               adminUI
+	lan                 lanUI
 	lidAsking           bool // the administrator's password is being asked for
 	lidErr              string
 	lidSeq              int
@@ -1536,8 +1537,11 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			})
 		}
 		began = time.Now()
+		dialWait, tcpWait := clientconn.Patience(ep, len(clientconn.DedupeEndpoints(cands)) > 1, preConn != nil)
 		cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
 			Endpoint:            ep,
+			DialTimeout:         dialWait,
+			TCPTimeout:          tcpWait,
 			Store:               a.authStore,
 			ICEServers:          protocol.DefaultSTUN(),
 			ForceTCP:            forceTCP,
@@ -1564,13 +1568,16 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			}
 			if fb != "" {
 				ep, began = fb, time.Now()
+				dialWait, tcpWait = clientconn.Patience(fb, false, false)
 				cli, snap, err = clientconn.Connect(clientconn.ConnectOptions{
-					Endpoint:   fb,
-					Store:      a.authStore,
-					ICEServers: protocol.DefaultSTUN(),
-					ForceTCP:   forceTCP,
-					Callbacks:  makeCallbacks(),
-					Context:    dialCtx, ExpectedHostID: expect, AskApproval: mayAsk, OnApproval: onApproval,
+					Endpoint:    fb,
+					DialTimeout: dialWait,
+					TCPTimeout:  tcpWait,
+					Store:       a.authStore,
+					ICEServers:  protocol.DefaultSTUN(),
+					ForceTCP:    forceTCP,
+					Callbacks:   makeCallbacks(),
+					Context:     dialCtx, ExpectedHostID: expect, AskApproval: mayAsk, OnApproval: onApproval,
 				})
 				if err != nil && dialCtx.Err() == nil {
 					a.trail.Tried(fb, time.Since(began), err)
@@ -1631,7 +1638,9 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				// Said on the computer's own row (or under the list), not in a strip at the top.
 				a.wantTerm, a.failedEP = nil, rowEP
 				a.failedMsg, a.failedPuzzling = clientconn.DescribeDialError(err), true
-				if a.failedMsg == "" {
+				if a.failedMsg != "" {
+					a.failedMsg = tr(a.failedMsg)
+				} else {
 					a.failedMsg = tr("无法连接电脑：") + err.Error()
 				}
 				// Away from home Tailscale is the way there; the account's relay is only a slow fallback.
