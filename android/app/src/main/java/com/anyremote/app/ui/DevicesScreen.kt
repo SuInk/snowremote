@@ -7,9 +7,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -140,7 +137,6 @@ import com.anyremote.app.stream.StreamQuality
 import com.anyremote.app.stream.sound
 import com.anyremote.app.stream.streamEvents
 import com.anyremote.app.core.say
-import kotlinx.coroutines.withTimeoutOrNull
 
 /// Every computer: the one connected, the account's, others found nearby, and the rest remembered. Its own
 /// tab, so switching computers is one tap from anywhere.
@@ -365,43 +361,6 @@ private fun <T> Section(title: String, items: List<T>, row: @Composable (T) -> U
         }
     }
 }
-
-/// Tap or hold, on one row: a tap is the row's; held still and let go, its menu. A move before the hold
-/// scrolls the page as usual.
-private fun Modifier.tapOrHold(onTap: () -> Unit, onMenu: () -> Unit, onLift: () -> Unit): Modifier =
-    pointerInput(Unit) {
-        val slop = viewConfiguration.touchSlop
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            if (down.isConsumed) return@awaitEachGesture // on a button of the row: its own
-            var outcome = ""
-            withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                while (outcome.isEmpty()) {
-                    val ev = awaitPointerEvent()
-                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                    when {
-                        !ch.pressed -> outcome = if (ch.isConsumed) "scroll" else "tap"
-                        (ch.position - down.position).getDistance() > slop || ch.isConsumed -> outcome = "scroll"
-                    }
-                }
-            }
-            when (outcome) {
-                "tap" -> onTap()
-                "scroll" -> {}
-                else -> { // held
-                    onLift()
-                    var moved = false
-                    while (true) {
-                        val ev = awaitPointerEvent()
-                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!ch.pressed) break
-                        if ((ch.position - down.position).getDistance() > slop) moved = true
-                    }
-                    if (!moved) onMenu()
-                }
-            }
-        }
-    }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -663,7 +622,7 @@ private fun GroupSection(model: AppModel, g: String?, rows: List<Computer>, ask:
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(8.dp))
-                .combinedClickable(onLongClick = { menu = true }) { model.setGroupOpen(g, !open) }
+                .tapOrHold(onTap = { model.setGroupOpen(g, !open) }, onMenu = { menu = true })
                 .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
         ) {
             Text("${g ?: say("我的设备", "My computers")} ${rows.size}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))

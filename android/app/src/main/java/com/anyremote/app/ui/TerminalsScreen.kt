@@ -7,7 +7,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -225,7 +224,7 @@ private fun SavedTerminalRow(model: AppModel, c: Computer, t: SavedTerminal, q: 
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().combinedClickable(enabled = !opening, onLongClick = { menu = true }) { model.openSaved(t, c) }.padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth().tapOrHold(enabled = !opening, onTap = { model.openSaved(t, c) }, onMenu = { menu = true }).padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         Icon(Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
         Spacer(Modifier.width(16.dp))
@@ -253,11 +252,11 @@ private fun SessionRow(model: AppModel, s: TermSession, q: String) {
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .combinedClickable(
-                    onClick = {
+                .tapOrHold(
+                    onTap = {
                         if (s.running) model.openTerminal(s) else model.markSeen(s)
                     },
-                    onLongClick = { menu = true },
+                    onMenu = { menu = true },
                 )
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {

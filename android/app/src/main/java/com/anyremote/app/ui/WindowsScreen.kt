@@ -7,7 +7,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -373,7 +372,7 @@ private fun AppRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .tapOrHold(onTap = onClick, onMenu = onLongClick)
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .alpha(if (w.minimized) 0.55f else 1f),
     ) {
@@ -420,7 +419,12 @@ private fun SeenAppRow(model: AppModel, c: Computer, app: SeenApp, query: String
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth()
-            .combinedClickable(enabled = c.reach != Computer.Reach.OFFLINE, onClickLabel = "在 ${c.name} 上打开", onLongClick = { menu = remove != null }) { model.appLinks.open(RemoteAppLink(c.id, c.name, app.id, app.name)) }
+            .tapOrHold(
+                enabled = c.reach != Computer.Reach.OFFLINE,
+                onClickLabel = "在 ${c.name} 上打开",
+                onTap = { model.appLinks.open(RemoteAppLink(c.id, c.name, app.id, app.name)) },
+                onMenu = { if (remove != null) menu = true },
+            )
             .padding(horizontal = 16.dp, vertical = 8.dp).alpha(if (c.reach == Computer.Reach.OFFLINE) 0.55f else 1f),
     ) {
         AppIcon(model, app.id, app.name, 40.dp)
@@ -443,7 +447,7 @@ private fun SubRow(w: WindowInfo, query: String, onClick: () -> Unit, onLongClic
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .tapOrHold(onTap = onClick, onMenu = onLongClick)
             .padding(start = 68.dp, end = 16.dp, top = 6.dp, bottom = 6.dp)
             .alpha(if (w.minimized) 0.55f else 1f),
     ) {
