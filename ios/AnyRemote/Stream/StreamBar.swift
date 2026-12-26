@@ -21,14 +21,14 @@ enum StreamBarItem: String, EditableItem {
     // In the order the row has until it is edited.
     case apps, display, mouse, keys, split, files, skydive, microphone, voice, keyboard
     // Not in the row until added (startsHidden): in 更多, and 快捷键 come with the keyboard too.
-    case paste, enter, rightClick, quality, sound, network, privacy, home, share
+    case enter, rightClick, quality, sound, network, privacy, home, share
 
     /// Not "streamBar", which 0.2.3 kept: its row had 操作 in place of most of these.
     static let key = "streamRow"
 
     var title: String {
         switch self {
-        case .apps: return "切换"
+        case .apps: return "应用"
         case .display: return "屏幕"
         case .mouse: return "鼠标"
         case .keys: return "快捷键"
@@ -38,7 +38,6 @@ enum StreamBarItem: String, EditableItem {
         case .microphone: return "说话"
         case .voice: return "听写"
         case .keyboard: return "键盘"
-        case .paste: return "粘贴"
         case .enter: return "回车"
         case .rightClick: return "右键"
         case .quality: return "画质"
@@ -62,7 +61,6 @@ enum StreamBarItem: String, EditableItem {
         case .microphone: return "waveform"
         case .voice: return "mic"
         case .keyboard: return "keyboard"
-        case .paste: return "doc.on.clipboard"
         case .enter: return "return"
         case .rightClick: return "contextualmenu.and.cursorarrow"
         case .quality: return "sparkles.tv"
@@ -78,7 +76,7 @@ enum StreamBarItem: String, EditableItem {
 
     var startsHidden: Bool {
         switch self {
-        case .mouse, .keys, .split, .paste, .enter, .rightClick, .quality, .sound, .network, .privacy, .home, .share: return true
+        case .mouse, .keys, .split, .enter, .rightClick, .quality, .sound, .network, .privacy, .home, .share: return true
         default: return false
         }
     }
@@ -117,7 +115,7 @@ extension StreamBarItem {
         switch self {
         case .display, .quality: return .screen
         case .apps, .split, .home, .share: return .window
-        case .mouse, .rightClick, .keys, .keyboard, .voice, .files, .skydive, .microphone, .paste, .enter: return .control
+        case .mouse, .rightClick, .keys, .keyboard, .voice, .files, .skydive, .microphone, .enter: return .control
         case .privacy: return .safety
         case .sound, .network: return .soundAndNetwork
         }
@@ -246,6 +244,79 @@ struct EditableLayout<Item: EditableItem>: Equatable {
     private init(order: [Item], hidden: Set<Item>) {
         self.order = order
         self.hidden = hidden
+    }
+}
+
+/// A button of the row held in 定制工具栏: where it is over, measured along the row as it is seen.
+struct BarDrag: Equatable {
+    static let space = "streamBar"
+
+    var finger: CGFloat = 0
+    /// How far the row is swiped.
+    var scrolled: CGFloat = 0
+    private var start: CGFloat = 0
+    /// Where on the button it is held.
+    private var grip: CGFloat = 0
+
+    /// The place of the button picked up there.
+    mutating func pickUp(at x: CGFloat, width: CGFloat) -> Int {
+        start = x
+        finger = x
+        let i = ((x + scrolled) / width).rounded(.down)
+        grip = x + scrolled - i * width
+        return Int(i)
+    }
+
+    /// Its left edge, along the whole row.
+    private var edge: CGFloat { finger + scrolled - grip }
+
+    /// The place it is over. A little past the middle, so that a finger there doesn't send it to and fro.
+    func place(from i: Int, count: Int, width: CGFloat) -> Int {
+        let at = edge / width
+        guard abs(at - CGFloat(i)) > 0.6 else { return i }
+        return min(max(Int(at.rounded()), 0), count - 1)
+    }
+
+    /// From its place to under the finger, no further than the row's ends.
+    func offset(at i: Int, count: Int, width: CGFloat) -> CGFloat {
+        min(max(edge, 0), width * CGFloat(count - 1)) - width * CGFloat(i)
+    }
+
+    /// Dragged to an end of what is seen: where the row is swiped to next.
+    func scroll(room: CGFloat, content: CGFloat) -> CGFloat? {
+        guard abs(finger - start) > 8 else { return nil }
+        let by: CGFloat = finger < 28 ? -4 : finger > room - 28 ? 4 : 0
+        let to = min(max(scrolled + by, 0), max(content - room, 0))
+        return by == 0 || to == scrolled ? nil : to
+    }
+}
+
+/// Held a moment, then dragged, in a row that swipes: UIKit's, as SwiftUI's own (a long press, then a
+/// drag) keeps the row from swiping.
+struct HoldAndDrag: UIGestureRecognizerRepresentable {
+    let on: Bool
+    let space: String
+    /// Where the finger is, along the space.
+    let moved: (CGFloat) -> Void
+    let ended: () -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let g = UILongPressGestureRecognizer()
+        g.minimumPressDuration = 0.2
+        g.isEnabled = on
+        return g
+    }
+
+    func updateUIGestureRecognizer(_ g: UILongPressGestureRecognizer, context: Context) {
+        if g.isEnabled != on { g.isEnabled = on }
+    }
+
+    func handleUIGestureRecognizerAction(_ g: UILongPressGestureRecognizer, context: Context) {
+        switch g.state {
+        case .began, .changed: moved(context.converter.location(in: .named(space)).x)
+        case .ended, .cancelled, .failed: ended()
+        default: break
+        }
     }
 }
 

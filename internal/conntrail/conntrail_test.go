@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"anyremote/internal/clientconn"
+	"anyremote/internal/transport"
 )
 
 func same(s string) string { return s }
@@ -94,5 +95,28 @@ func TestTriesFollowEachOther(t *testing.T) {
 	tr.Begin("b")
 	if got := tr.Report(same, false); strings.Contains(got, "\n- ") || strings.Contains(got, "0.2.12") || !strings.Contains(got, "试了 1 次") {
 		t.Fatalf("another computer:\n%s", got)
+	}
+}
+
+// What kind of network each end is on goes along, for a picture that can't go directly.
+func TestReportOfTheDirectWay(t *testing.T) {
+	var tr Trail
+	tr.Begin("a")
+	tr.Connected("100.101.102.103:7890", "a", "0.2.12", time.Second)
+	if got := tr.Report(same, true); strings.Contains(got, "画面直连") {
+		t.Errorf("nothing is known of it yet:\n%s", got)
+	}
+	tr.Direct(transport.DirectReport{Failed: true, Here: transport.NATVaries, Known: true, There: transport.NATSame, Told: true})
+	want := "画面直连：没成功 · 这台设备的网络很难直连（对称 NAT） · 电脑的网络容易直连"
+	if got := tr.Report(same, true); !strings.Contains(got, want) {
+		t.Errorf("no %q in:\n%s", want, got)
+	}
+	tr.Lost("a", "100.101.102.103:7890", nil)
+	if got := tr.Report(same, true); !strings.Contains(got, want) {
+		t.Errorf("forgotten when the connection dropped:\n%s", got)
+	}
+	tr.Begin("b")
+	if got := tr.Report(same, true); strings.Contains(got, "画面直连") {
+		t.Errorf("another computer's:\n%s", got)
 	}
 }

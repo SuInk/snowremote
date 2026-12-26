@@ -140,7 +140,7 @@ func (a *App) renderGeneralPrefs(c *ui.Context) {
 
 // renderConnectPrefs is 设备连接: what a device that connects may do, and which ones did.
 func (a *App) renderConnectPrefs(c *ui.Context) {
-	rows := []func(*ui.Context){a.lanAskRow, a.clipboardRow}
+	rows := []func(*ui.Context){a.lanAskRow, a.clipboardRow, a.portMappingRow}
 	if isDesktopOS() {
 		rows = append(rows, a.connectNotifyRow)
 		if hasTray(runtime.GOOS) {

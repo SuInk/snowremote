@@ -24,7 +24,6 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AdsClick
 import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.AttachFile
-import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.HorizontalSplit
@@ -80,7 +79,6 @@ val StreamBarItem.icon: ImageVector
         StreamBarItem.FILES -> Icons.Outlined.AttachFile
         StreamBarItem.KEYBOARD -> Icons.Outlined.Keyboard
         StreamBarItem.ENTER -> Icons.Filled.ArrowUpward
-        StreamBarItem.PASTE -> Icons.Outlined.ContentPaste
         StreamBarItem.RIGHT_CLICK -> Icons.Outlined.AdsClick
         StreamBarItem.NETWORK -> Icons.Outlined.NetworkCheck
         StreamBarItem.PRIVACY -> Icons.Outlined.VisibilityOff

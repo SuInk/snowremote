@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/pion/logging"
+	"github.com/pion/transport/v5"
 	"github.com/pion/transport/v5/vnet"
-	"github.com/pion/webrtc/v4"
 
 	"anyremote/internal/protocol"
 )
@@ -100,7 +100,7 @@ func dial(t *testing.T, shape netShape) *link {
 		t.Cleanup(func() { _ = q.Close() })
 		return q
 	}
-	api := func(ip string, narrowed bool) *webrtc.API {
+	env := func(ip string, narrowed bool) peerEnv {
 		n, err := vnet.NewNet(&vnet.NetConfig{StaticIPs: []string{ip}})
 		if err != nil {
 			t.Fatal(err)
@@ -112,21 +112,15 @@ func dial(t *testing.T, shape netShape) *link {
 		if err := wan.AddNet(nic); err != nil {
 			t.Fatal(err)
 		}
-		var se webrtc.SettingEngine
-		se.SetNet(n)
-		se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
-		return newWebRTCAPI(se)
+		return peerEnv{net: func() (transport.Net, error) { return n, nil }, nats: &natCache{}, gate: &sprayGate{}}
 	}
-	phoneAPI, hostAPI := api("10.0.0.1", shape.bps > 0), api("10.0.0.2", false)
+	phoneEnv, hostEnv := env("10.0.0.1", shape.bps > 0), env("10.0.0.2", false)
 	if err := wan.Start(); err != nil {
 		t.Fatal(err)
 	}
-	real := sharedWebRTCAPI()
-	defer func() { webrtcAPI = real }()
 
 	l := &link{}
-	webrtcAPI = phoneAPI
-	phone, offer, err := NewOfferPeer(nil, PeerCallbacks{
+	phone, offer, err := newOfferPeer(phoneEnv, nil, PeerCallbacks{
 		HoldTrickle: true,
 		OnCandidate: func(c protocol.WebRTCCandidatePayload) { _ = l.host.AddCandidate(c) },
 		OnFrame: func(vf protocol.VideoFrame) {
@@ -153,8 +147,7 @@ func dial(t *testing.T, shape netShape) *link {
 	if err != nil {
 		t.Fatal(err)
 	}
-	webrtcAPI = hostAPI
-	host, answer, err := NewAnswerPeer(offer, nil, PeerCallbacks{
+	host, answer, err := newAnswerPeer(hostEnv, offer, nil, PeerCallbacks{
 		HoldTrickle: true,
 		OnCandidate: func(c protocol.WebRTCCandidatePayload) { _ = l.phone.AddCandidate(c) },
 	})

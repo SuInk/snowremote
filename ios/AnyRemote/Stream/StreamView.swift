@@ -207,10 +207,10 @@ struct StreamView: View {
                         Color.black.opacity(0.35)
                         VStack(spacing: 8) {
                             HStack(spacing: 10) {
-                                if !model.gaveUp { ProgressView().tint(.white) }
-                                Text(busy).font(.subheadline.weight(.medium)).foregroundStyle(.white)
+                                if !model.gaveUp { ProgressView().tint(.white).accessibilityLabel(busy.isEmpty ? "正在连接" : "") }
+                                if !busy.isEmpty { Text(busy).font(.subheadline.weight(.medium)).foregroundStyle(.white) }
                             }
-                            .padding(.horizontal, 18).padding(.vertical, 12)
+                            .padding(.horizontal, busy.isEmpty ? 12 : 18).padding(.vertical, 12)
                             .background(.ultraThinMaterial, in: Capsule())
                             .accessibilityElement(children: .combine)
                             if model.gaveUp {
@@ -301,9 +301,10 @@ struct StreamView: View {
         .accessibilityLabel(session.mode == .reflow ? (session.target.isDesktop ? "返回并还原屏幕" : "返回并还原窗口") : "返回")
     }
 
+    /// "" while it is being reconnected: shown spinning.
     private var connectionText: String {
         switch model.connection.phase {
-        case .connected where model.connection.checking: return "正在重新连接…"
+        case .connected where model.connection.checking: return ""
         case .connected:
             var parts = [model.route(short: true)]
             if let st = model.streamStats, st.fps > 0 {
@@ -316,7 +317,7 @@ struct StreamView: View {
                 parts.append("\(ms) ms")
             }
             return parts.joined(separator: " · ")
-        case .connecting: return "正在重新连接…"
+        case .connecting: return ""
         default: return "连接已断开"
         }
     }
@@ -342,12 +343,13 @@ struct StreamView: View {
     private var blockedBy: String { model.snapshot?.host.inputBlockedBy ?? "" }
 
     /// What the picture waits for: the computer to answer, the first picture, or its windows going into place.
+    /// "" when the spinner says enough.
     private func busyText(_ s: StreamSession) -> String? {
         if lockCovers { return nil }
-        if !model.connection.answers { return model.gaveUp ? "连接已断开" : "正在重新连接…" }
+        if !model.connection.answers { return model.gaveUp ? "连接已断开" : "" }
         if !s.hasPicture {
-            guard let host = model.snapshot?.host else { return "正在接收画面…" }
-            return host.screenLocked || model.lockOpening || !host.screenRecordingGranted ? nil : "正在接收画面…"
+            guard let host = model.snapshot?.host else { return "" }
+            return host.screenLocked || model.lockOpening || !host.screenRecordingGranted ? nil : ""
         }
         return s.arranging ? "正在调整窗口…" : nil
     }
@@ -597,7 +599,7 @@ struct PanelTile: View {
 }
 
 /// The bottom of a remote screen, in one row: 返回, 更多 (everything not in the row, and 定制工具栏), then
-/// the buttons 定制工具栏 put there, as it comes 切换 (the app shown, and the others to go to), 显示 (how
+/// the buttons 定制工具栏 put there, as it comes 应用 (the app shown, and the others to go to), 显示 (how
 /// it shows, quality, sound), files, speech and the keyboard. What a button has to choose from opens
 /// above the row, over the picture, whose size stays; the row stays too, the button lit.
 private struct StreamControls<Back: View>: View {
@@ -626,7 +628,8 @@ private struct StreamControls<Back: View>: View {
     /// 定制工具栏: the button tapped (moved with 左移, 右移), and the one being dragged.
     @State private var picked: StreamBarItem?
     @State private var held: StreamBarItem?
-    @State private var shift: CGFloat = 0
+    @State private var drag = BarDrag()
+    @State private var rowScroll = ScrollPosition()
     @GestureState private var dragging = false
     @Environment(\.verticalSizeClass) private var height
     /// 分屏: the window in the lower half, and what puts one there (nil: closes it).
@@ -639,7 +642,7 @@ private struct StreamControls<Back: View>: View {
     @State private var pickingPhotos = false
     @State private var pickingFiles = false
 
-    /// What is above the row: an app's windows over 切换, which they were opened from.
+    /// What is above the row: an app's windows over 应用, which they were opened from.
     private var open: Over? { over ?? panel.map { .choices($0) } }
 
     private func close() {
@@ -734,7 +737,7 @@ private struct StreamControls<Back: View>: View {
     @ViewBuilder
     private func rowButton(_ item: StreamBarItem) -> some View {
         switch item {
-        case .paste, .share: button(item)
+        case .share: button(item)
         default: button(item).simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in customize() })
         }
     }
@@ -902,12 +905,6 @@ private struct StreamControls<Back: View>: View {
         case .microphone: tile(item) { askMic = true }
         case .voice: tile(item) { voice.start(model) }
         case .keyboard: tile(item) { typing = true }
-        case .paste:
-            // The system's own button: it pastes without asking first.
-            PasteToComputerButton { active.key("v", modifiers: ["cmd"]) }
-                .frame(maxWidth: .infinity)
-                .frame(height: 70)
-                .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         case .enter: tile(item) { active.key("enter") }
         case .rightClick: tile(item) { session.click(at: session.cursor, button: 1) }
         case .quality: tile(item, stays: true) { over = .quality }
@@ -1006,9 +1003,32 @@ private struct StreamControls<Back: View>: View {
                 BarIcon(symbol: "chevron.left").named("返回").frame(width: 42).opacity(0.4).accessibilityHidden(true)
                 BarIcon(symbol: "square.grid.2x2").named("更多").frame(width: 42).opacity(0.4).accessibilityHidden(true)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 0) { ForEach(items) { customButton($0, width: w, swiped: swiped) } }
+                    HStack(spacing: 0) {
+                        ForEach(Array(items.enumerated()), id: \.element) { i, item in customButton(item, at: i, of: items.count, width: w) }
+                    }
+                    .contentShape(Rectangle())
+                    // On the row, measured in what stays put: a button that changes places takes its own
+                    // measure along, and went back and forth. Dragged at once; held first only where a
+                    // drag swipes the row.
+                    .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .named(BarDrag.space))
+                        .updating($dragging) { _, on, _ in on = true }
+                        .onChanged { drag(from: $0.startLocation.x, to: $0.location.x, width: w) }, isEnabled: !swiped)
+                    .gesture(HoldAndDrag(on: swiped, space: BarDrag.space) { drag(from: $0, to: $0, width: w) } ended: { letGo() })
                 }
-                .scrollDisabled(!swiped)
+                .coordinateSpace(.named(BarDrag.space))
+                .scrollPosition($rowScroll)
+                .scrollDisabled(!swiped || held != nil)
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x } action: { _, x in
+                    drag.scrolled = x
+                    settle(width: w)
+                }
+                // Held at an end of the row, it brings the rest along.
+                .task(id: held) {
+                    while held != nil, !Task.isCancelled {
+                        if let x = drag.scroll(room: room, content: w * CGFloat(items.count)) { rowScroll.scrollTo(x: x) }
+                        try? await Task.sleep(for: .milliseconds(16))
+                    }
+                }
             }
             .frame(height: g.size.height)
         }
@@ -1019,22 +1039,33 @@ private struct StreamControls<Back: View>: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .onChange(of: dragging) { _, on in
-            if !on { held = nil; shift = 0 }
+            if !on { letGo() }
         }
     }
 
-    /// From where it was picked up; the places it has moved since are taken off.
-    private func drag(_ item: StreamBarItem, by x: CGFloat, width: CGFloat) {
-        if held != item {
-            held = item
-            shift = 0
+    private func letGo() { withAnimation(.easeOut(duration: 0.15)) { held = nil } }
+
+    private func drag(from start: CGFloat, to x: CGFloat, width: CGFloat) {
+        if held == nil {
+            let items = shownItems
+            let i = drag.pickUp(at: start, width: width)
+            guard items.indices.contains(i) else { return }
+            held = items[i]
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         }
-        let places = Int(((x - shift) / width).rounded())
-        if places != 0 { shift += CGFloat(move(item, places)) * width }
+        drag.finger = x
+        settle(width: width)
     }
 
-    private func customButton(_ item: StreamBarItem, width: CGFloat, swiped: Bool) -> some View {
+    /// Puts the held button where it is over.
+    private func settle(width: CGFloat) {
+        let items = shownItems
+        guard let held, let i = items.firstIndex(of: held) else { return }
+        let to = drag.place(from: i, count: items.count, width: width)
+        if to != i { move(held, to - i) }
+    }
+
+    private func customButton(_ item: StreamBarItem, at i: Int, of count: Int, width: CGFloat) -> some View {
         Group {
             if item == .apps { barFace(on: false) } else { BarIcon(symbol: item.symbol) }
         }
@@ -1046,16 +1077,6 @@ private struct StreamControls<Back: View>: View {
         .accessibilityLabel(item.title)
         .accessibilityAddTraits(picked == item ? [.isButton, .isSelected] : .isButton)
         .onTapGesture { picked = picked == item ? nil : item }
-        // Dragged at once; held first only where a drag swipes the row.
-        .gesture(DragGesture(minimumDistance: 6)
-            .updating($dragging) { _, on, _ in on = true }
-            .onChanged { drag(item, by: $0.translation.width, width: width) }, including: swiped ? .subviews : .all)
-        .gesture(LongPressGesture(minimumDuration: 0.2).sequenced(before: DragGesture(minimumDistance: 0))
-            .updating($dragging) { _, on, _ in on = true }
-            .onChanged { v in
-                guard case .second(true, let d) = v else { return }
-                drag(item, by: d?.translation.width ?? 0, width: width)
-            }, including: swiped ? .all : .subviews)
         .overlay(alignment: .topTrailing) {
             Button { take(item) } label: {
                 Image(systemName: "minus.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, .red)
@@ -1065,6 +1086,10 @@ private struct StreamControls<Back: View>: View {
             .accessibilityLabel("去掉\(item.title)")
         }
         .accessibilityElement(children: .contain)
+        // Under the finger, at once; the others make room.
+        .offset(x: held == item ? drag.offset(at: i, count: count, width: width) : 0)
+        .transaction { if held == item { $0.animation = nil } }
+        .zIndex(held == item ? 1 : 0)
     }
 
     // MARK: - Windows of one app
@@ -1074,7 +1099,7 @@ private struct StreamControls<Back: View>: View {
         if let app = model.snapshot?.apps.first(where: { $0.id == id }) {
             let list = app.windows
             VStack(spacing: 0) {
-                heading("\(app.name) · \(list.count) 个窗口", left: ("切换", { over = nil }), right: "收起", done: close)
+                heading("\(app.name) · \(list.count) 个窗口", left: ("应用", { over = nil }), right: "收起", done: close)
                 if list.count > 6 { ScrollView { windowRows(app, list) }.frame(height: listHeight) } else { windowRows(app, list) }
             }
         }
@@ -1126,7 +1151,7 @@ private struct StreamControls<Back: View>: View {
                 barFace(on: panel == .apps)
             }
             .glassButtonStyle()
-            .accessibilityLabel("切换，正在看\(session.target.isDesktop ? "整个桌面" + (faceApp.map { "，最前面是 \($0.name)" } ?? "") : session.target.app.name)")
+            .accessibilityLabel("应用，正在看\(session.target.isDesktop ? "整个桌面" + (faceApp.map { "，最前面是 \($0.name)" } ?? "") : session.target.app.name)")
             .named(item.title)
         case .display: tab(.display, item.symbol, item.title).named(item.title)
         case .mouse: tab(.mouse, session.pointer ? "cursorarrow" : "hand.point.up.left", "鼠标", name: session.pointer ? "鼠标" : "触摸").named(session.pointer ? "鼠标" : "触摸")
@@ -1149,10 +1174,6 @@ private struct StreamControls<Back: View>: View {
             .buttonBorderShape(.circle)
             .accessibilityLabel(typing ? "收起键盘" : "打字")
             .named(typing ? "收起" : "键盘")
-        case .paste:
-            PasteToComputerButton(compact: true) { active.key("v", modifiers: ["cmd"]) }
-                .frame(width: 36, height: 36)
-                .named("粘贴")
         case .enter: action("return", "回车") { active.key("enter") }
         case .rightClick: action("contextualmenu.and.cursorarrow", "右键") { session.click(at: session.cursor, button: 1) }
         case .quality: opens(.quality, item.symbol, item.title)
@@ -1168,7 +1189,7 @@ private struct StreamControls<Back: View>: View {
         }
     }
 
-    /// 切换: everything in one sheet (SwitcherSheet). The picture turned, a sheet would come up sideways to
+    /// 应用: everything in one sheet (SwitcherSheet). The picture turned, a sheet would come up sideways to
     /// who holds the phone: the open apps show above the row instead, turned with it.
     private func switchApps() {
         guard turned else {
@@ -1266,39 +1287,29 @@ private struct StreamControls<Back: View>: View {
     }
 
     private var statusText: some View {
-        Text(status)
-            .font(.footnote.monospacedDigit())
-            .foregroundStyle(Color.white.opacity(0.65))
-            .lineLimit(1)
+        Group {
+            if status.isEmpty {
+                ProgressView().controlSize(.mini).tint(.white).accessibilityLabel("正在重新连接")
+            } else {
+                Text(status)
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(Color.white.opacity(0.65))
+                    .lineLimit(1)
+            }
+        }
             .frame(maxWidth: .infinity, minHeight: 28)
             .contentShape(Rectangle())
     }
 
-    // 切换 while the picture is turned: the whole desktop and the computer's open apps, by their icons. On the desktop an app
+    // 应用 while the picture is turned: the computer's open apps, by their icons. On the desktop an app
     // comes to the front; on a window, the picture switches to the app's. With several windows, which.
     private var appsPanel: some View {
         let current = session.target
-        let displays = model.screens(model.snapshot?.displays ?? [])
         let apps = (model.snapshot?.apps ?? []).filter { !$0.windows.isEmpty }
         return VStack(spacing: 6) {
             // Everything, with a search: windows not on screen, apps not open.
-            heading("切换", left: ("全部", { switching = true }), right: "收起", done: close)
-            scrolled(rows: (apps.count + max(displays.count, 1) + 3) / 4, LazyVGrid(columns: columns, spacing: 8) {
-                if displays.count > 1 {
-                    ForEach(displays) { d in
-                        let here = current.isDesktop && current.window.windowID == d.displayID
-                        appTile(desktopFace(40), d.name, on: here) {
-                            close()
-                            if !here { model.streaming = .desktop(d) }
-                        }
-                        .accessibilityLabel("看屏幕 \(model.displayLabel(d, in: displays))")
-                    }
-                } else if current.isDesktop || model.preferredDisplay(model.snapshot?.displays ?? []) != nil {
-                    appTile(desktopFace(40), "整个桌面", on: current.isDesktop) {
-                        close()
-                        if !current.isDesktop, let d = model.preferredDisplay(model.snapshot?.displays ?? []) { model.streaming = .desktop(d) }
-                    }
-                }
+            heading("应用", left: ("全部", { switching = true }), right: "收起", done: close)
+            scrolled(rows: (apps.count + 3) / 4, LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(apps) { app in
                     appTile(appIcon(app, size: 40), app.name, on: !current.isDesktop && app.id == current.app.id) {
                         if app.windows.count > 1 { over = .windows(app.id) } else if let w = app.windows.first { go(app, w) }
@@ -1306,13 +1317,6 @@ private struct StreamControls<Back: View>: View {
                     .accessibilityLabel(app.windows.count > 1 ? "\(app.name)，\(app.windows.count) 个窗口" : app.name)
                 }
             })
-            if current.isDesktop, model.snapshot?.host.spaces == true {
-                HStack(spacing: 8) {
-                    customAction("左桌面") { model.switchSpace(-1) }.accessibilityLabel("切到左边的桌面")
-                    customAction("所有窗口") { model.switchSpace(0) }
-                    customAction("右桌面") { model.switchSpace(1) }.accessibilityLabel("切到右边的桌面")
-                }
-            }
         }
     }
 
@@ -1335,10 +1339,10 @@ private struct StreamControls<Back: View>: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    /// The app 切换 shows: the one looked at, or on the whole desktop the one in front there.
+    /// The app 应用 shows: the one looked at, or on the whole desktop the one in front there.
     private var faceApp: AppEntry? { session.target.isDesktop ? model.snapshot?.frontApp : session.target.app }
 
-    /// 切换 in the bar: whose window is on screen, by its icon in its colors. The desktop with no window
+    /// 应用 in the bar: whose window is on screen, by its icon in its colors. The desktop with no window
     /// in front has a symbol like the buttons beside it.
     @ViewBuilder
     private func barFace(on: Bool) -> some View {
@@ -1348,14 +1352,6 @@ private struct StreamControls<Back: View>: View {
         } else {
             BarIcon(symbol: "dock.rectangle", on: on)
         }
-    }
-
-    private func desktopFace(_ size: CGFloat) -> some View {
-        Image(systemName: "dock.rectangle")
-            .font(.system(size: size * 0.5, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(Color(red: 0.29, green: 0.37, blue: 0.82), in: RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
     }
 
     @ViewBuilder
@@ -1371,11 +1367,37 @@ private struct StreamControls<Back: View>: View {
         }
     }
 
-    // 屏幕: how the picture fits and its quality, as edited. It stays open:
-    // what is picked shows behind it.
+    // 屏幕: which of the computer's monitors is watched, or from a window the whole desktop; the desktops
+    // beside this one; then how the picture fits and its quality, as edited. It stays open: what is picked shows behind it.
     private var displayPanel: some View {
-        VStack(spacing: 6) {
+        let current = session.target
+        let displays = model.screens(model.snapshot?.displays ?? [])
+        return VStack(spacing: 6) {
             heading("屏幕", left: ("编辑", { editingDisplay = true }), right: "收起", done: close)
+            if displays.count > 1 {
+                scrolled(rows: (displays.count + 3) / 4, LazyVGrid(columns: columns, spacing: 8) {
+                    ForEach(displays) { d in
+                        let here = current.isDesktop && current.window.windowID == d.displayID
+                        choice("display", model.displayLabel(d, in: displays), on: here) {
+                            if !here { model.streaming = .desktop(d) }
+                        }
+                    }
+                })
+            }
+            let spaces = current.isDesktop && model.snapshot?.host.spaces == true
+            if spaces || displays.count == 1 && !current.isDesktop {
+                LazyVGrid(columns: columns, spacing: 8) {
+                    // Its number changes on a Mac without a monitor: the only one is the one shown.
+                    if displays.count == 1, !current.isDesktop {
+                        choice("display", "整个桌面") { model.streaming = .desktop(displays[0]) }
+                    }
+                    if spaces {
+                        choice("arrow.left.to.line", "左桌面") { model.switchSpace(-1) }.accessibilityLabel("切到左边的桌面")
+                        choice("rectangle.3.group", "所有窗口") { model.switchSpace(0) }
+                        choice("arrow.right.to.line", "右桌面") { model.switchSpace(1) }.accessibilityLabel("切到右边的桌面")
+                    }
+                }
+            }
             LazyVGrid(columns: columns, spacing: 8) { ForEach(DisplayLayout(saved: savedDisplay).visible) { displayTile($0) } }
         }
     }
@@ -1473,7 +1495,7 @@ private struct StreamControls<Back: View>: View {
                 choice("contextualmenu.and.cursorarrow", "右键") { session.click(at: session.cursor, button: 1) }
                 choice("cursorarrow.click.2", "双击") { session.doubleClick(at: session.cursor) }
             }
-            Text(session.pointer ? "单指移动 · 轻点点击 · 双指滚动 · 长按拖动" : "点哪里就点哪里 · 长按右键")
+            Text(session.pointer ? "单指移动 · 轻点点击 · 双指滚动 · 长按拖动" : "点哪里就点哪里 · 长按拖动 · 双指点一下右键")
                 .font(.footnote).foregroundStyle(Color.white.opacity(0.65)).padding(.top, 4)
         }
     }
@@ -1490,11 +1512,6 @@ private struct StreamControls<Back: View>: View {
                         .accessibilityAddTraits(held ? .isSelected : [])
                 }
             }
-            // The phone's copied text, onto the computer's clipboard and pasted into the window.
-            if !typing {
-                PasteToComputerButton { active.key("v", modifiers: ["cmd"]) }
-                    .frame(maxWidth: .infinity, minHeight: 44)
-            }
         }
     }
 
@@ -1502,7 +1519,6 @@ private struct StreamControls<Back: View>: View {
     private var keysAbove: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 0) {
-                PasteToComputerButton { active.key("v", modifiers: ["cmd"]) }.padding(.trailing, 4)
                 keyChips
             }
             .padding(.horizontal, 10)

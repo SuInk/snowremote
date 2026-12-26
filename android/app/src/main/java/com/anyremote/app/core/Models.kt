@@ -262,13 +262,22 @@ fun cardsPlaced(rows: List<Pair<String?, List<String>>>, id: String, group: Stri
     }
 
 /// What 删除 does with the computers picked in 编辑: the ones it lets go of, and what it says first.
-/// The one connected, and those only found nearby, stay. The same as the iPhone app's.
-class DeletePlan(picked: List<Computer>, current: String) {
+/// The one connected, and those only found nearby, stay. passwords: the computers with an unlock password
+/// saved here, which goes with them. The same as the iPhone app's.
+class DeletePlan(picked: List<Computer>, current: String, passwords: Set<String> = emptySet()) {
     val computers = picked.filter { it.saved != null && it.id != current }
     val title = if (computers.isEmpty()) "没有可删除的电脑" else "删除 ${computers.size} 台电脑？"
-    val note = if (computers.isEmpty()) "选中的电脑正连着，或只是在附近找到、没存在手机里。" else "手机不再记住这些电脑，下次要重新连接。" +
-        (if (computers.any { it.onAccount }) "在你账号里的仍会显示在列表中。" else "") +
-        (picked.size - computers.size).let { if (it > 0) "另有 $it 台正连着或没存在手机里，这次不删。" else "" }
+    val note = if (computers.isEmpty()) "正连着或没存在手机里的电脑不能删。" else (if (computers.any { it.id in passwords }) PASSWORD_TOO else "") +
+        (if (computers.any { it.onAccount }) "账号里的仍会显示。" else "下次要重新连接。") +
+        (picked.size - computers.size).let { if (it > 0) "另有 $it 台正连着或没存在手机里，不删。" else "" }
+
+    companion object {
+        private const val PASSWORD_TOO = "开机密码也会删掉。"
+
+        /// What is said before one computer is deleted.
+        fun note(c: Computer, password: Boolean) =
+            (if (password) PASSWORD_TOO else "") + if (c.onAccount) "它在你的账号里，仍会显示。" else "下次要重新连接。"
+    }
 }
 
 /// What an AI coding app is doing, plus the phone's own "finished while you weren't looking".

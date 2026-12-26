@@ -12,22 +12,34 @@ class DeletePlanTest {
     @Test fun theOnesRememberedAreDeleted() {
         val plan = DeletePlan(listOf(computer("a"), computer("b")), "")
         assertEquals(listOf("a", "b"), plan.computers.map { it.id })
-        assertEquals("手机不再记住这些电脑，下次要重新连接。", plan.note)
+        assertEquals("下次要重新连接。", plan.note)
     }
 
     @Test fun theOneConnectedAndThoseOnlyNearbyStay() {
         val plan = DeletePlan(listOf(computer("a"), computer("b"), computer("c", saved = false)), "a")
         assertEquals(listOf("b"), plan.computers.map { it.id })
-        assertTrue(plan.note.endsWith("另有 2 台正连着或没存在手机里，这次不删。"))
+        assertTrue(plan.note.endsWith("另有 2 台正连着或没存在手机里，不删。"))
     }
 
     @Test fun onesOnTheAccountStayListed() {
-        assertTrue("在你账号里的仍会显示在列表中。" in DeletePlan(listOf(computer("a", onAccount = true)), "").note)
+        assertTrue("账号里的仍会显示。" in DeletePlan(listOf(computer("a", onAccount = true)), "").note)
+    }
+
+    @Test fun savedPasswordsGoWithThem() {
+        val picked = listOf(computer("a"), computer("b"))
+        assertTrue("开机密码也会删掉。" in DeletePlan(picked, "", setOf("b")).note)
+        // That of one which stays isn't said to go.
+        assertTrue("开机密码" !in DeletePlan(picked, "b", setOf("b")).note)
+    }
+
+    @Test fun oneIsAskedAbout() {
+        assertEquals("下次要重新连接。", DeletePlan.note(computer("a"), password = false))
+        assertEquals("开机密码也会删掉。它在你的账号里，仍会显示。", DeletePlan.note(computer("a", onAccount = true), password = true))
     }
 
     @Test fun noneToDeleteSaysWhy() {
         val plan = DeletePlan(listOf(computer("a", saved = false)), "")
         assertEquals("没有可删除的电脑", plan.title)
-        assertEquals("选中的电脑正连着，或只是在附近找到、没存在手机里。", plan.note)
+        assertEquals("正连着或没存在手机里的电脑不能删。", plan.note)
     }
 }

@@ -878,6 +878,7 @@ func (a *App) startEmbeddedHost() {
 	srv.SetLANAsking(!a.settings.LANAskOff)
 	srv.SetChainRefresh(func() { a.runUI(a.refreshAccount) })
 	srv.SetClipboardSharing(!a.settings.ClipboardShareOff)
+	srv.SetPortMapping(!a.settings.PortMappingOff)
 	srv.OnDeviceConnected(a.noteDeviceConnected)
 	srv.OnFileReceived(a.noteFileReceived)
 	srv.OnTextReceived(a.noteTextReceived)
@@ -2067,6 +2068,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					a.trail.Saw(expect, st.AppVersion)
 					a.runUI(func() { a.noteStreamStats(st) })
 				},
+				OnDirect: a.trail.Direct,
 				OnRTCState: func(connected bool) {
 					a.runUI(func() {
 						a.rtcConnected = connected

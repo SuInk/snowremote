@@ -293,7 +293,7 @@ func TestPreferencesAreFew(t *testing.T) {
 		}
 	}
 	// What opens from a page has a link back to it.
-	click("设备连接", "局域网里的陌生设备可以请求连接", "共享剪贴板", "有设备连上时通知", "本机地址", "连接记录", "还没有设备连过这台 Mac")
+	click("设备连接", "局域网里的陌生设备可以请求连接", "共享剪贴板", "让路由器帮忙直连", "有设备连上时通知", "本机地址", "连接记录", "还没有设备连过这台 Mac")
 	snap(t, tt, "desktop_prefs_connections.png")
 	click("关于", "反馈问题或建议")
 	snap(t, tt, "desktop_prefs_about.png")

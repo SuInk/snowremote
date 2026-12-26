@@ -72,7 +72,7 @@ struct NetworkStatus {
             [row("加密通道", channel), row("被控端 IP", stats?.hostIP), row("控制端 IP", stats?.clientIP),
              row("被控端版本", stats?.appVersion), row("被控端系统", stats?.system),
              row("客户端版本", clientVersion), row("客户端系统", clientSystem)],
-            [row("编解码器", coders), row("编码模式", codec), row("采集方式", stats?.capture),
+            [row("编解码器", coders), row("编码器", stats?.encoderIs), row("编码模式", codec), row("采集方式", stats?.capture),
              row("分辨率", stats.flatMap { $0.width > 0 ? "\($0.width)×\($0.height)" : nil })],
         ].map { $0.compactMap { $0 } }.filter { !$0.isEmpty }
     }
@@ -93,24 +93,41 @@ struct NetworkStatus {
 
     /// Those that are slow now: they come over the picture by themselves (SlowNotice).
     var slow: [Row] { short.filter { $0.level > .fine } }
+    var worst: Level { slow.map(\.level).max() ?? .fine }
 
     static let pinnedKey = "networkStatusPinned"
 }
 
 /// When the slow numbers come over the picture by themselves: not for a moment's hitch, and not gone
-/// again with the first good one.
+/// again with the first good one. They are said for a moment, again when it gets worse, and are only a
+/// dot in between: a corner of the picture is not to be covered for as long as the network is slow.
 struct SlowNotice: Equatable {
     private(set) var shown = false
+    /// The numbers, not only the dot.
+    private(set) var told = false
+    /// The worst it was since it is shown: the dot's color.
+    private(set) var level = NetworkStatus.Level.fine
     private var since: Date?
+    private var toldAt = Date.distantPast
 
-    mutating func see(slow: Bool, at now: Date) {
-        if slow == shown { since = nil; return }
-        let from = since ?? now
-        since = from
-        if now.timeIntervalSince(from) >= (slow ? 2 : 4) {
-            shown = slow
+    mutating func see(_ now: NetworkStatus.Level, at time: Date) {
+        let slow = now > .fine
+        if slow == shown {
             since = nil
+        } else {
+            let from = since ?? time
+            since = from
+            if time.timeIntervalSince(from) >= (slow ? 2 : 4) {
+                shown = slow
+                since = nil
+                level = .fine
+            }
         }
+        if shown, now > level {
+            level = now
+            toldAt = time
+        }
+        told = shown && time.timeIntervalSince(toldAt) < 3
     }
 }
 
@@ -143,7 +160,22 @@ struct NetworkStatusCorner: View {
     }
 }
 
-/// The corner: all the short numbers when they are to stay, else the slow ones while it is slow.
+/// What is left of the slow numbers after a moment.
+struct NetworkStatusDot: View {
+    let level: NetworkStatus.Level
+
+    var body: some View {
+        Circle().fill(level.color(.white))
+            .frame(width: 7, height: 7)
+            .overlay { Circle().stroke(Color.black.opacity(0.35), lineWidth: 1) }
+            .padding(6)
+            .allowsHitTesting(false)
+            .accessibilityLabel(level == .bad ? "网络很慢" : "网络偏慢")
+    }
+}
+
+/// The corner: all the short numbers when they are to stay, else the slow ones for a moment, then a dot
+/// while it is slow.
 struct NetworkStatusOverlay: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var session: StreamSession
@@ -153,10 +185,17 @@ struct NetworkStatusOverlay: View {
 
     var body: some View {
         let status = NetworkStatus(model: model, session: session)
-        let rows = pinned ? status.short : notice.shown ? status.slow : []
-        ZStack { if !rows.isEmpty { NetworkStatusCorner(rows: rows).transition(.opacity) } }
-            .animation(.easeOut(duration: 0.2), value: rows.isEmpty)
-            .onReceive(tick) { notice.see(slow: !NetworkStatus(model: model, session: session).slow.isEmpty, at: $0) }
+        let rows = pinned ? status.short : notice.told ? status.slow : []
+        ZStack(alignment: .topLeading) {
+            if !rows.isEmpty {
+                NetworkStatusCorner(rows: rows).transition(.opacity)
+            } else if notice.shown, !pinned {
+                NetworkStatusDot(level: notice.level).transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: rows.isEmpty)
+        .animation(.easeOut(duration: 0.2), value: notice.shown)
+        .onReceive(tick) { notice.see(NetworkStatus(model: model, session: session).worst, at: $0) }
     }
 }
 
@@ -173,7 +212,7 @@ struct NetworkStatusSheet: View {
                 Section {
                     Toggle("一直显示在画面上", isOn: $pinned)
                 } footer: {
-                    Text("在画面左上角显示一小列数字，不挡操作。没打开时，延时变高也会自动显示，偏高标黄，很高标红，降下来就收起。")
+                    Text("在画面左上角显示一小列数字，不挡操作。没打开时，网络变慢会显示几秒，再缩成一个小圆点。")
                 }
                 ForEach(Array(NetworkStatus(model: model, session: session).groups.enumerated()), id: \.offset) { _, rows in
                     Section {

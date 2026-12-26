@@ -35,6 +35,7 @@ data class StreamStats(
     @SerialName("loss_pct") val lossPct: Double? = null,
     val codec: String = "",
     val encoder: String = "",
+    @SerialName("encoder_is") val encoderIs: String = "",
     val capture: String = "",
     @SerialName("app_version") val appVersion: String = "",
     val system: String = "",
@@ -57,6 +58,10 @@ class StreamEvents private constructor(private val model: AppModel) {
     /// What the computer's mouse pointer looks like now; null when it doesn't say (an older one).
     var pointerPicture by mutableStateOf<PointerPicture?>(null)
         private set
+
+    /// On another computer: the last one's pointer isn't its.
+    fun dropPointer() { pointerPicture = null }
+
     val screenStills = mutableStateMapOf<String, Bitmap>()
     /** Each computer's desktop picture from when it was last connected: the computers list's pictures. */
     val wallpapers = mutableStateMapOf<String, Bitmap>()

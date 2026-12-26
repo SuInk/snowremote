@@ -423,10 +423,10 @@ type ICEServer struct {
 }
 
 // DefaultSTUN lists low-latency public STUN servers both ends try after their gateway's own, so
-// WebRTC can discover public endpoints and punch NAT fast both in mainland China (Mango TV, Xiaomi)
+// WebRTC can discover public endpoints and punch NAT fast both in mainland China (Bilibili, Xiaomi)
 // and globally / dual-stack IPv6 (Cloudflare) without stalling on unreachable Google STUN.
 func DefaultSTUN() []string {
-	return []string{"stun:stun.hitv.com:3478", "stun:stun.miwifi.com:3478", "stun:stun.cloudflare.com:3478"}
+	return []string{"stun:stun.chat.bilibili.com:3478", "stun:stun.miwifi.com:3478", "stun:stun.cloudflare.com:3478"}
 }
 
 // SafeICEServers keeps what a client may take from the computer it connects to: stun:, turn: and
@@ -549,7 +549,8 @@ type StreamStats struct {
 	LossPct    *float64 `json:"loss_pct,omitempty"`    // share of packets lost in the last two seconds, before any is made good, 0–100; nil over TCP, which hides it, and with nothing sent
 	Codec      string   `json:"codec,omitempty"`       // "hevc444", "hevc", "h264" or "jpeg"
 	Encoder    string   `json:"encoder,omitempty"`     // "hardware" or "software"
-	Capture    string   `json:"capture,omitempty"`     // what takes the pictures: "ScreenCaptureKit", "X11", "GDI"…
+	EncoderIs  string   `json:"encoder_is,omitempty"`  // the video encoder's name: "VideoToolbox", "NVIDIA NVENC"…
+	Capture    string   `json:"capture,omitempty"`     // what takes the pictures: "ScreenCaptureKit", "X11", "DXGI"…
 	AppVersion string   `json:"app_version,omitempty"` // the computer's AnyRemote
 	System     string   `json:"system,omitempty"`      // the computer's system: "macOS 15.1 (arm64)"
 	ClientIP   string   `json:"client_ip,omitempty"`   // the device's address, as the computer sees it
@@ -1037,6 +1038,13 @@ type WebRTCCandidatePayload struct {
 	Candidate     string  `json:"candidate"`
 	SDPMid        *string `json:"sdpMid,omitempty"`
 	SDPMLineIndex *uint16 `json:"sdpMLineIndex,omitempty"`
+
+	// What the two ends tell each other to get through their routers (transport/punch.go), with an
+	// empty Candidate: older versions leave such a message alone.
+	NAT   string   `json:"nat,omitempty"`   // the kind of the sender's network, a transport.NAT
+	Aim   string   `json:"aim,omitempty"`   // the sender's public address, to open many ports toward
+	Aimed []uint16 `json:"aimed,omitempty"` // done; the public ports the sender was seen with before
+	Meet  string   `json:"meet,omitempty"`  // the public address the sender will come to, or "-": it can't tell
 }
 
 // PictureUDP asks for a UDP socket on the tailnet to send pictures to (transport/tailnet_media.go),

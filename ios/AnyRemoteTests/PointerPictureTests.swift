@@ -10,6 +10,14 @@ final class PointerPictureTests: XCTestCase {
         XCTAssertEqual(p.hotSpot, CGPoint(x: 4, y: 9.5))
     }
 
+    func testShrinksWithThePictureButStaysInSight() {
+        XCTAssertEqual(PointerPicture.scale(shown: 1536, window: 1920), 0.8, accuracy: 0.001)
+        XCTAssertEqual(PointerPicture.scale(shown: 390, window: 3840), 0.6) // a whole 4K desktop, upright
+        XCTAssertEqual(PointerPicture.scale(shown: 390, window: 390), 1) // shaped like the phone
+        XCTAssertEqual(PointerPicture.scale(shown: 4000, window: 1920), 1) // zoomed in
+        XCTAssertEqual(PointerPicture.scale(shown: 0, window: 1920), 1) // nothing shows yet
+    }
+
     func testNoPictureLeavesTheArrow() {
         XCTAssertNil(PointerPicture(json: Data(#"{"width":0,"height":0,"hot_x":0,"hot_y":0}"#.utf8)))
         XCTAssertNil(PointerPicture(json: Data("nonsense".utf8)))

@@ -53,6 +53,7 @@ func (a *App) streamStatRows() [3][]statRow {
 	add(1, tr("客户端系统"), platform.SystemName())
 
 	add(2, tr("编解码器"), coderText(st.Encoder, a.decoderKind(st.Codec)))
+	add(2, tr("编码器"), st.EncoderIs)
 	add(2, tr("编码模式"), codecText(st.Codec))
 	add(2, tr("采集方式"), st.Capture)
 	if a.lastFrameW > 0 {

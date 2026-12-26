@@ -135,6 +135,14 @@ type CapturedFrame struct {
 	Codec       uint8 // protocol.CodecJPEG or protocol.CodecH264
 	Keyframe    bool  // H.264: decodable on its own
 	Data        []byte
+	Made        PictureMaker
+}
+
+// PictureMaker is what made a picture, where that can change from one to the next (Windows).
+type PictureMaker struct {
+	Capture string // what took it; "" is the CaptureNamer's
+	Encoder string // the video encoder's name, as people know it
+	OnCard  bool   // it is the graphics card's
 }
 
 // CaptureNamer is a Provider that tells what it takes the pictures of the screen with.
