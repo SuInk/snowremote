@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// 切换, over a remote screen: the computer's screens and desktops, every open window
-/// (minimized ones and those on another desktop too), and its installed apps to open. While the
-/// whole desktop is watched, a pick comes to the front there; on a window, the picture goes to it.
+/// 应用, over a remote screen, by icons: the apps with open windows (minimized ones and those on another
+/// desktop too; with several, a menu asks which), and the installed apps to open. While the whole
+/// desktop is watched, a pick comes to the front there; on a window, the picture goes to it. The
+/// desktop itself is in 屏幕.
 struct SwitcherSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -14,62 +15,39 @@ struct SwitcherSheet: View {
 
     var body: some View {
         let snap = model.snapshot
-        let displays = model.screens(snap?.displays ?? [])
-        let rows: [(app: AppEntry, window: WindowInfo)] = (snap?.apps ?? []).flatMap { app in
-            app.windows.filter { match(app.name, $0.title) }.map { (app, $0) }
+        let running: [(app: AppEntry, windows: [WindowInfo])] = (snap?.apps ?? []).compactMap { app in
+            let found = app.windows.filter { match(app.name, $0.title) }
+            return found.isEmpty ? nil : (app, found)
         }
         let open = Set((snap?.apps ?? []).filter { !$0.windows.isEmpty }.map(\.id))
         let closed = model.installedApps.filter { !open.contains($0.id) && match($0.name) }
         NavigationStack {
-            List {
-                if q.isEmpty {
-                    Section("桌面") {
-                        ForEach(displays) { d in
-                            // Its number changes on a Mac without a monitor: the only one is the one shown.
-                            let on = current.isDesktop && (displays.count == 1 || current.window.windowID == d.displayID)
-                            Button { if on { dismiss() } else { leave { model.streaming = .desktop(d) } } } label: {
-                                row(selected: on) {
-                                    Image(systemName: "display").font(.system(size: 20)).frame(width: 32, height: 32)
-                                } title: { displays.count > 1 ? model.displayLabel(d, in: displays) : "整个桌面" } detail: { "" }
-                            }
-                        }
-                        if current.isDesktop, snap?.host.spaces == true {
-                            HStack(spacing: 8) {
-                                space("chevron.left", "左边的桌面", -1)
-                                space("rectangle.3.group", "所有窗口", 0)
-                                space("chevron.right", "右边的桌面", 1)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    LazyVGrid(columns: columns, spacing: 8) {
+                        ForEach(running, id: \.app.id) { app, windows in openApp(app, windows) }
+                    }
+                    if !closed.isEmpty {
+                        Text("打开应用").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                            .padding(.top, 12)
+                            .accessibilityAddTraits(.isHeader)
+                        LazyVGrid(columns: columns, spacing: 8) {
+                            ForEach(closed) { a in
+                                Button { launch(a) } label: {
+                                    tile(a.name, on: false) { AppIconView(app: AppEntry(id: a.id, name: a.name), size: 52) }
+                                }
+                                .onAppear { model.needIcon(a.id) }
                             }
                         }
                     }
+                    if running.isEmpty, closed.isEmpty, !q.isEmpty { ContentUnavailableView.search(text: q) }
                 }
-                if !rows.isEmpty {
-                    Section("打开的窗口") {
-                        ForEach(rows, id: \.window.windowID) { app, w in
-                            let on = !current.isDesktop && current.window.windowID == w.windowID
-                            Button { pick(app, w) } label: {
-                                row(selected: on) { AppIconView(app: app, size: 32) } title: { app.name } detail: { detail(app, w) }
-                            }
-                        }
-                    }
-                }
-                if !closed.isEmpty {
-                    Section("打开应用") {
-                        ForEach(closed) { a in
-                            Button { launch(a) } label: {
-                                row(selected: false) { AppIconView(app: AppEntry(id: a.id, name: a.name), size: 32) } title: { a.name } detail: { "" }
-                            }
-                            .onAppear { model.needIcon(a.id) }
-                        }
-                    }
-                }
-                if rows.isEmpty, closed.isEmpty, !q.isEmpty {
-                    ContentUnavailableView.search(text: q).listRowBackground(Color.clear)
-                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 24)
             }
-            .listStyle(.insetGrouped)
             .buttonStyle(.plain)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索应用或窗口")
-            .navigationTitle("切换")
+            .navigationTitle("应用")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
@@ -80,42 +58,63 @@ struct SwitcherSheet: View {
         }
     }
 
-    private func detail(_ app: AppEntry, _ w: WindowInfo) -> String {
-        var parts: [String] = []
-        if !w.title.isEmpty, w.title != app.name { parts.append(w.title) }
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
+
+    /// An app with open windows. With several, which one is asked.
+    @ViewBuilder
+    private func openApp(_ app: AppEntry, _ windows: [WindowInfo]) -> some View {
+        let on = !current.isDesktop && app.id == current.app.id
+        // Found by its window's title: that is what to show.
+        let name = windows.count == 1 && !match(app.name) ? windows[0].title : app.name
+        if windows.count == 1 {
+            Button { pick(app, windows[0]) } label: { tile(name, on: on) { AppIconView(app: app, size: 52) } }
+                .accessibilityAddTraits(on ? .isSelected : [])
+        } else {
+            Menu {
+                ForEach(windows, id: \.windowID) { w in
+                    Button { pick(app, w) } label: {
+                        if !current.isDesktop, w.windowID == current.window.windowID {
+                            Label(label(app, w), systemImage: "checkmark")
+                        } else {
+                            Text(label(app, w))
+                        }
+                    }
+                }
+            } label: {
+                tile(name, on: on, count: windows.count) { AppIconView(app: app, size: 52) }
+            }
+            .accessibilityLabel("\(app.name)，\(windows.count) 个窗口")
+            .accessibilityAddTraits(on ? .isSelected : [])
+        }
+    }
+
+    private func label(_ app: AppEntry, _ w: WindowInfo) -> String {
+        var parts = [w.title.isEmpty ? app.name : w.title]
         if w.minimized { parts.append("已最小化") }
         if w.otherSpace { parts.append("在别的桌面") }
         return parts.joined(separator: " · ")
     }
 
-    private func row(selected: Bool, @ViewBuilder icon: () -> some View, title: () -> String, detail: () -> String) -> some View {
-        let d = detail()
-        return HStack(spacing: 12) {
-            icon()
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title()).font(.body.weight(.medium)).lineLimit(1)
-                if !d.isEmpty { Text(d).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
+    private func tile(_ name: String, on: Bool, count: Int = 1, @ViewBuilder icon: () -> some View) -> some View {
+        VStack(spacing: 6) {
+            icon().overlay(alignment: .topTrailing) {
+                if count > 1 {
+                    Text("\(count)")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .frame(minWidth: 18, minHeight: 18)
+                        .background(Color(white: 0.35), in: Capsule())
+                        .offset(x: 6, y: -6)
+                }
             }
-            Spacer(minLength: 8)
-            if selected { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+            Text(name).font(.caption).foregroundStyle(Color.primary).lineLimit(1)
         }
-        .frame(minHeight: 40)
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity)
+        .frame(height: 92)
+        .background(on ? Color.accentColor.opacity(0.28) : .clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-    }
-
-    private func space(_ symbol: String, _ name: String, _ way: Int) -> some View {
-        Button { leave { model.switchSpace(way) } } label: {
-            VStack(spacing: 4) {
-                Image(systemName: symbol).font(.system(size: 17, weight: .semibold)).frame(height: 22)
-                Text(name).font(.caption)
-            }
-            .frame(maxWidth: .infinity, minHeight: 52)
-            .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .accessibilityLabel(name)
     }
 
     /// Closes the panel, then changes the picture under it.

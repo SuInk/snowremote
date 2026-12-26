@@ -9,7 +9,7 @@ import (
 // rows does f for stretches of the n rows of a picture on several processors at once; each stretch
 // begins at an even row.
 func rows(n int, f func(y0, y1 int)) {
-	parts := min(4, max(1, runtime.NumCPU()/2), max(1, n/128))
+	parts := min(8, max(1, runtime.NumCPU()/2), max(1, n/128))
 	var wg sync.WaitGroup
 	for i := range parts {
 		y0, y1 := i*n/parts&^1, (i+1)*n/parts&^1
@@ -69,6 +69,9 @@ func videoBitrate(w, h, quality, fps int, boost bool) int {
 	bpp := 0.014 + (q-20)/80*0.086
 	bps := float64(w*h) * float64(min(60, max(10, fps))) * bpp
 	if boost {
+		if fps > 60 {
+			bps *= 1.5
+		}
 		return int(min(150e6, max(800e3, bps*2)))
 	}
 	return int(min(48e6, max(800e3, bps)))

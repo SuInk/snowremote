@@ -76,6 +76,37 @@ final class TailscaleAddressTests: XCTestCase {
         XCTAssertNil(WideFill.scale(picture: CGSize(width: 1200, height: 2400), screen: phone, window: true))
     }
 
+    func testTwoFingersScrollOrPinchButNotBoth() {
+        var two = TwoFingers()
+        two.feed(x: 3, y: -5, spread: 6)
+        XCTAssertNil(two.kind) // shaky fingers, still a tap
+        two.feed(x: 2, y: -20, spread: 9)
+        XCTAssertEqual(two.kind, .move)
+        XCTAssertFalse(two.sideways) // straight up: doesn't drift sideways
+        two.feed(x: 30, y: -160, spread: 60) // the fingers drift apart on a long scroll
+        XCTAssertEqual(two.kind, .move)
+
+        two = TwoFingers()
+        two.feed(x: 6, y: 1, spread: 13) // one finger stays, the other goes
+        XCTAssertEqual(two.kind, .pinch)
+        two.feed(x: 90, y: 0, spread: 13)
+        XCTAssertEqual(two.kind, .pinch)
+
+        two = TwoFingers()
+        two.feed(x: 7, y: 6, spread: 8)
+        XCTAssertTrue(two.kind == .move && two.sideways && two.upDown) // slanting: both ways
+        two.feed(x: 9, y: 9, spread: -40) // it was a pinch after all
+        XCTAssertEqual(two.kind, .pinch)
+    }
+
+    @MainActor func testADragPastThePictureStaysAtItsEdge() {
+        let v = RemoteScreenUIView(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+        v.layoutIfNeeded()
+        XCTAssertNil(v.windowPoint(CGPoint(x: 200, y: 900)))
+        XCTAssertEqual(v.nearestPoint(CGPoint(x: 200, y: 900)), CGPoint(x: 0.5, y: 1))
+        XCTAssertEqual(v.nearestPoint(CGPoint(x: -50, y: 400)), CGPoint(x: 0, y: 0.5))
+    }
+
     func testLessHeightIsNoNewShapeForTheComputersScreen() {
         var shape = DesktopShape()
         let whole = CGSize(width: 402, height: 709)
