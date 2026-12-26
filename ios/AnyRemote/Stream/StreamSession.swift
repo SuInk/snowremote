@@ -870,13 +870,16 @@ final class StreamSession: ObservableObject {
     }
 
     /// A click at p (relative to the window), counting quick repeats as double and triple clicks.
-    func click(at p: CGPoint, button: Int = 0) {
+    /// A repeat goes where the first one went: Windows takes two clicks more than a few pixels
+    /// apart, as a finger's are, for two single ones.
+    func click(at finger: CGPoint, button: Int = 0) {
         stopFling()
         flushPending()
-        var count = 1
+        var count = 1, p = finger
         if button == 0, let last = lastClick, Date().timeIntervalSince(last.at) < 0.35,
            hypot(last.point.x - p.x, last.point.y - p.y) < 0.03 {
             count = min(last.count + 1, 3)
+            p = last.point
         }
         lastClick = button == 0 ? (Date(), p, count) : nil
         send(["kind": "mouse_down", "rx": p.x, "ry": p.y, "button": button, "click_count": count])

@@ -284,6 +284,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var icons: [String: UIImage] = [:]
     /// The connected computer's installed apps, once 切换 asked for them.
     @Published private(set) var installedApps: [InstalledApp] = []
+    /// The computer the installed apps, icons and window pictures kept are of.
+    private var appsOf = ""
     /// The watched windows (or displays) the computer is putting in place: no clicks or keys for them now.
     @Published private(set) var arranging: Set<UInt32> = []
     private var iconsAsked: Set<String> = []
@@ -576,6 +578,10 @@ final class AppModel: ObservableObject {
             switch s.phase {
             case .connected:
                 autoDialed = false
+                if s.host.hostID != appsOf { // another computer: not the last one's apps
+                    dropApps()
+                    appsOf = s.host.hostID
+                }
                 remember(s)
                 if was != .connected {
                     chat.connected(s.host.hostID)
@@ -612,10 +618,7 @@ final class AppModel: ObservableObject {
                         }
                     }
                 }
-                icons = [:]
-                installedApps = []
-                iconsAsked = []
-                thumbnails = [:]
+                dropApps()
                 snapshot = nil
                 rttMs = nil
                 if let p = pendingApp {
@@ -1138,6 +1141,14 @@ final class AppModel: ObservableObject {
 
     func launchApp(_ app: AppEntry) {
         core?.launchApp(app.id)
+    }
+
+    private func dropApps() {
+        icons = [:]
+        installedApps = []
+        iconsAsked = []
+        thumbnails = [:]
+        pointerPicture = nil
     }
 
     func requestInstalledApps() {

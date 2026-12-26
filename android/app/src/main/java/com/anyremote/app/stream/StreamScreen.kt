@@ -1787,7 +1787,9 @@ private fun ColumnScope.StreamPane(
         cursor?.let { state ->
             val p = screenPoint(state.value)
             Canvas(Modifier.fillMaxSize()) {
-                val u = density.density
+                val window = (model.liveWindow(target.windowId)?.bounds
+                    ?: model.snapshot?.displays?.firstOrNull { it.displayId == target.windowId }?.bounds ?: target.bounds).width.toFloat()
+                val u = density.density * PointerPicture.scale(base.width * scale / density.density, window)
                 if (pointerPicture != null) { // as on the computer; an older one leaves the arrow
                     drawImage(
                         pointerPicture.image,
@@ -1994,12 +1996,14 @@ private class InputSender(private val model: AppModel, private val windowId: Lon
         return was
     }
 
-    /// A click, counting quick repeats as double and triple clicks.
-    fun click(p: Offset, button: Int) {
+    /// A click, counting quick repeats as double and triple clicks. A repeat goes where the first one
+    /// went: Windows takes two clicks more than a few pixels apart, as a finger's are, for two single ones.
+    fun click(finger: Offset, button: Int) {
         stopFling()
         flush()
         val now = System.currentTimeMillis()
-        clicks = if (button == 0 && now - lastClick < 350 && (p - lastPoint).getDistance() < 0.03f) minOf(clicks + 1, 3) else 1
+        clicks = if (button == 0 && now - lastClick < 350 && (finger - lastPoint).getDistance() < 0.03f) minOf(clicks + 1, 3) else 1
+        val p = if (clicks > 1) lastPoint else finger
         lastClick = now
         lastPoint = p
         for (kind in listOf("mouse_down", "mouse_up")) {

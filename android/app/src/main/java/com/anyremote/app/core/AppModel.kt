@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.anyremote.app.stream.streamEvents
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -240,6 +241,17 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         listeners.getOrPut(kind) { mutableListOf() }.add(f)
     }
 
+    /// The computer the installed apps, icons and window pictures kept are of.
+    private var appsOf = ""
+
+    private fun dropApps() {
+        icons.clear()
+        installedApps = emptyList()
+        iconsAsked.clear()
+        thumbnails.clear()
+        streamEvents.dropPointer()
+    }
+
     private fun handle(kind: String, payload: String) {
         listeners[kind]?.forEach { it(payload) }
         when (kind) {
@@ -260,6 +272,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 when (s.phase) {
                     ConnectionState.PHASE_CONNECTED -> {
                         if (was != ConnectionState.PHASE_CONNECTED) connects++
+                        if (s.host.hostId != appsOf) { // another computer: not the last one's apps
+                            dropApps()
+                            appsOf = s.host.hostId
+                        }
                         remember(s)
                         val reconnected = reconnectTries > 0 && s.host.hostId == reconnectHostId
                         stopReconnecting()
@@ -292,10 +308,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                                 if (wantedHost !in tools.waking) { wantedTerminal = null; wantedPlace = null }
                             }
                         }
-                        icons.clear()
-                        installedApps = emptyList()
-                        iconsAsked.clear()
-                        thumbnails.clear()
+                        dropApps()
                         snapshot = null
                         rttMs = null
                     }
