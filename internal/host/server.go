@@ -1221,6 +1221,7 @@ type clientConn struct {
 	ways                                                     wayPicker
 	lossWas                                                  [2]int // packets lost, and settled, in the second before (describeStream)
 	statW, statH, statCodec                                  atomic.Uint32
+	statMaker                                                atomic.Pointer[platform.PictureMaker] // the last picture's
 
 	streamMu sync.Mutex
 	streams  map[uint32]*winStream // the windows being watched, by window ID

@@ -120,3 +120,21 @@ func checkEncoder(t *testing.T, card bool, sizes [][2]int) {
 		d.close()
 	}
 }
+
+// Every encoder tells its name: Windows' own here too, so that it is tried without a graphics card.
+func TestEncoderNames(t *testing.T) {
+	onCOMThread()
+	for _, kind := range []uintptr{0x1, 0x4 | 0x40} { // Windows' own, the cards'
+		acts := h264Encoders(kind)
+		if kind == 0x1 && len(acts) == 0 {
+			t.Error("Windows has no H.264 encoder")
+		}
+		for i := range acts {
+			name := friendlyName(acts[i])
+			if t.Logf("%q: %s", name, encoderBrand(name)); name == "" {
+				t.Error("an encoder without a name")
+			}
+			comFree(&acts[i])
+		}
+	}
+}

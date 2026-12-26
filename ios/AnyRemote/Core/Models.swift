@@ -169,6 +169,7 @@ struct StreamStats: Decodable, Equatable {
     var lossPct: Double?
     var codec: String?
     var encoder: String?
+    var encoderIs: String?
     var capture: String?
     var appVersion: String?
     var system: String?
@@ -182,6 +183,7 @@ struct StreamStats: Decodable, Equatable {
         case kbPerFrame = "kb_per_frame", deliveryMs = "delivery_ms", lossPct = "loss_pct"
         case frameMs = "frame_ms", recvFPS = "recv_fps", recvKBps = "recv_kbps"
         case appVersion = "app_version", clientIP = "client_ip", hostIP = "host_ip"
+        case encoderIs = "encoder_is"
     }
 }
 

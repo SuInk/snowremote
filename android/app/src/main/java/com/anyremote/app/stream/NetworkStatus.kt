@@ -103,7 +103,7 @@ data class NetworkStatus(
                 row("客户端版本", clientVersion), row("客户端系统", clientSystem),
             ),
             listOfNotNull(
-                row("编解码器", coders), row("编码模式", codec), row("采集方式", stats?.capture),
+                row("编解码器", coders), row("编码器", stats?.encoderIs), row("编码模式", codec), row("采集方式", stats?.capture),
                 row("分辨率", stats?.takeIf { it.width > 0 }?.let { "${it.width}×${it.height}" }),
             ),
         ).filter { it.isNotEmpty() }
