@@ -31,11 +31,12 @@ struct StreamView: View {
 
     private var active: StreamSession { splitActive ? (split ?? session) : session }
 
-    /// 铺满: the whole desktop's picture goes down to the phone's edge, and the toolbar comes over it when
-    /// asked for (BarTab), until the picture is touched.
-    @State private var barOut = false
+    /// 铺满: the whole desktop's picture goes down to the phone's edge, with the toolbar over it. Only its
+    /// tab (BarTab) puts the toolbar away and brings it back; touching the picture doesn't.
+    @AppStorage("streamBarHidden") private var barHidden = false
     private var fills: Bool { session.target.isDesktop && session.fill && session.mode != .handheld && split == nil }
-    private var barShown: Bool { !fills || barOut || typing || skydive || voice.phase != .idle }
+    private var barShown: Bool { !fills || !barHidden || barNeeded }
+    private var barNeeded: Bool { typing || skydive || voice.phase != .idle }
 
     /// How far the picture goes on under what is below it. Not over a keyboard: it needs all the room there is.
     private var under: CGFloat {
@@ -77,8 +78,11 @@ struct StreamView: View {
             }
             pane(session, isActive: !splitActive)
                 .overlay(alignment: .trailing) {
-                    if !barShown {
-                        BarTab { barOut = true }.transition(.move(edge: .trailing))
+                    if fills, !barNeeded {
+                        BarTab(hidden: barHidden) {
+                            barHidden.toggle()
+                            panel = nil
+                        }
                     }
                 }
                 .padding(.bottom, height == nil ? 0 : -under)
@@ -136,11 +140,6 @@ struct StreamView: View {
         .modelPrompts(when: true)
         .connectFeedback($feedback, "一直在连接，连不上电脑。")
         .onAppear {
-            session.onTouch = {
-                guard barOut else { return }
-                barOut = false
-                panel = nil
-            }
             session.start()
         }
         .modifier(LiveMicPrompts(mic: mic, ask: $askMic))
@@ -622,23 +621,24 @@ enum StreamPanel: Hashable { case apps, display, mouse, keys }
 /// The row under a remote screen.
 private let streamRowHeight: CGFloat = 54
 
-/// At the phone's edge while the picture has all of the screen: brings the toolbar.
+/// At the phone's edge while the picture has all of the screen: brings the toolbar, and puts it away.
 private struct BarTab: View {
-    let show: () -> Void
+    let hidden: Bool
+    let toggle: () -> Void
 
     var body: some View {
         Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            show()
+            toggle()
         } label: {
-            Image(systemName: "chevron.left").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+            Image(systemName: hidden ? "chevron.left" : "chevron.right").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
                 .frame(width: 24, height: 56)
                 .background(.black.opacity(0.45), in: UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 12, style: .continuous))
                 .frame(width: 44, height: 76, alignment: .trailing)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("显示工具栏")
+        .accessibilityLabel(hidden ? "显示工具栏" : "收起工具栏")
     }
 }
 
