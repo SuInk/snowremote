@@ -1,57 +1,68 @@
 package com.anyremote.app.ui
 
-import com.anyremote.app.core.ComputerPlace
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.material.icons.outlined.AddBox
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.DesktopWindows
-import androidx.compose.material.icons.outlined.Window
-import androidx.compose.material.icons.outlined.Terminal
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.SwapHoriz
-import androidx.compose.material.icons.outlined.PowerSettingsNew
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.LinkOff
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.StayCurrentPortrait
-import androidx.compose.material.icons.outlined.HighQuality
-import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.AddBox
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.HighQuality
+import androidx.compose.material.icons.outlined.Lan
 import androidx.compose.material.icons.outlined.Laptop
+import androidx.compose.material.icons.outlined.LinkOff
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.PowerSettingsNew
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.ScreenRotation
+import androidx.compose.material.icons.outlined.StayCurrentPortrait
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.Window
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -59,88 +70,79 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
-import androidx.compose.ui.input.pointer.changedToUp
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.foundation.layout.offset
-import com.anyremote.app.core.cardsPlaced
-import com.anyremote.app.core.chat
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.ui.semantics.Role
-import com.anyremote.app.core.DeletePlan
 import com.anyremote.app.core.AppModel
-import com.anyremote.app.core.ListSort
-import com.anyremote.app.core.ConnectFailure
-import com.anyremote.app.core.tools
 import com.anyremote.app.core.Computer
 import com.anyremote.app.core.ComputerMenuItem
+import com.anyremote.app.core.ComputerPlace
+import com.anyremote.app.core.ComputerPrefs
+import com.anyremote.app.core.ConnectFailure
+import com.anyremote.app.core.ConnectWay
+import com.anyremote.app.core.DeletePlan
+import com.anyremote.app.core.ListSort
 import com.anyremote.app.core.PowerAction
+import com.anyremote.app.core.cardsPlaced
+import com.anyremote.app.core.chat
+import com.anyremote.app.core.tools
 import com.anyremote.app.stream.PortraitMode
-import androidx.compose.material.icons.outlined.ScreenRotation
 import com.anyremote.app.stream.QualityMenu
 import com.anyremote.app.stream.StreamQuality
 import com.anyremote.app.stream.sound
-import com.anyremote.app.core.ComputerPrefs
 import com.anyremote.app.stream.streamEvents
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import androidx.compose.foundation.border
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.material.icons.filled.DragHandle
-import androidx.compose.material.icons.outlined.MoreHoriz
-import androidx.compose.material.icons.filled.Checklist
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 
 /// Every computer: the one connected, the account's, others found nearby, and the rest remembered. Its own
 /// tab, so switching computers is one tap from anywhere.
@@ -364,7 +366,10 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, query: String =
                 if (!arranging) Modifier else Modifier.alpha(0.4f).pointerInput(Unit) {
                     awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { if (it.changedToUp()) it.consume() } }
                 },
-            ) { Column { ServersSection(model, query) } }
+            ) { Column {
+                ServersSection(model, query)
+                if (query.isEmpty()) FoundServersSection(model)
+            } }
             Spacer(Modifier.height(16.dp))
     }
 }
@@ -437,7 +442,7 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
     // One found offline stays so when nothing answered there.
     val shown = failed?.takeIf { it.answered || c.reach != Computer.Reach.OFFLINE }
     var why by remember { mutableStateOf<ConnectFailure?>(null) }
-    why?.let { f -> FailureSheet(model, c.name, f, { why = null }) { model.switchTo(c) } }
+    why?.let { f -> FailureSheet(model, c.name, f, { why = null }, model.instead(c)) { model.switchTo(c) } }
     val tap = {
         val main = model.snapshot?.displays?.let { d -> d.firstOrNull { it.main } ?: d.firstOrNull() }
         when {
@@ -757,7 +762,7 @@ private fun RowHandle(edit: RowEdit, name: String) {
 private fun NewComputerRow(model: AppModel, c: Computer, edit: RowEdit? = null) {
     val failed = model.failure(c)
     var why by remember { mutableStateOf<ConnectFailure?>(null) }
-    why?.let { f -> FailureSheet(model, c.name, f, { why = null }) { model.switchTo(c) } }
+    why?.let { f -> FailureSheet(model, c.name, f, { why = null }, model.instead(c)) { model.switchTo(c) } }
     val dialing = model.dialing(c)
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -802,7 +807,7 @@ private fun FailureLabel(text: String, color: Color = MaterialTheme.colorScheme.
 /// Why a computer couldn't be connected to, what to do about it, and 重新连接.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, close: () -> Unit, retry: () -> Unit) {
+internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, close: () -> Unit, instead: Pair<String, () -> Unit>? = null, retry: () -> Unit) {
     var signingIn by remember { mutableStateOf(false) }
     if (signingIn) {
         SignInPage(model) { signingIn = false }
@@ -821,6 +826,10 @@ internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, clos
             }
             Spacer(Modifier.height(24.dp))
             Button(onClick = { close(); retry() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("重新连接") }
+            instead?.let { (title, open) ->
+                Spacer(Modifier.height(10.dp))
+                FilledTonalButton(onClick = { close(); open() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(title) }
+            }
             if (f.offerTailscale && !model.tailnet.status.running) {
                 val context = LocalContext.current
                 Spacer(Modifier.height(10.dp))
@@ -846,11 +855,13 @@ private fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
             name = c.name, mode = PortraitMode.desktop(own.mode),
             quality = StreamQuality.of(own.quality ?: prefs.getString(StreamQuality.KEY, null)),
             sound = model.sound.of(c.id), privacy = own.privacy ?: prefs.getBoolean("desktopPrivacy", true), turned = own.turned == true,
+            way = ConnectWay.of(own.way),
         )
     }
     var e by remember { mutableStateOf(was) }
     var showing by remember { mutableStateOf(false) }
     var qualities by remember { mutableStateOf(false) }
+    var ways by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf(false) }
     // From the latest: the connection may have changed something of this computer's meanwhile.
     val save = {
@@ -873,6 +884,22 @@ private fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
                 )
             }
             Note("只改这台手机上显示的名字，留空就用电脑自己的名字。")
+        }
+        item {
+            Group("") {
+                Box {
+                    IconRow(Icons.Outlined.Lan, "连接方式", value = e.way.title) { ways = true }
+                    DropdownMenu(ways, { ways = false }) {
+                        ConnectWay.entries.forEach { w ->
+                            DropdownMenuItem(
+                                text = { Text(w.title) }, trailingIcon = { if (w == e.way) Icon(Icons.Filled.Check, null) },
+                                onClick = { e = e.copy(way = w); ways = false },
+                            )
+                        }
+                    }
+                }
+            }
+            Note("自动：先用 AnyRemote，连不到再用电脑自带的。")
         }
         item {
             Group("看它的画面时") {
@@ -902,11 +929,13 @@ private fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
 internal data class ComputerEdit(
     val name: String, val mode: PortraitMode,
     val quality: StreamQuality, val sound: Boolean, val privacy: Boolean, val turned: Boolean = false,
+    val way: ConnectWay = ConnectWay.AUTO,
 ) {
     /// The computer's settings with what was changed since was.
     fun applied(to: ComputerPrefs, was: ComputerEdit): ComputerPrefs {
         var p = to
         if (name.trim() != was.name) p = p.copy(name = name.trim().ifEmpty { null })
+        if (way != was.way) p = p.copy(way = way.id.ifEmpty { null })
         if (mode != was.mode) p = p.copy(mode = mode.name, windowMode = mode.name) // for its desktop and its windows
         if (turned != was.turned) p = p.copy(turned = turned)
         if (quality != was.quality) p = p.copy(quality = quality.id)

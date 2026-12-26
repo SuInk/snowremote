@@ -13,6 +13,6 @@ class DisplayModeTest {
         assertEquals(PortraitMode.FIT_WIDTH, PortraitMode.desktop(own.mode))
         assertEquals("跟随电脑", PortraitMode.FIT_WIDTH.title)
         assertEquals(true, own.turned)
-        assertEquals(listOf(DisplayItem.REFLOW, DisplayItem.TURN), DisplayLayout.of("reflow,-fitWidth,ratio,turn,-quality").visible)
+        assertEquals(listOf(DisplayItem.REFLOW, DisplayItem.FILL, DisplayItem.ROOM, DisplayItem.TURN), DisplayLayout.of("reflow,-fitWidth,ratio,turn,-quality").visible)
     }
 }

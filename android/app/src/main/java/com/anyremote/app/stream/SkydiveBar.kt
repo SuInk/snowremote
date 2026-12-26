@@ -1,5 +1,6 @@
 package com.anyremote.app.stream
 
+import androidx.compose.ui.platform.LocalContext
 import android.Manifest
 import android.app.Activity
 import android.speech.RecognizerIntent
@@ -79,13 +80,14 @@ internal fun SkydiveBar(model: AppModel, askMic: () -> Unit, close: () -> Unit) 
             voice.onActivitySpeechResult(words, target, model.core)
         }
     }
+    val context = LocalContext.current
     fun start(): Boolean {
         if (!voice.hasMicPermission()) {
             permission.launch(Manifest.permission.RECORD_AUDIO)
             return false
         }
         if (!voice.start(target)) {
-            runCatching { fallback.launch(VoiceController.recognizerIntent()) }
+            runCatching { fallback.launch(VoiceController.recognizerIntent(context)) }
                 .onFailure { notice = "语音识别暂不可用" }
             return false
         }

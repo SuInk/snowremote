@@ -27,6 +27,9 @@ final class LiveWordsTests: XCTestCase {
     func testListensForChineseWhereItIsSpoken() {
         XCTAssertEqual(VoiceInput.spoken(["en-SG", "zh-Hans-SG"]), ["zh-Hans-SG", "en-SG"])
         XCTAssertEqual(VoiceInput.spoken(["en-US", "ja-JP"]), ["en-US", "ja-JP"])
+        XCTAssertEqual(VoiceInput.toTry("", phone: ["en-SG", "zh-Hans-SG"]).first, "zh-Hans-SG")
+        XCTAssertEqual(VoiceInput.toTry("en-US", phone: ["zh-Hans-SG"]), ["en-US", "zh-Hans-SG"])
+        XCTAssertEqual(VoiceInput.toTry("yue-CN", phone: ["en-SG"]), ["yue-CN", "zh-HK", "en-SG"])
     }
 
     func testAnotherRecognitionFollows() {

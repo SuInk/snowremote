@@ -71,6 +71,12 @@ final class AppModel: ObservableObject {
     private var coreNearby: [NearbyHost] = []
     private var bonjourNearby: [NearbyHost] = []
     private let bonjour = BonjourBrowser()
+    private let services = ServiceBrowser()
+    /// Screen sharing and SSH found on the local network.
+    @Published private(set) var foundServices: [FoundService] = []
+    /// A server to open, or to fill in first (ConnectWay).
+    @Published var serverShown: SSHHost?
+    @Published var serverDraft: SSHHost?
     /// iOS doesn't let the app onto the local network: computers at home go the long way round, or not at all.
     @Published private(set) var localNetworkOff = false
     @Published private(set) var saved: [SavedComputer] = [] {
@@ -391,6 +397,7 @@ final class AppModel: ObservableObject {
             self?.bonjourNearby = list
             self?.mergeNearby()
         }
+        services.onChange = { [weak self] in if self?.foundServices != $0 { self?.foundServices = $0 } }
         bonjour.onDenied = { [weak self] off in
             if self?.localNetworkOff != off { self?.localNetworkOff = off }
         }
@@ -435,8 +442,10 @@ final class AppModel: ObservableObject {
     func refreshComputers() {
         core?.stopDiscovery()
         bonjour.stop()
+        services.stop()
         core?.startDiscovery()
         bonjour.start()
+        services.start()
         if connection.phase == .connected {
             refreshState()
             requestScreenStill()
@@ -456,6 +465,7 @@ final class AppModel: ObservableObject {
         updateOnTop()
         core?.startDiscovery()
         bonjour.start()
+        services.start()
         startAccountPolling()
         reopenLastWindow()
         switch connection.phase {
@@ -515,6 +525,7 @@ final class AppModel: ObservableObject {
         onTopCheck = nil
         core?.stopDiscovery()
         bonjour.stop()
+        services.stop()
         // Forwarded ports listen on this phone's loopback, where other apps could reach them: they
         // live only while the app is in front.
         core?.stopAllForwards()
@@ -843,10 +854,73 @@ final class AppModel: ObservableObject {
             }
             return
         }
+        let way = ConnectWay.use(pickedWay(c.id), answers: c.reach != .offline, services: services(of: c).map(\.way))
+        if way != .anyremote {
+            open(c, by: way)
+            return
+        }
         streaming = nil
         terminalPath = []
         openDesktopNext = true
         connect(c, ask: true)
+    }
+
+    // MARK: - 连接方式
+
+    func pickedWay(_ hostID: String) -> ConnectWay { ConnectWay(rawValue: prefs(hostID).way ?? "") ?? .auto }
+
+    private func names(_ c: Computer) -> [String] { [c.name, c.nearby?.name, c.saved?.name].compactMap { $0 }.filter { !$0.isEmpty && $0 != "电脑" } }
+
+    /// The computer's own screen sharing and SSH, as found on this network.
+    private func services(of c: Computer) -> [FoundService] {
+        let eps = endpoints(for: c).split(separator: ",").map(String.init)
+        return foundServices.filter { $0.isOn(names: names(c), endpoints: eps) }
+    }
+
+    /// Screen sharing and SSH of computers without AnyRemote, not added yet.
+    var foundServers: [FoundService] {
+        let lists = computers
+        return FoundService.strangers(foundServices, computers: (lists.mine + lists.nearbyOnly).map { c in
+            (names(c), endpoints(for: c).split(separator: ",").map(String.init))
+        }, servers: sshHosts.map(\.addr))
+    }
+
+    /// Over the computer's own screen sharing or SSH: at once when it was added, else who signs in is asked first.
+    private func open(_ c: Computer, by way: ConnectWay) {
+        let eps = endpoints(for: c).split(separator: ",").map(String.init)
+        let service = services(of: c).first { $0.way == way }
+        let at = Set(eps.map(FoundService.address) + (service.map { [$0.host.lowercased()] + $0.addrs } ?? []))
+        if let h = sshHosts.first(where: { $0.kind == way.rawValue && at.contains($0.addr.lowercased()) }) {
+            serverShown = h
+        } else {
+            serverDraft = Self.draft(way, name: c.name, addr: service?.host ?? eps.first.map(FoundService.address) ?? "", port: service?.port)
+        }
+    }
+
+    func add(_ s: FoundService) { serverDraft = Self.draft(s.way, name: s.name, addr: s.host, port: s.port) }
+
+    private static func draft(_ way: ConnectWay, name: String, addr: String, port: Int?) -> SSHHost {
+        var h = SSHHost()
+        h.name = name
+        h.addr = addr
+        h.kind = way.rawValue
+        h.port = port ?? (way == .vnc ? 5900 : 22)
+        h.auth = "password"
+        return h
+    }
+
+    /// Offered when AnyRemote on it can't be reached.
+    struct Instead {
+        let title: String
+        let open: () -> Void
+    }
+
+    func instead(of c: Computer) -> Instead? {
+        guard let way = ConnectWay.other(services(of: c).map(\.way)) else { return nil }
+        return Instead(title: way == .vnc ? "改用屏幕共享" : "改用 SSH 终端") { [weak self] in
+            // Once the panel it was tapped on is gone: a view presents one thing at a time.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.open(c, by: way) }
+        }
     }
 
     func connect(_ c: Computer, ask: Bool = false) {
@@ -882,6 +956,8 @@ final class AppModel: ObservableObject {
     /// Tapping the computer tries again, and says why if it fails.
     /// A computer that answered and refused always says why: trying again won't change it.
     var quietFailure: Bool {
+        // Not asked for then: tapped, the computer asks its person.
+        if autoDialed, connection.errorCode == MobilecoreErrCodeNotOnAccount { return true }
         guard [MobilecoreErrCodeNetwork, MobilecoreErrCodeLost].contains(connection.errorCode) else { return false }
         return autoDialed || (1...6).contains(reconnectTries)
     }
@@ -927,7 +1003,9 @@ final class AppModel: ObservableObject {
     }
 
     private func promptFailure(_ s: ConnectionState, name: String, note: String, retry: @escaping () -> Void) {
-        connectPrompt = ConnectPrompt(name: name, failure: ConnectFailure(s, signedOut: signedOut, onTailscale: onTailscale), note: note, retry: retry)
+        let c = computer(s.host.hostID.isEmpty ? dialing.id : s.host.hostID)
+        connectPrompt = ConnectPrompt(name: name, failure: ConnectFailure(s, signedOut: signedOut, onTailscale: onTailscale), note: note,
+                                      instead: c.flatMap(instead), retry: retry)
     }
 
     /// Tries the address of unlistedFailure again.
@@ -1297,16 +1375,17 @@ final class AppModel: ObservableObject {
     }
 
     /// Adds or changes a server; the core's message (in Chinese) when it can't.
-    func saveSSHHost(_ h: SSHHost) -> String? {
+    func saveSSHHost(_ h: SSHHost, saved: (SSHHost) -> Void = { _ in }) -> String? {
         guard let core else { return "核心未启动" }
         let obj: [String: Any] = ["id": h.id, "name": h.name, "addr": h.addr, "port": h.port, "user": h.user, "auth": h.auth, "kind": h.kind]
         guard let data = try? JSONSerialization.data(withJSONObject: obj), let json = String(data: data, encoding: .utf8) else {
             return "保存失败"
         }
         var err: NSError?
-        _ = core.saveSSHHost(json, error: &err)
+        let kept = core.saveSSHHost(json, error: &err)
         if let err { return err.localizedDescription }
         loadSSHHosts()
+        if let k = try? JSONDecoder().decode(SSHHost.self, from: Data(kept.utf8)) { saved(k) }
         return nil
     }
 

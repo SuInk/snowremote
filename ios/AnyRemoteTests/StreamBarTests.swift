@@ -83,7 +83,7 @@ final class StreamBarTests: XCTestCase {
         l.hide(.turn)
         let again = DisplayLayout(saved: l.saved)
         XCTAssertEqual(again, l)
-        XCTAssertEqual(again.visible, [.reflow, .fitWidth, .handheld, .quality])
+        XCTAssertEqual(again.visible, [.reflow, .fitWidth, .handheld, .fill, .room, .quality])
         XCTAssertEqual(again.hiddenItems, [.turn])
         again.visible.forEach { l.hide($0) }
         XCTAssertEqual(DisplayLayout(saved: l.saved).visible, []) // 编辑 is there all the same

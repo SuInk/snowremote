@@ -76,7 +76,7 @@ class StreamBarTest {
         val again = DisplayLayout.of(l.saved)
         assertEquals(l, again)
         assertEquals(
-            listOf(DisplayItem.REFLOW, DisplayItem.FIT_WIDTH, DisplayItem.QUALITY),
+            listOf(DisplayItem.REFLOW, DisplayItem.FIT_WIDTH, DisplayItem.FILL, DisplayItem.ROOM, DisplayItem.QUALITY),
             again.visible,
         )
         assertEquals(listOf(DisplayItem.TURN), again.hiddenItems)
@@ -86,7 +86,8 @@ class StreamBarTest {
 
     @Test fun oneThatIsGoneIsLeftOutAndTheNewOnesComeIn() {
         val l = DisplayLayout.of("columns,reflow,-fitWidth,quality,sound,privacy,network,home,share")
-        assertEquals(listOf(DisplayItem.REFLOW, DisplayItem.TURN, DisplayItem.QUALITY), l.visible)
+        assertEquals(listOf(DisplayItem.REFLOW), l.visible.take(1))
+        assertEquals(setOf(DisplayItem.REFLOW, DisplayItem.FILL, DisplayItem.ROOM, DisplayItem.TURN, DisplayItem.QUALITY), l.visible.toSet())
         assertEquals(listOf(DisplayItem.FIT_WIDTH), l.hiddenItems)
         assertEquals(PortraitMode.entries.toSet(), DisplayItem.entries.mapNotNull { it.mode }.toSet()) // none missed
     }

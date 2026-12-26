@@ -31,6 +31,25 @@ struct StreamView: View {
 
     private var active: StreamSession { splitActive ? (split ?? session) : session }
 
+    /// 铺满: the whole desktop's picture goes down to the phone's edge, and the toolbar comes over it when
+    /// asked for (BarTab), until the picture is touched.
+    @State private var barOut = false
+    private var fills: Bool { session.target.isDesktop && session.fill && session.mode != .handheld && split == nil }
+    private var barShown: Bool { !fills || barOut || typing || skydive || voice.phase != .idle }
+
+    /// How far the picture goes on under what is below it. Not over a keyboard: it needs all the room there is.
+    private var under: CGFloat {
+        guard fills, !typing, !session.keyboardUp else { return 0 }
+        return Self.bottomEdge + (barShown ? streamRowHeight + 12 : 0)
+    }
+
+    /// What the phone keeps free at its bottom; the keyboard doesn't count.
+    private static var bottomEdge: CGFloat {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?.keyWindow?.safeAreaInsets.bottom ?? 0
+    }
+    @Environment(\.verticalSizeClass) private var height // read, so that a turned phone is measured again
+
     /// Where speech goes: pure AI chat apps auto-submit; AI IDEs type immediately without an unsure
     /// dialog and let the user toggle one-tap auto-submit ("直发"); generic windows type only.
     private var voiceTarget: VoiceInput.Target {
@@ -57,6 +76,12 @@ struct StreamView: View {
                     .padding(.vertical, 6)
             }
             pane(session, isActive: !splitActive)
+                .overlay(alignment: .trailing) {
+                    if !barShown {
+                        BarTab { barOut = true }.transition(.move(edge: .trailing))
+                    }
+                }
+                .padding(.bottom, height == nil ? 0 : -under)
             if let split {
                 pane(split, isActive: splitActive)
             }
@@ -69,7 +94,9 @@ struct StreamView: View {
             // it shows, the mouse, keys, split screen, files and typing. While typing, it rides on
             // the keyboard and every key goes straight to the computer.
             Group {
-                if skydive {
+                if !barShown {
+                    Color.clear.frame(height: 0)
+                } else if skydive {
                     SkydiveBar(mic: mic, askMic: $askMic) { skydive = false }
                 } else if voice.phase != .idle {
                     // Speaking to the window, in the row's place and as tall: a picture that changed
@@ -79,7 +106,7 @@ struct StreamView: View {
                 } else {
                     StreamControls(session: session, active: active, voice: voice, mic: mic, askMic: $askMic, skydive: $skydive, typing: $typing, panel: $panel,
                                    status: connectionText, appLink: appLink, homeScreenHelp: $homeScreenHelp,
-                                   below: split?.target.window.windowID) { t in
+                                   below: split?.target.window.windowID, floating: under > 0) { t in
                         if let t { openSplit(t) } else { closeSplit() }
                     } back: {
                         backButton
@@ -96,6 +123,8 @@ struct StreamView: View {
         .animation(.spring(response: 0.35), value: model.upload)
         .animation(.spring(response: 0.35), value: model.clipNotice)
         .animation(.spring(response: 0.35), value: model.gotNotice)
+        .animation(.easeOut(duration: 0.2), value: barShown)
+        .persistentSystemOverlays(barShown ? .automatic : .hidden)
         .background(Color.black)
         .preferredColorScheme(.dark) // the phone's own status bar above the picture, light on black
         .sheet(isPresented: $model.unlockSheet) { UnlockSheet() }
@@ -107,6 +136,11 @@ struct StreamView: View {
         .modelPrompts(when: true)
         .connectFeedback($feedback, "一直在连接，连不上电脑。")
         .onAppear {
+            session.onTouch = {
+                guard barOut else { return }
+                barOut = false
+                panel = nil
+            }
             session.start()
         }
         .modifier(LiveMicPrompts(mic: mic, ask: $askMic))
@@ -203,7 +237,13 @@ struct StreamView: View {
                 if let busy = busyText(s) {
                     // Over an old picture, or none: takes the touches meant for it, which would do nothing.
                     ZStack {
-                        if !s.hasPicture, s.target.isDesktop { backdrop }
+                        if !s.hasPicture, let was = s.before {
+                            Before(picture: was)
+                        } else if !s.hasPicture, s.target.isDesktop {
+                            backdrop
+                        }
+                        // Switching usually takes a moment only: no spinner flashes over it.
+                        Waiting(at: s.before != nil && !s.hasPicture ? 0.8 : 0) {
                         Color.black.opacity(0.35)
                         VStack(spacing: 8) {
                             HStack(spacing: 10) {
@@ -223,6 +263,7 @@ struct StreamView: View {
                                     .background(.black.opacity(0.45), in: Capsule())
                             }
                         }
+                        }
                     }
                     .contentShape(Rectangle())
                     .onTapGesture {}
@@ -233,6 +274,7 @@ struct StreamView: View {
             ZStack {
                 if isActive, s.hasPicture, !lockCovers, busyText(s) == nil, !blockedBy.isEmpty, blockedBy != blockedClosed {
                     InputBlockedNotice(window: blockedBy) { blockedClosed = blockedBy }
+                        .padding(.bottom, s === session ? under : 0)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         .transition(.opacity)
                 }
@@ -558,6 +600,26 @@ enum StreamPanel: Hashable { case apps, display, mouse, keys }
 /// The row under a remote screen.
 private let streamRowHeight: CGFloat = 54
 
+/// At the phone's edge while the picture has all of the screen: brings the toolbar.
+private struct BarTab: View {
+    let show: () -> Void
+
+    var body: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            show()
+        } label: {
+            Image(systemName: "chevron.left").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                .frame(width: 24, height: 56)
+                .background(.black.opacity(0.45), in: UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 12, style: .continuous))
+                .frame(width: 44, height: 76, alignment: .trailing)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("显示工具栏")
+    }
+}
+
 /// The row under a terminal.
 let controlRowHeight: CGFloat = 58
 
@@ -634,10 +696,12 @@ private struct StreamControls<Back: View>: View {
     @Environment(\.verticalSizeClass) private var height
     /// 分屏: the window in the lower half, and what puts one there (nil: closes it).
     let below: UInt32?
+    /// It is over the picture (铺满), not under it.
+    let floating: Bool
     let onSplit: (StreamTarget?) -> Void
     @ViewBuilder var back: Back
 
-    private enum Over: Equatable { case more, customize, windows(String), quality, split, files, choices(StreamPanel) }
+    private enum Over: Equatable { case more, customize, windows(String), quality, room, split, files, choices(StreamPanel) }
 
     @State private var pickingPhotos = false
     @State private var pickingFiles = false
@@ -680,6 +744,7 @@ private struct StreamControls<Back: View>: View {
             .frame(height: streamRowHeight)
             .environment(\.inGlassBar, true)
             .barGlass(Capsule())
+            .background(Color.black.opacity(floating ? 0.7 : 0), in: Capsule()) // white on whatever is on the computer's screen
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
             }
@@ -793,6 +858,7 @@ private struct StreamControls<Back: View>: View {
             case .customize: customPanel
             case .windows(let id): windowsPanel(id)
             case .quality: qualityPanel
+            case .room: roomPanel
             case .split: splitPanel
             case .files: filesPanel
             case .choices(.apps): appsPanel
@@ -1398,7 +1464,16 @@ private struct StreamControls<Back: View>: View {
                     }
                 }
             }
-            LazyVGrid(columns: columns, spacing: 8) { ForEach(DisplayLayout(saved: savedDisplay).visible) { displayTile($0) } }
+            LazyVGrid(columns: columns, spacing: 8) { ForEach(DisplayLayout(saved: savedDisplay).visible.filter(useful)) { displayTile($0) } }
+        }
+    }
+
+    /// Has something to do on this screen.
+    private func useful(_ item: DisplayItem) -> Bool {
+        switch item {
+        case .fill: return session.target.isDesktop && session.mode != .handheld
+        case .room: return session.target.isDesktop && session.mode == .reflow && model.snapshot?.host.os == "darwin"
+        default: return true
         }
     }
 
@@ -1411,6 +1486,8 @@ private struct StreamControls<Back: View>: View {
             choice(item.symbol, session.sideways ? "方向：横" : "方向：竖", on: session.sideways) { session.turn(!session.sideways) }
                 .accessibilityLabel("显示方向：\(session.sideways ? "横" : "竖")")
         case .quality: tile(.quality)
+        case .fill: choice(item.symbol, item.title, on: session.fill) { session.fill.toggle() }
+        case .room: choice(item.symbol, item.title) { over = .room }
         }
     }
 
@@ -1439,6 +1516,15 @@ private struct StreamControls<Back: View>: View {
                 ForEach(StreamQuality.allCases) { q in qualityTile(q.title, on: session.quality == q) { session.quality = q } }
             }
             Text(session.quality.detail).font(.footnote).foregroundStyle(Color.white.opacity(0.65)).padding(.top, 4)
+        }
+    }
+
+    private var roomPanel: some View {
+        VStack(spacing: 6) {
+            heading("大小", left: toDisplay, right: "收起", done: close)
+            LazyVGrid(columns: Array(columns.prefix(3)), spacing: 8) {
+                ForEach(ScreenRoom.allCases) { r in qualityTile(r.title, on: session.room == r) { session.room = r } }
+            }
         }
     }
 
@@ -1564,6 +1650,37 @@ extension View {
 private extension View {
     /// A control of the bottom row with its name under it, so the row reads without guessing.
     func named(_ name: String) -> some View { modifier(Named(name: name)) }
+}
+
+/// What was on the screen before a switch, until the next picture fades in over it.
+private struct Before: UIViewRepresentable {
+    let picture: Picture
+
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        v.backgroundColor = .black
+        v.layer.contentsGravity = .resizeAspect
+        v.layer.contents = picture.contents
+        v.isUserInteractionEnabled = false
+        return v
+    }
+
+    func updateUIView(_ v: UIView, context: Context) {}
+}
+
+/// Its content once it has been there for `at` seconds.
+private struct Waiting<Content: View>: View {
+    let at: Double
+    @ViewBuilder let content: Content
+    @State private var due = false
+
+    var body: some View {
+        ZStack { if at == 0 || due { content } }
+            .task {
+                try? await Task.sleep(for: .seconds(at))
+                due = true
+            }
+    }
 }
 
 private struct Named: ViewModifier {

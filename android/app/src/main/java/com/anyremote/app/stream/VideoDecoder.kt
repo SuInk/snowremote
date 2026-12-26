@@ -190,3 +190,24 @@ class VideoDecoder(
         }
     }
 }
+
+/// The surface the picture is on, which stays as one window's decoder gives way to another's.
+class DecoderScreen {
+    private var surface: Surface? = null
+    private var decoder: VideoDecoder? = null
+
+    fun show(d: VideoDecoder) {
+        decoder = d
+        surface?.let { d.attach(it) }
+    }
+
+    fun up(s: Surface) {
+        surface = s
+        decoder?.attach(s)
+    }
+
+    fun down(s: Surface) {
+        decoder?.detach(s)
+        if (surface === s) surface = null
+    }
+}

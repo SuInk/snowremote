@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sort"
@@ -597,6 +598,14 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 			c.dial(ctx, seq, fallback, nil, expect, refused, nil, false)
 			return
 		}
+		// Refused at an address that isn't its local one (the Tailscale app on both, say): there a
+		// computer asks nobody. On the local network its person can say yes.
+		if at := lanAddress(refusedAt, cands, endpoint); at != "" && code == ErrCodeNotOnAccount && c.askToConnect.Load() {
+			log.Printf("[mobilecore] refused at %s; asking at %s", endpoint, at)
+			c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: at})
+			c.dial(ctx, seq, at, nil, expect, "", nil, false)
+			return
+		}
 		// The computer is there on the local network and only Tailscale doesn't get through: that is no
 		// network failure, which would be tried again and again without a word. Its person can say yes.
 		if refusedAt != "" && code == ErrCodeNetwork {
@@ -663,6 +672,35 @@ func classify(err error) (code, message string) {
 // overlay: ep is reached through one of this app's own networks (Tailscale or WireGuard), where a
 // computer knows the phone is the user's own.
 func overlay(ep string) bool { return tailnet.Usable(ep) || wgnet.Usable(ep) }
+
+// lanAddress is the computer's address on the local network to ask at when endpoint, which isn't on it,
+// refused the phone: refusedAt, where it was before Tailscale was tried, or one of cands. "" when
+// there is none.
+func lanAddress(refusedAt string, cands []string, endpoint string) string {
+	if onLocal(endpoint) {
+		return ""
+	}
+	for _, c := range append([]string{refusedAt}, cands...) {
+		if c != endpoint && onLocal(c) {
+			return c
+		}
+	}
+	return ""
+}
+
+// onLocal reports whether ep is an address of a home or office network.
+func onLocal(ep string) bool {
+	host, _, err := net.SplitHostPort(ep)
+	if err != nil {
+		return false
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	ip = ip.Unmap()
+	return (ip.IsPrivate() || ip.IsLinkLocalUnicast()) && !tailnet.IsTailnetHost(ip.String())
+}
 
 // untried is the address to dial when no candidate answered a quick probe: one on this app's own
 // network (Tailscale or WireGuard) first. Away from home the computer's local address can't answer,

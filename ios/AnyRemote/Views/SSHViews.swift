@@ -63,6 +63,53 @@ private struct ServerPresenter: ViewModifier {
     }
 }
 
+/// A computer opened over its own screen sharing or SSH (ConnectWay), from whichever view is on top.
+struct PickedServer: ViewModifier {
+    @EnvironmentObject private var model: AppModel
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: Binding(get: { active ? model.serverDraft : nil }, set: { if active { model.serverDraft = $0 } })) { h in
+                SSHHostEditor(host: h) { kept in
+                    // Once this sheet is gone.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.serverShown = kept }
+                }
+            }
+            .fullScreenCover(item: Binding(get: { active ? model.serverShown : nil }, set: { if active { model.serverShown = $0 } })) { h in
+                if h.isDesktop { RemoteDesktopScreen(host: h, core: model.core) } else { SSHTerminalScreen(host: h, core: model.core) }
+            }
+    }
+}
+
+/// 附近: computers found without AnyRemote, but with screen sharing or SSH on.
+struct FoundServersSection: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        let found = model.foundServers
+        if !found.isEmpty {
+            Section("附近") {
+                ForEach(found) { s in
+                    Button { model.add(s) } label: {
+                        HStack(spacing: 14) {
+                            Image(systemName: s.way == .vnc ? "display" : "terminal")
+                                .font(.title3).foregroundStyle(Color.accentColor).frame(width: 36, height: 28)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(s.name).font(.body.weight(.medium)).foregroundStyle(Color.primary).lineLimit(1)
+                                Text(s.way == .vnc ? "屏幕共享" : "SSH").font(.subheadline).foregroundStyle(Color.secondary)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+}
+
 extension View {
     func presentsServers() -> some View { modifier(ServerPresenter()) }
 }
@@ -150,6 +197,7 @@ struct SSHHostEditor: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     let original: SSHHost
+    var saved: (SSHHost) -> Void = { _ in }
     @State private var name: String
     @State private var addr: String
     @State private var port: String
@@ -160,8 +208,9 @@ struct SSHHostEditor: View {
     /// The name of the key an ssh command pasted signs in with.
     @State private var keyFile = ""
 
-    init(host: SSHHost) {
+    init(host: SSHHost, saved: @escaping (SSHHost) -> Void = { _ in }) {
         original = host
+        self.saved = saved
         _name = State(initialValue: host.name)
         _addr = State(initialValue: host.addr)
         _kind = State(initialValue: host.kind)
@@ -314,7 +363,7 @@ struct SSHHostEditor: View {
         h.user = user.trimmingCharacters(in: .whitespaces)
         h.auth = kind == "ssh" ? auth : "password"
         h.kind = kind
-        if let msg = model.saveSSHHost(h) {
+        if let msg = model.saveSSHHost(h, saved: saved) {
             error = msg
         } else {
             dismiss()

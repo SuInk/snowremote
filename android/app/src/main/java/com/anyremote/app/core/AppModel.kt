@@ -56,6 +56,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var alert by mutableStateOf<String?>(null)
     /// A computer that was tapped and didn't connect: why, over whatever page is open.
     var connectPrompt by mutableStateOf<ConnectPrompt?>(null)
+    /// Screen sharing and SSH found on the local network.
+    private val services = ServiceBrowser(app)
+    /// A server to fill in before it opens (ConnectWay).
+    var serverDraft by mutableStateOf<SshHost?>(null)
     var streaming by mutableStateOf<StreamTarget?>(null)
     /// Counts the connections made: the picture on screen is asked for again with each new one.
     var connects by mutableStateOf(0)
@@ -208,6 +212,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         onTopCheck?.cancel()
         onTopCheck = null
         core?.stopDiscovery()
+        services.stop()
         multicast?.let { if (it.isHeld) it.release() }
         if ((snapshot?.host?.resizedWindows ?: 0) > 0) core?.restoreWindow(0)
         forwards.stopAll() // forwarded ports listen on loopback, where other apps could reach them
@@ -216,6 +221,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** The refresh on the computers page: looks for computers afresh, and updates the connected one. */
     fun refreshComputers() {
         core?.stopDiscovery()
+        services.stop()
         startDiscovery()
         if (connection.connected) {
             core?.refreshState()
@@ -230,6 +236,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
         runCatching { multicast?.acquire() }
         core?.startDiscovery()
+        services.start()
     }
 
     // endregion
@@ -513,16 +520,52 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             tab = Tab.WINDOWS
             return
         }
+        val way = ConnectWay.use(pickedWay(c.id), c.reach != Computer.Reach.OFFLINE, servicesOf(c).map { it.way })
+        if (way != ConnectWay.ANYREMOTE) {
+            open(c, way)
+            return
+        }
         streaming = null
         connect(endpoints(c), c.id, ask = true)
     }
 
+    fun pickedWay(hostId: String): ConnectWay = ConnectWay.of(prefsOf(hostId).way)
+
+    private fun namesOf(c: Computer) = listOfNotNull(c.name, c.nearby?.name, c.saved?.name).filter { it.isNotEmpty() && it != "电脑" }
+
+    /// The computer's own screen sharing and SSH, as found on this network.
+    private fun servicesOf(c: Computer) = services.found.filter { it.isOn(namesOf(c), endpoints(c).split(",")) }
+
+    /// Screen sharing and SSH of computers without AnyRemote, not added yet.
+    val foundServers: List<FoundService>
+        get() = FoundService.strangers(services.found, (computers.first + computers.second).map { namesOf(it) to endpoints(it).split(",") }, ssh.hosts.map { it.addr })
+
+    /// Over the computer's own screen sharing or SSH: at once when it was added, else who signs in is asked first.
+    private fun open(c: Computer, way: ConnectWay) {
+        val eps = endpoints(c).split(",").filter { it.isNotBlank() }.map(FoundService::address)
+        val service = servicesOf(c).firstOrNull { it.way == way }
+        val at = eps + service?.addrs.orEmpty()
+        val known = ssh.hosts.firstOrNull { it.kind == way.id && it.addr.lowercase() in at }
+        if (known != null) ssh.open(known)
+        else serverDraft = draft(way, c.name, service?.addrs?.firstOrNull() ?: eps.firstOrNull().orEmpty(), service?.port)
+    }
+
+    fun add(s: FoundService) { serverDraft = draft(s.way, s.name, s.addrs.firstOrNull().orEmpty(), s.port) }
+
+    private fun draft(way: ConnectWay, name: String, addr: String, port: Int?) =
+        SshHost(name = name, addr = addr, port = port ?: if (way == ConnectWay.VNC) 5900 else 22, auth = "password", kind = way.id)
+
+    /// Offered when AnyRemote on it can't be reached: what it is called, and opening it.
+    fun instead(c: Computer): Pair<String, () -> Unit>? =
+        ConnectWay.other(servicesOf(c).map { it.way })?.let { way -> (if (way == ConnectWay.VNC) "改用屏幕共享" else "改用 SSH 终端") to { open(c, way) } }
+
     /// Nobody asked for the try that failed, or it is being tried again right now: nothing to report.
     /// Tapping the computer tries again, and says why if it fails.
-    /// A computer that answered and refused always says why: trying again won't change it.
+    /// A computer that answered and refused otherwise says why: trying again won't change it.
     val quietFailure: Boolean
         get() = (connection.errorCode == Mobilecore.ErrCodeNetwork || connection.errorCode == Mobilecore.ErrCodeLost) &&
-            (autoConnecting || reconnectTries in 1..6)
+            (autoConnecting || reconnectTries in 1..6) ||
+            autoConnecting && connection.errorCode == Mobilecore.ErrCodeNotOnAccount // not asked for then: tapped, the computer asks its person
 
     /// Connecting by itself (at launch, or again after a drop): a tap takes over, and may ask at the computer.
     val dialingByItself: Boolean get() = connection.connecting && connection.approvalCode.isEmpty() && (autoConnecting || reconnectTries > 0)
@@ -1250,5 +1293,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         ssh.close()
         core?.disconnect()
         core?.stopDiscovery()
+        services.stop()
     }
 }

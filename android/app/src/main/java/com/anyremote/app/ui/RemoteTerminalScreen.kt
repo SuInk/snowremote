@@ -152,7 +152,7 @@ fun RemoteTerminalScreen(model: AppModel, t: RemoteTerminal) {
         voice.onActivitySpeechResult(words, voiceTarget, model.core)
     }
     fun listen() {
-        if (!voice.start(voiceTarget)) runCatching { recognizer.launch(VoiceController.recognizerIntent()) }
+        if (!voice.start(voiceTarget)) runCatching { recognizer.launch(VoiceController.recognizerIntent(context)) }
     }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) listen() }
     fun speak() {

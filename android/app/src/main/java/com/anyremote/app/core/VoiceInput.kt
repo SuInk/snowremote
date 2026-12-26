@@ -1,5 +1,9 @@
 package com.anyremote.app.core
 
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.clickable
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -178,7 +182,7 @@ class VoiceController(
         return try {
             val sr = SpeechRecognizer.createSpeechRecognizer(context)
             var began = System.currentTimeMillis()
-            val intent = recognizerIntent()
+            val intent = recognizerIntent(context)
             // It stops listening at a pause: on with the next stretch, until the user taps.
             fun goOn() {
                 settled = heard
@@ -478,10 +482,23 @@ class VoiceController(
             return List(l.size()) { l[it].toLanguageTag() }
         }
 
-        fun recognizerIntent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        /// 听写's languages to pick from, each in its own words, and what the button shows for it; "" goes
+        /// by the phone's (spoken).
+        val languages = listOf(
+            Triple("", "自动", "自动"), Triple("zh-CN", "普通话", "中"), Triple("yue-Hant-HK", "粤语", "粤"), Triple("en-US", "English", "EN"),
+            Triple("ja-JP", "日本語", "日"), Triple("ko-KR", "한국어", "한"),
+        )
+
+        fun toUse(picked: String, phone: List<String>): String = picked.ifEmpty { spoken(phone) }
+
+        private fun kept(context: Context) = context.getSharedPreferences("voice", Context.MODE_PRIVATE)
+        fun language(context: Context): String = kept(context).getString("language", "").orEmpty()
+        fun setLanguage(context: Context, id: String) = kept(context).edit().putString("language", id).apply()
+
+        fun recognizerIntent(context: Context): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, spoken(phoneLanguages()))
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, toUse(language(context), phoneLanguages()))
             putExtra(RecognizerIntent.EXTRA_PROMPT, "听写")
         }
 
@@ -521,6 +538,7 @@ fun VoiceBar(
     onAutoSubmitChanged: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val speechIntentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         val words = if (res.resultCode == Activity.RESULT_OK) {
             res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
@@ -530,7 +548,7 @@ fun VoiceBar(
 
     fun beginListening() {
         if (!voice.start(target)) {
-            runCatching { speechIntentLauncher.launch(VoiceController.recognizerIntent()) }
+            runCatching { speechIntentLauncher.launch(VoiceController.recognizerIntent(context)) }
         }
     }
 
@@ -589,6 +607,10 @@ fun VoiceBar(
                     }
                 }
                 SideIconButton("取消", Icons.Filled.Close) { voice.cancel() }
+                LanguageButton {
+                    voice.cancel() // what is being said begins again in it
+                    requestAndStart()
+                }
                 Button(
                     onClick = { voice.stopAndSend(target, core) },
                     shape = RoundedCornerShape(50),
@@ -770,5 +792,38 @@ private fun AutoSubmitPill(isOn: Boolean, onClick: () -> Unit) {
         modifier = Modifier.height(46.dp),
     ) {
         Text(if (isOn) "直发" else "仅填", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun LanguageButton(onPicked: () -> Unit) {
+    val context = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    val now = VoiceController.language(context)
+    Box {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(46.dp)
+                .background(Color.White.copy(alpha = 0.16f), CircleShape)
+                .clickable(onClickLabel = "听写语言") { open = true },
+        ) {
+            Text(VoiceController.languages.firstOrNull { it.first == now }?.third ?: "自动", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+        }
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            VoiceController.languages.forEach { (id, name, _) ->
+                DropdownMenuItem(
+                    text = { Text(name) },
+                    trailingIcon = { if (id == now) Icon(Icons.Filled.Check, "已选") },
+                    onClick = {
+                        open = false
+                        if (id != now) {
+                            VoiceController.setLanguage(context, id)
+                            onPicked()
+                        }
+                    },
+                )
+            }
+        }
     }
 }

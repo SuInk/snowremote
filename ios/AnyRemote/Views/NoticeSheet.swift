@@ -33,6 +33,8 @@ struct FailureSheet: View {
     let failure: ConnectFailure
     /// What it was wanted for: 没能打开「…」.
     var note = ""
+    /// The computer's own screen sharing or SSH.
+    var instead: AppModel.Instead?
     let retry: () -> Void
     @State private var signingIn = false
     @State private var feedback = false
@@ -56,6 +58,13 @@ struct FailureSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .padding(.top, 24)
+                if let instead {
+                    Button { dismiss(); instead.open() } label: {
+                        Text(instead.title).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.bordered)
+                    .padding(.top, 10)
+                }
                 if failure.offerTailscale, !model.tailnet.running {
                     Button {
                         dismiss()
@@ -91,6 +100,7 @@ struct ConnectPrompt: Identifiable {
     let name: String
     let failure: ConnectFailure
     let note: String
+    var instead: AppModel.Instead?
     let retry: () -> Void
 }
 
@@ -164,10 +174,11 @@ private struct ModelPrompts: ViewModifier {
     func body(content: Content) -> some View {
         content.sheet(item: Binding(get: { prompt }, set: { if $0 == nil { clear() } })) { p in
             switch p {
-            case .failure(let f): FailureSheet(name: f.name, failure: f.failure, note: f.note, retry: f.retry)
+            case .failure(let f): FailureSheet(name: f.name, failure: f.failure, note: f.note, instead: f.instead, retry: f.retry)
             case .notice(let t): NoticeSheet(text: t)
             }
         }
+        .modifier(PickedServer(active: active))
     }
 
     /// Only what was shown: no longer the view on top, it is the other one's to show.

@@ -119,13 +119,15 @@ class SshModel(private val core: Core?, private val scope: CoroutineScope) {
     }
 
     /// Adds or changes a server; the core's message when it won't.
-    suspend fun save(h: SshHost): String? {
+    suspend fun save(h: SshHost, saved: (SshHost) -> Unit = {}): String? {
         val c = core ?: return "AnyRemote 没有启动"
         val body = sshJson.encodeToString(SshHost.serializer(), h)
+        var kept = ""
         val err = withContext(Dispatchers.IO) {
-            try { c.saveSSHHost(body); null } catch (e: Exception) { e.message ?: "保存失败" }
+            try { kept = c.saveSSHHost(body); null } catch (e: Exception) { e.message ?: "保存失败" }
         }
         reload()
+        if (err == null) runCatching { sshJson.decodeFromString(SshHost.serializer(), kept) }.onSuccess(saved)
         return err
     }
 

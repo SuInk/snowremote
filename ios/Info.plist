@@ -42,6 +42,8 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_anyremote._tcp</string>
+		<string>_rfb._tcp</string>
+		<string>_ssh._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用于在局域网里发现并安全连接你的电脑。</string>

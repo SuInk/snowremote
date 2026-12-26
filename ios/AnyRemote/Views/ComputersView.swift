@@ -184,6 +184,7 @@ struct ComputerList: View {
                 }
 
                 SSHServersSection(adding: $adding, query: q).modifier(NotArranged(on: arranging))
+                if q.isEmpty { FoundServersSection().modifier(NotArranged(on: arranging)) }
 
                 // A failure no row owns: its label, and the panel, as a card has them.
                 if let f = model.unlistedFailure {
@@ -282,7 +283,7 @@ struct ComputerList: View {
                         Button(every ? "全不选" : "全选") { picked = every ? [] : Set(all.map(\.id)) }
                     }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("完成") { withAnimation { arranging = false; picked = [] } }.fontWeight(.semibold)
+                        Button("完成") { withAnimation { arranging = false; picked = []; drag = nil } }.fontWeight(.semibold)
                     }
                 } else {
                     ToolbarItemGroup(placement: .topBarTrailing) {
@@ -659,7 +660,7 @@ private struct ComputerRow: View {
         .accessibilityHint(model.failure(computer) == nil ? "" : "查看连不上的原因")
         .contextMenu { menu }
         .modifier(DeleteComputer(computer: computer, asking: $deleting))
-        .sheet(item: $failure) { f in FailureSheet(name: computer.name, failure: f) { model.switchTo(computer) } }
+        .sheet(item: $failure) { f in FailureSheet(name: computer.name, failure: f, instead: model.instead(of: computer)) { model.switchTo(computer) } }
     }
     @State private var failure: ConnectFailure?
     @State private var deleting = false
@@ -883,6 +884,7 @@ struct ComputerEditView: View {
 
     /// What the page changes of a computer's settings.
     struct Edit: Equatable {
+        var way = ConnectWay.auto
         var mode = PortraitMode.reflow
         /// 显示方向: sideways.
         var turned = false
@@ -918,6 +920,15 @@ struct ComputerEditView: View {
                     }
                 } footer: {
                     Text("只改这台手机上显示的名字，留空就用电脑自己的名字。")
+                }
+                Section {
+                    Picker(selection: $edit.way) {
+                        ForEach(ConnectWay.allCases) { Text($0.title).tag($0) }
+                    } label: {
+                        Label("连接方式", systemImage: "point.3.connected.trianglepath.dotted")
+                    }
+                } footer: {
+                    Text("自动：先用 AnyRemote，连不到再用电脑自带的。")
                 }
                 Section {
                     NavigationLink {
@@ -969,7 +980,8 @@ struct ComputerEditView: View {
 
     private var status: String {
         if model.connection.phase == .connected, model.connection.host.hostID == id { return "已连接" }
-        return model.computers.mine.first { $0.id == id }?.reach.text ?? "离线"
+        let lists = model.computers
+        return (lists.mine + lists.nearbyOnly).first { $0.id == id }?.reach.text ?? "离线"
     }
 
     private func loadUnlock() { unlock = model.unlockEntries().first { $0.id == id } }
@@ -977,6 +989,7 @@ struct ComputerEditView: View {
     private func load() {
         guard before == nil else { return }
         let d = UserDefaults.standard, p = model.prefs(id)
+        edit.way = model.pickedWay(id)
         edit.mode = PortraitMode.desktop(p)
         edit.turned = PortraitMode.turned(p, desktop: true)
         edit.quality = StreamQuality(rawValue: p.quality ?? d.string(forKey: "streamQuality") ?? "") ?? .auto
@@ -996,6 +1009,7 @@ extension ComputerEditView.Edit {
     /// The computer's settings with what changed on the page, since it opened as `from`.
     func applied(to prefs: ComputerPrefs, from: Self) -> ComputerPrefs {
         var p = prefs
+        if way != from.way { p.way = way == .auto ? nil : way.rawValue }
         if mode != from.mode { // picked for the computer: its desktop and its windows
             p.mode = mode.rawValue
             p.windowMode = mode.rawValue
@@ -1095,8 +1109,15 @@ struct CardAction: Identifiable {
 @MainActor @Observable final class CardSwipes {
     static let shared = CardSwipes()
     fileprivate(set) var open: UUID?
-    /// A card is being dragged sideways: its list holds still.
-    fileprivate(set) var dragging = false
+    /// The card being dragged sideways: its list holds still. By its name, so that a card that goes
+    /// away in the middle of it is known to be the one: left on, the page didn't scroll any more.
+    fileprivate(set) var dragged: UUID?
+    var dragging: Bool { dragged != nil }
+
+    /// A card's drag goes sideways, or ends.
+    func drag(_ card: UUID, sideways: Bool) {
+        if sideways { dragged = card } else if dragged == card { dragged = nil }
+    }
 }
 
 /// Swiped left, a card shows its actions as rounded tiles as tall as itself, not the system's round
@@ -1110,7 +1131,12 @@ struct CardSwipe: ViewModifier {
 
     /// Whether a drag's first move is sideways. Decided once: an up or down drag scrolls the list, and
     /// doesn't start moving a card when the finger later strays.
-    static func sideways(_ t: CGSize) -> Bool { abs(t.width) > abs(t.height) * 1.5 }
+    /// A thumb's way sideways is a bow: well over half of it down or up is still sideways.
+    static func sideways(_ t: CGSize) -> Bool { abs(t.width) > abs(t.height) * 1.2 }
+
+    /// How far a finger goes before that is decided. The list starts scrolling at 10, and what it has
+    /// begun it doesn't give back.
+    static let slack: CGFloat = 8
 
     /// Where the card is: `rest` is where it was before the drag, `open` how far its buttons need.
     static func shift(rest: CGFloat, drag: CGFloat, open: CGFloat) -> CGFloat {
@@ -1186,14 +1212,14 @@ struct CardSwipe: ViewModifier {
             .onChange(of: actions.map(\.id)) { if isOpen { CardSwipes.shared.open = nil } }
             .onChange(of: drag.sideways) { _, now in
                 if now != nil, !isOpen { withAnimation(.snappy) { CardSwipes.shared.open = nil } }
-                CardSwipes.shared.dragging = now == true
+                CardSwipes.shared.drag(id, sideways: now == true)
             }
             .onDisappear {
                 if isOpen { CardSwipes.shared.open = nil }
-                if drag.sideways == true { CardSwipes.shared.dragging = false }
+                CardSwipes.shared.drag(id, sideways: false)
             }
             .simultaneousGesture(
-                DragGesture(minimumDistance: 16)
+                DragGesture(minimumDistance: Self.slack)
                     .updating($drag) { v, d, _ in d.move(v.translation) }
                     .onChanged { v in
                         if from != v.startLocation {
@@ -1461,5 +1487,6 @@ private struct ArrangeCard: ViewModifier {
             .opacity(lifted ? 0.3 : 1)
             // Taken away (a call, a system gesture) rather than let go: back where it was.
             .onChange(of: held) { if !held { Task { cancelled() } } }
+            .onDisappear { if lifted { cancelled() } } // the computer is gone, and its handle with it
     }
 }

@@ -29,7 +29,8 @@ func TestFitScreenSizeExact(t *testing.T) {
 		{1920, 1080, 1920, 1080},
 		{1281, 721, 1280, 720},   // even sides
 		{3840, 2160, 1920, 1920}, // no more than the virtual screen has
-		{320, 200, 600, 600},
+		{320, 200, 560, 560},
+		{590, 1190, 590, 1190}, // half an iPhone's pixels
 		{0, 900, 0, 0},
 	} {
 		if w, h := FitScreenSize(c.w, c.h, true); w != c.ww || h != c.wh {

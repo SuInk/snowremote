@@ -197,6 +197,8 @@ data class SavedComputer(
 /// A computer's own settings on this phone (编辑); null follows what the app uses for all of them.
 @Serializable
 data class ComputerPrefs(
+    /// 连接方式 (ConnectWay).
+    val way: String? = null,
     /// Its name on this phone.
     val name: String? = null,
     /// 隐私屏保 while watching its whole desktop.
@@ -207,6 +209,10 @@ data class ComputerPrefs(
     val windowMode: String? = null,
     /// 显示方向: turned a quarter, for an upright phone held sideways.
     val turned: Boolean? = null,
+    /// How much its phone-shaped screen has on it (ScreenRoom).
+    val room: String? = null,
+    /// 铺满: that screen goes on under the toolbar, down to the phone's edge. On unless turned off.
+    val fill: Boolean? = null,
     /// 画质 (StreamQuality).
     val quality: String? = null,
     /// Its sound plays on the phone while its picture is watched.
@@ -344,21 +350,22 @@ data class ConnectFailure(
     companion object {
         fun of(s: ConnectionState, signedOut: Boolean, onTailscale: Boolean = false): ConnectFailure = when (s.errorCode) {
             Mobilecore.ErrCodeNotOnAccount -> ConnectFailure(
-                "需登录", "这部手机和电脑不在同一个账号，电脑没让它连。",
-                (if (signedOut) "手机和电脑登录同一个账号，再在电脑上点「允许」，就能连上。" else "在这台电脑的 AnyRemote 里登录你的账号，再在电脑上点「允许」，就能连上。") +
-                    "在同一个 Wi-Fi 下，点「重新连接」，电脑上就会询问；没有询问的话，在电脑的 AnyRemote 设置里打开「允许局域网设备请求连接」。",
+                "需登录", if (signedOut) "手机和电脑要登录同一个账号。" else "这台电脑没登录你的账号。", "",
                 offerSignIn = signedOut, answered = true,
             )
             Mobilecore.ErrCodeWrongHost -> ConnectFailure(
-                "不是这台", "这个地址上回应的不是你要连的那台电脑，已停止连接。",
-                "可能是地址换给了别的设备，也可能有人在冒充。如果这台电脑刚重装过，请从列表里删掉它，再重新添加。",
+                "不是这台", "这个地址上不是你要连的电脑，已停止连接。",
+                "电脑重装过的话，删掉它再重新添加。",
                 offerFeedback = true,
             )
-            Mobilecore.ErrCodeDenied -> ConnectFailure("连不上", s.errorMessage, if ("太旧" in s.errorMessage) "" else "要连的话，过半分钟点「重新连接」，再在电脑上点「允许」。", answered = true)
+            Mobilecore.ErrCodeDenied -> ConnectFailure(
+                "连不上", if ("被允许" in s.errorMessage || "还没在" in s.errorMessage) "电脑上还没点「允许」。" else s.errorMessage, // an older computer says it at length
+                if ("太旧" in s.errorMessage) "" else "过半分钟再点「重新连接」。", answered = true,
+            )
             Mobilecore.ErrCodeSelf -> ConnectFailure("连不上", s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："), "")
             else -> ConnectFailure(
                 "连不上", s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："),
-                "看看电脑有没有开机、联网，AnyRemote 是不是开着。" + if (onTailscale) "" else "人在外面的话，推荐手机和电脑都登录 Tailscale：直接连上，比经过中继快得多。",
+                "看看电脑是不是开着、连着网。",
                 offerTailscale = !onTailscale,
                 offerFeedback = true,
             )

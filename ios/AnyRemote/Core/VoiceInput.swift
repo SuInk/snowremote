@@ -378,8 +378,32 @@ final class VoiceInput: NSObject, ObservableObject {
         return chinese + languages.filter { !chinese.contains($0) }
     }
 
+    /// The language picked for 听写; "" goes by the phone's (spoken).
+    nonisolated static var language: String {
+        get { UserDefaults.standard.string(forKey: "voiceLanguage") ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: "voiceLanguage") }
+    }
+    /// Those there are to pick, each in its own words, and what the button shows for it.
+    nonisolated static let languages: [(id: String, name: String, short: String)] = [
+        ("", "自动", "自动"), ("zh-CN", "普通话", "中"), ("yue-CN", "粤语", "粤"), ("en-US", "English", "EN"),
+        ("ja-JP", "日本語", "日"), ("ko-KR", "한국어", "한"),
+    ]
+    /// The languages to try, best first.
+    nonisolated static func toTry(_ picked: String, phone: [String]) -> [String] {
+        (picked.isEmpty ? [] : picked == "yue-CN" ? ["yue-CN", "zh-HK"] : [picked]) + spoken(phone)
+    }
+
+    /// Another language, also for what is being said now: it begins again.
+    func speak(_ id: String, _ model: AppModel, hears: Bool) {
+        guard id != Self.language else { return }
+        Self.language = id
+        guard isRecording else { return }
+        cancel()
+        start(model, hears: hears)
+    }
+
     private static func recognizer() -> SFSpeechRecognizer? {
-        spoken(Locale.preferredLanguages).lazy.compactMap { SFSpeechRecognizer(locale: Locale(identifier: $0)) }.first ?? SFSpeechRecognizer()
+        toTry(language, phone: Locale.preferredLanguages).lazy.compactMap { SFSpeechRecognizer(locale: Locale(identifier: $0)) }.first ?? SFSpeechRecognizer()
     }
 
     private static func transcribe(_ url: URL) async throws -> String {
@@ -444,6 +468,7 @@ struct VoiceBar: View {
     var pressEnter: () -> Void = {}
     /// Notifies StreamView when the per-app auto-submit toggle changes.
     var onToggleAutoSubmit: () -> Void = {}
+    @AppStorage("voiceLanguage") private var language = ""
 
     private var hears: Bool { if case .agent(let s) = target { s.voice == .audio } else { false } }
     /// What to show over the bar: the words so far while speaking, and until they are sent.
@@ -467,6 +492,7 @@ struct VoiceBar: View {
                 main("听写", "mic.fill", tint: .white.opacity(0.16)) { voice.start(model, hears: hears) }
             case .recording(let since):
                 side("取消", "xmark") { voice.cancel() }
+                languageMenu
                 Button { send() } label: {
                     HStack(spacing: 10) {
                         VoiceLevel(voice: voice)
@@ -545,6 +571,21 @@ struct VoiceBar: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
+    }
+
+    private var languageMenu: some View {
+        Menu {
+            Picker("听写语言", selection: Binding(get: { language }, set: { voice.speak($0, model, hears: hears) })) {
+                ForEach(VoiceInput.languages, id: \.id) { Text($0.name).tag($0.id) }
+            }
+        } label: {
+            Text(VoiceInput.languages.first { $0.id == language }?.short ?? "自动")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 48, height: 48)
+                .background(.white.opacity(0.16), in: Circle())
+        }
+        .accessibilityLabel("听写语言")
     }
 
     private func autoToggleButton(_ appID: String, isOn: Bool) -> some View {

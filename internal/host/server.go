@@ -1450,7 +1450,7 @@ func (c *clientConn) performHandshake() bool {
 		}
 		if firstTime { // a still of the screen, a connection the app makes by itself, or an older app
 			log.Printf("[anyremoted] %s (%s) is on this computer's account but not allowed here yet", hello.DeviceName, who)
-			c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "这台设备还没被允许控制这台电脑。请重新点一次连接，再到那台电脑上点允许，以后就能直接连")
+			c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "还没在那台电脑上点「允许」，请重新连接")
 			return false
 		}
 		log.Printf("[anyremoted] refused %s from %s (%s): not on this computer's accounts or WireGuard network", hello.DeviceName, c.remoteAddr(), who)

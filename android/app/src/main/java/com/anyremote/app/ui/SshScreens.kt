@@ -16,6 +16,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -86,6 +87,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AppModel
+import com.anyremote.app.core.ConnectWay
 import com.anyremote.app.core.ListSort
 import com.anyremote.app.core.ManualOrder
 import com.anyremote.app.core.lists
@@ -144,6 +146,33 @@ internal fun ServersSection(model: AppModel, query: String = "", sort: ListSort 
     }
 }
 
+/// 附近: computers found without AnyRemote, but with screen sharing or SSH on.
+@Composable
+internal fun FoundServersSection(model: AppModel) {
+    val found = model.foundServers
+    if (found.isEmpty()) return
+    Text("附近", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, top = 20.dp, bottom = 6.dp))
+    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f), contentColor = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(bottom = 12.dp)) {
+        Column {
+            found.forEachIndexed { i, s ->
+                if (i > 0) HorizontalDivider(Modifier.padding(start = 60.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                val screen = s.way == ConnectWay.VNC
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().clickable { model.add(s) }.padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 48.dp),
+                ) {
+                    Icon(if (screen) Icons.Outlined.DesktopWindows else Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+                    Spacer(Modifier.width(16.dp))
+                    Column {
+                        Text(s.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (screen) "屏幕共享" else "SSH", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ServerRow(h: SshHost, onOpen: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
@@ -191,7 +220,8 @@ private fun ServerRow(h: SshHost, onOpen: () -> Unit, onEdit: () -> Unit, onDele
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SshHostSheet(model: AppModel, editing: SshHost?, close: () -> Unit) {
+internal fun SshHostSheet(model: AppModel, editing: SshHost?, saved: (SshHost) -> Unit = {}, close: () -> Unit) {
+    val isNew = editing?.id.isNullOrEmpty()
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(editing?.name.orEmpty()) }
@@ -228,11 +258,12 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, close: () -> Unit)
         busy = true
         error = null
         scope.launch {
+            var kept: SshHost? = null
             val err = model.ssh.save(
                 SshHost(id = editing?.id.orEmpty(), name = name.trim(), addr = addr.trim(), port = p, user = user.trim(), auth = if (useKey && kind == "ssh") "key" else "password", kind = kind),
-            )
+            ) { kept = it }
             busy = false
-            if (err == null) close() else error = err
+            if (err == null) { close(); kept?.let(saved) } else error = err
         }
     }
 
@@ -247,10 +278,10 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, close: () -> Unit)
                 .padding(bottom = 16.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text(if (editing == null) "添加电脑" else "编辑", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text(if (isNew) "添加电脑" else "编辑", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 else TextButton(onClick = { submit() }, enabled = addr.isNotBlank() && (user.isNotBlank() || kind == "vnc")) {
-                    Text(if (editing == null) "添加" else "保存", fontWeight = FontWeight.SemiBold)
+                    Text(if (isNew) "添加" else "保存", fontWeight = FontWeight.SemiBold)
                 }
             }
             Text(
@@ -393,6 +424,7 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
     }
     val h = s.host
     val voice = rememberVoiceController()
+    val context = LocalContext.current
     val sshSpeechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         val words = if (res.resultCode == Activity.RESULT_OK) {
             res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
@@ -401,7 +433,7 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
     }
     val sshMicPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted && !voice.start(VoiceController.Target.Ssh)) {
-            runCatching { sshSpeechLauncher.launch(VoiceController.recognizerIntent()) }
+            runCatching { sshSpeechLauncher.launch(VoiceController.recognizerIntent(context)) }
         }
     }
 
@@ -428,7 +460,7 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
                 IconButton(onClick = {
                     if (voice.hasMicPermission()) {
                         if (!voice.start(VoiceController.Target.Ssh)) {
-                            runCatching { sshSpeechLauncher.launch(VoiceController.recognizerIntent()) }
+                            runCatching { sshSpeechLauncher.launch(VoiceController.recognizerIntent(context)) }
                         }
                     } else {
                         sshMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
