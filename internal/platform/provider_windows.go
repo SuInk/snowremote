@@ -58,6 +58,7 @@ var (
 	pSendInput                     = user32.NewProc("SendInput")
 	pSetCursorPos                  = user32.NewProc("SetCursorPos")
 	pGetSystemMetrics              = user32.NewProc("GetSystemMetrics")
+	pGetDpiForWindow               = user32.NewProc("GetDpiForWindow") // Windows 10 1607
 	pGetDC                         = user32.NewProc("GetDC")
 	pReleaseDC                     = user32.NewProc("ReleaseDC")
 	pPrintWindow                   = user32.NewProc("PrintWindow")
@@ -336,14 +337,24 @@ func (p *winProvider) ListWindows() ([]protocol.WindowInfo, error) {
 		if app == "" {
 			continue
 		}
+		frame := strings.EqualFold(app, "ApplicationFrameHost")
+		store := storeAppID(hwnd, pid, frame)
+		if frame {
+			app, path = title, "" // the frame's own name and icon say nothing
+			if store != "" {
+				path = winAppsFolder + store
+			}
+		}
 		minimized, _, _ := pIsIconic.Call(hwnd)
+		scale := windowScale(hwnd)
 		out = append(out, protocol.WindowInfo{
 			WindowID:  uint32(hwnd),
 			PID:       int(pid),
 			AppName:   app,
 			AppPath:   path,
+			BundleID:  store,
 			Title:     title,
-			Bounds:    protocol.Rect{X: float64(x), Y: float64(y), Width: float64(w), Height: float64(hh)},
+			Bounds:    protocol.Rect{X: float64(x) / scale, Y: float64(y) / scale, Width: float64(w) / scale, Height: float64(hh) / scale},
 			Minimized: minimized != 0,
 			Focused:   hwnd == fg,
 			IsPopup:   owner != 0,
@@ -376,6 +387,18 @@ func (p *winProvider) FocusWindow(windowID uint32) error {
 	return nil
 }
 
+// windowScale is how many pixels a point is for a window: 1.5 on a screen at 150 %. Devices go by
+// points, as a Mac gives them, and ask for a window so many points wide.
+func windowScale(h uintptr) float64 {
+	if pGetDpiForWindow.Find() != nil {
+		return 1
+	}
+	if dpi, _, _ := pGetDpiForWindow.Call(h); dpi >= 96 {
+		return float64(dpi) / 96
+	}
+	return 1
+}
+
 func (p *winProvider) ResizeWindow(windowID uint32, width, height float64) error {
 	h, err := validWindow(windowID)
 	if err != nil {
@@ -384,8 +407,9 @@ func (p *winProvider) ResizeWindow(windowID uint32, width, height float64) error
 	if width < 1 || height < 1 {
 		return errors.New("窗口大小不对")
 	}
+	scale := windowScale(uintptr(h))
 	const swpNoMove, swpNoZOrder, swpNoActivate = 0x2, 0x4, 0x10
-	if !placeWindow(uintptr(h), 0, 0, int(width), int(height), swpNoMove|swpNoZOrder|swpNoActivate) {
+	if !placeWindow(uintptr(h), 0, 0, int(math.Round(width*scale)), int(math.Round(height*scale)), swpNoMove|swpNoZOrder|swpNoActivate) {
 		return errors.New("改不了窗口大小")
 	}
 	return nil

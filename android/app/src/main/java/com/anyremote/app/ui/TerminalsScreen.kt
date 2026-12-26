@@ -1,5 +1,6 @@
 package com.anyremote.app.ui
 
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.foundation.rememberScrollState
@@ -25,6 +26,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Button
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -147,14 +149,13 @@ private fun TerminalList(model: AppModel, snap: StateSnapshot?, others: List<Com
         if (snap != null && (q.isEmpty() || calm.isNotEmpty())) {
             ComputerHeader(nameOf(model, snap), "已连接", true) { if (q.isEmpty()) TerminalActions(model, computerOf(model, snap.host)) }
             TerminalCard(calm) { SessionRow(model, it, q) }
-            if (sessions.isEmpty()) Text(
-                "终端在电脑上一直运行，手机断开后再连上还能接着用。", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 32.dp),
-            )
         }
         up.forEach { (c, list) ->
             ComputerHeader(c.name, headerState(model, c), c.found) { if (q.isEmpty()) TerminalActions(model, c) }
             TerminalCard(list) { t -> SwipeRow(t.id, "删除", action = { model.removeSaved(t.id, c.id) }) { SavedTerminalRow(model, c, t, q) } }
+        }
+        if (snap != null && q.isEmpty() && sessions.isEmpty() && servers.isEmpty() && up.all { it.second.isEmpty() }) {
+            EmptyTerminals { model.open(ComputerPlace.NEW_TERMINAL, computerOf(model, snap.host)) }
         }
         if (servers.isNotEmpty()) Column(Modifier.padding(horizontal = 16.dp)) { ServersSection(model, q, model.lists.terminalSort, plain = true) }
         if (asleep.isNotEmpty()) {
@@ -174,6 +175,24 @@ private fun TerminalList(model: AppModel, snap: StateSnapshot?, others: List<Com
 @Composable
 private fun TerminalActions(model: AppModel, c: Computer) =
     HeaderActions(model, c, AppModel.Tab.TERMINALS, "在 ${c.name} 上新建终端") { model.open(ComputerPlace.NEW_TERMINAL, c) }
+
+/// No terminal yet, as 窗口 has it with nothing open.
+@Composable
+private fun EmptyTerminals(add: () -> Unit) = Column(
+    horizontalAlignment = Alignment.CenterHorizontally,
+    modifier = Modifier.fillMaxWidth().padding(top = 80.dp, bottom = 24.dp, start = 32.dp, end = 32.dp),
+) {
+    Icon(Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(44.dp))
+    Spacer(Modifier.height(12.dp))
+    Text("电脑上没有打开的终端", style = MaterialTheme.typography.titleMedium)
+    Spacer(Modifier.height(6.dp))
+    Text(
+        "终端在电脑上一直运行，手机断开后再连上还能接着用", style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+    )
+    Spacer(Modifier.height(20.dp))
+    Button(onClick = add) { Text("新建终端") }
+}
 
 /// ⋯ and + at the right of a computer's name.
 @Composable

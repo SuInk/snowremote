@@ -15,11 +15,17 @@ type bufSink struct {
 	mu     sync.Mutex
 	out    strings.Builder
 	closed bool
+	states []string
 }
 
 func (s *bufSink) OnOutput(b []byte) { s.mu.Lock(); s.out.Write(b); s.mu.Unlock() }
-func (s *bufSink) OnClosed()         { s.mu.Lock(); s.closed = true; s.mu.Unlock() }
-func (s *bufSink) text() string      { s.mu.Lock(); defer s.mu.Unlock(); return s.out.String() }
+func (s *bufSink) OnState(phase string, _ int, result string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.states = append(s.states, phase+result)
+	s.closed = phase == "closed"
+}
+func (s *bufSink) text() string { s.mu.Lock(); defer s.mu.Unlock(); return s.out.String() }
 
 func TestOpenSSHCodes(t *testing.T) {
 	srv, err := sshtest.Start("pw", nil)
@@ -47,7 +53,7 @@ func TestOpenSSHCodes(t *testing.T) {
 		OK                         bool
 		Code, Fingerprint, Message string
 	}
-	open := func(pw, trust string, sink TermSink) result {
+	open := func(pw, trust string, sink SSHSink) result {
 		var r result
 		_ = json.Unmarshal([]byte(c.OpenSSH(h.ID, pw, trust, false, 80, 24, sink)), &r)
 		return r
@@ -101,6 +107,20 @@ func TestOpenSSHCodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	heard("\x1b[200~AGAIN\x1b[201~\r")
+	// A dropped connection comes back; what asked for pastes is gone with the old shell.
+	srv.Drop()
+	heard("已重新连接")
+	c.WakeSSH()
+	if err := c.SendSSHVoiceText("back"); err != nil {
+		t.Fatal(err)
+	}
+	heard("BACK\r")
+	sink.mu.Lock()
+	states := strings.Join(sink.states, " ")
+	sink.mu.Unlock()
+	if states != "reconnecting open" {
+		t.Fatalf("states %q", states)
+	}
 	c.CloseSSH()
 	time.Sleep(100 * time.Millisecond)
 	sink.mu.Lock()
@@ -115,5 +135,19 @@ func TestOpenSSHCodes(t *testing.T) {
 	c.RemoveSSHHost(h.ID)
 	if c.SSHHostsJSON() != "[]" {
 		t.Fatalf("after remove %s", c.SSHHostsJSON())
+	}
+}
+
+func TestParseSSHCommand(t *testing.T) {
+	for text, want := range map[string]string{
+		"ssh -i ~/k/aws.pem -p 2222 me@box": `{"ok":true,"addr":"box","port":2222,"user":"me","key_file":"aws.pem","message":""}`,
+		"192.168.1.10":                      `{"ok":false,"addr":"","port":0,"user":"","key_file":"","message":""}`,
+	} {
+		if got := ParseSSHCommand(text); got != want {
+			t.Errorf("%q: %s", text, got)
+		}
+	}
+	if got := ParseSSHCommand("ssh -J hop me@box"); !strings.Contains(got, "跳板机") {
+		t.Errorf("jump: %s", got)
 	}
 }
