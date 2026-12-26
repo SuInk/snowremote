@@ -13,6 +13,7 @@ func fallbackSVG(shapes string) *ui.SVG {
 
 // Clean minimal SVG fallbacks for non-macOS platforms (Windows / Linux) where SF Symbols aren't built-in.
 var (
+	svgSideRight    = fallbackSVG(`<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>`)
 	svgSidebar      = fallbackSVG(`<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>`)
 	svgSearch       = fallbackSVG(`<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>`)
 	svgSort         = fallbackSVG(`<path d="M7 4v16"/><path d="m3 16 4 4 4-4"/><path d="M17 20V4"/><path d="m13 8 4-4 4 4"/>`)

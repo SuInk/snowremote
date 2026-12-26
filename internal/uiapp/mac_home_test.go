@@ -77,8 +77,8 @@ func TestHomeLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.keepWallpaper(host, wall.Bytes(), ui.NewBitmap(testPicture(320, 200)))
-	if !pump(t, tt, 5*time.Second, func() bool { return a.ambients[host] != nil && tt.HasText("合同.pdf") }) {
-		t.Fatalf("no windows, or nothing behind: %v", tt.Texts())
+	if !pump(t, tt, 5*time.Second, func() bool { return a.ambients[host] != nil }) {
+		t.Fatalf("nothing behind: %v", tt.Texts())
 	}
 	for _, sz := range []struct {
 		w, h int
@@ -97,8 +97,8 @@ func TestHomeLayout(t *testing.T) {
 		if in, ok := tt.Find("进入桌面"); !ok || in.X+in.W > pic.X+pic.W || in.Y+in.H > pic.Y+pic.H {
 			t.Errorf("%v: 进入桌面 at %v, off the screen at %v", sz, in, pic)
 		}
-		if win, ok := tt.Find("写方案"); !ok || win.Y < pic.Y+pic.H {
-			t.Errorf("%v: the windows are at %v (%v), not under %v", sz, win, ok, pic)
+		if tt.HasText("写方案") {
+			t.Errorf("%v: its windows are on the page: %v", sz, tt.Texts())
 		}
 		saveSnap(t, tt, fmt.Sprintf("home_%d.png", sz.w))
 	}
@@ -262,19 +262,14 @@ func TestAmbientReads(t *testing.T) {
 	}
 }
 
-// Its terminals are beside its windows, some of them even where not all fit, and open with a click.
+// Its terminals are under the picture, its windows on their own page only, and a click opens one.
 func TestHomeTerminals(t *testing.T) {
-	for _, tc := range [][5]int{{1, 1, 4, 1, 1}, {9, 2, 2, 1, 1}, {9, 3, 8, 6, 2}, {0, 5, 4, 0, 4}, {5, 0, 4, 4, 0}, {1, 9, 4, 1, 3}} {
-		if w, n := homeShare(tc[0], tc[1], tc[2]); w != tc[3] || n != tc[4] {
-			t.Errorf("%d windows and %d terminals in %d places: %d and %d", tc[0], tc[1], tc[2], w, n)
-		}
-	}
 	if got := lastLines("a\nb\n\n \n\nc\n\n  \n", 3); len(got) != 3 || got[0] != "b" || got[2] != "c" {
 		t.Errorf("last lines %q", got)
 	}
 
 	a, tt := deskWithAway(t, true)
-	if !tt.HasText("窗口 2") || !tt.HasText("终端 2") || !tt.HasText("一月 二月") {
+	if !tt.HasText("上次开着的终端") || !tt.HasText("一月 二月") || tt.HasText("菜谱") {
 		t.Fatalf("no terminals: %v", tt.Texts())
 	}
 	if err := tt.Click("整理照片"); err != nil {
@@ -288,7 +283,7 @@ func TestHomeTerminals(t *testing.T) {
 	if err := a.conn.CreateTerm(protocol.TermCreateRequest{Title: "编译", Cols: 80, Rows: 24}); err != nil {
 		t.Fatal(err)
 	}
-	if !pump(t, tt, 8*time.Second, func() bool { return tt.HasText("编译") && tt.HasText("终端 1") }) {
+	if !pump(t, tt, 8*time.Second, func() bool { return tt.HasText("编译") }) {
 		t.Fatalf("the new terminal isn't there: %v", tt.Texts())
 	}
 	saveSnap(t, tt, "home_term.png")
@@ -297,5 +292,92 @@ func TestHomeTerminals(t *testing.T) {
 	}
 	if !pump(t, tt, 5*time.Second, func() bool { return a.page == navTerminals && a.activeTermID != "" }) {
 		t.Errorf("led to page %v, terminal %q", a.page, a.activeTermID)
+	}
+}
+
+// The conversation's edge drags, and past the narrowest closes it; the bar opens it again as it was.
+func TestHomeChatSide(t *testing.T) {
+	a, tt, _ := connectedHome(t, true)
+	tt.SetSize(1300, 760)
+	tt.Advance(400 * time.Millisecond)
+	side := func() float32 { return 1300 - homePad - a.homeChatW } // where the conversation begins
+	drag := func(to ...float32) {
+		from := side() - homeGap/2
+		tt.Move(from, 400)
+		tt.Frame()
+		tt.Press(from, 400)
+		tt.Frame()
+		for _, x := range to {
+			tt.Move(x, 400)
+			tt.Frame()
+			tt.Frame()
+		}
+	}
+	drop := func(x float32) { tt.Release(x, 400); tt.Frame(); tt.Frame() }
+
+	was := a.homeChatW
+	from := side() - homeGap/2
+	tt.Move(from, 400)
+	tt.Frame()
+	if tt.Cursor() != ui.CursorResizeEW {
+		t.Fatalf("no resize cursor over the edge: %v", tt.Cursor())
+	}
+	drag(from-20, from-60)
+	saveSnap(t, tt, "home_side_wide.png")
+	drop(from - 60)
+	if a.homeChatW != was+60 || loadUserSettings(a.configDir).HomeChatWidth != was+60 {
+		t.Fatalf("dragged from %v to %v, saved %v", was, a.homeChatW, loadUserSettings(a.configDir).HomeChatWidth)
+	}
+	wide := a.homeChatW
+
+	// Past the narrowest it stops, then closes; the same drag brings it back.
+	drag(1300 - homePad - homeChatTuck - 30)
+	if a.homeChatW != homeChatMin {
+		t.Errorf("narrowest %v", a.homeChatW)
+	}
+	tt.Move(1280, 400)
+	tt.Frame()
+	tt.Frame()
+	if a.homeChat || tt.HasText("打开会话") {
+		t.Error("dragged to the window's edge, it still shows")
+	}
+	tt.Move(900, 400)
+	tt.Frame()
+	tt.Frame()
+	if !a.homeChat {
+		t.Error("the same drag doesn't bring it back")
+	}
+	tt.Move(1285, 400)
+	tt.Frame()
+	drop(1285)
+	if a.homeChat || !loadUserSettings(a.configDir).HomeChatHidden {
+		t.Fatal("not closed")
+	}
+	tt.Advance(400 * time.Millisecond)
+	saveSnap(t, tt, "home_side_closed.png")
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		tt.Frame()
+	}
+	click("显示会话")
+	if !a.homeChat || a.homeChatW != wide || tt.HasText("显示会话") {
+		t.Errorf("opened again: %v, %v wide; it was %v", a.homeChat, a.homeChatW, wide)
+	}
+	click("收起会话")
+	if a.homeChat {
+		t.Error("× doesn't close it")
+	}
+	click("显示会话")
+	edge := side() - homeGap/2
+	tt.ClickAt(edge, 400)
+	tt.ClickAt(edge, 400)
+	tt.Frame()
+	tt.Frame()
+	if a.homeChatW != was {
+		t.Errorf("double clicked: %v wide, usually %v", a.homeChatW, was)
 	}
 }

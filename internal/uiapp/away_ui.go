@@ -56,7 +56,8 @@ func (a *App) renderOfflineHome(c *ui.Context, d sideDevice) {
 			aspect = float32(w) / float32(h)
 		}
 	}
-	f := a.homeFrameOf(c, aspect)
+	terms := a.homeTermTiles(c, d)
+	f := a.homeFrameOf(c, aspect, len(terms) > 0)
 	w, h := f.picW, f.picH
 	stage := func() {
 		ui.Box(c).Size(w, h).Radius(homePicRadius).Clip().Background(ui.Hex("#141416")).Border(0.5, t.Text.Alpha(0.16)).Children(func() {
@@ -90,9 +91,9 @@ func (a *App) renderOfflineHome(c *ui.Context, d sideDevice) {
 			})
 		})
 	}
-	a.renderHome(c, d, f, func() {
+	a.renderHome(c, d, f, len(terms) > 0, func() {
 		stage()
-		a.renderHomeTiles(c, d, w, f.room-h-homeGap)
+		a.renderHomeTiles(c, d, terms, w, f.room-h-homeGap)
 	})
 }
 

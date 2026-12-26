@@ -60,6 +60,10 @@ type UserSettings struct {
 
 	// SidebarWidth is the Mac sidebar's width as dragged; 0 is the usual one (mac_side_resize.go).
 	SidebarWidth float32 `json:"sidebar_width,omitempty"`
+	// The conversation beside a computer's 主页: its width as dragged, 0 the usual one, and whether it was
+	// closed (mac_home_side.go).
+	HomeChatWidth  float32 `json:"home_chat_width,omitempty"`
+	HomeChatHidden bool    `json:"home_chat_hidden,omitempty"`
 
 	// Who may control this computer: devices on its AnyRemote account or its Tailscale account. The
 	// zero value is the default (they come in).

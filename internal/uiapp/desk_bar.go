@@ -399,6 +399,9 @@ func (a *App) renderBarActions(c *ui.Context, d sideDevice, cur navPage) {
 	case cur == navDevices && d.kind == devPC:
 		a.deviceMenuButton(c, d, "bar-more")
 	}
+	if cur == navDevices && a.settings.HomeChatHidden && barIcon(c, "home-chat-show", "sidebar.right", svgSideRight, tr("显示会话"), false).Clicked() {
+		a.showHomeChat(true)
+	}
 }
 
 // barButton is a small button with a word: 28 high, gray, blue or red.

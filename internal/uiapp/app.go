@@ -86,8 +86,11 @@ type App struct {
 	sideDragging         bool            // its edge is being dragged (mac_side_resize.go)
 	sideDragTo           float32         // where the pointer has dragged it
 	sideDragFrom         float32         // the width kept before the drag
-	deviceSel            string          // the Mac sidebar's chosen device: self, pc:<id>, ph:<id> (mac_devices.go)
-	deviceSearch         string          // the Mac sidebar's search field
+	chatDragging         bool            // the same for the conversation's edge on a 主页 (mac_home_side.go)
+	chatDragTo           float32
+	chatDragFrom         float32
+	deviceSel            string // the Mac sidebar's chosen device: self, pc:<id>, ph:<id> (mac_devices.go)
+	deviceSearch         string // the Mac sidebar's search field
 	updatesWatched       bool
 	menuFollowsLanguage  bool
 	addOpen              bool                   // the Mac 添加电脑 dialog

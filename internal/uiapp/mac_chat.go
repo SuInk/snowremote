@@ -76,7 +76,8 @@ type macChatState struct {
 	chatScroll ui.ScrollState
 	chatPasted map[string][]pastedPicture // over the box, by who it is for
 	pastedSeq  int
-	homeChat   bool // the 主页 last drawn had room for the conversation
+	homeChat   bool // the 主页 last drawn shows the conversation
+	homeChatW  float32
 	chatPanel  bool // chatScroll is of the 主页's
 	chatDelAsk chatDelete
 }

@@ -605,7 +605,7 @@ func (a *App) runRemotePower(c *ui.Context, action, doneToast string) {
 
 // previewSize is the size of the preview on a computer's page.
 func (a *App) previewSize(c *ui.Context, d sideDevice, connected bool, screen *ui.Bitmap) (previewW, previewH float32) {
-	f := a.homeFrameOf(c, a.remoteScreenAspect(d.pc.ep, connected, screen))
+	f := a.homeFrameOf(c, a.remoteScreenAspect(d.pc.ep, connected, screen), len(a.homeTermTiles(c, d)) > 0)
 	return f.picW, f.picH
 }
 
@@ -618,8 +618,9 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 	openSubpage := func(pg navPage) { a.openDevicePage(d, pg) }
 	openDesktopMode := func(viewOnly bool) { a.enterDeviceDesktop(d, viewOnly) }
 
-	f := a.homeFrameOf(c, a.remoteScreenAspect(d.pc.ep, connected, screen))
-	a.renderHome(c, d, f, func() {
+	terms := a.homeTermTiles(c, d)
+	f := a.homeFrameOf(c, a.remoteScreenAspect(d.pc.ep, connected, screen), len(terms) > 0)
+	a.renderHome(c, d, f, len(terms) > 0, func() {
 		if a.failedMsg != "" && !connected && !connecting {
 			ui.Row(c).FillWidth().Padding(9, 14).Gap(12).Radius(10).AlignItems(ui.Center).Background(t.Danger.Alpha(0.10)).Children(func() {
 				ui.Text(c, a.failedMsg).FontSize(12.5).TextColor(t.Danger).Grow(1).MinWidth(0)
@@ -636,10 +637,10 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 		} else {
 			a.renderDesktopPreviewStage(c, d, screen, f.picW, f.picH, connected, connecting, locked, openDesktopMode)
 		}
-		if f.chatW == 0 { // else it is what the conversation is for
+		if f.chatW == 0 && !a.settings.HomeChatHidden { // else it is what the conversation is for
 			a.renderPreviewFootStrip(c, d, f.picW, connected)
 		}
-		a.renderHomeTiles(c, d, f.picW, f.room-f.picH-homeGap)
+		a.renderHomeTiles(c, d, terms, f.picW, f.room-f.picH-homeGap)
 	})
 }
 

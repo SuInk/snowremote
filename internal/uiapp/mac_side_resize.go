@@ -39,7 +39,6 @@ func (a *App) renderSideHandle(c *ui.Context, winW float32) {
 	if a.sideHidden && !a.sideDragging {
 		return
 	}
-	t := c.Theme()
 	edge := float32(0)
 	if !a.sideHidden {
 		edge = a.sideWidth(winW)
@@ -79,6 +78,12 @@ func (a *App) renderSideHandle(c *ui.Context, winW float32) {
 	}
 	h.Cursor(cur)
 
+	renderGrip(c, h, "side-grip", held)
+}
+
+// renderGrip is the mark in the middle of an edge that can be dragged.
+func renderGrip(c *ui.Context, h ui.Element, key string, held bool) {
+	t := c.Theme()
 	grip := t.Text.Alpha(0.10) // always there, faintly: it says the edge moves
 	size := float32(32)
 	switch {
@@ -88,7 +93,7 @@ func (a *App) renderSideHandle(c *ui.Context, winW float32) {
 		grip, size = t.Text.Alpha(0.38), 44
 	}
 	h.Children(func() {
-		g := ui.Box(c.Key("side-grip")).Width(4).Radius(2).Shrink(0)
+		g := ui.Box(c.Key(key)).Width(4).Radius(2).Shrink(0)
 		ease := ui.Animation{Duration: 130 * time.Millisecond}
 		g.Height(g.AnimateTo("h", size, ease)).Background(g.AnimateColor("bg", grip, ease))
 	})
