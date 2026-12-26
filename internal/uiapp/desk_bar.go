@@ -147,6 +147,9 @@ func (a *App) barPage(d sideDevice) navPage {
 // computerLine is the line under the computer's name, and its dot.
 func (a *App) computerLine(c *ui.Context, d sideDevice) (string, ui.Color) {
 	t := c.Theme()
+	if d.kind == devPhone {
+		return a.deviceRowMeta(c, d)
+	}
 	if d.kind == devOffline {
 		if ago := offlineAgoText(d.offline.LastSeen); ago != "" {
 			return fmt.Sprintf(tr("%s在线"), ago), t.TextMuted
@@ -212,10 +215,14 @@ func (a *App) renderPageBar(c *ui.Context, rightInset float32, left, middle, rig
 	})
 }
 
-// renderComputerBar is the bar of a computer's pages.
+// renderComputerBar is the bar of a computer's pages, and of a phone's one.
 func (a *App) renderComputerBar(c *ui.Context, d sideDevice, rightInset float32) {
 	t := c.Theme()
 	cur := a.barPage(d)
+	tabs := func() { a.renderComputerTabs(c, d, cur) }
+	if d.kind == devPhone {
+		tabs = nil
+	}
 	a.renderPageBar(c, rightInset, func() {
 		line, dot := a.computerLine(c, d)
 		lines := func() {
@@ -245,7 +252,7 @@ func (a *App) renderComputerBar(c *ui.Context, d sideDevice, rightInset float32)
 			return
 		}
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(lines)
-	}, func() { a.renderComputerTabs(c, d, cur) }, func() { a.renderBarActions(c, d, cur) })
+	}, tabs, func() { a.renderBarActions(c, d, cur) })
 }
 
 func statusDotSmall(c *ui.Context, col ui.Color) {
@@ -334,6 +341,11 @@ func portSorts() []sortChoice {
 func (a *App) renderBarActions(c *ui.Context, d sideDevice, cur navPage) {
 	connected := d.kind == devPC && a.conn != nil && a.sideConnected(d.pc)
 	offline := d.kind == devOffline
+	if d.kind == devPhone {
+		a.barSearch(c, "chat-search", &a.chatQuery, tr("搜索传输记录"))
+		a.deviceMenuButton(c, d, "bar-more")
+		return
+	}
 	if connected || offline {
 		switch cur {
 		case navWindows:
@@ -445,7 +457,7 @@ func (a *App) renderMacTopBar(c *ui.Context, rightInset float32) {
 			return
 		}
 		d := a.pageDevice()
-		if d.kind == devPC || d.kind == devOffline {
+		if d.kind != devSelf && d.kind != devSSH {
 			a.renderComputerBar(c, d, rightInset)
 			return
 		}

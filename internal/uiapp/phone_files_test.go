@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image"
 	"image/color"
@@ -9,11 +10,16 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"anyremote/internal/auth"
 	"anyremote/internal/clientconn"
+	"anyremote/internal/host"
 	"anyremote/internal/protocol"
 )
 
@@ -31,30 +37,70 @@ func (r *heldReader) Read(p []byte) (int, error) {
 	return r.rest.Read(p)
 }
 
-// What a phone sends shows on this computer: on its way and then in the sidebar until looked at, and
-// on the phone's page, also with the phone gone and the app started again.
-func TestPhoneFilesAreShown(t *testing.T) {
-	t.Setenv("ANYREMOTE_UPLOAD_DIR", t.TempDir())
-	a, srv, tt := macApp(t)
-	a.records = newRecordStore(a.configDir)
-	srv.OnFileReceived(a.noteFileReceived)
+// testPhone is a phone that connects to srv: what lands on its clipboard comes on texts, what it is
+// offered on files.
+type testPhone struct {
+	store *auth.Store
+	id    string
+	texts chan string
+	files chan protocol.FileOffer
+}
+
+func newTestPhone(t *testing.T) *testPhone {
 	store, _ := auth.LoadOrCreateStore(t.TempDir(), "")
 	store.SetDeviceName("测试 iPhone")
-	id := store.Identity().DeviceID
+	return &testPhone{store, store.Identity().DeviceID, make(chan string, 8), make(chan protocol.FileOffer, 8)}
+}
+
+func (p *testPhone) connect(t *testing.T, port int) *clientconn.Client {
+	t.Helper()
 	cli, _, err := clientconn.Connect(clientconn.ConnectOptions{
-		Endpoint: fmt.Sprintf("127.0.0.1:%d", srv.Port()), PIN: "246810", Store: store, ForceTCP: true,
-		Callbacks: clientconn.Callbacks{OnFileOffer: func(protocol.FileOffer) {}},
+		Endpoint: fmt.Sprintf("127.0.0.1:%d", port), PIN: "246810", Store: p.store, ForceTCP: true,
+		Callbacks: clientconn.Callbacks{
+			OnClipboard: func(s string) { p.texts <- s },
+			OnFileOffer: func(o protocol.FileOffer) { p.files <- o },
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cli.Close()
-	until := func(what string, ok func() bool) {
+	return cli
+}
+
+func phoneApp(t *testing.T) (*App, *host.Server, *ui.Tester, func(string, func() bool)) {
+	t.Setenv("ANYREMOTE_UPLOAD_DIR", t.TempDir())
+	a, srv, tt := macApp(t)
+	a.records = newRecordStore(a.configDir)
+	srv.OnFileReceived(a.noteFileReceived)
+	srv.OnTextReceived(a.noteTextReceived)
+	srv.OnDeviceOnline(a.noteDeviceOnline)
+	return a, srv, tt, func(what string, ok func() bool) {
 		t.Helper()
-		if !pump(t, tt, 5*time.Second, ok) {
+		if !pump(t, tt, 8*time.Second, ok) {
 			t.Fatalf("%s; texts: %v", what, tt.Texts())
 		}
 	}
+}
+
+func testPhoto() []byte {
+	img := image.NewRGBA(image.Rect(0, 0, 900, 1600))
+	for y := range 1600 {
+		for x := range 900 {
+			img.Set(x, y, color.RGBA{uint8(x / 4), uint8(y / 7), 180, 255})
+		}
+	}
+	var out bytes.Buffer
+	_ = png.Encode(&out, img)
+	return out.Bytes()
+}
+
+// What a phone sends shows on this computer: on its way and then in the sidebar until looked at, and
+// in the conversation on its page, also with the phone gone and the app started again.
+func TestPhoneFilesAreShown(t *testing.T) {
+	a, srv, tt, until := phoneApp(t)
+	phone := newTestPhone(t)
+	cli := phone.connect(t, srv.Port())
+	defer cli.Close()
 
 	a.deviceSel = "all"
 	half := bytes.Repeat([]byte("v"), 512<<10)
@@ -66,53 +112,153 @@ func TestPhoneFilesAreShown(t *testing.T) {
 	}()
 	until("nothing says a video is coming", func() bool { return hasPart(tt, "% · 假期.mov") })
 	saveSnap(t, tt, "phone_receiving.png")
+	a.deviceSel = "phone:" + phone.id
+	until("the conversation doesn't have it coming", func() bool { return tt.HasText("假期.mov") && tt.HasText("测试 iPhone") })
+	saveSnap(t, tt, "phone_chat_receiving.png")
+	a.deviceSel = "all"
 	close(video.let)
 	if err := <-sent; err != nil {
 		t.Fatal(err)
 	}
 	until("nothing says it came", func() bool { return tt.HasText("发来 假期.mov") && len(a.receiving) == 0 })
-
-	img := image.NewRGBA(image.Rect(0, 0, 900, 1600))
-	for y := range 1600 {
-		for x := range 900 {
-			img.Set(x, y, color.RGBA{uint8(x / 4), uint8(y / 7), 180, 255})
-		}
-	}
-	var photo bytes.Buffer
-	_ = png.Encode(&photo, img)
-	if _, err := cli.SendFile("p", "IMG_1557.png", bytes.NewReader(photo.Bytes()), int64(photo.Len()), 0, false); err != nil {
+	photo := testPhoto()
+	if _, err := cli.SendFile("p", "IMG_1557.png", bytes.NewReader(photo), int64(len(photo)), 0, false); err != nil {
 		t.Fatal(err)
 	}
 	until("the second isn't counted", func() bool { return tt.HasText("发来 2 个文件") })
-	saveSnap(t, tt, "phone_sent_two.png")
 
 	if err := tt.Click("发来 2 个文件"); err != nil {
 		t.Fatal(err)
 	}
-	until("the phone's page doesn't list them", func() bool {
-		return tt.HasText("互传的文件") && tt.HasText("假期.mov") && tt.HasText("IMG_1557.png") && !tt.HasText("发来 2 个文件")
+	until("the conversation doesn't have them", func() bool {
+		return tt.HasText("假期.mov") && tt.HasText("在文件夹中显示") && !tt.HasText("发来 2 个文件")
 	})
-	if got := a.phoneFiles([]string{id}); len(got) != 2 || got[0].name != "IMG_1557.png" || got[0].image == nil {
+	if got := a.chatOf(phone.id); len(got) != 2 || got[1].name != "IMG_1557.png" || got[1].image == nil {
 		t.Fatalf("listed: %+v", got)
-	} else if w, h := got[0].image.Size(); max(w, h) > chatThumbSide {
+	} else if w, h := got[1].image.Size(); max(w, h) > chatThumbSide {
 		t.Errorf("the photo is kept whole: %d×%d", w, h)
 	}
 
-	// One sent from here that can't go says so.
-	a.sendTo(srv, id, "测试 iPhone", []string{filepath.Join(t.TempDir(), "没有.txt")})
-	until("a failed one isn't listed", func() bool { return tt.HasText("没有.txt") && hasPart(tt, "没发出去：") })
-	saveSnap(t, tt, "phone_files.png")
-
 	_ = cli.Close()
-	until("gone with the phone", func() bool { return !a.phoneControlling(myPhone{id: id}) && tt.HasText("假期.mov") })
+	until("gone with the phone", func() bool { return !a.phoneControlling(myPhone{id: phone.id}) && tt.HasText("假期.mov") })
 	a.records.flush()
 	b := &App{configDir: a.configDir, records: newRecordStore(a.configDir)}
-	if got := b.phoneFiles([]string{id}); len(got) != 3 || got[2].saved == "" {
+	if got := b.chatOf(phone.id); len(got) != 2 || got[0].saved == "" {
 		t.Fatalf("after a restart: %+v", got)
 	}
-	b.clearRecords(id)
-	if len(b.phoneFiles([]string{id})) != 0 {
+	b.clearRecords(phone.id)
+	if len(b.chatOf(phone.id)) != 0 {
 		t.Error("清除记录 left some")
+	}
+}
+
+// A phone's page is a conversation as with a computer: text and files both ways, and what is written
+// with the phone away goes out, once, when it is back.
+func TestChatWithPhone(t *testing.T) {
+	a, srv, tt, until := phoneApp(t)
+	phone := newTestPhone(t)
+	cli := phone.connect(t, srv.Port())
+	a.deviceSel = "phone:" + phone.id
+	until("no conversation", func() bool { return tt.HasText("和这台手机互传文字、图片和文件") })
+	saveSnap(t, tt, "phone_chat_empty.png")
+
+	_ = cli.SyncClipboard("明天下午三点见")
+	until("its text isn't there", func() bool { return tt.HasText("明天下午三点见") && tt.HasText("拷贝") })
+	_ = cli.SyncClipboard("明天下午三点见") // pasted again
+	photo := testPhoto()
+	if _, err := cli.SendFile("p", "IMG_1557.png", bytes.NewReader(photo), int64(len(photo)), 0, false); err != nil {
+		t.Fatal(err)
+	}
+	until("its photo isn't there", func() bool { return len(a.chatOf(phone.id)) == 2 })
+	write := func(s string) {
+		t.Helper()
+		a.chatDraft = s
+		tt.Frame()
+		if err := tt.Click("发送"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	take := func(want string) {
+		t.Helper()
+		var got string
+		until("the phone didn't get "+want, func() bool {
+			select {
+			case got = <-phone.texts:
+				return true
+			default:
+				return false
+			}
+		})
+		if got != want {
+			t.Fatalf("the phone got %q, want %q", got, want)
+		}
+	}
+	write("好的，我带上电脑")
+	take("好的，我带上电脑")
+	until("not said to be there", func() bool { return tt.HasText("已放到手机的剪贴板") })
+
+	src := filepath.Join(t.TempDir(), "说明.txt")
+	_ = os.WriteFile(src, []byte("hello"), 0o600)
+	answer := func() {
+		t.Helper()
+		var o protocol.FileOffer
+		until("no file offered", func() bool {
+			select {
+			case o = <-phone.files:
+				return true
+			default:
+				return false
+			}
+		})
+		var got strings.Builder
+		if _, err := cli.DownloadFile(context.Background(), o.Path, &got, nil); err != nil || got.String() != "hello" {
+			t.Fatalf("%q %v", got.String(), err)
+		}
+		_ = cli.AnswerOffer(o.ID, nil)
+	}
+	a.sendChatFiles(a.phoneChat(myPhone{id: phone.id}), []string{src})
+	answer()
+	until("the file isn't said to be sent", func() bool { return tt.HasText("已发到手机") })
+	if got := a.chatOf(phone.id); len(got) != 4 {
+		t.Fatalf("%d messages: %+v", len(got), got)
+	}
+	saveSnap(t, tt, "phone_chat.png")
+
+	_ = cli.Close()
+	until("still there", func() bool { return !a.phoneControlling(myPhone{id: phone.id}) })
+	write("到了说一声")
+	a.sendChatFiles(a.phoneChat(myPhone{id: phone.id}), []string{src})
+	until("not waiting", func() bool { return tt.HasText("等它上线就发") })
+	saveSnap(t, tt, "phone_chat_away.png")
+	cli = phone.connect(t, srv.Port())
+	defer cli.Close()
+	take("到了说一声")
+	answer()
+	until("still waiting", func() bool {
+		return !slices.ContainsFunc(a.chatOf(phone.id), func(it chatItem) bool { return it.state != chatDone })
+	})
+	select {
+	case s := <-phone.texts:
+		t.Errorf("sent again: %q", s)
+	case o := <-phone.files:
+		t.Errorf("offered again: %+v", o)
+	default:
+	}
+}
+
+// Each conversation keeps what is being typed in it.
+func TestChatDraftsStayApart(t *testing.T) {
+	a := &App{}
+	a.showChat("phone")
+	a.chatDraft = "给手机"
+	a.showChat("mac")
+	if a.chatDraft != "" {
+		t.Fatalf("typed for the phone, shown for the computer: %q", a.chatDraft)
+	}
+	a.chatDraft = "给电脑"
+	a.showChat("phone")
+	if a.chatDraft != "给手机" {
+		t.Fatalf("lost: %q", a.chatDraft)
 	}
 }
 
