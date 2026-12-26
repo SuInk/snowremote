@@ -61,13 +61,13 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 	if tt.HasText("加密：") {
 		t.Fatalf("the details stay: %v", tt.Texts())
 	}
-	before, ok := tt.Find("打开会话") // beside the preview
+	before, ok := tt.Find("收起会话") // beside the preview
 	if !ok {
 		t.Fatal("no preview")
 	}
 	same := func(when string) {
 		t.Helper()
-		if at, ok := tt.Find("打开会话"); !ok || at != before {
+		if at, ok := tt.Find("收起会话"); !ok || at != before {
 			t.Fatalf("%s moved the page: %v, was %v", when, at, before)
 		}
 	}

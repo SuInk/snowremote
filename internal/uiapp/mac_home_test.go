@@ -90,7 +90,7 @@ func TestHomeLayout(t *testing.T) {
 		if got := pic.W / pic.H; !ok || got < 1.58 || got > 1.62 { // the fake's is 320 by 200
 			t.Errorf("%v: the screen is %v, %.3f to 1", sz, pic, got)
 		}
-		chat, shown := tt.Find("打开会话")
+		chat, shown := tt.Find("收起会话")
 		if shown != sz.chat || shown && (chat.X < pic.X+pic.W || chat.X+chat.W > float32(sz.w)) {
 			t.Errorf("%v: the conversation is at %v (%v), the screen at %v", sz, chat, shown, pic)
 		}
@@ -113,12 +113,6 @@ func TestHomeLayout(t *testing.T) {
 	tt.Frame()
 	if a.chatUnread != 0 || !tt.HasText("npm run build") {
 		t.Errorf("%d unread: %v", a.chatUnread, tt.Texts())
-	}
-	if err := tt.Click("打开会话"); err != nil {
-		t.Fatal(err)
-	}
-	if tt.Frame(); a.page != navChat || !tt.HasText("npm run build") {
-		t.Errorf("打开会话 led to page %v: %v", a.page, tt.Texts())
 	}
 }
 
@@ -343,7 +337,7 @@ func TestHomeChatSide(t *testing.T) {
 	tt.Move(1280, 400)
 	tt.Frame()
 	tt.Frame()
-	if a.homeChat || tt.HasText("打开会话") {
+	if a.homeChat || tt.HasText("收起会话") {
 		t.Error("dragged to the window's edge, it still shows")
 	}
 	tt.Move(900, 400)

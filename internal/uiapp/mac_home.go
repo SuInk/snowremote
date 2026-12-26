@@ -120,16 +120,16 @@ func (a *App) homeChatTo(d sideDevice, w float32) chatTo {
 	return to
 }
 
-func sideTabMeta(kind sideTabKind) (title, sym string, svg *ui.SVG, expandLabel string, expandPage navPage) {
+func sideTabMeta(kind sideTabKind) (title, sym string, svg *ui.SVG) {
 	switch kind {
 	case sideTabTerm:
-		return tr("终端"), "apple.terminal", svgTerminal, tr("打开终端"), navTerminals
+		return tr("终端"), "apple.terminal", svgTerminal
 	case sideTabWindows:
-		return tr("窗口"), "macwindow", svgWindow, tr("打开窗口"), navWindows
+		return tr("窗口"), "macwindow", svgWindow
 	case sideTabLauncher:
-		return tr("新标签页"), "plus.square", svgPlus, "", navDevices
+		return tr("新标签页"), "plus.square", svgPlus
 	default:
-		return tr("会话"), "bubble.left.and.text.bubble.right", svgChat, tr("打开会话"), navChat
+		return tr("会话"), "bubble.left.and.text.bubble.right", svgChat
 	}
 }
 
@@ -159,14 +159,13 @@ func (a *App) homeSideFits(c *ui.Context, d sideDevice) bool {
 func (a *App) renderTopSideHeader(c *ui.Context, d sideDevice, connected bool, sideW float32) {
 	t := c.Theme()
 	a.ensureSideTabs()
-	curTab := a.activeSideTab()
 	canClose := len(a.homeSideTabs) > 1
 
 	ui.Row(c.Key("home-side-topbar")).Width(sideW).Height(pageBarH).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
 		ui.Row(c.Key("home-side-tabstrip")).Grow(1).Basis(0).MinWidth(0).Gap(3).AlignItems(ui.Center).Clip().Children(func() {
 			for _, tb := range a.homeSideTabs {
 				tb := tb
-				title, sym, ic, _, _ := sideTabMeta(tb.kind)
+				title, sym, ic := sideTabMeta(tb.kind)
 				active := tb.id == a.homeSideActive
 				tabEl := ui.Row(c.Key(fmt.Sprintf("side-tab-%d", tb.id))).Height(28).Padding(0, 6, 0, 9).Radius(8).Gap(5).
 					Shrink(0).AlignItems(ui.Center)
@@ -212,13 +211,6 @@ func (a *App) renderTopSideHeader(c *ui.Context, d sideDevice, connected bool, s
 				a.addSideTab(sideTabLauncher)
 			}
 		})
-
-		if curTab.kind != sideTabLauncher {
-			_, _, _, expandLabel, expandPage := sideTabMeta(curTab.kind)
-			if barIcon(c, "home-chat-open", "arrow.up.left.and.arrow.down.right", svgExpand, expandLabel, false).Clicked() {
-				a.openTab(d, expandPage)
-			}
-		}
 
 		// Rightmost sidebar.right toggle button
 		b := ui.ButtonBase(c.Key("home-chat-toggle")).Size(30, 30).Radius(8).Shrink(0).Center().
