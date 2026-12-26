@@ -128,15 +128,17 @@ private struct ServerRow: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Button { screens.opened = host } label: { SSHHostRow(host: host).contentShape(Rectangle()) }
+            Button { if !HoldGate.justHeld { screens.opened = host } } label: { SSHHostRow(host: host).contentShape(Rectangle()) }
                 .buttonStyle(.bouncyCard)
+                // Holding it opens its menu, only when let go without dragging: a pull that starts on
+                // a row is the list's to refresh.
+                .holdMenu { menu }
             if dots { HeaderDots(name: host.displayTitle) { menu } }
         }
         .swipeActions {
             Button("删除", role: .destructive) { deleting = true }
             Button("编辑") { screens.editing = host }.tint(.gray)
         }
-        .contextMenu { menu }
         .alert("删除「\(host.displayTitle)」？", isPresented: $deleting) {
             Button("取消", role: .cancel) {}
             Button("删除", role: .destructive) { model.removeSSHHost(host) }

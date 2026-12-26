@@ -145,10 +145,10 @@ struct ComputerList: View {
                                        busy: group == nil && !active && !all.contains(where: \.found)
                                            && (all.isEmpty || all.contains { $0.reach == .looking })) {
                                 if let group {
-                                    Button { model.groupPrompt = GroupPrompt(renaming: group) } label: { Label("重命名", systemImage: "pencil") }
-                                    Button(role: .destructive) { deletingGroup = group } label: { Label("删除分组", systemImage: "trash") }
+                                    FoldMenuButton(title: "重命名", symbol: "pencil") { model.groupPrompt = GroupPrompt(renaming: group) }
+                                    FoldMenuButton(title: "删除分组", symbol: "trash", destructive: true) { deletingGroup = group }
                                 } else {
-                                    Button { model.groupPrompt = GroupPrompt() } label: { Label("新建分组", systemImage: "folder.badge.plus") }
+                                    FoldMenuButton(title: "新建分组", symbol: "folder.badge.plus") { model.groupPrompt = GroupPrompt() }
                                 }
                             }
                             .modifier(PlaceInList(key: "g:" + (group ?? ""), frames: frames))
@@ -327,7 +327,7 @@ private struct CurrentConnectionRow: View {
         return Group {
             // Green only once its desktop is up: until then it is still on its way.
             if s.isConnecting || model.enteringDesktop {
-                Button { if !CardSwipe.justSwiped { takeOver(s) } } label: {
+                Button { if !CardSwipe.justSwiped, !HoldGate.justHeld { takeOver(s) } } label: {
                     HStack(spacing: 14) {
                         ScreenThumb(image: model.cardPicture(s.host.hostID.isEmpty ? model.dialing.id : s.host.hostID),
                                     badge: nil)
@@ -339,7 +339,7 @@ private struct CurrentConnectionRow: View {
                 .buttonStyle(.bouncyCard)
                 .cardMenu(name: shownName(s)) { menu(s) }
             } else {
-                Button { if !CardSwipe.justSwiped { open(s) } } label: { content(s) }
+                Button { if !CardSwipe.justSwiped, !HoldGate.justHeld { open(s) } } label: { content(s) }
                     .buttonStyle(.bouncyCard)
                     .cardMenu(name: shownName(s)) { menu(s) }
             }
@@ -350,8 +350,7 @@ private struct CurrentConnectionRow: View {
             model.measureLatency()
         }
         .cardSwipe([CardAction("断开", "xmark", .red) { model.disconnect() }])
-        // Long press: straight to what the computer is used for, without going through its desktop.
-        .contextMenu { menu(s) }
+        // Holding it: straight to what the computer is used for, without going through its desktop.
         .powerConfirmation($confirmingPower, host: s.host.hostname, model: model)
     }
 
@@ -624,8 +623,8 @@ private struct ComputerRow: View {
 
     var body: some View {
         Button {
-            // A swipe that ends on the card isn't a tap.
-            if CardSwipe.justSwiped { return }
+            // A swipe that ends on the card, or a hold that opened its menu, isn't a tap.
+            if CardSwipe.justSwiped || HoldGate.justHeld { return }
             // One that just failed says why first, with 重新连接 there.
             if let f = model.failure(computer) { failure = f } else { model.switchTo(computer) }
         } label: {
@@ -647,7 +646,6 @@ private struct ComputerRow: View {
                 + (computer.saved != nil ? [CardAction("删除", "trash", .red) { deleting = true }] : [])
         )
         .accessibilityHint(model.failure(computer) == nil ? "" : "查看连不上的原因")
-        .contextMenu { menu }
         .modifier(DeleteComputer(computer: computer, asking: $deleting))
         .sheet(item: $failure) { f in FailureSheet(name: computer.name, failure: f, instead: model.instead(of: computer)) { model.switchTo(computer) } }
     }
@@ -802,7 +800,11 @@ struct CardMenu<Items: View>: ViewModifier {
     @State private var shown = false
 
     func body(content: Content) -> some View {
-        content.overlay(alignment: .trailing) {
+        content
+            // Holding the card opens the same menu, but only when let go without dragging: a pull
+            // that starts on a card must be the list's to refresh.
+            .holdMenu { items }
+            .overlay(alignment: .trailing) {
             Button { shown = true } label: {
                 Image(systemName: "ellipsis")
                     .font(.body.weight(.semibold))
@@ -835,8 +837,12 @@ private struct FoldHeader<Items: View>: View {
     @ViewBuilder var menu: Items
 
     var body: some View {
-        // A Menu, not a contextMenu: that one never opens on a section's header.
-        Menu { menu } label: {
+        // A button and a hold, not a Menu: a Menu also opens on a long press, and would take a pull
+        // that starts on a title away from the list.
+        Button {
+            if HoldGate.justHeld { return }
+            withAnimation(.snappy) { open.toggle() }
+        } label: {
             HStack {
                 Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
                 if busy { ProgressView().controlSize(.mini) }
@@ -848,10 +854,23 @@ private struct FoldHeader<Items: View>: View {
             }
             .padding(.horizontal, 4)
             .contentShape(Rectangle())
-        } primaryAction: {
-            withAnimation(.snappy) { open.toggle() }
         }
         .buttonStyle(.plain)
+        .holdMenu { menu }
+    }
+}
+
+/// One of a group title's menu items: does its work after the menu has gone (a question can't come
+/// up while it is still there).
+private struct FoldMenuButton: View {
+    @Environment(\.menuPick) private var pick
+    let title: String
+    let symbol: String
+    var destructive = false
+    let run: () -> Void
+
+    var body: some View {
+        Button(role: destructive ? .destructive : nil) { pick(run) } label: { Label(title, systemImage: symbol) }
     }
 }
 

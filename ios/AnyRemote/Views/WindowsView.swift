@@ -287,7 +287,7 @@ private struct OtherComputersPinned: View {
 
     private func row(_ link: RemoteAppLink, _ c: Computer, title: String, added: Bool) -> some View {
         let off = c.reach == .offline
-        return Button { model.open(app: link) } label: {
+        return Button { if !HoldGate.justHeld { model.open(app: link) } } label: {
             HStack(spacing: 12) {
                 SavedAppIcon(link: link)
                     .frame(width: 34, height: 34)
@@ -309,7 +309,9 @@ private struct OtherComputersPinned: View {
         .swipeActions(allowsFullSwipe: false) {
             if added { Button("移除", role: .destructive) { PinnedApps.remove(&pinnedRaw, link) } }
         }
-        .contextMenu {
+        // Holding it opens what it can do, only when let go without dragging: a pull that starts on a
+        // row is the list's to refresh.
+        .holdMenu(enabled: added) {
             if added {
                 Button(role: .destructive) { PinnedApps.remove(&pinnedRaw, link) } label: {
                     Label("从窗口页移除", systemImage: "minus.circle")
@@ -702,7 +704,7 @@ struct AppRow: View {
         let w = window
         let status = model.status(of: w)
         Button {
-            model.show(app, w)
+            if !HoldGate.justHeld { model.show(app, w) }
         } label: {
             HStack(spacing: 12) {
                 AppIconView(app: app, size: 34)
@@ -725,7 +727,7 @@ struct AppRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.bouncyCard)
-        .contextMenu { WindowActions(app: app, window: w) }
+        .holdMenu { WindowActions(app: app, window: w) }
         .onAppear { model.thumbnailRow(w.windowID, app: app.id, visible: true) }
         .onDisappear { model.thumbnailRow(w.windowID, app: app.id, visible: false) }
         .accessibilityLabel([app.name, subtitle, w.minimized ? "已最小化" : "", status?.text ?? ""].filter { !$0.isEmpty }.joined(separator: "，"))
@@ -747,7 +749,7 @@ struct SubWindowRow: View {
     var body: some View {
         let w = window
         Button {
-            model.show(app, w)
+            if !HoldGate.justHeld { model.show(app, w) }
         } label: {
             HStack(spacing: 8) {
                 Text(title).font(.subheadline).lineLimit(1)
@@ -760,7 +762,7 @@ struct SubWindowRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.bouncyCard)
-        .contextMenu { WindowActions(app: app, window: w) }
+        .holdMenu { WindowActions(app: app, window: w) }
     }
 
     private var title: String {
@@ -772,6 +774,7 @@ struct SubWindowRow: View {
 /// A window's long-press actions.
 private struct WindowActions: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.menuPick) private var pick
     let app: AppEntry
     let window: WindowInfo
     @AppStorage(PinnedApps.key) private var pinnedRaw = "[]"
@@ -780,42 +783,40 @@ private struct WindowActions: View {
         let w = window
         let hostInfo = model.snapshot?.host
         let host = hostInfo?.hostID ?? ""
-        Button { model.show(app, w) } label: { Label("打开", systemImage: "arrow.up.forward.app") }
+        Button { pick { model.show(app, w) } } label: { Label("打开", systemImage: "arrow.up.forward.app") }
         if PinnedApps.ids(pinnedRaw, host: host).contains(app.id) {
-            Button(role: .destructive) { if let h = hostInfo { PinnedApps.toggle(&pinnedRaw, host: h, app: app) } } label: {
+            Button(role: .destructive) { pick { if let h = hostInfo { PinnedApps.toggle(&pinnedRaw, host: h, app: app) } } } label: {
                 Label("从窗口页移除", systemImage: "minus.circle")
             }
         } else {
-            Button { if let h = hostInfo { PinnedApps.toggle(&pinnedRaw, host: h, app: app) } } label: {
+            Button { pick { if let h = hostInfo { PinnedApps.toggle(&pinnedRaw, host: h, app: app) } } } label: {
                 // With none added yet the page has every window: adding the first leaves only it.
                 Label(PinnedApps.ids(pinnedRaw, host: host).isEmpty ? "窗口页只显示它" : "添加到窗口页", systemImage: "plus.circle")
             }
         }
-        Button { model.focus(w) } label: { Label("在电脑上置于最前", systemImage: "macwindow.on.rectangle") }
+        Button { pick { model.focus(w) } } label: { Label("在电脑上置于最前", systemImage: "macwindow.on.rectangle") }
         if w.resized {
-            Button { model.restore(w) } label: { Label("还原窗口尺寸", systemImage: "arrow.uturn.backward") }
+            Button { pick { model.restore(w) } } label: { Label("还原窗口尺寸", systemImage: "arrow.uturn.backward") }
         }
-        Menu {
+        CardSubmenu(title: "调整窗口尺寸", symbol: "arrow.up.left.and.arrow.down.right") {
             ForEach([(1280.0, 800.0), (1440, 900), (1680, 1050), (1920, 1080)], id: \.0) { size in
-                Button("\(Int(size.0)) × \(Int(size.1))") { model.resize(w, width: size.0, height: size.1) }
+                Button("\(Int(size.0)) × \(Int(size.1))") { pick { model.resize(w, width: size.0, height: size.1) } }
             }
-        } label: {
-            Label("调整窗口尺寸", systemImage: "arrow.up.left.and.arrow.down.right")
         }
         if app.category != "terminal" {
             let on = model.stillApps.contains(app.id)
-            Button { model.setStills(!on, for: app.id) } label: {
+            Button { pick { model.setStills(!on, for: app.id) } } label: {
                 Label(on ? "不显示缩略图" : "显示缩略图", systemImage: on ? "photo.badge.minus" : "photo")
             }
         }
         if app.installedCLI && app.category != "terminal" {
-            Button { model.createTerminal(preset: app.id, title: app.name) } label: {
+            Button { pick { model.createTerminal(preset: app.id, title: app.name) } } label: {
                 Label("在终端里打开 \(app.name)", systemImage: "apple.terminal")
             }
         }
         Divider()
         Button {
-            UIPasteboard.general.string = "\(app.name) — \(w.title) (\(Int(w.bounds.width))×\(Int(w.bounds.height)))"
+            pick { UIPasteboard.general.string = "\(app.name) — \(w.title) (\(Int(w.bounds.width))×\(Int(w.bounds.height)))" }
         } label: {
             Label("拷贝窗口标题", systemImage: "doc.on.doc")
         }
@@ -862,10 +863,12 @@ private struct TerminalAgentRow: View {
 /// An AI app on the computer that isn't open: one tap starts it, on the computer or in a terminal.
 struct IdleAIRow: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.menuPick) private var pick
     let app: AppEntry
 
     var body: some View {
         Button {
+            guard !HoldGate.justHeld else { return }
             if app.installedGUI { model.launchApp(app) } else { model.createTerminal(preset: app.id, title: app.name) }
         } label: {
             HStack(spacing: 12) {
@@ -880,9 +883,9 @@ struct IdleAIRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.bouncyCard)
-        .contextMenu {
+        .holdMenu(enabled: app.installedGUI && app.installedCLI) {
             if app.installedGUI && app.installedCLI {
-                Button { model.createTerminal(preset: app.id, title: app.name) } label: {
+                Button { pick { model.createTerminal(preset: app.id, title: app.name) } } label: {
                     Label("在终端里打开", systemImage: "apple.terminal")
                 }
             }
@@ -918,6 +921,7 @@ private struct Still<Placeholder: View>: View {
 /// The computer is locked: a banner atop the list, with the unlock flow behind its button.
 struct WindowsLockBanner: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.menuPick) private var pick
     let host: HostInfo
 
     var body: some View {
@@ -930,22 +934,22 @@ struct WindowsLockBanner: View {
             }
             Spacer()
             if host.canUnlock {
-                Menu {
-                    Button { model.unlockNow() } label: {
-                        Label(model.unlockSettings.saved ? "解锁" : "输入密码解锁", systemImage: "lock.open")
-                    }
-                    if model.unlockSettings.saved {
-                        Button { model.unlockSheet = true } label: { Label("换个密码", systemImage: "key") }
-                    }
-                } label: {
+                Button { if !HoldGate.justHeld { model.unlockNow() } } label: {
                     Text("解锁").font(.subheadline.weight(.semibold))
-                } primaryAction: {
-                    model.unlockNow()
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.orange)
                 .disabled(phase != .locked)
                 .opacity(phase == .opened ? 0 : 1)
+                // Holding it offers 换个密码, when one is saved; tapping always unlocks.
+                .holdMenu(enabled: model.unlockSettings.saved) {
+                    Button { pick { model.unlockNow() } } label: {
+                        Label(model.unlockSettings.saved ? "解锁" : "输入密码解锁", systemImage: "lock.open")
+                    }
+                    if model.unlockSettings.saved {
+                        Button { pick { model.unlockSheet = true } } label: { Label("换个密码", systemImage: "key") }
+                    }
+                }
             }
         }
         .lockShake(model.unlockFailures)

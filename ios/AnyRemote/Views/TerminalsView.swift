@@ -375,12 +375,13 @@ struct HeaderPlus: View {
 /// A terminal kept from when its computer was connected: a tap connects and goes back into it.
 private struct SavedTerminalRow: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.menuPick) private var pick
     let terminal: SavedTerminal
     let computer: Computer
 
     var body: some View {
         let opening = model.wantedTerminal?.hostID == computer.id && model.wantedTerminal?.terminal.id == terminal.id
-        Button { model.open(terminal: terminal, on: computer) } label: {
+        Button { if !HoldGate.justHeld { model.open(terminal: terminal, on: computer) } } label: {
             HStack(spacing: 12) {
                 Image(systemName: "apple.terminal")
                     .font(.title3)
@@ -399,8 +400,10 @@ private struct SavedTerminalRow: View {
         .swipeActions {
             Button("删除", role: .destructive) { SavedTerminals.remove(terminal.id, of: computer.id) }
         }
-        .contextMenu {
-            Button(role: .destructive) { SavedTerminals.remove(terminal.id, of: computer.id) } label: { Label("从列表移除", systemImage: "trash") }
+        // Holding it opens its menu, only when let go without dragging: a pull that starts on a row
+        // is the list's to refresh.
+        .holdMenu {
+            Button(role: .destructive) { pick { SavedTerminals.remove(terminal.id, of: computer.id) } } label: { Label("从列表移除", systemImage: "trash") }
         }
     }
 }
@@ -408,6 +411,7 @@ private struct SavedTerminalRow: View {
 /// One of the connected computer's terminals: what runs in it, and what an AI in it is doing.
 private struct SessionRow: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.menuPick) private var pick
     let session: TermSession
     @State private var ending = false
     @AppStorage(SavedTerminals.key) private var savedRaw = ""
@@ -424,7 +428,11 @@ private struct SessionRow: View {
         let s = session
         let host = model.snapshot?.host.hostID ?? ""
         let kept = SavedTerminals.decode(savedRaw)[host]?.contains { $0.id == s.sessionID } == true
-        NavigationLink(value: s) {
+        // A button rather than a NavigationLink: letting go of a hold that opened the row's menu
+        // must not also open the terminal.
+        Button {
+            if !HoldGate.justHeld { model.terminalPath.append(s) }
+        } label: {
             HStack(spacing: 12) {
                 if let app = matchedApp {
                     AppIconView(app: app, size: 32)
@@ -447,17 +455,22 @@ private struct SessionRow: View {
                 if let st = model.status(of: s) {
                     AIStatusBadge(status: st)
                 }
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .swipeActions {
             // Not .destructive: that takes the row away before the answer.
             Button("结束") { ending = true }.tint(.red)
         }
-        .contextMenu {
+        .holdMenu {
             Button {
-                if kept { SavedTerminals.remove(s.sessionID, of: host) } else if let snap = model.snapshot { SavedTerminals.add(s.sessionID, in: snap) }
+                pick {
+                    if kept { SavedTerminals.remove(s.sessionID, of: host) } else if let snap = model.snapshot { SavedTerminals.add(s.sessionID, in: snap) }
+                }
             } label: { Label(kept ? "不留在列表" : "留在列表", systemImage: kept ? "pin.slash" : "pin") }
-            Button(role: .destructive) { ending = true } label: { Label("结束这个终端", systemImage: "xmark.circle") }
+            Button(role: .destructive) { pick { ending = true } } label: { Label("结束这个终端", systemImage: "xmark.circle") }
         }
         .endTerminalConfirmation($ending, name: s.title.isEmpty ? "终端" : s.title) { model.killTerminal(s) }
     }
