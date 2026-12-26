@@ -18,7 +18,7 @@ import (
 const (
 	statsEvery = 2 * time.Second
 	statsKept  = 40 // points of a line
-	statsHigh  = 92
+	statsHigh  = 66
 )
 
 type homeStats struct {
@@ -152,18 +152,18 @@ func (a *App) renderHomeStats(c *ui.Context, w float32) {
 				for i := r; i < r+cols; i++ {
 					it := cells[i]
 					if i > r {
-						ui.Box(c).Width(1).Margin(16, 0).Background(t.Text.Alpha(0.08)).Shrink(0)
+						ui.Box(c).Width(1).Margin(10, 0).Background(t.Text.Alpha(0.08)).Shrink(0)
 					}
-					ui.Column(c.Key("stat-"+it.key)).Grow(1).Basis(0).MinWidth(0).Padding(12, 14).Children(func() {
+					ui.Column(c.Key("stat-"+it.key)).Grow(1).Basis(0).MinWidth(0).Padding(8, 12).Children(func() {
 						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, it.name).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Shrink(0)
-							ui.Text(c, it.note).FontSize(11).TextColor(t.TextMuted.Alpha(0.8)).FontFeatures("tnum").TextAlign(ui.End).Grow(1).MinWidth(0).SingleLine()
+							ui.Text(c, it.name).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(0)
+							ui.Text(c, it.note).FontSize(10.5).TextColor(t.TextMuted.Alpha(0.8)).FontFeatures("tnum").TextAlign(ui.End).Grow(1).MinWidth(0).SingleLine()
 						})
-						size := float32(18)
+						size := float32(15)
 						if it.key == "net" {
-							size = 14.5
+							size = 13
 						}
-						ui.Row(c).FillWidth().Height(26).AlignItems(ui.Center).Children(func() {
+						ui.Row(c).FillWidth().Height(21).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, it.value).FontSize(size).FontWeight(600).FontFeatures("tnum").SingleLine()
 						})
 						ui.Box(c).FillWidth().Grow(1).MinHeight(0).Justify(ui.Center).Children(it.graph)

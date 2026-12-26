@@ -126,6 +126,10 @@ func sideTabMeta(kind sideTabKind) (title, sym string, svg *ui.SVG) {
 		return tr("终端"), "apple.terminal", svgTerminal
 	case sideTabWindows:
 		return tr("窗口"), "macwindow", svgWindow
+	case sideTabFiles:
+		return tr("文件"), "folder", svgFolder
+	case sideTabPorts:
+		return tr("端口转发"), "arrow.left.arrow.right", svgArrows
 	case sideTabLauncher:
 		return tr("新标签页"), "plus.square", svgPlus
 	default:
@@ -214,7 +218,7 @@ func (a *App) renderTopSideHeader(c *ui.Context, d sideDevice, connected bool, s
 
 		// Rightmost sidebar.right toggle button
 		b := ui.ButtonBase(c.Key("home-chat-toggle")).Size(30, 30).Radius(8).Shrink(0).Center().
-			Label(tr("收起会话")).Tooltip(tr("收起会话")).Selected(true).FocusRing(false).Background(t.Text.Alpha(0.14))
+			Label(tr("收起会话")).Tooltip(tr("收起会话") + " " + keyLabel("⇧\\")).Selected(true).FocusRing(false).Background(t.Text.Alpha(0.14))
 		b.Children(func() {
 			sf(c, "sidebar.right", svgSideRight, 15).Color(t.Text.Alpha(0.85))
 			if a.activeSideTabKind() != sideTabChat && connected && a.chatUnread > 0 {
@@ -252,11 +256,45 @@ func (a *App) renderHomeSideDrawer(c *ui.Context, d sideDevice, w float32) {
 			a.renderHomeSideTerminals(c, d, w)
 		case sideTabWindows:
 			a.renderHomeSideWindows(c, d, w)
+		case sideTabFiles:
+			a.renderHomeSideFiles(c, d)
+		case sideTabPorts:
+			a.renderHomeSidePorts(c, d)
 		default:
 			a.renderPinnedClipboardCard(c, to, borderCol)
 			ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(borderCol)
 			a.renderChat(c, to)
 		}
+	})
+}
+
+func (a *App) renderHomeSideFiles(c *ui.Context, d sideDevice) {
+	t := c.Theme()
+	connected := d.kind == devPC && a.conn != nil && a.sideConnected(d.pc)
+	if !connected {
+		ui.Column(c.Key("home-side-files-away")).Grow(1).Basis(0).FillWidth().Center().Padding(0, 20).Gap(8).Children(func() {
+			sf(c, "folder", svgFolder, 22).Color(t.TextMuted)
+			ui.Text(c, tr("它上线后才能看它的文件")).FontSize(12.5).TextColor(t.TextMuted).TextAlign(ui.Center)
+		})
+		return
+	}
+	ui.Column(c.Key("home-side-files")).Grow(1).Basis(0).FillWidth().MinHeight(0).Children(func() {
+		a.renderMacFiles(c)
+	})
+}
+
+func (a *App) renderHomeSidePorts(c *ui.Context, d sideDevice) {
+	t := c.Theme()
+	connected := d.kind == devPC && a.conn != nil && a.sideConnected(d.pc)
+	if !connected {
+		ui.Column(c.Key("home-side-ports-away")).Grow(1).Basis(0).FillWidth().Center().Padding(0, 20).Gap(8).Children(func() {
+			sf(c, "arrow.left.arrow.right", svgArrows, 22).Color(t.TextMuted)
+			ui.Text(c, tr("先连上一台电脑")).FontSize(12.5).TextColor(t.TextMuted).TextAlign(ui.Center)
+		})
+		return
+	}
+	ui.Column(c.Key("home-side-ports")).Grow(1).Basis(0).FillWidth().MinHeight(0).Children(func() {
+		a.renderMacPorts(c)
 	})
 }
 
@@ -332,10 +370,10 @@ func (a *App) renderHomeSideLauncher(c *ui.Context, d sideDevice, to chatTo, w f
 				})
 			}
 			toolRow("launch-files", "folder", svgFolder, tr("文件"), 0, false, func() {
-				a.openTab(d, navFiles)
+				a.activeSideTab().kind = sideTabFiles
 			})
-			toolRow("launch-ports", "arrow.left.arrow.right", svgArrows, tr("端口转发"), 0, false, func() {
-				a.openTab(d, navPorts)
+			toolRow("launch-ports", "arrow.left.arrow.right", svgArrows, tr("端口转发"), len(a.forwardList()), false, func() {
+				a.activeSideTab().kind = sideTabPorts
 			})
 
 			if clip, ok := a.latestRemoteClip(to.ids); ok {

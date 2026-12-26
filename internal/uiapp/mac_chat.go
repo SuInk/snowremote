@@ -70,6 +70,8 @@ const (
 	sideTabChat     sideTabKind = iota // 传输与剪贴板
 	sideTabTerm                        // 终端
 	sideTabWindows                     // 窗口
+	sideTabFiles                       // 文件
+	sideTabPorts                       // 端口转发
 	sideTabLauncher                    // 新标签页 / 工具面板
 )
 

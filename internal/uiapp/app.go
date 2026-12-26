@@ -929,6 +929,9 @@ drained:
 		c.OnShortcut(ui.Cmd, ui.KeyBackslash, func() {
 			a.sideHidden = !a.sideHidden
 		})
+		c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyBackslash, func() {
+			a.showHomeChat(a.settings.HomeChatHidden)
+		})
 		c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyM, func() {
 			a.CycleMobilePreview()
 		})
