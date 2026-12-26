@@ -11,6 +11,7 @@ struct TerminalsView: View {
     @AppStorage(SavedTerminals.key) private var savedRaw = ""
     @AppStorage("terminalOrder") private var sort: ListSort = .manual
     @AppStorage(ManualOrder.key) private var orderRaw = ""
+    @AppStorage(FoldedLists.key) private var foldedRaw = "[]"
 
     var body: some View {
         NavigationStack(path: $model.terminalPath) {
@@ -122,10 +123,11 @@ struct TerminalsView: View {
                 }
             }
             if let snap, q.isEmpty || !calm.isEmpty {
+                let open = FoldedLists.open($foldedRaw, ManualOrder.terminals(here))
                 Section {
-                    ForEach(calm) { SessionRow(session: $0) }
+                    if open.wrappedValue || !q.isEmpty { ForEach(calm) { SessionRow(session: $0) } }
                 } header: {
-                    ComputerHeader(name: name(of: snap), state: "已连接", on: true) {
+                    ComputerHeader(name: name(of: snap), state: "已连接", on: true, open: q.isEmpty && !calm.isEmpty ? open : nil) {
                         if q.isEmpty {
                             HStack(spacing: 0) {
                                 ComputerDots(id: here, name: name(of: snap), page: .terminals).padding(.trailing, 6)
@@ -136,11 +138,15 @@ struct TerminalsView: View {
                 }
             }
             ForEach(actionable) { c in
+                let open = FoldedLists.open($foldedRaw, ManualOrder.terminals(c.id))
                 Section {
-                    ForEach(ordered((last[c.id] ?? []).filter { match($0.name) || match(c.name) },
-                                    ManualOrder.terminals(c.id), id: \.id, name: \.name)) { SavedTerminalRow(terminal: $0, computer: c) }
+                    if open.wrappedValue || !q.isEmpty {
+                        ForEach(ordered((last[c.id] ?? []).filter { match($0.name) || match(c.name) },
+                                        ManualOrder.terminals(c.id), id: \.id, name: \.name)) { SavedTerminalRow(terminal: $0, computer: c) }
+                    }
                 } header: {
-                    ComputerHeader(name: displayName(c), state: model.headerState(c), on: c.found) {
+                    ComputerHeader(name: displayName(c), state: model.headerState(c), on: c.found,
+                                   open: q.isEmpty && last[c.id]?.isEmpty == false ? open : nil) {
                         if q.isEmpty {
                             HStack(spacing: 0) {
                                 ComputerDots(id: c.id, name: displayName(c), page: .terminals).padding(.trailing, 6)
@@ -232,7 +238,7 @@ private struct SavedTerminalRow: View {
                     .frame(width: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(terminal.name).foregroundStyle(Color.primary)
-                    Text(!opening ? "上次开着" : model.waking[computer.id] != nil ? "正在唤醒电脑…" : "正在打开…")
+                    Text(opening && model.waking[computer.id] != nil ? "正在唤醒电脑…" : "上次开着")
                         .font(.subheadline).foregroundStyle(Color.secondary)
                 }
                 Spacer(minLength: 0)
@@ -294,11 +300,11 @@ private struct SessionRow: View {
 extension View {
     /// Asked before a terminal is ended, from the list and from its own screen: what runs in it stops too.
     func endTerminalConfirmation(_ asking: Binding<Bool>, name: String, end: @escaping () -> Void) -> some View {
-        confirmationDialog("结束「\(name)」？", isPresented: asking, titleVisibility: .visible) {
+        alert("结束「\(name)」？", isPresented: asking) {
             Button("结束", role: .destructive, action: end)
             Button("取消", role: .cancel) {}
         } message: {
-            Text("里面正在运行的程序会一起停掉。")
+            Text("里面运行的程序会一起停掉。")
         }
     }
 }

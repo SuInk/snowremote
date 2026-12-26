@@ -38,13 +38,21 @@ struct DeletePlan {
     let title: String
     let note: String
 
-    init(picked: [Computer], current: String) {
+    /// passwords: the computers with an unlock password saved here, which goes with them.
+    init(picked: [Computer], current: String, passwords: Set<String> = []) {
         computers = picked.filter { $0.saved != nil && $0.id != current }
         let kept = picked.count - computers.count
         title = computers.isEmpty ? "没有可删除的电脑" : "删除 \(computers.count) 台电脑？"
-        note = computers.isEmpty ? "选中的电脑正连着，或只是在附近找到、没存在手机里。" : "手机不再记住这些电脑，下次要重新连接。"
-            + (computers.contains(where: \.onAccount) ? "在你账号里的仍会显示在列表中。" : "")
-            + (kept > 0 ? "另有 \(kept) 台正连着或没存在手机里，这次不删。" : "")
+        note = computers.isEmpty ? "正连着或没存在手机里的电脑不能删。" : (computers.contains { passwords.contains($0.id) } ? Self.passwordToo : "")
+            + (computers.contains(where: \.onAccount) ? "账号里的仍会显示。" : "下次要重新连接。")
+            + (kept > 0 ? "另有 \(kept) 台正连着或没存在手机里，不删。" : "")
+    }
+
+    static let passwordToo = "开机密码也会删掉。"
+
+    /// What is said before one computer is deleted.
+    static func note(for c: Computer, password: Bool) -> String {
+        (password ? passwordToo : "") + (c.onAccount ? "它在你的账号里，仍会显示。" : "下次要重新连接。")
     }
 }
 
@@ -284,6 +292,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var icons: [String: UIImage] = [:]
     /// The connected computer's installed apps, once 切换 asked for them.
     @Published private(set) var installedApps: [InstalledApp] = []
+    /// The computer the installed apps, icons and window pictures kept are of.
+    private var appsOf = ""
     /// The watched windows (or displays) the computer is putting in place: no clicks or keys for them now.
     @Published private(set) var arranging: Set<UInt32> = []
     private var iconsAsked: Set<String> = []
@@ -576,6 +586,10 @@ final class AppModel: ObservableObject {
             switch s.phase {
             case .connected:
                 autoDialed = false
+                if s.host.hostID != appsOf { // another computer: not the last one's apps
+                    dropApps()
+                    appsOf = s.host.hostID
+                }
                 remember(s)
                 if was != .connected {
                     chat.connected(s.host.hostID)
@@ -612,10 +626,7 @@ final class AppModel: ObservableObject {
                         }
                     }
                 }
-                icons = [:]
-                installedApps = []
-                iconsAsked = []
-                thumbnails = [:]
+                dropApps()
                 snapshot = nil
                 rttMs = nil
                 if let p = pendingApp {
@@ -1140,6 +1151,14 @@ final class AppModel: ObservableObject {
         core?.launchApp(app.id)
     }
 
+    private func dropApps() {
+        icons = [:]
+        installedApps = []
+        iconsAsked = []
+        thumbnails = [:]
+        pointerPicture = nil
+    }
+
     func requestInstalledApps() {
         if snapshot?.host.appList == true { core?.requestAppList() }
     }
@@ -1234,7 +1253,7 @@ final class AppModel: ObservableObject {
         loadUnlockSettings()
     }
 
-    /// Every computer's unlock password, for 编辑 and 服务器密码和密钥: the computers connected to before, and any other
+    /// Every computer's unlock password, for 编辑 and 密码和密钥: the computers connected to before, and any other
     /// with a password saved. Saving one needs that computer connected (it seals the password itself).
     struct UnlockEntry: Identifiable, Equatable {
         var id: String // host ID
@@ -1255,6 +1274,9 @@ final class AppModel: ObservableObject {
         }
         return out
     }
+
+    /// The computers with an unlock password saved here.
+    var unlockSaved: Set<String> { Set(unlockEntries().filter(\.saved).map(\.id)) }
 
     func setAutoUnlock(_ on: Bool, for hostID: String) {
         core?.setAutoUnlockFor(hostID, on: on)
@@ -1742,6 +1764,7 @@ final class AppModel: ObservableObject {
     }
 
     func forget(_ c: Computer) {
+        forgetUnlock(for: c.id)
         SavedTerminals.forget(c.id)
         PinnedApps.forget(c.id)
         saved.removeAll { $0.hostID == c.id }

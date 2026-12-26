@@ -21,14 +21,14 @@ enum StreamBarItem: String, EditableItem {
     // In the order the row has until it is edited.
     case apps, display, mouse, keys, split, files, skydive, microphone, voice, keyboard
     // Not in the row until added (startsHidden): in 更多, and 快捷键 come with the keyboard too.
-    case paste, enter, rightClick, quality, sound, network, privacy, home, share
+    case enter, rightClick, quality, sound, network, privacy, home, share
 
     /// Not "streamBar", which 0.2.3 kept: its row had 操作 in place of most of these.
     static let key = "streamRow"
 
     var title: String {
         switch self {
-        case .apps: return "切换"
+        case .apps: return "应用"
         case .display: return "屏幕"
         case .mouse: return "鼠标"
         case .keys: return "快捷键"
@@ -38,7 +38,6 @@ enum StreamBarItem: String, EditableItem {
         case .microphone: return "说话"
         case .voice: return "听写"
         case .keyboard: return "键盘"
-        case .paste: return "粘贴"
         case .enter: return "回车"
         case .rightClick: return "右键"
         case .quality: return "画质"
@@ -62,7 +61,6 @@ enum StreamBarItem: String, EditableItem {
         case .microphone: return "waveform"
         case .voice: return "mic"
         case .keyboard: return "keyboard"
-        case .paste: return "doc.on.clipboard"
         case .enter: return "return"
         case .rightClick: return "contextualmenu.and.cursorarrow"
         case .quality: return "sparkles.tv"
@@ -78,7 +76,7 @@ enum StreamBarItem: String, EditableItem {
 
     var startsHidden: Bool {
         switch self {
-        case .mouse, .keys, .split, .paste, .enter, .rightClick, .quality, .sound, .network, .privacy, .home, .share: return true
+        case .mouse, .keys, .split, .enter, .rightClick, .quality, .sound, .network, .privacy, .home, .share: return true
         default: return false
         }
     }
@@ -117,7 +115,7 @@ extension StreamBarItem {
         switch self {
         case .display, .quality: return .screen
         case .apps, .split, .home, .share: return .window
-        case .mouse, .rightClick, .keys, .keyboard, .voice, .files, .skydive, .microphone, .paste, .enter: return .control
+        case .mouse, .rightClick, .keys, .keyboard, .voice, .files, .skydive, .microphone, .enter: return .control
         case .privacy: return .safety
         case .sound, .network: return .soundAndNetwork
         }

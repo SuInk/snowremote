@@ -117,8 +117,7 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
                 Column(Modifier.weight(1f)) {
                     Text(h.displayTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val sub = when (s.phase) {
-                        DesktopSession.Phase.CONNECTING -> "正在连接…"
-                        DesktopSession.Phase.CONNECTED -> h.summaryText
+                        DesktopSession.Phase.CONNECTING, DesktopSession.Phase.CONNECTED -> h.summaryText
                         DesktopSession.Phase.CLOSED -> "连接已断开"
                         DesktopSession.Phase.FAILED -> "没有连上"
                     }
@@ -159,11 +158,7 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
                     }
                 }
                 when (s.phase) {
-                    DesktopSession.Phase.CONNECTING -> Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.align(Alignment.Center)) {
-                        CircularProgressIndicator()
-                        Spacer(Modifier.height(12.dp))
-                        Text("正在连接 ${h.displayTitle}…", color = Color(0xFFAAAAAA))
-                    }
+                    DesktopSession.Phase.CONNECTING -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                     DesktopSession.Phase.CLOSED -> DeskNotice(Modifier.align(Alignment.BottomCenter), "连接已断开", s.failure) {
                         Button(onClick = { s.connect() }) { Text("重新连接") }
                     }

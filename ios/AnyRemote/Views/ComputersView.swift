@@ -35,6 +35,8 @@ struct ComputerList: View {
     /// 编辑 is shown by the list, not by the row: rows are made anew as computers come and go, which
     /// threw away what was changed on the page.
     @State private var editing: EditedComputer?
+    /// The group whose title's menu asked to delete it.
+    @State private var deletingGroup: String?
 
     /// Where the dragged card would go: under a title or another card, and where that shows.
     private func target(_ all: [Computer], _ groups: [String?]) -> (group: String?, after: String?, line: CGFloat)? {
@@ -146,16 +148,15 @@ struct ComputerList: View {
                             FoldHeader(title: "\(group ?? "我的设备") \(count)",
                                        open: Binding(get: { model.groupOpen(group) }, set: { model.setGroupOpen(group, $0) }),
                                        busy: group == nil && !active && !all.contains(where: \.found)
-                                           && (all.isEmpty || all.contains { $0.reach == .looking }))
-                                .contextMenu {
-                                    if let group {
-                                        Button { model.groupPrompt = GroupPrompt(renaming: group) } label: { Label("重命名", systemImage: "pencil") }
-                                        Button(role: .destructive) { model.deleteGroup(group) } label: { Label("删除分组", systemImage: "trash") }
-                                    } else {
-                                        Button { model.groupPrompt = GroupPrompt() } label: { Label("新建分组", systemImage: "folder.badge.plus") }
-                                    }
+                                           && (all.isEmpty || all.contains { $0.reach == .looking })) {
+                                if let group {
+                                    Button { model.groupPrompt = GroupPrompt(renaming: group) } label: { Label("重命名", systemImage: "pencil") }
+                                    Button(role: .destructive) { deletingGroup = group } label: { Label("删除分组", systemImage: "trash") }
+                                } else {
+                                    Button { model.groupPrompt = GroupPrompt() } label: { Label("新建分组", systemImage: "folder.badge.plus") }
                                 }
-                                .modifier(PlaceInList(key: "g:" + (group ?? ""), frames: frames))
+                            }
+                            .modifier(PlaceInList(key: "g:" + (group ?? ""), frames: frames))
                         }
                     }
                 }
@@ -206,6 +207,15 @@ struct ComputerList: View {
                 }
             }
             .environment(\.arrangingCards, arranging)
+            .alert("删除分组「\(deletingGroup ?? "")」？", isPresented: Binding(
+                get: { deletingGroup != nil },
+                set: { if !$0 { deletingGroup = nil } }
+            ), presenting: deletingGroup) { g in
+                Button("删除", role: .destructive) { model.deleteGroup(g) }
+                Button("取消", role: .cancel) {}
+            } message: { _ in
+                Text("里面的电脑不会删。")
+            }
             .overlay {
                 if !q.isEmpty, all.isEmpty, !model.sshHosts.contains(where: { $0.matches(q) }) {
                     ContentUnavailableView.search(text: q)
@@ -330,7 +340,7 @@ private struct CurrentConnectionRow: View {
                 Button { if !CardSwipe.justSwiped { takeOver(s) } } label: {
                     HStack(spacing: 14) {
                         ScreenThumb(image: model.cardPicture(s.host.hostID.isEmpty ? model.dialing.id : s.host.hostID),
-                                    badge: .init(text: "连接中", color: .orange))
+                                    badge: nil)
                         row(s)
                     }
                     .padding(.trailing, cardMenuWidth)
@@ -400,10 +410,7 @@ private struct CurrentConnectionRow: View {
                     Text("请在电脑上点允许").font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
                     Text(s.approvalCode).font(.title3.monospacedDigit().weight(.semibold)).foregroundStyle(Color.primary)
                 } else if s.isConnecting || model.enteringDesktop {
-                    HStack(spacing: 6) {
-                        ProgressView().controlSize(.mini)
-                        Text(s.phase == .connected ? "正在打开…" : model.retryReason.isEmpty ? "正在连接…" : "正在重试…").font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
-                    }
+                    ProgressView().controlSize(.small).accessibilityLabel("正在连接")
                     let why = s.phase == .connected ? "" : s.note.isEmpty ? model.retryReason : s.note
                     if !why.isEmpty { Text(why).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2) }
                 } else {
@@ -586,18 +593,19 @@ struct HeaderDots<Items: View>: View {
     }
 }
 
-/// Asked before a computer is taken off the phone.
+/// Asked before a computer is taken off the phone. As every question here, an alert, in the middle of the
+/// screen: a confirmationDialog comes up at whatever row it is attached to.
 private struct DeleteComputer: ViewModifier {
     @EnvironmentObject private var model: AppModel
     let computer: Computer?
     @Binding var asking: Bool
 
     func body(content: Content) -> some View {
-        content.confirmationDialog("删除「\(computer?.name ?? "")」？", isPresented: $asking, titleVisibility: .visible, presenting: computer) { c in
+        content.alert("删除「\(computer?.name ?? "")」？", isPresented: $asking, presenting: computer) { c in
             Button("删除", role: .destructive) { model.forget(c) }
             Button("取消", role: .cancel) {}
         } message: { c in
-            Text(c.onAccount ? "手机不再记住它。它还在你的账号里，所以仍会显示在列表中。" : "手机不再记住它，下次要重新连接。")
+            Text(DeletePlan.note(for: c, password: model.unlockSaved.contains(c.id)))
         }
     }
 }
@@ -609,9 +617,9 @@ extension AppModel {
             && id == (connection.host.hostID.isEmpty ? dialing.id : connection.host.hostID)
     }
 
-    /// How a computer is, by its name on 窗口 and 终端.
+    /// How a computer is, by its name on 窗口 and 终端; "" while connecting (ComputerHeader spins).
     func headerState(_ c: Computer) -> String {
-        waking[c.id] != nil ? "正在唤醒…" : live(c.id) && connection.isConnecting ? "正在连接…" : c.reach.text
+        waking[c.id] != nil ? "正在唤醒…" : live(c.id) && connection.isConnecting ? "" : c.reach.text
     }
 }
 
@@ -828,15 +836,15 @@ extension View {
 }
 
 /// A section's title that folds it: the count, and a chevron that turns.
-private struct FoldHeader: View {
+private struct FoldHeader<Items: View>: View {
     let title: String
     @Binding var open: Bool
     var busy = false
+    @ViewBuilder var menu: Items
 
     var body: some View {
-        Button {
-            withAnimation(.snappy) { open.toggle() }
-        } label: {
+        // A Menu, not a contextMenu: that one never opens on a section's header.
+        Menu { menu } label: {
             HStack {
                 Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
                 if busy { ProgressView().controlSize(.mini) }
@@ -848,6 +856,8 @@ private struct FoldHeader: View {
             }
             .padding(.horizontal, 4)
             .contentShape(Rectangle())
+        } primaryAction: {
+            withAnimation(.snappy) { open.toggle() }
         }
         .buttonStyle(.plain)
     }
@@ -1292,7 +1302,7 @@ private struct ArrangeBar: View {
     @State private var deletingGroup: String?
 
     var body: some View {
-        let plan = DeletePlan(picked: picked, current: current)
+        let plan = DeletePlan(picked: picked, current: current, passwords: deleting ? model.unlockSaved : [])
         HStack(spacing: 12) {
             GroupMenu(ids: picked.map(\.id), moved: clear)
                 .frame(maxWidth: .infinity, minHeight: 50)
@@ -1309,14 +1319,14 @@ private struct ArrangeBar: View {
             .foregroundStyle(model.computerGroups.isEmpty ? Color.secondary : Color.red)
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
             .disabled(model.computerGroups.isEmpty)
-            .confirmationDialog("删除分组「\(deletingGroup ?? "")」？", isPresented: Binding(
+            .alert("删除分组「\(deletingGroup ?? "")」？", isPresented: Binding(
                 get: { deletingGroup != nil },
                 set: { if !$0 { deletingGroup = nil } }
-            ), titleVisibility: .visible) {
+            )) {
                 Button("删除", role: .destructive) { if let g = deletingGroup { model.deleteGroup(g) } }
                 Button("取消", role: .cancel) { deletingGroup = nil }
             } message: {
-                Text("分组里的电脑不会被删除，会回到「我的设备」。")
+                Text("里面的电脑不会删。")
             }
             Button(role: .destructive) { deleting = true } label: {
                 Label("删除", systemImage: "trash").frame(maxWidth: .infinity, minHeight: 50).contentShape(Capsule())
@@ -1324,7 +1334,7 @@ private struct ArrangeBar: View {
             .foregroundStyle(picked.isEmpty ? Color.secondary : Color.red)
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
             .disabled(picked.isEmpty)
-            .confirmationDialog(plan.title, isPresented: $deleting, titleVisibility: .visible) {
+            .alert(plan.title, isPresented: $deleting) {
                 if !plan.computers.isEmpty {
                     Button("删除", role: .destructive) { plan.computers.forEach(model.forget); clear() }
                 }

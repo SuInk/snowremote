@@ -316,38 +316,45 @@ private fun WindowList(model: AppModel, snapshot: StateSnapshot?, others: List<C
                     }
                 }
 
+                val list = ManualOrder.windows(snapshot.host.hostId)
+                val open = query.isNotEmpty() || lists.isOpen(list) // a search looks in the folded ones too
                 if (query.isEmpty() || rows.isNotEmpty()) item(key = "h:windows") {
-                    ComputerHeader(nameOf(model, snapshot.host), "已连接", true) { if (query.isEmpty()) computerOf(model, snapshot.host).let { c -> HeaderActions(model, c, AppModel.Tab.WINDOWS, "给 ${c.name} 添加窗口") { add(c) } } }
+                    ComputerHeader(nameOf(model, snapshot.host), "已连接", true, open.takeIf { query.isEmpty() }, { lists.setOpen(list, it) }) { if (query.isEmpty()) computerOf(model, snapshot.host).let { c -> HeaderActions(model, c, AppModel.Tab.WINDOWS, "给 ${c.name} 添加窗口") { add(c) } } }
                 }
-                if (nothing) item(key = "empty") { EmptyWindows(model, snapshot) }
-                else if (rows.isEmpty() && query.isEmpty()) item(key = "none") {
-                    Text("没有其他窗口", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 32.dp, vertical = 8.dp))
-                }
-                itemsIndexed(rows, key = { _, r -> "w:${r.second.windowId}" }) { i, (app, w, first) ->
-                    CardPart(i == 0, i == rows.size - 1) {
-                        if (first) {
-                            val st = model.status(w)
-                            // Added to the page: a swipe takes it off, its windows stay open.
-                            SwipeRow(app.id, "删除", enabled = app.id in lists.pickedOn(snapshot.host.hostId), action = { lists.togglePicked(snapshot.host.hostId, app.id) }) {
-                                AppRow(model, app, w,
-                                    subtitle = st?.takeIf { it != AIStatus.IDLE }?.doing() ?: w.title.takeIf { it != app.name }.orEmpty(),
-                                    status = st, query = query, onClick = { model.open(w) }, onLongClick = { sheetFor = app to w })
-                            }
-                        } else SubRow(w, query, onClick = { model.open(w) }, onLongClick = { sheetFor = app to w })
+                if (open) {
+                    if (nothing) item(key = "empty") { EmptyWindows(model, snapshot) }
+                    else if (rows.isEmpty() && query.isEmpty()) item(key = "none") {
+                        Text("没有其他窗口", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 32.dp, vertical = 8.dp))
                     }
-                }
-                if (idle.isNotEmpty()) {
-                    item(key = "h:idle") { SectionHeader("AI 编程 · 未打开") }
-                    itemsIndexed(idle, key = { _, it -> "idle:${it.id}" }) { i, app -> CardPart(i == 0, i == idle.size - 1) { IdleAppRow(model, app) } }
+                    itemsIndexed(rows, key = { _, r -> "w:${r.second.windowId}" }) { i, (app, w, first) ->
+                        CardPart(i == 0, i == rows.size - 1) {
+                            if (first) {
+                                val st = model.status(w)
+                                // Added to the page: a swipe takes it off, its windows stay open.
+                                SwipeRow(app.id, "移除", enabled = app.id in lists.pickedOn(snapshot.host.hostId), action = { lists.togglePicked(snapshot.host.hostId, app.id) }) {
+                                    AppRow(model, app, w,
+                                        subtitle = st?.takeIf { it != AIStatus.IDLE }?.doing() ?: w.title.takeIf { it != app.name }.orEmpty(),
+                                        status = st, query = query, onClick = { model.open(w) }, onLongClick = { sheetFor = app to w })
+                                }
+                            } else SubRow(w, query, onClick = { model.open(w) }, onLongClick = { sheetFor = app to w })
+                        }
+                    }
+                    if (idle.isNotEmpty()) {
+                        item(key = "h:idle") { SectionHeader("AI 编程 · 未打开") }
+                        itemsIndexed(idle, key = { _, it -> "idle:${it.id}" }) { i, app -> CardPart(i == 0, i == idle.size - 1) { IdleAppRow(model, app) } }
+                    }
                 }
             }
             elsewhere.forEach { (c, apps) ->
-                item(key = "h:${c.id}") { ComputerHeader(c.name, headerState(model, c), c.found) { if (query.isEmpty()) HeaderActions(model, c, AppModel.Tab.WINDOWS, "给 ${c.name} 添加窗口") { add(c) } } }
-                itemsIndexed(apps, key = { _, it -> "o:${c.id}/${it.id}" }) { i, app ->
+                val list = ManualOrder.windows(c.id)
+                val open = query.isNotEmpty() || lists.isOpen(list)
+                item(key = "h:${c.id}") { ComputerHeader(c.name, headerState(model, c), c.found, open.takeIf { query.isEmpty() }, { lists.setOpen(list, it) }) { if (query.isEmpty()) HeaderActions(model, c, AppModel.Tab.WINDOWS, "给 ${c.name} 添加窗口") { add(c) } } }
+                if (open && apps.isEmpty()) item(key = "none:${c.id}") { CardPart(true, true) { NoneAddedRow { add(c) } } }
+                if (open) itemsIndexed(apps, key = { _, it -> "o:${c.id}/${it.id}" }) { i, app ->
                     CardPart(i == 0, i == apps.size - 1) {
                         val added = app.id in lists.pickedOn(c.id)
                         val remove = { lists.togglePicked(c.id, app.id) }
-                        SwipeRow(app.id, "删除", enabled = added, action = remove) { SeenAppRow(model, c, app, query, remove.takeIf { added }) }
+                        SwipeRow(app.id, "移除", enabled = added, action = remove) { SeenAppRow(model, c, app, query, remove.takeIf { added }) }
                     }
                 }
             }
@@ -408,6 +415,13 @@ private fun AppRow(
     }
 }
 
+/// Under a computer none of whose apps were added: says so, and a tap does what its + does.
+@Composable
+private fun NoneAddedRow(add: () -> Unit) = Text(
+    "还没有添加窗口，点＋添加", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "添加窗口", role = Role.Button, onClick = add).padding(horizontal = 16.dp, vertical = 14.dp),
+)
+
 /// An app added on a computer that isn't connected, or found by a search: a tap connects and opens it.
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -428,16 +442,14 @@ private fun SeenAppRow(model: AppModel, c: Computer, app: SeenApp, query: String
         Column(Modifier.weight(1f)) {
             Text(found(query, app.name), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                found(query, if (app.title.isEmpty()) "上次开着" else app.title + " · 上次开着"),
+                found(query, app.lastOpen),
                 style = MaterialTheme.typography.bodySmall, color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.width(8.dp))
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = quiet, modifier = Modifier.size(20.dp))
     }
 }
 
-/// Another window of the same app: its title and a chevron.
+/// Another window of the same app: its title.
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SubRow(w: WindowInfo, query: String, onClick: () -> Unit, onLongClick: () -> Unit) {
@@ -453,7 +465,6 @@ private fun SubRow(w: WindowInfo, query: String, onClick: () -> Unit, onLongClic
             found(query, w.title.ifEmpty { "无标题窗口" } + if (w.minimized) " · 已最小化" else ""),
             style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
         )
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -705,11 +716,9 @@ fun NotConnected(model: AppModel) {
         when (c.phase) {
             ConnectionState.PHASE_CONNECTING -> {
                 CircularProgressIndicator(Modifier.size(36.dp))
-                Spacer(Modifier.height(16.dp))
-                Text(if (c.host.hostname.isNotEmpty()) "正在连接 ${c.host.hostname}…" else "正在连接…", style = MaterialTheme.typography.titleMedium)
-                val why = c.note.ifEmpty { model.retryReason }
+                val why = model.connectingText
                 if (why.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(16.dp))
                     Text(why, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
             }

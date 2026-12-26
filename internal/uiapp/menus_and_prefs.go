@@ -36,7 +36,7 @@ func (a *App) buildDisplayMenu(m *ui.Menu, winID uint32) {
 	m.Separator()
 
 	m.Submenu(tr("目标帧率上限"), func(sub *ui.Menu) {
-		for _, fps := range []int{15, 24, 30, 45, 60, 120} {
+		for _, fps := range []int{15, 24, 30, 45, 60, 120, 144} {
 			fps := fps
 			active := a.settings.Preset == qualityCustom && a.settings.CustomFPS == fps
 			if sub.Item(fmt.Sprintf("%d FPS", fps)).Radio(active).Chosen() {

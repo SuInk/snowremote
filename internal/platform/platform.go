@@ -28,6 +28,9 @@ type ScreenLockStatus struct {
 }
 
 // StreamOptions configures per-window real-time frame capture.
+// MaxStreamFPS is the most pictures a second any computer sends, however fast its screen is.
+const MaxStreamFPS = 144
+
 type StreamOptions struct {
 	WindowID   uint32
 	MaxFPS     int

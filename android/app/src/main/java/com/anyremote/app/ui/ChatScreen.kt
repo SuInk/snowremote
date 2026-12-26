@@ -102,8 +102,8 @@ fun ChatScreen(model: AppModel) {
         PageStatusBar()
         if (clearing) AlertDialog(
             onDismissRequest = { clearing = false },
-            title = { Text("清空和这台电脑的传输记录？") },
-            text = { Text("只清掉这里的记录，已经存到电脑的文件还在。") },
+            title = { Text("清空传输记录？") },
+            text = { Text("存到电脑的文件还在。") },
             confirmButton = { TextButton(onClick = { clearing = false; chat.clear() }) { Text("清空", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { clearing = false }) { Text("取消") } },
         )

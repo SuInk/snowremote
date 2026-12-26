@@ -19,13 +19,17 @@ import java.security.MessageDigest
 /// Computer → phone: as the phone connects or comes back to the front (and, while a window streams,
 /// whenever the computer copies), what the computer copied goes on the phone's clipboard — only text
 /// not seen before, so an old copy doesn't overwrite the phone's newer one each time.
-/// Phone → computer: only on 粘贴到电脑, the one place the phone's clipboard is read.
+/// 剪贴板同步 in 设置 turns that off; the text still shows in 传输.
+/// Phone → computer: only from the conversation with it (Chat.kt), when the user sends something.
 /// The text is never logged or saved; only a hash of the last text from the computer is kept.
 class ClipboardShare(private val app: Application, private val model: AppModel) {
     /// A short line on what happened to the clipboard; clears itself.
     var notice by mutableStateOf<String?>(null)
         private set
     private val prefs = app.getSharedPreferences("anyremote", Context.MODE_PRIVATE)
+    /// 设置 › 剪贴板同步, on until turned off.
+    var sync by mutableStateOf(prefs.getBoolean(SYNC, true))
+        private set
     private val cm get() = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     private val main = Handler(Looper.getMainLooper())
     private var wasConnected = false
@@ -43,6 +47,11 @@ class ClipboardShare(private val app: Application, private val model: AppModel) 
         }
     }
 
+    fun turnSync(on: Boolean) {
+        sync = on
+        prefs.edit().putBoolean(SYNC, on).apply()
+    }
+
     /// Asks the computer what it has copied; it comes as EventClipboard.
     fun requestFromComputer() {
         if (model.connection.connected) model.core?.requestClipboard()
@@ -54,33 +63,10 @@ class ClipboardShare(private val app: Application, private val model: AppModel) 
     private fun fromComputer(text: String) {
         val h = hash(text)
         if (prefs.getString(KEY, null) == h) return
-        prefs.edit().putString(KEY, h).apply()
+        prefs.edit().putString(KEY, h).apply() // off too: turned on again, it takes only what is copied from then on
+        if (!sync) return
         cm.setPrimaryClip(ClipData.newPlainText("AnyRemote", text))
         show("已拿到电脑上复制的文字")
-    }
-
-    /// 粘贴到电脑: the phone's copied text onto the computer's clipboard, then paste (⌘V into the
-    /// window shown), if given.
-    fun pasteToComputer(paste: (() -> Unit)? = null) {
-        val core = model.core
-        if (core == null || !model.connection.connected) {
-            model.alert = "先连接一台电脑"
-            return
-        }
-        val text = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(app)?.toString()
-        if (text.isNullOrEmpty()) {
-            show("手机剪贴板里没有文字")
-            return
-        }
-        try {
-            core.sendClipboard(text)
-            model.chat.sentElsewhere(text)
-            prefs.edit().putString(KEY, hash(text)).apply() // it comes back from the computer: not news
-            if (paste != null) main.postDelayed(paste, 150)
-            show(if (paste != null) "已粘贴到电脑" else "已放到电脑剪贴板")
-        } catch (e: Exception) {
-            show("没发出去：${e.message ?: ""}")
-        }
     }
 
     private fun show(s: String) {
@@ -93,5 +79,6 @@ class ClipboardShare(private val app: Application, private val model: AppModel) 
 
     private companion object {
         const val KEY = "clipboard.lastFromComputer"
+        const val SYNC = "clipboardSync"
     }
 }

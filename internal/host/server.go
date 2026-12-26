@@ -2259,7 +2259,7 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 		initOpts.Codec = protocol.CodecH264
 	}
 	if screen120() && c.boost.allowed() && req.MaxFPS > maxFPS {
-		initOpts.ScreenHz = min(req.MaxFPS, maxBoostFPS)
+		initOpts.ScreenHz = min(req.MaxFPS, maxPhoneHz)
 	}
 	c.optsMu.Lock()
 	ws.opts = initOpts

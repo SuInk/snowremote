@@ -251,40 +251,7 @@ struct LockPage: View {
     }
 }
 
-/// 服务器密码和密钥 › 已删除的电脑: login passwords still saved for computers no longer in the list, to be
-/// taken away. The others' are in each computer's 编辑 page.
-struct UnlockPasswordsSection: View {
-    @EnvironmentObject private var model: AppModel
-    @State private var entries: [AppModel.UnlockEntry] = []
-
-    var body: some View {
-        Group {
-            if !entries.isEmpty {
-                Section {
-                    ForEach(entries) { e in
-                        NavigationLink {
-                            UnlockPasswordDetail(entry: e)
-                        } label: {
-                            Label(e.name, systemImage: "laptopcomputer")
-                        }
-                    }
-                } header: {
-                    Text("已删除的电脑")
-                } footer: {
-                    Text("还留着这些电脑的开机密码，不用了可以删掉。")
-                }
-            }
-        }
-        .onAppear(perform: load)
-        .onChange(of: model.unlockSettings) { _, _ in load() }
-    }
-
-    private func load() {
-        entries = model.unlockEntries().filter { e in e.saved && !model.saved.contains { $0.hostID == e.id } }
-    }
-}
-
-/// 编辑 › 开机密码: one computer's: save or change it (while connected to it: the computer keeps it sealed,
+/// 编辑 › 开机密码, and 密码和密钥: one computer's: save or change it (while connected to it: the computer keeps it sealed,
 /// this phone only the key), auto-unlock, delete.
 struct UnlockPasswordDetail: View {
     @EnvironmentObject private var model: AppModel
@@ -320,11 +287,14 @@ struct UnlockPasswordDetail: View {
         .navigationTitle(entry.name)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { auto = entry.auto }
-        .confirmationDialog("删除后不能自动解锁这台电脑了。", isPresented: $confirmForget, titleVisibility: .visible) {
-            Button("删除保存的密码", role: .destructive) {
+        .alert("删除开机密码？", isPresented: $confirmForget) {
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) {
                 model.forgetUnlock(for: entry.id)
                 dismiss()
             }
+        } message: {
+            Text("以后不能自动解锁这台电脑。")
         }
     }
 }

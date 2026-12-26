@@ -89,6 +89,10 @@ val RemoteFolder.crumbs: List<Pair<String, String>>
 /// An app that had a window open on a computer when it was last connected, and that window's title.
 @Serializable
 data class SeenApp(val id: String, val name: String, val title: String = "") {
+    /// Its second line. 上次开着 comes first: a long title would push it off the row, which then reads
+    /// as if the window were open now.
+    val lastOpen: String get() = if (title.isEmpty()) "上次开着" else "上次开着 · $title"
+
     companion object {
         const val LIMIT = 30
 
@@ -134,6 +138,16 @@ class PageLists private constructor(model: AppModel) {
     var seen by mutableStateOf(prefs.getString("windowsSeen", null)
         ?.let { runCatching { json.decodeFromString(seenJson, it) }.getOrNull() } ?: emptyMap())
         private set
+
+    /// The computers folded shut on 窗口 and on 终端, by ManualOrder's names of their lists.
+    private var folded by mutableStateOf(prefs.getStringSet("foldedLists", emptySet()).orEmpty().toSet())
+
+    fun isOpen(list: String) = list !in folded
+
+    fun setOpen(list: String, open: Boolean) {
+        folded = if (open) folded - list else folded + list
+        prefs.edit().putStringSet("foldedLists", folded).apply()
+    }
 
     fun keep(list: String, shown: List<String>) {
         order = ManualOrder.keep(order, list, shown)
