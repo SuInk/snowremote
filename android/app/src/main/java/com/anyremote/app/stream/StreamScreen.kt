@@ -627,13 +627,6 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                         Button(onClick = submit, modifier = Modifier.weight(1f).height(48.dp)) { Text(if (text.isEmpty()) "回车" else "发送") }
                     }
                 }
-                // 快捷键 while typing, when they have no button of their own.
-                if (!skydive && typing && voice.isIdle && StreamBarItem.KEYS in bar.hidden) Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-                ) {
-                    StreamKey.all(model.snapshot?.host?.os).forEach { k -> KeyChip(k.label, barTurned, on = k.isCommand && input.command) { input.press(k) } }
-                }
                 if (!skydive && voice.isIdle) CompositionLocalProvider(LocalRowHeld provides ::customize, LocalBarTurned provides barTurned) { BoxWithConstraints(Modifier.fillMaxWidth().padding(8.dp)) {
                     // On a small phone the buttons move closer together; with more of them added than
                     // fit even so, the row is swiped through.
@@ -1215,21 +1208,6 @@ private fun RowScope.KeyTile(label: String, color: Color = Color.White, enabled:
         modifier = Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(14.dp)).background(if (on) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.1f))
             .then(if (enabled) Modifier.tapped(label, on, onClick = onClick) else Modifier),
     ) { Text(label, color = if (enabled) color else color.copy(alpha = 0.4f), style = MaterialTheme.typography.titleMedium, maxLines = 1) }
-}
-
-@Composable
-private fun KeyChip(label: String, turned: Boolean, on: Boolean = false, onClick: () -> Unit) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier.widthIn(min = 52.dp).height(48.dp).clip(RoundedCornerShape(14.dp))
-            .background(if (on) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.1f)).tapped(label, on, onClick = onClick)
-            .padding(horizontal = 12.dp),
-    ) {
-        Text(
-            label, color = Color.White, style = if (turned) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleMedium, maxLines = 1,
-            modifier = if (turned) Modifier.quarterTurned() else Modifier,
-        )
-    }
 }
 
 @Composable

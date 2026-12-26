@@ -20,7 +20,7 @@ extension EditableItem {
 enum StreamBarItem: String, EditableItem {
     // In the order the row has until it is edited.
     case apps, display, mouse, keys, split, files, skydive, microphone, voice, keyboard
-    // Not in the row until added (startsHidden): in 更多, and 快捷键 come with the keyboard too.
+    // Not in the row until added (startsHidden): in 更多.
     case enter, rightClick, quality, pip, sound, network, privacy, home, share
 
     /// Not "streamBar", which 0.2.3 kept: its row had 操作 in place of most of these.
@@ -81,7 +81,7 @@ enum StreamBarItem: String, EditableItem {
 
     var startsHidden: Bool {
         switch self {
-        case .mouse, .keys, .split, .enter, .rightClick, .quality, .pip, .sound, .network, .privacy, .home, .share: return true
+        case .mouse, .split, .enter, .rightClick, .quality, .pip, .sound, .network, .privacy, .home, .share: return true
         default: return false
         }
     }

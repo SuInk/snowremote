@@ -12,7 +12,7 @@ class StreamBarTest {
 
     @Test fun neverEditedIsTheRowAsItComes() {
         assertEquals(standard.standard, standard)
-        assertEquals(listOf(APPS, DISPLAY, FILES, SKYDIVE, MICROPHONE, VOICE, KEYBOARD), standard.visible) // and 返回
+        assertEquals(listOf(APPS, DISPLAY, KEYS, FILES, SKYDIVE, MICROPHONE, VOICE, KEYBOARD), standard.visible) // and 返回
         assertEquals("", standard.saved)
     }
 
@@ -20,13 +20,13 @@ class StreamBarTest {
         val l = standard.show(ENTER).move(ENTER, -1).hide(APPS)
         val again = StreamBarLayout.of(l.saved)
         assertEquals(l, again)
-        assertEquals(listOf(DISPLAY, FILES, SKYDIVE, MICROPHONE, VOICE, ENTER, KEYBOARD), again.visible)
+        assertEquals(listOf(DISPLAY, KEYS, FILES, SKYDIVE, MICROPHONE, VOICE, ENTER, KEYBOARD), again.visible)
         assertEquals(APPS, again.hiddenItems.first())
     }
 
     @Test fun movesPastHiddenOnesAndStopsAtTheEnds() {
-        val l = standard.move(FILES, -1) // over 鼠标, 快捷键 and 分屏
-        assertEquals(listOf(APPS, FILES, DISPLAY), l.visible.take(3))
+        val l = standard.move(KEYS, -1) // over 鼠标
+        assertEquals(listOf(APPS, KEYS, DISPLAY), l.visible.take(3))
         assertEquals(APPS, l.move(APPS, -1).visible.first())
         assertEquals(KEYBOARD, l.move(KEYBOARD, 1).visible.last())
     }
@@ -59,7 +59,7 @@ class StreamBarTest {
     @Test fun rearrangeLeavesTheOthersWhereTheyAre() {
         // Skydive has nothing to do on this screen.
         val l = standard.rearrange(listOf(DISPLAY, APPS, FILES, KEYBOARD, VOICE))
-        assertEquals(listOf(DISPLAY, APPS, FILES, SKYDIVE, MICROPHONE, KEYBOARD, VOICE), l.visible)
+        assertEquals(listOf(DISPLAY, APPS, KEYS, FILES, SKYDIVE, MICROPHONE, KEYBOARD, VOICE), l.visible)
         assertEquals(l, l.rearrange(listOf(APPS, ENTER))) // 回车 isn't shown
     }
 

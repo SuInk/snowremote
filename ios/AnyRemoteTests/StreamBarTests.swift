@@ -6,7 +6,7 @@ final class StreamBarTests: XCTestCase {
     func testNeverEditedIsTheRowAsItComes() {
         let l = StreamBarLayout(saved: "")
         XCTAssertEqual(l, .standard)
-        XCTAssertEqual(l.visible, [.apps, .display, .files, .skydive, .microphone, .voice, .keyboard]) // and 返回
+        XCTAssertEqual(l.visible, [.apps, .display, .keys, .files, .skydive, .microphone, .voice, .keyboard]) // and 返回
         XCTAssertEqual(l.saved, "")
     }
 
@@ -17,14 +17,14 @@ final class StreamBarTests: XCTestCase {
         l.hide(.apps)
         let again = StreamBarLayout(saved: l.saved)
         XCTAssertEqual(again, l)
-        XCTAssertEqual(again.visible, [.display, .files, .skydive, .microphone, .voice, .enter, .keyboard])
+        XCTAssertEqual(again.visible, [.display, .keys, .files, .skydive, .microphone, .voice, .enter, .keyboard])
         XCTAssertEqual(again.hiddenItems.first, .apps)
     }
 
     func testMovesPastHiddenOnesAndStopsAtTheEnds() {
         var l = StreamBarLayout.standard
-        l.move(.files, by: -1) // over 鼠标, 快捷键 and 分屏
-        XCTAssertEqual(Array(l.visible.prefix(3)), [.apps, .files, .display])
+        l.move(.keys, by: -1) // over 鼠标
+        XCTAssertEqual(Array(l.visible.prefix(3)), [.apps, .keys, .display])
         l.move(.apps, by: -1)
         XCTAssertEqual(l.visible.first, .apps)
         l.move(.keyboard, by: 1)
@@ -63,7 +63,7 @@ final class StreamBarTests: XCTestCase {
     func testRearrangeLeavesTheOthersWhereTheyAre() {
         var l = StreamBarLayout.standard // Skydive and 说话 have nothing to do on this screen
         l.rearrange([.display, .apps, .files, .keyboard, .voice])
-        XCTAssertEqual(l.visible, [.display, .apps, .files, .skydive, .microphone, .keyboard, .voice])
+        XCTAssertEqual(l.visible, [.display, .apps, .keys, .files, .skydive, .microphone, .keyboard, .voice])
         let before = l
         l.rearrange([.apps, .enter]) // 回车 isn't shown
         XCTAssertEqual(l, before)

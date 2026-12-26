@@ -162,6 +162,7 @@ struct StreamView: View {
         }
         .onChange(of: typing) { _, up in
             active.keyboardUp = up
+            if !up, panel != .keys { active.command = false }
         }
         .onChange(of: splitActive) { _, _ in
             typing = false
@@ -758,7 +759,6 @@ private struct StreamControls<Back: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-        if typing, panel == nil, layout.hidden.contains(.keys) { keysAbove }
         Group {
             if over == .customize {
                 customRow
@@ -795,7 +795,7 @@ private struct StreamControls<Back: View>: View {
         .environment(\.barTurned, turned)
         .animation(.easeOut(duration: 0.15), value: open)
         .onChange(of: active.target.id) { _, _ in close() }
-        .onChange(of: typing) { _, on in if on, panel != .keys { close() } } // the keyboard needs the room
+        .onChange(of: typing) { _, on in if on { close() } } // the keyboard needs the room
         .frame(maxWidth: .infinity)
         .sheet(isPresented: $switching) { SwitcherSheet(current: session.target) }
         .sheet(isPresented: $networkShown) { NetworkStatusSheet(session: session) }
@@ -1344,7 +1344,12 @@ private struct StreamControls<Back: View>: View {
         Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             over = nil
-            panel = panel == p ? nil : p
+            if panel == p {
+                panel = nil
+            } else {
+                typing = false
+                panel = p
+            }
         } label: {
             BarIcon(symbol: symbol, on: panel == p)
         }
@@ -1352,23 +1357,6 @@ private struct StreamControls<Back: View>: View {
         .buttonBorderShape(.circle)
         .accessibilityLabel(label)
         .accessibilityAddTraits(panel == p ? .isSelected : [])
-    }
-
-    private func chip(_ title: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
-        Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            action()
-        } label: {
-            Text(title)
-                .font(.system(.subheadline, design: .rounded).weight(.semibold))
-                .padding(.horizontal, 6)
-                .quarterTurned(turned)
-                .frame(minWidth: 34, minHeight: 34)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain) // typed on: it stays put
-        .buttonBorderShape(.capsule)
-        .tint(selected ? .accentColor : .white)
     }
 
     // MARK: - What a button opens
@@ -1650,34 +1638,6 @@ private struct StreamControls<Back: View>: View {
                         .accessibilityAddTraits(held ? .isSelected : [])
                 }
             }
-        }
-    }
-
-    /// 快捷键 above the row while typing, when they have no button of their own.
-    private var keysAbove: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 0) {
-                keyChips
-            }
-            .padding(.horizontal, 10)
-        }
-        .foregroundStyle(.white)
-        .frame(height: turned ? 60 : 48)
-        .clipShape(Capsule())
-        .environment(\.inGlassBar, true)
-        .barGlass(Capsule())
-        .padding(.horizontal, 8)
-        .padding(.top, 6)
-    }
-
-    @ViewBuilder
-    private var keyChips: some View {
-        ForEach(keys, id: \.label) { k in
-            let held = k.isCommand && active.command
-            chip(k.label, selected: held) { press(k) }
-                .background(held ? Color.accentColor : .clear, in: Capsule())
-                .accessibilityLabel(k.label == "⌘" ? "Command" : k.label)
-                .accessibilityAddTraits(held ? .isSelected : [])
         }
     }
 
