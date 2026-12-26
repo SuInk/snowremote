@@ -70,6 +70,15 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
+    /// 画中画's layer, under the picture: the small window opens from it.
+    var pipLayer: CALayer? {
+        didSet {
+            guard pipLayer !== oldValue else { return }
+            oldValue?.removeFromSuperlayer()
+            if let pipLayer { layer.insertSublayer(pipLayer, at: 0) }
+            setNeedsLayout()
+        }
+    }
     private let imageLayer = CALayer()
     private let cursorLayer = CAShapeLayer()
     private let pointerLayer = CALayer()
@@ -188,6 +197,7 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        pipLayer?.frame = bounds
         layoutImage()
         CATransaction.commit()
     }
@@ -682,6 +692,7 @@ struct RemoteScreen: UIViewRepresentable {
         let v = RemoteScreenUIView()
         let s = session
         s.onImage = { [weak v] img in v?.show(img) }
+        v.pipLayer = s.pip?.layer
         v.onTap = { s.click(at: $0) }
         v.onRightClick = { s.click(at: $0, button: 1) }
         v.onDragBegin = { s.mouseDown(at: $0) }
@@ -693,7 +704,7 @@ struct RemoteScreen: UIViewRepresentable {
             s.onTouch?()
             return s.stopFling()
         }
-        v.onViewport = { size in DispatchQueue.main.async { s.viewport = size } }
+        v.onViewport = { size in DispatchQueue.main.async { s.measured(size) } }
         v.onShownWidth = { w in s.shownWidth = w }
         v.onCursor = { c, dragging in
             s.cursor = c

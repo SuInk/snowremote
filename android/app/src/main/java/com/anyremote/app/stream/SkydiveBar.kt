@@ -83,6 +83,7 @@ internal fun SkydiveBar(model: AppModel, askMic: () -> Unit, close: () -> Unit) 
     val context = LocalContext.current
     fun start(): Boolean {
         if (!voice.hasMicPermission()) {
+            PictureInPicture.goingTo()
             permission.launch(Manifest.permission.RECORD_AUDIO)
             return false
         }

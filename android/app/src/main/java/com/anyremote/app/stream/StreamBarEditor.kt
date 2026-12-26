@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.AddToHomeScreen
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AdsClick
 import androidx.compose.material.icons.outlined.NetworkCheck
+import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.FormatSize
@@ -73,6 +74,7 @@ val StreamBarItem.icon: ImageVector
         StreamBarItem.MICROPHONE -> Icons.Filled.GraphicEq
         StreamBarItem.VOICE -> Icons.Filled.Mic
         StreamBarItem.QUALITY -> Icons.Outlined.HighQuality
+        StreamBarItem.PIP -> Icons.Outlined.PictureInPictureAlt
         StreamBarItem.SOUND -> Icons.AutoMirrored.Outlined.VolumeUp
         StreamBarItem.DISPLAY -> Icons.Outlined.DesktopWindows
         StreamBarItem.MOUSE -> Icons.Outlined.Mouse

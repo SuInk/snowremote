@@ -31,6 +31,7 @@ enum class StreamBarItem(
     ENTER("enter", "回车", null, true),
     RIGHT_CLICK("rightClick", "右键", null, true),
     QUALITY("quality", "画质", null, true),
+    PIP("pip", "画中画", null, true),
     SOUND("sound", "声音", null, true),
     NETWORK("network", "网络状态", null, true),
     PRIVACY("privacy", "隐私屏保", null, true),
@@ -39,7 +40,7 @@ enum class StreamBarItem(
 
     val group: BarGroup
         get() = when (this) {
-            DISPLAY, QUALITY -> BarGroup.SCREEN
+            DISPLAY, QUALITY, PIP -> BarGroup.SCREEN
             APPS, SPLIT, HOME, SHARE -> BarGroup.WINDOW
             MOUSE, RIGHT_CLICK, KEYS, KEYBOARD, VOICE, FILES, SKYDIVE, MICROPHONE, ENTER -> BarGroup.CONTROL
             PRIVACY -> BarGroup.SAFETY

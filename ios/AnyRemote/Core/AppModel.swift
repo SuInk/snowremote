@@ -515,7 +515,29 @@ final class AppModel: ObservableObject {
         awakeTask = .invalid
     }
 
+    /// The remote screen's 画中画.
+    weak var pip: StreamPip?
+
     func wentToBackground() {
+        guard streaming != nil, pip?.goesOn() == true else { return leftForGood() }
+        // The picture goes on in the small window, and the connection with it: made again should it drop.
+        saveLastOpen()
+        stayAwake() // until the window is up
+        accountPoll?.cancel()
+        stopServing()
+    }
+
+    /// What is only for an app in front: looking for computers, and forwarded ports. Those listen on this
+    /// phone's loopback, where other apps could reach them.
+    private func stopServing() {
+        core?.stopDiscovery()
+        bonjour.stop()
+        services.stop()
+        core?.stopAllForwards()
+    }
+
+    /// In the background with nothing of the computer's on screen.
+    func leftForGood() {
         active = false
         watchForStuck() // the wait starts over on coming back
         if streaming != nil { saveLastOpen() } // the half hour counts from now
@@ -531,12 +553,7 @@ final class AppModel: ObservableObject {
         reconnectTask = nil
         onTopCheck?.cancel()
         onTopCheck = nil
-        core?.stopDiscovery()
-        bonjour.stop()
-        services.stop()
-        // Forwarded ports listen on this phone's loopback, where other apps could reach them: they
-        // live only while the app is in front.
-        core?.stopAllForwards()
+        stopServing()
         // Leaving the app: windows resized for the phone go back to their size on the computer.
         if (snapshot?.host.resizedWindows ?? 0) > 0 { restore(nil) }
     }

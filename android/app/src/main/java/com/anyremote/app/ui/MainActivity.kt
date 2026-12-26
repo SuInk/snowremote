@@ -14,6 +14,7 @@ import com.anyremote.app.core.RemoteAppLink
 import com.anyremote.app.core.appLinks
 import com.anyremote.app.core.chat
 import com.anyremote.app.core.files
+import com.anyremote.app.stream.PictureInPicture
 import com.anyremote.app.stream.streamEvents
 
 class MainActivity : ComponentActivity() {
@@ -40,6 +41,13 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleLink(intent)
+    }
+
+    /// To a page of another app that this one opens: not leaving for 画中画.
+    @Deprecated("Deprecated in Java")
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        PictureInPicture.goingTo()
+        @Suppress("DEPRECATION") super.startActivityForResult(intent, requestCode, options)
     }
 
     override fun onStart() {

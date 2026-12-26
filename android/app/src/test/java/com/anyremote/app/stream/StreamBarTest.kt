@@ -93,9 +93,9 @@ class StreamBarTest {
     }
 
     @Test fun moreIsSortedInRowsOfFour() {
-        val rows = BarGroup.rows(listOf(MOUSE, KEYS, SPLIT, ENTER, RIGHT_CLICK, QUALITY, SOUND, NETWORK, PRIVACY))
+        val rows = BarGroup.rows(listOf(MOUSE, KEYS, SPLIT, ENTER, RIGHT_CLICK, QUALITY, PIP, SOUND, NETWORK, PRIVACY))
         assertEquals(
-            listOf(listOf(QUALITY, SPLIT), listOf(MOUSE, KEYS, ENTER, RIGHT_CLICK), listOf(PRIVACY, SOUND, NETWORK, null)),
+            listOf(listOf(QUALITY, PIP, SPLIT), listOf(MOUSE, KEYS, ENTER, RIGHT_CLICK), listOf(PRIVACY, SOUND, NETWORK, null)),
             rows.map { r -> r.map { it.item } },
         )
         assertEquals(listOf("安全", "声音网络", null, null), rows[2].map { it.heading })
