@@ -86,8 +86,8 @@ func TestNewWindow(t *testing.T) {
 	saveSnap(t, tt, "home_new_window.png")
 	a.newUI.query = "textedit"
 	tt.Frame()
-	if tt.HasText("Notes") {
-		t.Errorf("search leaves %v", tt.Texts())
+	if !tt.HasText("TextEdit") {
+		t.Errorf("search hides TextEdit: %v", tt.Texts())
 	}
 	clickOn(t, tt, "TextEdit")
 	if a.newUI.open {

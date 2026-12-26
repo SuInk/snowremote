@@ -285,7 +285,7 @@ func (a *App) renderComputerTabs(c *ui.Context, d sideDevice, cur navPage) {
 	}
 	tabs := []tab{
 		{navDevices, tr("主页")}, {navWindows, tr("窗口")}, {navTerminals, tr("终端")},
-		{navChat, tr("会话")}, {navFiles, tr("文件")}, {navPorts, tr("端口转发")},
+		{navFiles, tr("文件")}, {navPorts, tr("端口转发")},
 	}
 	if d.kind == devPC && d.pc.server {
 		tabs = slices.DeleteFunc(tabs, func(tb tab) bool { return tb.pg == navWindows })
@@ -369,6 +369,45 @@ func (a *App) renderBarActions(c *ui.Context, d sideDevice, cur navPage) {
 			a.barSort(c, "ports", portSorts(), nil)
 		}
 	}
+	if cur == navDevices || cur == navWindows || cur == navTerminals || cur == navFiles || cur == navPorts || cur == navChat {
+		open := (cur == navDevices && !a.settings.HomeChatHidden && a.homeChat) || cur == navChat
+		t := c.Theme()
+		lbl := tr("传输与剪贴板")
+		if cur == navDevices && a.settings.HomeChatHidden {
+			lbl = tr("显示会话")
+		}
+		b := ui.ButtonBase(c.Key("home-chat-toggle")).Height(28).Padding(0, 10).Radius(8).Gap(6).Center().Shrink(0).
+			Label(lbl).Tooltip(lbl).Selected(open).FocusRing(false)
+		fg, bg := t.Text.Alpha(0.86), macButtonFill(t, b.Hovered())
+		border := t.Text.Alpha(0.10)
+		if open {
+			accent := macAccent(t)
+			fg, bg, border = accent, accent.Alpha(0.15), accent.Alpha(0.32)
+		}
+		b.Background(bg).Border(0.5, border)
+		b.Children(func() {
+			sf(c, "bubble.left.and.text.bubble.right", svgChat, 12.5).Color(fg)
+			ui.Text(c, tr("传输与剪贴板")).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
+			if !open && connected && a.chatUnread > 0 {
+				ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(t.Danger)
+			}
+		})
+		if b.Clicked() {
+			switch {
+			case cur == navDevices && a.settings.HomeChatHidden:
+				a.showHomeChat(true)
+			case cur == navDevices && a.homeChat:
+				a.showHomeChat(false)
+			case cur == navChat:
+				a.openTab(d, navDevices)
+			default:
+				a.openTab(d, navChat)
+			}
+		}
+		if cur == navDevices && (connected || (d.kind == devPC && a.connecting && a.desiredEndpoint == d.pc.ep) || offline) {
+			ui.Box(c).Width(0.5).Height(16).Margin(0, 4).Shrink(0).Background(t.Text.Alpha(0.14))
+		}
+	}
 	switch {
 	case offline:
 		a.renderWakeButton(c, d)
@@ -387,9 +426,6 @@ func (a *App) renderBarActions(c *ui.Context, d sideDevice, cur navPage) {
 		}
 	case cur == navDevices && d.kind == devPC:
 		a.deviceMenuButton(c, d, "bar-more")
-	}
-	if cur == navDevices && a.settings.HomeChatHidden && barIcon(c, "home-chat-show", "sidebar.right", svgSideRight, tr("显示会话"), false).Clicked() {
-		a.showHomeChat(true)
 	}
 }
 

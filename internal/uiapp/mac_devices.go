@@ -640,13 +640,13 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 		if f.chatW == 0 && !a.settings.HomeChatHidden { // else it is what the conversation is for
 			a.renderPreviewFootStrip(c, d, f.picW, connected)
 		}
-		room := f.room - f.picH - 2*homeGap - 44
-		a.renderHomeNew(c, d, f.picW)
 		if a.showsStats(d) {
 			a.renderHomeStats(c, f.picW)
-			room -= statsHigh + homeGap
 		}
-		a.renderHomeTiles(c, d, terms, f.picW, room)
+		a.renderHomeTerminalsSection(c, d, terms, f.picW)
+		if !d.pc.server {
+			a.renderHomeWindowsSection(c, d, f.picW)
+		}
 	})
 }
 
@@ -772,13 +772,46 @@ func (a *App) renderDesktopPreviewStage(
 			dim = backdrop.AnimateTo("dim", dim, ui.Animation{Duration: 140 * time.Millisecond, NonMotion: true})
 			ui.Box(c).Fill().Background(ui.RGBA(0, 0, 0, dim))
 
-			label := tr("进入桌面")
-			if connecting {
-				label = tr("正在连接…")
+			if screen != nil {
+				ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(88).
+					Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.72), 180)
 			}
-			if previewEnter(c, "dev-card-enter", label, connected, connecting, canvasHover).Clicked() && !connecting {
-				openDesktopMode(false)
+
+			bottom := float32(14)
+			if connected {
+				bottom = previewEnterLive
 			}
+			ui.Row(c).Absolute().Left(16).Right(14).Bottom(bottom).AlignItems(ui.Center).Gap(10).Children(func() {
+				if w >= 420 && connected {
+					if disp, ok := a.chosenDisplay(); ok && disp.Bounds.Width > 0 && disp.Bounds.Height > 0 {
+						info := fmt.Sprintf("%s · %d × %d", tr("主显示器"), int(disp.Bounds.Width), int(disp.Bounds.Height))
+						ui.Text(c, info).FontSize(12).FontWeight(500).FontFeatures("tnum").TextColor(ui.RGBA(255, 255, 255, 0.86)).SingleLine()
+					}
+				}
+				ui.Spacer(c)
+				if !connecting {
+					vo := ui.ButtonBase(c.Key("dev-card-viewonly")).Height(previewActionH).Padding(0, 14).Radius(10).Shrink(0).
+						Center().Label(tr("仅观看")).FocusRing(false)
+					voBg := ui.RGBA(255, 255, 255, 0.14)
+					if vo.Hovered() {
+						voBg = ui.RGBA(255, 255, 255, 0.24)
+					}
+					vo.Background(voBg).Border(0.5, ui.RGBA(255, 255, 255, 0.22))
+					vo.Children(func() {
+						ui.Text(c, tr("仅观看")).FontSize(13).FontWeight(500).TextColor(ui.RGB(255, 255, 255)).SingleLine()
+					})
+					if vo.Clicked() {
+						openDesktopMode(true)
+					}
+				}
+				label := tr("进入桌面")
+				if connecting {
+					label = tr("正在连接…")
+				}
+				if previewEnter(c, "dev-card-enter", label, connected, connecting, canvasHover).Clicked() && !connecting {
+					openDesktopMode(false)
+				}
+			})
 		})
 		if backdrop.Clicked() && !connecting {
 			openDesktopMode(false)
@@ -834,38 +867,31 @@ func (a *App) renderDesktopPreviewStage(
 	})
 }
 
-// previewEnter is 进入桌面 at the picture's bottom right: dark glass, which stands on any picture
-// without outshining it. Over a live screen it keeps clear of the taskbar or the Dock there. hot lights
-// it from outside, as when the pointer is over the picture.
+// previewEnter is the crisp high-contrast white capsule button 进入桌面 at the picture's bottom right.
 func previewEnter(c *ui.Context, key, label string, live, busy, hot bool) ui.Element {
-	bottom := float32(14)
-	if live {
-		bottom = previewEnterLive
-	}
-	b := ui.ButtonBase(c.Key(key)).Absolute().Right(14).Bottom(bottom).Height(previewActionH).Padding(0, 5, 0, 18).Radius(999).Gap(12).
+	b := ui.ButtonBase(c.Key(key)).Height(previewActionH).Padding(0, 16, 0, 18).Radius(10).Gap(8).Shrink(0).
 		AlignItems(ui.Center).Label(label).FocusRing(false)
-	fill, nudge := ui.RGBA(18, 20, 28, 0.84), float32(0) // no clearer: a live screen has text there
+	fill, nudge := ui.RGB(255, 255, 255), float32(0)
 	if (b.Hovered() || hot) && !busy {
-		fill, nudge = ui.RGBA(18, 20, 28, 0.96), 2 // the arrow leans the way it leads
+		fill, nudge = ui.Hex("#F0F2F7"), 2
 	}
 	b.Background(b.AnimateColor("enter-bg", fill, ui.Animation{Duration: 120 * time.Millisecond})).
-		Border(0.5, ui.RGBA(255, 255, 255, 0.34)).Shadow(0, 4, 16, 0, ui.RGBA(0, 0, 0, 0.28))
+		Shadow(0, 4, 16, 0, ui.RGBA(0, 0, 0, 0.34))
 	pose := ui.Pose{}
 	if b.Pressed() {
 		pose.Scale = 0.96
 	}
 	b.AnimatePose(pose, ui.Snappy)
 	b.Children(func() {
-		ui.Text(c, label).FontSize(13.5).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
-		ui.Box(c).Size(30, 30).Radius(15).Center().Shrink(0).Background(ui.RGBA(255, 255, 255, 0.95)).Children(func() {
-			if busy {
-				ui.Spinner(c).Size(14, 14).TextColor(ui.RGB(24, 26, 34))
-				return
-			}
+		if busy {
+			ui.Spinner(c).Size(14, 14).TextColor(ui.RGB(24, 26, 34))
+		}
+		ui.Text(c, label).FontSize(13.5).FontWeight(600).TextColor(ui.Hex("#111216")).SingleLine()
+		if !busy {
 			ui.Box(c.Key("enter-arrow")).Center().AnimatePose(ui.Pose{X: nudge}, ui.Snappy).Children(func() {
-				sf(c, "arrow.right", svgArrowRight, 13).Color(ui.RGB(24, 26, 34))
+				sf(c, "arrow.right", svgArrowRight, 13).Color(ui.Hex("#111216"))
 			})
-		})
+		}
 	})
 	return b
 }
