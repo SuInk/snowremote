@@ -69,6 +69,7 @@ func (a *App) buildDeviceMenu(c *ui.Context, m *ui.Menu, d sideDevice) {
 		}
 		m.Separator()
 		a.copyMenuItems(c, m, d.name, phoneAddrs(d.phone))
+		a.clearRecordsItem(m, d)
 		if a.phoneControlling(d.phone) {
 			m.Separator()
 			if m.Item(tr("断开连接")).Danger().Chosen() {

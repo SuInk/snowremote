@@ -254,23 +254,34 @@ func (a *App) renderSignedOutCard(c *ui.Context, alone bool) {
 	})
 }
 
-// clearAsk is the computer whose records 清除记录 asks about.
+// clearAsk is the device whose records 清除记录 asks about.
 type clearAsk struct {
-	open       bool
-	host, name string
+	open  bool
+	hosts []string // its IDs: a phone can have several
+	name  string
+	phone bool
 }
 
 // clearRecordsItem is 清除记录, once there is something kept.
 func (a *App) clearRecordsItem(m *ui.Menu, d sideDevice) {
-	if id := orderID(d); id != "" && a.hasRecords(id) && m.Item(tr("清除记录…")).Chosen() {
-		a.clearRecordsAsk = clearAsk{true, id, d.name}
+	ids := []string{orderID(d)}
+	if d.kind == devPhone {
+		ids = a.phoneIDs(d.phone)
+	}
+	kept := slices.ContainsFunc(ids, func(id string) bool { return id != "" && a.hasRecords(id) })
+	if kept && m.Item(tr("清除记录…")).Chosen() {
+		a.clearRecordsAsk = clearAsk{true, ids, d.name, d.kind == devPhone}
 	}
 }
 
 func (a *App) renderClearRecordsSheet(c *ui.Context) {
 	ask := &a.clearRecordsAsk
+	text := tr("这台 Mac 上存的传输记录、终端内容和窗口画面会删掉，还没发出去的消息也会删掉，不能恢复。那台电脑上的东西不受影响。")
+	if ask.phone {
+		text = tr("和这台手机互传文件的记录会删掉，不能恢复。文件本身不受影响。")
+	}
 	macDialog(c, &ask.open, fmt.Sprintf(tr("清除“%s”的记录？"), ask.name),
-		tr("这台 Mac 上存的传输记录、终端内容和窗口画面会删掉，还没发出去的消息也会删掉，不能恢复。那台电脑上的东西不受影响。"), func() {
+		text, func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)
 				if macButton(c.Key("clrec-cancel"), tr("取消"), false).Clicked() {
@@ -278,7 +289,9 @@ func (a *App) renderClearRecordsSheet(c *ui.Context) {
 				}
 				if dangerButton(c, "clrec-go", tr("清除")) {
 					ask.open = false
-					a.clearRecords(ask.host)
+					for _, id := range ask.hosts {
+						a.clearRecords(id)
+					}
 					c.Toast(tr("已清除记录"))
 				}
 			})

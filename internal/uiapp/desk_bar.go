@@ -167,6 +167,8 @@ func (a *App) computerLine(c *ui.Context, d sideDevice) (string, ui.Color) {
 		line += " · " + a.computerRouteSummary(d, true)
 		if a.rttMs > 0 {
 			line += fmt.Sprintf(" · %d ms", a.rttMs)
+		} else if len(a.rttHistory) > 0 {
+			line += " · < 1 ms"
 		}
 		return line, col
 	case a.isDeviceLocked(d):
@@ -223,7 +225,11 @@ func (a *App) renderComputerBar(c *ui.Context, d sideDevice, rightInset float32)
 					sf(c, "chevron.down", svgChevronDown, 9).Color(t.TextMuted)
 				}
 			})
-			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+			state := ui.Row(c.Key("bar-state")).AlignSelf(ui.Start).Gap(5).AlignItems(ui.Center)
+			if tip := a.connectionDetail(d); tip != "" {
+				state.Tooltip(tip)
+			}
+			state.Children(func() {
 				statusDotSmall(c, dot)
 				ui.Text(c, line).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine().Shrink(1).MinWidth(0)
 			})

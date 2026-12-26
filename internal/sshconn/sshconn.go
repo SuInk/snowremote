@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -28,6 +29,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
+
+	"anyremote/internal/tailnet"
 )
 
 // Host is a server the user added.
@@ -89,8 +92,9 @@ func (h Host) DisplayLabel() string {
 		return n
 	}
 	addr := strings.TrimSpace(h.Addr)
-	if ip := net.ParseIP(addr); ip != nil {
-		if v4 := ip.To4(); v4 != nil {
+	if ip, err := netip.ParseAddr(addr); err == nil { // with a zone too: fe80::1%en0
+		if ip = ip.Unmap(); ip.Is4() {
+			v4 := ip.As4()
 			return strconv.Itoa(int(v4[0])) + ".•••." + strconv.Itoa(int(v4[3]))
 		}
 		parts := strings.Split(addr, ":")
@@ -120,14 +124,15 @@ func (h Host) Summary() string {
 	}
 }
 
-// Target is user@addr, with the port when it isn't 22.
+// Target is user@addr, with the port when it isn't the usual one: user@[2001:db8::1]:2222 for an
+// IPv6 address.
 func (h Host) Target() string {
 	t := h.Addr
+	if h.Port != 0 && h.Port != h.DefaultPort() {
+		t = h.hostPort()
+	}
 	if h.User != "" {
 		t = h.User + "@" + t
-	}
-	if h.Port != 0 && h.Port != h.DefaultPort() {
-		t += ":" + strconv.Itoa(h.Port)
 	}
 	return t
 }
@@ -138,6 +143,41 @@ func (h Host) hostPort() string {
 		p = h.DefaultPort()
 	}
 	return net.JoinHostPort(strings.TrimSpace(h.Addr), strconv.Itoa(p))
+}
+
+// ErrBadAddr: what was typed as the server's address can't be one.
+var ErrBadAddr = errors.New("sshconn: bad address")
+
+// typedAddr undoes what a Chinese keyboard makes of an address.
+var typedAddr = strings.NewReplacer("。", ".", "．", ".", "：", ":", "【", "[", "】", "]", "［", "[", "］", "]")
+
+// splitAddr is the host and port of an address as typed: a name or an IP address, with a port or
+// without (0). An IPv6 address is taken bare or in brackets, and with a port in brackets only
+// ([2001:db8::1]:2222); the host comes back without them.
+func splitAddr(typed string) (host string, port int, err error) {
+	s := typedAddr.Replace(strings.TrimSpace(typed))
+	bare := s
+	if strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]") {
+		bare = s[1 : len(s)-1]
+	}
+	if _, err := netip.ParseAddr(bare); err == nil {
+		return bare, 0, nil
+	}
+	if !strings.ContainsAny(s, ":[]") {
+		return s, 0, nil
+	}
+	h, p, err := net.SplitHostPort(s)
+	if err != nil || h == "" {
+		return "", 0, ErrBadAddr
+	}
+	if _, err := netip.ParseAddr(h); err != nil && strings.Contains(h, ":") {
+		return "", 0, ErrBadAddr
+	}
+	n, err := strconv.Atoi(p)
+	if err != nil || n < 1 || n > 65535 {
+		return "", 0, ErrBadAddr
+	}
+	return h, n, nil
 }
 
 // Errors Dial returns for the user to act on.
@@ -194,6 +234,14 @@ func Open(dir string) (*Store, error) {
 			return nil, fmt.Errorf("sshconn: %w", err)
 		}
 		s.hosts = f.Hosts
+		for i, h := range s.hosts { // kept as typed before Save took addresses apart
+			if addr, port, err := splitAddr(h.Addr); err == nil {
+				s.hosts[i].Addr = addr
+				if port != 0 {
+					s.hosts[i].Port = port
+				}
+			}
+		}
 		if f.Known != nil {
 			s.known = f.Known
 		}
@@ -238,13 +286,22 @@ func (s *Store) Host(id string) (Host, bool) {
 	return Host{}, false
 }
 
-// Save adds h, or changes the host with its ID, and returns it as kept.
+// Save adds h, or changes the host with its ID, and returns it as kept. A port typed with the address
+// (example.com:2222, [2001:db8::1]:2222) goes before h.Port.
 func (s *Store) Save(h Host) (Host, error) {
 	h.Addr = strings.TrimSpace(h.Addr)
 	h.User = strings.TrimSpace(h.User)
 	h.Name = strings.TrimSpace(h.Name)
 	if h.Addr == "" {
 		return h, errors.New("sshconn: no address")
+	}
+	addr, port, err := splitAddr(h.Addr)
+	if err != nil {
+		return h, err
+	}
+	h.Addr = addr
+	if port != 0 {
+		h.Port = port
 	}
 	if h.Kind == KindSSH {
 		h.Kind = ""
@@ -452,8 +509,10 @@ func (s *Store) Dial(ctx context.Context, h Host, o Options) (*Session, error) {
 			return hostErr
 		},
 	}
-	d := net.Dialer{Timeout: o.Timeout}
-	raw, err := d.DialContext(ctx, "tcp", hp)
+	// Through the app's own Tailscale or WireGuard network when the server is on it, as VNC and RDP.
+	dctx, cancel := context.WithTimeout(ctx, o.Timeout)
+	raw, err := tailnet.DialContext(dctx, "tcp", hp)
+	cancel()
 	if err != nil {
 		return nil, err
 	}

@@ -12,7 +12,8 @@ import (
 	"anyremote/internal/transport"
 )
 
-// The ways a picture can go to a device, best first: WebRTC around any tunnel, UDP on the tailnet,
+// The ways a picture can go to a device, best first: WebRTC around any tunnel, UDP on the tailnet or
+// the local network the connection itself goes over,
 // and the WebSocket, which always works but holds everything behind a lost packet.
 const (
 	wayNone int32 = iota
@@ -132,7 +133,7 @@ func (c *clientConn) describeStream(st *protocol.StreamStats, way int32) {
 }
 
 // handlePictureUDP opens a socket for the pictures of a device that is on this connection over the
-// tailnet, on the very address it came to: nothing opens on any other network.
+// tailnet or the local network, on the very address it came to: nothing opens on any other network.
 func (c *clientConn) handlePictureUDP(req protocol.PictureUDP, reqID string) {
 	var udp *transport.UDPSender
 	answer := protocol.PictureUDP{}
@@ -162,7 +163,7 @@ func (c *clientConn) handlePictureUDP(req protocol.PictureUDP, reqID string) {
 func (c *clientConn) listenPictures() (net.PacketConn, *net.TCPAddr) {
 	local, ok1 := c.ws.LocalAddr().(*net.TCPAddr)
 	from, ok2 := c.ws.RemoteAddr().(*net.TCPAddr)
-	if c.sec == nil || !ok1 || !ok2 || !tailnet.IsTailnetHost(from.AddrPort().Addr().Unmap().String()) {
+	if c.sec == nil || !ok1 || !ok2 || !tailnet.PictureNet(from.AddrPort().Addr()) {
 		return nil, nil
 	}
 	pc, err := c.srv.listenUDP(local.AddrPort())

@@ -603,6 +603,10 @@ func (a *App) saveSSHForm() {
 	}
 	adding := f.id == ""
 	h, err := st.Save(sshconn.Host{ID: f.id, Name: f.name, Addr: addr, Port: port, User: user, Auth: auth, Kind: f.proto()})
+	if errors.Is(err, sshconn.ErrBadAddr) {
+		f.err = tr("地址写得不对。IPv6 带端口时要写成 [2001:db8::1]:2222")
+		return
+	}
 	if err != nil {
 		f.err = err.Error()
 		return

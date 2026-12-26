@@ -58,7 +58,7 @@ struct TerminalTab: Identifiable, Equatable {
 }
 
 /// One of the computer's terminals, laid out as a remote window is: the terminals as tabs on top, the
-/// keys a phone lacks in a row, and 返回, 切换, 说话 (with an agent in it), 操作 and 键盘 at the bottom.
+/// keys a phone lacks in a row, and 返回, 切换, 听写 (with an agent in it), 操作 and 键盘 at the bottom.
 /// While typing, only the row of keys is left above the keyboard.
 struct TerminalScreen: View {
     @EnvironmentObject private var model: AppModel
@@ -88,7 +88,8 @@ struct TerminalScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             tabBar
-            TerminalHost(session: session, core: model.core, remote: remote, font: TerminalFont(rawValue: fontSize) ?? .medium) {
+            TerminalHost(session: session, core: model.core, remote: remote, font: TerminalFont(rawValue: fontSize) ?? .medium,
+                         hold: typing || voice.phase != .idle) {
                 leave()
             }
             .id(session.sessionID)
@@ -227,7 +228,7 @@ struct TerminalScreen: View {
                 HStack(spacing: 0) {
                     button("chevron.left", "返回") { leave() }
                     button("square.grid.2x2", "切换", on: panel == .terminals) { panel = panel == .terminals ? nil : .terminals }
-                    if canSpeak { button("mic", "说话") { speak() } }
+                    if canSpeak { button("mic", "听写") { speak() } }
                     button("hand.tap", "操作", on: panel == .actions) { panel = panel == .actions ? nil : .actions }
                     button("keyboard", "键盘") {
                         panel = nil
@@ -245,7 +246,7 @@ struct TerminalScreen: View {
 
     private func speak() {
         panel = nil
-        voice.start(model)
+        voice.start(model, hears: live?.voice == .audio)
     }
 
     private func button(_ symbol: String, _ name: String, on: Bool = false, action: @escaping () -> Void) -> some View {
@@ -282,7 +283,8 @@ struct TerminalScreen: View {
                 .padding(.horizontal, 8)
             }
             if typing {
-                if canSpeak { pinned("mic.fill", "说话") { speak() } }
+                if canSpeak { pinned("mic.fill", "听写") { speak() } }
+                pinned("doc.on.clipboard", "粘贴") { remote.view?.paste(nil) }
                 pinned("keyboard.chevron.compact.down", "收起键盘") { remote.keyboard(false) }
             }
         }
@@ -471,6 +473,8 @@ final class TerminalRemote: ObservableObject {
     /// Taps go to a program in it that takes a mouse.
     @Published var mouse = true { didSet { view?.allowMouseReporting = mouse } }
     @Published fileprivate(set) var cols = 0
+    /// The terminal's size, for the next one shown while the keyboard is up.
+    fileprivate var size = CGSize.zero
     /// Whether the next terminal shown comes up with the keyboard.
     var keyboardNext = true
 
@@ -518,16 +522,97 @@ extension TerminalView {
     }
 }
 
+/// Holds a terminal at its size while the keyboard is up: one that shrank would have the program in it
+/// draw everything anew in half the lines. It moves up instead, as far as the line typed in needs.
+final class TerminalFrame: UIView {
+    let terminal: TerminalView
+    var onSize: (CGSize) -> Void = { _ in }
+    /// Something is in front of it for now: the size stays.
+    var hold = false { didSet { if hold != oldValue { setNeedsLayout() } } }
+    private var size: CGSize
+    private var up: CGFloat = 0
+    private var settling = false
+    private var following = false
+
+    init(_ terminal: TerminalView, size: CGSize = .zero) {
+        self.terminal = terminal
+        self.size = size
+        super.init(frame: .zero)
+        clipsToBounds = true
+        addSubview(terminal)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    /// How far up a terminal goes, from where it is, so that the line typed in, with a few below it,
+    /// is in sight.
+    static func up(from now: CGFloat, row: Int, line: CGFloat, height: CGFloat, shown: CGFloat) -> CGFloat {
+        let top = CGFloat(row) * line, bottom = top + 4 * line
+        var up = now
+        if bottom > up + shown { up = bottom - shown }
+        if top < up { up = top }
+        return min(max(up, 0), max(height - shown, 0))
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if bounds.width != size.width { take() } else if bounds.height != size.height, !hold { settle() }
+        place()
+    }
+
+    private func take() {
+        size = bounds.size
+        if size.width > 0 { onSize(size) }
+    }
+
+    /// The keyboard and the buttons under the terminal don't come and go at the same moment.
+    private func settle() {
+        guard !settling else { return }
+        settling = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self else { return }
+            settling = false
+            guard !hold, bounds.size != size else { return }
+            take()
+            place()
+        }
+    }
+
+    private func place() {
+        let rows = terminal.getTerminal().rows
+        let line = rows > 0 ? terminal.getOptimalFrameSize().height / CGFloat(rows) : 0
+        up = Self.up(from: up, row: terminal.getTerminal().getCursorLocation().y, line: line, height: size.height, shown: bounds.height)
+        let f = CGRect(x: 0, y: -up, width: size.width, height: size.height)
+        if terminal.frame != f { terminal.frame = f }
+    }
+
+    /// Something was written: once it is all there, on to where the caret is.
+    func follow() {
+        guard bounds.height < size.height, !following else { return }
+        following = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            self?.following = false
+            self?.place()
+        }
+    }
+}
+
+extension TerminalView {
+    func showCaret() { (superview as? TerminalFrame)?.follow() }
+}
+
 private struct TerminalHost: UIViewRepresentable {
     let session: TermSession
     let core: MobilecoreCore?
     let remote: TerminalRemote
     let font: TerminalFont
+    /// The keyboard or the bar for speaking takes some of its place for now (TerminalFrame).
+    let hold: Bool
     let back: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(core: core, remote: remote, back: back) }
 
-    func makeUIView(context: Context) -> TerminalView {
+    func makeUIView(context: Context) -> TerminalFrame {
         let c = context.coordinator
         let tv = TerminalView.anyRemote(delegate: c)
         tv.inputAccessoryView = nil // the screen has its own row of keys
@@ -543,14 +628,19 @@ private struct TerminalHost: UIViewRepresentable {
         tv.panGestureRecognizer.require(toFail: edge)
         c.openWhenLaidOut(session.sessionID)
         if remote.keyboardNext { DispatchQueue.main.async { _ = tv.becomeFirstResponder() } }
-        return tv
+        let frame = TerminalFrame(tv, size: hold ? remote.size : .zero)
+        frame.hold = hold
+        frame.onSize = { [weak remote] in remote?.size = $0 }
+        return frame
     }
 
-    func updateUIView(_ tv: TerminalView, context: Context) {
+    func updateUIView(_ frame: TerminalFrame, context: Context) {
+        frame.hold = hold
+        let tv = frame.terminal
         if tv.font.pointSize != CGFloat(font.rawValue) { tv.font = font.font }
     }
 
-    static func dismantleUIView(_ tv: TerminalView, coordinator: Coordinator) {
+    static func dismantleUIView(_ frame: TerminalFrame, coordinator: Coordinator) {
         coordinator.close()
     }
 
@@ -618,7 +708,10 @@ private struct TerminalHost: UIViewRepresentable {
         func onOutput(_ data: Data?) {
             guard let data, !data.isEmpty else { return }
             let bytes = [UInt8](data)
-            DispatchQueue.main.async { [weak self] in self?.view?.feed(byteArray: bytes[...]) }
+            DispatchQueue.main.async { [weak self] in
+                self?.view?.feed(byteArray: bytes[...])
+                self?.view?.showCaret()
+            }
         }
 
         func onClosed() {}

@@ -36,7 +36,7 @@ func (a *App) renderInputBlocked(c *ui.Context) {
 				ui.Text(c, tr("鼠标键盘暂时没反应")).FontSize(13).FontWeight(600).TextColor(ui.RGB(245, 245, 248))
 				ui.Text(c, fmt.Sprintf(tr("最前面的「%s」有管理员权限，Windows 不让 AnyRemote 操作它。"), shortName(by))).
 					FontSize(12).TextColor(ui.RGBA(235, 235, 240, 0.85))
-				ui.Text(c, tr("请在那台电脑上把它最小化或关掉，或者用管理员身份运行 AnyRemote。")).
+				ui.Text(c, tr("请在那台电脑上打开 AnyRemote 设置里的「控制管理员窗口和锁屏」，或者把这个窗口最小化、关掉。")).
 					FontSize(12).TextColor(ui.RGBA(235, 235, 240, 0.85))
 			})
 			x := ui.ButtonBase(c.Key("ds-blocked-close")).Size(24, 24).Shrink(0).Radius(12).Center().Label(tr("关闭提示")).FocusRing(false)

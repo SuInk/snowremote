@@ -19,7 +19,7 @@ extension EditableItem {
 /// A button of the row under a remote screen (StreamControls). 返回 and 更多 aren't: they always stay.
 enum StreamBarItem: String, EditableItem {
     // In the order the row has until it is edited.
-    case apps, display, mouse, keys, split, files, skydive, voice, keyboard
+    case apps, display, mouse, keys, split, files, skydive, microphone, voice, keyboard
     // Not in the row until added (startsHidden): in 更多, and 快捷键 come with the keyboard too.
     case paste, enter, rightClick, quality, sound, network, privacy, home, share
 
@@ -28,14 +28,15 @@ enum StreamBarItem: String, EditableItem {
 
     var title: String {
         switch self {
-        case .apps: return "应用"
+        case .apps: return "切换"
         case .display: return "屏幕"
         case .mouse: return "鼠标"
         case .keys: return "快捷键"
         case .split: return "分屏"
         case .files: return "传文件"
         case .skydive: return "Skydive"
-        case .voice: return "说话"
+        case .microphone: return "说话"
+        case .voice: return "听写"
         case .keyboard: return "键盘"
         case .paste: return "粘贴"
         case .enter: return "回车"
@@ -58,6 +59,7 @@ enum StreamBarItem: String, EditableItem {
         case .split: return "rectangle.split.1x2"
         case .files: return "paperclip"
         case .skydive: return "sparkles"
+        case .microphone: return "waveform"
         case .voice: return "mic"
         case .keyboard: return "keyboard"
         case .paste: return "doc.on.clipboard"
@@ -115,7 +117,7 @@ extension StreamBarItem {
         switch self {
         case .display, .quality: return .screen
         case .apps, .split, .home, .share: return .window
-        case .mouse, .rightClick, .keys, .keyboard, .voice, .files, .skydive, .paste, .enter: return .control
+        case .mouse, .rightClick, .keys, .keyboard, .voice, .files, .skydive, .microphone, .paste, .enter: return .control
         case .privacy: return .safety
         case .sound, .network: return .soundAndNetwork
         }

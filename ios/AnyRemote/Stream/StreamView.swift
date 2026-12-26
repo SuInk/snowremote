@@ -1,3 +1,5 @@
+import AVFoundation
+import Combine
 import SwiftUI
 
 /// A computer window, full screen, to watch and operate.
@@ -8,6 +10,9 @@ struct StreamView: View {
     @StateObject private var session: StreamSession
     @State private var typing = false
     @State private var skydive = false
+    /// 说话: the phone's microphone as the computer's, until it is stopped.
+    @StateObject private var mic = LiveMicrophone()
+    @State private var askMic = false
     @StateObject private var voice = VoiceInput()
     /// A second window shown below the first (split screen), and whether it's the one being
     /// operated (keys, typing, files go to the active pane).
@@ -59,19 +64,20 @@ struct StreamView: View {
                 TrackpadPanel(session: session)
                     .frame(maxHeight: 330)
             }
+            if mic.active { LiveMicStatus(mic: mic) }
             // Bottom, everything in one row, the part picked shown in its place: switching apps, how
             // it shows, the mouse, keys, split screen, files and typing. While typing, it rides on
             // the keyboard and every key goes straight to the computer.
             Group {
                 if skydive {
-                    SkydiveBar { skydive = false }
+                    SkydiveBar(mic: mic, askMic: $askMic) { skydive = false }
                 } else if voice.phase != .idle {
                     // Speaking to the window, in the row's place and as tall: a picture that changed
                     // height would have the computer reshape its window or screen.
                     VoiceBar(voice: voice, target: voiceTarget, pressEnter: { active.key("enter") }, onToggleAutoSubmit: { voiceToggleTick &+= 1 })
                         .frame(height: streamRowHeight + 12)
                 } else {
-                    StreamControls(session: session, active: active, voice: voice, skydive: $skydive, typing: $typing, panel: $panel,
+                    StreamControls(session: session, active: active, voice: voice, mic: mic, askMic: $askMic, skydive: $skydive, typing: $typing, panel: $panel,
                                    status: connectionText, appLink: appLink, homeScreenHelp: $homeScreenHelp,
                                    below: split?.target.window.windowID) { t in
                         if let t { openSplit(t) } else { closeSplit() }
@@ -103,7 +109,9 @@ struct StreamView: View {
         .onAppear {
             session.start()
         }
+        .modifier(LiveMicPrompts(mic: mic, ask: $askMic))
         .onDisappear {
+            mic.stop()
             voice.cancel()
             split?.stop()
             session.stop()
@@ -111,7 +119,12 @@ struct StreamView: View {
         .onChange(of: typing) { _, up in
             active.keyboardUp = up
         }
-        .onChange(of: splitActive) { _, _ in typing = false }
+        .onChange(of: splitActive) { _, _ in
+            typing = false
+            session.command = false
+            split?.command = false
+        }
+        .onChange(of: panel) { _, now in if now != .keys, !typing { active.command = false } } // ⌘ isn't seen any more
         .onChange(of: active.target.id) { _, _ in voice.cancel() } // what was said was for the other window
         .onChange(of: model.textBoxClicked.count) { _, _ in
             // Tapped into a text box on the computer: bring up the keyboard to type into it.
@@ -126,6 +139,7 @@ struct StreamView: View {
             }
         }
         .onChange(of: model.connection.phase) { old, new in
+            if new != .connected { mic.stop() }
             if new == .connected, old != .connected { resumeAll() }
         }
         .onChange(of: model.snapshot?.host.screenLocked ?? false) { wasLocked, locked in
@@ -161,8 +175,8 @@ struct StreamView: View {
     private func pane(_ s: StreamSession, isActive: Bool) -> some View {
         ZStack(alignment: .topTrailing) {
             RemoteScreen(session: s, pointerPicture: model.pointerPicture)
-            if networkPinned, s === session, s.hasPicture, !lockCovers {
-                NetworkStatusCorner(status: NetworkStatus(model: model, session: s))
+            if s === session, s.hasPicture, !lockCovers {
+                NetworkStatusOverlay(session: s, pinned: networkPinned)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             if lockCovers {
@@ -365,14 +379,13 @@ private struct DirectTyping: UIViewRepresentable {
 
     func makeUIView(context: Context) -> KeyCatcher {
         let v = KeyCatcher()
-        v.onText = { [weak session] t in session?.type(t, submit: false) }
-        v.onKey = { [weak session] k in session?.key(k) }
         v.onResign = { context.coordinator.active.wrappedValue = false }
         return v
     }
 
     func updateUIView(_ v: KeyCatcher, context: Context) {
         context.coordinator.active = $active
+        context.coordinator.follow(session, v)
         if active, !v.isFirstResponder {
             DispatchQueue.main.async { v.becomeFirstResponder() }
         } else if !active, v.isFirstResponder {
@@ -382,9 +395,19 @@ private struct DirectTyping: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(active: $active) }
 
-    final class Coordinator {
+    @MainActor final class Coordinator {
         var active: Binding<Bool>
+        private weak var session: StreamSession?
+        private var command: AnyCancellable?
         init(active: Binding<Bool>) { self.active = active }
+
+        func follow(_ s: StreamSession, _ v: KeyCatcher) {
+            guard s !== session else { return }
+            session = s
+            v.onText = { [weak s] t in s?.type(t, submit: false) }
+            v.onKey = { [weak s] k in s?.key(k) }
+            command = s.$command.removeDuplicates().sink { [weak v] on in v?.letters(on) }
+        }
     }
 }
 
@@ -411,6 +434,18 @@ final class KeyCatcher: UITextField, UITextFieldDelegate {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    /// While ⌘ is held the keyboard is one of letters: pinyin's would keep the letter to choose a word.
+    func letters(_ on: Bool) {
+        let type: UIKeyboardType = on ? .asciiCapable : .default
+        guard keyboardType != type else { return }
+        if on, markedTextRange != nil {
+            unmarkText()
+            text = ""
+        }
+        keyboardType = type
+        if isFirstResponder { reloadInputViews() }
+    }
 
     @objc private func changed() {
         // An input method still choosing (pinyin, say) has marked text: wait for the choice.
@@ -562,7 +597,7 @@ struct PanelTile: View {
 }
 
 /// The bottom of a remote screen, in one row: 返回, 更多 (everything not in the row, and 定制工具栏), then
-/// the buttons 定制工具栏 put there, as it comes 应用 (the app shown, and the others to go to), 显示 (how
+/// the buttons 定制工具栏 put there, as it comes 切换 (the app shown, and the others to go to), 显示 (how
 /// it shows, quality, sound), files, speech and the keyboard. What a button has to choose from opens
 /// above the row, over the picture, whose size stays; the row stays too, the button lit.
 private struct StreamControls<Back: View>: View {
@@ -570,6 +605,8 @@ private struct StreamControls<Back: View>: View {
     @ObservedObject var session: StreamSession
     @ObservedObject var active: StreamSession
     @ObservedObject var voice: VoiceInput
+    @ObservedObject var mic: LiveMicrophone
+    @Binding var askMic: Bool
     @Binding var skydive: Bool
     @Binding var typing: Bool
     @Binding var panel: StreamPanel?
@@ -602,7 +639,7 @@ private struct StreamControls<Back: View>: View {
     @State private var pickingPhotos = false
     @State private var pickingFiles = false
 
-    /// What is above the row: an app's windows over 应用, which they were opened from.
+    /// What is above the row: an app's windows over 切换, which they were opened from.
     private var open: Over? { over ?? panel.map { .choices($0) } }
 
     private func close() {
@@ -612,13 +649,6 @@ private struct StreamControls<Back: View>: View {
 
     /// The picture is turned: the words here turn with it, where they are.
     private var turned: Bool { session.pictureTurned }
-
-    private let keys: [(String, String, [String])] = [
-        ("Esc", "escape", []), ("Tab", "tab", []), ("⌘C", "c", ["cmd"]), ("⌘V", "v", ["cmd"]),
-        ("⌘Z", "z", ["cmd"]), ("⌘A", "a", ["cmd"]), ("⌘K", "k", ["cmd"]), ("⌘Tab", "tab", ["cmd"]),
-        ("^C", "c", ["ctrl"]), ("⌫", "backspace", []), ("⌘↩\u{FE0E}", "enter", ["cmd"]), ("↩\u{FE0E}", "enter", []),
-        ("←", "left", []), ("↑", "up", []), ("↓", "down", []), ("→", "right", []),
-    ]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -689,7 +719,9 @@ private struct StreamControls<Back: View>: View {
         case .mouse, .rightClick, .privacy: return desktop
         case .home, .share: return !desktop
         case .skydive: return desktop && model.snapshot?.host.skydive == true
+        case .microphone: return !mic.active && model.snapshot?.host.microphone == true
         case .voice:
+            if mic.active { return false } // one use of the microphone at a time
             if model.snapshot?.host.windowVoice == true { return true }
             if desktop { return false }
             let app = model.snapshot?.apps.first(where: { $0.id == session.target.app.id }) ?? session.target.app
@@ -857,7 +889,7 @@ private struct StreamControls<Back: View>: View {
     @ViewBuilder
     private func tile(_ item: StreamBarItem) -> some View {
         switch item {
-        case .apps: tile(item) { panel = .apps }
+        case .apps: tile(item) { switchApps() }
         case .display: tile(item) { panel = .display }
         case .mouse: tile(item) { panel = .mouse }
         case .keys: tile(item) { panel = .keys }
@@ -867,6 +899,7 @@ private struct StreamControls<Back: View>: View {
             typing = false
             skydive = true
         }
+        case .microphone: tile(item) { askMic = true }
         case .voice: tile(item) { voice.start(model) }
         case .keyboard: tile(item) { typing = true }
         case .paste:
@@ -948,10 +981,10 @@ private struct StreamControls<Back: View>: View {
         }
     }
 
-    private func customAction(_ name: String, tint: Color = .white, _ f: @escaping () -> Void) -> some View {
+    private func customAction(_ name: String, tint: Color = .white, on: Bool = false, _ f: @escaping () -> Void) -> some View {
         Button(action: f) {
             Text(name).font(.subheadline).frame(maxWidth: .infinity, minHeight: 44)
-                .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(on ? Color.accentColor : Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .contentShape(Rectangle())
         }
         .buttonStyle(CustomActionStyle(tint: tint))
@@ -1041,7 +1074,7 @@ private struct StreamControls<Back: View>: View {
         if let app = model.snapshot?.apps.first(where: { $0.id == id }) {
             let list = app.windows
             VStack(spacing: 0) {
-                heading("\(app.name) · \(list.count) 个窗口", left: ("应用", { over = nil }), right: "收起", done: close)
+                heading("\(app.name) · \(list.count) 个窗口", left: ("切换", { over = nil }), right: "收起", done: close)
                 if list.count > 6 { ScrollView { windowRows(app, list) }.frame(height: listHeight) } else { windowRows(app, list) }
             }
         }
@@ -1088,14 +1121,12 @@ private struct StreamControls<Back: View>: View {
         case .apps:
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                let shown = panel == .apps
-                over = nil
-                panel = shown ? nil : .apps
+                switchApps()
             } label: {
                 barFace(on: panel == .apps)
             }
             .glassButtonStyle()
-            .accessibilityLabel("应用，正在看\(session.target.isDesktop ? "整个桌面" : session.target.app.name)")
+            .accessibilityLabel("切换，正在看\(session.target.isDesktop ? "整个桌面" + (faceApp.map { "，最前面是 \($0.name)" } ?? "") : session.target.app.name)")
             .named(item.title)
         case .display: tab(.display, item.symbol, item.title).named(item.title)
         case .mouse: tab(.mouse, session.pointer ? "cursorarrow" : "hand.point.up.left", "鼠标", name: session.pointer ? "鼠标" : "触摸").named(session.pointer ? "鼠标" : "触摸")
@@ -1106,7 +1137,8 @@ private struct StreamControls<Back: View>: View {
             typing = false
             skydive = true
         }
-        case .voice: action("mic", "说话") { voice.start(model) }
+        case .microphone: action(item.symbol, item.title) { askMic = true }
+        case .voice: action("mic", "听写") { voice.start(model) }
         case .keyboard:
             Button {
                 typing.toggle()
@@ -1134,6 +1166,19 @@ private struct StreamControls<Back: View>: View {
                 .accessibilityLabel("分享直达链接")
                 .named("分享")
         }
+    }
+
+    /// 切换: everything in one sheet (SwitcherSheet). The picture turned, a sheet would come up sideways to
+    /// who holds the phone: the open apps show above the row instead, turned with it.
+    private func switchApps() {
+        guard turned else {
+            close()
+            switching = true
+            return
+        }
+        let shown = panel == .apps
+        over = nil
+        panel = shown ? nil : .apps
     }
 
     /// A button whose choices open above the row; again, it closes them.
@@ -1229,7 +1274,7 @@ private struct StreamControls<Back: View>: View {
             .contentShape(Rectangle())
     }
 
-    // 应用: the whole desktop and the computer's open apps, by their icons. On the desktop an app
+    // 切换 while the picture is turned: the whole desktop and the computer's open apps, by their icons. On the desktop an app
     // comes to the front; on a window, the picture switches to the app's. With several windows, which.
     private var appsPanel: some View {
         let current = session.target
@@ -1237,7 +1282,7 @@ private struct StreamControls<Back: View>: View {
         let apps = (model.snapshot?.apps ?? []).filter { !$0.windows.isEmpty }
         return VStack(spacing: 6) {
             // Everything, with a search: windows not on screen, apps not open.
-            heading("应用", left: ("全部", { switching = true }), right: "收起", done: close)
+            heading("切换", left: ("全部", { switching = true }), right: "收起", done: close)
             scrolled(rows: (apps.count + max(displays.count, 1) + 3) / 4, LazyVGrid(columns: columns, spacing: 8) {
                 if displays.count > 1 {
                     ForEach(displays) { d in
@@ -1290,15 +1335,18 @@ private struct StreamControls<Back: View>: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    /// 应用 in the bar: what is on screen. The desktop's is a symbol like the buttons beside it, an app's
-    /// its own icon in its colors, to tell which app it is.
+    /// The app 切换 shows: the one looked at, or on the whole desktop the one in front there.
+    private var faceApp: AppEntry? { session.target.isDesktop ? model.snapshot?.frontApp : session.target.app }
+
+    /// 切换 in the bar: whose window is on screen, by its icon in its colors. The desktop with no window
+    /// in front has a symbol like the buttons beside it.
     @ViewBuilder
     private func barFace(on: Bool) -> some View {
-        if session.target.isDesktop {
-            BarIcon(symbol: "dock.rectangle", on: on)
-        } else {
-            appIcon(session.target.app, size: 22).frame(width: 36, height: 36)
+        if let app = faceApp {
+            appIcon(app, size: 22).frame(width: 36, height: 36)
                 .background(on ? Color.white.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        } else {
+            BarIcon(symbol: "dock.rectangle", on: on)
         }
     }
 
@@ -1435,9 +1483,11 @@ private struct StreamControls<Back: View>: View {
         VStack(spacing: 6) {
             heading("快捷键", left: nil, right: "收起", done: close)
             LazyVGrid(columns: columns, spacing: 8) {
-                ForEach(keys.indices, id: \.self) { i in
-                    let k = keys[i]
-                    customAction(k.0) { active.key(k.1, modifiers: k.2) }
+                ForEach(StreamKey.all, id: \.label) { k in
+                    let held = k == .command && active.command
+                    customAction(k.label, on: held) { press(k) }
+                        .accessibilityLabel(k == .command ? "Command" : k.label)
+                        .accessibilityAddTraits(held ? .isSelected : [])
                 }
             }
             // The phone's copied text, onto the computer's clipboard and pasted into the window.
@@ -1451,7 +1501,11 @@ private struct StreamControls<Back: View>: View {
     /// 快捷键 above the row while typing, when they have no button of their own.
     private var keysAbove: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 0) { keyChips }.padding(.horizontal, 10)
+            HStack(spacing: 0) {
+                PasteToComputerButton { active.key("v", modifiers: ["cmd"]) }.padding(.trailing, 4)
+                keyChips
+            }
+            .padding(.horizontal, 10)
         }
         .foregroundStyle(.white)
         .frame(height: turned ? 60 : 48)
@@ -1464,10 +1518,18 @@ private struct StreamControls<Back: View>: View {
 
     @ViewBuilder
     private var keyChips: some View {
-        ForEach(keys.indices, id: \.self) { i in
-            let k = keys[i]
-            chip(k.0) { active.key(k.1, modifiers: k.2) }
+        ForEach(StreamKey.all, id: \.label) { k in
+            let held = k == .command && active.command
+            chip(k.label, selected: held) { press(k) }
+                .background(held ? Color.accentColor : .clear, in: Capsule())
+                .accessibilityLabel(k == .command ? "Command" : k.label)
+                .accessibilityAddTraits(held ? .isSelected : [])
         }
+    }
+
+    /// ⌘ goes down for the next key, or up again.
+    private func press(_ k: StreamKey) {
+        if k == .command { active.command.toggle() } else { active.key(k.name, modifiers: k.modifiers) }
     }
 }
 
@@ -1521,6 +1583,8 @@ private struct CustomActionStyle: ButtonStyle {
 /// The desktop remains interactive. Dictation only changes this phone's draft.
 private struct SkydiveBar: View {
     @EnvironmentObject private var model: AppModel
+    @ObservedObject var mic: LiveMicrophone
+    @Binding var askMic: Bool
     @Environment(\.scenePhase) private var scene
     @StateObject private var voice = VoiceInput()
     @State private var draft = ""
@@ -1551,32 +1615,38 @@ private struct SkydiveBar: View {
                 TextField("给 Skydive 的指令", text: $draft, axis: .vertical)
                     .lineLimit(1...3).textFieldStyle(.roundedBorder).focused($editing)
                     .disabled(busy == "send")
-                Image(systemName: pressed == nil ? "mic.fill" : "waveform")
-                    .frame(width: 44, height: 44)
-                    .background(pressed == nil ? Color.gray.opacity(0.35) : Color.red, in: Circle())
-                    .gesture(DragGesture(minimumDistance: 0)
-                        .onChanged { _ in
-                            guard pressed == nil, voice.phase == .idle else { return }
-                            pressed = Date()
-                            notice = "松开转文字"
-                            voice.start(model)
-                        }
-                        .onEnded { _ in
-                            guard pressed != nil else { return }
-                            pressed = nil
-                            if case .recording = voice.phase {
-                                voice.send(to: .draft, core: model.core)
-                            } else if voice.phase == .idle {
-                                voice.cancel()
-                                notice = "按住说话，松开转文字"
+                if model.snapshot?.host.microphone == true, !mic.active, voice.phase == .idle, pressed == nil {
+                    Button { askMic = true } label: { Image(systemName: "waveform").frame(width: 44, height: 44) }
+                        .accessibilityLabel("说话，手机当电脑的麦克风")
+                }
+                if !mic.active {
+                    Image(systemName: pressed == nil ? "mic.fill" : "waveform")
+                        .frame(width: 44, height: 44)
+                        .background(pressed == nil ? Color.gray.opacity(0.35) : Color.red, in: Circle())
+                        .gesture(DragGesture(minimumDistance: 0)
+                            .onChanged { _ in
+                                guard pressed == nil, voice.phase == .idle else { return }
+                                pressed = Date()
+                                notice = "松开转文字"
+                                voice.start(model)
                             }
-                        })
-                    .accessibilityLabel("按住说话，松开转文字")
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityAction {
-                        if case .recording = voice.phase { voice.send(to: .draft, core: model.core) }
-                        else { voice.start(model) }
-                    }
+                            .onEnded { _ in
+                                guard pressed != nil else { return }
+                                pressed = nil
+                                if case .recording = voice.phase {
+                                    voice.send(to: .draft, core: model.core)
+                                } else if voice.phase == .idle {
+                                    voice.cancel()
+                                    notice = "按住听写，松开转文字"
+                                }
+                            })
+                        .accessibilityLabel("按住听写，松开转文字")
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction {
+                            if case .recording = voice.phase { voice.send(to: .draft, core: model.core) }
+                            else { voice.start(model) }
+                        }
+                }
                 Button("发送") { editing = false; run("send") }
                     .buttonStyle(.borderedProminent)
                     .disabled(!busy.isEmpty || voice.phase != .idle || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -1587,6 +1657,9 @@ private struct SkydiveBar: View {
         .onDisappear { voice.cancel() }
         .onChange(of: scene) { _, phase in
             if phase == .background { pressed = nil; voice.cancel() }
+        }
+        .onChange(of: voice.heard) { _, words in
+            if case .recording = voice.phase, !words.isEmpty { notice = words }
         }
         .onChange(of: voice.phase) { _, phase in
             switch phase {
@@ -1613,7 +1686,7 @@ private struct SkydiveBar: View {
                 try await Task.detached { try core.skydive(action, text: text) }.value
                 if action == "send", draft == text { draft = "" }
                 guard busy == action else { return }
-                notice = action == "open" ? "按住麦克风说话" : action == "stop" ? "已请求停止，请确认桌面" : "已发送"
+                notice = action == "open" ? "按住麦克风听写" : action == "stop" ? "已请求停止，请确认桌面" : "已发送"
             } catch {
                 guard busy == action else { return }
                 notice = error.localizedDescription

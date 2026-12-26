@@ -41,7 +41,7 @@ func TestPermsNeededOnHome(t *testing.T) {
 		}) {
 			t.Fatalf("granted %v %v: %v", scr, acc, tt.Texts())
 		}
-		for _, s := range []string{"屏幕预览", "连接", "发送剪贴板", "进入桌面"} {
+		for _, s := range []string{"屏幕预览", "发送剪贴板", "进入桌面"} {
 			r, ok := tt.Find(s)
 			if was, seen := at[s]; !ok || seen && was != r {
 				t.Errorf("granted %v %v: %s at %v (%v), was %v", scr, acc, s, r, ok, was)

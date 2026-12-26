@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"net"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -129,6 +130,9 @@ func (a *App) renderGeneralPrefs(c *ui.Context) {
 	if a.lidRowShows() {
 		rows = append(rows, a.lidRow)
 	}
+	if a.adminRowShows() {
+		rows = append(rows, a.adminRow)
+	}
 	prefsRows(c, rows...)
 	a.renderPermsMissing(c)
 	prefsSection(c, tr("启动和语言"), func() { prefsRows(c, a.loginRow, a.stayRow, a.languageRow) })
@@ -138,12 +142,19 @@ func (a *App) renderGeneralPrefs(c *ui.Context) {
 func (a *App) renderConnectPrefs(c *ui.Context) {
 	rows := []func(*ui.Context){a.lanAskRow, a.clipboardRow}
 	if isDesktopOS() {
-		rows = append(rows, a.connectNotifyRow, a.fileNotifyRow)
+		rows = append(rows, a.connectNotifyRow)
+		if hasTray(runtime.GOOS) {
+			rows = append(rows, a.controlledRow)
+		}
+		rows = append(rows, a.fileNotifyRow)
 	}
 	if a.localHost != nil {
 		rows = append(rows, a.addressRow)
 	}
 	prefsRows(c, rows...)
+	if mic := a.micRows(); len(mic) > 0 {
+		prefsSection(c, tr("手机麦克风"), func() { prefsRows(c, mic...) })
+	}
 	prefsSection(c, tr("连接记录"), func() { a.renderConnectionLog(c) })
 }
 

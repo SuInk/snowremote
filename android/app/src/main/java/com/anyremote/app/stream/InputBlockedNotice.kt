@@ -49,5 +49,5 @@ internal fun InputBlockedNotice(window: String, modifier: Modifier, onClose: () 
 
 internal fun blockedReason(window: String): String {
     val name = if (window.length > 24) window.take(23) + "…" else window
-    return "最前面的「$name」有管理员权限，Windows 不让 AnyRemote 操作它。请在那台电脑上把它最小化或关掉，或者用管理员身份运行 AnyRemote。"
+    return "最前面的「$name」有管理员权限，Windows 不让 AnyRemote 操作它。请在那台电脑上打开 AnyRemote 设置里的「控制管理员窗口和锁屏」，或者把这个窗口最小化、关掉。"
 }

@@ -23,6 +23,7 @@ type PermissionStatus struct {
 type ScreenLockStatus struct {
 	CanUnlock    bool
 	ScreenLocked bool
+	Secure       bool // Windows' lock screen or prompt is up, also when it can be used (then not ScreenLocked)
 	LoginUser    string
 }
 
@@ -267,6 +268,14 @@ type InstalledApp struct {
 	BundleID string `json:"bundle_id"`
 	Name     string `json:"name"`
 	Path     string `json:"path"`
+	// Exe is the name its windows go by where apps have no bundle ID (Windows): the program's file
+	// name without .exe. "" when that isn't known.
+	Exe string `json:"-"`
+}
+
+// AppOpener is an AppLister whose apps are opened by it, rather than by bundle ID.
+type AppOpener interface {
+	OpenApp(a InstalledApp) error
 }
 
 // AppLister is a Provider that knows the computer's installed apps.
@@ -278,4 +287,11 @@ type AppLister interface {
 // windows put in place: a tap then could land on something else than what the phone showed.
 type Arranger interface {
 	Arranging() bool
+}
+
+// MicrophoneOutput accepts live mono PCM only on the dedicated virtual device.
+type MicrophoneOutput interface {
+	OpenMicrophone(rate int) error
+	WriteMicrophone(pcm []byte) error
+	CloseMicrophone() // also with none open: the host does so as it starts
 }

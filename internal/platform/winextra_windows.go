@@ -230,7 +230,7 @@ func wakePointer() {
 	}
 	for _, dx := range []int32{1, -1} {
 		in := mouseINPUT{Mi: mouseInput{Dx: dx, Flags: 0x1}} // MOVE
-		pSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
+		playInput(unsafe.Pointer(&in), 1, unsafe.Sizeof(in))
 	}
 }
 
@@ -371,25 +371,10 @@ func drawWinCursor(memDC uintptr, originX, originY int) {
 	pDrawIconEx.Call(memDC, uintptr(hx), uintptr(hy), ci.HCursor, 0, 0, 0, 0, diNormal)
 }
 
+// winLockStatus counts the secure desktop as locked, unless it can be shown and used like the rest.
 func winLockStatus() ScreenLockStatus {
-	user := os.Getenv("USERNAME")
-	const desktopSwitchDesktop = 0x0100
-	hDesk, _, _ := pOpenInputDesktop.Call(0, 0, desktopSwitchDesktop)
-	if hDesk == 0 {
-		// When the workstation is locked or on Winlogon secure desktop, OpenInputDesktop fails in user session.
-		return ScreenLockStatus{ScreenLocked: true, LoginUser: user}
-	}
-	defer pCloseDesktop.Call(hDesk)
-	const uoiName = 2
-	var buf [128]uint16
-	var needed uint32
-	if ok, _, _ := pGetUserObjectInformationW.Call(hDesk, uoiName, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)*2), uintptr(unsafe.Pointer(&needed))); ok != 0 {
-		name := windows.UTF16ToString(buf[:])
-		if strings.EqualFold(name, "Winlogon") {
-			return ScreenLockStatus{ScreenLocked: true, LoginUser: user}
-		}
-	}
-	return ScreenLockStatus{ScreenLocked: false, LoginUser: user}
+	secure := secureDesktop()
+	return ScreenLockStatus{ScreenLocked: secure && !adminPicture.up(), Secure: secure, LoginUser: os.Getenv("USERNAME")}
 }
 
 // AppIcon extracts the executable's shell icon as a PNG image of size×size pixels.
@@ -399,6 +384,9 @@ func (p *winProvider) AppIcon(appPath string, size int) ([]byte, error) {
 	}
 	if size <= 0 {
 		size = 64
+	}
+	if strings.HasPrefix(appPath, winAppsFolder) {
+		return startAppIcon(appPath, size)
 	}
 	type shFileInfoW struct {
 		HIcon         uintptr

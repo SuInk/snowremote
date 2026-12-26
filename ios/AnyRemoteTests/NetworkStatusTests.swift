@@ -13,7 +13,8 @@ final class NetworkStatusTests: XCTestCase {
             "加密通道=UDP Tailscale 中继", "被控端 IP=100.64.0.9", "控制端 IP=100.64.0.8", "被控端版本=0.2.6", "被控端系统=macOS 15.1 (arm64)",
             "客户端版本=0.2.6", "客户端系统=iOS 26", "编解码器=硬编/硬解", "编码模式=H265", "采集方式=ScreenCaptureKit", "分辨率=1920×1080",
         ])
-        XCTAssertEqual(rows.filter(\.bad).map(\.name), ["丢包率"])
+        XCTAssertEqual(rows.filter { $0.level == .bad }.map(\.name), ["丢包率"])
+        XCTAssertEqual(n.slow.map(\.value), ["丢包 6.2%"])
         XCTAssertEqual(n.short.map(\.value), ["UDP Tailscale 中继", "17 fps", "1.3 Mbps", "网络 23 ms", "画面 26 ms", "丢包 6.2%"])
     }
 
@@ -23,5 +24,27 @@ final class NetworkStatusTests: XCTestCase {
         let n = NetworkStatus(stats: st, still: true, clientVersion: "", clientSystem: "")
         XCTAssertEqual(n.groups.flatMap { $0 }.map { "\($0.name)=\($0.value)" },
                        ["帧率=静止", "带宽占用=0.0 Mbps", "丢包率=TCP 不统计", "加密通道=TCP 直连（未加密）"])
+    }
+
+    func testYellowThenRed() {
+        func level(_ ms: Int) -> NetworkStatus.Level? { NetworkStatus(rttMs: ms, clientVersion: "", clientSystem: "").short.first?.level }
+        XCTAssertEqual(level(100), .fine)
+        XCTAssertEqual(level(101), .slow)
+        XCTAssertEqual(level(409), .bad)
+    }
+
+    func testSlowNumbersComeAndGoByThemselves() {
+        var n = SlowNotice()
+        let t = Date()
+        func see(_ slow: Bool, _ s: Double) -> Bool { n.see(slow: slow, at: t.addingTimeInterval(s)); return n.shown }
+        XCTAssertFalse(see(true, 0))
+        XCTAssertFalse(see(false, 1)) // only a hitch
+        XCTAssertFalse(see(true, 2))
+        XCTAssertFalse(see(true, 3))
+        XCTAssertTrue(see(true, 4))
+        XCTAssertTrue(see(false, 5))
+        XCTAssertTrue(see(true, 7)) // slow again: it stays
+        XCTAssertTrue(see(false, 8))
+        XCTAssertFalse(see(false, 12))
     }
 }

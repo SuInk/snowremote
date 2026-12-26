@@ -136,6 +136,8 @@ type UserSettings struct {
 	ClipboardShareOff bool `json:"clipboard_share_off,omitempty"`
 	// 通用: no notification when a device connects to this Mac (on by default).
 	ConnectNotifyOff bool `json:"connect_notify_off,omitempty"`
+	// 设备连接: no capsule on the screen while a device controls this computer (on by default).
+	ControlledNoticeOff bool `json:"controlled_notice_off,omitempty"`
 	// 设备连接: no notification when a device sends this Mac a file (on by default).
 	FileNotifyOff bool `json:"file_notify_off,omitempty"`
 	// 通用: closing the window quits the app, instead of putting it away (menu_bar_stay.go).
@@ -143,6 +145,9 @@ type UserSettings struct {
 	// LoginItemSet: 开机时打开 was turned on by default, or set by the user; it is left alone since
 	// (login_item.go). The system keeps whether it is on.
 	LoginItemSet bool `json:"login_item_set,omitempty"`
+	// AdminAsked: whether to reach administrators' windows too was answered once (admin_control_ui.go).
+	// The system keeps whether it is on.
+	AdminAsked bool `json:"admin_asked,omitempty"`
 }
 
 // PinnedWindow is a remote window the user manually added as a shortcut on the desktop dashboard.

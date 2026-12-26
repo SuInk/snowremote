@@ -23,6 +23,7 @@ type upload struct {
 	path  string
 	size  int64
 	wrote int64
+	told  time.Time // when OnFileReceived last heard of it
 }
 
 type uploads struct {
@@ -30,15 +31,22 @@ type uploads struct {
 	m  map[string]*upload
 }
 
-// ReceivedFile is a file a device sent this computer.
+// uploadTellEvery is how often OnFileReceived hears of a file still on its way.
+const uploadTellEvery = 250 * time.Millisecond
+
+// ReceivedFile is a file a device sends this computer: on its way until Done or Failed.
 type ReceivedFile struct {
 	DeviceID, DeviceName string
+	UploadID             string // the same from start to end; the device's own
 	Path                 string
-	Size                 int64
+	Size, Got            int64
+	Done                 bool // it is all there, at Path
+	Pasted               bool // and went into the window being watched
+	Failed               bool // it broke off, and nothing is left of it
 }
 
-// OnFileReceived is told of each file a device sent, once it is saved; not of one pasted into the
-// window being watched, nor of what this computer's own app sends itself.
+// OnFileReceived is told of each file a device sends: now and then on its way, when it takes more
+// than a moment, and once it is saved or broke off. Not of what this computer's own app sends itself.
 func (s *Server) OnFileReceived(fn func(ReceivedFile)) {
 	s.receivedMu.Lock()
 	s.onReceived = fn
@@ -96,15 +104,33 @@ func freePath(dir, name string) string {
 	}
 }
 
+// received is what OnFileReceived is told of an upload.
+func (c *clientConn) received(id string, u *upload) ReceivedFile {
+	return ReceivedFile{DeviceID: c.deviceID, DeviceName: c.deviceName, UploadID: id, Path: u.path, Size: u.size, Got: u.wrote}
+}
+
+// uploadBroke tells that an upload is gone, if it was told of at all.
+func (c *clientConn) uploadBroke(id string, u *upload) {
+	if !u.told.IsZero() {
+		f := c.received(id, u)
+		f.Failed = true
+		c.srv.fileReceived(f)
+	}
+}
+
 func (c *clientConn) handleFileChunk(ch protocol.FileChunk) {
 	fail := func(why string) {
 		c.uploads.mu.Lock()
-		if u := c.uploads.m[ch.UploadID]; u != nil {
+		u := c.uploads.m[ch.UploadID]
+		if u != nil {
 			_ = u.f.Close()
 			_ = os.Remove(u.path)
 			delete(c.uploads.m, ch.UploadID)
 		}
 		c.uploads.mu.Unlock()
+		if u != nil {
+			c.uploadBroke(ch.UploadID, u)
+		}
 		out, _ := protocol.NewEnvelope(protocol.MsgFileResult, "", protocol.FileResult{UploadID: ch.UploadID, Error: why})
 		_ = c.sendEnvelope(out)
 	}
@@ -158,6 +184,10 @@ func (c *clientConn) handleFileChunk(ch protocol.FileChunk) {
 	}
 	u.wrote += int64(len(ch.Data))
 	if !ch.Final {
+		if now := time.Now(); now.Sub(u.told) >= uploadTellEvery {
+			u.told = now
+			c.srv.fileReceived(c.received(ch.UploadID, u))
+		}
 		return
 	}
 	c.uploads.mu.Lock()
@@ -165,6 +195,7 @@ func (c *clientConn) handleFileChunk(ch protocol.FileChunk) {
 	c.uploads.mu.Unlock()
 	if err := u.f.Close(); err != nil || u.wrote != u.size {
 		_ = os.Remove(u.path)
+		c.uploadBroke(ch.UploadID, u)
 		out, _ := protocol.NewEnvelope(protocol.MsgFileResult, "", protocol.FileResult{UploadID: ch.UploadID, Error: "文件不完整，请重发"})
 		_ = c.sendEnvelope(out)
 		return
@@ -178,9 +209,9 @@ func (c *clientConn) handleFileChunk(ch protocol.FileChunk) {
 			res.Pasted = true
 		}
 	}
-	if !res.Pasted { // a pasted one shows where it went
-		c.srv.fileReceived(ReceivedFile{DeviceID: c.deviceID, DeviceName: c.deviceName, Path: u.path, Size: u.size})
-	}
+	done := c.received(ch.UploadID, u)
+	done.Done, done.Pasted = true, res.Pasted
+	c.srv.fileReceived(done)
 	out, _ := protocol.NewEnvelope(protocol.MsgFileResult, "", res)
 	_ = c.sendEnvelope(out)
 }
@@ -188,10 +219,12 @@ func (c *clientConn) handleFileChunk(ch protocol.FileChunk) {
 // closeUploads drops files a phone left half sent when it disconnected.
 func (c *clientConn) closeUploads() {
 	c.uploads.mu.Lock()
-	defer c.uploads.mu.Unlock()
-	for id, u := range c.uploads.m {
+	left := c.uploads.m
+	c.uploads.m = nil
+	c.uploads.mu.Unlock()
+	for id, u := range left {
 		_ = u.f.Close()
 		_ = os.Remove(u.path)
-		delete(c.uploads.m, id)
+		c.uploadBroke(id, u)
 	}
 }

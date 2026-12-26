@@ -400,14 +400,14 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
                         sshMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                     }
                 }) {
-                    Icon(Icons.Filled.Mic, "说话")
+                    Icon(Icons.Filled.Mic, "听写")
                 }
                 Box(Modifier.size(7.dp).background(Color(0xFF30D158), RoundedCornerShape(50)))
             }
         }
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            TerminalView(s.terminal, Modifier.fillMaxSize()) { c, r -> s.sized(c, r) }
+            TerminalView(s.terminal, Modifier.fillMaxSize(), hold = !voice.isIdle) { c, r -> s.sized(c, r) }
             when (s.phase) {
                 SshSession.Phase.WAITING, SshSession.Phase.CONNECTING -> if (s.ask == null) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.align(Alignment.Center)) {

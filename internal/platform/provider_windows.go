@@ -58,6 +58,7 @@ var (
 	pSendInput                     = user32.NewProc("SendInput")
 	pSetCursorPos                  = user32.NewProc("SetCursorPos")
 	pGetSystemMetrics              = user32.NewProc("GetSystemMetrics")
+	pGetDpiForWindow               = user32.NewProc("GetDpiForWindow") // Windows 10 1607
 	pGetDC                         = user32.NewProc("GetDC")
 	pReleaseDC                     = user32.NewProc("ReleaseDC")
 	pPrintWindow                   = user32.NewProc("PrintWindow")
@@ -84,6 +85,7 @@ var (
 type winRect struct{ Left, Top, Right, Bottom int32 }
 
 type winProvider struct {
+	desktopMic
 	inputMu                    sync.Mutex
 	scrollCarryX, scrollCarryY float64
 
@@ -96,9 +98,6 @@ type winProvider struct {
 	wall    wallpaperStill
 	block   inputBlock
 }
-
-// RunHelper returns at once: there are no helpers here.
-func RunHelper(args []string) {}
 
 func NewProvider() (Provider, error) {
 	// Physical pixels everywhere, so window rectangles, pictures and the cursor agree on a scaled
@@ -227,6 +226,7 @@ func (p *winProvider) SetPreventSleep(enable bool) error {
 }
 
 func (p *winProvider) Close() error {
+	p.CloseMicrophone()
 	winFit.settle()
 	return p.SetPreventSleep(false)
 }
@@ -337,14 +337,24 @@ func (p *winProvider) ListWindows() ([]protocol.WindowInfo, error) {
 		if app == "" {
 			continue
 		}
+		frame := strings.EqualFold(app, "ApplicationFrameHost")
+		store := storeAppID(hwnd, pid, frame)
+		if frame {
+			app, path = title, "" // the frame's own name and icon say nothing
+			if store != "" {
+				path = winAppsFolder + store
+			}
+		}
 		minimized, _, _ := pIsIconic.Call(hwnd)
+		scale := windowScale(hwnd)
 		out = append(out, protocol.WindowInfo{
 			WindowID:  uint32(hwnd),
 			PID:       int(pid),
 			AppName:   app,
 			AppPath:   path,
+			BundleID:  store,
 			Title:     title,
-			Bounds:    protocol.Rect{X: float64(x), Y: float64(y), Width: float64(w), Height: float64(hh)},
+			Bounds:    protocol.Rect{X: float64(x) / scale, Y: float64(y) / scale, Width: float64(w) / scale, Height: float64(hh) / scale},
 			Minimized: minimized != 0,
 			Focused:   hwnd == fg,
 			IsPopup:   owner != 0,
@@ -365,24 +375,28 @@ func validWindow(id uint32) (windows.HWND, error) {
 	return h, nil
 }
 
-// FocusWindow restores a minimized window and brings it to the front. Windows lets a background
-// process take the foreground only right after input, so an Alt tap comes first.
+// FocusWindow restores a minimized window and brings it to the front.
 func (p *winProvider) FocusWindow(windowID uint32) error {
 	h, err := validWindow(windowID)
 	if err != nil {
 		return err
 	}
-	if m, _, _ := pIsIconic.Call(uintptr(h)); m != 0 {
-		pShowWindow.Call(uintptr(h), 9) // SW_RESTORE
-	}
-	if fg, _, _ := pGetForegroundWindow.Call(); fg == uintptr(h) {
-		return nil
-	}
-	sendKeys([]winKey{{vk: vkMenu}, {vk: vkMenu, up: true}})
-	if ok, _, _ := pSetForegroundWindow.Call(uintptr(h)); ok == 0 {
+	if !bringToFront(uintptr(h)) {
 		return errors.New("Windows 没让这个窗口到前台")
 	}
 	return nil
+}
+
+// windowScale is how many pixels a point is for a window: 1.5 on a screen at 150 %. Devices go by
+// points, as a Mac gives them, and ask for a window so many points wide.
+func windowScale(h uintptr) float64 {
+	if pGetDpiForWindow.Find() != nil {
+		return 1
+	}
+	if dpi, _, _ := pGetDpiForWindow.Call(h); dpi >= 96 {
+		return float64(dpi) / 96
+	}
+	return 1
 }
 
 func (p *winProvider) ResizeWindow(windowID uint32, width, height float64) error {
@@ -393,10 +407,10 @@ func (p *winProvider) ResizeWindow(windowID uint32, width, height float64) error
 	if width < 1 || height < 1 {
 		return errors.New("窗口大小不对")
 	}
+	scale := windowScale(uintptr(h))
 	const swpNoMove, swpNoZOrder, swpNoActivate = 0x2, 0x4, 0x10
-	if ok, _, e := pSetWindowPos.Call(uintptr(h), 0, 0, 0, uintptr(int(width)), uintptr(int(height)),
-		swpNoMove|swpNoZOrder|swpNoActivate); ok == 0 {
-		return fmt.Errorf("改不了窗口大小：%v", e)
+	if !placeWindow(uintptr(h), 0, 0, int(math.Round(width*scale)), int(math.Round(height*scale)), swpNoMove|swpNoZOrder|swpNoActivate) {
+		return errors.New("改不了窗口大小")
 	}
 	return nil
 }
@@ -458,12 +472,31 @@ func grab(id uint32, x, y, w, h int, showCursor bool) ([]byte, error) {
 
 var winLayout = pixelLayout{2, 1, 0}
 
-func shot(id uint32, showCursor bool) (pix []byte, w, h int, sum uint64, err error) {
-	x, y, w, h, err := targetRect(id)
+// shownRect is targetRect, or while the secure desktop shows in its place the display that has it: a
+// prompt is then answered from a window's picture too, and isn't cut to a phone's part.
+func shownRect(id uint32, secure bool) (x, y, w, h int, err error) {
+	if secure {
+		if id != 0 && !protocol.IsDisplayStream(id) {
+			id = 0
+		}
+		if x, y, w, h, ok := displayRect(id); ok {
+			return x, y, w, h, nil
+		}
+	}
+	return targetRect(id)
+}
+
+func shot(id uint32, showCursor, secure bool) (pix []byte, w, h int, sum uint64, err error) {
+	x, y, w, h, err := shownRect(id, secure)
 	if err != nil {
 		return nil, 0, 0, 0, err
 	}
-	if pix, err = grab(id, x, y, w, h, showCursor); err != nil {
+	if secure {
+		pix, err = grabSecure(x, y, w, h, showCursor)
+	} else {
+		pix, err = grab(id, x, y, w, h, showCursor)
+	}
+	if err != nil {
 		return nil, 0, 0, 0, err
 	}
 	return pix, w, h, maphash.Bytes(pictureSeed, pix), nil
@@ -488,7 +521,7 @@ func (p *winProvider) WindowThumbnail(windowID uint32, maxWidth int) ([]byte, in
 	if windowID == protocol.WallpaperStillID {
 		return p.wallpaper(maxWidth)
 	}
-	pix, w, h, _, err := shot(windowID, false)
+	pix, w, h, _, err := shot(windowID, false, false)
 	if err != nil {
 		return nil, 0, 0, err
 	}
@@ -614,7 +647,7 @@ func (s *winStream) close() {
 // next is the picture to send now; one without data when there is nothing new.
 func (s *winStream) next(o StreamOptions) (cf CapturedFrame, err error) {
 	began := time.Now()
-	pix, w, h, sum, err := shot(o.WindowID, o.ShowCursor)
+	pix, w, h, sum, err := shot(o.WindowID, o.ShowCursor, secureShown())
 	if err != nil {
 		return cf, err
 	}
@@ -718,7 +751,7 @@ func sendKeys(keys []winKey) {
 			in[i].Ki.Flags |= 0x1
 		}
 	}
-	pSendInput.Call(uintptr(len(in)), uintptr(unsafe.Pointer(&in[0])), unsafe.Sizeof(in[0]))
+	playInput(unsafe.Pointer(&in[0]), len(in), unsafe.Sizeof(in[0]))
 }
 
 func isExtendedVK(vk uint16) bool {
@@ -731,7 +764,7 @@ func isExtendedVK(vk uint16) bool {
 
 func sendMouse(flags, data uint32) {
 	in := mouseINPUT{Type: 0, Mi: mouseInput{Flags: flags, MouseData: data}}
-	pSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
+	playInput(unsafe.Pointer(&in), 1, unsafe.Sizeof(in))
 }
 
 func mouseButtonFlags(b int, down bool) uint32 {
@@ -769,7 +802,8 @@ func withMods(mods []uint16, f func()) {
 func (p *winProvider) InjectInput(ev protocol.InputEvent) error {
 	p.inputMu.Lock()
 	defer p.inputMu.Unlock()
-	wx, wy, ww, wh, err := targetRect(ev.WindowID)
+	secure := secureShown()
+	wx, wy, ww, wh, err := shownRect(ev.WindowID, secure)
 	if err != nil {
 		return err
 	}
@@ -778,13 +812,13 @@ func (p *winProvider) InjectInput(ev protocol.InputEvent) error {
 	py := wy + min(wh-1, int(ry*float64(wh)))
 	isWindow := ev.WindowID != 0 && !protocol.IsDisplayStream(ev.WindowID)
 	focus := func() {
-		if isWindow {
+		if isWindow && !secure {
 			_ = p.FocusWindow(ev.WindowID)
 		}
 	}
 	move := func() {
 		wakePointer()
-		pSetCursorPos.Call(uintptr(px), uintptr(py))
+		setCursor(px, py)
 	}
 	mods := winModifierVKs(ev.Modifiers)
 

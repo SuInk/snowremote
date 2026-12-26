@@ -100,6 +100,7 @@ type App struct {
 	sshPassword          string
 	sshRemember          bool       // the password prompt's 记住密码
 	sshKeyF              sshKeyForm // the 凭证 page's 添加密钥 form
+	micSetup             windowsMicSetup
 	hostAddrOpen         bool       // 本机地址 opened out on the Mac host page
 	signInOpen           bool       // the Mac 登录 dialog
 	signInMore           bool       // the dialog is past its home page, on the password form
@@ -154,7 +155,8 @@ type App struct {
 	batteryLow          bool       // on battery and below awakeMinBattery: 保持唤醒 lets go
 	hasBattery          bool       // a laptop
 	lid                 *lidKeeper // 合盖也保持唤醒 (lid_awake.go)
-	lidAsking           bool       // the administrator's password is being asked for
+	admin               adminUI
+	lidAsking           bool // the administrator's password is being asked for
 	lidErr              string
 	lidSeq              int
 	lidMu               sync.Mutex // guards lidSent
@@ -168,6 +170,7 @@ type App struct {
 	tray                *mygo.Tray // the menu bar icon (tray.go)
 	trayIcon            trayIcon
 	traySig             string // its menu, to tell a change
+	controlled          controlledNow
 	trayFailed          bool
 
 	viewer         bool          // this process is a viewer (viewer.go)
@@ -279,6 +282,7 @@ type App struct {
 	desktopStreamState                      // a window open on the desktop, taking the mouse and keys (desktop_stream.go)
 	macChatState                            // 传输 (mac_chat.go)
 	gotFiles           map[string]*gotFiles // files devices sent lately, by device (files_between.go)
+	phoneFilesState                         // files to and from phones (phone_files.go)
 	besideState                             // the pictures in windows of this app beside the main one (beside.go)
 	deskPageState                           // the pages' searches (desk_bar.go)
 	recordState                             // what was last seen of each computer (records.go)
@@ -716,12 +720,16 @@ func (a *App) AttachWindow(win *mygo.Window) {
 			case <-discTick.C:
 				syncDiscovered()
 				if runtime.GOOS == "windows" {
-					a.runUI(a.syncTray) // the Mac's goes with its permissions, below
+					a.runUI(func() { // the Mac's go with its permissions, below
+						a.syncTray()
+						a.syncControlled()
+					})
 				}
 			case <-permCh:
 				a.runUI(func() {
 					a.refreshPermissionsUI()
 					a.syncTray()
+					a.syncControlled()
 				})
 			}
 		}
@@ -730,6 +738,7 @@ func (a *App) AttachWindow(win *mygo.Window) {
 
 func (a *App) cleanup() {
 	a.noteViewerSeen(false)
+	a.closeControlled()
 	a.hostKeep = false
 	a.OnAppSuspendOrExit()
 	a.scanStop()
@@ -2212,6 +2221,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 
 			a.syncStreamCodec(cli)
 			a.conn = cli
+			a.rttMs, a.rttHistory = 0, nil // the last computer's
 			cli.SetPrivacy(a.settings.PrivacyCurtain)
 			a.snapshot = snap
 			a.rememberWake(snap.Host)

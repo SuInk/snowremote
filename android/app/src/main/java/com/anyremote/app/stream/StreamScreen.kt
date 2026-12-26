@@ -253,6 +253,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     val activeTarget = if (splitActive && split != null) split!! else target
     val activeWindow = activeTarget.windowId
     var skydive by remember(target.windowId) { mutableStateOf(false) }
+    var askMic by remember { mutableStateOf(false) }
     val voice = rememberVoiceController()
     var voiceToggleTick by remember { mutableIntStateOf(0) }
     val activeApp = remember(model.snapshot, activeTarget.appId) {
@@ -307,7 +308,9 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             StreamBarItem.MOUSE, StreamBarItem.RIGHT_CLICK, StreamBarItem.PRIVACY -> isDesktop
         StreamBarItem.HOME, StreamBarItem.SHARE -> link != null
         StreamBarItem.SKYDIVE -> isDesktop && model.snapshot?.host?.skydive == true
-        StreamBarItem.VOICE -> model.snapshot?.host?.windowVoice == true || (!isDesktop && activeApp?.effectiveWindowVoice?.isNotEmpty() == true)
+        StreamBarItem.MICROPHONE -> !LiveMicrophone.active && model.snapshot?.host?.microphone == true
+        // One use of the microphone at a time.
+        StreamBarItem.VOICE -> !LiveMicrophone.active && (model.snapshot?.host?.windowVoice == true || (!isDesktop && activeApp?.effectiveWindowVoice?.isNotEmpty() == true))
         else -> true
     }
     val shownItems = bar.order.filter { useful(it) && (it !in bar.hidden || (it == StreamBarItem.KEYBOARD && typing)) }
@@ -381,9 +384,13 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         when (item) {
             // The computer's desktops, every open window, and the apps to open.
             StreamBarItem.APPS -> RowButton(
-                cell, item.icon, "应用，正在看${if (isDesktop) "整个桌面" else target.title}", label = item.title, on = over == Over.APPS,
+                cell, item.icon, "切换，正在看${if (isDesktop) "整个桌面" + (model.snapshot?.frontApp?.let { "，最前面是 ${it.name}" } ?: "") else target.title}", label = item.title, on = over == Over.APPS,
                 face = { on -> BarFace(model, target, on) },
-            ) { toggle(Over.APPS) }
+            ) {
+                // Everything in one sheet. The picture turned, a sheet would come up sideways to who
+                // holds the phone: the open apps show above the row instead, turned with it.
+                if (barTurned) toggle(Over.APPS) else { typing = false; over = null; switching = true }
+            }
             StreamBarItem.DISPLAY -> RowButton(cell, item.icon, "屏幕：${mode.title}", label = item.title, on = over == Over.DISPLAY) { toggle(Over.DISPLAY) }
             // 鼠标 or 触摸, and the clicks a single tap can't give.
             StreamBarItem.MOUSE -> RowButton(
@@ -399,6 +406,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                 over = null
                 skydive = true
             }
+            StreamBarItem.MICROPHONE -> RowButton(cell, item.icon, item.title) { over = null; askMic = true }
             StreamBarItem.VOICE -> RowButton(cell, item.icon, item.title) { over = null; speak() }
             StreamBarItem.KEYBOARD -> RowButton(
                 cell, if (typing) Icons.Outlined.KeyboardHide else item.icon, if (typing) "收起键盘" else "打字", label = if (typing) "收起" else "键盘",
@@ -427,10 +435,17 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     // An app's window: first among the recent apps, and in the launcher's shortcuts.
     LaunchedEffect(target.windowId) { if (!isDesktop) model.appLinks.noteRecent(target) }
     LaunchedEffect(splitActive) { typing = false }
+    // ⌘ isn't seen any more, or is the other window's: up again.
+    LaunchedEffect(typing, over, splitActive) {
+        if (!typing && over != Over.KEYS) {
+            mainInput.command = false
+            splitInput?.command = false
+        }
+    }
     // What was said was for the other window.
     DisposableEffect(activeWindow) { onDispose { voice.cancel() } }
     // The computer's sound pauses while the microphone listens, or it would be recorded too.
-    LaunchedEffect(voice.isIdle) { model.sound.listening = !voice.isIdle }
+    LaunchedEffect(voice.isIdle, LiveMicrophone.active) { model.sound.listening = !voice.isIdle || LiveMicrophone.active }
     DisposableEffect(Unit) { onDispose { model.sound.listening = false } }
     LaunchedEffect(typing) { if (typing) over = null }
     BackHandler(enabled = over != null) { when {
@@ -475,7 +490,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     onActivate = { if (split != null) splitActive = false },
                     onStarted = { mainStarts++ },
                     onResized = { mainResized = it },
-                    network = if (networkPinned) networkStatus() else null,
+                    network = networkStatus(), networkPinned = networkPinned,
                     input = mainInput,
                 )
                 split?.let { s ->
@@ -501,8 +516,9 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
 
             // Keys, typing, and leaving.
             Column(Modifier.fillMaxWidth().onSizeChanged { barHeight = it.height }.background(Color(0xFF111113)).navigationBarsPadding().imePadding()) {
+                LiveMicControls(model, askMic) { askMic = false }
                 if (skydive) {
-                    SkydiveBar(model) { skydive = false }
+                    SkydiveBar(model, { askMic = true }) { skydive = false }
                 } else if (!voice.isIdle) {
                     VoiceBar(
                         voice = voice,
@@ -532,7 +548,13 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                         value = field,
                         onValueChange = { v ->
                             val now = CaretPad.strip(v.text)
+                            val held = if (input.command && text.isEmpty()) StreamKey.typed(now) else null
                             when {
+                                // With ⌘ held a letter is a key, though the input method be still choosing a word.
+                                held != null -> {
+                                    input.key(held.name, held.modifiers)
+                                    field = blank
+                                }
                                 now.isNotEmpty() -> field = if (v.composition != null || !v.selection.collapsed) v
                                     else v.copy(selection = TextRange(CaretPad.held(v.text, v.selection.start)))
                                 text.isNotEmpty() -> field = blank // the last letter taken away
@@ -572,7 +594,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
                 ) {
-                    KEYS.forEach { (label, key, mods) -> KeyChip(label, barTurned) { input.key(key, mods) } }
+                    KeyChip("粘贴", barTurned) { model.clipboard.pasteToComputer { input.key("v", listOf("cmd")) } }
+                    StreamKey.all.forEach { k -> KeyChip(k.label, barTurned, on = k == StreamKey.COMMAND && input.command) { input.press(k) } }
                 }
                 if (!skydive && voice.isIdle) CompositionLocalProvider(LocalRowHeld provides ::customize, LocalBarTurned provides barTurned) { BoxWithConstraints(Modifier.fillMaxWidth().padding(8.dp)) {
                     // On a small phone the buttons move closer together; with more of them added than
@@ -610,9 +633,9 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         // Keys, clicks and how the picture shows stay open: one is tried after another.
         if (over == Over.KEYS && quiet) Panel(overPanel, panelMax) {
             PanelTitle("快捷键", null, "收起", close)
-            KEYS.chunked(4).forEach { row ->
+            StreamKey.all.chunked(4).forEach { row ->
                 PanelRow {
-                    row.forEach { (label, key, mods) -> KeyTile(label) { input.key(key, mods) } }
+                    row.forEach { k -> KeyTile(k.label, on = k == StreamKey.COMMAND && input.command) { input.press(k) } }
                     repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
@@ -682,7 +705,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             }
         }
         if (over == Over.APPS && appAsked == null && quiet) Panel(overPanel, panelMax) {
-            PanelTitle("应用", "全部" to { switching = true }, "收起", close)
+            PanelTitle("切换", "全部" to { switching = true }, "收起", close)
             AppTiles(model, target, onApp = { appAsked = it }, close)
         }
         if (over == Over.MORE && voice.isIdle && !skydive) Panel(overPanel, panelMax) {
@@ -738,7 +761,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         }
         if (over == Over.APPS && quiet) model.snapshot?.apps?.firstOrNull { it.id == appAsked }?.let { app ->
             Panel(overPanel, panelMax) {
-                PanelTitle("${app.name} · ${app.windows.size} 个窗口", "应用" to { appAsked = null }, "收起", close)
+                PanelTitle("${app.name} · ${app.windows.size} 个窗口", "切换" to { appAsked = null }, "收起", close)
                 app.windows.forEach { w ->
                     val here = !isDesktop && w.windowId == target.windowId
                     Row(
@@ -831,11 +854,13 @@ private fun RowButton(
     }
 }
 
-/// 应用 in the row: what is on screen. The desktop's is a symbol like the buttons beside it, not 显示's,
-/// an app's its own icon in its colors, to tell which app it is.
+/// 应用 in the row: whose window is on screen, on the whole desktop the one in front there, by its icon
+/// in its colors. The desktop with no window in front has a symbol like the buttons beside it.
 @Composable
 private fun BarFace(model: AppModel, target: StreamTarget, on: Boolean = false) {
-    if (target.appId.isEmpty()) {
+    val front = if (target.appId.isEmpty()) model.snapshot?.frontApp else null
+    if (front != null) AppIcon(model, front.id, front.name, 22.dp)
+    else if (target.appId.isEmpty()) {
         Icon(Icons.Outlined.CallToAction, null, tint = if (on) MaterialTheme.colorScheme.primary else Color.White, modifier = Modifier.size(20.dp))
     } else AppIcon(model, target.appId, model.snapshot?.apps?.firstOrNull { it.id == target.appId }?.name ?: target.title, 22.dp)
 }
@@ -1086,19 +1111,20 @@ private fun Modifier.quarterTurned(width: Dp? = null) = layout { m, c ->
 }
 
 @Composable
-private fun RowScope.KeyTile(label: String, color: Color = Color.White, enabled: Boolean = true, onClick: () -> Unit) {
+private fun RowScope.KeyTile(label: String, color: Color = Color.White, enabled: Boolean = true, on: Boolean = false, onClick: () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.1f))
-            .then(if (enabled) Modifier.tapped(label, false, onClick = onClick) else Modifier),
+        modifier = Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(14.dp)).background(if (on) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.1f))
+            .then(if (enabled) Modifier.tapped(label, on, onClick = onClick) else Modifier),
     ) { Text(label, color = if (enabled) color else color.copy(alpha = 0.4f), style = MaterialTheme.typography.titleMedium, maxLines = 1) }
 }
 
 @Composable
-private fun KeyChip(label: String, turned: Boolean, onClick: () -> Unit) {
+private fun KeyChip(label: String, turned: Boolean, on: Boolean = false, onClick: () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier.widthIn(min = 52.dp).height(48.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.1f)).tapped(label, false, onClick = onClick)
+        modifier = Modifier.widthIn(min = 52.dp).height(48.dp).clip(RoundedCornerShape(14.dp))
+            .background(if (on) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.1f)).tapped(label, on, onClick = onClick)
             .padding(horizontal = 12.dp),
     ) {
         Text(
@@ -1179,6 +1205,7 @@ private fun ColumnScope.StreamPane(
     onResized: (Boolean) -> Unit = {},
     followStarts: Int = 0,
     network: NetworkStatus? = null,
+    networkPinned: Boolean = false,
 ) {
     val core = model.core
     val haptic = LocalHapticFeedback.current
@@ -1781,7 +1808,7 @@ private fun ColumnScope.StreamPane(
             }
         }
         if (network != null && !lockShown && (videoSize != IntSize.Zero || jpeg != null)) {
-            NetworkStatusCorner(network, Modifier.align(Alignment.TopStart))
+            NetworkStatusOverlay(network, networkPinned, Modifier.align(Alignment.TopStart))
         }
         // The window's name, small, over the top of the picture.
         Text(
@@ -1852,25 +1879,6 @@ private fun ColumnScope.StreamPane(
         }
     }
 }
-
-private val KEYS = listOf(
-    Triple("Esc", "escape", emptyList()),
-    Triple("Tab", "tab", emptyList()),
-    Triple("⌘C", "c", listOf("cmd")),
-    Triple("⌘V", "v", listOf("cmd")),
-    Triple("⌘Z", "z", listOf("cmd")),
-    Triple("⌘A", "a", listOf("cmd")),
-    Triple("⌘K", "k", listOf("cmd")),
-    Triple("⌘Tab", "tab", listOf("cmd")),
-    Triple("^C", "c", listOf("ctrl")),
-    Triple("⌫", "backspace", emptyList()),
-    Triple("⌘↩", "enter", listOf("cmd")),
-    Triple("↩", "enter", emptyList()),
-    Triple("←", "left", emptyList()),
-    Triple("↑", "up", emptyList()),
-    Triple("↓", "down", emptyList()),
-    Triple("→", "right", emptyList()),
-)
 
 /// A finger slid on the empty text box, as the arrow keys it stands for. A tap or a long press is
 /// still the box's own.
@@ -2058,8 +2066,16 @@ private class InputSender(private val model: AppModel, private val windowId: Lon
         })
     }
 
-    fun key(name: String, modifiers: List<String>) {
+    /// ⌘ is held for the next key, as the terminal's Ctrl is.
+    var command by mutableStateOf(false)
+
+    /// A key of 快捷键; ⌘ goes down for the next one, or up again.
+    fun press(k: StreamKey) = if (k == StreamKey.COMMAND) command = !command else key(k.name, k.modifiers)
+
+    fun key(name: String, given: List<String>) {
         stopFling()
+        val modifiers = if (command) StreamKey.held(given) else given
+        command = false
         send(buildJsonObject {
             put("kind", "key_shortcut"); put("key", name)
             putJsonArray("modifiers") { modifiers.forEach { add(JsonPrimitive(it)) } }
@@ -2069,6 +2085,7 @@ private class InputSender(private val model: AppModel, private val windowId: Lon
     fun type(text: String, submit: Boolean) {
         val t = text.trimEnd('\n')
         if (t.isEmpty() && !submit) return
+        command = false
         send(buildJsonObject {
             put("kind", "ime_text"); put("text", t); put("submit", if (submit) "enter" else "")
         })

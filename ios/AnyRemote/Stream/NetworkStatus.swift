@@ -2,10 +2,23 @@ import SwiftUI
 
 /// 网络状态: the picture's numbers, all of them on a page, and the short ones over the picture.
 struct NetworkStatus {
+    /// How much a number is felt: yellow, then red.
+    enum Level: Int, Comparable {
+        case fine, slow, bad
+        static func < (a: Level, b: Level) -> Bool { a.rawValue < b.rawValue }
+
+        init(_ v: Double?, slow: Double, bad: Double) {
+            let v = v ?? 0
+            self = v > bad ? .bad : v > slow ? .slow : .fine
+        }
+
+        func color(_ fine: Color) -> Color { self == .bad ? .red : self == .slow ? .yellow : fine }
+    }
+
     struct Row: Equatable {
         let name: String
         let value: String
-        var bad = false
+        var level = Level.fine
     }
 
     var stats: StreamStats?
@@ -20,10 +33,9 @@ struct NetworkStatus {
     private var mbps: Double { still ? 0 : (stats?.recvKBps ?? 0) * 8 / 1024 }
     private var fps: String { still ? "静止" : "\(Int((stats?.recvFPS ?? 0).rounded())) fps" }
 
-    // From where it is felt.
-    private var slowNetwork: Bool { (rttMs ?? 0) > 150 }
-    private var slowFrames: Bool { (frameMs ?? 0) > 200 }
-    private var lossy: Bool { (stats?.lossPct ?? 0) > 5 }
+    private var network: Level { Level(rttMs.map(Double.init), slow: 100, bad: 200) }
+    private var frames: Level { Level(frameMs.map(Double.init), slow: 150, bad: 300) }
+    private var lossy: Level { Level(stats?.lossPct, slow: 2, bad: 5) }
 
     /// TCP sends lost packets again by itself and tells no one.
     private var loss: String? {
@@ -49,14 +61,14 @@ struct NetworkStatus {
     /// In groups: how quick it is, what it goes through, how it is made. What an older computer
     /// doesn't tell is left out.
     var groups: [[Row]] {
-        func row(_ name: String, _ value: String?, bad: Bool = false) -> Row? {
-            value.flatMap { $0.isEmpty ? nil : Row(name: name, value: $0, bad: bad) }
+        func row(_ name: String, _ value: String?, _ level: Level = .fine) -> Row? {
+            value.flatMap { $0.isEmpty ? nil : Row(name: name, value: $0, level: level) }
         }
         let codec = stats?.codec.map { ["hevc": "H265", "hevc444": "H265 4:4:4", "h264": "H264", "jpeg": "JPEG"][$0] ?? $0 }
         return [
-            [row("网络延时", rttMs.map { "\($0) ms" }, bad: slowNetwork), row("帧延时", frameMs.map { "\($0) ms" }, bad: slowFrames),
+            [row("网络延时", rttMs.map { "\($0) ms" }, network), row("帧延时", frameMs.map { "\($0) ms" }, frames),
              row("帧率", stats == nil ? nil : fps), row("带宽占用", stats == nil ? nil : String(format: "%.1f Mbps", mbps)),
-             row("丢包率", loss, bad: lossy)],
+             row("丢包率", loss, lossy)],
             [row("加密通道", channel), row("被控端 IP", stats?.hostIP), row("控制端 IP", stats?.clientIP),
              row("被控端版本", stats?.appVersion), row("被控端系统", stats?.system),
              row("客户端版本", clientVersion), row("客户端系统", clientSystem)],
@@ -73,13 +85,33 @@ struct NetworkStatus {
             out.append(Row(name: "帧率", value: fps))
             out.append(Row(name: "带宽", value: String(format: "%.1f Mbps", mbps)))
         }
-        if let rttMs { out.append(Row(name: "网络延时", value: "网络 \(rttMs) ms", bad: slowNetwork)) }
-        if let frameMs { out.append(Row(name: "帧延时", value: "画面 \(frameMs) ms", bad: slowFrames)) }
-        if let l = stats?.lossPct { out.append(Row(name: "丢包率", value: String(format: "丢包 %.1f%%", l), bad: lossy)) }
+        if let rttMs { out.append(Row(name: "网络延时", value: "网络 \(rttMs) ms", level: network)) }
+        if let frameMs { out.append(Row(name: "帧延时", value: "画面 \(frameMs) ms", level: frames)) }
+        if let l = stats?.lossPct { out.append(Row(name: "丢包率", value: String(format: "丢包 %.1f%%", l), level: lossy)) }
         return out
     }
 
+    /// Those that are slow now: they come over the picture by themselves (SlowNotice).
+    var slow: [Row] { short.filter { $0.level > .fine } }
+
     static let pinnedKey = "networkStatusPinned"
+}
+
+/// When the slow numbers come over the picture by themselves: not for a moment's hitch, and not gone
+/// again with the first good one.
+struct SlowNotice: Equatable {
+    private(set) var shown = false
+    private var since: Date?
+
+    mutating func see(slow: Bool, at now: Date) {
+        if slow == shown { since = nil; return }
+        let from = since ?? now
+        since = from
+        if now.timeIntervalSince(from) >= (slow ? 2 : 4) {
+            shown = slow
+            since = nil
+        }
+    }
 }
 
 extension NetworkStatus {
@@ -91,12 +123,12 @@ extension NetworkStatus {
 
 /// The short numbers in the picture's top left corner; touches go through to the picture.
 struct NetworkStatusCorner: View {
-    let status: NetworkStatus
+    let rows: [NetworkStatus.Row]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            ForEach(status.short, id: \.name) { r in
-                Text(r.value).foregroundStyle(r.bad ? Color.red : Color.white.opacity(0.92))
+            ForEach(rows, id: \.name) { r in
+                Text(r.value).foregroundStyle(r.level.color(.white.opacity(0.92)))
             }
         }
         .font(.system(size: 11, weight: .medium).monospacedDigit())
@@ -108,6 +140,23 @@ struct NetworkStatusCorner: View {
         .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("network-status-corner")
+    }
+}
+
+/// The corner: all the short numbers when they are to stay, else the slow ones while it is slow.
+struct NetworkStatusOverlay: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject var session: StreamSession
+    let pinned: Bool
+    @State private var notice = SlowNotice()
+    private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        let status = NetworkStatus(model: model, session: session)
+        let rows = pinned ? status.short : notice.shown ? status.slow : []
+        ZStack { if !rows.isEmpty { NetworkStatusCorner(rows: rows).transition(.opacity) } }
+            .animation(.easeOut(duration: 0.2), value: rows.isEmpty)
+            .onReceive(tick) { notice.see(slow: !NetworkStatus(model: model, session: session).slow.isEmpty, at: $0) }
     }
 }
 
@@ -124,13 +173,13 @@ struct NetworkStatusSheet: View {
                 Section {
                     Toggle("一直显示在画面上", isOn: $pinned)
                 } footer: {
-                    Text("在画面左上角显示一小列数字，不挡操作。")
+                    Text("在画面左上角显示一小列数字，不挡操作。没打开时，延时变高也会自动显示，偏高标黄，很高标红，降下来就收起。")
                 }
                 ForEach(Array(NetworkStatus(model: model, session: session).groups.enumerated()), id: \.offset) { _, rows in
                     Section {
                         ForEach(rows, id: \.name) { r in
                             LabeledContent(r.name) {
-                                Text(r.value).monospacedDigit().foregroundStyle(r.bad ? Color.red : Color.primary).textSelection(.enabled)
+                                Text(r.value).monospacedDigit().foregroundStyle(r.level.color(.primary)).textSelection(.enabled)
                             }
                         }
                     }

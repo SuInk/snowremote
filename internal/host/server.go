@@ -97,6 +97,7 @@ type Server struct {
 	receivedMu sync.Mutex
 	onReceived func(ReceivedFile) // OnFileReceived
 
+	mic       microphoneStream
 	skydiveMu sync.Mutex // one composer shared by all clients
 	aiMu      sync.Mutex
 	aiStatus  map[uint32]protocol.AIStatus // what each AI app window is doing, by window ID
@@ -406,6 +407,10 @@ func NewServer(cfg Config) (*Server, error) {
 			return nil, err
 		}
 	}
+	// One that was killed while a phone spoke left the Mac with the phone as its microphone.
+	if m, ok := plat.(platform.MicrophoneOutput); ok {
+		m.CloseMicrophone()
+	}
 
 	cat := catalog.NewRegistry()
 	s := &Server{
@@ -500,9 +505,11 @@ func (s *Server) HostInfo() protocol.HostInfo {
 	_, spaces := s.plat.(platform.SpaceSwitcher)
 	_, appList := s.plat.(platform.AppLister)
 	sky, hasSky := s.plat.(platform.SkydiveController)
+	_, mic := s.plat.(platform.MicrophoneOutput)
 	return protocol.HostInfo{
 		Spaces:                 spaces,
 		AppList:                appList,
+		FrontWindow:            perms.HasGUI,
 		HostID:                 s.auth.Identity().DeviceID,
 		Hostname:               hostname,
 		OS:                     runtime.GOOS,
@@ -522,6 +529,7 @@ func (s *Server) HostInfo() protocol.HostInfo {
 		Port:                   s.cfg.Port,
 		Power:                  s.powerActions(),
 		WindowVoice:            true,
+		Microphone:             mic,
 		Skydive:                hasSky && sky.HasSkydive(),
 		InputAck:               true,
 		Wake:                   wake,
@@ -890,9 +898,13 @@ func (s *Server) ActiveClients() []ActiveClient {
 	return out
 }
 
-// InUse reports whether a device watches this computer, hears it or has one of its terminals open.
+// InUse reports whether a device watches this computer, hears it, speaks to it (说话, which goes on with
+// the phone locked and no picture) or has one of its terminals open.
 // One that is only connected doesn't count: two computers' home pages stay connected to each other.
 func (s *Server) InUse() bool {
+	if s.mic.inUse() {
+		return true
+	}
 	s.clientsMu.Lock()
 	conns := make([]*clientConn, 0, len(s.clients))
 	for c := range s.clients {
@@ -999,11 +1011,15 @@ func (s *Server) hasAuthedClient() bool {
 	return false
 }
 
+// statusEvery is how often watchAIStatusLoop looks.
+var statusEvery = 2 * time.Second
+
 // watchAIStatusLoop reads, every couple of seconds while a phone is connected, whether each AI
 // coding app's window and each agent in a terminal is working, waiting for an approval or idle,
 // and tells the phones when that changes. A desktop app reads "working" only while its stop
 // button shows, which can blink off between steps, so going back to idle needs two quiet
-// readings in a row; working and approval show at once.
+// readings in a row; working and approval show at once. It tells them of another window in front
+// too: the whole desktop's 应用 shows whose it is.
 func (s *Server) watchAIStatusLoop(ctx context.Context) {
 	ai, _ := s.plat.(platform.AIStatusInspector)
 	quiet := map[uint32]int{} // readings in a row a working window has looked idle
@@ -1012,7 +1028,8 @@ func (s *Server) watchAIStatusLoop(ctx context.Context) {
 		atPrompt bool
 	}
 	var lastTerms map[string]termState
-	tk := time.NewTicker(2 * time.Second)
+	var lastFront uint32
+	tk := time.NewTicker(statusEvery)
 	defer tk.Stop()
 	for {
 		select {
@@ -1024,8 +1041,15 @@ func (s *Server) watchAIStatusLoop(ctx context.Context) {
 			continue
 		}
 		changed := false
-		if ai != nil && !s.plat.LockStatus().ScreenLocked {
-			wins, _ := s.plat.ListWindows()
+		var wins []protocol.WindowInfo
+		locked := s.plat.LockStatus().ScreenLocked
+		if !locked {
+			wins, _ = s.plat.ListWindows()
+			if front := frontWindow(wins); front != lastFront {
+				lastFront, changed = front, true
+			}
+		}
+		if ai != nil && !locked {
 			s.aiMu.Lock()
 			prev := s.aiStatus
 			s.aiMu.Unlock()
@@ -1069,7 +1093,7 @@ func (s *Server) watchAIStatusLoop(ctx context.Context) {
 				}
 			}
 			s.aiMu.Lock()
-			changed = !maps.Equal(next, s.aiStatus)
+			changed = changed || !maps.Equal(next, s.aiStatus)
 			s.aiStatus = next
 			s.aiMu.Unlock()
 		}
@@ -1085,6 +1109,16 @@ func (s *Server) watchAIStatusLoop(ctx context.Context) {
 			s.broadcastEnvelope(protocol.MsgStateSnapshot, s.Snapshot())
 		}
 	}
+}
+
+// frontWindow is the window in front, 0 when none of them is.
+func frontWindow(wins []protocol.WindowInfo) uint32 {
+	for _, w := range wins {
+		if w.Focused {
+			return w.WindowID
+		}
+	}
+	return 0
 }
 
 func (s *Server) syncSleepAssertion() {
@@ -1722,6 +1756,12 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 			c.offers.answered(res)
 		}
 
+	case protocol.MsgMicrophone:
+		var p protocol.MicrophonePacket
+		if json.Unmarshal(env.Payload, &p) == nil {
+			c.microphone(p)
+		}
+
 	case protocol.MsgAudioStart:
 		c.startAudio(env.RequestID)
 
@@ -1786,7 +1826,7 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 		if json.Unmarshal(env.Payload, &req) != nil {
 			return
 		}
-		if err := c.srv.catalog.LaunchGUIApp(req); err != nil {
+		if err := c.srv.launchApp(req); err != nil {
 			c.sendError(env.RequestID, "launch_failed", err.Error())
 			return
 		}
@@ -2024,7 +2064,9 @@ func (c *clientConn) sendAppIcons(req protocol.GetAppIconsRequest, reqID string)
 	size := min(max(req.Size, 32), 256)
 	paths := map[string]string{}
 	for _, a := range c.srv.installedApps() {
-		paths[c.srv.catalog.AppID(a.BundleID)] = a.Path
+		if id := c.srv.appID(a); paths[id] == "" {
+			paths[id] = a.Path // the first of an ID, as in sendAppList
+		}
 	}
 	for _, app := range c.srv.Snapshot().Apps {
 		if app.AppPath != "" {
@@ -2263,6 +2305,7 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 		c.streamMu.Lock()
 		if c.streams[req.WindowID] == ws {
 			delete(c.streams, req.WindowID)
+			c.settlePrimaryLocked()
 		}
 		c.streamMu.Unlock()
 		c.sendError(reqID, "stream_start_failed", err.Error())
@@ -2769,6 +2812,7 @@ func (c *clientConn) writeRawSync(msgType int, data []byte) error {
 func (c *clientConn) close() {
 	c.closeOne.Do(func() {
 		close(c.closed)
+		c.srv.mic.release(c)
 		if c.logRec != nil {
 			c.srv.connLog.end(c.logRec)
 		}
