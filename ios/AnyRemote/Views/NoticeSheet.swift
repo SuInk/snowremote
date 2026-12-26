@@ -75,7 +75,7 @@ struct FailureSheet: View {
                     .buttonStyle(.bordered)
                     .padding(.top, 10)
                 }
-                if failure.offerSignIn, model.signedOut {
+                if failure.offerSignIn, !model.signedIn {
                     Button { signingIn = true } label: {
                         Text("登录").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
                     }
@@ -91,6 +91,43 @@ struct FailureSheet: View {
         .modifier(BottomPanel(height: height))
         .signInSheet($signingIn)
         .connectFeedback($feedback, "连不上电脑。")
+    }
+}
+
+/// The computer is asking its person whether to let this phone in: the digits both show, and that an
+/// account does without a code. Pulled down, the digits are still on the computer's card.
+struct AskingSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var height: CGFloat = 320
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("在电脑上点「允许」").font(.title2.weight(.bold))
+                Text("电脑上显示的也是这六个数字").foregroundStyle(.secondary).padding(.top, 8)
+                Text(model.connection.approvalCode.isEmpty ? "······" : model.connection.approvalCode)
+                    .font(.system(size: 44, weight: .semibold).monospacedDigit())
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
+                if !model.signedIn {
+                    Text("登录 AnyRemote 账号就不用配对码，第一次仍要在电脑上点「允许」。")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    Button { model.askingSignIn = true } label: {
+                        Text("登录").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .padding(.top, 12)
+                }
+                Button { model.asking = false; model.disconnect() } label: {
+                    Text("取消连接").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                }
+                .buttonStyle(.bordered)
+                .padding(.top, 10)
+            }
+            .modifier(PanelContent(height: $height))
+        }
+        .modifier(BottomPanel(height: height))
+        .signInSheet($model.askingSignIn)
     }
 }
 
@@ -156,9 +193,10 @@ private struct ModelPrompts: ViewModifier {
 
     /// One panel at a time: the computer first.
     private enum Prompt: Identifiable {
-        case failure(ConnectPrompt), notice(String)
+        case asking, failure(ConnectPrompt), notice(String)
         var id: String {
             switch self {
+            case .asking: "asking"
             case .failure(let p): p.id.uuidString
             case .notice(let t): t
             }
@@ -167,6 +205,7 @@ private struct ModelPrompts: ViewModifier {
 
     private var prompt: Prompt? {
         guard active else { return nil }
+        if model.asking { return .asking }
         if let p = model.connectPrompt { return .failure(p) }
         return model.alert.map(Prompt.notice)
     }
@@ -174,6 +213,7 @@ private struct ModelPrompts: ViewModifier {
     func body(content: Content) -> some View {
         content.sheet(item: Binding(get: { prompt }, set: { if $0 == nil { clear() } })) { p in
             switch p {
+            case .asking: AskingSheet()
             case .failure(let f): FailureSheet(name: f.name, failure: f.failure, note: f.note, instead: f.instead, retry: f.retry)
             case .notice(let t): NoticeSheet(text: t)
             }
@@ -184,6 +224,6 @@ private struct ModelPrompts: ViewModifier {
     /// Only what was shown: no longer the view on top, it is the other one's to show.
     private func clear() {
         guard active else { return }
-        if model.connectPrompt != nil { model.connectPrompt = nil } else { model.alert = nil }
+        if model.asking { model.asking = false } else if model.connectPrompt != nil { model.connectPrompt = nil } else { model.alert = nil }
     }
 }

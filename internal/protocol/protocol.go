@@ -56,6 +56,7 @@ const (
 	MsgPointerShape       MessageType = "pointer_shape" // PointerShape, host to client
 	MsgInputAck           MessageType = "input_ack"     // InputAck, host to client
 	MsgArranging          MessageType = "arranging"     // Arranging, host to client
+	MsgWindowGone         MessageType = "window_gone"   // WindowGone, host to client
 	MsgKeyframeRequest    MessageType = "keyframe_request"
 	MsgFileChunk          MessageType = "file_chunk"
 	MsgFileResult         MessageType = "file_result"
@@ -569,6 +570,13 @@ type StreamStats struct {
 type Arranging struct {
 	WindowID uint32 `json:"window_id"`
 	On       bool   `json:"on"`
+}
+
+// WindowGone tells the phone that the window it watches was closed (Gone), so no more pictures come,
+// or that it is back: one closed to the tray can be opened again.
+type WindowGone struct {
+	WindowID uint32 `json:"window_id"`
+	Gone     bool   `json:"gone"`
 }
 
 // TextFocus tells the phone, after a click, whether it landed in a text box, so the phone can

@@ -337,7 +337,7 @@ data class ConnectFailure(
     val reason: String,
     /// What to do about it.
     val tip: String,
-    /// The phone is signed in nowhere, and that is why.
+    /// The phone is on no AnyRemote account, and that may be why.
     val offerSignIn: Boolean = false,
     /// The computer was reached: it isn't offline, whatever the list knows.
     val answered: Boolean = false,

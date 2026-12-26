@@ -874,7 +874,7 @@ struct ConnectFailure: Identifiable, Equatable {
     let reason: String
     /// What to do about it.
     let tip: String
-    /// The phone is signed in nowhere, and that is why.
+    /// The phone is on no AnyRemote account, and that may be why.
     let offerSignIn: Bool
     /// The computer was reached: it isn't offline, whatever the list knows.
     let answered: Bool

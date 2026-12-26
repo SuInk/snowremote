@@ -804,6 +804,35 @@ private fun FailureLabel(text: String, color: Color = MaterialTheme.colorScheme.
     }
 }
 
+/// The computer is asking its person whether to let this phone in: the digits both show, and that an
+/// account does without a code. Closed, the digits are still on the computer's card.
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AskingSheet(model: AppModel) {
+    // Kept here, not in the panel: signing in goes on though the computer has answered.
+    var signingIn by remember { mutableStateOf(false) }
+    if (signingIn) SignInPage(model) { signingIn = false }
+    if (!model.asking || signingIn) return
+    ModalBottomSheet(onDismissRequest = { model.asking = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 16.dp)) {
+            Text("在电脑上点「允许」", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            Text("电脑上显示的也是这六个数字", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                model.connection.approvalCode, style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 24.dp),
+            )
+            if (!model.account.signedIn) {
+                Text("登录 AnyRemote 账号就不用配对码，第一次仍要在电脑上点「允许」。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = { signingIn = true }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("登录") }
+                Spacer(Modifier.height(10.dp))
+            }
+            FilledTonalButton(onClick = { model.asking = false; model.disconnect() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("取消连接") }
+        }
+    }
+}
+
 /// Why a computer couldn't be connected to, what to do about it, and 重新连接.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -835,7 +864,7 @@ internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, clos
                 Spacer(Modifier.height(10.dp))
                 FilledTonalButton(onClick = { close(); model.tailnet.login(context) }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("用 Tailscale 登录") }
             }
-            if (f.offerSignIn && model.offAccounts) {
+            if (f.offerSignIn && !model.account.signedIn) {
                 Spacer(Modifier.height(10.dp))
                 FilledTonalButton(onClick = { signingIn = true }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("登录") }
             }

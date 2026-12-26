@@ -59,6 +59,8 @@ type Config struct {
 type Server struct {
 	typing typing // the keys and text devices sent (typing.go)
 
+	pointerAt atomic.Int64 // when a device last used the mouse, in Unix nanoseconds (PointerInputAt)
+
 	cfg     Config
 	auth    *auth.Store
 	catalog *catalog.Registry
@@ -534,7 +536,7 @@ func (s *Server) HostInfo() protocol.HostInfo {
 		Port:                   s.cfg.Port,
 		Power:                  s.powerActions(),
 		WindowVoice:            true,
-		Microphone:             mic,
+		Microphone:             mic && platform.OfferMicrophone,
 		Skydive:                hasSky && sky.HasSkydive(),
 		InputAck:               true,
 		Wake:                   wake,
@@ -856,6 +858,14 @@ func (s *Server) Shutdown() error {
 		return s.httpSrv.Shutdown(ctx)
 	}
 	return nil
+}
+
+// PointerInputAt is when a device last moved or pressed this computer's mouse; zero when none has.
+func (s *Server) PointerInputAt() time.Time {
+	if n := s.pointerAt.Load(); n != 0 {
+		return time.Unix(0, n)
+	}
+	return time.Time{}
 }
 
 // ActiveClient is a controller device connected and authenticated right now.
@@ -1235,6 +1245,8 @@ type clientConn struct {
 
 	arrangeMu    sync.Mutex
 	arrangeTold  map[uint32]bool // the windows the phone was told are being put in place
+	goneMu       sync.Mutex
+	goneTold     map[uint32]bool // the windows the phone was told are closed
 	droppedPress bool            // the last press came while windows were put in place (takesInput)
 
 	termMu     sync.Mutex
@@ -2318,6 +2330,9 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	go c.watchArranging(ctx, req.WindowID) // before: making a phone's screen is part of the start
 	ctrl, err := c.startCapture(ctx, ws, initOpts, onFrame)
 	if err != nil {
+		if ch, ok := c.srv.plat.(platform.WindowChecker); ok && !protocol.IsDisplayStream(req.WindowID) && ch.WindowGone(req.WindowID) {
+			c.tellGone(ctx, req.WindowID, true) // closed before it was picked
+		}
 		cancel()
 		c.streamMu.Lock()
 		if c.streams[req.WindowID] == ws {
@@ -2335,6 +2350,7 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	c.retune() // the boost may have begun or ended meanwhile
 	c.srv.syncSleepAssertion()
 
+	go c.watchWindowGone(ctx, req.WindowID)
 	go c.watchAppPopupsAndClipboard(ctx, req.WindowID)
 	if req.PointerShape {
 		go c.watchPointer(c.pointers.Add(1))
@@ -2573,6 +2589,9 @@ func (c *clientConn) injectInput(ev protocol.InputEvent) {
 	if ev.Seq > 0 && ev.Typist != "" && ev.Typed() {
 		c.typeInput(ev)
 		return
+	}
+	if strings.HasPrefix(string(ev.Kind), "mouse_") {
+		c.srv.pointerAt.Store(time.Now().UnixNano())
 	}
 	_ = c.srv.plat.InjectInput(ev)
 	if ev.Kind == protocol.InputMouseUp && ev.Button == 0 && ev.WindowID != 0 {

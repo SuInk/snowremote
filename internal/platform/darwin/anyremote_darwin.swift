@@ -3364,6 +3364,14 @@ public func ar_settle_displays() { PhoneScreen.shared.settleNow() }
 /// 1 when a stream of this whole display through a phone-shaped screen can start at once: the screen
 /// is still there from before. Otherwise it is made first, which takes the Mac seconds.
 /// 1 while the phone's screen is being made or its windows put in place.
+/// Whether there is no such window any more; one that is minimized or on another desktop is there.
+@_cdecl("ar_window_gone")
+public func ar_window_gone(_ windowID: UInt32) -> Int32 {
+    var id = UnsafeRawPointer(bitPattern: UInt(windowID))
+    guard let ids = CFArrayCreate(nil, &id, 1, nil), let list = CGWindowListCreateDescriptionFromArray(ids) as? [[String: Any]] else { return 0 }
+    return list.isEmpty ? 1 : 0
+}
+
 @_cdecl("ar_phone_screen_arranging")
 public func ar_phone_screen_arranging() -> Int32 { PhoneScreen.shared.arranging ? 1 : 0 }
 

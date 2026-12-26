@@ -450,6 +450,9 @@ func (a *App) portMappingRow(c *ui.Context) {
 
 // micRows set up what the phone's microphone (说话) comes in as on this computer.
 func (a *App) micRows() []func(*ui.Context) {
+	if !platform.OfferMicrophone {
+		return nil
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		return []func(*ui.Context){a.macMicRow}

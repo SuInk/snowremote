@@ -97,6 +97,7 @@ fun Root(model: AppModel) {
     PortForwardHost(model)
 
     model.serverDraft?.let { d -> SshHostSheet(model, d, saved = { model.ssh.open(it) }) { model.serverDraft = null } }
+    AskingSheet(model)
     model.alert?.let { NoticeSheet("", it) { model.alert = null } }
     model.connectPrompt?.let { p -> FailureSheet(model, p.computer.name, p.failure, { model.connectPrompt = null }, model.instead(p.computer)) { model.switchTo(p.computer) } }
 }

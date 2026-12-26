@@ -49,6 +49,7 @@ const (
 	EventNearby       = "nearby"        // []NearbyHost, when the list changes
 	EventAppIcon      = "app_icon"      // {"app_id", "path"}: an app's icon, saved as PNG at path
 	EventAppList      = "app_list"      // protocol.AppList: the computer's installed apps (RequestAppList)
+	EventWindowGone   = "window_gone"   // protocol.WindowGone: the window watched was closed, or is back
 	EventArranging    = "arranging"     // protocol.Arranging: the computer moves windows into place, and takes no input meanwhile
 	EventNotice       = "notice"        // {"code","message"}: the computer couldn't switch desktop or open an app
 	EventThumbnail    = "thumbnail"     // {"window_id", "path"}: a window's still, saved as JPEG at path
@@ -483,6 +484,11 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 			OnArranging: func(a protocol.Arranging) {
 				if c.current(seq) {
 					c.emit(EventArranging, a)
+				}
+			},
+			OnWindowGone: func(g protocol.WindowGone) {
+				if c.current(seq) {
+					c.emit(EventWindowGone, g)
 				}
 			},
 			OnTextFocus: func(t protocol.TextFocus) {

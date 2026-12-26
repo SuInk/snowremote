@@ -272,7 +272,23 @@ struct StreamView: View {
             }
             .animation(LockMotion.fading, value: busyText(s))
             ZStack {
-                if isActive, s.hasPicture, !lockCovers, busyText(s) == nil, !blockedBy.isEmpty, blockedBy != blockedClosed {
+                if windowGone(s) {
+                    ZStack {
+                        Color.black.opacity(0.7)
+                        VStack(spacing: 14) {
+                            Text("窗口已关闭").font(.headline).foregroundStyle(.white)
+                            Button("返回") { if s === split { closeSplit() } else { dismiss() } }
+                                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture {}
+                    .transition(.opacity)
+                }
+            }
+            .animation(LockMotion.fading, value: windowGone(s))
+            ZStack {
+                if isActive, s.hasPicture, !lockCovers, !windowGone(s), busyText(s) == nil, !blockedBy.isEmpty, blockedBy != blockedClosed {
                     InputBlockedNotice(window: blockedBy) { blockedClosed = blockedBy }
                         .padding(.bottom, s === session ? under : 0)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -384,11 +400,17 @@ struct StreamView: View {
     /// The window that keeps the computer from taking the mouse and keys.
     private var blockedBy: String { model.snapshot?.host.inputBlockedBy ?? "" }
 
+    /// The window was closed on the computer.
+    private func windowGone(_ s: StreamSession) -> Bool {
+        !lockCovers && model.connection.answers && model.goneWindows.contains(s.target.window.windowID)
+    }
+
     /// What the picture waits for: the computer to answer, the first picture, or its windows going into place.
     /// "" when the spinner says enough.
     private func busyText(_ s: StreamSession) -> String? {
         if lockCovers { return nil }
         if !model.connection.answers { return model.gaveUp ? "连接已断开" : "" }
+        if windowGone(s) { return nil }
         if !s.hasPicture {
             guard let host = model.snapshot?.host else { return "" }
             return host.screenLocked || model.lockOpening || !host.screenRecordingGranted ? nil : ""
