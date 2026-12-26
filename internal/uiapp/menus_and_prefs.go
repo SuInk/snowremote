@@ -11,230 +11,7 @@ import (
 	"anyremote/internal/protocol"
 )
 
-// MARK: - Four Rich Remote Control Toolbar Menus (Display / Control / Shortcuts / Network)
-
-func (a *App) buildDisplayMenu(m *ui.Menu, winID uint32) {
-	presets := []struct {
-		p    qualityPreset
-		name string
-		sub  string
-	}{
-		{qualityAuto, tr("自动（弱网自适应 ABR）"), tr("根据延迟与缓冲实时调节分辨率与帧率")},
-		{qualityTurbo60, tr("流畅优先（60 FPS）"), tr("1680px · Q74 · 低延迟高频交互")},
-		{qualityHD60, tr("高清均衡（60 FPS · 2K）"), tr("2300px · Q82 · 兼顾画质与带宽")},
-		{qualityRetina, tr("Retina 原画（极致文字）"), tr("3200px · Q92 · 代码与设计细节无损")},
-		{qualityDataSaver, tr("省流模式（移动热点）"), tr("15 FPS · 1280px · Q52 · 极省流量")},
-		{qualityCustom, tr("自定义编码参数"), fmt.Sprintf("%d FPS · %dpx · Q%d", a.settings.CustomFPS, a.settings.CustomMaxWidth, a.settings.CustomQuality)},
-	}
-	for _, pr := range presets {
-		pr := pr
-		if m.Item(pr.name).Subtitle(pr.sub).Radio(a.settings.Preset == pr.p).Chosen() {
-			a.SetPreset(pr.p)
-		}
-	}
-
-	m.Separator()
-
-	m.Submenu(tr("目标帧率上限"), func(sub *ui.Menu) {
-		for _, fps := range []int{15, 24, 30, 45, 60, 120, 144} {
-			fps := fps
-			active := a.settings.Preset == qualityCustom && a.settings.CustomFPS == fps
-			if sub.Item(fmt.Sprintf("%d FPS", fps)).Radio(active).Chosen() {
-				a.settings.Preset = qualityCustom
-				a.settings.CustomFPS = fps
-				a.saveSettings()
-				a.pushStreamSettings()
-			}
-		}
-	})
-
-	m.Submenu(tr("最大传输分辨率"), func(sub *ui.Menu) {
-		widths := []struct {
-			w   int
-			lbl string
-		}{
-			{3200, tr("Retina 无损上限 (3200px)")},
-			{2560, tr("2K 超清 (2560px)")},
-			{1920, tr("全高清 1080p (1920px)")},
-			{1680, tr("桌面标准 (1680px)")},
-			{1280, tr("高清 720p (1280px)")},
-			{960, tr("弱网极速 (960px)")},
-		}
-		for _, item := range widths {
-			item := item
-			active := a.settings.Preset == qualityCustom && a.settings.CustomMaxWidth == item.w
-			if sub.Item(item.lbl).Radio(active).Chosen() {
-				a.settings.Preset = qualityCustom
-				a.settings.CustomMaxWidth = item.w
-				a.saveSettings()
-				a.pushStreamSettings()
-			}
-		}
-	})
-
-	m.Submenu(tr("图像编码清晰度 (JPEG)"), func(sub *ui.Menu) {
-		quals := []struct {
-			q   int
-			lbl string
-		}{
-			{94, tr("极高 (94% · 原画锐度)")},
-			{84, tr("高 (84% · 推荐日常编码)")},
-			{72, tr("标准 (72% · 均衡体积)")},
-			{52, tr("省流 (52% · 低带宽优化)")},
-		}
-		for _, item := range quals {
-			item := item
-			active := a.settings.Preset == qualityCustom && a.settings.CustomQuality == item.q
-			if sub.Item(item.lbl).Radio(active).Chosen() {
-				a.settings.Preset = qualityCustom
-				a.settings.CustomQuality = item.q
-				a.saveSettings()
-				a.pushStreamSettings()
-			}
-		}
-	})
-
-	m.Separator()
-
-	m.Submenu(tr("画面缩放方式"), func(sub *ui.Menu) {
-		modes := []struct {
-			sm  scaleMode
-			lbl string
-		}{
-			{scaleContain, tr("等比适应窗口（推荐）")},
-			{scaleFill, tr("拉伸铺满整个视图")},
-			{scaleScaleDown, tr("1:1 原始尺寸（超出时缩小）")},
-		}
-		for _, md := range modes {
-			md := md
-			if sub.Item(md.lbl).Radio(a.settings.ScaleMode == md.sm).Chosen() {
-				a.settings.ScaleMode = md.sm
-				a.saveSettings()
-			}
-		}
-	})
-
-	if m.Item(tr("自动跟随调整远端窗口尺寸")).Checked(a.settings.AutoFitRemoteWin).Chosen() {
-		a.settings.AutoFitRemoteWin = !a.settings.AutoFitRemoteWin
-		a.lastAutoFitW, a.lastAutoFitH = 0, 0
-		a.saveSettings()
-	}
-
-	m.Submenu(tr("将远端窗口重设为标准尺寸"), func(sub *ui.Menu) {
-		sizes := []struct {
-			w, h float64
-			lbl  string
-		}{
-			{1280, 800, tr("1280 × 800（紧凑笔记本）")},
-			{1440, 900, tr("1440 × 900（MacBook 标准）")},
-			{1680, 1050, tr("1680 × 1050（宽屏工作区）")},
-			{1920, 1080, tr("1920 × 1080（1080p 显示器）")},
-		}
-		for _, sz := range sizes {
-			sz := sz
-			if sub.Item(sz.lbl).Chosen() {
-				a.ResizeRemoteWindowTo(winID, sz.w, sz.h)
-			}
-		}
-	})
-
-	m.Separator()
-
-	if m.Item(tr("显示画面统计")).Checked(a.settings.ShowStatsHUD).Chosen() {
-		a.settings.ShowStatsHUD = !a.settings.ShowStatsHUD
-		a.saveSettings()
-	}
-
-	if a.win != nil {
-		fsLabel := tr("进入全屏模式")
-		if a.win.IsFullScreen() {
-			fsLabel = tr("退出全屏模式")
-		}
-		if m.Item(fsLabel).Chosen() {
-			a.win.ToggleFullScreen()
-		}
-	}
-}
-
-func (a *App) buildControlMenu(m *ui.Menu) {
-	if m.Item(tr("完全控制（允许鼠标与键盘输入）")).Radio(!a.settings.ViewOnly).Chosen() {
-		a.settings.ViewOnly = false
-		a.saveSettings()
-	}
-	if m.Item(tr("仅观看模式（锁定输入防止误触）")).Radio(a.settings.ViewOnly).Chosen() {
-		a.settings.ViewOnly = true
-		a.saveSettings()
-	}
-
-	m.Separator()
-
-	if m.Item(tr("绝对坐标指针直通（桌面推荐）")).Radio(!a.settings.TrackpadMode).Chosen() {
-		a.settings.TrackpadMode = false
-		a.saveSettings()
-		a.pushStreamSettings()
-	}
-	if m.Item(tr("虚拟触控板相对拖动（小屏推荐）")).Radio(a.settings.TrackpadMode).Chosen() {
-		a.settings.TrackpadMode = true
-		a.saveSettings()
-		a.pushStreamSettings()
-	}
-
-	if m.Item(tr("在画面中显示远端系统光标")).Checked(a.settings.ShowRemoteCursor).Chosen() {
-		a.settings.ShowRemoteCursor = !a.settings.ShowRemoteCursor
-		a.saveSettings()
-		a.pushStreamSettings()
-	}
-
-	m.Separator()
-
-	m.Submenu(tr("滚轮速度与方向"), func(sub *ui.Menu) {
-		if sub.Item(tr("反转垂直滚轮方向")).Checked(a.settings.InvertScroll).Chosen() {
-			a.settings.InvertScroll = !a.settings.InvertScroll
-			a.saveSettings()
-		}
-		sub.Separator()
-		speeds := []struct {
-			sp  float64
-			lbl string
-		}{
-			{0.5, tr("滚轮速度：柔和 (0.5×)")},
-			{1.0, tr("滚轮速度：标准 (1.0×)")},
-			{1.8, tr("滚轮速度：灵敏 (1.8×)")},
-			{2.5, tr("滚轮速度：极速 (2.5×)")},
-		}
-		for _, s := range speeds {
-			s := s
-			if sub.Item(s.lbl).Radio(a.settings.ScrollSpeed == s.sp).Chosen() {
-				a.settings.ScrollSpeed = s.sp
-				a.saveSettings()
-			}
-		}
-	})
-
-	m.Submenu(tr("键盘修饰键映射"), func(sub *ui.Menu) {
-		if sub.Item(tr("原生修饰键直通（Mac 控 Mac）")).Radio(!a.settings.SwapCtrlCmd).Chosen() {
-			a.settings.SwapCtrlCmd = false
-			a.saveSettings()
-		}
-		if sub.Item(tr("交换 Control ⌃ 与 Command ⌘（跨系统映射）")).Radio(a.settings.SwapCtrlCmd).Chosen() {
-			a.settings.SwapCtrlCmd = true
-			a.saveSettings()
-		}
-	})
-
-	m.Separator()
-
-	if m.Item(tr("粘贴时自动同步本机剪贴板")).Checked(a.settings.AutoClipboardSync).Chosen() {
-		a.settings.AutoClipboardSync = !a.settings.AutoClipboardSync
-		a.saveSettings()
-	}
-	if m.Item(tr("立即将本机剪贴板发送至远端")).Chosen() {
-		a.PushClipboardToRemote()
-	}
-	if m.Item(tr("显示底部快捷按键与听写输入栏")).Checked(a.showTouchDock).Chosen() {
-		a.showTouchDock = !a.showTouchDock
-	}
-}
+// MARK: - Toolbar menus: shortcuts and the network
 
 func (a *App) buildShortcutsMenu(m *ui.Menu, winInfo protocol.WindowInfo) {
 	combos := []struct {
@@ -266,7 +43,7 @@ func (a *App) buildShortcutsMenu(m *ui.Menu, winInfo protocol.WindowInfo) {
 		if _, _, ok := remoteCombo(a.snapshot.Host.OS, cb.key, cb.mods); !ok {
 			continue
 		}
-		if m.Item(fmt.Sprintf(cb.lbl, a.remoteLabel(true, cb.key, cb.mods...))).Disabled(a.settings.ViewOnly).Chosen() {
+		if m.Item(fmt.Sprintf(cb.lbl, comboLabel(a.snapshot.Host.OS, cb.key, cb.mods...))).Disabled(a.settings.ViewOnly).Chosen() {
 			a.SendRemoteShortcut(winInfo.WindowID, cb.key, cb.mods...)
 		}
 	}
@@ -285,7 +62,7 @@ func (a *App) buildShortcutsMenu(m *ui.Menu, winInfo protocol.WindowInfo) {
 				for _, sib := range app.Windows {
 					sib := sib
 					if sub.Item(sib.Title).Radio(sib.WindowID == winInfo.WindowID).Chosen() && sib.WindowID != winInfo.WindowID {
-						a.openWindowStream(sib, a.portraitReflowActive)
+						a.openWindowStream(sib)
 					}
 				}
 			})
@@ -334,20 +111,15 @@ func (a *App) buildNetworkMenu(m *ui.Menu) {
 
 // buildWindowActionMenu populates the context / "⋯" menu for any window card in the workspace.
 func (a *App) buildWindowActionMenu(m *ui.Menu, app protocol.AppEntry, win protocol.WindowInfo) {
-	if m.Item(tr("以「掌机触控台」模式打开")).Chosen() {
+	if m.Item(tr("打开")).Chosen() {
 		a.settings.ViewOnly = false
 		a.saveSettings()
-		a.openWindowStream(win, false)
-	}
-	if m.Item(tr("以「跟随手机」模式打开")).Chosen() {
-		a.settings.ViewOnly = false
-		a.saveSettings()
-		a.openWindowStream(win, true)
+		a.openWindowStream(win)
 	}
 	if m.Item(tr("以「仅观看模式」打开（防误触）")).Chosen() {
 		a.settings.ViewOnly = true
 		a.saveSettings()
-		a.openWindowStream(win, false)
+		a.openWindowStream(win)
 	}
 
 	m.Separator()
@@ -446,24 +218,6 @@ func (a *App) renderPreferencesBody(c *ui.Context) {
 				a.renderMacThisMacPrefs(c)
 			})
 		})
-	})
-}
-
-func (a *App) prefSwitchRow(c *ui.Context, key, title, desc string, target *bool, pushStream bool) {
-	t := c.Theme()
-	ui.Row(c.Key(key)).FillWidth().Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(13).Bold()
-			ui.Text(c, desc).FontSize(11.5).TextColor(t.TextMuted)
-		})
-		val := *target
-		if macSwitch(c.Key(key+"-sw"), &val).Changed() {
-			*target = val
-			a.saveSettings()
-			if pushStream {
-				a.pushStreamSettings()
-			}
-		}
 	})
 }
 
@@ -638,17 +392,6 @@ func (a *App) InstallAppMenuBar() {
 					},
 				},
 				{
-					Label: tr("切换「绝对坐标指针 / 虚拟触控板」"),
-					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
-						a := a.shownIn(w)
-						a.runUI(func() {
-							a.settings.TrackpadMode = !a.settings.TrackpadMode
-							a.saveSettings()
-							a.pushStreamSettings()
-						})
-					},
-				},
-				{
 					Label: tr("切换「显示远端系统光标」"),
 					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
 						a := a.shownIn(w)
@@ -712,7 +455,7 @@ func (a *App) menuBarShortcuts(os string) []*mygo.MenuItem {
 			return
 		}
 		items = append(items, &mygo.MenuItem{
-			Label: fmt.Sprintf(label, comboLabel(os, true, key, mods...)),
+			Label: fmt.Sprintf(label, comboLabel(os, key, mods...)),
 			Click: func(_ *mygo.MenuItem, w *mygo.Window) {
 				a := a.shownIn(w)
 				a.runUI(func() {

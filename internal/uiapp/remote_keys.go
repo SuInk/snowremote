@@ -29,40 +29,27 @@ func remoteCombo(os, key string, mods []string) (string, []string, bool) {
 	return key, mods, true
 }
 
-// comboLabel writes a Mac's shortcut as the keyboard of a computer with this system has it: ⌘K or
-// Ctrl+K, and with spaced ⌘ + K or Ctrl + K.
-func comboLabel(os string, spaced bool, key string, mods ...string) string {
+// comboLabel writes a Mac's shortcut as the keyboard of a computer with this system has it: ⌘ + K, or
+// Ctrl + K.
+func comboLabel(os, key string, mods ...string) string {
 	key, mods, _ = remoteCombo(os, key, mods)
-	symbols := !spaced && !pcKeys(os)
-	names := map[string]string{"cmd": "⌘", "ctrl": "Ctrl", "alt": "Alt", "shift": "Shift", "win": "Win"}
-	keys := map[string]string{"enter": "Enter", "tab": "Tab", "space": "Space", "escape": "Esc"}
-	if symbols {
-		names["ctrl"], names["alt"], names["shift"], keys["enter"] = "⌃", "⌥", "⇧", "⏎"
-	} else if pcKeys(os) {
+	names := map[string]string{
+		"cmd": "⌘", "ctrl": "Ctrl", "alt": "Alt", "shift": "Shift", "win": "Win",
+		"enter": "Enter", "tab": "Tab", "space": "Space", "escape": "Esc",
+	}
+	if pcKeys(os) {
 		names["cmd"] = "Ctrl"
 	}
 	var parts []string
-	for _, m := range mods {
-		parts = append(parts, names[m])
+	for _, k := range append(slices.Clone(mods), key) {
+		if name, ok := names[k]; ok {
+			k = name
+		} else {
+			k = strings.ToUpper(k)
+		}
+		parts = append(parts, k)
 	}
-	if name, ok := keys[key]; ok {
-		key = name
-	} else {
-		key = strings.ToUpper(key)
-	}
-	parts = append(parts, key)
-	switch {
-	case symbols:
-		return strings.Join(parts, "")
-	case spaced:
-		return strings.Join(parts, " + ")
-	}
-	return strings.Join(parts, "+")
-}
-
-// remoteLabel is comboLabel for the connected computer.
-func (a *App) remoteLabel(spaced bool, key string, mods ...string) string {
-	return comboLabel(a.snapshot.Host.OS, spaced, key, mods...)
+	return strings.Join(parts, " + ")
 }
 
 // menuBar is the app's own menu bar, whose 远端快捷键 are those of the computer in the window in

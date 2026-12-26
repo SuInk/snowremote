@@ -22,7 +22,6 @@ import (
 	"github.com/egoist/mygo/plugins/permissionflow"
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/mobile"
 
 	"anyremote/internal/auth"
 	"anyremote/internal/clientconn"
@@ -129,19 +128,15 @@ type App struct {
 	settings  UserSettings
 
 	// Navigation & Mobile Layout State
-	mobilePreviewMode    int
-	mobileSheetOpen      bool
-	portraitReflowActive bool
-	savedWinID           uint32
-	savedOrigW           float64
-	savedOrigH           float64
-	selectedHostID       string
-	page                 navPage
-	searchQuery          string
-	mode                 activeMode
-	connectModalOpen     bool
-	iconCache            map[string]*ui.Bitmap
-	iconLoading          map[string]bool
+	mobilePreviewMode int
+	narrow            bool // too narrow a window for the sidebar
+	selectedHostID    string
+	page              navPage
+	searchQuery       string
+	mode              activeMode
+	connectModalOpen  bool
+	iconCache         map[string]*ui.Bitmap
+	iconLoading       map[string]bool
 
 	// Embedded Local Host Service & Permissions
 	localHost           *host.Server
@@ -251,20 +246,7 @@ type App struct {
 	lastAutoFitW      int
 	lastAutoFitH      int
 	lastAutoFitSent   time.Time
-	showTouchDock     bool
-	dragLocked        bool
-	tpMoved           bool
-	scrollStripMoved  bool
-	directTouchMoved  bool
-	colPan            float32 // 0.0 = 左栏, 0.5 = 中栏, 1.0 = 右栏 in ConvertColumnSlice mode
-	cursorRX          float64
-	cursorRY          float64
-	lastMoveSent      time.Time
-	zoomState         mobile.ZoomState
-	imeDraft          string
 	termDraft         string
-	composePreview    string
-	vpBounds          ui.Rect
 	kbdFocusTarget    string
 	kbdFocusSeq       int
 
@@ -332,8 +314,6 @@ func New(opts Options) (*App, error) {
 	isRemoteOnly := opts.SimulateMobile || runtime.GOOS == "ios" || runtime.GOOS == "android"
 
 	cfg := loadUserSettings(opts.ConfigDir)
-	// Default to Handheld Trackpad Console for comfortable 1-thumb mobile control
-	cfg.TrackpadMode = true
 
 	// The app opens on the list of computers (我的设备); a computer's windows are one click away.
 	initPage := navDevices
@@ -359,8 +339,6 @@ func New(opts Options) (*App, error) {
 		sideHidden:        opts.Viewer,
 		frameSlot:         make(chan protocol.VideoFrame, 1),
 		videoQ:            make(chan protocol.VideoFrame, 48),
-		cursorRX:          0.5,
-		cursorRY:          0.5,
 		fpsTick:           time.Now(),
 		unlockSaveChecked: true,
 	}
@@ -638,29 +616,6 @@ func (a *App) consumeInputFocus(target string, el ui.Element) {
 	}
 }
 
-func (a *App) toggleStreamKeyboard(winW, winH, bottomSafe float32) {
-	kbdOpen := bottomSafe > 100
-	isPortrait := winH >= winW
-	useHandheldSplit := isPortrait && a.settings.PortraitMode == ConvertHandheldSplit
-	if useHandheldSplit {
-		if kbdOpen {
-			a.dismissKeyboard()
-		} else {
-			a.requestInputFocus("hc-ime")
-		}
-		return
-	}
-	if !a.showTouchDock {
-		a.showTouchDock = true
-		a.requestInputFocus("cfd-ime")
-	} else if !kbdOpen {
-		a.requestInputFocus("cfd-ime")
-	} else {
-		a.showTouchDock = false
-		a.dismissKeyboard()
-	}
-}
-
 func (a *App) AttachWindow(win *mygo.Window) {
 	a.win = win
 	if a.viewer {
@@ -772,12 +727,8 @@ func (a *App) cleanup() {
 // OnAppSuspendOrExit immediately restores any mobile-resized Mac desktop windows when the iPhone app
 // enters background (Home swipe / screen lock) or when AnyRemote quits.
 func (a *App) OnAppSuspendOrExit() {
-	if a.portraitReflowActive || a.mode == modeWindowStream {
-		if runtime.GOOS == "ios" || runtime.GOOS == "android" {
-			a.leaveStreamToBrowser()
-		} else {
-			a.disablePortraitReflowAndRestore()
-		}
+	if a.mode == modeWindowStream && (runtime.GOOS == "ios" || runtime.GOOS == "android") {
+		a.leaveStreamToBrowser()
 	}
 	if a.conn != nil && a.snapshot.Host.ResizedWindows > 0 {
 		_ = a.conn.RestoreWindows(0)
@@ -786,7 +737,6 @@ func (a *App) OnAppSuspendOrExit() {
 
 // RestoreAllRemoteWindows triggers a 1-tap restore of all resized windows on both remote and local hosts.
 func (a *App) RestoreAllRemoteWindows() {
-	a.disablePortraitReflowAndRestore()
 	if a.conn != nil {
 		_ = a.conn.RestoreWindows(0)
 		_ = a.conn.RefreshState()
@@ -797,7 +747,7 @@ func (a *App) RestoreAllRemoteWindows() {
 }
 
 func (a *App) hasAnyShrunkRemoteWindows() bool {
-	if a.portraitReflowActive || a.snapshot.Host.ResizedWindows > 0 {
+	if a.snapshot.Host.ResizedWindows > 0 {
 		return true
 	}
 	for _, app := range a.snapshot.Apps {
@@ -854,7 +804,7 @@ func (a *App) refreshPermissionsUI() {
 }
 
 func (a *App) effectiveShowCursor() bool {
-	return a.settings.ShowRemoteCursor || a.settings.TrackpadMode || a.settings.ViewOnly
+	return a.settings.ShowRemoteCursor || a.settings.ViewOnly
 }
 
 func (a *App) startEmbeddedHost() {
@@ -1011,6 +961,7 @@ drained:
 
 		desk := a.desktopLayout(winW)
 		a.desktop = desk // a window open shows beside the sidebar too (desktop_stream.go)
+		a.narrow = winW < desktopMinWidth
 		macStyle = a.desktop
 		if a.pendingToast != "" {
 			c.Toast(a.pendingToast)
@@ -1021,21 +972,8 @@ drained:
 			return
 		}
 
-		if a.mode == modeWindowStream {
-			a.renderMobileTopBar(c, winW, winH, leftPad, rightInset, bottomSafe)
-			ui.Divider(c)
-		} else {
-			a.renderPhoneBar(c, leftPad, rightInset)
-		}
+		a.renderPhoneBar(c, leftPad, rightInset)
 		a.renderBanners(c)
-
-		if a.mode == modeWindowStream {
-			a.renderStreamStudio(c, winW, winH, bottomSafe)
-			if a.activeWindow != nil {
-				a.renderMobileStreamSheet(c, *a.activeWindow)
-			}
-			return
-		}
 
 		// Pages scroll under the floating glass tab bar; an open terminal has the whole height.
 		ui.Box(c).Grow(1).Basis(0).FillWidth().Children(func() {
@@ -1076,7 +1014,7 @@ func (a *App) renderBanners(c *ui.Context) {
 			ui.Textf(c, tr("新弹窗：%s"), pop.Title).FontSize(12).Grow(1).SingleLine()
 			if ui.PrimaryButton(c, tr("切换")).Clicked() {
 				a.popupCandidate = nil
-				a.openWindowStream(pop, false)
+				a.openWindowStream(pop)
 			}
 			if toolbarIconButton(c.Key("close-pop"), "xmark", svgClose, tr("忽略"), false).Clicked() {
 				a.popupCandidate = nil
@@ -1144,69 +1082,7 @@ func (a *App) renderPage(c *ui.Context) {
 	}
 }
 
-func (a *App) renderMobileTopBar(c *ui.Context, winW, winH, leftPad, rightInset, bottomSafe float32) {
-	t := c.Theme()
-	kbdOpen := bottomSafe > 100
-	barH := float32(TitleBarHeight)
-	if a.desktop {
-		barH = desktopBarH // level with the traffic lights in the sidebar
-	} else if winW > winH && winH < 480 {
-		barH = 40
-	}
-
-	ui.Row(c).Height(barH).Shrink(0).FillWidth().
-		Padding(0, rightInset+12, 0, leftPad).Gap(6).AlignItems(ui.Center).
-		DragWindow().Children(func() {
-
-		// Active Remote Window Session Top Bar
-		if a.mode == modeWindowStream && a.activeWindow != nil && (a.conn != nil || a.reconnecting) {
-			winInfo := *a.activeWindow
-			backLbl := tr("返回")
-			if a.portraitReflowActive || a.snapshot.Host.ResizedWindows > 0 {
-				backLbl = tr("返回并还原")
-			}
-			if toolbarBackButton(c, backLbl) {
-				wasReflow := a.portraitReflowActive || a.snapshot.Host.ResizedWindows > 0
-				a.leaveStreamToBrowser()
-				if wasReflow {
-					c.Toast(tr("已自动还原电脑窗口尺寸"))
-				}
-			}
-
-			ui.Row(c).Gap(5).AlignItems(ui.Center).Grow(1).Basis(0).MinWidth(0).Clip().Children(func() {
-				ui.Text(c, winInfo.AppName).FontSize(13.5).Bold().Shrink(1).MinWidth(0).SingleLine()
-				if a.settings.ViewOnly {
-					ui.Box(c).Padding(2, 5).Radius(4).Shrink(0).Background(t.Warning.Alpha(0.16)).Children(func() {
-						ui.Text(c, tr("仅观看")).FontSize(10).Bold().TextColor(t.Warning).SingleLine()
-					})
-				}
-			})
-
-			if !a.settings.ViewOnly {
-				if toolbarIconButton(c.Key("tb-mkbd"), "keyboard", svgKeyboard, tr("弹起/收起手机键盘"), kbdOpen || a.showTouchDock).Clicked() {
-					a.toggleStreamKeyboard(winW, winH, bottomSafe)
-				}
-			}
-
-			protoTag := "TCP"
-			if a.rtcConnected && !a.settings.ForceTCP {
-				protoTag = "P2P"
-			}
-			if a.conn != nil && a.conn.Route() == "tailnet" {
-				protoTag = "Tailscale"
-			}
-			toolbarMenuButton(c.Key("tb-mnet"), "wifi", svgNetwork, fmt.Sprintf("%s %dms", protoTag, a.rttMs), false, func(m *ui.Menu) {
-				a.buildNetworkMenu(m)
-			})
-
-			if toolbarIconButton(c.Key("tb-msheet"), "slider.horizontal.3", svgSliders, tr("控制面板"), a.mobileSheetOpen).Clicked() {
-				a.mobileSheetOpen = !a.mobileSheetOpen
-			}
-		}
-	})
-}
-
-// MARK: - Mobile Windows Home (iOS App Cards with Dual [掌机触控] + [竖屏满屏] Entry!)
+// MARK: - Windows home
 
 type appWinItem struct {
 	app  protocol.AppEntry
@@ -1312,471 +1188,6 @@ func (a *App) renderAppIcon(c *ui.Context, app protocol.AppEntry, size float32) 
 		Background(bg).Children(func() {
 		ui.Text(c, mono).FontSize(size * 0.41).Bold().TextColor(fg)
 	})
-}
-
-// MARK: - Mobile Stream Studio: 4 Dedicated Landscape-to-Portrait Engines!
-
-func (a *App) renderStreamStudio(c *ui.Context, winW, winH, bottomSafe float32) {
-	t := c.Theme()
-	if (a.conn == nil && !a.reconnecting) || a.activeWindow == nil {
-		a.mode = modeBrowser
-		return
-	}
-	winInfo := *a.activeWindow
-	isPortrait := winH >= winW
-	pmode := a.settings.PortraitMode
-	useHandheldSplit := isPortrait && pmode == ConvertHandheldSplit
-
-	ui.Column(c).Grow(1).Basis(0).FillWidth().Children(func() {
-
-		// Always-visible 1-Tap Full-Width Landscape-to-Portrait Mode Switcher Bar (when phone is in Portrait)!
-		if isPortrait {
-			ui.Row(c).FillWidth().Padding(6, 12).Background(t.Surface).Shrink(0).Children(func() {
-				ui.Row(c.Key("top-pconv-seg")).FillWidth().Padding(3).Gap(3).Radius(10).
-					Background(secondaryFill(t)).Children(func() {
-					modes := []struct {
-						lbl string
-						m   PortraitConvertMode
-					}{
-						{tr("跟随手机"), ConvertPortraitReflow},
-						{tr("等高分栏"), ConvertColumnSlice},
-						{tr("掌机半屏"), ConvertHandheldSplit},
-						{tr("90°满屏"), ConvertRotate90},
-					}
-					for _, item := range modes {
-						item := item
-						active := pmode == item.m
-						segBtn := ui.ButtonBase(c.Key("pseg-" + item.lbl)).Grow(1).Basis(0).Height(28).Radius(7.5).Center()
-						if active {
-							segBtn.Background(t.SurfaceHover).Border(1, t.Border)
-						}
-						segBtn.Children(func() {
-							col := t.TextMuted
-							if active {
-								col = t.Text
-							}
-							ui.Text(c, item.lbl).FontSize(12).Bold().TextColor(col).SingleLine()
-						})
-						if segBtn.Clicked() {
-							a.SetPortraitConvertMode(item.m)
-						}
-					}
-				})
-			})
-			ui.Divider(c)
-		}
-
-		stage := ui.Box(c).FillWidth().Clip().Background(ui.Hex("#111113"))
-		// Files dropped on the picture go to the computer and are pasted into this window.
-		if files := stage.DroppedFiles(); len(files) > 0 && a.activeWindow != nil {
-			a.sendFilesToWindow(c, files, a.activeWindow.WindowID)
-		}
-		kbdOpen := bottomSafe > 100
-		if useHandheldSplit && !kbdOpen && a.streamBitmap != nil {
-			// Exact edge-to-edge aspect height for desktop window: ZERO ugly top/bottom black bars!
-			fw, fh := a.streamBitmap.Size()
-			aspectH := winW * float32(fh) / float32(max(fw, 1))
-			minH := float32(195)
-			maxH := winH * 0.41
-			if maxH < minH {
-				maxH = minH
-			}
-			stage.Height(min(max(aspectH, minH), maxH)).Shrink(0)
-		} else {
-			stage.Grow(1).Basis(0)
-		}
-
-		stage.Children(func() {
-			if a.streamBitmap == nil {
-				if a.isControllingLocalMac() && a.streamPermBlocked {
-					ui.Column(c).Fill().Center().Padding(20).Children(func() {
-						ui.Column(c).FillWidth().Padding(20).Gap(12).Radius(14).Center().
-							Background(t.Surface).Border(1, t.Border).Children(func() {
-							sf(c, "exclamationmark.shield", svgShield, 26).Color(t.Warning)
-							ui.Textf(c, tr("需要「%s」权限"), screenRecordingTitle()).FontSize(14.5).Bold()
-							ui.Text(c, tr("请在系统设置中开启 AnyRemote 开关后点「重启进入」。")).
-								FontSize(12.5).TextColor(t.TextMuted).TextAlign(ui.Center)
-							ui.Row(c).Gap(8).Children(func() {
-								if ui.Button(c, tr("系统设置…")).Clicked() {
-									a.triggerPermissionGuide(permissionflow.ScreenRecording)
-								}
-								if ui.PrimaryButton(c, tr("重启进入")).Clicked() {
-									a.relaunchSelf(winInfo.WindowID)
-								}
-							})
-						})
-					})
-				} else if a.snapshot.Host.ScreenLocked {
-					ui.Column(c).Fill().Center().Padding(20).Children(func() {
-						ui.Column(c).FillWidth().MaxWidth(420).Children(func() {
-							a.renderRemoteLockCard(c, "stream-ulk")
-						})
-					})
-				} else {
-					ui.Column(c).Fill().Center().Gap(10).Children(func() {
-						ui.Spinner(c)
-						ui.Text(c, tr("正在接收电脑窗口画面…")).FontSize(12.5).TextColor(ui.RGB(180, 180, 185))
-					})
-				}
-			} else if isPortrait && pmode == ConvertColumnSlice {
-				a.renderColumnSliceViewport(c, winInfo.WindowID)
-			} else if isPortrait && pmode == ConvertRotate90 {
-				a.renderRotated90Viewport(c, winInfo.WindowID)
-			} else if useHandheldSplit || a.settings.TrackpadMode {
-				a.renderTrackpadViewport(c, winInfo.WindowID)
-			} else {
-				a.renderDirectTouchMobileViewport(c, winInfo.WindowID)
-			}
-
-			// Optional Live Telemetry HUD
-			if a.streamBitmap != nil && a.settings.ShowStatsHUD {
-				ch := "TCP"
-				if a.rtcConnected && !a.settings.ForceTCP {
-					ch = "P2P"
-				}
-				ui.Row(c).Absolute().Left(10).Top(10).Padding(5, 9).Radius(6).Gap(8).AlignItems(ui.Center).
-					Background(ui.RGBA(18, 18, 20, 0.84)).Border(1, ui.RGBA(255, 255, 255, 0.14)).Children(func() {
-					statusDot(c, t.Success)
-					ui.Textf(c, "%s · %d×%d · %dfps · %dms · %dKB/s",
-						ch, a.lastFrameW, a.lastFrameH, a.lastFPS, a.rttMs, a.bitrateKBps).
-						Font("monospace").FontSize(10.5).TextColor(ui.RGB(235, 235, 240)).SingleLine()
-				})
-			}
-
-			if a.reconnecting {
-				ui.Row(c).Absolute().Right(10).Top(10).Padding(6, 10).Radius(8).Gap(6).AlignItems(ui.Center).
-					Background(t.Surface).Border(1, t.Border).Children(func() {
-					ui.Spinner(c)
-					ui.Text(c, tr("重连中…")).FontSize(11.5)
-					if a.stuckConnecting() {
-						a.connectionFeedbackLink(c, "fb-stuck")
-					}
-				})
-			}
-		})
-
-		if useHandheldSplit {
-			ui.Divider(c)
-			a.renderHandheldConsole(c, winInfo, bottomSafe)
-		} else {
-			a.renderCompactFullScreenDock(c, winInfo, bottomSafe)
-		}
-	})
-}
-
-// renderColumnSliceViewport scales a wide landscape IDE/desktop window to 100% of the portrait screen height
-// (zero black bars, huge crisp text!) and lets the user slice smoothly across [左栏 | 中栏 | 右栏] or drag to pan!
-func (a *App) renderColumnSliceViewport(c *ui.Context, windowID uint32) {
-	t := c.Theme()
-	outer := ui.Box(c.Key("col-slice-canvas")).Fill().Clip().Background(ui.Hex("#111113"))
-	b := outer.Bounds()
-	fw, fh := a.streamBitmap.Size()
-
-	drawnW := b.W
-	drawnH := b.H
-	maxPan := float32(0)
-	if b.W > 0 && b.H > 0 && fw > 0 && fh > 0 {
-		scale := b.H / float32(fh)
-		drawnW = float32(fw) * scale
-		drawnH = b.H
-		if drawnW > b.W {
-			maxPan = drawnW - b.W
-		}
-	}
-	panAnim := outer.Animate("colpan", a.colPan, 180*time.Millisecond)
-	offX := -panAnim * maxPan
-	if drawnW < b.W {
-		offX = (b.W - drawnW) * 0.5
-	}
-
-	outer.Children(func() {
-		if drawnW > 0 && drawnH > 0 {
-			ui.Image(c, a.streamBitmap).Fit(ui.FillBox).
-				Absolute().Left(offX).Top(0).Size(drawnW, drawnH)
-		}
-
-		// Floating 3-Column Quick Switcher Pill at bottom-center (左栏 · 中栏 · 右栏) when window is wider than phone!
-		if maxPan > 20 {
-			ui.Row(c).Absolute().Left(max(8, (b.W-216)/2)).Bottom(12).Padding(3, 5).Radius(16).Gap(4).
-				Background(ui.RGBA(20, 20, 24, 0.84)).Border(1, ui.RGBA(255, 255, 255, 0.18)).Children(func() {
-				cols := []struct {
-					lbl string
-					pos float32
-				}{
-					{tr("◀ 左栏"), 0.0},
-					{tr("中栏"), 0.5},
-					{tr("右栏 ▶"), 1.0},
-				}
-				for _, col := range cols {
-					col := col
-					active := math.Abs(float64(a.colPan-col.pos)) < 0.18
-					cb := ui.ButtonBase(c.Key("colp-"+col.lbl)).Height(24).Padding(0, 10).Radius(12).Center()
-					if active {
-						cb.Background(t.Accent)
-					}
-					cb.Children(func() {
-						fg := ui.RGB(210, 210, 218)
-						if active {
-							fg = t.AccentText
-						}
-						ui.Text(c, col.lbl).FontSize(11).Bold().TextColor(fg).SingleLine()
-					})
-					if cb.Clicked() {
-						a.colPan = col.pos
-					}
-				}
-			})
-		}
-	})
-
-	if a.settings.ViewOnly || a.conn == nil || b.W <= 0 || b.H <= 0 || drawnW <= 0 {
-		return
-	}
-
-	dx, dy, dragging := outer.Dragged()
-	if dragging && math.Hypot(float64(dx), float64(dy)) > 0.6 {
-		a.directTouchMoved = true
-		if math.Abs(float64(dx)) > math.Abs(float64(dy))*1.1 && maxPan > 0 {
-			// Horizontal finger swipe -> smoothly pan across desktop columns!
-			a.colPan = float32(clamp01(float64(a.colPan - dx/maxPan)))
-		} else {
-			// Vertical finger swipe -> natural page scroll on the remote window!
-			px, py, _ := outer.PointerPosition()
-			rx := clamp01(float64(px-offX) / float64(drawnW))
-			ry := clamp01(float64(py) / float64(drawnH))
-			_ = a.conn.SendInput(protocol.InputEvent{
-				WindowID: windowID,
-				Kind:     protocol.InputMouseScroll,
-				RX:       rx,
-				RY:       ry,
-				DeltaY:   float64(dy) * 2.2 * a.settings.ScrollSpeed,
-			})
-		}
-	}
-
-	clicked := outer.Clicked()
-	wasMoved := a.directTouchMoved
-	if !dragging {
-		a.directTouchMoved = false
-	}
-	if clicked && !wasMoved {
-		px, py, _ := outer.PointerPosition()
-		// Ignore clicks in the floating column switcher pill zone
-		if maxPan > 20 && py >= b.H-46 && math.Abs(float64(px-b.W*0.5)) < 115 {
-			return
-		}
-		rx := clamp01(float64(px-offX) / float64(drawnW))
-		ry := clamp01(float64(py) / float64(drawnH))
-		a.cursorRX, a.cursorRY = rx, ry
-		_ = a.conn.SendInput(protocol.InputEvent{WindowID: windowID, Kind: protocol.InputMouseDown, RX: rx, RY: ry, Button: 0, ClickCount: 1})
-		_ = a.conn.SendInput(protocol.InputEvent{WindowID: windowID, Kind: protocol.InputMouseUp, RX: rx, RY: ry, Button: 0, ClickCount: 1})
-	}
-}
-
-// renderRotated90Viewport rotates a 16:9 desktop window +90° inside a portrait phone screen
-// (filling ~98% of the display without unlocking iOS Portrait Orientation Lock!) with exact 90° inverse touch mapping!
-func (a *App) renderRotated90Viewport(c *ui.Context, windowID uint32) {
-	outer := ui.Box(c.Key("rot90-canvas")).Fill().Clip().Background(ui.Hex("#111113"))
-	b := outer.Bounds()
-	fw, fh := a.streamBitmap.Size()
-
-	outer.Children(func() {
-		if b.W > 0 && b.H > 0 {
-			// Inner landscape box of size (W' = b.H, H' = b.W) centered inside outer (b.W × b.H) and rotated +90°
-			ui.Box(c).Absolute().
-				Left((b.W-b.H)*0.5).
-				Top((b.H-b.W)*0.5).
-				Size(b.H, b.W).
-				Rotate(90).
-				Children(func() {
-					ui.Image(c, a.streamBitmap).Fit(ui.Contain).Fill()
-				})
-		}
-	})
-
-	if a.settings.ViewOnly || a.conn == nil || b.W <= 0 || b.H <= 0 {
-		return
-	}
-
-	// Exact +90° inverse coordinate mapping: outer (px, py) in [0..b.W]×[0..b.H] -> inner (u = py, v = b.W - px) in [0..b.H]×[0..b.W]
-	mapRot90 := func(px, py float32) (float64, float64, bool) {
-		u := py
-		v := b.W - px
-		return mapContainedCoords(u, v, b.H, b.W, fw, fh)
-	}
-
-	dx, dy, dragging := outer.Dragged()
-	if dragging && math.Hypot(float64(dx), float64(dy)) > 0.6 {
-		a.directTouchMoved = true
-		px, py, _ := outer.PointerPosition()
-		rx, ry, _ := mapRot90(px, py)
-		// In +90° rotated view, vertical swipe along the rotated window's Y axis corresponds to -dx on the outer portrait box!
-		_ = a.conn.SendInput(protocol.InputEvent{
-			WindowID: windowID,
-			Kind:     protocol.InputMouseScroll,
-			RX:       rx,
-			RY:       ry,
-			DeltaX:   float64(dy) * 1.8,
-			DeltaY:   float64(-dx) * 2.2 * a.settings.ScrollSpeed,
-		})
-	}
-
-	clicked := outer.Clicked()
-	wasMoved := a.directTouchMoved
-	if !dragging {
-		a.directTouchMoved = false
-	}
-	if clicked && !wasMoved {
-		px, py, _ := outer.PointerPosition()
-		rx, ry, inside := mapRot90(px, py)
-		if inside {
-			a.cursorRX, a.cursorRY = rx, ry
-			_ = a.conn.SendInput(protocol.InputEvent{WindowID: windowID, Kind: protocol.InputMouseDown, RX: rx, RY: ry, Button: 0, ClickCount: 1})
-			_ = a.conn.SendInput(protocol.InputEvent{WindowID: windowID, Kind: protocol.InputMouseUp, RX: rx, RY: ry, Button: 0, ClickCount: 1})
-		}
-	}
-}
-
-func (a *App) currentImageFit() ui.Fit {
-	switch a.settings.ScaleMode {
-	case scaleFill:
-		return ui.FillBox
-	case scaleScaleDown:
-		return ui.ScaleDown
-	default:
-		return ui.Contain
-	}
-}
-
-func (a *App) renderTrackpadViewport(c *ui.Context, windowID uint32) {
-	t := c.Theme()
-	fit := a.currentImageFit()
-	mobile.Zoomable(c, &a.zoomState, mobile.ZoomOptions{Min: 1, Max: 4, DoubleTap: 2.2}, func() {
-		pad := ui.Box(c.Key("remote-trackpad-canvas")).Fill().Background(ui.Hex("#111113"))
-		var imgEl ui.Element
-		pad.Children(func() {
-			imgEl = ui.Image(c, a.streamBitmap).Fit(fit).Fill()
-			b := imgEl.Bounds()
-			if b.W > 0 && b.H > 0 {
-				fw, fh := a.streamBitmap.Size()
-				cx, cy := unmapContainedCoords(a.cursorRX, a.cursorRY, b.W, b.H, fw, fh)
-				ringCol := t.Accent
-				if a.dragLocked {
-					ringCol = t.Success
-				}
-				// Crisp minimal precision cursor ring + center dot (never obscures underlying code)
-				ui.Box(c).Absolute().Left(cx-7).Top(cy-7).Size(14, 14).Radius(7).
-					Background(ringCol.Alpha(0.18)).Border(1.5, ui.RGBA(255, 255, 255, 0.92)).IgnoreInput(true).
-					Children(func() {
-						ui.Box(c).Fill().Center().Children(func() {
-							ui.Box(c).Size(4, 4).Radius(2).Background(ringCol)
-						})
-					})
-			}
-		})
-
-		if a.settings.ViewOnly || a.conn == nil {
-			return
-		}
-
-		b := pad.Bounds()
-		dx, dy, dragging := pad.Dragged()
-		if dragging && b.W > 0 && b.H > 0 {
-			if math.Hypot(float64(dx), float64(dy)) > 0.5 {
-				a.tpMoved = true
-				accel := 1.15 + math.Min(1.5, math.Hypot(float64(dx), float64(dy))*0.035)
-				a.cursorRX = clamp01(a.cursorRX + float64(dx)/float64(b.W)*accel)
-				a.cursorRY = clamp01(a.cursorRY + float64(dy)/float64(b.H)*accel)
-				if time.Since(a.lastMoveSent) >= 10*time.Millisecond {
-					a.lastMoveSent = time.Now()
-					kind := protocol.InputMouseMove
-					if a.dragLocked {
-						kind = protocol.InputMouseDrag
-					}
-					_ = a.conn.SendInput(protocol.InputEvent{
-						WindowID: windowID,
-						Kind:     kind,
-						RX:       a.cursorRX,
-						RY:       a.cursorRY,
-						Button:   0,
-					})
-				}
-			}
-		}
-
-		clicked := pad.Clicked()
-		rightClicked := pad.RightClicked()
-		wasMoved := a.tpMoved
-		if !dragging {
-			a.tpMoved = false
-		}
-
-		if clicked && !wasMoved && !a.dragLocked {
-			_ = a.conn.SendInput(protocol.InputEvent{WindowID: windowID, Kind: protocol.InputMouseDown, RX: a.cursorRX, RY: a.cursorRY, Button: 0, ClickCount: 1})
-			_ = a.conn.SendInput(protocol.InputEvent{WindowID: windowID, Kind: protocol.InputMouseUp, RX: a.cursorRX, RY: a.cursorRY, Button: 0, ClickCount: 1})
-		}
-		if rightClicked && !wasMoved {
-			_ = a.conn.SendInput(protocol.InputEvent{WindowID: windowID, Kind: protocol.InputMouseDown, RX: a.cursorRX, RY: a.cursorRY, Button: 1, ClickCount: 1})
-			_ = a.conn.SendInput(protocol.InputEvent{WindowID: windowID, Kind: protocol.InputMouseUp, RX: a.cursorRX, RY: a.cursorRY, Button: 1, ClickCount: 1})
-		}
-	}).Fill()
-}
-
-// renderDirectTouchMobileViewport implements natural phone touch when in Portrait Full-Screen Reflow:
-// - Tap in place -> Direct click at finger coordinates (rx, ry)
-// - Single-finger vertical/horizontal swipe -> Natural iOS-style page scrolling right under finger!
-func (a *App) renderDirectTouchMobileViewport(c *ui.Context, windowID uint32) {
-	fit := a.currentImageFit()
-	mobile.Zoomable(c, &a.zoomState, mobile.ZoomOptions{Min: 1, Max: 4, DoubleTap: 2.0}, func() {
-		canvas := ui.Box(c.Key("remote-direct-canvas")).Fill().Background(ui.Hex("#111113"))
-
-		var imgEl ui.Element
-		canvas.Children(func() {
-			imgEl = ui.Image(c, a.streamBitmap).Fit(fit).Fill()
-		})
-		b := imgEl.Bounds()
-		a.vpBounds = b
-
-		if a.settings.ViewOnly || a.conn == nil || a.streamBitmap == nil {
-			return
-		}
-		fw, fh := a.streamBitmap.Size()
-
-		// 1-finger swipe = natural phone scroll!
-		dx, dy, dragging := canvas.Dragged()
-		if dragging && b.W > 0 && b.H > 0 {
-			if math.Hypot(float64(dx), float64(dy)) > 0.6 {
-				a.directTouchMoved = true
-				px, py, _ := canvas.PointerPosition()
-				rx, ry, _ := mapContainedCoords(px, py, b.W, b.H, fw, fh)
-				a.cursorRX, a.cursorRY = rx, ry
-				_ = a.conn.SendInput(protocol.InputEvent{
-					WindowID: windowID,
-					Kind:     protocol.InputMouseScroll,
-					RX:       rx,
-					RY:       ry,
-					DeltaX:   float64(dx) * 1.8,
-					DeltaY:   float64(dy) * 2.2 * a.settings.ScrollSpeed,
-				})
-			}
-		}
-
-		clicked := canvas.Clicked()
-		wasMoved := a.directTouchMoved
-		if !dragging {
-			a.directTouchMoved = false
-		}
-
-		if clicked && !wasMoved && b.W > 0 && b.H > 0 {
-			px, py, _ := canvas.PointerPosition()
-			rx, ry, inside := mapContainedCoords(px, py, b.W, b.H, fw, fh)
-			if inside {
-				a.cursorRX, a.cursorRY = rx, ry
-				_ = a.conn.SendInput(protocol.InputEvent{WindowID: windowID, Kind: protocol.InputMouseDown, RX: rx, RY: ry, Button: 0, ClickCount: 1})
-				_ = a.conn.SendInput(protocol.InputEvent{WindowID: windowID, Kind: protocol.InputMouseUp, RX: rx, RY: ry, Button: 0, ClickCount: 1})
-			}
-		}
-	}).Fill()
 }
 
 // MARK: - Persistent Terminal View
@@ -2317,7 +1728,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				for _, app := range snap.Apps {
 					for _, w := range app.Windows {
 						if w.WindowID == targetID {
-							a.openWindowForLayout(w)
+							a.openWindowStream(w)
 							return
 						}
 					}
@@ -2609,7 +2020,6 @@ func (a *App) disconnectRemote() {
 		a.dialCancel()
 		a.dialCancel = nil
 	}
-	a.disablePortraitReflowAndRestore()
 	a.desiredEndpoint = ""
 	a.desiredEndpoints = nil
 	a.reconnecting = false
@@ -2633,15 +2043,7 @@ func (a *App) disconnectRemote() {
 	a.mode = modeBrowser
 }
 
-func (a *App) openWindowStream(win protocol.WindowInfo, startPortraitReflow bool) {
-	if startPortraitReflow {
-		a.openWindowStreamWithMode(win, ConvertPortraitReflow)
-	} else {
-		a.openWindowStreamWithMode(win, ConvertHandheldSplit)
-	}
-}
-
-func (a *App) openWindowStreamWithMode(win protocol.WindowInfo, mode PortraitConvertMode) {
+func (a *App) openWindowStream(win protocol.WindowInfo) {
 	if a.conn == nil {
 		return
 	}
@@ -2650,29 +2052,15 @@ func (a *App) openWindowStreamWithMode(win protocol.WindowInfo, mode PortraitCon
 		a.spawnViewer(win)
 		return
 	}
-	a.disablePortraitReflowAndRestore()
 	a.refreshPermissionsUI()
 	cp := win
 	a.activeWindow = &cp
 	a.streamBitmap = nil
 	a.streamPermBlocked = false
-	a.composePreview = ""
 	a.errorBanner = ""
 	a.lastAutoFitW, a.lastAutoFitH = 0, 0
-	a.colPan = 0.35 // Start centered on main editor column in ColumnSlice mode
-	a.zoomState.Reset()
 	a.openedDesktopStream()
 	a.mode = modeWindowStream
-
-	a.settings.PortraitMode = mode
-	switch mode {
-	case ConvertPortraitReflow:
-		a.enablePortraitReflow(win)
-	case ConvertHandheldSplit:
-		a.settings.TrackpadMode = true
-	default:
-		a.settings.TrackpadMode = false
-	}
 
 	a.awaitingScreenGrant = false
 	if a.snapshot.Host.ScreenLocked {
@@ -2711,26 +2099,10 @@ func (a *App) leaveStreamToBrowser() {
 	if a.mode == modeWindowStream {
 		a.releaseDesktopInput()
 		if a.conn != nil {
-			if a.dragLocked && a.activeWindow != nil {
-				_ = a.conn.SendInput(protocol.InputEvent{
-					WindowID:   a.activeWindow.WindowID,
-					Kind:       protocol.InputMouseUp,
-					RX:         a.cursorRX,
-					RY:         a.cursorRY,
-					Button:     0,
-					ClickCount: 1,
-				})
-			}
-			a.disablePortraitReflowAndRestore()
 			_ = a.conn.StopWindowStream()
 		}
-		a.dragLocked = false
-		a.mobileSheetOpen = false
-		a.showTouchDock = false
-		a.zoomState.Reset()
 		a.activeWindow = nil
 		a.streamBitmap = nil
-		a.composePreview = ""
 		if !a.viewer { // the next picture opened starts with its own tab
 			a.viewerTabs, a.viewerTab, a.viewerStills = nil, 0, nil
 		}

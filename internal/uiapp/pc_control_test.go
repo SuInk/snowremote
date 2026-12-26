@@ -47,29 +47,26 @@ func TestShortcutsAreTheComputersOwn(t *testing.T) {
 	for _, tc := range []struct {
 		os, key         string
 		mods            []string
-		short, spaced   string
+		label           string
 		wantKey, wantMs string // "": not offered
 	}{
-		{"darwin", "k", cmd, "⌘K", "⌘ + K", "k", "cmd"},
-		{"darwin", "enter", cmd, "⌘⏎", "⌘ + Enter", "enter", "cmd"},
-		{"darwin", "c", []string{"ctrl"}, "⌃C", "Ctrl + C", "c", "ctrl"},
-		{"darwin", "z", []string{"cmd", "shift"}, "⌘⇧Z", "⌘ + Shift + Z", "z", "cmd shift"},
-		{"darwin", "tab", cmd, "⌘Tab", "⌘ + Tab", "tab", "cmd"},
-		{"", "k", cmd, "⌘K", "⌘ + K", "k", "cmd"}, // it doesn't say its system
-		{"windows", "k", cmd, "Ctrl+K", "Ctrl + K", "k", "cmd"},
-		{"windows", "enter", cmd, "Ctrl+Enter", "Ctrl + Enter", "enter", "cmd"},
-		{"windows", "escape", nil, "Esc", "Esc", "escape", ""},
-		{"windows", "tab", cmd, "Alt+Tab", "Alt + Tab", "tab", "alt"},
-		{"windows", "space", cmd, "Win+S", "Win + S", "s", "win"},
-		{"windows", "z", []string{"cmd", "shift"}, "Ctrl+Y", "Ctrl + Y", "y", "cmd"},
-		{"linux", "z", []string{"cmd", "shift"}, "Ctrl+Shift+Z", "Ctrl + Shift + Z", "z", "cmd shift"},
-		{"linux", "tab", cmd, "Alt+Tab", "Alt + Tab", "tab", "alt"},
+		{"darwin", "k", cmd, "⌘ + K", "k", "cmd"},
+		{"darwin", "enter", cmd, "⌘ + Enter", "enter", "cmd"},
+		{"darwin", "c", []string{"ctrl"}, "Ctrl + C", "c", "ctrl"},
+		{"darwin", "z", []string{"cmd", "shift"}, "⌘ + Shift + Z", "z", "cmd shift"},
+		{"darwin", "tab", cmd, "⌘ + Tab", "tab", "cmd"},
+		{"", "k", cmd, "⌘ + K", "k", "cmd"}, // it doesn't say its system
+		{"windows", "k", cmd, "Ctrl + K", "k", "cmd"},
+		{"windows", "enter", cmd, "Ctrl + Enter", "enter", "cmd"},
+		{"windows", "escape", nil, "Esc", "escape", ""},
+		{"windows", "tab", cmd, "Alt + Tab", "tab", "alt"},
+		{"windows", "space", cmd, "Win + S", "s", "win"},
+		{"windows", "z", []string{"cmd", "shift"}, "Ctrl + Y", "y", "cmd"},
+		{"linux", "z", []string{"cmd", "shift"}, "Ctrl + Shift + Z", "z", "cmd shift"},
+		{"linux", "tab", cmd, "Alt + Tab", "tab", "alt"},
 	} {
-		if got := comboLabel(tc.os, false, tc.key, tc.mods...); got != tc.short {
-			t.Errorf("%s %v+%s: %q, want %q", tc.os, tc.mods, tc.key, got, tc.short)
-		}
-		if got := comboLabel(tc.os, true, tc.key, tc.mods...); got != tc.spaced {
-			t.Errorf("%s %v+%s: %q, want %q", tc.os, tc.mods, tc.key, got, tc.spaced)
+		if got := comboLabel(tc.os, tc.key, tc.mods...); got != tc.label {
+			t.Errorf("%s %v+%s: %q, want %q", tc.os, tc.mods, tc.key, got, tc.label)
 		}
 		key, mods, ok := remoteCombo(tc.os, tc.key, tc.mods)
 		if !ok || key != tc.wantKey || strings.Join(mods, " ") != tc.wantMs {
