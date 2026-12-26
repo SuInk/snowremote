@@ -33,6 +33,8 @@ data class HostInfo(
     /// It goes between its desktops (Spaces) when asked, and lists its installed apps.
     val spaces: Boolean = false,
     @SerialName("app_list") val appList: Boolean = false,
+    /// It tells when another window is in front.
+    @SerialName("front_window") val frontWindow: Boolean = false,
     /// The window in front when its system lets no mouse or keys through because of it: on Windows,
     /// one that runs as administrator.
     @SerialName("input_blocked_by") val inputBlockedBy: String = "",
@@ -124,7 +126,10 @@ data class StateSnapshot(
     val apps: List<AppEntry> = emptyList(),
     val sessions: List<TermSession> = emptyList(),
     val displays: List<DisplayInfo> = emptyList(),
-)
+) {
+    /// The app whose window is in front; null from a computer that doesn't tell when that changes.
+    val frontApp: AppEntry? get() = if (host.frontWindow) apps.firstOrNull { a -> a.windows.any { it.focused } } else null
+}
 
 @Serializable
 data class ConnectionState(

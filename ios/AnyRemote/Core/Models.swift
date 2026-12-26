@@ -29,6 +29,8 @@ struct HostInfo: Codable, Equatable {
     /// It goes between its desktops (Spaces) when asked, and lists its installed apps.
     var spaces = false
     var appList = false
+    /// It tells when another window is in front.
+    var frontWindow = false
     /// The window in front when its system lets no mouse or keys through because of it: on Windows,
     /// one that runs as administrator.
     var inputBlockedBy = ""
@@ -43,7 +45,7 @@ struct HostInfo: Codable, Equatable {
         case resizedWindows = "resized_windows"
         case power, wake
         case wakeReady = "wake_ready", windowVoice = "window_voice"
-        case microphone, skydive, spaces, appList = "app_list"
+        case microphone, skydive, spaces, appList = "app_list", frontWindow = "front_window"
         case inputBlockedBy = "input_blocked_by"
     }
 
@@ -61,6 +63,7 @@ struct HostInfo: Codable, Equatable {
         microphone = try c.decodeIfPresent(Bool.self, forKey: .microphone) ?? false
         skydive = try c.decodeIfPresent(Bool.self, forKey: .skydive) ?? false
         spaces = try c.decodeIfPresent(Bool.self, forKey: .spaces) ?? false
+        frontWindow = try c.decodeIfPresent(Bool.self, forKey: .frontWindow) ?? false
         appList = try c.decodeIfPresent(Bool.self, forKey: .appList) ?? false
         inputBlockedBy = try c.decodeIfPresent(String.self, forKey: .inputBlockedBy) ?? ""
         hasGUI = try c.decodeIfPresent(Bool.self, forKey: .hasGUI) ?? false
@@ -318,6 +321,9 @@ struct StateSnapshot: Codable, Equatable {
     var apps: [AppEntry]
     var sessions: [TermSession]
     var displays: [DisplayInfo]
+
+    /// The app whose window is in front; nil from a computer that doesn't tell when that changes.
+    var frontApp: AppEntry? { host.frontWindow ? apps.first { $0.windows.contains(where: \.focused) } : nil }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)

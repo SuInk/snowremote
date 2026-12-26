@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import SwiftUI
 
 /// A computer window, full screen, to watch and operate.
@@ -118,7 +119,12 @@ struct StreamView: View {
         .onChange(of: typing) { _, up in
             active.keyboardUp = up
         }
-        .onChange(of: splitActive) { _, _ in typing = false }
+        .onChange(of: splitActive) { _, _ in
+            typing = false
+            session.command = false
+            split?.command = false
+        }
+        .onChange(of: panel) { _, now in if now != .keys, !typing { active.command = false } } // ⌘ isn't seen any more
         .onChange(of: active.target.id) { _, _ in voice.cancel() } // what was said was for the other window
         .onChange(of: model.textBoxClicked.count) { _, _ in
             // Tapped into a text box on the computer: bring up the keyboard to type into it.
@@ -373,14 +379,13 @@ private struct DirectTyping: UIViewRepresentable {
 
     func makeUIView(context: Context) -> KeyCatcher {
         let v = KeyCatcher()
-        v.onText = { [weak session] t in session?.type(t, submit: false) }
-        v.onKey = { [weak session] k in session?.key(k) }
         v.onResign = { context.coordinator.active.wrappedValue = false }
         return v
     }
 
     func updateUIView(_ v: KeyCatcher, context: Context) {
         context.coordinator.active = $active
+        context.coordinator.follow(session, v)
         if active, !v.isFirstResponder {
             DispatchQueue.main.async { v.becomeFirstResponder() }
         } else if !active, v.isFirstResponder {
@@ -390,9 +395,19 @@ private struct DirectTyping: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(active: $active) }
 
-    final class Coordinator {
+    @MainActor final class Coordinator {
         var active: Binding<Bool>
+        private weak var session: StreamSession?
+        private var command: AnyCancellable?
         init(active: Binding<Bool>) { self.active = active }
+
+        func follow(_ s: StreamSession, _ v: KeyCatcher) {
+            guard s !== session else { return }
+            session = s
+            v.onText = { [weak s] t in s?.type(t, submit: false) }
+            v.onKey = { [weak s] k in s?.key(k) }
+            command = s.$command.removeDuplicates().sink { [weak v] on in v?.letters(on) }
+        }
     }
 }
 
@@ -419,6 +434,18 @@ final class KeyCatcher: UITextField, UITextFieldDelegate {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    /// While ⌘ is held the keyboard is one of letters: pinyin's would keep the letter to choose a word.
+    func letters(_ on: Bool) {
+        let type: UIKeyboardType = on ? .asciiCapable : .default
+        guard keyboardType != type else { return }
+        if on, markedTextRange != nil {
+            unmarkText()
+            text = ""
+        }
+        keyboardType = type
+        if isFirstResponder { reloadInputViews() }
+    }
 
     @objc private func changed() {
         // An input method still choosing (pinyin, say) has marked text: wait for the choice.
@@ -622,13 +649,6 @@ private struct StreamControls<Back: View>: View {
 
     /// The picture is turned: the words here turn with it, where they are.
     private var turned: Bool { session.pictureTurned }
-
-    private let keys: [(String, String, [String])] = [
-        ("Esc", "escape", []), ("Tab", "tab", []), ("⌘C", "c", ["cmd"]), ("⌘V", "v", ["cmd"]),
-        ("⌘Z", "z", ["cmd"]), ("⌘A", "a", ["cmd"]), ("⌘K", "k", ["cmd"]), ("⌘Tab", "tab", ["cmd"]),
-        ("^C", "c", ["ctrl"]), ("⌫", "backspace", []), ("⌘↩\u{FE0E}", "enter", ["cmd"]), ("↩\u{FE0E}", "enter", []),
-        ("←", "left", []), ("↑", "up", []), ("↓", "down", []), ("→", "right", []),
-    ]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -961,10 +981,10 @@ private struct StreamControls<Back: View>: View {
         }
     }
 
-    private func customAction(_ name: String, tint: Color = .white, _ f: @escaping () -> Void) -> some View {
+    private func customAction(_ name: String, tint: Color = .white, on: Bool = false, _ f: @escaping () -> Void) -> some View {
         Button(action: f) {
             Text(name).font(.subheadline).frame(maxWidth: .infinity, minHeight: 44)
-                .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(on ? Color.accentColor : Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .contentShape(Rectangle())
         }
         .buttonStyle(CustomActionStyle(tint: tint))
@@ -1106,7 +1126,7 @@ private struct StreamControls<Back: View>: View {
                 barFace(on: panel == .apps)
             }
             .glassButtonStyle()
-            .accessibilityLabel("切换，正在看\(session.target.isDesktop ? "整个桌面" : session.target.app.name)")
+            .accessibilityLabel("切换，正在看\(session.target.isDesktop ? "整个桌面" + (faceApp.map { "，最前面是 \($0.name)" } ?? "") : session.target.app.name)")
             .named(item.title)
         case .display: tab(.display, item.symbol, item.title).named(item.title)
         case .mouse: tab(.mouse, session.pointer ? "cursorarrow" : "hand.point.up.left", "鼠标", name: session.pointer ? "鼠标" : "触摸").named(session.pointer ? "鼠标" : "触摸")
@@ -1315,15 +1335,18 @@ private struct StreamControls<Back: View>: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    /// 切换 in the bar: what is on screen. The desktop's is a symbol like the buttons beside it, an app's
-    /// its own icon in its colors, to tell which app it is.
+    /// The app 切换 shows: the one looked at, or on the whole desktop the one in front there.
+    private var faceApp: AppEntry? { session.target.isDesktop ? model.snapshot?.frontApp : session.target.app }
+
+    /// 切换 in the bar: whose window is on screen, by its icon in its colors. The desktop with no window
+    /// in front has a symbol like the buttons beside it.
     @ViewBuilder
     private func barFace(on: Bool) -> some View {
-        if session.target.isDesktop {
-            BarIcon(symbol: "dock.rectangle", on: on)
-        } else {
-            appIcon(session.target.app, size: 22).frame(width: 36, height: 36)
+        if let app = faceApp {
+            appIcon(app, size: 22).frame(width: 36, height: 36)
                 .background(on ? Color.white.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        } else {
+            BarIcon(symbol: "dock.rectangle", on: on)
         }
     }
 
@@ -1460,9 +1483,11 @@ private struct StreamControls<Back: View>: View {
         VStack(spacing: 6) {
             heading("快捷键", left: nil, right: "收起", done: close)
             LazyVGrid(columns: columns, spacing: 8) {
-                ForEach(keys.indices, id: \.self) { i in
-                    let k = keys[i]
-                    customAction(k.0) { active.key(k.1, modifiers: k.2) }
+                ForEach(StreamKey.all, id: \.label) { k in
+                    let held = k == .command && active.command
+                    customAction(k.label, on: held) { press(k) }
+                        .accessibilityLabel(k == .command ? "Command" : k.label)
+                        .accessibilityAddTraits(held ? .isSelected : [])
                 }
             }
             // The phone's copied text, onto the computer's clipboard and pasted into the window.
@@ -1493,10 +1518,18 @@ private struct StreamControls<Back: View>: View {
 
     @ViewBuilder
     private var keyChips: some View {
-        ForEach(keys.indices, id: \.self) { i in
-            let k = keys[i]
-            chip(k.0) { active.key(k.1, modifiers: k.2) }
+        ForEach(StreamKey.all, id: \.label) { k in
+            let held = k == .command && active.command
+            chip(k.label, selected: held) { press(k) }
+                .background(held ? Color.accentColor : .clear, in: Capsule())
+                .accessibilityLabel(k == .command ? "Command" : k.label)
+                .accessibilityAddTraits(held ? .isSelected : [])
         }
+    }
+
+    /// ⌘ goes down for the next key, or up again.
+    private func press(_ k: StreamKey) {
+        if k == .command { active.command.toggle() } else { active.key(k.name, modifiers: k.modifiers) }
     }
 }
 
