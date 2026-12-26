@@ -268,6 +268,14 @@ type InstalledApp struct {
 	BundleID string `json:"bundle_id"`
 	Name     string `json:"name"`
 	Path     string `json:"path"`
+	// Exe is the name its windows go by where apps have no bundle ID (Windows): the program's file
+	// name without .exe. "" when that isn't known.
+	Exe string `json:"-"`
+}
+
+// AppOpener is an AppLister whose apps are opened by it, rather than by bundle ID.
+type AppOpener interface {
+	OpenApp(a InstalledApp) error
 }
 
 // AppLister is a Provider that knows the computer's installed apps.
@@ -285,5 +293,5 @@ type Arranger interface {
 type MicrophoneOutput interface {
 	OpenMicrophone(rate int) error
 	WriteMicrophone(pcm []byte) error
-	CloseMicrophone()
+	CloseMicrophone() // also with none open: the host does so as it starts
 }

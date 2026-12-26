@@ -826,6 +826,16 @@ struct SSHHost: Codable, Identifiable, Hashable {
 
 /// What OpenSSH answers: ok, or a code with its message (need-password, auth, unknown-host,
 /// host-changed, error).
+/// What an ssh command pasted into the add-server form says (mobilecore.ParseSSHCommand).
+struct SSHCommandTarget: Decodable {
+    let ok: Bool
+    let addr: String
+    let port: Int
+    let user: String
+    let key_file: String
+    let message: String
+}
+
 struct SSHResult: Decodable {
     var ok: Bool = false
     var code: String = ""

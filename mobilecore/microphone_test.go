@@ -36,7 +36,13 @@ func (m *micMac) OpenMicrophone(rate int) error {
 	return nil
 }
 func (m *micMac) WriteMicrophone(p []byte) error { return m.out.Write(p) }
-func (m *micMac) CloseMicrophone()               { m.out.Close(); m.stopped <- true }
+func (m *micMac) CloseMicrophone() {
+	if m.out == nil {
+		return // the host closes it as it starts
+	}
+	m.out.Close()
+	m.stopped <- true
+}
 
 func connectMicReader(t *testing.T, address string) net.Conn {
 	t.Helper()

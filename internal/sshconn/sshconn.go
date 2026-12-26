@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -517,6 +518,7 @@ func (s *Store) Dial(ctx context.Context, h Host, o Options) (*Session, error) {
 		return nil, err
 	}
 	_ = raw.SetDeadline(time.Now().Add(o.Timeout))
+	defer context.AfterFunc(ctx, func() { _ = raw.Close() })() // given up on while signing in
 	cc, chans, reqs, err := ssh.NewClientConn(raw, hp, cfg)
 	if err != nil {
 		_ = raw.Close()
@@ -532,7 +534,6 @@ func (s *Store) Dial(ctx context.Context, h Host, o Options) (*Session, error) {
 		}
 		return nil, err
 	}
-	_ = raw.SetDeadline(time.Time{})
 	if typed && o.Remember && h.Auth == "password" {
 		_ = s.SetPassword(h.ID, o.Password)
 	}
@@ -542,6 +543,7 @@ func (s *Store) Dial(ctx context.Context, h Host, o Options) (*Session, error) {
 		_ = client.Close()
 		return nil, err
 	}
+	_ = raw.SetDeadline(time.Time{}) // the shell is up: from here on keepAlive watches
 	sess.keepAlive()
 	return sess, nil
 }
@@ -578,6 +580,7 @@ type Session struct {
 
 	closeOnce sync.Once
 	done      chan struct{}
+	exited    atomic.Bool // the shell ended by itself, rather than the connection (link.go)
 
 	prev statsPrev // the last Stats sample, for rates (stats.go)
 }
@@ -614,6 +617,11 @@ func openShell(client *ssh.Client, cols, rows int) (*Session, error) {
 	s := &Session{client: client, sess: sess, stdin: stdin, out: pr, done: make(chan struct{})}
 	go func() {
 		err := sess.Wait()
+		// A shell that is killed (the server restarts) leaves a signal, not a status.
+		var exit *ssh.ExitError
+		if err == nil || errors.As(err, &exit) && exit.Signal() == "" {
+			s.exited.Store(true)
+		}
 		if err == nil {
 			err = io.EOF
 		}
@@ -634,26 +642,32 @@ func (s *Session) keepAlive() {
 			case <-s.done:
 				return
 			case <-t.C:
-				ok := make(chan error, 1)
-				go func() {
-					_, _, err := s.client.SendRequest("keepalive@openssh.com", true, nil)
-					ok <- err
-				}()
-				select {
-				case err := <-ok:
-					if err != nil {
-						s.Close()
-						return
-					}
-				case <-time.After(20 * time.Second):
+				if !s.ping(20 * time.Second) {
 					s.Close()
-					return
-				case <-s.done:
 					return
 				}
 			}
 		}
 	}()
+}
+
+// ping reports whether the server answers within wait.
+func (s *Session) ping(wait time.Duration) bool {
+	ok := make(chan error, 1)
+	go func() {
+		_, _, err := s.client.SendRequest("keepalive@openssh.com", true, nil)
+		ok <- err
+	}()
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case err := <-ok:
+		return err == nil
+	case <-t.C:
+		return false
+	case <-s.done:
+		return false
+	}
 }
 
 func (s *Session) Read(p []byte) (int, error)  { return s.out.Read(p) }
