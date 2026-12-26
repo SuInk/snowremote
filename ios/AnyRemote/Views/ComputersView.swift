@@ -148,16 +148,15 @@ struct ComputerList: View {
                             FoldHeader(title: "\(group ?? "我的设备") \(count)",
                                        open: Binding(get: { model.groupOpen(group) }, set: { model.setGroupOpen(group, $0) }),
                                        busy: group == nil && !active && !all.contains(where: \.found)
-                                           && (all.isEmpty || all.contains { $0.reach == .looking }))
-                                .contextMenu {
-                                    if let group {
-                                        Button { model.groupPrompt = GroupPrompt(renaming: group) } label: { Label("重命名", systemImage: "pencil") }
-                                        Button(role: .destructive) { deletingGroup = group } label: { Label("删除分组", systemImage: "trash") }
-                                    } else {
-                                        Button { model.groupPrompt = GroupPrompt() } label: { Label("新建分组", systemImage: "folder.badge.plus") }
-                                    }
+                                           && (all.isEmpty || all.contains { $0.reach == .looking })) {
+                                if let group {
+                                    Button { model.groupPrompt = GroupPrompt(renaming: group) } label: { Label("重命名", systemImage: "pencil") }
+                                    Button(role: .destructive) { deletingGroup = group } label: { Label("删除分组", systemImage: "trash") }
+                                } else {
+                                    Button { model.groupPrompt = GroupPrompt() } label: { Label("新建分组", systemImage: "folder.badge.plus") }
                                 }
-                                .modifier(PlaceInList(key: "g:" + (group ?? ""), frames: frames))
+                            }
+                            .modifier(PlaceInList(key: "g:" + (group ?? ""), frames: frames))
                         }
                     }
                 }
@@ -839,15 +838,15 @@ extension View {
 }
 
 /// A section's title that folds it: the count, and a chevron that turns.
-private struct FoldHeader: View {
+private struct FoldHeader<Items: View>: View {
     let title: String
     @Binding var open: Bool
     var busy = false
+    @ViewBuilder var menu: Items
 
     var body: some View {
-        Button {
-            withAnimation(.snappy) { open.toggle() }
-        } label: {
+        // A Menu, not a contextMenu: that one never opens on a section's header.
+        Menu { menu } label: {
             HStack {
                 Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
                 if busy { ProgressView().controlSize(.mini) }
@@ -859,6 +858,8 @@ private struct FoldHeader: View {
             }
             .padding(.horizontal, 4)
             .contentShape(Rectangle())
+        } primaryAction: {
+            withAnimation(.snappy) { open.toggle() }
         }
         .buttonStyle(.plain)
     }
