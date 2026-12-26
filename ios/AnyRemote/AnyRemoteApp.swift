@@ -49,6 +49,7 @@ struct AnyRemoteApp: App {
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
     @State private var showAnyRemoteSignIn = false
+    @AppStorage(WorkspacePrefs.showWindowsKey) private var showWindows = true
 
     var body: some View {
         TabView(selection: $model.tab) {
@@ -60,14 +61,10 @@ struct RootView: View {
                 .ignoresSafeArea(.keyboard)
                 .tabItem { Label(say("电脑", "Computers"), systemImage: "laptopcomputer") }
                 .tag(AppModel.Tab.computers)
-            WindowsView()
-                .tabItem { Label(say("窗口", "Windows"), systemImage: "macwindow") }
-                .badge(model.windowsNeedingYou) // only what wants you: a yes/no, or a finished task
-                .tag(AppModel.Tab.windows)
-            TerminalsView()
-                .tabItem { Label(say("终端", "Terminal"), systemImage: "apple.terminal") }
-                .badge(model.terminalsNeedingYou)
-                .tag(AppModel.Tab.terminals)
+            WorkspaceView()
+                .tabItem { Label(say("工作台", "Workspace"), systemImage: "square.grid.2x2") }
+                .badge(model.terminalsNeedingYou + (showWindows ? model.windowsNeedingYou : 0))
+                .tag(AppModel.Tab.workspace)
             MeView()
                 .tabItem { Label(say("设置", "Settings"), systemImage: "gearshape") }
                 .badge(model.approvals.count)
@@ -104,11 +101,14 @@ struct RootView: View {
                     .padding(.top, 8)
             } else if let n = model.clipNotice, model.streaming == nil {
                 ClipCapsule(text: n).padding(.top, 8)
+            } else if model.clipOffer, model.streaming == nil {
+                ClipOfferCapsule().padding(.top, 8)
             }
         }
         .animation(.spring(response: 0.35), value: model.upload)
         .animation(.spring(response: 0.35), value: model.clipNotice)
         .animation(.spring(response: 0.35), value: model.gotNotice)
+        .animation(.spring(response: 0.35), value: model.clipOffer)
         .sheet(isPresented: Binding(get: { model.portForwardSheet && model.streaming == nil && !model.showComputers }, set: { model.portForwardSheet = $0 })) {
             PortForwardView()
         }

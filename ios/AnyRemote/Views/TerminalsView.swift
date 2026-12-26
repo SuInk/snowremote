@@ -1,26 +1,34 @@
 import SwiftUI
 
-/// 终端, like 窗口: what waits for you on top, then each computer with its terminals and 新建终端
-/// (the connected one live, the others one tap from connecting), then the SSH servers.
-struct TerminalsView: View {
+/// Local-only preferences for the unified 工作台 tab.
+enum WorkspacePrefs {
+    /// Whether app windows are shown alongside terminals in 工作台.
+    static let showWindowsKey = "workspaceShowWindows"
+}
+
+/// 工作台: unified view of terminals and (optionally) app windows — AI items needing attention on top,
+/// then the connected computer's terminals and app windows, plus resumable items on other computers.
+/// Computers and SSH servers live in 电脑 without duplication.
+struct WorkspaceView: View {
     @EnvironmentObject private var model: AppModel
     @State private var query = ""
     @State private var searching = false
-    @State private var sorting = false
-    @State private var addingSSH = false
+    @State private var addingWindows = false
     @AppStorage(SavedTerminals.key) private var savedRaw = ""
+    @AppStorage(PinnedApps.key) private var pinnedRaw = "[]"
+    @AppStorage(PinnedApps.recentKey) private var recentRaw = "[]"
     @AppStorage("terminalOrder") private var sort: ListSort = .manual
     @AppStorage(ManualOrder.key) private var orderRaw = ""
     @AppStorage(FoldedLists.key) private var foldedRaw = "[]"
+    @AppStorage(WorkspacePrefs.showWindowsKey) private var showWindows = true
 
-    /// No computer and no server yet: the 电脑 page's list, not an empty page.
     private var nothing: Bool {
-        connected == nil && model.sshHosts.isEmpty && model.computers.mine.isEmpty && model.terminalPath.isEmpty
+        connected == nil && model.computers.mine.isEmpty && model.terminalPath.isEmpty
     }
 
     var body: some View {
         if nothing {
-            NavigationStack { ComputerList(embedded: true, title: say("终端", "Terminal")) }
+            NavigationStack { ComputerList(embedded: true, title: say("工作台", "Workspace")) }
         } else {
             page
         }
@@ -28,41 +36,80 @@ struct TerminalsView: View {
 
     private var page: some View {
         NavigationStack(path: $model.terminalPath) {
-            Group {
-                if sorting { SortPage(sort: $sort, orderRaw: $orderRaw, groups: groups) } else { list }
-            }
-                .navigationTitle("终端")
+            list
+                .navigationTitle(say("工作台", "Workspace"))
                 .toolbarTitleDisplayMode(.inlineLarge)
                 .toolbar {
-                    if sorting {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("完成") { withAnimation { sorting = false } }.fontWeight(.semibold)
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        SearchButton(label: showWindows ? "搜索终端或窗口" : "搜索终端", searching: $searching)
+                        if connected != nil {
+                            Button { model.go(to: .newTerminal) } label: { Image(systemName: "plus") }
+                                .accessibilityLabel("新建终端")
                         }
-                    } else {
-                        ToolbarItemGroup(placement: .topBarTrailing) {
-                            SearchButton(label: "搜索终端或服务器", searching: $searching)
-                            SortButton(sorting: $sorting)
-                            Button { addingSSH = true } label: { Image(systemName: "plus") }
-                                .accessibilityLabel("添加 SSH 服务器")
-                        }
+                        workspaceMenu
                     }
                 }
-                .pageSearch($query, $searching, prompt: "搜索终端或服务器")
+                .pageSearch($query, $searching, prompt: showWindows ? "搜索终端或窗口" : "搜索终端")
                 .navigationDestination(for: TermSession.self) { s in
                     TerminalScreen(session: s)
                 }
                 .sheet(isPresented: Binding(get: { model.newTerminalSheet && model.streaming == nil }, set: { model.newTerminalSheet = $0 })) { NewTerminalSheet() }
-                .groupNamePrompt(on: .terminals)
-                .sheet(isPresented: $addingSSH) { SSHHostEditor(host: SSHHost()) }
+                .sheet(isPresented: $addingWindows) {
+                    if let snap = connected {
+                        AddWindowsSheet(host: AppPicking(id: snap.host.hostID, name: name(of: snap)))
+                    }
+                }
+                .groupNamePrompt(on: .workspace)
                 .presentsServers()
+                .task(id: showWindows) {
+                    guard showWindows else { return }
+                    while !Task.isCancelled {
+                        if let snap = connected, snap.host.hasGUI, model.streaming == nil {
+                            model.requestThumbnails()
+                        }
+                        try? await Task.sleep(for: model.thumbnailInterval)
+                    }
+                }
         }
     }
 
-    private var connected: StateSnapshot? {
-        model.connection.phase == .connected ? model.snapshot : nil
+    private var workspaceMenu: some View {
+        let snap = connected
+        let hasResized = showWindows && (snap?.host.resizedWindows ?? 0) > 0
+        return Menu {
+            Toggle(isOn: $showWindows) {
+                Label("显示应用窗口", systemImage: "macwindow")
+            }
+            if let snap {
+                Divider()
+                if showWindows && snap.host.hasGUI {
+                    Button { addingWindows = true } label: {
+                        Label("筛选常用应用…", systemImage: "line.3.horizontal.decrease.circle")
+                    }
+                    if snap.host.resizedWindows > 0 {
+                        Button { model.restore(nil) } label: {
+                            Label("还原 \(snap.host.resizedWindows) 个调整过的窗口", systemImage: "arrow.uturn.backward")
+                        }
+                    }
+                }
+                ForEach(snap.displays) { d in
+                    Button { model.streaming = .desktop(d) } label: {
+                        Label(snap.displays.count > 1 ? model.displayLabel(d, in: snap.displays) : "整个桌面",
+                              systemImage: "desktopcomputer")
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: hasResized ? "ellipsis.circle.fill" : "ellipsis.circle")
+                .foregroundStyle(hasResized ? Color.orange : Color.accentColor)
+        }
+        .accessibilityLabel("工作台选项")
     }
 
-    /// A computer's terminals in the order picked. They come oldest first: 按最近 turns them round.
+    private var connected: StateSnapshot? {
+        model.connection.phase == .connected && !model.enteringDesktop ? model.snapshot : nil
+    }
+
     private func ordered<T>(_ items: [T], _ list: String, id: (T) -> String, name: (T) -> String) -> [T] {
         switch sort {
         case .manual: ManualOrder.apply(items, ManualOrder.decode(orderRaw)[list] ?? [], id: id)
@@ -73,130 +120,171 @@ struct TerminalsView: View {
 
     private static func title(_ s: TermSession) -> String { s.title.isEmpty ? "终端" : s.title }
 
-    /// What 排序 lists: each computer's terminals, then the servers.
-    private var groups: [SortPage.Group] {
-        func icon(_ name: String) -> AnyView { AnyView(Image(systemName: name).font(.title3).foregroundStyle(Color.accentColor)) }
-        var out: [SortPage.Group] = []
-        let here = connected?.host.hostID ?? ""
-        if let snap = connected {
-            let list = ManualOrder.terminals(here)
-            let mine = ordered(snap.sessions.filter(\.running), list, id: \.sessionID, name: Self.title)
-            if !mine.isEmpty {
-                out.append(.init(id: list, header: AnyView(ComputerHeader(name: name(of: snap), state: "已连接", on: true)),
-                                 items: mine.map { .init(id: $0.sessionID, name: Self.title($0), icon: icon("apple.terminal")) }))
-            }
-        }
-        let last = SavedTerminals.decode(savedRaw)
-        for c in model.computers.mine where c.id != here && (c.reach != .offline || model.canWake(c)) {
-            guard let mine = last[c.id], !mine.isEmpty else { continue }
-            let list = ManualOrder.terminals(c.id)
-            out.append(.init(id: list, header: AnyView(ComputerHeader(name: c.name, state: c.reach.text, on: c.found)),
-                             items: ordered(mine, list, id: \.id, name: \.name).map { .init(id: $0.id, name: $0.name, icon: icon("apple.terminal")) }))
-        }
-        if !model.sshHosts.isEmpty {
-            out.append(.init(id: ManualOrder.servers, header: AnyView(Text("服务器")),
-                             items: ordered(model.sshHosts, ManualOrder.servers, id: \.id, name: \.displayTitle)
-                                 .map { .init(id: $0.id, name: $0.displayTitle, icon: icon($0.isDesktop ? "display" : "terminal")) }))
-        }
-        return out
-    }
-
     private func name(of snap: StateSnapshot) -> String {
         model.computerNames[snap.host.hostID] ?? (snap.host.hostname.isEmpty ? "这台电脑" : snap.host.hostname)
     }
 
-    private func match(_ s: String) -> Bool {
+    private func match(_ values: String...) -> Bool {
         let q = query.trimmingCharacters(in: .whitespaces)
-        return q.isEmpty || s.localizedCaseInsensitiveContains(q)
+        return q.isEmpty || values.contains { $0.localizedCaseInsensitiveContains(q) }
     }
 
     private var list: some View {
         let snap = connected
         let q = query.trimmingCharacters(in: .whitespaces)
-        let hereID = snap?.host.hostID ?? ""
+        let here = snap?.host.hostID ?? ""
         let sessions = ordered((snap?.sessions ?? []).filter { $0.running && match(Self.title($0)) },
-                               ManualOrder.terminals(hereID), id: \.sessionID, name: Self.title)
-        let urgent = sessions.filter { model.status(of: $0)?.needsYou == true }
-        let calm = sessions.filter { model.status(of: $0)?.needsYou != true }
-        let here = hereID
-        let last = SavedTerminals.decode(savedRaw)
-        let others = model.computers.mine.filter { c in
-            c.id != here && (match(c.name) || last[c.id]?.contains { match($0.name) } == true)
+                               ManualOrder.terminals(here), id: \.sessionID, name: Self.title)
+        let urgentSessions = sessions.filter { model.status(of: $0)?.needsYou == true }
+        let calmSessions = sessions.filter { model.status(of: $0)?.needsYou != true }
+
+        let windowsEnabled = showWindows && (snap?.host.hasGUI ?? false)
+        let apps = windowsEnabled ? (snap?.apps ?? []).filter { $0.category != "terminal" } : []
+        let urgentWins: [(AppEntry, WindowInfo)] = apps.flatMap { app in
+            app.windows.filter { model.status(of: $0)?.needsYou == true }.map { (app, $0) }
+        }.filter { match($0.0.name, $0.1.title) }
+        let urgentWinIDs = Set(urgentWins.map(\.1.windowID))
+        let pinned = PinnedApps.ids(pinnedRaw, host: here)
+        let onPage = PinnedApps.shown(open: apps.filter { !$0.windows.isEmpty }.map(\.id), added: pinned)
+        let everything = pinned.isDisjoint(with: onPage)
+        let rawGroups: [AppGroup] = apps.filter { !q.isEmpty || onPage.contains($0.id) }.compactMap { app in
+            let ws = app.windows.filter { !urgentWinIDs.contains($0.windowID) && match(app.name, $0.title) }
+            return ws.isEmpty ? nil : AppGroup(app: app, windows: ws)
         }
-        let actionable = others.filter { $0.reach != .offline || model.canWake($0) }
-        let sleeping = others.filter { $0.reach == .offline && !model.canWake($0) }
-        let dupNames = Set(Dictionary(grouping: others, by: \.name).filter { $0.value.count > 1 }.keys)
+        let groups = PinnedApps.sorted(rawGroups, sort, orderRaw, pinnedRaw, host: here, id: \.app.id, name: \.app.name)
+        let idleAI = windowsEnabled ? apps.filter { $0.isAICoding && $0.windows.isEmpty && ($0.installedGUI || $0.installedCLI) } : []
+
+        let lastTerminals = SavedTerminals.decode(savedRaw)
+        let pinnedLinks = PinnedApps.decode(pinnedRaw)
+        let recentLinks = PinnedApps.decode(recentRaw)
+        let otherComputers: [(computer: Computer, terminals: [SavedTerminal], apps: [RemoteAppLink])] = model.computers.mine.compactMap { c in
+            guard c.id != here, c.reach != .offline || model.canWake(c) else { return nil }
+            let ts = ordered((lastTerminals[c.id] ?? []).filter { match($0.name, c.name) },
+                             ManualOrder.terminals(c.id), id: \.id, name: \.name)
+            let added = pinnedLinks.filter { $0.hostID == c.id }
+            let rawApps = showWindows ? (added.isEmpty ? recentLinks.filter { $0.hostID == c.id } : added) : []
+            let matchingApps = rawApps.filter { match($0.appName, c.name) }
+            guard !ts.isEmpty || !matchingApps.isEmpty else { return nil }
+            return (c, ts, matchingApps)
+        }
+        let dupNames = Set(Dictionary(grouping: otherComputers.map(\.computer), by: \.name).filter { $0.value.count > 1 }.keys)
         func displayName(_ c: Computer) -> String {
             dupNames.contains(c.name) ? "\(c.name) · \(c.id.prefix(4))" : c.name
         }
+
         return List {
-            if !urgent.isEmpty {
-                Section("等你处理") {
-                    ForEach(urgent) { SessionRow(session: $0) }
+            if let snap, windowsEnabled {
+                let lock = snap.host.screenLocked || model.lockOpening
+                if lock || PermissionBanner.needed(snap.host) {
+                    Section {
+                        if lock { WindowsLockBanner(host: snap.host) }
+                        if PermissionBanner.needed(snap.host) { PermissionBanner(host: snap.host) }
+                    }
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                    .listRowBackground(Color.clear)
                 }
             }
-            if let snap, q.isEmpty || !calm.isEmpty {
+
+            if !urgentSessions.isEmpty || !urgentWins.isEmpty {
+                Section("等你处理") {
+                    ForEach(urgentSessions) { SessionRow(session: $0) }
+                    ForEach(urgentWins, id: \.1.windowID) { app, w in
+                        AppRow(app: app, window: w, showStatus: true, query: q)
+                    }
+                }
+            }
+
+            if let snap, q.isEmpty || !calmSessions.isEmpty {
                 let open = FoldedLists.open($foldedRaw, ManualOrder.terminals(here))
                 Section {
-                    if open.wrappedValue || !q.isEmpty { ForEach(calm) { SessionRow(session: $0) } }
+                    if open.wrappedValue || !q.isEmpty {
+                        ForEach(calmSessions) { SessionRow(session: $0) }
+                        if q.isEmpty {
+                            Button { model.go(to: .newTerminal) } label: { Label("新建终端", systemImage: "plus.circle") }
+                        }
+                    }
                 } header: {
-                    ComputerHeader(name: name(of: snap), state: "已连接", on: true, open: q.isEmpty && !calm.isEmpty ? open : nil) {
+                    ComputerHeader(name: name(of: snap), state: "已连接", on: true, open: q.isEmpty && !calmSessions.isEmpty ? open : nil) {
                         if q.isEmpty {
                             HStack(spacing: 0) {
-                                ComputerDots(id: here, name: name(of: snap), page: .terminals).padding(.trailing, 6)
+                                ComputerDots(id: here, name: name(of: snap), page: .workspace).padding(.trailing, 6)
                                 HeaderPlus(label: "在 \(name(of: snap)) 上新建终端") { model.go(to: .newTerminal) }
                             }
                         }
                     }
                 }
             }
-            ForEach(actionable) { c in
-                let open = FoldedLists.open($foldedRaw, ManualOrder.terminals(c.id))
+
+            if let snap, windowsEnabled, q.isEmpty || !groups.isEmpty {
                 Section {
-                    if open.wrappedValue || !q.isEmpty {
-                        ForEach(ordered((last[c.id] ?? []).filter { match($0.name) || match(c.name) },
-                                        ManualOrder.terminals(c.id), id: \.id, name: \.name)) { SavedTerminalRow(terminal: $0, computer: c) }
-                    }
-                } header: {
-                    ComputerHeader(name: displayName(c), state: model.headerState(c), on: c.found,
-                                   open: q.isEmpty && last[c.id]?.isEmpty == false ? open : nil) {
-                        if q.isEmpty {
-                            HStack(spacing: 0) {
-                                ComputerDots(id: c.id, name: displayName(c), page: .terminals).padding(.trailing, 6)
-                                HeaderPlus(label: "在 \(displayName(c)) 上新建终端") { model.open(.newTerminal, on: c) }
+                    ForEach(groups) { g in
+                        VStack(spacing: 0) {
+                            AppRow(app: g.app, window: g.windows[0], showStatus: true, query: q)
+                            ForEach(g.windows.dropFirst()) { w in
+                                Divider().padding(.leading, 46).padding(.top, 10)
+                                SubWindowRow(app: g.app, window: w, index: g.app.windows.firstIndex(where: { $0.windowID == w.windowID }) ?? 0)
+                                    .padding(.top, 10)
+                            }
+                        }
+                        .swipeActions(allowsFullSwipe: false) {
+                            if pinned.contains(g.app.id) {
+                                Button("移除") { PinnedApps.toggle(&pinnedRaw, host: snap.host, app: g.app) }.tint(.red)
                             }
                         }
                     }
-                }
-            }
-            // As 窗口 has it with nothing open.
-            if snap != nil, q.isEmpty, sessions.isEmpty, model.sshHosts.isEmpty, actionable.allSatisfy({ (last[$0.id] ?? []).isEmpty }) {
-                Section {
-                    ContentUnavailableView {
-                        Label("电脑上没有打开的终端", systemImage: "apple.terminal")
-                    } description: {
-                        Text("手机断开后，终端继续运行")
-                    } actions: {
-                        Button("新建终端") { model.go(to: .newTerminal) }
-                            .glassProminentButtonStyle()
+                    if groups.isEmpty && q.isEmpty {
+                        ForEach(idleAI) { IdleAIRow(app: $0) }
+                        if let d = model.preferredDisplay(snap.displays) {
+                            Button { model.streaming = .desktop(d) } label: {
+                                Label("看整个桌面", systemImage: "desktopcomputer")
+                            }
+                        }
+                    } else if q.isEmpty {
+                        Button { addingWindows = true } label: {
+                            Label(pinned.isEmpty ? "只显示常用的应用…" : "添加应用",
+                                  systemImage: pinned.isEmpty ? "line.3.horizontal.decrease.circle" : "plus.circle")
+                        }
                     }
-                    .listRowBackground(Color.clear)
+                } header: {
+                    Text("应用窗口")
+                } footer: {
+                    if everything, !pinned.isEmpty, !groups.isEmpty, q.isEmpty {
+                        Text("你添加的应用都没打开，先显示所有窗口。")
+                    }
                 }
             }
-            SSHServersSection(adding: $addingSSH, query: q, sort: sort)
-            if !sleeping.isEmpty {
-                Section("离线电脑") {
-                    ForEach(sleeping) { c in
-                        HStack(spacing: 12) {
-                            Image(systemName: "laptopcomputer")
-                                .foregroundStyle(.secondary)
-                                .frame(width: 24)
-                            Text(displayName(c))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Image(systemName: "moon.zzz")
-                                .font(.footnote)
-                                .foregroundStyle(.tertiary)
+
+            ForEach(otherComputers, id: \.computer.id) { item in
+                Section {
+                    ForEach(item.terminals) { SavedTerminalRow(terminal: $0, computer: item.computer) }
+                    ForEach(item.apps) { link in
+                        Button { model.open(app: link) } label: {
+                            HStack(spacing: 12) {
+                                SavedAppIcon(link: link)
+                                    .frame(width: 32, height: 32)
+                                    .opacity(item.computer.reach == .offline ? 0.55 : 1)
+                                Text(link.appName)
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(item.computer.reach == .offline ? .secondary : .primary)
+                                Spacer()
+                            }
+                        }
+                        .disabled(item.computer.reach == .offline && !model.canWake(item.computer))
+                        .contextMenu {
+                            if pinnedLinks.contains(where: { $0.id == link.id }) {
+                                Button(role: .destructive) { PinnedApps.remove(&pinnedRaw, link) } label: {
+                                    Label("从工作台移除", systemImage: "minus.circle")
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    ComputerHeader(name: displayName(item.computer), state: model.headerState(item.computer), on: item.computer.found) {
+                        if q.isEmpty {
+                            HStack(spacing: 0) {
+                                ComputerDots(id: item.computer.id, name: displayName(item.computer), page: .workspace).padding(.trailing, 6)
+                                HeaderPlus(label: "在 \(displayName(item.computer)) 上新建终端") { model.open(.newTerminal, on: item.computer) }
+                            }
                         }
                     }
                 }
@@ -204,11 +292,16 @@ struct TerminalsView: View {
         }
         .listStyle(.insetGrouped)
         .overlay {
-            if !q.isEmpty, sessions.isEmpty, others.isEmpty, !model.sshHosts.contains(where: { $0.matches(q) }) {
+            if !q.isEmpty, urgentSessions.isEmpty, urgentWins.isEmpty, calmSessions.isEmpty, groups.isEmpty, otherComputers.isEmpty {
                 ContentUnavailableView.search(text: q)
+            } else if snap == nil, otherComputers.isEmpty, q.isEmpty {
+                NotConnectedView()
             }
         }
-        .refreshable { await model.refreshPulled() }
+        .refreshable {
+            await model.refreshPulled()
+            if showWindows { model.requestThumbnails(force: true) }
+        }
     }
 }
 
@@ -272,18 +365,34 @@ private struct SessionRow: View {
     @State private var ending = false
     @AppStorage(SavedTerminals.key) private var savedRaw = ""
 
+    private var matchedApp: AppEntry? {
+        let t = session.title.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !t.isEmpty else { return nil }
+        return model.snapshot?.apps.first { app in
+            app.category != "terminal" && (app.name.lowercased() == t || app.id.lowercased() == t)
+        }
+    }
+
     var body: some View {
         let s = session
         let host = model.snapshot?.host.hostID ?? ""
         let kept = SavedTerminals.decode(savedRaw)[host]?.contains { $0.id == s.sessionID } == true
         NavigationLink(value: s) {
             HStack(spacing: 12) {
-                Image(systemName: "apple.terminal")
-                    .font(.title3)
-                    .foregroundStyle(Color.accentColor)
-                    .frame(width: 32)
+                if let app = matchedApp {
+                    AppIconView(app: app, size: 32)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                } else {
+                    Image(systemName: "apple.terminal")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .frame(width: 32, height: 32)
+                        .background(TerminalTheme.chrome, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(s.title.isEmpty ? "终端" : s.title).foregroundStyle(Color.primary)
+                    Text(s.title.isEmpty ? "终端" : s.title)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(Color.primary)
                     Text(s.clients > 1 ? "\(s.doing) · \(s.clients) 台设备在用" : s.doing)
                         .font(.subheadline).foregroundStyle(Color.secondary)
                 }

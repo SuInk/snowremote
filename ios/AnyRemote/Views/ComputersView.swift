@@ -487,20 +487,20 @@ struct ComputerMenu: View {
 
     /// 新建终端 on 终端; on 窗口 each of several displays, and the windows made the phone's size.
     @ViewBuilder private var extras: some View {
-        if page == .terminals {
+        if page == .workspace {
             Button { pick { open(.newTerminal) } } label: { Label("新建终端", systemImage: "plus.rectangle") }
-            Divider()
-        } else if page == .windows, live, model.connection.phase == .connected, let snap = model.snapshot, snap.host.hostID == id {
-            let several = snap.displays.count > 1, resized = snap.host.resizedWindows
-            if several {
-                ForEach(snap.displays) { d in
-                    Button { pick { model.streaming = .desktop(d) } } label: { Label(model.displayLabel(d, in: snap.displays), systemImage: "desktopcomputer") }
+            if live, model.connection.phase == .connected, let snap = model.snapshot, snap.host.hostID == id {
+                let several = snap.displays.count > 1, resized = snap.host.resizedWindows
+                if several {
+                    ForEach(snap.displays) { d in
+                        Button { pick { model.streaming = .desktop(d) } } label: { Label(model.displayLabel(d, in: snap.displays), systemImage: "desktopcomputer") }
+                    }
+                }
+                if resized > 0 {
+                    Button { pick { model.restore(nil) } } label: { Label("还原 \(resized) 个调整过的窗口", systemImage: "arrow.uturn.backward") }
                 }
             }
-            if resized > 0 {
-                Button { pick { model.restore(nil) } } label: { Label("还原 \(resized) 个调整过的窗口", systemImage: "arrow.uturn.backward") }
-            }
-            if several || resized > 0 { Divider() }
+            Divider()
         }
     }
 

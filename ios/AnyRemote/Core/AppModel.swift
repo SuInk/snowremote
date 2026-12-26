@@ -58,7 +58,7 @@ struct DeletePlan {
 
 @MainActor
 final class AppModel: ObservableObject {
-    enum Tab: Hashable { case computers, windows, terminals, me }
+    enum Tab: Hashable { case computers, workspace, me }
 
     @Published var tab: Tab = .computers
     /// The 电脑 panel, opened from the computer capsule atop 窗口 and 终端.
@@ -270,6 +270,16 @@ final class AppModel: ObservableObject {
             }
         }
     }
+    /// Shown briefly when returning to the app with newly copied phone text; taps use PasteButton (no prompt).
+    @Published var clipOffer = false {
+        didSet {
+            guard clipOffer else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                self?.clipOffer = false
+            }
+        }
+    }
+    var lastSeenPasteboardChangeCount: Int?
     /// What the computer sent, in a line at the top that opens 会话; clears itself.
     @Published var gotNotice: String? {
         didSet {
@@ -435,7 +445,7 @@ final class AppModel: ObservableObject {
         // SIMCTL_CHILD_ANYREMOTE_TEST_CONNECT=host:port).
         if let ep = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_CONNECT"], !ep.isEmpty {
             let terminals = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_TERMINALS"] != nil
-            if terminals { tab = .terminals }
+            if terminals { tab = .workspace }
             openDesktopNext = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_FILES"] == nil && !terminals
             enteringDesktop = openDesktopNext // no didSet in init
             if let pin = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_PIN"] { core?.setPIN(pin) }
@@ -495,7 +505,8 @@ final class AppModel: ObservableObject {
         reopenLastWindow()
         switch connection.phase {
         case .connected:
-            requestComputerClipboard() // what was copied on the computer while away
+            checkPhoneClipboardChanged()
+            if !clipOffer { requestComputerClipboard() } // don't clobber newly copied phone text
             return
         case .connecting:
             return
@@ -1461,7 +1472,7 @@ final class AppModel: ObservableObject {
     func createTerminal(preset: String, title: String) {
         guard let core else { return }
         pendingTerminal = (title, Set(snapshot?.sessions.map(\.sessionID) ?? []))
-        tab = .terminals
+        tab = .workspace
         core.createTerminal(preset, title: title, cols: 80, rows: 30)
         refreshSoon()
     }
@@ -1522,7 +1533,7 @@ final class AppModel: ObservableObject {
         let wins = app.windows.sorted { ($0.focused ? 0 : $0.minimized ? 2 : 1) < ($1.focused ? 0 : $1.minimized ? 2 : 1) }
         if let w = wins.first {
             pendingApp = nil
-            if !restoringLastOpen { tab = .windows } // at launch the app opens on 电脑
+            if !restoringLastOpen { tab = .workspace } // at launch the app opens on 电脑
             restoringLastOpen = false
             show(app, w)
             return
@@ -1587,10 +1598,10 @@ final class AppModel: ObservableObject {
         switch place {
         case .desktop:
             if let s = snapshot, let d = preferredDisplay(s.displays) { streaming = .desktop(d) }
-        case .windows: tab = .windows
-        case .terminals: tab = .terminals
+        case .windows: tab = .workspace
+        case .terminals: tab = .workspace
         case .newTerminal:
-            tab = .terminals
+            tab = .workspace
             newTerminalSheet = true
         case .chat: chatSheet = true
         case .browse: filesSheet = true
@@ -1625,7 +1636,7 @@ final class AppModel: ObservableObject {
         // Another computer's: the last news of the one being left.
         guard let w = wantedTerminal, w.hostID == s.host.hostID else { return }
         wantedTerminal = nil
-        tab = .terminals
+        tab = .workspace
         if let t = s.sessions.first(where: { $0.sessionID == w.terminal.id && $0.running }) {
             terminalPath = [t]
         } else {

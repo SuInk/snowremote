@@ -27,7 +27,7 @@ struct WindowsView: View {
                 ComputerList(embedded: true)
             } else {
                 page
-                    .groupNamePrompt(on: .windows)
+                    .groupNamePrompt(on: .workspace)
                     .navigationTitle("窗口")
                     .toolbarTitleDisplayMode(.inlineLarge)
                     .toolbar {
@@ -263,7 +263,7 @@ private struct OtherComputersPinned: View {
                                    open: query.isEmpty ? open : nil) {
                         if query.isEmpty {
                             HStack(spacing: 0) {
-                                ComputerDots(id: c.id, name: c.name, page: .windows).padding(.trailing, 6)
+                                ComputerDots(id: c.id, name: c.name, page: .workspace).padding(.trailing, 6)
                                 HeaderPlus(label: "给 \(c.name) 添加窗口") { adding = AppPicking(id: c.id, name: c.name) }
                             }
                         }
@@ -321,7 +321,7 @@ private struct OtherComputersPinned: View {
 }
 
 /// The icon of an app on a computer that may not be connected, as saved when it was.
-private struct SavedAppIcon: View {
+struct SavedAppIcon: View {
     @EnvironmentObject private var model: AppModel
     let link: RemoteAppLink
     @State private var saved: UIImage?
@@ -432,7 +432,7 @@ struct AppPicking: Identifiable {
 
 /// 窗口 › +: the apps with a window open on the computer, or that had one when it was last connected; a
 /// tick on the ones on the page.
-private struct AddWindowsSheet: View {
+struct AddWindowsSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @AppStorage(PinnedApps.key) private var pinnedRaw = "[]"
@@ -513,7 +513,7 @@ private struct AddWindowsSheet: View {
 }
 
 /// One app's open windows, as shown in the list (terminal and need-you windows left out).
-private struct AppGroup: Identifiable {
+struct AppGroup: Identifiable {
     let app: AppEntry
     let windows: [WindowInfo]
     var id: String { app.id }
@@ -612,7 +612,7 @@ private struct WindowList: View {
                         if q.isEmpty {
                             let name = model.computerNames[snapshot.host.hostID] ?? snapshot.host.hostname
                             HStack(spacing: 0) {
-                                ComputerDots(id: snapshot.host.hostID, name: name, page: .windows).padding(.trailing, 6)
+                                ComputerDots(id: snapshot.host.hostID, name: name, page: .workspace).padding(.trailing, 6)
                                 HeaderPlus(label: "给 \(name) 添加窗口") { adding = AppPicking(id: snapshot.host.hostID, name: name) }
                             }
                         }
@@ -654,7 +654,7 @@ private struct WindowList: View {
 
 /// An app's row: icon, name, the window's title (or what its AI is doing), and a small still.
 /// Tapping opens that window; a long press has the window's actions.
-private struct AppRow: View {
+struct AppRow: View {
     @EnvironmentObject private var model: AppModel
     let app: AppEntry
     let window: WindowInfo
@@ -701,7 +701,7 @@ private struct AppRow: View {
 }
 
 /// An extra window of an app already shown above: its title.
-private struct SubWindowRow: View {
+struct SubWindowRow: View {
     @EnvironmentObject private var model: AppModel
     let app: AppEntry
     let window: WindowInfo
@@ -794,7 +794,7 @@ private struct TerminalAgentRow: View {
     var body: some View {
         Button {
             model.terminalPath = [session]
-            model.tab = .terminals
+            model.tab = .workspace
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "apple.terminal.fill")
@@ -823,7 +823,7 @@ private struct TerminalAgentRow: View {
 }
 
 /// An AI app on the computer that isn't open: one tap starts it, on the computer or in a terminal.
-private struct IdleAIRow: View {
+struct IdleAIRow: View {
     @EnvironmentObject private var model: AppModel
     let app: AppEntry
 
@@ -879,7 +879,7 @@ private struct Still<Placeholder: View>: View {
 }
 
 /// The computer is locked: a banner atop the list, with the unlock flow behind its button.
-private struct WindowsLockBanner: View {
+struct WindowsLockBanner: View {
     @EnvironmentObject private var model: AppModel
     let host: HostInfo
 

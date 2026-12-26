@@ -23,13 +23,41 @@ extension AppModel {
         core?.requestClipboard()
     }
 
+    /// Checks whether the phone's clipboard changed while away without reading its contents (zero prompt).
+    func checkPhoneClipboardChanged() {
+        let pb = UIPasteboard.general
+        let count = pb.changeCount
+        defer { lastSeenPasteboardChangeCount = count }
+        guard let prev = lastSeenPasteboardChangeCount else { return }
+        let syncOn = UserDefaults.standard.object(forKey: Self.clipSyncKey) as? Bool ?? true
+        guard syncOn, connection.phase == .connected, count != prev, pb.hasStrings else { return }
+        clipOffer = true
+    }
+
     func computerClipboard(_ data: Data) {
         guard let r = try? JSONDecoder().decode([String: String].self, from: data),
               let text = r["text"], !text.isEmpty else { return }
         chat.arrived(text, from: connection.host.hostID)
         guard Self.takesClip(text) else { return }
         UIPasteboard.general.string = text
+        lastSeenPasteboardChangeCount = UIPasteboard.general.changeCount
         clipNotice = "已拿到电脑上复制的文字"
+    }
+
+    /// Sends text handed over by a system PasteButton directly to the connected computer's clipboard.
+    func sendPhoneClipboardToComputer(_ text: String?) {
+        guard let core, connection.phase == .connected else { return }
+        guard let text, !text.isEmpty else {
+            clipNotice = "手机剪贴板里没有文字"
+            return
+        }
+        do {
+            try core.sendClipboard(text)
+            Self.noteOwnClip(text)
+            clipNotice = "已放到电脑剪贴板"
+        } catch {
+            clipNotice = "没发出去：\(error.localizedDescription)"
+        }
     }
 
     /// Whether text the computer copied goes on this phone's clipboard: only once, and not with
@@ -61,6 +89,44 @@ struct ClipCapsule: View {
         }
         .font(.footnote.weight(.medium))
         .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(.ultraThinMaterial, in: Capsule())
+        .transition(.move(edge: .top).combined(with: .opacity))
+    }
+}
+
+/// Top capsule shown when new text was copied outside the app: native PasteButton sends with zero iOS prompt.
+struct ClipOfferCapsule: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text("发现新复制的文字")
+                .font(.footnote.weight(.medium))
+                .lineLimit(1)
+            PasteButton(payloadType: String.self) { strings in
+                let text = strings.joined(separator: "\n")
+                DispatchQueue.main.async {
+                    model.clipOffer = false
+                    model.sendPhoneClipboardToComputer(text)
+                }
+            }
+            .labelStyle(.titleOnly)
+            .buttonBorderShape(.capsule)
+            .controlSize(.mini)
+            Button {
+                model.clipOffer = false
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 24)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("忽略")
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .padding(.vertical, 7)
         .background(.ultraThinMaterial, in: Capsule())
         .transition(.move(edge: .top).combined(with: .opacity))
     }
