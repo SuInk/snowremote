@@ -658,7 +658,7 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 		} else {
 			a.renderDesktopPreviewStage(c, d, screen, previewW, previewH, connected, connecting, locked, openDesktopMode)
 		}
-		a.renderPreviewFootStrip(c, d, previewW, connected, connecting, openDesktopMode)
+		a.renderPreviewFootStrip(c, d, previewW, connected)
 	}
 	connection := func() { a.renderConnectionRailCard(c, d, connected) }
 
@@ -1418,24 +1418,18 @@ func (a *App) renderUnlockSetupSheet(c *ui.Context) {
 	})
 }
 
-// renderPreviewFootStrip is what else can be done with the screen, under it: 进入桌面 is on it.
-func (a *App) renderPreviewFootStrip(c *ui.Context, d sideDevice, w float32, connected, connecting bool, enter func(viewOnly bool)) {
+// renderPreviewFootStrip is what else can be done with the screen, under it, once connected: 进入桌面 is
+// on it, and 仅观看 in the device's menu.
+func (a *App) renderPreviewFootStrip(c *ui.Context, d sideDevice, w float32, connected bool) {
 	t := c.Theme()
-	if d.pc.server {
+	if d.pc.server || !connected {
 		return
 	}
 	ui.Row(c).Width(w).Gap(8).AlignItems(ui.Center).Children(func() {
-		hint := ""
-		if connected {
-			hint = tr("把文件拖到画面上，就能发过去")
-		}
-		ui.Text(c, hint).FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
-		if connected && barButton(c, "dev-foot-clip", "doc.on.clipboard", svgClipboard, tr("发送剪贴板"), "").Clicked() {
+		ui.Text(c, tr("把文件拖到画面上，就能发过去")).FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+		if barButton(c, "dev-foot-clip", "doc.on.clipboard", svgClipboard, tr("发送剪贴板"), "").Clicked() {
 			a.PushClipboardToRemote()
 			c.Toast(tr("已把本机剪贴板发到电脑"))
-		}
-		if barButton(c, "dev-foot-view", "eye", svgEye, tr("仅观看"), "").Clicked() && !connecting {
-			enter(true)
 		}
 	})
 }
