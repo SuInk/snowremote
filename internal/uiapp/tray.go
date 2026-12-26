@@ -121,6 +121,9 @@ func (a *App) syncTray() {
 			return
 		}
 		a.tray, a.trayIcon = t, icon
+		if runtime.GOOS == "windows" { // there the menu is the right button's; on a Mac a click opens it
+			t.OnClick(func() { a.runUI(a.bringForward) })
+		}
 	}
 	if icon != a.trayIcon {
 		a.trayIcon = icon

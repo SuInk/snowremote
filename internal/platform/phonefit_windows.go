@@ -261,10 +261,12 @@ func (f *phoneFit) putBack() {
 		if w == nil {
 			continue
 		}
-		const async, restoreToMax, normal, maximized, noActivate, minNoActive = 4, 2, 1, 3, 4, 7
+		const async, restoreToMax, hide, normal, maximized, noActivate, minNoActive = 4, 2, 0, 1, 3, 4, 7
 		to := w.was
 		to.Flags |= async
-		if v, _, _ := pIsIconic.Call(h); v != 0 {
+		if v, _, _ := pIsWindowVisible.Call(h); v == 0 {
+			to.ShowCmd = hide // closed to the tray meanwhile: shown by others, it stays blank
+		} else if v, _, _ := pIsIconic.Call(h); v != 0 {
 			if to.ShowCmd == maximized {
 				to.Flags |= restoreToMax
 			}
