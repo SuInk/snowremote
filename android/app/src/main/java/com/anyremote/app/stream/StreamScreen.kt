@@ -490,6 +490,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     onActivate = { if (split != null) splitActive = false },
                     onStarted = { mainStarts++ },
                     onResized = { mainResized = it },
+                    onLeave = { model.streaming = null },
                     network = networkStatus(), networkPinned = networkPinned,
                     input = mainInput,
                 )
@@ -1204,6 +1205,7 @@ private fun ColumnScope.StreamPane(
     onActivate: () -> Unit,
     input: InputSender,
     onClose: (() -> Unit)? = null,
+    onLeave: () -> Unit = {},
     onStarted: () -> Unit = {},
     onResized: (Boolean) -> Unit = {},
     followStarts: Int = 0,
@@ -1894,15 +1896,27 @@ private fun ColumnScope.StreamPane(
         val busy = when {
             lockShown -> null // the lock says it
             !model.connection.answers -> if (model.gaveUp) "连接已断开" else ""
+            target.windowId in model.goneWindows -> null // said below
             videoSize == IntSize.Zero && jpeg == null -> ""
             target.windowId in model.arranging -> "正在调整窗口…"
             else -> null
         }
+        // Closed on the computer: nothing more comes of it.
+        val gone = !lockShown && model.connection.answers && target.windowId in model.goneWindows
         // Nothing done here reaches the computer. Closed, it is said again the next time.
         val blockedBy = host?.inputBlockedBy.orEmpty()
         var blockedClosed by remember(blockedBy) { mutableStateOf(false) }
-        if (blockedBy.isNotEmpty() && !blockedClosed && !lockShown && busy == null && !alongside) {
+        if (blockedBy.isNotEmpty() && !blockedClosed && !lockShown && !gone && busy == null && !alongside) {
             InputBlockedNotice(blockedBy, Modifier.align(Alignment.BottomCenter)) { blockedClosed = true }
+        }
+        androidx.compose.animation.AnimatedVisibility(gone, enter = fadeIn(tween(LockMotion.FADE)), exit = fadeOut(tween(LockMotion.FADE))) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f)).pointerInput(Unit) { detectTapGestures { } },
+            ) {
+                Text("窗口已关闭", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                androidx.compose.material3.Button(onClick = onClose ?: onLeave) { Text("返回") }
+            }
         }
         var lastBusy by remember { mutableStateOf("") } // still there while it fades
         LaunchedEffect(busy) { if (busy != null) lastBusy = busy }

@@ -1235,6 +1235,8 @@ type clientConn struct {
 
 	arrangeMu    sync.Mutex
 	arrangeTold  map[uint32]bool // the windows the phone was told are being put in place
+	goneMu       sync.Mutex
+	goneTold     map[uint32]bool // the windows the phone was told are closed
 	droppedPress bool            // the last press came while windows were put in place (takesInput)
 
 	termMu     sync.Mutex
@@ -2318,6 +2320,9 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	go c.watchArranging(ctx, req.WindowID) // before: making a phone's screen is part of the start
 	ctrl, err := c.startCapture(ctx, ws, initOpts, onFrame)
 	if err != nil {
+		if ch, ok := c.srv.plat.(platform.WindowChecker); ok && !protocol.IsDisplayStream(req.WindowID) && ch.WindowGone(req.WindowID) {
+			c.tellGone(ctx, req.WindowID, true) // closed before it was picked
+		}
 		cancel()
 		c.streamMu.Lock()
 		if c.streams[req.WindowID] == ws {
@@ -2335,6 +2340,7 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	c.retune() // the boost may have begun or ended meanwhile
 	c.srv.syncSleepAssertion()
 
+	go c.watchWindowGone(ctx, req.WindowID)
 	go c.watchAppPopupsAndClipboard(ctx, req.WindowID)
 	if req.PointerShape {
 		go c.watchPointer(c.pointers.Add(1))

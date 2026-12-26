@@ -123,6 +123,12 @@ final class AppModel: ObservableObject {
     @Published var alert: String?
     /// A computer that couldn't be connected to for something wanted there.
     @Published var connectPrompt: ConnectPrompt?
+    /// The digits to compare are up in a panel (AskingSheet), while the computer asks its person.
+    @Published var asking = false
+    /// Signing in from that panel: it stays until that is done, though the computer has answered.
+    @Published var askingSignIn = false {
+        didSet { if oldValue, !askingSignIn, connection.approvalCode.isEmpty { asking = false } }
+    }
     /// Unlocking the computer's screen: the last news, what is saved, and the password sheet.
     @Published private(set) var unlockStatus: UnlockStatus?
     /// Goes up each time unlocking fails: what shakes watches it.
@@ -296,6 +302,8 @@ final class AppModel: ObservableObject {
     private var appsOf = ""
     /// The watched windows (or displays) the computer is putting in place: no clicks or keys for them now.
     @Published private(set) var arranging: Set<UInt32> = []
+    /// The watched windows that were closed on the computer: no more pictures come of them.
+    @Published private(set) var goneWindows: Set<UInt32> = []
     private var iconsAsked: Set<String> = []
     /// The last still of each computer's whole screen, by host ID: shown for one that sends no desktop picture.
     @Published private(set) var screenStills: [String: UIImage] = [:]
@@ -574,8 +582,12 @@ final class AppModel: ObservableObject {
         case MobilecoreEventState:
             guard let s = try? dec.decode(ConnectionState.self, from: data) else { return }
             let was = connection.phase
+            let code = connection.approvalCode
             connection = s
             if s.phase != was, !arranging.isEmpty { arranging = [] }
+            if s.phase != was, !goneWindows.isEmpty { goneWindows = [] }
+            if !s.approvalCode.isEmpty, s.approvalCode != code { asking = true }
+            if s.approvalCode.isEmpty, !askingSignIn { asking = false }
             failureCleared = false
             updateOnTop()
             if s.phase == .failed, s.errorCode == MobilecoreErrCodeNetwork, !quietFailure {
@@ -612,7 +624,7 @@ final class AppModel: ObservableObject {
                     reconnectHostID = s.host.hostID
                     scheduleReconnect()
                 } else if reconnectTries > 0, s.errorCode == MobilecoreErrCodeNetwork {
-                    retryReason = ConnectFailure(s, signedOut: signedOut, onTailscale: onTailscale).reason
+                    retryReason = ConnectFailure(s, signedOut: !signedIn, onTailscale: onTailscale).reason
                     scheduleReconnect() // not back yet: try again in a while
                 } else {
                     stopReconnecting()
@@ -672,6 +684,11 @@ final class AppModel: ObservableObject {
             if let r = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let id = (r["window_id"] as? NSNumber)?.uint32Value, let on = r["on"] as? Bool {
                 if on { arranging.insert(id) } else { arranging.remove(id) }
+            }
+        case MobilecoreEventWindowGone:
+            if let r = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let id = (r["window_id"] as? NSNumber)?.uint32Value, let gone = r["gone"] as? Bool {
+                if gone { goneWindows.insert(id) } else { goneWindows.remove(id) }
             }
         case MobilecoreEventAppList:
             struct List: Decodable { var apps: [InstalledApp] }
@@ -900,14 +917,14 @@ final class AppModel: ObservableObject {
         let tried = (!s.host.hostID.isEmpty && s.host.hostID == c.id) ||
             (!dialing.id.isEmpty && dialing.id == c.id) ||
             (!s.endpoint.isEmpty && endpoints(for: c).split(separator: ",").contains(Substring(s.endpoint)))
-        return tried ? ConnectFailure(s, signedOut: signedOut, onTailscale: onTailscale) : nil
+        return tried ? ConnectFailure(s, signedOut: !signedIn, onTailscale: onTailscale) : nil
     }
 
     /// The last try's failure when it was at an address no computer in the list has.
     var unlistedFailure: ConnectFailure? {
         guard connection.phase == .failed, !connection.errorMessage.isEmpty, !failureCleared, !quietFailure,
               !(computers.mine + computers.nearbyOnly).contains(where: { failure($0) != nil }) else { return nil }
-        return ConnectFailure(connection, signedOut: signedOut, onTailscale: onTailscale)
+        return ConnectFailure(connection, signedOut: !signedIn, onTailscale: onTailscale)
     }
 
     /// The phone reaches computers over Tailscale: this app's own node, or the last try went to a
@@ -927,7 +944,7 @@ final class AppModel: ObservableObject {
     }
 
     private func promptFailure(_ s: ConnectionState, name: String, note: String, retry: @escaping () -> Void) {
-        connectPrompt = ConnectPrompt(name: name, failure: ConnectFailure(s, signedOut: signedOut, onTailscale: onTailscale), note: note, retry: retry)
+        connectPrompt = ConnectPrompt(name: name, failure: ConnectFailure(s, signedOut: !signedIn, onTailscale: onTailscale), note: note, retry: retry)
     }
 
     /// Tries the address of unlistedFailure again.
@@ -982,7 +999,7 @@ final class AppModel: ObservableObject {
         // One being woken is tried again and again until it answers; the page an address is typed on says it itself.
         // One that was up and dropped is being got back.
         guard s.errorCode != MobilecoreErrCodeLost, !dialing.id.isEmpty, !quietFailure, !autoDialed, reconnectTries == 0, !s.errorMessage.isEmpty, waking[s.host.hostID.isEmpty ? dialing.id : s.host.hostID] == nil else { return }
-        let f = ConnectFailure(s, signedOut: signedOut, onTailscale: onTailscale)
+        let f = ConnectFailure(s, signedOut: !signedIn, onTailscale: onTailscale)
         let name = computerNames[s.host.hostID] ?? (!dialing.name.isEmpty ? dialing.name : s.host.hostname.isEmpty ? "电脑" : s.host.hostname)
         let id = s.host.hostID.isEmpty ? dialing.id : s.host.hostID
         if computer(id) != nil {

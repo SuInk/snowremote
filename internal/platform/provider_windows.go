@@ -376,6 +376,16 @@ func validWindow(id uint32) (windows.HWND, error) {
 	return h, nil
 }
 
+// WindowGone: see WindowChecker. A window closed to the tray is still there, but hidden.
+func (p *winProvider) WindowGone(windowID uint32) bool {
+	h, err := validWindow(windowID)
+	if err != nil {
+		return true
+	}
+	v, _, _ := pIsWindowVisible.Call(uintptr(h))
+	return v == 0
+}
+
 // FocusWindow restores a minimized window and brings it to the front.
 func (p *winProvider) FocusWindow(windowID uint32) error {
 	h, err := validWindow(windowID)
