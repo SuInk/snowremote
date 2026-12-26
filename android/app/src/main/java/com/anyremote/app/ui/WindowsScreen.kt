@@ -42,14 +42,12 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -119,7 +117,6 @@ import com.anyremote.app.core.TermSession
 import com.anyremote.app.core.WindowInfo
 import com.anyremote.app.core.say
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /// 窗口: each computer's apps, one row each: the connected one's live, the others' as last seen, a tap
 /// from opening. AI work that needs you sits on top.
@@ -140,7 +137,7 @@ fun WindowsScreen(model: AppModel) {
         },
     ) { inner ->
         Box(Modifier.padding(top = inner.calculateTopPadding()).fillMaxSize()) {
-            if (none) ComputerList(model, query = bar.q)
+            if (none) PullToRefresh(model) { ComputerList(model, query = bar.q) }
             else if (bar.sorting) SortPage(model, model.lists.windowSort, { model.lists.windowSort = it }, sortGroups(model, snap, others))
             else WindowList(model, snap, others, bar.q) { picking = it }
             // Fresh stills while the page is in view (not under a remote window).
@@ -241,10 +238,8 @@ private fun matches(app: AppEntry, w: WindowInfo?, q: String) =
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WindowList(model: AppModel, snapshot: StateSnapshot?, others: List<Computer>, query: String, add: (Computer) -> Unit) {
-    var refreshing by remember { mutableStateOf(false) }
     var sheetFor by remember { mutableStateOf<Pair<AppEntry, WindowInfo>?>(null) }
     var resizeFor by remember { mutableStateOf<WindowInfo?>(null) }
-    val scope = rememberCoroutineScope()
     val lists = model.lists
     val host = snapshot?.host
 
@@ -269,19 +264,7 @@ private fun WindowList(model: AppModel, snapshot: StateSnapshot?, others: List<C
     val elsewhere = others.map { c -> c to lists.sorted(lists.seenOn(c, query), lists.windowSort, ManualOrder.windows(c.id), true, { it.id }, { it.name }) }
         .filter { query.isEmpty() || it.second.isNotEmpty() }
 
-    PullToRefreshBox(
-        isRefreshing = refreshing,
-        onRefresh = {
-            refreshing = true
-            model.refreshState()
-            model.requestThumbnails(force = true)
-            scope.launch {
-                delay(500)
-                refreshing = false
-            }
-        },
-        modifier = Modifier.fillMaxSize(),
-    ) {
+    PullToRefresh(model) {
         // When 等你处理 appears above, stay at the top so it's seen (a list otherwise keeps its first
         // row in place and pushes new rows above it out of view).
         val listState = rememberLazyListState()

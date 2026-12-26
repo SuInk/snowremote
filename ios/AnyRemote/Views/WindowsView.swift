@@ -56,11 +56,7 @@ struct WindowsView: View {
             SortPage(sort: $sort, orderRaw: $orderRaw, groups: groups)
         } else if let snap = connected {
             WindowList(snapshot: snap, query: query, adding: $adding)
-                .refreshable {
-                    model.refreshState()
-                    model.requestThumbnails(force: true)
-                    try? await Task.sleep(for: .milliseconds(500))
-                }
+                .refreshable { await model.refreshPulled() }
                 .task {
                     // Fresh stills while the page is in view (not under a remote window).
                     while !Task.isCancelled {
@@ -73,6 +69,7 @@ struct WindowsView: View {
             let q = query.trimmingCharacters(in: .whitespaces)
             List { OtherComputersPinned(except: nil, query: q, adding: $adding) }
                 .listStyle(.insetGrouped)
+                .refreshable { await model.refreshPulled() }
                 .overlay {
                     if !q.isEmpty, !PinnedApps.computers(model, pinnedRaw, except: nil)
                         .contains(where: { !PinnedApps.listed(pinnedRaw, recentRaw, $0, query: q).isEmpty }) {

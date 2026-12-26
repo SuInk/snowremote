@@ -467,6 +467,14 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// A page pulled down: looks for computers afresh, and at what the connected one has open. It takes a
+    /// moment, so that the spinner is seen.
+    func refreshPulled() async {
+        refreshComputers()
+        requestThumbnails(force: true)
+        try? await Task.sleep(for: .seconds(1.2))
+    }
+
     /// Starts looking for computers and reconnects to the last one, at launch and on returning to
     /// the foreground.
     func becameActive() {

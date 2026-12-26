@@ -208,10 +208,7 @@ struct TerminalsView: View {
                 ContentUnavailableView.search(text: q)
             }
         }
-        .refreshable {
-            model.refreshState()
-            try? await Task.sleep(for: .milliseconds(400))
-        }
+        .refreshable { await model.refreshPulled() }
     }
 }
 
