@@ -7,7 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -118,11 +121,8 @@ func TestLiveMiku(t *testing.T) {
 	b, _ = json.MarshalIndent(s2, "", "  ")
 	t.Logf("stats sample 2:\n%s", b)
 
-	if s2.Linux && s2.CPU < 0 {
-		t.Error("stats: CPU still -1 after two samples on Linux")
-	}
-	if !s2.Linux {
-		t.Log("stats: non-Linux host, CPU/mem/net from /proc not available (expected)")
+	if !s2.Usage || s2.CPU < 0 || s2.MemUsed == 0 || s2.DiskUsed == 0 || s2.Uptime == 0 {
+		t.Errorf("stats: missing for this Mac: %+v", s2)
 	}
 
 	fmt.Printf("miku: %s, %d cores, CPU %.0f%%, mem %s/%s, disk %s/%s, up %.0fs\n",
@@ -130,4 +130,122 @@ func TestLiveMiku(t *testing.T) {
 		sshconn.Bytes(float64(s2.MemUsed)), sshconn.Bytes(float64(s2.MemTotal)),
 		sshconn.Bytes(float64(s2.DiskUsed)), sshconn.Bytes(float64(s2.DiskTotal)),
 		s2.Uptime)
+}
+
+// TestLiveMikuReconnect cuts the connection to miku (through a relay here), keeps it away for a few
+// seconds, and expects a new shell in the same terminal by itself, with the Mac's usage.
+func TestLiveMikuReconnect(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	var mu sync.Mutex
+	var conns []net.Conn
+	away := false
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			no := away
+			mu.Unlock()
+			up, err := net.Dial("tcp", "100.65.190.41:22")
+			if no || err != nil {
+				c.Close()
+				continue
+			}
+			mu.Lock()
+			conns = append(conns, c, up)
+			mu.Unlock()
+			go func() { _, _ = io.Copy(up, c); up.Close() }()
+			go func() { _, _ = io.Copy(c, up); c.Close() }()
+		}
+	}()
+
+	store, err := sshconn.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := store.Save(sshconn.Host{Addr: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, User: "miku", Auth: "key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	states := make(chan sshconn.LinkState, 100)
+	o := sshconn.Options{Cols: 120, Rows: 40, UserKeys: true}
+	dial := func() (*sshconn.Link, error) {
+		return store.DialLink(context.Background(), host, o, sshconn.LinkTexts{Lost: "LOST", Back: "BACK"}, func(s sshconn.LinkState) {
+			t.Logf("%5.1fs %+v", time.Since(start).Seconds(), s)
+			states <- s
+		})
+	}
+	l, err := dial()
+	if unk := (*sshconn.UnknownHostError)(nil); errors.As(err, &unk) {
+		o.Trust = unk.Fingerprint
+		l, err = dial()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	var out struct {
+		sync.Mutex
+		strings.Builder
+	}
+	go func() {
+		b := make([]byte, 4096)
+		for {
+			n, err := l.Read(b)
+			out.Lock()
+			out.Write(b[:n])
+			out.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}()
+	saw := func(s string) {
+		t.Helper()
+		for range 200 {
+			out.Lock()
+			ok := strings.Contains(out.String(), s)
+			out.Unlock()
+			if ok {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("no %q in %q", s, out.String())
+	}
+	_, _ = l.Write([]byte("echo A$((40+2))\n"))
+	saw("A42")
+
+	mu.Lock()
+	away = true
+	for _, c := range conns {
+		c.Close()
+	}
+	mu.Unlock()
+	time.AfterFunc(5*time.Second, func() { mu.Lock(); away = false; mu.Unlock() })
+	for s := range states {
+		if s.Phase == sshconn.LinkClosed {
+			t.Fatalf("gave up: %+v", s)
+		}
+		if s.Phase == sshconn.LinkOpen {
+			break
+		}
+	}
+	saw("BACK")
+	_, _ = l.Write([]byte("echo B$((40+3))\n"))
+	saw("B43")
+	if st := l.Stats(); !st.OK || !st.Usage || st.CPU < 0 {
+		t.Fatalf("usage after: %+v", st)
+	}
+	_, _ = l.Write([]byte("exit\n"))
+	if s := <-states; s.Phase != sshconn.LinkClosed || s.Err != nil {
+		t.Fatalf("after exit: %+v", s)
+	}
 }

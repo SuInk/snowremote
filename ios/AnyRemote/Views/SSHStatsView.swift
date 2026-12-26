@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// A server's usage, as the Go core reads it from /proc (sshconn.Stats).
+/// A server's usage, as the Go core reads it (sshconn.Stats).
 struct SSHStats: Decodable {
     var ok = false
     var error: String?
-    var linux = false
+    var usage = false
     var uptime_s: Double = 0
     var cpu: Double = -1
     var cores = 0
@@ -14,14 +14,14 @@ struct SSHStats: Decodable {
     var rx_rate: Double = 0, tx_rate: Double = 0
 
     enum CodingKeys: String, CodingKey {
-        case ok, error, linux, uptime_s, cpu, cores, load1, mem_total, mem_used, disk_total, disk_used, rx_rate, tx_rate
+        case ok, error, usage, uptime_s, cpu, cores, load1, mem_total, mem_used, disk_total, disk_used, rx_rate, tx_rate
     }
 
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         ok = (try? c.decode(Bool.self, forKey: .ok)) ?? false
         error = try? c.decode(String.self, forKey: .error)
-        linux = (try? c.decode(Bool.self, forKey: .linux)) ?? false
+        usage = (try? c.decode(Bool.self, forKey: .usage)) ?? false
         uptime_s = (try? c.decode(Double.self, forKey: .uptime_s)) ?? 0
         cpu = (try? c.decode(Double.self, forKey: .cpu)) ?? -1
         cores = (try? c.decode(Int.self, forKey: .cores)) ?? 0
@@ -43,8 +43,8 @@ struct SSHStatsStrip: View {
         Group {
             if !stats.ok {
                 Text("读不到服务器状态：\(stats.error ?? "")").lineLimit(1)
-            } else if !stats.linux {
-                Text("不是 Linux 服务器，读不到资源占用")
+            } else if !stats.usage {
+                Text("只有 Linux 和 Mac 服务器能显示资源占用")
             } else {
                 HStack(spacing: 12) {
                     meter("CPU", stats.cpu < 0 ? nil : stats.cpu / 100)

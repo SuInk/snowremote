@@ -129,12 +129,22 @@ type sshResult struct {
 	Message     string `json:"message,omitempty"`
 }
 
+// SSHSink takes what an SSH terminal prints and how its connection is, on goroutines of the core's own.
+type SSHSink interface {
+	OnOutput(data []byte)
+	// OnState: phase is "reconnecting" (attempt from 1), "open" again, or "closed" for good; then
+	// result is why, as OpenSSH's result, or "" when the shell exited. It may come before OpenSSH
+	// returned.
+	OnState(phase string, attempt int, result string)
+}
+
 // OpenSSH connects to the server id and opens a shell on a cols × rows terminal, closing the SSH
-// terminal open before; what it prints goes to sink. password is for a password server (or "":
+// terminal open before; what it prints goes to sink. When the connection drops it is made again by
+// itself, which sink hears. password is for a password server (or "":
 // the one remembered, if any), remember keeps it once it signs in, trust the fingerprint the user
 // accepted. It blocks until connected or refused (call it off the main thread) and returns an
 // SSHResult as JSON.
-func (c *Core) OpenSSH(id, password, trust string, remember bool, cols, rows int, sink TermSink) string {
+func (c *Core) OpenSSH(id, password, trust string, remember bool, cols, rows int, sink SSHSink) string {
 	res := func(r sshResult) string { b, _ := json.Marshal(r); return string(b) }
 	st, err := c.sshStore()
 	if err != nil {
@@ -149,25 +159,19 @@ func (c *Core) OpenSSH(id, password, trust string, remember bool, cols, rows int
 	c.sshGen++
 	gen := c.sshGen
 	c.sshMu.Unlock()
-	s, err := st.Dial(context.Background(), h, sshconn.Options{Password: password, Trust: trust, Remember: remember, Cols: cols, Rows: rows})
-	if err != nil {
-		var unknown *sshconn.UnknownHostError
-		var changed *sshconn.HostKeyChangedError
-		switch {
-		case errors.Is(err, sshconn.ErrNeedPassword):
-			return res(sshResult{Code: "need-password", Message: "输入 " + h.Target() + " 的密码"})
-		case errors.Is(err, sshconn.ErrAuth):
-			msg := "服务器没有接受这台手机的密钥：把公钥加到服务器的 ~/.ssh/authorized_keys，或在「凭证」里添加它认的密钥"
-			if h.Auth == "password" {
-				msg = "密码不对"
-			}
-			return res(sshResult{Code: "auth", Message: msg})
-		case errors.As(err, &unknown):
-			return res(sshResult{Code: "unknown-host", Fingerprint: unknown.Fingerprint, Message: "第一次连接这台服务器，核对一下它的指纹"})
-		case errors.As(err, &changed):
-			return res(sshResult{Code: "host-changed", Fingerprint: changed.Now, Message: "这台服务器的指纹变了。如果你没有重装过它，可能有人在中间冒充，不要继续"})
+	texts := sshconn.LinkTexts{Lost: "连接断开了，正在重新连接…", Back: "已重新连接。这是新的终端，之前运行的程序不在这里。"}
+	s, err := st.DialLink(context.Background(), h, sshconn.Options{Password: password, Trust: trust, Remember: remember, Cols: cols, Rows: rows}, texts, func(ls sshconn.LinkState) {
+		if sink == nil {
+			return
 		}
-		return res(sshResult{Code: "error", Message: "连不上 " + h.Target() + "：" + err.Error()})
+		why := ""
+		if ls.Err != nil {
+			why = res(sshFailure(h, ls.Err))
+		}
+		sink.OnState(ls.Phase, ls.Attempt, why)
+	})
+	if err != nil {
+		return res(sshFailure(h, err))
 	}
 	c.sshMu.Lock()
 	if c.sshGen != gen {
@@ -192,9 +196,6 @@ func (c *Core) OpenSSH(id, password, trust string, remember bool, cols, rows int
 				}
 			}
 			if err != nil {
-				if sink != nil {
-					sink.OnClosed()
-				}
 				c.sshMu.Lock()
 				if c.sshS == s {
 					c.sshS = nil
@@ -209,7 +210,59 @@ func (c *Core) OpenSSH(id, password, trust string, remember bool, cols, rows int
 	return res(sshResult{OK: true})
 }
 
-func (c *Core) ssh() *sshconn.Session {
+// sshFailure is why a server couldn't be reached, or signed in to, as the app acts on it.
+func sshFailure(h sshconn.Host, err error) sshResult {
+	var unknown *sshconn.UnknownHostError
+	var changed *sshconn.HostKeyChangedError
+	switch {
+	case errors.Is(err, sshconn.ErrNeedPassword):
+		return sshResult{Code: "need-password", Message: "输入 " + h.Target() + " 的密码"}
+	case errors.Is(err, sshconn.ErrAuth):
+		msg := "服务器没有接受这台手机的密钥：把公钥加到服务器的 ~/.ssh/authorized_keys，或在「凭证」里添加它认的密钥"
+		if h.Auth == "password" {
+			msg = "密码不对"
+		}
+		return sshResult{Code: "auth", Message: msg}
+	case errors.As(err, &unknown):
+		return sshResult{Code: "unknown-host", Fingerprint: unknown.Fingerprint, Message: "第一次连接这台服务器，核对一下它的指纹"}
+	case errors.As(err, &changed):
+		return sshResult{Code: "host-changed", Fingerprint: changed.Now, Message: "这台服务器的指纹变了。如果你没有重装过它，可能有人在中间冒充，不要继续"}
+	}
+	return sshResult{Code: "error", Message: "连不上 " + h.Target() + "：" + err.Error()}
+}
+
+// WakeSSH is for when the app comes to the front, or the user asks to reconnect now: a try to
+// reconnect is made at once, and a terminal that looks connected is checked.
+func (c *Core) WakeSSH() {
+	if s := c.ssh(); s != nil {
+		s.Wake()
+	}
+}
+
+// ParseSSHCommand reads an ssh command (or user@host:port) pasted into the add-server form:
+// {ok, addr, port, user, key_file}, port 0 and user "" when not said, key_file the name of the key it
+// signs in with. When it isn't one ok is false, with a message when that is worth saying.
+func ParseSSHCommand(text string) string {
+	var r struct {
+		OK      bool   `json:"ok"`
+		Addr    string `json:"addr"`
+		Port    int    `json:"port"`
+		User    string `json:"user"`
+		KeyFile string `json:"key_file"`
+		Message string `json:"message"`
+	}
+	t, err := sshconn.ParseTarget(text)
+	switch {
+	case err == nil:
+		r.OK, r.Addr, r.Port, r.User, r.KeyFile = true, t.Addr, t.Port, t.User, t.KeyFile
+	case errors.Is(err, sshconn.ErrJump):
+		r.Message = "这条命令要经过跳板机，暂不支持"
+	}
+	raw, _ := json.Marshal(r)
+	return string(raw)
+}
+
+func (c *Core) ssh() *sshconn.Link {
 	c.sshMu.Lock()
 	defer c.sshMu.Unlock()
 	return c.sshS

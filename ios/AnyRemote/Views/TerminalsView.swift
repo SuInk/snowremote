@@ -40,6 +40,7 @@ struct TerminalsView: View {
                 .sheet(isPresented: Binding(get: { model.newTerminalSheet && model.streaming == nil }, set: { model.newTerminalSheet = $0 })) { NewTerminalSheet() }
                 .groupNamePrompt(on: .terminals)
                 .sheet(isPresented: $addingSSH) { SSHHostEditor(host: SSHHost()) }
+                .presentsServers()
         }
     }
 
