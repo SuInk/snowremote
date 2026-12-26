@@ -1,24 +1,31 @@
 package com.anyremote.app.stream
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import com.anyremote.app.ui.SearchBar
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -28,6 +35,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AppModel
@@ -37,10 +53,12 @@ import com.anyremote.app.core.StreamTarget
 import com.anyremote.app.core.WindowInfo
 import com.anyremote.app.core.appLinks
 import com.anyremote.app.ui.AppIcon
+import com.anyremote.app.ui.SearchBar
 
-/// 切换, over a remote screen: the computer's screens and desktops, every open window (minimized
-/// ones and those on another desktop too), and its installed apps to open. While the whole desktop
-/// is watched, a pick comes to the front there; on a window, the picture goes to it.
+/// 应用, over a remote screen, by icons: the apps with open windows (minimized ones and those on another
+/// desktop too; with several, a menu asks which), and the installed apps to open. While the whole
+/// desktop is watched, a pick comes to the front there; on a window, the picture goes to it. The
+/// desktop itself is in 屏幕.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SwitcherSheet(model: AppModel, target: StreamTarget, onDismiss: () -> Unit) {
@@ -49,9 +67,8 @@ fun SwitcherSheet(model: AppModel, target: StreamTarget, onDismiss: () -> Unit) 
     fun match(vararg s: String) = q.isEmpty() || s.any { it.contains(q, ignoreCase = true) }
     val isDesktop = target.appId.isEmpty()
     val snap = model.snapshot
-    val displays = snap?.displays ?: emptyList()
     val apps = snap?.apps ?: emptyList()
-    val rows = apps.flatMap { a -> a.windows.filter { match(a.name, it.title) }.map { a to it } }
+    val running = apps.map { a -> a to a.windows.filter { match(a.name, it.title) } }.filter { it.second.isNotEmpty() }
     val open = apps.filter { it.windows.isNotEmpty() }.map { it.id }.toSet()
     val closed = model.installedApps.filter { it.id !in open && match(it.name) }
 
@@ -71,73 +88,78 @@ fun SwitcherSheet(model: AppModel, target: StreamTarget, onDismiss: () -> Unit) 
         model.requestInstalledApps()
     }
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Text("切换", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 20.dp, bottom = 8.dp))
+        Text("应用", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 20.dp, bottom = 8.dp))
         SearchBar(query, "搜索应用或窗口") { query = it }
-        LazyColumn(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-            if (q.isEmpty()) {
-                item { Header("桌面") }
-                items(displays, key = { "d${it.displayId}" }) { d ->
-                    // Its number changes on a Mac without a monitor: the only one is the one shown.
-                    val on = isDesktop && (displays.size == 1 || d.displayId == target.windowId)
-                    Line(
-                        title = if (displays.size > 1) d.name.ifEmpty { "显示器" } + if (d.main) "（主屏）" else "" else "整个桌面",
-                        detail = "", selected = on, icon = { Icon(Icons.Outlined.DesktopWindows, null, Modifier.size(28.dp)) },
-                    ) { onDismiss(); if (!on) model.open(d) }
-                }
-                if (isDesktop && snap?.host?.spaces == true) item {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("← 左桌面" to -1L, "所有窗口" to 0L, "右桌面 →" to 1L).forEach { (name, way) ->
-                            FilledTonalButton(
-                                onClick = { onDismiss(); model.switchSpace(way) }, modifier = Modifier.weight(1f),
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
-                            ) { Text(name, maxLines = 1) }
+        val whole: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
+        LazyVerticalGrid(
+            GridCells.Fixed(4), Modifier.fillMaxWidth().padding(top = 8.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(running, key = { "o${it.first.id}" }) { (app, windows) ->
+                var asked by remember { mutableStateOf(false) }
+                val one = windows.singleOrNull()
+                // Found by its window's title: that is what to show.
+                val name = if (one != null && !match(app.name)) one.title else app.name
+                Box {
+                    Tile(name, !isDesktop && app.id == target.appId, windows.size, { AppIcon(model, app.id, app.name, 52.dp) }) {
+                        if (one != null) pick(one) else asked = true
+                    }
+                    DropdownMenu(expanded = asked, onDismissRequest = { asked = false }) {
+                        windows.forEach { w ->
+                            val label = listOfNotNull(
+                                w.title.ifEmpty { app.name },
+                                "已最小化".takeIf { w.minimized },
+                                "在别的桌面".takeIf { w.otherSpace },
+                            ).joinToString(" · ")
+                            DropdownMenuItem(
+                                text = { Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                                trailingIcon = { if (!isDesktop && w.windowId == target.windowId) Icon(Icons.Filled.Check, "正在看") },
+                                onClick = { asked = false; pick(w) },
+                            )
                         }
                     }
                 }
             }
-            if (rows.isNotEmpty()) item { Header("打开的窗口") }
-            items(rows, key = { "w${it.second.windowId}" }) { (app, w) ->
-                val detail = listOfNotNull(
-                    w.title.takeIf { it.isNotEmpty() && it != app.name },
-                    "已最小化".takeIf { w.minimized },
-                    "在别的桌面".takeIf { w.otherSpace },
-                ).joinToString(" · ")
-                Line(app.name, detail, !isDesktop && w.windowId == target.windowId, { AppIcon(model, app.id, app.name, 32.dp) }) { pick(w) }
+            if (closed.isNotEmpty()) item(span = whole) {
+                Text(
+                    "打开应用", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
             }
-            if (closed.isNotEmpty()) item { Header("打开应用") }
             items(closed, key = { "a${it.id}" }) { a ->
                 LaunchedEffect(a.id) { model.needIcon(a.id) }
-                Line(a.name, "", false, { AppIcon(model, a.id, a.name, 32.dp) }) { launch(a) }
+                Tile(a.name, false, 1, { AppIcon(model, a.id, a.name, 52.dp) }) { launch(a) }
             }
-            if (rows.isEmpty() && closed.isEmpty() && q.isNotEmpty()) item {
-                Text("没找到「$q」", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp))
+            if (running.isEmpty() && closed.isEmpty() && q.isNotEmpty()) item(span = whole) {
+                Text("没找到「$q」", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(8.dp))
             }
         }
     }
 }
 
+/// An app by its icon, with how many windows it has when several.
 @Composable
-private fun Header(title: String) {
-    Text(
-        title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 4.dp),
-    )
-}
-
-@Composable
-private fun Line(title: String, detail: String, selected: Boolean, icon: @Composable () -> Unit, onClick: () -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 6.dp),
-    ) {
+private fun Tile(name: String, on: Boolean, count: Int, icon: @Composable () -> Unit, onClick: () -> Unit) = Column(
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+    modifier = Modifier.fillMaxWidth().height(92.dp).clip(RoundedCornerShape(16.dp))
+        .background(if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f) else Color.Transparent)
+        .clickable(role = Role.Button, onClick = onClick)
+        .clearAndSetSemantics {
+            contentDescription = if (count > 1) "$name，$count 个窗口" else name
+            role = Role.Button
+            selected = on
+            onClick { onClick(); true }
+        },
+) {
+    Box {
         icon()
-        Column(Modifier.weight(1f)) {
-            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (detail.isNotEmpty()) Text(
-                detail, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (selected) Icon(Icons.Filled.Check, "正在看")
+        if (count > 1) Text(
+            "$count", color = Color.White, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center,
+            modifier = Modifier.align(Alignment.TopEnd).offset(6.dp, (-6).dp).background(Color(0xFF595959), CircleShape)
+                .widthIn(min = 18.dp).padding(horizontal = 5.dp, vertical = 1.dp),
+        )
     }
+    Text(name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
 }
