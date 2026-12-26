@@ -181,6 +181,8 @@ type HostInfo struct {
 	Spaces bool `json:"spaces,omitempty"`
 	// AppList: the computer lists its installed apps (MsgListApps).
 	AppList bool `json:"app_list,omitempty"`
+	// FrontWindow: a StateSnapshot comes whenever another window is in front (WindowInfo.Focused).
+	FrontWindow bool `json:"front_window,omitempty"`
 	// InputBlockedBy is the name of the window in front when the computer's system lets no mouse or
 	// keys through because of it: on Windows, one that runs as administrator. Only in a StateSnapshot.
 	InputBlockedBy string `json:"input_blocked_by,omitempty"`
