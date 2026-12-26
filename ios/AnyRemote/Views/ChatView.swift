@@ -127,7 +127,7 @@ struct ChatView: View {
             } label: {
                 Self.round("arrow.up", empty ? Color(.systemGray3) : .accentColor)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.bouncyIcon)
             .disabled(empty)
             .accessibilityLabel("发送")
         }

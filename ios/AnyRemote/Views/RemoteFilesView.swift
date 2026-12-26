@@ -82,7 +82,7 @@ struct RemoteFilesView: View {
                                         .frame(maxWidth: .infinity, minHeight: 36)
                                         .background(at(p.1) ? Color.accentColor : Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.bouncy)
                                 .accessibilityAddTraits(at(p.1) ? .isSelected : [])
                             }
                         }

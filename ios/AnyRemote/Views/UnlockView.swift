@@ -193,7 +193,7 @@ struct LockPage: View {
             .disabled(password.isEmpty || phase != .locked)
             .accessibilityLabel("解锁")
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncyIcon)
         .padding(.leading, 18)
         .padding(.trailing, 3)
         .frame(height: 50)
@@ -211,7 +211,7 @@ struct LockPage: View {
                 .background(Color.accentColor, in: Capsule())
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncy)
         .opacity(phase == .working ? 0.6 : 1)
         .disabled(phase != .locked)
         .lockShake(model.unlockFailures)

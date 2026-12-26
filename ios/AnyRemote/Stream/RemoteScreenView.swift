@@ -62,6 +62,7 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     var keyboardUp = false {
         didSet {
             guard keyboardUp != oldValue else { return }
+            stopGiving()
             keyboardAnchor = keyboardUp ? lastTapFraction : nil
             if !keyboardUp, wideFill != nil { // stays on the part that was typed into
                 offset.y = 0
@@ -145,7 +146,10 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         if CACurrentMediaTime() - lastShown > 0.25 || gap > 0.015 { link.isPaused = true }
     }
 
-    deinit { fastLink?.invalidate() }
+    deinit {
+        fastLink?.invalidate()
+        glideLink?.invalidate()
+    }
 
     func show(_ picture: Picture) {
         notePace()
@@ -169,9 +173,20 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
 
     /// A pinch to this zoom, as far as pinching goes.
     func zoomForTesting(_ z: CGFloat) {
-        zoom = min(5, max(minZoom, z))
+        zoom = heldZoom(z)
         layoutImage()
     }
+
+    /// What fingers do to the picture, without the fingers.
+    func pullForTesting(_ t: CGPoint) { pull(t) }
+    func pinchForTesting(_ scale: CGFloat, at p: CGPoint) { pinched(scale, at: p) }
+    func letGoForTesting(_ v: CGPoint = .zero) { letGo(v) }
+    /// The spring's next moment; false once the picture is at rest.
+    func glideForTesting(_ dt: CGFloat) -> Bool {
+        glide(dt)
+        return loose
+    }
+    var rectForTesting: CGRect { shownRect() }
 
     private func resetView() {
         zoom = 1
@@ -242,12 +257,14 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     /// Where the picture sits now, zoomed and moved, kept on screen.
     private func shownRect() -> CGRect {
         let base = baseRect()
-        let w = base.width * zoom, h = base.height * zoom
         let wide = wideFill != nil
         if wide != wasWide {
             wasWide = wide
             needsInitialOffset = true
         }
+        // Another picture, or another space for it: where it was pulled to means nothing any more.
+        if loose, needsInitialOffset || keyboardAnchor != nil || bounds.size != looseIn { stopGiving() }
+        let w = base.width * zoom, h = base.height * zoom
         if needsInitialOffset, frameSize.width > 0, bounds.width > 0 {
             needsInitialOffset = false
             offset = CGPoint(x: wide ? w : 0, y: 0) // from its left edge
@@ -260,8 +277,8 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         }
         var x = base.midX - w / 2 + offset.x
         var y = base.midY - h / 2 + offset.y
-        x = ScreenDrag.held(x, length: w, from: bounds.minX, to: bounds.maxX)
-        y = ScreenDrag.held(y, length: h, from: bounds.minY, to: bounds.maxY)
+        if !loose || w <= bounds.width + 1 { x = ScreenDrag.held(x, length: w, from: bounds.minX, to: bounds.maxX) }
+        if !loose || h <= bounds.height + 1 { y = ScreenDrag.held(y, length: h, from: bounds.minY, to: bounds.maxY) }
         offset = CGPoint(x: x - (base.midX - w / 2), y: y - (base.midY - h / 2))
         return CGRect(x: x, y: y, width: w, height: h)
     }
@@ -270,7 +287,8 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         var r = shownRect()
         let k = max(1, traitCollection.displayScale) // from a whole pixel on, or none of its pixels is the phone's
         r.origin = CGPoint(x: (r.minX * k).rounded() / k, y: (r.minY * k).rounded() / k)
-        if frameSize.width > 0 { onShownWidth?(rotated ? r.height : r.width) }
+        // Pinched too far, it is on its way back: that asks the computer for no other size.
+        if frameSize.width > 0 { onShownWidth?((rotated ? r.height : r.width) * (loose ? heldZoom(zoom) / zoom : 1)) }
         if rotated {
             imageLayer.setAffineTransform(.identity)
             imageLayer.bounds = CGRect(x: 0, y: 0, width: r.height, height: r.width)
@@ -326,11 +344,18 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     /// edge, the part of the computer past it comes into view.
     private func followCursor() {
         guard let c = cursor, bounds.width > 0, zoom > 1.01 || wideFill != nil else { return }
-        let p = viewPoint(c)
         let margin: CGFloat = 36
-        let dx = ScreenDrag.follow(p.x, from: bounds.minX, to: bounds.maxX, margin: margin)
-        let dy = ScreenDrag.follow(p.y, from: bounds.minY, to: bounds.maxY, margin: margin)
-        guard dx != 0 || dy != 0 else { return }
+        func way() -> CGPoint {
+            let p = viewPoint(c)
+            return CGPoint(x: ScreenDrag.follow(p.x, from: bounds.minX, to: bounds.maxX, margin: margin),
+                           y: ScreenDrag.follow(p.y, from: bounds.minY, to: bounds.maxY, margin: margin))
+        }
+        guard way() != .zero else { return }
+        if loose {
+            guard gliding else { return } // the fingers have it
+            stopGiving()
+        }
+        let (dx, dy) = (way().x, way().y)
         keyboardAnchor = nil
         offset.x += dx
         offset.y += dy
@@ -373,6 +398,146 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         return p.cgPath
     }
 
+    // MARK: - Giving at the ends
+
+    /// Fingers move the picture, or it springs back: it may be past its ends, which it isn't otherwise.
+    private var loose = false
+    private var looseIn: CGSize = .zero
+    /// Let go: on its way, each side of its own, or back to a size.
+    private var glideX: EdgeGlide?
+    private var glideY: EdgeGlide?
+    private var zoomBack: (run: ZoomReturn, from: CGPoint, zoom: CGFloat, to: CGPoint, toZoom: CGFloat)?
+    private var glideLink: CADisplayLink?
+    private var gliding: Bool { glideX != nil || glideY != nil || zoomBack != nil }
+
+    private static let maxZoom: CGFloat = 5
+    private func heldZoom(_ z: CGFloat) -> CGFloat { min(Self.maxZoom, max(minZoom, z)) }
+
+    private func endGlide() {
+        glideX = nil
+        glideY = nil
+        zoomBack = nil
+        glideLink?.isPaused = true
+    }
+
+    /// Within its ends again, at once.
+    private func stopGiving() {
+        guard loose else { return }
+        loose = false
+        zoom = heldZoom(zoom)
+        endGlide()
+    }
+
+    /// The fingers have the picture, where it is.
+    private func grab() {
+        keyboardAnchor = nil // the user is placing the picture now
+        endGlide()
+        guard !Bounce.still else { return }
+        loose = true
+        looseIn = bounds.size
+    }
+
+    private func place(_ p: CGPoint) {
+        let base = baseRect()
+        offset = CGPoint(x: p.x - (base.midX - base.width * zoom / 2), y: p.y - (base.midY - base.height * zoom / 2))
+    }
+
+    private func layoutAtOnce() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layoutImage()
+        CATransaction.commit()
+    }
+
+    /// Where the picture goes from r, moved to p and now of this size.
+    private func pulled(_ r: CGRect, to p: CGPoint, size: CGSize) -> CGPoint {
+        guard loose else { return p } // shownRect holds it
+        return CGPoint(x: ScreenDrag.pulled(r.minX, was: r.width, to: p.x, length: size.width, from: bounds.minX, to: bounds.maxX),
+                       y: ScreenDrag.pulled(r.minY, was: r.height, to: p.y, length: size.height, from: bounds.minY, to: bounds.maxY))
+    }
+
+    private func pull(_ t: CGPoint) {
+        grab()
+        let r = shownRect()
+        place(pulled(r, to: CGPoint(x: r.minX + t.x, y: r.minY + t.y), size: r.size))
+        layoutAtOnce()
+    }
+
+    private func pinched(_ scale: CGFloat, at center: CGPoint) {
+        grab()
+        let before = shownRect(), lo = minZoom
+        let raw = (loose ? ZoomGive.raw(zoom, from: lo, to: Self.maxZoom) : zoom) * scale
+        zoom = loose ? ZoomGive.shown(raw, from: lo, to: Self.maxZoom) : heldZoom(raw)
+        pinchedAt = center
+        let to = around(center, before, zoom: zoom)
+        place(pulled(before, to: to.origin, size: to.size))
+        layoutAtOnce()
+    }
+    private var pinchedAt: CGPoint?
+
+    /// The picture at another zoom, with the point under the fingers where it is.
+    private func around(_ p: CGPoint, _ r: CGRect, zoom: CGFloat) -> CGRect {
+        let base = baseRect()
+        let w = base.width * zoom, h = base.height * zoom
+        return CGRect(x: p.x - (p.x - r.minX) / max(r.width, 1) * w, y: p.y - (p.y - r.minY) / max(r.height, 1) * h, width: w, height: h)
+    }
+
+    /// The fingers let go, this fast: it runs on, and comes back from past its ends.
+    private func letGo(_ v: CGPoint = .zero) {
+        guard loose, !gliding else { return }
+        let r = shownRect(), z = heldZoom(zoom)
+        guard loose else { return } // it had changed meanwhile
+        if abs(z - zoom) > 0.0005 {
+            let to = around(pinchedAt ?? CGPoint(x: bounds.midX, y: bounds.midY), r, zoom: z)
+            zoomBack = (ZoomReturn(), r.origin, zoom,
+                        CGPoint(x: ScreenDrag.held(to.minX, length: to.width, from: bounds.minX, to: bounds.maxX),
+                                y: ScreenDrag.held(to.minY, length: to.height, from: bounds.minY, to: bounds.maxY)), z)
+        } else {
+            if r.width > bounds.width + 1 { glideX = EdgeGlide(at: r.minX, v: v.x, from: bounds.maxX - r.width, to: bounds.minX) }
+            if r.height > bounds.height + 1 { glideY = EdgeGlide(at: r.minY, v: v.y, from: bounds.maxY - r.height, to: bounds.minY) }
+        }
+        guard zoomBack != nil || glideX?.done == false || glideY?.done == false else {
+            stopGiving()
+            return layoutAtOnce()
+        }
+        if glideLink == nil {
+            let link = CADisplayLink(target: GlideTick(self), selector: #selector(GlideTick.tick(_:)))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            link.add(to: .main, forMode: .common)
+            glideLink = link
+        }
+        glideLink?.isPaused = false
+    }
+
+    fileprivate func glide(_ dt: CGFloat) {
+        guard loose, gliding else { return }
+        if var back = zoomBack {
+            back.run.step(dt)
+            zoomBack = back
+            let k = back.run.part
+            zoom = back.zoom + (back.toZoom - back.zoom) * k
+            place(CGPoint(x: back.from.x + (back.to.x - back.from.x) * k, y: back.from.y + (back.to.y - back.from.y) * k))
+        } else {
+            glideX?.step(dt)
+            glideY?.step(dt)
+            let r = shownRect()
+            place(CGPoint(x: glideX?.at ?? r.minX, y: glideY?.at ?? r.minY))
+        }
+        if zoomBack?.run.done ?? ((glideX?.done ?? true) && (glideY?.done ?? true)) { stopGiving() }
+        layoutAtOnce()
+    }
+
+    /// A finger came down: a picture that runs on stops there. Whether it did.
+    private func catchGlide() -> Bool {
+        guard glideX?.coasting == true || glideY?.coasting == true else { return false }
+        if glideX?.coasting == true { glideX = nil }
+        if glideY?.coasting == true { glideY = nil }
+        if gliding { return true } // the other way it still comes back from its end
+        stopGiving()
+        layoutAtOnce()
+        return true
+    }
+
     // MARK: - Gestures
 
     private let tap = UITapGestureRecognizer()
@@ -384,7 +549,8 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     private var interactive: Bool { mode != .handheld }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        let stopped = onTouchDown?() == true
+        let caught = catchGlide()
+        let stopped = onTouchDown?() == true || caught
         // The first finger of a touch says whether its tap only stopped the scroll.
         if stopped || event?.allTouches?.count == touches.count { stoppedFling = stopped }
         if let all = event?.allTouches, all.count == 2 {
@@ -557,12 +723,7 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
             }
             g.setTranslation(.zero, in: self)
             if drag == .movePicture {
-                keyboardAnchor = nil
-                if rotated { offset.y += t.y } else { offset.x += t.x }
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                layoutImage()
-                CATransaction.commit()
+                pull(rotated ? CGPoint(x: 0, y: t.y) : CGPoint(x: t.x, y: 0))
             } else if let at = panAnchor {
                 let k = Double(windowPointsPerScreenPoint())
                 // Content follows the finger, as on a phone; turned, the screen's axes swap.
@@ -572,6 +733,10 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         default:
             if g.state == .ended, let drag, drag != .movePicture, let at = panAnchor {
                 fling(g, at: at, sideways: drag == .scroll)
+            }
+            if drag == .movePicture {
+                let v = g.state == .ended ? g.velocity(in: self) : .zero
+                letGo(rotated ? CGPoint(x: 0, y: v.y) : CGPoint(x: v.x, y: 0))
             }
             drag = nil
             panAnchor = nil
@@ -629,37 +794,39 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
             }
             return
         }
-        keyboardAnchor = nil // the user is placing the picture now
-        offset.x += t.x
-        offset.y += t.y
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layoutImage()
-        CATransaction.commit()
+        if t != .zero { pull(t) } // also what comes with the end
+        switch g.state {
+        case .began, .changed: break
+        // Apart or closer, the fingers leave at any speed: only moved together does it run on.
+        case .ended where two.kind == .move: letGo(g.velocity(in: self))
+        default: letGo()
+        }
     }
 
     @objc private func handlePinch(_ g: UIPinchGestureRecognizer) {
-        guard g.state == .changed || g.state == .ended else { return }
+        guard g.state == .changed || g.state == .ended else {
+            if g.state == .cancelled, two.kind == .pinch { letGo() }
+            return
+        }
         fingersMoved(g)
         guard two.kind == .pinch else { // they scroll, or it isn't clear yet
             g.scale = 1
             return
         }
-        let before = shownRect()
-        let center = g.location(in: self)
-        let newZoom = min(5, max(minZoom, zoom * g.scale))
+        // A quick pinch may be over by the first time it is told of: all of it comes with its end.
+        if g.state == .changed || g.scale != 1 { pinched(g.scale, at: g.location(in: self)) }
+        if g.state == .ended { letGo() }
         g.scale = 1
-        // Keep the point under the fingers where it is.
-        let fx = (center.x - before.minX) / max(before.width, 1)
-        let fy = (center.y - before.minY) / max(before.height, 1)
-        zoom = newZoom
-        let base = baseRect()
-        let w = base.width * zoom, h = base.height * zoom
-        offset = CGPoint(x: center.x - fx * w - (base.midX - w / 2), y: center.y - fy * h - (base.midY - h / 2))
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layoutImage()
-        CATransaction.commit()
+    }
+}
+
+/// The same for a picture on its way.
+private final class GlideTick: NSObject {
+    private weak var view: RemoteScreenUIView?
+    init(_ view: RemoteScreenUIView) { self.view = view }
+    @objc func tick(_ link: CADisplayLink) {
+        guard let view else { return link.invalidate() }
+        view.glide(min(0.05, link.targetTimestamp - link.timestamp))
     }
 }
 

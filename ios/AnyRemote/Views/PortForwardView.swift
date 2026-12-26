@@ -87,7 +87,7 @@ struct PortForwardView: View {
                                     .frame(maxWidth: .infinity, minHeight: 36)
                                     .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.bouncy)
                             .accessibilityLabel("打开端口 \(String(p))")
                         }
                     }

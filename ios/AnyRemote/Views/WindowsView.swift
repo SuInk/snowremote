@@ -307,7 +307,7 @@ private struct OtherComputersPinned: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncyCard)
         .disabled(off && !model.canWake(c))
         .swipeActions(allowsFullSwipe: false) {
             if added { Button("移除", role: .destructive) { PinnedApps.remove(&pinnedRaw, link) } }
@@ -692,7 +692,7 @@ private struct AppRow: View {
             .opacity(w.minimized ? 0.55 : 1)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncyCard)
         .contextMenu { WindowActions(app: app, window: w) }
         .onAppear { model.thumbnailRow(w.windowID, app: app.id, visible: true) }
         .onDisappear { model.thumbnailRow(w.windowID, app: app.id, visible: false) }
@@ -727,7 +727,7 @@ private struct SubWindowRow: View {
             .opacity(w.minimized ? 0.55 : 1)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncyCard)
         .contextMenu { WindowActions(app: app, window: w) }
     }
 
@@ -818,7 +818,7 @@ private struct TerminalAgentRow: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncyCard)
     }
 
     private var subtitle: String {
@@ -847,7 +847,7 @@ private struct IdleAIRow: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncyCard)
         .contextMenu {
             if app.installedGUI && app.installedCLI {
                 Button { model.createTerminal(preset: app.id, title: app.name) } label: {

@@ -347,11 +347,11 @@ private struct CurrentConnectionRow: View {
                     .padding(.trailing, cardMenuWidth)
                     .deviceCard()
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.bouncyCard)
                 .cardMenu(name: shownName(s)) { menu(s) }
             } else {
                 Button { if !CardSwipe.justSwiped { open(s) } } label: { content(s) }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.bouncyCard)
                     .cardMenu(name: shownName(s)) { menu(s) }
             }
         }
@@ -587,7 +587,7 @@ struct HeaderDots<Items: View>: View {
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncyIcon)
         .padding(.vertical, -6)
         .padding(.trailing, -10)
         .accessibilityLabel("\(name) 的更多操作")
@@ -649,7 +649,7 @@ private struct ComputerRow: View {
             .padding(.trailing, cardMenuWidth)
             .deviceCard()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncyCard)
         .cardMenu(name: computer.name) { menu }
         .onAppear { model.loadScreenStill(computer.id) }
         // 左滑: 删除 (asked again first), and 唤醒 when it sleeps. 编辑 is in ⋯.
@@ -822,7 +822,7 @@ struct CardMenu<Items: View>: ViewModifier {
                     .frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.bouncyIcon)
             .opacity(arranging ? 0 : 1) // the handle is in its place
             .accessibilityLabel("\(name) 的更多操作")
         }
@@ -1138,10 +1138,13 @@ struct CardSwipe: ViewModifier {
     /// begun it doesn't give back.
     static let slack: CGFloat = 8
 
-    /// Where the card is: `rest` is where it was before the drag, `open` how far its buttons need.
+    /// Where the card is: `rest` is where it was before the drag, `open` how far its buttons need. Past
+    /// that it follows less and less.
     static func shift(rest: CGFloat, drag: CGFloat, open: CGFloat) -> CGFloat {
-        min(0, max(-open - 30, rest + drag))
+        let x = min(0, rest + drag)
+        return x >= -open ? x : -open + Bounce.rubber(x + open, room: room)
     }
+    static let room: CGFloat = 90
 
     /// Let go: whether it stays open. A flick decides by its direction, a slow drag by where it is.
     static func staysOpen(shift: CGFloat, flick: CGFloat, open: CGFloat) -> Bool {
@@ -1168,7 +1171,7 @@ struct CardSwipe: ViewModifier {
     @State private var id = UUID()
     /// Goes back to nothing by itself when the drag ends, also when the list takes it over: then
     /// onEnded never comes, and a card kept in @State stayed half open.
-    @GestureState(resetTransaction: Transaction(animation: .snappy)) private var drag = Drag()
+    @GestureState(resetTransaction: Transaction(animation: Bounce.card)) private var drag = Drag()
     /// The same drag for onEnded, where `drag` is already back to nothing; `from` tells drags apart.
     @State private var last = Drag()
     @State private var from: CGPoint?
@@ -1202,7 +1205,7 @@ struct CardSwipe: ViewModifier {
                             .frame(maxHeight: .infinity)
                             .background(a.color, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.bouncy)
                     }
                 }
                 .opacity(shift < 0 ? 1 : 0)
@@ -1211,7 +1214,7 @@ struct CardSwipe: ViewModifier {
             // The card became another (connected, let go): its buttons are others, so it closes.
             .onChange(of: actions.map(\.id)) { if isOpen { CardSwipes.shared.open = nil } }
             .onChange(of: drag.sideways) { _, now in
-                if now != nil, !isOpen { withAnimation(.snappy) { CardSwipes.shared.open = nil } }
+                if now != nil, !isOpen { withAnimation(Bounce.card) { CardSwipes.shared.open = nil } }
                 CardSwipes.shared.drag(id, sideways: now == true)
             }
             .onDisappear {
@@ -1234,7 +1237,7 @@ struct CardSwipe: ViewModifier {
                         CardSwipe.lastSwipe = Date()
                         let at = Self.shift(rest: isOpen ? -open : 0, drag: last.x, open: open)
                         let stay = Self.staysOpen(shift: at, flick: v.predictedEndTranslation.width - v.translation.width, open: open)
-                        withAnimation(.snappy) {
+                        withAnimation(Bounce.card) {
                             if stay { CardSwipes.shared.open = id } else if isOpen { CardSwipes.shared.open = nil }
                         }
                     },
@@ -1242,7 +1245,7 @@ struct CardSwipe: ViewModifier {
             )
     }
 
-    private func close() { withAnimation(.snappy) { CardSwipes.shared.open = nil } }
+    private func close() { withAnimation(Bounce.card) { CardSwipes.shared.open = nil } }
 }
 
 extension View {
@@ -1369,7 +1372,7 @@ private struct ArrangeBar: View {
                 Text(plan.note)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncy)
         .font(.body.weight(.medium))
         .padding(.horizontal, 16).padding(.vertical, 8)
     }
@@ -1461,7 +1464,7 @@ private struct ArrangeCard: ViewModifier {
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.bouncyIcon)
                     .accessibilityLabel(name)
                     .accessibilityAddTraits(picked ? .isSelected : [])
                 }

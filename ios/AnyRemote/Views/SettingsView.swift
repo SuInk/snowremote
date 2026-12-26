@@ -1323,7 +1323,7 @@ private struct SignInHome: View {
                                     .frame(maxWidth: .infinity)
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.bouncy)
                                 .accessibilityLabel("使用 \(way.1) 登录" + (model.lastSignInWay == way.0.rawValue ? "，上次使用" : ""))
                             }
                         }
