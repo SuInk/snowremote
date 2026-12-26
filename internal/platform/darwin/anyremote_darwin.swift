@@ -778,7 +778,7 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
     }
 }
 
-/// 隐私屏保: black over the Mac's screens while a device watches its whole desktop, so people by
+/// 隐私屏保: a covering over the Mac's screens while a device watches its whole desktop, so people by
 /// the Mac don't see what is done from the phone. The windows let clicks through, and display
 /// streams leave them out of their picture (refreshCurtain); they go with this process.
 /// A display's modes by their number, through SkyLight: CGDisplayCopyAllDisplayModes lists only
@@ -901,6 +901,17 @@ final class PrivacyCurtain: @unchecked Sendable {
         rebuild()
     }
 
+    /// What the curtain shows; read and set on the main thread.
+    private var look = CurtainLook()
+
+    func setLook(_ l: CurtainLook) {
+        DispatchQueue.main.async {
+            guard l != self.look else { return }
+            self.look = l
+            if !self.windows.isEmpty { self.rebuild() }
+        }
+    }
+
     private func rebuild() {
         for w in windows {
             w.orderOut(nil)
@@ -913,13 +924,12 @@ final class PrivacyCurtain: @unchecked Sendable {
                 let w = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
                 w.isReleasedWhenClosed = false
                 w.level = .screenSaver
-                w.backgroundColor = .black
                 w.isOpaque = true
                 w.hasShadow = false
                 w.ignoresMouseEvents = true
                 w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
-                w.backgroundColor = CurtainView.blue
-                w.contentView = CurtainView(frame: NSRect(origin: .zero, size: screen.frame.size))
+                w.backgroundColor = look.background
+                w.contentView = CurtainView(frame: NSRect(origin: .zero, size: screen.frame.size), look: look)
                 w.setFrame(screen.frame, display: true)
                 w.orderFrontRegardless()
                 windows.append(w)
@@ -1051,49 +1061,49 @@ func displayFilter(_ d: SCDisplay, selfApp: SCRunningApplication?, curtain: [SCW
     return SCContentFilter(display: d, excludingWindows: curtain)
 }
 
+/// How the privacy curtain looks, as set in 设置 (platform.CurtainLook).
+struct CurtainLook: Equatable {
+    enum Style: String { case updating = "", black, picture }
+    var style = Style.updating
+    var text = ""
+    var picture = ""
+    var pictureDate: Date? // another picture may take the same file name
+
+    var background: NSColor { style == .updating ? CurtainView.blue : .black }
+}
+
 /// What the privacy curtain shows: a blue "updating" screen, which asks nobody anything and
-/// explains why the computer can't be used for now.
+/// explains why the computer can't be used for now, or the black or picture chosen in 设置, with
+/// words of the user's own. AnyRemote's mark is at the bottom of each, so that someone new to it
+/// knows where the screen comes from.
 final class CurtainView: NSView {
     static let blue = NSColor(srgbRed: 0, green: 0.47, blue: 0.84, alpha: 1)
-    private let spinner = DotsSpinner()
-    private let title = NSTextField(labelWithString: "")
-    private let detail = NSTextField(labelWithString: "请不要关闭计算机，这可能需要一些时间。")
+    private let title = NSTextField(wrappingLabelWithString: "")
     private var timer: Timer?
-    private var percent = 0
-    private static var shared = 0 // the same number on every screen, kept between curtains
+    private static var percent = 0 // the same number on every screen, kept between curtains
 
-    override init(frame: NSRect) {
+    init(frame: NSRect, look: CurtainLook) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = Self.blue.cgColor
-        for l in [title, detail] {
-            l.textColor = .white
-            l.alignment = .center
-            l.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(l)
+        layer?.backgroundColor = look.background.cgColor
+        if look.style == .picture { addPicture(look.picture) }
+        addBrand()
+        addLabel(title, size: 26)
+        if look.style == .updating {
+            addUpdating()
+        } else {
+            title.stringValue = look.text
+            title.centerYAnchor.constraint(equalTo: centerYAnchor).isActive = true
         }
-        title.font = .systemFont(ofSize: 26, weight: .light)
-        detail.font = .systemFont(ofSize: 20, weight: .light)
-        spinner.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(spinner)
-        NSLayoutConstraint.activate([
-            spinner.centerXAnchor.constraint(equalTo: centerXAnchor),
-            spinner.bottomAnchor.constraint(equalTo: centerYAnchor, constant: -30),
-            spinner.widthAnchor.constraint(equalToConstant: 64),
-            spinner.heightAnchor.constraint(equalToConstant: 64),
-            title.centerXAnchor.constraint(equalTo: centerXAnchor),
-            title.topAnchor.constraint(equalTo: centerYAnchor, constant: 10),
-            detail.centerXAnchor.constraint(equalTo: centerXAnchor),
-            detail.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 12),
-        ])
-        percent = Self.shared
-        showPercent()
-        // Creeps up and stops short of the end, as such screens do.
-        timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            if Self.shared < 99 && Int.random(in: 0..<3) > 0 { Self.shared += 1 }
-            self.percent = Self.shared
-            self.showPercent()
+        if look.style == .picture {
+            // With the picture dimmed (addPicture), words stay readable on a light one.
+            for v in subviews.dropFirst() {
+                let s = NSShadow()
+                s.shadowColor = NSColor.black.withAlphaComponent(0.6)
+                s.shadowBlurRadius = 8
+                v.wantsLayer = true
+                v.shadow = s
+            }
         }
     }
 
@@ -1103,8 +1113,112 @@ final class CurtainView: NSView {
         if newWindow == nil { timer?.invalidate() }
     }
 
+    /// The picture fills the screen, its edges cut off where the shapes differ.
+    private func addPicture(_ path: String) {
+        let v = NSView(frame: bounds)
+        v.autoresizingMask = [.width, .height]
+        v.wantsLayer = true
+        v.layer?.contentsGravity = .resizeAspectFill
+        v.layer?.masksToBounds = true
+        // Turned upright as the camera held it, and no larger than a big screen needs.
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 6016,
+        ]
+        if let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) {
+            v.layer?.contents = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+        }
+        let dim = CALayer() // white words need it on a light picture
+        dim.frame = v.bounds
+        dim.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        dim.backgroundColor = NSColor.black.withAlphaComponent(0.35).cgColor
+        v.layer?.addSublayer(dim)
+        addSubview(v)
+    }
+
+    private func addLabel(_ l: NSTextField, size: CGFloat) {
+        l.textColor = .white
+        l.alignment = .center
+        l.font = .systemFont(ofSize: size, weight: .light)
+        l.isSelectable = false
+        l.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(l)
+        NSLayoutConstraint.activate([
+            l.centerXAnchor.constraint(equalTo: centerXAnchor),
+            l.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -48),
+        ])
+    }
+
+    private func addBrand() {
+        let mark = AppMark()
+        let name = NSTextField(labelWithString: "AnyRemote")
+        name.textColor = .white
+        name.font = .systemFont(ofSize: 20, weight: .medium)
+        let brand = NSStackView(views: [mark, name])
+        brand.spacing = 12
+        brand.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(brand)
+        NSLayoutConstraint.activate([
+            mark.widthAnchor.constraint(equalToConstant: 36),
+            mark.heightAnchor.constraint(equalToConstant: 36),
+            brand.centerXAnchor.constraint(equalTo: centerXAnchor),
+            brand.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -48),
+        ])
+    }
+
+    private func addUpdating() {
+        let spinner = DotsSpinner()
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(spinner)
+        let detail = NSTextField(wrappingLabelWithString: "请不要关闭计算机，这可能需要一些时间。")
+        addLabel(detail, size: 20)
+        NSLayoutConstraint.activate([
+            spinner.centerXAnchor.constraint(equalTo: centerXAnchor),
+            spinner.bottomAnchor.constraint(equalTo: centerYAnchor, constant: -30),
+            spinner.widthAnchor.constraint(equalToConstant: 64),
+            spinner.heightAnchor.constraint(equalToConstant: 64),
+            title.topAnchor.constraint(equalTo: centerYAnchor, constant: 10),
+            detail.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 12),
+        ])
+        showPercent()
+        // Creeps up and stops short of the end, as such screens do.
+        timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if Self.percent < 99 && Int.random(in: 0..<3) > 0 { Self.percent += 1 }
+            self.showPercent()
+        }
+    }
+
     private func showPercent() {
-        title.stringValue = "正在进行更新 \(percent)%"
+        title.stringValue = "正在进行更新 \(Self.percent)%"
+    }
+}
+
+/// AnyRemote's icon (assets/icon.png), drawn: a screen with a phone in front of its corner.
+final class AppMark: NSView {
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // The icon's own 1024-point square, y down.
+        let k = min(bounds.width, bounds.height) / 1024
+        func shape(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: CGFloat) -> NSBezierPath {
+            NSBezierPath(roundedRect: NSRect(x: x * k, y: y * k, width: w * k, height: h * k),
+                         xRadius: r * k, yRadius: r * k)
+        }
+        let screen = shape(295, 214, 526, 370, 67)
+        let phone = shape(198, 427, 231, 381, 58)
+        NSColor(srgbRed: 0.06, green: 0.07, blue: 0.08, alpha: 1).setFill()
+        shape(0, 0, 1024, 1024, 230).fill()
+        NSColor(srgbRed: 0.96, green: 0.96, blue: 0.95, alpha: 1).setFill()
+        screen.fill()
+        NSColor(srgbRed: 0.24, green: 0.42, blue: 1, alpha: 1).setFill()
+        phone.fill()
+        NSGraphicsContext.saveGraphicsState()
+        screen.addClip()
+        NSColor(srgbRed: 0.66, green: 0.75, blue: 1, alpha: 1).setFill()
+        phone.fill()
+        NSGraphicsContext.restoreGraphicsState()
     }
 }
 
@@ -1145,6 +1259,18 @@ final class DotsSpinner: NSView {
 @_cdecl("ar_set_privacy_curtain")
 public func ar_set_privacy_curtain(_ on: Int32) {
     PrivacyCurtain.shared.set(on != 0)
+}
+
+@_cdecl("ar_set_privacy_look")
+public func ar_set_privacy_look(_ style: UnsafePointer<CChar>?, _ text: UnsafePointer<CChar>?,
+                                _ picture: UnsafePointer<CChar>?) {
+    func str(_ p: UnsafePointer<CChar>?) -> String { p.map { String(cString: $0) } ?? "" }
+    var look = CurtainLook()
+    look.style = CurtainLook.Style(rawValue: str(style)) ?? .updating
+    look.text = str(text)
+    look.picture = str(picture)
+    look.pictureDate = (try? FileManager.default.attributesOfItem(atPath: look.picture))?[.modificationDate] as? Date
+    PrivacyCurtain.shared.setLook(look)
 }
 
 private let sessionsLock = NSLock()

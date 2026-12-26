@@ -159,6 +159,7 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 				rows = append(rows, a.lanFirewallRow)
 			}
 			prefsRows(c, append(rows, a.portMappingRow)...)
+			a.renderPrivacyPrefs(c)
 			if mic := a.micRows(); len(mic) > 0 {
 				prefsSection(c, tr("手机麦克风"), func() { prefsRows(c, mic...) })
 			}

@@ -56,3 +56,10 @@ func (s *Server) setPrivacy(c *clientConn, on bool) {
 		})
 	}
 }
+
+// SetPrivacyLook sets what the curtain shows on this computer's screens.
+func (s *Server) SetPrivacyLook(look platform.CurtainLook) {
+	if curtain, ok := s.plat.(platform.PrivacyCurtain); ok {
+		curtain.SetPrivacyLook(look)
+	}
+}

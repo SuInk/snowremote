@@ -55,6 +55,24 @@ type StreamOptions struct {
 // out of whole-display streams (隐私屏保).
 type PrivacyCurtain interface {
 	SetPrivacyCurtain(on bool)
+	// SetPrivacyLook changes what the covering shows, at once if it is up.
+	SetPrivacyLook(look CurtainLook)
+}
+
+// CurtainStyle is what a privacy curtain shows behind its words.
+type CurtainStyle string
+
+const (
+	CurtainUpdating CurtainStyle = "" // a screen like a system update's, with its own words
+	CurtainBlack    CurtainStyle = "black"
+	CurtainPicture  CurtainStyle = "picture"
+)
+
+// CurtainLook is how a privacy curtain looks. AnyRemote's mark is on it whatever the look.
+type CurtainLook struct {
+	Style   CurtainStyle
+	Text    string // words in the middle, for CurtainBlack and CurtainPicture; "": none
+	Picture string // the file CurtainPicture shows; one that can't be read shows as black
 }
 
 // PhoneScreenReadier is a Provider that tells whether the phone-shaped screen of a display (a stream
