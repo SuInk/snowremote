@@ -300,6 +300,11 @@ type Arranger interface {
 	Arranging() bool
 }
 
+// OfferMicrophone brings back 说话, the phone's microphone as the computer's. It is hidden for now: hosts
+// don't report it, so no phone shows its buttons, and the settings leave out its drivers.
+// docs/live-microphone.md is its part of the README. Tests turn it on.
+var OfferMicrophone = false
+
 // WindowChecker is a Provider that can tell that a window was closed, or put away where it is on no
 // screen and in no taskbar. One that is minimized or on another desktop isn't gone.
 type WindowChecker interface {
