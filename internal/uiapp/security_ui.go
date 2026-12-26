@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/permissionflow"
 	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/platform"
@@ -541,11 +540,7 @@ func (a *App) hostControlRow(c *ui.Context) {
 		switch {
 		case len(missing) > 0:
 			if macButton(c.Key("mac-status-perm"), tr("去开启…"), true).Clicked() {
-				if a.permScreenOK {
-					a.triggerPermissionGuide(permissionflow.Accessibility)
-				} else {
-					a.triggerPermissionGuide(permissionflow.ScreenRecording)
-				}
+				a.triggerMissingPermissionsGuide()
 			}
 		case !a.tailnetSignedIn() && a.localHost != nil && !a.settings.HostOff:
 			if macButton(c.Key("mac-status-signin"), tr("登录…"), true).Clicked() {

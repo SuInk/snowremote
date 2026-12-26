@@ -346,6 +346,8 @@ final class AppModel: ObservableObject {
     @Published var tailnet = TailnetStatus()
     @Published var wireguard = WireGuardStatus()
     @Published var tailnetWantLogin = false
+    @Published var tailnetRemindAnyRemote = false
+    var tailnetRemindDismissed = false
     /// Whose sign-in page is wanted: Headscale's address, "" for Tailscale's.
     var tailnetWantControl = ""
     /// Signing out of Tailscale.

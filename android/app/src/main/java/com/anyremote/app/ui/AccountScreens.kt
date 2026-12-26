@@ -134,7 +134,7 @@ fun AccountGroup(model: AppModel) {
         AlertDialog(
             onDismissRequest = { confirmSignOut = false },
             title = { Text("退出登录？") },
-            text = { Text("以后连电脑又要输配对码。") },
+            text = { Text("以后连电脑需要重新登录，或在电脑上点允许。") },
             confirmButton = { TextButton(onClick = { confirmSignOut = false; acct.signOut() }) { Text("退出", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("取消") } },
         )

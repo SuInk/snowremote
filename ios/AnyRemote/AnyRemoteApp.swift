@@ -48,6 +48,7 @@ struct AnyRemoteApp: App {
 
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
+    @State private var showAnyRemoteSignIn = false
 
     var body: some View {
         TabView(selection: $model.tab) {
@@ -122,6 +123,23 @@ struct RootView: View {
             RecoveryCodeSheet(code: r.code)
         }
         .noticeSheet("已登录", text: $model.signInNote)
+        .alert("Tailscale 已登录，顺便登录 AnyRemote 吗？", isPresented: Binding(
+            get: { model.tailnetRemindAnyRemote && !model.signedIn && !showAnyRemoteSignIn },
+            set: { if !$0 { model.tailnetRemindAnyRemote = false; model.tailnetRemindDismissed = true } }
+        )) {
+            Button("登录 AnyRemote") {
+                model.tailnetRemindAnyRemote = false
+                model.tailnetRemindDismissed = true
+                showAnyRemoteSignIn = true
+            }
+            Button("暂不", role: .cancel) {
+                model.tailnetRemindAnyRemote = false
+                model.tailnetRemindDismissed = true
+            }
+        } message: {
+            Text("登录同一个 AnyRemote 账号后，你的电脑和手机会自动互信，连接时免认证、无需配对。")
+        }
+        .signInSheet($showAnyRemoteSignIn)
         .modifier(ApprovalAlert())
     }
 }

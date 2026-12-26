@@ -19,6 +19,7 @@ import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.WebAsset
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DropdownMenu
@@ -30,6 +31,9 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -99,6 +103,30 @@ fun Root(model: AppModel) {
 
     model.serverDraft?.let { d -> SshHostSheet(model, d, saved = { model.ssh.open(it) }) { model.serverDraft = null } }
     AskingSheet(model)
+    var signInFromTailnet by remember { mutableStateOf(false) }
+    if (model.tailnet.remindAnyRemote && !model.account.signedIn && !signInFromTailnet) {
+        AlertDialog(
+            onDismissRequest = { model.tailnet.dismissAnyRemoteRemind() },
+            title = { Text("Tailscale 已登录，顺便登录 AnyRemote 吗？") },
+            text = { Text("登录同一个 AnyRemote 账号后，你的电脑和手机会自动互信，连接时免认证、无需配对。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    model.tailnet.dismissAnyRemoteRemind()
+                    signInFromTailnet = true
+                }) { Text("登录 AnyRemote") }
+            },
+            dismissButton = {
+                TextButton(onClick = { model.tailnet.dismissAnyRemoteRemind() }) { Text("暂不") }
+            },
+        )
+    }
+    if (signInFromTailnet) {
+        val close = { model.account.error = null; signInFromTailnet = false }
+        Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            SignInScreen(model, close)
+        }
+    }
+
     model.alert?.let { NoticeSheet("", it) { model.alert = null } }
     model.connectPrompt?.let { p -> FailureSheet(model, p.computer.name, p.failure, { model.connectPrompt = null }, model.instead(p.computer)) { model.switchTo(p.computer) } }
 }

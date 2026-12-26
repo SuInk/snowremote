@@ -97,6 +97,14 @@ class TailnetModel(private val core: Core?, private val prefs: SharedPreferences
         set(v) { prefs.edit().putBoolean(KEY_LOGGED_IN, v).apply() }
     var wantLogin by mutableStateOf(false)
         private set
+    var remindAnyRemote by mutableStateOf(false)
+        private set
+    private var remindDismissed = false
+
+    fun dismissAnyRemoteRemind() {
+        remindAnyRemote = false
+        remindDismissed = true
+    }
     /// Whose sign-in page is wanted: Headscale's address, "" for Tailscale's.
     private var wantControl = ""
     private var opened = ""
@@ -203,11 +211,15 @@ class TailnetModel(private val core: Core?, private val prefs: SharedPreferences
     fun changed(payload: String): Boolean {
         val st = runCatching { json.decodeFromString(TailnetStatus.serializer(), payload) }.getOrNull() ?: return false
         val wasRunning = status.running
+        val wasWantLogin = wantLogin
         status = st
         if (st.running) {
             if (!leaving) loggedIn = true
             wantLogin = false
             context = null
+            if (wasWantLogin && !leaving && !remindDismissed) {
+                remindAnyRemote = true
+            }
         }
         openIfReady()
         return st.running && !wasRunning

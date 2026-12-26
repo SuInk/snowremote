@@ -1465,5 +1465,9 @@
   "连上后可在这里直接打开电脑上的应用窗口": "Connect to open app windows on the computer",
   "进入 →": "Open →",
   "暂无活动终端": "No active terminals",
-  "点击下方按钮快速开启远程终端": "Click below to open a remote terminal"
+  "点击下方按钮快速开启远程终端": "Click below to open a remote terminal",
+  "Tailscale 已登录，顺便登录 AnyRemote 吗？": "Tailscale is signed in — sign in to AnyRemote too?",
+  "登录同一个 AnyRemote 账号后，你的电脑和手机会自动互信，连接时免认证、无需配对。": "Signing in to the same AnyRemote account lets your computers and phones trust each other and connect automatically without auth prompts or pairing.",
+  "暂不": "Not Now",
+  "配置里列出的设备可以直接连这台 Mac，无需配对。": "Devices listed in the configuration connect directly to this Mac without pairing."
 }

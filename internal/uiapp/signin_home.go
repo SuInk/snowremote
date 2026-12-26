@@ -124,6 +124,8 @@ func (a *App) renderSignInHome(c *ui.Context) {
 	t := c.Theme()
 	if a.tailscaleOffered() {
 		ui.Text(c, a.tailscaleSub()).FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).FillWidth()
+	} else if !a.acctUseExisting {
+		ui.Text(c, tr("登录同一个 AnyRemote 账号后，你的电脑和手机会自动互信，连接时免认证、无需配对。")).FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).FillWidth()
 	}
 	ui.Box(c).Height(8)
 	a.renderSignInChoices(c)

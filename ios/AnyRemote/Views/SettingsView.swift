@@ -361,7 +361,7 @@ private struct SignedInView: View {
             Button("取消", role: .cancel) {}
             Button("退出", role: .destructive) { Task { await model.signOut() } }
         } message: {
-            Text("以后连电脑又要输配对码。")
+            Text("以后连电脑需要重新登录，或在电脑上点允许。")
         }
         .sheet(isPresented: $changePassword) { ChangePasswordSheet() }
         .sheet(isPresented: Binding(get: { model.mergeOffer != nil }, set: { if !$0 { model.mergeOffer = nil } })) {
