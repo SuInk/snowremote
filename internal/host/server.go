@@ -407,6 +407,10 @@ func NewServer(cfg Config) (*Server, error) {
 			return nil, err
 		}
 	}
+	// One that was killed while a phone spoke left the Mac with the phone as its microphone.
+	if m, ok := plat.(platform.MicrophoneOutput); ok {
+		m.CloseMicrophone()
+	}
 
 	cat := catalog.NewRegistry()
 	s := &Server{
@@ -894,9 +898,13 @@ func (s *Server) ActiveClients() []ActiveClient {
 	return out
 }
 
-// InUse reports whether a device watches this computer, hears it or has one of its terminals open.
+// InUse reports whether a device watches this computer, hears it, speaks to it (说话, which goes on with
+// the phone locked and no picture) or has one of its terminals open.
 // One that is only connected doesn't count: two computers' home pages stay connected to each other.
 func (s *Server) InUse() bool {
+	if s.mic.inUse() {
+		return true
+	}
 	s.clientsMu.Lock()
 	conns := make([]*clientConn, 0, len(s.clients))
 	for c := range s.clients {
@@ -1818,7 +1826,7 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 		if json.Unmarshal(env.Payload, &req) != nil {
 			return
 		}
-		if err := c.srv.catalog.LaunchGUIApp(req); err != nil {
+		if err := c.srv.launchApp(req); err != nil {
 			c.sendError(env.RequestID, "launch_failed", err.Error())
 			return
 		}
@@ -2056,7 +2064,9 @@ func (c *clientConn) sendAppIcons(req protocol.GetAppIconsRequest, reqID string)
 	size := min(max(req.Size, 32), 256)
 	paths := map[string]string{}
 	for _, a := range c.srv.installedApps() {
-		paths[c.srv.catalog.AppID(a.BundleID)] = a.Path
+		if id := c.srv.appID(a); paths[id] == "" {
+			paths[id] = a.Path // the first of an ID, as in sendAppList
+		}
 	}
 	for _, app := range c.srv.Snapshot().Apps {
 		if app.AppPath != "" {
@@ -2295,6 +2305,7 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 		c.streamMu.Lock()
 		if c.streams[req.WindowID] == ws {
 			delete(c.streams, req.WindowID)
+			c.settlePrimaryLocked()
 		}
 		c.streamMu.Unlock()
 		c.sendError(reqID, "stream_start_failed", err.Error())

@@ -431,6 +431,9 @@ func (p *winProvider) AppIcon(appPath string, size int) ([]byte, error) {
 	if size <= 0 {
 		size = 64
 	}
+	if strings.HasPrefix(appPath, winAppsFolder) {
+		return startAppIcon(appPath, size)
+	}
 	type shFileInfoW struct {
 		HIcon         uintptr
 		IIcon         int32

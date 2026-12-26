@@ -111,7 +111,7 @@ struct SSHCredentialsView: View {
             } header: {
                 Text("记住的密码")
             } footer: {
-                Text("输入密码时选「连接并记住」，下次就不用再输。密码只存在这台手机上，左滑可以忘记。")
+                Text("输入密码时打开「记住密码」，下次就不用再输。密码只存在这台手机上，左滑可以忘记。")
             }
 
             Section {

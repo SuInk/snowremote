@@ -72,6 +72,7 @@ func (a *App) removeDevice(r deviceRemoval) {
 		for _, id := range r.peers {
 			a.localHost.RemoveTrustedPeer(id)
 			a.localHost.DisconnectClient(id)
+			a.clearRecords(id)
 		}
 	}
 	a.deviceSel = "all" // its page is gone: the list shows it went

@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"net"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -141,7 +142,11 @@ func (a *App) renderGeneralPrefs(c *ui.Context) {
 func (a *App) renderConnectPrefs(c *ui.Context) {
 	rows := []func(*ui.Context){a.lanAskRow, a.clipboardRow}
 	if isDesktopOS() {
-		rows = append(rows, a.connectNotifyRow, a.fileNotifyRow)
+		rows = append(rows, a.connectNotifyRow)
+		if hasTray(runtime.GOOS) {
+			rows = append(rows, a.controlledRow)
+		}
+		rows = append(rows, a.fileNotifyRow)
 	}
 	if a.localHost != nil {
 		rows = append(rows, a.addressRow)

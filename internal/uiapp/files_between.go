@@ -48,30 +48,48 @@ func (g *gotFiles) text() (title, body string) {
 	return fmt.Sprintf(tr("%s 发来一个文件"), g.name), fmt.Sprintf(tr("%s，点一下在文件夹中显示"), last)
 }
 
-// noteFileReceived is told by the host of a file a device sent.
+// noteFileReceived is told by the host of a file a device sends.
 func (a *App) noteFileReceived(f host.ReceivedFile) {
-	a.runUI(func() {
-		a.gotFile(f.DeviceID, f.DeviceName, f.Path, f.Size)
-	})
-}
-
-// gotFile shows a file that came from a device: in 传输 when it is a computer, and as a notification.
-func (a *App) gotFile(id, name, path string, size int64) {
-	for _, sc := range a.sidebarComputers() {
-		if sc.id == id {
-			it := chatItem{hostID: id, kind: chatGot, name: filepath.Base(path), size: size, saved: path, state: chatDone}
-			if isPictureName(path) && size < 30<<20 {
-				it.image, it.thumb = loadPicture(path)
-			}
-			a.addChat(it)
-			break
-		}
-	}
-	if a.settings.FileNotifyOff || a.win == nil { // a test has no window
+	if !f.Done {
+		a.runUI(func() { a.noteReceiving(f) })
 		return
 	}
-	if name == "" {
-		name = tr("未命名设备")
+	go func() { // reading a photo takes a moment, which the device would wait for
+		it := gotItem(f.DeviceID, f.Path, f.Size)
+		a.runUI(func() {
+			delete(a.receiving, receivingKey(f))
+			a.gotFile(it, f.DeviceName, f.Pasted)
+		})
+	}()
+}
+
+// gotItem is the message for a file that came from a device.
+func gotItem(id, path string, size int64) chatItem {
+	it := chatItem{hostID: id, kind: chatGot, name: filepath.Base(path), size: size, saved: path, state: chatDone}
+	if isPictureName(path) && size < 30<<20 {
+		it.image, it.thumb = loadPicture(path)
+	}
+	return it
+}
+
+// gotFile shows a file that came from a device: in 传输 when it is a computer, on its page and in the
+// sidebar when it is a phone, and as a notification. One pasted into a window shows there.
+func (a *App) gotFile(it chatItem, name string, pasted bool) {
+	id, path := it.hostID, it.saved
+	name = firstNonEmpty(name, tr("未命名设备"))
+	if a.isOnlineComputer(id) {
+		if !pasted {
+			a.addChat(it)
+		}
+	} else {
+		it.image = thumbBitmap(it.thumb)
+		a.addChat(it)
+		if !pasted {
+			a.addPhoneNews(id, name, path)
+		}
+	}
+	if pasted || a.settings.FileNotifyOff || a.win == nil { // a test has no window
+		return
 	}
 	if a.gotFiles == nil {
 		a.gotFiles = map[string]*gotFiles{}
@@ -120,12 +138,16 @@ func (a *App) takeOffer(cli *clientconn.Client, id, name string, o protocol.File
 		path, size, err = saveOffer(cli, o)
 	}
 	_ = cli.AnswerOffer(o.ID, err)
+	var it chatItem
+	if err == nil {
+		it = gotItem(id, path, size)
+	}
 	a.runUI(func() {
 		if err != nil {
 			a.pendingToast = fmt.Sprintf(tr("%s 发来的文件没收下：%s"), name, tr(err.Error()))
 			return
 		}
-		a.gotFile(id, name, path, size)
+		a.gotFile(it, name, false)
 	})
 }
 
@@ -176,18 +198,41 @@ func (a *App) askSendTo(id, name string) {
 	}()
 }
 
-// sendTo sends files to a device connected to this computer and says how it went.
+// sendTo sends files to a device connected to this computer, lists them on its page and says how it went.
 func (a *App) sendTo(srv *host.Server, id, name string, paths []string) {
 	a.pendingToast = fmt.Sprintf(tr("正在发送 %d 个文件到 %s…"), len(paths), name)
+	listed := make([]int, len(paths))
+	for i, p := range paths {
+		it := chatItem{hostID: id, kind: chatFile, name: filepath.Base(p)}
+		if st, err := os.Stat(p); err == nil {
+			it.size = st.Size()
+		}
+		listed[i] = a.addChat(it)
+	}
 	go func() {
 		sent := 0
 		var failed error
-		for _, p := range paths {
-			if err := srv.SendFile(context.Background(), id, p); err != nil {
+		gone := false
+		for i, p := range paths {
+			var thumb []byte
+			if st, err := os.Stat(p); err == nil && isPictureName(p) && st.Size() < 30<<20 {
+				_, thumb = loadPicture(p)
+			}
+			err := failed
+			if !gone {
+				err = srv.SendFile(context.Background(), id, p)
+			}
+			a.runUI(func() {
+				a.updateChat(listed[i], func(it *chatItem) {
+					it.state, it.thumb, it.image = chatDone, thumb, thumbBitmap(thumb)
+					if err != nil {
+						it.state, it.err = chatFailed, tr(err.Error())
+					}
+				})
+			})
+			if err != nil {
 				failed = err
-				if srv.CanSendTo(id) != nil { // it left: the rest can't go either
-					break
-				}
+				gone = gone || srv.CanSendTo(id) != nil // it left: the rest can't go either
 				continue
 			}
 			sent++
@@ -212,8 +257,14 @@ func (a *App) fileNotifyRow(c *ui.Context) {
 	})
 }
 
-// renderSendToPhone is a phone's page: a button to send it files, and dropping them on it.
+// renderSendToPhone is a phone's page: a button to send it files, dropping them on it, and the files
+// that went either way.
 func (a *App) renderSendToPhone(c *ui.Context, d sideDevice) {
+	a.renderSendButton(c, d)
+	a.renderPhoneFiles(c, d.phone)
+}
+
+func (a *App) renderSendButton(c *ui.Context, d sideDevice) {
 	if !a.phoneControlling(d.phone) {
 		if a.localHost != nil {
 			ui.Text(c, tr("在手机上打开 AnyRemote 连上这台电脑，就能从这里发文件给它。")).FontSize(12.5).TextColor(c.Theme().TextMuted).Margin(16, 0, 0, 0).TextAlign(ui.Center)

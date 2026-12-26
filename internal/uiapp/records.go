@@ -473,6 +473,7 @@ func (a *App) clearRecords(host string) {
 	if host == a.chatHost() {
 		a.chatUnread = 0
 	}
+	delete(a.phoneNews, host)
 	delete(a.termTexts, host)
 	delete(a.lastWindows, host)
 	delete(a.lastScreens, host)
