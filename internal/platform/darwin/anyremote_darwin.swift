@@ -5103,7 +5103,8 @@ public func ar_phone_mic_write(_ bytes: UnsafeRawPointer, _ length: Int32) -> In
     return 0
 }
 
-/// Also called as the program starts: one that was killed while the phone spoke left the Mac on it.
+/// Also called as the host starts, and only by it: one that was killed while the phone spoke left the
+/// Mac on it. Showing another computer loads this library too, maybe in a process of its own.
 @_cdecl("ar_phone_mic_close")
 public func ar_phone_mic_close() {
     DefaultMicrophone.giveBack()

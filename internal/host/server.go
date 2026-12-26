@@ -407,6 +407,10 @@ func NewServer(cfg Config) (*Server, error) {
 			return nil, err
 		}
 	}
+	// One that was killed while a phone spoke left the Mac with the phone as its microphone.
+	if m, ok := plat.(platform.MicrophoneOutput); ok {
+		m.CloseMicrophone()
+	}
 
 	cat := catalog.NewRegistry()
 	s := &Server{
@@ -894,9 +898,13 @@ func (s *Server) ActiveClients() []ActiveClient {
 	return out
 }
 
-// InUse reports whether a device watches this computer, hears it or has one of its terminals open.
+// InUse reports whether a device watches this computer, hears it, speaks to it (说话, which goes on with
+// the phone locked and no picture) or has one of its terminals open.
 // One that is only connected doesn't count: two computers' home pages stay connected to each other.
 func (s *Server) InUse() bool {
+	if s.mic.inUse() {
+		return true
+	}
 	s.clientsMu.Lock()
 	conns := make([]*clientConn, 0, len(s.clients))
 	for c := range s.clients {

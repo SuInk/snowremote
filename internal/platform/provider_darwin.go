@@ -162,7 +162,6 @@ func NewProvider() (Provider, error) {
 		purego.RegisterLibFunc(&p.micOpen, cachedLib, "ar_phone_mic_open")
 		purego.RegisterLibFunc(&p.micWrite, cachedLib, "ar_phone_mic_write")
 		purego.RegisterLibFunc(&p.micClose, cachedLib, "ar_phone_mic_close")
-		p.micClose()
 	}
 	if _, err := purego.Dlsym(cachedLib, "ar_typing_target"); err == nil {
 		purego.RegisterLibFunc(&p.typingTarget, cachedLib, "ar_typing_target")
