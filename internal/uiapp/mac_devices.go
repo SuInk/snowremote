@@ -784,21 +784,6 @@ func (a *App) renderDesktopPreviewStage(
 					}
 				}
 				ui.Spacer(c)
-				if !connecting {
-					vo := ui.ButtonBase(c.Key("dev-card-viewonly")).Height(previewActionH).Padding(0, 14).Radius(10).Shrink(0).
-						Center().Label(tr("仅观看")).FocusRing(false)
-					voBg := ui.RGBA(255, 255, 255, 0.14)
-					if vo.Hovered() {
-						voBg = ui.RGBA(255, 255, 255, 0.24)
-					}
-					vo.Background(voBg).Border(0.5, ui.RGBA(255, 255, 255, 0.22))
-					vo.Children(func() {
-						ui.Text(c, tr("仅观看")).FontSize(13).FontWeight(500).TextColor(ui.RGB(255, 255, 255)).SingleLine()
-					})
-					if vo.Clicked() {
-						openDesktopMode(true)
-					}
-				}
 				label := tr("进入桌面")
 				if connecting {
 					label = tr("正在连接…")
