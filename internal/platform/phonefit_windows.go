@@ -14,8 +14,9 @@ import (
 )
 
 // 跟随手机 on Windows, which can't make a screen without a driver: the phone sees a part of the
-// display with its own shape, and the window in front is moved into it. The display keeps its
-// resolution, so nothing flickers for whoever sits there; the windows go back once the phone left.
+// display with its own shape, and the window in front is moved into it. With the desktop itself in
+// front it sees all of the display: its icons are at the edges. The display keeps its resolution, so
+// nothing flickers for whoever sits there; the windows go back once the phone left.
 
 var (
 	pGetWindowPlacement = user32.NewProc("GetWindowPlacement")
@@ -163,10 +164,17 @@ func (f *phoneFit) step(now bool) {
 func (f *phoneFit) front(display, base, area fitRect) fitRect {
 	fg, _, _ := pGetForegroundWindow.Call()
 	h := windows.HWND(fg)
-	if fg == 0 || shellWindow(h) || cloaked(h) {
-		return base
+	if v, _, _ := pIsIconic.Call(fg); fg != 0 && (desktopWindow(h) || v != 0) {
+		return display
 	}
-	if v, _, _ := pIsIconic.Call(fg); v != 0 {
+	if fg == 0 || shellWindow(h) || cloaked(h) {
+		// The taskbar and what comes out of it leave the picture as it was.
+		if !windowsOn(display) {
+			return display
+		}
+		if v := fitShown.Load(); v != nil && (v.part == display || v.part.contains(base)) {
+			return v.part
+		}
 		return base
 	}
 	win, seen, ok := frameOf(h)
@@ -304,12 +312,47 @@ func frameOf(h windows.HWND) (win, seen fitRect, ok bool) {
 	return win, toFit(r), true
 }
 
-// shellWindow says whether a window is the desktop, the taskbar or something that comes out of it.
-func shellWindow(h windows.HWND) bool {
+// windowsOn says whether a display has windows besides the desktop and the taskbar.
+func windowsOn(display fitRect) bool {
+	const (
+		gwlExStyle   = ^uintptr(19) // -20
+		toolWindow   = 0x80
+		clickThrough = 0x20 // the note that the computer is being controlled
+	)
+	for _, w := range topWindows() {
+		h := windows.HWND(w)
+		if v, _, _ := pIsWindowVisible.Call(w); v == 0 || cloaked(h) || shellWindow(h) || desktopWindow(h) {
+			continue
+		}
+		if v, _, _ := pIsIconic.Call(w); v != 0 {
+			continue
+		}
+		if ex, _, _ := pGetWindowLongW.Call(w, gwlExStyle); ex&(toolWindow|clickThrough) != 0 || windowText(h) == "" {
+			continue
+		}
+		if _, seen, ok := frameOf(h); ok && seen.w > 0 && seen.h > 0 && seen.overlap(display).w > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func classOf(h windows.HWND) string {
 	buf := make([]uint16, 128)
 	n, _, _ := pGetClassNameW.Call(uintptr(h), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
-	switch windows.UTF16ToString(buf[:n]) {
-	case "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Windows.UI.Core.CoreWindow",
+	return windows.UTF16ToString(buf[:n])
+}
+
+// desktopWindow says whether a window is the desktop, with its icons.
+func desktopWindow(h windows.HWND) bool {
+	c := classOf(h)
+	return c == "Progman" || c == "WorkerW"
+}
+
+// shellWindow says whether a window is the taskbar or something that comes out of it.
+func shellWindow(h windows.HWND) bool {
+	switch classOf(h) {
+	case "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Windows.UI.Core.CoreWindow",
 		"XamlExplorerHostIslandWindow", "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland",
 		"MultitaskingViewFrame", "ForegroundStaging", "#32768":
 		return true
