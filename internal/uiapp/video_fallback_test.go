@@ -58,7 +58,7 @@ func TestVideoFallsBackToPictures(t *testing.T) {
 	if !pump(t, tt, 5*time.Second, func() bool { return app.conn != nil && len(app.snapshot.Apps) > 0 }) {
 		t.Fatal("not connected")
 	}
-	app.openWindowStreamWithMode(win, ConvertColumnSlice)
+	app.openWindowStream(win)
 	if app.activeStreamCodec == "" {
 		t.Fatal("video was not asked for first")
 	}

@@ -19,8 +19,8 @@ import (
 // NV12, so that only what the encoder takes comes to the processor. Doing all that on the
 // processor, as grab and scaledPixels do, takes longer for a 4K screen than a picture may take.
 //
-// What this can't do goes the old way: a display turned on its side, a window under another one, a
-// picture across two displays, a card without Direct3D 10, a large display without a card.
+// What this can't do goes the old way: a window under another one, a picture across two displays, a
+// card without Direct3D 10, a large display without a card.
 
 var (
 	dxgiDLL        = windows.NewLazySystemDLL("dxgi.dll")
@@ -96,7 +96,8 @@ type d3dTextureDesc struct {
 const screenShaders = `
 cbuffer Cut : register(b0) {
 	int2 from; int2 size; // the part, in the display's pixels
-	int2 to; int2 unused; // what it becomes
+	int2 to;              // what it becomes
+	int turn; int unused; // quarter turns the display makes of what it is given
 	int4 seen;            // black outside of this: left, top, right, bottom
 	int4 cursor;          // left, top, width, height
 };
@@ -111,7 +112,15 @@ float4 corner(uint i : SV_VertexID) : SV_Position {
 float3 pixel(int2 p) {
 	p += from;
 	if (any(p < seen.xy) || any(p >= seen.zw)) return 0;
-	float3 c = screen.Load(int3(p, 0)).rgb;
+	int2 s = p;
+	if (turn != 0) {
+		uint w, h;
+		screen.GetDimensions(w, h);
+		if (turn == 1) s = int2(p.y, h - 1 - p.x);
+		else if (turn == 2) s = int2(w - 1 - p.x, h - 1 - p.y);
+		else s = int2(w - 1 - p.y, p.x);
+	}
+	float3 c = screen.Load(int3(s, 0)).rgb;
 	int2 q = p - cursor.xy;
 	if (all(q >= 0) && all(q < cursor.zw)) {
 		// What a pointer does to a pixel is between what it does to black and to white.
@@ -154,8 +163,9 @@ float4 chroma(float4 at : SV_Position) : SV_Target {
 `
 
 type screenCut struct {
-	from, size, to, _ [2]int32
-	seen, cursor      [4]int32
+	from, size, to [2]int32
+	turn, _        int32
+	seen, cursor   [4]int32
 }
 
 func shaderCode(entry, target string) ([]byte, error) {
@@ -241,6 +251,7 @@ func (c *d3dCard) close() {
 type d3dTexture struct {
 	tex, view, target uintptr
 	w, h              int
+	turn              int // quarter turns a display makes of it (screenTap)
 }
 
 func (t *d3dTexture) free() {
@@ -310,7 +321,7 @@ func (m *nv12Maker) close() {
 // or with lent set until the one after that.
 func (m *nv12Maker) picture(c *d3dCard, src *d3dTexture, from, seen fitRect, dw, dh int, pointer uintptr, px, py int) ([]byte, error) {
 	k := screenCut{from: [2]int32{int32(from.x), int32(from.y)}, size: [2]int32{int32(from.w), int32(from.h)},
-		to: [2]int32{int32(dw), int32(dh)}, seen: [4]int32{int32(seen.x), int32(seen.y), int32(seen.x + seen.w), int32(seen.y + seen.h)}}
+		to: [2]int32{int32(dw), int32(dh)}, turn: int32(src.turn), seen: [4]int32{int32(seen.x), int32(seen.y), int32(seen.x + seen.w), int32(seen.y + seen.h)}}
 	if from.w-dw < 2 && from.h-dh < 2 { // only made even, as in scaledPixels
 		k.size = k.to
 	}
@@ -546,10 +557,8 @@ func tapOn(adapter uintptr, part fitRect) (*screenTap, error) {
 		if all := toFit(d.area); all.w*all.h > 1920*1200 && noRealCard(adapter) {
 			return nil, errors.New("no graphics card for a display this large")
 		}
-		if d.rotation > 1 {
-			return nil, errors.New("the display is turned")
-		}
 		t := &screenTap{area: toFit(d.area)}
+		t.screen.turn = max(0, int(d.rotation)-1) // not known, not turned, 90, 180, 270 degrees
 		if err := t.start(adapter, output); err != nil {
 			comFree(&t.dup)
 			t.card.close()
@@ -609,11 +618,15 @@ func (t *screenTap) update(wait time.Duration) error {
 	defer comFree(&tex)
 	var d d3dTextureDesc
 	comCall(tex, texture2DGetDesc, uintptr(unsafe.Pointer(&d)))
-	if int(d.width) != t.area.w || int(d.height) != t.area.h || d.format != dxgiBGRA8 {
-		t.dead = true
-		return fmt.Errorf("a picture of %d×%d (%d) for a display of %d×%d", d.width, d.height, d.format, t.area.w, t.area.h)
+	w, h := t.area.w, t.area.h // a turned display's pictures come as they were before the turn
+	if t.screen.turn&1 != 0 {
+		w, h = h, w
 	}
-	if err := t.card.texture(&t.screen, t.area.w, t.area.h, dxgiBGRA8, d3dBindShader); err != nil {
+	if int(d.width) != w || int(d.height) != h || d.format != dxgiBGRA8 {
+		t.dead = true
+		return fmt.Errorf("a picture of %d×%d (%d) for a display of %d×%d", d.width, d.height, d.format, w, h)
+	}
+	if err := t.card.texture(&t.screen, w, h, dxgiBGRA8, d3dBindShader); err != nil {
 		t.dead = true
 		return err
 	}

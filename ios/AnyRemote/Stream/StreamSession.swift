@@ -543,8 +543,6 @@ final class StreamSession: ObservableObject {
         }
     }
     private var shape = DesktopShape()
-    /// A finger came down on the picture.
-    var onTouch: (() -> Void)?
 
     /// How much the computer's phone-shaped screen has on it.
     @Published var room: ScreenRoom {

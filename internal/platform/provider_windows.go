@@ -106,6 +106,7 @@ func NewProvider() (Provider, error) {
 	if pSetProcessDpiAwarenessContext.Find() == nil {
 		pSetProcessDpiAwarenessContext.Call(^uintptr(3))
 	}
+	undoLeftTurn()
 	return &winProvider{}, nil
 }
 
@@ -549,8 +550,8 @@ type winStreamCtrl struct {
 func (c *winStreamCtrl) RequestKeyframe() { c.wantKey.Store(true) }
 
 // SetDisplayFit changes the shape the display is shown in: the device turned.
-func (c *winStreamCtrl) SetDisplayFit(width, height int, _ bool) {
-	winFit.begin(c, c.get().WindowID, width, height)
+func (c *winStreamCtrl) SetDisplayFit(width, height int, exact bool) {
+	winFit.begin(c, c.get().WindowID, width, height, exact)
 }
 
 func (c *winStreamCtrl) Update(opts StreamOptions) {
@@ -595,7 +596,9 @@ func (p *winProvider) StartWindowStream(ctx context.Context, opts StreamOptions,
 	ctrl := &winStreamCtrl{opts: normalizeStream(opts)}
 	fit := protocol.IsDisplayStream(opts.WindowID) && opts.FitWidth > 0 && opts.FitHeight > 0
 	if fit {
-		winFit.begin(ctrl, opts.WindowID, opts.FitWidth, opts.FitHeight)
+		winFit.begin(ctrl, opts.WindowID, opts.FitWidth, opts.FitHeight, opts.FitExact)
+	} else if protocol.IsDisplayStream(opts.WindowID) {
+		winFit.asIs()
 	}
 	mfThread(func() {
 		var seq uint64

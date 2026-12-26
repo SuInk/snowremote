@@ -700,10 +700,7 @@ struct RemoteScreen: UIViewRepresentable {
         v.onDragEnd = { s.mouseUp(at: $0) }
         v.onScroll = { s.scroll(at: $0, dx: $1, dy: $2) }
         v.onFling = { s.fling(at: $0, vx: $1, vy: $2) }
-        v.onTouchDown = {
-            s.onTouch?()
-            return s.stopFling()
-        }
+        v.onTouchDown = { s.stopFling() }
         v.onViewport = { size in DispatchQueue.main.async { s.measured(size) } }
         v.onShownWidth = { w in s.shownWidth = w }
         v.onCursor = { c, dragging in

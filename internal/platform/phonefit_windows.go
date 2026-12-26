@@ -13,10 +13,11 @@ import (
 	"anyremote/internal/protocol"
 )
 
-// 跟随手机 on Windows, which can't make a screen without a driver: the phone sees a part of the
-// display with its own shape, and the window in front is moved into it. With the desktop itself in
-// front it sees all of the display: its icons are at the edges. The display keeps its resolution, so
-// nothing flickers for whoever sits there; the windows go back once the phone left.
+// 跟随手机 on Windows, which can't make a screen without a driver: the display itself turns to the
+// phone's side, upright or lying (turnedScreen), and the window in front fills it. Where Windows doesn't
+// turn it, the phone sees a part of the display with its own shape, and the window in front is moved
+// into that; with the desktop itself in front it sees all of the display: its icons are at the edges.
+// The display and the windows go back once the phone left.
 
 var (
 	pGetWindowPlacement = user32.NewProc("GetWindowPlacement")
@@ -32,6 +33,11 @@ const (
 	// once; longer when it only went to its background.
 	fitStay     = 5 * time.Second
 	fitStayAway = 60 * time.Second
+	// A turned display stays longer, as turning takes a while and blanks it; but goes back as soon
+	// as someone there uses the mouse or the keyboard.
+	turnStay     = time.Minute
+	turnStayAway = 5 * time.Minute
+	stayCheck    = 500 * time.Millisecond
 	// A window that keeps making itself large is let be after so many tries.
 	fitTries = 5
 )
@@ -67,12 +73,14 @@ type phoneFit struct {
 	moved   map[uintptr]*fitWindow
 	goHome  *time.Timer
 	stay    time.Duration
+
+	turned *turnedScreen // the display that is shown whole
 }
 
 var winFit phoneFit
 
 // begin has the display shown in a phone's shape for a stream, or changes that shape.
-func (f *phoneFit) begin(owner *winStreamCtrl, display uint32, width, height int) {
+func (f *phoneFit) begin(owner *winStreamCtrl, display uint32, width, height int, exact bool) {
 	if display == winAllDisplaysID || width <= 0 || height <= 0 {
 		return
 	}
@@ -83,6 +91,8 @@ func (f *phoneFit) begin(owner *winStreamCtrl, display uint32, width, height int
 		f.goHome = nil
 	}
 	f.owner, f.display, f.width, f.height, f.stay = owner, display, width, height, fitStay
+	pw, ph := FitScreenSize(width, height, exact)
+	f.turn(min(pw, ph))
 	f.step(true)
 }
 
@@ -95,20 +105,129 @@ func (f *phoneFit) end(owner *winStreamCtrl) {
 	}
 	f.owner = nil
 	fitShown.Store(nil)
+	if f.stay == 0 {
+		f.putBack()
+		return
+	}
 	f.wait(f.stay)
+}
+
+// asIs is the start of a stream that shows a display as it is: one still turned for a phone goes back.
+func (f *phoneFit) asIs() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.turned == nil {
+		return
+	}
+	if f.owner == nil {
+		f.putBack()
+	} else {
+		f.stay = 0 // once that phone's stream ends, which may be a moment from now
+	}
+}
+
+func (f *phoneFit) holds() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.turned != nil
 }
 
 func (f *phoneFit) wait(d time.Duration) {
 	if f.goHome != nil {
 		f.goHome.Stop()
 	}
-	f.goHome = time.AfterFunc(d, func() {
+	if f.turned == nil {
+		f.goHome = time.AfterFunc(d, func() {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.owner == nil {
+				f.putBack()
+			}
+		})
+		return
+	}
+	until, used := time.Now().Add(max(d, turnStay)), uint32(0)
+	if d >= fitStayAway {
+		until = time.Now().Add(turnStayAway)
+	}
+	var again *time.Timer
+	again = time.AfterFunc(stayCheck, func() {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if f.owner == nil {
+		if f.owner != nil || f.goHome != again {
+			return
+		}
+		at := lastInput()
+		if used == 0 {
+			used = at // the phone's own last touch
+		}
+		if at != used || time.Now().After(until) {
+			f.putBack()
+			return
+		}
+		again.Reset(stayCheck)
+	})
+	f.goHome = again
+}
+
+// turn has the whole display follow the phone: upright or lying, as it is held, and about so many
+// points across.
+func (f *phoneFit) turn(points int) {
+	mons := rawMonitors()
+	i := monitorIndex(f.display, len(mons))
+	if i < 0 {
+		return
+	}
+	dev, display := mons[i].devName, toFit(mons[i].rect)
+	if f.turned != nil && f.turned.Dev != dev {
+		f.putBack()
+	}
+	first := f.turned == nil
+	if first {
+		f.turned = &turnedScreen{Dev: dev}
+		f.rememberAll()
+	}
+	fitShown.Store(nil)
+	if err := f.turned.shape(display, f.height > f.width, points); err != nil {
+		log.Printf("Windows 图形: 屏幕转不了，手机只看中间一块：%v", err)
+		if first {
+			f.turned.undo()
+			f.turned, f.moved = nil, nil
+		} else {
 			f.putBack()
 		}
-	})
+		return
+	}
+	for _, w := range f.moved {
+		w.base, w.sent, w.tries = fitRect{}, fitRect{}, 0
+	}
+	if first {
+		log.Printf("Windows 图形: 屏幕跟着手机转了")
+	}
+}
+
+// rememberAll notes where all windows are: a display that turns moves them.
+func (f *phoneFit) rememberAll() {
+	for _, w := range topWindows() {
+		h := windows.HWND(w)
+		if v, _, _ := pIsWindowVisible.Call(w); v == 0 || f.moved[w] != nil || cloaked(h) || shellWindow(h) || desktopWindow(h) || toolWindow(h) {
+			continue
+		}
+		f.remember(w)
+	}
+}
+
+// remember notes where a window is, before it is moved; nil when Windows doesn't say.
+func (f *phoneFit) remember(h uintptr) *fitWindow {
+	w := &fitWindow{was: winPlacement{Length: uint32(unsafe.Sizeof(winPlacement{}))}}
+	if ok, _, _ := pGetWindowPlacement.Call(h, uintptr(unsafe.Pointer(&w.was))); ok == 0 {
+		return nil
+	}
+	if f.moved == nil {
+		f.moved = map[uintptr]*fitWindow{}
+	}
+	f.moved[h] = w
+	return w
 }
 
 // away keeps the windows for longer: the phone only went to its background.
@@ -116,7 +235,7 @@ func (f *phoneFit) away() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.stay = fitStayAway
-	if f.owner == nil && f.goHome != nil && len(f.moved) > 0 {
+	if f.owner == nil && f.goHome != nil && (len(f.moved) > 0 || f.turned != nil) {
 		f.wait(fitStayAway)
 	}
 }
@@ -156,6 +275,9 @@ func (f *phoneFit) step(now bool) {
 	}
 	display, work := toFit(mons[i].rect), toFit(mons[i].work)
 	base := phoneRegion(display, f.width, f.height)
+	if f.turned != nil && f.turned.Dev == mons[i].devName {
+		base = display
+	}
 	fitShown.Store(&fitView{i, f.front(display, base, base.overlap(work))})
 }
 
@@ -183,22 +305,24 @@ func (f *phoneFit) front(display, base, area fitRect) fitRect {
 		return base
 	}
 	const (
-		gwlStyle     = ^uintptr(15) // -16
-		caption      = 0xC00000
-		sizable      = 0x40000
-		noSize       = 0x1
-		noZOrder     = 0x4
-		noActivate   = 0x10
-		asyncMove    = 0x4000
-		moveOnly     = noSize | noZOrder | noActivate | asyncMove
-		moveAndSize  = noZOrder | noActivate | asyncMove
-		swRestore    = 9
-		placementLen = uint32(unsafe.Sizeof(winPlacement{}))
+		gwlStyle    = ^uintptr(15) // -16
+		caption     = 0xC00000
+		sizable     = 0x40000
+		noSize      = 0x1
+		noZOrder    = 0x4
+		noActivate  = 0x10
+		asyncMove   = 0x4000
+		moveOnly    = noSize | noZOrder | noActivate | asyncMove
+		moveAndSize = noZOrder | noActivate | asyncMove
+		swRestore   = 9
 	)
 	st, _, _ := pGetWindowLongW.Call(fg, gwlStyle)
 	zoomed, _, _ := pIsZoomed.Call(fg)
 	if st&caption != caption && zoomed == 0 && seen.contains(display) {
 		return display // a game or a film over the whole display: it stays so
+	}
+	if zoomed != 0 && base == display {
+		return display // it fills the display already
 	}
 	var pid uint32
 	pGetWindowThreadProcessId.Call(fg, uintptr(unsafe.Pointer(&pid)))
@@ -207,18 +331,10 @@ func (f *phoneFit) front(display, base, area fitRect) fitRect {
 	}
 	w := f.moved[fg]
 	remember := func() bool {
-		if w != nil {
-			return true
+		if w == nil {
+			w = f.remember(fg)
 		}
-		w = &fitWindow{was: winPlacement{Length: placementLen}}
-		if ok, _, _ := pGetWindowPlacement.Call(fg, uintptr(unsafe.Pointer(&w.was))); ok == 0 {
-			return false
-		}
-		if f.moved == nil {
-			f.moved = map[uintptr]*fitWindow{}
-		}
-		f.moved[fg] = w
-		return true
+		return w != nil
 	}
 	// Around what is seen of a window there is a border to drag that isn't.
 	place := func(to fitRect, how uintptr) {
@@ -259,6 +375,12 @@ func (f *phoneFit) putBack() {
 	if f.goHome != nil {
 		f.goHome.Stop()
 		f.goHome = nil
+	}
+	if f.turned != nil {
+		f.turned.undo()
+		f.turned = nil
+		log.Printf("Windows 图形: 屏幕转回来了")
+		time.Sleep(settleTurn) // or windows that follow the display would leave their places again
 	}
 	if len(f.moved) == 0 {
 		return

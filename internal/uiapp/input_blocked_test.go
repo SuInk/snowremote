@@ -36,7 +36,7 @@ func TestInputBlockedNotice(t *testing.T) {
 	if !pump(t, tt, 6*time.Second, func() bool { return app.conn != nil }) {
 		t.Fatal("not connected")
 	}
-	app.openWindowStream(protocol.WindowInfo{WindowID: 7, AppName: "Notes", Title: "Notes"}, false)
+	app.openWindowStream(protocol.WindowInfo{WindowID: 7, AppName: "Notes", Title: "Notes"})
 	if !pump(t, tt, 6*time.Second, func() bool { return app.streamBitmap != nil }) {
 		t.Fatal("no picture")
 	}
