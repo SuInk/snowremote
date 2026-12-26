@@ -52,8 +52,8 @@ func TestPermsNeededOnHome(t *testing.T) {
 			}
 			at[s] = r
 		}
-		if tt.HasText("仅观看") {
-			t.Errorf("仅观看 is on the page, not only in the device's menu: %v", tt.Texts())
+		if !tt.HasText("仅观看") {
+			t.Errorf("仅观看 missing from preview bar: %v", tt.Texts())
 		}
 	}
 	home(false, false, true, true)

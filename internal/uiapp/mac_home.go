@@ -127,10 +127,11 @@ func (a *App) renderHomeChat(c *ui.Context, d sideDevice, w float32) {
 		a.chatUnread = 0
 		a.askChatClipboard()
 	}
+	borderCol := t.Text.Alpha(0.12)
 	ui.Column(c.Key("home-chat")).FillWidth().Grow(1).Basis(0).MinHeight(0).Radius(16).Clip().
 		Background(glassFill(t)).Border(0.5, t.Text.Alpha(0.14)).Children(func() {
-		ui.Row(c).FillWidth().Height(40).Padding(0, 6, 0, 14).Shrink(0).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr("会话")).FontSize(13).FontWeight(600).Grow(1).SingleLine()
+		ui.Row(c).FillWidth().Height(42).Padding(0, 6, 0, 14).Shrink(0).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, tr("传输与剪贴板")).FontSize(13).FontWeight(600).Grow(1).SingleLine()
 			if barIcon(c, "home-chat-open", "arrow.up.left.and.arrow.down.right", svgExpand, tr("打开会话"), false).Clicked() {
 				a.openTab(d, navChat)
 			}
@@ -138,7 +139,53 @@ func (a *App) renderHomeChat(c *ui.Context, d sideDevice, w float32) {
 				a.showHomeChat(false)
 			}
 		})
+		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(borderCol)
+		// Pinned deduplicated remote clipboard card at top of the drawer.
+		a.renderPinnedClipboardCard(c, to, borderCol)
+		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(borderCol)
 		a.renderChat(c, to)
+	})
+}
+
+func (a *App) renderPinnedClipboardCard(c *ui.Context, to chatTo, borderCol ui.Color) {
+	t := c.Theme()
+	clip, hasClip := a.latestRemoteClip(to.ids)
+	cardBg := ui.RGBA(0, 0, 0, 0.03)
+	if t.Dark {
+		cardBg = ui.RGBA(255, 255, 255, 0.045)
+	}
+	ui.Column(c.Key("home-pin-clip")).FillWidth().Padding(10, 12).Shrink(0).Children(func() {
+		ui.Column(c).FillWidth().Padding(9, 11).Radius(11).Gap(7).Background(cardBg).Border(0.5, borderCol).Children(func() {
+			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+				sf(c, "doc.on.clipboard", svgClipboard, 11.5).Color(macAccent(t))
+				ui.Text(c, tr("电脑当前剪贴板")).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).SingleLine()
+				ui.Spacer(c)
+				if hasClip {
+					ui.Text(c, shortWhen(clip.at)).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+				}
+			})
+			if hasClip {
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, clip.text).FontSize(12.5).FontWeight(500).Grow(1).MinWidth(0).SingleLine()
+					accent := macAccent(t)
+					cp := ui.ButtonBase(c.Key("home-pin-copy")).Height(24).Padding(0, 9).Radius(6).Shrink(0).Center().
+						Label(tr("复制")).FocusRing(false)
+					cpBg := accent.Alpha(0.14)
+					if cp.Hovered() {
+						cpBg = accent.Alpha(0.24)
+					}
+					cp.Background(cpBg)
+					cp.Children(func() {
+						ui.Text(c, tr("复制")).FontSize(11.5).FontWeight(500).TextColor(accent).SingleLine()
+					})
+					if cp.Clicked() {
+						a.copyChatText(c, clip)
+					}
+				})
+			} else {
+				ui.Text(c, tr("电脑上复制的文字会置顶显示在这里")).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+			}
+		})
 	})
 }
 
@@ -217,41 +264,182 @@ func (a *App) homeTermTiles(c *ui.Context, d sideDevice) []homeTile {
 	return out
 }
 
-// renderHomeTiles shows as many of the terminals as fit under the picture, room high.
-func (a *App) renderHomeTiles(c *ui.Context, d sideDevice, tiles []homeTile, w, room float32) {
-	n := len(tiles)
-	if n == 0 {
-		return
+func homeSectionBtn(c *ui.Context, key, label string) ui.Element {
+	t := c.Theme()
+	b := ui.ButtonBase(c.Key(key)).Height(28).Padding(0, 10).Radius(8).Gap(5).Shrink(0).
+		AlignItems(ui.Center).Label(label).FocusRing(false)
+	bg := glassFill(t)
+	border := t.Text.Alpha(0.12)
+	if b.Hovered() {
+		bg = t.Text.Alpha(0.13)
+		border = t.Text.Alpha(0.24)
 	}
-	const head, name, least, most = 20, 24, 84, 220
-	cols := min(max(int(w/190), 2), 4)
-	cols = min(cols, n) // a few take the whole width
-	rows := 1
-	if n > cols && (room-head-2*homeGap)/2-name >= least {
-		rows = 2
+	b.Background(bg).Border(0.5, border)
+	b.Children(func() {
+		sf(c, "plus", svgPlus, 11).Color(t.TextMuted)
+		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(t.Text.Alpha(0.9)).SingleLine()
+	})
+	return b
+}
+
+// renderHomeTerminalsSection shows active (or last open) terminals in compact 2-column cards, with
+// a compact + 新建终端 button in the section header instead of a full-width action bar.
+func (a *App) renderHomeTerminalsSection(c *ui.Context, d sideDevice, tiles []homeTile, w float32) {
+	t := c.Theme()
+	connected := d.kind == devPC && a.conn != nil && a.sideConnected(d.pc)
+	title := tr("活动终端")
+	if !connected {
+		title = tr("上次开着的终端")
 	}
-	tiles = tiles[:min(n, rows*cols)]
-	tileW := (w - float32(cols-1)*homeGap) / float32(cols)
-	tileH := min(max((room-head-float32(rows)*homeGap)/float32(rows)-name, least), tileW*0.66, most)
-	ui.Column(c.Key("home-tiles")).Width(w).Gap(10).Padding(4, 0, 0, 0).Children(func() {
-		title := tr("终端")
-		if d.kind == devOffline || a.conn == nil || !a.sideConnected(d.pc) {
-			title = tr("上次开着的终端")
-		}
-		ui.Row(c).FillWidth().Height(head).Gap(14).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, title).FontSize(13).FontWeight(600).Grow(1).MinWidth(0).SingleLine()
-			if n > len(tiles) && homeAll(c, "home-all-terms", fmt.Sprintf(tr("全部 %d"), n)) {
+	ui.Column(c.Key("home-tiles")).Width(w).Gap(10).Padding(2, 0, 0, 0).Children(func() {
+		ui.Row(c).FillWidth().Height(28).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, title).FontSize(13.5).FontWeight(600).SingleLine()
+			if len(tiles) > 0 {
+				ui.Box(c).Height(19).Padding(0, 6).Radius(5).Center().Background(t.Text.Alpha(0.07)).Children(func() {
+					ui.Text(c, fmt.Sprint(len(tiles))).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+				})
+			}
+			ui.Spacer(c)
+			if len(tiles) > 4 && homeAll(c, "home-all-terms", fmt.Sprintf(tr("全部 %d"), len(tiles))) {
 				a.openTab(d, navTerminals)
 			}
+			if d.kind == devPC && homeSectionBtn(c, "home-new-term", tr("新建终端")).Clicked() {
+				a.startNew(d, newTerm)
+			}
 		})
-		for r := 0; r < rows; r++ {
+
+		if len(tiles) == 0 {
+			ui.Row(c).FillWidth().Padding(11, 14).Radius(12).Gap(10).AlignItems(ui.Center).
+				Background(glassFill(t)).Border(0.5, t.Text.Alpha(0.10)).Children(func() {
+				sf(c, "apple.terminal", svgTerminal, 14).Color(t.TextMuted)
+				ui.Text(c, tr("暂无活动终端，点击右上角「新建终端」快速开启")).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+			})
+			return
+		}
+
+		cols := 2
+		if w < 460 {
+			cols = 1
+		}
+		shown := tiles[:min(len(tiles), 4)]
+		tileW := (w - float32(cols-1)*homeGap) / float32(cols)
+		for i := 0; i < len(shown); i += cols {
 			ui.Row(c).FillWidth().Gap(homeGap).AlignItems(ui.Start).Children(func() {
-				for i := r * cols; i < min(len(tiles), (r+1)*cols); i++ {
-					renderHomeTile(c, tiles[i], tileW, tileH)
+				for j := 0; j < cols; j++ {
+					if i+j < len(shown) {
+						renderHomeTile(c, shown[i+j], tileW, 74)
+					} else {
+						ui.Box(c).Width(tileW)
+					}
 				}
 			})
 		}
 	})
+}
+
+// renderHomeWindowsSection shows open windows on the computer as compact 2-column cards, with a
+// compact + 新建窗口 button in the section header.
+func (a *App) renderHomeWindowsSection(c *ui.Context, d sideDevice, w float32) {
+	t := c.Theme()
+	connected := d.kind == devPC && a.conn != nil && a.sideConnected(d.pc)
+	type winCard struct {
+		app protocol.AppEntry
+		win protocol.WindowInfo
+	}
+	var wins []winCard
+	if connected {
+		for _, app := range a.snapshot.Apps {
+			if app.Category == protocol.CategoryTerminal {
+				continue
+			}
+			for _, win := range app.Windows {
+				wins = append(wins, winCard{app: app, win: win})
+			}
+		}
+	}
+	ui.Column(c.Key("home-windows")).Width(w).Gap(10).Padding(2, 0, 0, 0).Children(func() {
+		ui.Row(c).FillWidth().Height(28).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, tr("常用窗口")).FontSize(13.5).FontWeight(600).SingleLine()
+			if len(wins) > 0 {
+				ui.Box(c).Height(19).Padding(0, 6).Radius(5).Center().Background(t.Text.Alpha(0.07)).Children(func() {
+					ui.Text(c, fmt.Sprint(len(wins))).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+				})
+			}
+			ui.Spacer(c)
+			if len(wins) > 4 && homeAll(c, "home-all-wins", fmt.Sprintf(tr("全部 %d"), len(wins))) {
+				a.openTab(d, navWindows)
+			}
+			if d.kind == devPC && a.canNewWindow(d) && homeSectionBtn(c, "home-new-window", tr("新建窗口")).Clicked() {
+				a.startNew(d, newWindow)
+			}
+		})
+
+		if len(wins) == 0 {
+			hint := tr("点击右上角「新建窗口」快速打开电脑上的应用")
+			if !connected {
+				hint = tr("连上后可在这里直接打开电脑上的应用窗口")
+			}
+			ui.Row(c).FillWidth().Padding(11, 14).Radius(12).Gap(10).AlignItems(ui.Center).
+				Background(glassFill(t)).Border(0.5, t.Text.Alpha(0.10)).Children(func() {
+				sf(c, "macwindow", svgWindow, 14).Color(t.TextMuted)
+				ui.Text(c, hint).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+			})
+			return
+		}
+
+		cols := 2
+		if w < 460 {
+			cols = 1
+		}
+		shown := wins[:min(len(wins), 4)]
+		cardW := (w - float32(cols-1)*homeGap) / float32(cols)
+		for i := 0; i < len(shown); i += cols {
+			ui.Row(c).FillWidth().Gap(homeGap).AlignItems(ui.Start).Children(func() {
+				for j := 0; j < cols; j++ {
+					if i+j >= len(shown) {
+						ui.Box(c).Width(cardW)
+						continue
+					}
+					it := shown[i+j]
+					sub := cleanWindowTitle(it.win.Title)
+					if strings.EqualFold(sub, cleanWindowTitle(it.app.Name)) {
+						sub = ""
+					}
+					edge := t.Text.Alpha(0.12)
+					card := ui.ButtonBase(c.Key(fmt.Sprintf("home-win-%d", it.win.WindowID))).Width(cardW).Height(50).
+						Padding(0, 12).Radius(12).Gap(10).AlignItems(ui.Center).
+						Label(it.app.Name).FocusRing(false)
+					if card.Hovered() {
+						edge = macAccent(t).Alpha(0.5)
+					}
+					card.Background(glassFill(t)).Border(0.5, edge)
+					card.Children(func() {
+						ui.Box(c).Size(26, 26).Radius(7).Shrink(0).Center().Background(t.Text.Alpha(0.06)).Children(func() {
+							a.renderAppIcon(c, it.app, 18)
+						})
+						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+							ui.Text(c, it.app.Name).FontSize(12.5).FontWeight(500).SingleLine()
+							if sub != "" {
+								ui.Text(c, sub).FontSize(11).TextColor(t.TextMuted).SingleLine()
+							}
+						})
+						ui.Text(c, tr("进入 →")).FontSize(11.5).TextColor(t.TextMuted).Shrink(0).SingleLine()
+					})
+					if card.Clicked() {
+						a.openWindowStream(it.win)
+					}
+				}
+			})
+		}
+	})
+}
+
+// renderHomeTiles keeps compatibility with offline/away home rendering.
+func (a *App) renderHomeTiles(c *ui.Context, d sideDevice, tiles []homeTile, w, room float32) {
+	if len(tiles) == 0 {
+		return
+	}
+	a.renderHomeTerminalsSection(c, d, tiles, w)
 }
 
 // homeAll leads to the page with all of them.
@@ -271,10 +459,10 @@ func homeAll(c *ui.Context, key, label string) bool {
 
 func renderHomeTile(c *ui.Context, it homeTile, w, h float32) {
 	t := c.Theme()
-	b := ui.ButtonBase(c.Key("home-term-" + it.key)).Width(w).Shrink(0).AlignItems(ui.Stretch).Label(tr("终端") + " " + it.title).FocusRing(false)
+	b := ui.ButtonBase(c.Key("home-term-" + it.key)).Width(w).Shrink(0).Radius(12).Clip().AlignItems(ui.Stretch).Label(tr("终端") + " " + it.title).FocusRing(false)
 	edge, shade := t.Text.Alpha(0.12), ui.RGBA(0, 0, 0, 0)
 	if b.Hovered() {
-		edge, shade = t.Text.Alpha(0.36), ui.RGBA(0, 0, 0, 0.3)
+		edge, shade = macAccent(t).Alpha(0.5), ui.RGBA(0, 0, 0, 0.24)
 	}
 	if it.kill != nil {
 		b.ContextMenu(func(m *ui.Menu) {
@@ -287,27 +475,34 @@ func renderHomeTile(c *ui.Context, it homeTile, w, h float32) {
 			}
 		})
 	}
-	b.AnimatePose(liftPose(b, 3, 0.98), ui.Snappy)
+	b.Background(glassFill(t)).Border(0.5, edge).Shadow(0, 6, 18, 0, shade).
+		Transition(ui.ElementTransition{Duration: 140 * time.Millisecond, Colors: true, Shadows: true})
+	b.AnimatePose(liftPose(b, 2, 0.985), ui.Snappy)
 	b.Children(func() {
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Box(c).FillWidth().Height(h).Radius(10).Clip().Background(termBg(t.Dark)).Border(1, edge).Shadow(0, 8, 20, 0, shade).
-				Transition(ui.ElementTransition{Duration: 140 * time.Millisecond, Colors: true, Shadows: true}).Children(func() {
-				if lines := lastLines(it.text, int((h-16)/13)); len(lines) > 0 {
-					ui.Column(c).Fill().Padding(8, 10).Children(func() {
+		ui.Column(c).FillWidth().Children(func() {
+			// Compact Card Header Bar
+			ui.Row(c).FillWidth().Height(32).Padding(0, 10).Gap(7).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(6.5, 6.5).Radius(3.25).Shrink(0).Background(t.Success)
+				ui.Text(c, it.title).FontSize(12).FontWeight(600).TextColor(t.Text).SingleLine().Grow(1).MinWidth(0)
+				if it.end != nil {
+					it.end()
+				}
+			})
+			ui.Box(c).FillWidth().Height(0.5).Background(t.Text.Alpha(0.08))
+			// Compact Dark Terminal Body
+			ui.Box(c).FillWidth().Height(h).Background(termBg(t.Dark)).Children(func() {
+				if lines := lastLines(it.text, max(1, int((h-14)/14))); len(lines) > 0 {
+					ui.Column(c).Fill().Padding(7, 10).Children(func() {
 						for _, l := range lines {
-							ui.Text(c, l).FontSize(9.5).Font("monospace").TextColor(termInk(t.Dark).Alpha(0.8)).Height(13).SingleLine()
+							ui.Text(c, l).FontSize(10).Font("monospace").TextColor(termInk(t.Dark).Alpha(0.84)).Height(14).SingleLine()
 						}
 					})
 					return
 				}
-				ui.Box(c).Fill().Center().Children(func() { sf(c, "apple.terminal", svgTerminal, 24).Color(t.Text.Alpha(0.45)) })
-			})
-			ui.Row(c).FillWidth().Height(18).Gap(6).Padding(0, 2).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, it.title).FontSize(12.5).FontWeight(500).TextColor(t.Text).SingleLine().Shrink(1).MinWidth(0)
-				if it.end != nil {
-					ui.Spacer(c)
-					it.end()
-				}
+				ui.Row(c).Fill().Padding(0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
+					sf(c, "apple.terminal", svgTerminal, 13).Color(termInk(t.Dark).Alpha(0.45))
+					ui.Text(c, tr("运行中 · 点击进入终端")).FontSize(11).Font("monospace").TextColor(termInk(t.Dark).Alpha(0.55)).SingleLine()
+				})
 			})
 		})
 	})
