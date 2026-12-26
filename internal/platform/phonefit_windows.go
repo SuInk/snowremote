@@ -167,8 +167,9 @@ func (f *phoneFit) front(display, base, area fitRect) fitRect {
 	if v, _, _ := pIsIconic.Call(fg); fg != 0 && (desktopWindow(h) || v != 0) {
 		return display
 	}
-	if fg == 0 || shellWindow(h) || cloaked(h) {
-		// The taskbar and what comes out of it leave the picture as it was.
+	if fg == 0 || shellWindow(h) || cloaked(h) || floating(h) {
+		// The taskbar and what comes out of it leave the picture as it was, and so do small things
+		// that float over everything, like a meter of the network's speed.
 		if !windowsOn(display) {
 			return display
 		}
@@ -314,11 +315,6 @@ func frameOf(h windows.HWND) (win, seen fitRect, ok bool) {
 
 // windowsOn says whether a display has windows besides the desktop and the taskbar.
 func windowsOn(display fitRect) bool {
-	const (
-		gwlExStyle   = ^uintptr(19) // -20
-		toolWindow   = 0x80
-		clickThrough = 0x20 // the note that the computer is being controlled
-	)
 	for _, w := range topWindows() {
 		h := windows.HWND(w)
 		if v, _, _ := pIsWindowVisible.Call(w); v == 0 || cloaked(h) || shellWindow(h) || desktopWindow(h) {
@@ -327,7 +323,7 @@ func windowsOn(display fitRect) bool {
 		if v, _, _ := pIsIconic.Call(w); v != 0 {
 			continue
 		}
-		if ex, _, _ := pGetWindowLongW.Call(w, gwlExStyle); ex&(toolWindow|clickThrough) != 0 || windowText(h) == "" {
+		if toolWindow(h) || windowText(h) == "" {
 			continue
 		}
 		if _, seen, ok := frameOf(h); ok && seen.w > 0 && seen.h > 0 && seen.overlap(display).w > 0 {
@@ -336,6 +332,21 @@ func windowsOn(display fitRect) bool {
 	}
 	return false
 }
+
+// toolWindow says whether a window is one that programs keep out of the taskbar and Alt+Tab, or that
+// lets the mouse through, as the note that the computer is being controlled does.
+func toolWindow(h windows.HWND) bool {
+	const (
+		gwlExStyle   = ^uintptr(19) // -20
+		tool         = 0x80
+		clickThrough = 0x20
+	)
+	ex, _, _ := pGetWindowLongW.Call(uintptr(h), gwlExStyle)
+	return ex&(tool|clickThrough) != 0
+}
+
+// floating says whether a window is only something small over the others: a tool window without a name.
+func floating(h windows.HWND) bool { return toolWindow(h) && windowText(h) == "" }
 
 func classOf(h windows.HWND) string {
 	buf := make([]uint16, 128)
