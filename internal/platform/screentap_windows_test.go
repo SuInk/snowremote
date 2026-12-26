@@ -101,6 +101,54 @@ func TestCardPictures(t *testing.T) {
 	}
 }
 
+// A turned display gives its pictures as they were before the turn: they come out the right way up.
+func TestCardTurnsPictures(t *testing.T) {
+	onCOMThread()
+	c := testCard(t, false)
+	const w, h = 600, 1000 // as it is seen upright
+	pix := textScreen(w, h, 3)
+	var m nv12Maker
+	defer m.close()
+	for turn := range 4 {
+		tw, th := w, h
+		if turn&1 != 0 {
+			tw, th = h, w
+		}
+		given := make([]byte, w*h*4)
+		for y := range h {
+			for x := range w {
+				gx, gy := x, y
+				switch turn { // clockwise by a quarter: the top left corner was at the bottom left
+				case 1:
+					gx, gy = y, w-1-x
+				case 2:
+					gx, gy = w-1-x, h-1-y
+				case 3:
+					gx, gy = h-1-y, x
+				}
+				copy(given[(gy*tw+gx)*4:], pix[(y*w+x)*4:(y*w+x)*4+4])
+			}
+		}
+		src := d3dTexture{turn: turn}
+		if err := c.texture(&src, tw, th, dxgiBGRA8, d3dBindShader); err != nil {
+			t.Fatal(err)
+		}
+		c.upload(&src, given)
+		all := fitRect{0, 0, w, h}
+		got, err := m.picture(c, &src, all, all, 300, 500, 0, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := make([]byte, 300*500*3/2)
+		px, stride, lay := scaledPixels(pix, w, h, winLayout, 300, 500)
+		toNV12(want, 300, px, stride, 300, 500, lay)
+		if off := furthest(got, want); off > 3 {
+			t.Errorf("turned %d times: off by %d", turn, off)
+		}
+		src.free()
+	}
+}
+
 // The display's pictures come from the card, and are what a screenshot shows.
 func TestScreenView(t *testing.T) {
 	onCOMThread()

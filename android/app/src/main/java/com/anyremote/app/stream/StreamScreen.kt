@@ -101,6 +101,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -370,17 +371,18 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         fill = !fill
         model.setPrefs(hostId, model.prefsOf(hostId).copy(fill = fill))
     }
-    // 铺满: the picture goes down to the phone's edge, and the toolbar comes over it when asked for
-    // (BarTab), until the picture is touched.
-    var barOut by remember(target.windowId) { mutableStateOf(false) }
+    // 铺满: the picture goes down to the phone's edge, with the toolbar over it. Only its tab (BarTab)
+    // puts the toolbar away and brings it back; touching the picture doesn't.
+    var barHidden by remember { mutableStateOf(prefs.getBoolean(BAR_HIDDEN, false)) }
     // What the fingers do, over the first desktop ever seen, once there is a picture to use.
     var hintSeen by remember { mutableStateOf(prefs.getBoolean(com.anyremote.app.core.GESTURE_HINT_KEY, false)) }
     var ready by remember(target.windowId) { mutableStateOf(false) }
     val fills = isDesktop && fill && split == null
-    val barShown = !fills || barOut || typing || skydive || !voice.isIdle || LiveMicrophone.active || askMic
-    fun touched() {
-        if (!barOut) return
-        barOut = false
+    val barNeeded = typing || skydive || !voice.isIdle || LiveMicrophone.active || askMic
+    val barShown = !fills || !barHidden || barNeeded
+    fun toggleBar() {
+        barHidden = !barHidden
+        prefs.edit().putBoolean(BAR_HIDDEN, barHidden).apply()
         over = null
     }
     fun pick(q: StreamQuality) {
@@ -515,7 +517,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     cursor = if (pointer) cursor else null,
                     pointerPicture = events.pointerPicture,
                     label = target.title,
-                    onActivate = { if (split != null) splitActive = false; touched() },
+                    onActivate = { if (split != null) splitActive = false },
                     onStarted = { mainStarts++ },
                     onResized = { mainResized = it },
                     onLeave = { model.streaming = null },
@@ -651,7 +653,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             onPinned = { networkPinned = it; prefs.edit().putBoolean(NetworkStatus.PINNED, it).apply() },
             onDismiss = { networkShown = false },
         )
-        if (!barShown) BarTab(Modifier.align(Alignment.CenterEnd)) { barOut = true }
+        if (fills && !barNeeded) BarTab(Modifier.align(Alignment.CenterEnd), barHidden, ::toggleBar)
         androidx.compose.animation.AnimatedVisibility(!hintSeen && isDesktop && pointer && ready && split == null, enter = fadeIn(), exit = fadeOut()) {
             com.anyremote.app.ui.GestureHintCard(arrow = !barShown) {
                 hintSeen = true
@@ -901,14 +903,17 @@ private fun PictureAndBar(over: Boolean, modifier: Modifier, picture: @Composabl
     }
 }
 
-/// At the phone's edge while the picture has all of the screen: brings the toolbar.
+/// Whether the toolbar was put away over a picture that fills the phone.
+private const val BAR_HIDDEN = "streamBarHidden"
+
+/// At the phone's edge while the picture has all of the screen: brings the toolbar, and puts it away.
 @Composable
-private fun BarTab(modifier: Modifier, show: () -> Unit) {
-    Box(contentAlignment = Alignment.CenterEnd, modifier = modifier.size(48.dp, 76.dp).tapped("显示工具栏", false, onClick = show)) {
+private fun BarTab(modifier: Modifier, hidden: Boolean, toggle: () -> Unit) {
+    Box(contentAlignment = Alignment.CenterEnd, modifier = modifier.size(48.dp, 76.dp).tapped(if (hidden) "显示工具栏" else "收起工具栏", false, onClick = toggle)) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier.size(24.dp, 56.dp).background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp)),
-        ) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, null, tint = Color.White, modifier = Modifier.size(20.dp)) }
+        ) { Icon(if (hidden) Icons.AutoMirrored.Filled.KeyboardArrowLeft else Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Color.White, modifier = Modifier.size(20.dp)) }
     }
 }
 

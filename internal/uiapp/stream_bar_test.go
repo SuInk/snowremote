@@ -12,7 +12,7 @@ import (
 )
 
 // The bar over a remote window: the route and delay, then the actions in order, all
-// inside the window and none over another, down to the narrowest desktop layout.
+// inside the window and none over another, down to the narrowest window.
 func TestStreamBarOrder(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts a host")
@@ -34,14 +34,14 @@ func TestStreamBarOrder(t *testing.T) {
 		if !pump(t, tt, 5*time.Second, func() bool { return app.conn != nil && len(app.snapshot.Apps) > 0 }) {
 			t.Fatalf("not connected: %v", tt.Texts())
 		}
-		app.openWindowStreamWithMode(plat.wins[0], ConvertColumnSlice)
+		app.openWindowStream(plat.wins[0])
 		app.viewer, app.sideHidden = viewer, viewer
 		if !pump(t, tt, 5*time.Second, func() bool { return app.streamBitmap != nil }) {
 			t.Fatalf("no picture: %v", tt.Texts())
 		}
-		widths := []int{1280, 960, 800, 720}
+		widths := []int{1280, 960, 800, 720, 421, 360}
 		if viewer {
-			widths = []int{1000, 720}
+			widths = []int{1000, 720, 421, 360}
 		}
 		for _, w := range widths {
 			tt.SetSize(w, 600)
@@ -67,6 +67,14 @@ func TestStreamBarOrder(t *testing.T) {
 					t.Errorf("viewer %v, %d wide: %q at %v, after %v", viewer, w, n, r, end)
 				}
 				end = r.X + r.W
+			}
+		}
+		if !viewer { // still narrow: back is the phone layout
+			if err := tt.Click("返回电脑"); err != nil {
+				t.Fatal(err)
+			}
+			if !pump(t, tt, 2*time.Second, func() bool { return !app.desktop && tt.HasText("终端") }) {
+				t.Fatalf("back from a narrow window: %v", tt.Texts())
 			}
 		}
 		// A still screen sends no pictures: not the last count.
