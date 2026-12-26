@@ -2,7 +2,6 @@ package uiapp
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -72,7 +71,7 @@ func gotItem(id, path string, size int64) chatItem {
 	return it
 }
 
-// gotFile shows a file that came from a device: in 传输 when it is a computer, on its page and in the
+// gotFile shows a file that came from a device: in the conversation with it, in the
 // sidebar when it is a phone, and as a notification. One pasted into a window shows there.
 func (a *App) gotFile(it chatItem, name string, pasted bool) {
 	id, path := it.hostID, it.saved
@@ -82,7 +81,6 @@ func (a *App) gotFile(it chatItem, name string, pasted bool) {
 			a.addChat(it)
 		}
 	} else {
-		it.image = thumbBitmap(it.thumb)
 		a.addChat(it)
 		if !pasted {
 			a.addPhoneNews(id, name, path)
@@ -173,80 +171,6 @@ func saveOffer(cli *clientconn.Client, o protocol.FileOffer) (string, int64, err
 	return path, n, os.Rename(f.Name(), path)
 }
 
-// askSendTo picks files and sends them to a phone connected to this computer.
-func (a *App) askSendTo(id, name string) {
-	srv := a.localHost
-	if srv == nil {
-		return
-	}
-	switch err := srv.CanSendTo(id); {
-	case errors.Is(err, host.ErrDeviceTooOld):
-		a.pendingToast = fmt.Sprintf(tr("%s 上的 AnyRemote 要先更新，才能收文件"), name)
-		return
-	case err != nil:
-		a.pendingToast = fmt.Sprintf(tr("先在 %s 上打开 AnyRemote，连上这台电脑"), name)
-		return
-	}
-	win := a.win
-	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Parent: win, Title: fmt.Sprintf(tr("发送文件到 %s"), name), ButtonLabel: tr("发送"), Multiple: true,
-		})
-		if err == nil && len(paths) > 0 {
-			a.runUI(func() { a.sendTo(srv, id, name, paths) })
-		}
-	}()
-}
-
-// sendTo sends files to a device connected to this computer, lists them on its page and says how it went.
-func (a *App) sendTo(srv *host.Server, id, name string, paths []string) {
-	a.pendingToast = fmt.Sprintf(tr("正在发送 %d 个文件到 %s…"), len(paths), name)
-	listed := make([]int, len(paths))
-	for i, p := range paths {
-		it := chatItem{hostID: id, kind: chatFile, name: filepath.Base(p)}
-		if st, err := os.Stat(p); err == nil {
-			it.size = st.Size()
-		}
-		listed[i] = a.addChat(it)
-	}
-	go func() {
-		sent := 0
-		var failed error
-		gone := false
-		for i, p := range paths {
-			var thumb []byte
-			if st, err := os.Stat(p); err == nil && isPictureName(p) && st.Size() < 30<<20 {
-				_, thumb = loadPicture(p)
-			}
-			err := failed
-			if !gone {
-				err = srv.SendFile(context.Background(), id, p)
-			}
-			a.runUI(func() {
-				a.updateChat(listed[i], func(it *chatItem) {
-					it.state, it.thumb, it.image = chatDone, thumb, thumbBitmap(thumb)
-					if err != nil {
-						it.state, it.err = chatFailed, tr(err.Error())
-					}
-				})
-			})
-			if err != nil {
-				failed = err
-				gone = gone || srv.CanSendTo(id) != nil // it left: the rest can't go either
-				continue
-			}
-			sent++
-		}
-		a.runUI(func() {
-			if failed != nil {
-				a.pendingToast = fmt.Sprintf(tr("发到 %s：%d 个成功，%d 个没发出去（%s）"), name, sent, len(paths)-sent, tr(failed.Error()))
-				return
-			}
-			a.pendingToast = fmt.Sprintf(tr("已发到 %s（%d 个）"), name, sent)
-		})
-	}()
-}
-
 func (a *App) fileNotifyRow(c *ui.Context) {
 	macSettingRow(c, tr("收到文件时通知"), "", func() {
 		on := !a.settings.FileNotifyOff
@@ -254,35 +178,5 @@ func (a *App) fileNotifyRow(c *ui.Context) {
 			a.settings.FileNotifyOff = !on
 			a.saveSettings()
 		}
-	})
-}
-
-// renderSendToPhone is a phone's page: a button to send it files, dropping them on it, and the files
-// that went either way.
-func (a *App) renderSendToPhone(c *ui.Context, d sideDevice) {
-	a.renderSendButton(c, d)
-	a.renderPhoneFiles(c, d.phone)
-}
-
-func (a *App) renderSendButton(c *ui.Context, d sideDevice) {
-	if !a.phoneControlling(d.phone) {
-		if a.localHost != nil {
-			ui.Text(c, tr("在手机上打开 AnyRemote 连上这台电脑，就能从这里发文件给它。")).FontSize(12.5).TextColor(c.Theme().TextMuted).Margin(16, 0, 0, 0).TextAlign(ui.Center)
-		}
-		return
-	}
-	area := ui.Column(c.Key("phone-send")).Margin(20, 0, 0, 0).Padding(12, 24).Gap(8).AlignItems(ui.Center)
-	if files := area.DroppedFiles(); len(files) > 0 {
-		if err := a.localHost.CanSendTo(d.phone.id); err != nil {
-			a.pendingToast = err.Error()
-		} else {
-			a.sendTo(a.localHost, d.phone.id, d.name, files)
-		}
-	}
-	area.Children(func() {
-		if deviceAction(c, "dev-act-send", "square.and.arrow.up", svgUpload, tr("发送文件"), false) {
-			a.askSendTo(d.phone.id, d.name)
-		}
-		ui.Text(c, tr("也可以把文件拖到这里")).FontSize(12).TextColor(c.Theme().TextMuted)
 	})
 }

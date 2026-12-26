@@ -122,7 +122,6 @@ final class RemoteDesktopSession: ObservableObject {
 struct RemoteDesktopScreen: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var session: RemoteDesktopSession
-    @State private var password = ""
     @State private var typing = false
     @State private var text = ""
     @State private var clearing = false // emptying the field on Enter: not backspaces
@@ -201,18 +200,6 @@ struct RemoteDesktopScreen: View {
         }
         .onAppear { session.connect() }
         .onDisappear { session.close() }
-        .alert("输入密码", isPresented: passwordPrompt) {
-            SecureField("密码", text: $password).textContentType(.password)
-            Button("取消", role: .cancel) { password = ""; dismiss() }
-            Button("连接") { let p = password; password = ""; session.connect(password: p) }
-            Button("连接并记住") { let p = password; password = ""; session.connect(password: p, remember: true) }
-        } message: {
-            if case let .needPassword(message) = session.phase { Text(message) }
-        }
-    }
-
-    private var passwordPrompt: Binding<Bool> {
-        Binding(get: { if case .needPassword = session.phase { return true } else { return false } }, set: { _ in })
     }
 
     @ViewBuilder private var overlay: some View {
@@ -226,7 +213,11 @@ struct RemoteDesktopScreen: View {
             notice("没有连上 \(host.displayTitle)", message, button: "重试")
         case let .closed(message):
             notice("连接已断开", message, button: "重新连接")
-        case .connected, .needPassword:
+        case let .needPassword(message):
+            ServerPasswordPrompt(message: message) { password, remember in
+                session.connect(password: password, remember: remember)
+            }
+        case .connected:
             EmptyView()
         }
     }

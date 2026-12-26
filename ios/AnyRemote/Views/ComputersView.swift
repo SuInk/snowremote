@@ -293,6 +293,7 @@ struct ComputerList: View {
             .signInSheet($signingIn)
             .sheet(item: $failure) { f in FailureSheet(name: model.dialing.name, failure: f) { model.retryUnlisted() } }
             .sheet(isPresented: $adding) { SSHHostEditor(host: SSHHost()) }
+            .presentsServers()
         }
     }
 }

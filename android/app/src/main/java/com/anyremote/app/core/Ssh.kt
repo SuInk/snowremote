@@ -14,7 +14,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import mobilecore.Core
-import mobilecore.TermSink
+import mobilecore.Mobilecore
+import mobilecore.SSHSink
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.serialization.json.Json
 import java.util.concurrent.Executors
@@ -83,6 +84,22 @@ data class SshHost(
 @Serializable
 private data class SshResult(val ok: Boolean = false, val code: String = "", val fingerprint: String = "", val message: String = "")
 
+/// What an ssh command pasted into the add-server form says (mobilecore.ParseSSHCommand).
+@Serializable
+data class SshCommandTarget(
+    val ok: Boolean = false,
+    val addr: String = "",
+    val port: Int = 0,
+    val user: String = "",
+    @kotlinx.serialization.SerialName("key_file") val keyFile: String = "",
+    val message: String = "",
+) {
+    companion object {
+        fun parse(text: String): SshCommandTarget =
+            runCatching { sshJson.decodeFromString(serializer(), Mobilecore.parseSSHCommand(text)) }.getOrDefault(SshCommandTarget())
+    }
+}
+
 /// The servers added on this phone, and the one SSH terminal open.
 class SshModel(private val core: Core?, private val scope: CoroutineScope) {
     var hosts by mutableStateOf<List<SshHost>>(emptyList())
@@ -146,7 +163,7 @@ class SshModel(private val core: Core?, private val scope: CoroutineScope) {
 
 /// One SSH terminal: connecting (with the questions that takes), connected, or ended.
 class SshSession(val host: SshHost, private val core: Core, private val scope: CoroutineScope) {
-    enum class Phase { WAITING, CONNECTING, CONNECTED, CLOSED, FAILED }
+    enum class Phase { WAITING, CONNECTING, CONNECTED, RECONNECTING, CLOSED, FAILED }
 
     sealed interface Ask {
         data class Password(val message: String) : Ask
@@ -159,6 +176,9 @@ class SshSession(val host: SshHost, private val core: Core, private val scope: C
     var ask by mutableStateOf<Ask?>(null)
         private set
     var failure by mutableStateOf<String?>(null)
+        private set
+    /// Which try to reconnect is next or under way, while RECONNECTING.
+    var attempt by mutableStateOf(0)
         private set
     /// The key was refused: offer to show it.
     var keyRefused by mutableStateOf(false)
@@ -180,7 +200,7 @@ class SshSession(val host: SshHost, private val core: Core, private val scope: C
         cols = c; rows = r
         terminal.emulator.resize(c, r)
         terminal.version++
-        if (phase == Phase.CONNECTED) core.sshResize(c.toLong(), r.toLong())
+        if (phase == Phase.CONNECTED || phase == Phase.RECONNECTING) core.sshResize(c.toLong(), r.toLong())
         if (phase == Phase.WAITING) connect()
     }
 
@@ -191,7 +211,8 @@ class SshSession(val host: SshHost, private val core: Core, private val scope: C
         keyRefused = false
         phase = Phase.CONNECTING
         val gen = ++generation
-        val sink = object : TermSink {
+        var early: (() -> Unit)? = null // heard before openSSH returned
+        val sink = object : SSHSink {
             override fun onOutput(data: ByteArray) {
                 if (gen != generation) return
                 terminal.emulator.feed(data)
@@ -201,8 +222,12 @@ class SshSession(val host: SshHost, private val core: Core, private val scope: C
                 }
             }
 
-            override fun onClosed() {
-                main.post { if (gen == generation && phase == Phase.CONNECTED) phase = Phase.CLOSED }
+            override fun onState(name: String, tries: Long, result: String) {
+                main.post {
+                    if (gen != generation) return@post
+                    val apply = { linkChanged(name, tries.toInt(), result) }
+                    if (phase == Phase.CONNECTING) early = apply else apply()
+                }
             }
         }
         val pw = password
@@ -216,21 +241,56 @@ class SshSession(val host: SshHost, private val core: Core, private val scope: C
                 rememberPw = false
                 phase = Phase.CONNECTED
                 core.sshResize(cols.toLong(), rows.toLong())
+                early?.invoke()
                 return@launch
             }
-            when (r.code) {
-                "need-password" -> ask = Ask.Password(r.message)
-                "unknown-host" -> ask = Ask.UnknownHost(r.fingerprint, r.message)
-                "host-changed" -> ask = Ask.HostChanged(r.fingerprint, r.message)
-                else -> {
-                    password = ""
-                    rememberPw = false
-                    keyRefused = r.code == "auth" && host.usesKey
-                    failure = r.message.ifEmpty { "连接失败" }
-                    phase = Phase.FAILED
+            refused(r)
+        }
+    }
+
+    private fun refused(r: SshResult) {
+        when (r.code) {
+            "need-password" -> ask = Ask.Password(r.message)
+            "unknown-host" -> ask = Ask.UnknownHost(r.fingerprint, r.message)
+            "host-changed" -> ask = Ask.HostChanged(r.fingerprint, r.message)
+            else -> {
+                password = ""
+                rememberPw = false
+                keyRefused = r.code == "auth" && host.usesKey
+                failure = r.message.ifEmpty { "连接失败" }
+                phase = Phase.FAILED
+            }
+        }
+    }
+
+    /// The open terminal's connection dropped, is back, or ended for good (mobilecore.SSHSink).
+    private fun linkChanged(name: String, tries: Int, result: String) {
+        if (phase != Phase.CONNECTED && phase != Phase.RECONNECTING) return
+        when (name) {
+            "open" -> phase = Phase.CONNECTED
+            "reconnecting" -> { attempt = tries; phase = Phase.RECONNECTING }
+            else -> {
+                val r = runCatching { json.decodeFromString(SshResult.serializer(), result) }.getOrNull()
+                if (r != null && r.code != "error") {
+                    phase = Phase.CONNECTING // as the first time: the questions show over it
+                    refused(r)
+                } else {
+                    // Out of reach, or the shell ended: what the terminal printed stays readable.
+                    failure = r?.message
+                    phase = Phase.CLOSED
                 }
             }
         }
+    }
+
+    /// The app is back in front, or the user asks to reconnect now.
+    fun wake() {
+        if (phase == Phase.CONNECTED || phase == Phase.RECONNECTING) core.wakeSSH()
+    }
+
+    /// Gives up on reconnecting.
+    fun stopReconnecting() {
+        scope.launch(sshThread) { core.closeSSH() }
     }
 
     fun withPassword(pw: String, remember: Boolean = false) {

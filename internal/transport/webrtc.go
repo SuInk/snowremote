@@ -107,6 +107,9 @@ func sharedWebRTCAPI() *webrtc.API {
 		var se webrtc.SettingEngine
 		// Dual-stack UDPv4 + native IPv6 UDP hole-punching; skip slow TCP candidate gathering.
 		se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6})
+		if n, err := newPhysNet(); err == nil {
+			se.SetNet(n)
+		}
 		se.SetInterfaceFilter(isPhysicalICEInterface)
 		se.SetIPFilter(isLocalICEIP)
 		se.SetRemoteIPFilter(isRemoteICEIP)
@@ -152,6 +155,7 @@ type Peer struct {
 	onFrame     func(protocol.VideoFrame)
 	onInput     func(protocol.InputEvent)
 	onCandidate func(protocol.WebRTCCandidatePayload)
+	lastTried   atomic.Pointer[string] // what tried said last while it was still trying
 	onState     func(connected bool)
 
 	candMu          sync.Mutex
@@ -733,11 +737,23 @@ func (p *Peer) bindPeerEvents() {
 		if prev != isConn && p.onState != nil {
 			p.onState(isConn)
 		}
-		if st == webrtc.PeerConnectionStateFailed {
-			log.Printf("[webrtc] no direct way: %s", p.tried())
+		switch st {
+		case webrtc.PeerConnectionStateConnecting:
+			// Looked at while it tries: ICE forgets the addresses as it gives up.
+			time.AfterFunc(triedAfter, func() {
+				if t := p.tried(); !p.connected.Load() {
+					p.lastTried.Store(&t)
+				}
+			})
+		case webrtc.PeerConnectionStateFailed:
+			if t := p.lastTried.Load(); t != nil {
+				log.Printf("[webrtc] no direct way: %s", *t)
+			}
 		}
 	})
 }
+
+const triedAfter = 5 * time.Second // ICE gives up after 14, see SetICETimeouts
 
 // tried counts the ways that were tried, by the kinds of address at both ends: no addresses.
 func (p *Peer) tried() string {
