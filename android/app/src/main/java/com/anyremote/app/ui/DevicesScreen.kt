@@ -140,6 +140,7 @@ import com.anyremote.app.stream.QualityMenu
 import com.anyremote.app.stream.StreamQuality
 import com.anyremote.app.stream.sound
 import com.anyremote.app.stream.streamEvents
+import com.anyremote.app.core.say
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -163,7 +164,7 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
     val bar = rememberPageBar()
     Scaffold(
         topBar = {
-            if (!arranging) TabTopBar("电脑", bar, "搜索电脑或服务器", sorts = false) {
+            if (!arranging) TabTopBar(say("电脑", "Computers"), bar, "搜索电脑或服务器", sorts = false) {
                 // Of the whole list, so here and not in a card's ⋯.
                 if (all.isNotEmpty() || model.computerGroups.isNotEmpty()) {
                     IconButton(onClick = { arrange(true) }) { Icon(Icons.Filled.Checklist, "排序和多选") }
@@ -342,24 +343,19 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, query: String =
                 "没有找到「$query」", color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
             )
-            if (query.isEmpty() && mine.isEmpty() && nearbyOnly.isEmpty() && current.isEmpty()) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(top = 96.dp)) {
-                    Icon(Icons.Outlined.Laptop, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(44.dp))
-                    Spacer(Modifier.height(12.dp))
-                    Text("附近还没找到电脑", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        if (model.offAccounts) "手机和电脑连同一个 Wi-Fi，电脑上开着 AnyRemote，就会出现在这里。"
-                        else "确认电脑上开着 AnyRemote、登录了同一个 AnyRemote 账号或 Tailscale 账号。",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
-                    )
-                }
-            }
+            // Never had a computer: how to get one here, in place of an empty list. Signed in, once the
+            // account's computers have had their time to come.
+            val guide = query.isEmpty() && mine.isEmpty() && nearbyOnly.isEmpty() && current.isEmpty() && model.saved.isEmpty() &&
+                model.computerGroups.isEmpty() && model.ssh.hosts.isEmpty()
+            val asking = model.account.signedIn && model.account.status == null
+            var waited by remember(model.account.signedIn) { mutableStateOf(false) }
+            LaunchedEffect(model.account.signedIn) { delay(4000); waited = true }
+            if (guide && (!asking || waited)) SetupGuide(SetupSteps.way(model.account.signedIn, model.tailnet.status.running)) { signingIn = true }
             // A failure no row owns: its label, and the panel, as a card has them.
             model.unlistedFailure?.let { f ->
                 Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable { failure = f }.padding(horizontal = 8.dp, vertical = 12.dp)) { FailureLabel(f.label) }
             }
-            if (model.offAccounts && query.isEmpty()) TextButton(enabled = !arranging, onClick = { signingIn = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("登录，在外面也能连") }
+            if (model.offAccounts && query.isEmpty() && !guide) TextButton(enabled = !arranging, onClick = { signingIn = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(say("登录，在外面也能连", "Sign in to connect from anywhere")) }
             // Servers without AnyRemote, over SSH: only on 设备.
             // In 编辑 they stay, but a stray tap doesn't open one.
             if (servers) Box(
@@ -688,7 +684,7 @@ private fun GroupSection(model: AppModel, g: String?, rows: List<Computer>, ask:
                 .combinedClickable(onLongClick = { menu = true }) { model.setGroupOpen(g, !open) }
                 .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
         ) {
-            Text("${g ?: "我的设备"} ${rows.size}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            Text("${g ?: say("我的设备", "My computers")} ${rows.size}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
             Icon(
                 if (open) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 if (open) "收起" else "展开", tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -766,7 +762,7 @@ private fun NewComputerRow(model: AppModel, c: Computer, edit: RowEdit? = null) 
     val dialing = model.dialing(c)
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().then(if (edit != null) Modifier.toggleable(edit.ticked, role = Role.Checkbox) { edit.toggle() } else Modifier.clickable(enabled = failed != null) { why = failed })
+        modifier = Modifier.fillMaxWidth().then(if (edit != null) Modifier.toggleable(edit.ticked, role = Role.Checkbox) { edit.toggle() } else Modifier.clickable(enabled = !dialing) { if (failed != null) why = failed else model.switchTo(c) })
             .padding(start = 16.dp, end = if (dialing && edit == null) 4.dp else 16.dp, top = 10.dp, bottom = 10.dp), // ⋯ brings its own room
     ) {
         if (edit != null) RowTick(edit) else Icon(Icons.Outlined.Laptop, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
@@ -775,7 +771,8 @@ private fun NewComputerRow(model: AppModel, c: Computer, edit: RowEdit? = null) 
             if (failed != null) FailureLabel(failed.label)
             Text(c.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val code = if (model.connection.host.hostId == c.id) model.connection.approvalCode else ""
-            if (failed == null) Text(if (code.isNotEmpty()) "在电脑上点允许，核对数字 $code" else if (dialing) model.connectingText else c.reachText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (failed == null) Text(if (code.isNotEmpty()) say("请在电脑上点允许 ", "Click Allow on the computer ") + code else if (dialing) model.connectingText
+                else if (c.reach == Computer.Reach.LAN) say("局域网", "Same Wi-Fi") else c.reachText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (edit != null) RowHandle(edit, c.name)
         else if (dialing) {
@@ -790,7 +787,7 @@ private fun NewComputerRow(model: AppModel, c: Computer, edit: RowEdit? = null) 
                 }
             }
         }
-        else FilledTonalButton(onClick = { model.switchTo(c) }) { Text("连接") }
+        else FilledTonalButton(onClick = { model.switchTo(c) }) { Text(say("连接", "Connect")) }
     }
 }
 
@@ -804,31 +801,22 @@ private fun FailureLabel(text: String, color: Color = MaterialTheme.colorScheme.
     }
 }
 
-/// The computer is asking its person whether to let this phone in: the digits both show, and that an
-/// account does without a code. Closed, the digits are still on the computer's card.
+/// The computer is asking its person whether to let this phone in: the digits both show, and nothing
+/// else to do on the phone. Closed, the digits are still on the computer's card.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AskingSheet(model: AppModel) {
-    // Kept here, not in the panel: signing in goes on though the computer has answered.
-    var signingIn by remember { mutableStateOf(false) }
-    if (signingIn) SignInPage(model) { signingIn = false }
-    if (!model.asking || signingIn) return
+    if (!model.asking) return
     ModalBottomSheet(onDismissRequest = { model.asking = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 16.dp)) {
-            Text("在电脑上点「允许」", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text(say("在电脑上点「允许」", "Click Allow on the computer"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
-            Text("电脑上显示的也是这六个数字", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(say("电脑上显示的也是这六个数字", "It shows the same six digits"), color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
                 model.connection.approvalCode, style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 24.dp),
             )
-            if (!model.account.signedIn) {
-                Text("登录 AnyRemote 账号就不用配对码，第一次仍要在电脑上点「允许」。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(12.dp))
-                Button(onClick = { signingIn = true }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("登录") }
-                Spacer(Modifier.height(10.dp))
-            }
-            FilledTonalButton(onClick = { model.asking = false; model.disconnect() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("取消连接") }
+            FilledTonalButton(onClick = { model.asking = false; model.disconnect() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("取消连接", "Cancel")) }
         }
     }
 }
@@ -854,7 +842,7 @@ internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, clos
                 Text(f.tip, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.height(24.dp))
-            Button(onClick = { close(); retry() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("重新连接") }
+            Button(onClick = { close(); retry() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("重新连接", "Reconnect")) }
             instead?.let { (title, open) ->
                 Spacer(Modifier.height(10.dp))
                 FilledTonalButton(onClick = { close(); open() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(title) }
@@ -862,11 +850,11 @@ internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, clos
             if (f.offerTailscale && !model.tailnet.status.running) {
                 val context = LocalContext.current
                 Spacer(Modifier.height(10.dp))
-                FilledTonalButton(onClick = { close(); model.tailnet.login(context) }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("用 Tailscale 登录") }
+                FilledTonalButton(onClick = { close(); model.tailnet.login(context) }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("用 Tailscale 登录", "Sign in with Tailscale")) }
             }
             if (f.offerSignIn && !model.account.signedIn) {
                 Spacer(Modifier.height(10.dp))
-                FilledTonalButton(onClick = { signingIn = true }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("登录") }
+                FilledTonalButton(onClick = { signingIn = true }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("登录", "Sign in")) }
             }
             if (f.offerFeedback) FeedbackLink(modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp)) { feedback = true }
         }

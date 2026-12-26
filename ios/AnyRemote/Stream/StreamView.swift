@@ -34,6 +34,12 @@ struct StreamView: View {
     /// 铺满: the whole desktop's picture goes down to the phone's edge, and the toolbar comes over it when
     /// asked for (BarTab), until the picture is touched.
     @State private var barOut = false
+    @AppStorage(GestureHint.key) private var hintSeen = false
+    /// The first desktop ever seen, once there is a picture to use.
+    private var hints: Bool {
+        !hintSeen && session.target.isDesktop && session.pointer && session.hasPicture && split == nil
+            && !lockCovers && busyText(session) == nil
+    }
     private var fills: Bool { session.target.isDesktop && session.fill && session.mode != .handheld && split == nil }
     private var barShown: Bool { !fills || barOut || typing || skydive || voice.phase != .idle }
 
@@ -123,6 +129,10 @@ struct StreamView: View {
         .animation(.spring(response: 0.35), value: model.upload)
         .animation(.spring(response: 0.35), value: model.clipNotice)
         .animation(.spring(response: 0.35), value: model.gotNotice)
+        .overlay {
+            if hints { GestureHintCard(arrow: !barShown) { hintSeen = true }.ignoresSafeArea().transition(.opacity) }
+        }
+        .animation(.easeOut(duration: 0.2), value: hints)
         .animation(.easeOut(duration: 0.2), value: barShown)
         .persistentSystemOverlays(barShown ? .automatic : .hidden)
         .background(Color.black)

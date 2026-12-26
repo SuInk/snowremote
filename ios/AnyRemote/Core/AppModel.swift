@@ -131,10 +131,6 @@ final class AppModel: ObservableObject {
     @Published var connectPrompt: ConnectPrompt?
     /// The digits to compare are up in a panel (AskingSheet), while the computer asks its person.
     @Published var asking = false
-    /// Signing in from that panel: it stays until that is done, though the computer has answered.
-    @Published var askingSignIn = false {
-        didSet { if oldValue, !askingSignIn, connection.approvalCode.isEmpty { asking = false } }
-    }
     /// Unlocking the computer's screen: the last news, what is saved, and the password sheet.
     @Published private(set) var unlockStatus: UnlockStatus?
     /// Goes up each time unlocking fails: what shakes watches it.
@@ -405,7 +401,12 @@ final class AppModel: ObservableObject {
             self?.bonjourNearby = list
             self?.mergeNearby()
         }
-        services.onChange = { [weak self] in if self?.foundServices != $0 { self?.foundServices = $0 } }
+        services.onChange = { [weak self] in
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["ANYREMOTE_TEST_NEARBY"] != nil { return }
+            #endif
+            if self?.foundServices != $0 { self?.foundServices = $0 }
+        }
         bonjour.onDenied = { [weak self] off in
             if self?.localNetworkOff != off { self?.localNetworkOff = off }
         }
@@ -415,6 +416,7 @@ final class AppModel: ObservableObject {
             if saved.count != list.count { persistSaved() }
             for item in saved { loadScreenStill(item.hostID) }
         }
+        GestureHint.skipIfUsed(!saved.isEmpty)
         for id in seenNearby.keys { loadScreenStill(id) }
         loadSSHHosts()
         startTailnetIfOn()
@@ -422,6 +424,11 @@ final class AppModel: ObservableObject {
         // `-startTab settings` on the launch command line (devicectl, Xcode): open on 设置.
         if UserDefaults.standard.string(forKey: "startTab") == "settings" { tab = .me }
         #if DEBUG
+        // Tests only: signed in to an account with no computer on it, without asking the service.
+        if ProcessInfo.processInfo.environment["ANYREMOTE_TEST_ACCOUNT"] != nil {
+            signedIn = true
+            account = try? JSONDecoder().decode(AccountStatus.self, from: Data(#"{"device_status":"active"}"#.utf8))
+        }
         // Tests only: connect straight to a computer and show its desktop (simctl launch with
         // SIMCTL_CHILD_ANYREMOTE_TEST_CONNECT=host:port).
         if let ep = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_CONNECT"], !ep.isEmpty {
@@ -559,6 +566,13 @@ final class AppModel: ObservableObject {
         }
         let me = deviceID
         let before = Set(nearby.map(\.hostID))
+        #if DEBUG
+        // Tests only: these computers instead of what is really found on this network ("[]": none).
+        if let raw = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_NEARBY"] {
+            let list = (try? JSONDecoder().decode([NearbyHost].self, from: Data(raw.utf8))) ?? []
+            byID = Dictionary(list.map { ($0.hostID, $0) }) { a, _ in a }
+        }
+        #endif
         nearby = byID.values.filter { $0.hostID != me }.sorted { $0.name < $1.name }
         // Remembered by the name it has now, for when it is offline.
         var known = saved
@@ -598,7 +612,7 @@ final class AppModel: ObservableObject {
             if s.phase != was, !arranging.isEmpty { arranging = [] }
             if s.phase != was, !goneWindows.isEmpty { goneWindows = [] }
             if !s.approvalCode.isEmpty, s.approvalCode != code { asking = true }
-            if s.approvalCode.isEmpty, !askingSignIn { asking = false }
+            if s.approvalCode.isEmpty { asking = false }
             failureCleared = false
             updateOnTop()
             if s.phase == .failed, s.errorCode == MobilecoreErrCodeNetwork, !quietFailure {

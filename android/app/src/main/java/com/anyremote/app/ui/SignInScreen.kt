@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import com.anyremote.app.R
 import com.anyremote.app.core.ACCOUNT_SERVICE
 import com.anyremote.app.core.AppModel
+import com.anyremote.app.core.say
 
 /// One way to sign in on the sign-in page.
 private class SignInWay(val key: String, val name: String, val icon: @Composable () -> Unit, val start: () -> Unit)
@@ -137,12 +138,12 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null) {
             }
             Icon(painterResource(R.drawable.ic_launcher), null, tint = Color.Unspecified, modifier = Modifier.padding(top = 12.dp).size(60.dp).clip(RoundedCornerShape(14.dp)))
             Text(
-                if (acct.usingExisting) "用原来的方式登录" else "连接你的电脑",
+                if (acct.usingExisting) "用原来的方式登录" else say("连接你的电脑", "Connect your computer"),
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = tint, modifier = Modifier.padding(top = 16.dp),
             )
             Text(
                 if (acct.usingExisting) "登录后，${wayName(acct.newWay?.provider ?: "")} 也会绑上，以后两种方式都能用"
-                else "手机和电脑登录同一个 Tailscale 账号，\n在外面也能直接连上",
+                else say("手机和电脑登录同一个 Tailscale 账号，\n在外面也能直接连上", "Use the same Tailscale account on both\nto connect from anywhere"),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 6.dp),
             )
@@ -154,11 +155,11 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null) {
                 ) {
                     Icon(if (tn.status.running) Icons.Outlined.CheckCircle else Icons.Outlined.Hub, null, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(10.dp))
-                    Text(if (tn.status.running) "Tailscale 已连接" else "用 Tailscale 登录", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(if (tn.status.running) say("Tailscale 已连接", "Tailscale is connected") else say("用 Tailscale 登录", "Sign in with Tailscale"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 }
                 Row(Modifier.padding(top = 26.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     HorizontalDivider(Modifier.weight(1f))
-                    Text("或者用 AnyRemote 账号同步电脑列表", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(say("或者用 AnyRemote 账号同步电脑列表", "Or use an AnyRemote account"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     HorizontalDivider(Modifier.weight(1f))
                 }
             }
@@ -179,7 +180,7 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null) {
                 Spacer(Modifier.height(12.dp))
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth())
             }
-            TextButton(onClick = { own = true }, modifier = Modifier.padding(top = 16.dp)) { Text("用自己的网络（Headscale、WireGuard 等）") }
+            TextButton(onClick = { own = true }, modifier = Modifier.padding(top = 16.dp)) { Text(say("用自己的网络（Headscale、WireGuard 等）", "Use your own network (Headscale, WireGuard…)")) }
             Row(Modifier.padding(top = 24.dp), verticalAlignment = Alignment.CenterVertically) {
                 val faint = MaterialTheme.colorScheme.outline
                 val small = MaterialTheme.typography.labelMedium

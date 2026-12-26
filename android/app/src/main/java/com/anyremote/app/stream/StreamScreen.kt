@@ -373,6 +373,9 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     // 铺满: the picture goes down to the phone's edge, and the toolbar comes over it when asked for
     // (BarTab), until the picture is touched.
     var barOut by remember(target.windowId) { mutableStateOf(false) }
+    // What the fingers do, over the first desktop ever seen, once there is a picture to use.
+    var hintSeen by remember { mutableStateOf(prefs.getBoolean(com.anyremote.app.core.GESTURE_HINT_KEY, false)) }
+    var ready by remember(target.windowId) { mutableStateOf(false) }
     val fills = isDesktop && fill && split == null
     val barShown = !fills || barOut || typing || skydive || !voice.isIdle || LiveMicrophone.active || askMic
     fun touched() {
@@ -516,6 +519,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     onStarted = { mainStarts++ },
                     onResized = { mainResized = it },
                     onLeave = { model.streaming = null },
+                    onReady = { ready = it },
                     network = networkStatus(), networkPinned = networkPinned,
                     input = mainInput,
                 )
@@ -648,6 +652,12 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             onDismiss = { networkShown = false },
         )
         if (!barShown) BarTab(Modifier.align(Alignment.CenterEnd)) { barOut = true }
+        androidx.compose.animation.AnimatedVisibility(!hintSeen && isDesktop && pointer && ready && split == null, enter = fadeIn(), exit = fadeOut()) {
+            com.anyremote.app.ui.GestureHintCard(arrow = !barShown) {
+                hintSeen = true
+                prefs.edit().putBoolean(com.anyremote.app.core.GESTURE_HINT_KEY, true).apply()
+            }
+        }
         val above = with(LocalDensity.current) { barHeight.toDp() } + 8.dp
         // On its side the phone has little height: what doesn't fit is scrolled to.
         val panelMax = (LocalConfiguration.current.screenHeightDp.dp - above - 40.dp).coerceAtLeast(160.dp)
@@ -1275,6 +1285,8 @@ private fun ColumnScope.StreamPane(
     input: InputSender,
     onClose: (() -> Unit)? = null,
     onLeave: () -> Unit = {},
+    /// There is a picture, and nothing over it.
+    onReady: (Boolean) -> Unit = {},
     onStarted: () -> Unit = {},
     onResized: (Boolean) -> Unit = {},
     followStarts: Int = 0,
@@ -1998,6 +2010,8 @@ private fun ColumnScope.StreamPane(
             target.windowId in model.arranging -> "正在调整窗口…"
             else -> null
         }
+        val ready = busy == null && !lockShown && (videoSize != IntSize.Zero || jpeg != null)
+        LaunchedEffect(ready) { onReady(ready) }
         // Closed on the computer: nothing more comes of it.
         val gone = !lockShown && model.connection.answers && target.windowId in model.goneWindows
         // Nothing done here reaches the computer. Closed, it is said again the next time.

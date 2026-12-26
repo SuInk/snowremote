@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.HostInfo
+import com.anyremote.app.core.say
 import com.anyremote.app.stream.StreamScreen
 
 @Composable
@@ -67,10 +68,10 @@ fun Root(model: AppModel) {
         Scaffold(
             bottomBar = {
                 if (!arranging) NavigationBar {
-                    TabItem(model, AppModel.Tab.DEVICES, "电脑", Icons.Outlined.Laptop, if (model.newNearby) -1 else 0)
-                    TabItem(model, AppModel.Tab.WINDOWS, "窗口", Icons.Outlined.WebAsset, model.windowsNeedingYou)
-                    TabItem(model, AppModel.Tab.TERMINALS, "终端", Icons.Outlined.Terminal, model.terminalsNeedingYou)
-                    TabItem(model, AppModel.Tab.SETTINGS, "设置", Icons.Outlined.Settings, if (model.account.approvals.isNotEmpty() || model.tailnet.status.state == "error") -1 else 0)
+                    TabItem(model, AppModel.Tab.DEVICES, say("电脑", "Computers"), Icons.Outlined.Laptop, if (model.newNearby) -1 else 0)
+                    TabItem(model, AppModel.Tab.WINDOWS, say("窗口", "Windows"), Icons.Outlined.WebAsset, model.windowsNeedingYou)
+                    TabItem(model, AppModel.Tab.TERMINALS, say("终端", "Terminal"), Icons.Outlined.Terminal, model.terminalsNeedingYou)
+                    TabItem(model, AppModel.Tab.SETTINGS, say("设置", "Settings"), Icons.Outlined.Settings, if (model.account.approvals.isNotEmpty() || model.tailnet.status.state == "error") -1 else 0)
                 }
             },
         ) { inner ->

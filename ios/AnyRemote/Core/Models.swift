@@ -888,36 +888,38 @@ struct ConnectFailure: Identifiable, Equatable {
     init(_ s: ConnectionState, signedOut: Bool, onTailscale: Bool = false) {
         switch s.errorCode {
         case MobilecoreErrCodeNotOnAccount:
-            label = "需登录"
-            reason = signedOut ? "手机和电脑要登录同一个账号。" : "这台电脑没登录你的账号。"
+            label = say("需登录", "Sign in")
+            reason = signedOut ? say("手机和电脑要登录同一个账号。", "Sign in to the same account on both.")
+                : say("这台电脑没登录你的账号。", "This computer isn't signed in to your account.")
             tip = ""
             offerSignIn = signedOut
             answered = true
             offerTailscale = false
         case MobilecoreErrCodeWrongHost:
-            label = "不是这台"
-            reason = "这个地址上不是你要连的电脑，已停止连接。"
-            tip = "电脑重装过的话，删掉它再重新添加。"
+            label = say("不是这台", "Not this one")
+            reason = say("这个地址上不是你要连的电脑，已停止连接。", "Another computer answered at this address, so it stopped.")
+            tip = say("电脑重装过的话，删掉它再重新添加。", "If you reinstalled the computer, delete it here and add it again.")
             offerSignIn = false
             answered = false
             offerTailscale = false
             offerFeedback = true
         case MobilecoreErrCodeDenied:
-            label = "连不上"
+            label = say("连不上", "Can't connect")
             // An older computer says it at length.
-            reason = s.errorMessage.contains("被允许") || s.errorMessage.contains("还没在") ? "电脑上还没点「允许」。" : s.errorMessage
-            tip = s.errorMessage.contains("太旧") ? "" : "过半分钟再点「重新连接」。"
+            reason = s.errorMessage.contains("被允许") || s.errorMessage.contains("还没在") ? say("电脑上还没点「允许」。", "Allow wasn't clicked on the computer.") : s.errorMessage
+            tip = s.errorMessage.contains("太旧") ? "" : say("过半分钟再点「重新连接」。", "Wait half a minute, then tap Reconnect.")
             offerSignIn = false
             answered = true
             offerTailscale = false
         default:
             var t = s.errorMessage
             for p in ["连不上：", "连接失败："] where t.hasPrefix(p) { t.removeFirst(p.count) }
-            label = "连不上"
-            reason = t
+            label = say("连不上", "Can't connect")
             let self_ = s.errorCode == MobilecoreErrCodeSelf
+            // The core says why in Chinese.
+            reason = say(t, self_ ? "That is this phone." : "The computer may be off, or not on this network.")
             offerTailscale = !self_ && !onTailscale
-            tip = self_ ? "" : "看看电脑是不是开着、连着网。"
+            tip = self_ ? "" : say("看看电脑是不是开着、连着网。", "Check that it is on and online.")
             offerSignIn = false
             answered = false
             offerFeedback = !self_

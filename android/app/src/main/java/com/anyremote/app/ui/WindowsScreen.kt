@@ -117,6 +117,7 @@ import com.anyremote.app.core.HostInfo
 import com.anyremote.app.core.StateSnapshot
 import com.anyremote.app.core.TermSession
 import com.anyremote.app.core.WindowInfo
+import com.anyremote.app.core.say
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -133,7 +134,7 @@ fun WindowsScreen(model: AppModel) {
     val none = snap == null && others.isEmpty()
     Scaffold(
         topBar = {
-            TabTopBar("窗口", bar, "搜索应用或窗口", sorts = !none) {
+            TabTopBar(if (none) say("窗口", "Windows") else "窗口", bar, "搜索应用或窗口", sorts = !none) {
                 IconButton(onClick = { picking = snap?.let { computerOf(model, it.host) } }, enabled = snap != null) { Icon(Icons.Filled.Add, "选要显示的应用") }
             }
         },
@@ -702,44 +703,5 @@ private fun EmptyWindows(model: AppModel, snapshot: StateSnapshot) {
         Spacer(Modifier.height(20.dp))
         val d = snapshot.displays.firstOrNull { it.main } ?: snapshot.displays.firstOrNull()
         if (d != null) Button(onClick = { model.open(d) }) { Text("看整个桌面") }
-    }
-}
-
-/// No computer yet, on its way, or it didn't work.
-@Composable
-fun NotConnected(model: AppModel) {
-    val c = model.connection
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.fillMaxSize().padding(top = 140.dp, start = 32.dp, end = 32.dp),
-    ) {
-        when (c.phase) {
-            ConnectionState.PHASE_CONNECTING -> {
-                CircularProgressIndicator(Modifier.size(36.dp))
-                val why = model.connectingText
-                if (why.isNotEmpty()) {
-                    Spacer(Modifier.height(16.dp))
-                    Text(why, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                }
-            }
-            else -> {
-                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.size(72.dp)) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Outlined.DesktopWindows, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp))
-                    }
-                }
-                Spacer(Modifier.height(16.dp))
-                Text("没有连接电脑", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(6.dp))
-                val failed = !model.quietFailure && c.phase == ConnectionState.PHASE_FAILED && c.errorMessage.isNotEmpty()
-                Text(
-                    if (failed) c.errorMessage else "在电脑上装好 AnyRemote，同一个 Wi-Fi 下会自动出现。",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                )
-                Spacer(Modifier.height(20.dp))
-                Button(onClick = { model.tab = AppModel.Tab.DEVICES }) { Text("选择电脑") }
-            }
-        }
     }
 }

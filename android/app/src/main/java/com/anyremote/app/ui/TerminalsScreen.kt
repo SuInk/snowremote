@@ -55,6 +55,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Laptop
 import androidx.compose.ui.text.style.TextAlign
 import com.anyremote.app.core.tools
+import com.anyremote.app.core.say
 
 private val TermSession.name: String get() = title.ifEmpty { "终端" }
 
@@ -70,7 +71,7 @@ fun TerminalsScreen(model: AppModel) {
     val none = snap == null && others.isEmpty() && model.ssh.hosts.isEmpty()
     Scaffold(
         topBar = {
-            TabTopBar("终端", bar, "搜索终端或服务器", sorts = !none) {
+            TabTopBar(if (none) say("终端", "Terminal") else "终端", bar, "搜索终端或服务器", sorts = !none) {
                 IconButton(onClick = { addingSsh = true }) { Icon(Icons.Filled.Add, "添加 SSH 服务器") }
             }
         },

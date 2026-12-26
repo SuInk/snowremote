@@ -104,9 +104,12 @@ class MainActivity : ComponentActivity() {
     /// Debug builds only, for testing without a Tailscale sign-in:
     ///   adb shell am start -n com.anyremote.app/.ui.MainActivity --es testPin <code> --es testHost <host:port>
     /// against a computer started with `anyremoted -pin <code>`. An empty testPin asks the person at the
-    /// computer instead, as tapping it does.
+    /// computer instead, as tapping it does. --es testNearby '<JSON>' has these computers found nearby, and
+    /// --ez testAccount true an account with none on it.
     private fun testConnect(intent: Intent?) {
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return
+        intent?.getStringExtra("testNearby")?.let { model.testNearby(it) }
+        if (intent?.getBooleanExtra("testAccount", false) == true) model.account.testSignedIn()
         val pin = intent?.getStringExtra("testPin") ?: return
         val host = intent.getStringExtra("testHost") ?: return
         if (pin.isEmpty()) return model.connect(host, ask = true)
