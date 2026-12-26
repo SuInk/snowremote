@@ -30,14 +30,14 @@ import (
 // that computer in tabs (viewer_tabs.go). That app's other windows open in the same viewer
 // (app_viewers.go). Closing it ends the stream and the viewer with it.
 
-// viewerSpawns says whether this app opens remote windows in viewers: any desktop main window does
-// when running as a real app window (not a viewer itself, phone layout, or headless go test).
+// viewerSpawns says whether this app opens remote windows in viewers: any desktop main window does,
+// however narrow, when running as a real app window (not a viewer itself, or headless go test).
 //
 // On Windows and Linux not when only the app's own Tailscale node reaches the computer: a viewer
 // would start that node a second time, the two would take the connection from each other, and it
 // would load for good. The window opens in this one then, over the connection there is.
 func (a *App) viewerSpawns() bool {
-	if a.viewer || !a.desktop || a.conn == nil || a.win == nil {
+	if a.viewer || !a.isDesktopClient() || a.conn == nil || a.win == nil {
 		return false
 	}
 	if runtime.GOOS == "darwin" {
@@ -314,7 +314,7 @@ func (a *App) viewerOpenTarget(snap protocol.StateSnapshot, id uint32) bool {
 				if w.AppPath == "" {
 					w.AppPath = app.AppPath
 				}
-				a.openWindowForLayout(w)
+				a.openWindowStream(w)
 				return true
 			}
 		}

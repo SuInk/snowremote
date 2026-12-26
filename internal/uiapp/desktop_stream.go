@@ -72,7 +72,7 @@ func (a *App) computeInitialStagePhysW(win protocol.WindowInfo) int {
 	}
 	sc := a.localDisplayScale()
 	cw, _ := a.win.ContentSize()
-	if !a.viewer && !a.sideHidden && a.desktop {
+	if !a.viewer && a.sideShown() {
 		cw -= int(math.Round(float64(a.sideWidth(float32(cw)))))
 	}
 	if cw < 320 && win.Bounds.Width >= 320 {
@@ -129,7 +129,7 @@ func (a *App) openDisplay(d protocol.DisplayInfo) {
 		return
 	}
 	a.leaveStreamIfOpen()
-	a.openWindowStreamWithMode(displayWindow(d), ConvertColumnSlice)
+	a.openWindowStream(displayWindow(d))
 }
 
 // displayWindow is a screen as a window to stream.
@@ -167,6 +167,9 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 			case a.viewer:
 				ui.Box(c).Width(60).Shrink(0) // the traffic lights
 				taken += 60
+			case a.narrow:
+				ui.Box(c).Width(56).Shrink(0) // the traffic lights; no room for the sidebar
+				taken += 60
 			case a.sideHidden:
 				ui.Box(c).Width(56).Shrink(0)
 				if sideToggleButton(c, "side-show", tr("展开侧栏")).Clicked() {
@@ -180,7 +183,7 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 					return
 				}
 				taken += 36
-				if a.sideHidden {
+				if a.sideHidden && !a.narrow {
 					// The sidebar's switcher is out of sight: the same menu, from the bar.
 					a.computerCapsule(c)
 					taken += 150

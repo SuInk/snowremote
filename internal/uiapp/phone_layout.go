@@ -646,7 +646,7 @@ func (a *App) renderPhoneWindowRow(c *ui.Context, hc homeComputer, it appWinItem
 	})
 	if row.Clicked() {
 		if hc.main {
-			a.openWindowStreamWithMode(win, a.settings.PortraitMode)
+			a.openWindowStream(win)
 		} else {
 			a.openHomeWindow(hc, win, false)
 		}

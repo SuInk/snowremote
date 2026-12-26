@@ -45,7 +45,6 @@ func (a *App) TriggerSavedUnlockNow() {
 	if _, saved := a.authStore.GetUnlockMeta(h.HostID); !saved {
 		a.unlockEditorOpen = true
 		if a.mode == modeWindowStream {
-			a.mobileSheetOpen = false
 		}
 		return
 	}
