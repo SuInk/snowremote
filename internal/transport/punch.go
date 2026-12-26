@@ -13,7 +13,6 @@ import (
 
 	"github.com/pion/stun/v4"
 	"github.com/pion/transport/v5"
-	"github.com/pion/transport/v5/stdnet"
 	"github.com/pion/webrtc/v4"
 
 	"anyremote/internal/protocol"
@@ -60,8 +59,12 @@ func (n *peerNet) ListenUDP(network string, local *net.UDPAddr) (transport.UDPCo
 		return nil, err
 	}
 	if a, ok := c.LocalAddr().(*net.UDPAddr); ok {
+		at := unmapped(a.AddrPort())
+		if ip, ok := netip.AddrFromSlice(local.IP); ok && at.Addr().IsUnspecified() {
+			at = unmapped(netip.AddrPortFrom(ip, at.Port())) // physNet's through a tunnel: ICE goes by the address it asked for
+		}
 		n.mu.Lock()
-		n.conns[unmapped(a.AddrPort())] = c
+		n.conns[at] = c
 		n.mu.Unlock()
 	}
 	return c, nil
@@ -71,6 +74,21 @@ func (n *peerNet) conn(local netip.AddrPort) transport.UDPConn {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.conns[local]
+}
+
+// asked is local by the address the socket was asked for with, when it says none itself.
+func (n *peerNet) asked(local netip.AddrPort) netip.AddrPort {
+	if !local.Addr().IsUnspecified() {
+		return local
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for at := range n.conns {
+		if at.Port() == local.Port() && at.Addr().Is4() {
+			return at
+		}
+	}
+	return local
 }
 
 func unmapped(a netip.AddrPort) netip.AddrPort {
@@ -132,7 +150,7 @@ type peerEnv struct {
 }
 
 var realEnv = peerEnv{
-	net:   func() (transport.Net, error) { return stdnet.NewNet() },
+	net:   func() (transport.Net, error) { return newPhysNet() },
 	nats:  &nats,
 	gate:  &sprayGate{},
 	spray: true,
@@ -210,7 +228,7 @@ func (pu *punch) noteLocal(c *webrtc.ICECandidate) {
 		pu.hosts = append(pu.hosts, at)
 	case webrtc.ICECandidateTypeSrflx:
 		if rel, err := netip.ParseAddr(c.RelatedAddress); err == nil {
-			pu.publics[netip.AddrPortFrom(rel, c.RelatedPort)] = at
+			pu.publics[pu.net.asked(netip.AddrPortFrom(rel, c.RelatedPort))] = at
 		}
 	}
 	pu.wake()
@@ -591,7 +609,7 @@ func (p *Peer) relay(way transport.UDPConn, local netip.Addr, at netip.AddrPort)
 	}
 	stop := func() { _ = near.Close(); _ = way.Close() }
 	context.AfterFunc(p.punch.ctx, stop)
-	self := unmapped(near.LocalAddr().(*net.UDPAddr).AddrPort())
+	self := netip.AddrPortFrom(local, uint16(near.LocalAddr().(*net.UDPAddr).Port))
 	p.punch.mu.Lock()
 	p.punch.relayed, p.punch.relayTo = self, at
 	p.punch.mu.Unlock()

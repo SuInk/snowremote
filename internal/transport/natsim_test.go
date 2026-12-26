@@ -201,6 +201,7 @@ type simHost struct {
 	asked6        map[[2]netip.AddrPort]bool // the IPv6 firewall: who was written to from where
 	next          uint16
 	most          int
+	wild          bool // sockets don't say their address, as physNet's through a tunnel
 }
 
 func (w *simInternet) host(r *simRouter, v4, v6 string) *simHost {
@@ -282,7 +283,12 @@ type simConn struct {
 	moved             chan struct{} // closed when the deadline changes
 }
 
-func (c *simConn) LocalAddr() net.Addr { return net.UDPAddrFromAddrPort(c.at) }
+func (c *simConn) LocalAddr() net.Addr {
+	if c.h.wild && c.at.Addr().Is4() {
+		return &net.UDPAddr{IP: net.IPv4zero, Port: int(c.at.Port())}
+	}
+	return net.UDPAddrFromAddrPort(c.at)
+}
 
 func (c *simConn) Close() error {
 	c.once.Do(func() {

@@ -47,6 +47,7 @@ type far struct {
 	v6              bool          // both have IPv6
 	v4no            bool          // the phone has IPv6 only
 	signal          time.Duration // how long a message to the other end takes
+	proxy           bool          // the phone's sockets go through a proxy app
 	others          bool          // other devices use both routers all along
 }
 
@@ -84,6 +85,7 @@ func (f far) try(t testing.TB, before bool, limit time.Duration) *outcome {
 		p4 = ""
 	}
 	o.phone, o.host = w.host(o.phoneR, p4, p6), w.host(o.hostR, "192.168.3.75", h6)
+	o.phone.wild = f.proxy
 	if f.others {
 		stop := make(chan struct{})
 		t.Cleanup(func() { close(stop) })
@@ -194,6 +196,8 @@ func TestDirectWayByNetwork(t *testing.T) {
 		{"phone varies in a range", far{phone: fromSet, computer: home}, false, true},
 		{"phone varies in a range, computer behind a carrier too", far{phone: fromSet, computer: home, carrier: &home, upnp: true}, false, true},
 		{"computer varies counting", far{phone: home, computer: counts}, false, true},
+		{"phone varies counting, through a proxy app", far{phone: counts, computer: home, proxy: true}, false, true},
+		{"computer varies counting, phone through a proxy app", far{phone: home, computer: counts, proxy: true}, false, true},
 		{"both vary counting", far{phone: counts, computer: counts}, false, true},
 		{"both vary counting, one by twos, others on both networks", far{phone: byTwos, computer: counts, others: true}, false, true},
 		{"both vary counting, slow messages", far{phone: counts, computer: byTwos, signal: 600 * time.Millisecond, others: true}, false, true},

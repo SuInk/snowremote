@@ -165,7 +165,7 @@ func stunAddrs(ctx context.Context, n transport.Net, servers []protocol.ICEServe
 			}
 			if len(found[i]) == 0 { // the network ICE uses may know better than a proxy's DNS
 				if u, err := n.ResolveUDPAddr("udp4", h); err == nil {
-					if a := unmapped(u.AddrPort()); a.Addr().Is4() && !proxyPrefix.Contains(a.Addr()) {
+					if a := unmapped(u.AddrPort()); a.Addr().Is4() { // made up is right where all goes through the proxy, see physNet
 						found[i] = append(found[i], a)
 					}
 				}

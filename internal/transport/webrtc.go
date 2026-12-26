@@ -149,6 +149,7 @@ type Peer struct {
 	onFrame     func(protocol.VideoFrame)
 	onInput     func(protocol.InputEvent)
 	onCandidate func(protocol.WebRTCCandidatePayload)
+	lastTried   atomic.Pointer[string] // what tried said last while it was still trying
 	onState     func(connected bool)
 
 	candMu          sync.Mutex
@@ -798,12 +799,27 @@ func (p *Peer) bindPeerEvents() {
 		if prev != isConn {
 			p.report()
 		}
-		if st == webrtc.PeerConnectionStateFailed {
-			log.Printf("[webrtc] no direct way: %s; %s", p.tried(), p.punch.networks())
+		switch st {
+		case webrtc.PeerConnectionStateConnecting:
+			// Looked at while it tries: ICE forgets the addresses as it gives up.
+			time.AfterFunc(triedAfter, func() {
+				if t := p.tried(); !p.connected.Load() {
+					p.lastTried.Store(&t)
+				}
+			})
+		case webrtc.PeerConnectionStateFailed:
+			t := p.lastTried.Load()
+			if t == nil {
+				now := p.tried()
+				t = &now
+			}
+			log.Printf("[webrtc] no direct way: %s; %s", *t, p.punch.networks())
 			p.reportNow(true)
 		}
 	})
 }
+
+const triedAfter = 5 * time.Second // ICE gives up after 14, see SetICETimeouts
 
 // tried counts the ways that were tried, by the kinds of address at both ends: no addresses.
 func (p *Peer) tried() string {
