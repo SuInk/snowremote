@@ -343,7 +343,11 @@ struct ComputerHeader<Trailing: View>: View {
         HStack(spacing: 7) {
             Circle().fill(on ? Color.green : Color(.tertiaryLabel)).frame(width: 7, height: 7)
             Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary).lineLimit(1)
-            Text(state).font(.footnote).foregroundStyle(Color.secondary).layoutPriority(1)
+            if state.isEmpty {
+                ProgressView().controlSize(.mini).accessibilityLabel("正在连接")
+            } else {
+                Text(state).font(.footnote).foregroundStyle(Color.secondary).layoutPriority(1)
+            }
             Spacer(minLength: 8)
             trailing
         }
@@ -882,9 +886,11 @@ struct NotConnectedView: View {
 
     var body: some View {
         ContentUnavailableView {
-            Label(model.connection.isConnecting ? "正在连接…" : "还没连接电脑", systemImage: "laptopcomputer")
-        } description: {
-            Text("先选一台电脑。")
+            if model.connection.isConnecting {
+                ProgressView().controlSize(.large).accessibilityLabel("正在连接")
+            } else {
+                Label("还没连接电脑", systemImage: "laptopcomputer")
+            }
         } actions: {
             Button("选择电脑") { model.showComputers = true }
                 .glassProminentButtonStyle()

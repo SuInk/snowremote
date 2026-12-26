@@ -1,5 +1,6 @@
 package com.anyremote.app.ui
 
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.rememberSwipeToDismissBoxState
@@ -175,15 +176,16 @@ fun ComputerHeader(name: String, state: String, on: Boolean, trailing: @Composab
         Spacer(Modifier.width(7.dp))
         Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         Spacer(Modifier.width(7.dp))
-        Text(state, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (state.isEmpty()) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+        else Text(state, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     trailing()
 }
 
-/// How a computer is, in its header.
+/// How a computer is, in its header; "" while connecting (it spins).
 fun headerState(model: AppModel, c: Computer): String = when {
     c.id in model.tools.waking -> "正在唤醒…"
-    model.connection.connecting && c.id == currentComputer(model) -> "正在连接…"
+    model.connection.connecting && c.id == currentComputer(model) -> ""
     else -> c.stateText
 }
 

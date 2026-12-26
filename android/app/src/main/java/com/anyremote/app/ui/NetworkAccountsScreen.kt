@@ -84,7 +84,7 @@ internal fun NetworkAccountsPage(model: AppModel, close: () -> Unit) {
                 val up = model.computers.first.count { it.found }
                 IconRow(
                     if (ways) Icons.Filled.CheckCircle else Icons.Filled.Error, if (ways) "在外面也能连上电脑" else "现在只能连同一个 Wi‑Fi 下的电脑",
-                    if (ways) "$up 台电脑在线" else why(model), tint = if (ways) green else MaterialTheme.colorScheme.onSurfaceVariant, chevron = false,
+                    if (ways) "$up 台电脑在线" else why(model), busy = !ways && why(model) == null, tint = if (ways) green else MaterialTheme.colorScheme.onSurfaceVariant, chevron = false,
                 )
                 if (st.state == "needs_login" && !st.active.isNullOrEmpty() && !st.authURL.isNullOrEmpty()) {
                     Divider()
@@ -135,13 +135,14 @@ internal fun NetworkAccountsPage(model: AppModel, close: () -> Unit) {
     LaunchedEffect(model.account.signedIn) { if (!model.account.signedIn && page == "account") page = null }
 }
 
-private fun why(model: AppModel): String {
+/// null while it is on its way: that spins.
+private fun why(model: AppModel): String? {
     val st = model.tailnet.status
     return when {
         !model.tailnet.on -> "Tailscale 已关闭"
         st.state == "error" -> st.error ?: "Tailscale 出错了"
         st.state == "needs_login" -> if (st.active.isNullOrEmpty()) "登录 Tailscale 后，在外面也能连" else "登录已过期，要重新登录"
-        else -> "正在连接…"
+        else -> null
     }
 }
 
@@ -232,7 +233,7 @@ private fun TailnetAccountPage(model: AppModel, close: () -> Unit) {
     if (confirming) AlertDialog(
         onDismissRequest = { confirming = false },
         title = { Text("退出「${a?.title ?: service}」？") },
-        text = { Text("退出后可以登录另一个账号。再用这个账号要重新登录。") },
+        text = { Text("再用这个账号要重新登录。") },
         confirmButton = { TextButton(onClick = { confirming = false; tn.signOut(); close() }) { Text("退出", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { confirming = false }) { Text("取消") } },
     )
@@ -356,7 +357,7 @@ private fun OtherNetworkPage(model: AppModel, close: () -> Unit) {
                     OutlinedTextField(name, { name = it }, singleLine = true, modifier = Modifier.fillMaxWidth(), label = { Text("名称（可不填）") })
                 }
             }
-            Note(if (busy) "正在连接。电脑上弹出询问时，点「允许」。" else "地址在电脑的「设置」›「设备连接」›「本机地址」里。第一次连，要在电脑上点「允许」。")
+            Note(if (busy) "电脑上弹出询问时，点「允许」。" else "地址在电脑的「设置」›「设备连接」›「本机地址」里。第一次连，要在电脑上点「允许」。")
         }
     }
 }
@@ -388,7 +389,7 @@ internal fun TwoLines(title: String, sub: String, color: Color = Color.Unspecifi
 @Composable
 internal fun IconRow(
     icon: ImageVector, title: String, sub: String? = null, value: String = "", tint: Color = MaterialTheme.colorScheme.primary,
-    chevron: Boolean = true, onClick: (() -> Unit)? = null,
+    chevron: Boolean = true, busy: Boolean = false, onClick: (() -> Unit)? = null,
 ) = Row(
     verticalAlignment = Alignment.CenterVertically,
     modifier = Modifier.fillMaxWidth().let { if (onClick != null) it.clickable(onClick = onClick) else it }.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -400,6 +401,7 @@ internal fun IconRow(
         if (sub != null) Small(sub)
     }
     if (value.isNotEmpty()) Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
     if (chevron) Chevron()
 }
 

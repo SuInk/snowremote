@@ -7,6 +7,7 @@ struct MeView: View {
     @EnvironmentObject private var model: AppModel
 
     @State private var removing: AccountDevice?
+    @AppStorage(AppModel.clipSyncKey) private var clipSync = true
 
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
@@ -33,7 +34,15 @@ struct MeView: View {
                     NavigationLink {
                         SSHCredentialsView(core: model.core)
                     } label: {
-                        Label("服务器密码和密钥", systemImage: "key")
+                        Label("密码和密钥", systemImage: "key")
+                    }
+                    Toggle(isOn: $clipSync) {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("剪贴板同步")
+                                Text("电脑上复制的文字自动放到手机").font(.footnote).foregroundStyle(Color.secondary)
+                            }
+                        } icon: { Image(systemName: "doc.on.clipboard") }
                     }
                 } footer: {
                     Text("显示方式、画质和声音跟着每台电脑走：在「电脑」页点那台电脑的「⋯」›「编辑」。底部按钮的顺序，看画面时长按那排按钮就能改。")
@@ -61,12 +70,13 @@ struct MeView: View {
             .navigationDestination(isPresented: $model.showAccount) { AccountView() }
             .refreshable { if model.signedIn { await model.refreshAccount(showError: true) } }
             .task { if model.signedIn { await model.refreshAccount() } }
-            .confirmationDialog("移除「\(removing.map(model.title) ?? "")」？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
+            .alert("移除「\(removing.map(model.title) ?? "")」？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
+                Button("取消", role: .cancel) {}
                 Button("移除", role: .destructive) {
                     if let d = removing { Task { await model.removeFromAccount(d) } }
                 }
             } message: {
-                Text("它会退出账号，允许过这台手机的电脑也不再让它连接。没允许过这台手机的电脑不会照做，要到那台电脑上移除它。")
+                Text("它会退出账号。没允许过这台手机的电脑，还要在那台电脑上移除它。")
             }
         }
     }
@@ -337,10 +347,11 @@ private struct SignedInView: View {
             Section {
                 Button("注销账号", role: .destructive) { confirmDelete = true }
                     .disabled(model.accountBusy)
-                    .confirmationDialog("注销账号？", isPresented: $confirmDelete, titleVisibility: .visible) {
+                    .alert("注销账号？", isPresented: $confirmDelete) {
+                        Button("取消", role: .cancel) {}
                         Button("注销", role: .destructive) { Task { await model.deleteAccount() } }
                     } message: {
-                        Text("登录方式、设备列表、昵称和头像会立即删除，不能恢复。账号里的 \(max(1, model.account?.devices.count ?? 1)) 台设备都会退出登录，之后要重新配对才能互相连接。")
+                        Text("账号会立即删除，不能恢复。\(max(1, model.account?.devices.count ?? 1)) 台设备都会退出登录。")
                     }
             } footer: {
                 Text("删除账号和里面的所有内容，不能恢复。")
@@ -348,8 +359,11 @@ private struct SignedInView: View {
         }
         .refreshable { await model.refreshAccount(showError: true) }
         .task { await model.refreshAccount(showError: true) }
-        .confirmationDialog("退出后，这台手机会离开账号，连电脑时又要输配对码。", isPresented: $confirmSignOut, titleVisibility: .visible) {
-            Button("退出登录", role: .destructive) { Task { await model.signOut() } }
+        .alert("退出登录？", isPresented: $confirmSignOut) {
+            Button("取消", role: .cancel) {}
+            Button("退出", role: .destructive) { Task { await model.signOut() } }
+        } message: {
+            Text("以后连电脑又要输配对码。")
         }
         .sheet(isPresented: $changePassword) { ChangePasswordSheet() }
         .sheet(isPresented: Binding(get: { model.mergeOffer != nil }, set: { if !$0 { model.mergeOffer = nil } })) {
@@ -449,12 +463,13 @@ private struct SignInMethodsSection: View {
             }
         }
         .task { await model.fetchAccountProviders() }
-        .confirmationDialog("解绑\(name(unlinking?.provider ?? ""))？", isPresented: Binding(get: { unlinking != nil }, set: { if !$0 { unlinking = nil } }), titleVisibility: .visible) {
+        .alert("解绑\(name(unlinking?.provider ?? ""))？", isPresented: Binding(get: { unlinking != nil }, set: { if !$0 { unlinking = nil } })) {
+            Button("取消", role: .cancel) {}
             Button("解绑", role: .destructive) {
                 if let i = unlinking { Task { await model.unlink(i) } }
             }
         } message: {
-            Text("解绑后不能再用它登录这个账号，以后可以重新绑定。")
+            Text("以后可以重新绑定。")
         }
         .sheet(isPresented: $settingPassword) { LinkPasswordSheet() }
     }

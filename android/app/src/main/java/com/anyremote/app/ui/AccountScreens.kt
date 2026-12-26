@@ -133,8 +133,8 @@ fun AccountGroup(model: AppModel) {
     if (confirmSignOut) {
         AlertDialog(
             onDismissRequest = { confirmSignOut = false },
-            title = { Text("退出账号？") },
-            text = { Text("这台手机会离开账号，连电脑时又要输配对码。") },
+            title = { Text("退出登录？") },
+            text = { Text("以后连电脑又要输配对码。") },
             confirmButton = { TextButton(onClick = { confirmSignOut = false; acct.signOut() }) { Text("退出", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("取消") } },
         )
@@ -143,7 +143,7 @@ fun AccountGroup(model: AppModel) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("注销账号？") },
-            text = { Text("登录方式、设备列表、昵称和头像会立即删除，不能恢复。账号里的 ${maxOf(1, st?.devices?.size ?: 1)} 台设备都会退出登录，之后要重新配对才能互相连接。") },
+            text = { Text("账号会立即删除，不能恢复。${maxOf(1, st?.devices?.size ?: 1)} 台设备都会退出登录。") },
             confirmButton = { TextButton(onClick = { confirmDelete = false; acct.deleteAccount() }) { Text("注销", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } },
         )
@@ -233,7 +233,7 @@ private fun SignInMethodsGroup(acct: AccountModel, adding: Boolean = false) {
         AlertDialog(
             onDismissRequest = { unlinking = null },
             title = { Text("解绑这个登录方式？") },
-            text = { Text("解绑后不能再用它登录这个账号，以后可以重新绑定。") },
+            text = { Text("以后可以重新绑定。") },
             confirmButton = { TextButton(onClick = { unlinking = null; acct.unlink(i) }) { Text("解绑", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { unlinking = null }) { Text("取消") } },
         )
@@ -268,7 +268,7 @@ internal fun DevicesGroup(model: AppModel) {
         AlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("移除「${model.title(d)}」？") },
-            text = { Text("它会退出账号，允许过这台手机的电脑也不再让它连接。没允许过这台手机的电脑不会照做，要到那台电脑上移除它。") },
+            text = { Text("它会退出账号。没允许过这台手机的电脑，还要在那台电脑上移除它。") },
             confirmButton = { TextButton(onClick = { removing = null; acct.removeDevice(d) }) { Text("移除", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } },
         )

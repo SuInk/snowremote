@@ -161,8 +161,8 @@ internal fun LiveMicControls(model: AppModel, ask: Boolean, dismiss: () -> Unit)
     if (LiveMicrophone.active) {
         Row(Modifier.fillMaxWidth().background(Color(0xFFB5282B)).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Text(if (LiveMicrophone.sending) "正在传音 · ${LiveMicrophone.destination}" else "正在连接电脑的麦克风…",
-                modifier = Modifier.weight(1f), color = Color.White)
+            if (LiveMicrophone.sending) Text("正在传音 · ${LiveMicrophone.destination}", modifier = Modifier.weight(1f), color = Color.White)
+            else Box(Modifier.weight(1f)) { CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp) }
             TextButton(onClick = { LiveMicrophone.stop(context) }) { Text("停止传音", color = Color.White) }
         }
     }

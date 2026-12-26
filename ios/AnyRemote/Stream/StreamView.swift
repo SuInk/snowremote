@@ -207,10 +207,10 @@ struct StreamView: View {
                         Color.black.opacity(0.35)
                         VStack(spacing: 8) {
                             HStack(spacing: 10) {
-                                if !model.gaveUp { ProgressView().tint(.white) }
-                                Text(busy).font(.subheadline.weight(.medium)).foregroundStyle(.white)
+                                if !model.gaveUp { ProgressView().tint(.white).accessibilityLabel(busy.isEmpty ? "正在连接" : "") }
+                                if !busy.isEmpty { Text(busy).font(.subheadline.weight(.medium)).foregroundStyle(.white) }
                             }
-                            .padding(.horizontal, 18).padding(.vertical, 12)
+                            .padding(.horizontal, busy.isEmpty ? 12 : 18).padding(.vertical, 12)
                             .background(.ultraThinMaterial, in: Capsule())
                             .accessibilityElement(children: .combine)
                             if model.gaveUp {
@@ -301,9 +301,10 @@ struct StreamView: View {
         .accessibilityLabel(session.mode == .reflow ? (session.target.isDesktop ? "返回并还原屏幕" : "返回并还原窗口") : "返回")
     }
 
+    /// "" while it is being reconnected: shown spinning.
     private var connectionText: String {
         switch model.connection.phase {
-        case .connected where model.connection.checking: return "正在重新连接…"
+        case .connected where model.connection.checking: return ""
         case .connected:
             var parts = [model.route(short: true)]
             if let st = model.streamStats, st.fps > 0 {
@@ -316,7 +317,7 @@ struct StreamView: View {
                 parts.append("\(ms) ms")
             }
             return parts.joined(separator: " · ")
-        case .connecting: return "正在重新连接…"
+        case .connecting: return ""
         default: return "连接已断开"
         }
     }
@@ -342,12 +343,13 @@ struct StreamView: View {
     private var blockedBy: String { model.snapshot?.host.inputBlockedBy ?? "" }
 
     /// What the picture waits for: the computer to answer, the first picture, or its windows going into place.
+    /// "" when the spinner says enough.
     private func busyText(_ s: StreamSession) -> String? {
         if lockCovers { return nil }
-        if !model.connection.answers { return model.gaveUp ? "连接已断开" : "正在重新连接…" }
+        if !model.connection.answers { return model.gaveUp ? "连接已断开" : "" }
         if !s.hasPicture {
-            guard let host = model.snapshot?.host else { return "正在接收画面…" }
-            return host.screenLocked || model.lockOpening || !host.screenRecordingGranted ? nil : "正在接收画面…"
+            guard let host = model.snapshot?.host else { return "" }
+            return host.screenLocked || model.lockOpening || !host.screenRecordingGranted ? nil : ""
         }
         return s.arranging ? "正在调整窗口…" : nil
     }
@@ -734,7 +736,7 @@ private struct StreamControls<Back: View>: View {
     @ViewBuilder
     private func rowButton(_ item: StreamBarItem) -> some View {
         switch item {
-        case .paste, .share: button(item)
+        case .share: button(item)
         default: button(item).simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in customize() })
         }
     }
@@ -902,12 +904,6 @@ private struct StreamControls<Back: View>: View {
         case .microphone: tile(item) { askMic = true }
         case .voice: tile(item) { voice.start(model) }
         case .keyboard: tile(item) { typing = true }
-        case .paste:
-            // The system's own button: it pastes without asking first.
-            PasteToComputerButton { active.key("v", modifiers: ["cmd"]) }
-                .frame(maxWidth: .infinity)
-                .frame(height: 70)
-                .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         case .enter: tile(item) { active.key("enter") }
         case .rightClick: tile(item) { session.click(at: session.cursor, button: 1) }
         case .quality: tile(item, stays: true) { over = .quality }
@@ -1149,10 +1145,6 @@ private struct StreamControls<Back: View>: View {
             .buttonBorderShape(.circle)
             .accessibilityLabel(typing ? "收起键盘" : "打字")
             .named(typing ? "收起" : "键盘")
-        case .paste:
-            PasteToComputerButton(compact: true) { active.key("v", modifiers: ["cmd"]) }
-                .frame(width: 36, height: 36)
-                .named("粘贴")
         case .enter: action("return", "回车") { active.key("enter") }
         case .rightClick: action("contextualmenu.and.cursorarrow", "右键") { session.click(at: session.cursor, button: 1) }
         case .quality: opens(.quality, item.symbol, item.title)
@@ -1266,10 +1258,16 @@ private struct StreamControls<Back: View>: View {
     }
 
     private var statusText: some View {
-        Text(status)
-            .font(.footnote.monospacedDigit())
-            .foregroundStyle(Color.white.opacity(0.65))
-            .lineLimit(1)
+        Group {
+            if status.isEmpty {
+                ProgressView().controlSize(.mini).tint(.white).accessibilityLabel("正在重新连接")
+            } else {
+                Text(status)
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(Color.white.opacity(0.65))
+                    .lineLimit(1)
+            }
+        }
             .frame(maxWidth: .infinity, minHeight: 28)
             .contentShape(Rectangle())
     }
@@ -1490,11 +1488,6 @@ private struct StreamControls<Back: View>: View {
                         .accessibilityAddTraits(held ? .isSelected : [])
                 }
             }
-            // The phone's copied text, onto the computer's clipboard and pasted into the window.
-            if !typing {
-                PasteToComputerButton { active.key("v", modifiers: ["cmd"]) }
-                    .frame(maxWidth: .infinity, minHeight: 44)
-            }
         }
     }
 
@@ -1502,7 +1495,6 @@ private struct StreamControls<Back: View>: View {
     private var keysAbove: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 0) {
-                PasteToComputerButton { active.key("v", modifiers: ["cmd"]) }.padding(.trailing, 4)
                 keyChips
             }
             .padding(.horizontal, 10)

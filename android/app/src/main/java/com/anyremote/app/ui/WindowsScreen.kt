@@ -705,11 +705,9 @@ fun NotConnected(model: AppModel) {
         when (c.phase) {
             ConnectionState.PHASE_CONNECTING -> {
                 CircularProgressIndicator(Modifier.size(36.dp))
-                Spacer(Modifier.height(16.dp))
-                Text(if (c.host.hostname.isNotEmpty()) "正在连接 ${c.host.hostname}…" else "正在连接…", style = MaterialTheme.typography.titleMedium)
-                val why = c.note.ifEmpty { model.retryReason }
+                val why = model.connectingText
                 if (why.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(16.dp))
                     Text(why, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
             }

@@ -28,7 +28,6 @@ enum class StreamBarItem(
     VOICE("voice", "听写"),
     KEYBOARD("keyboard", "键盘"),
     // Not in the row until added.
-    PASTE("paste", "粘贴", null, true),
     ENTER("enter", "回车", null, true),
     RIGHT_CLICK("rightClick", "右键", null, true),
     QUALITY("quality", "画质", null, true),
@@ -42,7 +41,7 @@ enum class StreamBarItem(
         get() = when (this) {
             DISPLAY, QUALITY -> BarGroup.SCREEN
             APPS, SPLIT, HOME, SHARE -> BarGroup.WINDOW
-            MOUSE, RIGHT_CLICK, KEYS, KEYBOARD, VOICE, FILES, SKYDIVE, MICROPHONE, PASTE, ENTER -> BarGroup.CONTROL
+            MOUSE, RIGHT_CLICK, KEYS, KEYBOARD, VOICE, FILES, SKYDIVE, MICROPHONE, ENTER -> BarGroup.CONTROL
             PRIVACY -> BarGroup.SAFETY
             SOUND, NETWORK -> BarGroup.SOUND_AND_NETWORK
         }

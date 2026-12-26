@@ -2,6 +2,7 @@ package com.anyremote.app.ui
 
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -219,11 +220,12 @@ private fun SavedTerminalRow(model: AppModel, c: Computer, t: SavedTerminal, q: 
         Column(Modifier.weight(1f)) {
             Text(found(q, t.name), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                if (!opening) "上次开着" else if (c.id in model.tools.waking) "正在唤醒电脑…" else "正在打开…",
+                if (opening && c.id in model.tools.waking) "正在唤醒电脑…" else "上次开着",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+        if (opening) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        else Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -278,7 +280,7 @@ internal fun EndTerminalDialog(name: String, onDismiss: () -> Unit, onEnd: () ->
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("结束「$name」？") },
-        text = { Text("里面正在运行的程序会一起停掉。") },
+        text = { Text("里面运行的程序会一起停掉。") },
         confirmButton = { TextButton(onClick = { onDismiss(); onEnd() }) { Text("结束", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )

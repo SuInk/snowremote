@@ -232,7 +232,7 @@ private struct SavedTerminalRow: View {
                     .frame(width: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(terminal.name).foregroundStyle(Color.primary)
-                    Text(!opening ? "上次开着" : model.waking[computer.id] != nil ? "正在唤醒电脑…" : "正在打开…")
+                    Text(opening && model.waking[computer.id] != nil ? "正在唤醒电脑…" : "上次开着")
                         .font(.subheadline).foregroundStyle(Color.secondary)
                 }
                 Spacer(minLength: 0)
@@ -294,11 +294,11 @@ private struct SessionRow: View {
 extension View {
     /// Asked before a terminal is ended, from the list and from its own screen: what runs in it stops too.
     func endTerminalConfirmation(_ asking: Binding<Bool>, name: String, end: @escaping () -> Void) -> some View {
-        confirmationDialog("结束「\(name)」？", isPresented: asking, titleVisibility: .visible) {
+        alert("结束「\(name)」？", isPresented: asking) {
             Button("结束", role: .destructive, action: end)
             Button("取消", role: .cancel) {}
         } message: {
-            Text("里面正在运行的程序会一起停掉。")
+            Text("里面运行的程序会一起停掉。")
         }
     }
 }

@@ -218,9 +218,9 @@ internal fun currentComputer(model: AppModel): String {
 /// Under 编辑's list: what is done to the computers ticked, together.
 @Composable
 private fun ArrangeBar(model: AppModel, picked: List<Computer>, clear: () -> Unit) {
-    val plan = DeletePlan(picked, currentComputer(model))
     var groups by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
+    val plan = DeletePlan(picked, currentComputer(model), if (deleting) model.unlock.savedIds else emptySet())
     var prompt by remember { mutableStateOf<GroupPrompt?>(null) }
     prompt?.let { p -> GroupNameDialog(p, { prompt = null }) { model.addGroup(it, p.computers); clear() } }
     if (deleting) AlertDialog(
@@ -542,6 +542,8 @@ fun ComputerDots(model: AppModel, c: Computer, page: AppModel.Tab) {
 /// A computer's ⋯: the same connected or not, as what isn't connected yet is, first.
 @Composable
 private fun ComputerMenu(model: AppModel, c: Computer, open: Boolean, close: () -> Unit, edit: () -> Unit, group: () -> Unit, page: AppModel.Tab? = null) {
+    var deleting by remember { mutableStateOf(false) }
+    if (deleting) ConfirmDialog("删除「${c.name}」？", DeletePlan.note(c, c.id in model.unlock.savedIds), "删除", { deleting = false }) { model.forget(c) }
     DropdownMenu(expanded = open, onDismissRequest = close) {
         val conn = model.connection
         val live = c.id == currentComputer(model)
@@ -575,7 +577,7 @@ private fun ComputerMenu(model: AppModel, c: Computer, open: Boolean, close: () 
                 ComputerMenuItem.EDIT -> edit()
                 ComputerMenuItem.GROUP -> group()
                 ComputerMenuItem.DISCONNECT -> model.disconnect()
-                ComputerMenuItem.FORGET -> model.forget(c)
+                ComputerMenuItem.FORGET -> deleting = true
                 else -> item.place?.let { model.open(it, c) } ?: Unit
             }
         }

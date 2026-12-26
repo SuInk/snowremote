@@ -70,4 +70,17 @@ final class ChatLogTests: XCTestCase {
         XCTAssertEqual(ChatModel.gotLine(from: "Mac", name: "a.txt", count: 1), "Mac 发来 a.txt")
         XCTAssertEqual(ChatModel.gotLine(from: "Mac", name: "a.txt", count: 3), "Mac 发来 3 个文件")
     }
+
+    @MainActor func testClipboardSyncCanBeTurnedOff() throws {
+        let d = try XCTUnwrap(UserDefaults(suiteName: "clipSyncTest"))
+        defer { d.removePersistentDomain(forName: "clipSyncTest") }
+        d.removePersistentDomain(forName: "clipSyncTest")
+        XCTAssertTrue(AppModel.takesClip("a", d)) // on until turned off
+        XCTAssertFalse(AppModel.takesClip("a", d)) // the same again
+        d.set(false, forKey: AppModel.clipSyncKey)
+        XCTAssertFalse(AppModel.takesClip("b", d))
+        d.set(true, forKey: AppModel.clipSyncKey)
+        XCTAssertFalse(AppModel.takesClip("b", d)) // copied while it was off
+        XCTAssertTrue(AppModel.takesClip("c", d))
+    }
 }
