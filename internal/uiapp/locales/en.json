@@ -1043,6 +1043,10 @@
   "已复制": "Copied",
   "连接记录": "Connection history",
   "有设备连上时通知": "Notify when a device connects",
+  "被控制时在屏幕上提醒": "Show on screen when controlled",
+  "屏幕右下角显示是哪台设备，对方的画面里没有": "The lower right corner says which device; its picture leaves this out",
+  "%s 正在控制这台电脑": "%s is controlling this computer",
+  "%s 等 %d 台设备正在控制这台电脑": "%s and others (%d devices) are controlling this computer",
   "互联网": "Internet",
   "%s 连上了这台 Mac": "%s connected to this Mac",
   "通过 %s · %s": "Via %s · %s",
@@ -1353,7 +1357,7 @@
   "用哪一个登录，进的都是这个账号。": "Whichever you use, it is this account.",
   "账号 登录 退出登录 昵称 头像 登录方式 登录记录 恢复码 控制服务器 在线设备": "account sign in sign out name picture ways to sign in history recovery code control server online devices",
   "被控制 远程控制 权限 保持唤醒 合盖 开机时打开 菜单栏 关闭窗口 语言": "controlled remote control permission keep awake lid start at login menu bar close window language",
-  "共享剪贴板 局域网 陌生设备 请求连接 连接记录 有设备连上时通知 本机地址": "share clipboard local network LAN unknown devices ask connect connection history notify address IP",
+  "共享剪贴板 局域网 陌生设备 请求连接 连接记录 有设备连上时通知 被控制时提醒 本机地址": "share clipboard local network LAN unknown devices ask connect connection history notify controlled reminder address IP",
   "设备连接": "Connections",
   "自己的网络": "own network",
   "版本 检查更新 自动安装更新 测试版 反馈 意见 建议 问题": "version check for updates install automatically beta feedback suggestion problem",
@@ -1512,5 +1516,12 @@
   "地址通，但 AnyRemote 没在运行": "reached, but AnyRemote isn't running",
   "网络到不了那里": "the network doesn't reach it",
   "出错": "error",
-  "只收同一个账号的电脑发来的文件，没能确认两边是同一个账号": "It only takes files from computers on the same account, and couldn't confirm this one is"
+  "只收同一个账号的电脑发来的文件，没能确认两边是同一个账号": "It only takes files from computers on the same account, and couldn't confirm this one is",
+  "接收 %d%% · %s": "Receiving %d%% · %s",
+  "发来 %d 个文件": "Sent %d files",
+  "发来 %s": "Sent %s",
+  "互传的文件": "Files Sent and Received",
+  "收到": "Received",
+  "已发送": "Sent",
+  "和这台手机互传文件的记录会删掉，不能恢复。文件本身不受影响。": "The list of files sent to and from this phone is deleted. This can't be undone. The files themselves stay."
 }

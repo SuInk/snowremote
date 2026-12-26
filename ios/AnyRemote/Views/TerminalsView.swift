@@ -133,10 +133,6 @@ struct TerminalsView: View {
                             }
                         }
                     }
-                } footer: {
-                    if sessions.isEmpty {
-                        Text("终端在电脑上一直运行，手机断开后再连上还能接着用。")
-                    }
                 }
             }
             ForEach(actionable) { c in
@@ -152,6 +148,20 @@ struct TerminalsView: View {
                             }
                         }
                     }
+                }
+            }
+            // As 窗口 has it with nothing open.
+            if snap != nil, q.isEmpty, sessions.isEmpty, model.sshHosts.isEmpty, actionable.allSatisfy({ (last[$0.id] ?? []).isEmpty }) {
+                Section {
+                    ContentUnavailableView {
+                        Label("电脑上没有打开的终端", systemImage: "apple.terminal")
+                    } description: {
+                        Text("终端在电脑上一直运行，手机断开后再连上还能接着用")
+                    } actions: {
+                        Button("新建终端") { model.go(to: .newTerminal) }
+                            .glassProminentButtonStyle()
+                    }
+                    .listRowBackground(Color.clear)
                 }
             }
             SSHServersSection(adding: $addingSSH, query: q, sort: sort)

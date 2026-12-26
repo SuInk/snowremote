@@ -53,7 +53,8 @@ func (a *App) stayInMenuBar(win *mygo.Window) {
 	// Opened again on Windows and Linux (main.go lets one instance run).
 	mygo.App.OnSecondInstance(func([]string, string) { a.runUI(a.bringForward) })
 	mygo.App.OnActivate(func(visible bool) {
-		if !visible {
+		// The capsule of controlled.go counts as a visible window.
+		if !visible || windowHidden.Load() || win.IsMinimized() {
 			a.runUI(a.bringForward)
 		}
 	})
