@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"anyremote/internal/auth"
+	"anyremote/internal/platform"
 	"anyremote/internal/protocol"
 )
 
@@ -105,6 +106,11 @@ type UserSettings struct {
 
 	// PrivacyCurtain covers the other computer's own screens while its whole desktop shows here (隐私屏保).
 	PrivacyCurtain bool `json:"privacy_curtain,omitempty"`
+	// What this Mac's own screens show while a device covers them (privacy_ui.go): the look, the words,
+	// and the picture's file name beside this file.
+	PrivacyStyle   platform.CurtainStyle `json:"privacy_style,omitempty"`
+	PrivacyText    string                `json:"privacy_text,omitempty"`
+	PrivacyPicture string                `json:"privacy_picture,omitempty"`
 	// WakeTargets is how to wake each computer connected to before, by host ID (wake_ui.go).
 	WakeTargets map[string][]protocol.WakeTarget `json:"wake_targets,omitempty"`
 

@@ -156,6 +156,7 @@ func (a *App) renderConnectPrefs(c *ui.Context) {
 		rows = append(rows, a.addressRow)
 	}
 	prefsRows(c, rows...)
+	a.renderPrivacyPrefs(c)
 	if mic := a.micRows(); len(mic) > 0 {
 		prefsSection(c, tr("手机麦克风"), func() { prefsRows(c, mic...) })
 	}

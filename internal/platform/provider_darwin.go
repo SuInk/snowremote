@@ -58,6 +58,7 @@ type darwinProvider struct {
 	phoneScreenHz       func(hz int32)
 	streamStart2        func(windowID uint32, maxFPS, maxWidth, quality, showCursor, codec int32) uint64
 	setPrivacyCurtain   func(on int32)
+	setPrivacyLook      func(style, text, picture string) // nil: an older library
 	streamStart3        func(windowID uint32, maxFPS, maxWidth, quality, showCursor, codec, fitW, fitH int32) uint64
 	streamPhoneScreen   func(handle uint64) int32
 	phoneScreenReady    func(windowID uint32) int32
@@ -152,6 +153,9 @@ func NewProvider() (Provider, error) {
 	purego.RegisterLibFunc(&p.focusedTextInput, cachedLib, "ar_focused_text_input")
 	if _, err := purego.Dlsym(cachedLib, "ar_phone_screen_arranging"); err == nil {
 		purego.RegisterLibFunc(&p.phoneArranging, cachedLib, "ar_phone_screen_arranging")
+	}
+	if _, err := purego.Dlsym(cachedLib, "ar_set_privacy_look"); err == nil {
+		purego.RegisterLibFunc(&p.setPrivacyLook, cachedLib, "ar_set_privacy_look")
 	}
 	if _, err := purego.Dlsym(cachedLib, "ar_window_gone"); err == nil {
 		purego.RegisterLibFunc(&p.windowGone, cachedLib, "ar_window_gone")
@@ -623,6 +627,13 @@ func (p *darwinProvider) SetPrivacyCurtain(on bool) {
 		v = 1
 	}
 	p.setPrivacyCurtain(v)
+}
+
+// SetPrivacyLook: see PrivacyCurtain.
+func (p *darwinProvider) SetPrivacyLook(look CurtainLook) {
+	if p.setPrivacyLook != nil {
+		p.setPrivacyLook(string(look.Style), look.Text, look.Picture)
+	}
 }
 
 func (c *darwinStreamCtrl) RequestKeyframe() {

@@ -844,6 +844,7 @@ func (a *App) startEmbeddedHost() {
 	srv.SetChainRefresh(func() { a.runUI(a.refreshAccount) })
 	srv.SetClipboardSharing(!a.settings.ClipboardShareOff)
 	srv.SetPortMapping(!a.settings.PortMappingOff)
+	srv.SetPrivacyLook(a.privacyLook())
 	srv.OnDeviceConnected(a.noteDeviceConnected)
 	srv.OnFileReceived(a.noteFileReceived)
 	srv.OnTextReceived(a.noteTextReceived)
