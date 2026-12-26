@@ -284,7 +284,7 @@ func TestHomeTerminals(t *testing.T) {
 
 	a, tt, _ = connectedHome(t, true)
 	tt.SetSize(1360, 760)
-	a.homeSideView = 1
+	a.addSideTab(sideTabTerm)
 	if err := a.conn.CreateTerm(protocol.TermCreateRequest{Title: "编译", Cols: 80, Rows: 24}); err != nil {
 		t.Fatal(err)
 	}
@@ -386,13 +386,19 @@ func TestHomeChatSide(t *testing.T) {
 		t.Errorf("double clicked: %v wide, usually %v", a.homeChatW, was)
 	}
 
-	// Antigravity-style right drawer launcher: clicking 全部面板 opens the vertical tool launcher.
+	// Antigravity-style multi-tab right drawer: clicking + opens a new launcher tab alongside 会话.
 	tt.SetSize(1440, 860)
-	click("全部面板")
-	if a.homeSideView != -1 || !tt.HasText("工具面板") {
-		t.Fatalf("launcher didn't open: view=%d texts=%v", a.homeSideView, tt.Texts())
+	click("新建右侧标签页")
+	if len(a.homeSideTabs) != 2 || a.activeSideTabKind() != sideTabLauncher {
+		t.Fatalf("new tab didn't open: tabs=%+v active=%d", a.homeSideTabs, a.homeSideActive)
 	}
-	saveSnap(t, tt, "home_launcher_1440.png")
-	a.homeSideView = 0
+	saveSnap(t, tt, "home_tabs_launcher_1440.png")
+	a.activeSideTab().kind = sideTabTerm
 	tt.Frame()
+	saveSnap(t, tt, "home_tabs_multi_1440.png")
+	a.closeSideTab(a.homeSideActive)
+	tt.Frame()
+	if len(a.homeSideTabs) != 1 || a.activeSideTabKind() != sideTabChat {
+		t.Fatalf("closing second tab didn't restore 会话: tabs=%+v active=%d", a.homeSideTabs, a.homeSideActive)
+	}
 }

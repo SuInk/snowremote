@@ -410,7 +410,7 @@ func (a *App) renderBarActions(c *ui.Context, d sideDevice, cur navPage) {
 		}
 		b.Children(func() {
 			sf(c, "sidebar.right", svgSideRight, 15).Color(t.Text.Alpha(0.85))
-			if (!open || (cur == navDevices && a.homeSideView != 0)) && connected && a.chatUnread > 0 {
+			if (!open || (cur == navDevices && a.activeSideTabKind() != sideTabChat)) && connected && a.chatUnread > 0 {
 				ui.Box(c).Absolute().Right(4).Top(4).Size(6, 6).Radius(3).Background(t.Danger)
 			}
 		})

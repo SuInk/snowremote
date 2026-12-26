@@ -64,23 +64,93 @@ type chatItem struct {
 	at     time.Time
 }
 
+type sideTabKind int
+
+const (
+	sideTabChat     sideTabKind = iota // 传输与剪贴板
+	sideTabTerm                        // 终端
+	sideTabWindows                     // 窗口
+	sideTabLauncher                    // 新标签页 / 工具面板
+)
+
+type homeSideTab struct {
+	id   int
+	kind sideTabKind
+}
+
 type macChatState struct {
-	chatItems  []chatItem
-	chatSeq    int
-	chatUnread int
-	chatDraft  string
-	chatDrafts map[string]string // what is typed to the others, by device
-	chatShown  string            // the device chatDraft and chatScroll are of
-	chatAsking bool              // askChatClipboard is at it
-	chatLast   string            // the last text either side put on a clipboard, so an echo isn't shown twice
-	chatScroll ui.ScrollState
-	chatPasted map[string][]pastedPicture // over the box, by who it is for
-	pastedSeq  int
-	homeChat     bool    // the 主页 last drawn shows the right side drawer
-	homeChatW    float32 // width of the right side drawer last drawn
-	homeSideView int     // -1: launcher home, 0: 传输与剪贴板, 1: 终端, 2: 窗口
-	chatPanel    bool    // chatScroll is of the 主页's
-	chatDelAsk   chatDelete
+	chatItems      []chatItem
+	chatSeq        int
+	chatUnread     int
+	chatDraft      string
+	chatDrafts     map[string]string // what is typed to the others, by device
+	chatShown      string            // the device chatDraft and chatScroll are of
+	chatAsking     bool              // askChatClipboard is at it
+	chatLast       string            // the last text either side put on a clipboard, so an echo isn't shown twice
+	chatScroll     ui.ScrollState
+	chatPasted     map[string][]pastedPicture // over the box, by who it is for
+	pastedSeq      int
+	homeChat       bool          // the 主页 last drawn shows the right side drawer
+	homeChatW      float32       // width of the right side drawer last drawn
+	homeSideTabs   []homeSideTab // open tabs inside the right side drawer (Antigravity style)
+	homeSideActive int           // active tab ID in homeSideTabs
+	homeSideSeq    int           // monotonic tab ID sequence
+	chatPanel      bool          // chatScroll is of the 主页's
+	chatDelAsk     chatDelete
+}
+
+func (a *App) ensureSideTabs() {
+	if len(a.homeSideTabs) == 0 {
+		a.homeSideSeq++
+		a.homeSideTabs = []homeSideTab{{id: a.homeSideSeq, kind: sideTabChat}}
+		a.homeSideActive = a.homeSideSeq
+		return
+	}
+	for _, tb := range a.homeSideTabs {
+		if tb.id == a.homeSideActive {
+			return
+		}
+	}
+	a.homeSideActive = a.homeSideTabs[0].id
+}
+
+func (a *App) activeSideTab() *homeSideTab {
+	a.ensureSideTabs()
+	for i := range a.homeSideTabs {
+		if a.homeSideTabs[i].id == a.homeSideActive {
+			return &a.homeSideTabs[i]
+		}
+	}
+	return &a.homeSideTabs[0]
+}
+
+func (a *App) addSideTab(kind sideTabKind) int {
+	a.ensureSideTabs()
+	a.homeSideSeq++
+	id := a.homeSideSeq
+	a.homeSideTabs = append(a.homeSideTabs, homeSideTab{id: id, kind: kind})
+	a.homeSideActive = id
+	return id
+}
+
+func (a *App) closeSideTab(id int) {
+	idx := slices.IndexFunc(a.homeSideTabs, func(tb homeSideTab) bool { return tb.id == id })
+	if idx < 0 {
+		return
+	}
+	if len(a.homeSideTabs) == 1 {
+		a.homeSideTabs[0].kind = sideTabLauncher
+		return
+	}
+	a.homeSideTabs = slices.Delete(a.homeSideTabs, idx, idx+1)
+	if a.homeSideActive == id {
+		next := min(idx, len(a.homeSideTabs)-1)
+		a.homeSideActive = a.homeSideTabs[next].id
+	}
+}
+
+func (a *App) activeSideTabKind() sideTabKind {
+	return a.activeSideTab().kind
 }
 
 // chatHost is the connected computer's id, which chat items belong to.
@@ -207,7 +277,7 @@ func (a *App) chatOnScreen() bool {
 		return false
 	case a.page == navChat:
 		return true
-	case a.page != navDevices || !a.homeChat || a.homeSideView != 0 || a.showingAllDevices():
+	case a.page != navDevices || !a.homeChat || a.activeSideTabKind() != sideTabChat || a.showingAllDevices():
 		return false
 	}
 	d := a.chosenDevice()

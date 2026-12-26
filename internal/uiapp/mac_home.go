@@ -120,42 +120,93 @@ func (a *App) homeChatTo(d sideDevice, w float32) chatTo {
 	return to
 }
 
-// renderHomeSideDrawer renders the Antigravity-style unified right pane: a clean header with a
-// back-to-launcher button, switching between the tool launcher home (-1) and inline views
-// (0: 传输与剪贴板, 1: 终端, 2: 窗口).
+func sideTabMeta(kind sideTabKind) (title, sym string, svg *ui.SVG, expandLabel string, expandPage navPage) {
+	switch kind {
+	case sideTabTerm:
+		return tr("终端"), "apple.terminal", svgTerminal, tr("打开终端"), navTerminals
+	case sideTabWindows:
+		return tr("窗口"), "macwindow", svgWindow, tr("打开窗口"), navWindows
+	case sideTabLauncher:
+		return tr("新标签页"), "plus.square", svgPlus, "", navDevices
+	default:
+		return tr("会话"), "bubble.left.and.text.bubble.right", svgChat, tr("打开会话"), navChat
+	}
+}
+
+// renderHomeSideDrawer renders the Antigravity-style multi-tab right pane: a dynamic tab strip
+// with a + button to open multiple tabs (会话 / 终端 / 窗口 / 新标签页), plus an expand button.
 func (a *App) renderHomeSideDrawer(c *ui.Context, d sideDevice, w float32) {
 	t := c.Theme()
 	to := a.homeChatTo(d, w)
 	server := d.kind == devPC && d.pc.server
-	if server && a.homeSideView == 2 {
-		a.homeSideView = 0
+	a.ensureSideTabs()
+	curTab := a.activeSideTab()
+	if server && curTab.kind == sideTabWindows {
+		curTab.kind = sideTabChat
 	}
-	if a.homeSideView == 0 && !a.chatAway(to) {
+	if curTab.kind == sideTabChat && !a.chatAway(to) {
 		a.chatUnread = 0
 		a.askChatClipboard()
 	}
 	borderCol := t.Text.Alpha(0.12)
 	ui.Column(c.Key("home-chat")).FillWidth().Grow(1).Basis(0).MinHeight(0).Radius(16).Clip().
 		Background(glassFill(t)).Border(0.5, t.Text.Alpha(0.14)).Children(func() {
-		panelTitle, expandLabel, expandPage := tr("传输与剪贴板"), tr("打开会话"), navChat
-		switch a.homeSideView {
-		case -1:
-			panelTitle = tr("工具面板")
-		case 1:
-			panelTitle, expandLabel, expandPage = tr("终端"), tr("打开终端"), navTerminals
-		case 2:
-			panelTitle, expandLabel, expandPage = tr("窗口"), tr("打开窗口"), navWindows
-		}
-		ui.Row(c).FillWidth().Height(42).Padding(0, 6, 0, 10).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
-			if a.homeSideView != -1 {
-				if barIcon(c, "home-side-back", "chevron.left", svgBack, tr("全部面板"), false).Clicked() {
-					a.homeSideView = -1
+		// Dynamic multi-tab header strip: [ 会话 ] [ 终端 ] [ + ] ... [ ⤢ ]
+		ui.Row(c).FillWidth().Height(42).Padding(0, 6, 0, 8).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
+			ui.Row(c.Key("home-side-tabstrip")).Grow(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Clip().Children(func() {
+				canClose := len(a.homeSideTabs) > 1
+				for _, tb := range a.homeSideTabs {
+					tb := tb
+					title, sym, ic, _, _ := sideTabMeta(tb.kind)
+					active := tb.id == a.homeSideActive
+					tabEl := ui.Row(c.Key(fmt.Sprintf("side-tab-%d", tb.id))).Height(28).Padding(0, 6, 0, 9).Radius(8).Gap(5).
+						Shrink(0).AlignItems(ui.Center)
+					if active {
+						bg := ui.RGB(255, 255, 255)
+						if t.Dark {
+							bg = ui.RGBA(255, 255, 255, 0.14)
+						}
+						tabEl.Background(bg)
+					} else if tabEl.Hovered() {
+						tabEl.Background(t.Text.Alpha(0.06))
+					}
+					tabEl.Children(func() {
+						pick := ui.ButtonBase(c.Key(fmt.Sprintf("side-tab-pick-%d", tb.id))).Height(28).Gap(5).AlignItems(ui.Center).
+							Label(tr("侧栏标签 ") + title).FocusRing(false)
+						col := t.TextMuted
+						weight := 400
+						if active {
+							col = t.Text
+							weight = 600
+						}
+						pick.Children(func() {
+							sf(c, sym, ic, 12).Color(col)
+							ui.Text(c, title).FontSize(12).FontWeight(weight).TextColor(col).SingleLine()
+						})
+						if pick.Clicked() {
+							a.homeSideActive = tb.id
+						}
+						if canClose {
+							cls := ui.ButtonBase(c.Key(fmt.Sprintf("side-tab-close-%d", tb.id))).Size(16, 16).Radius(4).Center().
+								Label(tr("关闭侧栏标签")).FocusRing(false)
+							if cls.Hovered() {
+								cls.Background(t.Text.Alpha(0.14))
+							}
+							cls.Children(func() { sf(c, "xmark", svgClose, 9).Color(t.TextMuted) })
+							if cls.Clicked() {
+								a.closeSideTab(tb.id)
+							}
+						}
+					})
 				}
-			} else {
-				ui.Box(c).Width(4).Shrink(0)
-			}
-			ui.Text(c, panelTitle).FontSize(13).FontWeight(600).Grow(1).SingleLine()
-			if a.homeSideView != -1 {
+				// + button to open a new right-pane tab (Antigravity style)
+				if barIcon(c, "home-side-add", "plus", svgPlus, tr("新建右侧标签页"), false).Size(26, 26).Clicked() {
+					a.addSideTab(sideTabLauncher)
+				}
+			})
+
+			if curTab.kind != sideTabLauncher {
+				_, _, _, expandLabel, expandPage := sideTabMeta(curTab.kind)
 				if barIcon(c, "home-chat-open", "arrow.up.left.and.arrow.down.right", svgExpand, expandLabel, false).Clicked() {
 					a.openTab(d, expandPage)
 				}
@@ -163,12 +214,12 @@ func (a *App) renderHomeSideDrawer(c *ui.Context, d sideDevice, w float32) {
 		})
 		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(borderCol)
 
-		switch a.homeSideView {
-		case -1:
+		switch curTab.kind {
+		case sideTabLauncher:
 			a.renderHomeSideLauncher(c, d, to, w)
-		case 1:
+		case sideTabTerm:
 			a.renderHomeSideTerminals(c, d, w)
-		case 2:
+		case sideTabWindows:
 			a.renderHomeSideWindows(c, d, w)
 		default:
 			a.renderPinnedClipboardCard(c, to, borderCol)
@@ -239,14 +290,14 @@ func (a *App) renderHomeSideLauncher(c *ui.Context, d sideDevice, to chatTo, w f
 	ui.Scroll(c.Key("home-launcher-scroll")).Grow(1).Basis(0).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().Padding(10, 8, 16, 8).Gap(2).Children(func() {
 			toolRow("launch-chat", "bubble.left.and.text.bubble.right", svgChat, tr("传输与剪贴板"), 0, connected && a.chatUnread > 0, func() {
-				a.homeSideView = 0
+				a.activeSideTab().kind = sideTabChat
 			})
 			toolRow("launch-terms", "apple.terminal", svgTerminal, tr("终端"), len(terms), false, func() {
-				a.homeSideView = 1
+				a.activeSideTab().kind = sideTabTerm
 			})
 			if !server {
 				toolRow("launch-wins", "macwindow", svgWindow, tr("窗口"), len(wins), false, func() {
-					a.homeSideView = 2
+					a.activeSideTab().kind = sideTabWindows
 				})
 			}
 			toolRow("launch-files", "folder", svgFolder, tr("文件"), 0, false, func() {

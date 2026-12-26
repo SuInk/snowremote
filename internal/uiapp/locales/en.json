@@ -1478,5 +1478,8 @@
   "终端侧栏": "Terminals Side Panel",
   "窗口侧栏": "Windows Side Panel",
   "工具面板": "Tools",
-  "全部面板": "All Panels"
+  "全部面板": "All Panels",
+  "侧栏标签 ": "Side Tab ",
+  "关闭侧栏标签": "Close Side Tab",
+  "新建右侧标签页": "New Side Tab"
 }
