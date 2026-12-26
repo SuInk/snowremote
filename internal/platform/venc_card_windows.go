@@ -19,8 +19,7 @@ import (
 // keeps them, or fails in any way, is left for Windows' own.
 
 var (
-	pMFTEnumEx     = mfplatDLL.NewProc("MFTEnumEx")
-	pCoTaskMemFree = ole32DLL.NewProc("CoTaskMemFree")
+	pMFTEnumEx = mfplatDLL.NewProc("MFTEnumEx")
 
 	mftVideoEncoders  = windows.GUID{Data1: 0xf79eac7d, Data2: 0xe545, Data3: 0x4387, Data4: [8]byte{0xbd, 0xee, 0xd6, 0x47, 0xd7, 0xbd, 0xe4, 0x2a}}
 	mftAsyncUnlock    = windows.GUID{Data1: 0xe5666d6b, Data2: 0x3422, Data3: 0x4eb6, Data4: [8]byte{0xa4, 0x21, 0xda, 0x7d, 0xb1, 0xf8, 0xe2, 0x07}}
