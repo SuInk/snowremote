@@ -133,83 +133,106 @@ func sideTabMeta(kind sideTabKind) (title, sym string, svg *ui.SVG, expandLabel 
 	}
 }
 
-// homeSideFits reports whether the right side drawer fits in the current frame for d.
-func (a *App) homeSideFits(c *ui.Context, d sideDevice) bool {
+// homeSideWidth returns the right side pane's exact width in the current frame (0 if hidden or no room).
+func (a *App) homeSideWidth(c *ui.Context, d sideDevice) float32 {
 	if a.settings.HomeChatHidden {
-		return false
+		return 0
 	}
 	aspect := float32(1.6)
+	below := false
 	if d.kind == devPC {
 		connected := a.sideConnected(d.pc) && a.conn != nil
 		aspect = a.remoteScreenAspect(d.pc.ep, connected, nil)
+		below = a.showsStats(d)
 	}
-	return a.homeFrameOf(c, aspect, false).chatW > 0
+	return a.homeFrameOf(c, aspect, below).chatW
 }
 
-// renderTopSideControls renders the Antigravity-style right-pane tab strip ([ 会话 ] [ + ]) and
-// expand button directly in the window's top bar, right beside the sidebar.right toggle.
-func (a *App) renderTopSideControls(c *ui.Context, d sideDevice) {
+// homeSideFits reports whether the right side drawer fits in the current frame for d.
+func (a *App) homeSideFits(c *ui.Context, d sideDevice) bool {
+	return a.homeSideWidth(c, d) > 0
+}
+
+// renderTopSideHeader renders the Antigravity-style top bar directly aligned over the right side
+// pane (width == sideW): left-aligned dynamic multi-tab strip ([ 会话 ] [ 终端 ] [ + ]) and
+// right-aligned [ ⤢ ] [ ◨ ] controls.
+func (a *App) renderTopSideHeader(c *ui.Context, d sideDevice, connected bool, sideW float32) {
 	t := c.Theme()
 	a.ensureSideTabs()
 	curTab := a.activeSideTab()
 	canClose := len(a.homeSideTabs) > 1
 
-	ui.Row(c.Key("home-side-tabstrip")).Shrink(1).MinWidth(0).Gap(3).AlignItems(ui.Center).Clip().Children(func() {
-		for _, tb := range a.homeSideTabs {
-			tb := tb
-			title, sym, ic, _, _ := sideTabMeta(tb.kind)
-			active := tb.id == a.homeSideActive
-			tabEl := ui.Row(c.Key(fmt.Sprintf("side-tab-%d", tb.id))).Height(28).Padding(0, 6, 0, 9).Radius(8).Gap(5).
-				Shrink(0).AlignItems(ui.Center)
-			if active {
-				bg := ui.RGB(255, 255, 255)
-				if t.Dark {
-					bg = ui.RGBA(255, 255, 255, 0.14)
-				}
-				tabEl.Background(bg)
-			} else if tabEl.Hovered() {
-				tabEl.Background(t.Text.Alpha(0.06))
-			}
-			tabEl.Children(func() {
-				pick := ui.ButtonBase(c.Key(fmt.Sprintf("side-tab-pick-%d", tb.id))).Height(28).Gap(5).AlignItems(ui.Center).
-					Label(tr("侧栏标签 ") + title).FocusRing(false)
-				col := t.TextMuted
-				weight := 400
+	ui.Row(c.Key("home-side-topbar")).Width(sideW).Height(pageBarH).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key("home-side-tabstrip")).Grow(1).Basis(0).MinWidth(0).Gap(3).AlignItems(ui.Center).Clip().Children(func() {
+			for _, tb := range a.homeSideTabs {
+				tb := tb
+				title, sym, ic, _, _ := sideTabMeta(tb.kind)
+				active := tb.id == a.homeSideActive
+				tabEl := ui.Row(c.Key(fmt.Sprintf("side-tab-%d", tb.id))).Height(28).Padding(0, 6, 0, 9).Radius(8).Gap(5).
+					Shrink(0).AlignItems(ui.Center)
 				if active {
-					col = t.Text
-					weight = 600
+					bg := ui.RGB(255, 255, 255)
+					if t.Dark {
+						bg = ui.RGBA(255, 255, 255, 0.14)
+					}
+					tabEl.Background(bg)
+				} else if tabEl.Hovered() {
+					tabEl.Background(t.Text.Alpha(0.06))
 				}
-				pick.Children(func() {
-					sf(c, sym, ic, 12).Color(col)
-					ui.Text(c, title).FontSize(12).FontWeight(weight).TextColor(col).SingleLine()
+				tabEl.Children(func() {
+					pick := ui.ButtonBase(c.Key(fmt.Sprintf("side-tab-pick-%d", tb.id))).Height(28).Gap(5).AlignItems(ui.Center).
+						Label(tr("侧栏标签 ") + title).FocusRing(false)
+					col := t.TextMuted
+					weight := 400
+					if active {
+						col = t.Text
+						weight = 600
+					}
+					pick.Children(func() {
+						sf(c, sym, ic, 12).Color(col)
+						ui.Text(c, title).FontSize(12).FontWeight(weight).TextColor(col).SingleLine()
+					})
+					if pick.Clicked() {
+						a.homeSideActive = tb.id
+					}
+					if canClose {
+						cls := ui.ButtonBase(c.Key(fmt.Sprintf("side-tab-close-%d", tb.id))).Size(16, 16).Radius(4).Center().
+							Label(tr("关闭侧栏标签")).FocusRing(false)
+						if cls.Hovered() {
+							cls.Background(t.Text.Alpha(0.14))
+						}
+						cls.Children(func() { sf(c, "xmark", svgClose, 9).Color(t.TextMuted) })
+						if cls.Clicked() {
+							a.closeSideTab(tb.id)
+						}
+					}
 				})
-				if pick.Clicked() {
-					a.homeSideActive = tb.id
-				}
-				if canClose {
-					cls := ui.ButtonBase(c.Key(fmt.Sprintf("side-tab-close-%d", tb.id))).Size(16, 16).Radius(4).Center().
-						Label(tr("关闭侧栏标签")).FocusRing(false)
-					if cls.Hovered() {
-						cls.Background(t.Text.Alpha(0.14))
-					}
-					cls.Children(func() { sf(c, "xmark", svgClose, 9).Color(t.TextMuted) })
-					if cls.Clicked() {
-						a.closeSideTab(tb.id)
-					}
-				}
-			})
+			}
+			if barIcon(c, "home-side-add", "plus", svgPlus, tr("新建右侧标签页"), false).Size(26, 26).Clicked() {
+				a.addSideTab(sideTabLauncher)
+			}
+		})
+
+		if curTab.kind != sideTabLauncher {
+			_, _, _, expandLabel, expandPage := sideTabMeta(curTab.kind)
+			if barIcon(c, "home-chat-open", "arrow.up.left.and.arrow.down.right", svgExpand, expandLabel, false).Clicked() {
+				a.openTab(d, expandPage)
+			}
 		}
-		if barIcon(c, "home-side-add", "plus", svgPlus, tr("新建右侧标签页"), false).Size(26, 26).Clicked() {
-			a.addSideTab(sideTabLauncher)
+
+		// Rightmost sidebar.right toggle button
+		b := ui.ButtonBase(c.Key("home-chat-toggle")).Size(30, 30).Radius(8).Shrink(0).Center().
+			Label(tr("收起会话")).Tooltip(tr("收起会话")).Selected(true).FocusRing(false).Background(t.Text.Alpha(0.14))
+		b.Children(func() {
+			sf(c, "sidebar.right", svgSideRight, 15).Color(t.Text.Alpha(0.85))
+			if a.activeSideTabKind() != sideTabChat && connected && a.chatUnread > 0 {
+				ui.Box(c).Absolute().Right(4).Top(4).Size(6, 6).Radius(3).Background(t.Danger)
+			}
+		})
+		if b.Clicked() {
+			a.showHomeChat(false)
 		}
 	})
-
-	if curTab.kind != sideTabLauncher {
-		_, _, _, expandLabel, expandPage := sideTabMeta(curTab.kind)
-		if barIcon(c, "home-chat-open", "arrow.up.left.and.arrow.down.right", svgExpand, expandLabel, false).Clicked() {
-			a.openTab(d, expandPage)
-		}
-	}
 }
 
 // renderHomeSideDrawer renders the Antigravity-style right pane content cleanly without a second

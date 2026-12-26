@@ -224,7 +224,7 @@ func (a *App) renderComputerBar(c *ui.Context, d sideDevice, rightInset float32)
 	if d.kind == devPhone {
 		tabs = nil
 	}
-	a.renderPageBar(c, rightInset, func() {
+	leftTitle := func() {
 		line, dot := a.computerLine(c, d)
 		lines := func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -253,7 +253,72 @@ func (a *App) renderComputerBar(c *ui.Context, d sideDevice, rightInset float32)
 			return
 		}
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(lines)
-	}, tabs, func() { a.renderBarActions(c, d, cur) })
+	}
+
+	// When the right side pane is open on 主页, split the top bar into two columns aligned exactly
+	// with the left preview column and the right side pane below (Antigravity layout).
+	if cur == navDevices && d.kind != devPhone {
+		if sideW := a.homeSideWidth(c, d); sideW > 0 {
+			connected := d.kind == devPC && a.conn != nil && a.sideConnected(d.pc)
+			mainW := a.mainWidth(c)
+			leftW := mainW - 2*homePad - homeGap - sideW - rightInset
+			below := tabs != nil && leftW < 580
+			bar := ui.Column(c.Key("page-bar")).FillWidth().Shrink(0).DragWindow()
+			bar.Children(func() {
+				ui.Row(c).FillWidth().Height(pageBarH).Padding(0, rightInset+homePad, 0, homePad).Gap(homeGap).AlignItems(ui.Center).Children(func() {
+					// Left column header (aligned with desktop preview)
+					ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(12).AlignItems(ui.Center).Children(func() {
+						if a.sideHidden {
+							a.renderSideShowButton(c)
+						}
+						ui.Row(c).Grow(1).Basis(0).MinWidth(0).Children(leftTitle)
+						if tabs != nil && !below {
+							ui.Box(c).Shrink(0).Children(tabs)
+						}
+						ui.Row(c).Gap(4).AlignItems(ui.Center).Justify(ui.End).Shrink(0).Children(func() {
+							a.renderHomeLeftActions(c, d, connected)
+						})
+					})
+					// Right column header (exact width == sideW, aligned with right side pane below!)
+					a.renderTopSideHeader(c, d, connected, sideW)
+				})
+				if below {
+					ui.Row(c).FillWidth().Padding(0, homePad, 10, homePad).Children(tabs)
+				}
+			})
+			return
+		}
+	}
+
+	a.renderPageBar(c, rightInset, leftTitle, tabs, func() { a.renderBarActions(c, d, cur) })
+}
+
+// renderHomeLeftActions renders Power / Disconnect / Wake / More at the right edge of the left
+// column header when the split top bar is active on 主页.
+func (a *App) renderHomeLeftActions(c *ui.Context, d sideDevice, connected bool) {
+	offline := d.kind == devOffline
+	switch {
+	case offline:
+		a.renderWakeButton(c, d)
+		a.deviceMenuButton(c, d, "bar-more")
+	case connected:
+		if a.hasPowerMenu() {
+			b := barButton(c, "dev-hdr-power", "power", svgPower, tr("电源"), "")
+			barMenu(b, 176, func(m *ui.Menu) { a.buildPowerMenu(c, m) })
+		}
+		ui.Box(c).Width(2)
+		if barButton(c, "dev-hdr-disc", "", nil, tr("断开"), "danger").Clicked() {
+			a.disconnectRemote()
+			a.deviceSel, a.page = d.key, navDevices
+		}
+	case d.kind == devPC && a.connecting && a.desiredEndpoint == d.pc.ep:
+		if barButton(c, "dev-hdr-disc", "", nil, tr("断开"), "danger").Clicked() {
+			a.disconnectRemote()
+			a.deviceSel, a.page = d.key, navDevices
+		}
+	case d.kind == devPC:
+		a.deviceMenuButton(c, d, "bar-more")
+	}
 }
 
 func statusDotSmall(c *ui.Context, col ui.Color) {
@@ -390,18 +455,10 @@ func (a *App) renderBarActions(c *ui.Context, d sideDevice, cur navPage) {
 	}
 	if cur == navDevices || cur == navWindows || cur == navTerminals || cur == navFiles || cur == navPorts || cur == navChat {
 		t := c.Theme()
-		open := (cur == navDevices && a.homeSideFits(c, d)) || cur == navChat
-		if cur == navDevices && open {
-			ui.Box(c).Width(0.5).Height(16).Margin(0, 4).Shrink(0).Background(t.Text.Alpha(0.14))
-			a.renderTopSideControls(c, d)
-		}
+		open := cur == navChat
 		lbl := tr("会话")
 		if cur == navDevices {
-			if a.settings.HomeChatHidden {
-				lbl = tr("显示会话")
-			} else {
-				lbl = tr("收起会话")
-			}
+			lbl = tr("显示会话")
 		}
 		ui.Box(c).Width(2).Shrink(0)
 		b := ui.ButtonBase(c.Key("home-chat-toggle")).Size(30, 30).Radius(8).Shrink(0).Center().
@@ -414,7 +471,7 @@ func (a *App) renderBarActions(c *ui.Context, d sideDevice, cur navPage) {
 		}
 		b.Children(func() {
 			sf(c, "sidebar.right", svgSideRight, 15).Color(t.Text.Alpha(0.85))
-			if (!open || (cur == navDevices && a.activeSideTabKind() != sideTabChat)) && connected && a.chatUnread > 0 {
+			if !open && connected && a.chatUnread > 0 {
 				ui.Box(c).Absolute().Right(4).Top(4).Size(6, 6).Radius(3).Background(t.Danger)
 			}
 		})
@@ -422,8 +479,6 @@ func (a *App) renderBarActions(c *ui.Context, d sideDevice, cur navPage) {
 			switch {
 			case cur == navDevices && a.settings.HomeChatHidden:
 				a.showHomeChat(true)
-			case cur == navDevices && a.homeChat:
-				a.showHomeChat(false)
 			case cur == navChat:
 				a.openTab(d, navDevices)
 			default:

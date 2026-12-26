@@ -197,7 +197,7 @@ func TestComputerTabsStay(t *testing.T) {
 		a.addChat(chatItem{kind: chatText, text: "写好的文字", state: chatDone})
 		a.addChat(chatItem{kind: chatClip, text: "npm run dev", state: chatDone})
 		at := map[string]float32{}
-		for name, pg := range map[string]navPage{"home": navDevices, "windows": navWindows, "terminals": navTerminals, "chat": navChat, "files": navFiles, "ports": navPorts} {
+		for name, pg := range map[string]navPage{"windows": navWindows, "terminals": navTerminals, "chat": navChat, "files": navFiles, "ports": navPorts} {
 			a.selectConnected()
 			a.page = pg
 			end := time.Now().Add(700 * time.Millisecond)
