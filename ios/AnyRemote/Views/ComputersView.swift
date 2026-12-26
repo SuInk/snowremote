@@ -70,11 +70,6 @@ struct ComputerList: View {
         drag = nil
     }
 
-    /// Looks for computers afresh; the spinner turns for a moment so the pull is seen.
-    private func refresh() async {
-        model.refreshComputers()
-        try? await Task.sleep(for: .seconds(1.2))
-    }
     /// Shown in a tab's page rather than the panel: no close button, the tab's title.
     var embedded: Bool
     /// The tab's title when embedded.
@@ -255,7 +250,7 @@ struct ComputerList: View {
             .onChange(of: model.computerGroups) { picked = [] }
             // Plain: a grouped or sidebar list rounds each row its own (large) way over the cards.
             .listStyle(.plain)
-            .refreshable { await refresh() }
+            .refreshable { await model.refreshPulled() }
             .sheet(item: $editing) { ComputerEditView(id: $0.id, name: $0.name) }
             .groupNamePrompt(on: .computers)
             .listRowSpacing(10)

@@ -80,7 +80,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -90,7 +89,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -142,7 +140,6 @@ import com.anyremote.app.stream.sound
 import com.anyremote.app.stream.streamEvents
 import com.anyremote.app.core.say
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /// Every computer: the one connected, the account's, others found nearby, and the rest remembered. Its own
@@ -191,17 +188,10 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
         bottomBar = { if (arranging) ArrangeBar(model, picked) { ticked = emptySet() } },
     ) { inner ->
         // Computers are looked for all along; pulling the list down looks afresh.
-        val scope = rememberCoroutineScope()
-        var refreshing by remember { mutableStateOf(false) }
-        PullToRefreshBox(
-            isRefreshing = refreshing,
-            onRefresh = {
-                refreshing = true
-                model.refreshComputers()
-                scope.launch { delay(1200); refreshing = false }
-            },
+        PullToRefresh(
+            model,
             // The bottom one only for 编辑's bar: the tabs have made room for themselves.
-            modifier = Modifier.padding(top = inner.calculateTopPadding(), bottom = if (arranging) inner.calculateBottomPadding() else 0.dp).fillMaxSize(),
+            modifier = Modifier.padding(top = inner.calculateTopPadding(), bottom = if (arranging) inner.calculateBottomPadding() else 0.dp),
         ) {
             ComputerList(model, query = bar.q, servers = true, arranging = arranging, ticked = ticked) { ticked = if (it in ticked) ticked - it else ticked + it }
         }

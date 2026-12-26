@@ -77,9 +77,9 @@ fun TerminalsScreen(model: AppModel) {
         },
     ) { inner ->
         Box(Modifier.padding(top = inner.calculateTopPadding()).fillMaxSize()) {
-            if (none) ComputerList(model, query = bar.q)
+            if (none) PullToRefresh(model) { ComputerList(model, query = bar.q) }
             else if (bar.sorting) SortPage(model, model.lists.terminalSort, { model.lists.terminalSort = it }, sortGroups(model, snap, others))
-            else TerminalList(model, snap, others, bar.q)
+            else PullToRefresh(model) { TerminalList(model, snap, others, bar.q) }
         }
     }
     if (model.newTerminalSheet && snap != null) NewTerminalSheet(model) { model.newTerminalSheet = false }
