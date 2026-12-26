@@ -213,6 +213,12 @@ func (w *watcher) viaIs(want string) func() bool {
 func goAway(t *testing.T, l *awayLink, hostUDP bool) *watcher {
 	t.Helper()
 	t.Setenv("ANYREMOTE_NO_DIRECT", "1")
+	return goAwayAnyWay(t, l, hostUDP)
+}
+
+// goAwayAnyWay leaves WebRTC to find its way as well.
+func goAwayAnyWay(t *testing.T, l *awayLink, hostUDP bool) *watcher {
+	t.Helper()
 	srv, err := host.NewServer(host.Config{ConfigDir: t.TempDir(), FixedPIN: "246810", Platform: &movie{}})
 	if err != nil {
 		t.Fatal(err)

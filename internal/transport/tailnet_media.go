@@ -107,6 +107,20 @@ func (u *UDPSender) Live() bool {
 	return m != nil && m.live()
 }
 
+// Ask and Look measure this way, see look.go.
+func (u *UDPSender) Ask() {
+	if m := u.sender(); m != nil {
+		m.askNow()
+	}
+}
+
+func (u *UDPSender) Look() Look {
+	if m := u.sender(); m != nil {
+		return m.look(time.Now())
+	}
+	return Look{}
+}
+
 // BufferedFramesBytes is how much of the pictures waits to leave.
 func (u *UDPSender) BufferedFramesBytes() uint64 {
 	if m := u.sender(); m != nil {
