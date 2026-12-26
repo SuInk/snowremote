@@ -72,11 +72,21 @@ if ! command -v gomobile >/dev/null || ! command -v gobind >/dev/null; then
   go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
 fi
 
-# Rebuild the core when any Go file changed since the last build, and always for a release.
-if [[ "$MODE" == release ]] || [[ ! -f "$AAR" ]] || [[ -n "$(find mobilecore internal -name '*.go' -newer "$AAR" -print -quit)" ]]; then
-  echo "== 打包 Go 核心 (gomobile, Android)…"
+# Release APKs only ship arm64 (real phones/tablets); local debug builds also include amd64 for PC emulators.
+if [[ "$MODE" == release ]]; then
+  GO_TARGETS="android/arm64"
+else
+  GO_TARGETS="android/arm64,android/amd64"
+fi
+
+# Rebuild the core when any Go file changed since the last build, when debug needs x86_64 missing
+# from a prior release AAR, and always for a release.
+if [[ "$MODE" == release ]] || [[ ! -f "$AAR" ]] || \
+   [[ "$MODE" != release && "$(unzip -l "$AAR" 2>/dev/null || true)" != *"jni/x86_64/"* ]] || \
+   [[ -n "$(find mobilecore internal -name '*.go' -newer "$AAR" -print -quit)" ]]; then
+  echo "== 打包 Go 核心 (gomobile, $GO_TARGETS)…"
   mkdir -p "$(dirname "$AAR")"
-  gomobile bind -target=android/arm64,android/amd64 -androidapi 26 -ldflags="-s -w -checklinkname=0" -o "$AAR" ./mobilecore
+  gomobile bind -target="$GO_TARGETS" -androidapi 26 -ldflags="-s -w -checklinkname=0" -o "$AAR" ./mobilecore
   rm -f "${AAR%.aar}-sources.jar"
 fi
 

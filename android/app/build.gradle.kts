@@ -40,8 +40,26 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            // Real Android phones/tablets run arm64-v8a; x86_64 stays in debug builds for PC emulators.
+            ndk {
+                abiFilters += "arm64-v8a"
+            }
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+        }
+    }
+    packaging {
+        jniLibs {
+            // Compress libgojni.so inside the APK (~28.5 MB -> ~10.5 MB) and extract at install time.
+            useLegacyPackaging = true
+        }
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
     compileOptions {
