@@ -626,7 +626,8 @@ private struct StreamControls<Back: View>: View {
     /// 定制工具栏: the button tapped (moved with 左移, 右移), and the one being dragged.
     @State private var picked: StreamBarItem?
     @State private var held: StreamBarItem?
-    @State private var shift: CGFloat = 0
+    @State private var drag = BarDrag()
+    @State private var rowScroll = ScrollPosition()
     @GestureState private var dragging = false
     @Environment(\.verticalSizeClass) private var height
     /// 分屏: the window in the lower half, and what puts one there (nil: closes it).
@@ -1006,9 +1007,32 @@ private struct StreamControls<Back: View>: View {
                 BarIcon(symbol: "chevron.left").named("返回").frame(width: 42).opacity(0.4).accessibilityHidden(true)
                 BarIcon(symbol: "square.grid.2x2").named("更多").frame(width: 42).opacity(0.4).accessibilityHidden(true)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 0) { ForEach(items) { customButton($0, width: w, swiped: swiped) } }
+                    HStack(spacing: 0) {
+                        ForEach(Array(items.enumerated()), id: \.element) { i, item in customButton(item, at: i, of: items.count, width: w) }
+                    }
+                    .contentShape(Rectangle())
+                    // On the row, measured in what stays put: a button that changes places takes its own
+                    // measure along, and went back and forth. Dragged at once; held first only where a
+                    // drag swipes the row.
+                    .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .named(BarDrag.space))
+                        .updating($dragging) { _, on, _ in on = true }
+                        .onChanged { drag(from: $0.startLocation.x, to: $0.location.x, width: w) }, isEnabled: !swiped)
+                    .gesture(HoldAndDrag(on: swiped, space: BarDrag.space) { drag(from: $0, to: $0, width: w) } ended: { letGo() })
                 }
-                .scrollDisabled(!swiped)
+                .coordinateSpace(.named(BarDrag.space))
+                .scrollPosition($rowScroll)
+                .scrollDisabled(!swiped || held != nil)
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x } action: { _, x in
+                    drag.scrolled = x
+                    settle(width: w)
+                }
+                // Held at an end of the row, it brings the rest along.
+                .task(id: held) {
+                    while held != nil, !Task.isCancelled {
+                        if let x = drag.scroll(room: room, content: w * CGFloat(items.count)) { rowScroll.scrollTo(x: x) }
+                        try? await Task.sleep(for: .milliseconds(16))
+                    }
+                }
             }
             .frame(height: g.size.height)
         }
@@ -1019,22 +1043,33 @@ private struct StreamControls<Back: View>: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .onChange(of: dragging) { _, on in
-            if !on { held = nil; shift = 0 }
+            if !on { letGo() }
         }
     }
 
-    /// From where it was picked up; the places it has moved since are taken off.
-    private func drag(_ item: StreamBarItem, by x: CGFloat, width: CGFloat) {
-        if held != item {
-            held = item
-            shift = 0
+    private func letGo() { withAnimation(.easeOut(duration: 0.15)) { held = nil } }
+
+    private func drag(from start: CGFloat, to x: CGFloat, width: CGFloat) {
+        if held == nil {
+            let items = shownItems
+            let i = drag.pickUp(at: start, width: width)
+            guard items.indices.contains(i) else { return }
+            held = items[i]
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         }
-        let places = Int(((x - shift) / width).rounded())
-        if places != 0 { shift += CGFloat(move(item, places)) * width }
+        drag.finger = x
+        settle(width: width)
     }
 
-    private func customButton(_ item: StreamBarItem, width: CGFloat, swiped: Bool) -> some View {
+    /// Puts the held button where it is over.
+    private func settle(width: CGFloat) {
+        let items = shownItems
+        guard let held, let i = items.firstIndex(of: held) else { return }
+        let to = drag.place(from: i, count: items.count, width: width)
+        if to != i { move(held, to - i) }
+    }
+
+    private func customButton(_ item: StreamBarItem, at i: Int, of count: Int, width: CGFloat) -> some View {
         Group {
             if item == .apps { barFace(on: false) } else { BarIcon(symbol: item.symbol) }
         }
@@ -1046,16 +1081,6 @@ private struct StreamControls<Back: View>: View {
         .accessibilityLabel(item.title)
         .accessibilityAddTraits(picked == item ? [.isButton, .isSelected] : .isButton)
         .onTapGesture { picked = picked == item ? nil : item }
-        // Dragged at once; held first only where a drag swipes the row.
-        .gesture(DragGesture(minimumDistance: 6)
-            .updating($dragging) { _, on, _ in on = true }
-            .onChanged { drag(item, by: $0.translation.width, width: width) }, including: swiped ? .subviews : .all)
-        .gesture(LongPressGesture(minimumDuration: 0.2).sequenced(before: DragGesture(minimumDistance: 0))
-            .updating($dragging) { _, on, _ in on = true }
-            .onChanged { v in
-                guard case .second(true, let d) = v else { return }
-                drag(item, by: d?.translation.width ?? 0, width: width)
-            }, including: swiped ? .all : .subviews)
         .overlay(alignment: .topTrailing) {
             Button { take(item) } label: {
                 Image(systemName: "minus.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, .red)
@@ -1065,6 +1090,10 @@ private struct StreamControls<Back: View>: View {
             .accessibilityLabel("去掉\(item.title)")
         }
         .accessibilityElement(children: .contain)
+        // Under the finger, at once; the others make room.
+        .offset(x: held == item ? drag.offset(at: i, count: count, width: width) : 0)
+        .transaction { if held == item { $0.animation = nil } }
+        .zIndex(held == item ? 1 : 0)
     }
 
     // MARK: - Windows of one app

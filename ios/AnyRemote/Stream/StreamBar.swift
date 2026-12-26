@@ -249,6 +249,79 @@ struct EditableLayout<Item: EditableItem>: Equatable {
     }
 }
 
+/// A button of the row held in 定制工具栏: where it is over, measured along the row as it is seen.
+struct BarDrag: Equatable {
+    static let space = "streamBar"
+
+    var finger: CGFloat = 0
+    /// How far the row is swiped.
+    var scrolled: CGFloat = 0
+    private var start: CGFloat = 0
+    /// Where on the button it is held.
+    private var grip: CGFloat = 0
+
+    /// The place of the button picked up there.
+    mutating func pickUp(at x: CGFloat, width: CGFloat) -> Int {
+        start = x
+        finger = x
+        let i = ((x + scrolled) / width).rounded(.down)
+        grip = x + scrolled - i * width
+        return Int(i)
+    }
+
+    /// Its left edge, along the whole row.
+    private var edge: CGFloat { finger + scrolled - grip }
+
+    /// The place it is over. A little past the middle, so that a finger there doesn't send it to and fro.
+    func place(from i: Int, count: Int, width: CGFloat) -> Int {
+        let at = edge / width
+        guard abs(at - CGFloat(i)) > 0.6 else { return i }
+        return min(max(Int(at.rounded()), 0), count - 1)
+    }
+
+    /// From its place to under the finger, no further than the row's ends.
+    func offset(at i: Int, count: Int, width: CGFloat) -> CGFloat {
+        min(max(edge, 0), width * CGFloat(count - 1)) - width * CGFloat(i)
+    }
+
+    /// Dragged to an end of what is seen: where the row is swiped to next.
+    func scroll(room: CGFloat, content: CGFloat) -> CGFloat? {
+        guard abs(finger - start) > 8 else { return nil }
+        let by: CGFloat = finger < 28 ? -4 : finger > room - 28 ? 4 : 0
+        let to = min(max(scrolled + by, 0), max(content - room, 0))
+        return by == 0 || to == scrolled ? nil : to
+    }
+}
+
+/// Held a moment, then dragged, in a row that swipes: UIKit's, as SwiftUI's own (a long press, then a
+/// drag) keeps the row from swiping.
+struct HoldAndDrag: UIGestureRecognizerRepresentable {
+    let on: Bool
+    let space: String
+    /// Where the finger is, along the space.
+    let moved: (CGFloat) -> Void
+    let ended: () -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let g = UILongPressGestureRecognizer()
+        g.minimumPressDuration = 0.2
+        g.isEnabled = on
+        return g
+    }
+
+    func updateUIGestureRecognizer(_ g: UILongPressGestureRecognizer, context: Context) {
+        if g.isEnabled != on { g.isEnabled = on }
+    }
+
+    func handleUIGestureRecognizerAction(_ g: UILongPressGestureRecognizer, context: Context) {
+        switch g.state {
+        case .began, .changed: moved(context.converter.location(in: .named(space)).x)
+        case .ended, .cancelled, .failed: ended()
+        default: break
+        }
+    }
+}
+
 /// What 显示 has, in a list. Everything is a tap (arrows, hide, add); dragging works too. Changes
 /// show at once and stay on this phone.
 struct DisplayEditor: View {
