@@ -390,7 +390,11 @@ func (a *App) renderBarActions(c *ui.Context, d sideDevice, cur navPage) {
 	}
 	if cur == navDevices || cur == navWindows || cur == navTerminals || cur == navFiles || cur == navPorts || cur == navChat {
 		t := c.Theme()
-		open := (cur == navDevices && !a.settings.HomeChatHidden && a.homeChat) || cur == navChat
+		open := (cur == navDevices && a.homeSideFits(c, d)) || cur == navChat
+		if cur == navDevices && open {
+			ui.Box(c).Width(0.5).Height(16).Margin(0, 4).Shrink(0).Background(t.Text.Alpha(0.14))
+			a.renderTopSideControls(c, d)
+		}
 		lbl := tr("会话")
 		if cur == navDevices {
 			if a.settings.HomeChatHidden {

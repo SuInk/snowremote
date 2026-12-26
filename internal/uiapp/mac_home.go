@@ -133,8 +133,87 @@ func sideTabMeta(kind sideTabKind) (title, sym string, svg *ui.SVG, expandLabel 
 	}
 }
 
-// renderHomeSideDrawer renders the Antigravity-style multi-tab right pane: a dynamic tab strip
-// with a + button to open multiple tabs (会话 / 终端 / 窗口 / 新标签页), plus an expand button.
+// homeSideFits reports whether the right side drawer fits in the current frame for d.
+func (a *App) homeSideFits(c *ui.Context, d sideDevice) bool {
+	if a.settings.HomeChatHidden {
+		return false
+	}
+	aspect := float32(1.6)
+	if d.kind == devPC {
+		connected := a.sideConnected(d.pc) && a.conn != nil
+		aspect = a.remoteScreenAspect(d.pc.ep, connected, nil)
+	}
+	return a.homeFrameOf(c, aspect, false).chatW > 0
+}
+
+// renderTopSideControls renders the Antigravity-style right-pane tab strip ([ 会话 ] [ + ]) and
+// expand button directly in the window's top bar, right beside the sidebar.right toggle.
+func (a *App) renderTopSideControls(c *ui.Context, d sideDevice) {
+	t := c.Theme()
+	a.ensureSideTabs()
+	curTab := a.activeSideTab()
+	canClose := len(a.homeSideTabs) > 1
+
+	ui.Row(c.Key("home-side-tabstrip")).Shrink(1).MinWidth(0).Gap(3).AlignItems(ui.Center).Clip().Children(func() {
+		for _, tb := range a.homeSideTabs {
+			tb := tb
+			title, sym, ic, _, _ := sideTabMeta(tb.kind)
+			active := tb.id == a.homeSideActive
+			tabEl := ui.Row(c.Key(fmt.Sprintf("side-tab-%d", tb.id))).Height(28).Padding(0, 6, 0, 9).Radius(8).Gap(5).
+				Shrink(0).AlignItems(ui.Center)
+			if active {
+				bg := ui.RGB(255, 255, 255)
+				if t.Dark {
+					bg = ui.RGBA(255, 255, 255, 0.14)
+				}
+				tabEl.Background(bg)
+			} else if tabEl.Hovered() {
+				tabEl.Background(t.Text.Alpha(0.06))
+			}
+			tabEl.Children(func() {
+				pick := ui.ButtonBase(c.Key(fmt.Sprintf("side-tab-pick-%d", tb.id))).Height(28).Gap(5).AlignItems(ui.Center).
+					Label(tr("侧栏标签 ") + title).FocusRing(false)
+				col := t.TextMuted
+				weight := 400
+				if active {
+					col = t.Text
+					weight = 600
+				}
+				pick.Children(func() {
+					sf(c, sym, ic, 12).Color(col)
+					ui.Text(c, title).FontSize(12).FontWeight(weight).TextColor(col).SingleLine()
+				})
+				if pick.Clicked() {
+					a.homeSideActive = tb.id
+				}
+				if canClose {
+					cls := ui.ButtonBase(c.Key(fmt.Sprintf("side-tab-close-%d", tb.id))).Size(16, 16).Radius(4).Center().
+						Label(tr("关闭侧栏标签")).FocusRing(false)
+					if cls.Hovered() {
+						cls.Background(t.Text.Alpha(0.14))
+					}
+					cls.Children(func() { sf(c, "xmark", svgClose, 9).Color(t.TextMuted) })
+					if cls.Clicked() {
+						a.closeSideTab(tb.id)
+					}
+				}
+			})
+		}
+		if barIcon(c, "home-side-add", "plus", svgPlus, tr("新建右侧标签页"), false).Size(26, 26).Clicked() {
+			a.addSideTab(sideTabLauncher)
+		}
+	})
+
+	if curTab.kind != sideTabLauncher {
+		_, _, _, expandLabel, expandPage := sideTabMeta(curTab.kind)
+		if barIcon(c, "home-chat-open", "arrow.up.left.and.arrow.down.right", svgExpand, expandLabel, false).Clicked() {
+			a.openTab(d, expandPage)
+		}
+	}
+}
+
+// renderHomeSideDrawer renders the Antigravity-style right pane content cleanly without a second
+// nested header bar (tabs, +, expand, and sidebar.right toggle all live in the top bar).
 func (a *App) renderHomeSideDrawer(c *ui.Context, d sideDevice, w float32) {
 	t := c.Theme()
 	to := a.homeChatTo(d, w)
@@ -151,69 +230,6 @@ func (a *App) renderHomeSideDrawer(c *ui.Context, d sideDevice, w float32) {
 	borderCol := t.Text.Alpha(0.12)
 	ui.Column(c.Key("home-chat")).FillWidth().Grow(1).Basis(0).MinHeight(0).Radius(16).Clip().
 		Background(glassFill(t)).Border(0.5, t.Text.Alpha(0.14)).Children(func() {
-		// Dynamic multi-tab header strip: [ 会话 ] [ 终端 ] [ + ] ... [ ⤢ ]
-		ui.Row(c).FillWidth().Height(42).Padding(0, 6, 0, 8).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
-			ui.Row(c.Key("home-side-tabstrip")).Grow(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Clip().Children(func() {
-				canClose := len(a.homeSideTabs) > 1
-				for _, tb := range a.homeSideTabs {
-					tb := tb
-					title, sym, ic, _, _ := sideTabMeta(tb.kind)
-					active := tb.id == a.homeSideActive
-					tabEl := ui.Row(c.Key(fmt.Sprintf("side-tab-%d", tb.id))).Height(28).Padding(0, 6, 0, 9).Radius(8).Gap(5).
-						Shrink(0).AlignItems(ui.Center)
-					if active {
-						bg := ui.RGB(255, 255, 255)
-						if t.Dark {
-							bg = ui.RGBA(255, 255, 255, 0.14)
-						}
-						tabEl.Background(bg)
-					} else if tabEl.Hovered() {
-						tabEl.Background(t.Text.Alpha(0.06))
-					}
-					tabEl.Children(func() {
-						pick := ui.ButtonBase(c.Key(fmt.Sprintf("side-tab-pick-%d", tb.id))).Height(28).Gap(5).AlignItems(ui.Center).
-							Label(tr("侧栏标签 ") + title).FocusRing(false)
-						col := t.TextMuted
-						weight := 400
-						if active {
-							col = t.Text
-							weight = 600
-						}
-						pick.Children(func() {
-							sf(c, sym, ic, 12).Color(col)
-							ui.Text(c, title).FontSize(12).FontWeight(weight).TextColor(col).SingleLine()
-						})
-						if pick.Clicked() {
-							a.homeSideActive = tb.id
-						}
-						if canClose {
-							cls := ui.ButtonBase(c.Key(fmt.Sprintf("side-tab-close-%d", tb.id))).Size(16, 16).Radius(4).Center().
-								Label(tr("关闭侧栏标签")).FocusRing(false)
-							if cls.Hovered() {
-								cls.Background(t.Text.Alpha(0.14))
-							}
-							cls.Children(func() { sf(c, "xmark", svgClose, 9).Color(t.TextMuted) })
-							if cls.Clicked() {
-								a.closeSideTab(tb.id)
-							}
-						}
-					})
-				}
-				// + button to open a new right-pane tab (Antigravity style)
-				if barIcon(c, "home-side-add", "plus", svgPlus, tr("新建右侧标签页"), false).Size(26, 26).Clicked() {
-					a.addSideTab(sideTabLauncher)
-				}
-			})
-
-			if curTab.kind != sideTabLauncher {
-				_, _, _, expandLabel, expandPage := sideTabMeta(curTab.kind)
-				if barIcon(c, "home-chat-open", "arrow.up.left.and.arrow.down.right", svgExpand, expandLabel, false).Clicked() {
-					a.openTab(d, expandPage)
-				}
-			}
-		})
-		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(borderCol)
-
 		switch curTab.kind {
 		case sideTabLauncher:
 			a.renderHomeSideLauncher(c, d, to, w)
