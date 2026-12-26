@@ -549,7 +549,8 @@ type StreamStats struct {
 	LossPct    *float64 `json:"loss_pct,omitempty"`    // share of packets lost in the last two seconds, before any is made good, 0–100; nil over TCP, which hides it, and with nothing sent
 	Codec      string   `json:"codec,omitempty"`       // "hevc444", "hevc", "h264" or "jpeg"
 	Encoder    string   `json:"encoder,omitempty"`     // "hardware" or "software"
-	Capture    string   `json:"capture,omitempty"`     // what takes the pictures: "ScreenCaptureKit", "X11", "GDI"…
+	EncoderIs  string   `json:"encoder_is,omitempty"`  // the video encoder's name: "VideoToolbox", "NVIDIA NVENC"…
+	Capture    string   `json:"capture,omitempty"`     // what takes the pictures: "ScreenCaptureKit", "X11", "DXGI"…
 	AppVersion string   `json:"app_version,omitempty"` // the computer's AnyRemote
 	System     string   `json:"system,omitempty"`      // the computer's system: "macOS 15.1 (arm64)"
 	ClientIP   string   `json:"client_ip,omitempty"`   // the device's address, as the computer sees it

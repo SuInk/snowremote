@@ -1303,6 +1303,7 @@
   "被控端版本": "Remote version",
   "被控端系统": "Remote system",
   "编解码器": "Encode/decode",
+  "编码器": "Encoder",
   "编码模式": "Video format",
   "采集方式": "Capture",
   "分辨率": "Resolution",

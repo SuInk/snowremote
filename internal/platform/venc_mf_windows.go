@@ -67,6 +67,7 @@ type mfEncoder struct {
 	outs    int    // pictures that came out
 
 	// The graphics card's encoder only.
+	name        string  // as people know it
 	act, events uintptr // IMFActivate, IMFMediaEventGenerator
 	needs, has  int     // pictures it asked for, and has ready
 	keyOwed     int     // pictures since a keyframe was asked for

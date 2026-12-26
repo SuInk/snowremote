@@ -72,7 +72,7 @@ struct NetworkStatus {
             [row("加密通道", channel), row("被控端 IP", stats?.hostIP), row("控制端 IP", stats?.clientIP),
              row("被控端版本", stats?.appVersion), row("被控端系统", stats?.system),
              row("客户端版本", clientVersion), row("客户端系统", clientSystem)],
-            [row("编解码器", coders), row("编码模式", codec), row("采集方式", stats?.capture),
+            [row("编解码器", coders), row("编码器", stats?.encoderIs), row("编码模式", codec), row("采集方式", stats?.capture),
              row("分辨率", stats.flatMap { $0.width > 0 ? "\($0.width)×\($0.height)" : nil })],
         ].map { $0.compactMap { $0 } }.filter { !$0.isEmpty }
     }

@@ -1215,6 +1215,7 @@ type clientConn struct {
 	statMadeUs, statMade                                     atomic.Int64 // from taking a picture to having it encoded: sum and count
 	lossWas                                                  [2]int       // packets lost, and settled, in the second before (describeStream)
 	statW, statH, statCodec                                  atomic.Uint32
+	statMaker                                                atomic.Pointer[platform.PictureMaker] // the last picture's
 
 	streamMu sync.Mutex
 	streams  map[uint32]*winStream // the windows being watched, by window ID

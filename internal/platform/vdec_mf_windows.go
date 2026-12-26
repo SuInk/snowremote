@@ -67,6 +67,7 @@ const (
 	attrGetUINT32 = 7
 	attrGetUINT64 = 8
 	attrGetGUID   = 10
+	attrGetString = 12
 	attrSetUINT32 = 21
 	attrSetUINT64 = 22
 	attrSetGUID   = 24

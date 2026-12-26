@@ -35,6 +35,7 @@ data class StreamStats(
     @SerialName("loss_pct") val lossPct: Double? = null,
     val codec: String = "",
     val encoder: String = "",
+    @SerialName("encoder_is") val encoderIs: String = "",
     val capture: String = "",
     @SerialName("app_version") val appVersion: String = "",
     val system: String = "",
