@@ -284,7 +284,6 @@ struct TerminalScreen: View {
             }
             if typing {
                 if canSpeak { pinned("mic.fill", "听写") { speak() } }
-                pinned("doc.on.clipboard", "粘贴") { remote.view?.paste(nil) }
                 pinned("keyboard.chevron.compact.down", "收起键盘") { remote.keyboard(false) }
             }
         }
@@ -439,10 +438,6 @@ struct TerminalScreen: View {
                     // Gone to another terminal meanwhile: not into that one.
                     if !text.isEmpty, remote.sessionID == to { remote.send(text + " ") }
                 }
-            }
-            tile("doc.on.clipboard", "粘贴") {
-                panel = nil
-                remote.view?.paste(nil)
             }
             tile("hand.draw", "触摸点击", on: remote.mouse) { remote.mouse.toggle() }
                 .accessibilityHint("打开时，点按会传给终端里支持鼠标的程序")

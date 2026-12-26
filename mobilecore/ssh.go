@@ -159,7 +159,7 @@ func (c *Core) OpenSSH(id, password, trust string, remember bool, cols, rows int
 	c.sshGen++
 	gen := c.sshGen
 	c.sshMu.Unlock()
-	texts := sshconn.LinkTexts{Lost: "连接断开了，正在重新连接…", Back: "已重新连接。这是新的终端，之前运行的程序不在这里。"}
+	texts := sshconn.LinkTexts{Lost: "连接断开了。", Back: "已重新连接。这是新的终端，之前运行的程序不在这里。"}
 	s, err := st.DialLink(context.Background(), h, sshconn.Options{Password: password, Trust: trust, Remember: remember, Cols: cols, Rows: rows}, texts, func(ls sshconn.LinkState) {
 		if sink == nil {
 			return

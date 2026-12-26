@@ -154,7 +154,7 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 			if hasTray(runtime.GOOS) {
 				rows = append(rows, a.controlledRow)
 			}
-			prefsRows(c, append(rows, a.fileNotifyRow, a.clipboardRow, a.lanAskRow)...)
+			prefsRows(c, append(rows, a.fileNotifyRow, a.clipboardRow, a.lanAskRow, a.portMappingRow)...)
 			if mic := a.micRows(); len(mic) > 0 {
 				prefsSection(c, tr("手机麦克风"), func() { prefsRows(c, mic...) })
 			}
@@ -429,6 +429,20 @@ func (a *App) clipboardRow(c *ui.Context) {
 			a.saveSettings()
 			if a.localHost != nil {
 				a.localHost.SetClipboardSharing(on)
+			}
+		}
+	})
+}
+
+// portMappingRow: see host.SetPortMapping.
+func (a *App) portMappingRow(c *ui.Context) {
+	macSettingRow(c, tr("让路由器帮忙直连"), tr("手机在外面、画面连不成直连时，向路由器临时要一个端口，只给画面用，断开就收回"), func() {
+		on := !a.settings.PortMappingOff
+		if macSwitch(c.Key("gen-portmap"), &on).Label(tr("让路由器帮忙直连")).Changed() {
+			a.settings.PortMappingOff = !on
+			a.saveSettings()
+			if a.localHost != nil {
+				a.localHost.SetPortMapping(on)
 			}
 		}
 	})

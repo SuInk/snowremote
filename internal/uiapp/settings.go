@@ -134,6 +134,8 @@ type UserSettings struct {
 	LidAwake bool `json:"lid_awake,omitempty"`
 	// 通用: this Mac's clipboard is not shared with the devices connected to it (on by default).
 	ClipboardShareOff bool `json:"clipboard_share_off,omitempty"`
+	// 设备连接: this computer doesn't ask its router for ports for direct connections (it does by default).
+	PortMappingOff bool `json:"port_mapping_off,omitempty"`
 	// 通用: no notification when a device connects to this Mac (on by default).
 	ConnectNotifyOff bool `json:"connect_notify_off,omitempty"`
 	// 设备连接: no capsule on the screen while a device controls this computer (on by default).

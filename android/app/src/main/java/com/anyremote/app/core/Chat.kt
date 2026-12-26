@@ -176,9 +176,6 @@ class ChatModel private constructor(private val model: AppModel) {
         model.clipboard.requestFromComputer()
     }
 
-    /// Text the phone put on the computer's clipboard some other way (粘贴到电脑).
-    fun sentElsewhere(text: String) { log = log.sent(currentHost(), text) }
-
     /// Puts text on the computer's clipboard.
     fun sendText(text: String) {
         val core = model.core ?: return

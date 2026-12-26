@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -17,14 +18,39 @@ import (
 // that is sent from the Wi-Fi's address fails with "can't assign requested address", even to a
 // computer beside it. Then the sockets have no address of their own and go through the app, which
 // hands what is for the local network on to it.
-type physNet struct{ *stdnet.Net }
+type physNet struct {
+	*stdnet.Net
+	mu     sync.Mutex
+	routes map[netip.Addr]physRoute // by our own address, looked at a moment ago: many sockets are opened at once
+}
+
+type physRoute struct {
+	index  int  // of the interface
+	tunnel bool // tunnelOnly
+	at     time.Time
+}
+
+func (n *physNet) route(ip net.IP) physRoute {
+	a, _ := netip.AddrFromSlice(ip)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	r, ok := n.routes[a]
+	if !ok || time.Since(r.at) > 2*time.Second {
+		r = physRoute{interfaceOf(ip), ip.To4() != nil && tunnelOnly(ip), time.Now()}
+		if n.routes == nil {
+			n.routes = map[netip.Addr]physRoute{}
+		}
+		n.routes[a] = r
+	}
+	return r
+}
 
 func newPhysNet() (*physNet, error) {
 	n, err := stdnet.NewNet()
 	if err != nil {
 		return nil, err
 	}
-	return &physNet{n}, nil
+	return &physNet{Net: n}, nil
 }
 
 // Interfaces are those of now: stdnet keeps the ones it saw first, and this one lasts as long as the
@@ -41,10 +67,11 @@ func (n *physNet) ListenUDP(network string, laddr *net.UDPAddr) (transport.UDPCo
 	if laddr == nil || laddr.IP == nil || laddr.IP.IsUnspecified() || laddr.IP.IsLoopback() {
 		return n.Net.ListenUDP(network, laddr)
 	}
-	if laddr.IP.To4() != nil && tunnelOnly(laddr.IP) {
+	r := n.route(laddr.IP)
+	if r.tunnel {
 		return n.Net.ListenUDP(network, &net.UDPAddr{Port: laddr.Port})
 	}
-	lc := net.ListenConfig{Control: stayOn(interfaceOf(laddr.IP))}
+	lc := net.ListenConfig{Control: stayOn(r.index)}
 	pc, err := lc.ListenPacket(context.Background(), network, laddr.String())
 	if err != nil {
 		return nil, err
@@ -104,8 +131,12 @@ var physResolver = &net.Resolver{
 }
 
 // tunnelOnly says whether the system lets nothing out from this address but through a tunnel: a socket
-// held to its interface is given another address. Connecting one sends nothing.
+// held to its interface is given another address. Connecting one sends nothing. Where sockets can't be held
+// to an interface this tells nothing, and one with an address of its own is right as before.
 func tunnelOnly(ip net.IP) bool {
+	if !bindsInterface {
+		return false
+	}
 	d := net.Dialer{Control: stayOn(interfaceOf(ip))}
 	c, err := d.Dial("udp4", publicDNS[0])
 	if err != nil {

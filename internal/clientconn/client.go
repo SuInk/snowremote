@@ -63,6 +63,7 @@ type Callbacks struct {
 	OnUnlockResult func(protocol.UnlockHostResult)
 	OnError        func(code, message string)
 	OnRTCState     func(connected bool)
+	OnDirect       func(transport.DirectReport) // how the direct way goes, and the networks at both ends
 	OnDisconnect   func(err error)
 }
 
@@ -1330,6 +1331,14 @@ func (c *Client) startWebRTCUpgrade() {
 		},
 		OnCandidate: func(cand protocol.WebRTCCandidatePayload) {
 			_ = c.sendControl(protocol.MsgWebRTCCandidate, cand)
+		},
+		OnReport: func(r transport.DirectReport) {
+			c.rtcMu.Lock()
+			current := c.rtc == peer && peer != nil
+			c.rtcMu.Unlock()
+			if current && c.cb.OnDirect != nil {
+				c.cb.OnDirect(r)
+			}
 		},
 		OnState: func(connected bool) {
 			c.rtcMu.Lock()

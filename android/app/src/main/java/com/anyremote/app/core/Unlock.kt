@@ -90,7 +90,7 @@ class UnlockModel(private val core: Core?, private val app: AppModel) {
     fun setAuto(on: Boolean) { core?.setAutoUnlock(on); load() }
     fun forget() { core?.forgetUnlock(); load() }
 
-    /// Every computer's unlock password, for 凭证: the computers connected to before, and any other with
+    /// Every computer's unlock password, for 编辑 and 密码和密钥: the computers connected to before, and any other with
     /// a password saved. Saving one needs that computer connected (it seals the password itself).
     data class Entry(val hostId: String, val name: String, val saved: Boolean, val auto: Boolean)
 
@@ -108,6 +108,9 @@ class UnlockModel(private val core: Core?, private val app: AppModel) {
         for (s in list) if (out.none { it.hostId == s.hostId }) out.add(Entry(s.hostId, s.hostname.ifEmpty { "电脑" }, true, s.auto))
         return out
     }
+
+    /// The computers with an unlock password saved here.
+    val savedIds: Set<String> get() = entries().filter { it.saved }.map { it.hostId }.toSet()
 
     fun setAuto(hostId: String, on: Boolean) { core?.setAutoUnlockFor(hostId, on); load() }
     fun forget(hostId: String) { core?.forgetUnlockFor(hostId); load() }

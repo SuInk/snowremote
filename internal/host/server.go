@@ -70,6 +70,8 @@ type Server struct {
 	privacy   privacyState // 隐私屏保: setPrivacy
 	// clipOff: the computer's clipboard isn't shared with devices (SetClipboardSharing).
 	clipOff atomic.Bool
+	// routerPorts are ports of the router for direct connections (routerport.go).
+	routerPorts routerPorts
 	// stopTailnet stops serving on the in-process Tailscale node (internal/tailnet), if any.
 	stopTailnet func()
 
@@ -843,6 +845,8 @@ func (s *Server) Shutdown() error {
 	for _, c := range conns {
 		c.close()
 	}
+	s.SetPortMapping(false)
+	defer giveBackPorts()
 	s.RestoreWindows(0)
 	s.pty.CloseAll()
 	_ = s.plat.Close()
@@ -2756,6 +2760,7 @@ func (c *clientConn) handleWebRTCOffer(offer protocol.WebRTCSDPPayload, reqID st
 	peer, ans, err := transport.NewAnswerPeer(offer, c.srv.iceServers(), transport.PeerCallbacks{
 		HoldTrickle: true,
 		OnInput:     c.injectInput,
+		MapPort:     c.srv.routerPorts.openPort,
 		OnCandidate: func(cand protocol.WebRTCCandidatePayload) {
 			env, _ := protocol.NewEnvelope(protocol.MsgWebRTCCandidate, "", cand)
 			_ = c.sendEnvelope(env)

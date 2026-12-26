@@ -34,9 +34,6 @@ const (
 func noDirect() bool { return os.Getenv("ANYREMOTE_NO_DIRECT") != "" }
 
 var (
-	webrtcAPIOnce sync.Once
-	webrtcAPI     *webrtc.API
-
 	cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
 	proxyPrefix = netip.MustParsePrefix("198.18.0.0/15")
 )
@@ -107,32 +104,27 @@ func isRemoteICEIP(ip net.IP) bool {
 // make it slow.
 var OverNet func(transport.Net) transport.Net
 
-func sharedWebRTCAPI() *webrtc.API {
-	webrtcAPIOnce.Do(func() {
-		var se webrtc.SettingEngine
-		// Dual-stack UDPv4 + native IPv6 UDP hole-punching; skip slow TCP candidate gathering.
-		se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6})
-		if n, err := newPhysNet(); err == nil {
-			if OverNet != nil {
-				se.SetNet(OverNet(n))
-			} else {
-				se.SetNet(n)
-			}
-		}
-		se.SetInterfaceFilter(isPhysicalICEInterface)
-		se.SetIPFilter(isLocalICEIP)
-		se.SetRemoteIPFilter(isRemoteICEIP)
-		// Fast candidate nomination: 0ms for LAN/native-IPv6 host pairs, 40-60ms for STUN/prflx NAT punch.
-		se.SetHostAcceptanceMinWait(0)
-		se.SetSrflxAcceptanceMinWait(40 * time.Millisecond)
-		se.SetPrflxAcceptanceMinWait(60 * time.Millisecond)
-		se.SetRelayAcceptanceMinWait(250 * time.Millisecond)
-		se.SetSTUNGatherTimeout(1500 * time.Millisecond)
-		// 1.5s keepalive preserves strict mobile carrier NAT UDP pinholes; 4s disconnect flips fast to WS.
-		se.SetICETimeouts(4*time.Second, 10*time.Second, 1500*time.Millisecond)
-		webrtcAPI = newWebRTCAPI(se)
-	})
-	return webrtcAPI
+// newAPI makes the WebRTC of one peer, on n.
+func newAPI(n transport.Net) *webrtc.API {
+	var se webrtc.SettingEngine
+	if OverNet != nil {
+		n = OverNet(n)
+	}
+	se.SetNet(n)
+	// Dual-stack UDPv4 + native IPv6 UDP hole-punching; skip slow TCP candidate gathering.
+	se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6})
+	se.SetInterfaceFilter(isPhysicalICEInterface)
+	se.SetIPFilter(isLocalICEIP)
+	se.SetRemoteIPFilter(isRemoteICEIP)
+	// Fast candidate nomination: 0ms for LAN/native-IPv6 host pairs, 40-60ms for STUN/prflx NAT punch.
+	se.SetHostAcceptanceMinWait(0)
+	se.SetSrflxAcceptanceMinWait(40 * time.Millisecond)
+	se.SetPrflxAcceptanceMinWait(60 * time.Millisecond)
+	se.SetRelayAcceptanceMinWait(250 * time.Millisecond)
+	se.SetSTUNGatherTimeout(1500 * time.Millisecond)
+	// 1.5s keepalive preserves strict mobile carrier NAT UDP pinholes; 4s disconnect flips fast to WS.
+	se.SetICETimeouts(4*time.Second, 10*time.Second, 1500*time.Millisecond)
+	return newWebRTCAPI(se)
 }
 
 const (
@@ -173,6 +165,9 @@ type Peer struct {
 	remoteReady     bool
 	remoteCandQueue []protocol.WebRTCCandidatePayload
 
+	punch   *punch // punch.go
+	offered bool   // the offer was ours
+
 	asmMu   sync.Mutex
 	pending map[uint32]*frameAssembly
 }
@@ -192,6 +187,12 @@ type PeerCallbacks struct {
 	// HoldTrickle buffers gathered local ICE candidates until StartTrickle is called, so callers
 	// never emit MsgWebRTCCandidate over a signaling WebSocket before MsgWebRTCOffer/Answer.
 	HoldTrickle bool
+	// MapPort asks the router to let everyone reach a socket of ours, when the usual ways take too
+	// long; got is called with its public address, any number of times. The function it returns
+	// gives it back, and is called when the peer closes. nil: the router isn't asked.
+	MapPort func(local netip.AddrPort, got func(public netip.AddrPort)) (giveBack func())
+	// OnReport is called when more is known about the direct way, and when it comes up or fails.
+	OnReport func(DirectReport)
 }
 
 // Sealer seals data channel messages inside DTLS (securechan.Channel).
@@ -239,11 +240,19 @@ func (p *Peer) open(msg []byte) ([]byte, bool) {
 
 func newPeerConfig(iceServers []protocol.ICEServer) webrtc.Configuration {
 	cfg := webrtc.Configuration{}
+	had := map[string]bool{} // the computer's and our own are mostly the same; each would be asked twice
 	for _, s := range iceServers {
-		if len(s.URLs) == 0 {
+		var urls []string
+		for _, u := range s.URLs {
+			if !had[u] {
+				had[u] = true
+				urls = append(urls, u)
+			}
+		}
+		if len(urls) == 0 {
 			continue
 		}
-		srv := webrtc.ICEServer{URLs: s.URLs}
+		srv := webrtc.ICEServer{URLs: urls}
 		if s.Username != "" || s.Credential != "" {
 			srv.Username = s.Username
 			srv.Credential = s.Credential
@@ -253,14 +262,33 @@ func newPeerConfig(iceServers []protocol.ICEServer) webrtc.Configuration {
 	return cfg
 }
 
+func newConnection(env peerEnv, iceServers []protocol.ICEServer, cb PeerCallbacks) (*webrtc.PeerConnection, *punch, error) {
+	n, err := env.net()
+	if err != nil {
+		return nil, nil, err
+	}
+	pu := newPunch(env, n, iceServers, cb)
+	pc, err := newAPI(pu.net).NewPeerConnection(newPeerConfig(iceServers))
+	if err != nil {
+		pu.cancel()
+	}
+	return pc, pu, err
+}
+
 // NewOfferPeer creates the client-side WebRTC PeerConnection, opens frames + input DataChannels, and creates an SDP offer.
 func NewOfferPeer(iceServers []protocol.ICEServer, cb PeerCallbacks) (*Peer, protocol.WebRTCSDPPayload, error) {
-	pc, err := sharedWebRTCAPI().NewPeerConnection(newPeerConfig(iceServers))
+	return newOfferPeer(realEnv, iceServers, cb)
+}
+
+func newOfferPeer(env peerEnv, iceServers []protocol.ICEServer, cb PeerCallbacks) (*Peer, protocol.WebRTCSDPPayload, error) {
+	pc, pu, err := newConnection(env, iceServers, cb)
 	if err != nil {
 		return nil, protocol.WebRTCSDPPayload{}, err
 	}
 	p := &Peer{
 		pc:             pc,
+		punch:          pu,
+		offered:        true,
 		onFrame:        cb.OnFrame,
 		onInput:        cb.OnInput,
 		onCandidate:    cb.OnCandidate,
@@ -312,6 +340,9 @@ func NewOfferPeer(iceServers []protocol.ICEServer, cb PeerCallbacks) (*Peer, pro
 		return nil, protocol.WebRTCSDPPayload{}, err
 	}
 
+	if !cb.HoldTrickle {
+		p.startPunch()
+	}
 	return p, protocol.WebRTCSDPPayload{
 		SDP:  offer.SDP,
 		Type: offer.Type.String(),
@@ -320,12 +351,17 @@ func NewOfferPeer(iceServers []protocol.ICEServer, cb PeerCallbacks) (*Peer, pro
 
 // NewAnswerPeer creates the host-side WebRTC PeerConnection from a client's SDP offer and returns an SDP answer.
 func NewAnswerPeer(offerSDP protocol.WebRTCSDPPayload, iceServers []protocol.ICEServer, cb PeerCallbacks) (*Peer, protocol.WebRTCSDPPayload, error) {
-	pc, err := sharedWebRTCAPI().NewPeerConnection(newPeerConfig(iceServers))
+	return newAnswerPeer(realEnv, offerSDP, iceServers, cb)
+}
+
+func newAnswerPeer(env peerEnv, offerSDP protocol.WebRTCSDPPayload, iceServers []protocol.ICEServer, cb PeerCallbacks) (*Peer, protocol.WebRTCSDPPayload, error) {
+	pc, pu, err := newConnection(env, iceServers, cb)
 	if err != nil {
 		return nil, protocol.WebRTCSDPPayload{}, err
 	}
 	p := &Peer{
 		pc:             pc,
+		punch:          pu,
 		onFrame:        cb.OnFrame,
 		onInput:        cb.OnInput,
 		onCandidate:    cb.OnCandidate,
@@ -366,6 +402,9 @@ func NewAnswerPeer(offerSDP protocol.WebRTCSDPPayload, iceServers []protocol.ICE
 		return nil, protocol.WebRTCSDPPayload{}, err
 	}
 
+	if !cb.HoldTrickle {
+		p.startPunch()
+	}
 	return p, protocol.WebRTCSDPPayload{
 		SDP:  answer.SDP,
 		Type: answer.Type.String(),
@@ -390,6 +429,7 @@ func (p *Peer) StartTrickle() {
 			p.onCandidate(c)
 		}
 	}
+	p.startPunch()
 }
 
 func (p *Peer) ApplyAnswer(ans protocol.WebRTCSDPPayload) error {
@@ -417,8 +457,10 @@ func (p *Peer) ApplyAnswer(ans protocol.WebRTCSDPPayload) error {
 
 func (p *Peer) AddCandidate(cand protocol.WebRTCCandidatePayload) error {
 	if cand.Candidate == "" {
+		p.help(cand)
 		return nil
 	}
+	p.punch.noteRemote(cand.Candidate)
 	p.candMu.Lock()
 	if !p.remoteReady {
 		if len(p.remoteCandQueue) < maxBufferedCands {
@@ -505,6 +547,12 @@ func (p *Peer) RemoteIP() string {
 	pair, err := sctp.Transport().ICETransport().GetSelectedCandidatePair()
 	if err != nil || pair == nil || pair.Remote == nil {
 		return ""
+	}
+	pu := p.punch
+	pu.mu.Lock()
+	defer pu.mu.Unlock()
+	if pu.relayed.IsValid() && pair.Remote.Address == pu.relayed.Addr().String() && pair.Remote.Port == pu.relayed.Port() {
+		return pu.relayTo.Addr().String()
 	}
 	return pair.Remote.Address
 }
@@ -630,6 +678,7 @@ func (p *Peer) SendInput(ev protocol.InputEvent) error {
 
 func (p *Peer) Close() error {
 	p.connected.Store(false)
+	p.punch.close()
 	p.mu.RLock()
 	media := p.media
 	p.mu.RUnlock()
@@ -737,27 +786,35 @@ func (p *Peer) offerMedia() {
 	}()
 }
 
+// emit gives the other end a candidate, or keeps it until StartTrickle.
+func (p *Peer) emit(payload protocol.WebRTCCandidatePayload) {
+	if p.onCandidate == nil {
+		return
+	}
+	p.candMu.Lock()
+	if !p.trickleStarted {
+		if len(p.localCandQueue) < maxBufferedCands {
+			p.localCandQueue = append(p.localCandQueue, payload)
+		}
+		p.candMu.Unlock()
+		return
+	}
+	p.candMu.Unlock()
+	p.onCandidate(payload)
+}
+
 func (p *Peer) bindPeerEvents() {
 	p.pc.OnICECandidate(func(c *webrtc.ICECandidate) {
-		if c == nil || p.onCandidate == nil {
+		if c == nil {
 			return
 		}
+		p.punch.noteLocal(c)
 		init := c.ToJSON()
-		payload := protocol.WebRTCCandidatePayload{
+		p.emit(protocol.WebRTCCandidatePayload{
 			Candidate:     init.Candidate,
 			SDPMid:        init.SDPMid,
 			SDPMLineIndex: init.SDPMLineIndex,
-		}
-		p.candMu.Lock()
-		if !p.trickleStarted {
-			if len(p.localCandQueue) < maxBufferedCands {
-				p.localCandQueue = append(p.localCandQueue, payload)
-			}
-			p.candMu.Unlock()
-			return
-		}
-		p.candMu.Unlock()
-		p.onCandidate(payload)
+		})
 	})
 
 	p.pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
@@ -765,6 +822,9 @@ func (p *Peer) bindPeerEvents() {
 		prev := p.connected.Swap(isConn)
 		if prev != isConn && p.onState != nil {
 			p.onState(isConn)
+		}
+		if prev != isConn {
+			p.report()
 		}
 		switch st {
 		case webrtc.PeerConnectionStateConnecting:
@@ -775,9 +835,13 @@ func (p *Peer) bindPeerEvents() {
 				}
 			})
 		case webrtc.PeerConnectionStateFailed:
-			if t := p.lastTried.Load(); t != nil {
-				log.Printf("[webrtc] no direct way: %s", *t)
+			t := p.lastTried.Load()
+			if t == nil {
+				now := p.tried()
+				t = &now
 			}
+			log.Printf("[webrtc] no direct way: %s; %s", *t, p.punch.networks())
+			p.reportNow(true)
 		}
 	})
 }
