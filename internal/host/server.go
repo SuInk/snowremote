@@ -98,6 +98,9 @@ type Server struct {
 
 	receivedMu sync.Mutex
 	onReceived func(ReceivedFile) // OnFileReceived
+	onText     func(deviceID, deviceName, text string)
+	onOnline   func(deviceID, deviceName string)
+	sentTexts  map[string]sentText // by device (texts.go)
 
 	mic       microphoneStream
 	skydiveMu sync.Mutex // one composer shared by all clients
@@ -1236,6 +1239,7 @@ type clientConn struct {
 	uploads    uploads                            // files being received
 	offers     offers                             // the file being sent to the device (offer.go)
 	takesFiles bool                               // the device answers offers; read under srv.clientsMu
+	peek       bool                               // only a device page's screen still; read under srv.clientsMu
 	termSize   map[string]func(cols, rows uint16) // this device's size, for each attached terminal
 	ports      *portfwd.Mux                       // TCP connections the device forwards to this computer's loopback
 
@@ -1583,7 +1587,7 @@ func (c *clientConn) performHandshake() bool {
 	c.devicePub = hello.PublicKey
 	c.viaAccount = c.srv.auth.IsAccountPeer(hello.DeviceID, hello.PublicKey)
 	c.connectedAt = time.Now()
-	c.takesFiles = authMsg.TakesFiles
+	c.takesFiles, c.peek = authMsg.TakesFiles, hello.Peek
 	c.authed = true
 	c.srv.clientsMu.Unlock()
 	if !hello.Peek { // a device page's screen still: not a visit worth logging or telling
@@ -1594,7 +1598,13 @@ func (c *clientConn) performHandshake() bool {
 		Snapshot:   c.srv.Snapshot(),
 		ICEServers: c.srv.iceServers(),
 	})
-	return c.writeRawSync(websocket.TextMessage, mustJSON(ackEnv)) == nil
+	if c.writeRawSync(websocket.TextMessage, mustJSON(ackEnv)) != nil {
+		return false
+	}
+	if !hello.Peek {
+		c.srv.deviceOnline(c)
+	}
+	return true
 }
 
 // publicHostInfo keeps the fields a client needs to verify the host and ask for a pairing code; they
@@ -1909,16 +1919,16 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 	case protocol.MsgClipboardSync:
 		var cp protocol.ClipboardPayload
 		if json.Unmarshal(env.Payload, &cp) == nil && cp.Text != "" && len(cp.Text) <= protocol.MaxClipboardText && c.srv.ClipboardSharing() {
-			_ = c.srv.plat.WriteClipboard(cp.Text)
+			if c.srv.plat.WriteClipboard(cp.Text) == nil {
+				c.srv.textReceived(c, cp.Text)
+			}
 		}
 
 	case protocol.MsgClipboardGet:
 		// What is copied now, asked for as the device comes back to the front (never logged).
 		out := protocol.ClipboardPayload{Off: !c.srv.ClipboardSharing()}
 		if !out.Off {
-			if txt, _, ok := c.srv.plat.ReadClipboard(-1); ok && len(txt) <= protocol.MaxClipboardText {
-				out.Text = txt
-			}
+			out.Text = c.srv.clipboardFor(c.deviceID)
 		}
 		if e, err := protocol.NewEnvelope(protocol.MsgClipboardSync, env.RequestID, out); err == nil {
 			_ = c.sendEnvelope(e)

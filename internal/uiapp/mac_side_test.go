@@ -120,7 +120,11 @@ func TestRemovePairedPhone(t *testing.T) {
 	}
 	pump(t, tt, 200*time.Millisecond, func() bool { return false })
 	snap(t, tt, "remove_page.png")
-	if err := tt.Click("移除设备"); err != nil {
+	if err := tt.Click("更多"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, 200*time.Millisecond, func() bool { return false })
+	if err := tt.Click("移除设备…"); err != nil {
 		t.Fatal(err)
 	}
 	pump(t, tt, 300*time.Millisecond, func() bool { return false })
@@ -177,7 +181,7 @@ func TestDeviceMenus(t *testing.T) {
 		}
 	}
 	far1 := []string{"进入桌面", "仅观看", "打开终端", "传输", "浏览电脑文件", "端口转发", "复制名称", "复制地址", "移到分组"}
-	menu("Pixel", []string{"设备详情", "复制名称", "移除设备…"}, []string{"断开连接", "移到分组"})
+	menu("Pixel", []string{"传输", "复制名称", "移除设备…"}, []string{"断开连接", "移到分组"})
 	menu(hostDisplayName(), []string{"共享与权限", "复制名称"}, []string{"移除设备…", "移到分组"})
 	menu("Studio", append(far1, "连接"), []string{"断开连接", "发送文件"})
 

@@ -1,14 +1,15 @@
 package uiapp
 
 import (
-	"bytes"
-	"cmp"
+	"context"
+	"errors"
 	"fmt"
-	"image/jpeg"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -16,12 +17,13 @@ import (
 	"anyremote/internal/host"
 )
 
-// MARK: - Files to and from a phone
+// MARK: - A phone's page
 //
-// A phone has no 传输 of its own here, as a computer has: its page lists the files that went either
-// way, kept as a computer's messages are (records.go). The foot of the sidebar says what a phone is
-// sending, then what it sent until that is looked at: a notification is easily missed, and the system
-// shows none with AnyRemote's banners turned off.
+// It is the conversation with the phone, the same as a computer's 传输 (mac_chat.go) and kept the same
+// way (records.go): what it writes or pastes there lands on this Mac's clipboard, what is written here
+// on the phone's. The foot of the sidebar says what a phone is sending, then what files it sent until
+// they are looked at: a notification is easily missed, and the system shows none with AnyRemote's
+// banners turned off.
 
 // phoneFilesState lives on App.
 type phoneFilesState struct {
@@ -46,9 +48,6 @@ func (a *App) isOnlineComputer(id string) bool {
 func (a *App) noteReceiving(f host.ReceivedFile) {
 	if f.Failed {
 		delete(a.receiving, receivingKey(f))
-		return
-	}
-	if a.isOnlineComputer(f.DeviceID) {
 		return
 	}
 	if a.receiving == nil {
@@ -114,18 +113,114 @@ func (a *App) phoneIDs(p myPhone) []string {
 	return ids
 }
 
-// phoneFiles is what went to and from a phone, the newest first.
-func (a *App) phoneFiles(ids []string) []chatItem {
-	var items []chatItem
-	for _, id := range ids {
-		items = append(items, a.chatOf(id)...)
+// phoneChat is the conversation with a phone. What is sent goes to the ID it is connected under, else
+// to the one it last was; one only seen on Tailscale has never had AnyRemote here to send to.
+func (a *App) phoneChat(p myPhone) chatTo {
+	to := chatTo{ids: a.phoneIDs(p), name: p.name, phone: true}
+	for _, id := range to.ids {
+		if a.phoneControlling(myPhone{id: id}) {
+			to.id = id
+			return to
+		}
+		if to.id == "" && !strings.HasPrefix(id, "ts:") {
+			to.id = id
+		}
 	}
-	slices.SortStableFunc(items, func(x, y chatItem) int { return cmp.Or(y.at.Compare(x.at), cmp.Compare(y.id, x.id)) })
-	return items
+	return to
 }
 
-// openPhoneFiles shows what a phone sent: on its page, or in the folder when it has none.
-func (a *App) openPhoneFiles(id string) {
+// renderPhoneChat is a phone's page.
+func (a *App) renderPhoneChat(c *ui.Context, p myPhone) {
+	to := a.phoneChat(p)
+	for _, id := range to.ids {
+		delete(a.phoneNews, id) // here it is
+	}
+	if to.id == "" || a.localHost == nil && len(a.messagesWith(to.ids)) == 0 {
+		a.renderAwayNote(c, tr("在手机上打开 AnyRemote 连上这台电脑，就能和它互传文字、图片和文件。"))
+		return
+	}
+	a.renderChat(c, to)
+}
+
+// noteTextReceived is told by the host of text a device put on this Mac's clipboard. A computer's is
+// what it pastes into a window here: that one isn't shown.
+func (a *App) noteTextReceived(id, _, text string) {
+	a.runUI(func() {
+		if strings.TrimSpace(text) == "" || a.isOnlineComputer(id) {
+			return
+		}
+		if items := a.chatOf(id); len(items) > 0 && items[len(items)-1].kind == chatClip && items[len(items)-1].text == text {
+			return // pasted again
+		}
+		a.addChat(chatItem{hostID: id, kind: chatClip, text: text, state: chatDone})
+	})
+}
+
+// phoneSettles is how long a phone just connected gets to know which computer it is on, before what
+// waited for it goes out.
+const phoneSettles = time.Second
+
+// noteDeviceOnline sends a phone what was written while it was away.
+func (a *App) noteDeviceOnline(id, name string) {
+	time.AfterFunc(phoneSettles, func() {
+		a.runUI(func() {
+			if a.isOnlineComputer(id) || !a.phoneControlling(myPhone{id: id}) {
+				return
+			}
+			for _, it := range a.messagesWith(a.phoneIDs(myPhone{id: id, name: name})) {
+				switch {
+				case it.state != chatQueued:
+				case it.kind == chatFile:
+					a.sendPhoneFile(id, it.id, it.path)
+				default:
+					a.sendPhoneText(id, it.id, it.text)
+				}
+			}
+		})
+	})
+}
+
+// sendPhoneText sends the text of a message, there or queued, to a connected phone.
+func (a *App) sendPhoneText(to string, id int, text string) {
+	a.sendToPhone(id, func(srv *host.Server) error { return srv.SendText(to, text) })
+}
+
+// sendPhoneFile sends the file of a message, there or queued, to a connected phone.
+func (a *App) sendPhoneFile(to string, id int, path string) {
+	outbox := filepath.Join(dirOrDefault(a.configDir), "outbox")
+	a.sendToPhone(id, func(srv *host.Server) error {
+		if !fileThere(path) {
+			return errors.New("文件已经不在原来的位置")
+		}
+		err := srv.SendFile(context.Background(), to, path)
+		if filepath.Dir(path) == outbox { // our own copy of the clipboard
+			_ = os.Remove(path)
+		}
+		return err
+	})
+}
+
+func (a *App) sendToPhone(id int, send func(*host.Server) error) {
+	srv := a.localHost
+	if srv == nil {
+		return
+	}
+	a.updateChat(id, func(it *chatItem) { it.state = chatSending })
+	go func() {
+		err := send(srv)
+		a.runUI(func() {
+			a.updateChat(id, func(it *chatItem) {
+				it.state, it.path = chatDone, ""
+				if err != nil {
+					it.state, it.err = chatFailed, tr(err.Error())
+				}
+			})
+		})
+	}()
+}
+
+// openPhoneChat shows the conversation with a phone, or in the folder what it sent when it isn't listed.
+func (a *App) openPhoneChat(id string) {
 	n := a.phoneNews[id]
 	delete(a.phoneNews, id)
 	for _, d := range a.desktopDevices() {
@@ -150,6 +245,9 @@ func (a *App) renderSidebarPhoneFiles(c *ui.Context) {
 		names[id] = n.name
 	}
 	for _, f := range a.receiving {
+		if a.isOnlineComputer(f.DeviceID) {
+			continue
+		}
 		names[f.DeviceID] = firstNonEmpty(f.DeviceName, tr("未命名设备"))
 	}
 	if len(names) == 0 {
@@ -183,102 +281,8 @@ func (a *App) renderSidebarPhoneFiles(c *ui.Context) {
 				}
 			})
 			if b.Clicked() {
-				a.openPhoneFiles(id)
+				a.openPhoneChat(id)
 			}
 		}
 	})
-}
-
-// renderPhoneFiles lists, on a phone's page, what went to and from it.
-func (a *App) renderPhoneFiles(c *ui.Context, p myPhone) {
-	ids := a.phoneIDs(p)
-	for _, id := range ids {
-		delete(a.phoneNews, id) // here it is
-	}
-	coming, items := a.receivingFrom(ids...), a.phoneFiles(ids)
-	if len(coming)+len(items) == 0 {
-		return
-	}
-	t := c.Theme()
-	ui.Column(c.Key("phone-files")).FillWidth().MaxWidth(520).Margin(26, 0, 0, 0).Gap(8).Children(func() {
-		ui.Text(c, tr("互传的文件")).FontSize(12.5).FontWeight(600).TextColor(t.TextMuted).Padding(0, 4).SingleLine()
-		groupedCard(c, func() {
-			first := true
-			line := func() {
-				if !first {
-					ui.Box(c).FillWidth().Padding(0, 0, 0, 62).Children(func() {
-						ui.Box(c).FillWidth().Height(0.5).Background(t.Text.Alpha(0.08))
-					})
-				}
-				first = false
-			}
-			for _, f := range coming {
-				line()
-				a.phoneFileRow(c, "in-"+f.UploadID, filepath.Base(f.Path), receivingText(f), t.TextMuted, nil, func() {
-					ui.Spinner(c).Size(14, 14)
-				})
-			}
-			for _, it := range items {
-				line()
-				sub, col := phoneFileLine(it), t.TextMuted
-				if it.state == chatFailed {
-					col = t.Danger
-				}
-				key := fmt.Sprint(it.id)
-				a.phoneFileRow(c, key, it.name, sub, col, it.image, func() {
-					switch {
-					case it.state == chatSending:
-						ui.Spinner(c).Size(14, 14)
-					case it.kind == chatGot && macLink(c, "phone-show-"+key, tr("在文件夹中显示")):
-						if fileThere(it.saved) {
-							mygo.Shell.ShowItemInFolder(it.saved)
-						} else {
-							c.Toast(tr("文件已经不在原来的位置"))
-						}
-					}
-				})
-			}
-		})
-	})
-}
-
-// phoneFileLine is which way a file went, when, and its size, or what became of it.
-func phoneFileLine(it chatItem) string {
-	switch {
-	case it.state == chatSending:
-		return tr("正在发送…")
-	case it.state == chatFailed:
-		return tr("没发出去：") + it.err
-	case it.kind == chatGot:
-		return tr("收到") + " · " + shortWhen(it.at) + " · " + humanSize(it.size)
-	}
-	return tr("已发送") + " · " + shortWhen(it.at) + " · " + humanSize(it.size)
-}
-
-func (a *App) phoneFileRow(c *ui.Context, key, name, sub string, subCol ui.Color, pic *ui.Bitmap, end func()) {
-	t := c.Theme()
-	ui.Row(c.Key("phone-file-"+key)).FillWidth().MinHeight(54).Padding(8, 12).Gap(12).AlignItems(ui.Center).Children(func() {
-		if pic != nil {
-			ui.Image(c, pic).Fit(ui.Cover).Size(38, 38).Radius(7).Shrink(0).Label(name)
-		} else {
-			ui.Box(c).Size(38, 38).Radius(7).Shrink(0).Center().Background(macAccent(t).Alpha(0.16)).Children(func() {
-				ext := []rune(strings.ToUpper(strings.TrimPrefix(filepath.Ext(name), ".")))
-				ui.Text(c, string(ext[:min(len(ext), 4)])).FontSize(9).FontWeight(700).TextColor(macAccent(t))
-			})
-		}
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Text(c, name).FontSize(13).FontWeight(500).SingleLine().TruncateMiddle()
-			ui.Text(c, sub).FontSize(11.5).TextColor(subCol).FontFeatures("tnum").SingleLine()
-		})
-		ui.Row(c).Shrink(0).AlignItems(ui.Center).Children(end)
-	})
-}
-
-// thumbBitmap is a message's small picture, nil without one. A phone's photos are listed with these:
-// whole, a few of them would take hundreds of megabytes.
-func thumbBitmap(thumb []byte) *ui.Bitmap {
-	if img, err := jpeg.Decode(bytes.NewReader(thumb)); err == nil {
-		return ui.NewBitmap(img)
-	}
-	return nil
 }

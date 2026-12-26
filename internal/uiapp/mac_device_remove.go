@@ -141,24 +141,3 @@ func dangerButton(c *ui.Context, key, label string) bool {
 	})
 	return b.Clicked()
 }
-
-// renderRemoveDeviceAction is the 移除设备 button on a phone's or an offline computer's page.
-func (a *App) renderRemoveDeviceAction(c *ui.Context, d sideDevice) {
-	if _, ok := a.removalOf(d); !ok {
-		return
-	}
-	t := c.Theme()
-	b := ui.ButtonBase(c.Key("dev-act-remove")).Height(34).Margin(22, 0, 0, 0).Padding(0, 16).Radius(999).Gap(7).
-		Center().Shrink(0).Label(tr("移除设备")).FocusRing(false)
-	bg := t.Danger.Alpha(0.10)
-	if b.Hovered() {
-		bg = t.Danger.Alpha(0.17)
-	}
-	b.Background(bg).Children(func() {
-		sf(c, "trash", svgTrash, 13).Color(t.Danger)
-		ui.Text(c, tr("移除设备")).FontSize(13).FontWeight(500).TextColor(t.Danger).SingleLine()
-	})
-	if b.Clicked() {
-		a.askRemoveDevice(d)
-	}
-}

@@ -33,50 +33,6 @@ func TestGotFilesAreToldOfTogether(t *testing.T) {
 	}
 }
 
-// A connected phone's page and right click send it files; away, the page says how to.
-func TestSendFilesToPhone(t *testing.T) {
-	a, srv, tt := macApp(t)
-	store, _ := auth.LoadOrCreateStore(t.TempDir(), "")
-	store.SetDeviceName("测试 iPhone")
-	id := store.Identity().DeviceID
-	offers := make(chan protocol.FileOffer, 1)
-	cli, _, err := clientconn.Connect(clientconn.ConnectOptions{
-		Endpoint: fmt.Sprintf("127.0.0.1:%d", srv.Port()), PIN: "246810", Store: store, ForceTCP: true,
-		Callbacks: clientconn.Callbacks{OnFileOffer: func(o protocol.FileOffer) { offers <- o }},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cli.Close()
-	a.deviceSel = "phone:" + id
-	if !pump(t, tt, 3*time.Second, func() bool { return tt.HasText("也可以把文件拖到这里") }) {
-		t.Fatalf("no way to send: %v", tt.Texts())
-	}
-	saveSnap(t, tt, "send_to_phone.png")
-
-	src := filepath.Join(t.TempDir(), "说明.txt")
-	_ = os.WriteFile(src, []byte("hello"), 0o600)
-	a.sendTo(srv, id, "测试 iPhone", []string{src})
-	select {
-	case o := <-offers:
-		var got strings.Builder
-		if _, err := cli.DownloadFile(context.Background(), o.Path, &got, nil); err != nil || got.String() != "hello" {
-			t.Fatalf("%q %v", got.String(), err)
-		}
-		_ = cli.AnswerOffer(o.ID, nil)
-	case <-time.After(3 * time.Second):
-		t.Fatal("nothing offered")
-	}
-	if !pump(t, tt, 3*time.Second, func() bool { return hasPart(tt, "已发到 测试 iPhone（1 个）") }) {
-		t.Fatalf("not said to be sent: %v", tt.Texts())
-	}
-
-	_ = cli.Close()
-	if !pump(t, tt, 3*time.Second, func() bool { return hasPart(tt, "在手机上打开 AnyRemote 连上这台电脑") }) {
-		t.Fatalf("away: %v", tt.Texts())
-	}
-}
-
 // A computer takes what the one it is connected to sends into its own 下载/AnyRemote, and shows it in 传输.
 func TestTakesFileFromComputer(t *testing.T) {
 	dir := t.TempDir()

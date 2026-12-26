@@ -874,6 +874,8 @@ func (a *App) startEmbeddedHost() {
 	srv.SetPortMapping(!a.settings.PortMappingOff)
 	srv.OnDeviceConnected(a.noteDeviceConnected)
 	srv.OnFileReceived(a.noteFileReceived)
+	srv.OnTextReceived(a.noteTextReceived)
+	srv.OnDeviceOnline(a.noteDeviceOnline)
 	a.localHost = srv
 	a.localHostCtx = ctx
 	a.localHostCancel = cancel
