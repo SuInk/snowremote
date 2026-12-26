@@ -61,7 +61,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         private set
 
     val icons = mutableStateMapOf<String, Bitmap>()
-    /// The connected computer's installed apps, once 切换 asked for them.
+    /// The connected computer's installed apps, once 应用 asked for them.
     var installedApps by mutableStateOf<List<InstalledApp>>(emptyList())
         private set
     private val iconsAsked = mutableSetOf<String>()

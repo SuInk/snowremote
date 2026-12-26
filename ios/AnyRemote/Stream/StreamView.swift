@@ -597,7 +597,7 @@ struct PanelTile: View {
 }
 
 /// The bottom of a remote screen, in one row: 返回, 更多 (everything not in the row, and 定制工具栏), then
-/// the buttons 定制工具栏 put there, as it comes 切换 (the app shown, and the others to go to), 显示 (how
+/// the buttons 定制工具栏 put there, as it comes 应用 (the app shown, and the others to go to), 显示 (how
 /// it shows, quality, sound), files, speech and the keyboard. What a button has to choose from opens
 /// above the row, over the picture, whose size stays; the row stays too, the button lit.
 private struct StreamControls<Back: View>: View {
@@ -640,7 +640,7 @@ private struct StreamControls<Back: View>: View {
     @State private var pickingPhotos = false
     @State private var pickingFiles = false
 
-    /// What is above the row: an app's windows over 切换, which they were opened from.
+    /// What is above the row: an app's windows over 应用, which they were opened from.
     private var open: Over? { over ?? panel.map { .choices($0) } }
 
     private func close() {
@@ -1103,7 +1103,7 @@ private struct StreamControls<Back: View>: View {
         if let app = model.snapshot?.apps.first(where: { $0.id == id }) {
             let list = app.windows
             VStack(spacing: 0) {
-                heading("\(app.name) · \(list.count) 个窗口", left: ("切换", { over = nil }), right: "收起", done: close)
+                heading("\(app.name) · \(list.count) 个窗口", left: ("应用", { over = nil }), right: "收起", done: close)
                 if list.count > 6 { ScrollView { windowRows(app, list) }.frame(height: listHeight) } else { windowRows(app, list) }
             }
         }
@@ -1155,7 +1155,7 @@ private struct StreamControls<Back: View>: View {
                 barFace(on: panel == .apps)
             }
             .glassButtonStyle()
-            .accessibilityLabel("切换，正在看\(session.target.isDesktop ? "整个桌面" + (faceApp.map { "，最前面是 \($0.name)" } ?? "") : session.target.app.name)")
+            .accessibilityLabel("应用，正在看\(session.target.isDesktop ? "整个桌面" + (faceApp.map { "，最前面是 \($0.name)" } ?? "") : session.target.app.name)")
             .named(item.title)
         case .display: tab(.display, item.symbol, item.title).named(item.title)
         case .mouse: tab(.mouse, session.pointer ? "cursorarrow" : "hand.point.up.left", "鼠标", name: session.pointer ? "鼠标" : "触摸").named(session.pointer ? "鼠标" : "触摸")
@@ -1197,7 +1197,7 @@ private struct StreamControls<Back: View>: View {
         }
     }
 
-    /// 切换: everything in one sheet (SwitcherSheet). The picture turned, a sheet would come up sideways to
+    /// 应用: everything in one sheet (SwitcherSheet). The picture turned, a sheet would come up sideways to
     /// who holds the phone: the open apps show above the row instead, turned with it.
     private func switchApps() {
         guard turned else {
@@ -1303,31 +1303,15 @@ private struct StreamControls<Back: View>: View {
             .contentShape(Rectangle())
     }
 
-    // 切换 while the picture is turned: the whole desktop and the computer's open apps, by their icons. On the desktop an app
+    // 应用 while the picture is turned: the computer's open apps, by their icons. On the desktop an app
     // comes to the front; on a window, the picture switches to the app's. With several windows, which.
     private var appsPanel: some View {
         let current = session.target
-        let displays = model.screens(model.snapshot?.displays ?? [])
         let apps = (model.snapshot?.apps ?? []).filter { !$0.windows.isEmpty }
         return VStack(spacing: 6) {
             // Everything, with a search: windows not on screen, apps not open.
-            heading("切换", left: ("全部", { switching = true }), right: "收起", done: close)
-            scrolled(rows: (apps.count + max(displays.count, 1) + 3) / 4, LazyVGrid(columns: columns, spacing: 8) {
-                if displays.count > 1 {
-                    ForEach(displays) { d in
-                        let here = current.isDesktop && current.window.windowID == d.displayID
-                        appTile(desktopFace(40), d.name, on: here) {
-                            close()
-                            if !here { model.streaming = .desktop(d) }
-                        }
-                        .accessibilityLabel("看屏幕 \(model.displayLabel(d, in: displays))")
-                    }
-                } else if current.isDesktop || model.preferredDisplay(model.snapshot?.displays ?? []) != nil {
-                    appTile(desktopFace(40), "整个桌面", on: current.isDesktop) {
-                        close()
-                        if !current.isDesktop, let d = model.preferredDisplay(model.snapshot?.displays ?? []) { model.streaming = .desktop(d) }
-                    }
-                }
+            heading("应用", left: ("全部", { switching = true }), right: "收起", done: close)
+            scrolled(rows: (apps.count + 3) / 4, LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(apps) { app in
                     appTile(appIcon(app, size: 40), app.name, on: !current.isDesktop && app.id == current.app.id) {
                         if app.windows.count > 1 { over = .windows(app.id) } else if let w = app.windows.first { go(app, w) }
@@ -1335,13 +1319,6 @@ private struct StreamControls<Back: View>: View {
                     .accessibilityLabel(app.windows.count > 1 ? "\(app.name)，\(app.windows.count) 个窗口" : app.name)
                 }
             })
-            if current.isDesktop, model.snapshot?.host.spaces == true {
-                HStack(spacing: 8) {
-                    customAction("左桌面") { model.switchSpace(-1) }.accessibilityLabel("切到左边的桌面")
-                    customAction("所有窗口") { model.switchSpace(0) }
-                    customAction("右桌面") { model.switchSpace(1) }.accessibilityLabel("切到右边的桌面")
-                }
-            }
         }
     }
 
@@ -1364,10 +1341,10 @@ private struct StreamControls<Back: View>: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    /// The app 切换 shows: the one looked at, or on the whole desktop the one in front there.
+    /// The app 应用 shows: the one looked at, or on the whole desktop the one in front there.
     private var faceApp: AppEntry? { session.target.isDesktop ? model.snapshot?.frontApp : session.target.app }
 
-    /// 切换 in the bar: whose window is on screen, by its icon in its colors. The desktop with no window
+    /// 应用 in the bar: whose window is on screen, by its icon in its colors. The desktop with no window
     /// in front has a symbol like the buttons beside it.
     @ViewBuilder
     private func barFace(on: Bool) -> some View {
@@ -1377,14 +1354,6 @@ private struct StreamControls<Back: View>: View {
         } else {
             BarIcon(symbol: "dock.rectangle", on: on)
         }
-    }
-
-    private func desktopFace(_ size: CGFloat) -> some View {
-        Image(systemName: "dock.rectangle")
-            .font(.system(size: size * 0.5, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(Color(red: 0.29, green: 0.37, blue: 0.82), in: RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
     }
 
     @ViewBuilder
@@ -1400,11 +1369,37 @@ private struct StreamControls<Back: View>: View {
         }
     }
 
-    // 屏幕: how the picture fits and its quality, as edited. It stays open:
-    // what is picked shows behind it.
+    // 屏幕: which of the computer's monitors is watched, or from a window the whole desktop; the desktops
+    // beside this one; then how the picture fits and its quality, as edited. It stays open: what is picked shows behind it.
     private var displayPanel: some View {
-        VStack(spacing: 6) {
+        let current = session.target
+        let displays = model.screens(model.snapshot?.displays ?? [])
+        return VStack(spacing: 6) {
             heading("屏幕", left: ("编辑", { editingDisplay = true }), right: "收起", done: close)
+            if displays.count > 1 {
+                scrolled(rows: (displays.count + 3) / 4, LazyVGrid(columns: columns, spacing: 8) {
+                    ForEach(displays) { d in
+                        let here = current.isDesktop && current.window.windowID == d.displayID
+                        choice("display", model.displayLabel(d, in: displays), on: here) {
+                            if !here { model.streaming = .desktop(d) }
+                        }
+                    }
+                })
+            }
+            let spaces = current.isDesktop && model.snapshot?.host.spaces == true
+            if spaces || displays.count == 1 && !current.isDesktop {
+                LazyVGrid(columns: columns, spacing: 8) {
+                    // Its number changes on a Mac without a monitor: the only one is the one shown.
+                    if displays.count == 1, !current.isDesktop {
+                        choice("display", "整个桌面") { model.streaming = .desktop(displays[0]) }
+                    }
+                    if spaces {
+                        choice("arrow.left.to.line", "左桌面") { model.switchSpace(-1) }.accessibilityLabel("切到左边的桌面")
+                        choice("rectangle.3.group", "所有窗口") { model.switchSpace(0) }
+                        choice("arrow.right.to.line", "右桌面") { model.switchSpace(1) }.accessibilityLabel("切到右边的桌面")
+                    }
+                }
+            }
             LazyVGrid(columns: columns, spacing: 8) { ForEach(DisplayLayout(saved: savedDisplay).visible) { displayTile($0) } }
         }
     }
@@ -1502,7 +1497,7 @@ private struct StreamControls<Back: View>: View {
                 choice("contextualmenu.and.cursorarrow", "右键") { session.click(at: session.cursor, button: 1) }
                 choice("cursorarrow.click.2", "双击") { session.doubleClick(at: session.cursor) }
             }
-            Text(session.pointer ? "单指移动 · 轻点点击 · 双指滚动 · 长按拖动" : "点哪里就点哪里 · 长按右键")
+            Text(session.pointer ? "单指移动 · 轻点点击 · 双指滚动 · 长按拖动" : "点哪里就点哪里 · 长按拖动 · 双指点一下右键")
                 .font(.footnote).foregroundStyle(Color.white.opacity(0.65)).padding(.top, 4)
         }
     }
