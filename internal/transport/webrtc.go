@@ -157,7 +157,8 @@ type Peer struct {
 	remoteReady     bool
 	remoteCandQueue []protocol.WebRTCCandidatePayload
 
-	punch *punch // punch.go
+	punch   *punch // punch.go
+	offered bool   // the offer was ours
 
 	asmMu   sync.Mutex
 	pending map[uint32]*frameAssembly
@@ -279,6 +280,7 @@ func newOfferPeer(env peerEnv, iceServers []protocol.ICEServer, cb PeerCallbacks
 	p := &Peer{
 		pc:             pc,
 		punch:          pu,
+		offered:        true,
 		onFrame:        cb.OnFrame,
 		onInput:        cb.OnInput,
 		onCandidate:    cb.OnCandidate,

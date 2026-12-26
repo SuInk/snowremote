@@ -1043,6 +1043,7 @@ type WebRTCCandidatePayload struct {
 	NAT   string   `json:"nat,omitempty"`   // the kind of the sender's network, a transport.NAT
 	Aim   string   `json:"aim,omitempty"`   // the sender's public address, to open many ports toward
 	Aimed []uint16 `json:"aimed,omitempty"` // done; the public ports the sender was seen with before
+	Meet  string   `json:"meet,omitempty"`  // the public address the sender will come to, or "-": it can't tell
 }
 
 // PictureUDP asks for a UDP socket on the tailnet to send pictures to (transport/tailnet_media.go),

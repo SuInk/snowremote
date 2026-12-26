@@ -35,6 +35,7 @@ var (
 	anyone  = simKind{varies: true} // another port, any, for everyone it talks to
 	counts  = simKind{varies: true, port: func(n int, _ *rand.Rand) uint16 { return uint16(20000 + n) }}
 	fromSet = simKind{varies: true, port: func(_ int, r *rand.Rand) uint16 { return uint16(30720 + r.IntN(2048)) }} // a carrier's share for one customer
+	byTwos  = simKind{varies: true, port: func(n int, _ *rand.Rand) uint16 { return uint16(40001 + 2*n) }}
 	noUDP   = simKind{noUDP: true}
 )
 
@@ -46,6 +47,7 @@ type far struct {
 	v6              bool          // both have IPv6
 	v4no            bool          // the phone has IPv6 only
 	signal          time.Duration // how long a message to the other end takes
+	others          bool          // other devices use both routers all along
 }
 
 type outcome struct {
@@ -82,6 +84,22 @@ func (f far) try(t testing.TB, before bool, limit time.Duration) *outcome {
 		p4 = ""
 	}
 	o.phone, o.host = w.host(o.phoneR, p4, p6), w.host(o.hostR, "192.168.3.75", h6)
+	if f.others {
+		stop := make(chan struct{})
+		t.Cleanup(func() { close(stop) })
+		go func() {
+			for i := 0; ; i++ {
+				select {
+				case <-stop:
+					return
+				case <-time.After(40 * time.Millisecond):
+				}
+				to := netip.AddrPortFrom(netip.MustParseAddr("203.0.113.99"), uint16(1+i%60000))
+				o.phoneR.outbound(netip.MustParseAddrPort("10.20.30.99:4000"), to, nil)
+				o.hostR.outbound(netip.MustParseAddrPort("192.168.3.99:4000"), to, nil)
+			}
+		}()
+	}
 	env := func(h *simHost) peerEnv {
 		e := peerEnv{net: func() (transport.Net, error) { return h, nil }, nats: &natCache{}, gate: &sprayGate{}, spray: !before}
 		return e
@@ -176,6 +194,10 @@ func TestDirectWayByNetwork(t *testing.T) {
 		{"phone varies in a range", far{phone: fromSet, computer: home}, false, true},
 		{"phone varies in a range, computer behind a carrier too", far{phone: fromSet, computer: home, carrier: &home, upnp: true}, false, true},
 		{"computer varies counting", far{phone: home, computer: counts}, false, true},
+		{"both vary counting", far{phone: counts, computer: counts}, false, true},
+		{"both vary counting, one by twos, others on both networks", far{phone: byTwos, computer: counts, others: true}, false, true},
+		{"both vary counting, slow messages", far{phone: counts, computer: byTwos, signal: 600 * time.Millisecond, others: true}, false, true},
+		{"both vary, one counting", far{phone: counts, computer: anyone}, false, false},
 		{"both vary", far{phone: anyone, computer: anyone}, false, false},
 		{"no UDP for the phone", far{phone: noUDP, computer: home, upnp: true}, false, false},
 	}

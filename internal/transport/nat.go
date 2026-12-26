@@ -40,9 +40,10 @@ const (
 
 // natSeen is what a look from one address of this device found.
 type natSeen struct {
-	kind  NAT
-	local netip.Addr
-	ports []uint16 // the public ports, in the order they were seen
+	kind    NAT
+	local   netip.Addr
+	ports   []uint16         // the public ports, in the order they were seen
+	servers []netip.AddrPort // STUN servers, those that answered first
 }
 
 // natCache keeps the kind of the network this device is on for a while.
@@ -231,25 +232,23 @@ func lookNATFrom(ctx context.Context, n transport.Net, local netip.Addr, to []ne
 			if err != nil {
 				break
 			}
-			r := &stun.Message{Raw: append([]byte(nil), buf[:k]...)}
-			if r.Decode() != nil || r.Type != stun.BindingSuccess {
+			id, at, ok := stunAnswer(buf[:k])
+			server, ours := asked[id]
+			if !ok || !ours {
 				continue
 			}
-			server, ok := asked[r.TransactionID]
-			var x stun.XORMappedAddress
-			if !ok || x.GetFrom(r) != nil {
-				continue
-			}
-			ip, ok := netip.AddrFromSlice(x.IP)
-			if !ok {
-				continue
-			}
-			delete(asked, r.TransactionID)
-			answers[server.Addr()] = netip.AddrPortFrom(ip.Unmap(), uint16(x.Port))
-			seen.ports = append(seen.ports, uint16(x.Port))
+			delete(asked, id)
+			answers[server.Addr()] = at
+			seen.ports = append(seen.ports, at.Port())
+			seen.servers = append(seen.servers, server)
 		}
 		if ctx.Err() != nil {
 			break
+		}
+	}
+	for _, a := range to {
+		if !slices.Contains(seen.servers, a) {
+			seen.servers = append(seen.servers, a)
 		}
 	}
 	var first netip.AddrPort

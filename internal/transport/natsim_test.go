@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 
@@ -68,6 +69,7 @@ type simKind struct {
 	varies bool                             // another port for every destination
 	open   bool                             // lets everyone in to a port in use
 	noUDP  bool                             // nothing gets out
+	flood  int                              // more new connections than this in a second cut it off for a while; 0: none do
 	port   func(n int, r *rand.Rand) uint16 // the port of the n-th mapping; nil: any
 }
 
@@ -85,6 +87,8 @@ type simRouter struct {
 	opened  map[uint16]netip.AddrPort // by request (UPnP)
 	inside  map[netip.Addr]simNode
 	sent    int
+	recent  []time.Time // new connections in the last second
+	cut     time.Time   // until when nothing passes
 }
 
 func (w *simInternet) router(public string, k simKind, behind *simRouter) *simRouter {
@@ -103,7 +107,7 @@ func (w *simInternet) router(public string, k simKind, behind *simRouter) *simRo
 
 func (r *simRouter) outbound(from, to netip.AddrPort, b []byte) {
 	r.mu.Lock()
-	if r.kind.noUDP {
+	if r.kind.noUDP || time.Now().Before(r.cut) {
 		r.mu.Unlock()
 		return
 	}
@@ -131,6 +135,13 @@ func (r *simRouter) outbound(from, to netip.AddrPort, b []byte) {
 			r.out[key], r.in[p], r.allowed[p] = p, from, map[netip.AddrPort]bool{}
 		}
 	}
+	if !r.allowed[p][to] && r.kind.flood > 0 {
+		now := time.Now()
+		r.recent = append(slices.DeleteFunc(r.recent, func(t time.Time) bool { return now.Sub(t) > time.Second }), now)
+		if len(r.recent) > r.kind.flood {
+			r.cut = now.Add(time.Minute)
+		}
+	}
 	r.allowed[p][to] = true
 	r.mu.Unlock()
 	r.up(netip.AddrPortFrom(r.public, p), to, b)
@@ -138,6 +149,10 @@ func (r *simRouter) outbound(from, to netip.AddrPort, b []byte) {
 
 func (r *simRouter) inbound(from, to netip.AddrPort, b []byte) {
 	r.mu.Lock()
+	if time.Now().Before(r.cut) {
+		r.mu.Unlock()
+		return
+	}
 	inside, ok := r.in[to.Port()]
 	ok = ok && (r.kind.open || r.allowed[to.Port()][from])
 	if o, opened := r.opened[to.Port()]; opened && !ok {

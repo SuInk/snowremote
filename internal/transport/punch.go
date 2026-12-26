@@ -29,6 +29,8 @@ import (
 //     sprayPackets of the ports it may have been given. A few hundred of each are likely to meet
 //     (the birthday paradox; see "How NAT traversal works" by Tailscale).
 //
+// With both ports varying, see meet.go.
+//
 // The packets that look for a way are STUN indications, which nobody answers. What gets through is
 // still up to ICE: only the peer has the password of the connection.
 const (
@@ -79,6 +81,24 @@ func unmapped(a netip.AddrPort) netip.AddrPort {
 type sprayGate struct {
 	mu   sync.Mutex
 	past map[netip.Addr][]time.Time
+	cut  map[netip.Addr]time.Time // from these addresses of ours the network stopped answering
+}
+
+// halt has nothing more tried from this address of ours for an hour.
+func (g *sprayGate) halt(from netip.Addr) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.cut == nil {
+		g.cut = map[netip.Addr]time.Time{}
+	}
+	g.cut[from] = time.Now()
+}
+
+func (g *sprayGate) halted(from netip.Addr) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	at, ok := g.cut[from]
+	return ok && time.Since(at) < time.Hour
 }
 
 func (g *sprayGate) pass(to netip.Addr) bool {
@@ -144,12 +164,14 @@ type punch struct {
 	relayTo  netip.AddrPort
 	unmap    []func()
 	mapped   bool
-	sprayed  int // packets sent
+	sprayed  int         // packets sent
+	meets    chan string // where the other end says it will be, see meet.go
+	cut      bool        // the network stopped answering, so trying ports ended
 	onReport func(DirectReport)
 }
 
 func newPunch(env peerEnv, n transport.Net, servers []protocol.ICEServer, cb PeerCallbacks) *punch {
-	pu := &punch{env: env, servers: servers, mapPort: cb.MapPort, onReport: cb.OnReport, news: make(chan struct{}, 1),
+	pu := &punch{env: env, servers: servers, mapPort: cb.MapPort, onReport: cb.OnReport, news: make(chan struct{}, 1), meets: make(chan string, meetRounds+1),
 		net:     &peerNet{Net: n, conns: map[netip.AddrPort]transport.UDPConn{}},
 		publics: map[netip.AddrPort]netip.AddrPort{}}
 	pu.ctx, pu.cancel = context.WithCancel(context.Background())
@@ -230,6 +252,12 @@ func (p *Peer) help(m protocol.WebRTCCandidatePayload) {
 		pu.aimed, pu.aimDone = m.Aimed[:min(len(m.Aimed), 16)], true
 	}
 	pu.mu.Unlock()
+	if m.Meet != "" {
+		select {
+		case pu.meets <- m.Meet:
+		default:
+		}
+	}
 	pu.wake()
 	if m.NAT != "" {
 		p.report()
@@ -266,7 +294,15 @@ func (p *Peer) punchThrough() {
 		p.emit(protocol.WebRTCCandidatePayload{NAT: string(seen.kind)})
 		p.report()
 	}()
-	var asked, answered bool
+	var asked, answered, watched bool
+	// may says whether many ports may be tried now, and has it end when the network can't take it.
+	may := func(here natSeen, to netip.Addr) bool {
+		if pu.env.gate.halted(here.local) || !pu.env.gate.pass(to) {
+			return false
+		}
+		watched = watched || pu.watch(ctx, here, cancel)
+		return watched
+	}
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -294,7 +330,7 @@ func (p *Peer) punchThrough() {
 		case !looked:
 		case here.kind == NATVaries && aim != "" && !answered:
 			answered = true
-			if at, err := netip.ParseAddrPort(aim); err == nil && slices.Contains(theirs, at) && pu.env.gate.pass(at.Addr()) {
+			if at, err := netip.ParseAddrPort(aim); err == nil && slices.Contains(theirs, at) && may(here, at.Addr()) {
 				p.openMany(ctx, here, at)
 			}
 		case here.kind.easy() && there == NATVaries && !asked && time.Since(start) >= sprayAfter && len(theirs) > 0:
@@ -303,7 +339,7 @@ func (p *Peer) punchThrough() {
 				continue
 			}
 			asked = true
-			if !pu.env.gate.pass(theirs[0].Addr()) {
+			if !may(here, theirs[0].Addr()) {
 				continue
 			}
 			p.emit(protocol.WebRTCCandidatePayload{Aim: public.String()})
@@ -320,6 +356,11 @@ func (p *Peer) punchThrough() {
 			}
 			if aimDone {
 				p.spray(ctx, local, theirs, aimed)
+			}
+		case here.kind == NATVaries && there == NATVaries && !asked && time.Since(start) >= sprayAfter && len(theirs) > 0:
+			asked = true
+			if may(here, theirs[0].Addr()) {
+				p.meet(ctx, here)
 			}
 		}
 	}
@@ -446,11 +487,29 @@ func likelyPorts(seen []uint16, n int) []uint16 {
 // one something comes back on is joined to ICE by a relay.
 func (p *Peer) openMany(ctx context.Context, here natSeen, at netip.AddrPort) {
 	ctx, cancel := context.WithTimeout(ctx, sprayHold)
+	got := p.listenMany(ctx, here.local, at, sprayPorts, false)
+	ports := here.ports
+	if ports == nil {
+		ports = []uint16{}
+	}
+	p.emit(protocol.WebRTCCandidatePayload{Aimed: ports})
+	go func() {
+		defer cancel()
+		if way := <-got; way != nil {
+			p.relay(way, here.local, at)
+		}
+	}()
+}
+
+// listenMany opens n sockets toward at and gives the first one something comes back on; the others
+// are closed then, and all of them, with nil given, when ctx ends first. With again, each sends
+// a few times, should the first be lost.
+func (p *Peer) listenMany(ctx context.Context, local netip.Addr, at netip.AddrPort, n int, again bool) <-chan transport.UDPConn {
 	msg, to := hello(), net.UDPAddrFromAddrPort(at)
 	var once sync.Once
 	var conns []transport.UDPConn
-	for range sprayPorts {
-		c, err := p.punch.net.Net.ListenUDP("udp4", &net.UDPAddr{IP: here.local.AsSlice()})
+	for range n {
+		c, err := p.punch.net.Net.ListenUDP("udp4", &net.UDPAddr{IP: local.AsSlice()})
 		if err != nil {
 			break
 		}
@@ -479,17 +538,30 @@ func (p *Peer) openMany(ctx context.Context, here natSeen, at netip.AddrPort) {
 			}
 		}()
 	}
-	ports := here.ports
-	if ports == nil {
-		ports = []uint16{}
-	}
-	p.emit(protocol.WebRTCCandidatePayload{Aimed: ports})
+	out := make(chan transport.UDPConn, 1)
 	go func() {
-		defer cancel()
+		defer close(out)
 		var way transport.UDPConn
-		select {
-		case way = <-hit:
-		case <-ctx.Done():
+		var resend <-chan time.Time
+		if again {
+			tick := time.NewTicker(meetHold / 4)
+			defer tick.Stop()
+			resend = tick.C
+		}
+		for sent, waiting := 1, true; waiting; {
+			select {
+			case way = <-hit:
+				waiting = false
+			case <-ctx.Done():
+				waiting = false
+			case <-resend:
+				if sent++; sent > 3 {
+					resend = nil
+				}
+				for _, c := range conns {
+					_, _ = c.WriteTo(msg, to)
+				}
+			}
 		}
 		past := time.Unix(1, 0)
 		for _, c := range conns {
@@ -502,9 +574,11 @@ func (p *Peer) openMany(ctx context.Context, here natSeen, at netip.AddrPort) {
 		wg.Wait()
 		if way != nil {
 			_ = way.SetReadDeadline(time.Time{})
-			p.relay(way, here.local, at)
+			_, _ = way.WriteTo(msg, to) // the other end may not have heard anything yet
+			out <- way
 		}
 	}()
+	return out
 }
 
 // relay joins way, a socket whose packets reach at, to ICE: a socket of this device that stands for
@@ -612,6 +686,9 @@ func (pu *punch) networks() string {
 	s := fmt.Sprintf("NAT here %s, there %s", name(pu.here.kind), name(pu.there))
 	if pu.sprayed > 0 {
 		s += fmt.Sprintf(", %d ports tried", pu.sprayed)
+	}
+	if pu.cut {
+		s += ", stopped as the network fell silent"
 	}
 	return s
 }
