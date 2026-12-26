@@ -4,7 +4,8 @@ package platform
 
 // The Windows host's screen, in pure Go over user32/gdi32 (golang.org/x/sys/windows), so it builds
 // with CGO_ENABLED=0. Windows come from EnumWindows, pictures from PrintWindow (a window, even when
-// covered) or BitBlt of the screen (the whole desktop) as JPEG, input from SendInput (text as
+// covered) or BitBlt of the screen (the whole desktop), or both from the graphics card where it has
+// them (screentap_windows.go), as H.264 or JPEG, input from SendInput (text as
 // Unicode key events), the clipboard as CF_UNICODETEXT.
 
 import (
@@ -536,7 +537,7 @@ func normalizeStream(o StreamOptions) StreamOptions {
 	if o.MaxFPS <= 0 {
 		o.MaxFPS = 30
 	}
-	o.MaxFPS = min(o.MaxFPS, 60)
+	o.MaxFPS = min(o.MaxFPS, MaxStreamFPS)
 	if o.MaxWidth <= 0 {
 		o.MaxWidth = 1920
 	}
@@ -563,117 +564,247 @@ func (p *winProvider) StartWindowStream(ctx context.Context, opts StreamOptions,
 		winFit.begin(ctrl, opts.WindowID, opts.FitWidth, opts.FitHeight)
 	}
 	mfThread(func() {
-		s := winStream{ctrl: ctrl, video: protocol.IsVideo(opts.Codec) || opts.Codec == protocol.CodecHEVC444}
+		var seq uint64
+		s := winStream{ctrl: ctrl, video: protocol.IsVideo(opts.Codec) || opts.Codec == protocol.CodecHEVC444,
+			send: func(cf CapturedFrame) { // one at a time: from the line until it fails, then from here
+				seq++
+				cf.Seq, cf.WindowID = seq, opts.WindowID
+				onFrame(cf)
+			}}
 		defer s.close()
 		if fit {
 			defer winFit.end(ctrl)
 		}
-		var seq uint64
 		var lastErr string
-		for {
+		due := time.Now()
+		for ctx.Err() == nil {
 			o := ctrl.get()
-			start := time.Now()
+			o.MaxFPS = s.pace(o)
 			if fit {
 				winFit.tick(ctrl)
 			}
-			cf, err := s.next(o)
+			sent, err := s.next(ctx, o)
 			switch {
 			case err != nil:
 				if msg := err.Error(); msg != lastErr {
 					log.Printf("Windows 图形: 窗口 %d 截图失败：%v", opts.WindowID, err)
 					lastErr = msg
 				}
-			case cf.Data != nil:
+			case sent:
 				lastErr = ""
-				seq++
-				cf.Seq, cf.WindowID = seq, opts.WindowID
-				onFrame(cf)
 			}
-			wait := time.Second/time.Duration(o.MaxFPS) - time.Since(start)
+			// By the clock, not from now: a wait that takes a little longer doesn't add up.
+			due = due.Add(time.Second / time.Duration(o.MaxFPS))
+			wait := time.Until(due)
+			if wait < 0 {
+				due = time.Now()
+			}
 			if err != nil {
 				wait = 500 * time.Millisecond
 			}
+			if wait <= 0 {
+				continue
+			}
 			select {
 			case <-ctx.Done():
-				return
-			case <-time.After(max(wait, time.Millisecond)):
+			case <-time.After(wait):
 			}
 		}
 	})
 	return ctrl, nil
 }
 
-// winStream makes a stream's pictures, all on one thread.
+// winStream takes a stream's pictures, all on one thread. A videoLine encodes them on another, so
+// that the next one is taken meanwhile.
 type winStream struct {
 	ctrl     *winStreamCtrl
+	send     func(CapturedFrame)
 	video    bool
-	enc      *mfEncoder
+	view     screenView // the picture from the graphics card, when it has it
+	line     *videoLine // from the first video picture on
 	lastSum  uint64
 	lastSent time.Time
-	still    int // times the same picture was encoded
+	still    int // times the same picture was handed on
+
+	hz   int // how often the display refreshes, asked at hzAt
+	hzAt time.Time
 }
 
 func (s *winStream) close() {
-	if s.enc != nil {
-		s.enc.close()
-		s.enc = nil
+	s.view.close()
+	if s.line != nil {
+		close(s.line.jobs)
+		s.line = nil
 	}
 }
 
-// next is the picture to send now; one without data when there is nothing new.
-func (s *winStream) next(o StreamOptions) (cf CapturedFrame, err error) {
+// pace is how many pictures a second to make. More than 60 only while the graphics card does all of
+// the work, and never more than the display shows: the rest would be the same pictures again.
+func (s *winStream) pace(o StreamOptions) int {
+	if o.MaxFPS <= 60 {
+		return o.MaxFPS
+	}
+	if s.line == nil || !s.line.onCard.Load() {
+		return 60
+	}
+	if time.Since(s.hzAt) > 2*time.Second {
+		s.hz, s.hzAt = refreshRate(o.WindowID), time.Now()
+	}
+	return max(60, min(o.MaxFPS, s.hz))
+}
+
+// next sends the picture there is now, if it is new.
+func (s *winStream) next(ctx context.Context, o StreamOptions) (sent bool, err error) {
+	failed := s.video && s.line != nil && s.line.failed.Load()
+	if failed {
+		s.video = false
+		s.close()
+	}
+	secure := secureShown()
+	var pic nv12Picture
+	var sum uint64
+	if s.video && !secure {
+		wait := time.Duration(0)
+		if s.still >= winSettle && !s.ctrl.wantKey.Load() {
+			wait = time.Second / time.Duration(o.MaxFPS) // nothing to do but to wait for a change
+		}
+		var nv []byte
+		var ok bool
+		if nv, pic.w, pic.h, sum, ok = s.view.nv12(o.WindowID, o.MaxWidth, o.ShowCursor, wait); ok {
+			pic.fill = func(dst []byte) { copy(dst, nv) }
+		}
+	}
+	fromCard := pic.fill != nil
 	began := time.Now()
-	pix, w, h, sum, err := shot(o.WindowID, o.ShowCursor, secureShown())
-	if err != nil {
-		return cf, err
+	var pix []byte
+	var w, h int
+	if !fromCard {
+		if pix, w, h, sum, err = shot(o.WindowID, o.ShowCursor, secure); err != nil {
+			return false, err
+		}
+		pic.w, pic.h = evenSize(w, h, o.MaxWidth, encMaxW, encMaxH)
+		pic.fill = func(dst []byte) {
+			px, stride, lay := scaledPixels(pix, w, h, winLayout, pic.w, pic.h)
+			toNV12(dst, pic.w, px, stride, pic.w, pic.h, lay)
+		}
 	}
 	changed := sum != s.lastSum
-	due := changed || time.Since(s.lastSent) >= 2*time.Second
-	cf.TimestampUs = uint64(began.UnixMicro())
+	due := failed || changed || time.Since(s.lastSent) >= 2*time.Second
+	at := uint64(began.UnixMicro())
 	if s.video {
 		if changed {
 			s.still = 0
 		}
 		if !due && s.still >= winSettle && !s.ctrl.wantKey.Load() {
-			return cf, nil
+			return false, nil
 		}
-		data, key, dw, dh, err := s.encode(o, pix, w, h)
-		if err == nil {
-			s.still++
-			s.lastSum, s.lastSent = sum, time.Now()
-			cf.Width, cf.Height, cf.Codec, cf.Keyframe, cf.Data = uint32(dw), uint32(dh), protocol.CodecH264, key, data
-			return cf, nil
+		if s.line == nil {
+			s.line = newVideoLine(s.ctrl, s.send)
 		}
-		log.Printf("Windows 图形: 编不了视频，改发图片：%v", err)
-		s.video = false
-		s.close()
-		due = true
+		select {
+		case <-ctx.Done():
+			return false, nil
+		case s.line.jobs <- videoJob{o: o, pic: pic, fromCard: fromCard, at: at}:
+		}
+		if fromCard {
+			s.view.maker.lent = true
+		}
+		s.still++
+		s.lastSum, s.lastSent = sum, time.Now()
+		return true, nil
 	}
 	if !due {
-		return cf, nil
+		return false, nil
 	}
 	data, dw, dh, err := jpegOf(pix, w, h, o.MaxWidth, o.Quality)
 	if err != nil {
-		return cf, err
+		return false, err
 	}
 	s.lastSum, s.lastSent = sum, time.Now()
-	cf.Width, cf.Height, cf.Codec, cf.Data = uint32(dw), uint32(dh), protocol.CodecJPEG, data
-	return cf, nil
+	s.send(CapturedFrame{TimestampUs: at, Width: uint32(dw), Height: uint32(dh), Codec: protocol.CodecJPEG, Data: data})
+	return true, nil
 }
 
-func (s *winStream) encode(o StreamOptions, pix []byte, w, h int) (data []byte, key bool, dw, dh int, err error) {
-	dw, dh = evenSize(w, h, o.MaxWidth, encMaxW, encMaxH)
-	rate := videoBitrate(dw, dh, o.Quality, o.MaxFPS, o.Boost)
-	if s.enc == nil || s.enc.w != dw || s.enc.h != dh {
-		s.close()
-		if s.enc, err = newMFEncoder(dw, dh, rate, o.MaxFPS); err != nil {
-			return nil, false, 0, 0, err
+// nv12Picture is a picture for the encoder: its size, and what writes it.
+type nv12Picture struct {
+	w, h int
+	fill func(dst []byte)
+}
+
+type videoJob struct {
+	o        StreamOptions
+	pic      nv12Picture
+	fromCard bool
+	at       uint64
+}
+
+// videoLine encodes a stream's pictures and sends them, on a thread of its own. It takes the next one
+// only when done with the last, so what the last was read from is free again by then. Close jobs to
+// end it.
+type videoLine struct {
+	ctrl   *winStreamCtrl
+	jobs   chan videoJob
+	onCard atomic.Bool // the graphics card did all of the last picture
+	failed atomic.Bool // no video here: nothing more comes out
+
+	enc    *mfEncoder
+	noCard bool // the graphics card's encoder failed this stream
+}
+
+func newVideoLine(ctrl *winStreamCtrl, send func(CapturedFrame)) *videoLine {
+	l := &videoLine{ctrl: ctrl, jobs: make(chan videoJob)}
+	mfThread(func() {
+		defer l.dropEncoder()
+		for j := range l.jobs {
+			if l.failed.Load() {
+				continue // the taker hasn't noticed yet
+			}
+			data, key, err := l.encode(j.o, j.pic)
+			if err != nil {
+				log.Printf("Windows 图形: 编不了视频，改发图片：%v", err)
+				l.dropEncoder()
+				l.failed.Store(true)
+				continue
+			}
+			l.onCard.Store(j.fromCard && l.enc.onCard())
+			if len(data) > 0 {
+				send(CapturedFrame{TimestampUs: j.at, Width: uint32(j.pic.w), Height: uint32(j.pic.h), Codec: protocol.CodecH264, Keyframe: key, Data: data})
+			}
 		}
+	})
+	return l
+}
+
+func (l *videoLine) dropEncoder() {
+	if l.enc != nil {
+		l.enc.close()
+		l.enc = nil
 	}
-	s.enc.setBitrate(rate)
-	px, stride, lay := scaledPixels(pix, w, h, winLayout, dw, dh)
-	data, key, err = s.enc.encode(px, stride, lay, s.ctrl.wantKey.Swap(false))
-	return data, key, dw, dh, err
+}
+
+func (l *videoLine) encode(o StreamOptions, pic nv12Picture) (data []byte, key bool, err error) {
+	rate := videoBitrate(pic.w, pic.h, o.Quality, o.MaxFPS, o.Boost)
+	forceKey := l.ctrl.wantKey.Swap(false)
+	for {
+		// An encoder told of 60 pictures a second would spend twice its bits on 120.
+		if l.enc == nil || l.enc.w != pic.w || l.enc.h != pic.h || max(60, l.enc.fps) != max(60, o.MaxFPS) {
+			l.dropEncoder()
+			if l.enc, err = newWinEncoder(pic.w, pic.h, rate, o.MaxFPS, !l.noCard); err != nil {
+				return nil, false, err
+			}
+		}
+		l.enc.setBitrate(rate)
+		data, key, err = l.enc.encodeNV12(pic.fill, forceKey)
+		if err == nil || !l.enc.onCard() {
+			return data, key, err
+		}
+		log.Printf("Windows 图形: 显卡编不了视频，改用处理器：%v", err)
+		if l.enc.outs == 0 && pic.w*pic.h >= 640*360 { // some take no small ones
+			cardCantEncode.Store(true)
+		}
+		l.noCard = true
+		l.dropEncoder()
+	}
 }
 
 // ---- input ----

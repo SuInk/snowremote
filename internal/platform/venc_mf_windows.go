@@ -3,6 +3,7 @@ package platform
 import (
 	"errors"
 	"fmt"
+	"log"
 	"time"
 	"unsafe"
 
@@ -11,8 +12,9 @@ import (
 	"anyremote/internal/protocol"
 )
 
-// Windows' own H.264 encoder (Media Foundation's, on the processor): the screen as video, which is
-// sharp in a tenth of what pictures one by one take.
+// The screen as H.264 video, which is sharp in a tenth of what pictures one by one take: by the
+// graphics card's encoder (venc_card_windows.go), else by Windows' own on the processor (Media
+// Foundation's), which for a 4K screen is too slow to look smooth.
 
 var (
 	clsidH264Encoder = windows.GUID{Data1: 0x6ca50344, Data2: 0x051a, Data3: 0x4ded, Data4: [8]byte{0x97, 0x79, 0xa4, 0x33, 0x05, 0x16, 0x5e, 0x35}}
@@ -57,10 +59,17 @@ type mfEncoder struct {
 	t, api  uintptr // IMFTransform, ICodecAPI
 	w, h    int
 	bitrate int
+	fps     int
 	info    mftOutputInfo
 	began   time.Time
 	last    int64
 	headers []byte // the stream's parameter sets, for keyframes that come without
+	outs    int    // pictures that came out
+
+	// The graphics card's encoder only.
+	act, events uintptr // IMFActivate, IMFMediaEventGenerator
+	needs, has  int     // pictures it asked for, and has ready
+	keyOwed     int     // pictures since a keyframe was asked for
 }
 
 func (e *mfEncoder) set(what *windows.GUID, v uint32) uintptr {
@@ -68,14 +77,19 @@ func (e *mfEncoder) set(what *windows.GUID, v uint32) uintptr {
 	return comCall(e.api, codecSetValue, uintptr(unsafe.Pointer(what)), uintptr(unsafe.Pointer(&va)))
 }
 
-func newMFEncoder(w, h, bitrate, fps int) (e *mfEncoder, err error) {
+// newMFEncoder is an encoder on the processor, or with act (IMFActivate) the graphics card's.
+func newMFEncoder(w, h, bitrate, fps int) (*mfEncoder, error) {
+	return makeEncoder(0, w, h, bitrate, fps)
+}
+
+func makeEncoder(act uintptr, w, h, bitrate, fps int) (e *mfEncoder, err error) {
 	if err := mfStart(); err != nil {
 		return nil, err
 	}
 	if w < encMinSide || h < encMinSide || w > encMaxW || h > encMaxH || w&1 != 0 || h&1 != 0 {
 		return nil, fmt.Errorf("no H.264 at %d×%d", w, h)
 	}
-	e = &mfEncoder{w: w, h: h, bitrate: bitrate, began: time.Now(), last: -1}
+	e = &mfEncoder{w: w, h: h, bitrate: bitrate, fps: fps, began: time.Now(), last: -1}
 	defer func() {
 		if err != nil {
 			e.close()
@@ -83,7 +97,11 @@ func newMFEncoder(w, h, bitrate, fps int) (e *mfEncoder, err error) {
 		}
 	}()
 	const inProcess = 1
-	if hr, _, _ := pCoCreateInstance.Call(uintptr(unsafe.Pointer(&clsidH264Encoder)), 0, inProcess,
+	if act != 0 {
+		if err := e.activate(act); err != nil {
+			return e, err
+		}
+	} else if hr, _, _ := pCoCreateInstance.Call(uintptr(unsafe.Pointer(&clsidH264Encoder)), 0, inProcess,
 		uintptr(unsafe.Pointer(&iidIMFTransform)), uintptr(unsafe.Pointer(&e.t))); comFailed(hr) {
 		return e, hrErr("H.264 encoder", hr)
 	}
@@ -94,7 +112,16 @@ func newMFEncoder(w, h, bitrate, fps int) (e *mfEncoder, err error) {
 	const unconstrained = 2
 	low := comVariant{kind: 11, val: 0xffff} // VT_BOOL, true
 	comCall(e.api, codecSetValue, uintptr(unsafe.Pointer(&mfLowLatency)), uintptr(unsafe.Pointer(&low)))
-	e.set(&encRateControl, unconstrained)
+	if hr := e.set(&encRateControl, unconstrained); comFailed(hr) && act != 0 {
+		const peak = 1
+		e.set(&encRateControl, peak)
+	}
+	if act != 0 {
+		e.set(&encBPictures, 0)
+		if hr := e.set(&encMinQP, cardFinest); comFailed(hr) {
+			sayQP.Do(func() { log.Printf("Windows 图形: 显卡的编码器不能限制最高画质：%#x", uint32(hr)) })
+		}
+	}
 	e.set(&encMeanBitrate, uint32(bitrate))
 	e.set(&encQualityVsSpeed, 33)
 	e.set(&encGOP, 3600) // keyframes are asked for
@@ -111,7 +138,7 @@ func newMFEncoder(w, h, bitrate, fps int) (e *mfEncoder, err error) {
 		}
 		u32 := func(k *windows.GUID, v uintptr) { comCall(t, attrSetUINT32, uintptr(unsafe.Pointer(k)), v) }
 		u64(&mfMTFrameSize, w, h)
-		u64(&mfMTFrameRate, min(60, max(10, fps)), 1)
+		u64(&mfMTFrameRate, min(MaxStreamFPS, max(10, fps)), 1)
 		u64(&mfMTPixelAspect, 1, 1)
 		u32(&mfMTInterlace, 2) // progressive
 		u32(&mfMTYUVMatrix, 1) // BT.709, as its primaries (2) and curve (5)
@@ -135,7 +162,11 @@ func newMFEncoder(w, h, bitrate, fps int) (e *mfEncoder, err error) {
 	if hr := comCall(e.t, mftSetOutputType, 0, out, 0); comFailed(hr) {
 		return e, hrErr("SetOutputType", hr)
 	}
-	in, err := mediaType(&mfNV12, nil)
+	in, err := mediaType(&mfNV12, func(t uintptr) {
+		if act != 0 {
+			comCall(t, attrSetUINT32, uintptr(unsafe.Pointer(&mfMTDefaultStride)), uintptr(w))
+		}
+	})
 	if err != nil {
 		return e, err
 	}
@@ -152,8 +183,13 @@ func newMFEncoder(w, h, bitrate, fps int) (e *mfEncoder, err error) {
 }
 
 func (e *mfEncoder) close() {
+	if e.act != 0 {
+		comCall(e.act, activateShutdown)
+	}
 	comFree(&e.api)
+	comFree(&e.events)
 	comFree(&e.t)
+	comFree(&e.act)
 }
 
 func (e *mfEncoder) setBitrate(b int) {
@@ -163,8 +199,9 @@ func (e *mfEncoder) setBitrate(b int) {
 	}
 }
 
-// encode puts one picture in and returns it as H.264 (Annex B); nothing when the encoder kept it.
-func (e *mfEncoder) encode(pix []byte, stride int, lay pixelLayout, forceKey bool) (data []byte, key bool, err error) {
+// encodeNV12 puts the picture that fill writes (NV12) in and returns it as H.264 (Annex B); nothing
+// when the encoder kept it.
+func (e *mfEncoder) encodeNV12(fill func(dst []byte), forceKey bool) (data []byte, key bool, err error) {
 	n := e.w * e.h * 3 / 2
 	sample, buf, err := mfSample(n)
 	if err != nil {
@@ -176,7 +213,7 @@ func (e *mfEncoder) encode(pix []byte, stride int, lay pixelLayout, forceKey boo
 	if hr := comCall(buf, bufferLock, uintptr(unsafe.Pointer(&p)), 0, 0); comFailed(hr) {
 		return nil, false, hrErr("Lock", hr)
 	}
-	toNV12(unsafe.Slice((*byte)(nativePtr(p)), n), e.w, pix, stride, e.w, e.h, lay)
+	fill(unsafe.Slice((*byte)(nativePtr(p)), n))
 	comCall(buf, bufferUnlock)
 	comCall(buf, bufferSetCurrentLength, uintptr(n))
 	at := max(e.last+1, int64(time.Since(e.began)/100)) // in 100 ns
@@ -185,6 +222,9 @@ func (e *mfEncoder) encode(pix []byte, stride int, lay pixelLayout, forceKey boo
 	comCall(sample, sampleSetDuration, uintptr(time.Second/100/60))
 	if forceKey {
 		e.set(&encForceKey, 1)
+	}
+	if e.onCard() {
+		return e.onCardEncode(sample, forceKey)
 	}
 	if hr := comCall(e.t, mftProcessInput, 0, sample, 0); comFailed(hr) {
 		return nil, false, hrErr("ProcessInput", hr)
@@ -202,7 +242,14 @@ func (e *mfEncoder) encode(pix []byte, stride int, lay pixelLayout, forceKey boo
 	if len(data) == 0 {
 		return nil, false, nil
 	}
-	key = protocol.H264IsKeyframe(data)
+	e.outs++
+	data, key = e.withHeaders(data)
+	return data, key, nil
+}
+
+// withHeaders gives keyframes the parameter sets they come without.
+func (e *mfEncoder) withHeaders(data []byte) ([]byte, bool) {
+	key := protocol.H264IsKeyframe(data)
 	if key {
 		if sets := h264Headers(data); sets != nil {
 			e.headers = sets
@@ -210,7 +257,7 @@ func (e *mfEncoder) encode(pix []byte, stride int, lay pixelLayout, forceKey boo
 			data = append(append([]byte(nil), e.headers...), data...)
 		}
 	}
-	return data, key, nil
+	return data, key
 }
 
 func (e *mfEncoder) takeOutput() ([]byte, bool, error) {
@@ -234,6 +281,8 @@ func (e *mfEncoder) takeOutput() ([]byte, bool, error) {
 	switch {
 	case uint32(hr) == mfENeedMoreInput:
 		return nil, false, nil
+	case uint32(hr) == mfEStreamChange && e.onCard():
+		return nil, false, e.acceptOutput()
 	case comFailed(hr):
 		return nil, false, hrErr("ProcessOutput", hr)
 	case out.sample == 0:

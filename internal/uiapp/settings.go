@@ -198,7 +198,7 @@ func loadUserSettings(dir string) UserSettings {
 		return cfg
 	}
 	_ = json.Unmarshal(raw, &cfg)
-	if cfg.CustomFPS < 10 || cfg.CustomFPS > 120 {
+	if cfg.CustomFPS < 10 || cfg.CustomFPS > 144 {
 		cfg.CustomFPS = 60
 	}
 	if cfg.CustomMaxWidth < 640 || cfg.CustomMaxWidth > 3840 {

@@ -235,7 +235,7 @@ type App struct {
 	cantVideo         bool                     // this computer's decoder failed: pictures come as JPEG
 	useRGBADecode     atomic.Bool              // decode HEVC 4:4:4 directly to 32-bit RGBA to preserve colored UI text
 	lastKeyReq        time.Time
-	slowDecode        bool        // decoding 120 pictures a second took too long here: ask for 60
+	slowDecode        bool        // decoding over 60 pictures a second took too long here: ask for 60
 	audioPlaying      atomic.Bool // the other computer's sound is being played (远程声音)
 	frameCount        uint64
 	lastFPS           int
@@ -491,13 +491,20 @@ func (a *App) syncStreamCodec(cli *clientconn.Client) (codec string, changed boo
 	return codec, changed
 }
 
-// autoFPS is what 自动 asks for: 120 pictures a second where a screen here shows them. The other
+// autoFPS is what 自动 asks for: as many pictures a second as a screen here shows, up to 144. The other
 // computer sends more than 60 only while the network has room, and only if its own screen has them.
 func (a *App) autoFPS() int {
-	if !a.slowDecode && platform.CanDecodeVideo() && platform.ScreenHz() >= 100 {
-		return 120
+	if a.slowDecode || !platform.CanDecodeVideo() {
+		return 60
 	}
-	return 60
+	return fastFPS(platform.ScreenHz())
+}
+
+func fastFPS(hz int) int {
+	if hz < 100 {
+		return 60
+	}
+	return min(max(hz, 120), platform.MaxStreamFPS)
 }
 
 func (a *App) presetParams() (fps, maxW, qual int, adaptive bool, shortLabel, detail string) {
@@ -2435,7 +2442,11 @@ func (p *decodePace) note(began, done time.Time) bool {
 		return false
 	}
 	p.gapMs += (gap - p.gapMs) * 0.05
-	if p.dMs < 7.8 || p.gapMs > 14 {
+	enough := 7.8 // for 120 pictures a second
+	if p.gapMs < 7.6 {
+		enough = 6.5 // they come faster: for 144
+	}
+	if p.dMs < enough || p.gapMs > 14 {
 		p.slow = 0
 		return false
 	}
@@ -2443,7 +2454,7 @@ func (p *decodePace) note(began, done time.Time) bool {
 	return p.slow == 60
 }
 
-// noteDecode goes back to 60 pictures a second when this computer can't decode 120.
+// noteDecode goes back to 60 pictures a second when this computer can't decode more.
 func (a *App) noteDecode(p *decodePace, began time.Time) {
 	a.decodeUs.Store((a.decodeUs.Load()*4 + time.Since(began).Microseconds()) / 5)
 	if !p.note(began, time.Now()) {

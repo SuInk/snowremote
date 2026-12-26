@@ -23,6 +23,7 @@ var (
 	shell32 = windows.NewLazySystemDLL("shell32.dll")
 
 	pEnumDisplayMonitors       = user32.NewProc("EnumDisplayMonitors")
+	pEnumDisplaySettingsW      = user32.NewProc("EnumDisplaySettingsW")
 	pGetMonitorInfoW           = user32.NewProc("GetMonitorInfoW")
 	pGetCursorInfo             = user32.NewProc("GetCursorInfo")
 	pGetIconInfo               = user32.NewProc("GetIconInfo")
@@ -116,6 +117,45 @@ func rawMonitors() []winMonitor {
 		return list[i].rect.Top < list[j].rect.Top
 	})
 	return list
+}
+
+// winDevMode is DEVMODEW, in 32-bit words.
+type winDevMode [55]uint32
+
+// displayMode is a display's mode n, or its current one for -1.
+func displayMode(devName string, n int) (w, h, hz int, ok bool) {
+	name, err := windows.UTF16PtrFromString(`\\.\` + devName)
+	if err != nil {
+		return 0, 0, 0, false
+	}
+	var m winDevMode
+	m[17] = uint32(unsafe.Sizeof(m)) // dmSize
+	r, _, _ := pEnumDisplaySettingsW.Call(uintptr(unsafe.Pointer(name)), uintptr(uint32(int32(n))), uintptr(unsafe.Pointer(&m)))
+	return int(m[43]), int(m[44]), int(m[46]), r != 0
+}
+
+// refreshRate is how often the display that shows most of a stream refreshes; 60 when Windows
+// doesn't say.
+func refreshRate(id uint32) int {
+	x, y, w, h, err := targetRect(id)
+	if err != nil {
+		return 60
+	}
+	best, hz := 0, 60
+	for _, m := range rawMonitors() {
+		part := max(0, min(x+w, int(m.rect.Right))-max(x, int(m.rect.Left))) *
+			max(0, min(y+h, int(m.rect.Bottom))-max(y, int(m.rect.Top)))
+		if part <= best {
+			continue
+		}
+		best = part
+		if _, _, now, ok := displayMode(m.devName, -1); ok && now > 1 { // 0 and 1: the screen's own default
+			hz = now
+		} else {
+			hz = 60
+		}
+	}
+	return hz
 }
 
 func enumWinDisplays() []protocol.DisplayInfo {
@@ -237,9 +277,28 @@ func wakePointer() {
 // ofCursor is what a cursor (HCURSOR) looks like.
 func (c *pointerCache) ofCursor(cursor uintptr) (protocol.PointerShape, bool) {
 	none := protocol.PointerShape{}
+	w, h, hotX, hotY, ok := cursorSize(cursor)
+	if !ok {
+		return none, false
+	}
+	black, white, err := drawPointerTwice(cursor, w, h)
+	if err != nil {
+		return none, false
+	}
+	// A pointer is 32 pixels at 100 %, and more on a scaled screen.
+	const smCxCursor = 13
+	scale := 1.0
+	if cx, _, _ := pGetSystemMetrics.Call(smCxCursor); int32(cx) > 32 {
+		scale = float64(int32(cx)) / 32
+	}
+	return c.shape(pointerFromTwo(black, white, w, h), hotX, hotY, scale)
+}
+
+// cursorSize is a cursor's size and hot spot in pixels.
+func cursorSize(cursor uintptr) (w, h, hotX, hotY int, ok bool) {
 	var ii winIconInfo
 	if ok, _, _ := pGetIconInfo.Call(cursor, uintptr(unsafe.Pointer(&ii))); ok == 0 {
-		return none, false
+		return 0, 0, 0, 0, false
 	}
 	// Its size is its bitmap's; one without colors keeps two masks in one bitmap, one above the other.
 	type bitmap struct {
@@ -253,7 +312,7 @@ func (c *pointerCache) ofCursor(cursor uintptr) (protocol.PointerShape, bool) {
 		from = ii.HbmMask
 	}
 	got, _, _ := pGetObjectW.Call(from, unsafe.Sizeof(bm), uintptr(unsafe.Pointer(&bm)))
-	w, h := int(bm.Width), int(bm.Height)
+	w, h = int(bm.Width), int(bm.Height)
 	if ii.HbmColor == 0 {
 		h /= 2
 	}
@@ -262,20 +321,7 @@ func (c *pointerCache) ofCursor(cursor uintptr) (protocol.PointerShape, bool) {
 			pDeleteObject.Call(b)
 		}
 	}
-	if got == 0 || w <= 0 || h <= 0 || w > 512 || h > 512 {
-		return none, false
-	}
-	black, white, err := drawPointerTwice(cursor, w, h)
-	if err != nil {
-		return none, false
-	}
-	// A pointer is 32 pixels at 100 %, and more on a scaled screen.
-	const smCxCursor = 13
-	scale := 1.0
-	if cx, _, _ := pGetSystemMetrics.Call(smCxCursor); int32(cx) > 32 {
-		scale = float64(int32(cx)) / 32
-	}
-	return c.shape(pointerFromTwo(black, white, w, h), int(ii.XHotspot), int(ii.YHotspot), scale)
+	return w, h, int(ii.XHotspot), int(ii.YHotspot), got != 0 && w > 0 && h > 0 && w <= 512 && h <= 512
 }
 
 // drawPointerTwice draws a pointer on black and on white (BGRA): what shows through, and what
