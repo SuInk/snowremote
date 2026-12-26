@@ -1518,5 +1518,12 @@
   "容易直连": "easy to reach directly",
   "很难直连（对称 NAT）": "hard to reach directly (symmetric NAT)",
   "不通 UDP": "no UDP gets out",
-  "看不出类型": "type unknown"
+  "看不出类型": "type unknown",
+  "接收 %d%% · %s": "Receiving %d%% · %s",
+  "发来 %d 个文件": "Sent %d files",
+  "发来 %s": "Sent %s",
+  "互传的文件": "Files Sent and Received",
+  "收到": "Received",
+  "已发送": "Sent",
+  "和这台手机互传文件的记录会删掉，不能恢复。文件本身不受影响。": "The list of files sent to and from this phone is deleted. This can't be undone. The files themselves stay."
 }

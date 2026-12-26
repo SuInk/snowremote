@@ -281,6 +281,7 @@ type App struct {
 	desktopStreamState                      // a window open on the desktop, taking the mouse and keys (desktop_stream.go)
 	macChatState                            // 传输 (mac_chat.go)
 	gotFiles           map[string]*gotFiles // files devices sent lately, by device (files_between.go)
+	phoneFilesState                         // files to and from phones (phone_files.go)
 	besideState                             // the pictures in windows of this app beside the main one (beside.go)
 	deskPageState                           // the pages' searches (desk_bar.go)
 	recordState                             // what was last seen of each computer (records.go)

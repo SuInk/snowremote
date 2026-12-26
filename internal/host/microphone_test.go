@@ -111,3 +111,37 @@ func TestMicrophoneIdleTimer(t *testing.T) {
 		}
 	})
 }
+
+// Speaking holds back an update like watching does: the phone may be locked, with no picture asked for.
+func TestInUseSpeaking(t *testing.T) {
+	c := &clientConn{authed: true, closed: make(chan struct{})}
+	s := &Server{plat: &captureOutput{}, clients: map[*clientConn]struct{}{c: {}}}
+	c.srv = s
+	if s.InUse() {
+		t.Fatal("only connected, and counts")
+	}
+	if err := s.mic.packet(c, protocol.MicrophonePacket{Stream: "1", ID: "open", Action: "start", Rate: 48000}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.InUse() {
+		t.Error("speaking doesn't count")
+	}
+	if err := s.mic.packet(c, protocol.MicrophonePacket{Stream: "1", Action: "stop"}); err != nil {
+		t.Fatal(err)
+	}
+	if s.InUse() {
+		t.Error("counts after it stopped")
+	}
+}
+
+// The host gives the computer its own microphone back as it starts, in case it was killed while a phone
+// spoke. Only the host: the Mac library is loaded to show another computer too.
+func TestHostStartGivesMicrophoneBack(t *testing.T) {
+	m := &captureOutput{}
+	if _, err := NewServer(Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir(), FixedPIN: "246801", Platform: m}); err != nil {
+		t.Fatal(err)
+	}
+	if m.closed != 1 {
+		t.Fatalf("closed the microphone %d times, want 1", m.closed)
+	}
+}

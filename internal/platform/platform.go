@@ -285,5 +285,5 @@ type Arranger interface {
 type MicrophoneOutput interface {
 	OpenMicrophone(rate int) error
 	WriteMicrophone(pcm []byte) error
-	CloseMicrophone()
+	CloseMicrophone() // also with none open: the host does so as it starts
 }
