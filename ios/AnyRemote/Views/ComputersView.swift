@@ -35,6 +35,8 @@ struct ComputerList: View {
     /// 编辑 is shown by the list, not by the row: rows are made anew as computers come and go, which
     /// threw away what was changed on the page.
     @State private var editing: EditedComputer?
+    /// The group whose title's menu asked to delete it.
+    @State private var deletingGroup: String?
 
     /// Where the dragged card would go: under a title or another card, and where that shows.
     private func target(_ all: [Computer], _ groups: [String?]) -> (group: String?, after: String?, line: CGFloat)? {
@@ -150,7 +152,7 @@ struct ComputerList: View {
                                 .contextMenu {
                                     if let group {
                                         Button { model.groupPrompt = GroupPrompt(renaming: group) } label: { Label("重命名", systemImage: "pencil") }
-                                        Button(role: .destructive) { model.deleteGroup(group) } label: { Label("删除分组", systemImage: "trash") }
+                                        Button(role: .destructive) { deletingGroup = group } label: { Label("删除分组", systemImage: "trash") }
                                     } else {
                                         Button { model.groupPrompt = GroupPrompt() } label: { Label("新建分组", systemImage: "folder.badge.plus") }
                                     }
@@ -206,6 +208,15 @@ struct ComputerList: View {
                 }
             }
             .environment(\.arrangingCards, arranging)
+            .alert("删除分组「\(deletingGroup ?? "")」？", isPresented: Binding(
+                get: { deletingGroup != nil },
+                set: { if !$0 { deletingGroup = nil } }
+            ), presenting: deletingGroup) { g in
+                Button("删除", role: .destructive) { model.deleteGroup(g) }
+                Button("取消", role: .cancel) {}
+            } message: { _ in
+                Text("里面的电脑不会删。")
+            }
             .overlay {
                 if !q.isEmpty, all.isEmpty, !model.sshHosts.contains(where: { $0.matches(q) }) {
                     ContentUnavailableView.search(text: q)
