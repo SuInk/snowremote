@@ -99,3 +99,31 @@ func TestFloatingThingIsNoApp(t *testing.T) {
 		t.Errorf("the meter was moved from %v to %v, over an app", before, now)
 	}
 }
+
+// A window counts as gone when it is closed or hidden, not when it is minimized.
+func TestWindowGone(t *testing.T) {
+	p, err := NewProvider()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	h := testWindow(t, "A window", 0, 0xC00000|0x80000, fitRect{50, 50, 300, 200})
+	check := func(what string, want bool) {
+		t.Helper()
+		pump(200 * time.Millisecond)
+		if got := p.(WindowChecker).WindowGone(uint32(h)); got != want {
+			t.Errorf("%s: gone %v, want %v", what, got, want)
+		}
+	}
+	const hide, minimize, restore = 0, 6, 9
+	check("open", false)
+	pShowWindow.Call(uintptr(h), minimize)
+	check("minimized", false)
+	pShowWindow.Call(uintptr(h), hide)
+	check("hidden, as in the tray", true)
+	pShowWindow.Call(uintptr(h), restore)
+	check("shown again", false)
+	user32.NewProc("DestroyWindow").Call(uintptr(h))
+	check("closed", true)
+}

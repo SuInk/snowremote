@@ -7,10 +7,12 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
 	"anyremote/internal/protocol"
+	"anyremote/internal/securechan"
 	"anyremote/internal/tailnet"
 )
 
@@ -82,23 +84,50 @@ func tailnetAddrs(endpoint string, h protocol.HostInfo) []string {
 
 // keyAt asks the person's own device at addr for its AnyRemote key, "" when there is no answer.
 func keyAt(ctx context.Context, addr string) string {
+	return infoAt(ctx, addr, dialOwn).PublicKey
+}
+
+// infoAt is what the computer at addr says of itself, unproven; nothing when there is no answer.
+func infoAt(ctx context.Context, addr string, dial func(ctx context.Context, addr string) (net.Conn, error)) (info protocol.HostInfo) {
 	tr := &http.Transport{
-		DialContext:       func(ctx context.Context, _, _ string) (net.Conn, error) { return dialOwn(ctx, addr) },
+		DialContext:       func(ctx context.Context, _, _ string) (net.Conn, error) { return dial(ctx, addr) },
 		DisableKeepAlives: true,
 	}
 	hc := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/api/v1/info", nil)
 	if err != nil {
-		return ""
+		return info
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return ""
+		return info
 	}
 	defer resp.Body.Close()
-	var info protocol.HostInfo
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&info) != nil {
-		return ""
+		return protocol.HostInfo{}
 	}
-	return info.PublicKey
+	return info
+}
+
+// strangerWait is how long a computer that refused may take to say which one it is.
+const strangerWait = 3 * time.Second
+
+// refusedByAnother says whether the computer at wsURL, which refused this device before proving who it
+// is, says it is another one than expected: the address went to it, and its refusal says nothing of the
+// computer meant. Its word is enough for that, as nothing is trusted on it.
+func refusedByAnother(ctx context.Context, wsURL, expected string) bool {
+	u, err := url.Parse(wsURL)
+	if err != nil || u.Scheme != "ws" || !securechan.IsHostID(expected) {
+		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, strangerWait)
+	defer cancel()
+	id := infoAt(ctx, u.Host, func(ctx context.Context, addr string) (net.Conn, error) {
+		conn, _, err := tailnet.Dial(ctx, "tcp", addr)
+		return conn, err
+	}).HostID
+	return securechan.IsHostID(id) && id != expected
 }

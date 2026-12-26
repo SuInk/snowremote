@@ -55,6 +55,7 @@
   "等那台电脑点「允许」": "Waiting for the other computer to allow you",
   "它登录了和你一样的 Tailscale 账号，但不在你的 AnyRemote 账号里，也没在这台电脑上允许过。允许后，它能看到并操作这台电脑，以后不再询问。": "It's signed in to the same Tailscale account as you, but it isn't on your AnyRemote account and hasn't been allowed on this computer. Once allowed, it can see and control this computer, and you won't be asked again.",
   "第一次连接，要有人在那台电脑上点允许，才能看到并控制它。": "This is the first connection. Someone at that computer has to click Allow before you can see and control it.",
+  "登录 AnyRemote 账号就不用配对码，第一次仍要在那台电脑上点「允许」。": "Signed in to your AnyRemote account, you need no pairing code. The first time, someone still has to click Allow on that computer.",
   "那台电脑上显示的也应该是这六个数字": "That computer should show these same six digits",
   "不允许": "Don't Allow",
   " · %d 台电脑在线": " · %d computers online",

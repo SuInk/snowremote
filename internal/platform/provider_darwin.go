@@ -60,7 +60,8 @@ type darwinProvider struct {
 	streamStart3        func(windowID uint32, maxFPS, maxWidth, quality, showCursor, codec, fitW, fitH int32) uint64
 	streamPhoneScreen   func(handle uint64) int32
 	phoneScreenReady    func(windowID uint32) int32
-	phoneArranging      func() int32 // nil: an older library
+	phoneArranging      func() int32                // nil: an older library
+	windowGone          func(windowID uint32) int32 // nil: an older library
 	streamFit           func(handle uint64, w, h int32) int32
 	streamPollH264      func(handle uint64, outSeq *uint64, outW *uint32, outH *uint32, outTs *uint64, outKey *int32, outCodec *int32, outLen *int32) uintptr
 	streamKeyframe      func(handle uint64)
@@ -149,6 +150,9 @@ func NewProvider() (Provider, error) {
 	purego.RegisterLibFunc(&p.focusedTextInput, cachedLib, "ar_focused_text_input")
 	if _, err := purego.Dlsym(cachedLib, "ar_phone_screen_arranging"); err == nil {
 		purego.RegisterLibFunc(&p.phoneArranging, cachedLib, "ar_phone_screen_arranging")
+	}
+	if _, err := purego.Dlsym(cachedLib, "ar_window_gone"); err == nil {
+		purego.RegisterLibFunc(&p.windowGone, cachedLib, "ar_window_gone")
 	}
 	if _, err := purego.Dlsym(cachedLib, "ar_switch_space"); err == nil {
 		purego.RegisterLibFunc(&p.switchSpace, cachedLib, "ar_switch_space")
@@ -591,6 +595,11 @@ func (c *darwinStreamCtrl) SetDisplayFit(width, height int, exact bool) {
 
 // Arranging: see Arranger.
 func (p *darwinProvider) Arranging() bool { return p.phoneArranging != nil && p.phoneArranging() == 1 }
+
+// WindowGone: see WindowChecker.
+func (p *darwinProvider) WindowGone(windowID uint32) bool {
+	return p.windowGone != nil && p.windowGone(windowID) == 1
+}
 
 // PhoneScreenReady reports whether a display's phone-shaped screen is there already.
 func (p *darwinProvider) PhoneScreenReady(windowID uint32) bool {

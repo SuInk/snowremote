@@ -868,7 +868,7 @@ struct ConnectFailure: Identifiable, Equatable {
     let reason: String
     /// What to do about it.
     let tip: String
-    /// The phone is signed in nowhere, and that is why.
+    /// The phone is on no AnyRemote account, and that may be why.
     let offerSignIn: Bool
     /// The computer was reached: it isn't offline, whatever the list knows.
     let answered: Bool
@@ -885,7 +885,7 @@ struct ConnectFailure: Identifiable, Equatable {
         case MobilecoreErrCodeNotOnAccount:
             label = "需登录"
             reason = "这部手机和电脑不在同一个账号，电脑没让它连。"
-            tip = (signedOut ? "手机和电脑登录同一个账号，再在电脑上点「允许」，就能连上。" : "在这台电脑的 AnyRemote 里登录你的账号，再在电脑上点「允许」，就能连上。") + lan
+            tip = (signedOut ? "手机和电脑登录同一个 AnyRemote 账号，不用配对码，第一次在电脑上点「允许」就能连上。" : "在这台电脑的 AnyRemote 里登录你的账号，再在电脑上点「允许」，就能连上。") + lan
             offerSignIn = signedOut
             answered = true
             offerTailscale = false

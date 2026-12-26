@@ -53,6 +53,7 @@ type Callbacks struct {
 	OnTextFocus    func(protocol.TextFocus)
 	OnPointerShape func(protocol.PointerShape) // set: streams ask for the pointer's looks
 	OnArranging    func(protocol.Arranging)
+	OnWindowGone   func(protocol.WindowGone)
 	OnStreamStats  func(protocol.StreamStats)
 	OnFileProgress func(uploadID string, sent, total int64)
 	OnClipboard    func(text string)
@@ -363,6 +364,9 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		_ = ws.Close()
 		if epErr.Code == protocol.ErrCodeSelfConnect {
 			return nil, protocol.StateSnapshot{}, ErrSelfConnect
+		}
+		if refusedByAnother(opts.Context, wsURL, strings.TrimSpace(opts.ExpectedHostID)) {
+			return nil, protocol.StateSnapshot{}, securechan.ErrHostIDMismatch
 		}
 		if epErr.Code == protocol.ErrCodePairingDenied {
 			return nil, protocol.StateSnapshot{}, &ErrPairingDenied{Reason: epErr.Message}
@@ -1562,6 +1566,11 @@ func (c *Client) readLoop() {
 			var p protocol.Arranging
 			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnArranging != nil {
 				c.cb.OnArranging(p)
+			}
+		case protocol.MsgWindowGone:
+			var p protocol.WindowGone
+			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnWindowGone != nil {
+				c.cb.OnWindowGone(p)
 			}
 		case protocol.MsgAppList:
 			var p protocol.AppList

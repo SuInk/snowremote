@@ -175,7 +175,7 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.lanAsk != nil {
 		a.renderLANAskSheet(c)
 	}
-	if a.askingCode != "" {
+	if a.askingCode != "" && !a.signInOpen { // back once the sign-in is closed, if still asked
 		a.renderAskingSheet(c)
 	}
 	if a.announceOpen {

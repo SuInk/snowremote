@@ -56,6 +56,25 @@ func TestLANAskSheet(t *testing.T) {
 	}
 }
 
+// This computer asks to be let in at another: its digits are up, with a way to sign in while on no account.
+func TestAskingSheetOffersSignIn(t *testing.T) {
+	a, _, tt := macApp(t)
+	a.askingCode = "123456"
+	const line = "登录 AnyRemote 账号就不用配对码，第一次仍要在那台电脑上点「允许」。"
+	if !pump(t, tt, time.Second, func() bool { return tt.HasText("123456") && tt.HasText(line) }) {
+		t.Fatalf("no digits or no word about the account; texts: %v", tt.Texts())
+	}
+	snap(t, tt, "desktop_asking.png")
+	a.openSignIn() // what 登录 does
+	if !pump(t, tt, time.Second, func() bool { return a.signInOpen && !tt.HasText("123456") }) {
+		t.Fatal("the digits are over the sign-in")
+	}
+	a.signInOpen = false
+	if !pump(t, tt, time.Second, func() bool { return tt.HasText("123456") }) {
+		t.Fatal("still asked, but the digits didn't come back")
+	}
+}
+
 func TestAskerName(t *testing.T) {
 	if got := askerName(" a\n b "); got != "a b" {
 		t.Errorf("%q", got)
