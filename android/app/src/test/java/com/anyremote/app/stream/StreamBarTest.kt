@@ -17,10 +17,10 @@ class StreamBarTest {
     }
 
     @Test fun anEditedRowComesBackAsItWas() {
-        val l = standard.show(PASTE).move(PASTE, -1).hide(APPS)
+        val l = standard.show(ENTER).move(ENTER, -1).hide(APPS)
         val again = StreamBarLayout.of(l.saved)
         assertEquals(l, again)
-        assertEquals(listOf(DISPLAY, FILES, SKYDIVE, MICROPHONE, VOICE, PASTE, KEYBOARD), again.visible)
+        assertEquals(listOf(DISPLAY, FILES, SKYDIVE, MICROPHONE, VOICE, ENTER, KEYBOARD), again.visible)
         assertEquals(APPS, again.hiddenItems.first())
     }
 
@@ -38,15 +38,15 @@ class StreamBarTest {
     }
 
     @Test fun aButtonAddedToTheAppComesAfterTheOneItFollows() {
-        // Saved by an app without 说话 and 粘贴.
+        // Saved by an app without 说话 and 回车.
         val l = StreamBarLayout.of("files,keyboard,-apps,display,mouse,keys,split")
         assertEquals(listOf(FILES, SKYDIVE, MICROPHONE, VOICE, KEYBOARD, DISPLAY, MOUSE, KEYS, SPLIT), l.visible)
-        assertTrue(PASTE in l.hidden) // one that starts hidden is there to add
+        assertTrue(ENTER in l.hidden) // one that starts hidden is there to add
         assertEquals(StreamBarItem.entries.toSet(), l.order.toSet())
     }
 
     @Test fun unknownAndRepeatedOnesAreLeftOut() {
-        val l = StreamBarLayout.of("keyboard,actions,-keyboard,apps,-laser")
+        val l = StreamBarLayout.of("keyboard,actions,-keyboard,apps,-laser,paste")
         assertEquals(StreamBarItem.entries.size, l.order.size)
         assertEquals(StreamBarItem.entries.toSet(), l.order.toSet())
         assertEquals(standard.hidden, l.hidden)
@@ -60,7 +60,7 @@ class StreamBarTest {
         // Skydive has nothing to do on this screen.
         val l = standard.rearrange(listOf(DISPLAY, APPS, FILES, KEYBOARD, VOICE))
         assertEquals(listOf(DISPLAY, APPS, FILES, SKYDIVE, MICROPHONE, KEYBOARD, VOICE), l.visible)
-        assertEquals(l, l.rearrange(listOf(APPS, PASTE))) // 粘贴 isn't shown
+        assertEquals(l, l.rearrange(listOf(APPS, ENTER))) // 回车 isn't shown
     }
 
     @Test fun anAddedOneGoesLast() {
@@ -92,12 +92,12 @@ class StreamBarTest {
     }
 
     @Test fun moreIsSortedInRowsOfFour() {
-        val rows = BarGroup.rows(listOf(MOUSE, KEYS, SPLIT, PASTE, ENTER, RIGHT_CLICK, QUALITY, SOUND, NETWORK, PRIVACY))
+        val rows = BarGroup.rows(listOf(MOUSE, KEYS, SPLIT, ENTER, RIGHT_CLICK, QUALITY, SOUND, NETWORK, PRIVACY))
         assertEquals(
-            listOf(listOf(QUALITY, SPLIT), listOf(MOUSE, KEYS, PASTE, ENTER), listOf(RIGHT_CLICK, PRIVACY, SOUND, NETWORK), listOf(null)),
+            listOf(listOf(QUALITY, SPLIT), listOf(MOUSE, KEYS, ENTER, RIGHT_CLICK), listOf(PRIVACY, SOUND, NETWORK, null)),
             rows.map { r -> r.map { it.item } },
         )
-        assertEquals(listOf(null, "安全", "声音网络", null), rows[2].map { it.heading })
+        assertEquals(listOf("安全", "声音网络", null, null), rows[2].map { it.heading })
         assertEquals(listOf(listOf(BarGroup.Cell())), BarGroup.rows(emptyList()))
     }
 

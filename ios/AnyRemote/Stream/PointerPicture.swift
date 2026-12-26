@@ -7,6 +7,14 @@ final class PointerPicture {
     let size: CGSize
     let hotSpot: CGPoint
 
+    /// How large the pointer is drawn: as small as the picture shows the computer, so that it covers
+    /// no more than it does there, but never too small to find, nor larger than on the computer.
+    /// shown and window are how wide the window is on the phone and on the computer.
+    static func scale(shown: CGFloat, window: CGFloat) -> CGFloat {
+        guard shown > 0, window > 0 else { return 1 }
+        return min(1, max(0.6, shown / window))
+    }
+
     /// Nil when the computer doesn't say.
     init?(json: Data) {
         struct Shape: Decodable {

@@ -43,10 +43,11 @@ struct ChatView: View {
                 if !items.isEmpty {
                     ToolbarItem(placement: .primaryAction) {
                         Button("清空") { clearing = true }
-                            .confirmationDialog("清空和这台电脑的传输记录？", isPresented: $clearing, titleVisibility: .visible) {
+                            .alert("清空传输记录？", isPresented: $clearing) {
+                                Button("取消", role: .cancel) {}
                                 Button("清空", role: .destructive) { chat.clear(model.connection.host.hostID) }
                             } message: {
-                                Text("只清掉这里的记录，已经存到电脑的文件还在。")
+                                Text("存到电脑的文件还在。")
                             }
                     }
                 }

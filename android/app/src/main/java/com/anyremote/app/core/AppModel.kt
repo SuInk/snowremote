@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.anyremote.app.stream.streamEvents
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -240,6 +241,17 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         listeners.getOrPut(kind) { mutableListOf() }.add(f)
     }
 
+    /// The computer the installed apps, icons and window pictures kept are of.
+    private var appsOf = ""
+
+    private fun dropApps() {
+        icons.clear()
+        installedApps = emptyList()
+        iconsAsked.clear()
+        thumbnails.clear()
+        streamEvents.dropPointer()
+    }
+
     private fun handle(kind: String, payload: String) {
         listeners[kind]?.forEach { it(payload) }
         when (kind) {
@@ -260,6 +272,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 when (s.phase) {
                     ConnectionState.PHASE_CONNECTED -> {
                         if (was != ConnectionState.PHASE_CONNECTED) connects++
+                        if (s.host.hostId != appsOf) { // another computer: not the last one's apps
+                            dropApps()
+                            appsOf = s.host.hostId
+                        }
                         remember(s)
                         val reconnected = reconnectTries > 0 && s.host.hostId == reconnectHostId
                         stopReconnecting()
@@ -292,10 +308,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                                 if (wantedHost !in tools.waking) { wantedTerminal = null; wantedPlace = null }
                             }
                         }
-                        icons.clear()
-                        installedApps = emptyList()
-                        iconsAsked.clear()
-                        thumbnails.clear()
+                        dropApps()
                         snapshot = null
                         rttMs = null
                     }
@@ -518,9 +531,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var retryReason by mutableStateOf("")
         private set
 
-    /// What the card of the computer being connected to says.
-    val connectingText: String
-        get() = connection.note.ifEmpty { if (retryReason.isEmpty()) "正在连接…" else "正在重试… $retryReason" }
+    /// What the card of the computer being connected to says beside its spinner: what went wrong, if anything.
+    val connectingText: String get() = connection.note.ifEmpty { retryReason }
 
     /// Tapped, and it didn't connect: said at once, not only in small letters on the card.
     private fun sayFailure(s: ConnectionState) {
@@ -1214,6 +1226,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun forget(c: Computer) {
+        unlock.forget(c.id)
         keepTerminals(c.id, emptyList())
         lists.forget(c.id)
         saved = saved.filter { it.hostId != c.id }

@@ -57,8 +57,9 @@ import mobilecore.Core
 import java.text.DateFormat
 import java.util.Date
 
-// 设置 › SSH 凭证: what this phone signs in to servers with — its own key, keys added from
-// elsewhere, remembered passwords, and servers whose fingerprints it trusts (as on the iPhone).
+// 设置 › 密码和密钥: the unlock passwords remembered for computers, and what this phone signs in to servers with —
+// remembered passwords, its own key, keys added from elsewhere, and servers whose fingerprints it trusts (as on
+// the iPhone).
 
 @Serializable
 private data class SshKeyInfo(
@@ -94,6 +95,9 @@ internal fun SshCredentialsScreen(model: AppModel, onClose: () -> Unit) {
     var adding by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<SshKeyInfo?>(null) }
     var detail by remember { mutableStateOf<SshKeyInfo?>(null) }
+    var asking by remember { mutableStateOf<Forgetting?>(null) }
+    var unlocking by remember { mutableStateOf<String?>(null) }
+    val computers = remember(version, model.unlock.settings, model.saved) { model.unlock.entries().filter { it.saved } }
     fun load() { version++ }
 
     LaunchedEffect(version) {
@@ -113,7 +117,7 @@ internal fun SshCredentialsScreen(model: AppModel, onClose: () -> Unit) {
 
     Scaffold(topBar = {
         CenterAlignedTopAppBar(
-            title = { Text(detail?.name ?: if (trusted) "信任的服务器" else "服务器密码和密钥", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            title = { Text(detail?.name ?: if (trusted) "信任的服务器" else "密码和密钥", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { TextButton(onClick = back) { Text("返回") } },
         )
     }) { inner ->
@@ -130,7 +134,9 @@ internal fun SshCredentialsScreen(model: AppModel, onClose: () -> Unit) {
                         if (known.isEmpty()) Row2("还没有信任的服务器", "", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         known.forEachIndexed { i, s ->
                             if (i > 0) Divider()
-                            ForgetRow(s.server, s.fingerprint, mono = true) { core?.forgetSSHKnown(s.server); load() }
+                            ForgetRow(s.server, s.fingerprint, mono = true, action = "忘记") {
+                                asking = Forgetting("忘记「${s.server}」的指纹？", "下次连接要重新核对。", "忘记") { core?.forgetSSHKnown(s.server) }
+                            }
                         }
                     }
                     Footer("第一次连接时核对过指纹的服务器。忘记后，下次连接会重新让你核对。")
@@ -140,14 +146,27 @@ internal fun SshCredentialsScreen(model: AppModel, onClose: () -> Unit) {
         }
         LazyColumn(contentPadding = pad, modifier = Modifier.fillMaxSize()) {
             item {
-                Group("记住的密码") {
+                Group("电脑的开机密码") {
+                    if (computers.isEmpty()) Row2("没有记住的密码", "", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    computers.forEachIndexed { i, e ->
+                        if (i > 0) Divider()
+                        ForgetRow(e.name, if (e.auto) "自动解锁" else "", mono = false, onClick = { unlocking = e.hostId }) {
+                            asking = Forgetting("删除「${e.name}」的开机密码？", "以后不能自动解锁这台电脑。", "删除") { model.unlock.forget(e.hostId) }
+                        }
+                    }
+                }
+            }
+            item {
+                Group("服务器的密码") {
                     if (passwords.isEmpty()) Row2("没有记住的密码", "", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     passwords.forEachIndexed { i, p ->
                         if (i > 0) Divider()
-                        ForgetRow(p.label, p.target, mono = false) { core?.setSSHPassword(p.id, ""); load() }
+                        ForgetRow(p.label, p.target, mono = false) {
+                            asking = Forgetting("删除「${p.label}」的密码？", "下次连接要重新输入。", "删除") { core?.setSSHPassword(p.id, "") }
+                        }
                     }
                 }
-                Footer("输入密码时选「连接并记住」，下次就不用再输。密码只存在这台手机上，点「忘记」可以删掉。")
+                if (passwords.isNotEmpty()) Footer("只存在这台手机上。")
             }
             item {
                 Group("SSH 密钥") {
@@ -176,7 +195,7 @@ internal fun SshCredentialsScreen(model: AppModel, onClose: () -> Unit) {
                     if (keys.isNotEmpty()) Divider()
                     Row2("添加密钥", "＋", color = MaterialTheme.colorScheme.primary, onClick = { adding = true })
                 }
-                Footer("把公钥加到服务器的 ~/.ssh/authorized_keys 里，以后登录不用输密码。")
+                Footer("把公钥加到服务器的 ~/.ssh/authorized_keys，登录就不用密码。")
             }
             item { Group("") { IconRow(Icons.Outlined.VerifiedUser, "信任的服务器", value = "${known.size} 台") { trusted = true } } }
         }
@@ -186,11 +205,14 @@ internal fun SshCredentialsScreen(model: AppModel, onClose: () -> Unit) {
         AlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("删除密钥「${k.name}」？") },
-            text = { Text("只从这台手机上删除，原来的密钥文件不受影响。") },
+            text = { Text("原来的密钥文件不受影响。") },
             confirmButton = { TextButton(onClick = { core?.removeSSHKey(k.id); removing = null; load() }) { Text("删除密钥", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } },
         )
     }
+    asking?.let { q -> ConfirmDialog(q.title, q.text, q.action, { asking = null }) { q.forget(); load() } }
+    // Its password sheet comes up over the app, under this page: the page goes first.
+    unlocking?.let { id -> UnlockPasswordDialog(model, id, onClose) { unlocking = null; load() } }
     if (adding) AddKeyDialog(core, onDone = { adding = false; load() })
 }
 
@@ -200,17 +222,20 @@ private fun Footer(text: String) = Text(
     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 20.dp).padding(top = 0.dp),
 )
 
+/// A password or fingerprint about to be deleted: what is asked, and what is then done.
+private class Forgetting(val title: String, val text: String, val action: String, val forget: () -> Unit)
+
 @Composable
-private fun ForgetRow(title: String, sub: String, mono: Boolean, onForget: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)) {
+private fun ForgetRow(title: String, sub: String, mono: Boolean, action: String = "删除", onClick: (() -> Unit)? = null, onForget: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().let { if (onClick != null) it.clickable(onClick = onClick) else it }.padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)) {
         Column(Modifier.weight(1f)) {
             Text(title)
-            Text(
+            if (sub.isNotEmpty()) Text(
                 sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontFamily = if (mono) FontFamily.Monospace else null, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
-        TextButton(onClick = onForget) { Text("忘记", color = MaterialTheme.colorScheme.error) }
+        TextButton(onClick = onForget) { Text(action, color = MaterialTheme.colorScheme.error) }
     }
 }
 
@@ -297,26 +322,7 @@ private fun AddKeyDialog(core: Core?, onDone: () -> Unit) {
     )
 }
 
-/// 服务器密码和密钥 › 已删除的电脑: login passwords still saved for computers no longer in the list, to be
-/// taken away. The others' are in each computer's 编辑.
-@Composable
-private fun UnlockPasswordsGroup(model: AppModel) {
-    val u = model.unlock
-    var version by remember { mutableStateOf(0) }
-    val entries = remember(version, u.settings, model.saved) { u.entries().filter { e -> e.saved && model.saved.none { it.hostId == e.hostId } } }
-    var open by remember { mutableStateOf<String?>(null) }
-    if (entries.isEmpty()) return
-    Group("已删除的电脑") {
-        entries.forEachIndexed { i, e ->
-            if (i > 0) Divider()
-            Row2(e.name, "已保存") { open = e.hostId }
-        }
-    }
-    Footer("还留着这些电脑的开机密码，不用了可以删掉。")
-    open?.let { id -> UnlockPasswordDialog(model, id, {}) { open = null; version++ } }
-}
-
-/// 编辑 › 开机密码: one computer's: save or change it (while connected to it: the computer keeps it sealed,
+/// 编辑 › 开机密码, and 密码和密钥: one computer's: save or change it (while connected to it: the computer keeps it sealed,
 /// this phone only the key), auto-unlock, delete. leave: the page it is over goes away for the password sheet.
 @Composable
 internal fun UnlockPasswordDialog(model: AppModel, hostId: String, leave: () -> Unit, close: () -> Unit) {
@@ -325,6 +331,8 @@ internal fun UnlockPasswordDialog(model: AppModel, hostId: String, leave: () -> 
     val e = remember(version, u.settings) { u.entries().firstOrNull { it.hostId == hostId } } ?: return
     val here = model.connection.connected && model.connection.host.hostId == e.hostId
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    var deleting by remember { mutableStateOf(false) }
+    if (deleting) return ConfirmDialog("删除开机密码？", "以后不能自动解锁这台电脑。", "删除", { deleting = false }) { u.forget(e.hostId); close() }
     AlertDialog(
         onDismissRequest = close,
         title = { Text("开机密码") },
@@ -343,7 +351,7 @@ internal fun UnlockPasswordDialog(model: AppModel, hostId: String, leave: () -> 
                         Text("锁屏时自动解锁", modifier = Modifier.weight(1f))
                         Switch(checked = e.auto, onCheckedChange = { u.setAuto(e.hostId, it); version++ })
                     }
-                    TextButton(onClick = { u.forget(e.hostId); close() }) { Text("删除保存的密码", color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = { deleting = true }) { Text("删除保存的密码", color = MaterialTheme.colorScheme.error) }
                 }
             }
         },

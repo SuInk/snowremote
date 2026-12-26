@@ -30,7 +30,9 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     /// How wide the window's picture is on screen, in points (zoom included), as it changes.
     var onShownWidth: ((CGFloat) -> Void)?
     /// The window's size in points on the computer, to turn finger movement into scroll distance.
-    var windowPoints: CGSize = CGSize(width: 1440, height: 900)
+    var windowPoints: CGSize = CGSize(width: 1440, height: 900) {
+        didSet { if windowPoints != oldValue { layoutCursor() } } // the pointer is as large as the picture makes it
+    }
     var cursor: CGPoint? {
         didSet {
             if cursor != oldValue { followCursor() }
@@ -341,7 +343,9 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let p = viewPoint(c), turn = rotated ? CGAffineTransform(rotationAngle: .pi / 2) : .identity
+        let r = shownRect(), p = viewPoint(c)
+        let k = PointerPicture.scale(shown: rotated ? r.height : r.width, window: windowPoints.width)
+        let turn = CGAffineTransform(rotationAngle: rotated ? .pi / 2 : 0).scaledBy(x: k, y: k)
         cursorLayer.isHidden = pointerPicture != nil
         cursorLayer.position = p
         cursorLayer.setAffineTransform(turn)

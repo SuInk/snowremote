@@ -125,9 +125,6 @@ final class ChatModel: ObservableObject {
         if log.arrived(id, text), !isOpen, Date() > quietUntil { unread = true }
     }
 
-    /// Text the phone put on the computer's clipboard some other way (粘贴到电脑).
-    func sentElsewhere(_ text: String, to id: String) { log.sent(id, text) }
-
     /// Puts text on the computer's clipboard.
     func send(text: String, _ model: AppModel) {
         guard let core = model.core, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }

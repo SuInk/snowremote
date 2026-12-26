@@ -135,7 +135,7 @@ internal fun ServersSection(model: AppModel, query: String = "", sort: ListSort 
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("删除「${h.label}」？") },
-            text = { Text("只是从这台手机上删掉，服务器本身不受影响。") },
+            text = { Text("服务器本身不受影响。") },
             confirmButton = {
                 TextButton(onClick = { model.ssh.remove(h); deleting = null }) { Text("删除", color = MaterialTheme.colorScheme.error) }
             },
@@ -417,9 +417,8 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
             Column(Modifier.weight(1f)) {
                 Text(h.displayTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val sub = when (s.phase) {
-                    SshSession.Phase.WAITING, SshSession.Phase.CONNECTING -> "正在连接…"
+                    SshSession.Phase.WAITING, SshSession.Phase.CONNECTING, SshSession.Phase.RECONNECTING -> h.summaryText
                     SshSession.Phase.CONNECTED -> h.summaryText
-                    SshSession.Phase.RECONNECTING -> "正在重新连接…"
                     SshSession.Phase.CLOSED -> "连接已断开"
                     SshSession.Phase.FAILED -> "没有连上"
                 }
@@ -445,16 +444,13 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
             TerminalView(s.terminal, Modifier.fillMaxSize(), hold = !voice.isIdle) { c, r -> s.sized(c, r) }
             when (s.phase) {
                 SshSession.Phase.WAITING, SshSession.Phase.CONNECTING -> if (s.ask == null) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.align(Alignment.Center)) {
-                        CircularProgressIndicator()
-                        Spacer(Modifier.height(12.dp))
-                        Text("正在连接…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                    CircularProgressIndicator(Modifier.align(Alignment.Center))
                 }
                 SshSession.Phase.RECONNECTING -> Notice(
-                    Modifier.align(Alignment.BottomCenter),
-                    if (s.attempt > 1) "正在重新连接（第 ${s.attempt} 次）" else "正在重新连接…", null,
+                    Modifier.align(Alignment.BottomCenter), null, null,
                 ) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(16.dp))
                     Button(onClick = { s.wake() }) { Text("现在就连") }
                     Spacer(Modifier.width(8.dp))
                     OutlinedButton(onClick = { s.stopReconnecting() }) { Text("停止") }
@@ -537,15 +533,15 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
 }
 
 @Composable
-private fun Notice(modifier: Modifier, title: String, message: String?, actions: @Composable () -> Unit) {
+private fun Notice(modifier: Modifier, title: String?, message: String?, actions: @Composable () -> Unit) {
     Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = modifier.padding(20.dp)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(20.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            if (title != null) Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
             if (!message.isNullOrEmpty()) {
                 Spacer(Modifier.height(6.dp))
                 Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
             }
-            Spacer(Modifier.height(14.dp))
+            if (title != null) Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) { actions() }
         }
     }

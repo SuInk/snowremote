@@ -128,7 +128,12 @@ struct NetworkAccountsView: View {
                 .foregroundStyle(ways ? Color.green : Color.secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(ways ? "在外面也能连上电脑" : "现在只能连同一个 Wi‑Fi 下的电脑").font(.headline)
-                Text(ways ? "\(up) 台电脑在线" : why(st)).font(.subheadline).foregroundStyle(Color.secondary)
+                let line = ways ? "\(up) 台电脑在线" : why(st)
+                if line.isEmpty {
+                    ProgressView().controlSize(.small).accessibilityLabel("正在连接")
+                } else {
+                    Text(line).font(.subheadline).foregroundStyle(Color.secondary)
+                }
             }
         }
         .padding(.vertical, 4)
@@ -142,7 +147,7 @@ struct NetworkAccountsView: View {
         switch st.state {
         case "error": return st.error ?? "Tailscale 出错了"
         case "needs_login": return (st.active ?? "").isEmpty ? "登录 Tailscale 后，在外面也能连" : "登录已过期，要重新登录"
-        default: return "正在连接…"
+        default: return "" // on its way: spins
         }
     }
 }
@@ -224,13 +229,14 @@ struct TailnetAccountView: View {
             Section {
                 Button("退出 \(service)", role: .destructive) { confirming = true }
             }
-            .confirmationDialog("退出「\(account?.title ?? service)」？", isPresented: $confirming, titleVisibility: .visible) {
+            .alert("退出「\(account?.title ?? service)」？", isPresented: $confirming) {
+                Button("取消", role: .cancel) {}
                 Button("退出", role: .destructive) {
                     model.tailnetSignOut()
                     dismiss()
                 }
             } message: {
-                Text("退出后可以登录另一个账号。再用这个账号要重新登录。")
+                Text("再用这个账号要重新登录。")
             }
         }
         .disabled(model.tailnetLeaving)
@@ -382,7 +388,7 @@ struct OtherNetworkView: View {
                 } else if tried, model.connection.phase == .failed {
                     Text(model.connection.errorMessage).foregroundStyle(.red)
                 } else if busy {
-                    Text("正在连接。电脑上弹出询问时，点「允许」。")
+                    Text("电脑上弹出询问时，点「允许」。")
                 } else {
                     Text("地址在电脑的「设置」›「设备连接」›「本机地址」里。第一次连，要在电脑上点「允许」。")
                 }

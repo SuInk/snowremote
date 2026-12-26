@@ -12,12 +12,12 @@ final class StreamBarTests: XCTestCase {
 
     func testAnEditedRowComesBackAsItWas() {
         var l = StreamBarLayout.standard
-        l.show(.paste)
-        l.move(.paste, by: -1)
+        l.show(.enter)
+        l.move(.enter, by: -1)
         l.hide(.apps)
         let again = StreamBarLayout(saved: l.saved)
         XCTAssertEqual(again, l)
-        XCTAssertEqual(again.visible, [.display, .files, .skydive, .microphone, .voice, .paste, .keyboard])
+        XCTAssertEqual(again.visible, [.display, .files, .skydive, .microphone, .voice, .enter, .keyboard])
         XCTAssertEqual(again.hiddenItems.first, .apps)
     }
 
@@ -40,15 +40,15 @@ final class StreamBarTests: XCTestCase {
     }
 
     func testAButtonAddedToTheAppComesAfterTheOneItFollows() {
-        // Saved by an app without 说话 and 粘贴.
+        // Saved by an app without 说话 and 回车.
         let l = StreamBarLayout(saved: "files,keyboard,-apps,display,mouse,keys,split")
         XCTAssertEqual(l.visible, [.files, .skydive, .microphone, .voice, .keyboard, .display, .mouse, .keys, .split]) // an edited row stays
-        XCTAssertTrue(l.hidden.contains(.paste)) // one that starts hidden is there to add
+        XCTAssertTrue(l.hidden.contains(.enter)) // one that starts hidden is there to add
         XCTAssertEqual(Set(l.order), Set(StreamBarItem.allCases))
     }
 
     func testUnknownAndRepeatedOnesAreLeftOut() {
-        let l = StreamBarLayout(saved: "keyboard,actions,-keyboard,apps,-laser")
+        let l = StreamBarLayout(saved: "keyboard,actions,-keyboard,apps,-laser,paste")
         XCTAssertEqual(l.order.count, StreamBarItem.allCases.count)
         XCTAssertEqual(Set(l.order), Set(StreamBarItem.allCases))
         XCTAssertEqual(l.hidden, StreamBarLayout.standard.hidden)
@@ -65,7 +65,7 @@ final class StreamBarTests: XCTestCase {
         l.rearrange([.display, .apps, .files, .keyboard, .voice])
         XCTAssertEqual(l.visible, [.display, .apps, .files, .skydive, .microphone, .keyboard, .voice])
         let before = l
-        l.rearrange([.apps, .paste]) // 粘贴 isn't shown
+        l.rearrange([.apps, .enter]) // 回车 isn't shown
         XCTAssertEqual(l, before)
     }
 
@@ -90,9 +90,9 @@ final class StreamBarTests: XCTestCase {
     }
 
     func testMoreIsSortedInRowsOfFour() {
-        let rows = BarGroup.rows([.mouse, .keys, .split, .paste, .enter, .rightClick, .quality, .sound, .network, .privacy])
-        XCTAssertEqual(rows.map { $0.map(\.item) }, [[.quality, .split], [.mouse, .keys, .paste, .enter], [.rightClick, .privacy, .sound, .network], [nil]])
-        XCTAssertEqual(rows[2].map(\.heading), [nil, "安全", "声音网络", nil])
+        let rows = BarGroup.rows([.mouse, .keys, .split, .enter, .rightClick, .quality, .sound, .network, .privacy])
+        XCTAssertEqual(rows.map { $0.map(\.item) }, [[.quality, .split], [.mouse, .keys, .enter, .rightClick], [.privacy, .sound, .network, nil]])
+        XCTAssertEqual(rows[2].map(\.heading), ["安全", "声音网络", nil, nil])
         XCTAssertEqual(BarGroup.rows([]), [[BarGroup.Cell()]])
     }
 

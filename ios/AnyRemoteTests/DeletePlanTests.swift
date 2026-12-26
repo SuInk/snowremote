@@ -11,22 +11,35 @@ final class DeletePlanTests: XCTestCase {
     func testTheOnesRememberedAreDeleted() {
         let plan = DeletePlan(picked: [computer("a"), computer("b")], current: "")
         XCTAssertEqual(plan.computers.map(\.id), ["a", "b"])
-        XCTAssertEqual(plan.note, "手机不再记住这些电脑，下次要重新连接。")
+        XCTAssertEqual(plan.note, "下次要重新连接。")
     }
 
     func testTheOneConnectedAndThoseOnlyNearbyStay() {
         let plan = DeletePlan(picked: [computer("a"), computer("b"), computer("c", saved: false)], current: "a")
         XCTAssertEqual(plan.computers.map(\.id), ["b"])
-        XCTAssertTrue(plan.note.hasSuffix("另有 2 台正连着或没存在手机里，这次不删。"))
+        XCTAssertTrue(plan.note.hasSuffix("另有 2 台正连着或没存在手机里，不删。"))
+    }
+
+    func testSavedPasswordsGoWithThem() {
+        let picked = [computer("a"), computer("b")]
+        XCTAssertTrue(DeletePlan(picked: picked, current: "", passwords: ["b"]).note.contains("开机密码也会删掉。"))
+        // That of one which stays isn't said to go.
+        XCTAssertFalse(DeletePlan(picked: picked, current: "b", passwords: ["b"]).note.contains("开机密码"))
+    }
+
+    func testOneIsAskedAbout() {
+        XCTAssertEqual(DeletePlan.note(for: computer("a"), password: false), "下次要重新连接。")
+        XCTAssertEqual(DeletePlan.note(for: computer("a", onAccount: true), password: true),
+                       "开机密码也会删掉。它在你的账号里，仍会显示。")
     }
 
     func testNoneToDeleteSaysWhy() {
         let plan = DeletePlan(picked: [computer("a", saved: false)], current: "")
         XCTAssertEqual(plan.title, "没有可删除的电脑")
-        XCTAssertEqual(plan.note, "选中的电脑正连着，或只是在附近找到、没存在手机里。")
+        XCTAssertEqual(plan.note, "正连着或没存在手机里的电脑不能删。")
     }
 
     func testOnesOnTheAccountStayListed() {
-        XCTAssertTrue(DeletePlan(picked: [computer("a", onAccount: true)], current: "").note.contains("在你账号里的仍会显示在列表中。"))
+        XCTAssertTrue(DeletePlan(picked: [computer("a", onAccount: true)], current: "").note.contains("账号里的仍会显示。"))
     }
 }

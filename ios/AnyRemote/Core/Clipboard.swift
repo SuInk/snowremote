@@ -9,11 +9,13 @@ import UIKit
 /// whenever the computer copies), what the computer copied is put on the phone's clipboard. Writing
 /// asks nothing of the user; only text not seen before is put there, so the phone's own newer copy
 /// isn't overwritten by an old one each time the app comes back.
-/// Phone → computer: only when the user taps 粘贴到电脑, the system's paste button, which hands over
-/// the copied text without iOS asking the user about it; nothing else reads the phone's clipboard.
+/// 剪贴板同步 in 设置 turns that off; the text still shows in 传输.
+/// Phone → computer: only from the conversation with it (Chat.swift), when the user sends something.
 /// The text itself is never logged or saved; only a hash of the last text from the computer is kept.
 extension AppModel {
     private static let lastClipKey = "clipboard.lastFromComputer"
+    /// 设置 › 剪贴板同步, on until turned off.
+    static let clipSyncKey = "clipboardSync"
 
     /// Asks the computer what it has copied; the answer comes as EventClipboard.
     func requestComputerClipboard() {
@@ -25,38 +27,18 @@ extension AppModel {
         guard let r = try? JSONDecoder().decode([String: String].self, from: data),
               let text = r["text"], !text.isEmpty else { return }
         chat.arrived(text, from: connection.host.hostID)
-        let h = Self.clipHash(text)
-        let d = UserDefaults.standard
-        guard d.string(forKey: Self.lastClipKey) != h else { return }
-        d.set(h, forKey: Self.lastClipKey)
+        guard Self.takesClip(text) else { return }
         UIPasteboard.general.string = text
         clipNotice = "已拿到电脑上复制的文字"
     }
 
-    /// 粘贴到电脑: puts text copied on the phone (from the paste button) on the computer's
-    /// clipboard, then runs paste (⌘V into the window shown), if given.
-    func pasteClipboardToComputer(_ text: String?, paste: (() -> Void)? = nil) {
-        guard let core, connection.phase == .connected else {
-            alert = "先连接一台电脑"
-            return
-        }
-        guard let text, !text.isEmpty else {
-            clipNotice = "手机剪贴板里没有文字"
-            return
-        }
-        do {
-            try core.sendClipboard(text)
-            // What the phone sends will come back from the computer: not news.
-            Self.noteOwnClip(text)
-            chat.sentElsewhere(text, to: connection.host.hostID)
-            if let paste {
-                // The computer's clipboard has it once the message arrives; the key comes after it.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: paste)
-            }
-            clipNotice = paste != nil ? "已粘贴到电脑" : "已放到电脑剪贴板"
-        } catch {
-            clipNotice = "没发出去：\(error.localizedDescription)"
-        }
+    /// Whether text the computer copied goes on this phone's clipboard: only once, and not with
+    /// 剪贴板同步 off. It counts as seen then too: turned on again, only what is copied from then on goes there.
+    static func takesClip(_ text: String, _ d: UserDefaults = .standard) -> Bool {
+        let h = clipHash(text)
+        guard d.string(forKey: lastClipKey) != h else { return false }
+        d.set(h, forKey: lastClipKey)
+        return d.object(forKey: clipSyncKey) as? Bool ?? true
     }
 
     /// Text sent from this phone: when the computer reports it, it isn't put back here.
@@ -64,30 +46,6 @@ extension AppModel {
 
     private static func clipHash(_ s: String) -> String {
         SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()
-    }
-}
-
-/// 粘贴到电脑: the system's paste button (no "allow paste" question), styled to sit among the chips.
-struct PasteToComputerButton: View {
-    @EnvironmentObject private var model: AppModel
-    var compact = false // the icon alone, in the row under a remote screen
-    var paste: (() -> Void)?
-
-    @ViewBuilder
-    var body: some View {
-        if compact {
-            button.labelStyle(.iconOnly).buttonBorderShape(.circle).controlSize(.mini).tint(.white.opacity(0.18))
-        } else {
-            button.labelStyle(.titleAndIcon).buttonBorderShape(.capsule).controlSize(.regular).tint(.white.opacity(0.18))
-        }
-    }
-
-    private var button: some View {
-        PasteButton(payloadType: String.self) { strings in
-            let text = strings.joined(separator: "\n")
-            DispatchQueue.main.async { model.pasteClipboardToComputer(text, paste: paste) }
-        }
-        .accessibilityLabel("把手机剪贴板粘贴到电脑")
     }
 }
 
