@@ -76,6 +76,10 @@ func hevcFullColor(b []byte) (full, known bool) {
 // noteMade counts how long a picture took from the screen to here. A video picture's time is when
 // its encoding began.
 func (c *clientConn) noteMade(cf platform.CapturedFrame) {
+	if was := c.statMaker.Load(); was == nil || *was != cf.Made {
+		made := cf.Made
+		c.statMaker.Store(&made)
+	}
 	if !protocol.IsVideo(cf.Codec) || cf.TimestampUs == 0 {
 		return
 	}
@@ -91,17 +95,26 @@ var codecNames = map[uint8]string{protocol.CodecJPEG: "jpeg", protocol.CodecH264
 func (c *clientConn) describeStream(st *protocol.StreamStats, way int32) {
 	codec := uint8(c.statCodec.Load())
 	st.Codec = codecNames[codec]
+	var made platform.PictureMaker
+	if m := c.statMaker.Load(); m != nil {
+		made = *m
+	}
 	switch {
 	case protocol.IsVideo(codec) || codec == protocol.CodecHEVC444:
-		st.Encoder = "hardware" // a Mac's is the chip's; Windows' own runs on the processor
-		if runtime.GOOS == "windows" {
+		st.Encoder, st.EncoderIs = "hardware", made.Encoder // a Mac's is the chip's
+		switch {
+		case runtime.GOOS == "darwin":
+			st.EncoderIs = "VideoToolbox"
+		case runtime.GOOS == "windows" && !made.OnCard:
 			st.Encoder = "software"
 		}
 	case st.Codec != "":
 		st.Encoder = "software"
 	}
-	if n, ok := c.srv.plat.(platform.CaptureNamer); ok {
-		st.Capture = n.CaptureName()
+	if st.Capture = made.Capture; st.Capture == "" {
+		if n, ok := c.srv.plat.(platform.CaptureNamer); ok {
+			st.Capture = n.CaptureName()
+		}
 	}
 	st.AppVersion, st.System = c.srv.cfg.AppVersion, platform.SystemName()
 

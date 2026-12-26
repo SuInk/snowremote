@@ -246,8 +246,12 @@ func TestDesktopStream(t *testing.T) {
 			panic("")
 		}
 	}
-	if cf := next(); cf.Codec != protocol.CodecH264 || !cf.Keyframe {
+	cf := next()
+	if cf.Codec != protocol.CodecH264 || !cf.Keyframe {
 		t.Fatalf("the first picture: codec %d, keyframe %v", cf.Codec, cf.Keyframe)
+	}
+	if t.Logf("made by %+v", cf.Made); cf.Made.Capture == "" || cf.Made.Encoder == "" || !cf.Made.OnCard && cf.Made.Encoder != "Microsoft" {
+		t.Errorf("made by %+v", cf.Made)
 	}
 	t.Logf("the first picture after %v", time.Since(at).Round(time.Millisecond))
 	ctrl.(KeyframeRequester).RequestKeyframe()

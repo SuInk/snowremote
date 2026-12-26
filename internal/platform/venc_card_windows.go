@@ -21,6 +21,7 @@ import (
 var (
 	pMFTEnumEx = mfplatDLL.NewProc("MFTEnumEx")
 
+	mftFriendlyName   = windows.GUID{Data1: 0x314ffbae, Data2: 0x5b41, Data3: 0x4c95, Data4: [8]byte{0x9c, 0x19, 0x4e, 0x7d, 0x58, 0x6f, 0xac, 0xe3}}
 	mftVideoEncoders  = windows.GUID{Data1: 0xf79eac7d, Data2: 0xe545, Data3: 0x4387, Data4: [8]byte{0xbd, 0xee, 0xd6, 0x47, 0xd7, 0xbd, 0xe4, 0x2a}}
 	mftAsyncUnlock    = windows.GUID{Data1: 0xe5666d6b, Data2: 0x3422, Data3: 0x4eb6, Data4: [8]byte{0xa4, 0x21, 0xda, 0x7d, 0xb1, 0xf8, 0xe2, 0x07}}
 	iidEventGenerator = windows.GUID{Data1: 0x2cd0bd52, Data2: 0xbcd5, Data3: 0x4b89, Data4: [8]byte{0xb6, 0x2c, 0xea, 0xdc, 0x0c, 0x03, 0x1e, 0x7d}}
@@ -48,24 +49,25 @@ var cardFinest uint32 = 22
 // cardCantEncode: its encoder never gave a picture. Not tried again.
 var cardCantEncode atomic.Bool
 
-// cardEncoders are the graphics cards' H.264 encoders (IMFActivate), Windows' choice first. The
-// caller frees them.
-func cardEncoders() []uintptr {
+// cardEncoders are the graphics cards' H.264 encoders, Windows' choice first.
+func cardEncoders() []uintptr { return h264Encoders(0x4 | 0x40) } // hardware, sorted
+
+// h264Encoders are those of a kind (MFT_ENUM_FLAG), as IMFActivate. The caller frees them.
+func h264Encoders(kind uintptr) []uintptr {
 	if mfStart() != nil || pMFTEnumEx.Find() != nil {
 		return nil
 	}
 	type typeInfo struct{ major, sub windows.GUID }
 	in, out := typeInfo{mfVideo, mfNV12}, typeInfo{mfVideo, mfH264}
-	const hardwareSorted = 0x4 | 0x40
 	var list uintptr
 	var n uint32
 	var hr uintptr
 	pin, pout := uintptr(unsafe.Pointer(&in)), uintptr(unsafe.Pointer(&out))
 	if category := mftVideoEncoders; runtime.GOARCH == "arm64" { // the GUID itself in two registers
 		two := *(*[2]uint64)(unsafe.Pointer(&category))
-		hr, _, _ = pMFTEnumEx.Call(uintptr(two[0]), uintptr(two[1]), hardwareSorted, pin, pout, uintptr(unsafe.Pointer(&list)), uintptr(unsafe.Pointer(&n)))
+		hr, _, _ = pMFTEnumEx.Call(uintptr(two[0]), uintptr(two[1]), kind, pin, pout, uintptr(unsafe.Pointer(&list)), uintptr(unsafe.Pointer(&n)))
 	} else {
-		hr, _, _ = pMFTEnumEx.Call(uintptr(unsafe.Pointer(&category)), hardwareSorted, pin, pout, uintptr(unsafe.Pointer(&list)), uintptr(unsafe.Pointer(&n)))
+		hr, _, _ = pMFTEnumEx.Call(uintptr(unsafe.Pointer(&category)), kind, pin, pout, uintptr(unsafe.Pointer(&list)), uintptr(unsafe.Pointer(&n)))
 	}
 	runtime.KeepAlive(&in)
 	runtime.KeepAlive(&out)
@@ -88,7 +90,8 @@ func newWinEncoder(w, h, bitrate, fps int, card bool) (*mfEncoder, error) {
 				e, err := makeEncoder(acts[i], w, h, bitrate, fps)
 				if err == nil {
 					found = e
-					sayEncoder.Do(func() { log.Printf("Windows 图形: 视频由显卡编码，%d×%d", w, h) })
+					e.name = encoderBrand(friendlyName(acts[i]))
+					sayEncoder.Do(func() { log.Printf("Windows 图形: 视频由显卡编码（%s），%d×%d", e.name, w, h) })
 				} else {
 					log.Printf("Windows 图形: 显卡的编码器用不了：%v", err)
 				}
@@ -103,6 +106,16 @@ func newWinEncoder(w, h, bitrate, fps int, card bool) (*mfEncoder, error) {
 }
 
 func (e *mfEncoder) onCard() bool { return e.events != 0 }
+
+// friendlyName is the name an encoder (IMFActivate) goes by, "" when it has none.
+func friendlyName(act uintptr) string {
+	var buf [128]uint16
+	var n uint32
+	if hr := comCall(act, attrGetString, uintptr(unsafe.Pointer(&mftFriendlyName)), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), uintptr(unsafe.Pointer(&n))); comFailed(hr) {
+		return ""
+	}
+	return windows.UTF16ToString(buf[:])
+}
 
 // activate makes the transform of act and lets it be used as an encoder of its kind is.
 func (e *mfEncoder) activate(act uintptr) error {

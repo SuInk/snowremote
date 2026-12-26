@@ -104,6 +104,38 @@ final class StreamBarTests: XCTestCase {
         XCTAssertEqual(Set(DisplayItem.allCases.compactMap(\.mode)), Set(PortraitMode.allCases)) // none missed
     }
 
+    func testAHeldButtonGoesWhereTheFingerIs() {
+        var d = BarDrag()
+        d.scrolled = 50
+        XCTAssertEqual(d.pickUp(at: 170, width: 50), 4)
+        XCTAssertEqual(d.offset(at: 4, count: 8, width: 50), 0)
+        d.finger = 145
+        XCTAssertEqual(d.place(from: 4, count: 8, width: 50), 4) // half way
+        d.finger = 135
+        XCTAssertEqual(d.place(from: 4, count: 8, width: 50), 3)
+        XCTAssertEqual(d.place(from: 3, count: 8, width: 50), 3) // stays there
+        XCTAssertEqual(d.offset(at: 3, count: 8, width: 50), 15) // still under the finger
+        d.finger = 60
+        XCTAssertEqual(d.place(from: 3, count: 8, width: 50), 2)
+        d.finger = -200
+        XCTAssertEqual(d.place(from: 2, count: 8, width: 50), 0)
+        XCTAssertEqual(d.offset(at: 0, count: 8, width: 50), 0)
+    }
+
+    func testTheRowComesAlongAtItsEnds() {
+        var d = BarDrag()
+        _ = d.pickUp(at: 290, width: 50)
+        XCTAssertNil(d.scroll(room: 300, content: 400)) // only held
+        d.finger = 150
+        XCTAssertNil(d.scroll(room: 300, content: 400))
+        d.finger = 299
+        XCTAssertEqual(d.scroll(room: 300, content: 400), 4)
+        d.scrolled = 100
+        XCTAssertNil(d.scroll(room: 300, content: 400)) // the end
+        d.finger = 5
+        XCTAssertEqual(d.scroll(room: 300, content: 400), 96)
+    }
+
     func testTheTwoAreKeptApart() {
         XCTAssertNotEqual(StreamBarLayout.key, DisplayLayout.key)
         XCTAssertNotEqual(StreamBarLayout.key, "streamBar") // 0.2.3's, a row with other buttons

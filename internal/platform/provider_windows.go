@@ -792,7 +792,11 @@ func newVideoLine(ctrl *winStreamCtrl, send func(CapturedFrame)) *videoLine {
 			}
 			l.onCard.Store(j.fromCard && l.enc.onCard())
 			if len(data) > 0 {
-				send(CapturedFrame{TimestampUs: j.at, Width: uint32(j.pic.w), Height: uint32(j.pic.h), Codec: protocol.CodecH264, Keyframe: key, Data: data})
+				made := PictureMaker{Capture: captureName(j.fromCard), Encoder: "Microsoft", OnCard: l.enc.onCard()}
+				if made.OnCard {
+					made.Encoder = l.enc.name
+				}
+				send(CapturedFrame{Made: made, TimestampUs: j.at, Width: uint32(j.pic.w), Height: uint32(j.pic.h), Codec: protocol.CodecH264, Keyframe: key, Data: data})
 			}
 		}
 	})
@@ -1157,5 +1161,13 @@ func (p *winProvider) Power(action string) error {
 	return errors.New("unknown power action " + action)
 }
 
-// CaptureName: PrintWindow and BitBlt are both GDI.
-func (p *winProvider) CaptureName() string { return "GDI" }
+// CaptureName is the way that always works; each picture tells its own.
+func (p *winProvider) CaptureName() string { return captureName(false) }
+
+// captureName: the graphics card's pictures come from DXGI; PrintWindow and BitBlt are both GDI.
+func captureName(fromCard bool) string {
+	if fromCard {
+		return "DXGI"
+	}
+	return "GDI"
+}
