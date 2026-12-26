@@ -920,23 +920,29 @@ private struct StreamControls<Back: View>: View {
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
 
-    private func heading(_ title: String, left: (String, () -> Void)?, right: String, done: @escaping () -> Void) -> some View {
-        ZStack {
-            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+    /// A panel's title between the system's own buttons: what is on its left, and the way out.
+    private func heading(_ title: String, left: (String, () -> Void)?, saves: Bool = false, done: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
             HStack {
-                if let left { Button(left.0, action: left.1).frame(minHeight: 44) }
-                Spacer()
-                Button(right, action: done).fontWeight(.semibold).frame(minHeight: 44)
+                if let left { Button(left.0, action: left.1).lineLimit(1).fixedSize().panelButtonStyle() }
+                Spacer(minLength: 0)
             }
-            .foregroundStyle(Color.accentColor) // over the panel's white
-            .buttonStyle(.borderless)
+            .frame(maxWidth: .infinity)
+            Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1).accessibilityAddTraits(.isHeader)
+            HStack {
+                Spacer(minLength: 0)
+                PanelCloseButton(saves: saves, action: done)
+            }
+            .frame(maxWidth: .infinity)
         }
+        .frame(minHeight: 44)
+        .padding(.top, 6)
     }
 
     /// Everything with no button in the row, to use; and the way to put it there.
     private var morePanel: some View {
         VStack(spacing: 6) {
-            heading("更多", left: nil, right: "收起") { over = nil }
+            heading("更多", left: nil) { over = nil }
             statusLine
             ForEach(Array(BarGroup.rows(otherItems).enumerated()), id: \.offset) { _, row in
                 HStack(alignment: .bottom, spacing: 8) {
@@ -1025,7 +1031,7 @@ private struct StreamControls<Back: View>: View {
     private var customPanel: some View {
         let shown = shownItems
         return VStack(spacing: 6) {
-            heading("定制工具栏", left: ("恢复默认", { picked = nil; change { $0 = .standard } }), right: "完成") { over = nil }
+            heading("定制工具栏", left: ("恢复默认", { picked = nil; change { $0 = .standard } }), saves: true) { over = nil }
             Text(otherItems.isEmpty ? "所有功能都在工具栏上了" : "点一下，加到工具栏")
                 .font(.footnote).foregroundStyle(Color.white.opacity(0.65)).frame(maxWidth: .infinity, alignment: .leading)
             LazyVGrid(columns: columns, spacing: 8) {
@@ -1187,7 +1193,7 @@ private struct StreamControls<Back: View>: View {
         if let app = model.snapshot?.apps.first(where: { $0.id == id }) {
             let list = app.windows
             VStack(spacing: 0) {
-                heading("\(app.name) · \(list.count) 个窗口", left: ("应用", { over = nil }), right: "收起", done: close)
+                heading("\(app.name) · \(list.count) 个窗口", left: ("应用", { over = nil }), done: close)
                 if list.count > 6 { ScrollView { windowRows(app, list) }.frame(height: listHeight) } else { windowRows(app, list) }
             }
         }
@@ -1396,7 +1402,7 @@ private struct StreamControls<Back: View>: View {
         let apps = (model.snapshot?.apps ?? []).filter { !$0.windows.isEmpty }
         return VStack(spacing: 6) {
             // Everything, with a search: windows not on screen, apps not open.
-            heading("应用", left: ("全部", { switching = true }), right: "收起", done: close)
+            heading("应用", left: ("全部", { switching = true }), done: close)
             scrolled(rows: (apps.count + 3) / 4, LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(apps) { app in
                     appTile(appIcon(app, size: 40), app.name, on: !current.isDesktop && app.id == current.app.id) {
@@ -1461,7 +1467,7 @@ private struct StreamControls<Back: View>: View {
         let current = session.target
         let displays = model.screens(model.snapshot?.displays ?? [])
         return VStack(spacing: 6) {
-            heading("屏幕", left: ("编辑", { editingDisplay = true }), right: "收起", done: close)
+            heading("屏幕", left: ("编辑", { editingDisplay = true }), done: close)
             if displays.count > 1 {
                 scrolled(rows: (displays.count + 3) / 4, LazyVGrid(columns: columns, spacing: 8) {
                     ForEach(displays) { d in
@@ -1533,7 +1539,7 @@ private struct StreamControls<Back: View>: View {
 
     private var qualityPanel: some View {
         VStack(spacing: 6) {
-            heading("画质", left: toDisplay, right: "收起", done: close)
+            heading("画质", left: toDisplay, done: close)
             LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(StreamQuality.allCases) { q in qualityTile(q.title, on: session.quality == q) { session.quality = q } }
             }
@@ -1543,7 +1549,7 @@ private struct StreamControls<Back: View>: View {
 
     private var roomPanel: some View {
         VStack(spacing: 6) {
-            heading("大小", left: toDisplay, right: "收起", done: close)
+            heading("大小", left: toDisplay, done: close)
             LazyVGrid(columns: Array(columns.prefix(3)), spacing: 8) {
                 ForEach(ScreenRoom.allCases) { r in qualityTile(r.title, on: session.room == r) { session.room = r } }
             }
@@ -1552,7 +1558,7 @@ private struct StreamControls<Back: View>: View {
 
     private var filesPanel: some View {
         VStack(spacing: 6) {
-            heading("传文件", left: nil, right: "收起", done: close)
+            heading("传文件", left: nil, done: close)
             LazyVGrid(columns: Array(columns.prefix(2)), spacing: 8) {
                 choice("photo.on.rectangle", "照片或视频") { close(); pickingPhotos = true }
                 choice("doc", "文件") { close(); pickingFiles = true }
@@ -1585,7 +1591,7 @@ private struct StreamControls<Back: View>: View {
             }
         }
         return VStack(spacing: 0) {
-            heading(below == nil ? "分屏：下半屏显示" : "下半屏换成", left: below == nil ? nil : ("关闭分屏", { close(); onSplit(nil) }), right: "收起", done: close)
+            heading(below == nil ? "分屏：下半屏显示" : "下半屏换成", left: below == nil ? nil : ("关闭分屏", { close(); onSplit(nil) }), done: close)
             if list.isEmpty {
                 Text("没有别的窗口").font(.footnote).foregroundStyle(Color.white.opacity(0.65)).frame(minHeight: 52)
             } else if list.count > 6 { ScrollView { rows }.frame(height: listHeight) } else { rows }
@@ -1596,7 +1602,7 @@ private struct StreamControls<Back: View>: View {
     // clicks a single tap can't give.
     private var mousePanel: some View {
         VStack(spacing: 6) {
-            heading("鼠标", left: nil, right: "收起", done: close)
+            heading("鼠标", left: nil, done: close)
             LazyVGrid(columns: columns, spacing: 8) {
                 choice("cursorarrow", "鼠标", on: session.pointer) { session.pointer = true }
                 choice("hand.point.up.left", "触摸", on: !session.pointer) { session.pointer = false }
@@ -1611,7 +1617,7 @@ private struct StreamControls<Back: View>: View {
     // 快捷键: it stays open, one is pressed after another.
     private var keysPanel: some View {
         VStack(spacing: 6) {
-            heading("快捷键", left: nil, right: "收起", done: close)
+            heading("快捷键", left: nil, done: close)
             LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(StreamKey.all, id: \.label) { k in
                     let held = k == .command && active.command
