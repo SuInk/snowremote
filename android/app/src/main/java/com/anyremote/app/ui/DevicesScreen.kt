@@ -663,6 +663,14 @@ private fun GroupMenu(model: AppModel, ids: List<String>, open: Boolean, close: 
 @Composable
 private fun GroupSection(model: AppModel, g: String?, rows: List<Computer>, ask: (GroupPrompt) -> Unit, place: Modifier, row: @Composable (Computer) -> Unit) {
     var menu by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    if (deleting && g != null) AlertDialog(
+        onDismissRequest = { deleting = false },
+        title = { Text("删除分组「$g」？") },
+        text = { Text("里面的电脑不会删。") },
+        confirmButton = { TextButton(onClick = { deleting = false; model.deleteGroup(g) }) { Text("删除", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { deleting = false }) { Text("取消") } },
+    )
     val open = model.groupOpen(g)
     Box(place) {
         Row(
@@ -682,7 +690,7 @@ private fun GroupSection(model: AppModel, g: String?, rows: List<Computer>, ask:
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             if (g != null) {
                 DropdownMenuItem(text = { Text("重命名") }, onClick = { menu = false; ask(GroupPrompt(renaming = g)) })
-                DropdownMenuItem(text = { Text("删除分组", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; model.deleteGroup(g) })
+                DropdownMenuItem(text = { Text("删除分组", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; deleting = true })
             } else {
                 DropdownMenuItem(text = { Text("新建分组") }, onClick = { menu = false; ask(GroupPrompt()) })
             }

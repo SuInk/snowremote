@@ -25,4 +25,9 @@ class SavedTerminalsTest {
         val before = listOf(SeenApp("qq", "QQ"), SeenApp("word", "Word"), SeenApp("mail", "邮件"))
         assertEquals(listOf("qq", "word"), SeenApp.keeping(open, before, listOf("word")).map { it.id })
     }
+
+    @Test fun lastOpenComesBeforeTheTitle() {
+        assertEquals("上次开着", SeenApp("qq", "QQ").lastOpen)
+        assertEquals("上次开着 · 收件箱", SeenApp("mail", "邮件", "收件箱").lastOpen)
+    }
 }
