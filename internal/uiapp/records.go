@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/jpeg"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -19,7 +20,7 @@ import (
 
 // MARK: - 离线记录
 //
-// What was last seen of each computer stays on this one, sealed (record_store.go), so its 传输, 终端
+// What was last seen of each computer stays on this one, sealed (record_store.go), so its 会话, 终端
 // and 窗口 pages still show it while it is away: the conversation, the text of the terminals opened
 // here, its windows with their stills, and its screen. Messages written meanwhile wait and go out
 // once it is back. 清除记录 in the computer's ⋯ menu, or removing the computer, deletes all of it.
@@ -52,6 +53,7 @@ type savedChat struct {
 	Size  int64     `json:"size,omitempty"`
 	Saved string    `json:"saved,omitempty"`
 	Path  string    `json:"path,omitempty"` // of a file still to send
+	From  string    `json:"from,omitempty"` // of one sent
 	Thumb []byte    `json:"thumb,omitempty"`
 	State chatState `json:"state"`
 	Err   string    `json:"err,omitempty"`
@@ -102,6 +104,7 @@ type recordState struct {
 
 	wallpapers     map[string]*ui.Bitmap // by computer
 	wallpaperAsked map[string]time.Time
+	ambients       map[string]*ambient // by computer, nil while it is made
 }
 
 type lastScreen struct {
@@ -123,7 +126,7 @@ func (a *App) writeRecord(host, kind string, v any) {
 	}
 }
 
-// MARK: 传输
+// MARK: 会话
 
 // loadChat brings a computer's kept messages in, before the ones of this run.
 func (a *App) loadChat(host string) {
@@ -143,7 +146,7 @@ func (a *App) loadChat(host string) {
 		a.chatSeq++
 		it := chatItem{
 			id: a.chatSeq, hostID: host, kind: s.Kind, text: s.Text, name: s.Name, size: s.Size, saved: s.Saved,
-			path: s.Path, thumb: s.Thumb, state: s.State, err: s.Err, at: s.At,
+			path: s.Path, from: s.From, thumb: s.Thumb, state: s.State, err: s.Err, at: s.At,
 		}
 		if it.state == chatSending { // the app quit while it went out
 			it.state, it.err = chatFailed, tr("上次没发完")
@@ -175,7 +178,7 @@ func (a *App) saveChat(host string) {
 	items := a.chatOf(host)
 	saved := make([]savedChat, 0, len(items))
 	for _, it := range items {
-		saved = append(saved, savedChat{it.kind, it.text, it.name, it.size, it.saved, it.path, it.thumb, it.state, it.err, it.at})
+		saved = append(saved, savedChat{it.kind, it.text, it.name, it.size, it.saved, it.path, it.from, it.thumb, it.state, it.err, it.at})
 	}
 	a.writeRecord(host, recChat, saved)
 }
@@ -200,12 +203,24 @@ func (a *App) sendQueued() {
 
 // dropQueued takes back a message that has not gone out.
 func (a *App) dropQueued(id int) {
-	for i, it := range a.chatItems {
-		if it.id == id && it.state == chatQueued {
-			a.chatItems = slices.Delete(a.chatItems, i, i+1)
-			a.saveChat(it.hostID)
-			return
+	a.deleteChat(func(it chatItem) bool { return it.id == id && it.state == chatQueued })
+}
+
+// deleteChat takes messages off the conversation; one on its way stays.
+func (a *App) deleteChat(gone func(chatItem) bool) {
+	hosts := map[string]bool{}
+	a.chatItems = slices.DeleteFunc(a.chatItems, func(it chatItem) bool {
+		if it.state == chatSending || !gone(it) {
+			return false
 		}
+		if it.path != "" && filepath.Dir(it.path) == a.outboxDir() { // our own copy of the clipboard
+			_ = os.Remove(it.path)
+		}
+		hosts[it.hostID] = true
+		return true
+	})
+	for h := range hosts {
+		a.saveChat(h)
 	}
 }
 
@@ -473,11 +488,13 @@ func (a *App) clearRecords(host string) {
 	if host == a.chatHost() {
 		a.chatUnread = 0
 	}
+	delete(a.chatPasted, host)
 	delete(a.phoneNews, host)
 	delete(a.termTexts, host)
 	delete(a.lastWindows, host)
 	delete(a.lastScreens, host)
 	delete(a.wallpapers, host)
+	delete(a.ambients, host)
 	delete(a.wallpaperAsked, host)
 	delete(a.lastConns, host)
 	if a.stillHost == host {

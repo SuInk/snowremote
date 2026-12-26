@@ -147,7 +147,7 @@ func (a *App) viewerFrame() {
 			a.viewerDressed(*a.activeWindow)
 		}
 		a.syncViewerTabs()
-		if !a.viewerFrameFitted && a.streamBitmap != nil {
+		if !a.viewerFrameFitted && a.streamBitmap != nil && !a.zooming {
 			fw, fh := a.streamBitmap.Size()
 			if fw > 0 && fh > 0 {
 				a.viewerFrameFitted = true
@@ -172,6 +172,9 @@ func (a *App) viewerFrame() {
 func (a *App) viewerDressed(win protocol.WindowInfo) {
 	a.viewerTitled(win)
 	if a.win != nil && win.Bounds.Width > 0 && win.Bounds.Height > 0 {
+		if a.zoomTo.Width > 0 {
+			return // it has its size and place
+		}
 		a.fitViewerWindow(win.Bounds.Width, win.Bounds.Height, true)
 		if n := (len(openViewers()) - 1) % 6; a.beside && n > 0 && !a.win.IsFullScreen() {
 			x, y := a.win.Position()
@@ -257,11 +260,7 @@ func (a *App) fitViewerWindow(fw, fh float64, center bool) {
 		return
 	}
 	wa := mygo.Screen.DisplayMatching(a.win.Bounds()).WorkArea
-	maxW, maxH := 1400.0, 860.0
-	if wa.Width > 300 && wa.Height > 300 {
-		maxW = float64(wa.Width) - 40
-		maxH = float64(wa.Height) - float64(ViewerBarHeight) - 28
-	}
+	maxW, maxH := viewerRoom(wa)
 	var stageW, stageH float64
 	if !center {
 		// Snap current user-chosen width to exact frame aspect ratio.
@@ -277,11 +276,32 @@ func (a *App) fitViewerWindow(fw, fh float64, center bool) {
 			return
 		}
 	}
-	// Initial open (or explicit 1:1 reset): keep exact 1:1 remote logical point dimensions whenever
-	// they fit on the local monitor so 2x captured pixels downsample by an exact 2:1 integer ratio
-	// on 1x external monitors (e.g. 2560×1440) without fractional resampling blur!
-	stageW = max(360, math.Round(fw))
-	stageH = math.Round(stageW / aspect)
+	w, h, _ := viewerFit(fw, fh, wa)
+	a.win.SetContentSize(w, h)
+	if center {
+		a.win.Center()
+	}
+}
+
+// viewerRoom is the largest picture a viewer's window has room for on a screen.
+func viewerRoom(wa mygo.Rectangle) (maxW, maxH float64) {
+	if wa.Width > 300 && wa.Height > 300 {
+		return float64(wa.Width) - 40, float64(wa.Height) - float64(ViewerBarHeight) - 28
+	}
+	return 1400, 860
+}
+
+// viewerFit is the size of a viewer's window opened for a picture of fw by fh points. It keeps exact
+// 1:1 remote logical points wherever they fit on the local monitor, so 2x captured pixels downsample
+// by an exact 2:1 integer ratio on 1x external monitors (e.g. 2560×1440) without fractional blur.
+func viewerFit(fw, fh float64, wa mygo.Rectangle) (w, h int, ok bool) {
+	aspect := fw / fh
+	if fw <= 0 || fh <= 0 || aspect < 0.4 || aspect > 4 {
+		return 0, 0, false
+	}
+	maxW, maxH := viewerRoom(wa)
+	stageW := max(360, math.Round(fw))
+	stageH := math.Round(stageW / aspect)
 	if stageW > maxW {
 		stageW = math.Floor(maxW)
 		stageH = math.Round(stageW / aspect)
@@ -290,10 +310,7 @@ func (a *App) fitViewerWindow(fw, fh float64, center bool) {
 		stageH = math.Floor(maxH)
 		stageW = math.Round(stageH * aspect)
 	}
-	a.win.SetContentSize(int(stageW), int(stageH)+ViewerBarHeight)
-	if center {
-		a.win.Center()
-	}
+	return int(stageW), int(stageH) + ViewerBarHeight, true
 }
 
 // viewerOpenTarget opens what the viewer was started for once the computer is connected: a window

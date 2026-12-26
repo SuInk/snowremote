@@ -24,6 +24,7 @@ import (
 
 // desktopStreamState lives on App.
 type desktopStreamState struct {
+	deskZoomState
 	dsFocus           bool    // give the picture the keyboard on the next frame
 	dsButton          int     // the mouse button held over the picture, plus one; 0 when none
 	dsClicks          int     // the click count of that press
@@ -73,6 +74,9 @@ func (a *App) computeInitialStagePhysW(win protocol.WindowInfo) int {
 	}
 	sc := a.localDisplayScale()
 	cw, _ := a.win.ContentSize()
+	if a.zooming {
+		cw = a.zoomTo.Width
+	}
 	if !a.viewer && a.sideShown() {
 		cw -= int(math.Round(float64(a.sideWidth(float32(cw)))))
 	}
@@ -129,7 +133,11 @@ func (a *App) openDisplay(d protocol.DisplayInfo) {
 		a.spawnViewer(protocol.WindowInfo{WindowID: d.DisplayID})
 		return
 	}
+	still := a.stillForDesktop()
 	a.leaveStreamIfOpen()
+	if still != nil && !a.viewer {
+		a.viewerStills = map[uint32]*ui.Bitmap{d.DisplayID: still}
+	}
 	a.openWindowStream(displayWindow(d))
 }
 
@@ -315,7 +323,7 @@ func (a *App) buildDesktopStreamMenu(c *ui.Context, m *ui.Menu, win protocol.Win
 	if m.Item(tr("发送剪贴板")).Disabled(a.conn == nil).Chosen() {
 		a.PushClipboardToRemote()
 	}
-	if !a.viewer && m.Item(tr("传输")).Chosen() {
+	if !a.viewer && m.Item(tr("会话")).Chosen() {
 		a.leaveStreamToBrowser()
 		a.selectConnected()
 		a.page = navChat
@@ -365,6 +373,9 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 	win := *a.activeWindow
 	stage := ui.Box(c.Key("ds-stage")).Grow(1).Basis(0).FillWidth().Clip().Background(ui.Hex("#111113")).
 		Focusable().FocusRing(false).Label(tr("远端窗口画面"))
+	if !a.viewer && protocol.IsDisplayStream(win.WindowID) {
+		stage.Transition(deskFlight(a.snapshot.Host.HostID))
+	}
 	if files := stage.DroppedFiles(); len(files) > 0 {
 		a.sendFilesToWindow(c, files, win.WindowID)
 	}
@@ -373,7 +384,7 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 		a.dsFocus = false
 	}
 	b := stage.Bounds()
-	if a.win != nil && b.W >= 320 && b.H >= 200 {
+	if a.win != nil && b.W >= 320 && b.H >= 200 && !a.zooming && !stage.Transitioning() {
 		sc := a.localDisplayScale()
 		pw := (int(math.Round(float64(b.W)*sc)) + 1) &^ 1
 		ph := (int(math.Round(float64(b.H)*sc)) + 1) &^ 1
@@ -429,11 +440,7 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 			case a.viewerStills[win.WindowID] != nil:
 				// A tab chosen again: its last picture, to look at only, until the new one comes.
 				ui.Image(c, a.viewerStills[win.WindowID]).Fit(ui.Contain).Fill()
-				ui.Row(c).Absolute().Right(12).Top(12).Padding(6, 10).Radius(8).Gap(6).AlignItems(ui.Center).
-					Background(ui.RGBA(18, 18, 20, 0.88)).Border(1, ui.RGBA(255, 255, 255, 0.16)).Children(func() {
-					ui.Spinner(c)
-					ui.Text(c, tr("正在更新画面…")).FontSize(11.5).TextColor(ui.RGB(240, 240, 245))
-				})
+				waitingPill(c, tr("正在更新画面…"))
 			default:
 				ui.Column(c).Fill().Center().Gap(10).Children(func() {
 					ui.Spinner(c)

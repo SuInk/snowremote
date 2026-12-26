@@ -90,6 +90,7 @@ func (a *App) renderDesktopShell(c *ui.Context, winW, winH, rightInset, bottomSa
 			a.renderDesktopSidebar(c, winW)
 		}
 		ui.Themed(c, mt).Grow(1).Basis(0).MinWidth(0).FillHeight().Background(mt.Background).Children(func() {
+			a.renderAmbient(c)
 			if a.mode == modeWindowStream && (a.conn == nil && !a.reconnecting || a.activeWindow == nil) {
 				a.leaveStreamToBrowser()
 			}
@@ -99,6 +100,8 @@ func (a *App) renderDesktopShell(c *ui.Context, winW, winH, rightInset, bottomSa
 				a.renderBanners(c)
 				a.renderDesktopStream(c)
 				a.renderInputBlocked(c)
+			} else if still := a.openingStill(); still != nil {
+				a.renderOpeningStill(c, still)
 			} else {
 				a.renderMacTopBar(c, rightInset)
 				a.renderBanners(c)

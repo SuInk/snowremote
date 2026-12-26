@@ -529,8 +529,7 @@ func (a *App) renderSelfDeviceHero(c *ui.Context, d sideDevice, status string, c
 // MARK: - Computer Dashboard (Header + True-Aspect Preview + Right Rail)
 
 const (
-	desktopRightRailW = 236
-	previewMinH       = 244 // what the lock overlay needs above the button docked at the bottom
+	previewMinH = 244 // what the lock overlay needs above the button docked at the bottom
 )
 
 // remoteScreenAspect is the shape of the preview: the screen's own, known from the peek before
@@ -606,33 +605,8 @@ func (a *App) runRemotePower(c *ui.Context, action, doneToast string) {
 
 // previewSize is the size of the preview on a computer's page.
 func (a *App) previewSize(c *ui.Context, d sideDevice, connected bool, screen *ui.Bitmap) (previewW, previewH float32) {
-	previewW, previewH, _ = a.stageSize(c, a.remoteScreenAspect(d.pc.ep, connected, screen), false)
-	return previewW, previewH
-}
-
-// stageSize is a computer's picture on its 主页, for a screen of that shape. With cards to show, it leaves
-// them room on its right; stacked is that they go under it instead.
-func (a *App) stageSize(c *ui.Context, aspect float32, cards bool) (previewW, previewH float32, stacked bool) {
-	winW, winH := c.Size()
-	mainW := winW
-	if !a.sideHidden {
-		mainW -= a.sideWidth(winW)
-	}
-	availH := max(260, winH-152)
-	previewW = mainW - 40
-	if cards {
-		// Too narrow for a usable preview beside them: it takes the whole width, and they go under it.
-		beside := previewW - desktopRightRailW - 18
-		if stacked = beside/aspect < previewMinH; !stacked {
-			previewW = beside
-		}
-	}
-	previewH = max(previewMinH, previewW/aspect)
-	if previewH > availH {
-		previewH = availH
-		previewW = min(previewW, previewH*aspect)
-	}
-	return previewW, previewH, stacked
+	f := a.homeFrameOf(c, a.remoteScreenAspect(d.pc.ep, connected, screen))
+	return f.picW, f.picH
 }
 
 func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui.Bitmap) {
@@ -644,32 +618,28 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 	openSubpage := func(pg navPage) { a.openDevicePage(d, pg) }
 	openDesktopMode := func(viewOnly bool) { a.enterDeviceDesktop(d, viewOnly) }
 
-	previewW, previewH := a.previewSize(c, d, connected, screen)
-
-	preview := func() {
-		if d.pc.server {
-			a.renderServerPreviewCard(c, d, previewW, previewH, connected, connecting, openSubpage)
-		} else {
-			a.renderDesktopPreviewStage(c, d, screen, previewW, previewH, connected, connecting, locked, openDesktopMode)
+	f := a.homeFrameOf(c, a.remoteScreenAspect(d.pc.ep, connected, screen))
+	a.renderHome(c, d, f, func() {
+		if a.failedMsg != "" && !connected && !connecting {
+			ui.Row(c).FillWidth().Padding(9, 14).Gap(12).Radius(10).AlignItems(ui.Center).Background(t.Danger.Alpha(0.10)).Children(func() {
+				ui.Text(c, a.failedMsg).FontSize(12.5).TextColor(t.Danger).Grow(1).MinWidth(0)
+				if a.failedPuzzling {
+					a.connectionFeedbackLink(c, "fb-failed")
+				}
+			})
 		}
-		a.renderPreviewFootStrip(c, d, previewW, connected)
-	}
-
-	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().Padding(20).Gap(14).Children(func() {
-			if a.failedMsg != "" && !connected && !connecting {
-				ui.Row(c).FillWidth().Padding(9, 14).Gap(12).Radius(10).AlignItems(ui.Center).Background(t.Danger.Alpha(0.10)).Children(func() {
-					ui.Text(c, a.failedMsg).FontSize(12.5).TextColor(t.Danger).Grow(1).MinWidth(0)
-					if a.failedPuzzling {
-						a.connectionFeedbackLink(c, "fb-failed")
-					}
-				})
-			}
-			if a.stuckConnecting() {
-				a.renderFailedFeedback(c)
-			}
-			ui.Column(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(preview) // in the screen's own shape
-		})
+		if a.stuckConnecting() {
+			a.renderFailedFeedback(c)
+		}
+		if d.pc.server {
+			a.renderServerPreviewCard(c, d, f.picW, f.picH, connected, connecting, openSubpage)
+		} else {
+			a.renderDesktopPreviewStage(c, d, screen, f.picW, f.picH, connected, connecting, locked, openDesktopMode)
+		}
+		if f.chatW == 0 { // else it is what the conversation is for
+			a.renderPreviewFootStrip(c, d, f.picW, connected)
+		}
+		a.renderHomeTiles(c, d, f.picW, f.room-f.picH-homeGap)
 	})
 }
 
@@ -719,23 +689,33 @@ func (a *App) renderDesktopPreviewStage(
 	openDesktopMode func(viewOnly bool),
 ) {
 	t := c.Theme()
-	shadow := ui.RGBA(0, 0, 0, 0.14)
-	canvasBg := ui.Hex("#ECAE00")
+	shadow := ui.RGBA(0, 0, 0, 0.12)
+	canvasBg := ui.Hex("#EEF0F5")
 	if t.Dark {
-		shadow = ui.RGBA(0, 0, 0, 0.48)
+		shadow = ui.RGBA(0, 0, 0, 0.3)
 		canvasBg = ui.Hex("#171920")
-	} else {
-		canvasBg = ui.Hex("#EEF0F5")
 	}
 
-	stage := ui.Box(c.Key("dev-preview-stage")).Size(w, h).Radius(16).Clip().Background(canvasBg).
-		Border(0.5, t.Text.Alpha(0.12)).Shadow(0, 14, 40, 0, shadow)
+	stage := ui.Box(c.Key("dev-preview-stage")).Size(w, h).Radius(homePicRadius).Clip().Background(canvasBg).
+		Border(0.5, t.Text.Alpha(0.16)).Shadow(0, 6, 24, 0, shadow)
+	stage.Transition(deskFlight(d.pc.id))
+	a.noteHomeStill(d.pc.id, screen, stage.Bounds())
 	if connected {
 		if files := stage.DroppedFiles(); len(files) > 0 {
 			a.sendFilesToWindow(c, files, 0)
 		}
 		a.renderUnlockSetupSheet(c)
 	}
+	lift, press := false, false
+	defer func() { // the whole picture answers, being one button
+		pose := ui.Pose{}
+		if press {
+			pose.Scale = 0.992
+		} else if lift {
+			pose.Y = -2
+		}
+		stage.AnimatePose(pose, ui.Snappy)
+	}()
 	stage.Children(func() {
 		// Locked and unlocked share one layout: the picture, and the way in at the bottom. Unlocking only clears the picture.
 		opening := connected && !locked && a.lockOpening(c)
@@ -778,39 +758,26 @@ func (a *App) renderDesktopPreviewStage(
 				})
 			}
 
-			// Top-left live status badge over preview.
-			liveText := tr("在线")
-			if connected {
-				if a.lastFPS > 0 {
-					liveText = fmt.Sprintf(tr("实时 · %d fps"), int(a.lastFPS))
-				} else if screen == nil || screen != a.wallpaperOf(a.snapshot.Host.HostID) { // the desktop picture stands in until the screen comes
-					liveText = tr("实时预览")
-				}
-			}
-			previewBadge(c, liveText)
-
+			dim := float32(0)
 			if canvasHover && !connecting { // a click anywhere on it enters
-				ui.Box(c).Fill().Background(ui.RGBA(0, 0, 0, 0.12))
+				dim = 0.08
 			}
+			dim = backdrop.AnimateTo("dim", dim, ui.Animation{Duration: 140 * time.Millisecond, NonMotion: true})
+			ui.Box(c).Fill().Background(ui.RGBA(0, 0, 0, dim))
 
-			// 进入桌面, alone and centred on the picture; what else can be done is under it.
-			if screen != nil {
-				ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(96).
-					Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.62), 180)
+			label := tr("进入桌面")
+			if connecting {
+				label = tr("正在连接…")
 			}
-			previewDock(c, func() {
-				label := tr("进入桌面")
-				if connecting {
-					label = tr("正在连接…")
-				}
-				if previewAction(c, "dev-card-enter", "play.display", svgDisplay, label, connecting, canvasHover).Clicked() && !connecting {
-					openDesktopMode(false)
-				}
-			})
+			if previewEnter(c, "dev-card-enter", label, connected, connecting, canvasHover).Clicked() && !connecting {
+				openDesktopMode(false)
+			}
 		})
 		if backdrop.Clicked() && !connecting {
 			openDesktopMode(false)
 		}
+		lift = !connecting && canvasHover
+		press = !connecting && backdrop.Pressed()
 
 		// Top-right multi-display segmented control when connected to a multi-monitor Mac.
 		if connected && len(a.snapshot.Displays) > 1 {
@@ -852,7 +819,7 @@ func (a *App) renderDesktopPreviewStage(
 			if t.Dark {
 				under = ui.RGB(36, 36, 38)
 			}
-			ui.Box(c).Absolute().Left(14).Right(14).Bottom(previewDockBottom+previewActionH+14).Radius(12).Clip().Background(under).
+			ui.Box(c).Absolute().Left(14).Right(14).Bottom(previewEnterLive+previewActionH+14).Radius(12).Clip().Background(under).
 				Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, 0.35)).Children(func() {
 				a.renderPermsNeeded(c, tr("开启后才能看到画面"))
 			})
@@ -860,27 +827,54 @@ func (a *App) renderDesktopPreviewStage(
 	})
 }
 
-// previewBadge is the status pill in the preview's top-left corner.
-func previewBadge(c *ui.Context, text string) {
-	ui.Row(c).Absolute().Left(14).Top(14).Height(26).Padding(0, 10).Radius(8).Gap(6).AlignItems(ui.Center).
-		Background(ui.RGBA(18, 20, 26, 0.68)).Border(0.5, ui.RGBA(255, 255, 255, 0.14)).Children(func() {
-		ui.Box(c).Size(6, 6).Radius(3).Background(ui.Hex("#32D74B"))
-		ui.Text(c, text).FontSize(11.5).FontWeight(500).FontFeatures("tnum").TextColor(ui.RGB(255, 255, 255)).SingleLine()
+// previewEnter is 进入桌面 at the picture's bottom right: dark glass, which stands on any picture
+// without outshining it. Over a live screen it keeps clear of the taskbar or the Dock there. hot lights
+// it from outside, as when the pointer is over the picture.
+func previewEnter(c *ui.Context, key, label string, live, busy, hot bool) ui.Element {
+	bottom := float32(14)
+	if live {
+		bottom = previewEnterLive
+	}
+	b := ui.ButtonBase(c.Key(key)).Absolute().Right(14).Bottom(bottom).Height(previewActionH).Padding(0, 5, 0, 18).Radius(999).Gap(12).
+		AlignItems(ui.Center).Label(label).FocusRing(false)
+	fill, nudge := ui.RGBA(18, 20, 28, 0.84), float32(0) // no clearer: a live screen has text there
+	if (b.Hovered() || hot) && !busy {
+		fill, nudge = ui.RGBA(18, 20, 28, 0.96), 2 // the arrow leans the way it leads
+	}
+	b.Background(b.AnimateColor("enter-bg", fill, ui.Animation{Duration: 120 * time.Millisecond})).
+		Border(0.5, ui.RGBA(255, 255, 255, 0.34)).Shadow(0, 4, 16, 0, ui.RGBA(0, 0, 0, 0.28))
+	pose := ui.Pose{}
+	if b.Pressed() {
+		pose.Scale = 0.96
+	}
+	b.AnimatePose(pose, ui.Snappy)
+	b.Children(func() {
+		ui.Text(c, label).FontSize(13.5).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
+		ui.Box(c).Size(30, 30).Radius(15).Center().Shrink(0).Background(ui.RGBA(255, 255, 255, 0.95)).Children(func() {
+			if busy {
+				ui.Spinner(c).Size(14, 14).TextColor(ui.RGB(24, 26, 34))
+				return
+			}
+			ui.Box(c.Key("enter-arrow")).Center().AnimatePose(ui.Pose{X: nudge}, ui.Snappy).Children(func() {
+				sf(c, "arrow.right", svgArrowRight, 13).Color(ui.RGB(24, 26, 34))
+			})
+		})
 	})
+	return b
 }
 
 const (
 	previewDockBottom = 18 // the way in, from the preview's bottom edge
 	previewActionH    = 40
+	previewEnterLive  = 34 // 进入桌面 from the bottom edge of a live screen
 )
 
-// previewDock is where the preview's way in sits, locked (解锁并进入, the password) or not (进入桌面).
+// previewDock is where the way in of a locked preview sits: 解锁并进入, the password.
 func previewDock(c *ui.Context, action func()) {
 	ui.Row(c).Absolute().Left(0).Right(0).Bottom(previewDockBottom).Justify(ui.Center).AlignItems(ui.Center).Children(action)
 }
 
-// previewAction is the blue capsule that enters the computer; hot lights it from outside, as when
-// the pointer is over the preview.
+// previewAction is the blue capsule that unlocks the computer; hot lights it from outside.
 func previewAction(c *ui.Context, key, sym string, ic *ui.SVG, label string, busy, hot bool) ui.Element {
 	accent := macAccent(c.Theme())
 	b := ui.ButtonBase(c.Key(key)).Height(previewActionH).Padding(0, 22).Radius(999).Gap(8).
@@ -1418,19 +1412,6 @@ func (a *App) renderPreviewFootStrip(c *ui.Context, d sideDevice, w float32, con
 	})
 }
 
-// MARK: - Cards beside the picture
-
-func railCard(c *ui.Context, children func()) {
-	t := c.Theme()
-	bg := ui.Hex("#FFFFFF")
-	border := ui.RGBA(0, 0, 0, 0.08)
-	if t.Dark {
-		bg = ui.RGBA(255, 255, 255, 0.042)
-		border = ui.RGBA(255, 255, 255, 0.08)
-	}
-	ui.Column(c).FillWidth().Padding(12, 14).Radius(12).Background(bg).Border(0.5, border).Gap(4).Children(children)
-}
-
 func pinnedWindowMatches(pw PinnedWindow, hostID string, app protocol.AppEntry, win protocol.WindowInfo) bool {
 	if pw.HostID != "" && hostID != "" && pw.HostID != hostID {
 		return false
@@ -1537,27 +1518,6 @@ func (a *App) buildAddWindowMenu(m *ui.Menu) {
 			a.togglePinnedWindow(hostID, app, win)
 		}
 	}
-}
-
-func railTitle(c *ui.Context, title string) {
-	ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(c.Theme().TextMuted).Padding(0, 0, 4, 0).SingleLine()
-}
-
-// railRow is a card's row: a symbol, words, and something at its end.
-func railRow(c *ui.Context, key, sym string, ic *ui.SVG, label, end string) ui.Element {
-	t := c.Theme()
-	b := ui.ButtonBase(c.Key(key)).FillWidth().Height(34).Radius(8).Gap(10).AlignItems(ui.Center).Label(label).FocusRing(false)
-	if b.Hovered() {
-		b.Background(t.Text.Alpha(0.05))
-	}
-	b.Children(func() {
-		ui.Box(c).Size(16, 16).Shrink(0).Center().Children(func() { sf(c, sym, ic, 13.5).Color(t.Text.Alpha(0.85)) })
-		ui.Text(c, label).FontSize(13).Grow(1).MinWidth(0).SingleLine()
-		if end != "" {
-			ui.Text(c, end).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).Shrink(0).SingleLine()
-		}
-	})
-	return b
 }
 
 // connectionDetail is what the line under a computer's name says while pointed at.

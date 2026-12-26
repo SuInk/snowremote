@@ -102,13 +102,13 @@ fun ChatScreen(model: AppModel) {
         PageStatusBar()
         if (clearing) AlertDialog(
             onDismissRequest = { clearing = false },
-            title = { Text("清空传输记录？") },
+            title = { Text("清空会话记录？") },
             text = { Text("存到电脑的文件还在。") },
             confirmButton = { TextButton(onClick = { clearing = false; chat.clear() }) { Text("清空", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { clearing = false }) { Text("取消") } },
         )
         Scaffold(topBar = {
-            ComputerPageBar("传输", model.connection.host.hostname + if (connected) " · 已连接" else " · 未连接", close) {
+            ComputerPageBar("会话", model.connection.host.hostname + if (connected) " · 已连接" else " · 未连接", close) {
                 if (items.isNotEmpty()) TextButton(onClick = { clearing = true }) { Text("清空") }
             }
         }) { inner ->
@@ -225,7 +225,7 @@ private fun GotStatus(model: AppModel, it: ChatItem) {
     }
 }
 
-/// The computer sent a file: a line at the top of whatever is shown, which opens 传输.
+/// The computer sent a file: a line at the top of whatever is shown, which opens 会话.
 @Composable
 fun GotNotice(model: AppModel) {
     val text = model.chat.gotNotice ?: return

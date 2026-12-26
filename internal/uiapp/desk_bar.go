@@ -211,7 +211,9 @@ func (a *App) renderPageBar(c *ui.Context, rightInset float32, left, middle, rig
 		if below {
 			ui.Row(c).FillWidth().Padding(0, 20, 10, 20).Children(middle)
 		}
-		ui.Box(c).FillWidth().Height(0.5).Background(t.Text.Alpha(0.1))
+		if a.page != navDevices || a.showingAllDevices() { // a computer's 主页 is one with its bar
+			ui.Box(c).FillWidth().Height(0.5).Background(t.Text.Alpha(0.1))
+		}
 	})
 }
 
@@ -284,7 +286,7 @@ func (a *App) renderComputerTabs(c *ui.Context, d sideDevice, cur navPage) {
 	}
 	tabs := []tab{
 		{navDevices, tr("主页")}, {navWindows, tr("窗口")}, {navTerminals, tr("终端")},
-		{navChat, tr("传输")}, {navFiles, tr("文件")}, {navPorts, tr("端口转发")},
+		{navChat, tr("会话")}, {navFiles, tr("文件")}, {navPorts, tr("端口转发")},
 	}
 	if d.kind == devPC && d.pc.server {
 		tabs = slices.DeleteFunc(tabs, func(tb tab) bool { return tb.pg == navWindows })
@@ -342,7 +344,7 @@ func (a *App) renderBarActions(c *ui.Context, d sideDevice, cur navPage) {
 	connected := d.kind == devPC && a.conn != nil && a.sideConnected(d.pc)
 	offline := d.kind == devOffline
 	if d.kind == devPhone {
-		a.barSearch(c, "chat-search", &a.chatQuery, tr("搜索传输记录"))
+		a.barSearch(c, "chat-search", &a.chatQuery, tr("搜索会话记录"))
 		a.deviceMenuButton(c, d, "bar-more")
 		return
 	}
@@ -365,7 +367,7 @@ func (a *App) renderBarActions(c *ui.Context, d sideDevice, cur navPage) {
 				a.renderNewTermButton(c)
 			}
 		case navChat:
-			a.barSearch(c, "chat-search", &a.chatQuery, tr("搜索传输记录"))
+			a.barSearch(c, "chat-search", &a.chatQuery, tr("搜索会话记录"))
 			if connected {
 				ui.Box(c).Width(4)
 				a.renderChatToolbar(c)

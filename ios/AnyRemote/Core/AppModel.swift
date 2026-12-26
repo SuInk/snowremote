@@ -145,7 +145,7 @@ final class AppModel: ObservableObject {
     @Published var filesSheet = false
     /// 新建终端 on the connected computer: what it starts with is being picked, over 终端.
     @Published var newTerminalSheet = false
-    /// The conversation with the computer (传输), and its sheet is up.
+    /// The conversation with the computer (会话), and its sheet is up.
     let chat = ChatModel()
     @Published var chatSheet = false
     /// Downloads and uploads of the file browser, by id: how far along (0–1).
@@ -270,7 +270,7 @@ final class AppModel: ObservableObject {
             }
         }
     }
-    /// What the computer sent, in a line at the top that opens 传输; clears itself.
+    /// What the computer sent, in a line at the top that opens 会话; clears itself.
     @Published var gotNotice: String? {
         didSet {
             guard let n = gotNotice else { return }

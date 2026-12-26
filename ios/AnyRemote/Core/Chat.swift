@@ -4,7 +4,7 @@ import Mobilecore
 import SwiftUI
 import UIKit
 
-// 传输: everything that goes between this phone and the connected computer, as a conversation: text
+// 会话: everything that goes between this phone and the connected computer, as a conversation: text
 // typed here lands on the computer's clipboard; photos and files are saved in its 下载/AnyRemote;
 // what the computer copies arrives here, ready to copy. The Mac app has the same (mac_chat.go), and
 // the Android app (Chat.kt). Kept in memory only: what was copied is never saved.
@@ -89,7 +89,7 @@ struct ChatLog {
 @MainActor
 final class ChatModel: ObservableObject {
     @Published private(set) var log = ChatLog()
-    /// Something arrived while 传输 wasn't open.
+    /// Something arrived while 会话 wasn't open.
     @Published private(set) var unread = false
     var isOpen = false
     private var hostID = ""
@@ -112,7 +112,7 @@ final class ChatModel: ObservableObject {
         quietUntil = Date().addingTimeInterval(3)
     }
 
-    /// 传输 came on screen, or the computer connected with it open.
+    /// 会话 came on screen, or the computer connected with it open.
     func opened(_ model: AppModel) {
         unread = false
         quietUntil = Date().addingTimeInterval(3)
@@ -120,7 +120,7 @@ final class ChatModel: ObservableObject {
     }
 
     func arrived(_ text: String, from id: String) {
-        // Asked every few seconds: the same again must not publish, which would redraw 传输.
+        // Asked every few seconds: the same again must not publish, which would redraw 会话.
         guard log.isNew(id, text) else { return }
         if log.arrived(id, text), !isOpen, Date() > quietUntil { unread = true }
     }
@@ -193,7 +193,7 @@ final class ChatModel: ObservableObject {
         }
     }
 
-    /// How far an upload is; answers whether it is one of 传输's.
+    /// How far an upload is; answers whether it is one of 会话's.
     func progress(_ id: String, sent: Int64, total: Int64) -> Bool {
         guard let item = taking[id] ?? (uploading?.id == id ? uploading?.item : nil) else { return false }
         log.update(item) {

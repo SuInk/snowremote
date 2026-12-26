@@ -47,7 +47,7 @@ func (s *Server) deviceOnline(c *clientConn) {
 	}
 }
 
-// SendText puts text on a connected device's clipboard, and in its 传输.
+// SendText puts text on a connected device's clipboard, and in its 会话.
 func (s *Server) SendText(deviceID, text string) error {
 	if len(text) > protocol.MaxClipboardText {
 		return errors.New("文字太长了")
@@ -78,7 +78,7 @@ func (s *Server) SendText(deviceID, text string) error {
 }
 
 // clipboardFor is what a device asking for this computer's clipboard gets: the text last sent to it,
-// until something newer is copied here. Its 传输 asks every few seconds, and would otherwise take what
+// until something newer is copied here. Its 会话 asks every few seconds, and would otherwise take what
 // was copied before that text for a new message.
 func (s *Server) clipboardFor(deviceID string) string {
 	txt, change, ok := s.plat.ReadClipboard(-1)

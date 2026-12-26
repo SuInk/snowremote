@@ -9,7 +9,7 @@ enum class ComputerPlace { DESKTOP, WINDOWS, TERMINALS, NEW_TERMINAL, CHAT, BROW
 enum class ComputerMenuItem(val title: String, val place: ComputerPlace? = null) {
     RECONNECT("重新连接"),
     DESKTOP("桌面", ComputerPlace.DESKTOP), WINDOWS("窗口", ComputerPlace.WINDOWS), TERMINALS("终端", ComputerPlace.TERMINALS),
-    CHAT("传输", ComputerPlace.CHAT), BROWSE("电脑文件", ComputerPlace.BROWSE),
+    CHAT("会话", ComputerPlace.CHAT), BROWSE("电脑文件", ComputerPlace.BROWSE),
     FORWARDS("端口转发", ComputerPlace.FORWARDS),
     POWER("电源"), WAKE("唤醒"), EDIT("编辑"), GROUP("移到分组…"), DISCONNECT("断开连接"), FORGET("忘记这台电脑");
 

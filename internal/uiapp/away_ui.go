@@ -56,10 +56,10 @@ func (a *App) renderOfflineHome(c *ui.Context, d sideDevice) {
 			aspect = float32(w) / float32(h)
 		}
 	}
-	terms := a.settings.LastTerminals[id]
-	w, h, stacked := a.stageSize(c, aspect, len(terms) > 0)
+	f := a.homeFrameOf(c, aspect)
+	w, h := f.picW, f.picH
 	stage := func() {
-		ui.Box(c).Size(w, h).Radius(12).Clip().Background(ui.Hex("#141416")).Border(0.5, t.Text.Alpha(0.12)).Children(func() {
+		ui.Box(c).Size(w, h).Radius(homePicRadius).Clip().Background(ui.Hex("#141416")).Border(0.5, t.Text.Alpha(0.16)).Children(func() {
 			if wall != nil {
 				ui.Image(c, wall).Absolute().Fill().Fit(ui.Cover).Label(tr("桌面壁纸"))
 				ui.Box(c).Absolute().Fill().Background(ui.RGBA(0, 0, 0, 0.45))
@@ -90,33 +90,9 @@ func (a *App) renderOfflineHome(c *ui.Context, d sideDevice) {
 			})
 		})
 	}
-	cards := func() {
-		railCard(c, func() {
-			railTitle(c, tr("上次开着"))
-			for i := len(terms) - 1; i >= 0 && i >= len(terms)-4; i-- {
-				s := terms[i]
-				if railRow(c, "off-term-"+s.ID, "apple.terminal", svgTerminal, s.Name, "").Clicked() {
-					a.awayTerm = s.ID
-					a.deviceSel, a.page = d.key, navTerminals
-				}
-			}
-		})
-	}
-	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().Padding(20).Children(func() {
-			if len(terms) == 0 {
-				ui.Column(c).FillWidth().AlignItems(ui.Center).Children(stage)
-				return
-			}
-			if stacked {
-				ui.Column(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() { stage(); cards() })
-				return
-			}
-			ui.Row(c).FillWidth().Gap(18).AlignItems(ui.Start).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Children(stage)
-				ui.Column(c).Width(desktopRightRailW).Shrink(0).Gap(12).Children(cards)
-			})
-		})
+	a.renderHome(c, d, f, func() {
+		stage()
+		a.renderHomeTiles(c, d, w, f.room-h-homeGap)
 	})
 }
 

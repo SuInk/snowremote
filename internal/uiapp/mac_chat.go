@@ -15,13 +15,12 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/protocol"
 )
 
-// MARK: - 传输
+// MARK: - 会话
 //
 // Everything that goes between this Mac and the connected computer, as a conversation: text typed
 // here lands on the computer's clipboard; files and pictures (picked, dropped, or copied here) are
@@ -56,6 +55,8 @@ type chatItem struct {
 	size   int64
 	saved  string // where the computer put a file
 	path   string // the file on this Mac, while it is still to send
+	from   string // the file on this Mac it was sent from
+	full   []byte // a pasted picture as it was, for this run: it is in no file
 	image  *ui.Bitmap
 	thumb  []byte // image, as a small JPEG to keep
 	state  chatState
@@ -73,6 +74,11 @@ type macChatState struct {
 	chatAsking bool              // askChatClipboard is at it
 	chatLast   string            // the last text either side put on a clipboard, so an echo isn't shown twice
 	chatScroll ui.ScrollState
+	chatPasted map[string][]pastedPicture // over the box, by who it is for
+	pastedSeq  int
+	homeChat   bool // the 主页 last drawn had room for the conversation
+	chatPanel  bool // chatScroll is of the 主页's
+	chatDelAsk chatDelete
 }
 
 // chatHost is the connected computer's id, which chat items belong to.
@@ -86,7 +92,7 @@ func (a *App) chatHost() string {
 	return ""
 }
 
-// chatPeer is the computer the 传输 page is with: the connected one, else the one away that is chosen.
+// chatPeer is the computer the 会话 page is with: the connected one, else the one away that is chosen.
 func (a *App) chatPeer() string {
 	if a.mode != modeWindowStream && (a.conn == nil || a.page == navChat) {
 		if d, ok := a.awayDevice(); ok {
@@ -102,9 +108,19 @@ type chatTo struct {
 	ids   []string // whose messages are shown: a phone can have several IDs
 	name  string   // a phone's
 	phone bool
+
+	panel float32 // its width beside a computer's picture on the 主页; 0 is the whole page
+	reach func()  // connects to a computer that is there but not connected, for what is written to it
 }
 
-// computerChat is the conversation with the computer 传输 is about.
+// waits is what to do once something was written that can't go out yet.
+func (to chatTo) waits() {
+	if to.reach != nil {
+		to.reach()
+	}
+}
+
+// computerChat is the conversation with the computer 会话 is about.
 func (a *App) computerChat() chatTo {
 	id := a.chatPeer()
 	return chatTo{id: id, ids: []string{id}}
@@ -158,13 +174,28 @@ func (a *App) noteRemoteClipboard(text string) bool {
 	}
 	a.chatLast = text
 	a.addChat(chatItem{kind: chatClip, text: text, state: chatDone})
-	if !(a.page == navChat && a.mode != modeWindowStream) {
+	if !a.chatOnScreen() {
 		a.chatUnread++
 	}
 	return true
 }
 
-// askChatClipboard asks for what the computer copied every few seconds while 传输 is shown: the
+// chatOnScreen is whether the conversation with the connected computer shows: its page, or its 主页 with
+// room for it.
+func (a *App) chatOnScreen() bool {
+	switch {
+	case a.mode == modeWindowStream:
+		return false
+	case a.page == navChat:
+		return true
+	case a.page != navDevices || !a.homeChat || a.showingAllDevices():
+		return false
+	}
+	d := a.chosenDevice()
+	return d.kind == devPC && a.conn != nil && a.sideConnected(d.pc)
+}
+
+// askChatClipboard asks for what the computer copied every few seconds while the conversation is shown: the
 // computer tells of a new copy by itself only while a window is watched.
 func (a *App) askChatClipboard() {
 	if a.chatAsking {
@@ -175,7 +206,7 @@ func (a *App) askChatClipboard() {
 		for {
 			more := make(chan bool, 1)
 			a.runUI(func() {
-				a.chatAsking = a.page == navChat && a.mode != modeWindowStream && a.conn != nil
+				a.chatAsking = a.chatOnScreen() && a.conn != nil
 				if a.chatAsking {
 					conn := a.conn
 					go func() { _ = conn.RequestClipboard() }()
@@ -205,6 +236,7 @@ func (a *App) sendChatText(to chatTo, text string) {
 	case a.chatAway(to):
 		it.state = chatQueued
 		a.addChat(it)
+		to.waits()
 	case to.phone:
 		a.sendPhoneText(to.id, a.addChat(it), text)
 	default:
@@ -224,38 +256,7 @@ func (a *App) sendChatItemText(id int, text string) {
 	})
 }
 
-// sendChatClipboard sends what is copied on this Mac: files as files, a picture as a PNG, text as text.
-func (a *App) sendChatClipboard(c *ui.Context, to chatTo) {
-	if to.id == "" {
-		return
-	}
-	data := c.Services().ReadClipboardData(transfer.FileList, transfer.PNG, transfer.Text)
-	if files, err := data.Files(); err == nil && len(files) > 0 {
-		a.sendChatFiles(to, files)
-		return
-	}
-	if b, err := data.Read(transfer.PNG); err == nil && len(b) > 0 {
-		dir, err := os.MkdirTemp("", "anyremote-clip-")
-		if a.chatAway(to) { // it waits, maybe for days: not where the system tidies up
-			dir = filepath.Join(dirOrDefault(a.configDir), "outbox")
-			err = os.MkdirAll(dir, 0o700)
-		}
-		if err == nil {
-			p := filepath.Join(dir, fmt.Sprintf(tr("剪贴板图片 %s.png"), time.Now().Format("150405")))
-			if os.WriteFile(p, b, 0o600) == nil {
-				a.sendChatFiles(to, []string{p})
-				return
-			}
-		}
-	}
-	if text := c.Services().ReadClipboard(); text != "" {
-		a.sendChatText(to, text)
-		return
-	}
-	c.Toast(tr("本机剪贴板是空的"))
-}
-
-// pickAndSendFiles asks for files and sends them, logging them in 传输.
+// pickAndSendFiles asks for files and sends them, logging them in 会话.
 func (a *App) pickAndSendFiles(to chatTo) {
 	if to.id == "" {
 		return
@@ -280,7 +281,7 @@ func (a *App) pickAndSendFiles(to chatTo) {
 				a.openPhoneChat(to.id)
 				return
 			}
-			if !(a.page == navChat && a.mode != modeWindowStream) {
+			if !a.chatOnScreen() {
 				a.pendingToast = fmt.Sprintf(tr("正在发送 %d 个文件到电脑…"), len(paths))
 			}
 		})
@@ -298,6 +299,9 @@ func (a *App) sendChatFiles(to chatTo, paths []string) {
 			continue
 		}
 		it := chatItem{hostID: to.id, kind: chatFile, name: filepath.Base(p), size: st.Size()}
+		if filepath.Dir(p) != a.outboxDir() {
+			it.from = p
+		}
 		if isPictureName(p) && st.Size() < 30<<20 {
 			it.image, it.thumb = loadPicture(p)
 		}
@@ -305,6 +309,7 @@ func (a *App) sendChatFiles(to chatTo, paths []string) {
 		case a.chatAway(to):
 			it.state, it.path = chatQueued, p
 			a.addChat(it)
+			to.waits()
 		case to.phone:
 			a.sendPhoneFile(to.id, a.addChat(it), p)
 		default:
@@ -323,7 +328,7 @@ func (a *App) sendChatFile(id int, p string) {
 		return
 	}
 	a.updateChat(id, func(it *chatItem) { it.state = chatSending })
-	outbox := filepath.Join(dirOrDefault(a.configDir), "outbox")
+	outbox := a.outboxDir()
 	go func() {
 		var res protocol.FileResult
 		f, err := os.Open(p)
@@ -395,9 +400,13 @@ func pictureSize(w, h int) (float32, float32) {
 	return max(least, float32(w)/2*k), max(least, float32(h)/2*k)
 }
 
-// renderChatToolbar is 传输's bar: whether the clipboards follow each other.
+// renderChatToolbar is 会话's bar: emptying it, and whether the clipboards follow each other.
 func (a *App) renderChatToolbar(c *ui.Context) {
 	t := c.Theme()
+	if to := a.computerChat(); len(a.chatOf(to.id)) > 0 &&
+		barIcon(c, "chat-clear", "trash", svgTrash, tr("清空会话"), false).Clicked() {
+		a.askClearChat([]string{to.id})
+	}
 	ui.Text(c, tr("同步剪贴板")).FontSize(12.5).TextColor(t.TextMuted).Shrink(0)
 	on := a.settings.AutoClipboardSync
 	if macSwitch(c.Key("chat-sync"), &on).Label(tr("同步剪贴板")).Tooltip(tr("电脑复制的文字自动放到这台 Mac 的剪贴板，粘贴到远程窗口时先发本机的剪贴板")).Changed() {
@@ -406,7 +415,7 @@ func (a *App) renderChatToolbar(c *ui.Context) {
 	}
 }
 
-// renderMacChat is a computer's 传输.
+// renderMacChat is a computer's 会话.
 func (a *App) renderMacChat(c *ui.Context) {
 	to := a.computerChat()
 	if !a.chatAway(to) {
@@ -448,7 +457,14 @@ func (a *App) messagesWith(ids []string) []chatItem {
 func (a *App) renderChat(c *ui.Context, to chatTo) {
 	t := c.Theme()
 	a.showChat(to.id)
-	q := queryOf(a.chatQuery)
+	if inPanel := to.panel > 0; inPanel != a.chatPanel { // laid out anew: the place in it means nothing there
+		a.chatPanel = inPanel
+		a.chatScroll = ui.ScrollState{Y: math.MaxFloat32}
+	}
+	q, pad := queryOf(a.chatQuery), float32(24)
+	if to.panel > 0 {
+		q, pad = "", 14 // the search is the page's
+	}
 	items := slices.DeleteFunc(a.messagesWith(to.ids), func(it chatItem) bool { return !nameMatches(it.text+" "+it.name, q) })
 	coming := a.receivingFrom(to.ids...)
 	area := ui.Column(c.Key("chat-area")).Grow(1).Basis(0).FillWidth()
@@ -457,7 +473,7 @@ func (a *App) renderChat(c *ui.Context, to chatTo) {
 	}
 	area.Children(func() {
 		if len(items)+len(coming) == 0 {
-			ui.Column(c).Grow(1).Basis(0).FillWidth().AlignItems(ui.Center).Justify(ui.Center).Padding(0, 40).Gap(8).Children(func() {
+			ui.Column(c).Grow(1).Basis(0).FillWidth().AlignItems(ui.Center).Justify(ui.Center).Padding(0, pad+4).Gap(8).Children(func() {
 				sf(c, "bubble.left.and.text.bubble.right", svgChat, 28).Color(t.TextMuted)
 				if q != "" {
 					ui.Text(c, tr("没有符合的消息")).FontSize(13).TextColor(t.TextMuted)
@@ -467,7 +483,10 @@ func (a *App) renderChat(c *ui.Context, to chatTo) {
 				if to.phone {
 					title, text = tr("和这台手机互传文字、图片和文件"), tr("把文件拖到这里")
 				}
-				ui.Text(c, title).FontSize(14).FontWeight(600)
+				if to.panel > 0 {
+					title = tr("互传文字、图片和文件")
+				}
+				ui.Text(c, title).FontSize(14).FontWeight(600).TextAlign(ui.Center)
 				ui.Text(c, text).FontSize(12.5).TextColor(t.TextMuted).TextAlign(ui.Center)
 			})
 		} else {
@@ -475,18 +494,18 @@ func (a *App) renderChat(c *ui.Context, to chatTo) {
 				a.chatScroll.Y = math.MaxFloat32
 			}
 			ui.Scroll(c.Key("chat-scroll")).Grow(1).Basis(0).FillWidth().TrackScroll(&a.chatScroll).Children(func() {
-				ui.Column(c).FillWidth().Padding(18, 24, 18, 24).Gap(14).Children(func() {
+				ui.Column(c).FillWidth().Padding(18, pad, 18, pad).Gap(14).Children(func() {
 					var last time.Time
 					for _, it := range items {
 						if it.at.Sub(last) > 10*time.Minute {
 							ui.Text(c, shortWhen(it.at)).FontSize(11).TextColor(t.TextMuted).AlignSelf(ui.Center)
 						}
 						last = it.at
-						a.renderChatItem(c, it, to.phone)
+						a.renderChatItem(c, it, to)
 					}
 					for _, f := range coming {
 						ui.Row(c.Key("chat-in-" + f.UploadID)).FillWidth().Children(func() {
-							chatFileCard(c, filepath.Base(f.Path), receivingText(f), true)
+							chatFileCard(c, to.fits(300), filepath.Base(f.Path), receivingText(f), true)
 						})
 					}
 				})
@@ -496,10 +515,18 @@ func (a *App) renderChat(c *ui.Context, to chatTo) {
 	})
 }
 
+// fits is the width something w wide on the page gets, less in the panel of the 主页.
+func (to chatTo) fits(w float32) float32 {
+	if to.panel > 0 {
+		return min(w, (to.panel-28)*0.9)
+	}
+	return w
+}
+
 // chatFileCard is a file in the conversation, with a spinner while it is on its way.
-func chatFileCard(c *ui.Context, name, sub string, busy bool) {
+func chatFileCard(c *ui.Context, w float32, name, sub string, busy bool) {
 	t := c.Theme()
-	ui.Row(c).Width(300).Padding(10, 12).Gap(12).Radius(14).AlignItems(ui.Center).Background(t.Text.Alpha(0.08)).Children(func() {
+	ui.Row(c).Width(w).Padding(10, 12).Gap(12).Radius(14).AlignItems(ui.Center).Background(t.Text.Alpha(0.08)).Children(func() {
 		ui.Box(c).Size(34, 40).Radius(5).Shrink(0).Center().Background(macAccent(t).Alpha(0.16)).Children(func() {
 			ext := []rune(strings.ToUpper(strings.TrimPrefix(filepath.Ext(name), ".")))
 			ui.Text(c, string(ext[:min(len(ext), 4)])).FontSize(9).FontWeight(700).TextColor(macAccent(t))
@@ -514,10 +541,19 @@ func chatFileCard(c *ui.Context, name, sub string, busy bool) {
 	})
 }
 
-func (a *App) renderChatItem(c *ui.Context, it chatItem, phone bool) {
-	t := c.Theme()
+func (a *App) renderChatItem(c *ui.Context, it chatItem, to chatTo) {
+	t, phone := c.Theme(), to.phone
 	mine := it.kind != chatClip && it.kind != chatGot
-	ui.Row(c.Key(fmt.Sprintf("chat-%d", it.id))).FillWidth().Children(func() {
+	row := ui.Row(c.Key(fmt.Sprintf("chat-%d", it.id))).FillWidth()
+	row.Transition(shownMotion(c, chatArrives))
+	row.ContextMenu(func(m *ui.Menu) { a.chatItemMenu(c, m, it) })
+	// Copying shows under the pointer only: a button under each message is most of what one sees.
+	seen := float32(0)
+	if row.Hovered() || row.FocusWithin() {
+		seen = 1
+	}
+	seen = row.AnimateTo("copy", seen, ui.Animation{Duration: 120 * time.Millisecond, NonMotion: true})
+	row.Children(func() {
 		if mine {
 			ui.Spacer(c)
 		}
@@ -526,7 +562,7 @@ func (a *App) renderChatItem(c *ui.Context, it chatItem, phone bool) {
 				a.dropQueued(it.id)
 			}
 		}
-		ui.Column(c).MaxWidth(440).Shrink(1).MinWidth(0).Gap(4).AlignItems(map[bool]ui.Align{true: ui.End, false: ui.Start}[mine]).Children(func() {
+		ui.Column(c).MaxWidth(to.fits(440)).Shrink(1).MinWidth(0).Gap(4).AlignItems(map[bool]ui.Align{true: ui.End, false: ui.Start}[mine]).Children(func() {
 			switch it.kind {
 			case chatClip:
 				if !phone { // copied there, not written to be sent
@@ -535,22 +571,20 @@ func (a *App) renderChatItem(c *ui.Context, it chatItem, phone bool) {
 						ui.Text(c, tr("电脑的剪贴板")).FontSize(11).TextColor(t.TextMuted)
 					})
 				}
-				ui.Box(c).Padding(9, 13).Radius(14).Background(t.Text.Alpha(0.08)).Children(func() {
-					text := ui.Text(c, it.text).FontSize(13).Selectable()
-					if !phone {
-						text.FontSize(12.5).Font("monospace")
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Padding(9, 13).Radius(14).Shrink(1).MinWidth(0).Background(t.Text.Alpha(0.08)).Children(func() {
+						text := ui.Text(c, it.text).FontSize(13).Selectable()
+						if !phone {
+							text.FontSize(12.5).Font("monospace")
+						}
+					})
+					if barIcon(c, fmt.Sprintf("chat-cp-%d", it.id), "doc.on.doc", svgClipboard, tr("拷贝"), false).Opacity(seen).Clicked() {
+						a.copyChatText(c, it)
 					}
 				})
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					if macButton(c.Key(fmt.Sprintf("chat-cp-%d", it.id)), tr("拷贝"), false).Height(24).Clicked() {
-						c.WriteClipboard(it.text)
-						a.chatLast = it.text
-						c.Toast(tr("已拷贝"))
-					}
-					if phone || a.settings.AutoClipboardSync {
-						ui.Text(c, tr("已放到这台 Mac 的剪贴板")).FontSize(11).TextColor(t.TextMuted)
-					}
-				})
+				if phone || a.settings.AutoClipboardSync {
+					ui.Text(c, tr("已放到这台 Mac 的剪贴板")).FontSize(11).TextColor(t.TextMuted)
+				}
 			case chatText:
 				ui.Box(c).Padding(9, 13).Radius(14).Background(macAccent(t)).Children(func() {
 					ui.Text(c, it.text).FontSize(13).TextColor(ui.RGB(255, 255, 255)).Selectable()
@@ -562,9 +596,13 @@ func (a *App) renderChatItem(c *ui.Context, it chatItem, phone bool) {
 				ui.Text(c, chatStatus(it, where)).FontSize(11).TextColor(chatStatusColor(t, it))
 			case chatFile, chatGot:
 				if it.image != nil {
-					ui.Image(c, it.image).Fit(ui.Cover).Size(pictureSize(it.image.Size())).Radius(12).Label(it.name)
+					w, h := pictureSize(it.image.Size())
+					if most := to.fits(w); most < w {
+						w, h = most, h*most/w
+					}
+					ui.Image(c.Key(fmt.Sprintf("chat-pic-%d", it.id)), it.image).Fit(ui.Cover).Size(w, h).Radius(12).Label(it.name)
 				} else {
-					chatFileCard(c, it.name, humanSize(it.size), it.state == chatSending)
+					chatFileCard(c, to.fits(300), it.name, humanSize(it.size), it.state == chatSending)
 				}
 				where := tr("已存到电脑的 下载/AnyRemote")
 				switch {
@@ -572,6 +610,16 @@ func (a *App) renderChatItem(c *ui.Context, it chatItem, phone bool) {
 					where = tr("已发到手机")
 				case it.saved != "":
 					where = tr("已存到电脑：") + shortHomePath(it.saved)
+				}
+				copyLink := func() {
+					if it.image == nil {
+						return
+					}
+					ui.Box(c).Opacity(seen).Shrink(0).Children(func() {
+						if macLink(c, fmt.Sprintf("chat-pic-cp-%d", it.id), tr("拷贝")) {
+							a.copyPicture(c.Services(), it)
+						}
+					})
 				}
 				if it.kind == chatGot {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -583,10 +631,77 @@ func (a *App) renderChatItem(c *ui.Context, it chatItem, phone bool) {
 								c.Toast(tr("文件已经不在原来的位置"))
 							}
 						}
+						copyLink()
 					})
 					return
 				}
-				ui.Text(c, chatStatus(it, where)).FontSize(11).TextColor(chatStatusColor(t, it)).SingleLine().TruncateMiddle()
+				if to.panel > 0 && it.saved != "" {
+					where = tr("已存到电脑")
+				}
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					copyLink() // on the inside: unseen, it leaves no gap at the edge
+					ui.Text(c, chatStatus(it, where)).FontSize(11).TextColor(chatStatusColor(t, it)).SingleLine().TruncateMiddle().Shrink(1).MinWidth(0)
+				})
+			}
+		})
+	})
+}
+
+// chatArrives is how a message comes in, and how one deleted goes.
+var chatArrives = ui.ElementTransition{Animation: &ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond}}, Position: true,
+	Enter: &ui.Motion{Y: 14, Scale: 0.97}, Exit: &ui.Motion{Scale: 0.97}, ExitDuration: 140 * time.Millisecond}
+
+func (a *App) copyChatText(c *ui.Context, it chatItem) {
+	c.WriteClipboard(it.text)
+	a.chatLast = it.text
+	c.Toast(tr("已拷贝"))
+}
+
+// chatItemMenu is a message's right click.
+func (a *App) chatItemMenu(c *ui.Context, m *ui.Menu, it chatItem) {
+	switch {
+	case it.image != nil:
+		if m.Item(tr("拷贝图片")).Chosen() {
+			a.copyPicture(c.Services(), it)
+		}
+	case it.text != "":
+		if m.Item(tr("拷贝")).Chosen() {
+			a.copyChatText(c, it)
+		}
+	}
+	m.Separator()
+	if m.Item(tr("删除…")).Disabled(it.state == chatSending).Chosen() {
+		a.chatDelAsk = chatDelete{open: true, id: it.id}
+	}
+	if m.Item(tr("清空会话…")).Chosen() {
+		a.askClearChat([]string{it.hostID})
+	}
+}
+
+// chatDelete is what is asked about before it goes: a message, or all with hosts.
+type chatDelete struct {
+	open  bool
+	id    int
+	hosts []string
+}
+
+func (a *App) askClearChat(hosts []string) { a.chatDelAsk = chatDelete{open: true, hosts: hosts} }
+
+func (a *App) renderChatDeleteSheet(c *ui.Context) {
+	ask := &a.chatDelAsk
+	title, text := tr("删除这条消息？"), tr("只从这台 Mac 上删，不能恢复。已发出的文件不受影响。")
+	if len(ask.hosts) > 0 {
+		title, text = tr("清空会话？"), tr("只清空这台 Mac 上的，还没发出去的也会删掉，不能恢复。已发出的文件不受影响。")
+	}
+	macDialog(c, &ask.open, title, text, func() {
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Spacer(c)
+			if macButton(c.Key("chatdel-cancel"), tr("取消"), false).Clicked() {
+				ask.open = false
+			}
+			if dangerButton(c, "chatdel-go", tr("删除")) {
+				ask.open = false
+				a.deleteChat(func(it chatItem) bool { return it.id == ask.id || slices.Contains(ask.hosts, it.hostID) })
 			}
 		})
 	})
@@ -635,35 +750,64 @@ func humanSize(n int64) string {
 	return fmt.Sprintf("%d B", n)
 }
 
-// renderChatComposer is the box at the bottom: attach, send the clipboard, type.
+// renderChatComposer is the box at the bottom: attach, type or paste, send.
 func (a *App) renderChatComposer(c *ui.Context, to chatTo) {
 	t := c.Theme()
-	ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(t.Text.Alpha(0.1))
-	ui.Row(c).FillWidth().Padding(12, 16, 14, 16).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+	if to.panel == 0 {
+		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(t.Text.Alpha(0.1))
+	}
+	a.renderPasted(c, to)
+	// Keyed: the pictures coming and going over it would take the focus from the box.
+	row := ui.Row(c.Key("chat-composer")).FillWidth().Padding(12, 16, 14, 16).Gap(6).AlignItems(ui.Center).Shrink(0)
+	if to.panel > 0 {
+		row.Padding(8, 10, 10, 8).Gap(2)
+	}
+	row.Children(func() {
 		if barIcon(c, "chat-attach", "plus", svgPlus, tr("发送文件或图片"), false).Clicked() {
 			a.pickAndSendFiles(to)
 		}
-		tip, label := tr("把这台 Mac 复制的文字、图片或文件发到电脑"), tr("发给电脑的文字")
+		label := tr("发给电脑的文字")
 		if to.phone {
-			tip, label = tr("把这台 Mac 复制的文字、图片或文件发到手机"), tr("发给手机的文字")
-		}
-		if barIcon(c, "chat-clip", "doc.on.clipboard", svgClipboard, tr("发送剪贴板"), false).Tooltip(tip).Clicked() {
-			a.sendChatClipboard(c, to)
+			label = tr("发给手机的文字")
 		}
 		hint := tr("发文字，或把文件拖进来")
-		if a.chatAway(to) {
-			hint = tr("先写着，等它上线就发")
+		switch {
+		case a.chatAway(to) && to.reach == nil:
+			if hint = tr("先写着，等它上线就发"); to.panel > 0 {
+				hint = tr("等它上线就发")
+			}
+		case to.panel > 0:
+			hint = tr("发文字或图片")
 		}
+		svc := c.Services()
 		in := ui.TextInput(c.Key("chat-input"), &a.chatDraft).
 			Placeholder(hint).Label(label).
 			Height(32).Radius(9).Padding(0, 12).Grow(1).MinWidth(0).FontSize(13).
-			Background(t.Text.Alpha(0.04)).Border(0.5, t.Text.Alpha(0.16))
-		ready := strings.TrimSpace(a.chatDraft) != ""
-		kind := ""
-		if ready {
-			kind = "blue"
+			Background(t.Text.Alpha(0.04)).Border(0.5, t.Text.Alpha(0.16)).
+			OnPaste(func(text string) bool { return a.takePaste(svc, to, text) })
+		if to.panel > 0 {
+			in.Radius(16).Margin(0, 4)
 		}
-		if (barButton(c, "chat-send", "", nil, tr("发送"), kind).Clicked() || in.Submitted()) && ready {
+		ready := strings.TrimSpace(a.chatDraft) != "" || len(a.chatPasted[to.id]) > 0
+		send := false
+		if to.panel > 0 {
+			b := ui.ButtonBase(c.Key("chat-send")).Size(28, 28).Radius(14).Shrink(0).Center().Label(tr("发送")).Tooltip(tr("发送")).FocusRing(false)
+			ink := t.Text.Alpha(0.45)
+			if b.Background(t.Text.Alpha(0.1)); ready {
+				b.Background(macAccent(t))
+				ink = ui.RGB(255, 255, 255)
+			}
+			b.Children(func() { sf(c, "arrow.up", svgArrowUp, 13).Color(ink) })
+			send = b.Clicked()
+		} else {
+			kind := ""
+			if ready {
+				kind = "blue"
+			}
+			send = barButton(c, "chat-send", "", nil, tr("发送"), kind).Clicked()
+		}
+		if (send || in.Submitted()) && ready {
+			a.sendPasted(to)
 			a.sendChatText(to, a.chatDraft)
 			a.chatDraft = ""
 		}

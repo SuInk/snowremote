@@ -98,7 +98,7 @@ class ChatModel private constructor(private val model: AppModel) {
     private var uploading: Pair<String, Long>? = null
     /// Files on their way here and their items, by offer.
     private val taking = mutableMapOf<String, Long>()
-    /// What the computer sent, in a line at the top that opens 传输; clears itself.
+    /// What the computer sent, in a line at the top that opens 会话; clears itself.
     var gotNotice by mutableStateOf<String?>(null)
     private var gotCount = 0
     private var gotAt = 0L

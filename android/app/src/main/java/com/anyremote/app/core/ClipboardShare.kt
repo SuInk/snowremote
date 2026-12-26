@@ -19,7 +19,7 @@ import java.security.MessageDigest
 /// Computer → phone: as the phone connects or comes back to the front (and, while a window streams,
 /// whenever the computer copies), what the computer copied goes on the phone's clipboard — only text
 /// not seen before, so an old copy doesn't overwrite the phone's newer one each time.
-/// 剪贴板同步 in 设置 turns that off; the text still shows in 传输.
+/// 剪贴板同步 in 设置 turns that off; the text still shows in 会话.
 /// Phone → computer: only from the conversation with it (Chat.kt), when the user sends something.
 /// The text is never logged or saved; only a hash of the last text from the computer is kept.
 class ClipboardShare(private val app: Application, private val model: AppModel) {

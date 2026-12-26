@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 传输 in a computer's menus, with a mark when something arrived.
+/// 会话 in a computer's menus, with a mark when something arrived.
 struct ChatButton: View {
     let model: AppModel
     @ObservedObject var chat: ChatModel
@@ -13,12 +13,12 @@ struct ChatButton: View {
 
     var body: some View {
         Button { model.chatSheet = true } label: {
-            Label(chat.unread ? "传输（有新内容）" : "传输", systemImage: "bubble.left.and.bubble.right")
+            Label(chat.unread ? "会话（有新内容）" : "会话", systemImage: "bubble.left.and.bubble.right")
         }
     }
 }
 
-/// 传输: the conversation with the connected computer, and the box to send from.
+/// 会话: the conversation with the connected computer, and the box to send from.
 struct ChatView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var chat: ChatModel
@@ -36,14 +36,14 @@ struct ChatView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .safeAreaInset(edge: .bottom) { composer }
-            .navigationTitle("传输")
+            .navigationTitle("会话")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ComputerPageBar(title: "传输", computer: model.connection.host.hostname + (connected ? " · 已连接" : " · 未连接")) { dismiss() }
+                ComputerPageBar(title: "会话", computer: model.connection.host.hostname + (connected ? " · 已连接" : " · 未连接")) { dismiss() }
                 if !items.isEmpty {
                     ToolbarItem(placement: .primaryAction) {
                         Button("清空") { clearing = true }
-                            .alert("清空传输记录？", isPresented: $clearing) {
+                            .alert("清空会话记录？", isPresented: $clearing) {
                                 Button("取消", role: .cancel) {}
                                 Button("清空", role: .destructive) { chat.clear(model.connection.host.hostID) }
                             } message: {

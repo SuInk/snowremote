@@ -541,7 +541,7 @@ struct ComputerMenu: View {
         case .terminals: Button { pick { open(.terminals) } } label: { Label("终端", systemImage: "apple.terminal") }
         case .chat:
             Button { pick { open(.chat) } } label: {
-                Label(live && model.chat.unread ? "传输（有新内容）" : "传输", systemImage: "bubble.left.and.bubble.right")
+                Label(live && model.chat.unread ? "会话（有新内容）" : "会话", systemImage: "bubble.left.and.bubble.right")
             }
         case .browse: Button { pick { open(.browse) } } label: { Label("电脑文件", systemImage: "folder") }
         case .forwards: Button { pick { open(.forwards) } } label: { Label("端口转发", systemImage: "arrow.left.arrow.right") }

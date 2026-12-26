@@ -21,6 +21,9 @@ func (a *App) NewWindow() *mygo.Window {
 		lights = nil
 	}
 	w, h, x, y := fitWindow(w, h, mygo.Screen.PrimaryDisplay().WorkArea)
+	if f := a.homeStillAt; a.zoomTo.Width > 0 { // it grows from there (desk_zoom.go)
+		w, h, x, y = int(f.W), int(f.H), int(f.X), int(f.Y)
+	}
 	return mygo.NewWindow(mygo.WindowOptions{
 		Title:          "AnyRemote",
 		Width:          w,

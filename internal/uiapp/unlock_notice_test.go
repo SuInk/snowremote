@@ -44,7 +44,7 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 	if !pump(t, tt, 5*time.Second, func() bool {
 		app.discovered = []discovery.DiscoveredHost{{Host: h, Endpoint: ep, Source: "tailscale", LastSeen: time.Now().Add(time.Hour)}}
 		app.page = navDevices
-		return app.conn != nil && tt.HasText("进入桌面") && tt.HasText("实时预览")
+		return app.conn != nil && tt.HasText("进入桌面") && tt.HasText("屏幕预览")
 	}) {
 		t.Fatalf("not connected: %v", tt.Texts())
 	}
@@ -61,13 +61,13 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 	if tt.HasText("加密：") {
 		t.Fatalf("the details stay: %v", tt.Texts())
 	}
-	before, ok := tt.Find("把文件拖到画面上，就能发过去") // right under the preview
+	before, ok := tt.Find("打开会话") // beside the preview
 	if !ok {
 		t.Fatal("no preview")
 	}
 	same := func(when string) {
 		t.Helper()
-		if at, ok := tt.Find("把文件拖到画面上，就能发过去"); !ok || at != before {
+		if at, ok := tt.Find("打开会话"); !ok || at != before {
 			t.Fatalf("%s moved the page: %v, was %v", when, at, before)
 		}
 	}

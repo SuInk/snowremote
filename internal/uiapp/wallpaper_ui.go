@@ -48,6 +48,7 @@ func (a *App) keepWallpaper(host string, data []byte, bmp *ui.Bitmap) {
 		a.wallpapers = map[string]*ui.Bitmap{}
 	}
 	a.wallpapers[host] = bmp
+	a.makeAmbient(host, data)
 	a.writeRecord(host, recWallpaper, savedWallpaper{data})
 }
 

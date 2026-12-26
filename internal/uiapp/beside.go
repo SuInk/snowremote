@@ -89,9 +89,11 @@ func (a *App) openBeside(ep string, id uint32) {
 		a.errorBanner = err.Error()
 		return
 	}
+	v.zoomFrom(a, id)
 	besides.list = append(besides.list, v)
 	besides.n.Store(int32(len(besides.list)))
 	v.AttachWindow(v.NewWindow())
+	v.zoomIn()
 }
 
 // besideClosed follows the window of a being closed, on the main thread.

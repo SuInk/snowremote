@@ -120,7 +120,7 @@ struct SortPage: View {
     }
 }
 
-/// The bar of a page opened over another for one computer (传输, 电脑文件, 端口转发): back, and whose it is.
+/// The bar of a page opened over another for one computer (会话, 电脑文件, 端口转发): back, and whose it is.
 struct ComputerPageBar: ToolbarContent {
     let title: String
     let computer: String

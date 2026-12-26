@@ -19,7 +19,7 @@ import (
 
 // MARK: - A phone's page
 //
-// It is the conversation with the phone, the same as a computer's 传输 (mac_chat.go) and kept the same
+// It is the conversation with the phone, the same as a computer's 会话 (mac_chat.go) and kept the same
 // way (records.go): what it writes or pastes there lands on this Mac's clipboard, what is written here
 // on the phone's. The foot of the sidebar says what a phone is sending, then what files it sent until
 // they are looked at: a notification is easily missed, and the system shows none with AnyRemote's
@@ -39,7 +39,7 @@ type phoneNews struct {
 
 func receivingKey(f host.ReceivedFile) string { return f.DeviceID + "/" + f.UploadID }
 
-// isOnlineComputer is whether id is one of the computers listed, whose files go in its 传输.
+// isOnlineComputer is whether id is one of the computers listed, whose files go in its 会话.
 func (a *App) isOnlineComputer(id string) bool {
 	return slices.ContainsFunc(a.sidebarComputers(), func(sc sideComputer) bool { return sc.id == id })
 }
@@ -187,7 +187,7 @@ func (a *App) sendPhoneText(to string, id int, text string) {
 
 // sendPhoneFile sends the file of a message, there or queued, to a connected phone.
 func (a *App) sendPhoneFile(to string, id int, path string) {
-	outbox := filepath.Join(dirOrDefault(a.configDir), "outbox")
+	outbox := a.outboxDir()
 	a.sendToPhone(id, func(srv *host.Server) error {
 		if !fileThere(path) {
 			return errors.New("文件已经不在原来的位置")

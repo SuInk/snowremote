@@ -9,7 +9,7 @@ import UIKit
 /// whenever the computer copies), what the computer copied is put on the phone's clipboard. Writing
 /// asks nothing of the user; only text not seen before is put there, so the phone's own newer copy
 /// isn't overwritten by an old one each time the app comes back.
-/// 剪贴板同步 in 设置 turns that off; the text still shows in 传输.
+/// 剪贴板同步 in 设置 turns that off; the text still shows in 会话.
 /// Phone → computer: only from the conversation with it (Chat.swift), when the user sends something.
 /// The text itself is never logged or saved; only a hash of the last text from the computer is kept.
 extension AppModel {
