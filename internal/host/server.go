@@ -1217,7 +1217,9 @@ type clientConn struct {
 	// took to arrive (sum and count, in microseconds).
 	statFrames, statBytes, statDeliveryUs, statAcks, statWay atomic.Int64
 	statMadeUs, statMade                                     atomic.Int64 // from taking a picture to having it encoded: sum and count
-	lossWas                                                  [2]int       // packets lost, and settled, in the second before (describeStream)
+	sentMs                                                   atomic.Int64 // when a picture last went
+	ways                                                     wayPicker
+	lossWas                                                  [2]int // packets lost, and settled, in the second before (describeStream)
 	statW, statH, statCodec                                  atomic.Uint32
 	statMaker                                                atomic.Pointer[platform.PictureMaker] // the last picture's
 
@@ -2342,6 +2344,7 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	}
 	if first {
 		go c.sendStreamStats(ctx)
+		go c.compareWays(ctx)
 	}
 }
 
@@ -2398,10 +2401,17 @@ func (c *clientConn) startCapture(ctx context.Context, ws *winStream, opts platf
 // when one can't go, nothing goes until a keyframe, which is asked for at once.
 func (c *clientConn) sendH264(ws *winStream, cf platform.CapturedFrame) {
 	way, path := c.picturePath()
-	if was := ws.way.Swap(way); was != way && was != wayNone {
-		// What went the other way may come later than what goes this way, or not at all.
-		ws.needKey.Store(true)
+	if was := ws.way.Load(); was != way && was != wayNone {
+		if old := c.wayOf(was); old != nil && !cf.Keyframe {
+			// The way before still works: it is kept until a keyframe begins the other.
+			c.requestKeyframe(ws)
+			way, path = was, old
+		} else {
+			// What went the other way may come later than what goes this way, or not at all.
+			ws.needKey.Store(true)
+		}
 	}
+	ws.way.Store(way)
 	if ws.needKey.Load() && !cf.Keyframe {
 		c.requestKeyframe(ws)
 		return

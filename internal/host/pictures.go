@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"log"
 	"net"
 	"runtime"
@@ -12,7 +13,7 @@ import (
 	"anyremote/internal/transport"
 )
 
-// The ways a picture can go to a device, best first: WebRTC around any tunnel, UDP on the tailnet or
+// The ways a picture can go to a device, best first as long as nothing tells otherwise (ways.go): WebRTC around any tunnel, UDP on the tailnet or
 // the local network the connection itself goes over,
 // and the WebSocket, which always works but holds everything behind a lost packet.
 const (
@@ -29,6 +30,8 @@ type picturePath interface {
 	TrySendVideoFrame(protocol.VideoFrame) error
 	BufferedFramesBytes() uint64
 	TakeLoss() (lost, of int)
+	Ask()
+	Look() transport.Look
 }
 
 // picturePath is the best way for a picture now; nil with wayWebSocket.
@@ -36,14 +39,58 @@ func (c *clientConn) picturePath() (int32, picturePath) {
 	c.rtcMu.Lock()
 	peer, udp := c.rtc, c.udp
 	c.rtcMu.Unlock()
+	rtcUp, udpUp := peer != nil && peer.TakesFrames(), udp != nil && udp.Live()
 	switch {
 	case !c.preferRTC.Load():
-	case peer != nil && peer.TakesFrames():
+	case rtcUp && !(udpUp && c.ways.second()):
 		return wayWebRTC, peer
-	case udp != nil && udp.Live():
+	case udpUp:
 		return wayUDP, udp
 	}
 	return wayWebSocket, nil
+}
+
+// wayOf is the way itself while it is up, to go on with until a keyframe begins another.
+func (c *clientConn) wayOf(way int32) picturePath {
+	c.rtcMu.Lock()
+	peer, udp := c.rtc, c.udp
+	c.rtcMu.Unlock()
+	switch {
+	case !c.preferRTC.Load():
+	case way == wayWebRTC && peer != nil && peer.TakesFrames() && peer.Look().Missed < waySilent:
+		return peer
+	case way == wayUDP && udp != nil && udp.Live() && udp.Look().Missed < waySilent:
+		return udp
+	}
+	return nil
+}
+
+// compareWays times both ways as long as there are pictures, for picturePath to go by.
+func (c *clientConn) compareWays(ctx context.Context) {
+	tick := time.NewTicker(transport.AskEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		c.rtcMu.Lock()
+		peer, udp := c.rtc, c.udp
+		c.rtcMu.Unlock()
+		if !c.preferRTC.Load() || peer == nil || udp == nil || !peer.TakesFrames() || !udp.Live() ||
+			time.Now().UnixMilli()-c.sentMs.Load() > 2000 {
+			c.ways.pause()
+			continue
+		}
+		// Both at once: what holds up both, as the Wi-Fi they share, tells nothing between them.
+		peer.Ask()
+		udp.Ask()
+		if a, b := peer.Look(), udp.Look(); c.ways.compare(time.Now(), [2]any{peer, udp}, a, b) {
+			way, _ := c.picturePath()
+			log.Printf("[pictures] now over %s: %s %s, %s %s", wayNames[way], wayNames[wayWebRTC], a, wayNames[wayUDP], b)
+		}
+	}
 }
 
 func (c *clientConn) noteSent(vf protocol.VideoFrame, way int32) {
@@ -51,6 +98,7 @@ func (c *clientConn) noteSent(vf protocol.VideoFrame, way int32) {
 	c.statBytes.Add(int64(len(vf.Data)))
 	c.abr.NoteFrame(len(vf.Data))
 	c.statWay.Store(int64(way))
+	c.sentMs.Store(time.Now().UnixMilli())
 	codec := vf.Codec
 	if codec == protocol.CodecHEVC {
 		if full, known := hevcFullColor(vf.Data); full || !known && uint8(c.statCodec.Load()) == protocol.CodecHEVC444 {

@@ -102,6 +102,8 @@ type mediaSender struct {
 	toldLost  int
 	ackBytes  int
 	ackAt     time.Time
+	asks      []mediaAsk // the last ones, see look.go
+	ask       bool       // one is to be sent
 	got       float64    // bytes a second arriving
 	lately    [5]float64 // got over the last second, newest first
 }
@@ -268,6 +270,9 @@ func (s *mediaSender) take(now time.Time) ([]byte, time.Duration) {
 	s.tokens = min(burst, s.tokens+s.rate*now.Sub(s.paidAt).Seconds())
 	s.paidAt = now
 	s.overdue(now)
+	if s.ask {
+		return s.asking(now), 0
+	}
 	var p *mediaPkt
 	for p == nil {
 		q := &s.again
@@ -353,7 +358,7 @@ func (s *mediaSender) takeLoss() (lost, of int) {
 // mediaReport is what the receiving side tells, some 60 times a second while packets come: the
 // newest packet (4), its send time (4), how long ago it came in µs (4), the least one-way delay
 // since the last report (4), which of the last mediaSeen packets came (64), then per window the
-// picture waited for (4+4 each).
+// picture waited for (4+4 each), and mediaEcho with the send time of the probe it answers.
 const mediaReportHead = 16 + mediaSeen/8
 
 func (s *mediaSender) onReport(r []byte) {
@@ -365,13 +370,14 @@ func (s *mediaSender) onReport(r []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.heard, s.unheard = now, time.Time{}
+	answer := s.answered(r[mediaReportHead:], now)
 	if top == 0 || top > s.seq { // only probes so far
 		s.kick()
 		return
 	}
 	for w := r[mediaReportHead:]; len(w) >= 8; w = w[8:] {
 		win, next := binary.BigEndian.Uint32(w), binary.BigEndian.Uint32(w[4:])
-		if next > s.next[win] {
+		if win != mediaEcho && next > s.next[win] {
 			s.next[win] = next
 		}
 	}
@@ -379,13 +385,14 @@ func (s *mediaSender) onReport(r []byte) {
 	if rtt > 0 && rtt < 10*time.Second {
 		s.rtt = (7*s.rtt + rtt) / 8
 	}
+	settled := false
 	for back := uint32(0); back < mediaSeen && back < top; back++ {
 		e := &s.ring[(top-back)%mediaRing]
 		if e.seq != top-back || !e.open {
 			continue
 		}
 		if r[16+back/8]&(1<<(back%8)) != 0 {
-			e.open = false
+			e.open, settled = false, true
 			s.lossN++
 			s.toldN++
 			s.ackBytes += len(e.p.body)
@@ -401,7 +408,9 @@ func (s *mediaSender) onReport(r []byte) {
 	for s.low != s.seq+1 && (s.ring[s.low%mediaRing].seq != s.low || !s.ring[s.low%mediaRing].open) {
 		s.low++
 	}
-	s.pace(binary.BigEndian.Uint32(r[12:]), now)
+	if settled || !answer { // else no picture went this way since: it tells nothing of what the network takes
+		s.pace(binary.BigEndian.Uint32(r[12:]), now)
+	}
 	s.kick()
 }
 
@@ -518,7 +527,7 @@ func (m *mediaReceiver) onPacket(b []byte) {
 	}
 	now := time.Now()
 	if b[0] == mediaProbe {
-		m.sendReport(now)
+		m.sendReport(now, binary.BigEndian.Uint32(b[5:]))
 		return
 	}
 	if len(b) <= mediaHead+mediaChunkHead {
@@ -531,11 +540,11 @@ func (m *mediaReceiver) onPacket(b []byte) {
 	quick := gap && now.Sub(m.last) > 4*time.Millisecond || now.Sub(m.last) > 15*time.Millisecond
 	if !quick && !m.due {
 		m.due = true
-		time.AfterFunc(8*time.Millisecond, func() { m.sendReport(time.Now()) })
+		time.AfterFunc(8*time.Millisecond, func() { m.sendReport(time.Now(), 0) })
 	}
 	m.mu.Unlock()
 	if quick {
-		m.sendReport(now)
+		m.sendReport(now, 0)
 	}
 	for _, f := range ready {
 		m.deliver(f)
@@ -579,7 +588,8 @@ func (m *mediaReceiver) note(seq, sent uint32, now time.Time) (gap bool) {
 	return gap || bits.OnesCount64(m.seen[0]&0x1f) == 4
 }
 
-func (m *mediaReceiver) sendReport(now time.Time) {
+// sendReport tells what came; echo is the time in the probe it answers, or 0.
+func (m *mediaReceiver) sendReport(now time.Time, echo uint32) {
 	m.mu.Lock()
 	m.due, m.last = false, now
 	r := make([]byte, mediaReportHead, mediaReportHead+32)
@@ -600,6 +610,10 @@ func (m *mediaReceiver) sendReport(now time.Time) {
 		}
 	}
 	m.mu.Unlock()
+	if echo != 0 {
+		r = binary.BigEndian.AppendUint32(r, mediaEcho)
+		r = binary.BigEndian.AppendUint32(r, echo)
+	}
 	m.report(r)
 }
 

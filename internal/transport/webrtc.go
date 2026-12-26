@@ -100,9 +100,16 @@ func isRemoteICEIP(ip net.IP) bool {
 	return true
 }
 
+// OverNet, if set before the first connection, is put over the network ICE works with: for tests, to
+// make it slow.
+var OverNet func(transport.Net) transport.Net
+
 // newAPI makes the WebRTC of one peer, on n.
 func newAPI(n transport.Net) *webrtc.API {
 	var se webrtc.SettingEngine
+	if OverNet != nil {
+		n = OverNet(n)
+	}
 	se.SetNet(n)
 	// Dual-stack UDPv4 + native IPv6 UDP hole-punching; skip slow TCP candidate gathering.
 	se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6})
@@ -473,6 +480,26 @@ func (p *Peer) AddCandidate(cand protocol.WebRTCCandidatePayload) error {
 
 func (p *Peer) IsConnected() bool {
 	return p.connected.Load()
+}
+
+// Ask and Look measure the way the pictures take over the direct connection, see look.go.
+func (p *Peer) Ask() {
+	if m := p.sender(); m != nil {
+		m.askNow()
+	}
+}
+
+func (p *Peer) Look() Look {
+	if m := p.sender(); m != nil {
+		return m.look(time.Now())
+	}
+	return Look{}
+}
+
+func (p *Peer) sender() *mediaSender {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.media
 }
 
 // TakesFrames says whether a picture given to TrySendVideoFrame now would go.
