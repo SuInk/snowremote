@@ -1,14 +1,18 @@
 package com.anyremote.app.stream
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -30,6 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -121,6 +127,7 @@ data class NetworkStatus(
 
     /// Those that are slow now: they come over the picture by themselves (SlowNotice).
     val slow: List<Row> get() = short.filter { it.level != Level.FINE }
+    val worst: Level get() = slow.maxOfOrNull { it.level } ?: Level.FINE
 
     companion object {
         const val PINNED = "networkStatusPinned"
@@ -129,34 +136,56 @@ data class NetworkStatus(
 }
 
 /// When the slow numbers come over the picture by themselves: not for a moment's hitch, and not gone
-/// again with the first good one.
+/// again with the first good one. They are said for a moment, again when it gets worse, and are only a
+/// dot in between: a corner of the picture is not to be covered for as long as the network is slow.
 class SlowNotice {
-    var shown = false
-        private set
-    private var since: Long? = null
+    enum class Show { NOTHING, DOT, NUMBERS }
 
-    fun see(slow: Boolean, nowMs: Long): Boolean {
-        if (slow == shown) { since = null; return shown }
-        val from = since ?: nowMs.also { since = it }
-        if (nowMs - from >= (if (slow) 2000 else 4000)) { shown = slow; since = null }
-        return shown
+    private var shown = false
+    private var since: Long? = null
+    private var toldAt = 0L
+
+    /// The worst it was since it is shown: the dot's color.
+    var level = NetworkStatus.Level.FINE
+        private set
+
+    fun see(now: NetworkStatus.Level, ms: Long): Show {
+        val slow = now != NetworkStatus.Level.FINE
+        if (slow == shown) since = null else {
+            val from = since ?: ms.also { since = it }
+            if (ms - from >= (if (slow) 2000 else 4000)) { shown = slow; since = null; level = NetworkStatus.Level.FINE }
+        }
+        if (shown && now > level) { level = now; toldAt = ms }
+        return if (!shown) Show.NOTHING else if (ms - toldAt < 3000) Show.NUMBERS else Show.DOT
     }
 }
 
-/// The corner: all the short numbers when they are to stay, else the slow ones while it is slow.
+/// The corner: all the short numbers when they are to stay, else the slow ones for a moment, then a dot
+/// while it is slow.
 @Composable
 fun NetworkStatusOverlay(status: NetworkStatus, pinned: Boolean, modifier: Modifier = Modifier) {
     val now by rememberUpdatedState(status)
-    var slow by remember { mutableStateOf(false) }
+    val notice = remember { SlowNotice() }
+    var show by remember { mutableStateOf(SlowNotice.Show.NOTHING) }
     LaunchedEffect(Unit) {
-        val notice = SlowNotice()
         while (true) {
-            slow = notice.see(now.slow.isNotEmpty(), SystemClock.elapsedRealtime())
+            show = notice.see(now.worst, SystemClock.elapsedRealtime())
             delay(1000)
         }
     }
-    val rows = if (pinned) status.short else if (slow) status.slow else emptyList()
+    val rows = if (pinned) status.short else if (show == SlowNotice.Show.NUMBERS) status.slow else emptyList()
     if (rows.isNotEmpty()) NetworkStatusCorner(rows, modifier)
+    else if (!pinned && show != SlowNotice.Show.NOTHING) NetworkStatusDot(notice.level, modifier)
+}
+
+/// What is left of the slow numbers after a moment.
+@Composable
+fun NetworkStatusDot(level: NetworkStatus.Level, modifier: Modifier = Modifier) {
+    val says = if (level == NetworkStatus.Level.BAD) "网络很慢" else "网络偏慢"
+    Box(
+        modifier.padding(6.dp).size(7.dp).background(level.color(Color.White), CircleShape)
+            .border(1.dp, Color.Black.copy(alpha = 0.35f), CircleShape).semantics { contentDescription = says },
+    )
 }
 
 /// The short numbers in the picture's top left corner; touches go through to the picture.
@@ -182,7 +211,7 @@ fun NetworkStatusSheet(status: NetworkStatus, pinned: Boolean, onPinned: (Boolea
             ) {
                 Column(Modifier.weight(1f)) {
                     Text("一直显示在画面上")
-                    Text("在画面左上角显示一小列数字，不挡操作。没打开时，延时变高也会自动显示，偏高标黄，很高标红，降下来就收起", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("在画面左上角显示一小列数字，不挡操作。没打开时，网络变慢会显示几秒，再缩成一个小圆点", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Switch(pinned, onCheckedChange = null)
             }

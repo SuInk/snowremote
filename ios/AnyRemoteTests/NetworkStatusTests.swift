@@ -36,7 +36,7 @@ final class NetworkStatusTests: XCTestCase {
     func testSlowNumbersComeAndGoByThemselves() {
         var n = SlowNotice()
         let t = Date()
-        func see(_ slow: Bool, _ s: Double) -> Bool { n.see(slow: slow, at: t.addingTimeInterval(s)); return n.shown }
+        func see(_ slow: Bool, _ s: Double) -> Bool { n.see(slow ? .slow : .fine, at: t.addingTimeInterval(s)); return n.shown }
         XCTAssertFalse(see(true, 0))
         XCTAssertFalse(see(false, 1)) // only a hitch
         XCTAssertFalse(see(true, 2))
@@ -46,5 +46,26 @@ final class NetworkStatusTests: XCTestCase {
         XCTAssertTrue(see(true, 7)) // slow again: it stays
         XCTAssertTrue(see(false, 8))
         XCTAssertFalse(see(false, 12))
+    }
+
+    func testSlowNumbersAreSaidForAMomentThenADot() {
+        var n = SlowNotice()
+        let t = Date()
+        func see(_ l: NetworkStatus.Level, _ s: Double) -> String {
+            n.see(l, at: t.addingTimeInterval(s))
+            return n.told ? "numbers" : n.shown ? "dot" : ""
+        }
+        XCTAssertEqual(see(.slow, 0), "")
+        XCTAssertEqual(see(.slow, 2), "numbers")
+        XCTAssertEqual(see(.slow, 4), "numbers")
+        XCTAssertEqual(see(.slow, 5), "dot")
+        XCTAssertEqual(see(.bad, 6), "numbers") // worse: said again
+        XCTAssertEqual(see(.bad, 9), "dot")
+        XCTAssertEqual(see(.slow, 10), "dot")
+        XCTAssertEqual(see(.bad, 11), "dot") // as bad as it was: not again
+        XCTAssertEqual(see(.fine, 12), "dot")
+        XCTAssertEqual(see(.fine, 16), "")
+        XCTAssertEqual(see(.slow, 17), "")
+        XCTAssertEqual(see(.slow, 19), "numbers") // slow anew
     }
 }
