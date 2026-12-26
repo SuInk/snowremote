@@ -226,11 +226,7 @@ struct StreamView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             if s.inPip {
-                ZStack {
-                    Color.black
-                    Button { s.pip?.toggle() } label: { Label("恢复", systemImage: "pip.exit") }
-                        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                }
+                pipPlaceholder(s)
             }
             if lockCovers {
                 if !s.hasPicture, s.target.isDesktop { backdrop }
@@ -408,6 +404,37 @@ struct StreamView: View {
                 .clipped()
                 .allowsHitTesting(false)
         }
+    }
+
+    private func pipPlaceholder(_ s: StreamSession) -> some View {
+        ZStack {
+            Color.black
+            if s.target.isDesktop {
+                backdrop
+                Color.black.opacity(0.55).allowsHitTesting(false)
+            }
+            VStack(spacing: 10) {
+                Image(systemName: "pip")
+                    .font(.system(size: 32, weight: .light))
+                    .foregroundStyle(.white.opacity(0.42))
+                Text("正在画中画中显示")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.72))
+                if scenePhase == .active, s.pip?.away != true {
+                    Text("轻点画面返回")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.42))
+                }
+            }
+            .padding(.bottom, 40)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture { s.pip?.toggle() }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("正在画中画中显示")
+        .accessibilityHint("轻点退出画中画并回到画面")
+        .accessibilityAddTraits(.isButton)
     }
 
     /// The computer is locked: the lock goes over the picture, and stays while it starts again.
