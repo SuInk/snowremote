@@ -84,6 +84,11 @@ struct StreamView: View {
                 }
             }
             .animation(.spring(response: 0.3, dampingFraction: 0.85), value: voiceCardOpen || voice.phase != .idle)
+            .onChange(of: voice.phase) { old, new in
+                if case .working = old, new == .idle {
+                    voiceCardOpen = false
+                }
+            }
             if mic.active { LiveMicStatus(mic: mic) }
             // Bottom, everything in one row, the part picked shown in its place: switching apps, how
             // it shows, the mouse, keys, split screen, files and typing. While typing, it rides on
