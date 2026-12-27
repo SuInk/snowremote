@@ -19,7 +19,7 @@ cd "$(dirname "$0")/.."
 ROOT_DIR="$PWD"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 if [[ -z "${JAVA_HOME:-}" ]]; then
-  for j in "$HOME/.local/opt/jdk17/Contents/Home" "/Applications/Android Studio.app/Contents/jbr/Contents/Home"; do
+  for j in "$HOME/.local/opt/jdk17/Contents/Home" "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home" "/Applications/Android Studio.app/Contents/jbr/Contents/Home"; do
     [[ -x "$j/bin/java" ]] && export JAVA_HOME="$j" && break
   done
 fi

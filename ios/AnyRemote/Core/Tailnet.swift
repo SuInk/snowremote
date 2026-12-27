@@ -161,7 +161,12 @@ extension AppModel {
             if tailnetWantLogin { tailnetWebAuth.cancel() }
             tailnetWantLogin = false
             if wasWantLogin && !tailnetLeaving && !signedIn && !tailnetRemindDismissed {
-                tailnetRemindAnyRemote = true
+                Task { // wait for ASWebAuthenticationSession / SignInSheet to finish dismissing
+                    try? await Task.sleep(for: .seconds(0.8))
+                    if self.tailnet.running && !self.tailnetLeaving && !self.signedIn && !self.tailnetRemindDismissed {
+                        self.tailnetRemindAnyRemote = true
+                    }
+                }
             }
             core?.startDiscovery() // look for computers on the tailnet now
         }

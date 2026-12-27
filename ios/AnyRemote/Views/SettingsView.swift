@@ -1487,6 +1487,16 @@ private struct SignInHome: View {
                         .multilineTextAlignment(.center)
                         .padding(.top, 6)
                         .padding(.bottom, 20)
+                } else if model.tailnet.running {
+                    Text(say("登录 AnyRemote 账号", "Sign in to AnyRemote"))
+                        .font(.title2.weight(.bold))
+                        .padding(.top, 16)
+                    Text(say("同一账号的电脑和手机会自动互信，连接时免认证、无需配对", "Devices on the same account trust each other automatically"))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 6)
+                        .padding(.bottom, 12)
                 } else {
                 Text(say("连接你的电脑", "Connect your computer"))
                     .font(.title2.weight(.bold))
@@ -1502,8 +1512,8 @@ private struct SignInHome: View {
                     Task { _ = await model.signIn(with: .tailscale) }
                 } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: model.tailnet.running ? "checkmark.circle.fill" : "circle.grid.3x3.fill")
-                        Text(model.tailnet.running ? say("Tailscale 已连接", "Tailscale is connected") : say("用 Tailscale 登录", "Sign in with Tailscale"))
+                        Image(systemName: "circle.grid.3x3.fill")
+                        Text(say("用 Tailscale 登录", "Sign in with Tailscale"))
                     }
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 54)
@@ -1512,12 +1522,11 @@ private struct SignInHome: View {
                 .buttonBorderShape(.roundedRectangle(radius: 16))
                 .tint(.primary)
                 .foregroundStyle(Color(.systemBackground))
-                .disabled(model.tailnet.running)
                 .padding(.top, 24)
 
                 HStack(spacing: 10) {
                     Rectangle().fill(Color(.separator)).frame(height: 0.5)
-                    Text(say("或者用 AnyRemote 账号同步电脑列表", "Or use an AnyRemote account"))
+                    Text(say("或者登录 AnyRemote 账号", "Or sign in to AnyRemote"))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .fixedSize()

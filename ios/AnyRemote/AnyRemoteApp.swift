@@ -120,7 +120,7 @@ struct RootView: View {
             RecoveryCodeSheet(code: r.code)
         }
         .noticeSheet("已登录", text: $model.signInNote)
-        .alert("Tailscale 已登录，顺便登录 AnyRemote 吗？", isPresented: Binding(
+        .alert("\(model.tailnetShown?.service ?? "Tailscale") 已登录，顺便登录 AnyRemote 吗？", isPresented: Binding(
             get: { model.tailnetRemindAnyRemote && !model.signedIn && !showAnyRemoteSignIn },
             set: { if !$0 { model.tailnetRemindAnyRemote = false; model.tailnetRemindDismissed = true } }
         )) {
@@ -135,6 +135,22 @@ struct RootView: View {
             }
         } message: {
             Text("登录同一个 AnyRemote 账号后，你的电脑和手机会自动互信，连接时免认证、无需配对。")
+        }
+        .alert("AnyRemote 已登录，顺便连接 Tailscale 吗？", isPresented: Binding(
+            get: { model.accountRemindTailscale && model.recoveryToShow == nil && !model.tailnet.running && !model.wireguardOn && !showAnyRemoteSignIn },
+            set: { if !$0 { model.accountRemindTailscale = false; model.accountRemindTailscaleDismissed = true } }
+        )) {
+            Button("用 Tailscale 登录") {
+                model.accountRemindTailscale = false
+                model.accountRemindTailscaleDismissed = true
+                model.tailnetLogin()
+            }
+            Button("暂不", role: .cancel) {
+                model.accountRemindTailscale = false
+                model.accountRemindTailscaleDismissed = true
+            }
+        } message: {
+            Text("连接同一个 Tailscale 账号后，出门在外也能随时连上家里的电脑。")
         }
         .signInSheet($showAnyRemoteSignIn)
         .modifier(ApprovalAlert())

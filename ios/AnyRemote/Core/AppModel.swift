@@ -349,6 +349,8 @@ final class AppModel: ObservableObject {
     @Published var tailnetWantLogin = false
     @Published var tailnetRemindAnyRemote = false
     var tailnetRemindDismissed = false
+    @Published var accountRemindTailscale = false
+    var accountRemindTailscaleDismissed = false
     /// Whose sign-in page is wanted: Headscale's address, "" for Tailscale's.
     var tailnetWantControl = ""
     /// Signing out of Tailscale.
@@ -2250,6 +2252,14 @@ final class AppModel: ObservableObject {
         signedIn = true
         if !st.provider.isEmpty { lastSignInWay = st.provider }
         if !st.recoveryCode.isEmpty { recoveryToShow = st.recoveryCode }
+        if !tailnet.running && !wireguardOn && !accountRemindTailscaleDismissed {
+            Task { // wait for the sign-in sheet to finish dismissing before presenting the alert
+                try? await Task.sleep(for: .seconds(0.8))
+                if signedIn && !tailnet.running && !wireguardOn && !accountRemindTailscaleDismissed {
+                    accountRemindTailscale = true
+                }
+            }
+        }
         startAccountPolling()
     }
 
