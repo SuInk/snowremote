@@ -12,7 +12,7 @@ class StreamBarTest {
 
     @Test fun neverEditedIsTheRowAsItComes() {
         assertEquals(standard.standard, standard)
-        assertEquals(listOf(APPS, DISPLAY, KEYS, FILES, SKYDIVE, MICROPHONE, VOICE, KEYBOARD), standard.visible) // and 返回
+        assertEquals(listOf(APPS, DISPLAY, KEYS, FILES, SKYDIVE, VOICE, KEYBOARD), standard.visible) // and 返回
         assertEquals("", standard.saved)
     }
 
@@ -20,7 +20,7 @@ class StreamBarTest {
         val l = standard.show(ENTER).move(ENTER, -1).hide(APPS)
         val again = StreamBarLayout.of(l.saved)
         assertEquals(l, again)
-        assertEquals(listOf(DISPLAY, KEYS, FILES, SKYDIVE, MICROPHONE, VOICE, ENTER, KEYBOARD), again.visible)
+        assertEquals(listOf(DISPLAY, KEYS, FILES, SKYDIVE, VOICE, ENTER, KEYBOARD), again.visible)
         assertEquals(APPS, again.hiddenItems.first())
     }
 
@@ -40,7 +40,8 @@ class StreamBarTest {
     @Test fun aButtonAddedToTheAppComesAfterTheOneItFollows() {
         // Saved by an app without 说话 and 回车.
         val l = StreamBarLayout.of("files,keyboard,-apps,display,mouse,keys,split")
-        assertEquals(listOf(FILES, SKYDIVE, MICROPHONE, VOICE, KEYBOARD, DISPLAY, MOUSE, KEYS, SPLIT), l.visible)
+        assertEquals(listOf(FILES, SKYDIVE, VOICE, KEYBOARD, DISPLAY, MOUSE, KEYS, SPLIT), l.visible)
+        assertTrue(MICROPHONE in l.hidden) // starts hidden
         assertTrue(ENTER in l.hidden) // one that starts hidden is there to add
         assertEquals(StreamBarItem.entries.toSet(), l.order.toSet())
     }
@@ -59,7 +60,7 @@ class StreamBarTest {
     @Test fun rearrangeLeavesTheOthersWhereTheyAre() {
         // Skydive has nothing to do on this screen.
         val l = standard.rearrange(listOf(DISPLAY, APPS, FILES, KEYBOARD, VOICE))
-        assertEquals(listOf(DISPLAY, APPS, KEYS, FILES, SKYDIVE, MICROPHONE, KEYBOARD, VOICE), l.visible)
+        assertEquals(listOf(DISPLAY, APPS, KEYS, FILES, SKYDIVE, KEYBOARD, VOICE), l.visible)
         assertEquals(l, l.rearrange(listOf(APPS, ENTER))) // 回车 isn't shown
     }
 

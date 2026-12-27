@@ -81,7 +81,7 @@ enum StreamBarItem: String, EditableItem {
 
     var startsHidden: Bool {
         switch self {
-        case .mouse, .split, .enter, .rightClick, .quality, .pip, .sound, .network, .privacy, .home, .share: return true
+        case .mouse, .split, .microphone, .enter, .rightClick, .quality, .pip, .sound, .network, .privacy, .home, .share: return true
         default: return false
         }
     }

@@ -142,9 +142,6 @@ internal fun SkydiveBar(model: AppModel, askMic: () -> Unit, close: () -> Unit) 
                 focusedPlaceholderColor = Color.LightGray, unfocusedPlaceholderColor = Color.LightGray,
             ),
         )
-        if (model.snapshot?.host?.microphone == true && !LiveMicrophone.active && voice.isIdle) {
-            IconButton(onClick = askMic) { Icon(Icons.Filled.GraphicEq, "说话，手机当电脑的麦克风", tint = Color.White) }
-        }
         if (!LiveMicrophone.active) Icon(
             Icons.Filled.Mic, "按住听写，松开转文字", tint = Color.White,
             modifier = Modifier.size(48.dp)

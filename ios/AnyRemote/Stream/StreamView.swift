@@ -162,15 +162,14 @@ struct StreamView: View {
             if !up, panel != .keys { active.command = false }
         }
         .onChange(of: splitActive) { _, _ in
-            typing = false
             session.command = false
             split?.command = false
         }
         .onChange(of: panel) { _, now in if now != .keys, !typing { active.command = false } } // ⌘ isn't seen any more
-        .onChange(of: active.target.id) { _, _ in voice.cancel() } // what was said was for the other window
         .onChange(of: model.textBoxClicked.count) { _, _ in
-            // Tapped into a text box on the computer: bring up the keyboard to type into it.
-            guard !skydive else { return }
+            // Tapped into a text box on the computer: bring up the keyboard to type into it,
+            // unless dictating (tapping a text box while dictating just moves the computer's cursor).
+            guard !skydive, voice.phase == .idle else { return }
             let w = model.textBoxClicked.window
             if w == session.target.window.windowID {
                 splitActive = false
@@ -907,8 +906,8 @@ private struct StreamControls<Back: View>: View {
         case .mouse, .rightClick, .privacy: return desktop
         case .home, .share: return !desktop
         case .pip: return session.pip != nil
-        case .skydive: return false // put away for now; to have it back: desktop && model.snapshot?.host.skydive == true
-        case .microphone: return !mic.active && model.snapshot?.host.microphone == true
+        case .skydive: return false
+        case .microphone: return false
         case .voice:
             if mic.active { return false } // one use of the microphone at a time
             if model.snapshot?.host.windowVoice == true { return true }
@@ -944,7 +943,6 @@ private struct StreamControls<Back: View>: View {
 
     private func customize() {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        typing = false
         panel = nil
         picked = nil
         over = .customize
@@ -1031,7 +1029,7 @@ private struct StreamControls<Back: View>: View {
             Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1).accessibilityAddTraits(.isHeader)
             HStack {
                 Spacer(minLength: 0)
-                PanelCloseButton(saves: saves, action: done)
+                Button("完成", action: done).fontWeight(.semibold).lineLimit(1).fixedSize().panelButtonStyle()
             }
             .frame(maxWidth: .infinity)
         }
@@ -1341,7 +1339,6 @@ private struct StreamControls<Back: View>: View {
         case .split: opens(.split, below == nil ? "rectangle.split.1x2" : "rectangle.split.1x2.fill", "分屏")
         case .files: opens(.files, "paperclip", "传文件")
         case .skydive: action(item.symbol, item.title) {
-            typing = false
             skydive = true
         }
         case .microphone: action(item.symbol, item.title) { askMic = true }
@@ -1415,7 +1412,6 @@ private struct StreamControls<Back: View>: View {
             if panel == p {
                 panel = nil
             } else {
-                typing = false
                 panel = p
             }
         } label: {
@@ -1884,10 +1880,6 @@ private struct SkydiveBar: View {
                 TextField("给 Skydive 的指令", text: $draft, axis: .vertical)
                     .lineLimit(1...3).textFieldStyle(.roundedBorder).focused($editing)
                     .disabled(busy == "send")
-                if model.snapshot?.host.microphone == true, !mic.active, voice.phase == .idle, pressed == nil {
-                    Button { askMic = true } label: { Image(systemName: "waveform").frame(width: 44, height: 44) }
-                        .accessibilityLabel("说话，手机当电脑的麦克风")
-                }
                 if !mic.active {
                     Image(systemName: pressed == nil ? "mic.fill" : "waveform")
                         .frame(width: 44, height: 44)

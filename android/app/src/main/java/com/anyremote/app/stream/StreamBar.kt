@@ -23,7 +23,7 @@ enum class StreamBarItem(
     SPLIT("split", "分屏", null, true),
     FILES("files", "传文件"),
     SKYDIVE("skydive", "Skydive"),
-    MICROPHONE("microphone", "说话"),
+    MICROPHONE("microphone", "说话", null, true),
     VOICE("voice", "听写"),
     KEYBOARD("keyboard", "键盘"),
     // Not in the row until added.

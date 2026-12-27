@@ -242,7 +242,7 @@ class VoiceController(
                         pendingSendTarget = null
                         pendingCore = null
                         savedText = fallback
-                        dispatchText(fallback, target, core, force = false)
+                        dispatchText(fallback, target, core, force = true)
                         return
                     }
                     if (fallback.isNotEmpty()) {
@@ -278,10 +278,10 @@ class VoiceController(
             return
         }
         savedText = clean
-        dispatchText(clean, target, core, force = false)
+        dispatchText(clean, target, core, force = true)
     }
 
-    fun stopAndSend(target: Target, core: Core?, force: Boolean = false) {
+    fun stopAndSend(target: Target, core: Core?, force: Boolean = true) {
         if (phase is Phase.Working) return
         if (core == null) {
             phase = Phase.Failed("还没有连接电脑", canRetry = false)
@@ -373,18 +373,12 @@ class VoiceController(
                         val res = withContext(Dispatchers.IO) {
                             core.sendVoiceToWindow(target.windowId, words, target.submit, force)
                         }
-                        when (res) {
-                            "unsure" -> phase = Phase.Unsure(words)
-                            "sent" -> {
-                                savedText = null
-                                phase = Phase.Sent(words)
-                                autoDismissSent()
-                            }
-                            else -> {
-                                savedText = null
-                                phase = Phase.Typed(words)
-                                autoDismissSent(5000) // time to send it from here
-                            }
+                        if (res == "unsure" && !force) {
+                            phase = Phase.Unsure(words)
+                        } else {
+                            savedText = null
+                            phase = Phase.Sent(words)
+                            autoDismissSent()
                         }
                     }
                     Target.Draft -> {
@@ -609,7 +603,7 @@ fun VoiceBar(
                     voice.cancel() // what is being said begins again in it
                     requestAndStart()
                 }
-                FilledIconButton({ voice.stopAndSend(target, core) }) {
+                FilledIconButton({ voice.stopAndSend(target, core, force = true) }) {
                     if (toWindowTypeOnly) Icon(Icons.Filled.Check, "填入") else Icon(Icons.AutoMirrored.Filled.Send, "发送")
                 }
             }

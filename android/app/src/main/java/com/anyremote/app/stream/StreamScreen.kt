@@ -311,8 +311,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             StreamBarItem.MOUSE, StreamBarItem.RIGHT_CLICK, StreamBarItem.PRIVACY -> isDesktop
         StreamBarItem.HOME, StreamBarItem.SHARE -> link != null
         StreamBarItem.PIP -> pip != null
-        StreamBarItem.SKYDIVE -> false // put away for now; to have it back: isDesktop && model.snapshot?.host?.skydive == true
-        StreamBarItem.MICROPHONE -> !LiveMicrophone.active && model.snapshot?.host?.microphone == true
+        StreamBarItem.SKYDIVE -> false
+        StreamBarItem.MICROPHONE -> false
         // One use of the microphone at a time.
         StreamBarItem.VOICE -> !LiveMicrophone.active && (model.snapshot?.host?.windowVoice == true || (!isDesktop && activeApp?.effectiveWindowVoice?.isNotEmpty() == true))
         else -> true
@@ -334,12 +334,10 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     }
     /// What a button has to choose from, above the row; the button again closes it.
     fun toggle(what: Over) {
-        typing = false
         appAsked = null
         over = if (over == what) null else what
     }
     fun customize() {
-        typing = false
         picked = null
         over = Over.CUSTOMIZE
     }
@@ -411,7 +409,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             ) {
                 // Everything in one sheet. The picture turned, a sheet would come up sideways to who
                 // holds the phone: the open apps show above the row instead, turned with it.
-                if (barTurned) toggle(Over.APPS) else { typing = false; over = null; switching = true }
+                if (barTurned) toggle(Over.APPS) else { over = null; switching = true }
             }
             StreamBarItem.DISPLAY -> RowButton(cell, item.icon, "屏幕：${mode.title}", label = item.title, on = over == Over.DISPLAY) { toggle(Over.DISPLAY) }
             // 鼠标 or 触摸, and the clicks a single tap can't give.
@@ -424,7 +422,6 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             // Pasted into the window shown; the whole desktop only saves.
             StreamBarItem.FILES -> RowButton(cell, item.icon, item.title) { pickFiles.launch("*/*") }
             StreamBarItem.SKYDIVE -> RowButton(cell, item.icon, item.title) {
-                typing = false
                 over = null
                 skydive = true
             }
@@ -457,7 +454,6 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
 
     // An app's window: first among the recent apps, and in the launcher's shortcuts.
     LaunchedEffect(target.windowId) { if (!isDesktop) model.appLinks.noteRecent(target) }
-    LaunchedEffect(splitActive) { typing = false }
     // ⌘ isn't seen any more, or is the other window's: up again.
     LaunchedEffect(typing, over, splitActive) {
         if (!typing && over != Over.KEYS) {
@@ -465,8 +461,6 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             splitInput?.command = false
         }
     }
-    // What was said was for the other window.
-    DisposableEffect(activeWindow) { onDispose { voice.cancel() } }
     LaunchedEffect(small) { if (small) voice.cancelRecording() } // never on behind another app
     // The computer's sound pauses while the microphone listens, or it would be recorded too.
     LaunchedEffect(voice.isIdle, LiveMicrophone.active) { model.sound.listening = !voice.isIdle || LiveMicrophone.active }
@@ -478,11 +472,12 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             else -> over = null
         }
     }
-    // Tapped into a text box on the computer: bring up the keyboard to type into it.
+    // Tapped into a text box on the computer: bring up the keyboard to type into it,
+    // unless dictating (tapping a text box while dictating just moves the computer's cursor).
     val seenClicks = remember { events.textBoxClicked.second }
     LaunchedEffect(events.textBoxClicked) {
         val (w, n) = events.textBoxClicked
-        if (skydive || n == seenClicks) return@LaunchedEffect
+        if (skydive || !voice.isIdle || n == seenClicks) return@LaunchedEffect
         if (w == target.windowId) {
             splitActive = false
             typing = true
@@ -672,7 +667,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         val close = { over = null }
         // Keys, clicks and how the picture shows stay open: one is tried after another.
         if (over == Over.KEYS && quiet) Panel(overPanel, panelMax) {
-            PanelTitle("快捷键", null, "收起", close)
+            PanelTitle("快捷键", null, "完成", close)
             StreamKey.all(model.snapshot?.host?.os).chunked(4).forEach { row ->
                 PanelRow {
                     row.forEach { k -> KeyTile(k.label, on = k.isCommand && input.command) { input.press(k) } }
@@ -745,7 +740,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         if (over == Over.SPLIT && quiet) Panel(overPanel, panelMax) {
             PanelTitle(
                 if (split == null) "分屏：下半屏显示" else "下半屏换成",
-                if (split == null) null else "关闭分屏" to { over = null; split = null; splitActive = false }, "收起", close,
+                if (split == null) null else "关闭分屏" to { over = null; split = null; splitActive = false }, "完成", close,
             )
             val others = model.snapshot?.apps.orEmpty().flatMap { app -> app.windows.filter { it.windowId != target.windowId }.map { app to it } }
             if (others.isEmpty()) PanelHeading("没有别的窗口")
@@ -768,7 +763,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             }
         }
         if (over == Over.APPS && appAsked == null && quiet) Panel(overPanel, panelMax) {
-            PanelTitle("应用", "全部" to { switching = true }, "收起", close)
+            PanelTitle("应用", "全部" to { switching = true }, "完成", close)
             AppTiles(model, target, onApp = { appAsked = it }, close)
         }
         // A list as in the system's settings. What 屏幕 has isn't here again.
@@ -818,7 +813,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         }
         if (over == Over.APPS && quiet) model.snapshot?.apps?.firstOrNull { it.id == appAsked }?.let { app ->
             Panel(overPanel, panelMax) {
-                PanelTitle("${app.name} · ${app.windows.size} 个窗口", "应用" to { appAsked = null }, "收起", close)
+                PanelTitle("${app.name} · ${app.windows.size} 个窗口", "应用" to { appAsked = null }, "完成", close)
                 app.windows.forEach { w ->
                     val here = !isDesktop && w.windowId == target.windowId
                     Row(

@@ -184,8 +184,8 @@ final class VoiceInput: NSObject, ObservableObject {
         if case .recording = phase { cancel() }
     }
 
-    /// Ends the recording and sends it; after a failure, sends the same recording again.
-    func send(to target: Target, core: MobilecoreCore?, force: Bool = false) {
+    /// Ends the recording and sends/inserts it directly without secondary confirmation.
+    func send(to target: Target, core: MobilecoreCore?, force: Bool = true) {
         if case .working = phase { return }
         let fresh = isRecording
         starting?.cancel()
@@ -292,22 +292,18 @@ final class VoiceInput: NSObject, ObservableObject {
             return r
         }.value
         try Task.checkCancellation()
-        switch done {
-        case "unsure": phase = .unsure(said)
-        case "sent":
+        if done == "unsure" && !force {
+            phase = .unsure(said)
+        } else {
             phase = .sent(said)
-            await finish()
-        default:
-            dropFile()
-            phase = .typed(said)
-            await finish(after: 5) // time to send it from here
+            await finish(after: 1.6)
         }
     }
 
     /// What was typed is sent (its Enter pressed): the bar goes.
     func typedSent() { if case .typed(let t) = phase { phase = .sent(t); Task { await finish() } } }
 
-    private func finish(after seconds: Double = 3) async {
+    private func finish(after seconds: Double = 1.6) async {
         dropFile()
         let shown = phase
         try? await Task.sleep(for: .seconds(seconds))
@@ -542,7 +538,7 @@ struct VoiceBar: View {
         }
     }
 
-    private func send(force: Bool = false) { voice.send(to: target, core: model.core, force: force) }
+    private func send(force: Bool = true) { voice.send(to: target, core: model.core, force: force) }
 
     private func said(_ what: String) -> some View {
         Text(what).font(.footnote).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
