@@ -3862,7 +3862,7 @@ public func ar_typing_target(_ windowID: UInt32) -> Int32 {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 0.3)
     enableAppAX(pid, app)
-    let customCanvas = isCustomCanvasApp(pid)
+    let customCanvas = isCustomCanvasApp(pid) || isWebBrowserApp(pid)
     var focused: CFTypeRef?
     let err = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focused)
     if err == .cannotComplete || err == .apiDisabled || err == .notImplemented { return -1 }
@@ -3891,7 +3891,7 @@ public func ar_focused_text_input(_ windowID: UInt32, _ rx: Double, _ ry: Double
     AXUIElementSetMessagingTimeout(app, 0.3)
     if isVSCodeFamily(info.pid) { return pointerIsIBeam() ? 1 : 0 }
     enableAppAX(info.pid, app)
-    let none: Int32 = isCustomCanvasApp(info.pid) && pointerIsIBeam() ? 1 : (axStillBuilding(info.pid) ? -1 : 0)
+    let none: Int32 = (isCustomCanvasApp(info.pid) || isWebBrowserApp(info.pid)) && pointerIsIBeam() ? 1 : (axStillBuilding(info.pid) ? -1 : 0)
     var focused: CFTypeRef?
     guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
           let f = focused, CFGetTypeID(f) == AXUIElementGetTypeID() else { return none }
@@ -4002,6 +4002,16 @@ private func isCustomCanvasApp(_ pid: pid_t) -> Bool {
     guard let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier?.lowercased() else { return false }
     let custom = ["com.openai.codex", "dev.zed.", "dev.warp."]
     return custom.contains { id.hasPrefix($0) || id.contains($0) }
+}
+
+private func isWebBrowserApp(_ pid: pid_t) -> Bool {
+    guard let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier?.lowercased() else { return false }
+    let browsers = [
+        "com.google.chrome", "org.chromium.chromium", "com.microsoft.edgemac",
+        "com.brave.browser", "company.thebrowser.browser", "com.apple.safari",
+        "org.mozilla.firefox", "com.operasoftware.opera", "com.vivaldi.vivaldi",
+    ]
+    return browsers.contains { id.hasPrefix($0) }
 }
 
 // What an AI app shows while it works, or while it waits for a yes/no. Labels are compared after
