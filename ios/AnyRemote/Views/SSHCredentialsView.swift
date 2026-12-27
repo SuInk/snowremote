@@ -26,6 +26,11 @@ struct SSHSavedPassword: Decodable, Identifiable, Hashable {
     var id: String
     var label: String
     var target: String
+
+    static func remembered(in core: MobilecoreCore?) -> [Self] {
+        guard let core else { return [] }
+        return (try? JSONDecoder().decode([Self].self, from: Data(core.sshPasswordsJSON().utf8))) ?? []
+    }
 }
 
 struct SSHKnownServer: Decodable, Identifiable, Hashable {
@@ -49,7 +54,14 @@ final class SSHCredentials: ObservableObject {
     func load() {
         guard let core else { return }
         keys = decode(core.sshKeysJSON()) ?? []
-        passwords = decode(core.sshPasswordsJSON()) ?? []
+        var remembered = SSHSavedPassword.remembered(in: core)
+        let hosts: [SSHHost] = decode(core.sshHostsJSON()) ?? []
+        for host in hosts where host.isDesktop && Keychain.contains(host.desktopPasswordKey) {
+            if !remembered.contains(where: { $0.id == host.id }) {
+                remembered.append(SSHSavedPassword(id: host.id, label: host.label, target: host.target))
+            }
+        }
+        passwords = remembered
         known = decode(core.sshKnownJSON()) ?? []
     }
 
@@ -73,6 +85,10 @@ final class SSHCredentials: ObservableObject {
     }
 
     func forget(_ p: SSHSavedPassword) {
+        if let core, let hosts: [SSHHost] = decode(core.sshHostsJSON()),
+           let host = hosts.first(where: { $0.id == p.id && $0.isDesktop }) {
+            Keychain.set(host.desktopPasswordKey, nil)
+        }
         core?.setSSHPassword(p.id, password: "")
         load()
     }

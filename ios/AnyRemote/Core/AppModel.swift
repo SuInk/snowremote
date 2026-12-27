@@ -1475,6 +1475,7 @@ final class AppModel: ObservableObject {
     }
 
     func removeSSHHost(_ h: SSHHost) {
+        if h.isDesktop { Keychain.set(h.desktopPasswordKey, nil) }
         core?.removeSSHHost(h.id)
         loadSSHHosts()
     }

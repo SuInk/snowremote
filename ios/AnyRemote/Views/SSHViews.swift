@@ -219,7 +219,7 @@ private struct SSHHostRow: View {
 struct SSHHostEditor: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    let original: SSHHost
+    @State private var original: SSHHost
     var saved: (SSHHost) -> Void = { _ in }
     @State private var name: String
     @State private var addr: String
@@ -227,12 +227,14 @@ struct SSHHostEditor: View {
     @State private var user: String
     @State private var auth: String
     @State private var kind: String
+    @State private var password = ""
+    @State private var hasPassword = false
     @State private var error: String?
     /// The name of the key an ssh command pasted signs in with.
     @State private var keyFile = ""
 
     init(host: SSHHost, saved: @escaping (SSHHost) -> Void = { _ in }) {
-        original = host
+        _original = State(initialValue: host)
         self.saved = saved
         _name = State(initialValue: host.name)
         _addr = State(initialValue: host.addr)
@@ -243,6 +245,19 @@ struct SSHHostEditor: View {
     }
 
     private var isNew: Bool { original.id.isEmpty }
+
+    private var sameLogin: Bool {
+        original.kind == kind && original.addr == addr.trimmingCharacters(in: .whitespaces)
+            && original.user == user.trimmingCharacters(in: .whitespaces)
+            && original.port == (port.isEmpty ? Self.defaultPort(kind) : Int(port))
+    }
+
+    private var passwordHint: String {
+        var lines = ["填写的密码将保存在本机钥匙串中。"]
+        if kind == "rdp" { lines.append("请使用 Windows 账户密码，不能用 PIN 码。") }
+        if hasPassword && !sameLogin { lines.append("登录信息已更改，保存后会清除原密码。") }
+        return lines.joined(separator: "\n")
+    }
 
     static func defaultPort(_ kind: String) -> Int {
         switch kind {
@@ -285,6 +300,14 @@ struct SSHHostEditor: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .textContentType(.username)
+                    if kind == "rdp" || kind == "vnc" {
+                        LabeledContent("密码") {
+                            SecureField(hasPassword && sameLogin ? "已保存，留空保留" : "可在连接时输入", text: $password)
+                                .textContentType(.password)
+                                .multilineTextAlignment(.trailing)
+                                .accessibilityLabel("密码")
+                        }
+                    }
                     field("名称", "可不填", $name)
                 } footer: {
                     if kind == "ssh" {
@@ -293,6 +316,8 @@ struct SSHHostEditor: View {
                         } else if isNew {
                             Text("可以直接粘贴整条 ssh 命令")
                         }
+                    } else {
+                        Text(passwordHint)
                     }
                 }
 
@@ -332,6 +357,12 @@ struct SSHHostEditor: View {
                 }
             }
             .navigationTitle(isNew ? "添加电脑" : "编辑")
+            .onAppear {
+                guard !isNew else { return }
+                hasPassword = (original.isDesktop && Keychain.contains(original.desktopPasswordKey))
+                    || SSHSavedPassword.remembered(in: model.core).contains { $0.id == original.id }
+            }
+            .onChange(of: kind) { _, _ in password = "" }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -386,11 +417,29 @@ struct SSHHostEditor: View {
         h.user = user.trimmingCharacters(in: .whitespaces)
         h.auth = kind == "ssh" ? auth : "password"
         h.kind = kind
-        if let msg = model.saveSSHHost(h, saved: saved) {
+        if let msg = model.saveSSHHost(h, saved: finishSaving) {
             error = msg
-        } else {
-            dismiss()
         }
+    }
+
+    private func finishSaving(_ kept: SSHHost) {
+        let changed = !isNew && original.desktopPasswordKey != kept.desktopPasswordKey
+        if changed && (original.isDesktop || kept.isDesktop) {
+            if original.isDesktop { Keychain.set(original.desktopPasswordKey, nil) }
+            if hasPassword { model.core?.setSSHPassword(kept.id, password: "") }
+            hasPassword = false
+        }
+        if kept.isDesktop && !password.isEmpty {
+            guard Keychain.set(kept.desktopPasswordKey, password, deviceOnly: true) else {
+                original = kept // retry this record, even if the initial save assigned a new ID
+                error = "电脑已保存，密码未能写入钥匙串。可重试或留空后在连接时输入。"
+                return
+            }
+            if hasPassword { model.core?.setSSHPassword(kept.id, password: "") }
+        }
+        password = ""
+        saved(kept)
+        dismiss()
     }
 }
 

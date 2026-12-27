@@ -129,7 +129,14 @@ func Handshake(raw net.Conn, o Options) (*Conn, error) {
 	if err := c.negotiate(); err != nil {
 		return nil, err
 	}
-	tc := tls.Client(raw, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS10}) // checked by fingerprint above us
+	tc := tls.Client(raw, &tls.Config{
+		InsecureSkipVerify: true, // checked by fingerprint above us
+		MinVersion:         tls.VersionTLS10,
+		// Some Windows RDP servers abort TLS 1.3 before CredSSP unless the
+		// ClientHello advertises ticket support. Scope the cache to this one
+		// connection so separate logins never resume each other's TLS sessions.
+		ClientSessionCache: tls.NewLRUClientSessionCache(1),
+	})
 	if err := tc.Handshake(); err != nil {
 		return nil, fmt.Errorf("rdpconn: TLS: %w", err)
 	}
@@ -536,14 +543,19 @@ func (c *Conn) activate() error {
 		if err != nil {
 			return err
 		}
+		// A Share Control header starts with totalLength, which can have
+		// SEC_LICENSE_PKT (0x80) set. Identify it by length and version/type
+		// before interpreting the first word as Security Header flags.
+		if len(d) >= 6 && int(binary.LittleEndian.Uint16(d)) == len(d) && binary.LittleEndian.Uint16(d[2:])&0xfff0 == 0x10 {
+			if typ, body, ok := shareControl(d); ok && typ == pduDemandActive {
+				return c.confirmActive(body)
+			}
+			continue
+		}
 		if len(d) >= 4 && binary.LittleEndian.Uint16(d)&0x0080 != 0 {
 			if err := checkLicense(d[4:]); err != nil {
 				return err
 			}
-			continue
-		}
-		if typ, body, ok := shareControl(d); ok && typ == pduDemandActive {
-			return c.confirmActive(body)
 		}
 	}
 }
@@ -554,14 +566,17 @@ func checkLicense(b []byte) error {
 	}
 	switch b[0] {
 	case 0xff: // error alert; STATUS_VALID_CLIENT is the usual "no licence needed"
-		if len(b) >= 8 && binary.LittleEndian.Uint32(b[4:]) == 7 {
-			return nil
+		if len(b) < 8 {
+			return errors.New("rdpconn: short licence status")
+		}
+		if code := binary.LittleEndian.Uint32(b[4:]); code != 7 {
+			return fmt.Errorf("rdpconn: server reported licence error 0x%08X", code)
 		}
 		return nil
 	case 0x03: // new licence
 		return nil
 	}
-	return errors.New("rdpconn: the server wants a Remote Desktop licence, which isn't supported")
+	return fmt.Errorf("rdpconn: unsupported Remote Desktop licensing message 0x%02X", b[0])
 }
 
 // shareControl splits a share control header: the PDU type and what follows the header.
@@ -615,7 +630,9 @@ func (c *Conn) capabilities() [][]byte {
 	order = le16(order, 0)
 	order = le16(order, 1)
 	order = le16(order, 0)
-	order = le16(order, 0x0022) // negotiate order support, colour index; no orders below
+	// MS-RDPBCGR 2.2.7.1.3 requires NEGOTIATEORDERSUPPORT and
+	// ZEROBOUNDSDELTASSUPPORT even when the orderSupport array is empty.
+	order = le16(order, 0x0002|0x0008|0x0020)
 	order = append(order, make([]byte, 32)...)
 	order = le16(order, 0)
 	order = le16(order, 0)
@@ -777,6 +794,8 @@ func (e ErrorInfo) Error() string {
 		return "rdpconn: another device signed in to this account"
 	case 12:
 		return "rdpconn: the user signed out"
+	case 0x10ea:
+		return "rdpconn: the server rejected the client's RDP capabilities (0x10EA)"
 	}
 	return fmt.Sprintf("rdpconn: the server ended the session (0x%X)", uint32(e))
 }
@@ -788,7 +807,8 @@ func (c *Conn) Run(onUpdate func(image.Rectangle)) error {
 	for {
 		d, err := c.readPDU(fast)
 		if err != nil {
-			if reason != nil && (errors.Is(err, io.EOF) || errors.Is(err, errDisconnected)) {
+			// Windows may reset the TCP connection immediately after Set Error Info.
+			if reason != nil {
 				return reason
 			}
 			return err
