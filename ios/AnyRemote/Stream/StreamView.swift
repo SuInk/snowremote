@@ -455,6 +455,7 @@ private struct DirectTyping: UIViewRepresentable {
 
     func makeUIView(context: Context) -> KeyCatcher {
         let v = KeyCatcher()
+        v.allowsFocus = active
         v.onResign = {
             if context.coordinator.active.wrappedValue {
                 context.coordinator.active.wrappedValue = false
@@ -468,19 +469,24 @@ private struct DirectTyping: UIViewRepresentable {
         context.coordinator.follow(session, v)
         let forceRefocus = refocus != context.coordinator.lastRefocus
         context.coordinator.lastRefocus = refocus
+        v.allowsFocus = active
         if active {
             if !v.isFirstResponder {
-                DispatchQueue.main.async { _ = v.becomeFirstResponder() }
+                DispatchQueue.main.async {
+                    guard v.allowsFocus else { return }
+                    _ = v.becomeFirstResponder()
+                }
             } else if forceRefocus {
                 // Re-attach the input session after an out-of-process sheet (photos/file picker)
                 // which can leave a hidden UITextField thinking it is still first responder while
                 // the keyboard stops delivering text to it.
                 DispatchQueue.main.async {
+                    guard v.allowsFocus else { return }
                     v.reattachKeyboard()
                 }
             }
-        } else if !active, v.isFirstResponder {
-            DispatchQueue.main.async { _ = v.resignFirstResponder() }
+        } else if v.isFirstResponder {
+            _ = v.resignFirstResponder()
         }
     }
 
@@ -508,6 +514,10 @@ final class KeyCatcher: UITextField, UITextFieldDelegate {
     var onText: ((String) -> Void)?
     var onKey: ((String) -> Void)?
     var onResign: (() -> Void)?
+    /// Only allow becoming first responder while DirectTyping wants the keyboard up.
+    /// Prevents UIKit from auto-restoring a ghost keyboard when a modal picker (photos/files) dismisses.
+    var allowsFocus = true
+    override var canBecomeFirstResponder: Bool { allowsFocus && super.canBecomeFirstResponder }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1583,6 +1593,7 @@ private struct StreamControls<Back: View>: View {
             resumeTypingAfterPicker = true
             typing = false
         }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         if photos { pickingPhotos = true } else { pickingFiles = true }
     }
 

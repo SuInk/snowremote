@@ -6,7 +6,12 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	_ "image/gif"
+	_ "image/jpeg"
 	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
 )
 
 // dibToPNG converts a Windows CF_DIB (BITMAPINFOHEADER + pixels) payload into PNG bytes.
@@ -115,6 +120,10 @@ func pngToDIB(pngData []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return imageToDIB(img)
+}
+
+func imageToDIB(img image.Image) ([]byte, error) {
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
 	if w <= 0 || h <= 0 || w > 16384 || h > 16384 {
@@ -144,4 +153,35 @@ func pngToDIB(pngData []byte) ([]byte, error) {
 		}
 	}
 	return out, nil
+}
+
+// imageFileToClipboardPNGAndDIB loads a single image file (PNG/JPEG/GIF) as both PNG and Windows
+// CF_DIB bytes so Windows apps that accept pasted images (chat boxes, browsers, Electron) get the
+// picture alongside CF_HDROP.
+func imageFileToClipboardPNGAndDIB(path string) (pngData, dibData []byte, ok bool) {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png", ".jpg", ".jpeg", ".gif":
+	default:
+		return nil, nil, false
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) == 0 || len(raw) > 32<<20 {
+		return nil, nil, false
+	}
+	img, format, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil, nil, false
+	}
+	dib, err := imageToDIB(img)
+	if err != nil {
+		return nil, nil, false
+	}
+	if format == "png" {
+		return raw, dib, true
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, dib, true
+	}
+	return buf.Bytes(), dib, true
 }
