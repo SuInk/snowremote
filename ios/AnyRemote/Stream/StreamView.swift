@@ -850,39 +850,47 @@ private struct StreamControls<Back: View>: ToolbarStyling {
         }
     }
 
-    /// One of them, doing what its button in the row does.
+    /// One of them, as a compact icon tile in 更多.
     @ViewBuilder
     private func moreRow(_ item: StreamBarItem) -> some View {
         switch item {
-        case .apps: doRow(item) { switchApps() }
-        case .split: doRow(item, stays: true) { over = .split }
-        case .files: doRow(item, stays: true) { over = .files }
-        case .skydive: doRow(item) {
+        case .apps: doTile(item) { switchApps() }
+        case .split: doTile(item, stays: true) { over = .split }
+        case .files: doTile(item, stays: true) { over = .files }
+        case .skydive: doTile(item) {
             typing = false
             skydive = true
         }
-        case .microphone: doRow(item) { askMic = true }
-        case .voice: doRow(item) { typing = false; voiceCardOpen = true }
-        case .quality: doRow(item, stays: true) { over = .quality }
-        case .pip: doRow(item) { session.pip?.toggle() }
-        case .sound: switchRow(item, $model.soundOn)
-        case .privacy: switchRow(item, $session.privacy)
-        case .network: detailRow(item.title, status, symbol: item.symbol) { networkShown = true }
-        case .home: doRow(item) { homeScreenHelp = true }
+        case .microphone: doTile(item) { askMic = true }
+        case .voice: doTile(item, on: voiceCardOpen || voice.phase != .idle) { typing = false; voiceCardOpen = true }
+        case .quality: doTile(item, stays: true) { over = .quality }
+        case .pip: doTile(item, on: session.inPip) { session.pip?.toggle() }
+        case .sound:
+            Button { model.soundOn.toggle() } label: {
+                PanelTile(symbol: model.soundOn ? "speaker.wave.2" : "speaker.slash", name: item.title, on: model.soundOn)
+            }
+            .buttonStyle(.bouncy)
+        case .privacy:
+            Button { session.privacy.toggle() } label: {
+                PanelTile(symbol: session.privacy ? "eye.slash" : "eye", name: item.title, on: session.privacy)
+            }
+            .buttonStyle(.bouncy)
+        case .network: doTile(item, on: networkPinned) { networkShown = true }
+        case .home: doTile(item) { homeScreenHelp = true }
         case .display, .mouse, .keys, .keyboard, .enter, .rightClick: EmptyView()
-        case .share: ShareLink(item: appLink.url) { rowFace(item.symbol, "分享直达链接") }.buttonStyle(.plain)
+        case .share: ShareLink(item: appLink.url) { PanelTile(symbol: item.symbol, name: item.title) }.buttonStyle(.bouncy)
         }
     }
 
-    private func doRow(_ item: StreamBarItem, stays: Bool = false, _ f: @escaping () -> Void) -> some View {
-        panelRow(item.symbol(os: model.snapshot?.host.os), item.title) {
+    private func doTile(_ item: StreamBarItem, stays: Bool = false, on: Bool = false, _ f: @escaping () -> Void) -> some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
             if !stays { over = nil }
             f()
+        } label: {
+            PanelTile(symbol: item.symbol(os: model.snapshot?.host.os), name: item.title, on: on)
         }
-    }
-
-    private func switchRow(_ item: StreamBarItem, _ on: Binding<Bool>) -> some View {
-        Toggle(isOn: on) { rowFace(item.symbol, item.title) }.tint(.accentColor)
+        .buttonStyle(.bouncy)
     }
 
     // MARK: - Windows of one app
@@ -1550,24 +1558,36 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
         .transition(.panel)
     }
 
-    /// Everything with no button in the row, to use; and the way to put it there.
-    /// A list as in the system's settings. What 屏幕 has isn't here again.
+    /// Everything with no button in the row, as compact icon tiles in a 4-column grid.
     private var morePanel: some View {
         let items = StreamBarItem.more(otherItems)
-        let rows = CGFloat(items.count + 1)
-        let list = VStack(spacing: 0) {
+        let grid = LazyVGrid(columns: columns, spacing: 8) {
             ForEach(items) { item in
                 moreRow(item)
-                Divider().padding(.leading, 40)
             }
-            detailRow("定制工具栏", "", symbol: "slider.horizontal.3", customize)
+            Button(action: customize) {
+                VStack(spacing: 6) {
+                    Image(systemName: "slider.horizontal.3").font(.system(size: 20, weight: .semibold)).frame(height: 26)
+                    Text("定制工具栏").font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                }
+                .foregroundStyle(Color.accentColor)
+                .padding(.horizontal, 4)
+                .frame(maxWidth: .infinity)
+                .frame(height: 70)
+                .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.bouncy)
         }
-        return VStack(spacing: 0) {
+        let rows = CGFloat((items.count + 1 + 3) / 4)
+        return VStack(spacing: 8) {
             heading("更多", left: nil) { over = nil }
-            if turned { list } else {
-                ScrollView { list.padding(.trailing, 4) } // the switches' edge, which it would cut
+            if turned || rows <= 4 {
+                grid
+            } else {
+                ScrollView { grid }
                     .scrollBounceBehavior(.basedOnSize)
-                    .frame(height: min(rows * 47, max(235, viewport.height * 0.7)))
+                    .frame(height: min(rows * 78, max(235, viewport.height * 0.65)))
             }
         }
         .environment(\.colorScheme, .dark)
@@ -1587,10 +1607,14 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
     }
 
     private func doRow(_ item: StreamBarItem, _ perform: @escaping () -> Void) -> some View {
-        panelRow(item.symbol(os: os), item.title) {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
             over = nil
             perform()
+        } label: {
+            PanelTile(symbol: item.symbol(os: os), name: item.title)
         }
+        .buttonStyle(.bouncy)
     }
 
     // MARK: - 定制工具栏
