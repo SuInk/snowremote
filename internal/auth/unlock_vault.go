@@ -5,16 +5,16 @@ import (
 	"crypto/cipher"
 	"crypto/ecdh"
 	"crypto/hpke"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"time"
+
+	"anyremote/internal/envelope"
 )
 
 type savedUnlockVaultItem struct {
@@ -23,9 +23,11 @@ type savedUnlockVaultItem struct {
 	AutoUnlock bool   `json:"auto_unlock"`
 	// Kind is "key" for an escrow key (the computer keeps the password, see unlock_escrow.go), ""
 	// for a password kept here by an older version.
-	Kind       string `json:"kind,omitempty"`
-	Nonce      string `json:"nonce"`
-	Ciphertext string `json:"ciphertext"`
+	Kind string `json:"kind,omitempty"`
+	JWE  string `json:"jwe,omitempty"`
+	// Legacy entries are read only. Saving or changing the preference upgrades them.
+	Nonce      string `json:"nonce,omitempty"`
+	Ciphertext string `json:"ciphertext,omitempty"`
 	UpdatedAt  int64  `json:"updated_at"`
 }
 
@@ -37,7 +39,7 @@ type SavedUnlockMeta struct {
 	UpdatedAt  int64
 }
 
-func (s *Store) localVaultKey() [32]byte {
+func (s *Store) legacyVaultKey() [32]byte {
 	seed := s.identity.PrivateKey.Seed()
 	h := sha256.New()
 	_, _ = h.Write([]byte("anyremote-client-unlock-vault-v1:"))
@@ -48,11 +50,10 @@ func (s *Store) localVaultKey() [32]byte {
 }
 
 func (s *Store) hostUnlockPrivateKey() (*ecdh.PrivateKey, error) {
-	seed := s.identity.PrivateKey.Seed()
-	h := sha256.New()
-	_, _ = h.Write([]byte("anyremote-host-unlock-x25519-v1:"))
-	_, _ = h.Write(seed)
-	raw := h.Sum(nil)
+	raw, err := envelope.Key(s.identity.PrivateKey.Seed(), "anyremote/host-unlock/hpke-x25519/v2")
+	if err != nil {
+		return nil, err
+	}
 	return ecdh.X25519().NewPrivateKey(raw)
 }
 
@@ -147,39 +148,46 @@ func (s *Store) saveUnlockSecret(hostID, hostname, password, kind string, autoUn
 	if password == "" {
 		return errors.New("password cannot be empty")
 	}
-	key := s.localVaultKey()
-	block, err := aes.NewCipher(key[:])
-	if err != nil {
+	item := savedUnlockVaultItem{HostID: hostID, Hostname: hostname, AutoUnlock: autoUnlock, Kind: kind}
+	if err := s.sealVaultItem(&item, password); err != nil {
 		return err
 	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return err
-	}
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return err
-	}
-	aad := []byte("anyremote-vault-host:" + hostID)
-	sealed := gcm.Seal(nil, nonce, []byte(password), aad)
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if hostname == "" {
-		if prev, ok := s.vault[hostID]; ok {
-			hostname = prev.Hostname
+		item.Hostname = s.vault[hostID].Hostname
+	}
+	return s.putVaultItemLocked(item)
+}
+
+// Bind each key to the destination, credential type and automatic-use policy.
+func (it savedUnlockVaultItem) context() string {
+	fields, _ := json.Marshal([]any{"anyremote/unlock-vault/v2", it.HostID, it.Kind, it.AutoUnlock})
+	return string(fields)
+}
+
+func (s *Store) sealVaultItem(it *savedUnlockVaultItem, secret string) error {
+	token, err := envelope.Seal(s.identity.PrivateKey.Seed(), it.context(), []byte(secret))
+	if err != nil {
+		return err
+	}
+	it.JWE, it.Nonce, it.Ciphertext = token, "", ""
+	it.UpdatedAt = time.Now().Unix()
+	return nil
+}
+
+func (s *Store) putVaultItemLocked(it savedUnlockVaultItem) error {
+	prev, ok := s.vault[it.HostID]
+	s.vault[it.HostID] = it
+	if err := s.saveUnlockVaultLocked(); err != nil {
+		if ok {
+			s.vault[it.HostID] = prev
+		} else {
+			delete(s.vault, it.HostID)
 		}
+		return err
 	}
-	s.vault[hostID] = savedUnlockVaultItem{
-		HostID:     hostID,
-		Hostname:   hostname,
-		AutoUnlock: autoUnlock,
-		Kind:       kind,
-		Nonce:      base64.StdEncoding.EncodeToString(nonce),
-		Ciphertext: base64.StdEncoding.EncodeToString(sealed),
-		UpdatedAt:  time.Now().Unix(),
-	}
-	return s.saveUnlockVaultLocked()
+	return nil
 }
 
 // GetUnlockCredential decrypts the saved password for hostID on the client.
@@ -203,25 +211,36 @@ func (s *Store) GetUnlockSecret(hostID string) (secret string, isKey, autoUnlock
 		return "", false, false, false
 	}
 
-	nonce, err1 := base64.StdEncoding.DecodeString(item.Nonce)
-	sealed, err2 := base64.StdEncoding.DecodeString(item.Ciphertext)
-	if err1 != nil || err2 != nil {
-		return "", false, false, false
-	}
-	key := s.localVaultKey()
-	block, err := aes.NewCipher(key[:])
-	if err != nil {
-		return "", false, false, false
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil || len(nonce) != gcm.NonceSize() {
-		return "", false, false, false
-	}
-	plain, err := gcm.Open(nil, nonce, sealed, []byte("anyremote-vault-host:"+hostID))
+	plain, err := s.openVaultItem(hostID, item)
 	if err != nil {
 		return "", false, false, false
 	}
 	return string(plain), item.Kind == "key", item.AutoUnlock, true
+}
+
+func (s *Store) openVaultItem(hostID string, item savedUnlockVaultItem) ([]byte, error) {
+	if item.HostID != hostID {
+		return nil, errors.New("unexpected host")
+	}
+	if item.JWE != "" {
+		return envelope.Open(s.identity.PrivateKey.Seed(), item.context(), item.JWE)
+	}
+	key := s.legacyVaultKey()
+	return openLegacyCredential(key[:], item.Nonce, item.Ciphertext, []byte("anyremote-vault-host:"+hostID))
+}
+
+func openLegacyCredential(key []byte, nonceB64, ciphertext string, aad []byte) ([]byte, error) {
+	nonce, err1 := base64.StdEncoding.DecodeString(nonceB64)
+	sealed, err2 := base64.StdEncoding.DecodeString(ciphertext)
+	block, err := aes.NewCipher(key)
+	if err != nil || err1 != nil || err2 != nil {
+		return nil, errors.New("invalid legacy credential")
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil || len(nonce) != gcm.NonceSize() {
+		return nil, errors.New("invalid legacy nonce")
+	}
+	return gcm.Open(nil, nonce, sealed, aad)
 }
 
 // GetUnlockMeta checks whether a password is saved for hostID without decrypting it.
@@ -246,10 +265,15 @@ func (s *Store) SetAutoUnlock(hostID string, autoUnlock bool) error {
 	if !ok {
 		return errors.New("no saved password for host")
 	}
+	secret, err := s.openVaultItem(hostID, item)
+	if err != nil {
+		return err
+	}
 	item.AutoUnlock = autoUnlock
-	item.UpdatedAt = time.Now().Unix()
-	s.vault[hostID] = item
-	return s.saveUnlockVaultLocked()
+	if err = s.sealVaultItem(&item, string(secret)); err != nil {
+		return err
+	}
+	return s.putVaultItemLocked(item)
 }
 
 // DeleteUnlockCredential removes a saved Mac unlock password from the client vault.
