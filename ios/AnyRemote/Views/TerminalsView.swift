@@ -4,8 +4,6 @@ import SwiftUI
 enum WorkspacePrefs {
     /// Whether app windows are shown alongside terminals in 工作台.
     static let showWindowsKey = "workspaceShowWindows"
-    /// Whether 工作台 groups items by computer (true by default) or shows a flat list.
-    static let groupByComputerKey = "workspaceGroupByComputer"
 }
 
 /// One item in the user-curated 工作台 list (across any computer).
@@ -43,15 +41,7 @@ private enum WorkspaceItem: Identifiable {
     }
 }
 
-private struct WorkspaceGroup: Identifiable {
-    let id: String
-    let name: String
-    let isConnected: Bool
-    let isOnline: Bool
-    let items: [WorkspaceItem]
-}
-
-/// 工作台: user-curated list of apps and terminals across computers, grouped by computer or flat.
+/// 工作台: flat user-curated list of apps and terminals across computers.
 struct WorkspaceView: View {
     @EnvironmentObject private var model: AppModel
     @State private var query = ""
@@ -63,7 +53,6 @@ struct WorkspaceView: View {
     @AppStorage(PinnedApps.key) private var pinnedRaw = "[]"
     @AppStorage("workspaceFlatOrder") private var flatOrderRaw = "[]"
     @AppStorage(WorkspacePrefs.showWindowsKey) private var showWindows = true
-    @AppStorage(WorkspacePrefs.groupByComputerKey) private var groupByComputer = true
 
     private var nothing: Bool {
         connected == nil && model.computers.mine.isEmpty && model.terminalPath.isEmpty
@@ -93,10 +82,6 @@ struct WorkspaceView: View {
                         ToolbarItemGroup(placement: .topBarTrailing) {
                             SearchButton(label: "搜索工作台", searching: $searching)
                             if !flatItems.isEmpty {
-                                Button { withAnimation { groupByComputer.toggle() } } label: {
-                                    Image(systemName: groupByComputer ? "rectangle.3.group" : "list.bullet")
-                                }
-                                .accessibilityLabel(groupByComputer ? "切换为平铺列表" : "按电脑分组")
                                 Button { withAnimation { editing = true } } label: { Image(systemName: "checklist") }
                                     .accessibilityLabel("排序和管理")
                             }
@@ -267,53 +252,6 @@ struct WorkspaceView: View {
         return others.filter { $0.reach != .offline } + others.filter { $0.reach == .offline }
     }
 
-    /// Groups items by computer: currently connected computer first, then online computers, then offline,
-    /// preserving the saved computer list order within each tier.
-    private func groupedItems(from items: [WorkspaceItem]) -> [WorkspaceGroup] {
-        let here = connected?.host.hostID ?? ""
-        let computersByID = Dictionary(uniqueKeysWithValues: model.computers.mine.map { ($0.id, $0) })
-        var buckets: [String: [WorkspaceItem]] = [:]
-        var seenOrder: [String] = []
-        for item in items {
-            if buckets[item.hostID] == nil { seenOrder.append(item.hostID) }
-            buckets[item.hostID, default: []].append(item)
-        }
-
-        var orderedHostIDs: [String] = []
-        if !here.isEmpty, buckets[here] != nil {
-            orderedHostIDs.append(here)
-        }
-        for c in otherComputers where buckets[c.id] != nil && !orderedHostIDs.contains(c.id) {
-            orderedHostIDs.append(c.id)
-        }
-        for id in seenOrder where !orderedHostIDs.contains(id) {
-            orderedHostIDs.append(id)
-        }
-
-        return orderedHostIDs.compactMap { hostID in
-            guard let groupItems = buckets[hostID], !groupItems.isEmpty else { return nil }
-            let computer = computersByID[hostID]
-            let isConn = hostID == here && !here.isEmpty
-            let isOn = isConn || (computer != nil && computer?.reach != .offline)
-            let displayName = (isConn ? connected.map(name(of:)) : nil)
-                ?? computer?.name
-                ?? groupItems.first?.hostName
-                ?? ""
-            return WorkspaceGroup(id: hostID, name: displayName, isConnected: isConn, isOnline: isOn, items: groupItems)
-        }
-    }
-
-    private func moveInGroup(_ group: WorkspaceGroup, from: IndexSet, to: Int, allItems: [WorkspaceItem]) {
-        var groupIDs = group.items.map(\.id)
-        groupIDs.move(fromOffsets: from, toOffset: to)
-        let groupSet = Set(groupIDs)
-        var iter = groupIDs.makeIterator()
-        let merged = allItems.map { item -> String in
-            groupSet.contains(item.id) ? (iter.next() ?? item.id) : item.id
-        }
-        saveOrder(merged)
-    }
-
     private var list: some View {
         let snap = connected
         let q = query.trimmingCharacters(in: .whitespaces)
@@ -349,45 +287,17 @@ struct WorkspaceView: View {
             }
 
             if !items.isEmpty {
-                if groupByComputer {
-                    ForEach(groupedItems(from: items)) { group in
-                        Section {
-                            ForEach(group.items) { item in
-                                row(for: item, query: q, showHost: false)
-                            }
-                            .onMove { from, to in
-                                moveInGroup(group, from: from, to: to, allItems: items)
-                            }
-                            .onDelete { offsets in
-                                for i in offsets { remove(group.items[i]) }
-                            }
-                        } header: {
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(group.isConnected ? Color.green : (group.isOnline ? Color.accentColor : Color.secondary.opacity(0.4)))
-                                    .frame(width: 7, height: 7)
-                                Text(group.name.isEmpty ? "未命名电脑" : group.name)
-                                if group.isConnected {
-                                    Text("已连接")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                        }
+                Section {
+                    ForEach(items) { item in
+                        row(for: item, query: q, showHost: true)
                     }
-                } else {
-                    Section {
-                        ForEach(items) { item in
-                            row(for: item, query: q, showHost: true)
-                        }
-                        .onMove { from, to in
-                            var ids = items.map(\.id)
-                            ids.move(fromOffsets: from, toOffset: to)
-                            saveOrder(ids)
-                        }
-                        .onDelete { offsets in
-                            for i in offsets { remove(items[i]) }
-                        }
+                    .onMove { from, to in
+                        var ids = items.map(\.id)
+                        ids.move(fromOffsets: from, toOffset: to)
+                        saveOrder(ids)
+                    }
+                    .onDelete { offsets in
+                        for i in offsets { remove(items[i]) }
                     }
                 }
             } else if q.isEmpty, let snap {
