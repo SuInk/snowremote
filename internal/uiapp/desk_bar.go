@@ -317,6 +317,9 @@ func (a *App) renderHomeLeftActions(c *ui.Context, d sideDevice, connected bool)
 			a.deviceSel, a.page = d.key, navDevices
 		}
 	case d.kind == devPC:
+		if barButton(c, "dev-hdr-conn", "", nil, tr("连接"), "blue").Clicked() {
+			a.openDevicePage(d, navDevices)
+		}
 		a.deviceMenuButton(c, d, "bar-more")
 	}
 }
@@ -451,6 +454,9 @@ func (a *App) renderBarActions(c *ui.Context, d sideDevice, cur navPage) {
 			a.deviceSel, a.page = d.key, navDevices
 		}
 	case cur == navDevices && d.kind == devPC:
+		if barButton(c, "dev-hdr-conn", "", nil, tr("连接"), "blue").Clicked() {
+			a.openDevicePage(d, navDevices)
+		}
 		a.deviceMenuButton(c, d, "bar-more")
 	}
 	if cur == navDevices || cur == navWindows || cur == navTerminals || cur == navFiles || cur == navPorts || cur == navChat {

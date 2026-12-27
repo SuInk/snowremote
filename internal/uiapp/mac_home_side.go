@@ -49,5 +49,4 @@ func (a *App) renderHomeSideHandle(c *ui.Context, w float32) {
 		}
 		a.saveSettings()
 	}
-	renderGrip(c, h, "home-side-grip", held)
 }

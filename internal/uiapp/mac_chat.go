@@ -106,7 +106,7 @@ type macChatState struct {
 func (a *App) ensureSideTabs() {
 	if len(a.homeSideTabs) == 0 {
 		a.homeSideSeq++
-		a.homeSideTabs = []homeSideTab{{id: a.homeSideSeq, kind: sideTabStats}}
+		a.homeSideTabs = []homeSideTab{{id: a.homeSideSeq, kind: sideTabLauncher}}
 		a.homeSideActive = a.homeSideSeq
 		return
 	}

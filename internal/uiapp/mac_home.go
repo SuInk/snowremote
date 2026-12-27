@@ -13,7 +13,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/draw"
 
+	"anyremote/internal/platform"
 	"anyremote/internal/protocol"
+	"anyremote/internal/tailnet"
 )
 
 // MARK: - A computer's 主页
@@ -123,7 +125,7 @@ func (a *App) homeChatTo(d sideDevice, w float32) chatTo {
 func sideTabMeta(kind sideTabKind) (title, sym string, svg *ui.SVG) {
 	switch kind {
 	case sideTabStats:
-		return tr("性能"), "gauge.with.dots.needle.67percent", svgGauge
+		return tr("连接"), "gauge.with.dots.needle.67percent", svgGauge
 	case sideTabTerm:
 		return tr("终端"), "apple.terminal", svgTerminal
 	case sideTabWindows:
@@ -133,7 +135,7 @@ func sideTabMeta(kind sideTabKind) (title, sym string, svg *ui.SVG) {
 	case sideTabPorts:
 		return tr("端口转发"), "arrow.left.arrow.right", svgArrows
 	case sideTabLauncher:
-		return tr("新标签页"), "plus.square", svgPlus
+		return tr("新标签页"), "plus", svgPlus
 	default:
 		return tr("会话"), "bubble.left.and.text.bubble.right", svgChat
 	}
@@ -159,15 +161,71 @@ func (a *App) homeSideFits(c *ui.Context, d sideDevice) bool {
 	return a.homeSideWidth(c, d) > 0
 }
 
-// renderTopSideHeader renders only the right-aligned sidebar toggle button over the right pane.
+// renderTopSideHeader renders the Antigravity-style multi-tab top bar directly aligned over the
+// right side pane (width == sideW): dynamic tab strip + add button on the left, sidebar toggle on the right.
 func (a *App) renderTopSideHeader(c *ui.Context, d sideDevice, connected bool, sideW float32) {
 	t := c.Theme()
+	a.ensureSideTabs()
 
-	ui.Row(c.Key("home-side-topbar")).Width(sideW).Height(pageBarH).Shrink(0).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("home-side-topbar")).Width(sideW).Height(pageBarH).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key("home-side-tabstrip")).Grow(1).Basis(0).MinWidth(0).Gap(4).AlignItems(ui.Center).Clip().Children(func() {
+			for _, tb := range a.homeSideTabs {
+				tb := tb
+				title, sym, ic := sideTabMeta(tb.kind)
+				active := tb.id == a.homeSideActive
+				canClose := len(a.homeSideTabs) > 1 || tb.kind != sideTabLauncher
+				tabEl := ui.Row(c.Key(fmt.Sprintf("side-tab-%d", tb.id))).Height(28).Padding(0, 6, 0, 9).Radius(8).Gap(5).
+					Shrink(0).AlignItems(ui.Center)
+				if active {
+					bg := ui.RGB(255, 255, 255)
+					if t.Dark {
+						bg = ui.RGBA(255, 255, 255, 0.12)
+					}
+					tabEl.Background(bg)
+				} else if tabEl.Hovered() {
+					tabEl.Background(t.Text.Alpha(0.06))
+				}
+				tabEl.Children(func() {
+					pick := ui.ButtonBase(c.Key(fmt.Sprintf("side-tab-pick-%d", tb.id))).Height(28).Gap(5).AlignItems(ui.Center).
+						Label(tr("侧栏标签 ") + title).FocusRing(false)
+					col := t.TextMuted
+					weight := 400
+					if active {
+						col = t.Text
+						weight = 500
+					}
+					pick.Children(func() {
+						sf(c, sym, ic, 12).Color(col)
+						ui.Text(c, title).FontSize(12).FontWeight(weight).TextColor(col).SingleLine()
+					})
+					if pick.Clicked() {
+						a.homeSideActive = tb.id
+					}
+					if canClose {
+						cls := ui.ButtonBase(c.Key(fmt.Sprintf("side-tab-close-%d", tb.id))).Size(16, 16).Radius(4).Center().
+							Label(tr("关闭侧栏标签")).FocusRing(false)
+						if cls.Hovered() {
+							cls.Background(t.Text.Alpha(0.14))
+						}
+						cls.Children(func() { sf(c, "xmark", svgClose, 9).Color(t.TextMuted) })
+						if cls.Clicked() {
+							a.closeSideTab(tb.id)
+						}
+					}
+				})
+			}
+			if barIcon(c, "home-side-add", "plus", svgPlus, tr("新建右侧标签页"), false).Size(26, 26).Clicked() {
+				a.addSideTab(sideTabLauncher)
+			}
+		})
+
 		b := ui.ButtonBase(c.Key("home-chat-toggle")).Size(30, 30).Radius(8).Shrink(0).Center().
 			Label(tr("收起会话")).Tooltip(tr("收起会话") + " " + keyLabel("⇧\\")).Selected(true).FocusRing(false).Background(t.Text.Alpha(0.14))
 		b.Children(func() {
 			sf(c, "sidebar.right", svgSideRight, 15).Color(t.Text.Alpha(0.85))
+			if a.activeSideTabKind() != sideTabChat && connected && a.chatUnread > 0 {
+				ui.Box(c).Absolute().Right(4).Top(4).Size(6, 6).Radius(3).Background(t.Danger)
+			}
 		})
 		if b.Clicked() {
 			a.showHomeChat(false)
@@ -175,13 +233,240 @@ func (a *App) renderTopSideHeader(c *ui.Context, d sideDevice, connected bool, s
 	})
 }
 
-// renderHomeSideDrawer directly renders the performance stats card without any tab bar.
+// renderHomeSideDrawer renders the active tab inside the right side pane.
 func (a *App) renderHomeSideDrawer(c *ui.Context, d sideDevice, w float32) {
 	t := c.Theme()
+	to := a.homeChatTo(d, w)
+	server := d.kind == devPC && d.pc.server
+	a.ensureSideTabs()
+	curTab := a.activeSideTab()
+	if server && curTab.kind == sideTabWindows {
+		curTab.kind = sideTabLauncher
+	}
+	if curTab.kind == sideTabChat && !a.chatAway(to) {
+		a.chatUnread = 0
+	}
+	borderCol := t.Text.Alpha(0.12)
 	ui.Column(c.Key("home-chat")).FillWidth().Grow(1).Basis(0).MinHeight(0).Radius(16).Clip().
 		Background(glassFill(t)).Border(0.5, t.Text.Alpha(0.14)).Children(func() {
-		a.renderHomeSideStats(c, d, w)
+		switch curTab.kind {
+		case sideTabStats:
+			ui.Scroll(c.Key("home-side-conn-scroll")).Grow(1).Basis(0).FillWidth().Children(func() {
+				ui.Column(c).FillWidth().Padding(14, 14, 16, 14).Gap(6).Children(func() {
+					a.renderHomeSideConn(c, d)
+				})
+			})
+		case sideTabLauncher:
+			a.renderHomeSideLauncher(c, d, to, w)
+		case sideTabTerm:
+			a.renderHomeSideTerminals(c, d, w)
+		case sideTabWindows:
+			a.renderHomeSideWindows(c, d, w)
+		case sideTabFiles:
+			a.renderHomeSideFiles(c, d)
+		case sideTabPorts:
+			a.renderHomeSidePorts(c, d)
+		default:
+			a.renderPinnedClipboardCard(c, to, borderCol)
+			ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(borderCol)
+			a.renderChat(c, to)
+		}
 	})
+}
+
+func (a *App) renderHomeSideSessions(c *ui.Context, d sideDevice) {
+	t := c.Theme()
+	connected := d.kind == devPC && a.conn != nil && a.sideConnected(d.pc)
+	terms := a.homeTermTiles(c, d)
+
+	ui.Text(c, tr("会话")).FontSize(12).FontWeight(500).TextColor(t.TextMuted).Padding(0, 6, 4, 6).SingleLine()
+
+	sessAI := map[string]aiShown{}
+	if connected {
+		for _, s := range a.snapshot.Sessions {
+			if st := a.shown(termKey(s.SessionID), s.AIStatus); st != aiNone {
+				sessAI[s.SessionID] = st
+			}
+		}
+	}
+
+	shown := min(len(terms), 6)
+	for i := range shown {
+		tile := terms[i]
+		b := ui.ButtonBase(c.Key("side-term-"+tile.key)).FillWidth().Height(34).Padding(0, 6).Radius(8).Gap(9).
+			AlignItems(ui.Center).Label(tile.title).FocusRing(false)
+		if b.Hovered() {
+			b.Background(t.Text.Alpha(0.08))
+		}
+		b.Children(func() {
+			sf(c, "apple.terminal", svgTerminal, 13.5).Color(t.Text.Alpha(0.62))
+			ui.Text(c, tile.title).FontSize(13).FontWeight(500).Grow(1).MinWidth(0).SingleLine()
+			if st, ok := sessAI[tile.key]; ok {
+				col := st.color(t)
+				ui.Box(c).Height(20).Padding(0, 7).Radius(6).Shrink(0).Center().Background(col.Alpha(0.18)).Children(func() {
+					ui.Text(c, st.text()).FontSize(11).FontWeight(600).TextColor(col).SingleLine()
+				})
+			}
+			sf(c, "chevron.right", svgChevronRight, 9.5).Color(t.Text.Alpha(0.38))
+		})
+		if b.Clicked() && tile.open != nil {
+			tile.open()
+		}
+	}
+
+	if shown > 0 {
+		ui.Box(c).FillWidth().Height(0.5).Margin(4, 6).Background(t.Text.Alpha(0.08))
+	}
+
+	actionRow := func(key, label string, count int, onClick func()) {
+		b := ui.ButtonBase(c.Key(key)).FillWidth().Height(34).Padding(0, 6).Radius(8).Gap(9).
+			AlignItems(ui.Center).Label(label).FocusRing(false)
+		if b.Hovered() {
+			b.Background(t.Text.Alpha(0.08))
+		}
+		b.Children(func() {
+			sf(c, "plus", svgPlus, 13).Color(t.Text.Alpha(0.62))
+			ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(t.Text.Alpha(0.9)).Grow(1).MinWidth(0).SingleLine()
+			if count > 0 {
+				ui.Text(c, fmt.Sprint(count)).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+			}
+		})
+		if b.Clicked() {
+			onClick()
+		}
+	}
+
+	actionRow("side-new-term", tr("新建终端"), len(terms), func() {
+		a.startNew(d, newTerm)
+	})
+	if a.canNewWindow(d) {
+		actionRow("side-new-win", tr("添加窗口…"), 0, func() {
+			a.startNew(d, newWindow)
+		})
+	}
+}
+
+func (a *App) renderHomeSideTools(c *ui.Context, d sideDevice, w float32) {
+	t := c.Theme()
+	ui.Text(c, tr("工具")).FontSize(12).FontWeight(500).TextColor(t.TextMuted).Padding(0, 6, 4, 6).SingleLine()
+
+	b := ui.ButtonBase(c.Key("side-send-file")).FillWidth().Height(34).Padding(0, 6).Radius(8).Gap(9).
+		AlignItems(ui.Center).Label(tr("发送文件")).FocusRing(false)
+	if b.Hovered() {
+		b.Background(t.Text.Alpha(0.08))
+	}
+	b.Children(func() {
+		sf(c, "square.and.arrow.up", svgUpload, 13.5).Color(t.Text.Alpha(0.68))
+		ui.Text(c, tr("发送文件")).FontSize(13).FontWeight(500).Grow(1).MinWidth(0).SingleLine()
+		sf(c, "chevron.right", svgChevronRight, 9.5).Color(t.Text.Alpha(0.38))
+	})
+	if b.Clicked() {
+		a.pickAndSendFiles(a.homeChatTo(d, w))
+	}
+}
+
+func (a *App) renderHomeSideConn(c *ui.Context, d sideDevice) {
+	t := c.Theme()
+	connected := d.kind == devPC && a.conn != nil && a.sideConnected(d.pc)
+
+	// Quality grade and color from RTT.
+	grade, gradeCol := tr("未连接"), t.TextMuted
+	if connected {
+		switch {
+		case a.rttMs <= 40:
+			grade, gradeCol = tr("优"), t.Success
+		case a.rttMs <= 120:
+			grade, gradeCol = tr("良"), t.Warning
+		default:
+			grade, gradeCol = tr("差"), t.Danger
+		}
+	}
+
+	ui.Row(c).FillWidth().Padding(0, 6, 4, 6).AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Text(c, tr("连接")).FontSize(12).FontWeight(500).TextColor(t.TextMuted).SingleLine()
+		ui.Spacer(c)
+		ui.Box(c).Height(20).Padding(0, 7).Radius(6).Center().Background(gradeCol.Alpha(0.18)).Children(func() {
+			ui.Text(c, grade).FontSize(11).FontWeight(600).TextColor(gradeCol).SingleLine()
+		})
+		if connected {
+			const bars = 12
+			ui.Row(c).Height(16).AlignItems(ui.End).Gap(2).Children(func() {
+				hist := a.rttHistory
+				for i := range bars {
+					var h float32 = 6
+					if len(hist) > 0 {
+						idx := len(hist) - bars + i
+						if idx < 0 {
+							idx = 0
+						}
+						ms := hist[idx]
+						// Lower RTT -> fuller bar height (6..15px) with gentle variation.
+						switch {
+						case ms <= 15:
+							h = 10 + float32((ms+int64(i)*3)%6)
+						case ms <= 60:
+							h = 8 + float32((ms+int64(i)*2)%5)
+						default:
+							h = 5 + float32((ms+int64(i))%4)
+						}
+					} else {
+						h = 8 + float32((i*3)%6)
+					}
+					ui.Box(c).Width(2.5).Height(h).Radius(1.25).Background(gradeCol.Alpha(0.82))
+				}
+			})
+		}
+	})
+
+	routeText := tr("未连接")
+	rttText := "--"
+	if connected {
+		routeText = a.computerRouteSummary(d, true)
+		if a.rtcConnected && !a.settings.ForceTCP && !strings.Contains(routeText, "P2P") {
+			routeText += " P2P"
+		}
+		if a.rttMs > 0 {
+			rttText = fmt.Sprintf("%d ms", a.rttMs)
+		} else if len(a.rttHistory) > 0 {
+			rttText = "< 1 ms"
+		}
+	} else if d.kind == devPC && d.pc.via != "" {
+		routeText = d.pc.via
+	}
+
+	codec := "JPEG"
+	if platform.CanDecodeVideo() {
+		codec = "H264"
+		if platform.CanDecodeHEVC() {
+			codec = "HEVC"
+		}
+	}
+	enc := tr("端到端 · PQ")
+	if connected {
+		if sc := a.conn.StreamCodec(); sc != "" {
+			codec = strings.ToUpper(sc)
+		}
+		if a.conn.Route() == "tailnet" {
+			if host, _, err := splitHost(a.conn.Endpoint()); err == nil {
+				if p, _ := tailnet.PeerPath(host); p == "direct" {
+					enc = "WireGuard · PQ"
+				}
+			}
+		}
+	}
+	qualityText := a.presetShortLabel() + " · " + codec
+
+	kv := func(label, val string) {
+		ui.Row(c).FillWidth().Padding(3, 6).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Text(c, label).FontSize(12.5).TextColor(t.TextMuted).SingleLine()
+			ui.Spacer(c)
+			ui.Text(c, val).FontSize(12.5).FontWeight(500).FontFeatures("tnum").SingleLine()
+		})
+	}
+	kv(tr("路径"), routeText)
+	kv(tr("延迟"), rttText)
+	kv(tr("画质"), qualityText)
+	kv(tr("加密"), enc)
 }
 
 func (a *App) renderHomeSideStats(c *ui.Context, d sideDevice, w float32) {
@@ -240,140 +525,70 @@ func (a *App) renderHomeSideLauncher(c *ui.Context, d sideDevice, to chatTo, w f
 	server := d.kind == devPC && d.pc.server
 	terms := a.homeTermTiles(c, d)
 
-	var wins []struct {
-		app protocol.AppEntry
-		win protocol.WindowInfo
+	type launchTile struct {
+		key   string
+		sym   string
+		svg   *ui.SVG
+		label string
+		count int
+		dot   bool
+		kind  sideTabKind
 	}
-	if connected && !server {
-		for _, app := range a.snapshot.Apps {
-			if app.Category == protocol.CategoryTerminal {
-				continue
-			}
-			for _, win := range app.Windows {
-				wins = append(wins, struct {
-					app protocol.AppEntry
-					win protocol.WindowInfo
-				}{app: app, win: win})
+	tiles := []launchTile{
+		{key: "launch-chat", sym: "bubble.left.and.text.bubble.right", svg: svgChat, label: tr("会话"), dot: connected && a.chatUnread > 0, kind: sideTabChat},
+		{key: "launch-terms", sym: "apple.terminal", svg: svgTerminal, label: tr("终端"), count: len(terms), kind: sideTabTerm},
+		{key: "launch-files", sym: "folder", svg: svgFolder, label: tr("文件"), kind: sideTabFiles},
+		{key: "launch-ports", sym: "arrow.left.arrow.right", svg: svgArrows, label: tr("端口转发"), count: len(a.forwardList()), kind: sideTabPorts},
+		{key: "launch-conn", sym: "gauge.with.dots.needle.67percent", svg: svgGauge, label: tr("连接"), kind: sideTabStats},
+	}
+	if !server {
+		var winCount int
+		if connected {
+			for _, app := range a.snapshot.Apps {
+				if app.Category != protocol.CategoryTerminal {
+					winCount += len(app.Windows)
+				}
 			}
 		}
-	}
-
-	toolRow := func(key, sym string, svg *ui.SVG, label string, count int, dot bool, onClick func()) {
-		b := ui.ButtonBase(c.Key(key)).FillWidth().Height(34).Padding(0, 10).Radius(8).Gap(10).AlignItems(ui.Center).
-			Label(label).FocusRing(false)
-		if b.Hovered() {
-			b.Background(t.Text.Alpha(0.08))
-		}
-		b.Children(func() {
-			sf(c, sym, svg, 14).Color(t.Text.Alpha(0.75))
-			ui.Text(c, label).FontSize(13).FontWeight(500).Grow(1).MinWidth(0).SingleLine()
-			if dot {
-				ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(t.Danger)
-			} else if count > 0 {
-				ui.Box(c).Height(18).Padding(0, 6).Radius(5).Shrink(0).Center().Background(t.Text.Alpha(0.07)).Children(func() {
-					ui.Text(c, fmt.Sprint(count)).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
-				})
-			}
-			sf(c, "chevron.right", svgChevronRight, 9.5).Color(t.TextMuted)
-		})
-		if b.Clicked() {
-			onClick()
-		}
-	}
-
-	sectionHead := func(title string, count int) {
-		ui.Row(c).FillWidth().Padding(10, 10, 2, 10).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).SingleLine()
-			if count > 0 {
-				ui.Box(c).Height(16).Padding(0, 5).Radius(4).Center().Background(t.Text.Alpha(0.07)).Children(func() {
-					ui.Text(c, fmt.Sprint(count)).FontSize(10.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
-				})
-			}
-		})
+		tiles = append(tiles, launchTile{key: "launch-wins", sym: "macwindow", svg: svgWindow, label: tr("窗口"), count: winCount, kind: sideTabWindows})
 	}
 
 	ui.Scroll(c.Key("home-launcher-scroll")).Grow(1).Basis(0).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().Padding(10, 8, 16, 8).Gap(2).Children(func() {
-			toolRow("launch-stats", "gauge.with.dots.needle.67percent", svgGauge, tr("性能"), 0, false, func() {
-				a.activeSideTab().kind = sideTabStats
-			})
-			toolRow("launch-chat", "bubble.left.and.text.bubble.right", svgChat, tr("传输与剪贴板"), 0, connected && a.chatUnread > 0, func() {
-				a.activeSideTab().kind = sideTabChat
-			})
-			toolRow("launch-terms", "apple.terminal", svgTerminal, tr("终端"), len(terms), false, func() {
-				a.activeSideTab().kind = sideTabTerm
-			})
-			if !server {
-				toolRow("launch-wins", "macwindow", svgWindow, tr("窗口"), len(wins), false, func() {
-					a.activeSideTab().kind = sideTabWindows
+		ui.Column(c).FillWidth().Padding(20, 16, 20, 16).Gap(12).Children(func() {
+			ui.Text(c, tr("打开")).FontSize(12.5).FontWeight(500).TextColor(t.TextMuted).SingleLine()
+
+			for i := 0; i < len(tiles); i += 2 {
+				ui.Row(c).FillWidth().Gap(10).Children(func() {
+					for j := i; j < i+2; j++ {
+						if j >= len(tiles) {
+							ui.Box(c).Grow(1).Basis(0)
+							continue
+						}
+						it := tiles[j]
+						b := ui.ButtonBase(c.Key(it.key)).Grow(1).Basis(0).MinWidth(0).Height(78).Radius(12).Padding(13, 14).
+							Label(it.label).FocusRing(false).Background(t.Text.Alpha(0.05)).Border(0.5, t.Text.Alpha(0.09))
+						if b.Hovered() {
+							b.Background(t.Text.Alpha(0.10)).Border(0.5, t.Text.Alpha(0.18))
+						}
+						b.Children(func() {
+							ui.Column(c).Fill().Justify(ui.SpaceBetween).Children(func() {
+								ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+									sf(c, it.sym, it.svg, 15).Color(t.Text.Alpha(0.82))
+									ui.Spacer(c)
+									if it.dot {
+										ui.Box(c).Size(6, 6).Radius(3).Background(t.Danger)
+									} else if it.count > 0 {
+										ui.Text(c, fmt.Sprint(it.count)).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+									}
+								})
+								ui.Text(c, it.label).FontSize(13).FontWeight(500).TextColor(t.Text.Alpha(0.92)).SingleLine()
+							})
+						})
+						if b.Clicked() {
+							a.activeSideTab().kind = it.kind
+						}
+					}
 				})
-			}
-			toolRow("launch-files", "folder", svgFolder, tr("文件"), 0, false, func() {
-				a.activeSideTab().kind = sideTabFiles
-			})
-			toolRow("launch-ports", "arrow.left.arrow.right", svgArrows, tr("端口转发"), len(a.forwardList()), false, func() {
-				a.activeSideTab().kind = sideTabPorts
-			})
-
-			if clip, ok := a.latestRemoteClip(to.ids); ok {
-				sectionHead(tr("电脑当前剪贴板"), 0)
-				b := ui.ButtonBase(c.Key("launch-clip-copy")).FillWidth().Height(32).Padding(0, 10).Radius(8).Gap(8).
-					AlignItems(ui.Center).Label(tr("复制")).FocusRing(false)
-				if b.Hovered() {
-					b.Background(t.Text.Alpha(0.08))
-				}
-				b.Children(func() {
-					sf(c, "doc.on.clipboard", svgClipboard, 12.5).Color(macAccent(t))
-					ui.Text(c, clip.text).FontSize(12).Grow(1).MinWidth(0).SingleLine()
-					ui.Text(c, tr("复制")).FontSize(11).TextColor(macAccent(t)).Shrink(0)
-				})
-				if b.Clicked() {
-					a.copyChatText(c, clip)
-				}
-			}
-
-			if len(terms) > 0 {
-				sectionHead(tr("活动终端"), len(terms))
-				for i, tile := range terms {
-					if i >= 4 {
-						break
-					}
-					tile := tile
-					b := ui.ButtonBase(c.Key("launch-t-"+tile.key)).FillWidth().Height(30).Padding(0, 10).Radius(8).Gap(8).
-						AlignItems(ui.Center).Label(tile.title).FocusRing(false)
-					if b.Hovered() {
-						b.Background(t.Text.Alpha(0.08))
-					}
-					b.Children(func() {
-						ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(t.Success)
-						ui.Text(c, tile.title).FontSize(12).Grow(1).MinWidth(0).SingleLine()
-					})
-					if b.Clicked() {
-						tile.open()
-					}
-				}
-			}
-
-			if len(wins) > 0 {
-				sectionHead(tr("常用窗口"), len(wins))
-				for i, it := range wins {
-					if i >= 4 {
-						break
-					}
-					it := it
-					b := ui.ButtonBase(c.Key(fmt.Sprintf("launch-w-%d", it.win.WindowID))).FillWidth().Height(30).Padding(0, 10).Radius(8).Gap(8).
-						AlignItems(ui.Center).Label(it.app.Name).FocusRing(false)
-					if b.Hovered() {
-						b.Background(t.Text.Alpha(0.08))
-					}
-					b.Children(func() {
-						a.renderAppIcon(c, it.app, 15)
-						ui.Text(c, it.app.Name).FontSize(12).Grow(1).MinWidth(0).SingleLine()
-					})
-					if b.Clicked() {
-						a.openWindowStream(it.win)
-					}
-				}
 			}
 		})
 	})
