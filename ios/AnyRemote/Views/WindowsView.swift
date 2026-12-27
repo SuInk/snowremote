@@ -699,6 +699,7 @@ struct AppRow: View {
     let window: WindowInfo
     var showStatus = false
     var query = ""
+    var hostName = ""
 
     var body: some View {
         let w = window
@@ -713,7 +714,8 @@ struct AppRow: View {
                         Text(found(query, in: app.name)).font(.body.weight(.semibold)).lineLimit(1)
                         if showStatus, let status { AIStatusBadge(status: status) }
                     }
-                    Text(found(query, in: w.minimized ? "已最小化" : w.otherSpace ? "\(subtitle) · 在别的桌面" : subtitle))
+                    let base = w.minimized ? "已最小化" : w.otherSpace ? "\(subtitle) · 在别的桌面" : subtitle
+                    Text(found(query, in: [hostName, base].filter { !$0.isEmpty }.joined(separator: " · ")))
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 8)
