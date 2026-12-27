@@ -35,8 +35,10 @@ func desktopPrefsPage(sub string) string {
 		return "account"
 	case "connlog":
 		return "connections"
+	case "host":
+		return "general"
 	}
-	return "general"
+	return desktopPrefsPages[0]
 }
 
 // desktopPrefsParent is the page the sidebar marks while page is open: itself, unless it opens from another.
@@ -154,6 +156,9 @@ func (a *App) renderConnectPrefs(c *ui.Context) {
 	a.renderPrivacyPrefs(c)
 	if mic := a.micRows(); len(mic) > 0 {
 		prefsSection(c, tr("手机麦克风"), func() { prefsRows(c, mic...) })
+	}
+	if vdd := a.windowsVDDRows(); len(vdd) > 0 {
+		prefsSection(c, tr("虚拟显示器"), func() { prefsRows(c, vdd...) })
 	}
 	prefsSection(c, tr("连接记录"), func() { a.renderConnectionLog(c) })
 }

@@ -2,6 +2,7 @@ package platform
 
 import (
 	"log"
+	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -75,6 +76,7 @@ type phoneFit struct {
 	stay    time.Duration
 
 	turned *turnedScreen // the display that is shown whole
+	vdd    *vddScreen    // optional MttVDD virtual display used instead of turning the physical screen
 }
 
 var winFit phoneFit
@@ -92,7 +94,9 @@ func (f *phoneFit) begin(owner *winStreamCtrl, display uint32, width, height int
 	}
 	f.owner, f.display, f.width, f.height, f.stay = owner, display, width, height, fitStay
 	pw, ph := FitScreenSize(width, height, exact)
-	f.turn(min(pw, ph))
+	if !f.useVDD(pw, ph) {
+		f.turn(min(pw, ph))
+	}
 	f.step(true)
 }
 
@@ -116,7 +120,7 @@ func (f *phoneFit) end(owner *winStreamCtrl) {
 func (f *phoneFit) asIs() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.turned == nil {
+	if f.turned == nil && f.vdd == nil {
 		return
 	}
 	if f.owner == nil {
@@ -129,7 +133,7 @@ func (f *phoneFit) asIs() {
 func (f *phoneFit) holds() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.turned != nil
+	return f.turned != nil || f.vdd != nil
 }
 
 func (f *phoneFit) wait(d time.Duration) {
@@ -168,6 +172,39 @@ func (f *phoneFit) wait(d time.Duration) {
 		again.Reset(stayCheck)
 	})
 	f.goHome = again
+}
+
+// useVDD activates and shapes the optional MttVDD virtual display so the physical screen and its
+// desktop icons stay untouched. Returns false when MttVDD is not installed or cannot be activated.
+func (f *phoneFit) useVDD(pw, ph int) bool {
+	if f.vdd == nil {
+		if !VirtualDisplayAvailable() {
+			return false
+		}
+		if f.turned != nil {
+			f.turned.undo()
+			f.turned = nil
+		}
+		dev, wasActive, err := enableVDD()
+		if err != nil {
+			log.Printf("Windows 图形: 虚拟屏打不开，改用旋转主屏：%v", err)
+			return false
+		}
+		f.vdd = &vddScreen{Dev: dev, WasActive: wasActive}
+		if !wasActive {
+			(&turnedScreen{Dev: dev, Virtual: true}).note()
+		}
+		f.rememberAll()
+		log.Printf("Windows 图形: 已启用虚拟屏 %s 跟随手机", dev)
+	}
+	fitShown.Store(nil)
+	if err := shapeVDD(f.vdd.Dev, pw, ph); err != nil {
+		log.Printf("Windows 图形: 虚拟屏 %s 调分辨率失败：%v", f.vdd.Dev, err)
+	}
+	for _, w := range f.moved {
+		w.base, w.sent, w.tries = fitRect{}, fitRect{}, 0
+	}
+	return true
 }
 
 // turn has the whole display follow the phone: upright or lying, as it is held, and about so many
@@ -235,7 +272,7 @@ func (f *phoneFit) away() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.stay = fitStayAway
-	if f.owner == nil && f.goHome != nil && (len(f.moved) > 0 || f.turned != nil) {
+	if f.owner == nil && f.goHome != nil && (len(f.moved) > 0 || f.turned != nil || f.vdd != nil) {
 		f.wait(fitStayAway)
 	}
 }
@@ -274,6 +311,15 @@ func (f *phoneFit) step(now bool) {
 		return
 	}
 	display, work := toFit(mons[i].rect), toFit(mons[i].work)
+	if f.vdd != nil {
+		for _, m := range mons {
+			if m.devName == f.vdd.Dev {
+				vddDisplay, vddWork := toFit(m.rect), toFit(m.work)
+				fitShown.Store(&fitView{i, f.front(vddDisplay, vddDisplay, vddWork)})
+				return
+			}
+		}
+	}
 	base := phoneRegion(display, f.width, f.height)
 	if f.turned != nil && f.turned.Dev == mons[i].devName {
 		base = display
@@ -301,7 +347,7 @@ func (f *phoneFit) front(display, base, area fitRect) fitRect {
 		return base
 	}
 	win, seen, ok := frameOf(h)
-	if !ok || seen.w <= 0 || seen.overlap(display).w*2 < seen.w { // on another display
+	if !ok || seen.w <= 0 || (f.vdd == nil && seen.overlap(display).w*2 < seen.w) { // on another display
 		return base
 	}
 	const (
@@ -382,38 +428,45 @@ func (f *phoneFit) putBack() {
 		log.Printf("Windows 图形: 屏幕转回来了")
 		time.Sleep(settleTurn) // or windows that follow the display would leave their places again
 	}
-	if len(f.moved) == 0 {
-		return
-	}
-	front, _, _ := pGetForegroundWindow.Call()
-	n := 0
-	for _, h := range slices.Backward(topWindows()) {
-		w := f.moved[h]
-		if w == nil {
-			continue
-		}
-		const async, restoreToMax, hide, normal, maximized, noActivate, minNoActive = 4, 2, 0, 1, 3, 4, 7
-		to := w.was
-		to.Flags |= async
-		if v, _, _ := pIsWindowVisible.Call(h); v == 0 {
-			to.ShowCmd = hide // closed to the tray meanwhile: shown by others, it stays blank
-		} else if v, _, _ := pIsIconic.Call(h); v != 0 {
-			if to.ShowCmd == maximized {
-				to.Flags |= restoreToMax
+	if len(f.moved) > 0 {
+		front, _, _ := pGetForegroundWindow.Call()
+		n := 0
+		for _, h := range slices.Backward(topWindows()) {
+			w := f.moved[h]
+			if w == nil {
+				continue
 			}
-			to.ShowCmd = minNoActive
-		} else if to.ShowCmd == normal {
-			to.ShowCmd = noActivate
+			const async, restoreToMax, hide, normal, maximized, noActivate, minNoActive = 4, 2, 0, 1, 3, 4, 7
+			to := w.was
+			to.Flags |= async
+			if v, _, _ := pIsWindowVisible.Call(h); v == 0 {
+				to.ShowCmd = hide // closed to the tray meanwhile: shown by others, it stays blank
+			} else if v, _, _ := pIsIconic.Call(h); v != 0 {
+				if to.ShowCmd == maximized {
+					to.Flags |= restoreToMax
+				}
+				to.ShowCmd = minNoActive
+			} else if to.ShowCmd == normal {
+				to.ShowCmd = noActivate
+			}
+			if setPlacement(h, &to) {
+				n++
+			}
 		}
-		if setPlacement(h, &to) {
-			n++
+		f.moved = nil
+		if front != 0 {
+			pSetForegroundWindow.Call(front)
 		}
+		log.Printf("Windows 图形: 手机不看了，%d 个窗口放回原处", n)
 	}
-	f.moved = nil
-	if front != 0 {
-		pSetForegroundWindow.Call(front)
+	if f.vdd != nil {
+		f.vdd.undo()
+		f.vdd = nil
+		if p := turnedNote(); p != "" {
+			_ = os.Remove(p)
+		}
+		log.Printf("Windows 图形: 虚拟屏已关闭")
 	}
-	log.Printf("Windows 图形: 手机不看了，%d 个窗口放回原处", n)
 }
 
 func toFit(r winRect) fitRect {

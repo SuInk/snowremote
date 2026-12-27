@@ -1,0 +1,7 @@
+Virtual Display Driver (MttVDD) by VirtualDrivers (MikeTheTech & contributors)
+https://github.com/VirtualDrivers/Virtual-Display-Driver
+Licensed under the MIT License.
+
+The optional Windows component includes the official unmodified signed release
+archives (VirtualDisplayDriver-x64.Driver.Only.zip / ARM64) signed by
+SignPath Foundation.

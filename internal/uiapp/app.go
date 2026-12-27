@@ -108,6 +108,7 @@ type App struct {
 	sshRemember          bool       // the password prompt's 记住密码
 	sshKeyF              sshKeyForm // the 凭证 page's 添加密钥 form
 	micSetup             windowsMicSetup
+	vddSetup             windowsVDDSetup
 	hostAddrOpen         bool       // 本机地址 opened out on the Mac host page
 	signInOpen           bool       // the Mac 登录 dialog
 	signInMore           bool       // the dialog is past its home page, on the password form

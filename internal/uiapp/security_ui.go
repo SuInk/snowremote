@@ -158,6 +158,9 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 			if mic := a.micRows(); len(mic) > 0 {
 				prefsSection(c, tr("手机麦克风"), func() { prefsRows(c, mic...) })
 			}
+			if vdd := a.windowsVDDRows(); len(vdd) > 0 {
+				prefsSection(c, tr("虚拟显示器"), func() { prefsRows(c, vdd...) })
+			}
 		}
 		if a.localHost != nil {
 			groupedCard(c, func() { a.renderMacAddrRow(c) })

@@ -159,11 +159,12 @@ func readableScale(short, points int) (at int) {
 
 // turnedScreen is a display shown to a phone as a whole, and what it was before.
 type turnedScreen struct {
-	Dev    string `json:"display"`
-	Turned bool   `json:"turned"`
-	Scaled bool   `json:"scaled"`
-	Steps  int32  `json:"steps"` // its scale before
-	PID    int    `json:"pid"`
+	Dev     string `json:"display"`
+	Turned  bool   `json:"turned"`
+	Scaled  bool   `json:"scaled"`
+	Steps   int32  `json:"steps"` // its scale before
+	Virtual bool   `json:"virtual,omitempty"`
+	PID     int    `json:"pid"`
 }
 
 func turnedNote() string {
@@ -212,6 +213,9 @@ func (t *turnedScreen) shape(display fitRect, upright bool, points int) error {
 
 // undo has the display as it was.
 func (t *turnedScreen) undo() {
+	if t.Virtual {
+		_ = DisableVirtualDisplay()
+	}
 	if t.Turned {
 		displaysAsSet()
 	}
