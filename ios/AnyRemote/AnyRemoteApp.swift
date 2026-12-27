@@ -101,14 +101,11 @@ struct RootView: View {
                     .padding(.top, 8)
             } else if let n = model.clipNotice, model.streaming == nil {
                 ClipCapsule(text: n).padding(.top, 8)
-            } else if model.clipOffer, model.streaming == nil {
-                ClipOfferCapsule().padding(.top, 8)
             }
         }
         .animation(.spring(response: 0.35), value: model.upload)
         .animation(.spring(response: 0.35), value: model.clipNotice)
         .animation(.spring(response: 0.35), value: model.gotNotice)
-        .animation(.spring(response: 0.35), value: model.clipOffer)
         .sheet(isPresented: Binding(get: { model.portForwardSheet && model.streaming == nil && !model.showComputers }, set: { model.portForwardSheet = $0 })) {
             PortForwardView()
         }

@@ -26,24 +26,12 @@ extension AppModel {
         core?.requestClipboard()
     }
 
-    /// Checks whether the phone's clipboard changed while away without reading its contents (zero prompt).
-    func checkPhoneClipboardChanged() {
-        let pb = UIPasteboard.general
-        let count = pb.changeCount
-        defer { lastSeenPasteboardChangeCount = count }
-        guard let prev = lastSeenPasteboardChangeCount else { return }
-        let syncOn = clipSync(of: connection.host.hostID)
-        guard syncOn, connection.phase == .connected, count != prev, pb.hasStrings else { return }
-        clipOffer = true
-    }
-
     func computerClipboard(_ data: Data) {
         guard let r = try? JSONDecoder().decode([String: String].self, from: data),
               let text = r["text"], !text.isEmpty else { return }
         chat.arrived(text, from: connection.host.hostID)
         guard Self.takesClip(text, sync: clipSync(of: connection.host.hostID)) else { return }
         UIPasteboard.general.string = text
-        lastSeenPasteboardChangeCount = UIPasteboard.general.changeCount
         clipNotice = "已拿到电脑上复制的文字"
     }
 
@@ -92,44 +80,6 @@ struct ClipCapsule: View {
         }
         .font(.footnote.weight(.medium))
         .padding(.horizontal, 14).padding(.vertical, 10)
-        .background(.ultraThinMaterial, in: Capsule())
-        .transition(.move(edge: .top).combined(with: .opacity))
-    }
-}
-
-/// Top capsule shown when new text was copied outside the app: native PasteButton sends with zero iOS prompt.
-struct ClipOfferCapsule: View {
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Text("发现新复制的文字")
-                .font(.footnote.weight(.medium))
-                .lineLimit(1)
-            PasteButton(payloadType: String.self) { strings in
-                let text = strings.joined(separator: "\n")
-                DispatchQueue.main.async {
-                    model.clipOffer = false
-                    model.sendPhoneClipboardToComputer(text)
-                }
-            }
-            .labelStyle(.titleOnly)
-            .buttonBorderShape(.capsule)
-            .controlSize(.mini)
-            Button {
-                model.clipOffer = false
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 24)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("忽略")
-        }
-        .padding(.leading, 14)
-        .padding(.trailing, 8)
-        .padding(.vertical, 7)
         .background(.ultraThinMaterial, in: Capsule())
         .transition(.move(edge: .top).combined(with: .opacity))
     }

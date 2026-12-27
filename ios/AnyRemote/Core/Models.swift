@@ -916,13 +916,20 @@ struct ConnectFailure: Identifiable, Equatable {
         default:
             var t = s.errorMessage
             for p in ["连不上：", "连接失败："] where t.hasPrefix(p) { t.removeFirst(p.count) }
-            label = say("连不上", "Can't connect")
             let self_ = s.errorCode == MobilecoreErrCodeSelf
-            // The core says why in Chinese.
-            reason = say(t, self_ ? "That is this phone." : "The computer may be off, or not on this network.")
+            let reachedHost = t.contains("没在运行")
             offerTailscale = !self_ && !onTailscale
-            tip = self_ ? "" : say("看看电脑是不是开着、连着网。", "Check that it is on and online.")
-            offerSignIn = false
+            offerSignIn = !self_ && signedOut
+            if !self_ && signedOut && !reachedHost {
+                label = say("未登录", "Not signed in")
+                reason = say("当前未登录账号，无法从当前网络连上电脑。", "You're not signed in, so this phone can't reach the computer from this network.")
+                tip = say("未登录时只能在同一个 Wi-Fi 下连接；人在外面的话，登录 AnyRemote 账号或 Tailscale 即可远程连接。如果已在同一个 Wi-Fi 下，请检查电脑是否开机、联网并运行 AnyRemote。", "Without signing in, you can only connect on the same Wi-Fi. Sign in to AnyRemote or Tailscale to connect remotely, or check that the computer is on and running AnyRemote if you're on the same Wi-Fi.")
+            } else {
+                label = say("连不上", "Can't connect")
+                // The core says why in Chinese.
+                reason = say(t, self_ ? "That is this phone." : "The computer may be off, or not on this network.")
+                tip = self_ ? "" : say("看看电脑是不是开着、连着网。", "Check that it is on and online.")
+            }
             answered = false
             offerFeedback = !self_
         }
