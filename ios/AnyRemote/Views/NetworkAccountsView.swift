@@ -121,17 +121,45 @@ struct NetworkAccountsView: View {
     @ViewBuilder private func status(_ st: TailnetStatus) -> some View {
         let up = model.computers.mine.filter(\.found).count
         let ways = st.running || model.wireguard.running
+        let service = model.tailnetShown?.service ?? "Tailscale"
+        let tailnetStarting = model.tailnetOn && !model.tailnetLeaving && (st.state == "starting" || (st.state == "off" && model.tailnetShown != nil))
+        let wgStarting = model.wireguardOn && model.wireguard.state == "starting"
+        let connecting = !ways && (tailnetStarting || wgStarting)
+        let leaving = !ways && model.tailnetLeaving
+
         HStack(spacing: 14) {
-            Image(systemName: ways ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                .font(.system(size: 34))
-                .foregroundStyle(ways ? Color.green : Color.secondary)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(ways ? "在外面也能连上电脑" : "现在只能连同一个 Wi‑Fi 下的电脑").font(.headline)
-                let line = ways ? "\(up) 台电脑在线" : why(st)
-                if line.isEmpty {
-                    ProgressView().controlSize(.small).accessibilityLabel("正在连接")
+            Group {
+                if ways {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 34))
+                        .foregroundStyle(Color.green)
+                } else if connecting || leaving {
+                    ProgressView()
                 } else {
-                    Text(line).font(.subheadline).foregroundStyle(Color.secondary)
+                    let needsAttention = st.state == "error"
+                        || (st.state == "needs_login" && !(st.active ?? "").isEmpty)
+                        || (model.wireguardOn && model.wireguard.state == "error")
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.system(size: 34))
+                        .foregroundStyle(needsAttention ? Color.orange : Color.secondary)
+                }
+            }
+            .frame(width: 34, height: 34)
+
+            VStack(alignment: .leading, spacing: 2) {
+                if ways {
+                    Text("在外面也能连上电脑").font(.headline)
+                    Text("\(up) 台电脑在线").font(.subheadline).foregroundStyle(Color.secondary)
+                } else if leaving {
+                    Text("正在退出 \(service)…").font(.headline)
+                    Text("退出后只能连同一个 Wi‑Fi 下的电脑").font(.subheadline).foregroundStyle(Color.secondary)
+                } else if connecting {
+                    let target = tailnetStarting && wgStarting ? "远程网络" : (tailnetStarting ? service : "WireGuard")
+                    Text("正在连接 \(target)…").font(.headline)
+                    Text("连上后，在外面也能连电脑").font(.subheadline).foregroundStyle(Color.secondary)
+                } else {
+                    Text("现在只能连同一个 Wi‑Fi 下的电脑").font(.headline)
+                    Text(why(st, service: service)).font(.subheadline).foregroundStyle(Color.secondary)
                 }
             }
         }
@@ -141,12 +169,15 @@ struct NetworkAccountsView: View {
         }
     }
 
-    private func why(_ st: TailnetStatus) -> String {
-        if !model.tailnetOn { return "Tailscale 已关闭" }
+    private func why(_ st: TailnetStatus, service: String) -> String {
+        if model.wireguardOn, model.wireguard.state == "error" {
+            return model.wireguard.error ?? "WireGuard 出错了"
+        }
+        if !model.tailnetOn { return "\(service) 已关闭" }
         switch st.state {
-        case "error": return st.error ?? "Tailscale 出错了"
+        case "error": return st.error ?? "\(service) 出错了"
         case "needs_login": return (st.active ?? "").isEmpty ? "登录 Tailscale 后，在外面也能连" : "登录已过期，要重新登录"
-        default: return "" // on its way: spins
+        default: return "登录 Tailscale 后，在外面也能连"
         }
     }
 }
