@@ -230,6 +230,29 @@ func TestUpdatesAndInput(t *testing.T) {
 	if got := srv.read(8); !bytes.Equal(got, []byte{4, 1, 0, 0, 0, 0, 0xff, 0x0d}) {
 		t.Errorf("key %v", got)
 	}
+
+	// A DesktopSize notification clears the framebuffer. A Mac can then
+	// send only changed tiles unless we explicitly request the new screen.
+	sc.SetDeadline(time.Now().Add(3 * time.Second))
+	sc.Write(append([]byte{0, 0, 0, 1}, rectHdr(0, 0, 90, 2, encDesktopSize)...))
+	if got := srv.read(10); !bytes.Equal(got, []byte{3, 0, 0, 0, 0, 0, 0, 90, 0, 2}) {
+		t.Fatalf("after resize: want full 90x2 request, got %v", got)
+	}
+	select {
+	case r := <-updates:
+		t.Fatalf("published empty framebuffer on resize: %v", r)
+	default:
+	}
+	msg = append([]byte{0, 0, 0, 1}, rectHdr(0, 0, 90, 2, encRaw)...)
+	pixels := make([]byte, 90*2*4)
+	pixels[len(pixels)-4] = 255
+	sc.Write(append(msg, pixels...))
+	if got := srv.read(10); got[1] != 1 {
+		t.Fatalf("expected incremental request after repaint, got %v", got)
+	}
+	if r := <-updates; r != image.Rect(0, 0, 90, 2) || at(89, 1) != [3]byte{255, 0, 0} {
+		t.Errorf("incomplete repaint after resize: %v", r)
+	}
 }
 
 func TestPickSecurity(t *testing.T) {

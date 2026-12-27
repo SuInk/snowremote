@@ -1,3 +1,4 @@
+import Combine
 import Mobilecore
 import SwiftUI
 import UIKit
@@ -37,7 +38,7 @@ private final class DesktopSinkBox: NSObject, MobilecoreDesktopSinkProtocol {
     }
 
     func onDesktopFrame(_ width: Int, height: Int, seq: Int64, jpeg: Data?) {
-        guard let jpeg, let img = UIImage(data: jpeg) else { return }
+        guard let jpeg, let img = UIImage(data: jpeg)?.cgImage else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self, let s = self.session, s.attempt == self.attempt else { return }
             let first = s.frame == nil
@@ -47,25 +48,37 @@ private final class DesktopSinkBox: NSObject, MobilecoreDesktopSinkProtocol {
     }
 
     func onDesktopClosed(_ message: String?) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let s = self.session, s.attempt == self.attempt, s.phase == .connected else { return }
+        DispatchQueue.main.async {
+            guard let s = self.session, s.attempt == self.attempt else { return }
+            guard s.phase == .connected || s.phase == .connecting else { return }
             s.phase = .closed(message: message ?? "")
         }
     }
 }
 
-final class RemoteDesktopSession: ObservableObject {
+@MainActor
+final class RemoteDesktopSession: ObservableObject, TypingTarget {
     enum Phase: Equatable {
         case connecting
-        case needPassword(message: String)
+        case needPassword(error: String?)
         case failed(message: String)
         case connected
         case closed(message: String)
     }
 
     @Published var phase: Phase = .connecting
-    @Published var frame: UIImage?
-    var onFirstFrame: ((UIImage) -> Void)?
+    @Published var passwordSaveFailed = false
+    // Frames go straight to the layer. Keep the first even if it precedes the connection result.
+    var frame: CGImage? { didSet { if let frame { onFrame?(frame) } } }
+    var onFrame: ((CGImage) -> Void)?
+    var onFirstFrame: ((CGImage) -> Void)?
+    @Published var command = false
+    var commandChanges: Published<Bool>.Publisher { $command }
+    @Published var pointer = false
+    @Published var turned = false
+    @Published var viewport: CGSize = .zero
+    private(set) var cursor = CGPoint(x: 0.5, y: 0.5)
+    private var wheel = ScrollRest()
     let host: SSHHost
     private let core: MobilecoreCore?
     fileprivate var attempt = 0
@@ -84,21 +97,33 @@ final class RemoteDesktopSession: ObservableObject {
         let n = attempt
         phase = .connecting
         frame = nil
+        cursor = CGPoint(x: 0.5, y: 0.5)
+        wheel = ScrollRest()
         let sink = DesktopSinkBox(session: self, attempt: n)
         let id = host.id
+        let passwordKey = host.desktopPasswordKey
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let json = core.openDesktop(id, password: password, remember: remember, sink: sink)
+            let credential = password.isEmpty ? Keychain.get(passwordKey) ?? "" : password
+            // An empty password still lets the core use credentials remembered by older builds.
+            let json = core.openDesktop(id, password: credential, remember: false, sink: sink)
             let r = (try? JSONDecoder().decode(DesktopResult.self, from: Data(json.utf8))) ?? DesktopResult(code: "error", message: "连接失败")
             DispatchQueue.main.async {
                 guard let self else {
                     if r.ok { core.closeDesktop() }
                     return
                 }
-                guard n == self.attempt else { return }
+                guard n == self.attempt, self.phase == .connecting else { return }
                 if r.ok {
+                    if remember && !password.isEmpty {
+                        if Keychain.set(passwordKey, password, deviceOnly: true) {
+                            core.setSSHPassword(id, password: "")
+                        } else {
+                            self.passwordSaveFailed = true
+                        }
+                    }
                     self.phase = .connected
-                } else if r.code == "need-password" || (r.code == "auth" && !password.isEmpty) {
-                    self.phase = .needPassword(message: r.code == "auth" ? r.message + "，再输一次" : r.message)
+                } else if r.code == "need-password" || r.code == "auth" {
+                    self.phase = .needPassword(error: r.code == "auth" ? r.message : nil)
                 } else {
                     self.phase = .failed(message: r.message.isEmpty ? "连接失败" : r.message)
                 }
@@ -114,6 +139,37 @@ final class RemoteDesktopSession: ObservableObject {
         core.desktopInput(s)
     }
 
+    func key(_ name: String, modifiers: [String] = []) {
+        let mods = command ? StreamKey.held(modifiers) : modifiers
+        if command { command = false }
+        send(["kind": "key_shortcut", "key": name, "modifiers": host.desktopModifiers(mods)])
+    }
+
+    func type(_ text: String, submit: Bool) {
+        if command {
+            command = false
+            if !submit, let k = StreamKey.typed(text) { return key(k.name, modifiers: k.modifiers) }
+        }
+        send(["kind": "ime_text", "text": text, "submit": submit ? "enter" : ""])
+    }
+
+    func mouse(_ kind: String, at p: CGPoint, button: Int = 0) {
+        cursor = p
+        send(["kind": kind, "rx": p.x, "ry": p.y, "button": button])
+    }
+
+    func click(at p: CGPoint, button: Int = 0) {
+        mouse("mouse_down", at: p, button: button)
+        mouse("mouse_up", at: p, button: button)
+    }
+
+    func scroll(at p: CGPoint, dx: Double, dy: Double) {
+        // The native surface reports content movement in points. These protocols take wheel notches.
+        let (x, y) = wheel.take(-dx / 48, -dy / 48)
+        guard x != 0 || y != 0 else { return }
+        send(["kind": "mouse_scroll", "rx": p.x, "ry": p.y, "delta_x": x, "delta_y": y])
+    }
+
     func close() {
         attempt += 1
         let core = self.core
@@ -121,17 +177,60 @@ final class RemoteDesktopSession: ObservableObject {
     }
 }
 
-/// A VNC or RDP server's whole screen on black: tap to click, hold for a right click, drag to drag,
-/// and a row of keys with the keyboard for typing.
+extension SSHHost {
+    // The VNC form asks for a username for macOS Screen Sharing. Password-only VNC
+    // has no OS metadata, so use PC shortcuts unless the Mac login is configured.
+    var desktopOS: String { kind == "rdp" ? "windows" : user.isEmpty ? "linux" : "darwin" }
+
+    func desktopModifiers(_ modifiers: [String]) -> [String] {
+        // StreamKey uses cmd for the platform shortcut modifier. VNC sends it literally as Super.
+        modifiers.map { $0 == "cmd" && StreamKey.pc(desktopOS) ? "ctrl" : $0 }
+    }
+}
+
+private struct DesktopSurface: UIViewRepresentable {
+    let session: RemoteDesktopSession
+    let typing: Bool
+
+    func makeUIView(context: Context) -> RemoteScreenUIView {
+        let v = RemoteScreenUIView()
+        let s = session
+        v.mode = .custom // fit the server's fixed-size desktop without requesting a resize
+        v.accessibilityLabel = "远程桌面"
+        v.isAccessibilityElement = true
+        let show: (CGImage) -> Void = { [weak v] image in
+            let frame = Picture(image)
+            v?.windowPoints = frame.size
+            v?.show(frame)
+        }
+        s.onFrame = show
+        if let frame = s.frame { show(frame) }
+        v.onTap = { s.click(at: $0) }
+        v.onRightClick = { s.click(at: $0, button: 1) }
+        v.onDragBegin = { s.mouse("mouse_down", at: $0) }
+        v.onDragMove = { s.mouse("mouse_drag", at: $0) }
+        v.onDragEnd = { s.mouse("mouse_up", at: $0) }
+        v.onCursor = { s.mouse($1 ? "mouse_drag" : "mouse_move", at: $0) }
+        v.onPointerTap = { s.click(at: s.cursor, button: $0) }
+        v.onScroll = { s.scroll(at: $0, dx: $1, dy: $2) }
+        v.onViewport = { size in DispatchQueue.main.async { s.viewport = size } }
+        return v
+    }
+
+    func updateUIView(_ v: RemoteScreenUIView, context: Context) {
+        v.turned = session.turned
+        v.pointer = session.pointer
+        v.cursor = session.pointer ? session.cursor : nil
+        v.keyboardUp = typing
+    }
+}
+
 struct RemoteDesktopScreen: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @StateObject private var session: RemoteDesktopSession
     @State private var typing = false
-    @State private var text = ""
-    @State private var clearing = false // emptying the field on Enter: not backspaces
-    @State private var dragging = false
-    @FocusState private var focused: Bool
+    @State private var remember = false
 
     init(host: SSHHost, core: MobilecoreCore?) {
         _session = StateObject(wrappedValue: RemoteDesktopSession(host: host, core: core))
@@ -141,77 +240,43 @@ struct RemoteDesktopScreen: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                GeometryReader { geo in
-                    ZStack {
-                        Color.black
-                        if let img = session.frame {
-                            Image(uiImage: img)
-                                .resizable()
-                                .aspectRatio(contentMode: .fit)
-                                .accessibilityLabel("远程桌面")
+            if session.phase == .connected {
+                VStack(spacing: 0) {
+                    DesktopSurface(session: session, typing: typing)
+                    DesktopControls(session: session, typing: $typing, back: { dismiss() })
+                        .background {
+                            DirectTyping(session: session, active: $typing).frame(width: 1, height: 1).opacity(0.01)
                         }
-                        overlay
-                    }
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 8)
-                            .onChanged { v in
-                                if !dragging {
-                                    dragging = true
-                                    send("mouse_down", at: v.startLocation, in: geo.size)
-                                }
-                                send("mouse_drag", at: v.location, in: geo.size)
-                            }
-                            .onEnded { v in
-                                dragging = false
-                                send("mouse_up", at: v.location, in: geo.size)
-                            }
-                    )
-                    .simultaneousGesture(
-                        SpatialTapGesture().onEnded { v in
-                            send("mouse_down", at: v.location, in: geo.size)
-                            send("mouse_up", at: v.location, in: geo.size)
+                }
+                .background(Color.black.ignoresSafeArea())
+                .environment(\.colorScheme, .dark)
+                .toolbar(.hidden, for: .navigationBar)
+            } else {
+                overlay
+                    .navigationTitle(host.displayTitle)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("取消") { dismiss() }
                         }
-                    )
-                    .onLongPressGesture(minimumDuration: 0.5) {
-                        // A right click where the pointer is (the last touch): SwiftUI's long press has no location.
-                        session.send(["kind": "mouse_down", "button": 1])
-                        session.send(["kind": "mouse_up", "button": 1])
                     }
-                }
-                if session.phase == .connected { keyBar }
-            }
-            .background(Color.black)
-            .navigationTitle(host.displayTitle)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button { dismiss() } label: { Image(systemName: "xmark") }
-                        .accessibilityLabel("关闭")
-                }
-                if session.phase == .connected {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button {
-                            typing.toggle()
-                            focused = typing
-                        } label: { Image(systemName: "keyboard") }
-                            .accessibilityLabel("键盘")
-                    }
-                }
             }
         }
+        .alert("已连接，但密码未能保存到钥匙串", isPresented: $session.passwordSaveFailed) {
+            Button("好", role: .cancel) {}
+        }
+        .onChange(of: session.phase) { _, phase in
+            if phase != .connected { typing = false; session.command = false }
+        }
         .onAppear {
-            session.onFirstFrame = { [weak model] img in
-                model?.saveDesktopStill(host.id, image: img)
+            session.onFirstFrame = { [weak model, id = host.id] img in
+                model?.saveDesktopStill(id, image: UIImage(cgImage: img))
             }
             session.connect()
         }
         .onDisappear {
             if let img = session.frame {
-                model.saveDesktopStill(host.id, image: img)
+                model.saveDesktopStill(host.id, image: UIImage(cgImage: img))
             }
             session.close()
         }
@@ -220,13 +285,13 @@ struct RemoteDesktopScreen: View {
     @ViewBuilder private var overlay: some View {
         switch session.phase {
         case .connecting:
-            ProgressView().controlSize(.large).tint(.white).accessibilityLabel("正在连接")
+            ProgressView("正在连接…")
         case let .failed(message):
             notice("没有连上 \(host.displayTitle)", message, button: "重试")
         case let .closed(message):
             notice("连接已断开", message, button: "重新连接")
-        case let .needPassword(message):
-            ServerPasswordPrompt(message: message) { password, remember in
+        case let .needPassword(error):
+            DesktopLoginForm(host: host, error: error, remember: $remember) { password in
                 session.connect(password: password, remember: remember)
             }
         case .connected:
@@ -241,70 +306,57 @@ struct RemoteDesktopScreen: View {
             Button(button) { session.connect() }.buttonStyle(.borderedProminent)
         }
         .padding(20)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Color(white: 0.17)))
-        .foregroundStyle(.white)
-        .padding(20)
     }
+}
 
-    private var keyBar: some View {
-        VStack(spacing: 0) {
-            if typing {
-                TextField("在这里打字", text: $text)
-                    .focused($focused)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.send)
-                    .onChange(of: text) { old, v in
-                        if clearing { clearing = false; return }
-                        // What was added goes as text, what was taken away as backspaces; the field
-                        // is only emptied on Enter, so the keyboard's own copy stays in step.
-                        let same = old.commonPrefix(with: v).count
-                        for _ in 0..<(old.count - same) { session.send(["kind": "key_down", "key": "backspace"]) }
-                        if v.count > same { session.send(["kind": "ime_text", "text": String(v.dropFirst(same))]) }
-                    }
-                    .onSubmit {
-                        session.send(["kind": "key_down", "key": "enter"])
-                        if !text.isEmpty { clearing = true; text = "" }
-                        focused = true
-                    }
-                    .padding(10)
-                    .background(Color(white: 0.11))
-                    .foregroundStyle(.white)
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    key("Esc") { session.send(["kind": "key_down", "key": "escape"]) }
-                    key("Tab") { session.send(["kind": "key_down", "key": "tab"]) }
-                    key("⌫") { session.send(["kind": "key_down", "key": "backspace"]) }
-                    key("↵") { session.send(["kind": "key_down", "key": "enter"]) }
-                    key("←") { session.send(["kind": "key_down", "key": "left"]) }
-                    key("↑") { session.send(["kind": "key_down", "key": "up"]) }
-                    key("↓") { session.send(["kind": "key_down", "key": "down"]) }
-                    key("→") { session.send(["kind": "key_down", "key": "right"]) }
-                    key("滚上") { session.send(["kind": "mouse_scroll", "delta_y": -3]) }
-                    key("滚下") { session.send(["kind": "mouse_scroll", "delta_y": 3]) }
-                    key("Ctrl+Alt+Del") { session.send(["kind": "key_shortcut", "key": "delete", "modifiers": ["ctrl", "alt"]]) }
+/// Match the computer unlock form. Keep the save preference across retries,
+/// but discard the password when leaving this form.
+private struct DesktopLoginForm: View {
+    let host: SSHHost
+    let error: String?
+    @Binding var remember: Bool
+    let connect: (String) -> Void
+    @State private var password = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Form {
+            Section {
+                if !host.user.isEmpty {
+                    LabeledContent("用户名", value: host.user)
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
+                DesktopPasswordField(prompt: "请输入密码", password: $password)
+                    .focused($focused)
+                    .submitLabel(.go)
+                    .onSubmit(submit)
+            } header: {
+                Text(host.kind == "rdp" ? "Windows 远程桌面" : "VNC 屏幕共享")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let error { Text(error).foregroundStyle(.red) }
+                    if host.kind == "rdp" { Text("请使用 Windows 账户密码，不能用 PIN 码。") }
+                }
+            }
+
+            Section {
+                Toggle("记住密码", isOn: $remember)
+            } footer: {
+                Text("开启后，连接成功时将密码保存到本机钥匙串。")
             }
         }
-        .background(Color.black)
+        .scrollDismissesKeyboard(.interactively)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("连接", action: submit).disabled(password.isEmpty)
+            }
+        }
+        .onAppear { focused = true }
     }
 
-    private func key(_ label: String, _ action: @escaping () -> Void) -> some View {
-        Button(label, action: action)
-            .buttonStyle(.bordered)
-            .tint(.white)
-    }
-
-    /// Sends a pointer event at a point of the view, as 0–1 of the picture (fitted and centred).
-    private func send(_ kind: String, at p: CGPoint, in size: CGSize) {
-        guard let img = session.frame, img.size.width > 0, img.size.height > 0 else { return }
-        let scale = min(size.width / img.size.width, size.height / img.size.height)
-        let w = img.size.width * scale, h = img.size.height * scale
-        let x0 = (size.width - w) / 2, y0 = (size.height - h) / 2
-        let rx = min(max((p.x - x0) / w, 0), 1), ry = min(max((p.y - y0) / h, 0), 1)
-        session.send(["kind": kind, "rx": rx, "ry": ry])
+    private func submit() {
+        guard !password.isEmpty else { return }
+        focused = false
+        connect(password)
+        password = ""
     }
 }

@@ -448,8 +448,18 @@ struct StreamView: View {
 /// The phone's own keyboard, typing straight into the computer's window: no text box of its own.
 /// Letters go as they're typed; Chinese and other input methods go once a word is chosen; delete,
 /// return and the caret moved by sliding on the space bar are the computer's.
-private struct DirectTyping: UIViewRepresentable {
-    let session: StreamSession
+@MainActor protocol TypingTarget: AnyObject {
+    var commandChanges: Published<Bool>.Publisher { get }
+    func key(_ name: String, modifiers: [String])
+    func type(_ text: String, submit: Bool)
+}
+
+extension StreamSession: TypingTarget {
+    var commandChanges: Published<Bool>.Publisher { $command }
+}
+
+struct DirectTyping: UIViewRepresentable {
+    let session: any TypingTarget
     @Binding var active: Bool
     var refocus: Int = 0
 
@@ -495,16 +505,16 @@ private struct DirectTyping: UIViewRepresentable {
     @MainActor final class Coordinator {
         var active: Binding<Bool>
         var lastRefocus = 0
-        private weak var session: StreamSession?
+        private weak var session: (any TypingTarget)?
         private var command: AnyCancellable?
         init(active: Binding<Bool>) { self.active = active }
 
-        func follow(_ s: StreamSession, _ v: KeyCatcher) {
+        func follow(_ s: any TypingTarget, _ v: KeyCatcher) {
             guard s !== session else { return }
             session = s
             v.onText = { [weak s] t in s?.type(t, submit: false) }
-            v.onKey = { [weak s] k in s?.key(k) }
-            command = s.$command.removeDuplicates().sink { [weak v] on in v?.letters(on) }
+            v.onKey = { [weak s] k in s?.key(k, modifiers: []) }
+            command = s.commandChanges.removeDuplicates().sink { [weak v] on in v?.letters(on) }
         }
     }
 }
@@ -709,11 +719,13 @@ struct PanelTile: View {
     }
 }
 
+private enum StreamOverlay: Equatable { case more, customize, windows(String), quality, size, split, files, choices(StreamPanel) }
+
 /// The bottom of a remote screen, in one row: 返回, 更多 (everything not in the row, and 定制工具栏), then
 /// the buttons 定制工具栏 put there, as it comes 应用 (the app shown, and the others to go to), 显示 (how
 /// it shows, quality, sound), files, speech and the keyboard. What a button has to choose from opens
 /// above the row, over the picture, whose size stays; the row stays too, the button lit.
-private struct StreamControls<Back: View>: View {
+private struct StreamControls<Back: View>: ToolbarStyling {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var session: StreamSession
     @ObservedObject var active: StreamSession
@@ -730,26 +742,14 @@ private struct StreamControls<Back: View>: View {
     @State private var switching = false
     @State private var networkShown = false
     @AppStorage(NetworkStatus.pinnedKey) private var networkPinned = false
-    /// The row as edited (StreamBarLayout), and its editor.
-    @AppStorage(StreamBarLayout.key) private var savedBar = ""
-    /// What 显示 has, edited the same way.
     /// What is open above the row.
-    @State private var over: Over?
-    /// 定制工具栏: the button tapped (moved with 左移, 右移), and the one being dragged.
-    @State private var picked: StreamBarItem?
-    @State private var held: StreamBarItem?
-    @State private var drag = BarDrag()
-    @State private var rowScroll = ScrollPosition()
-    @GestureState private var dragging = false
-    @Environment(\.verticalSizeClass) private var height
+    @State private var over: StreamOverlay?
     /// 分屏: the window in the lower half, and what puts one there (nil: closes it).
     let below: UInt32?
     /// It is over the picture, not under it.
     let floating: Bool
     let onSplit: (StreamTarget?) -> Void
     @ViewBuilder var back: Back
-
-    private enum Over: Equatable { case more, customize, windows(String), quality, size, split, files, choices(StreamPanel) }
 
     /// 分辨率, being typed.
     @State private var typingSize = false
@@ -760,9 +760,6 @@ private struct StreamControls<Back: View>: View {
     @State private var pickingFiles = false
     @State private var resumeTypingAfterPicker = false
 
-    /// What is above the row: an app's windows over 应用, which they were opened from.
-    private var open: Over? { over ?? panel.map { .choices($0) } }
-
     private func close() {
         panel = nil
         over = nil
@@ -772,47 +769,14 @@ private struct StreamControls<Back: View>: View {
     private var turned: Bool { session.pictureTurned }
 
     var body: some View {
-        VStack(spacing: 0) {
-        Group {
-            if typing, open == nil, layout.hidden.contains(.keys) {
-                typingRow
-            } else if over == .customize {
-                customRow
-            } else {
-            // Side by side while they fit; with more buttons added than that, swiped through.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 0) {
-                    back.named("返回")
-                    moreButton
-                    ForEach(shownItems) { rowButton($0) }
-                }
-                HStack(spacing: 0) {
-                    back.named("返回").frame(width: 42)
-                    moreButton.frame(width: 42)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 0) { ForEach(shownItems) { rowButton($0).frame(width: 46) } }
-                    }
-                }
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 6)
-            .frame(height: streamRowHeight)
-            .environment(\.inGlassBar, true)
-            .barGlass(Capsule())
-            .background(Color.black.opacity(floating ? 0.7 : 0), in: Capsule()) // white on whatever is on the computer's screen
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            }
-        }
-        .overlay(alignment: .bottom) {
-            if let open { above(open).padding(.bottom, streamRowHeight + 12) } // over the row and its margins
-        }
-        }
-        .environment(\.barTurned, turned)
-        .animation(.easeOut(duration: 0.15), value: open)
+        StreamToolbar(typing: $typing, panel: $panel, over: $over, command: $active.command,
+                      pointer: $session.pointer, os: model.snapshot?.host.os, viewport: session.viewport,
+                      turned: turned, floating: floating, useful: useful, key: active.key,
+                      rightClick: { session.click(at: session.cursor, button: 1) },
+                      doubleClick: { session.doubleClick(at: session.cursor) },
+                      back: { back }, appFace: { barFace(on: false) },
+                      extraButton: button, extraRow: moreRow, extraPanel: nativePanel)
         .onChange(of: active.target.id) { _, _ in close() }
-        .onChange(of: typing) { _, on in if on { close() } } // the keyboard needs the room
-        .frame(maxWidth: .infinity)
         .sheet(isPresented: $switching) { SwitcherSheet(current: session.target) }
         .sheet(isPresented: $networkShown) { NetworkStatusSheet(session: session) }
         .alert("分辨率", isPresented: $typingSize) {
@@ -841,20 +805,6 @@ private struct StreamControls<Back: View>: View {
         }
     }
 
-    private var layout: StreamBarLayout { StreamBarLayout(saved: savedBar) }
-
-    /// The row's buttons as edited, less those with nothing to do here. While typing, the button
-    /// that puts the keyboard away is there even when hidden.
-    private var shownItems: [StreamBarItem] {
-        let l = layout
-        return l.order.filter { useful($0) && (!l.hidden.contains($0) || ($0 == .keyboard && typing)) }
-    }
-
-    /// 更多: the others.
-    private var otherItems: [StreamBarItem] {
-        layout.hiddenItems.filter { useful($0) && !($0 == .keyboard && typing) }
-    }
-
     /// Has something to do on this screen.
     private func useful(_ item: StreamBarItem) -> Bool {
         let desktop = session.target.isDesktop
@@ -874,146 +824,18 @@ private struct StreamControls<Back: View>: View {
         }
     }
 
-    /// A button of the row; held, it opens 定制工具栏 (the ones that open a menu open it instead).
     @ViewBuilder
-    private func rowButton(_ item: StreamBarItem) -> some View {
-        switch item {
-        case .share: button(item)
-        default: button(item).simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in customize() })
+    private func nativePanel(_ what: StreamOverlay) -> some View {
+        switch what {
+        case .windows(let id): windowsPanel(id)
+        case .quality: qualityPanel
+        case .size: sizePanel
+        case .split: splitPanel
+        case .files: filesPanel
+        case .choices(.apps): appsPanel
+        case .choices(.display): displayPanel
+        default: EmptyView()
         }
-    }
-
-    private var moreButton: some View {
-        Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            panel = nil
-            over = over == .more ? nil : .more
-        } label: {
-            BarIcon(symbol: "square.grid.2x2", on: over == .more)
-        }
-        .glassButtonStyle()
-        .accessibilityLabel("更多")
-        .accessibilityAddTraits(over == .more ? .isSelected : [])
-        .named("更多")
-    }
-
-    private func customize() {
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        panel = nil
-        picked = nil
-        over = .customize
-    }
-
-    private func change(_ f: (inout StreamBarLayout) -> Void) {
-        var l = layout
-        f(&l)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        withAnimation(.easeOut(duration: 0.15)) { savedBar = l.saved }
-    }
-
-    /// So many places along the row, over those not shown on this screen; how many it went before the row's end.
-    @discardableResult
-    private func move(_ item: StreamBarItem, _ places: Int) -> Int {
-        var l = shownItems
-        guard let i = l.firstIndex(of: item) else { return 0 }
-        let to = min(max(i + places, 0), l.count - 1)
-        guard to != i else { return 0 }
-        l.insert(l.remove(at: i), at: to)
-        change { $0.rearrange(l) }
-        return to - i
-    }
-
-    // MARK: - Above the row
-
-    @ViewBuilder
-    private func above(_ what: Over) -> some View {
-        let content = Group {
-            switch what {
-            case .more: morePanel
-            case .customize: customPanel
-            case .windows(let id): windowsPanel(id)
-            case .quality: qualityPanel
-            case .size: sizePanel
-            case .split: splitPanel
-            case .files: filesPanel
-            case .choices(.apps): appsPanel
-            case .choices(.display): displayPanel
-            case .choices(.mouse): mousePanel
-            case .choices(.keys): keysPanel
-            }
-        }
-        .foregroundStyle(.white)
-        .environment(\.inGlassBar, true)
-        .environment(\.barTurned, false) // turned as a whole
-        .padding(.horizontal, 14)
-        .padding(.top, 4)
-        .padding(.bottom, 14)
-        Group {
-            if turned { // as tall as the phone is wide
-                ViewThatFits(in: .vertical) {
-                    content
-                    ScrollView { content }
-                }
-            } else if height == .compact { // on its side: what doesn't fit is scrolled to
-                ScrollView { content }.frame(maxHeight: 220)
-            } else {
-                content
-            }
-        }
-        .frame(maxWidth: 560)
-        .background(Color(white: 0.11), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .contentShape(Rectangle())
-        .onTapGesture {} // between the buttons: not the picture's
-        .quarterTurned(turned, room: turned ? CGSize(width: min(520, (typing ? 0.5 : 1) * session.viewport.height - 16), height: session.viewport.width - 16) : nil)
-        .padding(.horizontal, 8)
-        .padding(.bottom, 2)
-        .fixedSize(horizontal: false, vertical: true)
-        .animation(Bounce.panel, value: what) // from one to another it grows or shrinks
-        .transition(.panel)
-    }
-
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
-
-    /// A panel's title between the system's own buttons: what is on its left, and the way out.
-    private func heading(_ title: String, left: (String, () -> Void)?, saves: Bool = false, done: @escaping () -> Void) -> some View {
-        HStack(spacing: 8) {
-            HStack {
-                if let left { Button(left.0, action: left.1).lineLimit(1).fixedSize().panelButtonStyle() }
-                Spacer(minLength: 0)
-            }
-            .frame(maxWidth: .infinity)
-            Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1).accessibilityAddTraits(.isHeader)
-            HStack {
-                Spacer(minLength: 0)
-                Button("完成", action: done).fontWeight(.semibold).lineLimit(1).fixedSize().panelButtonStyle()
-            }
-            .frame(maxWidth: .infinity)
-        }
-        .frame(minHeight: 44)
-        .padding(.top, 6)
-    }
-
-    /// Everything with no button in the row, to use; and the way to put it there.
-    /// A list as in the system's settings. What 屏幕 has isn't here again.
-    private var morePanel: some View {
-        let items = StreamBarItem.more(otherItems)
-        let rows = CGFloat(items.count + 1)
-        let list = VStack(spacing: 0) {
-            ForEach(items) { item in
-                moreRow(item)
-                Divider().padding(.leading, 40)
-            }
-            detailRow("定制工具栏", "", symbol: "slider.horizontal.3", customize)
-        }
-        return VStack(spacing: 0) {
-            heading("更多", left: nil) { over = nil }
-            if turned { list } else {
-                ScrollView { list.padding(.trailing, 4) } // the switches' edge, which it would cut
-                    .scrollBounceBehavior(.basedOnSize)
-                    .frame(height: min(rows * 47, max(235, session.viewport.height * 0.7)))
-            }
-        }
-        .environment(\.colorScheme, .dark)
     }
 
     /// One of them, doing what its button in the row does.
@@ -1021,9 +843,6 @@ private struct StreamControls<Back: View>: View {
     private func moreRow(_ item: StreamBarItem) -> some View {
         switch item {
         case .apps: doRow(item) { switchApps() }
-        case .display: doRow(item) { panel = .display }
-        case .mouse: doRow(item) { panel = .mouse }
-        case .keys: doRow(item) { panel = .keys }
         case .split: doRow(item, stays: true) { over = .split }
         case .files: doRow(item, stays: true) { over = .files }
         case .skydive: doRow(item) {
@@ -1032,15 +851,13 @@ private struct StreamControls<Back: View>: View {
         }
         case .microphone: doRow(item) { askMic = true }
         case .voice: doRow(item) { voice.start(model) }
-        case .keyboard: doRow(item) { typing = true }
-        case .enter: doRow(item) { active.key("enter") }
-        case .rightClick: doRow(item) { session.click(at: session.cursor, button: 1) }
         case .quality: doRow(item, stays: true) { over = .quality }
         case .pip: doRow(item) { session.pip?.toggle() }
         case .sound: switchRow(item, $model.soundOn)
         case .privacy: switchRow(item, $session.privacy)
         case .network: detailRow(item.title, status, symbol: item.symbol) { networkShown = true }
         case .home: doRow(item) { homeScreenHelp = true }
+        case .display, .mouse, .keys, .keyboard, .enter, .rightClick: EmptyView()
         case .share: ShareLink(item: appLink.url) { rowFace(item.symbol, "分享直达链接") }.buttonStyle(.plain)
         }
     }
@@ -1054,178 +871,6 @@ private struct StreamControls<Back: View>: View {
 
     private func switchRow(_ item: StreamBarItem, _ on: Binding<Bool>) -> some View {
         Toggle(isOn: on) { rowFace(item.symbol, item.title) }.tint(.accentColor)
-    }
-
-    private func panelRow(_ symbol: String, _ name: String, _ f: @escaping () -> Void) -> some View {
-        Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            f()
-        } label: {
-            rowFace(symbol, name)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func rowFace(_ symbol: String, _ name: String) -> some View {
-        HStack(spacing: 12) {
-            rowIcon(symbol)
-            Text(name).lineLimit(1)
-            Spacer(minLength: 0)
-        }
-        .frame(minHeight: 46)
-        .contentShape(Rectangle())
-    }
-
-    // MARK: - 定制工具栏
-
-    private var customPanel: some View {
-        let shown = shownItems
-        return VStack(spacing: 6) {
-            heading("定制工具栏", left: ("恢复默认", { picked = nil; change { $0 = .standard } }), saves: true) { over = nil }
-            Text(otherItems.isEmpty ? "所有功能都在工具栏上了" : "点一下，加到工具栏")
-                .font(.footnote).foregroundStyle(Color.white.opacity(0.65)).frame(maxWidth: .infinity, alignment: .leading)
-            LazyVGrid(columns: columns, spacing: 8) {
-                ForEach(otherItems) { item in
-                    Button { change { $0.append(item) } } label: {
-                        PanelTile(symbol: item.symbol(os: model.snapshot?.host.os), name: item.title)
-                            .overlay(alignment: .topTrailing) {
-                                Image(systemName: "plus.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, .green)
-                                    .font(.system(size: 18)).padding(5)
-                            }
-                    }
-                    .buttonStyle(.bouncy)
-                    .accessibilityLabel("加上\(item.title)")
-                }
-            }
-            Divider().overlay(Color.white.opacity(0.2))
-            Group {
-                if let p = picked, shown.contains(p) {
-                    HStack(spacing: 8) {
-                        customAction("左移") { move(p, -1) }.disabled(p == shown.first)
-                        customAction("右移") { move(p, 1) }.disabled(p == shown.last)
-                        customAction("去掉", tint: Color(red: 1, green: 0.54, blue: 0.5)) { take(p) }
-                    }
-                } else {
-                    Text("拖动，或点一下选左移、右移")
-                        .font(.footnote).foregroundStyle(Color.white.opacity(0.65)).multilineTextAlignment(.center)
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: 44)
-        }
-    }
-
-    private func customAction(_ name: String, tint: Color = .white, on: Bool = false, _ f: @escaping () -> Void) -> some View {
-        Button(action: f) {
-            Text(name).font(.subheadline).frame(maxWidth: .infinity, minHeight: 44)
-                .background(on ? Color.accentColor : Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(CustomActionStyle(tint: tint))
-    }
-
-    private func take(_ item: StreamBarItem) {
-        if picked == item { picked = nil }
-        change { $0.hide(item) }
-    }
-
-    /// The row while it is changed: 返回 and 更多 stay, the others are tapped, dragged or taken away.
-    private var customRow: some View {
-        GeometryReader { g in
-            let items = shownItems
-            let room = g.size.width - 84
-            let w = max(46, room / CGFloat(max(items.count, 1)))
-            let swiped = w * CGFloat(items.count) > room + 1
-            HStack(spacing: 0) {
-                BarIcon(symbol: "chevron.left").named("返回").frame(width: 42).opacity(0.4).accessibilityHidden(true)
-                BarIcon(symbol: "square.grid.2x2").named("更多").frame(width: 42).opacity(0.4).accessibilityHidden(true)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 0) {
-                        ForEach(Array(items.enumerated()), id: \.element) { i, item in customButton(item, at: i, of: items.count, width: w) }
-                    }
-                    .contentShape(Rectangle())
-                    // On the row, measured in what stays put: a button that changes places takes its own
-                    // measure along, and went back and forth. Dragged at once; held first only where a
-                    // drag swipes the row.
-                    .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .named(BarDrag.space))
-                        .updating($dragging) { _, on, _ in on = true }
-                        .onChanged { drag(from: $0.startLocation.x, to: $0.location.x, width: w) }, isEnabled: !swiped)
-                    .gesture(HoldAndDrag(on: swiped, space: BarDrag.space) { drag(from: $0, to: $0, width: w) } ended: { letGo() })
-                }
-                .coordinateSpace(.named(BarDrag.space))
-                .scrollPosition($rowScroll)
-                .scrollDisabled(!swiped || held != nil)
-                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x } action: { _, x in
-                    drag.scrolled = x
-                    settle(width: w)
-                }
-                // Held at an end of the row, it brings the rest along.
-                .task(id: held) {
-                    while held != nil, !Task.isCancelled {
-                        if let x = drag.scroll(room: room, content: w * CGFloat(items.count)) { rowScroll.scrollTo(x: x) }
-                        try? await Task.sleep(for: .milliseconds(16))
-                    }
-                }
-            }
-            .frame(height: g.size.height)
-        }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 6)
-        .frame(height: streamRowHeight)
-        .barGlass(Capsule())
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .onChange(of: dragging) { _, on in
-            if !on { letGo() }
-        }
-    }
-
-    private func letGo() { withAnimation(.easeOut(duration: 0.15)) { held = nil } }
-
-    private func drag(from start: CGFloat, to x: CGFloat, width: CGFloat) {
-        if held == nil {
-            let items = shownItems
-            let i = drag.pickUp(at: start, width: width)
-            guard items.indices.contains(i) else { return }
-            held = items[i]
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        }
-        drag.finger = x
-        settle(width: width)
-    }
-
-    /// Puts the held button where it is over.
-    private func settle(width: CGFloat) {
-        let items = shownItems
-        guard let held, let i = items.firstIndex(of: held) else { return }
-        let to = drag.place(from: i, count: items.count, width: width)
-        if to != i { move(held, to - i) }
-    }
-
-    private func customButton(_ item: StreamBarItem, at i: Int, of count: Int, width: CGFloat) -> some View {
-        Group {
-            if item == .apps { barFace(on: false) } else { BarIcon(symbol: item.symbol(os: model.snapshot?.host.os)) }
-        }
-        .named(item.title)
-        .frame(width: width, height: streamRowHeight - 4)
-        .background(picked == item ? Color.accentColor : held == item ? Color.white.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(item.title)
-        .accessibilityAddTraits(picked == item ? [.isButton, .isSelected] : .isButton)
-        .onTapGesture { picked = picked == item ? nil : item }
-        .overlay(alignment: .topTrailing) {
-            Button { take(item) } label: {
-                Image(systemName: "minus.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, .red)
-                    .font(.system(size: 16)).frame(width: 20, height: 20, alignment: .topTrailing).contentShape(Rectangle())
-            }
-            .buttonStyle(.bouncyIcon)
-            .accessibilityLabel("去掉\(item.title)")
-        }
-        .accessibilityElement(children: .contain)
-        // Under the finger, at once; the others make room.
-        .offset(x: held == item ? drag.offset(at: i, count: count, width: width) : 0)
-        .transaction { if held == item { $0.animation = nil } }
-        .zIndex(held == item ? 1 : 0)
     }
 
     // MARK: - Windows of one app
@@ -1289,9 +934,6 @@ private struct StreamControls<Back: View>: View {
             .glassButtonStyle()
             .accessibilityLabel("应用，正在看\(session.target.isDesktop ? "整个桌面" + (faceApp.map { "，最前面是 \($0.name)" } ?? "") : session.target.app.name)")
             .named(item.title)
-        case .display: tab(.display, item.symbol, item.title).named(item.title)
-        case .mouse: tab(.mouse, session.pointer ? "cursorarrow" : "hand.point.up.left", "鼠标", name: session.pointer ? "鼠标" : "触摸").named(session.pointer ? "鼠标" : "触摸")
-        case .keys: tab(.keys, item.symbol(os: model.snapshot?.host.os), "按键", name: "快捷键").named("快捷键")
         case .split: opens(.split, below == nil ? "rectangle.split.1x2" : "rectangle.split.1x2.fill", "分屏")
         case .files: opens(.files, "paperclip", "传文件")
         case .skydive: action(item.symbol, item.title) {
@@ -1299,18 +941,6 @@ private struct StreamControls<Back: View>: View {
         }
         case .microphone: action(item.symbol, item.title) { askMic = true }
         case .voice: action("mic", "听写") { voice.start(model) }
-        case .keyboard:
-            Button {
-                typing.toggle()
-            } label: {
-                BarIcon(symbol: typing ? "keyboard.chevron.compact.down" : "keyboard")
-            }
-            .glassButtonStyle()
-            .buttonBorderShape(.circle)
-            .accessibilityLabel(typing ? "收起键盘" : "打字")
-            .named(typing ? "收起" : "键盘")
-        case .enter: action("return", "回车") { active.key("enter") }
-        case .rightClick: action("contextualmenu.and.cursorarrow", "右键") { session.click(at: session.cursor, button: 1) }
         case .quality: opens(.quality, item.symbol, item.title)
         case .pip: action(item.symbol, item.title, on: session.inPip) { session.pip?.toggle() }
         case .sound: action(model.soundOn ? "speaker.wave.2" : "speaker.slash", "声音", on: model.soundOn) { model.soundOn.toggle() }
@@ -1322,6 +952,7 @@ private struct StreamControls<Back: View>: View {
                 .glassButtonStyle()
                 .accessibilityLabel("分享直达链接")
                 .named("分享")
+        case .display, .mouse, .keys, .keyboard, .enter, .rightClick: EmptyView() // shared controls
         }
     }
 
@@ -1339,44 +970,12 @@ private struct StreamControls<Back: View>: View {
     }
 
     /// A button whose choices open above the row; again, it closes them.
-    private func opens(_ what: Over, _ symbol: String, _ name: String) -> some View {
+    private func opens(_ what: StreamOverlay, _ symbol: String, _ name: String) -> some View {
         action(symbol, name, on: over == what && panel == nil) {
             let shown = over == what && panel == nil
             close()
             if !shown { over = what }
         }
-    }
-
-    /// A button that does one thing; lit while what it turns on is on.
-    private func action(_ symbol: String, _ name: String, label: String? = nil, on: Bool = false, _ f: @escaping () -> Void) -> some View {
-        Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            f()
-        } label: {
-            BarIcon(symbol: symbol, on: on)
-        }
-        .glassButtonStyle()
-        .accessibilityLabel(label ?? name)
-        .accessibilityAddTraits(on ? .isSelected : [])
-        .named(name)
-    }
-
-    private func tab(_ p: StreamPanel, _ symbol: String, _ label: String, name: String? = nil) -> some View {
-        Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            over = nil
-            if panel == p {
-                panel = nil
-            } else {
-                panel = p
-            }
-        } label: {
-            BarIcon(symbol: symbol, on: panel == p)
-        }
-        .glassButtonStyle()
-        .buttonBorderShape(.circle)
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(panel == p ? .isSelected : [])
     }
 
     // MARK: - What a button opens
@@ -1518,45 +1117,6 @@ private struct StreamControls<Back: View>: View {
         }
     }
 
-    /// One that opens more.
-    private func detailRow(_ name: String, _ value: String, symbol: String? = nil, _ f: @escaping () -> Void) -> some View {
-        Button(action: f) {
-            HStack(spacing: 12) {
-                if let symbol { rowIcon(symbol) }
-                Text(name).lineLimit(1).fixedSize()
-                Spacer(minLength: 8)
-                Text(value).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-            }
-            .frame(minHeight: 46)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func rowIcon(_ symbol: String) -> some View {
-        Image(systemName: symbol).font(.system(size: 17)).frame(width: 28).accessibilityHidden(true)
-    }
-
-    /// A name and its control, as in the system's settings.
-    private func settingRow(_ name: String, last: Bool = false, @ViewBuilder _ control: () -> some View) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Text(name).lineLimit(1).fixedSize().accessibilityHidden(true)
-                Spacer(minLength: 0)
-                control().frame(maxWidth: 260)
-            }
-            .frame(minHeight: 46)
-            if !last { Divider() }
-        }
-    }
-
-    private func segments<T: Hashable>(_ name: String, _ all: [T], _ picked: Binding<T>, _ title: @escaping (T) -> String) -> some View {
-        Picker(name, selection: picked) { ForEach(all, id: \.self) { Text(title($0)).tag($0) } }
-            .pickerStyle(.segmented).labelsHidden()
-            .sensoryFeedback(.selection, trigger: picked.wrappedValue)
-    }
-
     private func spaceButton(_ name: String, _ step: Int, @ViewBuilder _ label: () -> some View) -> some View {
         Button { model.switchSpace(step) } label: { label().lineLimit(1).fixedSize().frame(maxWidth: step == 0 ? .infinity : 28, minHeight: 20) }
             .panelButtonStyle()
@@ -1638,22 +1198,595 @@ private struct StreamControls<Back: View>: View {
         }
     }
 
+}
+
+/// RDP and VNC have no AnyRemote host. Only local display controls and input are available.
+struct DesktopControls: ToolbarStyling {
+    @ObservedObject var session: RemoteDesktopSession
+    @Binding var typing: Bool
+    let back: () -> Void
+    @State private var panel: StreamPanel?
+    @State private var over: StreamOverlay?
+
+    var body: some View {
+        StreamToolbar(typing: $typing, panel: $panel, over: $over, command: $session.command,
+                      pointer: $session.pointer, os: session.host.desktopOS, viewport: session.viewport,
+                      turned: StreamSession.turns(session.turned, in: session.viewport), floating: false,
+                      useful: { $0.availableOnRemoteDesktop }, key: session.key,
+                      rightClick: { session.click(at: session.cursor, button: 1) },
+                      doubleClick: { for _ in 0..<2 { session.click(at: session.cursor) } },
+                      wheel: { session.send(["kind": "mouse_scroll", "delta_y": $0]) },
+                      extraKeys: [StreamKey(label: "Ctrl+Alt+Del", name: "delete", modifiers: ["ctrl", "alt"])],
+                      back: {
+                          Button(action: back) { BarIcon(symbol: "chevron.left") }
+                              .glassButtonStyle()
+                              .buttonBorderShape(.circle)
+                              .accessibilityLabel("返回")
+                      }, appFace: { EmptyView() }, extraButton: { _ in EmptyView() },
+                      extraRow: { _ in EmptyView() }, extraPanel: { what in
+                          if what == .choices(.display) { displayPanel }
+                      })
+        .onChange(of: panel) { _, now in if now != .keys, !typing { session.command = false } }
+        .onChange(of: typing) { _, up in if !up, panel != .keys { session.command = false } }
+    }
+
+    private var displayPanel: some View {
+        VStack(spacing: 0) {
+            heading("屏幕", left: nil) { panel = nil }
+            settingRow("方向", last: true) {
+                segments("方向", [false, true], $session.turned) { $0 ? "横" : "竖" }
+            }
+        }
+    }
+}
+
+private protocol ToolbarStyling: View {}
+
+private extension ToolbarStyling {
+    var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: 8), count: 4) }
+
+    /// A panel's title between the system's own buttons: what is on its left, and the way out.
+    func heading(_ title: String, left: (String, () -> Void)?, saves: Bool = false, done: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            HStack {
+                if let left { Button(left.0, action: left.1).lineLimit(1).fixedSize().panelButtonStyle() }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity)
+            Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1).accessibilityAddTraits(.isHeader)
+            HStack {
+                Spacer(minLength: 0)
+                Button("完成", action: done).fontWeight(.semibold).lineLimit(1).fixedSize().panelButtonStyle()
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .frame(minHeight: 44)
+        .padding(.top, 6)
+    }
+
+    func panelRow(_ symbol: String, _ name: String, _ f: @escaping () -> Void) -> some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            f()
+        } label: {
+            rowFace(symbol, name)
+        }
+        .buttonStyle(.plain)
+    }
+
+    func rowFace(_ symbol: String, _ name: String) -> some View {
+        HStack(spacing: 12) {
+            rowIcon(symbol)
+            Text(name).lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 46)
+        .contentShape(Rectangle())
+    }
+
+    /// A button that does one thing; lit while what it turns on is on.
+    func action(_ symbol: String, _ name: String, label: String? = nil, on: Bool = false, _ f: @escaping () -> Void) -> some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            f()
+        } label: {
+            BarIcon(symbol: symbol, on: on)
+        }
+        .glassButtonStyle()
+        .accessibilityLabel(label ?? name)
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .named(name)
+    }
+
+    /// One that opens more.
+    func detailRow(_ name: String, _ value: String, symbol: String? = nil, _ f: @escaping () -> Void) -> some View {
+        Button(action: f) {
+            HStack(spacing: 12) {
+                if let symbol { rowIcon(symbol) }
+                Text(name).lineLimit(1).fixedSize()
+                Spacer(minLength: 8)
+                Text(value).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .frame(minHeight: 46)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    func rowIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.system(size: 17)).frame(width: 28).accessibilityHidden(true)
+    }
+
+    /// A name and its control, as in the system's settings.
+    func settingRow(_ name: String, last: Bool = false, @ViewBuilder _ control: () -> some View) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Text(name).lineLimit(1).fixedSize().accessibilityHidden(true)
+                Spacer(minLength: 0)
+                control().frame(maxWidth: 260)
+            }
+            .frame(minHeight: 46)
+            if !last { Divider() }
+        }
+    }
+
+    func segments<T: Hashable>(_ name: String, _ all: [T], _ picked: Binding<T>, _ title: @escaping (T) -> String) -> some View {
+        Picker(name, selection: picked) { ForEach(all, id: \.self) { Text(title($0)).tag($0) } }
+            .pickerStyle(.segmented).labelsHidden()
+            .sensoryFeedback(.selection, trigger: picked.wrappedValue)
+    }
+}
+
+/// The same row, editor and input panels for all desktop protocols. The native stream supplies
+/// additional controls (apps, files, audio, etc.) that need the AnyRemote host.
+private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow: View, ExtraPanel: View>: ToolbarStyling {
+    @Binding var typing: Bool
+    @Binding var panel: StreamPanel?
+    @Binding var over: StreamOverlay?
+    @Binding var command: Bool
+    @Binding var pointer: Bool
+    let os: String?
+    let viewport: CGSize
+    let turned: Bool
+    let floating: Bool
+    let useful: (StreamBarItem) -> Bool
+    let key: (String, [String]) -> Void
+    let rightClick: () -> Void
+    let doubleClick: () -> Void
+    var wheel: ((Int) -> Void)? = nil
+    var extraKeys: [StreamKey] = []
+    @ViewBuilder let back: () -> Back
+    @ViewBuilder let appFace: () -> Face
+    @ViewBuilder let extraButton: (StreamBarItem) -> ExtraButton
+    @ViewBuilder let extraRow: (StreamBarItem) -> ExtraRow
+    @ViewBuilder let extraPanel: (StreamOverlay) -> ExtraPanel
+
+    /// The row as edited (StreamBarLayout), and its editor.
+    @AppStorage(StreamBarLayout.key) private var savedBar = ""
+    /// 定制工具栏: the button tapped (moved with 左移, 右移), and the one being dragged.
+    @State private var picked: StreamBarItem?
+    @State private var held: StreamBarItem?
+    @State private var drag = BarDrag()
+    @State private var rowScroll = ScrollPosition()
+    @GestureState private var dragging = false
+    @Environment(\.verticalSizeClass) private var height
+
+    /// What is above the row: an app's windows over 应用, which they were opened from.
+    private var open: StreamOverlay? { over ?? panel.map { .choices($0) } }
+
+    private func close() {
+        panel = nil
+        over = nil
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+        Group {
+            if typing, open == nil, layout.hidden.contains(.keys) {
+                typingRow
+            } else if over == .customize {
+                customRow
+            } else {
+            // Side by side while they fit; with more buttons added than that, swiped through.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 0) {
+                    back().named("返回")
+                    moreButton
+                    ForEach(shownItems) { rowButton($0) }
+                }
+                HStack(spacing: 0) {
+                    back().named("返回").frame(width: 42)
+                    moreButton.frame(width: 42)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 0) { ForEach(shownItems) { rowButton($0).frame(width: 46) } }
+                    }
+                }
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6)
+            .frame(height: streamRowHeight)
+            .environment(\.inGlassBar, true)
+            .barGlass(Capsule())
+            .background(Color.black.opacity(floating ? 0.7 : 0), in: Capsule()) // white on whatever is on the computer's screen
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let open { above(open).padding(.bottom, streamRowHeight + 12) } // over the row and its margins
+        }
+        }
+        .environment(\.barTurned, turned)
+        .animation(.easeOut(duration: 0.15), value: open)
+        .onChange(of: typing) { _, on in if on { close() } } // the keyboard needs the room
+        .frame(maxWidth: .infinity)
+    }
+
+    private var layout: StreamBarLayout { StreamBarLayout(saved: savedBar) }
+
+    /// The row's buttons as edited, less those with nothing to do here. While typing, the button
+    /// that puts the keyboard away is there even when hidden.
+    private var shownItems: [StreamBarItem] {
+        let l = layout
+        return l.order.filter { useful($0) && (!l.hidden.contains($0) || ($0 == .keyboard && typing)) }
+    }
+
+    /// 更多: the others.
+    private var otherItems: [StreamBarItem] {
+        layout.hiddenItems.filter { useful($0) && !($0 == .keyboard && typing) }
+    }
+
+    /// A button of the row; held, it opens 定制工具栏 (the ones that open a menu open it instead).
+    @ViewBuilder
+    private func rowButton(_ item: StreamBarItem) -> some View {
+        switch item {
+        case .share: button(item)
+        default: button(item).simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in customize() })
+        }
+    }
+
+    private var moreButton: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            panel = nil
+            over = over == .more ? nil : .more
+        } label: {
+            BarIcon(symbol: "square.grid.2x2", on: over == .more)
+        }
+        .glassButtonStyle()
+        .accessibilityLabel("更多")
+        .accessibilityAddTraits(over == .more ? .isSelected : [])
+        .named("更多")
+    }
+
+    private func customize() {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        panel = nil
+        picked = nil
+        over = .customize
+    }
+
+    private func change(_ f: (inout StreamBarLayout) -> Void) {
+        var l = layout
+        f(&l)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        withAnimation(.easeOut(duration: 0.15)) { savedBar = l.saved }
+    }
+
+    /// So many places along the row, over those not shown on this screen; how many it went before the row's end.
+    @discardableResult
+    private func move(_ item: StreamBarItem, _ places: Int) -> Int {
+        var l = shownItems
+        guard let i = l.firstIndex(of: item) else { return 0 }
+        let to = min(max(i + places, 0), l.count - 1)
+        guard to != i else { return 0 }
+        l.insert(l.remove(at: i), at: to)
+        change { $0.rearrange(l) }
+        return to - i
+    }
+
+    // MARK: - Above the row
+
+    @ViewBuilder
+    private func above(_ what: StreamOverlay) -> some View {
+        let content = Group {
+            switch what {
+            case .more: morePanel
+            case .customize: customPanel
+            case .choices(.mouse): mousePanel
+            case .choices(.keys): keysPanel
+            default: extraPanel(what)
+            }
+        }
+        .foregroundStyle(.white)
+        .environment(\.inGlassBar, true)
+        .environment(\.barTurned, false) // turned as a whole
+        .padding(.horizontal, 14)
+        .padding(.top, 4)
+        .padding(.bottom, 14)
+        Group {
+            if turned { // as tall as the phone is wide
+                ViewThatFits(in: .vertical) {
+                    content
+                    ScrollView { content }
+                }
+            } else if height == .compact { // on its side: what doesn't fit is scrolled to
+                ScrollView { content }.frame(maxHeight: 220)
+            } else {
+                content
+            }
+        }
+        .frame(maxWidth: 560)
+        .background(Color(white: 0.11), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture {} // between the buttons: not the picture's
+        .quarterTurned(turned, room: turned ? CGSize(width: min(520, (typing ? 0.5 : 1) * viewport.height - 16), height: viewport.width - 16) : nil)
+        .padding(.horizontal, 8)
+        .padding(.bottom, 2)
+        .fixedSize(horizontal: false, vertical: true)
+        .animation(Bounce.panel, value: what) // from one to another it grows or shrinks
+        .transition(.panel)
+    }
+
+    /// Everything with no button in the row, to use; and the way to put it there.
+    /// A list as in the system's settings. What 屏幕 has isn't here again.
+    private var morePanel: some View {
+        let items = StreamBarItem.more(otherItems)
+        let rows = CGFloat(items.count + 1)
+        let list = VStack(spacing: 0) {
+            ForEach(items) { item in
+                moreRow(item)
+                Divider().padding(.leading, 40)
+            }
+            detailRow("定制工具栏", "", symbol: "slider.horizontal.3", customize)
+        }
+        return VStack(spacing: 0) {
+            heading("更多", left: nil) { over = nil }
+            if turned { list } else {
+                ScrollView { list.padding(.trailing, 4) } // the switches' edge, which it would cut
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(height: min(rows * 47, max(235, viewport.height * 0.7)))
+            }
+        }
+        .environment(\.colorScheme, .dark)
+    }
+
+    @ViewBuilder
+    private func moreRow(_ item: StreamBarItem) -> some View {
+        switch item {
+        case .display: doRow(item) { panel = .display }
+        case .mouse: doRow(item) { panel = .mouse }
+        case .keys: doRow(item) { panel = .keys }
+        case .keyboard: doRow(item) { typing = true }
+        case .enter: doRow(item) { key("enter", []) }
+        case .rightClick: doRow(item, rightClick)
+        default: extraRow(item)
+        }
+    }
+
+    private func doRow(_ item: StreamBarItem, _ perform: @escaping () -> Void) -> some View {
+        panelRow(item.symbol(os: os), item.title) {
+            over = nil
+            perform()
+        }
+    }
+
+    // MARK: - 定制工具栏
+
+    private var customPanel: some View {
+        let shown = shownItems
+        return VStack(spacing: 6) {
+            heading("定制工具栏", left: ("恢复默认", { picked = nil; change { $0 = .standard } }), saves: true) { over = nil }
+            Text(otherItems.isEmpty ? "所有功能都在工具栏上了" : "点一下，加到工具栏")
+                .font(.footnote).foregroundStyle(Color.white.opacity(0.65)).frame(maxWidth: .infinity, alignment: .leading)
+            LazyVGrid(columns: columns, spacing: 8) {
+                ForEach(otherItems) { item in
+                    Button { change { $0.append(item) } } label: {
+                        PanelTile(symbol: item.symbol(os: os), name: item.title)
+                            .overlay(alignment: .topTrailing) {
+                                Image(systemName: "plus.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, .green)
+                                    .font(.system(size: 18)).padding(5)
+                            }
+                    }
+                    .buttonStyle(.bouncy)
+                    .accessibilityLabel("加上\(item.title)")
+                }
+            }
+            Divider().overlay(Color.white.opacity(0.2))
+            Group {
+                if let p = picked, shown.contains(p) {
+                    HStack(spacing: 8) {
+                        customAction("左移") { move(p, -1) }.disabled(p == shown.first)
+                        customAction("右移") { move(p, 1) }.disabled(p == shown.last)
+                        customAction("去掉", tint: Color(red: 1, green: 0.54, blue: 0.5)) { take(p) }
+                    }
+                } else {
+                    Text("拖动，或点一下选左移、右移")
+                        .font(.footnote).foregroundStyle(Color.white.opacity(0.65)).multilineTextAlignment(.center)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+        }
+    }
+
+    private func customAction(_ name: String, tint: Color = .white, on: Bool = false, _ f: @escaping () -> Void) -> some View {
+        Button(action: f) {
+            Text(name).font(.subheadline).lineLimit(1).minimumScaleFactor(0.65).frame(maxWidth: .infinity, minHeight: 44)
+                .background(on ? Color.accentColor : Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(CustomActionStyle(tint: tint))
+    }
+
+    private func take(_ item: StreamBarItem) {
+        if picked == item { picked = nil }
+        change { $0.hide(item) }
+    }
+
+    /// The row while it is changed: 返回 and 更多 stay, the others are tapped, dragged or taken away.
+    private var customRow: some View {
+        GeometryReader { g in
+            let items = shownItems
+            let room = g.size.width - 84
+            let w = max(46, room / CGFloat(max(items.count, 1)))
+            let swiped = w * CGFloat(items.count) > room + 1
+            HStack(spacing: 0) {
+                BarIcon(symbol: "chevron.left").named("返回").frame(width: 42).opacity(0.4).accessibilityHidden(true)
+                BarIcon(symbol: "square.grid.2x2").named("更多").frame(width: 42).opacity(0.4).accessibilityHidden(true)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 0) {
+                        ForEach(Array(items.enumerated()), id: \.element) { i, item in customButton(item, at: i, of: items.count, width: w) }
+                    }
+                    .contentShape(Rectangle())
+                    // On the row, measured in what stays put: a button that changes places takes its own
+                    // measure along, and went back and forth. Dragged at once; held first only where a
+                    // drag swipes the row.
+                    .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .named(BarDrag.space))
+                        .updating($dragging) { _, on, _ in on = true }
+                        .onChanged { drag(from: $0.startLocation.x, to: $0.location.x, width: w) }, isEnabled: !swiped)
+                    .gesture(HoldAndDrag(on: swiped, space: BarDrag.space) { drag(from: $0, to: $0, width: w) } ended: { letGo() })
+                }
+                .coordinateSpace(.named(BarDrag.space))
+                .scrollPosition($rowScroll)
+                .scrollDisabled(!swiped || held != nil)
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x } action: { _, x in
+                    drag.scrolled = x
+                    settle(width: w)
+                }
+                // Held at an end of the row, it brings the rest along.
+                .task(id: held) {
+                    while held != nil, !Task.isCancelled {
+                        if let x = drag.scroll(room: room, content: w * CGFloat(items.count)) { rowScroll.scrollTo(x: x) }
+                        try? await Task.sleep(for: .milliseconds(16))
+                    }
+                }
+            }
+            .frame(height: g.size.height)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 6)
+        .frame(height: streamRowHeight)
+        .barGlass(Capsule())
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .onChange(of: dragging) { _, on in
+            if !on { letGo() }
+        }
+    }
+
+    private func letGo() { withAnimation(.easeOut(duration: 0.15)) { held = nil } }
+
+    private func drag(from start: CGFloat, to x: CGFloat, width: CGFloat) {
+        if held == nil {
+            let items = shownItems
+            let i = drag.pickUp(at: start, width: width)
+            guard items.indices.contains(i) else { return }
+            held = items[i]
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        }
+        drag.finger = x
+        settle(width: width)
+    }
+
+    /// Puts the held button where it is over.
+    private func settle(width: CGFloat) {
+        let items = shownItems
+        guard let held, let i = items.firstIndex(of: held) else { return }
+        let to = drag.place(from: i, count: items.count, width: width)
+        if to != i { move(held, to - i) }
+    }
+
+    private func customButton(_ item: StreamBarItem, at i: Int, of count: Int, width: CGFloat) -> some View {
+        Group {
+            if item == .apps { appFace() } else { BarIcon(symbol: item.symbol(os: os)) }
+        }
+        .named(item.title)
+        .frame(width: width, height: streamRowHeight - 4)
+        .background(picked == item ? Color.accentColor : held == item ? Color.white.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(item.title)
+        .accessibilityAddTraits(picked == item ? [.isButton, .isSelected] : .isButton)
+        .onTapGesture { picked = picked == item ? nil : item }
+        .overlay(alignment: .topTrailing) {
+            Button { take(item) } label: {
+                Image(systemName: "minus.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, .red)
+                    .font(.system(size: 16)).frame(width: 20, height: 20, alignment: .topTrailing).contentShape(Rectangle())
+            }
+            .buttonStyle(.bouncyIcon)
+            .accessibilityLabel("去掉\(item.title)")
+        }
+        .accessibilityElement(children: .contain)
+        // Under the finger, at once; the others make room.
+        .offset(x: held == item ? drag.offset(at: i, count: count, width: width) : 0)
+        .transaction { if held == item { $0.animation = nil } }
+        .zIndex(held == item ? 1 : 0)
+    }
+
+    @ViewBuilder
+    private func button(_ item: StreamBarItem) -> some View {
+        switch item {
+        case .display: tab(.display, item.symbol, item.title).named(item.title)
+        case .mouse: tab(.mouse, pointer ? "cursorarrow" : "hand.point.up.left", "鼠标", name: pointer ? "鼠标" : "触摸").named(pointer ? "鼠标" : "触摸")
+        case .keys: tab(.keys, item.symbol(os: os), "按键", name: "快捷键").named("快捷键")
+        case .keyboard:
+            Button {
+                typing.toggle()
+            } label: {
+                BarIcon(symbol: typing ? "keyboard.chevron.compact.down" : "keyboard")
+            }
+            .glassButtonStyle()
+            .buttonBorderShape(.circle)
+            .accessibilityLabel(typing ? "收起键盘" : "打字")
+            .named(typing ? "收起" : "键盘")
+        case .enter: action("return", "回车") { key("enter", []) }
+        case .rightClick: action("contextualmenu.and.cursorarrow", "右键", rightClick)
+        default: extraButton(item)
+        }
+    }
+
+    private func tab(_ p: StreamPanel, _ symbol: String, _ label: String, name: String? = nil) -> some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            over = nil
+            if panel == p {
+                panel = nil
+            } else {
+                panel = p
+            }
+        } label: {
+            BarIcon(symbol: symbol, on: panel == p)
+        }
+        .glassButtonStyle()
+        .buttonBorderShape(.circle)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(panel == p ? .isSelected : [])
+    }
+
     // 鼠标 (whole desktop): a cursor moved like a trackpad, or taps where the finger is; and the
     // clicks a single tap can't give.
     private var mousePanel: some View {
         VStack(spacing: 6) {
             heading("鼠标", left: nil, done: close)
-            segments("手指怎么用", [true, false], $session.pointer) { $0 ? "鼠标" : "触摸" }
-            panelRow("contextualmenu.and.cursorarrow", "右键") { session.click(at: session.cursor, button: 1) }
+            segments("手指怎么用", [true, false], $pointer) { $0 ? "鼠标" : "触摸" }
+            panelRow("contextualmenu.and.cursorarrow", "右键") { rightClick() }
             Divider().padding(.leading, 40)
-            panelRow("cursorarrow.click.2", "双击") { session.doubleClick(at: session.cursor) }
-            Text(session.pointer ? "单指移动 · 轻点点击 · 双指滚动 · 长按拖动" : "点哪里就点哪里 · 长按拖动 · 双指点一下右键")
+            panelRow("cursorarrow.click.2", "双击") { doubleClick() }
+            if let wheel {
+                Divider().padding(.leading, 40)
+                HStack {
+                    panelRow("arrow.up", "滚上") { wheel(-3) }
+                    panelRow("arrow.down", "滚下") { wheel(3) }
+                }
+            }
+            Text(pointer ? "单指移动 · 轻点点击 · 双指滚动 · 长按拖动" : "点哪里就点哪里 · 长按拖动 · 双指点一下右键")
                 .font(.footnote).foregroundStyle(Color.white.opacity(0.65)).padding(.top, 4)
         }
     }
 
     /// The connected computer's own keys: ⌘ on a Mac, Ctrl on a PC.
-    private var keys: [StreamKey] { StreamKey.all(os: model.snapshot?.host.os) }
+    private var keys: [StreamKey] { StreamKey.all(os: os) + extraKeys }
 
     // 快捷键: it stays open, one is pressed after another.
     private var keysPanel: some View {
@@ -1661,7 +1794,7 @@ private struct StreamControls<Back: View>: View {
             heading("快捷键", left: nil, done: close)
             LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(keys, id: \.label) { k in
-                    let held = k.isCommand && active.command
+                    let held = k.isCommand && command
                     customAction(k.label, on: held) { press(k) }
                         .accessibilityLabel(k.label == "⌘" ? "Command" : k.label)
                         .accessibilityAddTraits(held ? .isSelected : [])
@@ -1694,7 +1827,7 @@ private struct StreamControls<Back: View>: View {
     @ViewBuilder
     private var keyChips: some View {
         ForEach(keys, id: \.label) { k in
-            let held = k.isCommand && active.command
+            let held = k.isCommand && command
             chip(k.label, selected: held) { press(k) }
                 .background(held ? Color.accentColor : .clear, in: Capsule())
                 .accessibilityLabel(k.label == "⌘" ? "Command" : k.label)
@@ -1720,7 +1853,7 @@ private struct StreamControls<Back: View>: View {
 
     /// ⌘ goes down for the next key, or up again.
     private func press(_ k: StreamKey) {
-        if k.isCommand { active.command.toggle() } else { active.key(k.name, modifiers: k.modifiers) }
+        if k.isCommand { command.toggle() } else { key(k.name, k.modifiers) }
     }
 }
 

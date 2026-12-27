@@ -167,12 +167,14 @@ func (s *TestServer) serve(raw net.Conn) error {
 	binary.LittleEndian.PutUint16(bm[0:], 32)
 	binary.LittleEndian.PutUint16(bm[8:], uint16(s.w))
 	binary.LittleEndian.PutUint16(bm[10:], uint16(s.h))
-	caps := capSet(2, bm)
+	// Include the order capability so the Demand Active length has bit 0x80
+	// set, as on Windows. This must not be mistaken for SEC_LICENSE_PKT.
+	caps := append(capSet(2, bm), capSet(3, make([]byte, 84))...)
 	da := binary.LittleEndian.AppendUint32(nil, c.shareID)
 	da = binary.LittleEndian.AppendUint16(da, 4)
 	da = binary.LittleEndian.AppendUint16(da, uint16(4+len(caps)))
 	da = append(da, "RDP\x00"...)
-	da = binary.LittleEndian.AppendUint16(da, 1)
+	da = binary.LittleEndian.AppendUint16(da, 2)
 	da = binary.LittleEndian.AppendUint16(da, 0)
 	da = append(da, caps...)
 	da = binary.LittleEndian.AppendUint32(da, 0)

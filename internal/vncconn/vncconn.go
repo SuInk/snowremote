@@ -374,8 +374,7 @@ func (v *Conn) Close() error {
 }
 
 // Run reads the server's messages until the connection ends, asking for updates as it goes and
-// calling onUpdate (with the changed rectangle) after each one is in the screen, and onResize when the
-// screen's size changes.
+// calling onUpdate with the changed rectangle when new pixels are available.
 func (v *Conn) Run(onUpdate func(image.Rectangle)) error {
 	if err := v.RequestUpdate(false); err != nil {
 		return err
@@ -387,14 +386,16 @@ func (v *Conn) Run(onUpdate func(image.Rectangle)) error {
 		}
 		switch t {
 		case 0:
-			dirty, err := v.readUpdate()
+			dirty, resized, err := v.readUpdate()
 			if err != nil {
 				return err
 			}
-			if !dirty.Empty() && onUpdate != nil {
+			// DesktopSize replaces the framebuffer. Keep the previous picture on
+			// screen and request all pixels, including unchanged areas.
+			if !resized && !dirty.Empty() && onUpdate != nil {
 				onUpdate(dirty)
 			}
-			if err := v.RequestUpdate(true); err != nil {
+			if err := v.RequestUpdate(!resized); err != nil {
 				return err
 			}
 		case 1: // colour map: not asked for (true colour); skip it
@@ -426,22 +427,23 @@ func (v *Conn) Run(onUpdate func(image.Rectangle)) error {
 	}
 }
 
-func (v *Conn) readUpdate() (image.Rectangle, error) {
+func (v *Conn) readUpdate() (image.Rectangle, bool, error) {
 	var hdr struct {
 		Pad byte
 		N   uint16
 	}
 	if err := binary.Read(v.r, binary.BigEndian, &hdr); err != nil {
-		return image.Rectangle{}, err
+		return image.Rectangle{}, false, err
 	}
 	var dirty image.Rectangle
+	var resized bool
 	for i := 0; i < int(hdr.N); i++ {
 		var rh struct {
 			X, Y, W, H uint16
 			Enc        int32
 		}
 		if err := binary.Read(v.r, binary.BigEndian, &rh); err != nil {
-			return dirty, err
+			return dirty, resized, err
 		}
 		r := image.Rect(int(rh.X), int(rh.Y), int(rh.X)+int(rh.W), int(rh.Y)+int(rh.H))
 		var err error
@@ -453,19 +455,20 @@ func (v *Conn) readUpdate() (image.Rectangle, error) {
 		case encZRLE:
 			err = v.readZRLE(r)
 		case encDesktopSize:
+			resized = true
 			v.mu.Lock()
 			v.fb = image.NewRGBA(image.Rect(0, 0, int(rh.W), int(rh.H)))
 			v.mu.Unlock()
 			r = image.Rect(0, 0, int(rh.W), int(rh.H))
 		default:
-			return dirty, fmt.Errorf("vncconn: unasked-for encoding %d", rh.Enc)
+			return dirty, resized, fmt.Errorf("vncconn: unasked-for encoding %d", rh.Enc)
 		}
 		if err != nil {
-			return dirty, err
+			return dirty, resized, err
 		}
 		dirty = dirty.Union(r)
 	}
-	return dirty, nil
+	return dirty, resized, nil
 }
 
 func (v *Conn) readRaw(r image.Rectangle) error {

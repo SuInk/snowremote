@@ -57,9 +57,10 @@ DERIVED="$ROOT_DIR/ios/build"
 case "$MODE" in
   sim)
     echo "== 编译模拟器版…"
+    # Keep Xcode's simulator signing so the app can access its Keychain.
     xcodebuild -project ios/AnyRemote.xcodeproj -scheme AnyRemote -configuration Debug \
       -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-      -derivedDataPath "$DERIVED" CODE_SIGNING_ALLOWED=NO build | tail -n 3
+      -derivedDataPath "$DERIVED" build | tail -n 3
     echo "$DERIVED/Build/Products/Debug-iphonesimulator/AnyRemote.app"
     ;;
   device)
