@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// 会话 in a computer's menus, with a mark when something arrived.
 struct ChatButton: View {
@@ -58,16 +57,14 @@ struct ChatView: View {
         .onDisappear { chat.isOpen = false }
         .task(id: connected) {
             guard connected else { return }
-            chat.opened(model)
-            // The computer tells of a new copy by itself only while a window is shown: ask.
-            while (try? await Task.sleep(for: .seconds(3))) != nil { model.requestComputerClipboard() }
+            chat.opened()
         }
     }
 
     private var empty: some View {
         VStack(spacing: 8) {
             Text("和这台电脑互传文字、图片和文件").fontWeight(.semibold)
-            Text("文字进电脑的剪贴板，文件存到 下载/AnyRemote")
+            Text("文件存到电脑的 下载/AnyRemote")
                 .font(.footnote).foregroundStyle(Color.secondary)
         }
         .multilineTextAlignment(.center)
@@ -77,7 +74,7 @@ struct ChatView: View {
     private var list: some View {
         ScrollViewReader { scroller in
             ScrollView {
-                LazyVStack(spacing: 14) {
+                LazyVStack(spacing: 12) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
                         VStack(spacing: 10) {
                             if i == 0 || item.at.timeIntervalSince(items[i - 1].at) > 600 {
@@ -98,25 +95,13 @@ struct ChatView: View {
         }
     }
 
-    /// The box at the bottom: attach, send the clipboard, type.
+    /// The box at the bottom: attach, type, send.
     private var composer: some View {
         let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return HStack(spacing: 8) {
+        return HStack(alignment: .bottom, spacing: 8) {
             AttachMenu(tile: AnyView(Self.round("plus", Color(.systemGray)))) { chat.send(files: $0, model) }
                 .environment(\.inGlassBar, true) // the circle is the button: no other one around it
-            // The system's own button (it pastes without asking first), over a circle like the others.
-            PasteButton(supportedContentTypes: [.image, .plainText]) { providers in
-                chat.send(pasted: providers, model)
-            }
-            .labelStyle(.iconOnly)
-            .buttonBorderShape(.circle)
-            .controlSize(.small)
-            .tint(Color(.systemGray))
-            .frame(width: Self.side, height: Self.side)
-            .background(Color(.systemGray), in: Circle())
-            .clipShape(Circle())
-            .accessibilityLabel("发送剪贴板")
-            TextField("发到电脑的剪贴板", text: $draft, axis: .vertical)
+            TextField("输入消息", text: $draft, axis: .vertical)
                 .lineLimit(1...4)
                 .padding(.horizontal, 14).padding(.vertical, 8)
                 .frame(minHeight: Self.side)
@@ -137,7 +122,7 @@ struct ChatView: View {
         .background(.bar)
     }
 
-    /// Its three buttons are the same circle, as tall as the box with one line.
+    /// Its buttons are the same circle, as tall as the box with one line.
     private static let side: CGFloat = 40
 
     private static func round(_ symbol: String, _ color: Color) -> some View {
@@ -150,95 +135,101 @@ private struct ChatRow: View {
     let item: ChatItem
     let copy: () -> Void
     let delete: () -> Void
-    @State private var copied = false
 
     var body: some View {
         VStack(alignment: item.mine ? .trailing : .leading, spacing: 4) {
             switch item.kind {
             case .clip:
                 Text(item.text)
-                    .textSelection(.enabled)
                     .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
-                HStack(spacing: 10) {
-                    note("电脑的剪贴板")
-                    Button(copied ? "已拷贝" : "拷贝") {
-                        copy()
-                        copied = true
-                    }
-                    .font(.footnote)
-                    deleteButton
-                }
+                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
+                    .contextMenu { textMenu }
             case .text:
-                Text(item.text)
-                    .textSelection(.enabled)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 16))
-                status("已放到电脑的剪贴板")
-            case .file, .got:
-                if let picture = item.picture {
-                    Image(uiImage: picture).resizable().scaledToFill()
-                        .frame(width: 240, height: 160)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .accessibilityLabel(item.name)
-                } else {
-                    HStack(spacing: 12) {
-                        Image(systemName: "doc.fill").font(.title2).foregroundStyle(.tint)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.name).lineLimit(1).truncationMode(.middle)
-                            if item.size > 0 {
-                                Text(item.size.formatted(.byteCount(style: .file))).font(.caption2).foregroundStyle(Color.secondary)
-                            }
-                        }
-                        Spacer(minLength: 0)
-                        if item.status == .sending { ProgressView().controlSize(.small) }
+                HStack(alignment: .center, spacing: 6) {
+                    if item.status == .sending {
+                        ProgressView().controlSize(.mini)
                     }
-                    .padding(12)
-                    .frame(width: 280)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+                    Text(item.text)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
+                        .contextMenu { textMenu }
                 }
-                if item.kind == .got { gotStatus } else { status(item.savedAs.isEmpty ? "已存到电脑的 下载/AnyRemote" : "已存到电脑：" + shortHomePath(item.savedAs)) }
+                if case .failed(let why) = item.status {
+                    note("发送失败：" + why).foregroundStyle(.red)
+                }
+            case .file, .got:
+                if item.kind == .got, item.status == .done, let url = item.local {
+                    ShareLink(item: url) { mediaContent }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            ShareLink(item: url) { Label("存储或分享", systemImage: "square.and.arrow.up") }
+                            deleteMenuItem
+                        }
+                } else {
+                    mediaContent
+                        .contextMenu {
+                            if item.status != .sending { deleteMenuItem }
+                        }
+                }
+                mediaStatus
             }
         }
         .frame(maxWidth: 300, alignment: item.mine ? .trailing : .leading)
         .frame(maxWidth: .infinity, alignment: item.mine ? .trailing : .leading)
     }
 
-    @ViewBuilder private var gotStatus: some View {
-        switch item.status {
-        case .sending: note(item.size > 0 && item.sent > 0 ? "正在接收… \(item.sent * 100 / item.size)%" : "正在接收…")
-        case .done:
-            note("已存到「文件」App 的 AnyRemote 文件夹")
-            HStack(spacing: 16) {
-                if let url = item.local { ShareLink("存储或分享", item: url).labelStyle(.titleOnly).font(.footnote) }
-                deleteButton
+    @ViewBuilder private var mediaContent: some View {
+        if let picture = item.picture {
+            Image(uiImage: picture).resizable().scaledToFill()
+                .frame(width: 240, height: 160)
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .accessibilityLabel(item.name)
+        } else {
+            HStack(spacing: 12) {
+                Image(systemName: "doc.fill").font(.title2).foregroundStyle(.tint)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.name).lineLimit(1).truncationMode(.middle)
+                    if item.size > 0 {
+                        Text(item.size.formatted(.byteCount(style: .file))).font(.caption2).foregroundStyle(Color.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+                if item.status == .sending { ProgressView().controlSize(.small) }
             }
-        case .failed(let why):
-            HStack(spacing: 10) {
-                note("没收下：" + why).foregroundStyle(.red)
-                deleteButton
-            }
+            .padding(12)
+            .frame(width: 260)
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
         }
     }
 
-    private var deleteButton: some View {
-        Button("删除", action: delete).font(.footnote).tint(.secondary)
-    }
-
-    private func status(_ done: String) -> some View {
-        HStack(spacing: 10) {
-            state(done)
-            if item.status != .sending { deleteButton }
-        }
-    }
-
-    @ViewBuilder private func state(_ done: String) -> some View {
+    @ViewBuilder private var mediaStatus: some View {
         switch item.status {
         case .sending:
-            note(item.size > 0 && item.sent > 0 ? "正在发送… \(item.sent * 100 / item.size)%" : "正在发送…")
-        case .done: note(done)
-        case .failed(let why): note("没发出去：" + why).foregroundStyle(.red)
+            let verb = item.kind == .got ? "正在接收" : "正在发送"
+            note(item.size > 0 && item.sent > 0 ? "\(verb)… \(item.sent * 100 / item.size)%" : "\(verb)…")
+        case .done:
+            EmptyView()
+        case .failed(let why):
+            let verb = item.kind == .got ? "接收失败：" : "发送失败："
+            note(verb + why).foregroundStyle(.red)
+        }
+    }
+
+    @ViewBuilder private var textMenu: some View {
+        Button {
+            copy()
+        } label: {
+            Label("拷贝", systemImage: "doc.on.doc")
+        }
+        if item.status != .sending {
+            deleteMenuItem
+        }
+    }
+
+    private var deleteMenuItem: some View {
+        Button(role: .destructive, action: delete) {
+            Label("删除", systemImage: "trash")
         }
     }
 

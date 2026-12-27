@@ -1490,7 +1490,8 @@ final class AppModel: ObservableObject {
         guard let core else { return }
         pendingTerminal = (title, Set(snapshot?.sessions.map(\.sessionID) ?? []))
         tab = .workspace
-        core.createTerminal(preset, title: title, cols: 80, rows: 30)
+        let size = TerminalFont.estimatedOpeningSize()
+        core.createTerminal(preset, title: title, cols: size.cols, rows: size.rows)
         refreshSoon()
     }
 

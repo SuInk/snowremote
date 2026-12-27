@@ -59,6 +59,21 @@ enum TerminalFont: Int, CaseIterable, Identifiable {
         }
     }
     var font: UIFont { .monospacedSystemFont(ofSize: CGFloat(rawValue), weight: .regular) }
+
+    /// Estimated terminal size for the phone screen before a TerminalView is laid out.
+    /// Kept 1 column conservative so zsh's initial PROMPT_SP spaces never wrap onto a second line.
+    @MainActor
+    static func estimatedOpeningSize(font: UIFont = TerminalFont.saved.font) -> (cols: Int, rows: Int) {
+        let screen = (UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }?.screen ?? UIScreen.main).bounds
+        let usableWidth = max(160, screen.width - 20)
+        let charWidth = max(4, ("W" as NSString).size(withAttributes: [.font: font]).width)
+        let lineHeight = max(10, font.lineHeight)
+        let cols = max(20, Int(floor(usableWidth / charWidth)) - 1)
+        let rows = max(12, Int(floor((screen.height * 0.45) / lineHeight)))
+        return (cols, rows)
+    }
 }
 
 /// The computer's terminals as tabs: a name each, numbered where several are called the same.
@@ -131,7 +146,8 @@ struct TerminalScreen: View {
         .background(TerminalTheme.background)
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
-        .preferredColorScheme(.dark)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .environment(\.colorScheme, .dark)
         .overlay(alignment: .top) {
             if let up = model.upload { UploadCapsule(upload: up).padding(.top, 48) }
         }
@@ -526,6 +542,7 @@ extension TerminalView {
         tv.nativeForegroundColor = TerminalTheme.foregroundUI
         tv.caretColor = TerminalTheme.caretUI
         tv.caretTextColor = TerminalTheme.backgroundUI
+        tv.keyboardAppearance = .dark
         tv.installColors(TerminalTheme.ansiPalette)
         tv.optionAsMetaKey = true
         tv.terminalDelegate = delegate

@@ -95,6 +95,8 @@ final class ChatModel: ObservableObject {
     private var hostID = ""
     /// Until then an arrival is the answer to being asked, copied before: no news.
     private var quietUntil = Date.distantPast
+    /// While pulling the computer's clipboard in the background, don't inject it into 会话.
+    private var suppressPullUntil = Date.distantPast
     /// Files go one after another.
     private var queue: Task<Void, Never>?
     /// The upload under way and its item.
@@ -113,14 +115,20 @@ final class ChatModel: ObservableObject {
     }
 
     /// 会话 came on screen, or the computer connected with it open.
-    func opened(_ model: AppModel) {
+    func opened() {
         unread = false
-        quietUntil = Date().addingTimeInterval(3)
-        model.requestComputerClipboard()
+    }
+
+    /// Background clipboard sync asked the computer for its clipboard; ignore that reply in 会话.
+    func suppressClipboardPull() {
+        suppressPullUntil = Date().addingTimeInterval(2.5)
     }
 
     func arrived(_ text: String, from id: String) {
-        // Asked every few seconds: the same again must not publish, which would redraw 会话.
+        guard Date() > suppressPullUntil else {
+            log.sent(id, text)
+            return
+        }
         guard log.isNew(id, text) else { return }
         if log.arrived(id, text), !isOpen, Date() > quietUntil { unread = true }
     }
@@ -266,23 +274,6 @@ final class ChatModel: ObservableObject {
         }
         try FileManager.default.moveItem(at: file, to: to)
         return to
-    }
-
-    /// 发送剪贴板: what the system's paste button hands over, pictures as files, else text.
-    func send(pasted: [NSItemProvider], _ model: AppModel) {
-        for p in pasted {
-            if p.hasItemConformingToTypeIdentifier("public.image") {
-                _ = p.loadFileRepresentation(forTypeIdentifier: "public.image") { [weak self, weak model] url, _ in
-                    guard let url, let copy = try? PickedFile.copyOut(url) else { return }
-                    Task { @MainActor in if let model { self?.send(files: [copy], model) } }
-                }
-            } else if p.canLoadObject(ofClass: String.self) {
-                _ = p.loadObject(ofClass: String.self) { [weak self, weak model] text, _ in
-                    guard let text else { return }
-                    Task { @MainActor in if let model { self?.send(text: text, model) } }
-                }
-            }
-        }
     }
 
     /// 删除 and 清空: only what is listed here. Files stay on the computer.

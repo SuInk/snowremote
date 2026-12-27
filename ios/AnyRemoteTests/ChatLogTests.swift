@@ -81,4 +81,12 @@ final class ChatLogTests: XCTestCase {
         XCTAssertFalse(AppModel.takesClip("b", sync: true, d)) // copied while it was off
         XCTAssertTrue(AppModel.takesClip("c", sync: true, d))
     }
+
+    @MainActor func testBackgroundClipboardPullDoesNotInjectIntoChat() {
+        let chat = ChatModel()
+        chat.suppressClipboardPull()
+        chat.arrived("copied on mac", from: "a")
+        XCTAssertTrue(chat.log.of("a").isEmpty)
+        XCTAssertFalse(chat.unread)
+    }
 }

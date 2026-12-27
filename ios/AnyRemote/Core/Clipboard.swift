@@ -23,6 +23,7 @@ extension AppModel {
     /// Asks the computer what it has copied; the answer comes as EventClipboard.
     func requestComputerClipboard() {
         guard connection.phase == .connected else { return }
+        chat.suppressClipboardPull()
         core?.requestClipboard()
     }
 
