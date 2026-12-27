@@ -255,35 +255,30 @@ func (a *App) renderComputerBar(c *ui.Context, d sideDevice, rightInset float32)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(lines)
 	}
 
-	// When the right side pane is open on 主页, split the top bar into two columns aligned exactly
-	// with the left preview column and the right side pane below (Antigravity layout).
+	// When the full-height right side card is open on 主页, it owns its own top tab bar inside the
+	// card; this top bar only spans the left preview column with Power / Disconnect / Wake / More.
 	if cur == navDevices && d.kind != devPhone {
 		if sideW := a.homeSideWidth(c, d); sideW > 0 {
 			connected := d.kind == devPC && a.conn != nil && a.sideConnected(d.pc)
 			mainW := a.mainWidth(c)
-			leftW := mainW - 2*homePad - homeGap - sideW - rightInset
+			leftW := mainW - homePad - homeGap - sideW - sideMargin
 			below := tabs != nil && leftW < 580
 			bar := ui.Column(c.Key("page-bar")).FillWidth().Shrink(0).DragWindow()
 			bar.Children(func() {
-				ui.Row(c).FillWidth().Height(pageBarH).Padding(0, rightInset+homePad, 0, homePad).Gap(homeGap).AlignItems(ui.Center).Children(func() {
-					// Left column header (aligned with desktop preview)
-					ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(12).AlignItems(ui.Center).Children(func() {
-						if a.sideHidden {
-							a.renderSideShowButton(c)
-						}
-						ui.Row(c).Grow(1).Basis(0).MinWidth(0).Children(leftTitle)
-						if tabs != nil && !below {
-							ui.Box(c).Shrink(0).Children(tabs)
-						}
-						ui.Row(c).Gap(4).AlignItems(ui.Center).Justify(ui.End).Shrink(0).Children(func() {
-							a.renderHomeLeftActions(c, d, connected)
-						})
+				ui.Row(c).FillWidth().Height(pageBarH).Padding(0, 4, 0, homePad).Gap(12).AlignItems(ui.Center).Children(func() {
+					if a.sideHidden {
+						a.renderSideShowButton(c)
+					}
+					ui.Row(c).Grow(1).Basis(0).MinWidth(0).Children(leftTitle)
+					if tabs != nil && !below {
+						ui.Box(c).Shrink(0).Children(tabs)
+					}
+					ui.Row(c).Gap(4).AlignItems(ui.Center).Justify(ui.End).Shrink(0).Children(func() {
+						a.renderHomeLeftActions(c, d, connected)
 					})
-					// Right column header (exact width == sideW, aligned with right side pane below!)
-					a.renderTopSideHeader(c, d, connected, sideW)
 				})
 				if below {
-					ui.Row(c).FillWidth().Padding(0, homePad, 10, homePad).Children(tabs)
+					ui.Row(c).FillWidth().Padding(0, 4, 10, homePad).Children(tabs)
 				}
 			})
 			return

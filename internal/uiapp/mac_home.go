@@ -72,21 +72,18 @@ func (a *App) homeFrameOf(c *ui.Context, aspect float32, below bool) homeFrame {
 	return f
 }
 
-// renderHome lays a 主页 out: preview + stats on the left, unified Antigravity-style right drawer.
+// renderHome lays a 主页 out: preview + stats in the main column (the full-height right side card
+// is rendered beside it in renderDesktopShell so its rounded frame reaches the top edge).
 func (a *App) renderHome(c *ui.Context, d sideDevice, f homeFrame, main func()) {
 	a.homeChat, a.homeChatW = f.chatW > 0, f.chatW
-	ui.Row(c.Key("home-"+homeID(d))).Transition(shownMotion(c, ui.ElementTransition{Duration: homeSwitch, Colors: true, Enter: &ui.Motion{Y: 10}})).Grow(1).Basis(0).MinHeight(0).FillWidth().Padding(homePad, homePad, 0, homePad).Children(func() {
+	rightPad := float32(homePad)
+	if f.chatW > 0 || a.chatDragging {
+		rightPad = 0
+	}
+	ui.Row(c.Key("home-"+homeID(d))).Transition(shownMotion(c, ui.ElementTransition{Duration: homeSwitch, Colors: true, Enter: &ui.Motion{Y: 10}})).Grow(1).Basis(0).MinHeight(0).FillWidth().Padding(homePad, rightPad, 0, homePad).Children(func() {
 		ui.Scroll(c.Key("home-main")).FillHeight().Grow(1).Basis(0).MinWidth(0).Children(func() {
 			ui.Column(c).FillWidth().Gap(homeGap).AlignItems(ui.Center).Padding(0, 0, homePad, 0).Children(main)
 		})
-		if f.chatW > 0 || a.chatDragging {
-			a.renderHomeSideHandle(c, f.chatW)
-		}
-		if f.chatW > 0 {
-			ui.Column(c.Key("home-side")).Width(f.chatW).Shrink(0).FillHeight().Padding(0, 0, homePad, 0).Children(func() {
-				a.renderHomeSideDrawer(c, d, f.chatW)
-			})
-		}
 	})
 }
 
@@ -161,13 +158,30 @@ func (a *App) homeSideFits(c *ui.Context, d sideDevice) bool {
 	return a.homeSideWidth(c, d) > 0
 }
 
-// renderTopSideHeader renders the Antigravity-style multi-tab top bar directly aligned over the
-// right side pane (width == sideW): dynamic tab strip + add button on the left, sidebar toggle on the right.
-func (a *App) renderTopSideHeader(c *ui.Context, d sideDevice, connected bool, sideW float32) {
+// homeSideState returns the computer and right side card width when the current desktop view
+// displays the full-height right side panel beside 主页.
+func (a *App) homeSideState(c *ui.Context) (sideDevice, float32, bool) {
+	if a.narrow || a.page == navPreferences || a.showingAllDevices() {
+		return sideDevice{}, 0, false
+	}
+	d := a.chosenDevice()
+	if d.kind != devPC && d.kind != devOffline {
+		return sideDevice{}, 0, false
+	}
+	if a.barPage(d) != navDevices {
+		return sideDevice{}, 0, false
+	}
+	w := a.homeSideWidth(c, d)
+	return d, w, w > 0 || a.chatDragging
+}
+
+// renderTopSideHeader renders the multi-tab header row inside the top of the right floating card,
+// aligned with the left sidebar's title row.
+func (a *App) renderTopSideHeader(c *ui.Context, d sideDevice, connected bool, h, rightInset float32) {
 	t := c.Theme()
 	a.ensureSideTabs()
 
-	ui.Row(c.Key("home-side-topbar")).Width(sideW).Height(pageBarH).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("home-side-topbar")).FillWidth().Height(h).Shrink(0).Padding(0, max(float32(sideInset), rightInset), 0, sideInset).Gap(4).AlignItems(ui.Center).DragWindow().Children(func() {
 		ui.Row(c.Key("home-side-tabstrip")).Grow(1).Basis(0).MinWidth(0).Gap(4).AlignItems(ui.Center).Clip().Children(func() {
 			for _, tb := range a.homeSideTabs {
 				tb := tb
@@ -219,10 +233,11 @@ func (a *App) renderTopSideHeader(c *ui.Context, d sideDevice, connected bool, s
 			}
 		})
 
-		b := ui.ButtonBase(c.Key("home-chat-toggle")).Size(30, 30).Radius(8).Shrink(0).Center().
-			Label(tr("收起会话")).Tooltip(tr("收起会话") + " " + keyLabel("⇧\\")).Selected(true).FocusRing(false).Background(t.Text.Alpha(0.14))
+		b := ui.ButtonBase(c.Key("home-chat-toggle")).Size(28, 28).Radius(7).Shrink(0).Center().
+			Label(tr("收起会话")).Tooltip(tr("收起会话") + " " + keyLabel("⇧\\")).Selected(true).FocusRing(false)
+		sideFill(c, b, false)
 		b.Children(func() {
-			sf(c, "sidebar.right", svgSideRight, 15).Color(t.Text.Alpha(0.85))
+			sf(c, "sidebar.right", svgSideRight, 15).Color(t.Text.Alpha(0.75))
 			if a.activeSideTabKind() != sideTabChat && connected && a.chatUnread > 0 {
 				ui.Box(c).Absolute().Right(4).Top(4).Size(6, 6).Radius(3).Background(t.Danger)
 			}
@@ -233,9 +248,29 @@ func (a *App) renderTopSideHeader(c *ui.Context, d sideDevice, connected bool, s
 	})
 }
 
-// renderHomeSideDrawer renders the active tab inside the right side pane.
-func (a *App) renderHomeSideDrawer(c *ui.Context, d sideDevice, w float32) {
+// renderHomeSidePanel renders the right side drawer as a full-height floating rounded card
+// extending all the way to the top edge of the window, mirroring renderDesktopSidebar on the left.
+func (a *App) renderHomeSidePanel(c *ui.Context, d sideDevice, w, rightInset float32) {
+	bar := c.TitleBar()
 	t := c.Theme()
+	connected := d.kind == devPC && a.conn != nil && a.sideConnected(d.pc)
+	border, shadow := ui.RGBA(0, 0, 0, 0.06), ui.RGBA(0, 0, 0, 0.10)
+	if t.Dark {
+		border, shadow = ui.RGBA(255, 255, 255, 0.07), ui.RGBA(0, 0, 0, 0.35)
+	}
+	ui.Box(c.Key("home-side")).Width(w + sideMargin).Shrink(0).FillHeight().Padding(sideMargin, sideMargin, sideMargin, 0).Children(func() {
+		ui.Column(c.Key("home-chat")).Fill().Radius(14).Clip().
+			Background(sidebarBg(t)).Border(1, border).Shadow(0, 8, 30, 0, shadow).Children(func() {
+			hdrH := max(float32(desktopBarH)-sideMargin, bar.Height-sideMargin)
+			a.renderTopSideHeader(c, d, connected, hdrH, rightInset)
+			ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(t.Text.Alpha(0.08))
+			a.renderHomeSideDrawer(c, d, w)
+		})
+	})
+}
+
+// renderHomeSideDrawer renders the active tab body inside the right floating card.
+func (a *App) renderHomeSideDrawer(c *ui.Context, d sideDevice, w float32) {
 	to := a.homeChatTo(d, w)
 	server := d.kind == devPC && d.pc.server
 	a.ensureSideTabs()
@@ -246,8 +281,7 @@ func (a *App) renderHomeSideDrawer(c *ui.Context, d sideDevice, w float32) {
 	if curTab.kind == sideTabChat && !a.chatAway(to) {
 		a.chatUnread = 0
 	}
-	ui.Column(c.Key("home-chat")).FillWidth().Grow(1).Basis(0).MinHeight(0).Radius(16).Clip().
-		Background(glassFill(t)).Border(0.5, t.Text.Alpha(0.14)).Children(func() {
+	ui.Column(c.Key("home-chat-body")).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() {
 		switch curTab.kind {
 		case sideTabStats:
 			ui.Scroll(c.Key("home-side-conn-scroll")).Grow(1).Basis(0).FillWidth().Children(func() {

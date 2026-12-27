@@ -303,7 +303,7 @@ func TestHomeChatSide(t *testing.T) {
 	a, tt, _ := connectedHome(t, true)
 	tt.SetSize(1300, 760)
 	tt.Advance(400 * time.Millisecond)
-	side := func() float32 { return 1300 - homePad - a.homeChatW } // where the conversation begins
+	side := func() float32 { return 1300 - sideMargin - a.homeChatW } // where the conversation begins
 	drag := func(to ...float32) {
 		from := side() - homeGap/2
 		tt.Move(from, 400)

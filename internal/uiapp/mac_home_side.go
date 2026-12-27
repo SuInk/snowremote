@@ -21,7 +21,7 @@ func (a *App) showHomeChat(on bool) {
 // renderHomeSideHandle is that handle, the gap itself. It stays through a drag that closes the
 // conversation, so the same drag can bring it back. w is the conversation's width now, 0 closed.
 func (a *App) renderHomeSideHandle(c *ui.Context, w float32) {
-	h := ui.Box(c.Key("home-side-handle")).Width(homeGap).FillHeight().Shrink(0).Padding(0, 0, homePad, 0).Center().Cursor(ui.CursorResizeEW)
+	h := ui.Box(c.Key("home-side-handle")).Width(homeGap).FillHeight().Shrink(0).Center().Cursor(ui.CursorResizeEW)
 	dx, _, held := h.Dragged()
 	switch {
 	case h.DoubleClicked():

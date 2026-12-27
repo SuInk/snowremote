@@ -103,10 +103,25 @@ func (a *App) renderDesktopShell(c *ui.Context, winW, winH, rightInset, bottomSa
 			} else if still := a.openingStill(); still != nil {
 				a.renderOpeningStill(c, still)
 			} else {
-				a.renderMacTopBar(c, rightInset)
-				a.renderBanners(c)
-				ui.Column(c).Grow(1).Basis(0).FillWidth().Children(func() {
-					a.renderPage(c)
+				d, sideW, showSide := a.homeSideState(c)
+				ui.Row(c.Key("home-split")).Grow(1).Basis(0).FillWidth().FillHeight().Children(func() {
+					ui.Column(c).Grow(1).Basis(0).MinWidth(0).FillHeight().Children(func() {
+						topRight := rightInset
+						if sideW > 0 {
+							topRight = 0
+						}
+						a.renderMacTopBar(c, topRight)
+						a.renderBanners(c)
+						ui.Column(c).Grow(1).Basis(0).FillWidth().Children(func() {
+							a.renderPage(c)
+						})
+					})
+					if showSide {
+						a.renderHomeSideHandle(c, sideW)
+					}
+					if sideW > 0 {
+						a.renderHomeSidePanel(c, d, sideW, rightInset)
+					}
 				})
 			}
 			a.renderMacDialogs(c)
