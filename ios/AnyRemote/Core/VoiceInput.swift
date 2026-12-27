@@ -304,8 +304,10 @@ final class VoiceInput: NSObject, ObservableObject {
             phase = .sent("已发送：\(said)")
             await finish(after: 1.6)
         } else {
-            phase = .sent("已填入：\(said)")
-            await finish(after: 1.6)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            dropFile()
+            heard = ""
+            phase = .idle
         }
     }
 
@@ -704,8 +706,8 @@ struct VoiceOverlayCard: View {
                 Text("准备好后点右侧麦克风开始听写")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.white.opacity(0.65))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 2)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
 
                 HStack(spacing: 8) {
                     PanelCloseButton(action: onClose)
@@ -726,20 +728,16 @@ struct VoiceOverlayCard: View {
                 }
 
             case .recording:
-                HStack(alignment: .top, spacing: 10) {
-                    ScrollView {
-                        Text(voice.heard.isEmpty ? "正在听，请说…" : voice.heard)
-                            .font(.title3.weight(.medium))
-                            .foregroundStyle(.white.opacity(voice.heard.isEmpty ? 0.55 : 1))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .defaultScrollAnchor(.bottom)
-                    .scrollIndicators(.hidden)
-                    .frame(minHeight: 28, maxHeight: 110)
+                HStack(alignment: .center, spacing: 10) {
+                    Text(voice.heard.isEmpty ? "正在听，请说…" : voice.heard)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.white.opacity(voice.heard.isEmpty ? 0.55 : 1))
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
 
                     VoiceLevel(voice: voice)
                         .foregroundStyle(Color.accentColor)
-                        .padding(.top, 5)
                 }
 
                 HStack(spacing: 8) {
@@ -750,25 +748,33 @@ struct VoiceOverlayCard: View {
 
                     Spacer(minLength: 4)
 
-                    Button { voice.send(to: .draft, core: model.core) } label: {
+                    Button { send(submitOverride: false) } label: {
                         Image(systemName: "stop.fill")
                             .font(.system(size: 14, weight: .bold))
                             .frame(width: 24, height: 24)
                     }
                     .glassProminentButtonStyle()
                     .buttonBorderShape(.circle)
-                    .accessibilityLabel("停止录音")
+                    .accessibilityLabel("停止并填入")
                 }
 
             case .working(let what):
                 HStack(spacing: 10) {
-                    PanelCloseButton(action: onClose)
-                        .accessibilityLabel("取消")
                     Text(voice.heard.isEmpty ? what : voice.heard)
                         .font(.subheadline.weight(.medium))
-                        .lineLimit(2)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                     ProgressView().tint(.white)
+                }
+
+                HStack(spacing: 8) {
+                    PanelCloseButton(action: onClose)
+                        .accessibilityLabel("取消")
+
+                    languageMenu
+
+                    Spacer(minLength: 4)
                 }
 
             case .sent(let what):
