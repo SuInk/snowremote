@@ -12,7 +12,6 @@ import (
 	"anyremote/internal/platform"
 	"anyremote/internal/protocol"
 	"anyremote/internal/sshconn"
-	"anyremote/internal/tailnet"
 )
 
 // MARK: - Redesigned Desktop Devices Dashboard
@@ -1552,17 +1551,11 @@ func (a *App) connectionDetail(d sideDevice) string {
 			codec = "HEVC"
 		}
 	}
-	enc := tr("端到端 · PQ")
+	enc := "--"
 	if connected {
+		enc = tr("端到端 · TLS 1.3")
 		if sc := a.conn.StreamCodec(); sc != "" {
 			codec = strings.ToUpper(sc)
-		}
-		if a.conn.Route() == "tailnet" {
-			if host, _, err := splitHost(a.conn.Endpoint()); err == nil {
-				if p, _ := tailnet.PeerPath(host); p == "direct" {
-					enc = "WireGuard · PQ"
-				}
-			}
 		}
 	}
 	return fmt.Sprintf(tr("画质：%s"), a.presetShortLabel()+" · "+codec) + "\n" + fmt.Sprintf(tr("加密：%s"), enc)
