@@ -401,7 +401,7 @@ struct ComputerList: View {
                                     }
                                 }
                             } label: {
-                                Image(systemName: groupBy == .custom ? "checklist" : "line.3.horizontal.decrease.circle")
+                                Image(systemName: "checklist")
                             }
                             .accessibilityLabel("分组与排序")
                         }
