@@ -106,7 +106,7 @@ struct StreamView: View {
                     }
                 }
             }
-            .background { DirectTyping(session: active, active: $typing, bump: typingBump).frame(maxWidth: .infinity, minHeight: 44).opacity(0.01).allowsHitTesting(false) }
+            .background { DirectTyping(session: active, active: $typing, bump: typingBump).frame(maxWidth: .infinity, minHeight: 44).opacity(0.01) }
         }
         .overlay(alignment: .top) {
             if let up = model.upload { UploadCapsule(upload: up).padding(.top, 52) }
@@ -538,6 +538,8 @@ final class KeyCatcher: UITextField, UITextFieldDelegate {
     private var updatingSentinel = false
 
     override var canBecomeFirstResponder: Bool { allowsFocus && super.canBecomeFirstResponder }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }
 
     override var selectedTextRange: UITextRange? {
         didSet {
