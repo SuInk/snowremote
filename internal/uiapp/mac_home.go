@@ -122,6 +122,8 @@ func (a *App) homeChatTo(d sideDevice, w float32) chatTo {
 
 func sideTabMeta(kind sideTabKind) (title, sym string, svg *ui.SVG) {
 	switch kind {
+	case sideTabStats:
+		return tr("性能"), "gauge.with.dots.needle.67percent", svgGauge
 	case sideTabTerm:
 		return tr("终端"), "apple.terminal", svgTerminal
 	case sideTabWindows:
@@ -249,6 +251,8 @@ func (a *App) renderHomeSideDrawer(c *ui.Context, d sideDevice, w float32) {
 	ui.Column(c.Key("home-chat")).FillWidth().Grow(1).Basis(0).MinHeight(0).Radius(16).Clip().
 		Background(glassFill(t)).Border(0.5, t.Text.Alpha(0.14)).Children(func() {
 		switch curTab.kind {
+		case sideTabStats:
+			a.renderHomeSideStats(c, d, w)
 		case sideTabLauncher:
 			a.renderHomeSideLauncher(c, d, to, w)
 		case sideTabTerm:
@@ -264,6 +268,26 @@ func (a *App) renderHomeSideDrawer(c *ui.Context, d sideDevice, w float32) {
 			ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(borderCol)
 			a.renderChat(c, to)
 		}
+	})
+}
+
+func (a *App) renderHomeSideStats(c *ui.Context, d sideDevice, w float32) {
+	t := c.Theme()
+	if !a.showsStats(d) {
+		msg := tr("它上线后这里显示实时性能")
+		if d.kind == devPC && a.conn != nil && a.sideConnected(d.pc) {
+			msg = tr("这台电脑暂不支持性能监控")
+		}
+		ui.Column(c.Key("home-side-stats-away")).Grow(1).Basis(0).FillWidth().Center().Padding(0, 20).Gap(8).Children(func() {
+			sf(c, "gauge.with.dots.needle.67percent", svgGauge, 22).Color(t.TextMuted)
+			ui.Text(c, msg).FontSize(12.5).TextColor(t.TextMuted).TextAlign(ui.Center)
+		})
+		return
+	}
+	ui.Scroll(c.Key("home-side-stats")).Grow(1).Basis(0).FillWidth().Children(func() {
+		ui.Column(c).FillWidth().Padding(12, 12, 16, 12).Gap(12).Children(func() {
+			a.renderHomeStats(c, max(200, w-24))
+		})
 	})
 }
 
@@ -357,6 +381,9 @@ func (a *App) renderHomeSideLauncher(c *ui.Context, d sideDevice, to chatTo, w f
 
 	ui.Scroll(c.Key("home-launcher-scroll")).Grow(1).Basis(0).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().Padding(10, 8, 16, 8).Gap(2).Children(func() {
+			toolRow("launch-stats", "gauge.with.dots.needle.67percent", svgGauge, tr("性能"), 0, false, func() {
+				a.activeSideTab().kind = sideTabStats
+			})
 			toolRow("launch-chat", "bubble.left.and.text.bubble.right", svgChat, tr("传输与剪贴板"), 0, connected && a.chatUnread > 0, func() {
 				a.activeSideTab().kind = sideTabChat
 			})

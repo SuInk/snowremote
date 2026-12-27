@@ -68,7 +68,8 @@ type chatItem struct {
 type sideTabKind int
 
 const (
-	sideTabChat     sideTabKind = iota // 传输与剪贴板
+	sideTabStats    sideTabKind = iota // 性能
+	sideTabChat                        // 传输与剪贴板
 	sideTabTerm                        // 终端
 	sideTabWindows                     // 窗口
 	sideTabFiles                       // 文件
@@ -105,7 +106,7 @@ type macChatState struct {
 func (a *App) ensureSideTabs() {
 	if len(a.homeSideTabs) == 0 {
 		a.homeSideSeq++
-		a.homeSideTabs = []homeSideTab{{id: a.homeSideSeq, kind: sideTabChat}}
+		a.homeSideTabs = []homeSideTab{{id: a.homeSideSeq, kind: sideTabStats}}
 		a.homeSideActive = a.homeSideSeq
 		return
 	}
