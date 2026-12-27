@@ -9,6 +9,7 @@ struct StreamView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var session: StreamSession
     @State private var typing = false
+    @State private var typingRefocus = 0
     @State private var skydive = false
     /// 说话: the phone's microphone as the computer's, until it is stopped.
     @StateObject private var mic = LiveMicrophone()
@@ -114,7 +115,7 @@ struct StreamView: View {
                     VoiceBar(voice: voice, target: voiceTarget, pressEnter: { active.key("enter") }, onToggleAutoSubmit: { voiceToggleTick &+= 1 })
                         .frame(height: streamRowHeight + 12)
                 } else {
-                    StreamControls(session: session, active: active, voice: voice, mic: mic, askMic: $askMic, skydive: $skydive, typing: $typing, panel: $panel,
+                    StreamControls(session: session, active: active, voice: voice, mic: mic, askMic: $askMic, skydive: $skydive, typing: $typing, typingRefocus: $typingRefocus, panel: $panel,
                                    status: connectionText, appLink: appLink, homeScreenHelp: $homeScreenHelp,
                                    below: split?.target.window.windowID, floating: under > 0) { t in
                         if let t { openSplit(t) } else { closeSplit() }
@@ -123,7 +124,7 @@ struct StreamView: View {
                     }
                 }
             }
-            .background { DirectTyping(session: active, active: $typing).frame(width: 1, height: 1).opacity(0.01) }
+            .background { DirectTyping(session: active, active: $typing, refocus: typingRefocus).frame(width: 1, height: 1).opacity(0.01) }
         }
         .overlay(alignment: .top) {
             if let up = model.upload { UploadCapsule(upload: up).padding(.top, 52) }
@@ -488,20 +489,36 @@ struct StreamView: View {
 private struct DirectTyping: UIViewRepresentable {
     let session: StreamSession
     @Binding var active: Bool
+    var refocus: Int = 0
 
     func makeUIView(context: Context) -> KeyCatcher {
         let v = KeyCatcher()
-        v.onResign = { context.coordinator.active.wrappedValue = false }
+        v.onResign = {
+            if context.coordinator.active.wrappedValue {
+                context.coordinator.active.wrappedValue = false
+            }
+        }
         return v
     }
 
     func updateUIView(_ v: KeyCatcher, context: Context) {
         context.coordinator.active = $active
         context.coordinator.follow(session, v)
-        if active, !v.isFirstResponder {
-            DispatchQueue.main.async { v.becomeFirstResponder() }
+        let forceRefocus = refocus != context.coordinator.lastRefocus
+        context.coordinator.lastRefocus = refocus
+        if active {
+            if !v.isFirstResponder {
+                DispatchQueue.main.async { _ = v.becomeFirstResponder() }
+            } else if forceRefocus {
+                // Re-attach the input session after an out-of-process sheet (photos/file picker)
+                // which can leave a hidden UITextField thinking it is still first responder while
+                // the keyboard stops delivering text to it.
+                DispatchQueue.main.async {
+                    v.reattachKeyboard()
+                }
+            }
         } else if !active, v.isFirstResponder {
-            DispatchQueue.main.async { v.resignFirstResponder() }
+            DispatchQueue.main.async { _ = v.resignFirstResponder() }
         }
     }
 
@@ -509,6 +526,7 @@ private struct DirectTyping: UIViewRepresentable {
 
     @MainActor final class Coordinator {
         var active: Binding<Bool>
+        var lastRefocus = 0
         private weak var session: StreamSession?
         private var command: AnyCancellable?
         init(active: Binding<Bool>) { self.active = active }
@@ -600,9 +618,22 @@ final class KeyCatcher: UITextField, UITextFieldDelegate {
         return false
     }
 
+    private var reattaching = false
+
+    func reattachKeyboard() {
+        reattaching = true
+        _ = super.resignFirstResponder()
+        reattaching = false
+        _ = becomeFirstResponder()
+    }
+
+    func textFieldDidEndEditing(_ textField: UITextField) {
+        if !reattaching { onResign?() }
+    }
+
     override func resignFirstResponder() -> Bool {
         let r = super.resignFirstResponder()
-        if r { onResign?() }
+        if r && !reattaching { onResign?() }
         return r
     }
 }
@@ -740,6 +771,7 @@ private struct StreamControls<Back: View>: View {
     @Binding var askMic: Bool
     @Binding var skydive: Bool
     @Binding var typing: Bool
+    @Binding var typingRefocus: Int
     @Binding var panel: StreamPanel?
     let status: String
     let appLink: RemoteAppLink
@@ -772,6 +804,7 @@ private struct StreamControls<Back: View>: View {
 
     @State private var pickingPhotos = false
     @State private var pickingFiles = false
+    @State private var resumeTypingAfterPicker = false
 
     /// What is above the row: an app's windows over 应用, which they were opened from.
     private var open: Over? { over ?? panel.map { .choices($0) } }
@@ -827,9 +860,21 @@ private struct StreamControls<Back: View>: View {
         .sheet(isPresented: $switching) { SwitcherSheet(current: session.target) }
         .sheet(isPresented: $networkShown) { NetworkStatusSheet(session: session) }
         .sheet(isPresented: $editingDisplay) { DisplayEditor() }
-        .modifier(AttachPicker(photos: $pickingPhotos, files: $pickingFiles) {
-            model.send(files: $0, pasteInto: active.target.window.windowID)
+        .modifier(AttachPicker(photos: $pickingPhotos, files: $pickingFiles) { urls in
+            model.send(files: urls, pasteInto: active.target.window.windowID) { _ in
+                if typing {
+                    typingRefocus &+= 1
+                }
+            }
         })
+        .onChange(of: pickingPhotos || pickingFiles) { _, picking in
+            guard !picking, resumeTypingAfterPicker else { return }
+            resumeTypingAfterPicker = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                typing = true
+                typingRefocus &+= 1
+            }
+        }
     }
 
     private var layout: StreamBarLayout { StreamBarLayout(saved: savedBar) }
@@ -1592,12 +1637,21 @@ private struct StreamControls<Back: View>: View {
         }
     }
 
+    private func openPicker(photos: Bool) {
+        close()
+        if typing {
+            resumeTypingAfterPicker = true
+            typing = false
+        }
+        if photos { pickingPhotos = true } else { pickingFiles = true }
+    }
+
     private var filesPanel: some View {
         VStack(spacing: 6) {
             heading("传文件", left: nil, done: close)
             LazyVGrid(columns: Array(columns.prefix(2)), spacing: 8) {
-                choice("photo.on.rectangle", "照片或视频") { close(); pickingPhotos = true }
-                choice("doc", "文件") { close(); pickingFiles = true }
+                choice("photo.on.rectangle", "照片或视频") { openPicker(photos: true) }
+                choice("doc", "文件") { openPicker(photos: false) }
             }
         }
     }

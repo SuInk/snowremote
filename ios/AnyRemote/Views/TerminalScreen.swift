@@ -105,6 +105,7 @@ struct TerminalScreen: View {
     @State private var photos: [PhotosPickerItem] = []
     @State private var pickingPhotos = false
     @State private var pickingFiles = false
+    @State private var resumeTypingAfterPicker = false
 
     /// The session as the computer last told it (session is as it was when opened).
     private var live: TermSession? { model.snapshot?.sessions.first { $0.sessionID == session.sessionID } }
@@ -148,6 +149,13 @@ struct TerminalScreen: View {
                     if let f = try? await item.loadTransferable(type: PickedFile.self) { urls.append(f.url) }
                 }
                 sendFiles(urls)
+            }
+        }
+        .onChange(of: pickingPhotos || pickingFiles) { _, picking in
+            guard !picking, resumeTypingAfterPicker else { return }
+            resumeTypingAfterPicker = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                remote.keyboard(true)
             }
         }
         .endTerminalConfirmation($ending, name: name) { end() }
@@ -254,8 +262,14 @@ struct TerminalScreen: View {
                 Label("粘贴", systemImage: "doc.on.clipboard")
             }
             Menu {
-                Button { pickingPhotos = true } label: { Label("照片或视频", systemImage: "photo.on.rectangle") }
-                Button { pickingFiles = true } label: { Label("文件", systemImage: "doc") }
+                Button {
+                    if typing { resumeTypingAfterPicker = true; remote.keyboard(false) }
+                    pickingPhotos = true
+                } label: { Label("照片或视频", systemImage: "photo.on.rectangle") }
+                Button {
+                    if typing { resumeTypingAfterPicker = true; remote.keyboard(false) }
+                    pickingFiles = true
+                } label: { Label("文件", systemImage: "doc") }
             } label: {
                 Label("传文件", systemImage: "paperclip")
             }

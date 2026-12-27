@@ -53,11 +53,24 @@ struct FailureSheet: View {
                 if !failure.tip.isEmpty {
                     Text(failure.tip).font(.subheadline).foregroundStyle(.secondary).padding(.top, 8)
                 }
-                Button { dismiss(); retry() } label: {
-                    Text(say("重新连接", "Reconnect")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                if failure.offerSignIn, !model.signedIn {
+                    Button { signingIn = true } label: {
+                        Text(say("登录账号", "Sign in")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .padding(.top, 24)
+                    Button { dismiss(); retry() } label: {
+                        Text(say("重新连接", "Reconnect")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.bordered)
+                    .padding(.top, 10)
+                } else {
+                    Button { dismiss(); retry() } label: {
+                        Text(say("重新连接", "Reconnect")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .padding(.top, 24)
                 }
-                .buttonStyle(.borderedProminent)
-                .padding(.top, 24)
                 if let instead {
                     Button { dismiss(); instead.open() } label: {
                         Text(instead.title).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
@@ -75,13 +88,6 @@ struct FailureSheet: View {
                     .buttonStyle(.bordered)
                     .padding(.top, 10)
                 }
-                if failure.offerSignIn, !model.signedIn {
-                    Button { signingIn = true } label: {
-                        Text(say("登录", "Sign in")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
-                    }
-                    .buttonStyle(.bordered)
-                    .padding(.top, 10)
-                }
                 if failure.offerFeedback {
                     FeedbackLink { feedback = true }.frame(maxWidth: .infinity).padding(.top, 8)
                 }
@@ -90,6 +96,9 @@ struct FailureSheet: View {
         }
         .modifier(BottomPanel(height: height))
         .signInSheet($signingIn)
+        .onChange(of: model.signedIn) { _, signedIn in
+            if signedIn { dismiss() }
+        }
         .connectFeedback($feedback, "连不上电脑。")
     }
 }

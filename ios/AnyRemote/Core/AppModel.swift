@@ -271,16 +271,6 @@ final class AppModel: ObservableObject {
             }
         }
     }
-    /// Shown briefly when returning to the app with newly copied phone text; taps use PasteButton (no prompt).
-    @Published var clipOffer = false {
-        didSet {
-            guard clipOffer else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
-                self?.clipOffer = false
-            }
-        }
-    }
-    var lastSeenPasteboardChangeCount: Int?
     /// What the computer sent, in a line at the top that opens 会话; clears itself.
     @Published var gotNotice: String? {
         didSet {
@@ -506,8 +496,7 @@ final class AppModel: ObservableObject {
         reopenLastWindow()
         switch connection.phase {
         case .connected:
-            checkPhoneClipboardChanged()
-            if !clipOffer { requestComputerClipboard() } // don't clobber newly copied phone text
+            requestComputerClipboard()
             return
         case .connecting:
             return
