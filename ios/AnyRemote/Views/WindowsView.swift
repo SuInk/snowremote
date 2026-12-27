@@ -512,6 +512,14 @@ struct AddWindowsSheet: View {
             .navigationTitle("管理工作台应用")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 0) {
+                        Text("管理工作台应用").font(.headline)
+                        if !host.name.isEmpty {
+                            Text(host.name).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
+                        }
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
         }

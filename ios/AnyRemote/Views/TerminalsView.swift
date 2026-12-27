@@ -4,38 +4,66 @@ import SwiftUI
 enum WorkspacePrefs {
     /// Whether app windows are shown alongside terminals in 工作台.
     static let showWindowsKey = "workspaceShowWindows"
+    /// Whether 工作台 groups items by computer (true by default) or shows a flat list.
+    static let groupByComputerKey = "workspaceGroupByComputer"
 }
 
-/// One item in the flat, user-curated 工作台 list (across any computer).
+/// One item in the user-curated 工作台 list (across any computer).
 private enum WorkspaceItem: Identifiable {
     case liveApp(AppEntry, hostID: String, hostName: String, pinned: Bool)
     case pinnedApp(RemoteAppLink, computer: Computer?)
-    case liveTerminal(TermSession, hostName: String)
+    case liveTerminal(TermSession, hostID: String, hostName: String)
     case savedTerminal(SavedTerminal, computer: Computer)
 
     var id: String {
         switch self {
         case .liveApp(let app, let hostID, _, _): "app:\(hostID):\(app.id)"
         case .pinnedApp(let link, _): "app:\(link.hostID):\(link.appID)"
-        case .liveTerminal(let s, _): "term:\(s.sessionID)"
+        case .liveTerminal(let s, _, _): "term:\(s.sessionID)"
         case .savedTerminal(let t, let c): "saved:\(c.id):\(t.id)"
+        }
+    }
+
+    var hostID: String {
+        switch self {
+        case .liveApp(_, let hostID, _, _): hostID
+        case .pinnedApp(let link, _): link.hostID
+        case .liveTerminal(_, let hostID, _): hostID
+        case .savedTerminal(_, let c): c.id
+        }
+    }
+
+    var hostName: String {
+        switch self {
+        case .liveApp(_, _, let hostName, _): hostName
+        case .pinnedApp(let link, let c): c?.name ?? link.hostName
+        case .liveTerminal(_, _, let hostName): hostName
+        case .savedTerminal(_, let c): c.name
         }
     }
 }
 
-/// 工作台: a flat, user-curated list of apps and terminals across computers, with the same minimal
-/// top-bar controls as 电脑 (search, checklist edit, +).
+private struct WorkspaceGroup: Identifiable {
+    let id: String
+    let name: String
+    let isConnected: Bool
+    let isOnline: Bool
+    let items: [WorkspaceItem]
+}
+
+/// 工作台: user-curated list of apps and terminals across computers, grouped by computer or flat.
 struct WorkspaceView: View {
     @EnvironmentObject private var model: AppModel
     @State private var query = ""
     @State private var searching = false
     @State private var editing = false
-    @State private var addingWindows = false
-    @State private var launchingApps = false
+    @State private var addingWindows: AppPicking?
+    @State private var launchingApps: AppPicking?
     @AppStorage(SavedTerminals.key) private var savedRaw = ""
     @AppStorage(PinnedApps.key) private var pinnedRaw = "[]"
     @AppStorage("workspaceFlatOrder") private var flatOrderRaw = "[]"
     @AppStorage(WorkspacePrefs.showWindowsKey) private var showWindows = true
+    @AppStorage(WorkspacePrefs.groupByComputerKey) private var groupByComputer = true
 
     private var nothing: Bool {
         connected == nil && model.computers.mine.isEmpty && model.terminalPath.isEmpty
@@ -65,21 +93,49 @@ struct WorkspaceView: View {
                         ToolbarItemGroup(placement: .topBarTrailing) {
                             SearchButton(label: "搜索工作台", searching: $searching)
                             if !flatItems.isEmpty {
+                                Button { withAnimation { groupByComputer.toggle() } } label: {
+                                    Image(systemName: groupByComputer ? "rectangle.3.group" : "list.bullet")
+                                }
+                                .accessibilityLabel(groupByComputer ? "切换为平铺列表" : "按电脑分组")
                                 Button { withAnimation { editing = true } } label: { Image(systemName: "checklist") }
                                     .accessibilityLabel("排序和管理")
                             }
-                            if let snap = connected {
+                            if connected != nil || !model.computers.mine.isEmpty {
                                 Menu {
-                                    if snap.host.hasGUI {
-                                        Button { addingWindows = true } label: {
-                                            Label("添加应用…", systemImage: "plus.app")
-                                        }
-                                        Button { launchingApps = true } label: {
-                                            Label("打开应用…", systemImage: "square.grid.2x2")
+                                    if let snap = connected {
+                                        let hostName = name(of: snap)
+                                        Section(hostName) {
+                                            if snap.host.hasGUI {
+                                                Button { addingWindows = AppPicking(id: snap.host.hostID, name: hostName) } label: {
+                                                    Label("添加应用…", systemImage: "plus.app")
+                                                }
+                                                Button { launchingApps = AppPicking(id: snap.host.hostID, name: hostName) } label: {
+                                                    Label("打开应用…", systemImage: "square.grid.2x2")
+                                                }
+                                            }
+                                            Button { model.go(to: .newTerminal) } label: {
+                                                Label("新建终端", systemImage: "apple.terminal")
+                                            }
                                         }
                                     }
-                                    Button { model.go(to: .newTerminal) } label: {
-                                        Label("新建终端", systemImage: "apple.terminal")
+                                    let others = otherComputers
+                                    if !others.isEmpty {
+                                        Section("其他电脑") {
+                                            ForEach(others) { c in
+                                                Menu {
+                                                    Button { addingWindows = AppPicking(id: c.id, name: c.name) } label: {
+                                                        Label("添加应用…", systemImage: "plus.app")
+                                                    }
+                                                    if c.reach != .offline || model.canWake(c) {
+                                                        Button { model.open(.newTerminal, on: c) } label: {
+                                                            Label("新建终端", systemImage: "apple.terminal")
+                                                        }
+                                                    }
+                                                } label: {
+                                                    Label(c.name, systemImage: "desktopcomputer")
+                                                }
+                                            }
+                                        }
                                     }
                                 } label: {
                                     Image(systemName: "plus")
@@ -94,15 +150,11 @@ struct WorkspaceView: View {
                     TerminalScreen(session: s)
                 }
                 .sheet(isPresented: Binding(get: { model.newTerminalSheet && model.streaming == nil }, set: { model.newTerminalSheet = $0 })) { NewTerminalSheet() }
-                .sheet(isPresented: $launchingApps) {
-                    if let snap = connected {
-                        LaunchAppSheet(host: AppPicking(id: snap.host.hostID, name: name(of: snap)))
-                    }
+                .sheet(item: $launchingApps) { host in
+                    LaunchAppSheet(host: host)
                 }
-                .sheet(isPresented: $addingWindows) {
-                    if let snap = connected {
-                        AddWindowsSheet(host: AppPicking(id: snap.host.hostID, name: name(of: snap)))
-                    }
+                .sheet(item: $addingWindows) { host in
+                    AddWindowsSheet(host: host)
                 }
                 .groupNamePrompt(on: .workspace)
                 .presentsServers()
@@ -190,7 +242,7 @@ struct WorkspaceView: View {
 
         // Running terminals on connected computer.
         for s in sessions where match(Self.title(s), hereName) {
-            items.append(.liveTerminal(s, hostName: hereName))
+            items.append(.liveTerminal(s, hostID: here, hostName: hereName))
         }
 
         // Saved terminals on other computers.
@@ -206,6 +258,60 @@ struct WorkspaceView: View {
         if ord.isEmpty { return items }
         let rank = Dictionary(uniqueKeysWithValues: ord.enumerated().map { ($1, $0) })
         return items.sorted { (rank[$0.id] ?? Int.max) < (rank[$1.id] ?? Int.max) }
+    }
+
+    /// Other saved computers besides the currently connected one, online first while preserving list order.
+    private var otherComputers: [Computer] {
+        let here = connected?.host.hostID ?? ""
+        let others = model.computers.mine.filter { $0.id != here }
+        return others.filter { $0.reach != .offline } + others.filter { $0.reach == .offline }
+    }
+
+    /// Groups items by computer: currently connected computer first, then online computers, then offline,
+    /// preserving the saved computer list order within each tier.
+    private func groupedItems(from items: [WorkspaceItem]) -> [WorkspaceGroup] {
+        let here = connected?.host.hostID ?? ""
+        let computersByID = Dictionary(uniqueKeysWithValues: model.computers.mine.map { ($0.id, $0) })
+        var buckets: [String: [WorkspaceItem]] = [:]
+        var seenOrder: [String] = []
+        for item in items {
+            if buckets[item.hostID] == nil { seenOrder.append(item.hostID) }
+            buckets[item.hostID, default: []].append(item)
+        }
+
+        var orderedHostIDs: [String] = []
+        if !here.isEmpty, buckets[here] != nil {
+            orderedHostIDs.append(here)
+        }
+        for c in otherComputers where buckets[c.id] != nil && !orderedHostIDs.contains(c.id) {
+            orderedHostIDs.append(c.id)
+        }
+        for id in seenOrder where !orderedHostIDs.contains(id) {
+            orderedHostIDs.append(id)
+        }
+
+        return orderedHostIDs.compactMap { hostID in
+            guard let groupItems = buckets[hostID], !groupItems.isEmpty else { return nil }
+            let computer = computersByID[hostID]
+            let isConn = hostID == here && !here.isEmpty
+            let isOn = isConn || (computer != nil && computer?.reach != .offline)
+            let displayName = (isConn ? connected.map(name(of:)) : nil)
+                ?? computer?.name
+                ?? groupItems.first?.hostName
+                ?? ""
+            return WorkspaceGroup(id: hostID, name: displayName, isConnected: isConn, isOnline: isOn, items: groupItems)
+        }
+    }
+
+    private func moveInGroup(_ group: WorkspaceGroup, from: IndexSet, to: Int, allItems: [WorkspaceItem]) {
+        var groupIDs = group.items.map(\.id)
+        groupIDs.move(fromOffsets: from, toOffset: to)
+        let groupSet = Set(groupIDs)
+        var iter = groupIDs.makeIterator()
+        let merged = allItems.map { item -> String in
+            groupSet.contains(item.id) ? (iter.next() ?? item.id) : item.id
+        }
+        saveOrder(merged)
     }
 
     private var list: some View {
@@ -243,23 +349,51 @@ struct WorkspaceView: View {
             }
 
             if !items.isEmpty {
-                Section {
-                    ForEach(items) { item in
-                        row(for: item, query: q)
+                if groupByComputer {
+                    ForEach(groupedItems(from: items)) { group in
+                        Section {
+                            ForEach(group.items) { item in
+                                row(for: item, query: q, showHost: false)
+                            }
+                            .onMove { from, to in
+                                moveInGroup(group, from: from, to: to, allItems: items)
+                            }
+                            .onDelete { offsets in
+                                for i in offsets { remove(group.items[i]) }
+                            }
+                        } header: {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(group.isConnected ? Color.green : (group.isOnline ? Color.accentColor : Color.secondary.opacity(0.4)))
+                                    .frame(width: 7, height: 7)
+                                Text(group.name.isEmpty ? "未命名电脑" : group.name)
+                                if group.isConnected {
+                                    Text("已连接")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
                     }
-                    .onMove { from, to in
-                        var ids = items.map(\.id)
-                        ids.move(fromOffsets: from, toOffset: to)
-                        saveOrder(ids)
-                    }
-                    .onDelete { offsets in
-                        for i in offsets { remove(items[i]) }
+                } else {
+                    Section {
+                        ForEach(items) { item in
+                            row(for: item, query: q, showHost: true)
+                        }
+                        .onMove { from, to in
+                            var ids = items.map(\.id)
+                            ids.move(fromOffsets: from, toOffset: to)
+                            saveOrder(ids)
+                        }
+                        .onDelete { offsets in
+                            for i in offsets { remove(items[i]) }
+                        }
                     }
                 }
             } else if q.isEmpty, let snap {
                 Section {
                     if snap.host.hasGUI {
-                        Button { addingWindows = true } label: {
+                        Button { addingWindows = AppPicking(id: snap.host.hostID, name: name(of: snap)) } label: {
                             Label("添加应用到工作台…", systemImage: "plus.app")
                         }
                     }
@@ -284,11 +418,11 @@ struct WorkspaceView: View {
     }
 
     @ViewBuilder
-    private func row(for item: WorkspaceItem, query q: String) -> some View {
+    private func row(for item: WorkspaceItem, query q: String, showHost: Bool) -> some View {
         switch item {
         case .liveApp(let app, _, let hostName, let pinned):
             VStack(spacing: 0) {
-                AppRow(app: app, window: app.windows[0], showStatus: true, query: q, hostName: hostName)
+                AppRow(app: app, window: app.windows[0], showStatus: true, query: q, hostName: showHost ? hostName : "")
                 ForEach(app.windows.dropFirst()) { w in
                     Divider().padding(.leading, 46).padding(.top, 10)
                     SubWindowRow(app: app, window: w, index: app.windows.firstIndex(where: { $0.windowID == w.windowID }) ?? 0)
@@ -317,8 +451,14 @@ struct WorkspaceView: View {
                         Text(link.appName)
                             .font(.body.weight(.medium))
                             .foregroundStyle(offline ? Color.secondary : Color.primary)
-                        if !host.isEmpty {
-                            Text(host)
+                        if showHost {
+                            if !host.isEmpty {
+                                Text(host)
+                                    .font(.subheadline)
+                                    .foregroundStyle(Color.secondary)
+                            }
+                        } else {
+                            Text(offline ? "已离线" : "未打开")
                                 .font(.subheadline)
                                 .foregroundStyle(Color.secondary)
                         }
@@ -331,10 +471,10 @@ struct WorkspaceView: View {
             .swipeActions(allowsFullSwipe: false) {
                 Button("移除") { PinnedApps.remove(&pinnedRaw, link) }.tint(.red)
             }
-        case .liveTerminal(let s, let hostName):
-            SessionRow(session: s, hostName: hostName)
+        case .liveTerminal(let s, _, let hostName):
+            SessionRow(session: s, hostName: showHost ? hostName : "")
         case .savedTerminal(let t, let c):
-            SavedTerminalRow(terminal: t, computer: c)
+            SavedTerminalRow(terminal: t, computer: c, showHost: showHost)
         }
     }
 
@@ -346,7 +486,7 @@ struct WorkspaceView: View {
             }
         case .pinnedApp(let link, _):
             PinnedApps.remove(&pinnedRaw, link)
-        case .liveTerminal(let s, _):
+        case .liveTerminal(let s, _, _):
             model.killTerminal(s)
         case .savedTerminal(let t, let c):
             SavedTerminals.remove(t.id, of: c.id)
@@ -380,6 +520,7 @@ private struct SavedTerminalRow: View {
     @Environment(\.menuPick) private var pick
     let terminal: SavedTerminal
     let computer: Computer
+    var showHost = true
 
     var body: some View {
         let opening = model.wantedTerminal?.hostID == computer.id && model.wantedTerminal?.terminal.id == terminal.id
@@ -392,7 +533,7 @@ private struct SavedTerminalRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(terminal.name).foregroundStyle(Color.primary)
                     let state = opening && model.waking[computer.id] != nil ? "正在唤醒电脑…" : "上次开着"
-                    Text(computer.name.isEmpty ? state : "\(computer.name) · \(state)")
+                    Text(!showHost || computer.name.isEmpty ? state : "\(computer.name) · \(state)")
                         .font(.subheadline).foregroundStyle(Color.secondary)
                 }
                 Spacer(minLength: 0)
@@ -605,6 +746,14 @@ struct LaunchAppSheet: View {
             .navigationTitle("打开应用")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 0) {
+                        Text("打开应用").font(.headline)
+                        if !host.name.isEmpty {
+                            Text(host.name).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
+                        }
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
         }
