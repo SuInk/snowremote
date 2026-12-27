@@ -13,11 +13,28 @@ struct ComputersView: View {
     }
 }
 
+enum DeviceGroupBy: String, CaseIterable {
+    case custom
+    case proto
+    case network
+
+    var title: String {
+        switch self {
+        case .custom: return "我的分组"
+        case .proto: return "按连接方式"
+        case .network: return "按网络"
+        }
+    }
+}
+
 /// The computers to pick from: in the 电脑 panel, and on 窗口 while no computer is picked. While
 /// this phone is on neither the AnyRemote account nor Tailscale, a line under them to sign in.
 struct ComputerList: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var announcements: AnnouncementsModel
+    @StateObject private var serverProber = ServerProber()
+    @AppStorage("computersGroupBy") private var groupByRaw = DeviceGroupBy.custom.rawValue
+    private var groupBy: DeviceGroupBy { DeviceGroupBy(rawValue: groupByRaw) ?? .custom }
     /// 编辑: computers are dragged by their handles to another place or group, and ticked to be moved
     /// or deleted together.
     @State private var arranging = false
@@ -116,17 +133,110 @@ struct ComputerList: View {
                         .cardRow()
                     }
                 }
-                ForEach(sections, id: \.self) { group in
-                    let rows = all.filter { model.groupOf[$0.id] == group }
-                    let servers = allServers.filter { model.groupOf[$0.id] == group }
-                    let extra = unlisted && model.groupOf[current] == group
-                    let count = rows.count + servers.count + (extra ? 1 : 0)
-                    // The ungrouped section is left out when every computer is in a group.
-                    // In 编辑 it is there to drag to, last, so no card moves for it.
-                    if arranging || (q.isEmpty ? !(group == nil && count == 0 && !model.computerGroups.isEmpty) : count > 0) {
+                if groupBy == .custom || arranging {
+                    ForEach(sections, id: \.self) { group in
+                        let rows = all.filter { model.groupOf[$0.id] == group }
+                        let servers = allServers.filter { model.groupOf[$0.id] == group }
+                        let extra = unlisted && model.groupOf[current] == group
+                        let count = rows.count + servers.count + (extra ? 1 : 0)
+                        // The ungrouped section is left out when every computer is in a group.
+                        // In 编辑 it is there to drag to, last, so no card moves for it.
+                        if arranging || (q.isEmpty ? !(group == nil && count == 0 && !model.computerGroups.isEmpty) : count > 0) {
+                            Section {
+                                if model.groupOpen(group) || !q.isEmpty {
+                                    ForEach(rows) { c in
+                                        Group {
+                                            if c.id == current {
+                                                CurrentConnectionRow(editing: $editing)
+                                            } else {
+                                                ComputerRow(computer: c, showID: names.contains(c.name), editing: $editing)
+                                            }
+                                        }
+                                        .modifier(ArrangeCard(
+                                            on: arranging, name: c.name, picked: picked.contains(c.id), lifted: drag?.id == c.id,
+                                            toggle: { if picked.remove(c.id) == nil { picked.insert(c.id) } },
+                                            moved: { drag = CardDrag(id: c.id, by: $0.translation.height) },
+                                            dropped: { drop(all, sections) },
+                                            cancelled: { drag = nil }))
+                                        .modifier(PlaceInList(key: "c:" + c.id, frames: frames))
+                                        .cardRow()
+                                    }
+                                    if extra {
+                                        CurrentConnectionRow(editing: $editing).cardRow()
+                                    }
+                                    ForEach(servers) { h in
+                                        ServerRow(host: h, dots: q.isEmpty, reach: serverProber.states[h.id] ?? .unknown)
+                                            .modifier(NotArranged(on: arranging))
+                                    }
+                                }
+                            } header: {
+                                // Still looking: a small spinner by the title, not a row of its own.
+                                FoldHeader(title: "\(group ?? say("我的设备", "My computers")) \(count)",
+                                           open: Binding(get: { model.groupOpen(group) }, set: { model.setGroupOpen(group, $0) }),
+                                           busy: group == nil && !active && !all.contains(where: \.found)
+                                               && (all.isEmpty || all.contains { $0.reach == .looking })) {
+                                    if let group {
+                                        FoldMenuButton(title: "重命名", symbol: "pencil") { model.groupPrompt = GroupPrompt(renaming: group) }
+                                        FoldMenuButton(title: "删除分组", symbol: "trash", destructive: true) { deletingGroup = group }
+                                    } else {
+                                        FoldMenuButton(title: "新建分组", symbol: "folder.badge.plus") { model.groupPrompt = GroupPrompt() }
+                                    }
+                                }
+                                .modifier(PlaceInList(key: "g:" + (group ?? ""), frames: frames))
+                            }
+                        }
+                    }
+                } else if groupBy == .proto {
+                    let anyCount = all.count + (unlisted ? 1 : 0)
+                    if anyCount > 0 {
                         Section {
-                            if model.groupOpen(group) || !q.isEmpty {
-                                ForEach(rows) { c in
+                            ForEach(all) { c in
+                                Group {
+                                    if c.id == current {
+                                        CurrentConnectionRow(editing: $editing)
+                                    } else {
+                                        ComputerRow(computer: c, showID: names.contains(c.name), editing: $editing)
+                                    }
+                                }
+                                .cardRow()
+                            }
+                            if unlisted { CurrentConnectionRow(editing: $editing).cardRow() }
+                        } header: {
+                            Text("AnyRemote \(anyCount)").font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
+                        }
+                    }
+                    ForEach([("rdp", "RDP"), ("vnc", "VNC"), ("ssh", "SSH")], id: \.0) { kind, label in
+                        let groupServers = allServers.filter { $0.kind == kind }
+                        if !groupServers.isEmpty {
+                            Section {
+                                ForEach(groupServers) { h in
+                                    ServerRow(host: h, dots: q.isEmpty, reach: serverProber.states[h.id] ?? .unknown)
+                                }
+                            } header: {
+                                Text("\(label) \(groupServers.count)").font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
+                            }
+                        }
+                    }
+                } else {
+                    let lanComputers = all.filter { $0.reach == .lan }
+                    let lanServers = allServers.filter { ServerRoute.of($0.addr) == .lan && (serverProber.states[$0.id] ?? .unknown) != .offline }
+                    let tsComputers = all.filter { $0.reach == .tailscale }
+                    let tsServers = allServers.filter { ServerRoute.of($0.addr) == .tailscale && (serverProber.states[$0.id] ?? .unknown) != .offline }
+                    let remoteServers = allServers.filter { ServerRoute.of($0.addr) == .remote && (serverProber.states[$0.id] ?? .unknown) != .offline }
+                    let offComputers = all.filter { $0.reach == .offline || $0.reach == .looking }
+                    let offServers = allServers.filter { (serverProber.states[$0.id] ?? .unknown) == .offline }
+                    let netGroups: [(String, [Computer], [SSHHost])] = [
+                        ("局域网", lanComputers, lanServers),
+                        ("Tailscale", tsComputers, tsServers),
+                        ("远程", [], remoteServers),
+                        ("离线", offComputers, offServers),
+                    ]
+                    ForEach(netGroups, id: \.0) { label, comps, srvs in
+                        let extraHere = unlisted && label == "局域网"
+                        let cnt = comps.count + srvs.count + (extraHere ? 1 : 0)
+                        if cnt > 0 {
+                            Section {
+                                ForEach(comps) { c in
                                     Group {
                                         if c.id == current {
                                             CurrentConnectionRow(editing: $editing)
@@ -134,37 +244,15 @@ struct ComputerList: View {
                                             ComputerRow(computer: c, showID: names.contains(c.name), editing: $editing)
                                         }
                                     }
-                                    .modifier(ArrangeCard(
-                                        on: arranging, name: c.name, picked: picked.contains(c.id), lifted: drag?.id == c.id,
-                                        toggle: { if picked.remove(c.id) == nil { picked.insert(c.id) } },
-                                        moved: { drag = CardDrag(id: c.id, by: $0.translation.height) },
-                                        dropped: { drop(all, sections) },
-                                        cancelled: { drag = nil }))
-                                    .modifier(PlaceInList(key: "c:" + c.id, frames: frames))
                                     .cardRow()
                                 }
-                                if extra {
-                                    CurrentConnectionRow(editing: $editing).cardRow()
+                                if extraHere { CurrentConnectionRow(editing: $editing).cardRow() }
+                                ForEach(srvs) { h in
+                                    ServerRow(host: h, dots: q.isEmpty, reach: serverProber.states[h.id] ?? .unknown)
                                 }
-                                ForEach(servers) { h in
-                                    ServerRow(host: h, dots: q.isEmpty)
-                                        .modifier(NotArranged(on: arranging))
-                                }
+                            } header: {
+                                Text("\(label) \(cnt)").font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
                             }
-                        } header: {
-                            // Still looking: a small spinner by the title, not a row of its own.
-                            FoldHeader(title: "\(group ?? say("我的设备", "My computers")) \(count)",
-                                       open: Binding(get: { model.groupOpen(group) }, set: { model.setGroupOpen(group, $0) }),
-                                       busy: group == nil && !active && !all.contains(where: \.found)
-                                           && (all.isEmpty || all.contains { $0.reach == .looking })) {
-                                if let group {
-                                    FoldMenuButton(title: "重命名", symbol: "pencil") { model.groupPrompt = GroupPrompt(renaming: group) }
-                                    FoldMenuButton(title: "删除分组", symbol: "trash", destructive: true) { deletingGroup = group }
-                                } else {
-                                    FoldMenuButton(title: "新建分组", symbol: "folder.badge.plus") { model.groupPrompt = GroupPrompt() }
-                                }
-                            }
-                            .modifier(PlaceInList(key: "g:" + (group ?? ""), frames: frames))
                         }
                     }
                 }
@@ -252,8 +340,11 @@ struct ComputerList: View {
             .listStyle(.plain)
             .easyRefresh {
                 withAnimation(Bounce.card) { CardSwipes.shared.open = nil }
+                serverProber.probe(model.sshHosts, onTailscale: model.onTailscale)
                 await model.refreshPulled()
             }
+            .onAppear { serverProber.probe(model.sshHosts, onTailscale: model.onTailscale) }
+            .onChange(of: model.sshHosts) { _, hosts in serverProber.probe(hosts, onTailscale: model.onTailscale) }
             .sheet(item: $editing) { ComputerEditView(id: $0.id, name: $0.name) }
             .groupNamePrompt(on: .computers)
             .listRowSpacing(10)
@@ -289,10 +380,30 @@ struct ComputerList: View {
                 } else {
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         SearchButton(label: "搜索电脑或服务器", searching: $searching)
-                        // Of the whole list, so here and not in a card's ⋯.
-                        if !all.isEmpty || !model.computerGroups.isEmpty {
-                            Button { withAnimation { CardSwipes.shared.open = nil; arranging = true } } label: { Image(systemName: "checklist") }
-                                .accessibilityLabel("排序和多选")
+                        // Grouping mode & multi-select/reorder in one clean menu.
+                        if !all.isEmpty || !allServers.isEmpty || !model.computerGroups.isEmpty {
+                            Menu {
+                                Picker("分组方式", selection: $groupByRaw) {
+                                    ForEach(DeviceGroupBy.allCases, id: \.rawValue) { mode in
+                                        Text(mode.title).tag(mode.rawValue)
+                                    }
+                                }
+                                if !all.isEmpty || !model.computerGroups.isEmpty {
+                                    Divider()
+                                    Button {
+                                        withAnimation {
+                                            CardSwipes.shared.open = nil
+                                            groupByRaw = DeviceGroupBy.custom.rawValue
+                                            arranging = true
+                                        }
+                                    } label: {
+                                        Label("排序和多选", systemImage: "checklist")
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: groupBy == .custom ? "checklist" : "line.3.horizontal.decrease.circle")
+                            }
+                            .accessibilityLabel("分组与排序")
                         }
                         Menu {
                             Button { adding = true } label: { Label("添加电脑", systemImage: "laptopcomputer") }

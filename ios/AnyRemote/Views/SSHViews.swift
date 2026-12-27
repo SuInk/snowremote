@@ -1,7 +1,112 @@
 import Mobilecore
+import Network
 import SwiftTerm
 import SwiftUI
 import UIKit
+
+/// Network location of an RDP, VNC, or SSH server, inferred from its address.
+enum ServerRoute: String, CaseIterable {
+    case lan
+    case tailscale
+    case remote
+
+    var label: String {
+        switch self {
+        case .lan: return "局域网"
+        case .tailscale: return "Tailscale"
+        case .remote: return "远程"
+        }
+    }
+
+    static func of(_ rawAddr: String) -> ServerRoute {
+        let host = rawAddr.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            .lowercased()
+        if host.isEmpty { return .remote }
+        if host.hasPrefix("fd7a:115c:a1e0:") || host.hasSuffix(".ts.net") { return .tailscale }
+        if host == "localhost" || host == "::1" || host.hasSuffix(".local")
+            || host.hasPrefix("fe80:") || host.hasPrefix("fc") || host.hasPrefix("fd") {
+            return .lan
+        }
+        let parts = host.split(separator: ".").compactMap { Int($0) }
+        if parts.count == 4, parts.allSatisfy({ (0...255).contains($0) }) {
+            let (a, b) = (parts[0], parts[1])
+            if a == 100 && (64...127).contains(b) { return .tailscale }
+            if a == 10 || a == 127 || (a == 192 && b == 168)
+                || (a == 172 && (16...31).contains(b)) || (a == 169 && b == 254) {
+                return .lan
+            }
+        }
+        return .remote
+    }
+}
+
+enum ServerReach: Equatable {
+    case online
+    case unknown
+    case offline
+}
+
+/// Lightweight TCP reachability probe for RDP / VNC / SSH hosts in the devices list.
+@MainActor
+final class ServerProber: ObservableObject {
+    @Published private(set) var states: [String: ServerReach] = [:]
+    private var generation = 0
+    private static let queue = DispatchQueue(label: "net.0oq.anyremote.serverprobe", qos: .utility)
+
+    func probe(_ hosts: [SSHHost], onTailscale: Bool) {
+        generation += 1
+        let gen = generation
+        let ids = Set(hosts.map(\.id))
+        states = states.filter { ids.contains($0.key) }
+        for host in hosts {
+            let addr = host.addr.trimmingCharacters(in: .whitespacesAndNewlines)
+            let portNum = host.port > 0 ? host.port : SSHHostEditor.defaultPort(host.kind)
+            guard !addr.isEmpty, let nwPort = NWEndpoint.Port(rawValue: UInt16(clamping: portNum)) else { continue }
+            let route = ServerRoute.of(addr)
+            let hostID = host.id
+            Self.checkTCP(host: addr, port: nwPort, timeout: 0.6) { [weak self] ok in
+                Task { @MainActor [weak self] in
+                    guard let self, self.generation == gen else { return }
+                    if ok {
+                        self.states[hostID] = .online
+                    } else if route == .tailscale && onTailscale {
+                        // Embedded tsnet routes Tailscale inside mobilecore rather than iOS NWConnection.
+                        self.states[hostID] = .unknown
+                    } else {
+                        self.states[hostID] = .offline
+                    }
+                }
+            }
+        }
+    }
+
+    private nonisolated static func checkTCP(host: String, port: NWEndpoint.Port, timeout: TimeInterval, done: @escaping (Bool) -> Void) {
+        let conn = NWConnection(host: NWEndpoint.Host(host), port: port, using: .tcp)
+        var finished = false
+        let finish: (Bool) -> Void = { ok in
+            guard !finished else { return }
+            finished = true
+            conn.stateUpdateHandler = nil
+            conn.cancel()
+            done(ok)
+        }
+        conn.stateUpdateHandler = { state in
+            switch state {
+            case .ready:
+                finish(true)
+            case .failed, .cancelled:
+                finish(false)
+            default:
+                break
+            }
+        }
+        conn.start(queue: queue)
+        queue.asyncAfter(deadline: .now() + timeout) {
+            finish(false)
+        }
+    }
+}
 
 // SSH servers: machines that don't run AnyRemote, reached with this phone's keys or a password
 // (asked each time unless remembered; 设置 › 密码和密钥). One SSH terminal is open at a time (mobilecore/ssh.go).
@@ -124,17 +229,23 @@ struct ServerRow: View {
     @EnvironmentObject private var screens: ServerScreens
     let host: SSHHost
     let dots: Bool
+    var reach: ServerReach = .unknown
     @State private var deleting = false
 
     private var menu: some View {
         ServerMenu(host: host, open: { screens.opened = host }, edit: { screens.editing = host }, delete: { deleting = true })
     }
 
+    private var route: ServerRoute { ServerRoute.of(host.addr) }
+
     private var badge: ScreenThumb.Badge {
-        switch host.kind {
-        case "rdp": return .init(text: "RDP", color: .blue)
-        case "vnc": return .init(text: "VNC", color: .purple)
-        default: return .init(text: "SSH", color: .gray)
+        switch reach {
+        case .online:
+            return .init(text: route.label, color: .green)
+        case .offline:
+            return .init(text: "离线", color: .gray)
+        case .unknown:
+            return .init(text: route.label, color: route == .tailscale ? .blue : .secondary)
         }
     }
 
@@ -142,7 +253,7 @@ struct ServerRow: View {
         Button { if !HoldGate.justHeld { screens.opened = host } } label: {
             HStack(spacing: 14) {
                 ScreenThumb(image: host.isDesktop ? model.cardPicture(host.id) : nil,
-                            badge: badge, server: !host.isDesktop)
+                            badge: badge, dim: reach == .offline, server: !host.isDesktop)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(host.displayTitle)
                         .font(.body.weight(.semibold))

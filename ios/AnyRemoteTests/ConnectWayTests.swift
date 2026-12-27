@@ -37,4 +37,19 @@ final class ConnectWayTests: XCTestCase {
         XCTAssertEqual(FoundService.strangers([shell, screen, nas], computers: [], servers: []), [screen, nas])
         XCTAssertEqual(FoundService.strangers([screen, shell, nas], computers: [(["miku"], [])], servers: ["NAS.local"]), [])
     }
+
+    func testServerRouteClassification() {
+        XCTAssertEqual(ServerRoute.of("192.168.1.20"), .lan)
+        XCTAssertEqual(ServerRoute.of("10.0.0.5"), .lan)
+        XCTAssertEqual(ServerRoute.of("172.16.0.10"), .lan)
+        XCTAssertEqual(ServerRoute.of("127.0.0.1"), .lan)
+        XCTAssertEqual(ServerRoute.of("miku.local"), .lan)
+        XCTAssertEqual(ServerRoute.of("[fe80::1]"), .lan)
+        XCTAssertEqual(ServerRoute.of("100.64.0.96"), .tailscale)
+        XCTAssertEqual(ServerRoute.of("100.127.255.1"), .tailscale)
+        XCTAssertEqual(ServerRoute.of("win.tail1234.ts.net"), .tailscale)
+        XCTAssertEqual(ServerRoute.of("fd7a:115c:a1e0::1"), .tailscale)
+        XCTAssertEqual(ServerRoute.of("8.8.8.8"), .remote)
+        XCTAssertEqual(ServerRoute.of("rdp.example.com"), .remote)
+    }
 }
