@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Laptop
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Settings
@@ -44,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -73,16 +75,18 @@ fun Root(model: AppModel) {
             bottomBar = {
                 if (!arranging) NavigationBar {
                     TabItem(model, AppModel.Tab.DEVICES, say("电脑", "Computers"), Icons.Outlined.Laptop, if (model.newNearby) -1 else 0)
-                    TabItem(model, AppModel.Tab.WINDOWS, say("窗口", "Windows"), Icons.Outlined.WebAsset, model.windowsNeedingYou)
-                    TabItem(model, AppModel.Tab.TERMINALS, say("终端", "Terminal"), Icons.Outlined.Terminal, model.terminalsNeedingYou)
+                    TabItem(
+                        model, AppModel.Tab.TERMINALS, say("工作台", "Workspace"), Icons.Outlined.GridView,
+                        model.windowsNeedingYou + model.terminalsNeedingYou,
+                        selected = model.tab == AppModel.Tab.TERMINALS || model.tab == AppModel.Tab.WINDOWS,
+                    )
                     TabItem(model, AppModel.Tab.SETTINGS, say("设置", "Settings"), Icons.Outlined.Settings, if (model.account.approvals.isNotEmpty() || model.tailnet.status.state == "error") -1 else 0)
                 }
             },
         ) { inner ->
             Box(Modifier.padding(bottom = inner.calculateBottomPadding())) {
                 when (model.tab) {
-                    AppModel.Tab.WINDOWS -> WindowsScreen(model)
-                    AppModel.Tab.TERMINALS -> TerminalsScreen(model)
+                    AppModel.Tab.WINDOWS, AppModel.Tab.TERMINALS -> WorkspaceScreen(model)
                     AppModel.Tab.DEVICES -> DevicesScreen(model, arranging) { arranging = it }
                     AppModel.Tab.SETTINGS -> SettingsScreen(model)
                 }
@@ -104,10 +108,12 @@ fun Root(model: AppModel) {
     model.serverDraft?.let { d -> SshHostSheet(model, d, saved = { model.ssh.open(it) }) { model.serverDraft = null } }
     AskingSheet(model)
     var signInFromTailnet by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
     if (model.tailnet.remindAnyRemote && !model.account.signedIn && !signInFromTailnet) {
+        val service = model.tailnet.status.shown?.service ?: "Tailscale"
         AlertDialog(
             onDismissRequest = { model.tailnet.dismissAnyRemoteRemind() },
-            title = { Text("Tailscale 已登录，顺便登录 AnyRemote 吗？") },
+            title = { Text("$service 已登录，顺便登录 AnyRemote 吗？") },
             text = { Text("登录同一个 AnyRemote 账号后，你的电脑和手机会自动互信，连接时免认证、无需配对。") },
             confirmButton = {
                 TextButton(onClick = {
@@ -120,10 +126,26 @@ fun Root(model: AppModel) {
             },
         )
     }
+    if (model.account.remindTailscale && model.account.recoveryToShow == null && !model.tailnet.status.running && !model.wireguard.on && !signInFromTailnet) {
+        AlertDialog(
+            onDismissRequest = { model.account.dismissTailscaleRemind() },
+            title = { Text("AnyRemote 已登录，顺便连接 Tailscale 吗？") },
+            text = { Text("连接同一个 Tailscale 账号后，出门在外也能随时连上家里的电脑。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    model.account.dismissTailscaleRemind()
+                    model.tailnet.login(ctx)
+                }) { Text("用 Tailscale 登录") }
+            },
+            dismissButton = {
+                TextButton(onClick = { model.account.dismissTailscaleRemind() }) { Text("暂不") }
+            },
+        )
+    }
     if (signInFromTailnet) {
         val close = { model.account.error = null; signInFromTailnet = false }
         Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            SignInScreen(model, close)
+            SignInScreen(model, close, anyRemoteOnly = true)
         }
     }
 
@@ -134,9 +156,10 @@ fun Root(model: AppModel) {
 @Composable
 private fun androidx.compose.foundation.layout.RowScope.TabItem(
     model: AppModel, tab: AppModel.Tab, label: String, icon: ImageVector, badge: Int,
+    selected: Boolean = model.tab == tab,
 ) {
     NavigationBarItem(
-        selected = model.tab == tab,
+        selected = selected,
         onClick = { model.tab = tab },
         icon = {
             BadgedBox(badge = { if (badge > 0) Badge { Text("$badge") } else if (badge < 0) Badge() }) { Icon(icon, contentDescription = null) }

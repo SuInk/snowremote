@@ -165,7 +165,7 @@ private fun otherComputers(model: AppModel, except: String?): List<Computer> = m
 }
 
 /// The connected computer's apps with windows, less terminals (they live in their own tab), the latest first.
-private fun openApps(snapshot: StateSnapshot): List<AppEntry> = snapshot.apps
+internal fun openApps(snapshot: StateSnapshot): List<AppEntry> = snapshot.apps
     .filter { it.windows.isNotEmpty() && it.category != "terminal" }
     .sortedByDescending { a -> a.windows.any { it.focused } }
 
@@ -193,7 +193,7 @@ private fun sortGroups(model: AppModel, snap: StateSnapshot?, others: List<Compu
 /// tick on the ones on the page.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PickAppsSheet(model: AppModel, c: Computer, close: () -> Unit) {
+internal fun PickAppsSheet(model: AppModel, c: Computer, close: () -> Unit) {
     val live = model.snapshot?.takeIf { model.connection.connected && it.host.hostId == c.id }
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val apps = (live?.let { SeenApp.from(it.apps) } ?: model.lists.seen[c.id].orEmpty()).sortedWith(compareBy(byName) { it.name })
@@ -226,7 +226,7 @@ private fun PickAppsSheet(model: AppModel, c: Computer, close: () -> Unit) {
 }
 
 /// What the AI in a window is doing, as the row's second line.
-private fun AIStatus.doing(): String = when (this) {
+internal fun AIStatus.doing(): String = when (this) {
     AIStatus.APPROVAL -> "等你确认操作"
     AIStatus.WAITING -> "等你回复"
     AIStatus.WORKING -> "正在工作…"
@@ -364,8 +364,9 @@ private fun SectionHeader(title: String, trailing: @Composable () -> Unit = {}) 
 /// One app: icon, name, the latest window's title (or what its AI is doing) and a small still.
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AppRow(
+internal fun AppRow(
     model: AppModel, app: AppEntry, w: WindowInfo, subtitle: String, status: AIStatus?, query: String,
+    hostName: String = "",
     onClick: () -> Unit, onLongClick: () -> Unit,
 ) {
     Row(
@@ -386,7 +387,7 @@ private fun AppRow(
                     StatusBadge(status)
                 }
             }
-            val sub = if (w.minimized) listOf(subtitle, "已最小化").filter { it.isNotEmpty() }.joinToString(" · ") else subtitle
+            val sub = listOf(hostName, subtitle, if (w.minimized) "已最小化" else "").filter { it.isNotEmpty() }.joinToString(" · ")
             if (sub.isNotEmpty()) {
                 Text(found(query, sub), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -410,7 +411,7 @@ private fun NoneAddedRow(add: () -> Unit) = Text(
 /// An app added on a computer that isn't connected, or found by a search: a tap connects and opens it.
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SeenAppRow(model: AppModel, c: Computer, app: SeenApp, query: String, remove: (() -> Unit)?) {
+internal fun SeenAppRow(model: AppModel, c: Computer, app: SeenApp, query: String, remove: (() -> Unit)?) {
     var menu by remember { mutableStateOf(false) }
     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
         DropdownMenuItem(text = { Text("从窗口页移除", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; remove?.invoke() })
@@ -432,7 +433,7 @@ private fun SeenAppRow(model: AppModel, c: Computer, app: SeenApp, query: String
         Column(Modifier.weight(1f)) {
             Text(found(query, app.name), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                found(query, app.lastOpen),
+                found(query, listOf(c.name, app.lastOpen).filter { it.isNotEmpty() }.joinToString(" · ")),
                 style = MaterialTheme.typography.bodySmall, color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }

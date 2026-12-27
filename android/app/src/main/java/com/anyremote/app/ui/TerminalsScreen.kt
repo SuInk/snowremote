@@ -52,11 +52,227 @@ import com.anyremote.app.core.TermSession
 import com.anyremote.app.core.lists
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Laptop
+import androidx.compose.material.icons.outlined.WebAsset
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.text.style.TextAlign
+import com.anyremote.app.core.StreamTarget
+import com.anyremote.app.core.files
 import com.anyremote.app.core.tools
 import com.anyremote.app.core.say
+import kotlinx.coroutines.delay
 
 private val TermSession.name: String get() = title.ifEmpty { "终端" }
+
+/// 工作台: unified flat workspace combining apps/windows, terminals, and SSH servers, with computer names
+/// shown on every row and a unified "+" menu.
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun WorkspaceScreen(model: AppModel) {
+    val snap = model.snapshot?.takeIf { model.connection.connected }
+    val bar = rememberPageBar()
+    var addMenu by remember { mutableStateOf(false) }
+    var pickingApps by remember { mutableStateOf<Computer?>(null) }
+    var addingSsh by remember { mutableStateOf(false) }
+    val others = model.computers.first.filter { it.id != snap?.host?.hostId }
+    val q = bar.q
+
+    PullToRefresh(model, enabled = true) {
+        Scaffold(
+            topBar = {
+                TabTopBar(say("工作台", "Workspace"), bar, "搜索应用、终端或服务器", sorts = false) {
+                    Box {
+                        IconButton(onClick = { addMenu = true }) { Icon(Icons.Filled.Add, "添加") }
+                        DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("添加应用") },
+                                enabled = snap != null,
+                                leadingIcon = { Icon(Icons.Outlined.WebAsset, null) },
+                                onClick = {
+                                    addMenu = false
+                                    snap?.let { pickingApps = computerOf(model, it.host) }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("新建终端") },
+                                enabled = snap != null,
+                                leadingIcon = { Icon(Icons.Outlined.Terminal, null) },
+                                onClick = {
+                                    addMenu = false
+                                    model.newTerminalSheet = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("添加 SSH 服务器") },
+                                leadingIcon = { Icon(Icons.Outlined.Laptop, null) },
+                                onClick = {
+                                    addMenu = false
+                                    addingSsh = true
+                                },
+                            )
+                        }
+                    }
+                }
+            },
+        ) { inner ->
+            Box(Modifier.padding(top = inner.calculateTopPadding()).fillMaxSize()) {
+                WorkspaceContent(
+                    model = model,
+                    snap = snap,
+                    others = others,
+                    q = q,
+                    onPickApps = { snap?.let { pickingApps = computerOf(model, it.host) } },
+                    onNewTerminal = { model.newTerminalSheet = true },
+                    onAddSsh = { addingSsh = true },
+                )
+                if (snap != null) LaunchedEffect(Unit) {
+                    while (true) {
+                        if (model.streaming == null) model.requestThumbnails()
+                        delay(model.thumbnailIntervalMs)
+                    }
+                }
+                model.files.upload?.let {
+                    com.anyremote.app.stream.UploadCapsule(it, Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 16.dp, end = 16.dp))
+                }
+            }
+        }
+    }
+    if (model.newTerminalSheet && snap != null) NewTerminalSheet(model) { model.newTerminalSheet = false }
+    pickingApps?.let { PickAppsSheet(model, it) { pickingApps = null } }
+    if (addingSsh) SshHostSheet(model, null) { addingSsh = false }
+}
+
+@Composable
+private fun WorkspaceContent(
+    model: AppModel,
+    snap: StateSnapshot?,
+    others: List<Computer>,
+    q: String,
+    onPickApps: () -> Unit,
+    onNewTerminal: () -> Unit,
+    onAddSsh: () -> Unit,
+) {
+    val lists = model.lists
+    val hereName = snap?.let { nameOf(model, it) }.orEmpty()
+
+    val sessions = snap?.let { ordered(model, it) }.orEmpty().filter {
+        q.isEmpty() || it.name.contains(q, true) || hereName.contains(q, true)
+    }
+    val (urgentSessions, calmSessions) = sessions.partition { it.running && model.status(it)?.needsYou == true }
+
+    val liveApps = snap?.let { s ->
+        lists.onPage(s.host.hostId, openApps(s)) { it.id }
+            .filter { a -> q.isEmpty() || a.name.contains(q, true) || hereName.contains(q, true) || a.windows.any { it.title.contains(q, true) } }
+    }.orEmpty()
+    val urgentWins = liveApps.flatMap { app ->
+        app.windows.filter { model.status(it)?.needsYou == true }.map { app to it }
+    }
+    val urgentWinIds = urgentWins.map { it.second.windowId }.toSet()
+    val calmApps = liveApps.filter { app -> app.windows.any { it.windowId !in urgentWinIds } }
+
+    val otherSeenApps = others.flatMap { c ->
+        lists.seenOn(c, q).map { c to it }
+    }
+    val otherSavedTerms = others.flatMap { c ->
+        saved(model, c)
+            .filter { q.isEmpty() || it.name.contains(q, true) || c.name.contains(q, true) }
+            .map { c to it }
+    }
+    val servers = orderedServers(model, lists.terminalSort, q)
+
+    val isEmptyAll = urgentSessions.isEmpty() && urgentWins.isEmpty() && calmApps.isEmpty() &&
+        otherSeenApps.isEmpty() && calmSessions.isEmpty() && otherSavedTerms.isEmpty() && servers.isEmpty()
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+        if (isEmptyAll) {
+            if (q.isNotEmpty()) {
+                Text(
+                    "没有找到「$q」",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 48.dp),
+                )
+            } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.fillMaxWidth().padding(top = 80.dp, bottom = 24.dp, start = 32.dp, end = 32.dp),
+                ) {
+                    Icon(Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(44.dp))
+                    Spacer(Modifier.height(12.dp))
+                    Text("工作台还是空的", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "在这里放常用的应用窗口、终端和 SSH 服务器，随时一键打开。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    if (snap != null) {
+                        Row {
+                            Button(onClick = onPickApps) { Text("添加应用") }
+                            Spacer(Modifier.width(10.dp))
+                            OutlinedButton(onClick = onNewTerminal) { Text("新建终端") }
+                        }
+                    } else {
+                        OutlinedButton(onClick = onAddSsh) { Text("添加 SSH 服务器") }
+                    }
+                }
+            }
+            return@Column
+        }
+
+        if (urgentSessions.isNotEmpty() || urgentWins.isNotEmpty()) {
+            GroupTitle("等你处理")
+            TerminalCard(urgentSessions) { SessionRow(model, it, q, hostName = hereName) }
+            if (urgentSessions.isNotEmpty() && urgentWins.isNotEmpty()) Spacer(Modifier.height(8.dp))
+            TerminalCard(urgentWins) { (app, w) ->
+                val st = model.status(w)
+                AppRow(
+                    model = model, app = app, w = w,
+                    subtitle = st?.doing() ?: w.title,
+                    status = st, query = q, hostName = hereName,
+                    onClick = { model.open(StreamTarget.Window(w, app.name, app.id)) },
+                    onLongClick = {},
+                )
+            }
+        }
+
+        if (calmApps.isNotEmpty() || otherSeenApps.isNotEmpty()) {
+            GroupTitle("应用")
+            TerminalCard(calmApps) { app ->
+                val w = app.windows.firstOrNull { it.windowId !in urgentWinIds } ?: app.windows.first()
+                val st = model.status(w)
+                AppRow(
+                    model = model, app = app, w = w,
+                    subtitle = st?.doing() ?: w.title,
+                    status = st, query = q, hostName = hereName,
+                    onClick = { model.open(StreamTarget.Window(w, app.name, app.id)) },
+                    onLongClick = {},
+                )
+            }
+            if (calmApps.isNotEmpty() && otherSeenApps.isNotEmpty()) Spacer(Modifier.height(8.dp))
+            TerminalCard(otherSeenApps) { (c, app) ->
+                SeenAppRow(model, c, app, q) { lists.togglePicked(c.id, app.id) }
+            }
+        }
+
+        if (calmSessions.isNotEmpty() || otherSavedTerms.isNotEmpty()) {
+            GroupTitle("终端")
+            TerminalCard(calmSessions) { SessionRow(model, it, q, hostName = hereName) }
+            if (calmSessions.isNotEmpty() && otherSavedTerms.isNotEmpty()) Spacer(Modifier.height(8.dp))
+            TerminalCard(otherSavedTerms) { (c, t) ->
+                SwipeRow(t.id, "删除", action = { model.removeSaved(t.id, c.id) }) { SavedTerminalRow(model, c, t, q) }
+            }
+        }
+
+        if (servers.isNotEmpty()) {
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                ServersSection(model, q, lists.terminalSort, plain = true)
+            }
+        }
+    }
+}
 
 /// 终端, like 窗口: what waits for you on top, then each computer with its terminals (the connected one's
 /// live, the others' a tap from going back into), then the servers. They keep running when the phone leaves.
@@ -231,7 +447,7 @@ private fun SavedTerminalRow(model: AppModel, c: Computer, t: SavedTerminal, q: 
         Column(Modifier.weight(1f)) {
             Text(found(q, t.name), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                if (opening && c.id in model.tools.waking) "正在唤醒电脑…" else "上次开着",
+                if (opening && c.id in model.tools.waking) "正在唤醒电脑…" else "${c.name} · 上次开着",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -242,7 +458,7 @@ private fun SavedTerminalRow(model: AppModel, c: Computer, t: SavedTerminal, q: 
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SessionRow(model: AppModel, s: TermSession, q: String) {
+private fun SessionRow(model: AppModel, s: TermSession, q: String, hostName: String = "") {
     var menu by remember { mutableStateOf(false) }
     var ending by remember { mutableStateOf(false) }
     if (ending) EndTerminalDialog(s.title.ifEmpty { "终端" }, { ending = false }) { model.killTerminal(s) }
@@ -264,7 +480,8 @@ private fun SessionRow(model: AppModel, s: TermSession, q: String) {
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(found(q, s.name), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val sub = if (!s.running) "已结束" else s.cwd.ifEmpty { s.command }
+                val detail = if (!s.running) "已结束" else s.cwd.ifEmpty { s.command }
+                val sub = listOf(hostName, detail).filter { it.isNotEmpty() }.joinToString(" · ")
                 if (sub.isNotEmpty()) {
                     Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

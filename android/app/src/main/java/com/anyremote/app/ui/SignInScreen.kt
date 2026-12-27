@@ -73,7 +73,7 @@ private class SignInWay(val key: String, val name: String, val icon: @Composable
 /// (GitHub, Google, Apple, Passkey), a person's own network, and 服务条款 and 隐私政策 at the foot. No
 /// fields. Opened from the line under the computers and from 设置 › 账号.
 @Composable
-fun SignInScreen(model: AppModel, close: (() -> Unit)? = null) {
+fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Boolean = false) {
     val acct = model.account
     val tn = model.tailnet
     val ctx = LocalContext.current
@@ -136,30 +136,38 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null) {
                 }
                 return@Column
             }
+            val showAnyRemoteFocus = anyRemoteOnly || tn.status.running
             Icon(painterResource(R.drawable.ic_launcher), null, tint = Color.Unspecified, modifier = Modifier.padding(top = 12.dp).size(60.dp).clip(RoundedCornerShape(14.dp)))
             Text(
-                if (acct.usingExisting) "用原来的方式登录" else say("连接你的电脑", "Connect your computer"),
+                when {
+                    acct.usingExisting -> "用原来的方式登录"
+                    showAnyRemoteFocus -> say("登录 AnyRemote 账号", "Sign in to AnyRemote")
+                    else -> say("连接你的电脑", "Connect your computer")
+                },
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = tint, modifier = Modifier.padding(top = 16.dp),
             )
             Text(
-                if (acct.usingExisting) "登录后，${wayName(acct.newWay?.provider ?: "")} 也会绑上，以后两种方式都能用"
-                else say("两边登录同一个 Tailscale 账号", "Use the same Tailscale account on both"),
+                when {
+                    acct.usingExisting -> "登录后，${wayName(acct.newWay?.provider ?: "")} 也会绑上，以后两种方式都能用"
+                    showAnyRemoteFocus -> say("同一账号的电脑和手机会自动互信，连接时免认证、无需配对", "Devices on the same account trust each other automatically")
+                    else -> say("两边登录同一个 Tailscale 账号", "Use the same Tailscale account on both")
+                },
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 6.dp),
             )
-            if (!acct.usingExisting) {
+            if (!acct.usingExisting && !showAnyRemoteFocus) {
                 Button(
                     onClick = { tn.login(ctx) }, enabled = !tn.status.running, shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.onSurface, contentColor = MaterialTheme.colorScheme.surface),
                     modifier = Modifier.padding(top = 24.dp).fillMaxWidth().height(54.dp),
                 ) {
-                    Icon(if (tn.status.running) Icons.Outlined.CheckCircle else Icons.Outlined.Hub, null, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Outlined.Hub, null, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(10.dp))
-                    Text(if (tn.status.running) say("Tailscale 已连接", "Tailscale is connected") else say("用 Tailscale 登录", "Sign in with Tailscale"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(say("用 Tailscale 登录", "Sign in with Tailscale"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 }
                 Row(Modifier.padding(top = 26.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     HorizontalDivider(Modifier.weight(1f))
-                    Text(say("或者用 AnyRemote 账号同步电脑列表", "Or use an AnyRemote account"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(say("或者登录 AnyRemote 账号", "Or sign in to AnyRemote"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     HorizontalDivider(Modifier.weight(1f))
                 }
             }

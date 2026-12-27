@@ -408,6 +408,10 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
                     Box(Modifier.padding(start = 20.dp, top = 20.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape).padding(horizontal = 8.dp, vertical = 3.dp)) {
                         FailureLabel(shown.label, Color.White)
                     }
+                } else if (isCurrent && conn.connecting) {
+                    Box(Modifier.padding(start = 20.dp, top = 20.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape).padding(horizontal = 8.dp, vertical = 3.dp)) {
+                        FailureLabel(say("连接中", "Connecting"), Color.White)
+                    }
                 }
             }
         }
@@ -440,8 +444,11 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
                     if (isCurrent && conn.connected) {
                         Box(Modifier.size(7.dp).background(Color(0xFF30D158), CircleShape))
                         Spacer(Modifier.width(5.dp))
+                    } else if (isCurrent && conn.connecting && conn.approvalCode.isEmpty()) {
+                        CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
+                        Spacer(Modifier.width(6.dp))
                     }
-                    Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             when {
@@ -785,7 +792,14 @@ internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, clos
                 Text(f.tip, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.height(24.dp))
-            Button(onClick = { close(); retry() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("重新连接", "Reconnect")) }
+            LaunchedEffect(model.account.signedIn) { if (model.account.signedIn && f.offerSignIn) close() }
+            if (f.offerSignIn && !model.account.signedIn) {
+                Button(onClick = { signingIn = true }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("登录账号", "Sign in")) }
+                Spacer(Modifier.height(10.dp))
+                FilledTonalButton(onClick = { close(); retry() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("重新连接", "Reconnect")) }
+            } else {
+                Button(onClick = { close(); retry() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("重新连接", "Reconnect")) }
+            }
             instead?.let { (title, open) ->
                 Spacer(Modifier.height(10.dp))
                 FilledTonalButton(onClick = { close(); open() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(title) }
@@ -795,10 +809,6 @@ internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, clos
                 Spacer(Modifier.height(10.dp))
                 FilledTonalButton(onClick = { close(); model.tailnet.login(context) }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("用 Tailscale 登录", "Sign in with Tailscale")) }
             }
-            if (f.offerSignIn && !model.account.signedIn) {
-                Spacer(Modifier.height(10.dp))
-                FilledTonalButton(onClick = { signingIn = true }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("登录", "Sign in")) }
-            }
             if (f.offerFeedback) FeedbackLink(modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp)) { feedback = true }
         }
     }
@@ -807,7 +817,7 @@ internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, clos
 /// 编辑: a computer's name on this phone, and how it is watched from here. Only what was changed becomes
 /// the computer's own; the rest follows what the app starts with.
 @Composable
-private fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
+internal fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
     val prefs = LocalContext.current.getSharedPreferences("anyremote", android.content.Context.MODE_PRIVATE)
     val own = remember { model.prefsOf(c.id) }
     val was = remember {

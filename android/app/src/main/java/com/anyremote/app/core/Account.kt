@@ -163,6 +163,13 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
     var error by mutableStateOf<String?>(null)
     /// A recovery code to show once (a new account, or a new code made).
     var recoveryToShow by mutableStateOf<String?>(null)
+    var remindTailscale by mutableStateOf(false)
+    private var tailscaleRemindDismissed = false
+
+    fun dismissTailscaleRemind() {
+        remindTailscale = false
+        tailscaleRemindDismissed = true
+    }
     /// The way just signed in with has no account yet: the sign-in page asks whether there is one.
     var newWay by mutableStateOf<NewWay?>(null)
         private set
@@ -307,6 +314,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         status = st
         signedIn = true
         if (st.recoveryCode.isNotEmpty()) recoveryToShow = st.recoveryCode
+        if (!tailscaleRemindDismissed) remindTailscale = true
         startPolling()
     }
 

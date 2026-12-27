@@ -365,12 +365,31 @@ data class ConnectFailure(
                 if ("太旧" in s.errorMessage) "" else say("过半分钟再点「重新连接」。", "Wait half a minute, then tap Reconnect."), answered = true,
             )
             Mobilecore.ErrCodeSelf -> ConnectFailure(say("连不上", "Can't connect"), say(s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："), "That is this phone."), "")
-            else -> ConnectFailure(
-                say("连不上", "Can't connect"), say(s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："), "The computer may be off, or not on this network."),
-                say("看看电脑是不是开着、连着网。", "Check that it is on and online."),
-                offerTailscale = !onTailscale,
-                offerFeedback = true,
-            )
+            else -> {
+                val t = s.errorMessage.removePrefix("连不上：").removePrefix("连接失败：")
+                val reachedHost = "没在运行" in t
+                if (signedOut && !reachedHost) {
+                    ConnectFailure(
+                        label = say("未登录", "Not signed in"),
+                        reason = say("当前未登录账号，无法从当前网络连上电脑。", "You're not signed in, so this phone can't reach the computer from this network."),
+                        tip = say(
+                            "未登录时只能在同一个 Wi-Fi 下连接；人在外面的话，登录 AnyRemote 账号或 Tailscale 即可远程连接。如果已在同一个 Wi-Fi 下，请检查电脑是否开机、联网并运行 AnyRemote。",
+                            "Without signing in, you can only connect on the same Wi-Fi. Sign in to AnyRemote or Tailscale to connect remotely, or check that the computer is on and running AnyRemote if you're on the same Wi-Fi.",
+                        ),
+                        offerSignIn = true,
+                        offerTailscale = !onTailscale,
+                        offerFeedback = true,
+                    )
+                } else {
+                    ConnectFailure(
+                        say("连不上", "Can't connect"), say(t, "The computer may be off, or not on this network."),
+                        say("看看电脑是不是开着、连着网。", "Check that it is on and online."),
+                        offerSignIn = signedOut,
+                        offerTailscale = !onTailscale,
+                        offerFeedback = true,
+                    )
+                }
+            }
         }
 
         /// A Tailscale address (100.64.0.0/10), as the Tailscale app's.

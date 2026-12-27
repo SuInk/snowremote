@@ -68,6 +68,7 @@ import kotlinx.coroutines.withContext
 import java.net.URL
 
 private val green = Color(0xFF30D158)
+private val orange = Color(0xFFFF9500)
 
 /// 设置 › 账号和网络: what reaches the computers from anywhere. One Tailscale account
 /// (or Headscale), the AnyRemote account, and a person's own networks.
@@ -82,10 +83,54 @@ internal fun NetworkAccountsPage(model: AppModel, close: () -> Unit) {
             Group("") {
                 val ways = st.running || model.wireguard.status.state == "running"
                 val up = model.computers.first.count { it.found }
-                IconRow(
-                    if (ways) Icons.Filled.CheckCircle else Icons.Filled.Error, if (ways) "在外面也能连上电脑" else "现在只能连同一个 Wi‑Fi 下的电脑",
-                    if (ways) "$up 台电脑在线" else why(model), busy = !ways && why(model) == null, tint = if (ways) green else MaterialTheme.colorScheme.onSurfaceVariant, chevron = false,
-                )
+                val service = st.shown?.service ?: "Tailscale"
+                val tailnetStarting = tn.on && !tn.leaving && (st.state == "starting" || (st.state == "off" && st.shown != null))
+                val wgStarting = model.wireguard.on && model.wireguard.status.state == "starting"
+                val connecting = !ways && (tailnetStarting || wgStarting)
+                val leaving = !ways && tn.leaving
+                val needsAttention = st.state == "error" ||
+                    (st.state == "needs_login" && !st.active.isNullOrEmpty()) ||
+                    (model.wireguard.on && model.wireguard.status.state == "error")
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                        when {
+                            ways -> Icon(Icons.Filled.CheckCircle, null, tint = green, modifier = Modifier.size(28.dp))
+                            connecting || leaving -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                            else -> Icon(
+                                Icons.Filled.Error,
+                                null,
+                                tint = if (needsAttention) orange else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(28.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        when {
+                            ways -> {
+                                Text("在外面也能连上电脑", fontWeight = FontWeight.SemiBold)
+                                Small("$up 台电脑在线")
+                            }
+                            leaving -> {
+                                Text("正在退出 $service…", fontWeight = FontWeight.SemiBold)
+                                Small("退出后只能连同一个 Wi‑Fi 下的电脑")
+                            }
+                            connecting -> {
+                                val target = if (tailnetStarting && wgStarting) "远程网络" else if (tailnetStarting) service else "WireGuard"
+                                Text("正在连接 $target…", fontWeight = FontWeight.SemiBold)
+                                Small("连上后，在外面也能连电脑")
+                            }
+                            else -> {
+                                Text("现在只能连同一个 Wi‑Fi 下的电脑", fontWeight = FontWeight.SemiBold)
+                                Small(why(model, service))
+                            }
+                        }
+                    }
+                }
                 if (st.state == "needs_login" && !st.active.isNullOrEmpty() && !st.authURL.isNullOrEmpty()) {
                     Divider()
                     Row2("重新登录", "", color = MaterialTheme.colorScheme.primary) { tn.signInAgain(ctx) }
@@ -135,14 +180,16 @@ internal fun NetworkAccountsPage(model: AppModel, close: () -> Unit) {
     LaunchedEffect(model.account.signedIn) { if (!model.account.signedIn && page == "account") page = null }
 }
 
-/// null while it is on its way: that spins.
-private fun why(model: AppModel): String? {
+private fun why(model: AppModel, service: String): String {
     val st = model.tailnet.status
+    if (model.wireguard.on && model.wireguard.status.state == "error") {
+        return model.wireguard.status.error ?: "WireGuard 出错了"
+    }
     return when {
-        !model.tailnet.on -> "Tailscale 已关闭"
-        st.state == "error" -> st.error ?: "Tailscale 出错了"
+        !model.tailnet.on -> "$service 已关闭"
+        st.state == "error" -> st.error ?: "$service 出错了"
         st.state == "needs_login" -> if (st.active.isNullOrEmpty()) "登录 Tailscale 后，在外面也能连" else "登录已过期，要重新登录"
-        else -> null
+        else -> "登录 Tailscale 后，在外面也能连"
     }
 }
 
