@@ -40,7 +40,9 @@ private final class DesktopSinkBox: NSObject, MobilecoreDesktopSinkProtocol {
         guard let jpeg, let img = UIImage(data: jpeg) else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self, let s = self.session, s.attempt == self.attempt else { return }
+            let first = s.frame == nil
             s.frame = img
+            if first { s.onFirstFrame?(img) }
         }
     }
 
@@ -63,6 +65,7 @@ final class RemoteDesktopSession: ObservableObject {
 
     @Published var phase: Phase = .connecting
     @Published var frame: UIImage?
+    var onFirstFrame: ((UIImage) -> Void)?
     let host: SSHHost
     private let core: MobilecoreCore?
     fileprivate var attempt = 0
@@ -80,6 +83,7 @@ final class RemoteDesktopSession: ObservableObject {
         attempt += 1
         let n = attempt
         phase = .connecting
+        frame = nil
         let sink = DesktopSinkBox(session: self, attempt: n)
         let id = host.id
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -120,6 +124,7 @@ final class RemoteDesktopSession: ObservableObject {
 /// A VNC or RDP server's whole screen on black: tap to click, hold for a right click, drag to drag,
 /// and a row of keys with the keyboard for typing.
 struct RemoteDesktopScreen: View {
+    @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @StateObject private var session: RemoteDesktopSession
     @State private var typing = false
@@ -198,8 +203,18 @@ struct RemoteDesktopScreen: View {
                 }
             }
         }
-        .onAppear { session.connect() }
-        .onDisappear { session.close() }
+        .onAppear {
+            session.onFirstFrame = { [weak model] img in
+                model?.saveDesktopStill(host.id, image: img)
+            }
+            session.connect()
+        }
+        .onDisappear {
+            if let img = session.frame {
+                model.saveDesktopStill(host.id, image: img)
+            }
+            session.close()
+        }
     }
 
     @ViewBuilder private var overlay: some View {
