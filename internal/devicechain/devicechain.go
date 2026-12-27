@@ -1,11 +1,9 @@
 // Package devicechain is the signed list of an account's devices.
 //
-// An account's devices are not whatever the account service says they are: they are what a chain of
-// signed records says. The first record (genesis) names the first device and, on legacy accounts, the recovery
-// key; every later record adds a device, removes one or replaces the recovery key, and is signed by a
-// device already on the chain or by the recovery key. The one exception: a device that signs in adds
-// itself, signed with its own key. Each record carries the hash of the one before it, so the chain can't
-// be reordered or forked without the signatures breaking.
+// The first record names the first device. Devices sign additions and removals.
+// A signed-in device can also sign its own addition. Records link to the previous
+// hash. Old histories can contain recovery keys, rotations and signatures. Only
+// replay accepts those records. New submissions are filtered by UsesRecovery.
 //
 // Every signature is a hybrid: Ed25519 and ML-DSA-65 over the same bytes, and a record counts only when
 // both verify, so the chain stays sound as long as either scheme does.

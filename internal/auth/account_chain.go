@@ -116,8 +116,9 @@ func (s *Store) AccountChainTail(seq uint64) []devicechain.Record {
 }
 
 // ExtendAccountChain takes records another device on the account brought along: they must follow this
-// device's chain exactly, from its last record on, and be signed by a device let in here. A device one that merely signed in, or listens in and lists itself, must not be able to take
-// others off or lead this computer's list astray. Its own listing comes from the account service.
+// device's chain exactly, from its last record on, and be signed by a device let in here.
+// A device that merely signed in cannot remove others. Legacy recovery records can be
+// replayed only as part of the saved history or the chain fetched from the service.
 // It reports whether the chain grew.
 func (s *Store) ExtendAccountChain(tail []devicechain.Record) (bool, error) {
 	if len(tail) == 0 {
