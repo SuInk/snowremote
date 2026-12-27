@@ -42,7 +42,7 @@ private final class DesktopSinkBox: NSObject, MobilecoreDesktopSinkProtocol {
         DispatchQueue.main.async { [weak self] in
             guard let self, let s = self.session, s.attempt == self.attempt else { return }
             let first = s.frame == nil
-            s.frame = Picture(img)
+            s.frame = img
             if first { s.onFirstFrame?(img) }
         }
     }
@@ -60,7 +60,7 @@ private final class DesktopSinkBox: NSObject, MobilecoreDesktopSinkProtocol {
 final class RemoteDesktopSession: ObservableObject, TypingTarget {
     enum Phase: Equatable {
         case connecting
-        case needPassword(message: String)
+        case needPassword(error: String?)
         case failed(message: String)
         case connected
         case closed(message: String)
@@ -69,8 +69,8 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
     @Published var phase: Phase = .connecting
     @Published var passwordSaveFailed = false
     // Frames go straight to the layer. Keep the first even if it precedes the connection result.
-    var frame: Picture? { didSet { if let frame { onFrame?(frame) } } }
-    var onFrame: ((Picture) -> Void)?
+    var frame: CGImage? { didSet { if let frame { onFrame?(frame) } } }
+    var onFrame: ((CGImage) -> Void)?
     var onFirstFrame: ((CGImage) -> Void)?
     @Published var command = false
     var commandChanges: Published<Bool>.Publisher { $command }
@@ -123,8 +123,7 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
                     }
                     self.phase = .connected
                 } else if r.code == "need-password" || r.code == "auth" {
-                    let hint = self.host.kind == "rdp" ? "请使用 Windows 账户密码，不能使用 PIN 码。" : "请重新输入密码。"
-                    self.phase = .needPassword(message: r.code == "auth" ? r.message + "。\n" + hint : r.message)
+                    self.phase = .needPassword(error: r.code == "auth" ? r.message : nil)
                 } else {
                     self.phase = .failed(message: r.message.isEmpty ? "连接失败" : r.message)
                 }
@@ -199,7 +198,8 @@ private struct DesktopSurface: UIViewRepresentable {
         v.mode = .custom // fit the server's fixed-size desktop without requesting a resize
         v.accessibilityLabel = "远程桌面"
         v.isAccessibilityElement = true
-        let show: (Picture) -> Void = { [weak v] frame in
+        let show: (CGImage) -> Void = { [weak v] image in
+            let frame = Picture(image)
             v?.windowPoints = frame.size
             v?.show(frame)
         }
@@ -230,6 +230,7 @@ struct RemoteDesktopScreen: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var session: RemoteDesktopSession
     @State private var typing = false
+    @State private var remember = false
 
     init(host: SSHHost, core: MobilecoreCore?) {
         _session = StateObject(wrappedValue: RemoteDesktopSession(host: host, core: core))
@@ -239,31 +240,28 @@ struct RemoteDesktopScreen: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                if session.phase == .connected {
+            if session.phase == .connected {
+                VStack(spacing: 0) {
                     DesktopSurface(session: session, typing: typing)
                     DesktopControls(session: session, typing: $typing, back: { dismiss() })
                         .background {
                             DirectTyping(session: session, active: $typing).frame(width: 1, height: 1).opacity(0.01)
                         }
-                } else {
-                    overlay.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-            }
-            .background(Color.black.ignoresSafeArea())
-            .navigationTitle(host.displayTitle)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
-            .toolbar(session.phase == .connected ? .hidden : .visible, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button { dismiss() } label: { Image(systemName: "xmark") }
-                        .accessibilityLabel("关闭")
-                }
+                .background(Color.black.ignoresSafeArea())
+                .environment(\.colorScheme, .dark)
+                .toolbar(.hidden, for: .navigationBar)
+            } else {
+                overlay
+                    .navigationTitle(host.displayTitle)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("取消") { dismiss() }
+                        }
+                    }
             }
         }
-        .environment(\.colorScheme, .dark)
         .alert("已连接，但密码未能保存到钥匙串", isPresented: $session.passwordSaveFailed) {
             Button("好", role: .cancel) {}
         }
@@ -277,7 +275,7 @@ struct RemoteDesktopScreen: View {
             session.connect()
         }
         .onDisappear {
-            if let img = session.frame?.contents as? CGImage {
+            if let img = session.frame {
                 model.saveDesktopStill(host.id, image: UIImage(cgImage: img))
             }
             session.close()
@@ -287,13 +285,13 @@ struct RemoteDesktopScreen: View {
     @ViewBuilder private var overlay: some View {
         switch session.phase {
         case .connecting:
-            ProgressView().controlSize(.large).tint(.white).accessibilityLabel("正在连接")
+            ProgressView("正在连接…")
         case let .failed(message):
             notice("没有连上 \(host.displayTitle)", message, button: "重试")
         case let .closed(message):
             notice("连接已断开", message, button: "重新连接")
-        case let .needPassword(message):
-            ServerPasswordPrompt(message: message) { password, remember in
+        case let .needPassword(error):
+            DesktopLoginForm(host: host, error: error, remember: $remember) { password in
                 session.connect(password: password, remember: remember)
             }
         case .connected:
@@ -308,8 +306,57 @@ struct RemoteDesktopScreen: View {
             Button(button) { session.connect() }.buttonStyle(.borderedProminent)
         }
         .padding(20)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Color(white: 0.17)))
-        .foregroundStyle(.white)
-        .padding(20)
+    }
+}
+
+/// Match the computer unlock form. Keep the save preference across retries,
+/// but discard the password when leaving this form.
+private struct DesktopLoginForm: View {
+    let host: SSHHost
+    let error: String?
+    @Binding var remember: Bool
+    let connect: (String) -> Void
+    @State private var password = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Form {
+            Section {
+                if !host.user.isEmpty {
+                    LabeledContent("用户名", value: host.user)
+                }
+                DesktopPasswordField(prompt: "请输入密码", password: $password)
+                    .focused($focused)
+                    .submitLabel(.go)
+                    .onSubmit(submit)
+            } header: {
+                Text(host.kind == "rdp" ? "Windows 远程桌面" : "VNC 屏幕共享")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let error { Text(error).foregroundStyle(.red) }
+                    if host.kind == "rdp" { Text("请使用 Windows 账户密码，不能用 PIN 码。") }
+                }
+            }
+
+            Section {
+                Toggle("记住密码", isOn: $remember)
+            } footer: {
+                Text("开启后，连接成功时将密码保存到本机钥匙串。")
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("连接", action: submit).disabled(password.isEmpty)
+            }
+        }
+        .onAppear { focused = true }
+    }
+
+    private func submit() {
+        guard !password.isEmpty else { return }
+        focused = false
+        connect(password)
+        password = ""
     }
 }

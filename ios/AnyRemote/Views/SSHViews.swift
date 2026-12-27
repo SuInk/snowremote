@@ -322,12 +322,8 @@ struct SSHHostEditor: View {
                         .autocorrectionDisabled()
                         .textContentType(.username)
                     if kind == "rdp" || kind == "vnc" {
-                        LabeledContent("密码") {
-                            SecureField(hasPassword && sameLogin ? "已保存，留空保留" : "可在连接时输入", text: $password)
-                                .textContentType(.password)
-                                .multilineTextAlignment(.trailing)
-                                .accessibilityLabel("密码")
-                        }
+                        DesktopPasswordField(prompt: hasPassword && sameLogin ? "留空保留已存密码" : "可在连接时输入",
+                                             password: $password)
                     }
                     field("名称", "可不填", $name)
                 } footer: {
@@ -746,6 +742,20 @@ extension SSHSession: TerminalViewDelegate {
 
     func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
     func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+}
+
+struct DesktopPasswordField: View {
+    let prompt: String
+    @Binding var password: String
+
+    var body: some View {
+        LabeledContent("密码") {
+            SecureField(prompt, text: $password)
+                .textContentType(.password)
+                .multilineTextAlignment(.trailing)
+                .accessibilityLabel("密码")
+        }
+    }
 }
 
 /// Asks a server's password on the server's own screen. Not in an alert: those lost what was typed, as
