@@ -150,8 +150,8 @@ type Peer struct {
 	audioDC   *webrtc.DataChannel // the computer's sound: unordered, never resent (late sound is useless)
 	connected atomic.Bool
 	sendSeq   atomic.Uint32
-	sealer    Sealer       // nil: DTLS only (a peer that doesn't seal)
-	media     *mediaSender // pictures as RTP packets (nil: the other side is older)
+
+	media *mediaSender // pictures as RTP packets (nil: the other side is older)
 
 	onFrame     func(protocol.VideoFrame)
 	onInput     func(protocol.InputEvent)
@@ -195,49 +195,8 @@ type PeerCallbacks struct {
 	OnReport func(DirectReport)
 }
 
-// Sealer seals data channel messages inside DTLS (securechan.Channel).
-type Sealer interface {
-	SealDatagram(data []byte) []byte
-	OpenDatagram(sealed []byte) ([]byte, error)
-}
-
-// SetSealer makes the peer seal every message it sends and accept only sealed ones. Set it before
-// the data channels open: on the offering side when the answer agrees, on the answering side at once.
-func (p *Peer) SetSealer(s Sealer) {
-	p.mu.Lock()
-	p.sealer = s
-	p.mu.Unlock()
-}
-
-// Sealed reports whether SetSealer was called.
-func (p *Peer) Sealed() bool {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	return p.sealer != nil
-}
-
-func (p *Peer) seal(msg []byte) []byte {
-	p.mu.RLock()
-	s := p.sealer
-	p.mu.RUnlock()
-	if s == nil {
-		return msg
-	}
-	return s.SealDatagram(msg)
-}
-
-// open undoes seal; ok is false for a message that must be dropped.
-func (p *Peer) open(msg []byte) ([]byte, bool) {
-	p.mu.RLock()
-	s := p.sealer
-	p.mu.RUnlock()
-	if s == nil {
-		return msg, true
-	}
-	plain, err := s.OpenDatagram(msg)
-	return plain, err == nil
-}
-
+// WebRTC authenticates DTLS with the SDP fingerprints exchanged inside
+// device-to-device TLS. SCTP uses DTLS and RTP/RTCP use SRTP/SRTCP.
 func newPeerConfig(iceServers []protocol.ICEServer) webrtc.Configuration {
 	cfg := webrtc.Configuration{}
 	had := map[string]bool{} // the computer's and our own are mostly the same; each would be asked twice
@@ -482,6 +441,13 @@ func (p *Peer) IsConnected() bool {
 	return p.connected.Load()
 }
 
+// DTLSConnected reports the actual peer transport state, including peer
+// certificate verification against the fingerprint in the authenticated SDP.
+func (p *Peer) DTLSConnected() bool {
+	sctp := p.pc.SCTP()
+	return sctp != nil && sctp.Transport() != nil && sctp.Transport().State() == webrtc.DTLSTransportStateConnected
+}
+
 // Ask and Look measure the way the pictures take over the direct connection, see look.go.
 func (p *Peer) Ask() {
 	if m := p.sender(); m != nil {
@@ -609,7 +575,7 @@ func (p *Peer) TrySendVideoFrame(vf protocol.VideoFrame) error {
 		binary.BigEndian.PutUint16(pkt[8:10], uint16(i))
 		binary.BigEndian.PutUint16(pkt[10:12], uint16(total))
 		copy(pkt[chunkHeaderSize:], part)
-		if err := dc.Send(p.seal(pkt)); err != nil {
+		if err := dc.Send(pkt); err != nil {
 			return err
 		}
 	}
@@ -631,7 +597,7 @@ func (p *Peer) SendAudio(vf protocol.VideoFrame) error {
 	if dc.BufferedAmount() > 32*1024 {
 		return nil // ~0.5 s of sound already waiting: skip this packet
 	}
-	return dc.Send(p.seal(protocol.EncodeVideoFrame(vf)))
+	return dc.Send(protocol.EncodeVideoFrame(vf))
 }
 
 // HasAudioChannel says whether the audio channel is open.
@@ -652,10 +618,7 @@ func (p *Peer) attachAudioDC(dc *webrtc.DataChannel) {
 		if p.onFrame == nil {
 			return
 		}
-		data, ok := p.open(msg.Data)
-		if !ok {
-			return
-		}
+		data := msg.Data
 		if vf, err := protocol.DecodeVideoFrame(data); err == nil && protocol.IsAudio(vf.Codec) {
 			p.onFrame(vf)
 		}
@@ -673,7 +636,7 @@ func (p *Peer) SendInput(ev protocol.InputEvent) error {
 	if err != nil {
 		return err
 	}
-	return dc.Send(p.seal(raw))
+	return dc.Send(raw)
 }
 
 func (p *Peer) Close() error {
@@ -701,9 +664,9 @@ func (p *Peer) receiveMedia() {
 		defer close(frames)
 		ssrc := uint32(t.SSRC())
 		in := newMediaReceiver(func(r []byte) {
-			sealed := p.seal(r)
-			data := binary.BigEndian.AppendUint16(make([]byte, 0, len(sealed)+5), uint16(len(sealed)))
-			data = append(data, sealed...)
+
+			data := binary.BigEndian.AppendUint16(make([]byte, 0, len(r)+5), uint16(len(r)))
+			data = append(data, r...)
 			for len(data)%4 != 0 {
 				data = append(data, 0)
 			}
@@ -714,9 +677,7 @@ func (p *Peer) receiveMedia() {
 			if err != nil {
 				return
 			}
-			if b, ok := p.open(pkt.Payload); ok {
-				in.onPacket(b)
-			}
+			in.onPacket(pkt.Payload)
 		}
 	})
 }
@@ -758,7 +719,7 @@ func (p *Peer) offerMedia() {
 	var seq uint16 // only the media sender's goroutine writes
 	media := newMediaSender(func(plain []byte) {
 		seq++
-		_ = track.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: seq}, Payload: p.seal(plain)})
+		_ = track.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: seq}, Payload: plain})
 	})
 	p.mu.Lock()
 	p.media = media
@@ -778,9 +739,7 @@ func (p *Peer) offerMedia() {
 				if len(app.Data) < 2+n {
 					continue
 				}
-				if r, ok := p.open(app.Data[2 : 2+n]); ok {
-					media.onReport(r)
-				}
+				media.onReport(app.Data[2 : 2+n])
 			}
 		}
 	}()
@@ -882,11 +841,7 @@ func (p *Peer) attachFramesDC(dc *webrtc.DataChannel) {
 		p.mu.Unlock()
 	})
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
-		data, ok := p.open(msg.Data)
-		if !ok {
-			return
-		}
-		msg.Data = data
+
 		if p.onFrame == nil || len(msg.Data) < chunkHeaderSize || string(msg.Data[0:4]) != chunkMagic {
 			return
 		}
@@ -961,10 +916,7 @@ func (p *Peer) attachInputDC(dc *webrtc.DataChannel) {
 		if p.onInput == nil {
 			return
 		}
-		data, ok := p.open(msg.Data)
-		if !ok {
-			return
-		}
+		data := msg.Data
 		var ev protocol.InputEvent
 		if json.Unmarshal(data, &ev) == nil {
 			p.onInput(ev)

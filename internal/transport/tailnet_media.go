@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"crypto/rand"
 	"errors"
 	"net"
 	"net/netip"
@@ -11,14 +12,14 @@ import (
 )
 
 // The picture's way when WebRTC finds none, as when the two ends reach each other only over Tailscale:
-// media.go's packets in plain UDP on the tailnet or the local network, rather than in the WebSocket, whose TCP holds everything behind a lost
+// media.go's packets in SRTP on the tailnet or the local network, rather than in the WebSocket, whose TCP holds everything behind a lost
 // packet. WebRTC stays off the tailnet: it is for the way around it, which is quicker when it exists.
 //
-// Every packet is sealed with the connection's end-to-end keys, and nothing else is believed. The
+// Every packet uses SRTP, with fresh keys sent inside device-to-device TLS. The
 // computer opens a socket when asked and tells its port over the WebSocket. The device sends empty
 // packets there until pictures or probes come back; from the first the computer knows where to
 // send. After that the device's packets are media reports, and an empty one now and then keeps
-// firewalls on the way open. The largest IP packet is 1176 bytes; a tailnet carries 1280.
+// firewalls on the way open.
 
 const (
 	udpHelloFast = 200 * time.Millisecond // until something comes back
@@ -30,21 +31,32 @@ const (
 
 // UDPSender is the computer's end.
 type UDPSender struct {
-	pc     net.PacketConn
-	from   netip.Addr // the device's address: packets from others aren't even opened
-	sealer Sealer
+	pc      net.PacketConn
+	from    netip.Addr // the device's address: packets from others aren't even opened
+	session *pictureSRTP
 
-	mu     sync.Mutex
-	to     net.Addr
-	media  *mediaSender // nil until the device is heard
-	closed bool
+	mu sync.Mutex
+	to net.Addr
+	// Limit the SRTP sequence gap during outages. Once the media history
+	// is exhausted send only probes until an authenticated report arrives.
+	unanswered int
+	media      *mediaSender // nil until the device is heard
+	closed     bool
 }
 
 // NewUDPSender takes over pc and waits on it for the device at from.
-func NewUDPSender(pc net.PacketConn, from netip.Addr, s Sealer) *UDPSender {
-	u := &UDPSender{pc: pc, from: from.Unmap(), sealer: s}
+func NewUDPSender(pc net.PacketConn, from netip.Addr) (*UDPSender, []byte, error) {
+	params := make([]byte, 2*pictureParamsSize)
+	if _, err := rand.Read(params); err != nil {
+		return nil, nil, err
+	}
+	s, err := newPictureSRTP(params, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	u := &UDPSender{pc: pc, from: from.Unmap(), session: s}
 	go u.read()
-	return u
+	return u, params, nil
 }
 
 func (u *UDPSender) read() {
@@ -63,7 +75,7 @@ func (u *UDPSender) read() {
 		if !ok || ua.AddrPort().Addr().Unmap() != u.from {
 			continue
 		}
-		plain, err := u.sealer.OpenDatagram(buf[:n])
+		plain, err := u.session.unprotect(buf[:n])
 		if err != nil {
 			continue
 		}
@@ -73,6 +85,9 @@ func (u *UDPSender) read() {
 			return
 		}
 		u.to = addr
+		if len(plain) >= mediaReportHead {
+			u.unanswered = 0
+		}
 		if u.media == nil {
 			u.media = newMediaSender(u.write)
 		}
@@ -84,9 +99,18 @@ func (u *UDPSender) read() {
 
 func (u *UDPSender) write(plain []byte) {
 	u.mu.Lock()
+	if len(plain) > 0 && plain[0] != mediaProbe {
+		if u.unanswered >= mediaRing {
+			u.mu.Unlock()
+			return
+		}
+		u.unanswered++
+	}
 	to := u.to
 	u.mu.Unlock()
-	_, _ = u.pc.WriteTo(u.sealer.SealDatagram(plain), to)
+	if packet, err := u.session.protect(plain); err == nil {
+		_, _ = u.pc.WriteTo(packet, to)
+	}
 }
 
 func (u *UDPSender) isClosed() bool {
@@ -103,8 +127,10 @@ func (u *UDPSender) sender() *mediaSender {
 
 // Live says whether packets get there and reports come back.
 func (u *UDPSender) Live() bool {
-	m := u.sender()
-	return m != nil && m.live()
+	u.mu.Lock()
+	m, stalled := u.media, u.unanswered >= mediaRing
+	u.mu.Unlock()
+	return !stalled && m != nil && m.live()
 }
 
 // Ask and Look measure this way, see look.go.
@@ -163,25 +189,33 @@ func (u *UDPSender) Close() {
 
 // UDPReceiver is the device's end.
 type UDPReceiver struct {
-	conn   net.Conn
-	sealer Sealer
-	stop   chan struct{}
-	once   sync.Once
-	heard  chan struct{} // closed with the first packet from the computer
+	conn    net.Conn
+	session *pictureSRTP
+	stop    chan struct{}
+	once    sync.Once
+	heard   chan struct{} // closed with the first packet from the computer
 }
 
 // NewUDPReceiver takes over conn, a socket to the port the computer told, and gives the pictures
 // that come to onFrame, one at a time.
-func NewUDPReceiver(conn net.Conn, s Sealer, onFrame func(protocol.VideoFrame)) *UDPReceiver {
-	r := &UDPReceiver{conn: conn, sealer: s, stop: make(chan struct{}), heard: make(chan struct{})}
+func NewUDPReceiver(conn net.Conn, params []byte, onFrame func(protocol.VideoFrame)) (*UDPReceiver, error) {
+	s, err := newPictureSRTP(params, false)
+	if err != nil {
+		return nil, err
+	}
+	r := &UDPReceiver{conn: conn, session: s, stop: make(chan struct{}), heard: make(chan struct{})}
 	packets := make(chan []byte, udpWaiting)
 	go r.read(packets)
 	go r.take(packets, onFrame)
 	go r.hello()
-	return r
+	return r, nil
 }
 
-func (r *UDPReceiver) write(plain []byte) { _, _ = r.conn.Write(r.sealer.SealDatagram(plain)) }
+func (r *UDPReceiver) write(plain []byte) {
+	if packet, err := r.session.protect(plain); err == nil {
+		_, _ = r.conn.Write(packet)
+	}
+}
 
 // read only empties the socket: the in-process node's holds 32 KB, less than a keyframe's burst.
 func (r *UDPReceiver) read(packets chan<- []byte) {
@@ -214,7 +248,7 @@ func (r *UDPReceiver) take(packets <-chan []byte, onFrame func(protocol.VideoFra
 	in := newMediaReceiver(r.write, func(raw []byte) { frames <- raw })
 	first := true
 	for p := range packets {
-		plain, err := r.sealer.OpenDatagram(p)
+		plain, err := r.session.unprotect(p)
 		if err != nil {
 			continue
 		}

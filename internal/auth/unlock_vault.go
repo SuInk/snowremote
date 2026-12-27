@@ -4,8 +4,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
-	"crypto/hkdf"
-	"crypto/mlkem"
+	"crypto/hpke"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -57,20 +56,6 @@ func (s *Store) hostUnlockPrivateKey() (*ecdh.PrivateKey, error) {
 	return ecdh.X25519().NewPrivateKey(raw)
 }
 
-// unlockPQKey is this host's persistent ML-KEM-768 key for unlock password delivery, derived from its
-// identity like the X25519 one (so it needs no file of its own) and made once.
-func (s *Store) unlockPQKey() (*mlkem.DecapsulationKey768, error) {
-	s.unlockPQOnce.Do(func() {
-		seed, err := hkdf.Key(sha256.New, s.identity.PrivateKey.Seed(), nil, "anyremote-host-unlock-mlkem768-v1", mlkem.SeedSize)
-		if err != nil {
-			s.unlockPQErr = err
-			return
-		}
-		s.unlockPQ, s.unlockPQErr = mlkem.NewDecapsulationKey768(seed)
-	})
-	return s.unlockPQ, s.unlockPQErr
-}
-
 // UnlockPublicKeyBase64 returns this host's persistent X25519 public key for E2EE unlock password delivery.
 func (s *Store) UnlockPublicKeyBase64() string {
 	priv, err := s.hostUnlockPrivateKey()
@@ -80,192 +65,68 @@ func (s *Store) UnlockPublicKeyBase64() string {
 	return base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes())
 }
 
-// UnlockPQPublicKeyBase64 returns this host's persistent ML-KEM-768 encapsulation key, which a client
-// mixes in next to the X25519 one when it seals an unlock password (see EncryptUnlockPassword).
-func (s *Store) UnlockPQPublicKeyBase64() string {
-	dk, err := s.unlockPQKey()
-	if err != nil {
-		return ""
-	}
-	return base64.StdEncoding.EncodeToString(dk.EncapsulationKey().Bytes())
-}
-
-// UnlockEnvelope is a macOS login password sealed for one computer. PQCiphertext is empty when it was
-// sealed with X25519 alone (a computer too old to offer an ML-KEM key).
+// UnlockEnvelope addresses the password to the host's persistent X25519
+// key using RFC 9180 HPKE. It only travels inside hybrid TLS 1.3.
 type UnlockEnvelope struct {
-	EphemeralPub string
-	PQCiphertext string
-	Nonce        string
-	Ciphertext   string
+	Encapsulation string
+	Ciphertext    string
 }
 
-const (
-	unlockAADv1 = "anyremote-unlock-e2ee-aad-v1"
-	unlockAADv2 = "anyremote-unlock-e2ee-aad-v2"
-)
+const unlockInfo = "AnyRemote macOS unlock v3"
 
-// EncryptUnlockPassword seals a macOS login password for a computer, so it never crosses WebSocket or
-// WebRTC in the clear (and stays sealed inside the end-to-end channel too). With the computer's ML-KEM-768
-// key it is a hybrid: an ephemeral X25519 agreement and an ML-KEM encapsulation, both mixed into the
-// AES-256-GCM key, so a recorded envelope stays closed as long as either one holds. Without it (hostPQPubB64
-// empty: an older computer), X25519 alone.
-func EncryptUnlockPassword(hostUnlockPubB64, hostPQPubB64, password string) (UnlockEnvelope, error) {
+func EncryptUnlockPassword(hostUnlockPubB64, password string) (UnlockEnvelope, error) {
 	if password == "" {
 		return UnlockEnvelope{}, errors.New("empty unlock password")
 	}
-	hostPubBytes, err := base64.StdEncoding.DecodeString(hostUnlockPubB64)
-	if err != nil {
-		return UnlockEnvelope{}, errors.New("invalid host unlock public key")
-	}
-	curve := ecdh.X25519()
-	hostPub, err := curve.NewPublicKey(hostPubBytes)
-	if err != nil {
-		return UnlockEnvelope{}, errors.New("malformed host X25519 public key")
-	}
-	ephemPriv, err := curve.GenerateKey(rand.Reader)
+	x, err := base64.StdEncoding.DecodeString(hostUnlockPubB64)
 	if err != nil {
 		return UnlockEnvelope{}, err
 	}
-	shared, err := ephemPriv.ECDH(hostPub)
+	pub, err := ecdh.X25519().NewPublicKey(x)
 	if err != nil {
 		return UnlockEnvelope{}, err
 	}
-	ephemPubBytes := ephemPriv.PublicKey().Bytes()
-
-	var (
-		aesKey   [32]byte
-		aad      = unlockAADv1
-		pqCipher []byte
-	)
-	if hostPQPubB64 != "" {
-		raw, err := base64.StdEncoding.DecodeString(hostPQPubB64)
-		if err != nil {
-			return UnlockEnvelope{}, errors.New("invalid host ML-KEM key")
-		}
-		ek, err := mlkem.NewEncapsulationKey768(raw)
-		if err != nil {
-			return UnlockEnvelope{}, errors.New("malformed host ML-KEM key")
-		}
-		var pqShared []byte
-		pqShared, pqCipher = ek.Encapsulate()
-		aesKey = deriveUnlockTransportKeyPQ(shared, pqShared, ephemPubBytes, hostPubBytes, pqCipher)
-		aad = unlockAADv2
-	} else {
-		aesKey = deriveUnlockTransportKey(shared, ephemPubBytes, hostPubBytes)
-	}
-
-	block, err := aes.NewCipher(aesKey[:])
+	key, err := hpke.NewDHKEMPublicKey(pub)
 	if err != nil {
 		return UnlockEnvelope{}, err
 	}
-	gcm, err := cipher.NewGCM(block)
+	enc, sender, err := hpke.NewSender(key, hpke.HKDFSHA256(), hpke.AES256GCM(), []byte(unlockInfo))
 	if err != nil {
 		return UnlockEnvelope{}, err
 	}
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+	ct, err := sender.Seal(nil, []byte(password))
+	if err != nil {
 		return UnlockEnvelope{}, err
 	}
-	sealed := gcm.Seal(nil, nonce, []byte(password), []byte(aad))
-	env := UnlockEnvelope{
-		EphemeralPub: base64.StdEncoding.EncodeToString(ephemPubBytes),
-		Nonce:        base64.StdEncoding.EncodeToString(nonce),
-		Ciphertext:   base64.StdEncoding.EncodeToString(sealed),
-	}
-	if pqCipher != nil {
-		env.PQCiphertext = base64.StdEncoding.EncodeToString(pqCipher)
-	}
-	return env, nil
+	return UnlockEnvelope{Encapsulation: base64.StdEncoding.EncodeToString(enc), Ciphertext: base64.StdEncoding.EncodeToString(ct)}, nil
 }
 
-// DecryptUnlockPassword opens an unlock password an authenticated client sealed for this computer.
 func (s *Store) DecryptUnlockPassword(env UnlockEnvelope) (string, error) {
-	priv, err := s.hostUnlockPrivateKey()
+	x, err := s.hostUnlockPrivateKey()
 	if err != nil {
 		return "", err
 	}
-	ephemPubBytes, err := base64.StdEncoding.DecodeString(env.EphemeralPub)
-	if err != nil {
-		return "", errors.New("invalid ephemeral public key")
-	}
-	ephemPub, err := ecdh.X25519().NewPublicKey(ephemPubBytes)
-	if err != nil {
-		return "", errors.New("malformed ephemeral X25519 key")
-	}
-	nonce, err := base64.StdEncoding.DecodeString(env.Nonce)
-	if err != nil {
-		return "", errors.New("invalid unlock nonce")
-	}
-	sealed, err := base64.StdEncoding.DecodeString(env.Ciphertext)
-	if err != nil {
-		return "", errors.New("invalid unlock ciphertext")
-	}
-
-	shared, err := priv.ECDH(ephemPub)
-	if err != nil {
-		return "", errors.New("ECDH key agreement failed")
-	}
-	var (
-		aesKey [32]byte
-		aad    = unlockAADv1
-	)
-	if env.PQCiphertext != "" {
-		pqCipher, err := base64.StdEncoding.DecodeString(env.PQCiphertext)
-		if err != nil {
-			return "", errors.New("invalid ML-KEM ciphertext")
-		}
-		dk, err := s.unlockPQKey()
-		if err != nil {
-			return "", err
-		}
-		pqShared, err := dk.Decapsulate(pqCipher)
-		if err != nil {
-			return "", errors.New("invalid ML-KEM ciphertext")
-		}
-		aesKey = deriveUnlockTransportKeyPQ(shared, pqShared, ephemPubBytes, priv.PublicKey().Bytes(), pqCipher)
-		aad = unlockAADv2
-	} else {
-		aesKey = deriveUnlockTransportKey(shared, ephemPubBytes, priv.PublicKey().Bytes())
-	}
-	block, err := aes.NewCipher(aesKey[:])
+	key, err := hpke.NewDHKEMPrivateKey(x)
 	if err != nil {
 		return "", err
 	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil || len(nonce) != gcm.NonceSize() {
-		return "", errors.New("invalid AES-GCM parameters")
-	}
-	plain, err := gcm.Open(nil, nonce, sealed, []byte(aad))
+	enc, err := base64.StdEncoding.DecodeString(env.Encapsulation)
 	if err != nil {
+		return "", err
+	}
+	ct, err := base64.StdEncoding.DecodeString(env.Ciphertext)
+	if err != nil {
+		return "", err
+	}
+	recipient, err := hpke.NewRecipient(enc, key, hpke.HKDFSHA256(), hpke.AES256GCM(), []byte(unlockInfo))
+	if err != nil {
+		return "", err
+	}
+	plain, err := recipient.Open(nil, ct)
+	if err != nil || len(plain) == 0 {
 		return "", errors.New("failed to decrypt unlock password")
 	}
 	return string(plain), nil
-}
-
-func deriveUnlockTransportKey(shared, ephemPub, hostPub []byte) [32]byte {
-	h := sha256.New()
-	_, _ = h.Write([]byte("anyremote-unlock-e2ee-v1:"))
-	_, _ = h.Write(shared)
-	_, _ = h.Write(ephemPub)
-	_, _ = h.Write(hostPub)
-	var out [32]byte
-	copy(out[:], h.Sum(nil))
-	return out
-}
-
-// deriveUnlockTransportKeyPQ is the hybrid key: both shared secrets, and everything that was exchanged
-// (every field has a fixed length, so plain concatenation is unambiguous).
-func deriveUnlockTransportKeyPQ(shared, pqShared, ephemPub, hostPub, pqCipher []byte) [32]byte {
-	h := sha256.New()
-	_, _ = h.Write([]byte("anyremote-unlock-e2ee-v2:"))
-	_, _ = h.Write(shared)
-	_, _ = h.Write(pqShared)
-	_, _ = h.Write(ephemPub)
-	_, _ = h.Write(hostPub)
-	_, _ = h.Write(pqCipher)
-	var out [32]byte
-	copy(out[:], h.Sum(nil))
-	return out
 }
 
 // SaveUnlockCredential encrypts and persists the macOS account password for a remote host on the client.

@@ -532,18 +532,18 @@ func (s *Server) HostInfo() protocol.HostInfo {
 		CanUnlock:              lock.CanUnlock,
 		LoginUser:              lock.LoginUser,
 		UnlockPublicKey:        s.auth.UnlockPublicKeyBase64(),
-		UnlockPQPublicKey:      s.auth.UnlockPQPublicKeyBase64(),
-		UnlockEscrow:           true,
-		ResizedWindows:         resizedCount,
-		Addresses:              discovery.LocalIPv4Addresses(),
-		Port:                   s.cfg.Port,
-		Power:                  s.powerActions(),
-		WindowVoice:            true,
-		Microphone:             mic && platform.OfferMicrophone,
-		Skydive:                hasSky && sky.HasSkydive(),
-		InputAck:               true,
-		Wake:                   wake,
-		WakeReady:              wakeReady,
+
+		UnlockEscrow:   true,
+		ResizedWindows: resizedCount,
+		Addresses:      discovery.LocalIPv4Addresses(),
+		Port:           s.cfg.Port,
+		Power:          s.powerActions(),
+		WindowVoice:    true,
+		Microphone:     mic && platform.OfferMicrophone,
+		Skydive:        hasSky && sky.HasSkydive(),
+		InputAck:       true,
+		Wake:           wake,
+		WakeReady:      wakeReady,
 	}
 }
 
@@ -1191,7 +1191,7 @@ type clientConn struct {
 	thumbMu   sync.Mutex          // one thumbnail batch at a time
 	thumbSent map[uint32][32]byte // what each window's last still sent to this phone hashed to, under thumbMu
 	authed    bool
-	// sec seals every message after the hello challenge; set once during the handshake.
+	// sec carries all messages, including hello, inside device-to-device TLS.
 	sec *securechan.Channel
 
 	// Who is on the other end, set once the handshake succeeds (read under srv.clientsMu).
@@ -1316,7 +1316,7 @@ func (s *Server) serveWSConn(ws *websocket.Conn) {
 	go cc.asyncWriterLoop()
 
 	for {
-		mt, raw, err := cc.readMessage()
+		mt, raw, err := cc.sec.ReadMessage()
 		if err != nil {
 			return
 		}
@@ -1334,7 +1334,21 @@ func (s *Server) serveWSConn(ws *websocket.Conn) {
 
 func (c *clientConn) performHandshake() bool {
 	_ = c.ws.SetReadDeadline(time.Now().Add(20 * time.Second))
-	_, raw, err := c.ws.ReadMessage()
+	id := c.srv.auth.Identity()
+	sec, err := securechan.Server(c.ws, id, wsWriteTimeout)
+	if err != nil {
+		if errors.Is(err, securechan.ErrLegacy) {
+			// The sole plaintext response contains no device or account information.
+			out, _ := protocol.NewEnvelope(protocol.MsgError, "", protocol.ErrorPayload{Code: "client_outdated", Message: securechan.ErrLegacy.Error()})
+			_ = c.ws.SetWriteDeadline(time.Now().Add(wsWriteTimeout))
+			_ = c.ws.WriteJSON(out)
+		}
+		return false
+	}
+	c.writeMu.Lock()
+	c.sec = sec
+	c.writeMu.Unlock()
+	raw, err := sec.ReadHandshake()
 	if err != nil {
 		return false
 	}
@@ -1347,8 +1361,8 @@ func (c *clientConn) performHandshake() bool {
 		c.sendSyncError("", "invalid_hello", "missing device_id or public_key")
 		return false
 	}
-	if hello.KexPublicKey == "" {
-		c.sendSyncError(env.RequestID, "client_outdated", "this host requires an end-to-end encrypted client; update AnyRemote")
+	if hello.DeviceID != sec.PeerID || hello.PublicKey != sec.PeerKey {
+		c.sendSyncError(env.RequestID, "invalid_hello", "device identity does not match TLS certificate")
 		return false
 	}
 
@@ -1358,36 +1372,6 @@ func (c *clientConn) performHandshake() bool {
 		return false
 	}
 
-	nonce, err := auth.NewChallengeNonce()
-	if err != nil {
-		return false
-	}
-	eph, err := securechan.NewEphemeral()
-	if err != nil {
-		return false
-	}
-	id := c.srv.auth.Identity()
-	tr := securechan.Transcript{
-		ClientDeviceID:  hello.DeviceID,
-		ClientPublicKey: hello.PublicKey,
-		ClientKex:       hello.KexPublicKey,
-		Nonce:           nonce,
-		HostPublicKey:   id.PublicKeyBase64(),
-		HostKex:         eph.PublicBase64(),
-	}
-	// Post-quantum when the client offers ML-KEM; a device that has used it before must keep using it.
-	var pqSecret []byte
-	if hello.PQKexPublicKey != "" {
-		pqSecret, tr.HostPQCipher, err = securechan.Encapsulate(hello.PQKexPublicKey)
-		if err != nil {
-			c.sendSyncError(env.RequestID, "invalid_hello", err.Error())
-			return false
-		}
-		tr.ClientPQKex = hello.PQKexPublicKey
-	} else if c.srv.auth.PQPinned(hello.DeviceID) {
-		c.sendSyncError(env.RequestID, "pq_required", "这台设备以前用后量子加密连接，这次没有，可能有人在中间篡改连接")
-		return false
-	}
 	// Records another device on the account brought along: taken only if they extend our chain.
 	if n := len(hello.ChainTail); n > 0 && n <= protocol.MaxChainTail {
 		if grew, err := c.srv.auth.ExtendAccountChain(hello.ChainTail); grew {
@@ -1479,49 +1463,40 @@ func (c *clientConn) performHandshake() bool {
 		if codeNonce, err = securechan.NewCodeNonce(); err != nil {
 			return false
 		}
-		if codeCommit, err = securechan.CodeCommit(tr, codeNonce); err != nil {
+		if codeCommit, err = securechan.CodeCommit(sec.Binding, codeNonce); err != nil {
 			return false
 		}
 	}
-	pairingCode := ""
-	if !trusted && !approval {
-		pairingCode = c.srv.auth.CurrentPairingCode()
-	}
-	sec, err := securechan.Derive(eph, hello.KexPublicKey, pqSecret, tr, pairingCode, true)
-	if err != nil {
-		c.sendSyncError(env.RequestID, "invalid_hello", err.Error())
-		return false
-	}
 	chalEnv, _ := protocol.NewEnvelope(protocol.MsgHelloChallenge, env.RequestID, protocol.HelloChallenge{
-		Nonce:       nonce,
-		RequiresPIN: !trusted && !approval,
-		Approval:    approval,
-		CodeCommit:  codeCommit,
-		// Only what the client needs before the channel is up; the full HostInfo comes sealed in the ack.
+
+		RequiresPIN:   !trusted && !approval,
+		Approval:      approval,
+		CodeCommit:    codeCommit,
 		Host:          c.srv.fastPublicHostInfo(),
-		HostPublicKey: tr.HostPublicKey,
-		KexPublicKey:  tr.HostKex,
-		PQCiphertext:  tr.HostPQCipher,
-		HostSignature: securechan.SignTranscript(id.PrivateKey, tr),
+		HostPublicKey: id.PublicKeyBase64(),
 		ChainWanted:   chainWanted,
 		ChainSeq:      chainSeq,
 	})
 	if err := c.writeRawSync(websocket.TextMessage, mustJSON(chalEnv)); err != nil {
 		return false
 	}
-	// Everything from here on is sealed, in both directions. writeRawSync reads sec under writeMu.
-	c.writeMu.Lock()
-	c.sec = sec
-	c.writeMu.Unlock()
-
-	_, rawAuth, err := c.readMessage()
-	if err != nil {
-		if errors.Is(err, securechan.ErrOpen) && !trusted && !approval {
-			// A client with another pairing code derives other keys; count it like a wrong code. The
-			// refusal is sealed with this side's keys, so the client sees only that it cannot open it.
-			_ = c.srv.auth.NotePairingFailure()
-			c.sendSyncError("", "auth_failed", "invalid pairing PIN")
+	pairingCode := ""
+	if !trusted && !approval {
+		// A chain catch-up request alone grants no right to pair.
+		if !pairing || c.srv.cfg.FixedPIN == "" {
+			return false
 		}
+		pairingCode = c.srv.auth.CurrentPairingCode()
+		if err := sec.VerifyPIN(pairingCode); err != nil {
+			if errors.Is(err, securechan.ErrPairing) {
+				_ = c.srv.auth.NotePairingFailure()
+				_ = sec.WriteMessage(websocket.TextMessage, []byte("e=invalid-proof"))
+			}
+			return false
+		}
+	}
+	rawAuth, err := sec.ReadHandshake()
+	if err != nil {
 		return false
 	}
 	var authEnv protocol.Envelope
@@ -1546,21 +1521,13 @@ func (c *clientConn) performHandshake() bool {
 		}
 	}
 	if viaTailnet {
-		if err := auth.VerifyDeviceSignature(hello.DeviceID, hello.PublicKey, tr.HashBase64(), authMsg.Signature); err != nil {
-			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
-			return false
-		}
 		if err := c.srv.auth.TrustApproved(hello.DeviceID, hello.DeviceName, hello.PublicKey); err != nil {
 			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
 			return false
 		}
 		c.srv.noteTailnetPeer(hello.DeviceID, hello.PublicKey)
 	} else if approval {
-		if err := auth.VerifyDeviceSignature(hello.DeviceID, hello.PublicKey, tr.HashBase64(), authMsg.Signature); err != nil {
-			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
-			return false
-		}
-		code, err := securechan.ApprovalCode(tr, authMsg.CodeNonce, codeNonce)
+		code, err := securechan.ApprovalCode(sec.Binding, authMsg.CodeNonce, codeNonce)
 		if err != nil {
 			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
 			return false
@@ -1583,13 +1550,11 @@ func (c *clientConn) performHandshake() bool {
 		if firstTime && !onAccount {
 			c.srv.noteTailnetPeer(hello.DeviceID, hello.PublicKey)
 		}
-	} else if err := c.srv.auth.VerifyAndAuthenticate(hello.DeviceID, hello.DeviceName, hello.PublicKey, tr.HashBase64(), authMsg.Signature, authMsg.PIN); err != nil {
+	} else if err := c.srv.auth.AuthenticateVerifiedDevice(hello.DeviceID, hello.DeviceName, hello.PublicKey, pairingCode); err != nil {
 		c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
 		return false
 	}
-	if tr.PQ() {
-		c.srv.auth.PinPQ(hello.DeviceID)
-	}
+	c.srv.auth.PinPQ(hello.DeviceID)
 
 	c.srv.clientsMu.Lock()
 	c.deviceID = hello.DeviceID
@@ -1635,19 +1600,6 @@ func (s *Server) fastPublicHostInfo() protocol.HostInfo {
 		OS:       runtime.GOOS,
 		Version:  protocol.ProtocolVersion,
 	}
-}
-
-// readMessage reads the next WebSocket message and, once the channel is up, opens it. A message that
-// is not sealed, or fails to open, ends the connection.
-func (c *clientConn) readMessage() (int, []byte, error) {
-	mt, raw, err := c.ws.ReadMessage()
-	if err != nil || c.sec == nil {
-		return mt, raw, err
-	}
-	if mt != websocket.BinaryMessage {
-		return 0, nil, securechan.ErrOpen
-	}
-	return c.sec.Open(raw)
 }
 
 // asyncWriterLoop ensures control/PTY messages ALWAYS jump ahead of large video frames on slow TCP links,
@@ -2567,10 +2519,8 @@ func (c *clientConn) handleUnlockHost(req protocol.UnlockHostRequest, reqID stri
 	}
 
 	password, err := c.srv.auth.DecryptUnlockPassword(auth.UnlockEnvelope{
-		EphemeralPub: req.EphemeralPubKey,
-		PQCiphertext: req.PQCiphertext,
-		Nonce:        req.Nonce,
-		Ciphertext:   req.Ciphertext,
+		Encapsulation: req.Encapsulation,
+		Ciphertext:    req.Ciphertext,
 	})
 	if err != nil {
 		lock := c.srv.plat.LockStatus()
@@ -2812,11 +2762,6 @@ func (c *clientConn) handleWebRTCOffer(offer protocol.WebRTCSDPPayload, reqID st
 		c.sendError(reqID, "webrtc_failed", err.Error())
 		return
 	}
-	if offer.Sealed && c.sec != nil {
-		// The channels open only after the answer, so sealing from here covers every message.
-		peer.SetSealer(c.sec)
-		ans.Sealed = true
-	}
 	c.rtcMu.Lock()
 	c.rtc = peer
 	c.rtcMu.Unlock()
@@ -2868,12 +2813,10 @@ func (c *clientConn) sendEnvelope(env protocol.Envelope) error {
 func (c *clientConn) writeRawSync(msgType int, data []byte) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	_ = c.ws.SetWriteDeadline(time.Now().Add(wsWriteTimeout))
-	if c.sec != nil {
-		// Sealed under writeMu, so the wire order matches the channel's sequence numbers.
-		return c.ws.WriteMessage(websocket.BinaryMessage, c.sec.Seal(msgType, data))
+	if c.sec == nil {
+		return securechan.ErrOpen
 	}
-	return c.ws.WriteMessage(msgType, data)
+	return c.sec.WriteMessage(msgType, data)
 }
 
 func (c *clientConn) close() {

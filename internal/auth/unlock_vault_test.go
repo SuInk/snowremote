@@ -54,21 +54,17 @@ func TestUnlockVaultEncryptionAndE2EETransport(t *testing.T) {
 		t.Fatalf("unexpected ListSavedUnlockHosts: %+v", metaList)
 	}
 
-	// 2. The E2EE transport envelope: hybrid X25519 + ML-KEM-768 when the computer offers both keys.
+	// 2. RFC 9180 envelope within the device TLS connection.
 	hostPub := hostStore.UnlockPublicKeyBase64()
-	hostPQ := hostStore.UnlockPQPublicKeyBase64()
-	if hostPub == "" || hostPQ == "" {
-		t.Fatal("empty host unlock keys")
+	if hostPub == "" || hostPub != hostStore.UnlockPublicKeyBase64() {
+		t.Fatal("missing or unstable unlock key")
 	}
-	if again := hostStore.UnlockPQPublicKeyBase64(); again != hostPQ {
-		t.Fatal("host ML-KEM unlock key is not stable")
-	}
-	env, err := auth.EncryptUnlockPassword(hostPub, hostPQ, pwd)
+	env, err := auth.EncryptUnlockPassword(hostPub, pwd)
 	if err != nil {
 		t.Fatalf("EncryptUnlockPassword: %v", err)
 	}
-	if env.PQCiphertext == "" {
-		t.Fatal("expected a hybrid envelope")
+	if env.Encapsulation == "" {
+		t.Fatal("expected an HPKE envelope")
 	}
 	if strings.Contains(env.Ciphertext, pwd) {
 		t.Fatal("ciphertext leaked plaintext password")
@@ -85,29 +81,24 @@ func TestUnlockVaultEncryptionAndE2EETransport(t *testing.T) {
 	if _, err := clientStore.DecryptUnlockPassword(env); err == nil {
 		t.Fatal("expected decryption with wrong host private key to fail")
 	}
-	// Dropping the ML-KEM half, or swapping in another ML-KEM ciphertext, must not open it.
+	// Dropping the HPKE encapsulation, or swapping in another HPKE encapsulation, must not open it.
 	stripped := env
-	stripped.PQCiphertext = ""
+	stripped.Encapsulation = ""
 	if _, err := hostStore.DecryptUnlockPassword(stripped); err == nil {
-		t.Fatal("expected a hybrid envelope without its ML-KEM ciphertext to fail")
+		t.Fatal("expected an HPKE envelope without its HPKE encapsulation to fail")
 	}
-	other, err := auth.EncryptUnlockPassword(hostPub, hostPQ, pwd)
+	other, err := auth.EncryptUnlockPassword(hostPub, pwd)
 	if err != nil {
 		t.Fatal(err)
 	}
 	swapped := env
-	swapped.PQCiphertext = other.PQCiphertext
+	swapped.Encapsulation = other.Encapsulation
 	if _, err := hostStore.DecryptUnlockPassword(swapped); err == nil {
-		t.Fatal("expected a swapped ML-KEM ciphertext to fail")
+		t.Fatal("expected a swapped HPKE encapsulation to fail")
 	}
 
-	// A computer too old to offer an ML-KEM key still gets X25519 alone.
-	classic, err := auth.EncryptUnlockPassword(hostPub, "", pwd)
-	if err != nil || classic.PQCiphertext != "" {
-		t.Fatalf("classical EncryptUnlockPassword: %v %+v", err, classic)
-	}
-	if got, err := hostStore.DecryptUnlockPassword(classic); err != nil || got != pwd {
-		t.Fatalf("classical DecryptUnlockPassword: %q %v", got, err)
+	if _, err := auth.EncryptUnlockPassword("", pwd); err == nil {
+		t.Fatal("missing host key accepted")
 	}
 
 	// Delete credential

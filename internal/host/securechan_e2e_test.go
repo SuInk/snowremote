@@ -30,14 +30,14 @@ type spyProxy struct {
 
 	mu   sync.Mutex
 	seen [][]byte
-	text int // text messages seen after the first two (hello, challenge)
+	text int // text messages, including the very first frame
 }
 
 func (p *spyProxy) record(n int, mt int, data []byte) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.seen = append(p.seen, append([]byte(nil), data...))
-	if n >= 2 && mt == websocket.TextMessage {
+	if mt == websocket.TextMessage {
 		p.text++
 	}
 }
@@ -103,8 +103,7 @@ func spyEndpoint(hs *httptest.Server) string {
 	return strings.Replace(hs.URL, "http://", "ws://", 1) + "/ws"
 }
 
-// A gateway forwarding the whole session sees neither the pairing code nor any message after the
-// challenge in the clear.
+// A gateway sees TLS records from the very first message, including during pairing.
 func TestRelaySeesOnlyCiphertext(t *testing.T) {
 	const pin = "SPY7SPY7"
 	_, spy, hs := startSpyHost(t, pin)
@@ -130,10 +129,10 @@ func TestRelaySeesOnlyCiphertext(t *testing.T) {
 		t.Fatalf("expected the session to pass through the spy, saw %d messages", len(spy.seen))
 	}
 	if spy.text != 0 {
-		t.Fatalf("%d plaintext text messages after the challenge", spy.text)
+		t.Fatalf("%d plaintext WebSocket messages", spy.text)
 	}
 	for i, m := range spy.seen {
-		for _, secret := range []string{pin, `"snapshot"`, `"signature"`, `"apps"`} {
+		for _, secret := range []string{pin, store.Identity().DeviceID, store.Identity().PublicKeyBase64(), snap.Host.HostID, `"snapshot"`, `"signature"`, `"apps"`} {
 			if bytes.Contains(m, []byte(secret)) {
 				t.Fatalf("message %d carries %q in the clear", i, secret)
 			}
@@ -161,26 +160,19 @@ func TestClientRejectsWrongHost(t *testing.T) {
 	}
 }
 
-// A gateway that swaps the host's key-exchange key (to read the session) breaks the host signature.
-func TestClientRejectsSwappedKeyExchange(t *testing.T) {
+// A modified TLS record must fail before the client accepts a snapshot.
+func TestClientRejectsModifiedTLS(t *testing.T) {
 	_, spy, hs := startSpyHost(t, "RIGHT234")
-	other, _ := securechan.NewEphemeral()
-	spy.tamper = func(n int, data []byte) []byte {
-		var env protocol.Envelope
-		if json.Unmarshal(data, &env) != nil || env.Type != protocol.MsgHelloChallenge {
-			return data
+	spy.tamper = func(_ int, data []byte) []byte {
+		if len(data) > 5 {
+			data[len(data)-1] ^= 1
 		}
-		var chal protocol.HelloChallenge
-		_ = json.Unmarshal(env.Payload, &chal)
-		chal.KexPublicKey = other.PublicBase64()
-		env.Payload, _ = json.Marshal(chal)
-		out, _ := json.Marshal(env)
-		return out
+		return data
 	}
 	store, _ := auth.LoadOrCreateStore(t.TempDir(), "")
-	_, _, err := clientconn.Connect(clientconn.ConnectOptions{Endpoint: spyEndpoint(hs), PIN: "RIGHT234", Store: store})
-	if !errors.Is(err, securechan.ErrBadHostSignature) {
-		t.Fatalf("expected ErrBadHostSignature, got %v", err)
+	if cli, _, err := clientconn.Connect(clientconn.ConnectOptions{Endpoint: spyEndpoint(hs), PIN: "RIGHT234", Store: store}); err == nil {
+		_ = cli.Close()
+		t.Fatal("accepted modified TLS data")
 	}
 }
 
@@ -198,5 +190,26 @@ func TestHostRefusesUnencryptedClient(t *testing.T) {
 	_, reply, err := ws.ReadMessage()
 	if err != nil || !strings.Contains(string(reply), "client_outdated") {
 		t.Fatalf("expected client_outdated, got %q, %v", reply, err)
+	}
+}
+
+// When a v2 host closes on the first TLS record, the client must never
+// retry with a plaintext hello or the old key exchange.
+func TestLegacyHostNeedsUpgrade(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer ws.Close()
+		kind, _, err := ws.ReadMessage()
+		if err != nil || kind != websocket.BinaryMessage {
+			t.Error("expected TLS")
+		}
+	}))
+	defer srv.Close()
+	store, _ := auth.LoadOrCreateStore(t.TempDir(), "")
+	if _, _, err := clientconn.Connect(clientconn.ConnectOptions{Endpoint: spyEndpoint(srv), Store: store, PIN: "123456"}); !errors.Is(err, securechan.ErrLegacy) {
+		t.Fatalf("expected upgrade hint: %v", err)
 	}
 }

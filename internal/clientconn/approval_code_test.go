@@ -1,7 +1,6 @@
 package clientconn
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -28,29 +27,26 @@ func fakeHost(t *testing.T, commit func(securechan.Transcript, string) string, r
 			return
 		}
 		defer ws.Close()
-		var env protocol.Envelope
-		var hello protocol.HelloRequest
-		if ws.ReadJSON(&env) != nil || json.Unmarshal(env.Payload, &hello) != nil {
+		me := id.Identity()
+		sec, err := securechan.Server(ws, me, clientWriteTimeout)
+		if err != nil {
 			return
 		}
-		eph, _ := securechan.NewEphemeral()
-		nonce, _ := auth.NewChallengeNonce()
-		secret, ct, _ := securechan.Encapsulate(hello.PQKexPublicKey)
-		me := id.Identity()
-		tr := securechan.Transcript{ClientDeviceID: hello.DeviceID, ClientPublicKey: hello.PublicKey, ClientKex: hello.KexPublicKey,
-			Nonce: nonce, HostPublicKey: me.PublicKeyBase64(), HostKex: eph.PublicBase64(), ClientPQKex: hello.PQKexPublicKey, HostPQCipher: ct}
-		sec, _ := securechan.Derive(eph, hello.KexPublicKey, secret, tr, "", true)
+		if _, err := sec.ReadHandshake(); err != nil {
+			return
+		}
+		tr := sec.Binding
 		value, _ := securechan.NewCodeNonce()
-		chal, _ := protocol.NewEnvelope(protocol.MsgHelloChallenge, "1", protocol.HelloChallenge{Nonce: nonce, Approval: true,
-			CodeCommit: commit(tr, value), Host: protocol.HostInfo{HostID: me.DeviceID}, HostPublicKey: tr.HostPublicKey,
-			KexPublicKey: tr.HostKex, PQCiphertext: ct, HostSignature: securechan.SignTranscript(me.PrivateKey, tr)})
-		_ = ws.WriteJSON(chal)
-		if _, _, err := ws.ReadMessage(); err != nil {
+		chal, _ := protocol.NewEnvelope(protocol.MsgHelloChallenge, "1", protocol.HelloChallenge{
+			Approval: true, CodeCommit: commit(tr, value), Host: protocol.HostInfo{HostID: me.DeviceID}, HostPublicKey: me.PublicKeyBase64()})
+		if writeJSONEnvelope(sec, chal) != nil {
+			return
+		}
+		if _, err := sec.ReadHandshake(); err != nil {
 			return
 		}
 		code, _ := protocol.NewEnvelope(protocol.MsgHelloCode, "1", protocol.HelloCode{Nonce: reveal(value)})
-		raw, _ := json.Marshal(code)
-		_ = ws.WriteMessage(websocket.BinaryMessage, sec.Seal(securechan.KindText, raw))
+		_ = writeJSONEnvelope(sec, code)
 		// Closing now: nobody answers here, and the device would wait for a person.
 	}))
 	t.Cleanup(srv.Close)
@@ -80,5 +76,20 @@ func TestApprovalCodeCheating(t *testing.T) {
 		if (shown != "") != c.shown || !c.shown && !errors.As(err, &denied) {
 			t.Errorf("%s: shown %q, %v", name, shown, err)
 		}
+	}
+}
+
+func TestUnknownHostCannotSkipPIN(t *testing.T) {
+	ep := fakeHost(t, func(tr securechan.Transcript, nonce string) string {
+		c, _ := securechan.CodeCommit(tr, nonce)
+		return c
+	}, func(s string) string { return s })
+	s, err := auth.LoadOrCreateStore(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = Connect(ConnectOptions{Endpoint: ep, Store: s, PIN: "123456"})
+	if !errors.Is(err, ErrHandshakeSealed) {
+		t.Fatalf("expected pairing refusal, got %v", err)
 	}
 }

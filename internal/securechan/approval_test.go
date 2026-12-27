@@ -6,9 +6,8 @@ import (
 )
 
 func TestApprovalCode(t *testing.T) {
-	tr := Transcript{ClientDeviceID: "a", ClientPublicKey: "b", ClientKex: "c", Nonce: "d", HostPublicKey: "e", HostKex: "f"}
-	other := tr
-	other.HostKex = "g"
+	tr := Transcript{1}
+	other := Transcript{2}
 	c, _ := NewCodeNonce()
 	h, _ := NewCodeNonce()
 	h2, _ := NewCodeNonce()
@@ -39,7 +38,7 @@ func TestApprovalCode(t *testing.T) {
 		"computer's value": func(n string) (string, error) { return ApprovalCode(tr, c, n) },
 		"handshake": func(n string) (string, error) {
 			x := tr
-			x.Nonce = n
+			copy(x[:], n)
 			return ApprovalCode(x, c, h)
 		},
 	} {

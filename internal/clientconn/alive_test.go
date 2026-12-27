@@ -8,6 +8,9 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"anyremote/internal/auth"
+	"anyremote/internal/securechan"
 )
 
 // A connection the computer must have ended long ago isn't given time to answer.
@@ -53,12 +56,24 @@ func TestCheckAliveIsNotFooledByLeftovers(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			host, err := auth.LoadOrCreateStore(t.TempDir(), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			phone, err := auth.LoadOrCreateStore(t.TempDir(), "")
+			if err != nil {
+				t.Fatal(err)
+			}
 			up := websocket.Upgrader{}
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if ws, err := up.Upgrade(w, r, nil); err == nil {
 					defer ws.Close()
-					_, _, _ = ws.ReadMessage()
-					_, _, _ = ws.ReadMessage()
+					sec, err := securechan.Server(ws, host.Identity(), time.Second)
+					if err != nil {
+						return
+					}
+					_, _, _ = sec.ReadMessage()
+					_, _, _ = sec.ReadMessage()
 				}
 			}))
 			defer srv.Close()
@@ -67,7 +82,11 @@ func TestCheckAliveIsNotFooledByLeftovers(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer ws.Close()
-			c := &Client{ws: ws, wire: &heardConn{Conn: ws.NetConn()}, closed: make(chan struct{})}
+			sec, err := securechan.Client(ws, phone, host.Identity().DeviceID, time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := &Client{ws: ws, sec: sec, wire: &heardConn{Conn: ws.NetConn()}, closed: make(chan struct{})}
 			c.heard.Store(time.Now().UnixNano())
 			if tc.leftover {
 				time.AfterFunc(50*time.Millisecond, func() { c.heard.Store(time.Now().UnixNano()) })

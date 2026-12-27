@@ -2,7 +2,6 @@ package auth
 
 import (
 	"crypto/ed25519"
-	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -77,11 +76,6 @@ type Store struct {
 	access      *accountAccess  // who comes in through the account (account_access.go)
 	keepsAccess bool            // KeepAccess
 	removed     map[string]bool // RemovedFromAccount
-
-	// The ML-KEM-768 half of the unlock password key (unlock_vault.go), made on first use.
-	unlockPQOnce sync.Once
-	unlockPQ     *mlkem.DecapsulationKey768
-	unlockPQErr  error
 
 	// Pairing code state. A fixed code (from -pin or tests) never expires or rotates.
 	pin         string // normalized: upper case, no separators
@@ -506,6 +500,13 @@ func (s *Store) VerifyAndAuthenticate(deviceID, deviceName, pubKeyB64, nonceB64,
 	if err := VerifyDeviceSignature(deviceID, pubKeyB64, nonceB64, sigB64); err != nil {
 		return err
 	}
+	return s.AuthenticateVerifiedDevice(deviceID, deviceName, pubKeyB64, pin)
+}
+
+// AuthenticateVerifiedDevice requires the caller to have verified possession
+// of the given device key and its fingerprint through mutual TLS or a signature.
+// A pairing code proven with SCRAM must still be valid and unused here.
+func (s *Store) AuthenticateVerifiedDevice(deviceID, deviceName, pubKeyB64, pin string) error {
 	if s.IsTrusted(deviceID, pubKeyB64) {
 		return nil
 	}
@@ -619,8 +620,7 @@ func (s *Store) failLocked() error {
 	return errors.New("untrusted device: invalid pairing PIN")
 }
 
-// CurrentPairingCode returns the normalized pairing code a host mixes into the end-to-end channel key
-// while pairing (see securechan). It is empty while pairing is locked, so no code can match.
+// CurrentPairingCode returns the normalized SCRAM password, or empty while locked.
 func (s *Store) CurrentPairingCode() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -631,8 +631,7 @@ func (s *Store) CurrentPairingCode() string {
 	return s.pin
 }
 
-// NotePairingFailure counts a pairing attempt whose end-to-end channel failed to open, which means the
-// client used a different code. It locks pairing exactly like a wrong code in VerifyAndAuthenticate.
+// NotePairingFailure counts a rejected SCRAM proof toward the pairing lockout.
 func (s *Store) NotePairingFailure() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

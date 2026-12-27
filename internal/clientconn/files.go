@@ -52,7 +52,7 @@ func (c *Client) ask(t protocol.MessageType, payload any) (<-chan protocol.Envel
 	env, err := protocol.NewEnvelope(t, id, payload)
 	if err == nil {
 		c.writeMu.Lock()
-		err = writeJSONEnvelope(c.ws, c.sec, env)
+		err = writeJSONEnvelope(c.sec, env)
 		c.writeMu.Unlock()
 	}
 	if err != nil {

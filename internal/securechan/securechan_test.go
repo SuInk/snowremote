@@ -2,261 +2,148 @@ package securechan
 
 import (
 	"bytes"
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/base64"
+	"crypto/tls"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"anyremote/internal/auth"
 )
 
-type side struct {
-	pub  ed25519.PublicKey
-	priv ed25519.PrivateKey
-	b64  string
-	id   string
-}
-
-func newSide(t *testing.T) side {
+func store(t *testing.T) *auth.Store {
 	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	s, err := auth.LoadOrCreateStore(t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	b64 := base64.StdEncoding.EncodeToString(pub)
-	id, err := HostIDForKey(b64)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return side{pub, priv, b64, id}
+	return s
 }
 
-func handshake(t *testing.T, clientCode, hostCode string) (*Channel, *Channel, Transcript, side) {
+func pair(t *testing.T, phone, host *auth.Store) (*Channel, *Channel, error) {
 	t.Helper()
-	cli, host := newSide(t), newSide(t)
-	ce, _ := NewEphemeral()
-	he, _ := NewEphemeral()
-	tr := Transcript{
-		ClientDeviceID: cli.id, ClientPublicKey: cli.b64, ClientKex: ce.PublicBase64(),
-		Nonce: "bm9uY2Utbm9uY2Utbm9uY2Utbm9uY2U=", HostPublicKey: host.b64, HostKex: he.PublicBase64(),
+	type result struct {
+		c   *Channel
+		err error
 	}
-	hostPQ, ct, err := Encapsulate(ce.PQPublicBase64())
-	if err != nil {
-		t.Fatal(err)
-	}
-	tr.ClientPQKex, tr.HostPQCipher = ce.PQPublicBase64(), ct
-	clientPQ, err := ce.Decapsulate(ct)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cc, err := Derive(ce, he.PublicBase64(), clientPQ, tr, clientCode, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hc, err := Derive(he, ce.PublicBase64(), hostPQ, tr, hostCode, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return cc, hc, tr, host
-}
-
-func TestRoundTripBothDirections(t *testing.T) {
-	cc, hc, _, _ := handshake(t, "", "")
-	for i := 0; i < 3; i++ {
-		kind, got, err := hc.Open(cc.Seal(KindText, []byte(`{"type":"ping"}`)))
-		if err != nil || kind != KindText || string(got) != `{"type":"ping"}` {
-			t.Fatalf("client->host %d: kind=%d got=%q err=%v", i, kind, got, err)
+	done := make(chan result, 1)
+	stop := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			done <- result{nil, err}
+			return
 		}
-		frame := bytes.Repeat([]byte{0xFF, 0xD8}, 4096)
-		kind, got, err = cc.Open(hc.Seal(KindBinary, frame))
-		if err != nil || kind != KindBinary || !bytes.Equal(got, frame) {
-			t.Fatalf("host->client %d: kind=%d err=%v", i, kind, err)
+		defer ws.Close()
+		_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
+		c, err := Server(ws, host.Identity(), time.Second)
+		done <- result{c, err}
+		if err == nil {
+			<-stop
 		}
-	}
-}
-
-func TestCiphertextHidesPlaintext(t *testing.T) {
-	cc, _, _, _ := handshake(t, "", "")
-	secret := []byte("rm -rf build && claude --resume")
-	if bytes.Contains(cc.Seal(KindText, secret), secret) {
-		t.Fatal("sealed message contains the plaintext")
-	}
-}
-
-func TestTamperReplayAndReorderFail(t *testing.T) {
-	cc, hc, _, _ := handshake(t, "", "")
-	m0 := cc.Seal(KindText, []byte("first"))
-	m1 := cc.Seal(KindText, []byte("second"))
-
-	if _, _, err := hc.Open(m1); !errors.Is(err, ErrOpen) {
-		t.Fatalf("reordered message opened: %v", err)
-	}
-	bad := append([]byte(nil), m0...)
-	bad[len(bad)-1] ^= 1
-	if _, _, err := hc.Open(bad); !errors.Is(err, ErrOpen) {
-		t.Fatalf("tampered message opened: %v", err)
-	}
-	if _, _, err := hc.Open(m0); err != nil {
-		t.Fatalf("genuine message failed: %v", err)
-	}
-	if _, _, err := hc.Open(m0); !errors.Is(err, ErrOpen) {
-		t.Fatalf("replayed message opened: %v", err)
-	}
-}
-
-func TestPairingCodeMismatchBreaksKeys(t *testing.T) {
-	cc, hc, _, _ := handshake(t, "7KQXM29F", "WRONGCODE")
-	if _, _, err := hc.Open(cc.Seal(KindText, []byte("hello"))); !errors.Is(err, ErrOpen) {
-		t.Fatalf("message opened with mismatched pairing codes: %v", err)
-	}
-	cc, hc, _, _ = handshake(t, "7KQXM29F", "7KQXM29F")
-	if _, _, err := hc.Open(cc.Seal(KindText, []byte("hello"))); err != nil {
-		t.Fatalf("matching pairing codes failed: %v", err)
-	}
-}
-
-func TestVerifyHost(t *testing.T) {
-	_, _, tr, host := handshake(t, "", "")
-	sig := SignTranscript(host.priv, tr)
-
-	if err := VerifyHost(tr, sig, host.id, ""); err != nil {
-		t.Fatalf("genuine host rejected: %v", err)
-	}
-	if err := VerifyHost(tr, sig, host.id, host.id); err != nil {
-		t.Fatalf("genuine host rejected with expected ID: %v", err)
-	}
-	if err := VerifyHost(tr, sig, host.id, "0123456789abcdef"); !errors.Is(err, ErrHostIDMismatch) {
-		t.Fatalf("wrong expected host ID accepted: %v", err)
-	}
-	if err := VerifyHost(tr, sig, "0123456789abcdef", ""); !errors.Is(err, ErrHostIDMismatch) {
-		t.Fatalf("host ID that is not the key fingerprint accepted: %v", err)
-	}
-
-	// A gateway that swaps the host's ephemeral key cannot re-sign the transcript.
-	swapped := tr
-	other, _ := NewEphemeral()
-	swapped.HostKex = other.PublicBase64()
-	if err := VerifyHost(swapped, sig, host.id, ""); !errors.Is(err, ErrBadHostSignature) {
-		t.Fatalf("swapped host key exchange accepted: %v", err)
-	}
-
-	// A gateway with its own identity signs validly but cannot match the dialled host ID.
-	mitm := newSide(t)
-	forged := tr
-	forged.HostPublicKey = mitm.b64
-	if err := VerifyHost(forged, SignTranscript(mitm.priv, forged), mitm.id, host.id); !errors.Is(err, ErrHostIDMismatch) {
-		t.Fatalf("impostor host accepted: %v", err)
-	}
-}
-
-// A host that doesn't speak ML-KEM still gets the classical channel, hashed exactly as before.
-func TestClassicalHandshakeStillWorks(t *testing.T) {
-	cli, host := newSide(t), newSide(t)
-	ce, _ := NewEphemeral()
-	he, _ := NewEphemeral()
-	tr := Transcript{ClientDeviceID: cli.id, ClientPublicKey: cli.b64, ClientKex: ce.PublicBase64(),
-		Nonce: "bm9uY2U=", HostPublicKey: host.b64, HostKex: he.PublicBase64()}
-	cc, err := Derive(ce, he.PublicBase64(), nil, tr, "", false)
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(stop) })
+	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	hc, err := Derive(he, ce.PublicBase64(), nil, tr, "", true)
+	t.Cleanup(func() { _ = ws.Close() })
+	_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
+	c, err := Client(ws, phone, host.Identity().DeviceID, time.Second)
+	if err != nil {
+		return nil, nil, err
+	}
+	r := <-done
+	return c, r.c, r.err
+}
+
+func TestDeviceTLS(t *testing.T) {
+	phone, host := store(t), store(t)
+	c, h, err := pair(t, phone, host)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, got, err := hc.Open(cc.Seal(KindText, []byte("hi"))); err != nil || string(got) != "hi" {
-		t.Fatalf("classical channel: %q %v", got, err)
+	if c.PeerKey != host.Identity().PublicKeyBase64() || h.PeerKey != phone.Identity().PublicKeyBase64() || c.Binding != h.Binding || c.Binding == (Transcript{}) {
+		t.Fatal("wrong device or binding")
 	}
-	withPQ := tr
-	withPQ.ClientPQKex, withPQ.HostPQCipher = "a", "b"
-	if bytes.Equal(tr.Hash(), withPQ.Hash()) {
-		t.Fatal("ML-KEM fields must change the transcript hash")
-	}
-}
-
-// Different ML-KEM secrets on the two sides (a tampered ciphertext) give keys that don't match.
-func TestPQSecretMismatchFails(t *testing.T) {
-	cli, host := newSide(t), newSide(t)
-	ce, _ := NewEphemeral()
-	he, _ := NewEphemeral()
-	tr := Transcript{ClientDeviceID: cli.id, ClientPublicKey: cli.b64, ClientKex: ce.PublicBase64(),
-		Nonce: "bm9uY2U=", HostPublicKey: host.b64, HostKex: he.PublicBase64()}
-	hostPQ, ct, _ := Encapsulate(ce.PQPublicBase64())
-	tr.ClientPQKex, tr.HostPQCipher = ce.PQPublicBase64(), ct
-	other, _ := NewEphemeral()
-	_, ct2, _ := Encapsulate(other.PQPublicBase64())
-	clientPQ, _ := ce.Decapsulate(ct2) // ML-KEM rejects implicitly: a different secret, no error
-	cc, _ := Derive(ce, he.PublicBase64(), clientPQ, tr, "", false)
-	hc, _ := Derive(he, ce.PublicBase64(), hostPQ, tr, "", true)
-	if _, _, err := hc.Open(cc.Seal(KindText, []byte("x"))); !errors.Is(err, ErrOpen) {
-		t.Fatal("mismatched ML-KEM secrets must not open")
-	}
-	if _, err := Derive(ce, he.PublicBase64(), nil, tr, "", false); err == nil {
-		t.Fatal("a PQ transcript without a PQ secret must be refused")
-	}
-}
-
-func TestDatagramsOpenInAnyOrderButOnce(t *testing.T) {
-	cc, hc, _, _ := handshake(t, "", "")
-	var sealed [][]byte
-	for i := 0; i < 5; i++ {
-		sealed = append(sealed, cc.SealDatagram([]byte{byte(i)}))
-	}
-	for _, i := range []int{3, 0, 4, 1, 2} { // out of order, as an unordered data channel delivers
-		got, err := hc.OpenDatagram(sealed[i])
-		if err != nil || !bytes.Equal(got, []byte{byte(i)}) {
-			t.Fatalf("datagram %d: %v %v", i, got, err)
+	for _, ch := range []*Channel{c, h} {
+		state := ch.conn.ConnectionState()
+		if state.Version != tls.VersionTLS13 || state.CurveID != tls.X25519MLKEM768 || len(state.PeerCertificates) != 1 {
+			t.Fatal("expected mutual hybrid TLS 1.3")
 		}
 	}
-	if _, err := hc.OpenDatagram(sealed[2]); err == nil {
-		t.Fatal("a replayed datagram opened")
+	// New TLS sessions reuse the pinned identity but must not reuse approval codes.
+	phone.PinHostKey(c.PeerID, c.PeerKey)
+	next, _, err := pair(t, phone, host)
+	if err != nil || next.Binding == c.Binding {
+		t.Fatalf("reconnect: %v", err)
 	}
-	tampered := append([]byte(nil), cc.SealDatagram([]byte("click"))...)
-	tampered[len(tampered)-1] ^= 1
-	if _, err := hc.OpenDatagram(tampered); err == nil {
-		t.Fatal("a tampered datagram opened")
-	}
-	renumbered := cc.SealDatagram([]byte("click"))
-	renumbered[7] ^= 0x40 // the number is authenticated too
-	if _, err := hc.OpenDatagram(renumbered); err == nil {
-		t.Fatal("a renumbered datagram opened")
-	}
-	if _, err := cc.OpenDatagram(cc.SealDatagram([]byte("x"))); err == nil {
-		t.Fatal("a datagram opened in the direction it was sent")
-	}
-	// The stream and datagram keys differ: a WebSocket message is no datagram.
-	if _, err := hc.OpenDatagram(cc.Seal(KindText, []byte("0123456789abcdefghijklmnop"))); err == nil {
-		t.Fatal("a stream message opened as a datagram")
+	for _, payload := range [][]byte{nil, []byte("abc"), bytes.Repeat([]byte{7}, 3<<20)} {
+		done := make(chan error, 1)
+		go func() { done <- c.WriteMessage(websocket.BinaryMessage, payload) }()
+		kind, msg, err := h.ReadMessage()
+		if err != nil || kind != websocket.BinaryMessage || !bytes.Equal(msg, payload) {
+			t.Fatalf("binary: %d, %v", kind, err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if err := h.WriteMessage(websocket.TextMessage, []byte("ok")); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := c.ReadHandshake(); err != nil || string(b) != "ok" {
+			t.Fatalf("reply: %v", err)
+		}
 	}
 }
 
-func TestDatagramsTooOldAreRefused(t *testing.T) {
-	cc, hc, _, _ := handshake(t, "", "")
-	old := cc.SealDatagram([]byte("old"))
-	for i := 0; i < replayWindowSize+10; i++ {
-		_ = cc.SealDatagram(nil)
+func TestFullHostPin(t *testing.T) {
+	phone, host := store(t), store(t)
+	phone.PinHostKey(host.Identity().DeviceID, store(t).Identity().PublicKeyBase64())
+	if _, _, err := pair(t, phone, host); !errors.Is(err, ErrHostIDMismatch) {
+		t.Fatalf("wrong saved key: %v", err)
 	}
-	if _, err := hc.OpenDatagram(cc.SealDatagram([]byte("new"))); err != nil {
+}
+
+func TestPairingProof(t *testing.T) {
+	for _, password := range []string{"RIGHT234", "WRONG234"} {
+		c, h, err := pair(t, store(t), store(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			err := h.VerifyPIN("RIGHT234")
+			if err != nil {
+				_ = h.WriteMessage(websocket.TextMessage, []byte("e=invalid-proof"))
+			}
+			done <- err
+		}()
+		clientErr, hostErr := c.ProvePIN(password), <-done
+		if password == "RIGHT234" {
+			if clientErr != nil || hostErr != nil {
+				t.Fatalf("proof failed: %v %v", clientErr, hostErr)
+			}
+		} else if !errors.Is(clientErr, ErrPairing) || !errors.Is(hostErr, ErrPairing) {
+			t.Fatalf("wrong PIN: %v %v", clientErr, hostErr)
+		}
+	}
+}
+
+func TestHandshakeSizeLimit(t *testing.T) {
+	c, h, err := pair(t, store(t), store(t))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := hc.OpenDatagram(old); err == nil {
-		t.Fatal("a datagram older than the window opened")
+	if _, err := c.conn.Write([]byte{websocket.TextMessage, 0xff, 0xff, 0xff, 0xff}); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestReplayWindowSlides(t *testing.T) {
-	var w replayWindow
-	for _, s := range []uint64{0, 1, 5000, 4999, 9000} {
-		if !w.fresh(s) {
-			t.Fatalf("%d not fresh", s)
-		}
-		w.mark(s)
-	}
-	for _, s := range []uint64{5000, 4999, 9000, 1} {
-		if w.fresh(s) {
-			t.Fatalf("%d fresh again", s)
-		}
-	}
-	if !w.fresh(8000) || !w.fresh(9001) {
-		t.Fatal("unseen numbers in the window refused")
+	if _, err := h.ReadHandshake(); !errors.Is(err, ErrOpen) {
+		t.Fatal(err)
 	}
 }
