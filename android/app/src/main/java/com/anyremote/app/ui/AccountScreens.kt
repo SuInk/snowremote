@@ -48,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -110,6 +111,7 @@ fun AccountGroup(model: AppModel) {
     if (acct.signedIn && !acct.pending) {
         ProfileGroup(acct)
         SignInMethodsGroup(acct)
+        AccountDevicesGroup(model)
         if (acct.profile.signIns.isNotEmpty()) Group("") { IconRow(Icons.Outlined.History, "登录记录") { history = true } }
         Group("安全") {
             Row2("生成新的恢复码", "") { acct.newRecoveryCode() }
@@ -236,6 +238,77 @@ private fun SignInMethodsGroup(acct: AccountModel, adding: Boolean = false) {
             text = { Text("以后可以重新绑定。") },
             confirmButton = { TextButton(onClick = { unlinking = null; acct.unlink(i) }) { Text("解绑", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { unlinking = null }) { Text("取消") } },
+        )
+    }
+}
+
+/// 账号和网络 › AnyRemote 账号: signed-in devices with online status and kick-out button.
+@Composable
+private fun AccountDevicesGroup(model: AppModel) {
+    val acct = model.account
+    var kicking by remember { mutableStateOf<AccountDevice?>(null) }
+    val devices = acct.status?.devices.orEmpty()
+    if (devices.isEmpty()) return
+
+    val onlineIds = model.computers.first.filter { it.found }.map { it.id }.toSet()
+    val nowSec = System.currentTimeMillis() / 1000L
+    fun isOnline(d: AccountDevice): Boolean = d.isSelf || d.deviceId in onlineIds || (d.lastSeen > 0L && nowSec - d.lastSeen <= 180L)
+    val sorted = devices.sortedWith(
+        compareByDescending<AccountDevice> { it.isSelf }
+            .thenByDescending { isOnline(it) }
+            .thenByDescending { it.lastSeen }
+            .thenBy { model.title(it) }
+    )
+
+    Group("登录的设备") {
+        sorted.forEachIndexed { i, d ->
+            if (i > 0) Divider(50.dp)
+            val online = isOnline(d)
+            val status = when {
+                d.isSelf -> "本机 · 在线"
+                online -> "在线"
+                else -> "离线"
+            }
+            val icon: ImageVector = when (d.platform) {
+                "ios" -> Icons.Outlined.PhoneIphone
+                "android" -> Icons.Outlined.PhoneAndroid
+                else -> Icons.Outlined.Laptop
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 16.dp, end = if (d.isSelf) 16.dp else 4.dp),
+            ) {
+                Icon(icon, null, tint = if (d.isSelf) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(model.title(d).ifEmpty { d.deviceId.take(8) }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        status,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (online) Color(0xFF30D158) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (!d.isSelf) {
+                    TextButton(onClick = { kicking = d }, enabled = !acct.working) {
+                        Text("踢出", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
+    }
+    Text(
+        "踢出后，该设备会立即退出登录；下次连接需重新登录或在电脑上点允许。",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+    )
+
+    kicking?.let { d ->
+        AlertDialog(
+            onDismissRequest = { kicking = null },
+            title = { Text("踢出「${model.title(d).ifEmpty { "设备" }}」？") },
+            text = { Text("该设备会立即退出 AnyRemote 账号，之后再连接需要重新登录。") },
+            confirmButton = { TextButton(onClick = { kicking = null; acct.removeDevice(d) }) { Text("踢出登录", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { kicking = null }) { Text("取消") } },
         )
     }
 }

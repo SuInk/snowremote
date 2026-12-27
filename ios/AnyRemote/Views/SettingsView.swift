@@ -459,6 +459,8 @@ private struct SignedInView: View {
                 }
             }
 
+            AccountDevicesSection()
+
             if let err = model.accountError {
                 Section { Text(err).foregroundStyle(.red) }
             }
@@ -513,6 +515,101 @@ private struct SignedInView: View {
         .sheet(isPresented: Binding(get: { model.mergeOffer != nil }, set: { if !$0 { model.mergeOffer = nil } })) {
             if let o = model.mergeOffer { MergeSheet(offer: o) }
         }
+    }
+}
+
+/// Devices signed in to the AnyRemote account: online status, last seen, and kicking other devices out.
+private struct AccountDevicesSection: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var kicking: AccountDevice?
+
+    var body: some View {
+        let devices = model.account?.devices ?? []
+        if !devices.isEmpty {
+            let onlineIDs = Set(model.computers.mine.filter(\.found).map(\.id))
+            let now = Int64(Date().timeIntervalSince1970)
+            let isOnline: (AccountDevice) -> Bool = { d in
+                d.isSelf || onlineIDs.contains(d.deviceID) || (d.lastSeen > 0 && now - d.lastSeen <= 180)
+            }
+            let sorted = devices.sorted { a, b in
+                if a.isSelf != b.isSelf { return a.isSelf }
+                let ao = isOnline(a), bo = isOnline(b)
+                if ao != bo { return ao }
+                if a.lastSeen != b.lastSeen { return a.lastSeen > b.lastSeen }
+                return model.title(a) < model.title(b)
+            }
+            Section {
+                ForEach(sorted) { d in
+                    let title = model.title(d)
+                    let name = title.isEmpty ? "设备" : title
+                    let online = isOnline(d)
+                    HStack(spacing: 12) {
+                        Image(systemName: d.symbol)
+                            .foregroundStyle(d.isSelf ? Color.accentColor : Color.secondary)
+                            .frame(width: 26)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(name).lineLimit(1)
+                                if d.isSelf {
+                                    Text("本机")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(Color.accentColor)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 1)
+                                        .background(Color.accentColor.opacity(0.12), in: Capsule())
+                                }
+                            }
+                            HStack(spacing: 5) {
+                                if online {
+                                    Circle().fill(Color.green).frame(width: 7, height: 7)
+                                    Text("在线")
+                                } else {
+                                    Text(lastSeenText(d.lastSeen))
+                                }
+                            }
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        if !d.isSelf {
+                            Button("踢出", role: .destructive) { kicking = d }
+                                .buttonStyle(.borderless)
+                                .font(.subheadline)
+                                .disabled(model.accountBusy)
+                        }
+                    }
+                    .swipeActions {
+                        if !d.isSelf {
+                            Button("踢出登录", role: .destructive) { kicking = d }
+                        }
+                    }
+                }
+            } header: {
+                Text("登录的设备")
+            } footer: {
+                Text("踢出后，该设备会立即退出登录；下次连接需重新登录或在电脑上点允许。")
+            }
+            .alert("踢出「\(kicking.map { let t = model.title($0); return t.isEmpty ? "设备" : t } ?? "")」？",
+                   isPresented: Binding(get: { kicking != nil }, set: { if !$0 { kicking = nil } })) {
+                Button("取消", role: .cancel) {}
+                Button("踢出登录", role: .destructive) {
+                    if let d = kicking { Task { await model.removeFromAccount(d) } }
+                }
+            } message: {
+                Text("该设备会立即退出 AnyRemote 账号，之后再连接需要重新登录。")
+            }
+        }
+    }
+
+    private func lastSeenText(_ ts: Int64) -> String {
+        guard ts > 0 else { return "离线" }
+        let d = Date(timeIntervalSince1970: TimeInterval(ts))
+        let cal = Calendar.current
+        let time = d.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+        if cal.isDateInToday(d) { return "上次活跃 今天 \(time)" }
+        if cal.isDateInYesterday(d) { return "上次活跃 昨天 \(time)" }
+        let y = cal.component(.year, from: d), m = cal.component(.month, from: d), day = cal.component(.day, from: d)
+        return y == cal.component(.year, from: Date()) ? "上次活跃 \(m) 月 \(day) 日" : "上次活跃 \(y) 年 \(m) 月 \(day) 日"
     }
 }
 
