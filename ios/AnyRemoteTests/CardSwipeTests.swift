@@ -10,6 +10,19 @@ import XCTest
         XCTAssertLessThan(CardSwipe.slack, 10) // before the list scrolls
     }
 
+    func testVerticalPullNeverBeginsCardSwipe() {
+        // Pull down or scroll up over a card must let the List handle it.
+        XCTAssertFalse(CardSwipe.shouldBegin(velocity: CGPoint(x: 0, y: 300), translation: CGPoint(x: 0, y: 12), isOpen: false))
+        XCTAssertFalse(CardSwipe.shouldBegin(velocity: CGPoint(x: -40, y: 200), translation: CGPoint(x: -4, y: 15), isOpen: false))
+        XCTAssertFalse(CardSwipe.shouldBegin(velocity: CGPoint(x: 0, y: -300), translation: CGPoint(x: 0, y: -12), isOpen: true))
+        // Rightward swipe when closed stays free; leftward opens; rightward when open closes.
+        XCTAssertFalse(CardSwipe.shouldBegin(velocity: CGPoint(x: 300, y: 10), translation: CGPoint(x: 15, y: 1), isOpen: false))
+        XCTAssertTrue(CardSwipe.shouldBegin(velocity: CGPoint(x: -300, y: 10), translation: CGPoint(x: -15, y: 1), isOpen: false))
+        XCTAssertTrue(CardSwipe.shouldBegin(velocity: CGPoint(x: 300, y: 10), translation: CGPoint(x: 15, y: 1), isOpen: true))
+        // Fallback to translation when velocity is zero.
+        XCTAssertTrue(CardSwipe.shouldBegin(velocity: .zero, translation: CGPoint(x: -20, y: 2), isOpen: false))
+    }
+
     func testACardThatGoesAwayLetsTheListScrollAgain() {
         let all = CardSwipes(), one = UUID(), other = UUID()
         all.drag(one, sideways: true)
