@@ -1,6 +1,7 @@
 package host_test
 
 import (
+	"bytes"
 	"context"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ type clipProvider struct {
 	mockLockableMacProvider
 	mu   sync.Mutex
 	text string
+	img  []byte
 	chg  int64
 }
 
@@ -34,7 +36,23 @@ func (p *clipProvider) ReadClipboard(last int64) (string, int64, bool) {
 func (p *clipProvider) WriteClipboard(text string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.text, p.chg = text, p.chg+1
+	p.text, p.img, p.chg = text, nil, p.chg+1
+	return nil
+}
+
+func (p *clipProvider) ReadClipboardImage(last int64) ([]byte, int64, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if last == p.chg || len(p.img) == 0 {
+		return nil, p.chg, false
+	}
+	return append([]byte(nil), p.img...), p.chg, true
+}
+
+func (p *clipProvider) WriteClipboardImage(pngData []byte) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.text, p.img, p.chg = "", append([]byte(nil), pngData...), p.chg+1
 	return nil
 }
 
@@ -42,6 +60,12 @@ func (p *clipProvider) get() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.text
+}
+
+func (p *clipProvider) getImg() []byte {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]byte(nil), p.img...)
 }
 
 // Text copied on the phone lands on the computer's clipboard, the phone can ask for what the
@@ -100,65 +124,61 @@ func TestClipboardBothWays(t *testing.T) {
 	}
 }
 
-// Text sent to a phone reaches it, and is what the phone gets when it asks, not what was copied here
-// before; copying something here makes that the news again. What the phone sends is told of.
-func TestSendText(t *testing.T) {
-	plat := &clipProvider{text: "早先复制的", chg: 1}
+func TestClipboardImageBothWays(t *testing.T) {
+	hostPNG := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 1, 2, 3, 4}
+	clientPNG := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 9, 8, 7, 6}
+	plat := &clipProvider{img: hostPNG, chg: 1}
 	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir(), FixedPIN: "246810", Platform: plat})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	told, online := make(chan string, 4), make(chan string, 4)
-	srv.OnTextReceived(func(id, _, text string) { told <- id + " " + text })
-	srv.OnDeviceOnline(func(id, _ string) { online <- id })
 	if err := srv.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
 	defer srv.Shutdown()
-	got := make(chan string, 4)
-	next := func(ch chan string, want string) {
-		t.Helper()
-		select {
-		case s := <-ch:
-			if s != want {
-				t.Fatalf("got %q, want %q", s, want)
-			}
-		case <-time.After(3 * time.Second):
-			t.Fatalf("no %q", want)
-		}
-	}
+
+	got := make(chan []byte, 4)
 	phone, _ := auth.LoadOrCreateStore(t.TempDir(), "")
-	id := phone.Identity().DeviceID
-	if srv.SendText(id, "x") == nil {
-		t.Fatal("sent to a phone that isn't there")
-	}
 	cli, _, err := clientconn.Connect(clientconn.ConnectOptions{
 		Endpoint: "127.0.0.1:" + itoa(srv.Port()), PIN: "246810", Store: phone,
-		Callbacks: clientconn.Callbacks{OnClipboard: func(s string) { got <- s }},
+		Callbacks: clientconn.Callbacks{OnClipboardImage: func(b []byte) { got <- b }},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer cli.Close()
-	next(online, id)
-	if err := srv.SendText(id, "发给手机"); err != nil {
-		t.Fatal(err)
-	}
-	next(got, "发给手机")
+
 	_ = cli.RequestClipboard()
-	next(got, "发给手机")
-	if plat.get() != "早先复制的" {
-		t.Fatalf("this computer's clipboard became %q", plat.get())
+	select {
+	case b := <-got:
+		if !bytes.Equal(b, hostPNG) {
+			t.Fatalf("got image %x, want %x", b, hostPNG)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no clipboard image from the computer")
 	}
-	_ = plat.WriteClipboard("新复制的")
+
+	if err := cli.SyncClipboardImage(clientPNG); err != nil {
+		t.Fatalf("SyncClipboardImage: %v", err)
+	}
+	waitFor(t, func() bool { return bytes.Equal(plat.getImg(), clientPNG) })
+
+	if cli.SyncClipboardImage(make([]byte, protocol.MaxClipboardImage+1)) == nil {
+		t.Fatal("oversized clipboard image was sent")
+	}
+
+	srv.SetClipboardSharing(false)
+	_ = cli.SyncClipboardImage(hostPNG)
 	_ = cli.RequestClipboard()
-	next(got, "新复制的")
-	_ = cli.SyncClipboard("手机写的")
-	next(told, id+" 手机写的")
-	if srv.SendText(id, strings.Repeat("x", protocol.MaxClipboardText+1)) == nil {
-		t.Fatal("too much text was sent")
+	select {
+	case b := <-got:
+		t.Fatalf("sharing off, still got image %x", b)
+	case <-time.After(500 * time.Millisecond):
+	}
+	if !bytes.Equal(plat.getImg(), clientPNG) {
+		t.Fatalf("sharing off, clipboard image changed to %x", plat.getImg())
 	}
 }
 

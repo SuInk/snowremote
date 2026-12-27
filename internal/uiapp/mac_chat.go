@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"fmt"
 	"image"
 	_ "image/gif"
@@ -85,10 +86,10 @@ type macChatState struct {
 	chatSeq        int
 	chatUnread     int
 	chatDraft      string
-	chatDrafts     map[string]string // what is typed to the others, by device
-	chatShown      string            // the device chatDraft and chatScroll are of
-	chatAsking     bool              // askChatClipboard is at it
-	chatLast       string            // the last text either side put on a clipboard, so an echo isn't shown twice
+	chatDrafts      map[string]string // what is typed to the others, by device
+	chatShown       string            // the device chatDraft and chatScroll are of
+	chatLast        string            // the last text either side put on a clipboard, so an echo isn't shown twice
+	chatLastImgHash [32]byte          // sha256 of the last clipboard image seen or sent
 	chatScroll     ui.ScrollState
 	chatPasted     map[string][]pastedPicture // over the box, by who it is for
 	pastedSeq      int
@@ -251,23 +252,34 @@ func (a *App) latestRemoteClip(ids []string) (chatItem, bool) {
 	return chatItem{}, false
 }
 
-// noteRemoteClipboard shows what the computer copied, unless it is what was just sent from here
-// or already recorded as the latest clipboard item for this host, and answers whether it was new.
+// noteRemoteClipboard deduplicates incoming clipboard text for background system clipboard sync.
+// It does not inject passive clipboard changes into the transfer/chat message list.
 func (a *App) noteRemoteClipboard(text string) bool {
 	if strings.TrimSpace(text) == "" || text == a.chatLast {
 		return false
 	}
-	if host := a.chatHost(); host != "" {
-		if last, ok := a.latestRemoteClip([]string{host}); ok && last.text == text {
-			a.chatLast = text
-			return false
-		}
-	}
 	a.chatLast = text
-	a.addChat(chatItem{kind: chatClip, text: text, state: chatDone})
-	if !a.chatOnScreen() {
-		a.chatUnread++
+	return true
+}
+
+func (a *App) noteOwnClipboardImage(pngData []byte) {
+	if len(pngData) == 0 {
+		return
 	}
+	a.chatLastImgHash = sha256.Sum256(pngData)
+}
+
+// noteRemoteClipboardImage deduplicates incoming clipboard PNG images for background system
+// clipboard sync without injecting passive clipboard changes into the transfer/chat message list.
+func (a *App) noteRemoteClipboardImage(pngData []byte) bool {
+	if len(pngData) == 0 {
+		return false
+	}
+	sum := sha256.Sum256(pngData)
+	if sum == a.chatLastImgHash {
+		return false
+	}
+	a.chatLastImgHash = sum
 	return true
 }
 
@@ -284,37 +296,6 @@ func (a *App) chatOnScreen() bool {
 	}
 	d := a.chosenDevice()
 	return d.kind == devPC && a.conn != nil && a.sideConnected(d.pc)
-}
-
-// askChatClipboard asks for what the computer copied every few seconds while the conversation is shown: the
-// computer tells of a new copy by itself only while a window is watched.
-func (a *App) askChatClipboard() {
-	if a.chatAsking {
-		return
-	}
-	a.chatAsking = true
-	go func() {
-		for {
-			more := make(chan bool, 1)
-			a.runUI(func() {
-				a.chatAsking = a.chatOnScreen() && a.conn != nil
-				if a.chatAsking {
-					conn := a.conn
-					go func() { _ = conn.RequestClipboard() }()
-				}
-				more <- a.chatAsking
-			})
-			select {
-			case m := <-more:
-				if !m {
-					return
-				}
-			case <-time.After(time.Minute): // the app is closing
-				return
-			}
-			time.Sleep(3 * time.Second)
-		}
-	}()
 }
 
 // sendChatText puts text on the other's clipboard, once it is there.
@@ -500,7 +481,7 @@ func (a *App) renderChatToolbar(c *ui.Context) {
 	}
 	ui.Text(c, tr("同步剪贴板")).FontSize(12.5).TextColor(t.TextMuted).Shrink(0)
 	on := a.settings.AutoClipboardSync
-	if macSwitch(c.Key("chat-sync"), &on).Label(tr("同步剪贴板")).Tooltip(tr("电脑复制的文字自动放到这台 Mac 的剪贴板，粘贴到远程窗口时先发本机的剪贴板")).Changed() {
+	if macSwitch(c.Key("chat-sync"), &on).Label(tr("同步剪贴板")).Tooltip(tr("电脑复制的文字和图片自动同步到这台 Mac 的剪贴板，粘贴到远程窗口时先发本机的剪贴板")).Changed() {
 		a.settings.AutoClipboardSync = on
 		a.saveSettings()
 	}
@@ -511,7 +492,6 @@ func (a *App) renderMacChat(c *ui.Context) {
 	to := a.computerChat()
 	if !a.chatAway(to) {
 		a.chatUnread = 0
-		a.askChatClipboard()
 	}
 	a.renderChat(c, to)
 }

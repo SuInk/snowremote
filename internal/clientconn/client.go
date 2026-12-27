@@ -56,9 +56,10 @@ type Callbacks struct {
 	OnArranging    func(protocol.Arranging)
 	OnWindowGone   func(protocol.WindowGone)
 	OnStreamStats  func(protocol.StreamStats)
-	OnFileProgress func(uploadID string, sent, total int64)
-	OnClipboard    func(text string)
-	OnFileOffer    func(protocol.FileOffer) // the computer sends a file: DownloadFile its Path, then AnswerOffer
+	OnFileProgress   func(uploadID string, sent, total int64)
+	OnClipboard      func(text string)
+	OnClipboardImage func(pngData []byte)
+	OnFileOffer      func(protocol.FileOffer) // the computer sends a file: DownloadFile its Path, then AnswerOffer
 	OnRTT          func(rttMs int64)
 	OnBeat         func() // every 2.5 seconds while connected
 	OnTermExit     func(protocol.TermExitNotice)
@@ -990,6 +991,16 @@ func (c *Client) SyncClipboard(text string) error {
 	return c.sendControl(protocol.MsgClipboardSync, protocol.ClipboardPayload{Text: text})
 }
 
+func (c *Client) SyncClipboardImage(pngData []byte) error {
+	if len(pngData) == 0 {
+		return nil
+	}
+	if len(pngData) > protocol.MaxClipboardImage {
+		return errors.New("复制的图片太大")
+	}
+	return c.sendControl(protocol.MsgClipboardSync, protocol.ClipboardPayload{ImagePNG: pngData})
+}
+
 // UnlockHost sends the computer's login password, encrypted for it alone, to wake and unlock its
 // screen (or only check the password, verifyOnly). With keep, the password is saved for unlocking
 // later: the computer keeps it sealed and this device only the key that opens it (auto: send it on
@@ -1469,8 +1480,13 @@ func (c *Client) readLoop() {
 			}
 		case protocol.MsgClipboardSync:
 			var cp protocol.ClipboardPayload
-			if json.Unmarshal(env.Payload, &cp) == nil && cp.Text != "" && len(cp.Text) <= protocol.MaxClipboardText && c.cb.OnClipboard != nil {
-				c.cb.OnClipboard(cp.Text)
+			if json.Unmarshal(env.Payload, &cp) == nil {
+				switch {
+				case cp.Text != "" && len(cp.Text) <= protocol.MaxClipboardText && c.cb.OnClipboard != nil:
+					c.cb.OnClipboard(cp.Text)
+				case len(cp.ImagePNG) > 0 && len(cp.ImagePNG) <= protocol.MaxClipboardImage && c.cb.OnClipboardImage != nil:
+					c.cb.OnClipboardImage(cp.ImagePNG)
+				}
 			}
 		case protocol.MsgFileOffer:
 			var o protocol.FileOffer

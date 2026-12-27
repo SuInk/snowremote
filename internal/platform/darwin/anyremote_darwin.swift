@@ -2851,6 +2851,50 @@ public func ar_write_clipboard(_ cText: UnsafePointer<CChar>?) -> Int64 {
     return Int64(pb.changeCount)
 }
 
+@_cdecl("ar_read_clipboard_image")
+public func ar_read_clipboard_image(
+    _ lastChange: Int64,
+    _ outChange: UnsafeMutablePointer<Int64>?,
+    _ outLen: UnsafeMutablePointer<Int64>?
+) -> UnsafeMutableRawPointer? {
+    let pb = NSPasteboard.general
+    let cur = Int64(pb.changeCount)
+    outChange?.pointee = cur
+    outLen?.pointee = 0
+    if cur == lastChange {
+        return nil
+    }
+    var pngData: Data? = pb.data(forType: .png)
+    if pngData == nil, let tiff = pb.data(forType: .tiff),
+       let rep = NSBitmapImageRep(data: tiff) {
+        pngData = rep.representation(using: .png, properties: [:])
+    }
+    guard let data = pngData, !data.isEmpty else {
+        return nil
+    }
+    guard let buf = malloc(data.count) else {
+        return nil
+    }
+    data.copyBytes(to: buf.assumingMemoryBound(to: UInt8.self), count: data.count)
+    outLen?.pointee = Int64(data.count)
+    return buf
+}
+
+@_cdecl("ar_write_clipboard_image")
+public func ar_write_clipboard_image(_ raw: UnsafeRawPointer?, _ len: Int64) -> Int64 {
+    guard let raw, len > 0 else { return 0 }
+    let data = Data(bytes: raw, count: Int(len))
+    let pb = NSPasteboard.general
+    pb.clearContents()
+    let item = NSPasteboardItem()
+    item.setData(data, forType: .png)
+    if let img = NSImage(data: data), let tiff = img.tiffRepresentation {
+        item.setData(tiff, forType: .tiff)
+    }
+    pb.writeObjects([item])
+    return Int64(pb.changeCount)
+}
+
 /// Puts files on the clipboard (paths separated by newlines), as Finder does when copying them:
 /// each a file URL, an image also as image data, so apps that take a pasted picture (chat boxes)
 /// get the picture. Returns the pasteboard's change count.

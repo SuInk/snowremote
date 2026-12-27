@@ -1947,9 +1947,16 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 
 	case protocol.MsgClipboardSync:
 		var cp protocol.ClipboardPayload
-		if json.Unmarshal(env.Payload, &cp) == nil && cp.Text != "" && len(cp.Text) <= protocol.MaxClipboardText && c.srv.ClipboardSharing() {
-			if c.srv.plat.WriteClipboard(cp.Text) == nil {
-				c.srv.textReceived(c, cp.Text)
+		if json.Unmarshal(env.Payload, &cp) == nil && c.srv.ClipboardSharing() {
+			switch {
+			case cp.Text != "" && len(cp.Text) <= protocol.MaxClipboardText:
+				if c.srv.plat.WriteClipboard(cp.Text) == nil {
+					c.srv.textReceived(c, cp.Text)
+				}
+			case len(cp.ImagePNG) > 0 && len(cp.ImagePNG) <= protocol.MaxClipboardImage:
+				if ic, ok := c.srv.plat.(platform.ImageClipboard); ok {
+					_ = ic.WriteClipboardImage(cp.ImagePNG)
+				}
 			}
 		}
 
@@ -1958,6 +1965,13 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 		out := protocol.ClipboardPayload{Off: !c.srv.ClipboardSharing()}
 		if !out.Off {
 			out.Text = c.srv.clipboardFor(c.deviceID)
+			if out.Text == "" {
+				if ic, ok := c.srv.plat.(platform.ImageClipboard); ok {
+					if png, _, ok := ic.ReadClipboardImage(-1); ok && len(png) > 0 && len(png) <= protocol.MaxClipboardImage {
+						out.ImagePNG = png
+					}
+				}
+			}
 		}
 		if e, err := protocol.NewEnvelope(protocol.MsgClipboardSync, env.RequestID, out); err == nil {
 			_ = c.sendEnvelope(e)
@@ -2679,13 +2693,20 @@ func (c *clientConn) watchAppPopupsAndClipboard(ctx context.Context, targetWinID
 		case <-c.closed:
 			return
 		case <-ticker.C:
-			if txt, nextChange, changed := c.srv.plat.ReadClipboard(lastClipChange); changed {
+			if txt, nextChange, changed := c.srv.plat.ReadClipboard(lastClipChange); changed && txt != "" {
 				lastClipChange = nextChange
-				if txt != "" && len(txt) <= protocol.MaxClipboardText && c.srv.ClipboardSharing() {
+				if len(txt) <= protocol.MaxClipboardText && c.srv.ClipboardSharing() {
 					cpEnv, _ := protocol.NewEnvelope(protocol.MsgClipboardSync, "", protocol.ClipboardPayload{Text: txt})
 					_ = c.sendEnvelope(cpEnv)
 				}
-			} else {
+			} else if nextChange != lastClipChange {
+				if ic, ok := c.srv.plat.(platform.ImageClipboard); ok && c.srv.ClipboardSharing() {
+					if png, imgChange, imgChanged := ic.ReadClipboardImage(lastClipChange); imgChanged && len(png) > 0 && len(png) <= protocol.MaxClipboardImage {
+						nextChange = imgChange
+						cpEnv, _ := protocol.NewEnvelope(protocol.MsgClipboardSync, "", protocol.ClipboardPayload{ImagePNG: png})
+						_ = c.sendEnvelope(cpEnv)
+					}
+				}
 				lastClipChange = nextChange
 			}
 

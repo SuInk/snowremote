@@ -21,6 +21,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/permissionflow"
 	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/auth"
@@ -566,7 +567,14 @@ func (a *App) PushClipboardToRemote() {
 		return
 	}
 	if clip := a.services.ReadClipboard(); clip != "" {
+		a.chatLast = clip
 		_ = a.conn.SyncClipboard(clip)
+		return
+	}
+	data := a.services.ReadClipboardData(transfer.PNG)
+	if png, err := data.Read(transfer.PNG); err == nil && len(png) > 0 && len(png) <= protocol.MaxClipboardImage {
+		a.noteOwnClipboardImage(png)
+		_ = a.conn.SyncClipboardImage(png)
 	}
 }
 
@@ -1485,9 +1493,16 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				},
 				OnClipboard: func(text string) {
 					a.runUI(func() {
-						// 会话 shows it (mac_chat.go). The same again isn't put over what was copied here since.
+						// Sync system clipboard silently without injecting into the transfer/chat feed.
 						if a.noteRemoteClipboard(text) && a.settings.AutoClipboardSync && a.hasSvc {
 							a.services.WriteClipboard(text)
+						}
+					})
+				},
+				OnClipboardImage: func(pngData []byte) {
+					a.runUI(func() {
+						if a.noteRemoteClipboardImage(pngData) && a.settings.AutoClipboardSync && a.hasSvc {
+							a.services.WriteClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, pngData))))
 						}
 					})
 				},

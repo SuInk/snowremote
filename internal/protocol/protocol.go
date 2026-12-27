@@ -676,15 +676,19 @@ type PingPayload struct {
 	ClientTimeMs int64 `json:"client_time_ms"`
 }
 
-// ClipboardPayload is text copied on one side, for the other's clipboard. In the computer's answer
-// to MsgClipboardGet, Off says the computer doesn't share its clipboard (its setting).
+// ClipboardPayload is text or an image (PNG) copied on one side, for the other's clipboard.
+// In the computer's answer to MsgClipboardGet, Off says the computer doesn't share its clipboard (its setting).
 type ClipboardPayload struct {
-	Text string `json:"text"`
-	Off  bool   `json:"off,omitempty"`
+	Text     string `json:"text,omitempty"`
+	ImagePNG []byte `json:"image_png,omitempty"`
+	Off      bool   `json:"off,omitempty"`
 }
 
 // MaxClipboardText is the most text either side takes from, or puts on, a clipboard in one go.
 const MaxClipboardText = 1 << 20
+
+// MaxClipboardImage is the largest PNG image either side syncs over the clipboard in one go.
+const MaxClipboardImage = 8 << 20
 
 // UnlockHostRequest carries a macOS account password sealed end to end for the computer (X25519, plus
 // ML-KEM-768 when the computer offers it, then AES-256-GCM) from the controlling client to wake and

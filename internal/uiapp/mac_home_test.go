@@ -108,11 +108,11 @@ func TestHomeLayout(t *testing.T) {
 	tt.SetSize(1000, 668)
 	tt.Advance(400 * time.Millisecond)
 
-	// Seen here, what the computer copies isn't news on the tab.
+	// Passive clipboard sync runs in the background without injecting into the transfer feed.
 	a.noteRemoteClipboard("npm run build")
 	tt.Frame()
-	if a.chatUnread != 0 || !tt.HasText("npm run build") {
-		t.Errorf("%d unread: %v", a.chatUnread, tt.Texts())
+	if a.chatUnread != 0 || tt.HasText("npm run build") {
+		t.Errorf("%d unread, passive clip shown: %v", a.chatUnread, tt.Texts())
 	}
 }
 

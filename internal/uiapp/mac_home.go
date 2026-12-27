@@ -244,7 +244,6 @@ func (a *App) renderHomeSideDrawer(c *ui.Context, d sideDevice, w float32) {
 	}
 	if curTab.kind == sideTabChat && !a.chatAway(to) {
 		a.chatUnread = 0
-		a.askChatClipboard()
 	}
 	borderCol := t.Text.Alpha(0.12)
 	ui.Column(c.Key("home-chat")).FillWidth().Grow(1).Basis(0).MinHeight(0).Radius(16).Clip().

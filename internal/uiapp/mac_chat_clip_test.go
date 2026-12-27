@@ -2,7 +2,8 @@ package uiapp
 
 import "testing"
 
-// Asked every few seconds, the computer answers with the same text: it is news only once.
+// Background clipboard sync deduplicates repeated text and does not inject passive clipboard
+// items into the transfer/chat message list.
 func TestSameComputerClipboardIsNewsOnce(t *testing.T) {
 	a := &App{}
 	if !a.noteRemoteClipboard("x") || a.noteRemoteClipboard("x") || a.noteRemoteClipboard(" ") {
@@ -12,7 +13,7 @@ func TestSameComputerClipboardIsNewsOnce(t *testing.T) {
 	if a.noteRemoteClipboard("sent from here") {
 		t.Fatal("an echo taken for news")
 	}
-	if len(a.chatItems) != 1 {
-		t.Fatalf("%d items", len(a.chatItems))
+	if len(a.chatItems) != 0 {
+		t.Fatalf("expected 0 chat items from passive clipboard sync, got %d", len(a.chatItems))
 	}
 }

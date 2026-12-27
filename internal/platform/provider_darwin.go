@@ -40,6 +40,8 @@ type darwinProvider struct {
 	freeBuffer          func(ptr uintptr)
 	readClipboard       func(lastChange int64, outChange *int64) uintptr
 	writeClipboard      func(text string) int64
+	readClipboardImage  func(lastChange int64, outChange *int64, outLen *int64) uintptr
+	writeClipboardImage func(data uintptr, length int64) int64
 	writeClipboardFiles func(paths string) int64
 	listWindowsJSON     func() uintptr
 	listDisplaysJSON    func() uintptr
@@ -178,6 +180,12 @@ func NewProvider() (Provider, error) {
 	}
 	if _, err := purego.Dlsym(cachedLib, "ar_pointer_shape"); err == nil {
 		purego.RegisterLibFunc(&p.pointerShape, cachedLib, "ar_pointer_shape")
+	}
+	if _, err := purego.Dlsym(cachedLib, "ar_read_clipboard_image"); err == nil {
+		purego.RegisterLibFunc(&p.readClipboardImage, cachedLib, "ar_read_clipboard_image")
+	}
+	if _, err := purego.Dlsym(cachedLib, "ar_write_clipboard_image"); err == nil {
+		purego.RegisterLibFunc(&p.writeClipboardImage, cachedLib, "ar_write_clipboard_image")
 	}
 	purego.RegisterLibFunc(&p.aiStatus, cachedLib, "ar_ai_status")
 	purego.RegisterLibFunc(&p.bonjourRegister, cachedLib, "ar_bonjour_register")
@@ -354,6 +362,39 @@ func (p *darwinProvider) WriteClipboardFiles(paths []string) error {
 
 func (p *darwinProvider) WriteClipboard(text string) error {
 	chg := p.writeClipboard(text)
+	p.lastLocalClipWrite.Store(chg)
+	return nil
+}
+
+func (p *darwinProvider) ReadClipboardImage(lastChange int64) ([]byte, int64, bool) {
+	if p.readClipboardImage == nil {
+		return nil, lastChange, false
+	}
+	var cur, n int64
+	ptr := p.readClipboardImage(lastChange, &cur, &n)
+	if ptr == 0 || n <= 0 {
+		if ptr != 0 {
+			p.freeBuffer(ptr)
+		}
+		return nil, cur, false
+	}
+	defer p.freeBuffer(ptr)
+	if cur == p.lastLocalClipWrite.Load() {
+		return nil, cur, false
+	}
+	out := make([]byte, n)
+	copy(out, unsafe.Slice((*byte)(unsafe.Pointer(ptr)), n))
+	return out, cur, true
+}
+
+func (p *darwinProvider) WriteClipboardImage(pngData []byte) error {
+	if p.writeClipboardImage == nil || len(pngData) == 0 {
+		return errors.New("clipboard image write unavailable")
+	}
+	chg := p.writeClipboardImage(uintptr(unsafe.Pointer(&pngData[0])), int64(len(pngData)))
+	if chg == 0 {
+		return errors.New("could not put the image on the clipboard")
+	}
 	p.lastLocalClipWrite.Store(chg)
 	return nil
 }

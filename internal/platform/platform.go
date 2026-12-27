@@ -178,6 +178,12 @@ type FileClipboard interface {
 	WriteClipboardFiles(paths []string) error
 }
 
+// ImageClipboard is a Provider that can read and write PNG images on the system clipboard.
+type ImageClipboard interface {
+	ReadClipboardImage(lastChange int64) (pngData []byte, newChange int64, changed bool)
+	WriteClipboardImage(pngData []byte) error
+}
+
 // KeyframeRequester is a StreamController of an H.264 stream that can send a keyframe on demand,
 // after a picture was lost.
 type KeyframeRequester interface {
