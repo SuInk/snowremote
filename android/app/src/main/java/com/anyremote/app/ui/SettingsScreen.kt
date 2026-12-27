@@ -48,7 +48,6 @@ import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.PhoneIphone
 import com.anyremote.app.core.AccountDevice
 import com.anyremote.app.core.Computer
-import com.anyremote.app.core.unlock
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material3.Icon

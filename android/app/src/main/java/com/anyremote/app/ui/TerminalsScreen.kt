@@ -56,7 +56,6 @@ import androidx.compose.material.icons.outlined.WebAsset
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.text.style.TextAlign
-import com.anyremote.app.core.StreamTarget
 import com.anyremote.app.core.files
 import com.anyremote.app.core.tools
 import com.anyremote.app.core.say
@@ -232,7 +231,7 @@ private fun WorkspaceContent(
                     model = model, app = app, w = w,
                     subtitle = st?.doing() ?: w.title,
                     status = st, query = q, hostName = hereName,
-                    onClick = { model.open(StreamTarget.Window(w, app.name, app.id)) },
+                    onClick = { model.open(w) },
                     onLongClick = {},
                 )
             }
@@ -247,7 +246,7 @@ private fun WorkspaceContent(
                     model = model, app = app, w = w,
                     subtitle = st?.doing() ?: w.title,
                     status = st, query = q, hostName = hereName,
-                    onClick = { model.open(StreamTarget.Window(w, app.name, app.id)) },
+                    onClick = { model.open(w) },
                     onLongClick = {},
                 )
             }
