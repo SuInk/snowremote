@@ -887,23 +887,35 @@ struct VoiceOverlayCard: View {
     }
 }
 
-/// Bars as high as the voice is loud, the newest at the right.
+/// Smooth, organic symmetric audio waveform that stays gently alive during pauses and breathes with voice volume.
 private struct VoiceLevel: View {
     let voice: VoiceInput
-    @State private var levels = [Double](repeating: 0, count: 7)
+    @State private var smoothed: Double = 0
+    private static let weights: [Double] = [0.42, 0.72, 0.94, 1.0, 0.94, 0.72, 0.42]
 
     var body: some View {
-        HStack(spacing: 2.5) {
-            ForEach(levels.indices, id: \.self) { i in
-                Capsule().frame(width: 3, height: 4 + 18 * levels[i])
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 3) {
+                ForEach(Self.weights.indices, id: \.self) { i in
+                    let phase = t * 5.2 + Double(i) * 0.75
+                    let idleBreath = (sin(phase) * 0.5 + 0.5) * 0.24
+                    let dynamic = smoothed * Self.weights[i] * (0.68 + 0.32 * (sin(phase * 1.4) * 0.5 + 0.5))
+                    let h = 4.0 + 18.0 * min(1.0, max(idleBreath * Self.weights[i], dynamic))
+                    Capsule()
+                        .frame(width: 3, height: h)
+                        .opacity(0.65 + 0.35 * min(1.0, smoothed + idleBreath))
+                }
             }
+            .frame(height: 22)
         }
-        .frame(height: 22)
-        .animation(.linear(duration: 0.08), value: levels)
         .task {
             while !Task.isCancelled {
-                levels = levels.dropFirst() + [voice.level]
-                try? await Task.sleep(for: .milliseconds(80))
+                let raw = voice.level
+                // Fast attack, smooth decay for natural voice metering.
+                let alpha = raw > smoothed ? 0.55 : 0.22
+                smoothed = smoothed + (raw - smoothed) * alpha
+                try? await Task.sleep(for: .milliseconds(33))
             }
         }
         .accessibilityHidden(true)

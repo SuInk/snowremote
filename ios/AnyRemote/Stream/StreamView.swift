@@ -9,6 +9,7 @@ struct StreamView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var session: StreamSession
     @State private var typing = false
+    @State private var typingBump = 0
     @State private var voiceCardOpen = false
     @State private var skydive = false
     /// 说话: the phone's microphone as the computer's, until it is stopped.
@@ -100,7 +101,7 @@ struct StreamView: View {
                     }
                 }
             }
-            .background { DirectTyping(session: active, active: $typing).frame(width: 1, height: 1).opacity(0.01) }
+            .background { DirectTyping(session: active, active: $typing, bump: typingBump).frame(width: 1, height: 1).opacity(0.01) }
         }
         .overlay(alignment: .top) {
             if let up = model.upload { UploadCapsule(upload: up).padding(.top, 52) }
@@ -147,14 +148,16 @@ struct StreamView: View {
         .onChange(of: model.textBoxClicked.count) { _, _ in
             // Tapped into a text box on the computer: bring up the keyboard to type into it,
             // unless dictating (tapping a text box while dictating just moves the computer's cursor).
-            guard !skydive, voice.phase == .idle else { return }
+            guard !skydive, !voiceCardOpen, voice.phase == .idle else { return }
             let w = model.textBoxClicked.window
             if w == session.target.window.windowID {
                 splitActive = false
                 typing = true
+                typingBump &+= 1
             } else if w == split?.target.window.windowID {
                 splitActive = true
                 typing = true
+                typingBump &+= 1
             }
         }
         .onChange(of: model.connection.phase) { old, new in
@@ -471,6 +474,7 @@ extension StreamSession: TypingTarget {
 struct DirectTyping: UIViewRepresentable {
     let session: any TypingTarget
     @Binding var active: Bool
+    var bump: Int = 0
 
     func makeUIView(context: Context) -> KeyCatcher {
         let v = KeyCatcher()
@@ -486,13 +490,16 @@ struct DirectTyping: UIViewRepresentable {
     func updateUIView(_ v: KeyCatcher, context: Context) {
         context.coordinator.active = $active
         context.coordinator.follow(session, v)
-        v.setTyping(active)
+        let bumped = bump != context.coordinator.lastBump
+        context.coordinator.lastBump = bump
+        v.setTyping(active, forceAcquire: bumped)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(active: $active) }
 
     @MainActor final class Coordinator {
         var active: Binding<Bool>
+        var lastBump = 0
         private weak var session: (any TypingTarget)?
         private var command: AnyCancellable?
         init(active: Binding<Bool>) { self.active = active }
@@ -531,6 +538,19 @@ final class KeyCatcher: UITextField, UITextFieldDelegate {
         tintColor = .clear
         textColor = .clear
         addTarget(self, action: #selector(changed), for: .editingChanged)
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardDidHide), name: UIResponder.keyboardDidHideNotification, object: nil)
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func keyboardDidHide() {
+        // Keep SwiftUI's `typing` state synced if the system/third-party keyboard hid itself.
+        if allowsFocus, !isFirstResponder {
+            allowsFocus = false
+            onResign?()
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -589,15 +609,21 @@ final class KeyCatcher: UITextField, UITextFieldDelegate {
     }
 
     /// SwiftUI can update this field while a photo is uploading, even mid-composition.
-    /// Acquire a missing responder without restarting a live input session.
-    func setTyping(_ active: Bool) {
+    /// Acquire a missing responder without restarting a live input session; when explicitly bumped
+    /// by a fresh text-box tap, ensure the keyboard actually comes up if it had been dismissed.
+    func setTyping(_ active: Bool, forceAcquire: Bool = false) {
         allowsFocus = active
         if !active {
             if isFirstResponder { resignFirstResponder() }
         } else if !isFirstResponder {
             DispatchQueue.main.async { [weak self] in
                 guard let self, allowsFocus, !isFirstResponder else { return }
-                becomeFirstResponder()
+                _ = becomeFirstResponder()
+            }
+        } else if forceAcquire {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, allowsFocus else { return }
+                reloadInputViews()
             }
         }
     }
@@ -883,7 +909,7 @@ private struct StreamControls<Back: View>: ToolbarStyling {
             skydive = true
         }
         case .microphone: doTile(item) { askMic = true }
-        case .voice: doTile(item, on: voiceCardOpen || voice.phase != .idle) { typing = false; voiceCardOpen = true }
+        case .voice: doTile(item, on: voiceCardOpen || voice.phase != .idle) { voiceCardOpen = true }
         case .quality: doTile(item, stays: true) { over = .quality }
         case .pip: doTile(item, on: session.inPip) { session.pip?.toggle() }
         case .sound:
@@ -1000,7 +1026,6 @@ private struct StreamControls<Back: View>: ToolbarStyling {
                     voiceCardOpen = false
                 } else {
                     close()
-                    typing = false
                     voiceCardOpen = true
                 }
             }
