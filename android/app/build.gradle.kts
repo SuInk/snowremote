@@ -16,8 +16,8 @@ android {
         minSdk = 26
         targetSdk = 36
         // scripts/build-android.sh release sets these from the version in mygo.json.
-        versionCode = providers.gradleProperty("anyremote.versionCode").orNull?.toInt() ?: 2012
-        versionName = providers.gradleProperty("anyremote.versionName").orNull ?: "0.2.12"
+        versionCode = providers.gradleProperty("anyremote.versionCode").orNull?.toInt() ?: 2013
+        versionName = providers.gradleProperty("anyremote.versionName").orNull ?: "0.2.13"
     }
 
     // The release key lives outside the repo, either via CI env vars (ANDROID_KEYSTORE_PATH,
