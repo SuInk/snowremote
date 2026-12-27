@@ -449,8 +449,9 @@ struct AddWindowsSheet: View {
             List {
                 Section {
                     if let live {
-                        ForEach(live.apps.filter { $0.category != "terminal" && !$0.windows.isEmpty }
-                            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { app in
+                        let openApps = live.apps.filter { $0.category != "terminal" && !$0.windows.isEmpty }
+                            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                        ForEach(openApps) { app in
                             row(link(app.id, app.name), app.windows.count == 1 ? (app.windows[0].title.isEmpty ? "1 个窗口" : app.windows[0].title) : "\(app.windows.count) 个窗口") {
                                 AppIconView(app: app, size: 30)
                             }
@@ -461,11 +462,28 @@ struct AddWindowsSheet: View {
                             row(l, titles[l.id] ?? "上次开着") { SavedAppIcon(link: l).frame(width: 30, height: 30) }
                         }
                     }
+                } header: {
+                    if live != nil { Text("正在运行") }
                 } footer: {
                     if live != nil {
-                        Text("一个都不选，就显示所有窗口")
+                        Text("一个都不选，就显示所有打开的窗口；勾选后可自定义工作台展示的应用。")
                     } else {
-                        Text(before.isEmpty ? "连接后，这里会列出它开着的应用" : "上次开着的应用。要选别的，先连接。")
+                        Text(before.isEmpty ? "连接后，这里会列出它开着和已安装的应用" : "上次开着的应用。要选别的，先连接。")
+                    }
+                }
+                if let live {
+                    let openIDs = Set(live.apps.filter { !$0.windows.isEmpty }.map(\.id))
+                    let installed = model.installedApps
+                        .filter { !openIDs.contains($0.id) }
+                        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                    if !installed.isEmpty {
+                        Section("已安装的应用") {
+                            ForEach(installed) { app in
+                                row(link(app.id, app.name), "未打开 · 点一下自动启动") {
+                                    AppIconView(app: AppEntry(id: app.id, name: app.name), size: 30)
+                                }
+                            }
+                        }
                     }
                 }
                 if live == nil, let c = model.computers.mine.first(where: { $0.id == host.id }), c.reach != .offline || model.canWake(c) {
@@ -475,13 +493,16 @@ struct AddWindowsSheet: View {
                     }
                 }
             }
-            .navigationTitle("添加窗口")
+            .navigationTitle(host.name.isEmpty ? "添加应用" : "添加 \(host.name) 的应用")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
         }
-        .onAppear { before = PinnedApps.pickable(pinnedRaw, UserDefaults.standard.string(forKey: PinnedApps.recentKey) ?? "[]", host: host.id) }
+        .onAppear {
+            before = PinnedApps.pickable(pinnedRaw, UserDefaults.standard.string(forKey: PinnedApps.recentKey) ?? "[]", host: host.id)
+            if live != nil { model.requestInstalledApps() }
+        }
     }
 
     private func link(_ id: String, _ name: String) -> RemoteAppLink {
@@ -660,10 +681,15 @@ struct AppRow: View {
     let window: WindowInfo
     var showStatus = false
     var query = ""
+    var computerName: String? = nil
+    var groupKey: String? = nil
+    var onNewGroupForItem: ((String) -> Void)? = nil
 
     var body: some View {
         let w = window
         let status = model.status(of: w)
+        let detail = w.minimized ? "已最小化" : w.otherSpace ? "\(subtitle) · 在别的桌面" : subtitle
+        let shownDetail = computerName.map { "\($0) · \(detail)" } ?? detail
         Button {
             model.show(app, w)
         } label: {
@@ -674,7 +700,7 @@ struct AppRow: View {
                         Text(found(query, in: app.name)).font(.body.weight(.semibold)).lineLimit(1)
                         if showStatus, let status { AIStatusBadge(status: status) }
                     }
-                    Text(found(query, in: w.minimized ? "已最小化" : w.otherSpace ? "\(subtitle) · 在别的桌面" : subtitle))
+                    Text(found(query, in: shownDetail))
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 8)
@@ -688,10 +714,16 @@ struct AppRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.bouncyCard)
-        .contextMenu { WindowActions(app: app, window: w) }
+        .contextMenu {
+            if let groupKey {
+                WorkspaceGroupMenu(itemKey: groupKey, onCreateNew: { onNewGroupForItem?(groupKey) })
+                Divider()
+            }
+            WindowActions(app: app, window: w)
+        }
         .onAppear { model.thumbnailRow(w.windowID, app: app.id, visible: true) }
         .onDisappear { model.thumbnailRow(w.windowID, app: app.id, visible: false) }
-        .accessibilityLabel([app.name, subtitle, w.minimized ? "已最小化" : "", status?.text ?? ""].filter { !$0.isEmpty }.joined(separator: "，"))
+        .accessibilityLabel([app.name, shownDetail, w.minimized ? "已最小化" : "", status?.text ?? ""].filter { !$0.isEmpty }.joined(separator: "，"))
     }
 
     private var subtitle: String {
