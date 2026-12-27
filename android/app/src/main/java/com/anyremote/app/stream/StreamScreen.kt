@@ -359,20 +359,9 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         size = s
         model.setPrefs(hostId, model.prefsOf(hostId).copy(size = s.saved))
     }
-    // 铺满: the picture goes down to the phone's edge, with the toolbar over it. Only its tab (BarTab)
-    // puts the toolbar away and brings it back; touching the picture doesn't.
-    var barHidden by remember { mutableStateOf(prefs.getBoolean(BAR_HIDDEN, false)) }
     // What the fingers do, over the first desktop ever seen, once there is a picture to use.
     var hintSeen by remember { mutableStateOf(prefs.getBoolean(com.anyremote.app.core.GESTURE_HINT_KEY, false)) }
     var ready by remember(target.windowId) { mutableStateOf(false) }
-    val fills = isDesktop && split == null
-    val barNeeded = typing || skydive || !voice.isIdle || LiveMicrophone.active || askMic
-    val barShown = !fills || !barHidden || barNeeded
-    fun toggleBar() {
-        barHidden = !barHidden
-        prefs.edit().putBoolean(BAR_HIDDEN, barHidden).apply()
-        over = null
-    }
     fun pick(q: StreamQuality) {
         quality = q
         model.setPrefs(hostId, model.prefsOf(hostId).copy(quality = q.id)) // as the display mode
@@ -499,11 +488,11 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             model.snapshot?.host?.takeIf { !small && permissionsMissing(it) }?.let {
                 com.anyremote.app.ui.PermissionBanner(it, Modifier.statusBarsPadding().padding(start = 12.dp, end = 12.dp, top = 8.dp), compact = true)
             }
-            // The bar under the picture, or, with 铺满, over its end. Not while typing: it needs the room.
-            PictureAndBar(over = small || fills && !typing, Modifier.weight(1f).fillMaxWidth(), picture = {
+            // The bar stays under the picture (except in PiP/small mode) so top and bottom keep breathing room.
+            PictureAndBar(over = small, Modifier.weight(1f).fillMaxWidth(), picture = {
             Column(Modifier.fillMaxSize().statusBarsPadding()) {
                 StreamPane(
-                    model, target, alongside = false, mode = mode, turned = turned, room = room, size = size, fill = fills, quality = quality, privacy = privacy, typing = typing,
+                    model, target, alongside = false, mode = mode, turned = turned, room = room, size = size, fill = false, quality = quality, privacy = privacy, typing = typing,
                     active = split != null && !splitActive,
                     cursor = if (pointer) cursor else null,
                     pointerPicture = events.pointerPicture,
@@ -533,7 +522,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
 
             }) {
             // Keys, typing, and leaving.
-            if (barShown && !small) Column(Modifier.fillMaxWidth().onSizeChanged { barHeight = it.height }.background(Color(0xFF111113)).pointerInput(Unit) {}.navigationBarsPadding().imePadding()) {
+            if (!small) Column(Modifier.fillMaxWidth().onSizeChanged { barHeight = it.height }.background(Color(0xFF111113)).pointerInput(Unit) {}.navigationBarsPadding().imePadding()) {
                 LiveMicControls(model, askMic) { askMic = false }
                 if (skydive) {
                     SkydiveBar(model, { askMic = true }) { skydive = false }
@@ -649,9 +638,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             onPinned = { networkPinned = it; prefs.edit().putBoolean(NetworkStatus.PINNED, it).apply() },
             onDismiss = { networkShown = false },
         )
-        if (fills && !barNeeded) BarTab(Modifier.align(Alignment.CenterEnd), barHidden, ::toggleBar)
         androidx.compose.animation.AnimatedVisibility(!hintSeen && isDesktop && pointer && ready && split == null, enter = fadeIn(), exit = fadeOut()) {
-            com.anyremote.app.ui.GestureHintCard(arrow = !barShown) {
+            com.anyremote.app.ui.GestureHintCard(arrow = false) {
                 hintSeen = true
                 prefs.edit().putBoolean(com.anyremote.app.core.GESTURE_HINT_KEY, true).apply()
             }
@@ -880,20 +868,6 @@ private fun PictureAndBar(over: Boolean, modifier: Modifier, picture: @Composabl
             var y = room.maxHeight - b.sumOf { it.height }
             b.forEach { it.place(0, y); y += it.height }
         }
-    }
-}
-
-/// Whether the toolbar was put away over a picture that fills the phone.
-private const val BAR_HIDDEN = "streamBarHidden"
-
-/// At the phone's edge while the picture has all of the screen: brings the toolbar, and puts it away.
-@Composable
-private fun BarTab(modifier: Modifier, hidden: Boolean, toggle: () -> Unit) {
-    Box(contentAlignment = Alignment.CenterEnd, modifier = modifier.size(48.dp, 76.dp).tapped(if (hidden) "显示工具栏" else "收起工具栏", false, onClick = toggle)) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.size(24.dp, 56.dp).background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp)),
-        ) { Icon(if (hidden) Icons.AutoMirrored.Filled.KeyboardArrowLeft else Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Color.White, modifier = Modifier.size(20.dp)) }
     }
 }
 

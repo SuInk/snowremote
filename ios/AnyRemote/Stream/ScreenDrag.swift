@@ -104,7 +104,7 @@ struct KnownHeights {
 
     func height(at width: CGFloat) -> CGFloat { all[Self.name(width)] ?? 0 }
 
-    private static func name(_ width: CGFloat) -> String { "\(Int(width.rounded()))f" }
+    private static func name(_ width: CGFloat) -> String { "\(Int(width.rounded()))" }
 
     func keep(_ size: CGSize) {
         guard size.width > 0, height(at: size.width) != size.height else { return }

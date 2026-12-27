@@ -32,31 +32,12 @@ struct StreamView: View {
 
     private var active: StreamSession { splitActive ? (split ?? session) : session }
 
-    /// 铺满: the whole desktop's picture goes down to the phone's edge, with the toolbar over it. Only its
-    /// tab (BarTab) puts the toolbar away and brings it back; touching the picture doesn't.
-    @AppStorage("streamBarHidden") private var barHidden = false
     @AppStorage(GestureHint.key) private var hintSeen = false
     /// The first desktop ever seen, once there is a picture to use.
     private var hints: Bool {
         !hintSeen && session.target.isDesktop && session.pointer && session.hasPicture && split == nil
             && !lockCovers && busyText(session) == nil
     }
-    private var fills: Bool { session.target.isDesktop && split == nil }
-    private var barShown: Bool { !fills || !barHidden || barNeeded }
-    private var barNeeded: Bool { typing || skydive || voice.phase != .idle }
-
-    /// How far the picture goes on under what is below it. Not over a keyboard: it needs all the room there is.
-    private var under: CGFloat {
-        guard fills, !typing, !session.keyboardUp else { return 0 }
-        return Self.bottomEdge + (barShown ? streamRowHeight + 12 : 0)
-    }
-
-    /// What the phone keeps free at its bottom; the keyboard doesn't count.
-    private static var bottomEdge: CGFloat {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        return (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?.keyWindow?.safeAreaInsets.bottom ?? 0
-    }
-    @Environment(\.verticalSizeClass) private var height // read, so that a turned phone is measured again
 
     /// Where speech goes: pure AI chat apps auto-submit; AI IDEs type immediately without an unsure
     /// dialog and let the user toggle one-tap auto-submit ("直发"); generic windows type only.
@@ -84,15 +65,6 @@ struct StreamView: View {
                     .padding(.vertical, 6)
             }
             pane(session, isActive: !splitActive)
-                .overlay(alignment: .trailing) {
-                    if fills, !barNeeded {
-                        BarTab(hidden: barHidden) {
-                            barHidden.toggle()
-                            panel = nil
-                        }
-                    }
-                }
-                .padding(.bottom, height == nil ? 0 : -under)
             if let split {
                 pane(split, isActive: splitActive)
             }
@@ -101,9 +73,7 @@ struct StreamView: View {
             // it shows, the mouse, keys, split screen, files and typing. While typing, it rides on
             // the keyboard and every key goes straight to the computer.
             Group {
-                if !barShown {
-                    Color.clear.frame(height: 0)
-                } else if skydive {
+                if skydive {
                     SkydiveBar(mic: mic, askMic: $askMic) { skydive = false }
                 } else if voice.phase != .idle {
                     // Speaking to the window, in the row's place and as tall: a picture that changed
@@ -113,7 +83,7 @@ struct StreamView: View {
                 } else {
                     StreamControls(session: session, active: active, voice: voice, mic: mic, askMic: $askMic, skydive: $skydive, typing: $typing, typingRefocus: $typingRefocus, panel: $panel,
                                    status: connectionText, appLink: appLink, homeScreenHelp: $homeScreenHelp,
-                                   below: split?.target.window.windowID, floating: under > 0) { t in
+                                   below: split?.target.window.windowID, floating: false) { t in
                         if let t { openSplit(t) } else { closeSplit() }
                     } back: {
                         backButton
@@ -131,11 +101,9 @@ struct StreamView: View {
         .animation(.spring(response: 0.35), value: model.clipNotice)
         .animation(.spring(response: 0.35), value: model.gotNotice)
         .overlay {
-            if hints { GestureHintCard(arrow: !barShown) { hintSeen = true }.ignoresSafeArea().transition(.opacity) }
+            if hints { GestureHintCard(arrow: false) { hintSeen = true }.ignoresSafeArea().transition(.opacity) }
         }
         .animation(.easeOut(duration: 0.2), value: hints)
-        .animation(.easeOut(duration: 0.2), value: barShown)
-        .persistentSystemOverlays(barShown ? .automatic : .hidden)
         .background(Color.black)
         .preferredColorScheme(.dark) // the phone's own status bar above the picture, light on black
         .sheet(isPresented: $model.unlockSheet) { UnlockSheet() }
@@ -301,7 +269,6 @@ struct StreamView: View {
             ZStack {
                 if isActive, s.hasPicture, !lockCovers, !windowGone(s), busyText(s) == nil, !blockedBy.isEmpty, blockedBy != blockedClosed {
                     InputBlockedNotice(window: blockedBy) { blockedClosed = blockedBy }
-                        .padding(.bottom, s === session ? under : 0)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         .transition(.opacity)
                 }
@@ -691,27 +658,6 @@ enum StreamPanel: Hashable { case apps, display, mouse, keys }
 
 /// The row under a remote screen.
 let streamRowHeight: CGFloat = 54
-
-/// At the phone's edge while the picture has all of the screen: brings the toolbar, and puts it away.
-private struct BarTab: View {
-    let hidden: Bool
-    let toggle: () -> Void
-
-    var body: some View {
-        Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            toggle()
-        } label: {
-            Image(systemName: hidden ? "chevron.left" : "chevron.right").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
-                .frame(width: 24, height: 56)
-                .background(.black.opacity(0.45), in: UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 12, style: .continuous))
-                .frame(width: 44, height: 76, alignment: .trailing)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.bouncy)
-        .accessibilityLabel(hidden ? "显示工具栏" : "收起工具栏")
-    }
-}
 
 /// The row under a terminal.
 let controlRowHeight: CGFloat = 58
