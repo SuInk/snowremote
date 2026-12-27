@@ -330,7 +330,7 @@ private struct CurrentConnectionRow: View {
                 Button { if !CardSwipe.justSwiped, !HoldGate.justHeld { takeOver(s) } } label: {
                     HStack(spacing: 14) {
                         ScreenThumb(image: model.cardPicture(s.host.hostID.isEmpty ? model.dialing.id : s.host.hostID),
-                                    badge: nil)
+                                    badge: .init(text: say("连接中", "Connecting"), color: .orange))
                         row(s)
                     }
                     .padding(.trailing, cardMenuWidth)
@@ -399,7 +399,13 @@ private struct CurrentConnectionRow: View {
                     Text(say("请在电脑上点允许", "Click Allow on the computer")).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
                     Text(s.approvalCode).font(.title3.monospacedDigit().weight(.semibold)).foregroundStyle(Color.primary)
                 } else if s.isConnecting || model.enteringDesktop {
-                    ProgressView().controlSize(.small).accessibilityLabel("正在连接")
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text(s.phase == .connected ? say("正在打开…", "Opening…") : say("正在连接…", "Connecting…"))
+                            .font(.subheadline)
+                            .foregroundStyle(Color.secondary)
+                            .lineLimit(1)
+                    }
                     let why = s.phase == .connected ? "" : s.note.isEmpty ? model.retryReason : s.note
                     if !why.isEmpty { Text(why).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2) }
                 } else {
