@@ -1,24 +1,27 @@
 import SwiftUI
 import UIKit
 
-/// A long press that waits for the finger to be let go, as a list needs: while the finger is down,
-/// moving it scrolls or pulls the page. A system `.contextMenu` opens once it has been held half a
-/// second and from then on owns the touch, so a pull that starts with a moment's pause refreshes
-/// nothing and brings up a menu instead. Here only a still hold, let go still, opens `items`, in
-/// the same popover as the ⋯ menus; a finger that moves — even after the wait — is a scroll, and
-/// the list's own pull to refresh has it.
+/// Opens `items` in the same `CardPopover` as ⋯ immediately when the 0.45s hold triggers, without
+/// waiting for finger release. While the finger is still down, `locked` keeps UIKit's popover from
+/// dismissing on that same touch's lift; moving before 0.45s fails the recognizer so scrolling and
+/// pull-to-refresh work normally.
 struct HoldMenu<Items: View>: ViewModifier {
     var enabled = true
     @ViewBuilder var items: Items
     @State private var shown = false
+    @State private var holding = false
 
     func body(content: Content) -> some View {
         content
-            .modifier(CardPopover(shown: $shown) { items })
-            .gesture(HoldPress(enabled: enabled) {
+            .modifier(CardPopover(shown: $shown, locked: holding) { items })
+            .gesture(HoldPress(enabled: enabled, onBegin: {
                 HoldGate.held()
+                holding = true
                 shown = true
-            })
+            }, onEnd: {
+                HoldGate.held()
+                DispatchQueue.main.async { holding = false }
+            }))
     }
 }
 
@@ -26,12 +29,13 @@ struct HoldMenu<Items: View>: ViewModifier {
 /// been still for the wait; one that moves first fails it, so scrolling and pulling start at once.
 private struct HoldPress: UIGestureRecognizerRepresentable {
     let enabled: Bool
-    let onOpen: () -> Void
+    let onBegin: () -> Void
+    let onEnd: () -> Void
 
     final class Coordinator {
         var enabled = true
-        var moved = false
-        var onOpen: () -> Void = {}
+        var onBegin: () -> Void = {}
+        var onEnd: () -> Void = {}
     }
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
@@ -40,14 +44,15 @@ private struct HoldPress: UIGestureRecognizerRepresentable {
         let g = HoldPressRecognizer(target: nil, action: nil)
         g.minimumPressDuration = HoldRule.seconds
         g.allowableMovement = HoldRule.slop
-        g.cancelsTouchesInView = false
+        g.cancelsTouchesInView = true
         g.delaysTouchesBegan = false
         return g
     }
 
     func updateUIGestureRecognizer(_ g: HoldPressRecognizer, context: Context) {
         context.coordinator.enabled = enabled
-        context.coordinator.onOpen = onOpen
+        context.coordinator.onBegin = onBegin
+        context.coordinator.onEnd = onEnd
         if g.isEnabled != enabled { g.isEnabled = enabled }
     }
 
@@ -58,11 +63,11 @@ private struct HoldPress: UIGestureRecognizerRepresentable {
             guard c.enabled else { return }
             g.fired = true
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            c.onOpen()
+            c.onBegin()
         case .ended, .cancelled, .failed:
             if g.fired {
-                HoldGate.held()
                 g.fired = false
+                c.onEnd()
             }
         default:
             break

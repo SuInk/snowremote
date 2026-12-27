@@ -4,6 +4,7 @@ import SwiftUI
 /// the screen, over the cards and ⋯ itself, whatever room there is below. This opens below ⋯ when it fits.
 struct CardPopover<Items: View>: ViewModifier {
     @Binding var shown: Bool
+    var locked = false
     @ViewBuilder var items: Items
     /// Measured first: a popover is told its side, and is cut short where it doesn't fit.
     @State private var height: CGFloat?
@@ -37,6 +38,7 @@ struct CardPopover<Items: View>: ViewModifier {
                     .environment(\.menuOpen) { p in withAnimation(.snappy(duration: 0.2)) { page = p } }
                     // Only once it is gone: a sheet or question can't come up while this one still is.
                     .onDisappear { height = nil; page = nil; picked?(); picked = nil }
+                    .interactiveDismissDisabled(locked)
                     .presentationCompactAdaptation(.popover)
             }
     }

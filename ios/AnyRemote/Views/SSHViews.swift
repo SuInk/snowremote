@@ -131,21 +131,16 @@ private struct ServerRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            Button { if !HoldGate.justHeld { screens.opened = host } } label: {
-                SSHHostRow(host: host)
-                    .padding(.vertical, 12)
-                    .padding(.leading, 14)
-                    .padding(.trailing, dots ? 0 : 14)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.bouncyCard)
-            // Holding it opens its menu, only when let go without dragging: a pull that starts on
-            // a row is the list's to refresh.
-            .holdMenu { menu }
-            if dots { HeaderDots(name: host.displayTitle) { menu }.padding(.trailing, 4) }
+        Button { if !HoldGate.justHeld { screens.opened = host } } label: {
+            SSHHostRow(host: host)
+                .padding(.vertical, 12)
+                .padding(.leading, 14)
+                .padding(.trailing, dots ? cardMenuWidth : 14)
+                .contentShape(Rectangle())
+                .deviceCard()
         }
-        .deviceCard()
+        .buttonStyle(.bouncyCard)
+        .modifier(ServerRowMenu(dots: dots, name: host.displayTitle) { menu })
         .cardRow()
         .swipeActions {
             Button("删除", role: .destructive) { deleting = true }
@@ -156,6 +151,20 @@ private struct ServerRow: View {
             Button("删除", role: .destructive) { model.removeSSHHost(host) }
         } message: {
             Text("服务器本身不受影响。")
+        }
+    }
+}
+
+private struct ServerRowMenu<Items: View>: ViewModifier {
+    let dots: Bool
+    let name: String
+    @ViewBuilder var items: Items
+
+    func body(content: Content) -> some View {
+        if dots {
+            content.cardMenu(name: name) { items }
+        } else {
+            content.holdMenu { items }
         }
     }
 }

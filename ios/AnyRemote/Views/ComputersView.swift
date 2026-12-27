@@ -834,7 +834,7 @@ struct CardMenu<Items: View>: ViewModifier {
 }
 
 /// The room ⋯ takes at a card's end.
-private let cardMenuWidth: CGFloat = 52
+let cardMenuWidth: CGFloat = 52
 
 extension View {
     func cardMenu(name: String, @ViewBuilder _ items: () -> some View) -> some View { modifier(CardMenu(name: name, items: items)) }
