@@ -700,9 +700,30 @@ struct PanelTile: View {
         .foregroundStyle(.white)
         .padding(.horizontal, 4)
         .frame(maxWidth: .infinity)
-        .frame(height: 70)
-        .background(on ? Color.accentColor : Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .frame(height: 62)
         .contentShape(Rectangle())
+    }
+}
+
+/// Native iOS button style for toggleable pill/key actions (Liquid Glass on iOS 26+, bordered on earlier iOS).
+private struct NativeToggleButtonStyle: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on {
+            content.glassProminentButtonStyle()
+        } else {
+            content.panelButtonStyle()
+        }
+    }
+}
+
+/// Native iOS button style for 4-column grid tiles in 更多 / 定制工具栏.
+private struct NativeTileButtonStyle: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        content
+            .modifier(NativeToggleButtonStyle(on: on))
+            .buttonBorderShape(.roundedRectangle(radius: 16))
     }
 }
 
@@ -869,16 +890,18 @@ private struct StreamControls<Back: View>: ToolbarStyling {
             Button { model.soundOn.toggle() } label: {
                 PanelTile(symbol: model.soundOn ? "speaker.wave.2" : "speaker.slash", name: item.title, on: model.soundOn)
             }
-            .buttonStyle(.bouncy)
+            .modifier(NativeTileButtonStyle(on: model.soundOn))
         case .privacy:
             Button { session.privacy.toggle() } label: {
                 PanelTile(symbol: session.privacy ? "eye.slash" : "eye", name: item.title, on: session.privacy)
             }
-            .buttonStyle(.bouncy)
+            .modifier(NativeTileButtonStyle(on: session.privacy))
         case .network: doTile(item, on: networkPinned) { networkShown = true }
         case .home: doTile(item) { homeScreenHelp = true }
         case .display, .mouse, .keys, .keyboard, .enter, .rightClick: EmptyView()
-        case .share: ShareLink(item: appLink.url) { PanelTile(symbol: item.symbol, name: item.title) }.buttonStyle(.bouncy)
+        case .share:
+            ShareLink(item: appLink.url) { PanelTile(symbol: item.symbol, name: item.title) }
+                .modifier(NativeTileButtonStyle(on: false))
         }
     }
 
@@ -890,7 +913,7 @@ private struct StreamControls<Back: View>: ToolbarStyling {
         } label: {
             PanelTile(symbol: item.symbol(os: model.snapshot?.host.os), name: item.title, on: on)
         }
-        .buttonStyle(.bouncy)
+        .modifier(NativeTileButtonStyle(on: on))
     }
 
     // MARK: - Windows of one app
@@ -955,7 +978,16 @@ private struct StreamControls<Back: View>: ToolbarStyling {
             .accessibilityLabel("应用，正在看\(session.target.isDesktop ? "整个桌面" + (faceApp.map { "，最前面是 \($0.name)" } ?? "") : session.target.app.name)")
             .named(item.title)
         case .split: opens(.split, below == nil ? "rectangle.split.1x2" : "rectangle.split.1x2.fill", "分屏")
-        case .files: opens(.files, "paperclip", "传文件")
+        case .files:
+            Menu {
+                Button { openPicker(photos: true) } label: { Label("照片或视频", systemImage: "photo.on.rectangle") }
+                Button { openPicker(photos: false) } label: { Label("文件", systemImage: "doc") }
+            } label: {
+                BarIcon(symbol: "paperclip")
+            }
+            .glassButtonStyle()
+            .accessibilityLabel("传文件")
+            .named("传文件")
         case .skydive: action(item.symbol, item.title) {
             skydive = true
         }
@@ -1470,7 +1502,7 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
     @ViewBuilder
     private func rowButton(_ item: StreamBarItem) -> some View {
         switch item {
-        case .share: button(item)
+        case .share, .files: button(item)
         default: button(item).simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in customize() })
         }
     }
@@ -1573,11 +1605,10 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
                 .foregroundStyle(Color.accentColor)
                 .padding(.horizontal, 4)
                 .frame(maxWidth: .infinity)
-                .frame(height: 70)
-                .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .frame(height: 62)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.bouncy)
+            .modifier(NativeTileButtonStyle(on: false))
         }
         let rows = CGFloat((items.count + 1 + 3) / 4)
         return VStack(spacing: 8) {
@@ -1614,7 +1645,7 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
         } label: {
             PanelTile(symbol: item.symbol(os: os), name: item.title)
         }
-        .buttonStyle(.bouncy)
+        .modifier(NativeTileButtonStyle(on: false))
     }
 
     // MARK: - 定制工具栏
@@ -1833,18 +1864,28 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
     /// The connected computer's own keys: ⌘ on a Mac, Ctrl on a PC.
     private var keys: [StreamKey] { StreamKey.all(os: os) + extraKeys }
 
-    // 快捷键: it stays open, one is pressed after another.
+    // 快捷键: single horizontal scrollable row of native buttons, stays open so keys can be pressed one after another.
     private var keysPanel: some View {
-        VStack(spacing: 6) {
-            heading("快捷键", left: nil, done: close)
-            LazyVGrid(columns: columns, spacing: 8) {
-                ForEach(keys, id: \.label) { k in
-                    let held = k.isCommand && command
-                    customAction(k.label, on: held) { press(k) }
+        HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(keys, id: \.label) { k in
+                        let held = k.isCommand && command
+                        Button { press(k) } label: {
+                            Text(k.label)
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                                .frame(minWidth: 32, minHeight: 24)
+                        }
+                        .modifier(NativeToggleButtonStyle(on: held))
+                        .buttonBorderShape(.capsule)
                         .accessibilityLabel(k.label == "⌘" ? "Command" : k.label)
                         .accessibilityAddTraits(held ? .isSelected : [])
+                    }
                 }
+                .padding(.vertical, 2)
             }
+            PanelCloseButton(action: close)
         }
     }
 

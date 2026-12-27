@@ -708,14 +708,8 @@ struct VoiceOverlayCard: View {
                     .padding(.vertical, 2)
 
                 HStack(spacing: 8) {
-                    Button(action: onClose) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 16, weight: .semibold))
-                            .frame(width: 40, height: 40)
-                            .background(Color.white.opacity(0.16), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("关闭")
+                    PanelCloseButton(action: onClose)
+                        .accessibilityLabel("关闭")
 
                     languageMenu
 
@@ -724,10 +718,10 @@ struct VoiceOverlayCard: View {
                     Button { voice.start(model) } label: {
                         Image(systemName: "mic.fill")
                             .font(.system(size: 16, weight: .semibold))
-                            .frame(width: 40, height: 40)
-                            .background(Color.accentColor, in: Circle())
+                            .frame(width: 24, height: 24)
                     }
-                    .buttonStyle(.plain)
+                    .glassProminentButtonStyle()
+                    .buttonBorderShape(.circle)
                     .accessibilityLabel("开始听写")
                 }
 
@@ -749,14 +743,8 @@ struct VoiceOverlayCard: View {
                 }
 
                 HStack(spacing: 8) {
-                    Button(action: onClose) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 16, weight: .semibold))
-                            .frame(width: 40, height: 40)
-                            .background(Color.white.opacity(0.16), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("取消")
+                    PanelCloseButton(action: onClose)
+                        .accessibilityLabel("取消")
 
                     languageMenu
 
@@ -765,23 +753,17 @@ struct VoiceOverlayCard: View {
                     Button { voice.send(to: .draft, core: model.core) } label: {
                         Image(systemName: "stop.fill")
                             .font(.system(size: 14, weight: .bold))
-                            .frame(width: 40, height: 40)
-                            .background(Color.accentColor, in: Circle())
+                            .frame(width: 24, height: 24)
                     }
-                    .buttonStyle(.plain)
+                    .glassProminentButtonStyle()
+                    .buttonBorderShape(.circle)
                     .accessibilityLabel("停止录音")
                 }
 
             case .working(let what):
                 HStack(spacing: 10) {
-                    Button(action: onClose) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 15, weight: .semibold))
-                            .frame(width: 36, height: 36)
-                            .background(Color.white.opacity(0.14), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("取消")
+                    PanelCloseButton(action: onClose)
+                        .accessibilityLabel("取消")
                     Text(voice.heard.isEmpty ? what : voice.heard)
                         .font(.subheadline.weight(.medium))
                         .lineLimit(2)
@@ -810,14 +792,8 @@ struct VoiceOverlayCard: View {
                     .onChange(of: what) { _, next in draftText = next }
 
                 HStack(spacing: 8) {
-                    Button(action: onClose) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 16, weight: .semibold))
-                            .frame(width: 40, height: 40)
-                            .background(Color.white.opacity(0.16), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("取消")
+                    PanelCloseButton(action: onClose)
+                        .accessibilityLabel("取消")
 
                     languageMenu
 
@@ -826,10 +802,10 @@ struct VoiceOverlayCard: View {
                     Button { voice.start(model) } label: {
                         Image(systemName: "mic")
                             .font(.system(size: 16, weight: .semibold))
-                            .frame(width: 40, height: 40)
-                            .background(Color.white.opacity(0.16), in: Circle())
+                            .frame(width: 24, height: 24)
                     }
-                    .buttonStyle(.plain)
+                    .panelButtonStyle()
+                    .buttonBorderShape(.circle)
                     .accessibilityLabel("重新说")
 
                     Button {
@@ -839,43 +815,35 @@ struct VoiceOverlayCard: View {
                             Text("填入").font(.subheadline.weight(.semibold))
                             Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold))
                         }
-                        .padding(.horizontal, 16)
-                        .frame(height: 40)
-                        .background(Color.accentColor, in: Capsule())
+                        .padding(.horizontal, 6)
+                        .frame(minHeight: 24)
                     }
-                    .buttonStyle(.plain)
+                    .glassProminentButtonStyle()
+                    .buttonBorderShape(.capsule)
                     .disabled(draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityLabel("填入电脑输入框")
                 }
 
             case .unsure(let what):
                 HStack(spacing: 8) {
-                    Button(action: onClose) {
-                        Image(systemName: "xmark").frame(width: 36, height: 36).background(Color.white.opacity(0.14), in: Circle())
-                    }.buttonStyle(.plain)
+                    PanelCloseButton(action: onClose)
                     Text("没找到输入框：\(what)").font(.footnote).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                     Button("仍然填入") { send(force: true, submitOverride: false) }
-                        .buttonStyle(.bordered).buttonBorderShape(.capsule).fixedSize()
+                        .panelButtonStyle().buttonBorderShape(.capsule).fixedSize()
                 }
 
             case .failed(let why, let canRetry):
                 HStack(spacing: 8) {
-                    Button(action: onClose) {
-                        Image(systemName: "xmark").frame(width: 36, height: 36).background(Color.white.opacity(0.14), in: Circle())
-                    }.buttonStyle(.plain)
+                    PanelCloseButton(action: onClose)
                     Text(why).font(.footnote).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                     if canRetry {
                         Button("重试") { send() }
-                            .font(.footnote.weight(.semibold))
-                            .padding(.horizontal, 12).frame(height: 36)
-                            .background(Color.white.opacity(0.16), in: Capsule())
-                            .buttonStyle(.plain)
+                            .panelButtonStyle()
+                            .buttonBorderShape(.capsule)
                     }
                     Button("重新说") { voice.start(model) }
-                        .font(.footnote.weight(.semibold))
-                        .padding(.horizontal, 12).frame(height: 36)
-                        .background(Color.accentColor, in: Capsule())
-                        .buttonStyle(.plain)
+                        .glassProminentButtonStyle()
+                        .buttonBorderShape(.capsule)
                 }
             }
         }
@@ -900,10 +868,11 @@ struct VoiceOverlayCard: View {
                 Text(languageName).font(.subheadline.weight(.medium))
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
             }
-            .padding(.horizontal, 12)
-            .frame(height: 40)
-            .background(Color.white.opacity(0.16), in: Capsule())
+            .padding(.horizontal, 4)
+            .frame(minHeight: 24)
         }
+        .panelButtonStyle()
+        .buttonBorderShape(.capsule)
         .accessibilityLabel("识别语言：\(languageName)")
     }
 
