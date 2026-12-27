@@ -9,7 +9,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/egoist/mygo"
 )
 
 func TestRelaunchArgs(t *testing.T) {
@@ -54,5 +59,82 @@ func TestFeedDir(t *testing.T) {
 		if _, err := src.Open(context.Background(), "https://dl.0oq.net/anyremote/missing.delta"); err == nil {
 			t.Errorf("%s: a missing file opened", src)
 		}
+	}
+}
+
+func TestInstallAndRelaunchWaitsIdleBeforeInstall(t *testing.T) {
+	origBusy := updateBusy
+	origInstall := runInstallUpdate
+	origRelaunch := runRelaunchApp
+	origPoll := idlePollEvery
+	t.Cleanup(func() {
+		updateBusy = origBusy
+		runInstallUpdate = origInstall
+		runRelaunchApp = origRelaunch
+		idlePollEvery = origPoll
+	})
+
+	idlePollEvery = 5 * time.Millisecond
+	var busy atomic.Bool
+	busy.Store(true)
+	updateBusy = busy.Load
+
+	var events []string
+	var installed atomic.Bool
+	runInstallUpdate = func(ctx context.Context, up *mygo.Update, progress func(done, total int64)) error {
+		if busy.Load() {
+			t.Errorf("Install called while app was still busy")
+		}
+		events = append(events, "install")
+		installed.Store(true)
+		return nil
+	}
+	runRelaunchApp = func(args ...string) {
+		events = append(events, "relaunch")
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		done <- installAndRelaunch(context.Background(), &mygo.Update{Version: "9.9.9"}, true)
+	}()
+
+	time.Sleep(25 * time.Millisecond)
+	if installed.Load() {
+		t.Fatal("Install should not run while busy")
+	}
+	busy.Store(false)
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("installAndRelaunch: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for installAndRelaunch")
+	}
+	if !slices.Equal(events, []string{"install", "relaunch"}) {
+		t.Fatalf("events = %v, want [install relaunch]", events)
+	}
+}
+
+func TestClearRunningOldFile(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "AnyRemote.exe")
+	oldPath := filepath.Join(dir, ".AnyRemote.exe.old-4412")
+	if err := os.WriteFile(oldPath, []byte("old-image"), 0o644); err != nil {
+		t.Fatalf("write oldPath: %v", err)
+	}
+
+	clearRunningOldFile(exe, 4412)
+
+	if _, err := os.Lstat(oldPath); !os.IsNotExist(err) {
+		t.Fatalf("expected %s to be moved aside, lstat err=%v", oldPath, err)
+	}
+	matches, err := filepath.Glob(filepath.Join(dir, ".*.old-*"))
+	if err != nil {
+		t.Fatalf("glob: %v", err)
+	}
+	if len(matches) != 1 || !strings.HasPrefix(filepath.Base(matches[0]), ".AnyRemote.exe.old-4412-") {
+		t.Fatalf("moved files = %v, want one .AnyRemote.exe.old-4412-* file", matches)
 	}
 }

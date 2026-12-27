@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -67,6 +69,15 @@ var (
 	// updateBusy reports whether the app is in use for remote control (set by New).
 	updateBusy  func() bool
 	autoRunning sync.Mutex // one automatic install at a time
+
+	// Hooks for tests.
+	runInstallUpdate = func(ctx context.Context, up *mygo.Update, progress func(done, total int64)) error {
+		return up.Install(ctx, progress)
+	}
+	runRelaunchApp = func(args ...string) {
+		mygo.App.Relaunch(args...)
+	}
+	idlePollEvery = idlePoll
 )
 
 func updateDataDir() string {
@@ -211,15 +222,79 @@ func autoUpdateOnce() {
 		log.Printf("updates: not installing %s, which failed %d times", up.Version, n)
 		return
 	}
+	waited := false
+	for updateBusy != nil && updateBusy() {
+		if currentUpdatePrefs().ManualInstall {
+			return
+		}
+		waited = true
+		time.Sleep(idlePollEvery)
+	}
+	if waited {
+		// Re-check after waiting so we install the newest release rather than a stale one.
+		if currentUpdatePrefs().ManualInstall {
+			return
+		}
+		rctx, rcancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		latest, err := checkForUpdate(rctx)
+		rcancel()
+		if err != nil {
+			log.Printf("updates: %v", err)
+			return
+		}
+		if latest == nil {
+			return
+		}
+		up = latest
+		if n := failedTries(up.Version); n >= maxInstallTries {
+			log.Printf("updates: not installing %s, which failed %d times", up.Version, n)
+			return
+		}
+	}
 	if err := installAndRelaunch(context.Background(), up, true); err != nil {
 		log.Printf("updates: installing %s: %v", up.Version, err)
 	}
 }
 
-// installAndRelaunch keeps a copy of the running bundle, installs up and,
-// once the app is idle (when waitIdle), relaunches into it under the
-// watchdog.
+// clearRunningOldFile moves aside an existing .<exe>.old-<pid> left by an earlier install of this
+// same process (for example, after a manual install followed by "Relaunch Later"). On Windows,
+// mygo's swapFiles always renames the current executable to .<exe>.old-<pid>; if that target is
+// already this running process's image, a second Install fails with Access is denied. Renaming the
+// locked file to a unique .old-<pid>-<ts> suffix frees the target and still matches mygo's
+// .*.old-* startup cleanup glob.
+func clearRunningOldFile(exe string, pid int) {
+	if exe == "" || pid <= 0 {
+		return
+	}
+	oldPath := filepath.Join(filepath.Dir(exe), fmt.Sprintf(".%s.old-%d", filepath.Base(exe), pid))
+	if _, err := os.Lstat(oldPath); err != nil {
+		return
+	}
+	moved := fmt.Sprintf("%s-%d", oldPath, time.Now().UnixNano())
+	if err := os.Rename(oldPath, moved); err != nil {
+		log.Printf("updates: moving aside %s: %v", oldPath, err)
+	}
+}
+
+// installAndRelaunch waits until the app is idle (when waitIdle), keeps a copy of the running
+// bundle, installs up and immediately relaunches into it under the watchdog. Waiting before
+// Install ensures we never leave the executable renamed to .<exe>.old-<pid> while waiting to
+// restart.
 func installAndRelaunch(ctx context.Context, up *mygo.Update, waitIdle bool) error {
+	if waitIdle {
+		for updateBusy != nil && updateBusy() {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(idlePollEvery):
+			}
+		}
+	}
+	if runtime.GOOS == "windows" {
+		if exe, err := os.Executable(); err == nil {
+			clearRunningOldFile(exe, os.Getpid())
+		}
+	}
 	from := shownVersion()
 	bundle := runningBundle()
 	backup := ""
@@ -238,7 +313,7 @@ func installAndRelaunch(ctx context.Context, up *mygo.Update, waitIdle bool) err
 	last := time.Now()
 	ictx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
-	err := up.Install(ictx, func(done, total int64) {
+	err := runInstallUpdate(ictx, up, func(done, total int64) {
 		if time.Since(last) > 5*time.Second || done == total {
 			last = time.Now()
 			log.Printf("updates: downloaded %d of %d bytes", done, total)
@@ -249,11 +324,6 @@ func installAndRelaunch(ctx context.Context, up *mygo.Update, waitIdle bool) err
 			os.RemoveAll(filepath.Dir(backup))
 		}
 		return err
-	}
-	if waitIdle {
-		for updateBusy != nil && updateBusy() {
-			time.Sleep(idlePoll)
-		}
 	}
 	os.Remove(healthyMarker(up.Version))
 	if bundle != "" {
@@ -271,7 +341,7 @@ func installAndRelaunch(ctx context.Context, up *mygo.Update, waitIdle bool) err
 	if windowHidden.Load() {
 		args = append(args, "-hidden") // an update doesn't bring the window back up
 	}
-	mygo.App.Relaunch(args...)
+	runRelaunchApp(args...)
 	return nil
 }
 
